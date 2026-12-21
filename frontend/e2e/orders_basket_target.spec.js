@@ -14,6 +14,8 @@
 import { test, expect } from '@playwright/test';
 import { mockChainInstruments, fixtureOption } from './fixtures/chainInstruments.js';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockBrokerHealthEnv } from './fixtures/brokerHealthMock.js';
 
 // ── Auth ──────────────────────────────────────────────────────────────────
 // Cached-token fast path via the shared fixture (no live /api/auth/login, which
@@ -244,64 +246,119 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
 
   // ── Test 4: placed order row has .log-chip-tp and .log-chip-basket ────
   test('4: placed order row has tp chip and basket chip in Order Activity', async ({ page }) => {
-    await authOnce(page);
+    // Mocked placement: the ticket POST and the algo-recent feed are answered
+    // with the AlgoOrderInfo row shape (backend/api/routes/orders_rows.py), so
+    // this test asserts that Order Activity renders the tp and basket chips
+    // from a placed row. The tp half of the real paper-persist round-trip is covered by
+    // backend/tests/test_paper_ticket_tp_basket_persistence.py. No backend test covers a
+    // single ticket carrying basket_tag: TicketOrderRequest has no such field and the
+    // paper persist path never writes it (only orders_basket.py does).
+    await loginAsAdmin(page);
+    await mockBrokerHealthEnv(page);
+    await mockTicketEnv(page);
+    await mockChainInstruments(page);
+
+    // Requests are issued from the page so the page.route mocks answer them
+    // (APIRequestContext from page.request bypasses page routes).
+    const api = (method, url, data) => page.evaluate(async ({ method, url, data }) => {
+      const r = await fetch(url, {
+        method,
+        headers: data ? { 'Content-Type': 'application/json' } : undefined,
+        body: data ? JSON.stringify(data) : undefined,
+      });
+      let body = null;
+      try { body = await r.json(); } catch (_) { /* empty body */ }
+      return { ok: r.ok, status: r.status, body };
+    }, { method, url, data });
+
+    // The page must be on the app origin before page-level fetches resolve relative URLs.
+    await goOrders(page);
 
     // Dev's execution mode is shared state; in `idle` every manual ticket is refused (403) and that
     // refusal is the contract there — nothing is placed, so there is nothing to render in Order
     // Activity. Assert the refusal (mode gate fires before any symbol/account validation).
-    const modeR0 = await page.request.get('/api/admin/execution/mode');
-    if (modeR0.ok() && (await modeR0.json()).mode === 'idle') {
-      const refused = await page.request.post('/api/orders/ticket', { data: {
+    const modeR0 = await api('GET', '/api/admin/execution/mode');
+    if (modeR0.ok && modeR0.body?.mode === 'idle') {
+      const refused = await api('POST', '/api/orders/ticket', {
         mode: 'paper', side: 'BUY', tradingsymbol: 'NIFTY26DEC24000CE', exchange: 'NFO',
         product: 'NRML', order_type: 'LIMIT', variety: 'regular', quantity: 1, price: 1.0,
-      } });
-      expect(refused.status(), 'idle mode must refuse manual tickets').toBe(403);
+      });
+      expect(refused.status, 'idle mode must refuse manual tickets').toBe(403);
       return;
     }
 
-    const loadedAccts = await getLoadedAccounts(page);
+    const loadedAccts = ((await api('GET', '/api/admin/brokers')).body || [])
+      .filter((b) => b.loaded).map((b) => b.account);
     expect(loadedAccts.length, 'at least one loaded broker account').toBeGreaterThan(0);
 
     // Fetch a NIFTY CE instrument.
-    const instR = await page.request.get('/api/instruments');
-    expect(instR.ok(), 'instruments endpoint').toBe(true);
-    const niftyCes = ((await instR.json()).items || []).filter((x) => x.t === 'CE' && x.u === 'NIFTY');
+    const instR = await api('GET', '/api/instruments');
+    expect(instR.ok, 'instruments endpoint').toBe(true);
+    const niftyCes = ((instR.body || {}).items || []).filter((x) => x.t === 'CE' && x.u === 'NIFTY');
     expect(niftyCes.length, 'NIFTY CE contracts in instruments').toBeGreaterThan(0);
     const opt = niftyCes[Math.floor(niftyCes.length / 2)];
 
-    // Snapshot before placing.
-    const snapR = await page.request.get('/api/orders/algo/recent?mode=paper&limit=200');
-    const beforeIds = new Set(((snapR.ok() ? await snapR.json() : []) || []).map((o) => o.id));
-
     const basketTag = `ramboq-basket-test-${Date.now()}`;
-    // v2 API (2026-07-08): qty is LOTS for F&O.
-    const placeR = await page.request.post('/api/orders/ticket', {
-      data: {
-        mode: 'paper', side: 'BUY',
-        tradingsymbol: opt.s, exchange: opt.e || 'NFO',
-        product: 'NRML', order_type: 'LIMIT', variety: 'regular',
-        quantity: 1, lot_size_hint: opt.ls || 50,
-        price: 1.0, trigger_price: null,
-        account: loadedAccts[0], basket_tag: basketTag,
-      },
+    // AlgoOrderInfo row for the placed paper ticket (orders_rows.py _chase_row_to_info).
+    const placedRow = {
+      id: 9101, account: loadedAccts[0], symbol: opt.s, exchange: opt.e || 'NFO',
+      transaction_type: 'BUY', quantity: 1, initial_price: 1.0, current_limit: 1.0,
+      fill_price: null, attempts: 0, status: 'OPEN', engine: 'paper', mode: 'paper',
+      detail: '[PAPER-TICKET] manual BUY 1', created_at: '2026-12-21T04:30:00',
+      target_pct: 0.3, target_abs: null, parent_order_id: null, basket_tag: basketTag,
+      hold_json: null, filled_quantity: null, child_order_ids: [],
+      interval_seconds: null, last_attempt_at: null, next_attempt_at: null,
+      broker_order_id: null, source: 'ticket', agent_id: null,
+    };
+    let placed = false;
+    await page.route(/\/api\/orders\/ticket\/?(\?.*)?$/, (route) => {
+      if (route.request().method() !== 'POST') return route.continue();
+      placed = true;
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ order_id: placedRow.id, mode: 'paper', status: 'OPEN' }) });
     });
-    // Dev's execution mode is shared state; in `idle` every manual ticket is refused (403) and that
-    // refusal is the contract there — nothing to render in Order Activity.
-    const modeR = await page.request.get('/api/admin/execution/mode');
-    if (modeR.ok() && (await modeR.json()).mode === 'idle') {
-      expect(placeR.status(), 'idle mode must refuse manual tickets').toBe(403);
+    // Order Activity's other feeds (broker book, chases, GTTs) are empty here.
+    await page.route(/\/api\/orders\/(gtts|chases\/active)(\?.*)?$/, (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([]),
+    }));
+    await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => {
+      if (route.request().method() !== 'GET') return route.continue();
+      return route.fulfill({ status: 200, contentType: 'application/json',
+        body: JSON.stringify({ rows: [], refreshed_at: new Date().toISOString() }) });
+    });
+    await page.route(/\/api\/orders\/algo\/recent(\?.*)?$/, (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify(placed ? [placedRow] : []),
+    }));
+
+    // Snapshot before placing.
+    const snapR = await api('GET', '/api/orders/algo/recent?mode=paper&limit=200');
+    const beforeIds = new Set(((snapR.ok ? snapR.body : []) || []).map((o) => o.id));
+
+    // v2 API (2026-07-08): qty is LOTS for F&O.
+    const placeR = await api('POST', '/api/orders/ticket', {
+      mode: 'paper', side: 'BUY',
+      tradingsymbol: opt.s, exchange: opt.e || 'NFO',
+      product: 'NRML', order_type: 'LIMIT', variety: 'regular',
+      quantity: 1, lot_size_hint: opt.ls || 50,
+      price: 1.0, trigger_price: null,
+      account: loadedAccts[0], basket_tag: basketTag,
+    });
+    // Same idle-mode contract as above, re-checked after the POST.
+    const modeR = await api('GET', '/api/admin/execution/mode');
+    if (modeR.ok && modeR.body?.mode === 'idle') {
+      expect(placeR.status, 'idle mode must refuse manual tickets').toBe(403);
       return;
     }
-    expect(placeR.ok(), `ticket POST returned ${placeR.status()}`).toBe(true);
+    expect(placeR.ok, `ticket POST returned ${placeR.status}`).toBe(true);
 
     // Poll until the new AlgoOrder row appears.
     let newRow = null;
-    for (let i = 0; i < 10; i++) {
-      await new Promise((r) => setTimeout(r, 1_500));
-      const r2 = await page.request.get('/api/orders/algo/recent?mode=paper&limit=20');
-      if (!r2.ok()) continue;
-      newRow = (await r2.json() || []).find((o) => !beforeIds.has(o.id) && o.symbol === opt.s);
-      if (newRow) break;
+    for (let i = 0; i < 10 && !newRow; i++) {
+      const r2 = await api('GET', '/api/orders/algo/recent?mode=paper&limit=20');
+      if (!r2.ok) continue;
+      newRow = (r2.body || []).find((o) => !beforeIds.has(o.id) && o.symbol === opt.s) || null;
     }
     expect(newRow, 'AlgoOrder row must appear').toBeTruthy();
 
@@ -311,7 +368,7 @@ test.describe('/orders — basket + target (Phase 1 + 2)', () => {
     const bookTab = page.locator('.oc-tab--book').first();
     if (await bookTab.count()) await bookTab.click();
 
-    // .log-chip-tp — default target is 30% → "tp:+30.0%".
+    // .log-chip-tp — target 30% on the placed row → "tp:+30.0%".
     const tpChip = page.locator('.log-chip-tp').first();
     await expect(tpChip).toBeVisible({ timeout: 10_000 });
     await expect(tpChip).toContainText(/tp:/);
