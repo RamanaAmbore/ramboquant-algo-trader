@@ -28,7 +28,7 @@
   } from '$lib/api';
   import { has } from '$lib/rbac';
   import { positionsStore, pulsePositionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
-  import { cachedRead, cachedWrite, cachedDelete, classifyCacheEntry } from '$lib/data/persistentCache.js';
+  import { cachedDelete } from '$lib/data/persistentCache.js';
   import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
   import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
   import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols.js';
@@ -57,7 +57,7 @@
   } from '$lib/data/instruments';
   import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
-  import { expiryPnl, expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
+  import { expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
   import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
@@ -111,6 +111,8 @@
     buildPageLegs, sumExpiredFrozenLegsPnl, resolveAnchorPollSpot,
   } from '$lib/derivatives/pageLoad.js';
   import CandidateLegRow from './CandidateLegRow.svelte';
+  import { readStateCacheEntry, writeStateCacheEntry } from '$lib/data/derivativesStateCache.js';
+  import { layerLinearLegsOnCurve, riskFromMergedCurve, buildClientPayoffGrid, greeksWithLinearDelta, riskOfRuinRatio, rrRatioFromRisk } from '$lib/data/derivativesPayoffCurve.js';
   import { openOrderQtyBySymbol } from '$lib/data/openOrdersStore.svelte.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
   import { debugLog } from '$lib/debug/debugLog.js';
@@ -3758,15 +3760,7 @@
       }));
       return base;
     }
-    const result = base.map(/** @param {{spot:number,today_value:number,expiry_value:number}} pt */ pt => {
-      let add = 0;
-      for (const l of linearLegs) add += (pt.spot - l.cost) * l.qty;
-      return {
-        ...pt,
-        today_value:  pt.today_value  + add,
-        expiry_value: pt.expiry_value + add,
-      };
-    });
+    const result = layerLinearLegsOnCurve(base, linearLegs);
     untrack(() => debugLog('payoff:merge', 'computed', {
       length: result?.length ?? 0,
       spotMin: result?.[0]?.spot,
@@ -3855,43 +3849,7 @@
       return untrack(() => Number(_undLive[_sel]?.ltp)) || 0;
     })();
     untrack(() => debugLog('payoff:stub', 'spot', { spot, legs: activeLegs?.length ?? 0, selectedUnderlying }));
-    if (spot <= 0) return [];
-
-    // 41-point grid from 80 % to 120 % of spot.
-    const lo = spot * 0.80;
-    const hi = spot * 1.20;
-    const n  = 41;
-    const step = (hi - lo) / (n - 1);
-    /** @type {Array<{spot: number, today_value: number|null, expiry_value: number}>} */
-    const out = [];
-
-    // Empty legs → flat line at y=0 (or at `_expiredConstant`, when this
-    // root's ENTIRE F&O book is expired-but-held — the GOLD/GOLDM case;
-    // legs.length>0 but activeLegs.length===0). Valid + useful display:
-    // axes + spot marker + P&L line at the real value. Once live legs
-    // land the derived recomputes into the intrinsic curve without a
-    // card unmount. `today_value` also carries `_expiredConstant` (not
-    // just `expiry_value`) — an expired-and-settled contract has no more
-    // time decay, so "today" and "at expiry" are the SAME frozen number.
-    if (activeLegs.length === 0) {
-      for (let i = 0; i < n; i++) {
-        out.push({ spot: lo + i * step, today_value: _expiredConstant, expiry_value: _expiredConstant });
-      }
-      return out;
-    }
-
-    for (let i = 0; i < n; i++) {
-      const s = lo + i * step;
-      let sum = _expiredConstant;
-      let anyValid = _expiredConstant !== 0;
-      for (const l of activeLegs) {
-        const v = expiryPnl({ ...l, kind: l.kind ?? 'fut' }, s);
-        if (v != null) { sum += v; anyValid = true; }
-      }
-      if (!anyValid) { out.push({ spot: s, today_value: 0, expiry_value: 0 }); continue; }
-      out.push({ spot: s, today_value: null, expiry_value: sum });
-    }
-    return out;
+    return buildClientPayoffGrid(spot, activeLegs, _expiredConstant);
   });
 
   /** Risk overlay values — recomputed from the merged curve when eq
@@ -3906,26 +3864,7 @@
     if (_equityLegs.length === 0) return baseRisk;
     const curve = _mergedPayoff;
     if (!curve.length) return baseRisk;
-    // Walk the expiry curve over the displayed range.
-    let maxP = -Infinity, maxL = Infinity;
-    for (const pt of curve) {
-      const v = pt.expiry_value;
-      if (v > maxP) maxP = v;
-      if (v < maxL) maxL = v;
-    }
-    // Breakevens: linear-interpolate every zero-crossing along the
-    // expiry curve. Stable for monotonic and piecewise-linear segments.
-    const breakevens = [];
-    for (let i = 1; i < curve.length; i++) {
-      const a = curve[i - 1], b = curve[i];
-      const av = a.expiry_value, bv = b.expiry_value;
-      if ((av <= 0 && bv >= 0) || (av >= 0 && bv <= 0)) {
-        if (av === bv) continue;
-        const t = -av / (bv - av);
-        breakevens.push(a.spot + t * (b.spot - a.spot));
-      }
-    }
-    return { ...baseRisk, max_profit: maxP, max_loss: maxL, breakevens };
+    return riskFromMergedCurve(baseRisk, curve);
   });
 
   // Guard-zero vs genuinely-computed-zero (EV/Greeks chips, operator
@@ -4037,12 +3976,7 @@
   const _mergedGreeks = $derived.by(() => {
     const base = _baseGreeksDisplay;
     if (!base) return null;
-    const linearLegs = _equityLinearLegs;
-    if (linearLegs.length === 0) return base;
-    let extraDelta = 0;
-    for (const l of linearLegs) extraDelta += l.qty;
-    if (extraDelta === 0) return base;
-    return { ...base, delta: Number(base.delta || 0) + extraDelta };
+    return greeksWithLinearDelta(base, _equityLinearLegs);
   });
 
   // Auto-trigger strategy analytics whenever the leg set changes — no
@@ -5257,62 +5191,10 @@
   // session and show stale (possibly differently-masked) account data.
   const _SESSION_CACHE_KEY = 'rbq.cache.' + _CACHE_KEY;
   const _CACHE_MAX_AGE_MS = 5 * 60 * 1000;
-  /** Read the persisted snapshot payload (raw `payload`, not the
-   *  `cachedRead` wrapper), tab-local sessionStorage first, falling back
-   *  to the shared localStorage tier only when this tab has no
-   *  session-local copy of its own. The `d.ts` age check below is
-   *  LOAD-BEARING on the sessionStorage branch — `cachedRead` never sees
-   *  a raw `sessionStorage.getItem()` read, so nothing else enforces the
-   *  5-minute TTL there. On the `cachedRead` branch the same check is
-   *  redundant defense-in-depth: `cachedRead` already drops an expired
-   *  localStorage entry internally (returns `null`), so this file's own
-   *  `d.ts` compare there can never actually fire — kept anyway since
-   *  the payload's own `ts` field is part of the preserved stored shape.
-   *  Returns `null` when neither tier has a fresh entry. */
-  //
-  // Stale-while-revalidate (2026-12 "UI goes blank on tab return" fix):
-  // an entry past `_CACHE_MAX_AGE_MS` is no longer DROPPED. `loadStrategy`
-  // polls through `marketAwareInterval`, which is a no-op while every
-  // segment is closed — so off-hours the snapshot aged past 5 minutes
-  // within any short absence, and the deploy-reload that quoteStream.js
-  // defers to tab-return (or a Safari background-tab eviction) came back
-  // to a page with NO strategy: empty Payoff card ("Resolving spot…"),
-  // empty Legs/Snapshot until the first fetch landed. Now the expired
-  // snapshot (within persistentCache's shared `STALE_READ_MAX_MS`
-  // ceiling) is restored and returned with `_stale: true`, so
-  // `_loadCache` can flag it (`_strategyHydratedStale` → the existing
-  // `.payoff-stale-badge` reads `CACHED`) while the normal refetch
-  // replaces it. `_strategyStale` (underlying mismatch) still gates
-  // display exactly as before, so a restored snapshot for a DIFFERENT
-  // root is never drawn. Returns `null` only when neither tier has an
-  // entry within the stale ceiling.
+  // Storage IO lives in derivativesStateCache.js (readStateCacheEntry: tab-local
+  // sessionStorage first, shared localStorage fallback, stale-while-revalidate).
   function _readCacheEntry() {
-    try {
-      if (typeof sessionStorage !== 'undefined') {
-        const raw = sessionStorage.getItem(_SESSION_CACHE_KEY);
-        if (raw) {
-          const d = JSON.parse(raw);
-          const cls = classifyCacheEntry(
-            d ? { refreshed_at: d.ts || 0, ttl_ms: _CACHE_MAX_AGE_MS } : null, Date.now());
-          if (cls === 'fresh') return { ...d, _stale: false };
-          if (cls === 'stale') return { ...d, _stale: true };
-          // Past the stale ceiling (or malformed) — drop it and fall
-          // through to the shared tier below (a sibling tab may hold a
-          // fresher one).
-          try { sessionStorage.removeItem(_SESSION_CACHE_KEY); } catch {}
-        }
-      }
-    } catch (_) { /* parse failure / private mode — fall through */ }
-    try {
-      const cached = cachedRead(_CACHE_KEY, { allowStale: true });
-      const d = cached?.value;
-      if (!d) return null;
-      // `cachedRead` already classified the entry by its own stored
-      // `refreshed_at`/`ttl_ms` (written by `_saveCache` with
-      // `_CACHE_MAX_AGE_MS`); trust that verdict rather than re-deriving
-      // from the payload's own `ts` so the two tiers can never disagree.
-      return { ...d, _stale: cached.stale === true };
-    } catch (_) { return null; }
+    return readStateCacheEntry(_CACHE_KEY, _SESSION_CACHE_KEY, _CACHE_MAX_AGE_MS);
   }
   /** Persist the page snapshot for stale-while-revalidate.
    *  @param {object} [opts]
@@ -5352,21 +5234,7 @@
       if (opts.includeSelections !== false) {
         payload.enabledSymbols = enabledSymbols;
       }
-      // Tab-scoped tier, written first: this tab's own authoritative
-      // "what was I just looking at" record. Never clobbered by a
-      // sibling tab's write to the shared tier below, and never clobbers
-      // a sibling tab's own sessionStorage copy either — see the
-      // "Stale-while-revalidate cache" header comment above.
-      try {
-        if (typeof sessionStorage !== 'undefined') {
-          sessionStorage.setItem(_SESSION_CACHE_KEY, JSON.stringify(payload));
-        }
-      } catch (_) { /* quota / private mode — silent, matches cachedWrite's own silence */ }
-      // Shared tier: survives tab close / browser restart / a post-deploy
-      // reload so a brand-new tab with no session-local history of its
-      // own still paints instantly instead of a blank page. Only ever
-      // consulted as a FALLBACK — see _readCacheEntry().
-      cachedWrite(_CACHE_KEY, payload, _CACHE_MAX_AGE_MS);
+      writeStateCacheEntry(_CACHE_KEY, _SESSION_CACHE_KEY, _CACHE_MAX_AGE_MS, payload);
     } catch (_) { /* quota / private mode — silent */ }
   }
   function _loadCache() {
@@ -5752,22 +5620,14 @@
     if (!strategy) return null;
     const ml = _mergedRisk?.max_loss ?? strategy.risk?.max_loss;
     const nc = strategy.net_cost;
-    if (ml == null || !Number.isFinite(ml)) return null;
-    if (nc == null || Math.abs(nc) <= 1) return null;
-    return Math.abs(ml) / Math.abs(nc);
+    return riskOfRuinRatio(ml, nc);
   });
   /** R:R ratio recomputed from the merged risk (max_profit / |max_loss|).
    *  Falls back to the backend's strategy.risk.rr_ratio when no eq
    *  legs are layered. Returns null when either side is unbounded. */
   const _rrRatio = $derived.by(() => {
     if (!strategy) return null;
-    const merged = _mergedRisk;
-    if (!merged || merged === strategy.risk) return strategy.risk?.rr_ratio ?? null;
-    const mp = merged.max_profit;
-    const ml = merged.max_loss;
-    if (mp == null || ml == null || !Number.isFinite(mp) || !Number.isFinite(ml)) return null;
-    if (Math.abs(ml) < 1) return null;
-    return mp / Math.abs(ml);
+    return rrRatioFromRisk(_mergedRisk, strategy.risk);
   });
   // Strategy R:R, intrinsic ratios, etc are returned by the API as
   // fractions (0.05 = 5%). Use the canonical *Fraction variant.
