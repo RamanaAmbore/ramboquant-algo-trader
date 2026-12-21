@@ -170,7 +170,7 @@ async def _post(path: str, body: dict[str, Any]) -> Any:
 
 app = FastMCP("ramboq-research")
 from backend.mcp.trade_fill_tools import register as _reg_tf; _reg_tf(app, _get)  # noqa: E402,E702  get_trade_fills
-from backend.mcp.market_history_tools import register as _reg_mh; _reg_mh(app, _get)  # noqa: E402,E702  get_market_history
+from backend.mcp.market_history_tools import register as _reg_mh; from backend.mcp.claude_market_tools import register as _reg_cm; _reg_mh(app, _get); _reg_cm(app, _get, _post)  # noqa: E402,E702  get_market_history, get_market_inputs, publish_market_report
 # ── Market-data tools ─────────────────────────────────────────────────
 
 @app.tool()
