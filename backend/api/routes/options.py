@@ -75,6 +75,55 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
+from backend.api.routes.options_quote_helpers import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _best_depth_price,
+    _depth_mid,
+    _ltp_from_quote,
+    _prev_close_from_quote,
+    _leg_expiry_iso,
+    _ltp_sim_lookup,
+    _ltp_broker_quote,
+    _mcx_fut_candidates,
+    _lookup_mcx_future,
+    _lookup_mcx_same_month,
+    _resolve_position_sim,
+    _resolve_position_live,
+    _resolve_position,
+    _resolve_span_pct,
+    _finite_or_null,
+    _VALID_MODES,
+    _analytics_validate_request,
+    _chain_snapshot_parse_expiry,
+)
+from backend.api.routes.options_strategy_helpers import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _leg_curve_cache_key,
+    _strategy_cache_key,
+    _strategy_validate_and_parse,
+    _strategy_anchor_from_modal_expiry,
+    _strategy_pick_spot_anchor,
+    _strategy_option_T_range,
+    _strategy_resolve_as_of_elapsed,
+    _strategy_apply_as_of_days_override,
+    _build_leg_details_list,
+    _strategy_option_expiry_set,
+    _strategy_fetch_bulk_quote,
+    _strategy_collect_leg_metadata,
+    _strategy_build_futures_leg,
+    _strategy_ltp_from_leg_or_quote,
+    _strategy_snapshot_quote_fallback,
+)
+from backend.api.routes.options_chain_helpers import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
+    _chain_quotes_build_sym_map,
+    _chain_quotes_build_rows,
+    _CHAIN_QUOTES_MAX_KEYS_PER_CALL,
+    _chain_quotes_quote_chunk,
+    _CHAIN_QUOTES_LAST_PRICE_STALE_MIN,
+    _chain_quotes_last_trade_is_fresh,
+    _chain_quotes_bid_ask_from_q,
+    _chain_quotes_build_book,
+    _chain_quotes_resolve_exchanges,
+)
+
 
 def _ohlcv_trace_enabled() -> bool:
     """Settings-gated INFO instrumentation for the historical endpoint.
@@ -91,8 +140,6 @@ def _ohlcv_trace_enabled() -> bool:
     except Exception:
         return False
 
-
-_VALID_MODES = ("live", "sim", "hypothetical")
 
 # ── Strategy-analytics short-circuit cache ────────────────────────────
 # When the frontend re-polls /strategy-analytics every 5s with the SAME
@@ -156,55 +203,6 @@ _LEG_CURVE_CACHE_TTL  = 300   # 5 minutes sliding window
 _LEG_CURVE_CACHE_SIZE = 64    # LRU cap
 
 
-def _leg_curve_cache_key(
-    resolved_legs: list[dict],
-    span_pct: float,
-    span_sigmas: float,
-    points: int,
-    time_slices: int,
-) -> str:
-    """Compute a blake2b-16 hex key over the leg-geometry + shape params.
-
-    Uses the same blake2b primitive as _strategy_cache_key — one hash
-    implementation for both caches (SSOT).  The payload encodes the resolved
-    leg geometry (strike, opt_type, qty, entry_price, T_years, sigma,
-    scale_ratio, kind) rather than the raw StrategyRequest fields, because
-    the impl has already resolved LTP → sigma by the time this is called.
-    span_pct here is the *resolved* span (after σ×√T auto-derivation) so
-    the key is stable across re-polls where span_sigmas is identical.
-    """
-    # Normalise leg geometry — sort by (kind, strike, qty) for stable key
-    # regardless of leg submission order.
-    canonical_legs = sorted(
-        [
-            {
-                "kind":        l.get("kind") or "opt",
-                "strike":      round(float(l.get("strike") or 0), 4),
-                "opt_type":    l.get("opt_type") or "",
-                "qty":         int(l.get("qty") or 0),
-                "entry_price": round(float(l.get("entry_price") or 0), 6),
-                "T_years":     round(float(l.get("T_years") or 0), 8),
-                "sigma":       round(float(l.get("sigma") or 0), 8),
-                "scale_ratio": round(float(l.get("scale_ratio") or 1.0), 8),
-            }
-            for l in resolved_legs
-        ],
-        key=lambda d: (d["kind"], d["strike"], d["qty"]),
-    )
-    payload = json.dumps(
-        {
-            "legs":        canonical_legs,
-            "span_pct":    round(float(span_pct), 8),
-            "span_sigmas": round(float(span_sigmas), 6),
-            "points":      int(points),
-            "time_slices": int(time_slices),
-        },
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode()
-    return hashlib.blake2b(payload, digest_size=16).hexdigest()
-
-
 def _leg_curve_cache_get(key: str) -> dict | None:
     """Return the cached leg-curve payload if present and within TTL, else None.
 
@@ -234,58 +232,6 @@ def _leg_curve_cache_put(key: str, payload: dict) -> None:
         _LEG_CURVE_CACHE.move_to_end(key)
         while len(_LEG_CURVE_CACHE) > _LEG_CURVE_CACHE_SIZE:
             _LEG_CURVE_CACHE.popitem(last=False)
-
-
-def _strategy_cache_key(data: "StrategyRequest") -> str:
-    """Compute a blake2b-16 hex key from the request fields that fully
-    determine the response.  The key covers:
-      - canonical sorted leg tuples (symbol, qty, avg_cost, ltp, iv, expiry)
-      - spot override (None → broker resolves)
-      - span_pct, span_sigmas, points, time_slices
-      - as_of_days (what-if DTE slider), only when non-null — see below
-
-    Legs are sorted by (symbol, qty) so leg order doesn't create spurious
-    cache misses for the same basket.
-    """
-    sorted_legs = sorted(
-        [
-            (
-                (leg.symbol or "").upper().strip(),
-                int(leg.qty),
-                round(float(leg.avg_cost), 6) if leg.avg_cost is not None else None,
-                round(float(leg.ltp), 6)      if leg.ltp      is not None else None,
-                round(float(leg.iv),  6)       if leg.iv       is not None else None,
-                leg.expiry,
-            )
-            for leg in data.legs
-        ],
-        key=lambda t: (t[0], t[1]),
-    )
-    payload: dict = {
-        "legs":        sorted_legs,
-        "spot":        round(float(data.spot), 6) if data.spot is not None else None,
-        "span_pct":    round(float(data.span_pct), 6) if data.span_pct is not None else None,
-        "span_sigmas": round(float(data.span_sigmas), 6),
-        "points":      int(data.points),
-        "time_slices": int(data.time_slices),
-    }
-    # Omitted entirely (not even as a `None` key) when the caller didn't
-    # set it, so every existing default request hashes to the EXACT same
-    # key it did before this field existed — the no-op invariant must
-    # hold at the cache-key level too, not just in the returned value.
-    # Included whenever set, so a what-if slider drag (as_of_days=5) can
-    # never read back a sibling drag's (as_of_days=10) cached response
-    # within the 5s TTL — each distinct value gets its own cache entry,
-    # and a drag back to the default (as_of_days=None) always misses
-    # into the real default-shaped key, never a poisoned reprice.
-    if data.as_of_days is not None:
-        payload["as_of_days"] = round(float(data.as_of_days), 6)
-    encoded = json.dumps(
-        payload,
-        separators=(",", ":"),
-        sort_keys=True,
-    ).encode()
-    return hashlib.blake2b(encoded, digest_size=16).hexdigest()
 
 
 def _strategy_cache_get(key: str) -> Any | None:
@@ -546,127 +492,7 @@ from backend.api.routes.options_schemas import (  # noqa: F401,E402  (no-behavio
 )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 # ── Resolvers ─────────────────────────────────────────────────────────
-
-def _resolve_position_sim(symbol: str) -> tuple[int, str, float]:
-    """Return (qty, account, avg_cost) from the active SimDriver for symbol."""
-    from backend.api.algo.sim.driver import get_driver
-    drv = get_driver()
-    for r in drv._positions_rows:
-        if str(r.get("tradingsymbol", "")).upper() == symbol.upper():
-            return (
-                int(r.get("quantity") or 0),
-                str(r.get("account") or "—"),
-                float(r.get("average_price") or 0),
-            )
-    raise HTTPException(status_code=404, detail=f"sim has no position '{symbol}'")
-
-
-def _resolve_position_live(symbol: str, account: Optional[str]) -> tuple[int, str, float]:
-    """Return (qty, account, avg_cost) from a live broker position lookup."""
-    if not account:
-        raise HTTPException(status_code=400, detail="live mode requires `account`.")
-    from backend.brokers.registry import get_broker
-    try:
-        positions = get_broker(account).positions() or {}
-    except Exception as e:
-        raise internal_http_error(e, status_code=502, detail="broker positions fetch failed", context="options")
-    nets = positions.get("net") or positions.get("day") or []
-    for p in nets:
-        if str(p.get("tradingsymbol", "")).upper() == symbol.upper():
-            return (
-                int(p.get("quantity") or 0),
-                account,
-                float(p.get("average_price") or 0),
-            )
-    raise HTTPException(status_code=404,
-                        detail=f"account {account!r} has no position '{symbol}'")
-
-
-def _resolve_position(mode: str, symbol: str, qty: Optional[int],
-                     account: Optional[str], avg_cost: Optional[float]
-                     ) -> tuple[int, str | None, float]:
-    """
-    Resolve (qty, account, avg_cost) for the requested mode. Hypothetical
-    mode lets the operator pre-trade-analyze any symbol with a default qty
-    of 1 lot (or the lot size if we can derive it).
-    """
-    if mode == "hypothetical":
-        # Default qty = 1 share long; operator can override via query.
-        return (int(qty) if qty is not None else 1,
-                account, float(avg_cost) if avg_cost is not None else 0.0)
-
-    if mode == "sim":
-        return _resolve_position_sim(symbol)
-    return _resolve_position_live(symbol, account)
-
-
-def _resolve_span_pct(*, sigma: float, T_years: float,
-                      span_pct: Optional[float],
-                      span_sigmas: float = 3.0) -> float:
-    """
-    Pick the payoff-curve x-axis span. When the operator passed an
-    explicit `span_pct` override, use that. Otherwise derive from the
-    underlying's standard deviation at expiry:
-
-        span_pct = span_sigmas × σ × √T_years
-
-    σ × √T is the annualized vol scaled to the option's time-to-expiry
-    (so a 7-DTE 15% IV option spans ±~5% at 2.5σ; a 60-DTE same-IV
-    option spans ±~15%). Keeps the chart "tight enough to show the
-    interesting region" without manual span tuning per contract.
-
-    Clamped to [2%, 50%] so degenerate inputs (σ=0, T=0, or absurdly
-    long-dated contracts) still produce a readable chart.
-    """
-    if span_pct is not None and span_pct > 0:
-        return max(0.01, min(float(span_pct), 0.5))
-    if sigma > 0 and T_years > 0:
-        derived = float(span_sigmas) * sigma * math.sqrt(T_years)
-        return max(0.02, min(derived, 0.5))
-    # σ=0 / T=0 — fall back to a reasonable default so the operator
-    # doesn't see a zero-width chart.
-    return 0.10
-
-
-def _finite_or_null(x: float) -> "float | None":
-    """Return None for ±inf so msgspec doesn't choke; UI renders '∞'."""
-    return None if x == float("inf") or x == float("-inf") else x
 
 
 def _resolve_iv_for_analytics(
@@ -698,143 +524,6 @@ def _resolve_iv_for_analytics(
     if calibrated == DEFAULT_IV or ltp_src in ("close", "depth", "avg_cost", "estimated"):
         return calibrated, "default" if calibrated == DEFAULT_IV else "calibrated"
     return calibrated, "calibrated"
-
-
-def _depth_mid(depth: dict) -> "Optional[float]":
-    """Return bid+ask midpoint from a Kite depth dict, or None when unavailable."""
-    buy  = (depth.get("buy")  or [{}])[0]
-    sell = (depth.get("sell") or [{}])[0]
-    bid  = buy.get("price")
-    ask  = sell.get("price")
-    if bid and ask and bid > 0 and ask > 0:
-        return (float(bid) + float(ask)) / 2.0
-    return None
-
-
-def _ltp_from_quote(q: dict) -> tuple[Optional[float], str]:
-    """
-    Pick the best price out of a Kite quote dict. Order:
-      1. last_price (live, freshest)
-      2. ohlc.close (previous-day close — stale but real)
-      3. depth mid (bid+ask)/2 if both present
-    Returns `(price, source)` where source ∈ {'live','close','depth','none'}.
-    """
-    if not q:
-        return (None, "none")
-    lp = q.get("last_price")
-    if lp not in (None, 0, 0.0):
-        return (float(lp), "live")
-    ohlc  = q.get("ohlc") or {}
-    close = ohlc.get("close")
-    if close not in (None, 0, 0.0):
-        return (float(close), "close")
-    mid = _depth_mid(q.get("depth") or {})
-    if mid is not None:
-        return (mid, "depth")
-    return (None, "none")
-
-
-def _prev_close_from_quote(q: dict) -> float | None:
-    """Yesterday's close from a Kite quote dict. Used by callers that
-    want a sign cue ("today's spot vs yesterday's close") for the
-    operator. Returns None when the broker didn't supply ohlc.close."""
-    if not q:
-        return None
-    close = (q.get("ohlc") or {}).get("close")
-    if close in (None, 0, 0.0):
-        return None
-    try:
-        return float(close)
-    except (TypeError, ValueError):
-        return None
-
-
-def _mcx_fut_candidates(items: list, underlying: str) -> list:
-    """Filter instruments list to MCX FUT contracts for the given underlying."""
-    target_u = underlying.upper()
-    return sorted(
-        [
-            inst for inst in items
-            if (inst.e == "MCX"
-                and inst.t == "FUT"
-                and (inst.u or "").upper() == target_u
-                and inst.x)
-        ],
-        key=lambda i: i.x or "",
-    )
-
-
-async def _lookup_mcx_future(underlying: str,
-                             expiry_hint: date,
-                             option_symbol: "str | None" = None) -> Optional[str]:
-    """Return the MCX FUT tradingsymbol to use as the per-leg SCALING
-    future for *underlying*.
-
-    P2-C fix (2026-11-29 audit): when *option_symbol* is given (the
-    exact tradingsymbol of a leg sharing this month bucket), resolves
-    via the SAME unified `derivatives.resolve_mcx_option_underlying_future()`
-    rule the spot anchor (`derivatives.option_underlying_quote_key` /
-    `_mcx_nearest_future_symbol`) already uses — the option's REAL expiry
-    (read via an exact instrument-cache lookup, never the approximate
-    *expiry_hint*), earliest listed future on/after it. Before this fix,
-    this function picked the scaling future purely by *expiry_hint*'s
-    calendar month (`_lookup_mcx_same_month`), which for GOLD/GOLDM/
-    SILVER/SILVERM (wider-than-monthly futures cycle) could diverge from
-    the spot-anchor future the rest of the curve is priced against,
-    throwing the per-leg scale_ratio off by the real futures basis
-    (confirmed ~₹2,100 on GOLD). Falls back to the prior same-month-or-
-    nearest logic when *option_symbol* is omitted, the exact lookup
-    misses (symbol not currently listed, cold cache), or no MCX future
-    qualifies at all — never raises, never blocks the whole batch on one
-    bad symbol.
-
-    Uses the shared instruments cache (24h TTL, warmed at startup) so
-    the returned tradingsymbol matches Kite's actual format (e.g.
-    ``CRUDEOIL26MAY19FUT``) rather than the constructed approximation
-    that ``futures_symbol_for_expiry`` produces."""
-    from backend.api.cache import get_or_fetch
-    from backend.api.routes.instruments import _fetch_instruments, _TTL_SECONDS
-    try:
-        resp = await get_or_fetch("instruments", _fetch_instruments,
-                                  ttl_seconds=_TTL_SECONDS)
-        items = resp.items if resp else []
-    except Exception:
-        items = []
-    if not items:
-        return None
-    if option_symbol:
-        from backend.api.algo.derivatives import (
-            _instrument_index, resolve_mcx_option_underlying_future,
-        )
-        try:
-            exact_opt = _instrument_index(items).get(option_symbol.upper())
-            if exact_opt is not None and exact_opt.x:
-                resolved = resolve_mcx_option_underlying_future(
-                    underlying, exact_opt.x, items)
-                if resolved is not None:
-                    return resolved.s
-        except Exception:
-            pass  # fall through to the same-month-or-nearest fallback below
-    candidates = _mcx_fut_candidates(items, underlying)
-    if not candidates:
-        return None
-    # Prefer same-month/year; else earliest expiry (near-month fallback).
-    same_month = _lookup_mcx_same_month(candidates, expiry_hint)
-    return same_month if same_month is not None else candidates[0].s
-
-
-def _lookup_mcx_same_month(candidates: list, expiry_hint: date) -> Optional[str]:
-    """Iterate instrument candidates and return the tradingsymbol of the first
-    whose expiry year+month matches expiry_hint. Returns None when no match
-    is found (caller falls back to candidates[0])."""
-    for inst in candidates:
-        try:
-            exp = date.fromisoformat(inst.x[:10])
-            if exp.year == expiry_hint.year and exp.month == expiry_hint.month:
-                return inst.s
-        except (TypeError, ValueError):
-            pass
-    return None
 
 
 # `_lookup_mcx_near_month_future` moved to
@@ -1116,60 +805,6 @@ async def _resolve_spot(underlying: str, override: Optional[float],
 # breadcrumb for anyone searching the old name.
 
 
-def _leg_expiry_iso(leg, parsed: dict) -> str:
-    """Pick the most authoritative expiry for a strategy leg. The
-    frontend ships Kite's actual `expiry` field from its instruments
-    cache (per-contract), which is correct for every exchange. When the
-    frontend hasn't supplied an override, fall back to the parsed
-    symbol's expiry — the parser uses last-Thursday for NSE/NFO equity
-    options and last-Friday for MCX commodity options (GOLDM, GOLD,
-    SILVER, CRUDEOIL, etc.). MCX futures follow per-commodity rules that
-    don't fit a single fallback (GOLDM ≈ 5th, CRUDEOIL ≈ 19th,
-    NATURALGAS ≈ 25th, base metals ≈ last day), so the parser uses
-    last-Thursday for them too — strategy callers ALWAYS pass
-    leg.expiry from the Kite cache, so the fallback only matters for
-    callers that don't (e.g. analytics endpoints invoked with a bare
-    tradingsymbol)."""
-    if leg.expiry:
-        try:
-            # Validate ISO format; raises on garbage so the parser
-            # fallback kicks in.
-            return date.fromisoformat(leg.expiry).isoformat()
-        except (ValueError, TypeError):
-            pass
-    return parsed["expiry"].isoformat()
-
-
-def _ltp_sim_lookup(symbol: str) -> Optional[tuple[float, str]]:
-    """Return (price, 'sim') if a SimDriver row matches *symbol*, else None."""
-    from backend.api.algo.sim.driver import get_driver
-    for r in get_driver()._positions_rows:
-        if str(r.get("tradingsymbol", "")).upper() == symbol.upper():
-            lp = r.get("last_price")
-            if lp not in (None, 0, 0.0):
-                return (float(lp), "sim")
-    return None
-
-
-async def _ltp_broker_quote(symbol: str) -> Optional[tuple[float, str]]:
-    """Fetch a live broker quote for *symbol*; return (price, src) or None."""
-    from backend.brokers.registry import get_market_data_broker
-    key = option_quote_key(symbol)
-    try:
-        resp = await asyncio.wait_for(
-            asyncio.to_thread(get_market_data_broker().quote, [key]),
-            timeout=5.0,
-        ) or {}
-    except asyncio.TimeoutError:
-        logger.warning(f"options LTP quote() timed out (5s) for {symbol}")
-        resp = {}
-    except Exception as e:
-        logger.warning(f"options LTP quote() failed for {symbol}: {e}")
-        resp = {}
-    price, src = _ltp_from_quote(resp.get(key) or {})
-    return (price, src) if price is not None else None
-
-
 def _ltp_bs_estimate(estimate_inputs: dict) -> Optional[tuple[float, str]]:
     """Synthesise an LTP via Black-Scholes (or Black-76) at DEFAULT_IV as
     the last resort. Returns (price, 'estimated') when inputs are valid,
@@ -1255,142 +890,6 @@ async def _resolve_ltp(symbol: str, mode: str, account: Optional[str],
 # on the fully-parsed inputs so unit tests can exercise them without a live
 # broker mock. The impl is now a thin orchestrator that composes them.
 # Any HTTPException raised inside a helper surfaces unchanged.
-
-
-def _strategy_validate_and_parse(data: "StrategyRequest") -> dict:
-    """Validate the request shape and pre-parse every leg symbol.
-
-    Returns:
-        parsed_by_sym — {UPPERCASE_SYM: parse_tradingsymbol(sym) | None}
-
-    Raises HTTPException(400) if data.legs is empty.
-    """
-    if not data.legs:
-        raise HTTPException(status_code=400, detail="legs is required")
-    return {
-        (leg.symbol or "").upper().strip(): parse_tradingsymbol((leg.symbol or "").upper().strip())
-        for leg in data.legs
-    }
-
-
-def _strategy_collect_leg_metadata(
-    data: "StrategyRequest",
-    parsed_by_sym: dict,
-) -> tuple[set[str], set[str], dict[str, str]]:
-    """Validate each leg + collect roots/expiries + build need_quote map.
-
-    Returns:
-        (roots, expiries, need_quote)
-          - roots: {parsed[root]} across all legs
-          - expiries: {leg_expiry_iso} across all legs
-          - need_quote: {option_quote_key(sym): sym} for legs whose LTP
-            wasn't supplied by the caller (ltp<=0 → broker fetch)
-
-    Raises HTTPException(400) for empty/unrecognised legs or mixed roots.
-    """
-    roots: set[str] = set()
-    expiries: set[str] = set()
-    need_quote: dict[str, str] = {}
-    for leg in data.legs:
-        sym = (leg.symbol or "").upper().strip()
-        if not sym:
-            raise HTTPException(status_code=400, detail="leg.symbol is required")
-        parsed = parsed_by_sym.get(sym)
-        if not parsed or parsed.get("kind") not in ("opt", "fut"):
-            raise HTTPException(
-                status_code=400,
-                detail=f"'{sym}' isn't a recognised option or futures contract."
-            )
-        roots.add(parsed["root"])
-        leg_expiry = _leg_expiry_iso(leg, parsed)
-        expiries.add(leg_expiry)
-        # SIM leg LTP fast path: only queue legs that need a broker quote.
-        if leg.ltp is None or leg.ltp <= 0:
-            need_quote[option_quote_key(sym)] = sym
-    if len(roots) > 1:
-        raise HTTPException(
-            status_code=400,
-            detail=f"All legs must share an underlying; got {sorted(roots)}"
-        )
-    return roots, expiries, need_quote
-
-
-def _strategy_anchor_from_modal_expiry(
-    leg_expiries: list[tuple[str, str, str]],
-) -> tuple[Optional[str], Optional[date]]:
-    """Counter-based modal-expiry picker with option-preferred anchor.
-
-    leg_expiries: list of (expiry_iso, kind, symbol) tuples.
-    Returns (anchor_symbol, expiry_hint) where expiry_hint uses
-    date.fromisoformat (stdlib canonical).
-    Tie-break: front-month (earliest expiry) wins when two months
-    have equal leg counts.
-    """
-    from collections import Counter
-    expiry_counts = Counter(e for (e, _k, _s) in leg_expiries)
-    modal_expiry = min(
-        expiry_counts.keys(),
-        key=lambda e: (-expiry_counts[e], e),
-    )
-    modal_legs = [(k, s) for (e, k, s) in leg_expiries if e == modal_expiry]
-    option_modal = next((s for (k, s) in modal_legs if k == "opt"), None)
-    futures_modal = next((s for (k, s) in modal_legs if k == "fut"), None)
-    anchor_symbol = option_modal or futures_modal
-    try:
-        expiry_hint: Optional[date] = date.fromisoformat(modal_expiry)
-    except Exception:
-        expiry_hint = None
-    return anchor_symbol, expiry_hint
-
-
-def _strategy_pick_spot_anchor(
-    data: "StrategyRequest",
-    parsed_by_sym: dict,
-) -> tuple[Optional[str], Optional[date]]:
-    """Pick the spot ANCHOR leg — modal-expiry, option-preferred, front-month
-    tie-break. See the exhaustive rationale block in the caller.
-
-    Returns:
-        (anchor_symbol, expiry_hint)
-        Falls back to legs[0] symbol if none of the legs parse (defensive).
-    """
-    leg_expiries: list[tuple[str, str, str]] = []
-    for leg in data.legs:
-        p = parsed_by_sym.get(leg.symbol.upper().strip())
-        if not p:
-            continue
-        kind = p.get("kind") or ""
-        expiry_iso = _leg_expiry_iso(leg, p)
-        leg_expiries.append((expiry_iso, kind, leg.symbol.upper().strip()))
-    anchor_symbol: Optional[str] = None
-    expiry_hint: Optional[date] = None
-    if leg_expiries:
-        anchor_symbol, expiry_hint = _strategy_anchor_from_modal_expiry(leg_expiries)
-    if anchor_symbol is None and data.legs:
-        anchor_symbol = data.legs[0].symbol
-    return anchor_symbol, expiry_hint
-
-
-def _strategy_option_T_range(
-    data: "StrategyRequest",
-    parsed_by_sym: dict,
-    close_time: tuple[int, int],
-) -> tuple[float, float]:
-    """Compute (eval_T, T_yrs_shared) — earliest and latest option leg T_years.
-    Returns (0.0, 0.0) if the basket has no option legs (fut-only).
-    """
-    _option_T_list = [
-        days_to_expiry(
-            date.fromisoformat(_leg_expiry_iso(leg, parsed_by_sym.get(leg.symbol.upper().strip()))),
-            close_time=close_time,
-        ) / 365.0
-        for leg in data.legs
-        if parsed_by_sym.get(leg.symbol.upper().strip()) and
-           parsed_by_sym.get(leg.symbol.upper().strip()).get("kind") == "opt"
-    ]
-    eval_T = min(_option_T_list) if _option_T_list else 0.0
-    T_yrs_shared = max(_option_T_list) if _option_T_list else 0.0
-    return eval_T, T_yrs_shared
 
 
 def _mcx_collect_month_keys(
@@ -1534,66 +1033,6 @@ async def _strategy_mcx_scale_ratios(
     return _leg_scale_ratios
 
 
-def _strategy_build_futures_leg(
-    leg,
-    sym: str,
-    quote_resp: dict,
-    S_leg: float,
-    scale_ratio: float,
-    qty: int,
-) -> tuple[dict, dict]:
-    """Resolve a futures leg → (resolved_leg dict, leg_detail dict).
-    LTP chain: operator override → broker quote → avg_cost → S_leg estimate.
-    """
-    fut_ltp: Optional[float] = None
-    fut_src: str = "none"
-    if leg.ltp is not None and leg.ltp > 0:
-        fut_ltp, fut_src = float(leg.ltp), "override"
-    else:
-        q = quote_resp.get(option_quote_key(sym)) or {}
-        fut_ltp, fut_src = _ltp_from_quote(q)
-    if fut_ltp is None and leg.avg_cost is not None and leg.avg_cost > 0:
-        fut_ltp, fut_src = float(leg.avg_cost), "avg_cost"
-    if fut_ltp is None or fut_ltp <= 0:
-        fut_ltp, fut_src = float(S_leg), "estimated"
-    fut_entry = float(leg.avg_cost) if leg.avg_cost is not None else fut_ltp
-    resolved = {
-        "kind":        "fut",
-        "qty":         qty,
-        "entry_price": fut_entry,
-        "scale_ratio": scale_ratio,
-    }
-    fut_g = {"delta": 1.0, "gamma": 0.0, "theta": 0.0, "vega": 0.0, "rho": 0.0}
-    detail = {
-        "symbol":      sym,
-        "opt_type":    "FUT",
-        "strike":      0.0,
-        "qty":         qty,
-        "avg_cost":    fut_entry,
-        "ltp":         fut_ltp,
-        "iv":          0.0,
-        "theoretical": fut_ltp,
-        "discrepancy": 0.0,
-        "greeks":      fut_g,
-        "ltp_source":  fut_src,
-        "iv_source":   "n/a",
-    }
-    return resolved, detail
-
-
-def _strategy_ltp_from_leg_or_quote(
-    leg,
-    sym: str,
-    quote_resp: dict,
-) -> tuple[Optional[float], str]:
-    """First two steps of the option LTP chain: operator override → broker quote.
-    Returns (ltp_val, ltp_source) where ltp_val may be None when both miss."""
-    if leg.ltp is not None and leg.ltp > 0:
-        return float(leg.ltp), "override"
-    q = quote_resp.get(option_quote_key(sym)) or {}
-    return _ltp_from_quote(q)
-
-
 def _strategy_ltp_apply_fallbacks(
     sym: str,
     ltp_val: Optional[float],
@@ -1730,68 +1169,6 @@ def _strategy_build_option_leg(
         "iv_source":   iv_source,
     }
     return resolved, detail, sig
-
-
-def _strategy_resolve_as_of_elapsed(as_of_days: float, current_dte_days: float) -> float:
-    """Convert a caller-supplied "days remaining" what-if value into the
-    `elapsed` fraction `_accumulate_leg_slice()` expects (0 = today's
-    full time-to-expiry, 1 = expiry/intrinsic).
-
-    `current_dte_days <= 0` means the basket is already at or past its
-    own near-leg expiry — there is no "days remaining" left to fit a
-    reprice to, so `elapsed` is forced to 1 (intrinsic), matching the
-    `eval_T<=0` branch's own at/past-expiry convention.
-
-    `as_of_days` is clamped to `[0, current_dte_days]` so a caller can't
-    request a negative days-remaining or more than the position's own
-    real current DTE. A non-finite input (NaN/±inf — not reachable via a
-    real JSON request, but defended anyway) also resolves to 1.0 rather
-    than propagating NaN through the curve.
-    """
-    if current_dte_days <= 0 or not math.isfinite(as_of_days):
-        return 1.0
-    clamped_days = min(max(float(as_of_days), 0.0), float(current_dte_days))
-    return 1.0 - clamped_days / float(current_dte_days)
-
-
-def _strategy_apply_as_of_days_override(
-    curve: list[dict],
-    resolved_legs: list[dict],
-    S: float,
-    span_pct_resolved: float,
-    pts: int,
-    as_of_days: float,
-    current_dte_days: float,
-) -> None:
-    """Overwrite `curve[i]["today_value"]` IN PLACE with a what-if reprice
-    at `as_of_days` days remaining to the basket's own near-leg expiry.
-
-    Reuses `_accumulate_leg_slice()` — the SAME elapsed-fraction machinery
-    `multileg_intermediate_curves()` already uses for its fixed-count
-    T-33%/T-67% slices — rather than a second, independently-derived
-    reprice path. `expiry_value`/`spot` are left completely untouched;
-    only `today_value` is replaced.
-
-    `S_grid` is rebuilt with the EXACT same `np.linspace(...)` call
-    `multileg_payoff_curve()` uses (same `S`, `span_pct_resolved`, `pts`)
-    rather than reconstructed from `curve[i]["spot"]`, which is already
-    rounded to 4dp and would otherwise drift the reprice away from the
-    true grid.
-    """
-    elapsed = _strategy_resolve_as_of_elapsed(as_of_days, current_dte_days)
-    S_grid = np.linspace(
-        S * (1.0 - span_pct_resolved), S * (1.0 + span_pct_resolved), pts,
-    )
-    total_cost = sum(
-        float(l.get("entry_price") or 0) * int(l.get("qty") or 0)
-        for l in resolved_legs
-    )
-    slice_arr = _accumulate_leg_slice(
-        resolved_legs, S_grid, elapsed, DEFAULT_RISK_FREE,
-    ) - total_cost
-    for _i, _pt in enumerate(curve):
-        if _i < len(slice_arr):
-            _pt["today_value"] = round(float(slice_arr[_i]), 2)
 
 
 def _strategy_compute_curves(
@@ -1971,41 +1348,6 @@ def _strategy_build_legs(
     return resolved_legs, leg_details, sigma_weight_num, sigma_weight_den
 
 
-def _strategy_option_expiry_set(
-    data: "StrategyRequest",
-    parsed_by_sym: dict,
-) -> tuple[set, str, date]:
-    """Return (option_expiries, shared_expiry_iso, shared_expiry).
-    Prefers min(option leg expiries); falls back to min of all expiries
-    when there are no option legs (futures-only basket)."""
-    all_expiries = {
-        _leg_expiry_iso(leg, parsed_by_sym.get(leg.symbol.upper().strip()))
-        for leg in data.legs
-    }
-    option_expiries = {
-        _leg_expiry_iso(leg, parsed_by_sym.get(leg.symbol.upper().strip()))
-        for leg in data.legs
-        if (p := parsed_by_sym.get(leg.symbol.upper().strip())) and p.get("kind") == "opt"
-    }
-    shared_expiry_iso = min(option_expiries) if option_expiries else min(all_expiries)
-    shared_expiry = date.fromisoformat(shared_expiry_iso)
-    return option_expiries, shared_expiry_iso, shared_expiry
-
-
-def _build_leg_details_list(leg_details: list) -> list:
-    """Convert leg_details dicts to LegDetail instances."""
-    return [
-        LegDetail(
-            symbol=l["symbol"], opt_type=l["opt_type"], strike=l["strike"],
-            qty=l["qty"], avg_cost=l["avg_cost"], ltp=l["ltp"], iv=l["iv"],
-            theoretical=l["theoretical"], discrepancy=l["discrepancy"],
-            greeks=OptionGreeks(**l["greeks"]),
-            ltp_source=l["ltp_source"], iv_source=l["iv_source"],
-        )
-        for l in leg_details
-    ]
-
-
 def _strategy_aggregate(
     data: "StrategyRequest",
     resolved_legs: list[dict],
@@ -2091,16 +1433,6 @@ def _strategy_aggregate(
 # ── chain_quotes helpers ──────────────────────────────────────────────
 
 
-def _best_depth_price(book: list) -> "float | None":
-    """Top-of-book price from a depth.buy / depth.sell list.
-    Returns None when every level is empty/zero."""
-    for level in (book or []):
-        p = level.get("price")
-        if p not in (None, 0, 0.0):
-            return float(p)
-    return None
-
-
 # ---------------------------------------------------------------------------
 # Chain-quotes sym-map cache — avoids re-scanning 156K instruments on every
 # poll tick.  TTL is intentionally short (3 s) so quote refreshes are cheap
@@ -2147,41 +1479,6 @@ def _chain_quotes_closed_cache_get(key: tuple) -> "Any | None":
     return None
 
 
-def _chain_quotes_build_sym_map(
-    inst_resp, und: str, exp: str
-) -> tuple[dict[float, dict[str, dict]], list[str]]:
-    """Build (strike_map, all_expiries) in one pass.
-
-    strike_map:   {strike: {"CE": {"sym": s, "ls": n, "e": exchange},
-                             "PE": {"sym": s, "ls": n, "e": exchange}}}
-    all_expiries: sorted list of all CE/PE expiry dates for this underlying.
-
-    When exp is empty the strike_map is empty (expiry-only mode — caller
-    skips the broker quote call entirely).
-    """
-    today_iso = date.today().isoformat()
-    sym_by_strike: dict[float, dict[str, dict]] = {}
-    expiry_set: set[str] = set()
-    for inst in inst_resp.items:
-        # Key by tradingsymbol prefix (strip digits onward) — mirrors frontend rootOf derivation.
-        inst_root = _re.sub(r'\d.*', '', inst.s)
-        if inst_root != und:
-            continue
-        if inst.t not in ("CE", "PE"):
-            continue
-        if inst.x and inst.x >= today_iso:
-            expiry_set.add(inst.x)
-        if not exp or inst.x != exp:
-            continue
-        if inst.k is None:
-            continue
-        sym_by_strike.setdefault(float(inst.k), {
-            "CE": {"sym": "", "ls": 1, "e": ""},
-            "PE": {"sym": "", "ls": 1, "e": ""},
-        })[inst.t] = {"sym": inst.s, "ls": int(inst.ls or 1), "e": inst.e or ""}
-    return sym_by_strike, sorted(expiry_set)
-
-
 async def _chain_quotes_sym_lookup(
     und: str, exp: str, inst_resp
 ) -> tuple[dict, list]:
@@ -2226,52 +1523,6 @@ async def _chain_quotes_sym_lookup(
     return sym_by_strike, all_expiries
 
 
-def _chain_quotes_build_rows(book_by_strike: dict) -> list:
-    """Build ChainQuoteRow list from book_by_strike dict."""
-    return [
-        ChainQuoteRow(
-            k=strike,
-            ce_bid=sides["CE"]["bid"],
-            ce_ask=sides["CE"]["ask"],
-            pe_bid=sides["PE"]["bid"],
-            pe_ask=sides["PE"]["ask"],
-            ce_sym=sides["CE"]["sym"] or None,
-            pe_sym=sides["PE"]["sym"] or None,
-            ce_ls=int(sides["CE"]["ls"]) if sides["CE"]["ls"] else None,
-            pe_ls=int(sides["PE"]["ls"]) if sides["PE"]["ls"] else None,
-            exchange=sides["CE"]["e"] or sides["PE"]["e"] or None,
-            ce_depth_available=sides["CE"].get("depth_available", False),
-            pe_depth_available=sides["PE"].get("depth_available", False),
-        )
-        for strike, sides in sorted(book_by_strike.items())
-    ]
-
-
-# Kite rejects quote() calls above 500 instruments; stay safely under.
-_CHAIN_QUOTES_MAX_KEYS_PER_CALL: int = 450
-
-
-async def _chain_quotes_quote_chunk(
-    broker, chunk: list[str], idx: int, und: str, exp: str
-) -> dict:
-    """One bounded quote() call; a failure degrades only this chunk."""
-    try:
-        return await asyncio.wait_for(
-            asyncio.to_thread(broker.quote, chunk),
-            timeout=12.0,
-        ) or {}
-    except asyncio.TimeoutError:
-        logger.warning(
-            "[chain-quotes] broker.quote timed out after 12s for chunk %d (%d keys)",
-            idx, len(chunk),
-        )
-    except Exception as e:
-        logger.warning(
-            f"chain-quotes quote() failed for {und}/{exp} chunk {idx} ({len(chunk)} keys): {e}"
-        )
-    return {}
-
-
 async def _chain_quotes_batch_quote(
     sym_by_strike: dict[float, dict[str, dict]],
     und: str,
@@ -2304,155 +1555,6 @@ async def _chain_quotes_batch_quote(
         for part in results:
             quote_resp.update(part)
     return quote_resp, key_meta
-
-
-# Staleness threshold for the last_price→bid/ask fallback (used only when
-# BOTH sides of the depth book are empty — see _chain_quotes_bid_ask_from_q).
-# Reuses the SAME value and SAME data shape (a Kite quote dict's own
-# `last_trade_time` field) as the established convention in
-# backend/shared/helpers/market_probe.py (`_STALE_THRESHOLD_MIN = 15`),
-# which already judges whether a Kite quote is "fresh enough to trust" for
-# a comparable purpose (deciding whether a bellwether's last trade proves
-# the market is actively trading right now). Not a newly-invented number.
-_CHAIN_QUOTES_LAST_PRICE_STALE_MIN: float = 15.0
-
-
-def _chain_quotes_last_trade_is_fresh(
-    q: dict, *, max_age_min: float = _CHAIN_QUOTES_LAST_PRICE_STALE_MIN
-) -> bool:
-    """True when `q['last_trade_time']` is within `max_age_min` minutes of
-    now (IST). A missing or unparseable `last_trade_time` is treated as
-    NOT fresh (fail closed) — an unknown timestamp must never justify
-    substituting `last_price` for a genuinely absent depth book.
-
-    Confirmed live-incident motivation: deep-ITM GOLD/GOLDM strikes were
-    found serving a `last_price` 10-11 hours stale, 600-1000 points away
-    from the real live book, because the old fallback ignored staleness
-    entirely."""
-    ltt = q.get("last_trade_time")
-    if ltt is None:
-        return False
-    if isinstance(ltt, str):
-        try:
-            ltt = datetime.fromisoformat(ltt)
-        except Exception:
-            return False
-    if not isinstance(ltt, datetime):
-        return False
-    if ltt.tzinfo is None:
-        ltt = ltt.replace(tzinfo=INDIAN_TIMEZONE)
-    cutoff = timestamp_indian() - timedelta(minutes=max_age_min)
-    return ltt >= cutoff
-
-
-def _chain_quotes_bid_ask_from_q(q: dict) -> tuple["float | None", "float | None", bool]:
-    """Return (bid, ask, depth_available) from a Kite quote dict.
-
-    depth_available is True only when BOTH bid and ask came from real
-    market-depth entries — the frontend/caller should treat False as
-    "not a real two-sided quote", regardless of which branch below
-    produced the values.
-
-    Two deliberately DIFFERENT rules, by live-incident design (confirmed
-    real-money risk — see CLAUDE.md "options chain bid/ask" incident):
-
-    1. One-sided depth gap (real price on one side, empty on the other):
-       the missing side is returned as None. It is NEVER fabricated from
-       last_price — a one-sided substitution (one real leg, one stale
-       guess) produces a nonsensical/misleading spread, which is worse
-       than honestly showing the missing side as absent.
-
-    2. BOTH sides empty: last_price is used for both sides ONLY when
-       last_price > 0 AND the quote's own last_trade_time is fresh
-       (see _chain_quotes_last_trade_is_fresh). A stale or missing
-       last_trade_time means a true no-quote: (None, None, False).
-    """
-    depth = q.get("depth") or {}
-    bid = _best_depth_price(depth.get("buy"))
-    ask = _best_depth_price(depth.get("sell"))
-    if bid is not None and ask is not None:
-        return bid, ask, True
-    if bid is not None or ask is not None:
-        # One real side + one genuinely empty side — never fabricate the
-        # missing side from last_price. Depth is not "available" either
-        # way, since this is not a real two-sided quote.
-        return bid, ask, False
-    # Both sides empty. last_price fallback only when fresh.
-    lp = float(q.get("last_price") or 0.0)
-    if lp > 0 and _chain_quotes_last_trade_is_fresh(q):
-        return lp, lp, False
-    return None, None, False
-
-
-def _chain_quotes_build_book(
-    sym_by_strike: dict[float, dict[str, dict]],
-    quote_resp: dict,
-    key_meta: dict[str, tuple[float, str]],
-) -> dict[float, dict[str, dict]]:
-    """Populate bid/ask per strike+side from the broker quote response.
-    Pre-seeds sym/ls/exchange from sym_by_strike so row construction
-    can read all fields from one dict."""
-    book_by_strike: dict[float, dict[str, dict]] = {}
-    for k, sides in sym_by_strike.items():
-        book_by_strike[k] = {
-            "CE": {"bid": None, "ask": None, "depth_available": False,
-                   "sym": sides["CE"]["sym"], "ls": sides["CE"]["ls"], "e": sides["CE"]["e"]},
-            "PE": {"bid": None, "ask": None, "depth_available": False,
-                   "sym": sides["PE"]["sym"], "ls": sides["PE"]["ls"], "e": sides["PE"]["e"]},
-        }
-    for qk, (strike, side) in key_meta.items():
-        q = quote_resp.get(qk) or {}
-        bid, ask, depth_available = _chain_quotes_bid_ask_from_q(q)
-        book_by_strike[strike][side]["bid"] = bid
-        book_by_strike[strike][side]["ask"] = ask
-        book_by_strike[strike][side]["depth_available"] = depth_available
-    return book_by_strike
-
-
-def _chain_quotes_resolve_exchanges(
-    sym_by_strike: dict[float, dict[str, dict]]
-) -> "list[str] | None":
-    """Resolve the real exchange(s) this chain's own contracts trade on,
-    so the off-market gate in `chain_quotes()` can be scoped to just this
-    chain's segment instead of "is ANY segment anywhere open" — confirmed
-    live regression fix: an NFO/BFO/CDS chain requested any evening after
-    15:30 IST (MCX still open until 23:30) or again 09:00-09:15 IST (MCX
-    open, NSE not yet open) was taking the LIVE broker-quote branch for an
-    exchange whose own session had already ended/not yet begun, because
-    the unscoped `_any_segment_open()` check only asks "is MCX or NSE open
-    right now", never "is THIS chain's own exchange open". NFO's depth is
-    empty by then and its `last_trade_time` fails the 15-minute freshness
-    check in `_chain_quotes_last_trade_is_fresh`, so every strike resolved
-    to `(None, None, False)` — a daily, multi-hour blank chain.
-
-    Returns None (meaning "check every configured segment", the exact
-    prior unscoped behaviour) in two cases:
-      - No exchange could be resolved at all (defensive; `sym_by_strike`
-        is non-empty by the time this is called, but an individual side's
-        `"e"` can still be blank for a strike with only one leg listed).
-      - None of the resolved exchanges is known to `exchange_clock`'s own
-        schedule rows. `exchange_clock._SEED_ROWS` currently models only
-        NSE/BSE/NFO/BFO/CDS (gate "NON-MCX") and MCX (gate "MCX") — it has
-        no row for BCD or NCO. Passing an exchange list
-        `exchange_clock.is_any_segment_open()` has never heard of makes it
-        return False on every row (empty intersection), i.e. "always
-        closed" — a NEW regression, worse than today's unscoped bug, for
-        exactly the two exchanges the schedule doesn't model. Falling back
-        to None preserves today's exact (unscoped) behaviour there, while
-        fixing it for every exchange the schedule DOES model.
-    """
-    from backend.api.helpers import exchange_clock
-
-    exchanges = sorted({
-        sides[side]["e"]
-        for sides in sym_by_strike.values()
-        for side in ("CE", "PE")
-        if sides[side].get("e")
-    })
-    if not exchanges:
-        return None
-    known = [e for e in exchanges if exchange_clock._exchange_to_gate(e) is not None]
-    return known or None
 
 
 async def _chain_quotes_snapshot_fallback(
@@ -2569,78 +1671,6 @@ async def _chain_quotes_closed_cache_miss_response(
     )
 
 
-async def _strategy_fetch_bulk_quote(
-    need_quote: dict,
-    _price_broker,
-) -> dict:
-    """Fire a bulk broker.quote() for all symbols in need_quote.
-    Returns an empty dict when need_quote is empty or the call fails."""
-    quote_resp: dict = {}
-    if need_quote:
-        try:
-            quote_resp = await asyncio.wait_for(
-                asyncio.to_thread(_price_broker.quote, list(need_quote.keys())),
-                timeout=10.0,
-            ) or {}
-        except asyncio.TimeoutError:
-            logger.warning("Strategy quote() timed out (10s)")
-        except Exception as e:
-            logger.warning(f"Strategy quote() failed: {e}")
-    return quote_resp
-
-
-async def _strategy_snapshot_quote_fallback(need_quote: dict) -> dict:
-    """Closed-hours `snapshot_fn` counterpart to `_strategy_fetch_bulk_quote`
-    — reads each needed leg's most recent frozen `daily_book.ltp` instead
-    of calling the live broker (P2-A, 2026-11-29 audit).
-
-    Returns the SAME shape `_price_broker.quote()` would (keyed by
-    `option_quote_key(sym)`, values shaped `{"last_price": None, "ohlc":
-    {"close": <frozen ltp>}}`), so it slots into the existing `_ltp_from_quote()`
-    LTP chain unchanged — it picks up the frozen value via its own `ohlc.close`
-    branch, never `last_price` (that branch is reserved for a genuinely LIVE
-    read, which this is not). A symbol with no daily_book row at all is
-    simply absent from the result — same as an empty `quote_resp` today —
-    so the existing avg_cost/estimated fallbacks in `_strategy_ltp_apply_fallbacks`
-    /`_strategy_build_futures_leg` still apply unchanged for it.
-
-    `kind IN ('positions', 'holdings')` because an F&O leg's own frozen
-    snapshot can be filed under either kind depending on account state;
-    `ltp > 0` excludes a genuinely null/zero capture (same guard every
-    other closed-hours daily_book reader in this codebase already uses).
-    One row per symbol — the latest `captured_at` — via `DISTINCT ON`.
-    """
-    symbols = list(need_quote.values())
-    if not symbols:
-        return {}
-    from sqlalchemy import text as _sa_text
-    from backend.api.database import async_session
-
-    out: dict = {}
-    try:
-        async with async_session() as session:
-            result = await session.execute(
-                _sa_text(
-                    "SELECT DISTINCT ON (symbol) symbol, ltp "
-                    "FROM daily_book "
-                    "WHERE symbol = ANY(:syms) AND kind IN ('positions', 'holdings') "
-                    "AND ltp IS NOT NULL AND ltp > 0 "
-                    "ORDER BY symbol, captured_at DESC"
-                ),
-                {"syms": symbols},
-            )
-            rows = result.all()
-    except Exception as e:
-        logger.warning(f"Strategy snapshot-quote fallback failed: {e}")
-        return {}
-    by_sym = {r[0]: float(r[1]) for r in rows}
-    for quote_key, sym in need_quote.items():
-        ltp = by_sym.get(sym)
-        if ltp is not None:
-            out[quote_key] = {"last_price": None, "ohlc": {"close": ltp}}
-    return out
-
-
 async def _strategy_fetch_quote_gated(
     need_quote: dict,
     _price_broker,
@@ -2706,15 +1736,6 @@ async def _strategy_resolve_spot_impl(
     return S, _spot_src, spot_prev_close, _spot_anchor
 
 
-def _chain_snapshot_parse_expiry(exp: str) -> date:
-    """Parse exp as an ISO date string. Raises HTTPException(400) on bad format."""
-    try:
-        return date.fromisoformat(exp)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400,
-                            detail=f"expiry must be ISO format YYYY-MM-DD, got {exp!r}")
-
-
 async def _chain_snapshot_resolve_spot(
     und: str, expiry_d: "Optional[date]"
 ) -> tuple[float, str, "Optional[float]"]:
@@ -2733,29 +1754,6 @@ async def _chain_snapshot_resolve_spot(
         raise HTTPException(status_code=502,
                             detail=f"resolved spot is non-positive: {spot}")
     return spot, src, prev
-
-
-def _analytics_validate_request(mode: str, request: Any, symbol: str) -> str:
-    """Validate mode, demo guard, and symbol for the /analytics endpoint.
-    Returns the uppercased+stripped symbol on success; raises HTTPException
-    for invalid mode (400), demo+live (403), missing symbol (400), or
-    non-option symbol (400)."""
-    if mode not in _VALID_MODES:
-        raise HTTPException(status_code=400,
-                            detail=f"mode must be one of {_VALID_MODES}")
-    if getattr(request.state, "is_demo", False) and mode == "live":
-        raise HTTPException(status_code=403, detail="Demo: read-only.")
-    if not symbol:
-        raise HTTPException(status_code=400, detail="symbol is required")
-    sym = symbol.upper().strip()
-    parsed = parse_tradingsymbol(sym)
-    if not parsed or parsed.get("kind") != "opt":
-        raise HTTPException(
-            status_code=400,
-            detail=f"'{sym}' isn't a recognised option contract. "
-                   f"Futures and equities aren't supported by this endpoint."
-        )
-    return sym
 
 
 def _analytics_compute_metrics(
