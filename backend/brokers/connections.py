@@ -19,44 +19,12 @@ import requests
 from requests.adapters import HTTPAdapter
 from kiteconnect import KiteConnect
 
-# IPv4 vs IPv6 — the server's outbound IPv6 routing works for Kite
-# (api.kite.trade supports v6 and accounts are whitelisted on
-# per-IP-address IPv6s) but hangs for other hosts (Gemini, Google
-# publisher feeds). We want IPv4 by default everywhere AND IPv6
-# specifically for the per-account-bound Kite calls.
-#
-# Earlier code achieved this by toggling the module-global
-# `urllib3.util.connection.HAS_IPV6` flag from `_IPv6SourceAdapter.
-# send()` — set True at entry, reset to False at exit. That was
-# RACY: if two threads called Kite (or Kite + Gemini) concurrently,
-# Thread A's True-set leaked into Thread B's connection
-# establishment, mid-flight resets corrupted family selection, and
-# the IPv6-source-bound call could end up using the server's
-# default IPv4 source. Kite then sees an unwhitelisted IP and
-# returns "Insufficient permission for that call" — the exact bug
-# the user reported.
-#
-# New design: keep HAS_IPV6=False globally (default IPv4 only),
-# patch `allowed_gai_family` to consult a ContextVar instead. Each
-# IPv6-source adapter sets the ContextVar before super().send() and
-# resets after. ContextVar scope is per-task / per-thread, so
-# overlapping calls can't trip on each other's overrides. urllib3's
-# socket creation reads the patched function, which returns
-# AF_UNSPEC when the override is set and AF_INET otherwise.
-_IPV6_FAMILY_OVERRIDE: contextvars.ContextVar[bool] = (
-    contextvars.ContextVar('ramboq_ipv6_family_override', default=False)
+from backend.brokers.connections_ipv6 import (  # noqa: F401  re-export (facade split)
+    _IPV6_FAMILY_OVERRIDE,
+    _ramboq_allowed_gai_family,
+    _IPv6SourceAdapter,
 )
 
-urllib3.util.connection.HAS_IPV6 = False
-
-def _ramboq_allowed_gai_family():
-    # When an IPv6-source adapter is mid-request in this context, return
-    # AF_UNSPEC so urllib3 honours the IPv6 source_address binding.
-    # Otherwise force AF_INET — protects unrelated outbound calls.
-    if _IPV6_FAMILY_OVERRIDE.get():
-        return socket.AF_UNSPEC
-    return socket.AF_INET
-urllib3.util.connection.allowed_gai_family = _ramboq_allowed_gai_family
 
 from backend.brokers.errors import BrokerLoginError, BrokerNetworkError, KiteLoginCoolingOff
 from backend.brokers.adapters._adapter_common import flock_poll
@@ -123,16 +91,11 @@ else:
 _LOCK_DIR = "/tmp/ramboq_locks"
 _LOCK_TIMEOUT_S = 30.0
 _LOCK_POLL_S = 0.5
+from backend.brokers.connections_helpers import (  # noqa: F401  re-export (facade split)
+    _safe_lock_name,
+    _extract_http_error_message,
+)
 
-
-def _safe_lock_name(account: str) -> str:
-    """Sanitize account name for use as a filename component.
-
-    DhanConnection._cache_key() returns "dhan:DH6847" — the colon is
-    not valid in a filename path on some filesystems (and is confusing
-    on Linux). Replace colons and slashes so the lock path is portable.
-    """
-    return account.replace(":", "_").replace("/", "_")
 
 
 @contextlib.contextmanager
@@ -179,35 +142,6 @@ def _cross_process_login_lock(account: str):
             fp.close()
 
 
-class _IPv6SourceAdapter(HTTPAdapter):
-    """Force IPv6 with a specific source address for KiteConnect API calls.
-    Used when an account needs a different IP than the server's default IPv4.
-    Only applied to KiteConnect.reqsession (api.kite.trade), never to login.
-
-    The IPv6 family selection is request-scoped via the
-    `_IPV6_FAMILY_OVERRIDE` ContextVar — set at the start of send()
-    and reset on exit. ContextVars are per-task/per-thread so two
-    accounts calling Kite concurrently can't race each other or
-    leak the override into an unrelated Gemini / Google call.
-    """
-    def __init__(self, source_ip, **kwargs):
-        self._source_ip = source_ip
-        super().__init__(**kwargs)
-
-    def init_poolmanager(self, *args, **kwargs):
-        kwargs['source_address'] = (self._source_ip, 0)
-        super().init_poolmanager(*args, **kwargs)
-
-    def send(self, request, *args, **kwargs):
-        # Set the IPv6-family override for this request's scope.
-        # `_ramboq_allowed_gai_family` (installed at import time) reads
-        # this ContextVar and returns AF_UNSPEC for the duration of
-        # the request so urllib3 honours the IPv6 source_address.
-        token = _IPV6_FAMILY_OVERRIDE.set(True)
-        try:
-            return super().send(request, *args, **kwargs)
-        finally:
-            _IPV6_FAMILY_OVERRIDE.reset(token)
 
 
 # ── Groww source-IP binding ────────────────────────────────────────
@@ -340,42 +274,6 @@ logger = get_logger(__name__)
 _DISPATCH_LOGGER = get_logger("backend.api.algo.events")
 
 
-def _extract_http_error_message(e: Exception) -> str:
-    """Pull the real actionable error text out of an HTTP/SDK exception.
-
-    `response.raise_for_status()` raises `requests.exceptions.HTTPError`,
-    whose default `str()` is just e.g. "400 Client Error: Bad Request for
-    url: ...". Zerodha's actual response body carries the useful detail —
-    e.g. `{"status":"error","message":"Invalid CAPTCHA values.",
-    "data":{"captcha":true},"error_type":"InputException"}` — but nothing
-    in this file read it before this fix (F2, 2026-11-20 incident:
-    account ZG0790 was blocked by a Zerodha CAPTCHA challenge for ~8.5h
-    and every log line/event just said "400 Bad Request", with no
-    indication of WHY).
-
-    Resolution order:
-      1. `e.response.json()["message"]` — the real Zerodha error body.
-      2. `e.response.text[:200]` — raw body when it isn't JSON or has no
-         "message" key (still more useful than a bare status line).
-      3. `str(e)[:200]` — the exception's own string when there's no
-         `.response` at all (e.g. a network-level error, or an exception
-         raised directly by the Kite SDK with no HTTP response object).
-    """
-    response = getattr(e, "response", None)
-    if response is not None:
-        try:
-            body = response.json()
-            if isinstance(body, dict) and body.get("message"):
-                return str(body["message"])[:200]
-        except Exception:
-            pass
-        try:
-            text = response.text
-            if text:
-                return text[:200]
-        except Exception:
-            pass
-    return str(e)[:200]
 
 
 # File-system lock around the shared token cache file. The
