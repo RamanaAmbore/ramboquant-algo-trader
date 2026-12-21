@@ -1971,7 +1971,8 @@
         <!-- Inner solid stroke — thinner + lower alpha so the
              spot line reads as a quieter reference. -->
         <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
-              stroke="var(--algo-cyan)" stroke-width="1.25" stroke-opacity="0.65"/>
+              stroke="var(--algo-cyan)" stroke-width="1.25" stroke-opacity="0.65"
+              pointer-events="none"/>
       {/if}
 
       <!-- Y-axis labels — left-edge, horizontal. One label per yTicks
@@ -3308,7 +3309,7 @@
   /* Pill click targets (see markup comment). */
   .payoff-pill-hit {
     position: absolute;
-    z-index: var(--z-raised);
+    z-index: var(--z-raised, 20);
     height: 26px;
     transform: translate(-50%, -50%);
     background: transparent;
