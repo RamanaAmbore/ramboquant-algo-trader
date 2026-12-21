@@ -13,7 +13,7 @@
     "backend/api/algo/daily_snapshot.py": 2288,
     "backend/api/algo/derivatives.py": 2019,
     "backend/api/algo/entry_baseline_reconcile.py": 1133,
-    "backend/api/algo/event_agents.py": 2985,
+    "backend/api/algo/event_agents.py": 2122,
     "backend/api/algo/events.py": 934,
     "backend/api/algo/expiry.py": 1764,
     "backend/api/algo/expiry_freeze.py": 567,
