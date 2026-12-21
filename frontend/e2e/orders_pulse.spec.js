@@ -19,11 +19,12 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin }  from './fixtures/auth.js';
 import { mockDrafts, futSymbol } from './fixtures/draftsMock.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockInstrumentMasterB, mockPositionRowsB, mockMarketStatusB } from './fixtures/groupB_env.js';
 
 const TIMEOUT = 45_000;
 const ACCT = 'ZG0790';
 const SYM = futSymbol('NIFTY');
-const POSITIONS_RE = /\/api\/positions\/(\?.*)?$/;
 
 const ROW = {
   tradingsymbol: SYM, symbol: SYM, exchange: 'NFO',
@@ -34,45 +35,12 @@ const ROW = {
 };
 
 async function mockBook(page) {
-  await page.route(POSITIONS_RE, async (route) => {
-    if (route.request().method() !== 'GET') { await route.continue(); return; }
-    let body = { rows: [] };
-    try { body = { ...(await (await route.fetch()).json()) }; } catch (_) { /* envelope below */ }
-    body.rows = [ROW];
-    body.summary = [];
-    body.stale_accounts = [];
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  // Depth: the Submit button stays disabled until the strike's bid/ask loads.
-  await page.route(/\/api\/quote\/?\?/, (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({
-      ltp: 25100, bid: 25099.5, ask: 25100.5, tick_size: 0.05,
-      depth_buy:  [{ price: 25099.5, quantity: 75, orders: 1 }],
-      depth_sell: [{ price: 25100.5, quantity: 75, orders: 1 }],
-      ohlc: { close: 25000 },
-    }),
-  }));
-  // The ticket refuses to submit while the engine is `idle` ("pick PAPER /
-  // SIM / REPLAY") — dev's real mode is whatever another session last set,
-  // so pin it for this page only (GET mock; never mutates the shared backend).
-  await page.route('**/api/admin/execution/mode', async (route) => {
-    if (route.request().method() !== 'GET') { await route.continue(); return; }
-    let body = {};
-    try { body = { ...(await (await route.fetch()).json()) }; } catch (_) { /* envelope below */ }
-    body.mode = 'paper';
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-  // One routable account => the ticket auto-seeds it (no default_account on
-  // dev, so with the real 5-account list "Pick an account" would block Submit).
-  await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ accounts: [{ account_id: ACCT, display: ACCT, country: 'IN' }], default_account: ACCT, default_symbol: '' }),
-  }));
-  await page.route('**/api/orders/preflight*', (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ ok: true, blockers: [], warnings: [] }),
-  }));
+  await mockMarketStatusB(page, { nse_open: true, mcx_open: true });
+  await mockInstrumentMasterB(page);
+  await mockPositionRowsB(page, [ROW]);
+  // Ticket env: one routable account (auto-seeded), live-looking depth so Submit
+  // enables, preflight green, execution mode pinned to paper (GET-only mocks).
+  await mockTicketEnv(page);
 }
 
 async function openTicketFromRow(page) {

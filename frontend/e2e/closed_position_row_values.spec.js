@@ -11,6 +11,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
 
 const TIMEOUT = 20_000;
 const MARKET_OPEN = { nse_open: true, mcx_open: true, any_open: true, is_holiday: false };
@@ -55,6 +56,11 @@ const CASES = [
 ];
 
 async function install(page, rows) {
+  // Instrument master: the MCX GOLD contracts in the closed rows, so lot size
+  // resolves (qty_net / lots are derived from it) instead of an empty envelope.
+  await mockInstrumentMasterB(page, ['GOLD26DEC126000PE', 'GOLD26DEC127000CE', 'GOLD26DEC125000PE', 'GOLD26DEC128000PE'].map((s) => ({
+    s, e: 'MCX', t: s.endsWith('CE') ? 'CE' : 'PE', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-31', k: Number(s.match(/(\d+)(CE|PE)$/)[1]),
+  })));
   await page.route(/\/api\/market\/status\/?(\?.*)?$/, (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(MARKET_OPEN) }));
   await page.route(/\/api\/quote\/batch\/?(\?.*)?$/, (r) =>
@@ -86,7 +92,7 @@ test.describe('closed position rows on the Pulse Positions grid', () => {
         for (let i = 0; i < 30 && !(await loc.count()); i += 1) {
           await grid.locator('.ag-body-horizontal-scroll-viewport').first()
             .evaluate((el, n) => { el.scrollLeft = n * 250; }, i);
-          await page.waitForTimeout(120);
+          await loc.waitFor({ state: 'attached', timeout: 1_000 }).catch(() => {});
         }
         await expect(loc).toBeVisible({ timeout: TIMEOUT });
         return num(await loc.textContent());

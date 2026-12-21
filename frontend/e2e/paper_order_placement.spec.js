@@ -30,47 +30,10 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatusB, mockPositionRowsB } from './fixtures/groupB_env.js';
 
 // API-cached auth (rate-limit safe).
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedAuth = null;
-
-async function authOnce(page) {
-  if (!_cachedAuth) {
-    // Allow a pre-acquired token to be injected via env var to avoid
-    // hitting the prod login rate-limit when running multiple times in
-    // quick succession (e.g. re-runs, CI retries).
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
-}
-
-// Pick a sensible NIFTY option symbol to place. Asks the instruments
-// endpoint for current NIFTY CE options, picks the lowest-premium one
-// to minimise margin impact (PAPER doesn't really use margin, but
-// keeping it deterministic is nice).
 async function pickNiftyOption(page) {
   // /api/instruments returns the full instrument dump with abbreviated
   // field names: s=tradingsymbol, e=exchange, t=type (CE/PE/FUT/EQ),
@@ -121,7 +84,9 @@ test.setTimeout(120_000);
 test.describe('Paper order placement', () => {
 
   test('1: /admin/derivatives chain page mounts with ticket affordances', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
+    await mockMarketStatusB(page, { nse_open: true, mcx_open: true });
+    await mockPositionRowsB(page, []);
     await page.goto('/admin/derivatives');
     await page.waitForLoadState('domcontentloaded');
 
@@ -137,7 +102,7 @@ test.describe('Paper order placement', () => {
   });
 
   test('2: POST /api/orders/ticket mode=paper → AlgoOrder(mode=paper) row appears', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
 
     // Pick an option to place. Skip the test cleanly if the
     // instruments endpoint returns nothing (off-hours / instruments

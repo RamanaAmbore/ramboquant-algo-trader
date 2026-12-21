@@ -21,6 +21,8 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatusB, mockPositionRowsB } from './fixtures/groupB_env.js';
 
 // Restrict to desktop so narrow-viewport column virtualisation does not hide
 // columns and so the auth rate-limit is not triggered by mobile siblings.
@@ -29,28 +31,6 @@ test.use({ viewport: { width: 1440, height: 900 } });
 // Single login for the whole describe block.
 test.describe.configure({ mode: 'serial' });
 
-// Shared token injected once in beforeAll, reused by every test.
-let sharedToken = null;
-
-/**
- * Direct API login — avoids driving the /signin form 5× and saturating the
- * 5-req/min rate limit. Falls back to 'rambo' if 'ambore' is not present.
- */
-async function acquireToken(request) {
-  const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-  const PASS = process.env.PLAYWRIGHT_PASS   || 'admin1234';
-  for (const user of ['ambore', 'rambo']) {
-    const r = await request.post(`${BASE}/api/auth/login`, {
-      data: { username: user, password: PASS },
-    });
-    if (r.ok()) {
-      const body = await r.json();
-      return body.access_token ?? null;
-    }
-  }
-  return null;
-}
-
 test.describe('/pulse — column order: Chg % before Close', () => {
 
   // Skip entirely on mobile projects — the viewport skip guard inside each
@@ -58,19 +38,12 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   // burn rate-limit tokens unnecessarily.
   test.skip(({ isMobile }) => isMobile, 'Desktop-only spec');
 
-  test.beforeAll(async ({ request }) => {
-    sharedToken = await acquireToken(request);
-    if (!sharedToken) throw new Error('pulse_column_order: could not acquire auth token in beforeAll');
-  });
-
-  /** Navigate to /pulse with the shared token injected into sessionStorage. */
+  /** Navigate to /pulse as the mocked admin session (no live login, no live book). */
   async function gotoWithAuth(page) {
-    const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-    await page.context().addInitScript((tok) => {
-      sessionStorage.setItem('ramboq_token', tok);
-    }, sharedToken);
-    await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${sharedToken}` });
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await loginAsAdmin(page);
+    await mockMarketStatusB(page, { nse_open: true, mcx_open: true });
+    await mockPositionRowsB(page, []);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   }
 
   // ── 1. SSOT: Chg % before Close in all bucket grids ─────────────────────────

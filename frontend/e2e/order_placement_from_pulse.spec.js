@@ -23,38 +23,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedAuth = null;
-
-async function authOnce(page) {
-  if (!_cachedAuth) {
-    const envToken = process.env.PLAYWRIGHT_AUTH_TOKEN;
-    let tok = envToken || null;
-    if (!tok) {
-      for (const delay of [0, 20000, 65000]) {
-        if (delay) await new Promise((r) => setTimeout(r, delay));
-        const resp = await page.request.post('/api/auth/login', {
-          data: { username: _AUTH_USER, password: _AUTH_PASS },
-        });
-        if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-        if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login ${resp.status()}`);
-      }
-    }
-    if (!tok) throw new Error('authOnce: login rate-limited');
-    _cachedAuth = { token: tok, user_id: _AUTH_USER };
-  }
-  const { token, user_id } = _cachedAuth;
-  await page.goto('/');
-  await page.evaluate(({ tok, usr }) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: usr, username: usr, role: 'admin', display_name: usr,
-    }));
-  }, { tok: token, usr: user_id });
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${token}` });
-}
-
 // Pick a NIFTY CE option to place. Reads /api/instruments which
 // returns {items:[{s, e, t, ls, u, …}]} with abbreviated fields.
 async function pickNiftyOption(page) {
@@ -78,7 +46,7 @@ test.setTimeout(120_000);
 test.describe('Order placement from /pulse', () => {
 
   test('1: /pulse page mounts with MarketPulse grid', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
     await page.goto('/pulse');
     await page.waitForLoadState('domcontentloaded');
 
@@ -148,7 +116,7 @@ test.describe('Order placement from /pulse', () => {
   });
 
   test('2b: an admin session is refused by the real backend with the place_order capability error (no order is created)', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
     const r = await page.request.post('/api/orders/ticket', {
       data: {
         mode: 'paper', side: 'BUY', tradingsymbol: 'RELIANCE', exchange: 'NSE',
