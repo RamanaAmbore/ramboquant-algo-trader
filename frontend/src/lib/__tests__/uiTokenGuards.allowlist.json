@@ -16,6 +16,39 @@
       "borderRadius": 4,
       "boxShadow": 2
     },
+    "../AlgoShellBrokerChip.svelte": {
+      "rgba": 3,
+      "borderRadius": 2
+    },
+    "../AlgoShellCurrencyChip.svelte": {
+      "borderRadius": 1
+    },
+    "../AlgoShellDemoBanner.svelte": {
+      "rgba": 4,
+      "fontSize": 1
+    },
+    "../AlgoShellFooter.svelte": {
+      "rgba": 2
+    },
+    "../AlgoShellModeChip.svelte": {
+      "hex": 2,
+      "rgba": 4,
+      "borderRadius": 3,
+      "boxShadow": 2
+    },
+    "../AlgoShellPersistChip.svelte": {
+      "borderRadius": 1
+    },
+    "../AlgoShellStatusDrawer.svelte": {
+      "hex": 1,
+      "rgba": 2,
+      "borderRadius": 1,
+      "boxShadow": 1
+    },
+    "../AlgoShellUserPill.svelte": {
+      "rgba": 2,
+      "borderRadius": 1
+    },
     "../AlgoTimestamp.svelte": {
       "hex": 3
     },
@@ -400,11 +433,9 @@
       "fontSize": 1
     },
     "routes/(algo)/+layout.svelte": {
-      "hex": 19,
-      "rgba": 43,
-      "borderRadius": 12,
-      "boxShadow": 8,
-      "fontSize": 1
+      "hex": 10,
+      "rgba": 12,
+      "boxShadow": 2
     },
     "routes/(algo)/activity/+page.svelte": {
       "rgba": 1,

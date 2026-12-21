@@ -575,7 +575,7 @@
     "frontend/src/lib/order/OrderDepth.svelte": 920,
     "frontend/src/lib/order/OrderTicket.svelte": 4642,
     "frontend/src/lib/order/OrderTimelineDrawer.svelte": 455,
-    "frontend/src/routes/(algo)/+layout.svelte": 3495,
+    "frontend/src/routes/(algo)/+layout.svelte": 2243,
     "frontend/src/routes/(algo)/admin/+page.svelte": 1530,
     "frontend/src/routes/(algo)/admin/audit/+page.svelte": 603,
     "frontend/src/routes/(algo)/admin/brokers/+page.svelte": 1323,
