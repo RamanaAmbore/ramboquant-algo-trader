@@ -89,7 +89,7 @@ describe('summary rows', () => {
       summary: [{ account: 'ZG1' }, { account: 'TOTAL' }, { account: '' }],
       filterActive: false,
       includesAcct: () => true,
-      dayPnlByAccount: { ZG1: 100 },
+      positionsDayPnlStore: { byAccount: { ZG1: 100 } },
       portfolioAggregates: { prevMvByAccount: { ZG1: 1000 }, livePositionsPnl: 7, livePositionsPnlByAccount: { ZG1: 3 } },
     };
     const rows = buildPositionsSummaryRows(args);

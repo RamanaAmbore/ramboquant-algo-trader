@@ -161,10 +161,10 @@ export function topMoverRows(mainRows, direction, tab, topN) {
  * portfolio store maps (UPPERCASE account keys); TOTAL is dropped when a
  * filter is active.
  * @param {{summary:any[], filterActive:boolean, includesAcct:(a:any)=>boolean,
- *   dayPnlByAccount:Record<string,number>, portfolioAggregates:any}} a
+ *   positionsDayPnlStore:any, portfolioAggregates:any}} a
  */
 export function buildPositionsSummaryRows(a) {
-  const { portfolioAggregates } = a;
+  const { portfolioAggregates, positionsDayPnlStore } = a;
   return a.summary
     .filter(r => {
       if (!r?.account) return false;
@@ -173,7 +173,7 @@ export function buildPositionsSummaryRows(a) {
     })
     .map(r => {
       const acctKey = String(r.account).toUpperCase();
-      const day_pnl = a.dayPnlByAccount[acctKey] ?? 0;
+      const day_pnl = positionsDayPnlStore.byAccount[acctKey] ?? 0;
       const day_prev_val = portfolioAggregates.prevMvByAccount?.[acctKey] ?? 0;
       const pnl = r.account === 'TOTAL'
         ? (portfolioAggregates.livePositionsPnl ?? 0)

@@ -2368,7 +2368,7 @@
       summary: positionsSummary,
       filterActive,
       includesAcct: _includesPosAcct,
-      dayPnlByAccount: positionsDayPnlStore.byAccount,
+      positionsDayPnlStore,
       portfolioAggregates,
     });
   });

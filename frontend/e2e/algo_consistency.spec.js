@@ -499,6 +499,14 @@ test.describe('algo consistency — Phase 1 palette migration guard', () => {
           src += fs.readFileSync(path.join(path.dirname(abs), sib), 'utf-8');
         }
       }
+      // MarketPulse's non-live banner, draft/reset header buttons and strike
+      // picker moved (markup + scoped styles) into sibling components — count
+      // their --c-* usages with the page.
+      if (rel.endsWith('MarketPulse.svelte')) {
+        for (const sib of ['PulseNonLiveBanner.svelte', 'PulseDraftSelectionControls.svelte', 'PulseResetOverridesButton.svelte', 'PulseOptionPickerModal.svelte']) {
+          src += fs.readFileSync(path.join(path.dirname(abs), sib), 'utf-8');
+        }
+      }
       const matches = (src.match(/var\(--c-/g) || []).length;
       // Identify the floor entry by filename
       const key = rel.includes('dashboard')

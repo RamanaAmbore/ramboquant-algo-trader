@@ -48,7 +48,11 @@ test.describe('Static source checks — MarketPulse nested-modal zIndex wiring',
   });
 
   test('strike-picker ModalShell call site passes --z-modal-nested', () => {
-    expect(pulse).toMatch(/<ModalShell open=\{!!optionPickerUnderlying\}[^>]*zIndex="var\(--z-modal-nested\)"/);
+    // The strike-picker ModalShell moved into PulseOptionPickerModal.svelte
+    // (MarketPulse renders it with open={!!optionPickerUnderlying}).
+    const picker = readFile('src/lib/PulseOptionPickerModal.svelte');
+    expect(picker).toMatch(/<ModalShell \{open\} \{onClose\}[^>]*zIndex="var\(--z-modal-nested\)"/);
+    expect(pulse).toMatch(/<PulseOptionPickerModal[\s\S]{0,40}open=\{!!optionPickerUnderlying\}/);
   });
 });
 

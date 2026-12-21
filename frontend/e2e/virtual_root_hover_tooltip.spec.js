@@ -49,17 +49,22 @@ test('SSOT: symRenderer uses resolveVirtual for title computation (via _symCellC
   // helper, `_symCellClasses(row, main, applyOptTint)`, which symRenderer
   // now calls (destructuring `{ optClass, symTitle }`) — the resolve+title
   // logic still lives on this exact call path, just one function over.
-  const fnStart = src.indexOf('function symRenderer(');
+  // 2026-12-21: the symbol-cell HTML builder + helper moved (no behaviour
+  // change) from MarketPulse.svelte to data/pulseCellRenderers.js;
+  // MarketPulse keeps a thin `symRenderer` wrapper.
+  expect(src.indexOf('function symRenderer(')).toBeGreaterThan(0);
+  const msrc = readFileSync('src/lib/data/pulseCellRenderers.js', 'utf8');
+  const fnStart = msrc.indexOf('export function buildSymCellHtml(');
   expect(fnStart).toBeGreaterThan(0);
-  const fnEnd = src.indexOf('\n  }', fnStart + 1);
-  const fn = src.slice(fnStart, fnEnd + 4);
-  expect(fn).toContain('_symCellClasses(');
+  const fnEnd = msrc.indexOf('\n}', fnStart + 1);
+  const fn = msrc.slice(fnStart, fnEnd + 2);
+  expect(fn).toContain('symCellClasses(');
   expect(fn).toContain('symTitle');
 
-  const helperStart = src.indexOf('function _symCellClasses(');
+  const helperStart = msrc.indexOf('export function symCellClasses(');
   expect(helperStart).toBeGreaterThan(0);
-  const helperEnd = src.indexOf('\n  }', helperStart + 1);
-  const helperFn = src.slice(helperStart, helperEnd + 4);
+  const helperEnd = msrc.indexOf('\n}', helperStart + 1);
+  const helperFn = msrc.slice(helperStart, helperEnd + 2);
   expect(helperFn).toContain('resolveVirtual(');
   expect(helperFn).toContain('symTitle');
   expect(helperFn).toContain('title=');
