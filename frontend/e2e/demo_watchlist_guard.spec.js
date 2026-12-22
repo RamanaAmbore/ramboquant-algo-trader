@@ -1,255 +1,130 @@
 /**
- * Demo / anonymous watchlist guard — MarketPulse mutation controls.
+ * Demo / anonymous watchlist guard — MarketPulse mutation controls (mocked).
  *
- * Verifies that unauthenticated (demo) visitors cannot see or trigger
- * watchlist mutation controls, and that authenticated admins can.
- *
- * Five quality dimensions:
- *   1. SSOT   — isDemo derived from $authStore.user; no prop threading
- *   2. Perf   — /pulse DOMContentLoaded within 8 s for both sessions
- *   3. Stale  — no leftover mutation controls after anon visit
- *   4. Reuse  — loginAsAdmin fixture reused for authenticated path
- *   5. UX     — keyboard shortcut '/' also blocked for anon users
- *
- * Run against dev.ramboq.com:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   PLAYWRIGHT_USER=<user> PLAYWRIGHT_PASS=<pass> \
- *   cd frontend && npx playwright test e2e/demo_watchlist_guard \
- *     --project=chromium-desktop
- *
- * On dev branch, anonymous visitors are redirected to /signin (the
- * (algo) layout's isDemo never fires). This spec gates on the branch
- * and skips the anon-specific assertions when branch !== 'main',
- * but ALWAYS runs the authenticated-admin assertions so the controls
- * remain visible for real users.
+ * Anonymous (demo) visitors must not see or trigger watchlist mutation
+ * controls; authenticated admins must. The demo branch (paper-status
+ * branch=main) and the books are mocked so the spec runs on the gate.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv, PULSE_BOOK } from './fixtures/pulseEnv.js';
+import { mockWatchlistApi, PINNED_LIST } from './fixtures/watchlistMock.js';
 
 const TIMEOUT = 20_000;
 const PULSE_PATH = '/pulse';
 
-/**
- * Detect whether the server is running on the main (prod) branch.
- * On dev branches isDemo is always false — anon visitors go to /signin.
- *
- * @param {import('@playwright/test').Page} page
- * @returns {Promise<boolean>}
- */
-async function isMainBranch(page) {
-  try {
-    const r = await page.request.get('/api/charts/paper-status');
-    if (!r.ok()) return false;
-    const j = await r.json();
-    return j?.branch === 'main';
-  } catch (_) {
-    return false;
-  }
+/** Demo branch + masked book: the anonymous main-site view of /pulse. */
+async function mockDemoPulse(page) {
+  await mockPulseEnv(page, { rows: PULSE_BOOK.map((r) => ({ ...r, account: 'ZG####' })) });
+  // The global Pinned list (read-only for demo) carries one row to render.
+  await mockWatchlistApi(page, { lists: [{ ...PINNED_LIST, items: [{ tradingsymbol: 'RELIANCE', exchange: 'NSE' }] }] });
+  // Movers: winners and losers on both sides of zero.
+  const mover = (sym, i, pct) => ({ tradingsymbol: sym, exchange: 'NSE', last_price: 1000 + i * 50,
+    previous_close: 900 + i * 50, change_pct: pct, peak_pct: pct + 0.5, sticky: false });
+  const movers = [
+    mover('RELIANCE', 0, 3.2), mover('TCS', 1, 2.9), mover('HDFCBANK', 2, 2.5),
+    mover('INFY', 3, -2.1), mover('ITC', 4, -2.6), mover('SBIN', 5, -3.0),
+  ];
+  // Daily closes for the pinned grid's sparkline cells, one series per requested symbol.
+  await page.route(/\/api\/quotes\/sparkline/, (route) => {
+    let symbols = [];
+    try { symbols = JSON.parse(route.request().postData() || '{}').symbols || []; } catch { /* ignore */ }
+    const data = {};
+    for (const s of symbols) {
+      data[s.tradingsymbol] = Array.from({ length: 5 }, (_, i) => 1000 + i * 7 + (s.tradingsymbol.length % 3));
+    }
+    return route.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ data, refreshed_at: new Date().toISOString() }) });
+  });
+  await page.route('**/api/watchlist/movers', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ movers, threshold_pct: 1.5, session_date: new Date().toISOString().slice(0, 10), captured_at: null }),
+  }));
+  await page.route(/\/api\/charts\/paper-status/, (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json',
+      body: JSON.stringify({ branch: 'main', enabled: false, open_order_count: 0 }) }));
 }
 
-/**
- * Clear cookies + storage, navigate to /pulse anonymously, and wait for
- * the page to settle (grids may be empty on demo but page must paint).
- *
- * @param {import('@playwright/test').Page} page
- */
+/** Clear cookies + storage, then open /pulse anonymously. */
 async function visitPulseAnon(page) {
   await page.context().clearCookies();
   await page.evaluate(() => {
     try { localStorage.clear(); } catch {}
     try { sessionStorage.clear(); } catch {}
   }).catch(() => {});
-
-  const t0 = Date.now();
+  await mockDemoPulse(page);
   await page.goto(PULSE_PATH, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-
-  // 2. Perf — DOMContentLoaded within 8 s
-  expect(Date.now() - t0).toBeLessThan(8_000);
-
-  // Give Svelte reactive assignments (isDemo, grid paint) time to settle.
-  await page.waitForTimeout(2_000);
+  // Grids paint from the mocked book; wait for one row before asserting absence.
+  await expect(page.locator('.ag-row').first()).toBeAttached({ timeout: TIMEOUT });
 }
 
 // ── Anon / demo path ──────────────────────────────────────────────────────────
 
 test.describe('MarketPulse watchlist guard — anonymous demo visitor', () => {
   test('manage watchlist button (mp-add-btn) is NOT present for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch; anon goes to /signin on dev — skipping anon assertions');
-    }
-
     await visitPulseAnon(page);
-
-    // 3. Stale — button must be absent from the DOM entirely
-    const btn = page.locator('.mp-add-btn');
-    await expect(btn).toHaveCount(0);
+    await expect(page.locator('.mp-add-btn')).toHaveCount(0);
   });
 
   test("pressing '/' does NOT open the manage popup for anon user", async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon keyboard guard test');
-    }
-
     await visitPulseAnon(page);
-
-    // Press '/' — the shortcut is blocked for demo users
     await page.keyboard.press('/');
-    await page.waitForTimeout(300);
-
-    // 5. UX — the Manage-watchlists modal (.search-modal inside ModalShell) must NOT appear
-    const overlay = page.locator('.search-modal');
-    await expect(overlay).toHaveCount(0);
+    await expect(page.locator('.search-modal')).toHaveCount(0);
   });
 
   test('per-row × remove buttons (sym-remove) are absent for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon sym-remove test');
-    }
-
     await visitPulseAnon(page);
-
-    // 3. Stale — no × remove buttons should appear in the pinned/watchlist grids
-    const removeButtons = page.locator('.sym-remove');
-    await expect(removeButtons).toHaveCount(0);
+    await expect(page.locator('.sym-remove')).toHaveCount(0);
   });
 
   test('per-row reorder buttons (sym-move) are absent for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon sym-move test');
-    }
-
     await visitPulseAnon(page);
-
-    // Move buttons hidden by CSS on non-hover, but must be absent from DOM for anon
-    const moveBtns = page.locator('.sym-move');
-    await expect(moveBtns).toHaveCount(0);
+    await expect(page.locator('.sym-move')).toHaveCount(0);
   });
 
   test('pinned watchlist renders at least 1 row for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon pinned grid test');
-    }
-
     await visitPulseAnon(page);
-
-    // 5. UX — pinned watchlist grid must render at least 1 row.
-    // The grid container is .mp-bucket-pinwatch; rows are .ag-row within .ag-center-cols-container.
     const pinnedRows = page.locator('.mp-bucket-pinwatch .ag-center-cols-container .ag-row');
-    const count = await pinnedRows.count();
-
-    if (count === 0) {
-      test.skip(true, 'No rows in pinned watchlist — book may be empty on this demo instance');
-    }
-
-    expect(count).toBeGreaterThanOrEqual(1);
+    await expect(pinnedRows.first()).toBeAttached({ timeout: TIMEOUT });
+    expect(await pinnedRows.count()).toBeGreaterThanOrEqual(1);
   });
 
   test('Winners tab renders rows for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon Winners tab test');
-    }
-
     await visitPulseAnon(page);
-
-    // 5. UX — ensure the Winners bucket is rendered and has at least 1 row.
     await expect(page.locator('.mp-bucket-winners').first()).toBeVisible({ timeout: TIMEOUT });
-
     const winnersRows = page.locator('.mp-bucket-winners .ag-center-cols-container .ag-row');
-    const count = await winnersRows.count();
-
-    if (count === 0) {
-      test.skip(true, 'No rows in Winners mover grid — market closed or movers data empty');
-    }
-
-    expect(count).toBeGreaterThanOrEqual(1);
+    await expect(winnersRows.first()).toBeAttached({ timeout: TIMEOUT });
+    expect(await winnersRows.count()).toBeGreaterThanOrEqual(1);
   });
 
   test('Losers tab renders rows for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon Losers tab test');
-    }
-
     await visitPulseAnon(page);
-
-    // 5. UX — ensure the Losers bucket is rendered and has at least 1 row.
     await expect(page.locator('.mp-bucket-losers').first()).toBeVisible({ timeout: TIMEOUT });
-
     const losersRows = page.locator('.mp-bucket-losers .ag-center-cols-container .ag-row');
-    const count = await losersRows.count();
-
-    if (count === 0) {
-      test.skip(true, 'No rows in Losers mover grid — market closed or movers data empty');
-    }
-
-    expect(count).toBeGreaterThanOrEqual(1);
+    await expect(losersRows.first()).toBeAttached({ timeout: TIMEOUT });
+    expect(await losersRows.count()).toBeGreaterThanOrEqual(1);
   });
 
   test('sparkline SVGs present in pinned grid for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon sparkline test');
-    }
-
     await visitPulseAnon(page);
-
-    // 5. UX — sparklines (SVG elements) should render in the pinned watchlist.
-    // The sparkline cells use .spark-cell class and contain inline SVGs.
     const sparkSvgs = page.locator('.mp-bucket-pinwatch .spark-cell svg');
-    let count = 0;
-
-    try {
-      await sparkSvgs.first().waitFor({ state: 'attached', timeout: 8_000 });
-      count = await sparkSvgs.count();
-    } catch (_) {
-      test.skip(true, 'No sparkline SVGs rendered in pinned grid — data may not have loaded');
-    }
-
-    if (count === 0) {
-      test.skip(true, 'No sparkline SVGs found');
-    }
-
-    expect(count).toBeGreaterThan(0);
+    await expect(sparkSvgs.first()).toBeAttached({ timeout: TIMEOUT });
+    expect(await sparkSvgs.count()).toBeGreaterThan(0);
   });
 
   test('right-click context menu has no watchlist mutation items for anon user', async ({ page }) => {
-    const mainBranch = await isMainBranch(page);
-    if (!mainBranch) {
-      test.skip(true, 'Demo mode only fires on main branch — skipping anon context-menu test');
-    }
-
     await visitPulseAnon(page);
-
-    // Get the first row in the pinned watchlist (if any exist).
     const rows = page.locator('.mp-bucket-pinwatch .ag-center-cols-container .ag-row');
-    if ((await rows.count()) === 0) {
-      test.skip(true, 'No rows in pinned watchlist to right-click');
-    }
+    await expect(rows.first()).toBeAttached({ timeout: TIMEOUT });
+    await rows.first().click({ button: 'right' });
 
-    const firstRow = rows.first();
-
-    // Right-click to open the context menu.
-    await firstRow.click({ button: 'right' });
-    await page.waitForTimeout(300);
-
-    // ag-Grid context menus render in a floating div with role="menu" or class="ag-menu".
-    // We look for menu items that contain "Add to watchlist" or "Remove from watchlist".
+    // ag-Grid menus render as role="menu" / .ag-menu when they open; wait briefly for one.
+    await page.locator('[role="menu"], .ag-menu').first().waitFor({ state: 'attached', timeout: 1_500 }).catch(() => {});
     const menuItems = page.locator('[role="menuitem"], .ag-menu-option');
-    const allTexts = await menuItems.allTextContents();
-    const menuText = allTexts.join(' | ').toLowerCase();
-
-    // 3. Stale — these mutation controls must NOT appear for anon users.
+    const menuText = (await menuItems.allTextContents()).join(' | ').toLowerCase();
     expect(menuText).not.toContain('add to watchlist');
     expect(menuText).not.toContain('remove from watchlist');
-
-    // Close the menu
     await page.keyboard.press('Escape');
   });
 });
@@ -258,48 +133,27 @@ test.describe('MarketPulse watchlist guard — anonymous demo visitor', () => {
 
 test.describe('MarketPulse watchlist guard — authenticated admin', () => {
   test.beforeEach(async ({ page }) => {
-    // Log in via the real signin form, then navigate to /pulse.
     await loginAsAdmin(page);
-    const t0 = Date.now();
-    await page.goto(PULSE_PATH, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-    // 2. Perf — /pulse loads within 8 s for authenticated users too
-    expect(Date.now() - t0).toBeLessThan(8_000);
-    // Wait for grids and reactive state to settle
-    await page.waitForTimeout(2_000);
+    await mockPulseEnv(page);
   });
 
   test('manage watchlist button IS present for authenticated admin', async ({ page }) => {
-    // 5. UX — pencil button must be visible
-    const btn = page.locator('.mp-add-btn');
-    await expect(btn).toBeVisible({ timeout: TIMEOUT });
+    await page.goto(PULSE_PATH, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
+    await expect(page.locator('.mp-add-btn')).toBeVisible({ timeout: TIMEOUT });
   });
 
   test('clicking manage button opens the manage popup for authenticated admin', async ({ page }) => {
-    // Verify the button is present and that clicking it opens the popup.
-    // (The '/' keyboard shortcut opening the popup for admins is covered by
-    // the existing pulse_search_popup.spec.js; we focus here on the guard
-    // being correctly absent for logged-in users.)
+    await page.goto(PULSE_PATH, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
     const btn = page.locator('.mp-add-btn');
     await expect(btn).toBeVisible({ timeout: TIMEOUT });
-
     await btn.click();
-    await page.waitForTimeout(400);
-
-    // 5. UX — search-overlay must appear on click
-    // ModalShell now owns the overlay; the Manage-watchlists panel is .search-modal.
-    const overlay = page.locator('.search-modal').first();
-    await expect(overlay).toBeVisible({ timeout: TIMEOUT });
-
-    // Clean up
+    // ModalShell owns the overlay; the Manage-watchlists panel is .search-modal.
+    await expect(page.locator('.search-modal').first()).toBeVisible({ timeout: TIMEOUT });
     await page.keyboard.press('Escape');
   });
 
   test('at least one per-row × remove button exists in pinned/watchlist grids for admin', async ({ page }) => {
-    // Deterministic fixture: the real dev "Pinned" list is GLOBAL, and the
-    // renderer deliberately hides × on global rows for non-designated users
-    // (the backend would 403) — so what this guard needs is a user-owned
-    // (non-global) list with one item. Mock the three watchlist reads the
-    // Pulse grid uses, instead of depending on whatever the account holds.
+    // A user-owned (non-global) list with one item: the renderer hides × on global rows.
     const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     const now = '2026-12-15T10:00:00+00:00';
     await page.route(/\/api\/watchlist\/?$/, (route) => route.fulfill(json([
@@ -311,11 +165,9 @@ test.describe('MarketPulse watchlist guard — authenticated admin', () => {
     })));
     await page.route(/\/api\/watchlist\/9001\/quotes$/, (route) => route.fulfill(json({
       watchlist_id: 9001, refreshed_at: now,
-      items: [{ item_id: 5001, tradingsymbol: 'RELIANCE', quote_symbol: 'RELIANCE', exchange: 'NSE', ltp: 2950, bid: null, ask: null, open: 2900, high: 2960, low: 2890, close: 2930, change: 20, change_pct: 0.68, volume: 1000, stale: false }],
+      items: [{ item_id: 5001, tradingsymbol: 'RELIANCE', quote_symbol: 'RELIANCE', exchange: 'NSE', ltp: 2950, bid: null, ask: null, open: 2900, high: 2960, low: 2890, close: 2930, change: 20, change_pct: 0.69 }],
     })));
     await page.goto(PULSE_PATH, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-
-    // 5. UX — the user-owned list's row carries a × remove button
     await expect(page.locator('.sym-remove').first()).toBeAttached({ timeout: TIMEOUT });
     expect(await page.locator('.sym-remove').count()).toBeGreaterThan(0);
   });
