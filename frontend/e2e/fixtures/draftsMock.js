@@ -11,8 +11,7 @@
  * safely in the future relative to whenever this suite actually runs — a
  * hardcoded month/year goes stale and expires off the real instrument
  * master, silently dropping the mocked draft row (MarketPulse's row build
- * drops any draft whose symbol can't be resolved; see instrumentGate.js's
- * own docstring). +3 months gives margin against running near a month
+ * drops any draft whose symbol can't be resolved; see draftInstrumentItems). +3 months gives margin against running near a month
  * boundary, since the exact monthly-expiry date varies by root/exchange.
  * Deliberately +1 (near month), not further out: NSE/MCX only keep a
  * handful of months forward listed on the real instrument master at any

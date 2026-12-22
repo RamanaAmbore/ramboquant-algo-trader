@@ -27,7 +27,6 @@ import { mockTicketEnv } from './fixtures/ticketEnv.js';
 
 const NIFTY_SYM = futSymbol('NIFTY');
 const NIFTY_LEG_TXT = `${monthAbbr()}${yearSuffix()}`; // display form e.g. JAN27
-import { skipUnlessRendered } from './fixtures/instrumentGate.js';
 
 const NIFTY_DRAFT_ID = 9001;
 const NIFTY_ROWS = [{
@@ -80,7 +79,7 @@ test.describe('Draft close-action guard — clicking a draft opens promote, neve
     const cell = page.locator(
       `.ag-row[row-id^="${NIFTY_SYM}::draft::${NIFTY_DRAFT_ID}"] .ag-cell[col-id="tradingsymbol"]`,
     ).first();
-    await skipUnlessRendered(cell, 'draft symbol cell');
+    await expect(cell, 'draft symbol cell').toBeVisible({ timeout: 150_000 });
     await cell.click();
 
     const modal = page.locator('.oes-modal').first();
@@ -103,7 +102,7 @@ test.describe('Draft close-action guard — clicking a draft opens promote, neve
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const leg = page.locator('.cand-row.cand-draft', { hasText: NIFTY_LEG_TXT }).first();
-    await skipUnlessRendered(leg, `${NIFTY_LEG_TXT} draft leg`);
+    await expect(leg, `${NIFTY_LEG_TXT} draft leg`).toBeVisible({ timeout: 150_000 });
     await leg.getByText(NIFTY_LEG_TXT).first().click();
 
     const modal = page.locator('.oes-modal').first();
