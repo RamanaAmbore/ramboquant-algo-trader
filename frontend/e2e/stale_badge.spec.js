@@ -17,12 +17,15 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { GROUPC_FUNDS } from './fixtures/groupC_strictEnv.js';
 
 const BADGE = '[data-testid="stale-badge"]';
 
 async function boot(page, { marketOpen, failPositions }) {
   await loginAsAdmin(page);
   await mockPulseEnv(page, { marketOpen });
+  // funds is not in mockPulseEnv; unmocked it 500s on the dead proxy and the badge (correctly) blames funds.
+  await page.route('**/api/funds**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(GROUPC_FUNDS) }));
   if (failPositions) {
     await page.route('**/api/positions**', (route) => route.fulfill({ status: 503, contentType: 'application/json', body: '{"detail":"down"}' }));
   }
