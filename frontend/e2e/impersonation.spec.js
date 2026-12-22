@@ -97,7 +97,7 @@ test.describe('Impersonation — rambo-only checks', () => {
 
     await page.locator('table tbody tr, .user-row, .ag-row').first()
       .waitFor({ state: 'attached', timeout: TIMEOUT }).catch(() => {});
-    await page.waitForLoadState('networkidle').catch(() => {});
+    await page.waitForLoadState('domcontentloaded');
 
     const viewAsBtns = page.locator('button:has-text("View as"), a:has-text("View as"), [data-action="impersonate"]');
     const count = await viewAsBtns.count();
