@@ -39,11 +39,12 @@ test.describe('/admin/mcp Research page', () => {
     await expect(page.locator('.lab-main')).toBeVisible();
   });
 
-  test('Settings tab shows the mcp.json bootstrap snippet and the 11-tool table', async ({ page }) => {
+  test('Settings tab shows the mcp.json bootstrap snippet and the tool table', async ({ page }) => {
     await page.goto('/admin/mcp', { waitUntil: 'domcontentloaded' });
     await page.getByRole('tablist').getByRole('tab', { name: 'Settings', exact: true }).click();
 
-    await expect(page.locator('article.lab-card')).toHaveCount(4);
+    // Settings renders five lab-card articles: token mint, export, bootstrap, tool table, reference.
+    await expect(page.locator('article.lab-card')).toHaveCount(5);
 
     const codeTexts = await page.locator('.code-block').allInnerTexts();
     expect(codeTexts.length).toBeGreaterThanOrEqual(2);
@@ -52,6 +53,7 @@ test.describe('/admin/mcp Research page', () => {
     expect(joined).toMatch(/backend\.mcp\.kite_server/);
     expect(joined).toMatch(/RAMBOQ_TOKEN/);
 
-    await expect(page.locator('.tools-table tbody tr')).toHaveCount(11);
+    // The tool table lists the page's TOOLS constant (24 entries; the old count of 11 predates the expansion).
+    await expect(page.locator('.tools-table tbody tr')).toHaveCount(24);
   });
 });

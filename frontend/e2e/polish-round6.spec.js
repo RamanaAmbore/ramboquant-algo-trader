@@ -101,10 +101,19 @@ test.describe('Polish Round 6 — NavStrip, Activity, Grid, Charts', () => {
     expect(bgOdd, `odd (${bgOdd}) and even (${bgEven}) rows must alternate`).not.toBe(bgEven);
   });
 
-  // Test 7: Charts card fullscreen control.
-  test('Test 7: Charts card — fullscreen control is present in the card header', async ({ page }) => {
+  // Test 7: /charts is a full-viewport page by design (commit d77fc4d2e dropped
+  // the card chrome, so no per-card Fullscreen control exists here). Assert the
+  // current layout instead: the chart body fills the space below the header.
+  test('Test 7: Charts page — chart body fills the viewport below the header', async ({ page }) => {
     await page.goto('/charts', { waitUntil: 'domcontentloaded' });
-    const fullscreen = page.getByRole('button', { name: /Expand .* to fullscreen/ }).first();
-    await expect(fullscreen, 'Charts card must expose a fullscreen control').toBeVisible({ timeout: 20_000 });
+    const body = page.locator('.chart-body');
+    await expect(body, 'charts page must render its chart body').toBeVisible({ timeout: 20_000 });
+    const viewport = page.viewportSize();
+    const box = await body.boundingBox();
+    expect(box, 'chart body must have a bounding box').not.toBeNull();
+    expect(box.height, 'chart body must take most of the viewport height')
+      .toBeGreaterThan((viewport?.height ?? 0) * 0.5);
+    expect(await page.getByRole('button', { name: /Expand .* to fullscreen/ }).count(),
+      'charts page has no card Fullscreen control by design').toBe(0);
   });
 });

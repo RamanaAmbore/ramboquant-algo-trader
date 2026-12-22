@@ -49,15 +49,19 @@ test.describe('Polish Round 7 — controls, timestamps, activity, chase, tables,
 
   // Test 2: AlgoTimestamp format by viewport.
   test('Test 2: AlgoTimestamp — wide shows "current | refresh", narrow shows one stamp', async ({ page }) => {
-    await mockPulseEnv(page);
+    await mockPulseEnv(page, { marketOpen: true });
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const stamp = page.locator('.ats-root').first();
     await expect(stamp).toBeVisible({ timeout: 20_000 });
-    const text = (await stamp.textContent()) || '';
     const width = page.viewportSize()?.width ?? 0;
     if (width >= 900) {
-      expect(text, `wide stamp must show both times separated by |, got: ${text}`).toMatch(/\|/);
+      // The refresh half appears only after a completed refresh cycle (RefreshButton
+      // stamps lastRefreshAt on loading true->false while a segment is open).
+      await page.getByRole('button', { name: /^Refresh / }).first().click();
+      await expect.poll(async () => (await stamp.textContent()) || '',
+        { message: 'wide stamp must show both times separated by |' }).toMatch(/\|/);
     } else {
+      const text = (await stamp.textContent()) || '';
       expect(text, `narrow stamp must show one time at a time, got: ${text}`).not.toMatch(/\|/);
     }
   });
