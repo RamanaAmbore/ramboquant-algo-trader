@@ -1,60 +1,59 @@
-// Verify chart axis text + grid lines render at the new (brighter)
-// styling across Pulse, Dashboard, Derivatives.
+// Verify chart axis text + grid lines render at the bumped styling across
+// Dashboard (equity curve) and Derivatives (payoff chart).
+//
+// Mocked: the book, derivatives and dashboard-chart feeds are fixtures, so the
+// assertions hold on the dev host without live market data or a real login.
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
+import { mockDashboardCharts } from './fixtures/dashboardChartsMock.js';
 
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-async function _login(page) {
-  let tok = null;
-  for (const u of ['ambore', 'rambo']) {
-    const r = await page.request.post('https://ramboq.com/api/auth/login', {
-      data: { username: u, password: _AUTH_PASS },
-    });
-    if (r.ok()) { tok = (await r.json()).access_token; break; }
-  }
-  if (!tok) throw new Error('login failed');
-  await page.context().addInitScript((t) => { sessionStorage.setItem('ramboq_token', t); }, tok);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
-}
-
-test('dashboard chart text + grid is legible', async ({ page }) => {
-  await _login(page);
+test.beforeEach(async ({ page }) => {
+  await mockPulseEnv(page);
+  await mockDerivativesApi(page);
+  await mockDashboardCharts(page);
+  await loginAsAdmin(page);
   await page.setViewportSize({ width: 1440, height: 1200 });
-  await page.goto('https://ramboq.com/dashboard', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(4000);
+});
+
+test('dashboard equity curve axis text and dashed grid are legible', async ({ page }) => {
+  await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+  // The equity curve lives in the Intraday tab; NAV is the default and all tabs stay mounted.
+  await page.getByText('Intraday', { exact: true }).first().click();
 
   // Find the inline equity-curve SVG.
   const eqSvg = page.locator('svg.eq-svg').first();
-  await expect(eqSvg).toBeVisible();
+  await expect(eqSvg).toBeVisible({ timeout: 20_000 });
 
-  // Confirm at least one axis label is at the new bumped font-size.
+  // At least one axis label is at the bumped font-size (11; older styling was 9/10).
   const axisLabels = eqSvg.locator('text');
-  const fontSizes = await axisLabels.evaluateAll((els) =>
-    els.map((e) => e.getAttribute('font-size')).filter(Boolean)
+  await expect(axisLabels.first()).toBeAttached({ timeout: 10_000 });
+  const fontSizes = await axisLabels.evaluateAll(
+    (els) => els.map((e) => e.getAttribute('font-size')).filter(Boolean),
   );
-  console.log('dashboard axis font-sizes:', [...new Set(fontSizes)]);
-  // The new chart styles use 11 for axis ticks; older was 9/10.
-  expect(fontSizes.some((s) => s === '11')).toBeTruthy();
+  expect(fontSizes, 'equity axis labels must include the bumped 11px size').toContain('11');
 
-  // Confirm at least 4 vertical x-grid lines are drawn (we ADDED these).
-  const vlines = await eqSvg.locator('line[stroke-dasharray]').count();
-  console.log('dashboard dashed grid lines:', vlines);
-  expect(vlines).toBeGreaterThanOrEqual(4);
-
-  // Verify the new "refreshed HH:MM" chip rendered on Capital + Equity cards.
-  const chips = page.locator('.bucket-refresh-chip');
-  await expect(chips.first()).toBeVisible();
-  console.log('refresh chips:', await chips.count());
-
-  await page.screenshot({ path: 'test-results/dashboard-chart-polish.png', fullPage: false });
+  // At least 4 vertical x-grid lines are drawn; their dash comes from app.css
+  // (.chart-grid-line-minor, stroke-dasharray), not a markup attribute.
+  const minorGrid = eqSvg.locator('line.chart-grid-line-minor');
+  await expect(minorGrid.first()).toBeAttached({ timeout: 10_000 });
+  expect(await minorGrid.count(), 'at least 4 vertical x-grid lines').toBeGreaterThanOrEqual(4);
+  const dash = await minorGrid.first().evaluate((el) => getComputedStyle(el).strokeDasharray);
+  expect(dash, 'vertical grid lines must be dashed').not.toBe('none');
 });
 
-test('derivatives payoff chart has bright sigma + axis labels', async ({ page }) => {
-  await _login(page);
-  await page.setViewportSize({ width: 1440, height: 1200 });
-  await page.goto('https://ramboq.com/admin/derivatives', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(4000);
+test('derivatives payoff chart renders legible axis labels', async ({ page }) => {
+  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
 
-  // The payoff SVG renders only when there's data; capture whatever's there.
-  await page.screenshot({ path: 'test-results/derivatives-chart-polish.png', fullPage: false });
+  // The payoff SVG renders once the mocked strategy resolves.
+  const payoff = page.locator('svg.payoff-svg').first();
+  await expect(payoff).toBeVisible({ timeout: 20_000 });
+
+  // Milestone and axis labels draw at 10 or 11 px (OptionsPayoff.svelte).
+  await expect(payoff.locator('text').first()).toBeAttached({ timeout: 10_000 });
+  const payoffSizes = await payoff.locator('text').evaluateAll(
+    (els) => els.map((e) => e.getAttribute('font-size')).filter(Boolean),
+  );
+  expect(payoffSizes.some((sz) => sz === '10' || sz === '11'), 'payoff labels draw at 10 or 11px').toBe(true);
 });

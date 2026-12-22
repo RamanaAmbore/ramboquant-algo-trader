@@ -15,57 +15,23 @@
  *                red = rgb(248, 113, 113)
  *
  * Run:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
  *   npx playwright test e2e/chart_signals.spec.js --workers=1
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartApis, mockChartShell } from './fixtures/chartMocks.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const NIFTY_URL = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
-const STOCK_URL = `${BASE}/charts?symbol=${encodeURIComponent('RELIANCE')}&mode=live`;
-
-/** Inject saved sessionStorage items before navigation. */
-async function injectSession(page, items) {
-  await page.addInitScript((data) => {
-    for (const [k, v] of Object.entries(data)) {
-      sessionStorage.setItem(k, v);
-    }
-  }, items);
-  if (items.ramboq_token) {
-    await page.context().setExtraHTTPHeaders({
-      Authorization: `Bearer ${items.ramboq_token}`,
-    });
-  }
-}
+const NIFTY_URL = `/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
+const STOCK_URL = `/charts?symbol=${encodeURIComponent('RELIANCE')}&mode=live`;
 
 test.describe('chart buy/sell signal markers', () => {
-  /** @type {Record<string, string>} */
-  let _session = {};
-
-  test.beforeAll(async ({ browser }) => {
-    test.setTimeout(60_000);
-    const ctx = await browser.newContext();
-    const pg  = await ctx.newPage();
-    await loginAsAdmin(pg);
-    // loginAsAdmin's fast path (cached token) only queues an
-    // addInitScript for the NEXT navigation — it never navigates the
-    // page itself. Reading sessionStorage on the still-about:blank page
-    // throws "SecurityError: Access is denied" (opaque-origin storage
-    // access is blocked). A real navigation first gives the page an
-    // origin sessionStorage can actually be read from.
-    await pg.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    _session = await pg.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
-    await pg.close();
-    await ctx.close();
+  test.beforeEach(async ({ page }) => {
+    // Chart feeds (bars, ws, quote stream) and the app shell are answered by
+    // fixtures: no live market data, no broker session.
+    await loginAsAdmin(page);
+    await mockChartShell(page);
+    await mockChartApis(page);
   });
 
   /** Wait for the chart SVG to populate (y-axis tick labels render once bars land). */
@@ -95,7 +61,6 @@ test.describe('chart buy/sell signal markers', () => {
     const btn1Y = page.locator('.cw-range-group .cw-range-btn', { hasText: '1Y' });
     await btn1Y.click();
     await histPromise;
-    await page.waitForTimeout(800);
   }
 
   // ── Dimension 1: SSOT — signals appear when RSI is selected ──────────────
@@ -105,7 +70,6 @@ test.describe('chart buy/sell signal markers', () => {
   // it's tested elsewhere as part of the toggle-OFF positive control.
   test('SSOT: signal markers render on 1Y with RSI selected', async ({ page }) => {
     test.setTimeout(90_000);
-    await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
@@ -131,7 +95,6 @@ test.describe('chart buy/sell signal markers', () => {
   // Use ≤ 500 to allow legacy ranges + buffer for future indicators.
   test('perf: signal-marker DOM stays under 500 nodes with all 5 indicators active', async ({ page }) => {
     test.setTimeout(120_000);
-    await injectSession(page, _session);
     await page.goto(STOCK_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
@@ -150,7 +113,6 @@ test.describe('chart buy/sell signal markers', () => {
   // ── Dimension 3: Stale code — toggle indicator OFF removes its markers ────
   test('stale: deselecting an indicator drops its markers from the DOM', async ({ page }) => {
     test.setTimeout(120_000);
-    await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
@@ -169,18 +131,15 @@ test.describe('chart buy/sell signal markers', () => {
     });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(800);
-    const afterClear = await page.locator('.signal-marker').count();
-    expect(
-      afterClear,
-      `RSI markers should vanish after deselect. before=${rsiInitial} after=${afterClear} (withEma=${withEma})`,
-    ).toBe(0);
+    await expect(
+      page.locator('.signal-marker'),
+      `RSI markers should vanish after deselect. before=${rsiInitial} (withEma=${withEma})`,
+    ).toHaveCount(0);
   });
 
   // ── Dimension 3b: Signals toggle ─────────────────────────────────────────
   test('stale: toggling Signals button OFF hides all markers', async ({ page }) => {
     test.setTimeout(120_000);
-    await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
@@ -194,9 +153,7 @@ test.describe('chart buy/sell signal markers', () => {
 
     // Click to toggle OFF, markers must vanish.
     await sigBtn.click();
-    await page.waitForTimeout(400);
-    const count = await page.locator('.signal-marker').count();
-    expect(count, 'all markers should clear when Signals toggled OFF').toBe(0);
+    await expect(page.locator('.signal-marker'), 'all markers should clear when Signals toggled OFF').toHaveCount(0);
 
     // localStorage holds the choice.
     const stored = await page.evaluate(() =>
@@ -208,7 +165,6 @@ test.describe('chart buy/sell signal markers', () => {
   // ── Dimension 4: Reusable — signal math lives in indicators.js ────────────
   test('reusable: signal-detection code lives in indicators.js (not duplicated)', async ({ page }) => {
     test.setTimeout(60_000);
-    await injectSession(page, _session);
     const html = await page.request.get(NIFTY_URL, { timeout: 15_000 })
       .then((r) => r.text());
     const scriptSrcs = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]);
@@ -217,8 +173,7 @@ test.describe('chart buy/sell signal markers', () => {
     // (the indicators.js merged bundle). > 1 chunk means the math leaked.
     let hits = 0;
     for (const src of scriptSrcs.slice(0, 30)) {
-      const absUrl = src.startsWith('http') ? src : new URL(src, BASE).toString();
-      const body = await page.request.get(absUrl, { timeout: 10_000 })
+      const body = await page.request.get(src, { timeout: 10_000 })
         .then((r) => r.text()).catch(() => '');
       // Match the unminified or minified identifier — Vite tends to keep
       // exported function names in production via tree-shaking metadata.
@@ -233,7 +188,6 @@ test.describe('chart buy/sell signal markers', () => {
   // ── Dimension 5: UX — mobile fit + palette ───────────────────────────────
   test('UX: signal markers fit mobile viewport without horizontal scroll @ 360×640', async ({ page }) => {
     test.setTimeout(120_000);
-    await injectSession(page, _session);
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
@@ -257,41 +211,27 @@ test.describe('chart buy/sell signal markers', () => {
 
   test('UX: buy marker uses emerald-400 #4ade80; sell marker uses red-400 #f87171', async ({ page }) => {
     test.setTimeout(120_000);
-    await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
-    // Use RSI on 1Y — almost certainly produces both buys and sells over a year.
+    // Use RSI on 1Y: the synthetic wave crosses both thresholds, so both marker kinds render.
     await setOverlaysViaStorage(page, ['rsi']);
-    await page.waitForTimeout(500);
+    await expect.poll(() => page.locator('.signal-marker').count(), { timeout: 8_000 }).toBeGreaterThan(0);
 
     const buyTri = page.locator('.signal-marker.signal-buy polygon').first();
     const sellTri = page.locator('.signal-marker.signal-sell polygon').first();
-    const hasBuy = (await buyTri.count()) > 0;
-    const hasSell = (await sellTri.count()) > 0;
+    await expect(buyTri, 'RSI must produce a buy marker on 1Y').toHaveCount(1);
+    await expect(sellTri, 'RSI must produce a sell marker on 1Y').toHaveCount(1);
 
-    if (hasBuy) {
-      // fill is a var(--algo-green) attribute — assert the computed paint (rgb of #4ade80)
-      const fill = await buyTri.evaluate((el) => getComputedStyle(el).fill);
-      expect(fill).toBe('rgb(74, 222, 128)');
-    }
-    if (hasSell) {
-      const fill = await sellTri.evaluate((el) => getComputedStyle(el).fill);
-      expect(fill).toBe('rgb(248, 113, 113)');
-    }
-    // At least one of the two must have rendered — otherwise the test
-    // can't verify the palette commitment.
-    expect(hasBuy || hasSell, 'expected at least one RSI signal on 1Y NIFTY 50 to verify palette').toBe(true);
+    // fill is a var(--algo-green) attribute — assert the computed paint (rgb of #4ade80)
+    expect(await buyTri.evaluate((el) => getComputedStyle(el).fill)).toBe('rgb(74, 222, 128)');
+    expect(await sellTri.evaluate((el) => getComputedStyle(el).fill)).toBe('rgb(248, 113, 113)');
   });
 
   // ── Desktop density: ≤ ~30 markers visible on 1Y (per operator brief) ────
   test('UX: dense 1Y chart shows at most ~50 visible markers with all 5 indicators', async ({ page, viewport }) => {
     test.setTimeout(120_000);
-    if (!viewport || viewport.width < 1000) {
-      test.skip(true, 'desktop-only density check');
-      return;
-    }
-    await injectSession(page, _session);
+    if (!viewport || viewport.width < 1000) return; // desktop-only density check (project-scoped)
     await page.goto(STOCK_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
 
