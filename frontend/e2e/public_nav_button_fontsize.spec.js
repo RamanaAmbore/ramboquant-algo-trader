@@ -15,16 +15,19 @@
 
 import { test, expect } from '@playwright/test';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
+// Local server only (the gate runs behind a dead API proxy). The target values are the DESKTOP
+// typography, so both projects render the desktop viewport; the button is hidden on phones.
+const DESKTOP = { width: 1400, height: 900 };
 
-test(`pub-nav-algo-btn has correct font-size, weight and color [${BASE}]`, async ({ page }) => {
+test('pub-nav-algo-btn has correct font-size, weight and color', async ({ page }) => {
   // 0.95rem at 16px root = 15.2px
   const TARGET_FONTSIZE_PX = '15.2px';
   const TARGET_FONTWEIGHT  = '600';
   // Browsers normalise #e8c03a → rgb(232, 192, 58)
   const TARGET_COLOR       = 'rgb(232, 192, 58)';
 
-  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
 
   const btn = page.locator('.pub-nav-algo-btn').first();
   await btn.waitFor({ state: 'attached', timeout: 15_000 });
@@ -40,11 +43,12 @@ test(`pub-nav-algo-btn has correct font-size, weight and color [${BASE}]`, async
   expect(color,      'color must be #e8c03a (rgb(232,192,58))').toBe(TARGET_COLOR);
 });
 
-test(`pub-nav-algo-btn hover changes color and background [${BASE}]`, async ({ page }) => {
+test('pub-nav-algo-btn hover changes color and background', async ({ page }) => {
   // hover color: #f0d070 → rgb(240, 208, 112)
   const HOVER_COLOR = 'rgb(240, 208, 112)';
 
-  await page.goto(BASE, { waitUntil: 'networkidle' });
+  await page.setViewportSize(DESKTOP);
+  await page.goto('/', { waitUntil: 'domcontentloaded' });
 
   const btn = page.locator('.pub-nav-algo-btn').first();
   await btn.waitFor({ state: 'attached', timeout: 15_000 });

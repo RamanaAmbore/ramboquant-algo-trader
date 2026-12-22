@@ -22,7 +22,7 @@ test.describe('hold UI (H6)', () => {
     expect(orderInfo).toMatch(/hold_json: str \| None = None/);
     // getattr(..., None) form (2026-10 P1 defensive fix) — still sources
     // from the row's own hold_json field, not a copy.
-    expect(read('../../backend/api/routes/orders.py')).toMatch(
+    expect(read('../../backend/api/routes/orders_rows.py')).toMatch(
       /hold_json=getattr\(r,\s*"hold_json",\s*None\),/
     );
   });

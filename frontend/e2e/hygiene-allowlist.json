@@ -31,7 +31,6 @@
     "order_placement.spec.js",
     "per_card_account_check.spec.js",
     "public_firm_nav.spec.js",
-    "public_nav_button_fontsize.spec.js",
     "pulse_account_isolation.spec.js",
     "pulse_account_seed_check.spec.js",
     "pulse_acct_options.spec.js",
