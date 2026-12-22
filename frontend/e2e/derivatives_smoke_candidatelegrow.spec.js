@@ -22,7 +22,7 @@ async function loginAsAdmin(page) {
 
 
 test.describe('CandidateLegRow — column order and state-cell fallback', () => {
-  test('cand-headrow column order (trader flow): Symbol → Acct → Qty → Lots → O/N Qty → Avg → LTP → Chg % → P.Close → Model → Day P&L → P&L → P&L % → Exp P&L → Capt % → Extrinsic → Close cost → Θ yield → Dist σ → IV → Greeks', async ({ page }) => {
+  test('cand-headrow column order (trader flow): Symbol → Acct → LTP → Chg % → Qty → Lots → O/N Qty → Avg → P.Close → Model → Day P&L → P&L → P&L % → Exp P&L → Capt % → Extrinsic → Close cost → Θ yield → Dist σ → IV → Greeks', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/admin/derivatives?u=NIFTY');
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 15000 });
@@ -38,7 +38,7 @@ test.describe('CandidateLegRow — column order and state-cell fallback', () => 
     // Current Legs column order (2026-12: Account pinned next to Symbol; the P&L cluster
     // sits right after Lots; Qty/O-N Qty/Avg/P.Close trail it; Exp P&L cluster after).
     // The test name keeps its original intent: the columns appear in one fixed order.
-    const expected = ['Symbol', 'Acct', 'Qty', 'Lots', 'O/N Qty', 'Avg', 'LTP', 'Chg %', 'P.Close', 'Model', 'Day P&L', 'P&L', 'P&L %', 'Exp P&L', 'Capt %', 'Extrinsic', 'Close cost', 'Θ yield', 'Dist σ', 'IV', 'Δ', 'Γ', 'Θ', '𝒱'];
+    const expected = ['Symbol', 'Acct', 'LTP', 'Chg %', 'Qty', 'Lots', 'O/N Qty', 'Avg', 'P.Close', 'Model', 'Day P&L', 'P&L', 'P&L %', 'Exp P&L', 'Capt %', 'Extrinsic', 'Close cost', 'Θ yield', 'Dist σ', 'IV', 'Δ', 'Γ', 'Θ', '𝒱'];
     expect(labels.slice(0, expected.length)).toEqual(expected);
   });
 

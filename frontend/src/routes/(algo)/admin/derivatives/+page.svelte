@@ -6462,6 +6462,18 @@
               Acct{@render _candSortGlyph('acct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  aria-sort={candSort.ariaSort('ltp')}
+                  onclick={() => _toggleCandSort('ltp')}
+                  onkeydown={(e) => _candSortKeydown(e, 'ltp')}>
+              LTP{@render _candSortGlyph('ltp')}
+            </span>
+            <span class="num cand-chg-sep-hdr" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
+                  aria-sort={candSort.ariaSort('chg')}
+                  onclick={() => _toggleCandSort('chg')}
+                  onkeydown={(e) => _candSortKeydown(e, 'chg')}>
+              Chg %{@render _candSortGlyph('chg')}
+            </span>
+            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('qty')}
                   onclick={() => _toggleCandSort('qty')}
                   onkeydown={(e) => _candSortKeydown(e, 'qty')}>
@@ -6486,18 +6498,6 @@
                   onclick={() => _toggleCandSort('avg')}
                   onkeydown={(e) => _candSortKeydown(e, 'avg')}>
               Avg{@render _candSortGlyph('avg')}
-            </span>
-            <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  aria-sort={candSort.ariaSort('ltp')}
-                  onclick={() => _toggleCandSort('ltp')}
-                  onkeydown={(e) => _candSortKeydown(e, 'ltp')}>
-              LTP{@render _candSortGlyph('ltp')}
-            </span>
-            <span class="num cand-chg-sep-hdr" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
-                  aria-sort={candSort.ariaSort('chg')}
-                  onclick={() => _toggleCandSort('chg')}
-                  onkeydown={(e) => _candSortKeydown(e, 'chg')}>
-              Chg %{@render _candSortGlyph('chg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('pclose')}
@@ -6707,12 +6707,12 @@
               <span class="cand-anchor-label grid-pin-sticky grid-pin-bg">{formatPositionSymbol(legsUnderlyingAnchor.underlying, legsUnderlyingAnchor.exchange)}</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not a held position, blank -->
               <!-- Cell order = header order (size, price, performance, time & risk); one cell per grid track (23, +3 wide-only decision cells, +1 St on paired/expiry). -->
+              <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
+              <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
-              <span class="num tf-cell {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.ltp != null ? priceFmt(legsUnderlyingAnchor.ltp) : '—'}</span>
-              <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
               <span class="num">{legsUnderlyingAnchor.close != null ? priceFmt(legsUnderlyingAnchor.close) : '—'}</span>
               <span class="num"></span><!-- model price -->
               <span class="num"></span><!-- day pnl -->
@@ -6871,12 +6871,12 @@
               {/if}
               <span class="cand-total-label grid-pin-sticky grid-pin-bg">TOTAL</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not meaningful across a mixed-account TOTAL, blank -->
+              <span class="num"></span><!-- ltp -->
+              <span class="num"></span><!-- chg % -->
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
-              <span class="num"></span><!-- ltp -->
-              <span class="num"></span><!-- chg % -->
               <span class="num"></span><!-- P.Close -->
               <span class="num"></span><!-- model price — not a sum across legs -->
               <span class="num tf-cell cand-pnl {_legsDayPnlTotal > 0 ? 'cell-pos' : _legsDayPnlTotal < 0 ? 'cell-neg' : 'cell-flat'}"
@@ -8703,12 +8703,12 @@
                                                `_pinLeftSymbol`/`_pinLeftAccount`
                                                above for the sticky-left math this
                                                move enables. Pinned, never stretches. */
+      minmax(max-content, 1fr)            /* ltp */
+      minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* qty */
       minmax(max-content, 1fr)            /* lots */
       minmax(max-content, 1fr)            /* O/N qty - overnight carry */
       minmax(max-content, 1fr)            /* avg (cost basis) */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* prev close */
       minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
       minmax(max-content, 1fr)            /* day pnl - today */
@@ -8744,12 +8744,12 @@
                                                same move as `.cand-grid` above; KEEP
                                                IN SYNC with it (St track dropped,
                                                every other track unchanged). */
+      minmax(max-content, 1fr)            /* ltp */
+      minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* qty */
       minmax(max-content, 1fr)            /* lots */
       minmax(max-content, 1fr)            /* O/N qty - overnight carry */
       minmax(max-content, 1fr)            /* avg (cost basis) */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
       minmax(max-content, 1fr)            /* prev close */
       minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
       minmax(max-content, 1fr)            /* day pnl - today */

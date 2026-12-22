@@ -634,6 +634,10 @@
        `.cand-grid`/`.cand-grid-no-state` track lists. -->
   <span class="font-mono cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider">{c.account}</span>
   <!-- Cells follow header order (size, price, performance, time & risk): one cell per grid track. -->
+  <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">{ltp != null ? priceFmt(ltp) : '—'}</span>
+  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">
+    {_chgPct != null ? pctFmt(_chgPct) + '%' : '—'}
+  </span>
   {#if pendingQty > 0}
     <!-- ONE subgrid cell: both chips are children of a single span (two direct children would shift later cells). -->
     <span class="num cand-qty-split">
@@ -670,10 +674,6 @@
     {c.overnight_quantity ? qtyFmt(c.overnight_quantity) : (c.opening_qty ? qtyFmt(c.opening_qty) : '—')}
   </span>
   <span class="num {displayQty > 0 ? 'cell-pos' : displayQty < 0 ? 'cell-neg' : 'cell-flat'}">{cost != null ? priceFmt(cost) : '—'}</span>
-  <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">{ltp != null ? priceFmt(ltp) : '—'}</span>
-  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">
-    {_chgPct != null ? pctFmt(_chgPct) + '%' : '—'}
-  </span>
   <span class="num">{c.prev_close != null ? priceFmt(c.prev_close) : '—'}</span>
   <span class="num cell-muted">{c.model_price != null ? priceFmt(Number(c.model_price)) : '—'}</span>
   <span class="num tf-cell cand-pnl {_dayPnl == null ? 'cell-flat' : _dayPnl > 0 ? 'cell-pos' : _dayPnl < 0 ? 'cell-neg' : 'cell-flat'}"

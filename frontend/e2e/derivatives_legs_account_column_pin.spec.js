@@ -199,10 +199,10 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
     // rather than a fixed-width window from the selector.
     const tplStart = src.indexOf('grid-template-columns:', gridStart);
     expect(tplStart, '.cand-grid grid-template-columns not found').toBeGreaterThan(-1);
-    const gridSlice = src.slice(tplStart, tplStart + 2000);
+    const gridSlice = src.slice(tplStart, tplStart + 3000);
     const symbolIdx = gridSlice.indexOf('/* symbol');
     const accountIdx = gridSlice.indexOf('/* account');
-    const ltpIdx = gridSlice.indexOf('/* qty */'); // first numeric track after Account (trader-flow order)
+    const ltpIdx = gridSlice.indexOf('/* ltp */'); // first numeric track after Account (LTP/Chg % lead, 2026-12-22)
     expect(symbolIdx, '.cand-grid: symbol track not found').toBeGreaterThan(-1);
     expect(accountIdx, '.cand-grid: account track not found').toBeGreaterThan(-1);
     expect(accountIdx, '.cand-grid: account must come AFTER symbol').toBeGreaterThan(symbolIdx);
@@ -210,10 +210,10 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
 
     const noStateStart = src.indexOf('.cand-grid.cand-grid-no-state {');
     expect(noStateStart, '.cand-grid.cand-grid-no-state rule not found').toBeGreaterThan(-1);
-    const noStateSlice = src.slice(noStateStart, noStateStart + 2500);
+    const noStateSlice = src.slice(noStateStart, noStateStart + 3500);
     const nsSymbolIdx = noStateSlice.indexOf('/* symbol');
     const nsAccountIdx = noStateSlice.indexOf('/* account');
-    const nsLtpIdx = noStateSlice.indexOf('/* qty */'); // first numeric track after Account (trader-flow order)
+    const nsLtpIdx = noStateSlice.indexOf('/* ltp */'); // first numeric track after Account (LTP/Chg % lead, 2026-12-22)
     expect(nsAccountIdx, '.cand-grid-no-state: account must come AFTER symbol').toBeGreaterThan(nsSymbolIdx);
     expect(nsLtpIdx, '.cand-grid-no-state: account must come BEFORE the first numeric track').toBeGreaterThan(nsAccountIdx);
   });

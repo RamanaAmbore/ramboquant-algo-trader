@@ -22,7 +22,7 @@ const FUT = 'NIFTY26DECFUT';
 const EXPIRY = new Date(Date.now() + 20 * 86_400_000).toISOString().slice(0, 10);
 const ACCOUNT = 'ZG0790';
 
-const ORDER = ['Symbol', 'Acct', 'Qty', 'Lots', 'O/N Qty', 'Avg', 'LTP', 'Chg %', 'P.Close', 'Model',
+const ORDER = ['Symbol', 'Acct', 'LTP', 'Chg %', 'Qty', 'Lots', 'O/N Qty', 'Avg', 'P.Close', 'Model',
   'Day P&L', 'P&L', 'P&L %', 'Exp P&L', 'Capt %', 'Extrinsic', 'Close cost', 'Θ yield', 'Dist σ',
   'IV', 'Δ', 'Γ', 'Θ', '𝒱', 'EV'];
 const NEW_COLS = ['Close cost', 'Θ yield', 'Dist σ'];
