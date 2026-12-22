@@ -16,6 +16,10 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
+import { mockBrokerHealthEnv } from './fixtures/brokerHealthMock.js';
+import { mockTicketEnv, openOrdersTicket } from './fixtures/ticketEnv.js';
 
 test.setTimeout(90000);
 
@@ -149,10 +153,14 @@ const WCAG_DOM_HELPERS = `
 `;
 
 async function domCheck(page, selector, threshold = 4.5) {
-  return page.evaluate(
+  // The element must be rendered by the mocked data; a missing element fails here.
+  await page.locator(selector).first().waitFor({ state: 'attached', timeout: 15_000 });
+  const r = await page.evaluate(
     ([sel, thr, h]) => { eval(h); return window._wcag.check(sel, thr); }, // eslint-disable-line no-eval
     [selector, threshold, WCAG_DOM_HELPERS]
   );
+  expect(r.skipped, `element not found: ${selector}`).toBeFalsy();
+  return r;
 }
 
 // ── 1. Stale-code grep guard (no server needed) ───────────────────────────
@@ -194,10 +202,10 @@ test('stale code — BrokerHealthBadge failing hex values removed', async () => 
 
   // These hex values had WCAG ratio < 4.5 on the elevated card bg (#273552 → #1d2a44).
   // #64748b = 3.01:1, #475569 = 1.89:1 — both replaced with --text-lo (4.60:1).
-  expect(badge, 'bh-row-reason must not use #64748b (3.01:1 fail)').not.toMatch(
+  expect(badge, 'bh-col-reason must not use #64748b (3.01:1 fail)').not.toMatch(
     /bh-row-reason[\s\S]{0,200}color:\s*#64748b/
   );
-  expect(badge, 'bh-row-ts must not use #475569 (1.89:1 fail)').not.toMatch(
+  expect(badge, 'bh-col-ts must not use #475569 (1.89:1 fail)').not.toMatch(
     /bh-row-ts[\s\S]{0,200}color:\s*#475569/
   );
   expect(badge, 'bh-footer-note must not use #475569 (1.89:1 fail)').not.toMatch(
@@ -563,109 +571,76 @@ test('CSS tokens — footer champagne text on navy footer bg (#0c1830)', () => {
 //    Uses test.describe with ONE beforeAll login to minimise auth calls.
 //    serial mode: tests run in order, not parallel, so rate limit is safe.
 
-// Shared auth helper — logs in once and returns a page, or null if rate-limited.
-// Rate limit is 5/min on /api/auth/login. When running in a full suite after
-// many logins, the quota may be exhausted; DOM tests then skip gracefully so
-// the (more authoritative) CSS-token tests still enforce the contract.
-async function tryLogin(browser, viewport) {
-  try {
-    const ctx = await browser.newContext({ viewport });
-    const pg = await ctx.newPage();
-    await loginAsAdmin(pg);
-    return pg;
-  } catch (e) {
-    if (/rate|too.many|429/i.test(e.message)) return null;
-    throw e;
-  }
+// One fixture login per describe (cached token, no form, no rate-limit hit),
+// with the pulse, derivatives and broker-health APIs answered locally.
+async function openLivePage(browser, viewport) {
+  const ctx = await browser.newContext({ viewport });
+  const pg = await ctx.newPage();
+  await mockPulseEnv(pg);
+  await mockDerivativesApi(pg);
+  await mockBrokerHealthEnv(pg);
+  await mockTicketEnv(pg);
+  await loginAsAdmin(pg);
+  return pg;
 }
 
 test.describe('contrast — live DOM — desktop', () => {
-  test.describe.configure({ mode: 'serial' });
-
   let sharedPage = null;
 
   test.beforeAll(async ({ browser }) => {
-    sharedPage = await tryLogin(browser, { width: 1400, height: 900 });
+    sharedPage = await openLivePage(browser, { width: 1400, height: 900 });
   });
 
   test.afterAll(async () => {
     if (sharedPage) await sharedPage.context().close().catch(() => {});
   });
 
-  test('dashboard — algo-card-title is readable', async () => {
-    if (!sharedPage) { test.skip(); return; }
+  test('dashboard — card heading (.ch-title) and action-events hint are readable', async () => {
     await sharedPage.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await sharedPage.waitForTimeout(1200);
-    const r = await domCheck(sharedPage, '.algo-card-title');
-    if (!r.skipped) {
-      expect(r.ratio, `algo-card-title ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  test('orders — act-events-hint and log-debug are readable', async () => {
-    if (!sharedPage) { test.skip(); return; }
-    await sharedPage.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await sharedPage.waitForTimeout(1200);
-
-    const debug = await domCheck(sharedPage, '.log-panel .log-debug');
-    if (!debug.skipped) {
-      expect(debug.ratio, `log-debug ${debug.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
-    }
-
+    const r = await domCheck(sharedPage, '.ch-title');
+    expect(r.ratio, `ch-title ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
     const hint = await domCheck(sharedPage, '.act-events-hint');
-    if (!hint.skipped) {
-      expect(hint.ratio, `act-events-hint ${hint.ratio?.toFixed(2)} fg=${hint.fg} bg=${hint.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(hint.ratio, `act-events-hint ${hint.ratio?.toFixed(2)} fg=${hint.fg} bg=${hint.bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('derivatives — chase-label off-state is readable', async () => {
-    if (!sharedPage) { test.skip(); return; }
-    await sharedPage.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    await sharedPage.waitForTimeout(1200);
+  test('activity — LogPanel empty-state row (.log-debug) is readable', async () => {
+    await sharedPage.goto('/activity', { waitUntil: 'domcontentloaded' });
+    const debug = await domCheck(sharedPage, '.log-panel .log-debug');
+    expect(debug.ratio, `log-debug ${debug.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+  });
+
+  test('order ticket — chase-label off-state is readable', async () => {
+    await openOrdersTicket(sharedPage, { mock: false });
     const r = await domCheck(sharedPage, '.oes-common-chase-label');
-    if (!r.skipped) {
-      expect(r.ratio, `chase-label ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(r.ratio, `chase-label ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
   test('BrokerHealthBadge popup — row text contrast on elevated bg', async () => {
     // Opens the broker-chip in the navbar, verifies that the popup's reason
     // and timestamp columns meet 4.5:1. These were #64748b / #475569 before
     // the --text-lo fix (3.01:1 and 1.89:1 respectively).
-    if (!sharedPage) { test.skip(); return; }
     await sharedPage.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await sharedPage.waitForTimeout(800);
 
     // Open the broker chip popup (navbar broker-chip button)
     const brokerChipButton = sharedPage.locator('button.broker-chip').first();
-    const chipsCount = await brokerChipButton.count();
-    if (chipsCount === 0) { test.skip(); return; }
+    await expect(brokerChipButton).toBeVisible({ timeout: 15_000 });
     await brokerChipButton.click();
-    await sharedPage.waitForTimeout(400);
 
-    // bh-row-reason column
-    const reason = await domCheck(sharedPage, '.bh-row-reason');
-    if (!reason.skipped) {
-      expect(reason.ratio, `bh-row-reason ${reason.ratio?.toFixed(2)} fg=${reason.fg} bg=${reason.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
+    // bh-col-reason column
+    const reason = await domCheck(sharedPage, '.bh-col-reason');
+    expect(reason.ratio, `bh-col-reason ${reason.ratio?.toFixed(2)} fg=${reason.fg} bg=${reason.bg}`).toBeGreaterThanOrEqual(4.5);
 
-    // bh-row-ts column
-    const ts = await domCheck(sharedPage, '.bh-row-ts');
-    if (!ts.skipped) {
-      expect(ts.ratio, `bh-row-ts ${ts.ratio?.toFixed(2)} fg=${ts.fg} bg=${ts.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
+    // bh-col-ts column
+    const ts = await domCheck(sharedPage, '.bh-col-ts');
+    expect(ts.ratio, `bh-col-ts ${ts.ratio?.toFixed(2)} fg=${ts.fg} bg=${ts.bg}`).toBeGreaterThanOrEqual(4.5);
 
     // bh-footer-note
     const footer = await domCheck(sharedPage, '.bh-footer-note');
-    if (!footer.skipped) {
-      expect(footer.ratio, `bh-footer-note ${footer.ratio?.toFixed(2)} fg=${footer.fg} bg=${footer.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(footer.ratio, `bh-footer-note ${footer.ratio?.toFixed(2)} fg=${footer.fg} bg=${footer.bg}`).toBeGreaterThanOrEqual(4.5);
 
     // bh-modal-title (amber accent)
     const title = await domCheck(sharedPage, '.bh-modal-title');
-    if (!title.skipped) {
-      expect(title.ratio, `bh-modal-title ${title.ratio?.toFixed(2)} fg=${title.fg} bg=${title.bg}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(title.ratio, `bh-modal-title ${title.ratio?.toFixed(2)} fg=${title.fg} bg=${title.bg}`).toBeGreaterThanOrEqual(4.5);
 
     // Close the popup
     const closeBtn = sharedPage.locator('button.bh-close');
@@ -674,35 +649,25 @@ test.describe('contrast — live DOM — desktop', () => {
 });
 
 test.describe('contrast — live DOM — mobile', () => {
-  test.describe.configure({ mode: 'serial' });
-
   let sharedPage = null;
 
   test.beforeAll(async ({ browser }) => {
-    sharedPage = await tryLogin(browser, { width: 390, height: 844 });
+    sharedPage = await openLivePage(browser, { width: 390, height: 844 });
   });
 
   test.afterAll(async () => {
     if (sharedPage) await sharedPage.context().close().catch(() => {});
   });
 
-  test('orders — act-events-hint readable on mobile', async () => {
-    if (!sharedPage) { test.skip(); return; }
-    await sharedPage.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await sharedPage.waitForTimeout(1200);
+  test('dashboard — act-events-hint readable on mobile', async () => {
+    await sharedPage.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     const hint = await domCheck(sharedPage, '.act-events-hint');
-    if (!hint.skipped) {
-      expect(hint.ratio, `act-events-hint mobile ${hint.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
-    }
+    expect(hint.ratio, `act-events-hint mobile ${hint.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
   });
 
-  test('dashboard — algo-card-title readable on mobile', async () => {
-    if (!sharedPage) { test.skip(); return; }
+  test('dashboard — card heading (.ch-title) readable on mobile', async () => {
     await sharedPage.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await sharedPage.waitForTimeout(1200);
-    const r = await domCheck(sharedPage, '.algo-card-title');
-    if (!r.skipped) {
-      expect(r.ratio, `algo-card-title mobile ${r.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
-    }
+    const r = await domCheck(sharedPage, '.ch-title');
+    expect(r.ratio, `ch-title mobile ${r.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
   });
 });

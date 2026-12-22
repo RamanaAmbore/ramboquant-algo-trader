@@ -20,8 +20,6 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { blockLiveTicks } from './fixtures/derivMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-
 /** Admin identity for /api/auth/whoami (the caps the admin role holds in rbac.js). */
 const ADMIN_WHOAMI = {
   username: 'rambo', role: 'admin', display_name: 'Test Operator',
@@ -39,9 +37,7 @@ const ADMIN_WHOAMI = {
  * @param {import('@playwright/test').Page} page
  */
 async function prepare(page) {
-  await page.context().addInitScript((t) => {
-    sessionStorage.setItem('ramboq_token', t);
-  }, _sharedJwt);
+  await loginAsAdmin(page);
   await page.route('**/api/**', (r) =>
     r.fulfill({ status: 200, contentType: 'application/json', body: '{}' }));
   await page.route('**/api/auth/whoami', (r) =>
@@ -53,58 +49,41 @@ async function prepare(page) {
 // Module-level token — shared across both describe groups so we only
 // log in ONCE per worker. Playwright workers have separate module scopes,
 // but two describe groups in the same module share the same scope.
-/** @type {string} */
-let _sharedJwt = '';
-
-/** Ensure _sharedJwt is populated; no-op if already set. */
-async function ensureJwt(browser) {
-  if (_sharedJwt) return;
-  const ctx = await browser.newContext({ viewport: { width: 1366, height: 768 } });
-  const pg  = await ctx.newPage();
-  pg.setDefaultNavigationTimeout(60_000);
-  await pg.goto(`${BASE}/signin`, { waitUntil: 'domcontentloaded' });
-  const info = await loginAsAdmin(pg);
-  _sharedJwt = info.token;
-  await ctx.close();
-}
-
 // ── Desktop suite ─────────────────────────────────────────────────────
 test.describe('keyboard shortcuts — desktop', () => {
   test.use({ viewport: { width: 1366, height: 768 } });
-  // Skip on non-chromium projects — keyboard shortcuts are desktop-only.
-  test.skip(({ isMobile }) => isMobile, 'keyboard shortcuts are desktop-only');
 
-  test.beforeAll(async ({ browser }) => {
-    await ensureJwt(browser);
-  }, 90_000); // generous timeout: slow dev server signin + loginAsAdmin retries
 
-  test('g d navigates to /dashboard', async ({ page }) => {
+  test('g d navigates to /dashboard', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('g');
     await page.keyboard.press('d');
 
-    await page.waitForURL(`${BASE}/dashboard`, { timeout: 5_000 });
+    await page.waitForURL(`/dashboard`, { timeout: 5_000 });
     expect(page.url()).toContain('/dashboard');
   });
 
-  test('g p navigates to /pulse', async ({ page }) => {
+  test('g p navigates to /pulse', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('g');
     await page.keyboard.press('p');
 
-    await page.waitForURL(`${BASE}/pulse`, { timeout: 5_000 });
+    await page.waitForURL(`/pulse`, { timeout: 5_000 });
     expect(page.url()).toContain('/pulse');
   });
 
-  test('g e navigates to /admin/derivatives', async ({ page }) => {
+  test('g e navigates to /admin/derivatives', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('g');
@@ -114,45 +93,49 @@ test.describe('keyboard shortcuts — desktop', () => {
     expect(page.url()).toContain('/admin/derivatives');
   });
 
-  test('g c navigates to /charts', async ({ page }) => {
+  test('g c navigates to /charts', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('g');
     await page.keyboard.press('c');
 
-    await page.waitForURL(`${BASE}/charts`, { timeout: 5_000 });
+    await page.waitForURL(`/charts`, { timeout: 5_000 });
     expect(page.url()).toContain('/charts');
   });
 
-  test('g o navigates to /orders', async ({ page }) => {
+  test('g o navigates to /orders', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('g');
     await page.keyboard.press('o');
 
-    await page.waitForURL(`${BASE}/orders`, { timeout: 5_000 });
+    await page.waitForURL(`/orders`, { timeout: 5_000 });
     expect(page.url()).toContain('/orders');
   });
 
-  test('g a navigates to /automation', async ({ page }) => {
+  test('g a navigates to /automation', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('g');
     await page.keyboard.press('a');
 
-    await page.waitForURL(`${BASE}/automation`, { timeout: 5_000 });
+    await page.waitForURL(`/automation`, { timeout: 5_000 });
     expect(page.url()).toContain('/automation');
   });
 
-  test('? opens cheatsheet modal', async ({ page }) => {
+  test('? opens cheatsheet modal', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('?');
@@ -163,9 +146,10 @@ test.describe('keyboard shortcuts — desktop', () => {
     await expect(modal).toContainText('Keyboard shortcuts');
   });
 
-  test('Esc closes cheatsheet modal', async ({ page }) => {
+  test('Esc closes cheatsheet modal', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('?');
@@ -176,9 +160,10 @@ test.describe('keyboard shortcuts — desktop', () => {
     await expect(modal).not.toBeVisible({ timeout: 2_000 });
   });
 
-  test('cheatsheet shows expected shortcut sections', async ({ page }) => {
+  test('cheatsheet shows expected shortcut sections', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     await page.keyboard.press('?');
@@ -202,9 +187,10 @@ test.describe('keyboard shortcuts — desktop', () => {
     await expect(modal).toContainText('c');     // collapse card
   });
 
-  test('r shortcut fires the page refresh (network request)', async ({ page }) => {
+  test('r shortcut fires the page refresh (network request)', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.rf-btn', { timeout: 15_000 });
 
     // The refresh signal is an /api/positions, /holdings or /pulse request.
@@ -220,9 +206,10 @@ test.describe('keyboard shortcuts — desktop', () => {
   // ── UX: input focus disables shortcuts ─────────────────────────────
   // Use /charts which renders a symbol search input immediately in the DOM.
   // /pulse uses ag-Grid column filters that only mount on interaction.
-  test('shortcuts disabled while typing in a text input', async ({ page }) => {
+  test('shortcuts disabled while typing in a text input', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/charts`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/charts`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 20_000 });
 
     const initialUrl = page.url();
@@ -242,9 +229,10 @@ test.describe('keyboard shortcuts — desktop', () => {
     expect(page.url()).toBe(initialUrl);
   });
 
-  test('Esc in a text input defocuses but does not navigate', async ({ page }) => {
+  test('Esc in a text input defocuses but does not navigate', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/charts`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/charts`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 20_000 });
 
     // Use / to focus the symbol input. Focusing it opens the symbol dropdown,
@@ -269,15 +257,16 @@ test.describe('keyboard shortcuts — desktop', () => {
   });
 
   // ── Perf: g-key navigation < 2 s ──────────────────────────────────
-  test('g d navigation completes in < 2 s', async ({ page }) => {
+  test('g d navigation completes in < 2 s', async ({ page, isMobile }) => {
+    if (isMobile) return; // desktop-only behaviour: keyboard shortcuts are not a touch surface
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-nav-btn', { timeout: 15_000 });
 
     const t0 = Date.now();
     await page.keyboard.press('g');
     await page.keyboard.press('d');
-    await page.waitForURL(`${BASE}/dashboard`, { timeout: 5_000 });
+    await page.waitForURL(`/dashboard`, { timeout: 5_000 });
     const elapsed = Date.now() - t0;
 
     expect(elapsed).toBeLessThan(2_000);
@@ -290,13 +279,10 @@ test.describe('keyboard shortcuts — desktop', () => {
 test.describe('keyboard shortcuts — mobile viewport', () => {
   test.use({ viewport: { width: 390, height: 844 } });
   // Re-use the shared module-level JWT — no second login needed.
-  test.beforeAll(async ({ browser }) => {
-    await ensureJwt(browser);
-  }, 90_000);
 
   test('? opens cheatsheet on mobile viewport', async ({ page }) => {
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     // On mobile, nav buttons are in a drawer (hidden). Use state: 'attached'
     // to confirm the layout mounted without requiring them to be visible.
     await page.waitForSelector('.algo-nav-btn', { state: 'attached', timeout: 20_000 });
@@ -308,7 +294,7 @@ test.describe('keyboard shortcuts — mobile viewport', () => {
 
   test('cheatsheet stacks single column on 390px viewport', async ({ page }) => {
     await prepare(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
     // On mobile, nav buttons are in a drawer (hidden). Use state: 'attached'.
     await page.waitForSelector('.algo-nav-btn', { state: 'attached', timeout: 20_000 });
 

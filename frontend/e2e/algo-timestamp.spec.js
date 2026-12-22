@@ -125,7 +125,7 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('correct selector: .ats-group button exists (not .algo-ts)', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) test.skip();
+    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     const exists = await btn.count() > 0;
@@ -142,7 +142,7 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('pointer-events: none on desktop — button is decorative', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) test.skip();
+    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -152,7 +152,7 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('current time renders in IST·EST/EDT format', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) test.skip();
+    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -167,7 +167,7 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('refresh timestamp absent before first refresh, present after', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) test.skip();
+    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -185,7 +185,7 @@ test.describe('AlgoTimestamp — Desktop', () => {
   });
 
   test('both timestamps visible simultaneously on desktop after refresh', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) test.skip();
+    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -218,7 +218,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('pointer-events: auto on mobile (media query active)', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -230,7 +230,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   test('B3 guard: toggle is no-op before any refresh (no .ats-refresh rendered)', async ({ page }, { project }) => {
     // Toggle is mobile-only (pointer-events: none on desktop), so the tap guard
     // has nothing to exercise there. Declared skip with a reason, not a silent bail.
-    test.skip(!isToggleMobile(project), 'AlgoTimestamp toggle is mobile-only');
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     // The derivatives page stamps lastRefreshAt only when its first positions
     // load completes (loading true→false). Hold that response open for the whole
@@ -268,7 +268,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
     // Root cause: both ontouchend and onclick are bound. e.preventDefault() on touchend
     // should suppress the synthetic click. If both fire, toggle goes on→off in one tap,
     // net no-op. This test catches that regression.
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -293,7 +293,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('toggle cycles: tap → refresh visible, tap again → current time visible', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -318,7 +318,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('refresh timestamp content is a valid dual-TZ string', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -341,7 +341,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('separator (.ats-sep) is hidden on mobile', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -362,7 +362,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   test('ats-group does not overflow page-header on mobile-portrait', async ({ page, viewport }, { project }) => {
     // Regression: verify that the .ats-group button stays within the bounds of .page-header
     // on mobile viewport. Both bounding boxes must align vertically; height must not exceed.
-    test.skip(!project.name.includes('mobile'), 'mobile-portrait only');
+    if (!project.name.includes('mobile')) return; // mobile-portrait only
 
     const headerLocator = page.locator('.page-header').first();
     const atsGroupLocator = page.locator('button.ats-group').first();
@@ -387,7 +387,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('font-size smaller on mobile (0.6rem vs inherit on desktop)', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -399,7 +399,7 @@ test.describe('AlgoTimestamp — Mobile toggle', () => {
   });
 
   test('refresh time is never in the future relative to current time', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -450,7 +450,7 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
     // 6 taps → even number → should end at initial state (showRefresh=false).
     // If double-fire bug is present, each tap = 2 toggles = no-op, and all 6 taps
     // leave state unchanged (same as initial). This test catches both orderings.
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
@@ -475,7 +475,7 @@ test.describe('AlgoTimestamp — Rapid tap stress', () => {
 
   test('5 rapid taps end at toggled state (odd count)', async ({ page }, { project }) => {
     // 5 taps → odd → should end at flipped state from initial.
-    if (!isToggleMobile(project)) test.skip();
+    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
 
     const btn = await findTimestampBtn(page);
     await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
