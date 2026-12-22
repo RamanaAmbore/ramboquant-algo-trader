@@ -24,26 +24,6 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockTicketEnv } from './fixtures/ticketEnv.js';
 
-// Pick a NIFTY CE option to place. Reads /api/instruments which
-// returns {items:[{s, e, t, ls, u, …}]} with abbreviated fields.
-async function pickNiftyOption(page) {
-  const r = await page.request.get('/api/instruments');
-  if (!r.ok()) return null;
-  const inst = await r.json();
-  const items = inst.items || [];
-  const ces = items.filter((x) => x.t === 'CE' && x.u === 'NIFTY');
-  if (!ces.length) return null;
-  const mid = ces[Math.floor(ces.length / 2)];
-  return {
-    tradingsymbol: mid.s,
-    exchange:      mid.e || 'NFO',
-    lot_size:      mid.ls || 50,
-  };
-}
-
-test.describe.configure({ mode: 'serial' });
-test.setTimeout(120_000);
-
 test.describe('Order placement from /pulse', () => {
 
   test('1: /pulse page mounts with MarketPulse grid', async ({ page }) => {
@@ -118,22 +98,30 @@ test.describe('Order placement from /pulse', () => {
     expect(b.quantity).toBe(1);
   });
 
-  test('2b: an admin session is refused by the real backend with the place_order capability error (no order is created)', async ({ page }) => {
-    // Real backend round trip: page.request bypasses page.route, so behind the
-    // dead API proxy this can only ever return 500. The 403 is asserted by the
-    // backend pytest instead: backend/tests/test_order_placement_and_nav_rbac_2026_10_31.py
-    // ::TestPlaceOrderCapGuardRoleEnforcement (admin rejected by cap_guard('place_order')
-    // with PermissionDeniedException "Capability 'place_order' required").
-    test.skip(true, 'real-backend 403 round trip; covered by backend/tests/test_order_placement_and_nav_rbac_2026_10_31.py::TestPlaceOrderCapGuardRoleEnforcement');
+  test('2c: a rejected submit from the /pulse ticket shows the Order failed toast', async ({ page }) => {
     await loginAsAdmin(page);
-    const r = await page.request.post('/api/orders/ticket', {
-      data: {
-        mode: 'paper', side: 'BUY', tradingsymbol: 'RELIANCE', exchange: 'NSE',
-        product: 'CNC', order_type: 'LIMIT', variety: 'regular',
-        quantity: 1, price: 1.0, trigger_price: null, account: 'ZG0790',
-      },
+    await mockTicketEnv(page);
+    const bodies = [];
+    await page.route('**/api/orders/ticket', async (route) => {
+      bodies.push(route.request().postDataJSON());
+      await route.fulfill({ status: 422, contentType: 'application/json', body: JSON.stringify({ detail: 'Insufficient margin for this order' }) });
     });
-    expect(r.status()).toBe(403);
-    expect(await r.text()).toContain("Capability 'place_order' required");
+    await page.route('**/api/admin/execution/mode*', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', paper_trading_mode: true, dev_active: true, allowed_modes: ['paper'] }),
+    }));
+    await page.route('**/api/instruments**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ cycle_date: '2026-12-15', count: 1, items: [{ s: 'RELIANCE', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05, u: 'RELIANCE', x: null }] }),
+    }));
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => !!window.__stores?.openOrderTicketModal, null, { timeout: 30_000 });
+    await page.evaluate(() => window.__stores.openOrderTicketModal({ symbol: 'RELIANCE', exchange: 'NSE', side: 'BUY', qty: 1 }));
+    const submit = page.locator('.oes-common-submit').first();
+    await expect(submit).toHaveAttribute('title', 'Place the order', { timeout: 20_000 });
+    await submit.click();
+    await expect.poll(() => bodies.length, { timeout: 15_000 }).toBe(1);
+    expect(bodies[0]?.side).toBe('BUY');
+    await expect(page.getByText(/Order failed/).first(), 'a broker reject surfaces as the Order failed toast').toBeVisible({ timeout: 10_000 });
   });
 });
