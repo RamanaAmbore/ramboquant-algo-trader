@@ -545,7 +545,8 @@ test.describe('Part E: CLI dropdown layout-shift fix (description overlays, not 
     // Hover first suggestion to trigger description tooltip
     const firstSuggestion = suggestions.first();
     await firstSuggestion.hover();
-    await page.waitForTimeout(300);
+    // Condition wait: the pointer must be over the suggestion before the post-hover measurement.
+    await expect.poll(() => firstSuggestion.evaluate((el) => el.matches(':hover'))).toBe(true);
 
     // Measure position AFTER hover (same document-relative convention)
     const positionAfter = await page.evaluate(() => {

@@ -58,7 +58,6 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
 const TIMEOUT = 30_000;
-const DATA_WAIT = 2_000;
 
 test.setTimeout(60_000);
 
@@ -200,7 +199,7 @@ test.describe('Fix 3: Sparkline border parity in gainers/losers', () => {
     await expect(layout).toBeVisible({ timeout: TIMEOUT });
 
     // Wait for bucket grids to render
-    await page.waitForTimeout(DATA_WAIT);
+    await expect(page.locator('.ag-row').first(), 'pulse grid rows must render').toBeVisible({ timeout: TIMEOUT });
 
     // Pulse should render without errors
     // Check that the page has loaded (basic smoke test)
@@ -253,7 +252,6 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
     const layout = page.locator('.mp-layout');
     await expect(layout).toBeVisible({ timeout: TIMEOUT });
 
-    await page.waitForTimeout(DATA_WAIT);
 
     // Find the first ag-row
     const firstRow = page.locator('.ag-row').first();
@@ -282,7 +280,6 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
     const layout = page.locator('.mp-layout');
     await expect(layout).toBeVisible({ timeout: TIMEOUT });
 
-    await page.waitForTimeout(DATA_WAIT);
 
     // Find first ag-row
     const firstRow = page.locator('.ag-row').first();
@@ -334,7 +331,7 @@ test.describe('Fix 5: F&O holdings symbol column amber ::after bar', () => {
     const layout = page.locator('.mp-layout');
     await expect(layout).toBeVisible({ timeout: TIMEOUT });
 
-    await page.waitForTimeout(DATA_WAIT);
+    await expect(page.locator('.ag-row').first(), 'pulse grid rows must render').toBeVisible({ timeout: TIMEOUT });
 
     // Smoke test: Pulse renders without errors
     const content = page.locator('body');

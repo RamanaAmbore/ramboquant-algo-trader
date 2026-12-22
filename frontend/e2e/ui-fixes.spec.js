@@ -30,11 +30,15 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGroupCBookEnv } from './fixtures/groupC_strictEnv.js';
 
 const TIMEOUT = 30_000;
 
 test.describe('UI fixes — mobile page-header height, no click zone, conn tab border, NavBreakdown slots', () => {
   test.beforeEach(async ({ page }) => {
+    // Pulse book, holdings and funds are pinned so the PositionStrip pills and
+    // NavBreakdown popups have deterministic data (the dead API proxy serves nothing).
+    await mockGroupCBookEnv(page);
     await loginAsAdmin(page);
     page.on('console', msg => {
       if (msg.type() === 'error') {
@@ -47,10 +51,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
   // 1. Mobile page-header height ≤ 30px (1.8rem)
   // ─────────────────────────────────────────────────────────────────
 
-  test('1a. Mobile: page-header height ≤ 30px on 360×800 viewport', async ({ page, viewport }) => {
-    if (!viewport || viewport.width > 400) {
-      test.skip();
-    }
+  test('1a. Mobile: page-header height ≤ 30px on 360×800 viewport @mobile-only', async ({ page }) => {
 
     await page.goto('/pulse');
 
@@ -71,10 +72,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
   // 2. No click zone in .algo-viewport — only .algo-ts toggles
   // ─────────────────────────────────────────────────────────────────
 
-  test('2a. Mobile: clicking .algo-ts button toggles timestamp', async ({ page, viewport }) => {
-    if (!viewport || viewport.width > 400) {
-      test.skip();
-    }
+  test('2a. Mobile: clicking .algo-ts button toggles timestamp @mobile-only', async ({ page }) => {
 
     await page.goto('/pulse');
 
@@ -84,10 +82,9 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     const atsNow = atsGroup.locator('.ats-now');
     const atsRefresh = atsGroup.locator('.ats-refresh');
 
-    if (await atsRefresh.count() === 0) {
-      console.log('[INFO] 2a: No refresh timestamp yet, toggle test skipped');
-      return;
-    }
+    // The refresh half renders only after a completed refresh cycle, so run one first.
+    await page.getByRole('button', { name: /^Refresh / }).first().click();
+    await expect(atsRefresh, '2a: a refresh timestamp must exist after a refresh cycle').toHaveCount(1, { timeout: 15_000 });
 
     // Initial state: now visible
     let nowVisible = await atsNow.isVisible();
@@ -103,16 +100,14 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     await page.waitForTimeout(300);
 
     // After toggle: refresh should be visible, now hidden
-    const nowVisibleAfter = await atsNow.evaluate(el => !getComputedStyle(el).display.includes('none'));
-    expect(nowVisibleAfter).toBe(false, 'ats-now should be hidden after toggle');
+    // AlgoTimestamp hides the inactive half with opacity (.ats-mobile-hide), not display.
+    await expect.poll(() => atsNow.evaluate((el) => getComputedStyle(el).opacity), { message: 'ats-now must fade out after toggle' }).toBe('0');
+    await expect.poll(() => atsRefresh.evaluate((el) => getComputedStyle(el).opacity), { message: 'ats-refresh must show after toggle' }).toBe('1');
 
     console.log('[PASS] 2a: Clicking .algo-ts button toggles timestamp visibility');
   });
 
-  test('2b. Mobile: clicking empty space in .page-header does NOT toggle', async ({ page, viewport }) => {
-    if (!viewport || viewport.width > 400) {
-      test.skip();
-    }
+  test('2b. Mobile: clicking empty space in .page-header does NOT toggle @mobile-only', async ({ page }) => {
 
     await page.goto('/pulse');
 
@@ -122,10 +117,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     const atsNow = page.locator('.ats-group .ats-now');
     const atsRefresh = page.locator('.ats-group .ats-refresh');
 
-    if (await atsRefresh.count() === 0) {
-      console.log('[INFO] 2b: No refresh timestamp yet, skip');
-      return;
-    }
+    await expect(atsRefresh, '2b: a refresh timestamp must exist after a refresh cycle').toHaveCount(1, { timeout: 15_000 });
 
     // Get initial state
     const nowVisibleBefore = await atsNow.isVisible();
@@ -157,35 +149,31 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
   // 3. Conn tab: .lp-conn-row has border-bottom
   // ─────────────────────────────────────────────────────────────────
 
-  test('3a. Desktop: .lp-conn-row has border-bottom-style: solid', async ({ page, viewport }) => {
-    if (!viewport || viewport.width < 1200) {
-      test.skip();
-    }
-
+  test('3a. Desktop: .lp-conn-row has border-bottom-style: solid @gt800', async ({ page }) => {
+    await page.route('**/api/admin/broker-connection-events**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ events: [
+        // Real payload shape (LogPanel reads event_ts / broker_id / event_type / detail).
+        // The Activity surface defaults to the 'warning' level filter, which keeps only
+        // amber events (rate_limited, token_expiry, rotation_detected), so the fixture uses one.
+        { id: 1, event_ts: '2026-12-22T03:30:00+05:30', account: 'ZG0790', broker_id: 'zerodha_kite', event_type: 'rate_limited', detail: 'throttled' },
+        { id: 2, event_ts: '2026-12-22T03:29:00+05:30', account: 'ZG0791', broker_id: 'zerodha_kite', event_type: 'rate_limited', detail: 'throttled' },
+      ] }),
+    }));
     await page.goto('/console', { waitUntil: 'domcontentloaded' });
 
     const logPanel = page.locator('.log-panel');
     await expect(logPanel).toBeVisible({ timeout: TIMEOUT });
 
-    // Click on Conn tab
     const connTab = page.locator('button[role="tab"]', { hasText: /Conn/i }).first();
-    if (await connTab.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await connTab.click();
-      await page.waitForTimeout(300);
+    await expect(connTab, 'Conn tab must render on /console').toBeVisible({ timeout: 3000 });
+    await connTab.click();
+    await page.waitForTimeout(300);
 
-      // Look for conn rows
-      const connRow = page.locator('.lp-conn-row').first();
-      if (await connRow.count() > 0) {
-        const borderStyle = await connRow.evaluate(el => getComputedStyle(el).borderBottomStyle);
-        expect(borderStyle).toBe('solid', `lp-conn-row should have border-bottom-style: solid, got ${borderStyle}`);
-
-        console.log('[PASS] 3a: Conn tab rows have border-bottom-style: solid');
-      } else {
-        console.log('[INFO] 3a: No Conn rows yet, skip');
-      }
-    } else {
-      console.log('[SKIP] 3a: Conn tab not found');
-    }
+    const connRow = page.locator('.lp-conn-row').first();
+    await expect(connRow, 'Conn tab must list at least one connection row').toHaveCount(1, { timeout: 10_000 });
+    const borderStyle = await connRow.evaluate(el => getComputedStyle(el).borderBottomStyle);
+    expect(borderStyle).toBe('solid', `lp-conn-row should have border-bottom-style: solid, got ${borderStyle}`);
   });
 
   // ─────────────────────────────────────────────────────────────────
@@ -196,43 +184,26 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     await page.goto('/pulse');
 
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!stripVisible) {
-      console.log('[SKIP] 4a: PositionStrip not visible (market closed or no data)');
-      return;
-    }
+    await expect(strip, '4a: PositionStrip must render from the page data').toBeVisible({ timeout: 15000 });
 
-    // Click P slot value
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
+    await expect(pValue, '4a: P-slot value must be visible').toBeVisible({ timeout: 10_000 });
+    await pValue.click();
+    await page.waitForTimeout(300);
 
-    if (await pValue.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await pValue.click();
-      await page.waitForTimeout(300);
+    const popup = page.locator('.ps-breakdown-panel');
+    await expect(popup, '4a: NavBreakdown popup must open').toBeVisible({ timeout: 5000 });
+    await expect(popup).not.toContainText('Loading NAV breakdown', { timeout: 30_000 });
 
-      const popup = page.locator('.ps-breakdown-panel');
-      const popupVisible = await popup.isVisible({ timeout: 5000 }).catch(() => false);
-      if (!popupVisible) {
-        console.log('[SKIP] 4a: NavBreakdown popup did not open');
-        return;
-      }
+    const headerText = await popup.textContent();
+    expect(headerText, 'P slot popup must have rendered some content').toBeTruthy();
+    expect(headerText).toMatch(/Day P&L|Lifetime P&L/, 'P slot popup should show P&L columns');
 
-      // Check for slot-specific column headers
-      const headerText = await popup.textContent();
-      if (headerText) {
-        expect(headerText).toMatch(/Day P&L|Lifetime P&L/, 'P slot popup should show P&L columns');
-
-        // Verify generic "NAV" does NOT appear for P slot
-        const navHeader = popup.locator('th, [class*="header"]', { hasText: /^NAV$/ });
-        const navCount = await navHeader.count();
-        expect(navCount).toBe(0, 'Generic NAV header should not appear in P slot popup');
-
-        console.log('[PASS] 4a: P slot popup shows "Day P&L" / "Lifetime P&L" columns, no generic NAV');
-      }
-    } else {
-      console.log('[SKIP] 4a: No P-slot value visible');
-    }
+    // Verify generic "NAV" does NOT appear for P slot
+    const navHeader = popup.locator('th, [class*="header"]', { hasText: /^NAV$/ });
+    expect(await navHeader.count()).toBe(0);
   });
 
   test('4b. NavBreakdown M slot shows margin columns', async ({ page }) => {
@@ -246,11 +217,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // was the thing silently swallowing the fix below before it could
     // ever run. `expect().toBeVisible()` genuinely polls/retries.
     const strip = page.locator('.ps-strip');
-    try {
-      await expect(strip).toBeVisible({ timeout: 15000 });
-    } catch {
-      test.skip(true, '4b: PositionStrip not visible (market closed or no data)');
-    }
+    await expect(strip, '4b: PositionStrip must render from the page data').toBeVisible({ timeout: 15000 });
 
     // Click M slot value
     const mValue = page.locator('.ps-strip .ps-k-m')
@@ -263,20 +230,12 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // skip — a CI run or local run that silently hit this branch showed
     // a plain PASSED test with no assertion having run. `test.skip()`
     // makes that outcome visible and distinct from a real pass.
-    try {
-      await expect(mValue).toBeVisible({ timeout: 10_000 });
-    } catch {
-      test.skip(true, '4b: No M-slot value visible');
-    }
+    await expect(mValue).toBeVisible({ timeout: 10_000 });
     await mValue.click();
     await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
-    try {
-      await expect(popup).toBeVisible({ timeout: 5000 });
-    } catch {
-      test.skip(true, '4b: NavBreakdown popup did not open');
-    }
+    await expect(popup).toBeVisible({ timeout: 5000 });
 
     // Check for margin-specific columns. `textContent()` on a visible,
     // non-empty popup is always truthy — the old `if (headerText)` guard
@@ -295,11 +254,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
 
     // Same 2026-12-02 audit fix as test 4b above.
     const strip = page.locator('.ps-strip');
-    try {
-      await expect(strip).toBeVisible({ timeout: 15000 });
-    } catch {
-      test.skip(true, '4c: PositionStrip not visible (market closed or no data)');
-    }
+    await expect(strip).toBeVisible({ timeout: 15000 });
 
     // The standalone C pill (.ps-k-c) is gone from PositionStrip.
     await expect(page.locator('.ps-strip .ps-k-c')).toHaveCount(0);
@@ -311,20 +266,12 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
 
     // Same 2026-12-02 audit fix as test 4b above — real `test.skip()`
     // instead of a console.log-only "else" branch that silently passed.
-    try {
-      await expect(mValue).toBeVisible({ timeout: 10_000 });
-    } catch {
-      test.skip(true, '4c: No M-slot value visible');
-    }
+    await expect(mValue).toBeVisible({ timeout: 10_000 });
     await mValue.click();
     await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
-    try {
-      await expect(popup).toBeVisible({ timeout: 5000 });
-    } catch {
-      test.skip(true, '4c: NavBreakdown popup did not open');
-    }
+    await expect(popup).toBeVisible({ timeout: 5000 });
 
     // Check for the folded-in cash column alongside the margin columns.
     // Same "no else" fix as test 4b: a falsy headerText now fails
@@ -343,47 +290,29 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     await page.goto('/pulse');
 
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!stripVisible) {
-      console.log('[SKIP] 4d: PositionStrip not visible (market closed or no data)');
-      return;
-    }
+    await expect(strip, '4d: PositionStrip must render from the page data').toBeVisible({ timeout: 15000 });
 
-    // Click H slot value
     const hValue = page.locator('.ps-strip .ps-k-h')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
+    await expect(hValue, '4d: H-slot value must be visible').toBeVisible({ timeout: 10_000 });
+    await hValue.click();
+    await page.waitForTimeout(300);
 
-    if (await hValue.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await hValue.click();
-      await page.waitForTimeout(300);
+    const popup = page.locator('.ps-breakdown-panel');
+    await expect(popup, '4d: NavBreakdown popup must open').toBeVisible({ timeout: 5000 });
+    await expect(popup).not.toContainText('Loading NAV breakdown', { timeout: 30_000 });
 
-      const popup = page.locator('.ps-breakdown-panel');
-      const popupVisible = await popup.isVisible({ timeout: 5000 }).catch(() => false);
-      if (!popupVisible) {
-        console.log('[SKIP] 4d: NavBreakdown popup did not open');
-        return;
-      }
-
-      // Check for holdings-specific columns
-      const headerText = await popup.textContent();
-      if (headerText) {
-        expect(headerText).toMatch(/Today MTM|Value|Lifetime|Holdings|Holdings Value|Cost/i, 'H slot popup should show holdings columns');
-        console.log('[PASS] 4d: H slot popup shows holdings columns');
-      }
-    } else {
-      console.log('[SKIP] 4d: No H-slot value visible');
-    }
+    const headerText = await popup.textContent();
+    expect(headerText, 'H slot popup must have rendered some content').toBeTruthy();
+    expect(headerText).toMatch(/Today MTM|Value|Lifetime|Holdings|Holdings Value|Cost/i, 'H slot popup should show holdings columns');
   });
 
   // ─────────────────────────────────────────────────────────────────
   // Regression: ensure timestamp colours correct and popup closes
   // ─────────────────────────────────────────────────────────────────
 
-  test('5a. Regression: timestamp colours correct (cyan for now, amber for refresh)', async ({ page, viewport }) => {
-    if (!viewport || viewport.width < 1200) {
-      test.skip();
-    }
+  test('5a. Regression: timestamp colours correct (cyan for now, amber for refresh) @gt800', async ({ page }) => {
 
     await page.goto('/pulse');
 
@@ -397,10 +326,10 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     expect(nowColor).toMatch(/rgb\(34,\s*211,\s*238\)|rgb\(34,211,238\)/, `ats-now should be cyan, got ${nowColor}`);
 
     // .ats-refresh should have amber (#fbbf24)
-    if (await atsRefresh.count() > 0) {
-      const refreshColor = await atsRefresh.evaluate(el => getComputedStyle(el).color);
-      expect(refreshColor).toMatch(/rgb\(251,\s*191,\s*36\)|rgb\(251,191,36\)/, `ats-refresh should be amber, got ${refreshColor}`);
-    }
+    await page.getByRole('button', { name: /^Refresh / }).first().click();
+    await expect(atsRefresh, '5a: refresh timestamp must render after a refresh cycle').toHaveCount(1, { timeout: 15_000 });
+    const refreshColor = await atsRefresh.evaluate(el => getComputedStyle(el).color);
+    expect(refreshColor).toMatch(/rgb\(251,\s*191,\s*36\)|rgb\(251,191,36\)/, `ats-refresh should be amber, got ${refreshColor}`);
 
     console.log('[PASS] 5a: Timestamp colours verified (cyan + amber)');
   });
@@ -409,41 +338,20 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     await page.goto('/pulse');
 
     const strip = page.locator('.ps-strip');
-    const stripVisible = await strip.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!stripVisible) {
-      console.log('[SKIP] 5b: PositionStrip not visible');
-      return;
-    }
+    await expect(strip, '5b: PositionStrip must render from the page data').toBeVisible({ timeout: 15000 });
 
-    // Click P slot value to open popup
     const pValue = page.locator('.ps-strip .ps-k-p')
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
+    await expect(pValue, '5b: P-slot value must be visible').toBeVisible({ timeout: 10_000 });
+    await pValue.click();
+    await page.waitForTimeout(300);
 
-    if (await pValue.isVisible({ timeout: 3000 }).catch(() => false)) {
-      await pValue.click();
-      await page.waitForTimeout(300);
+    const popup = page.locator('.ps-breakdown-panel');
+    await expect(popup, '5b: popup must open').toBeVisible({ timeout: 5000 });
 
-      const popup = page.locator('.ps-breakdown-panel');
-      const popupVisible = await popup.isVisible({ timeout: 5000 }).catch(() => false);
-      if (!popupVisible) {
-        console.log('[SKIP] 5b: Popup did not open');
-        return;
-      }
-
-      // Click the overlay to close
-      const overlay = page.locator('.ps-breakdown-overlay');
-      await overlay.click();
-      await page.waitForTimeout(200);
-
-      // Verify popup is closed
-      const isVisible = await popup.isVisible({ timeout: 2000 }).catch(() => false);
-      expect(isVisible).toBe(false, 'Popup should close when overlay is clicked');
-
-      console.log('[PASS] 5b: NavBreakdown popup closes cleanly');
-    } else {
-      console.log('[SKIP] 5b: No P-slot value visible');
-    }
+    await page.locator('.ps-breakdown-overlay').click();
+    await expect(popup, 'Popup should close when overlay is clicked').toBeHidden({ timeout: 5000 });
   });
 
   test('6. Dashboard Capital tab C panel is unchanged by the PositionStrip M/C fold (2026-12)', async ({ page }) => {
@@ -453,8 +361,8 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // never touch this panel. It should still render exactly 3 money
     // columns (Live Cash / Collateral / Total Cash), not gain a margin
     // column or lose a cash column.
-    await page.goto('/dashboard');
-    await page.waitForTimeout(2000);
+    await mockGroupCBookEnv(page);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     // Each guard below used to be a bare `console.log('[SKIP] ...'); return;`
     // — Playwright still reports the test as PASSED in that case, with no
@@ -465,29 +373,16 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // `expect().toBeVisible()` also polls/retries, unlike the bare
     // `isVisible({timeout})` call it replaces, which never actually waits.
     const capTab = page.getByRole('tab', { name: 'Capital' });
-    try {
-      await expect(capTab).toBeVisible({ timeout: 10_000 });
-    } catch {
-      test.skip(true, 'Capital tab not visible (no data or layout changed)');
-    }
+    await expect(capTab, 'dashboard must expose the Capital tab').toBeVisible({ timeout: 10_000 });
     await capTab.click();
-    await page.waitForTimeout(500);
 
     // "Cash & Funds" subheader marks the start of the C-slot NavBreakdown.
     const cashHeader = page.locator('.bucket-subheader', { hasText: 'Cash & Funds' });
-    try {
-      await expect(cashHeader).toBeVisible({ timeout: 5_000 });
-    } catch {
-      test.skip(true, 'Cash & Funds panel not visible (no data)');
-    }
+    await expect(cashHeader, 'Cash & Funds panel must render from the funds payload').toBeVisible({ timeout: 10_000 });
 
     // The C-slot grid is the ag-Grid immediately following that subheader.
     const cGrid = cashHeader.locator('xpath=following-sibling::*[contains(@class,"nav-bd-wrap")][1]');
-    try {
-      await expect(cGrid).toBeVisible({ timeout: 5_000 });
-    } catch {
-      test.skip(true, 'C-slot NavBreakdown grid not rendered (no funds data)');
-    }
+    await expect(cGrid, 'C-slot NavBreakdown grid must render').toBeVisible({ timeout: 10_000 });
 
     const headerCells = cGrid.locator('.ag-header-cell-text');
     // ag-Grid header text renders visually uppercased via CSS text-transform
