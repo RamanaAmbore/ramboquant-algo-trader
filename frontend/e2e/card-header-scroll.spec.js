@@ -21,11 +21,15 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 const TIMEOUT = 25_000;
 
 test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
   test.beforeEach(async ({ page }) => {
+    await mockPulseEnv(page);
+    await mockDerivativesApi(page);
     await loginAsAdmin(page);
   });
 
@@ -40,10 +44,10 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
     const overflowX = await strip.evaluate((el) => {
       return getComputedStyle(el).overflowX;
     });
-    expect(['auto', 'scroll']).toContain(
-      overflowX,
-      'NavStrip should have overflow-x: auto or scroll on mobile'
-    );
+    // By design the fixed NavStrip shell is a non-scrolling rectangle
+    // (overflow: hidden; PositionStrip.svelte). The overflow guard is the
+    // page-width check below, so the strip itself must not scroll.
+    expect(overflowX, 'NavStrip shell must be a non-scrolling overflow:hidden rectangle').toBe('hidden');
 
     // Verify that the page body does not have horizontal overflow.
     // document.body.scrollWidth should equal window.innerWidth (no scroll bar).
@@ -54,10 +58,7 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
       };
     });
 
-    expect(pageOverflow.bodyScrollWidth).toBeLessThanOrEqual(
-      pageOverflow.windowInnerWidth,
-      'Page should not overflow horizontally; bodyScrollWidth <= windowInnerWidth'
-    );
+    expect(pageOverflow.bodyScrollWidth, 'Page should not overflow horizontally').toBeLessThanOrEqual(pageOverflow.windowInnerWidth);
   });
 
   test('M pill value displays (margin available) on mobile', async ({ page }) => {
@@ -69,28 +70,22 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
 
     // Find the M pill (margin): locator text starts with 'M'
     const mPill = page.locator('.ps-agg').filter({ hasText: /^M/ }).first();
-    const mPillExists = await mPill.count();
-    if (mPillExists === 0) {
-      test.skip(true, 'No M pill found on this page or data set');
-    }
+    await expect(mPill, 'NavStrip must render the M (margin) pill').toHaveCount(1);
 
     // Verify that the M pill displays a value (rendered margin available figure).
     const mValue = await mPill.locator('.ps-agg-v').first();
     const mValueText = await mValue.textContent({ timeout: TIMEOUT });
-    expect(mValueText).toBeTruthy();
+    expect(mValueText, 'M pill must show a margin value').toBeTruthy();
   });
 
   test('Card header tabs stay single-row on mobile (≤36px height)', async ({ page }) => {
-    await page.goto('/dashboard');
+    // The market-pulse cards (MarketPulse.svelte, which owns .mp-head-tabs) mount on /pulse.
+    await page.goto('/pulse');
 
     // Wait for the card header tabs to render. Look for .mp-head-tabs which
     // wraps the AlgoTabs inside market-pulse cards (gainers/losers).
     const headerTabs = page.locator('.mp-head-tabs').first();
-    const headerTabsExists = await headerTabs.count();
-
-    if (headerTabsExists === 0) {
-      test.skip(true, 'No .mp-head-tabs found on page (card might not have tabs on this view)');
-    }
+    await expect(headerTabs, 'dashboard market-pulse card must render its tabs').toBeVisible({ timeout: TIMEOUT });
 
     // Get the offset height of the header-tabs container.
     const tabsHeight = await headerTabs.evaluate((el) => {
@@ -99,10 +94,7 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
 
     // On mobile (375px viewport), card header height should not exceed 36px for single-row.
     // This ensures tabs are not wrapping to a second row.
-    expect(tabsHeight).toBeLessThanOrEqual(
-      36,
-      `Card header tabs should stay single-row (≤36px), but got ${tabsHeight}px`
-    );
+    expect(tabsHeight, 'Card header tabs should stay single-row (<=36px)').toBeLessThanOrEqual(36);
   });
 
   test('NavStrip has exactly 3 pills (P, M, H) visible on mobile', async ({ page }) => {
@@ -115,19 +107,13 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
     // Count .ps-agg (pill) elements inside the strip.
     // 2026-12: the standalone C pill was folded into M's 3rd value.
     const pillCount = await strip.locator('.ps-agg').count();
-    expect(pillCount).toBe(
-      3,
-      `NavStrip should display exactly 3 pills (P, M, H), but found ${pillCount}`
-    );
+    expect(pillCount, 'NavStrip should display exactly 3 pills (P, M, H)').toBe(3);
 
     // Verify the strip height is still the fixed value (1.5rem = 24px).
     const stripHeight = await strip.evaluate((el) => {
       return el.offsetHeight;
     });
-    expect(stripHeight).toBe(
-      24,
-      `NavStrip height should be 24px (1.5rem), but got ${stripHeight}px`
-    );
+    expect(stripHeight, 'NavStrip height should be 24px (1.5rem)').toBe(24);
 
     // Verify all 4 pills are within the strip's bounding box (not hidden by overflow).
     const stripBounds = await strip.evaluate((el) => {
@@ -149,15 +135,11 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
 
       // Each pill should be at least partially within the strip's horizontal bounds.
       // (May be partially off-screen if scrolling is needed, but should be accessible.)
-      expect(pillBounds.right).toBeGreaterThan(
-        stripBounds.left - 50,
-        'Pill should not be far to the left of strip'
-      );
+      expect(pillBounds.right, 'Pill should not be far to the left of strip').toBeGreaterThan(stripBounds.left - 50);
     }
   });
 
   test('derivatives legs card header and controls align vertically (±4px)', async ({ page }) => {
-    await loginAsAdmin(page);
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
 
     // 2026-10-13 — the Legs card's own underlying chip was removed in
@@ -173,28 +155,25 @@ test.describe('Mobile viewport overflow — card headers and NavStrip', () => {
     await expect(title, 'Legs card title should be visible').toBeVisible({ timeout: 10_000 });
 
     // Get the last .payoff-card-controls in the legs card area
-    const controls = page.locator('.payoff-card-controls').last();
-    const controlsVisible = await controls.waitFor({ state: 'visible', timeout: 10_000 }).catch(() => null);
-    if (!controlsVisible) {
-      test.skip(true, 'no positions');
-    }
+    // .payoff-card-controls was retired (CardHeader adoption sweep); the
+    // card's controls now render in CardHeader's .ch-right cluster.
+    const controls = page.locator('.opt-legs-card .ch-right button').first();
+    await expect(controls, 'Legs card header controls must render').toBeVisible({ timeout: 10_000 });
 
     // Get bounding boxes for both elements
     const titleBox = await title.boundingBox();
     const controlsBox = await controls.boundingBox();
 
     expect(titleBox, '.opt-legs-card .ch-title bounding box not found').toBeTruthy();
-    expect(controlsBox, '.payoff-card-controls bounding box not found').toBeTruthy();
+    expect(controlsBox, 'Legs card controls bounding box not found').toBeTruthy();
 
     // Calculate vertical midpoints
-    const titleMidpoint = titleBox.top + titleBox.height / 2;
-    const controlsMidpoint = controlsBox.top + controlsBox.height / 2;
+    // boundingBox() reports y (not top); using .top made both midpoints NaN.
+    const titleMidpoint = titleBox.y + titleBox.height / 2;
+    const controlsMidpoint = controlsBox.y + controlsBox.height / 2;
 
     // Assert they are within ±4px of each other
     const diff = Math.abs(titleMidpoint - controlsMidpoint);
-    expect(diff).toBeLessThanOrEqual(
-      4,
-      `Vertical midpoints should align within ±4px, but differ by ${diff.toFixed(2)}px`
-    );
+    expect(diff, `Vertical midpoints should align within 4px (diff ${diff.toFixed(2)}px)`).toBeLessThanOrEqual(4);
   });
 });

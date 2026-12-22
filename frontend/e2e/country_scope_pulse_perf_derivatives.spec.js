@@ -4,10 +4,12 @@
  * (repo norm) + best-effort live DOM checks (IN default, rows unchanged).
  */
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 import path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 const rd = (p) => readFileSync(path.resolve(DIR, '../src', p), 'utf-8');
 
@@ -58,17 +60,16 @@ test.describe('country scope wave 2 — structure', () => {
 });
 
 test.describe('country scope wave 2 — live', () => {
-  test('pulse: Positions + Holdings headers each carry CountrySelect (IN)', async ({ page, request }) => {
-    test.setTimeout(90_000);
-    let tok = null;
-    for (const user of ['ambore', 'rambo']) {
-      const r = await request.post(`${BASE}/api/auth/login`, { data: { username: user, password: process.env.PLAYWRIGHT_PASS || 'admin1234' } });
-      if (r.ok()) { tok = (await r.json()).access_token ?? null; break; }
-    }
-    test.skip(!tok, 'no auth token available');
-    await page.context().addInitScript((t) => sessionStorage.setItem('ramboq_token', t), tok);
-    await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  test.beforeEach(async ({ page }) => {
+    // The live-page checks render against mocked book/derivatives data (dead API
+    // proxy); the cached fixture login supplies the token without a /api/auth/login.
+    await mockPulseEnv(page);
+    await mockDerivativesApi(page);
+    await loginAsAdmin(page);
+  });
+
+  test('pulse: Positions + Holdings headers each carry CountrySelect (IN)', async ({ page }) => {
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const picks = page.locator('.mp-head-acct [data-testid="country-select"] .rbq-select-trigger');
     await expect(picks.first()).toBeVisible({ timeout: 30_000 });
     expect(await picks.count()).toBe(2);
@@ -77,7 +78,7 @@ test.describe('country scope wave 2 — live', () => {
   });
   for (const [route, label] of [['/performance', 'performance'], ['/admin/derivatives', 'derivatives']]) {
     test(`${label}: CountrySelect shows IN`, async ({ page }) => {
-      await page.goto(`${BASE}${route}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+      await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 30_000 });
       const cs = page.locator('[data-testid="country-select"] .rbq-select-trigger').first();
       await expect(cs).toBeVisible({ timeout: 20_000 });
       await expect(cs).toContainText('IN');

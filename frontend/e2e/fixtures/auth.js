@@ -153,3 +153,21 @@ export async function visitAnonymous(page) {
   await page.goto('/');
   await page.evaluate(() => sessionStorage.removeItem('ramboq_token'));
 }
+
+/**
+ * Sign in as a non-admin role (e.g. 'designated' holds manage_own_strategies
+ * and view_research; admin holds neither). Logs in through the cached fixture,
+ * then overrides /api/auth/whoami on the PAGE so rbac.js boots with that role's
+ * caps. Page routes win over the context-level admin whoami mock.
+ * @param {import('@playwright/test').Page} page
+ * @param {'designated'|'trader'|'risk'|'demo'|'partner'} role
+ */
+export async function loginAsRole(page, role) {
+  await loginAsAdmin(page);
+  const { capsForRole } = await import('../../src/lib/rbac.js');
+  await page.route('**/api/auth/whoami', (route) => route.fulfill({
+    status: 200,
+    contentType: 'application/json',
+    body: JSON.stringify({ role, caps: capsForRole(role) }),
+  }));
+}

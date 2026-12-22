@@ -38,24 +38,15 @@
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { loginAsAdmin, loginAsRole } from './fixtures/auth.js';
 import { mockPnlRange } from './fixtures/pnlRangeMock.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
 import { mockDashboardCharts } from './fixtures/dashboardChartsMock.js';
 
-// Round 2's admin/mcp research-thread header and strategies/[id]'s
-// header-card Pause/Activate button sit behind capabilities the default
-// PLAYWRIGHT_USER (admin role) doesn't hold (`view_research` / `use_
-// research_chat` / `manage_own_strategies` — designated/trader only per
-// rbac.js). Same env-var + skip-with-reason convention already
-// established by lab_chat_panel.spec.js.
-const DESIGNATED_USER = process.env.PLAYWRIGHT_DESIGNATED_USER || '';
-const DESIGNATED_PASS = process.env.PLAYWRIGHT_DESIGNATED_PASS || '';
-const HAS_DESIGNATED = Boolean(DESIGNATED_USER && DESIGNATED_PASS);
-const NO_DESIGNATED_REASON =
-  'No designated login available. Set PLAYWRIGHT_DESIGNATED_USER and ' +
-  'PLAYWRIGHT_DESIGNATED_PASS to run this capability-gated check.';
-
+// Round 2's admin/mcp research-thread header and strategies/[id]'s header-card
+// Pause/Activate button sit behind capabilities the admin role does not hold
+// (`view_research` / `manage_own_strategies` — designated/trader only per rbac.js).
+// loginAsRole('designated') supplies that role's caps with no credentials.
 /** A `.card-header` picks up the shared shade when `--ch-bg` resolves to
  *  something other than `none` / transparent — checked via the rendered
  *  `backgroundImage` (the shade is a gradient) rather than `background`
@@ -607,8 +598,7 @@ test.describe('CardHeader adoption sweep round 2 — admin/mcp research-thread v
     // capability (designated/trader/risk/demo only — NOT admin, per
     // rbac.js) — same convention lab_chat_panel.spec.js already
     // established for this exact page.
-    test.skip(!HAS_DESIGNATED, NO_DESIGNATED_REASON);
-    await loginAsAdmin(page, { user: DESIGNATED_USER, pass: DESIGNATED_PASS });
+    await loginAsRole(page, 'designated');
     await page.route('**/api/research/threads/1', (route) => {
       if (route.request().method() === 'DELETE') { route.continue(); return; }
       route.fulfill({
@@ -632,10 +622,7 @@ test.describe('CardHeader adoption sweep round 2 — admin/mcp research-thread v
     }));
     await page.goto('/admin/mcp', { waitUntil: 'domcontentloaded' });
     const threadBtn = page.getByRole('button', { name: /RELIANCE/ }).first();
-    const denied = page.getByText('Access denied').first();
-    await threadBtn.or(denied).first().waitFor({ timeout: 15_000 }).catch(() => {});
-    test.skip(await denied.isVisible().catch(() => false),
-      'Designated login cannot reach /admin/mcp Research tab (view_research missing).');
+    await expect(threadBtn).toBeVisible({ timeout: 15_000 });
     await threadBtn.click();
   });
 
@@ -705,8 +692,7 @@ test.describe('CardHeader adoption sweep round 2 — /strategies/[id] header car
       // Pause/Activate is gated on `manage_own_strategies`
       // (designated/trader only per rbac.js — NOT admin), same
       // convention as the admin/mcp block above.
-      test.skip(!HAS_DESIGNATED, NO_DESIGNATED_REASON);
-      await loginAsAdmin(page, { user: DESIGNATED_USER, pass: DESIGNATED_PASS });
+        await loginAsRole(page, 'designated');
       await mockStrategyRoutes(page, { value: true });
       await page.goto(`/strategies/${SID}`, { waitUntil: 'domcontentloaded' });
     });
@@ -727,7 +713,7 @@ test.describe('CardHeader adoption sweep round 2 — /strategies/[id] header car
       const toggleBtn = header.getByRole('button', { name: 'Pause' });
       await expect(toggleBtn).toBeVisible({ timeout: 10_000 });
       const [req] = await Promise.all([
-        page.waitForRequest((r) => r.url().endsWith(`/strategies/${SID}`) && r.request().method() === 'PATCH'),
+        page.waitForRequest((r) => r.url().endsWith(`/strategies/${SID}`) && r.method() === 'PATCH'),
         toggleBtn.click(),
       ]);
       expect(req).toBeTruthy();

@@ -29,18 +29,16 @@
 //     letter-spacing: 0.04em
 //     text-transform: uppercase
 
-// @playwright/test project: chromium-desktop only
-// CSS layout rendering is viewport-driven; we set the viewport explicitly
-// to MOBILE (393×851) inside each test — no need to re-run on the
-// mobile-portrait / mobile-landscape Playwright projects (which would
-// fire 3 parallel logins and hit the rate limit).
-// To restrict to one project, use: --project=chromium-desktop
+// Runs on every Playwright project: each test sets its own DESKTOP or MOBILE
+// viewport on a fresh context and signs in through the cached fixture, so the
+// project's own viewport does not matter and no login is shared or rate-limited.
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import * as os from 'node:os';
 
 test.setTimeout(60000);
 
@@ -66,9 +64,6 @@ const MOBILE_LEFT_ROUTES = ['/dashboard', '/automation', '/pulse', '/orders', '/
 const DESKTOP = { width: 1280, height: 800 };
 const MOBILE  = { width: 393,  height: 851 };
 
-// Storage path is set per project inside beforeAll (where test.info() is available).
-/** @type {string} */
-let STORAGE_PATH;
 
 // ── Helpers ───────────────────────────────────────────────────────────────
 
@@ -178,51 +173,31 @@ test('SSOT stale-code: bespoke heading classes in algo routes/lib use canonical 
 });
 
 // ── Live tests: one login, all routes, desktop then mobile ────────────────
-// Single describe.serial block: beforeAll logs in once, each test navigates
+// Single describe block: each test opens one route with its own context and
 // to a route and checks multiple dimensions (color + size + left-gap on
 // mobile). This keeps total login count = 1 regardless of how many routes.
 
-test.describe.serial('live heading checks', () => {
+test.describe('live heading checks', () => {
   test.setTimeout(90000);
 
-  // Skip on mobile-portrait and mobile-landscape projects — this spec
-  // sets viewport explicitly and doesn't benefit from re-running on
-  // non-desktop projects (3 parallel logins would hit the rate limit).
-  test.skip(
-    ({ browserName, isMobile }) => isMobile === true,
-    'viewport set explicitly in test body; run with --project=chromium-desktop only'
-  );
-
-  test.beforeAll(async ({ browser }, testInfo) => {
-    // Skip setup on mobile projects — their tests are skipped anyway
-    // (isMobile guard below). Checking project name avoids a login
-    // that would race with the chromium-desktop login and hit the
-    // 5-req/min rate limit.
-    if (testInfo.project.name !== 'chromium-desktop') return;
-
-    // os.tmpdir(), not test-results/: that directory is wiped whenever any other
-    // Playwright run starts, which deleted this file mid-run and failed later tests.
-    STORAGE_PATH = path.join(os.tmpdir(), `.ch-auth-${process.pid}.json`);
-    fs.mkdirSync(path.dirname(STORAGE_PATH), { recursive: true });
-    const ctx = await browser.newContext({ viewport: DESKTOP });
-    const pg  = await ctx.newPage();
-    await loginAsAdmin(pg);
-    await ctx.storageState({ path: STORAGE_PATH });
-    await ctx.close();
-  });
-
-  // afterAll intentionally omitted — the storage file is temporary and
-  // small; leaving it avoids deleting it before mobile-skipped workers
-  // might reference it.
+  // Each test sets its own viewport and signs in through the fixture, so the
+  // same assertions run on both projects with no shared login or storage file.
+  async function openRoute(browser, viewport, route) {
+    const ctx = await browser.newContext({ viewport });
+    const page = await ctx.newPage();
+    await mockPulseEnv(page);
+    await mockDerivativesApi(page);
+    await loginAsAdmin(page);
+    await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 25000 });
+    await expect(page.locator('.algo-content').first()).toBeAttached({ timeout: 25000 });
+    return { ctx, page };
+  }
 
   // ── Desktop: color + font-size ─────────────────────────────────────────
   for (const route of ROUTES) {
     test(`desktop color+size — ${route}`, async ({ browser }) => {
-      const ctx  = await browser.newContext({ viewport: DESKTOP, storageState: STORAGE_PATH });
-      const page = await ctx.newPage();
+      const { ctx, page } = await openRoute(browser, DESKTOP, route);
       try {
-        await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 25000 });
-        await page.waitForTimeout(800);
 
         const headings = await getHeadingEls(page);
         const count    = await headings.count();
@@ -301,11 +276,8 @@ test.describe.serial('live heading checks', () => {
   for (const route of ROUTES) {
     const isLeftRoute = MOBILE_LEFT_ROUTES.includes(route);
     test(`mobile color${isLeftRoute ? '+left-gap' : ''} — ${route}`, async ({ browser }) => {
-      const ctx  = await browser.newContext({ viewport: MOBILE, storageState: STORAGE_PATH });
-      const page = await ctx.newPage();
+      const { ctx, page } = await openRoute(browser, MOBILE, route);
       try {
-        await page.goto(route, { waitUntil: 'domcontentloaded', timeout: 25000 });
-        await page.waitForTimeout(800);
 
         const headings = await getHeadingEls(page);
         const count    = await headings.count();
