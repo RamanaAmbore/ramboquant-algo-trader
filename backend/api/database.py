@@ -422,6 +422,7 @@ from backend.api.database_migrations_agents import (  # noqa: F401 — re-export
     _migrate_agents_strip_notify_from_actions,
     _migrate_agents_owner_user_id,
 )
+from backend.api.database_display_order import build_display_order_update
 from backend.api.database_migrations import (  # noqa: F401 — re-exported facade names
     _migrate_rename_kite_console_pnl_sync_to_broker_pnl_history,
     _migrate_algo_orders_base,
@@ -864,20 +865,8 @@ async def _seed_display_order() -> None:
         )).fetchall()
         order_map = _build_display_order_map(rows)
         if order_map:
-            cases = " ".join(f"WHEN :a{i} THEN :o{i}" for i in range(len(order_map)))
-            params: dict = {}
-            for i, (a, o) in enumerate(order_map):
-                params[f"a{i}"] = a
-                params[f"o{i}"] = o
-            params["accounts"] = tuple(a for a, _ in order_map)
-            await conn.execute(
-                text(
-                    f"UPDATE broker_accounts "
-                    f"SET display_order = CASE account {cases} END "
-                    f"WHERE account IN :accounts"
-                ),
-                params,
-            )
+            stmt, params = build_display_order_update(order_map)
+            await conn.execute(stmt, params)
         logger.info(
             "_ensure_shared_broker_schema: display_order seeded for %d accounts",
             len(rows),
