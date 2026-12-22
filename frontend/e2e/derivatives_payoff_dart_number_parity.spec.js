@@ -236,6 +236,19 @@ async function blockLiveTicks(page) {
  * }} opts
  */
 async function mockCommonEndpoints(page, { positionsRows, instrumentItems, strategyResponse }) {
+  // The curve's spot comes from POST /api/quote/batch. Unmocked, the dead proxy fails
+  // it, the spot is 0, and no curve (so no .payoff-stats) is built. Serve each case's
+  // own strategy spot so the chart resolves the same spot the backend curve is centred on.
+  await page.route('**/api/quote/batch', async (route) => {
+    let keys = [];
+    try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+    const spot = Number(strategyResponse?.spot) || 100;
+    const items = keys.map((k) => {
+      const [exchange, tradingsymbol] = String(k).split(':');
+      return { exchange, tradingsymbol, ltp: spot, close: spot };
+    });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+  });
   await page.route('**/api/positions**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(positionsBody(positionsRows)) });
   });
@@ -317,6 +330,9 @@ test.describe('Payoff chart dart-vs-number parity (C1 invariant)', () => {
     const BACKEND_EXP_PNL = 145;
     const LOCAL_SUM_WOULD_BE = -130;
 
+    // Pin the clock before both expiries (as cases b-d do). Unpinned, the real date
+    // (after 2026-12-18) classifies both legs as expired-held and shifts the curve.
+    await page.clock.setFixedTime(new Date('2026-10-23T10:00:00+05:30'));
     await mockCommonEndpoints(page, {
       positionsRows: [
         optionRow({ symbol: NEAR, account: ACCOUNT_A, qty: 1, avgCost: 50, ltp: 40 }),
