@@ -29,7 +29,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockDrafts, futSymbol, monthAbbr, yearSuffix, draftInstrumentItems } from './fixtures/draftsMock.js';
-import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow, DEFAULT_SYM } from './fixtures/derivMock.js';
 
 const DERIV = '/admin/derivatives?u=NIFTY';
 // Near-month (+1), never hardcoded — see draftsMock.js's own comment on why
@@ -50,7 +50,7 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     test.setTimeout(120_000);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
-    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems([]) });
+    await mockDerivativesApi(page, { rows: [optionRow()] });
     await mockDrafts(page, []);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     await waitForShell(page);
@@ -84,7 +84,7 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     test.setTimeout(120_000);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
-    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(NIFTY_ROWS) });
+    await mockDerivativesApi(page, { rows: [optionRow()], items: [...draftInstrumentItems(NIFTY_ROWS), { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 }] });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
@@ -127,25 +127,24 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     // same chart canvas — real screen rectangles, so this is viewport-
     // size-aware regardless of which CSS containing block each uses.
     const stats = card.locator('.payoff-stats').first();
-    if (await stats.isVisible().catch(() => false)) {
-      const statsBox = await stats.boundingBox();
-      const stackBox2 = await stack.boundingBox();
-      if (statsBox && stackBox2) {
-        const noOverlap =
-          statsBox.y >= stackBox2.y + stackBox2.height ||
-          stackBox2.y >= statsBox.y + statsBox.height ||
-          statsBox.x >= stackBox2.x + stackBox2.width ||
-          stackBox2.x >= statsBox.x + statsBox.width;
-        expect(noOverlap, `viewport=${page.viewportSize()?.width}px stats=${JSON.stringify(statsBox)} stack=${JSON.stringify(stackBox2)}`).toBe(true);
-      }
-    }
+    await expect(stats, 'the top-left stats overlay must render with the chart').toBeVisible({ timeout: 15_000 });
+    const statsBox = await stats.boundingBox();
+    const stackBox2 = await stack.boundingBox();
+    expect(statsBox, 'stats overlay has a box').not.toBeNull();
+    expect(stackBox2, 'toggle stack has a box').not.toBeNull();
+    const noOverlap =
+      statsBox.y >= stackBox2.y + stackBox2.height ||
+      stackBox2.y >= statsBox.y + statsBox.height ||
+      statsBox.x >= stackBox2.x + stackBox2.width ||
+      stackBox2.x >= statsBox.x + statsBox.width;
+    expect(noOverlap, `viewport=${page.viewportSize()?.width}px stats=${JSON.stringify(statsBox)} stack=${JSON.stringify(stackBox2)}`).toBe(true);
   });
 
   test('zoomed-in .payoff-reset pill never overlaps the two-row .payoff-toggle-stack (worst case)', async ({ page }) => {
     test.setTimeout(120_000);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
-    await mockDerivativesApi(page, { rows: [], items: draftInstrumentItems(NIFTY_ROWS) });
+    await mockDerivativesApi(page, { rows: [optionRow()], items: [...draftInstrumentItems(NIFTY_ROWS), { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 }] });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
@@ -163,27 +162,22 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     // dispatchEvent-fallback pattern chart_overlays.spec.js already
     // uses for the sibling ChartWorkspace reset button.
     const svg = card.locator('.payoff-svg').first();
-    await svg.hover().catch(() => {});
-    await page.mouse.wheel(0, -500).catch(() => {});
-    await page.waitForTimeout(300);
-    let reset = card.locator('.payoff-reset');
-    let resetVisible = await reset.isVisible().catch(() => false);
-    if (!resetVisible) {
+    const reset = card.locator('.payoff-reset');
+    // Retry the zoom gesture (real wheel, then a dispatched wheel fallback) until the
+    // reset pill appears. Each poll is a condition check, not a fixed sleep.
+    await expect.poll(async () => {
+      if (await reset.isVisible().catch(() => false)) return true;
+      await svg.hover().catch(() => {});
+      await page.mouse.wheel(0, -500).catch(() => {});
       await svg.evaluate((el) => {
         const r = el.getBoundingClientRect();
-        const ev = new WheelEvent('wheel', {
+        el.dispatchEvent(new WheelEvent('wheel', {
           deltaY: -500, clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
           bubbles: true, cancelable: true,
-        });
-        el.dispatchEvent(ev);
+        }));
       }).catch(() => {});
-      await page.waitForTimeout(400);
-      resetVisible = await reset.isVisible().catch(() => false);
-    }
-    if (!resetVisible) {
-      test.skip(true, 'zoom gesture had no effect in this environment (chart not yet loaded)');
-      return;
-    }
+      return reset.isVisible().catch(() => false);
+    }, { message: 'a zoom gesture must reveal the .payoff-reset pill', timeout: 20_000, intervals: [300] }).toBe(true);
 
     const resetBox = await reset.boundingBox();
     const stackBox = await stack.boundingBox();
