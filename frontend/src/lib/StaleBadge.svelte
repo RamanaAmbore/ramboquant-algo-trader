@@ -9,7 +9,8 @@
    *
    * Mobile (<600px): the slot takes no flex width and the pill overlaps the
    * title / timestamp (solid background, --z-popover), so the button group
-   * never wraps or moves.
+   * never wraps or moves. It never covers a button: `_shift` moves its right
+   * edge to the left edge of the Refresh button that precedes `.pha-wrap`.
    */
   import { onMount } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
@@ -34,12 +35,35 @@
     return buildStaleView(staleReasons(_scope, $staleExtras), anyMarketOpen());
   });
   let open = $state(false);
+  let slot = $state(/** @type {HTMLElement | undefined} */ (undefined));
+  let _shift = $state(0);
+  // px from this slot to the left edge of the nearest header action buttons on its left
+  // (Refresh, Record, ...), so the pill overlaps only title / timestamp text (0 = none).
+  function _measureShift() {
+    const row = slot?.closest('.page-header, .page-header-actions')?.parentElement ?? slot?.closest('.page-header');
+    if (!slot || !row) { _shift = 0; return; }
+    const me = slot.getBoundingClientRect();
+    let left = me.left;
+    for (const b of row.querySelectorAll('button:not(.ats-group)')) {
+      const r = b.getBoundingClientRect();
+      if (r.width && r.right <= me.left + 1 && r.right >= me.left - 160 && r.bottom > me.top - 4 && r.top < me.bottom + 4) left = Math.min(left, r.left);
+    }
+    _shift = Math.max(0, Math.round(me.left - left));
+  }
+  $effect(() => {
+    void _tick;
+    if (!slot) return;
+    _measureShift();
+    const t = setTimeout(_measureShift, 400); // action buttons mount after the first paint
+    addEventListener('resize', _measureShift);
+    return () => { clearTimeout(t); removeEventListener('resize', _measureShift); };
+  });
   let anchor = $state(/** @type {HTMLElement | undefined} */ (undefined));
   const esc = (/** @type {string} */ s) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;');
 </script>
 
 {#if view}
-  <span class="sb-slot">
+  <span class="sb-slot" bind:this={slot} style:--sb-shift={_shift + 'px'}>
     <span class="sb" data-testid="stale-badge" data-reasons={view.keys} role="button" tabindex="0" aria-expanded={open}
           bind:this={anchor}
           onclick={() => { open = !open; }}
@@ -84,6 +108,6 @@
   }
   @media (max-width: 600px) {
     .sb-slot { width: 0; overflow: visible; }
-    .sb { position: absolute; right: 0.15rem; top: 50%; transform: translateY(-50%); z-index: var(--z-popover); }
+    .sb { position: absolute; right: calc(0.15rem + var(--sb-shift, 0px)); top: 50%; transform: translateY(-50%); z-index: var(--z-popover); }
   }
 </style>

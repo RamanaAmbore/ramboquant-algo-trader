@@ -136,7 +136,7 @@ test.describe('Order button — chase drawer gesture, indicator, and click isola
     await expect(page.locator('.chd-drawer.chd-drawer-open')).toHaveCount(0);
   });
 
-  test('indicator dot + one-time "(i)" hint only appear when a chase is actually active', async ({ page }) => {
+  test('indicator dot appears only when a chase is actually active; no "(i)" chip', async ({ page }) => {
     await loginAsAdmin(page);
     await mockOrdersApis(page, { chases: [] });
     await page.goto('/pulse');
@@ -149,21 +149,18 @@ test.describe('Order button — chase drawer gesture, indicator, and click isola
     await expect(page.locator('.pha-wrap .info-btn')).toHaveCount(0);
   });
 
-  test('indicator dot appears and the discoverability hint auto-opens the first time, for an active chase', async ({ page }) => {
+  test('an active chase shows the dot on the Order button and NO "(i)" chip or auto-opened hint (operator 2026-12-22)', async ({ page }) => {
     await loginAsAdmin(page);
     await mockOrdersApis(page, { chases: [_ACTIVE_CHASE] });
-    await page.goto('/pulse');
-    await page.waitForLoadState('domcontentloaded');
-
-    const orderBtn = page.locator('.pha-order:visible').first();
-    await expect(orderBtn).toBeVisible({ timeout: 15_000 });
-    await expect(orderBtn.locator('.pha-chase-dot')).toBeVisible({ timeout: 10_000 });
-
-    // Auto-opened popover — no click needed — carries the gesture
-    // explanation text, without the operator interacting with anything.
-    const popout = page.locator('.info-popout', { hasText: 'Chase active' });
-    await expect(popout).toBeVisible({ timeout: 10_000 });
-    await expect(popout).toContainText(/long-press|right-click/i);
+    for (const path of ['/pulse', '/admin/derivatives']) {
+      await page.goto(path);
+      await page.waitForLoadState('domcontentloaded');
+      const orderBtn = page.locator('.pha-order:visible').first();
+      await expect(orderBtn).toBeVisible({ timeout: 15_000 });
+      await expect(orderBtn.locator('.pha-chase-dot')).toBeVisible({ timeout: 10_000 });
+      await expect(page.locator('.pha-wrap .info-btn')).toHaveCount(0);
+      await expect(page.locator('.info-popout', { hasText: 'Chase active' })).toHaveCount(0);
+    }
   });
 
   test('.chase-chip no longer exists anywhere in the DOM, on any algo page', async ({ page }) => {

@@ -69,7 +69,26 @@ test.describe('shared stale badge S@HH:MM', () => {
     expect(bg).not.toBe('rgba(0, 0, 0, 0)');
   });
 
+  test('the badge never covers a header button: no overlap and Refresh stays clickable', async ({ page }) => {
+    await boot(page, { marketOpen: true, failPositions: true });
+    const badge = page.locator(BADGE).first();
+    await expect(badge).toBeVisible({ timeout: 60_000 });
+    await page.waitForTimeout(800); // buttons mount, then the badge re-anchors
+    const bb2 = await badge.boundingBox();
+    const btns = page.locator('.page-header button:not(.ats-group)');
+    const n = await btns.count();
+    for (let i = 0; i < n; i++) {
+      const b = await btns.nth(i).boundingBox();
+      if (!b) continue;
+      const overlap = bb2.x < b.x + b.width && bb2.x + bb2.width > b.x && bb2.y < b.y + b.height && bb2.y + bb2.height > b.y;
+      expect(overlap, `badge overlaps header button #${i}`).toBe(false);
+    }
+    await page.locator('.page-header .rf-btn').first().click({ timeout: 5_000 });
+  });
+
   test('closed market never shows the badge, even with a failing feed', async ({ page }) => {
+    // Pin a Sunday: the closed-market gate also reads the wall clock, so an unpinned run is flaky inside real market hours.
+    await page.clock.install({ time: new Date('2026-12-20T06:00:00Z') });
     await boot(page, { marketOpen: false, failPositions: true });
     await page.waitForTimeout(3_000);
     await expect(page.locator(BADGE)).toHaveCount(0);

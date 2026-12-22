@@ -18,7 +18,6 @@
   import { prefetchChartBars } from '$lib/ChartWorkspace.svelte';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { longPress } from '$lib/actions/longPress.js';
-  import InfoHint from '$lib/InfoHint.svelte';
   import StaleBadge from '$lib/StaleBadge.svelte';
   import {
     loadAccounts,
@@ -143,20 +142,6 @@
     chaseDrawerOpen.set(true);
   }
 
-  // One-time discoverability hint — the first time the indicator dot
-  // appears in this browser session, auto-pin the "(i)" InfoHint open
-  // (no click needed) so "long-press/right-click this" isn't
-  // undiscoverable. `_chaseHintEverShown` is a plain variable (not
-  // `$state`) — it's a write-once gate read only inside this effect,
-  // not something the template needs to react to directly.
-  let _chaseHintOpen = $state(false);
-  let _chaseHintEverShown = false;
-  $effect(() => {
-    if ($chaseActiveCount > 0 && !_chaseHintEverShown) {
-      _chaseHintEverShown = true;
-      _chaseHintOpen = true;
-    }
-  });
   // _chartOpen lifted to the global chartModal store (same as _logOpen →
   // activityModal). ChartModal is now mounted once in (algo)/+layout.svelte.
   // _logOpen lifted to the global activityModal store — the modal is
@@ -265,17 +250,6 @@
         <span class="pha-chase-dot" aria-hidden="true"></span>
       {/if}
     </button>
-  {/if}
-  {#if !hideOrder && $chaseActiveCount > 0}
-    <!-- Separate "(i)" chip, not wired into the Order button's own
-         click — same convention as the Bracket/Draft tooltips in
-         SymbolPanel.svelte (a real-action element's click must not be
-         overloaded with a help affordance). Auto-pins open once per
-         session the first time the dot appears (see _chaseHintOpen
-         effect above); stays available for a later deliberate click
-         afterward. -->
-    <InfoHint popup panel title="Chase active" bind:open={_chaseHintOpen}
-      text="{$chaseActiveCount} order{$chaseActiveCount === 1 ? '' : 's'} currently chasing (auto-repricing). Long-press (mobile) or right-click (desktop) the Order button to view live status and Kill." />
   {/if}
 
   {#if !hideChart}
