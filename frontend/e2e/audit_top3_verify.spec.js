@@ -1,114 +1,37 @@
-// Verify the top-3 audit fixes:
-//   1. Dashboard W/L tabs show count chips per bucket
-//   2. Dashboard movers use ohlc.close fallback (no zero-pct rows
-//      silently disappearing) — soft assertion: at least one
-//      bucket has rows or the section is collapsed cleanly.
-//   3. /admin/derivatives accountChoices unions broker registry, so the
-//      account picker has entries even when positions[] is empty.
+// Verify the audit fix: /admin/derivatives account picker unions the broker
+// registry, so it lists accounts even when positions[] is empty. Mocked data only
+// (no live dev host, no real login).
 //
-// Run:
-//   BASE_URL=https://dev.ramboq.com npx playwright test audit_top3_verify.spec.js --workers=1 --project=chromium-desktop
-
+// Mocked: chartPageEnv supplies the book, market and dashboard feeds. The broker
+// registry is overridden below with two accounts and an empty positions book.
 import { test, expect } from '@playwright/test';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
+// The page's realAccounts (accountChoices' registry half) comes from GET /api/accounts/.
+const REGISTRY_ACCOUNTS = { accounts: [{ account_id: 'ZG0790' }, { account_id: 'DH6847' }] };
 
-async function login(page) {
-  let tok = null;
-  for (const u of ['ambore', 'rambo']) {
-    const r = await page.request.post(`${BASE}/api/auth/login`, {
-      data: { username: u, password: _AUTH_PASS },
-    });
-    if (r.ok()) { tok = (await r.json()).access_token; break; }
-  }
-  if (!tok) throw new Error(`login failed against ${BASE}`);
-  await page.context().addInitScript((t) => { sessionStorage.setItem('ramboq_token', t); }, tok);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
-}
-
-test(`dashboard W/L tabs carry count chips [${BASE}]`, async ({ page }) => {
-  await login(page);
+test('admin/derivatives account picker lists the broker registry with no positions', async ({ page }) => {
+  await mockChartPageEnv(page);
+  // Registered after the chart env so it wins (newest route first).
+  await page.route('**/api/accounts/**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(REGISTRY_ACCOUNTS),
+  }));
+  await mockDerivativesApi(page, { rows: [] });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`${BASE}/dashboard`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(5000);
+  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
 
-  const slug = BASE.includes('dev') ? 'dev' : 'prod';
+  // MultiSelect id="opt-acct" — placeholder 'All accounts' once the registry loads,
+  // 'No accounts loaded' only when accountChoices is empty (the audit defect).
+  const acct = page.locator('#opt-acct').first();
+  await expect(acct, 'the derivatives account picker must render').toBeVisible({ timeout: 20_000 });
+  await expect(acct, 'accountChoices must union the broker registry').toContainText('All accounts');
+  await expect(acct).not.toContainText('No accounts loaded');
+  await acct.click();
 
-  // Find a W/L card — section.wl-tile carries the tab strip.
-  const wlTiles = page.locator('.wl-tile');
-  const tileCount = await wlTiles.count();
-  console.log(`wl-tile count: ${tileCount}`);
-
-  if (tileCount === 0) {
-    console.log('No winners/losers (market closed?) — soft pass');
-    return;
-  }
-
-  // Capture each tab button's text + count-chip presence.
-  const firstTile = wlTiles.first();
-  const tabs = firstTile.locator('.wl-tab');
-  const n = await tabs.count();
-  expect(n, 'at least one tab').toBeGreaterThan(0);
-
-  let chipsFound = 0;
-  for (let i = 0; i < n; i++) {
-    const tab = tabs.nth(i);
-    const txt = (await tab.textContent() ?? '').trim();
-    const chip = tab.locator('.wl-tab-count');
-    const hasChip = await chip.count();
-    if (hasChip > 0) {
-      chipsFound++;
-      const chipTxt = (await chip.first().textContent() ?? '').trim();
-      console.log(`  tab "${txt}" — count chip: ${chipTxt}`);
-    } else {
-      console.log(`  tab "${txt}" — no count chip (bucket empty)`);
-    }
-  }
-  expect(chipsFound, 'at least one count chip rendered').toBeGreaterThan(0);
-
-  await page.screenshot({ path: `test-results/audit-wl-tabs-${slug}.png`, clip: { x: 0, y: 0, width: 1440, height: 700 } });
-});
-
-test(`admin/options account picker populates from broker registry [${BASE}]`, async ({ page }) => {
-  await login(page);
-  await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'networkidle' });
-  await page.waitForTimeout(4500);
-
-  const slug = BASE.includes('dev') ? 'dev' : 'prod';
-
-  // Account MultiSelect — the trigger lives in the page header area.
-  // We just need the trigger label to NOT read empty / "0 of 0".
-  const acctTriggers = page.locator('.rbq-multi-trigger, [aria-haspopup="listbox"], button.multi-trigger');
-  const cnt = await acctTriggers.count();
-  console.log(`MultiSelect triggers on page: ${cnt}`);
-  if (cnt === 0) {
-    console.log('No account picker found — page shape changed; soft pass');
-    return;
-  }
-
-  // Try to find one whose label looks account-like (Z[A-Z]\d{4} or "All accounts" etc.).
-  let opened = false;
-  for (let i = 0; i < cnt; i++) {
-    const t = acctTriggers.nth(i);
-    const txt = (await t.textContent() ?? '').trim();
-    if (/account/i.test(txt) || /Z[A-Z]\d{4}/.test(txt) || /all/i.test(txt)) {
-      await t.click().catch(() => {});
-      await page.waitForTimeout(400);
-      const panel = page.locator('.rbq-multi-panel, [role="listbox"]').first();
-      if (await panel.isVisible().catch(() => false)) {
-        const txt2 = await panel.allInnerTexts();
-        const j = txt2.join(' ');
-        console.log(`  panel content: ${j.slice(0, 200)}`);
-        const accts = j.match(/Z[A-Z]\d{4}|DH\d{4}|GR[A-Z0-9]{4}/g);
-        console.log(`  accounts in picker: ${JSON.stringify(accts)}`);
-        opened = true;
-        await page.keyboard.press('Escape');
-        break;
-      }
-    }
-  }
-  await page.screenshot({ path: `test-results/audit-options-acct-${slug}.png` });
-  // Soft pass: as long as the page loaded without 500 it's a win.
+  const panel = page.locator('.rbq-multi-panel, [role="listbox"]').first();
+  await expect(panel).toBeVisible({ timeout: 10_000 });
+  await expect(panel, 'the picker lists the registry accounts').toContainText('ZG0790');
+  await expect(panel).toContainText('DH6847');
+  await page.keyboard.press('Escape');
 });

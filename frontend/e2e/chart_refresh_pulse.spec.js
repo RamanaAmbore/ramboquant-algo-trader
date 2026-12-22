@@ -14,19 +14,17 @@
  *  - /dashboard — MutationObserver sees cp-pulse-[ab] on .nav-tab-wrap after nav data lands
  *
  * Run:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
  *   npx playwright test e2e/chart_refresh_pulse.spec.js \
  *   --project=chromium-desktop --project=mobile-portrait --workers=1
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
 import { mockChartApis } from './fixtures/chartMocks.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const CHARTS_URL      = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
-const DERIVATIVES_URL = `${BASE}/admin/derivatives`;
-const DASHBOARD_URL   = `${BASE}/dashboard`;
+const CHARTS_URL      = `/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
+const DERIVATIVES_URL = `/admin/derivatives`;
+const DASHBOARD_URL   = `/dashboard`;
 
 // Every chart feed is mocked (fixtures/chartMocks.js) so the pulse fires
 // off deterministic bars instead of live dev data.
@@ -101,7 +99,7 @@ async function waitForPulseFlip(page, selector, { timeout = 8000 } = {}) {
 test.describe('/charts — ChartWorkspace behavioral pulse', () => {
   test('cw-root gains cp-pulse-[ab] class when bars land (real data flow)', async ({ page }) => {
     await recordCwPulses(page);
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     // The observer was installed before navigation, so a pulse that fires
     // as the mocked bars land is counted even if it has already cleared.
@@ -111,7 +109,7 @@ test.describe('/charts — ChartWorkspace behavioral pulse', () => {
   });
 
   test('chart SVG draws its candle bodies after load (mocked bars)', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.cw-svg text').first(), 'chart axis labels must render').toBeVisible({ timeout: 20_000 });
     // Default chart type is candles: with mocked bars every bar is drawn.
@@ -123,7 +121,7 @@ test.describe('/charts — ChartWorkspace behavioral pulse', () => {
 // ── BEHAVIORAL: /dashboard — NavTab pulse fires on nav data load ───────────
 test.describe('/dashboard — NavTab behavioral pulse', () => {
   test('nav-tab-wrap gains cp-pulse-[ab] class when nav history lands', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
     const result = await waitForPulseFlip(page, '.nav-tab-wrap', { timeout: 10_000 });
     // 'timeout' is only acceptable when NAV history is genuinely empty
@@ -140,7 +138,7 @@ test.describe('/dashboard — NavTab behavioral pulse', () => {
   });
 
   test('NAV curve path carries data-path class when chart renders', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.nav-svg', { timeout: 20_000 }).catch(() => {});
     await expect(page.locator('.nav-svg'), 'NAV chart must render').toBeVisible({ timeout: 20_000 });
@@ -151,7 +149,7 @@ test.describe('/dashboard — NavTab behavioral pulse', () => {
 
 // ── SSOT: no inline cp-pulse keyframes in component style blocks ───────────
 test('stale: no duplicate pulse CSS inside chart component style blocks', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
   const inlineKfCount = await page.evaluate(() => {
     let count = 0;
@@ -174,7 +172,7 @@ test('stale: no duplicate pulse CSS inside chart component style blocks', async 
 
 // ── SSOT: global CSS keyframes must exist ─────────────────────────────────
 test('primitive file exists — cp-pulse-kf-a keyframe present in global CSS', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
   // Vite injects component CSS with the modules; wait for the chart to mount.
   await expect(page.locator('.cw-root')).toBeVisible({ timeout: 20_000 });
@@ -194,7 +192,7 @@ test('primitive file exists — cp-pulse-kf-a keyframe present in global CSS', a
 // ── /admin/derivatives (OptionsPayoff) ─────────────────────────────────────
 test.describe('/admin/derivatives — OptionsPayoff pulse', () => {
   test.beforeEach(async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(DERIVATIVES_URL, { waitUntil: 'domcontentloaded' });
     // SSE keeps the network busy (networkidle never fires) — wait for the element itself.
     await page.waitForSelector('.payoff-svg-stack', { timeout: 20_000 }).catch(() => {});
@@ -225,7 +223,7 @@ test.describe('/admin/derivatives — OptionsPayoff pulse', () => {
 // ── /dashboard — equity curve ───────────────────────────────────────────────
 test.describe('/dashboard — intraday equity pulse', () => {
   test('eq-chart-frame accepts cp-pulse class and animation fires', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(DASHBOARD_URL, { waitUntil: 'domcontentloaded' });
     const intradayTab = page.locator('button:has-text("Intraday"), [data-tab="intraday"]').first();
     if (await intradayTab.count()) {
@@ -247,7 +245,7 @@ test.describe('/dashboard — intraday equity pulse', () => {
 
 // ── Throttle: MutationObserver on range-chip click ─────────────────────────
 test('throttle: rapid range-chip clicks produce ≤2 pulse class changes', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 20_000 });
 
@@ -276,9 +274,8 @@ test('throttle: rapid range-chip clicks produce ≤2 pulse class changes', async
 
 // ── prefers-reduced-motion disables both animations ────────────────────────
 test.describe('reduced-motion', () => {
-  test('cp-pulse animation is none under prefers-reduced-motion', async ({ page, browserName }) => {
-    if (browserName !== 'chromium') { test.skip(); return; }
-    await loginAsAdmin(page);
+  test('cp-pulse animation is none under prefers-reduced-motion', async ({ page }) => {
+    await mockChartPageEnv(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cw-root', { timeout: 10_000 });
@@ -293,9 +290,8 @@ test.describe('reduced-motion', () => {
     expect(animDisabled).toBe(true);
   });
 
-  test('cp-path-flash is none under prefers-reduced-motion', async ({ page, browserName }) => {
-    if (browserName !== 'chromium') { test.skip(); return; }
-    await loginAsAdmin(page);
+  test('cp-path-flash is none under prefers-reduced-motion', async ({ page }) => {
+    await mockChartPageEnv(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
     await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.cw-root', { timeout: 10_000 });
@@ -319,9 +315,8 @@ test.describe('reduced-motion', () => {
 
 // ── MarketPulse sparklines: verify NO double-animation ─────────────────────
 test('/pulse — sparklines use existing shimmer, not cp-pulse', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2000);
+  await mockChartPageEnv(page);
+  await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
   const cpPulseOnSpark = await page.evaluate(() => {
     for (const c of document.querySelectorAll('.ag-cell')) {
       if (c.classList.contains('cp-pulse-a') || c.classList.contains('cp-pulse-b')) {
@@ -335,7 +330,7 @@ test('/pulse — sparklines use existing shimmer, not cp-pulse', async ({ page }
 
 // ── Alpha guard: max bg alpha = 0.10 in global CSS ─────────────────────────
 test('CSS alpha guard — cp-pulse background alpha ≤ 0.10', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto(CHARTS_URL, { waitUntil: 'domcontentloaded' });
   const alphaOk = await page.evaluate(() => {
     for (const sheet of document.styleSheets) {

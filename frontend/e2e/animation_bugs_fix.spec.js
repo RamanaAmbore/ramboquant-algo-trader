@@ -27,10 +27,9 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
 import { readFileSync } from 'fs';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const TIMEOUT = 30_000;
 
 // ── 3-Stale: Source-level checks (no browser needed) ─────────────────────────
@@ -101,14 +100,13 @@ test.describe('Animation bug fixes — browser checks', () => {
 
   test.beforeEach(async ({ page }) => {
     page.setDefaultTimeout(TIMEOUT);
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
   });
 
   // 2-Perf: Dashboard page loads and equity summary grid renders within budget
   test('2-Perf A6: /dashboard equity summary grid renders within 15 s', async ({ page }) => {
     const start = Date.now();
-    await page.goto(`${BASE}/dashboard`);
-    await page.waitForLoadState('domcontentloaded');
+    await page.goto(`/dashboard`);
     // The equity summary grids use ag-Grid — wait for the ag-root-wrapper
     await page.locator('.ag-root-wrapper').first().waitFor({ state: 'visible', timeout: 15_000 });
     const elapsed = Date.now() - start;
@@ -117,68 +115,33 @@ test.describe('Animation bug fixes — browser checks', () => {
 
   // 5-UX A3/A4: ps-strip element exists on /dashboard (PositionStrip is rendered)
   test('5-UX A3/A4: ps-strip element is present in the algo layout', async ({ page }) => {
-    await page.goto(`${BASE}/dashboard`);
-    await page.waitForLoadState('domcontentloaded');
+    await page.goto(`/dashboard`);
     // PositionStrip renders a div.ps-strip — wait for it to mount
     const strip = page.locator('.ps-strip').first();
     await strip.waitFor({ state: 'visible', timeout: 10_000 });
     expect(await strip.isVisible()).toBe(true);
   });
 
-  // 5-UX A5/A6: dashboard TOTAL row is present in the positions/holdings summary grids
+  // 5-UX A5/A6: dashboard equity grids render the TOTAL pinned-bottom row
   test('5-UX A5/A6: dashboard equity grids render TOTAL pinned-bottom row', async ({ page }) => {
-    await page.goto(`${BASE}/dashboard`);
-    await page.waitForLoadState('domcontentloaded');
+    await page.goto('/dashboard');
     await page.locator('.ag-root-wrapper').first().waitFor({ state: 'visible', timeout: 20_000 });
-    await page.waitForTimeout(1_000);
 
-    // Find the equity tab — it may be labelled 'Equity', 'Summary', or similar
-    // Try clicking the Equity tab if it's not already active
-    const equityTab = page.locator('button, [role="tab"]').filter({ hasText: /equity|summary/i }).first();
-    const tabVisible = await equityTab.isVisible({ timeout: 3_000 }).catch(() => false);
-    if (tabVisible) await equityTab.click();
-    await page.waitForTimeout(1_000);
-
-    // The TOTAL row is pinned at bottom; its cell has 'TOTAL' text
-    // Look across all visible ag-Grid cells for TOTAL text
-    const totalCell = page
-      .locator('.ag-pinned-bottom-container [col-id], .ag-row-pinned [col-id]')
-      .first();
-    const totalCellVisible = await totalCell.isVisible({ timeout: 5_000 }).catch(() => false);
-
-    if (totalCellVisible) {
-      // TOTAL pinned row found — verify the day_pnl / pnl cells have numeric content
-      const pnlCell = page.locator('.ag-pinned-bottom-container [col-id="day_pnl"], .ag-row-pinned [col-id="day_pnl"]').first();
-      const pnlText = await pnlCell.textContent({ timeout: 3_000 }).catch(() => '');
-      // Either a real number or empty (no positions in test account)
-      expect(typeof pnlText === 'string').toBe(true);
-    }
-    // Primary assertion: page loaded and at least one grid is mounted and visible
-    // (the Equity/Summary tab click may swap which grid is first in DOM order).
-    await expect(page.locator('.ag-root-wrapper:visible').first()).toBeVisible({ timeout: 10_000 });
+    // AG Grid renders pinned rows as .ag-row-pinned; the dashboard TOTAL row is labelled TOTAL.
+    const totalRow = page.locator('.ag-row-pinned').filter({ hasText: 'TOTAL' }).first();
+    await expect(totalRow, 'the pinned TOTAL row must render in a dashboard equity grid').toBeVisible({ timeout: 10_000 });
+    // The TOTAL row carries figures, not an empty shell.
+    await expect(totalRow).toContainText(/\d/);
   });
 
-  // 4-Reuse A5: Pulse page TOTAL rows are present (MarketPulse TOTAL pattern)
-  test('4-Reuse A5: /pulse MarketPulse renders with pinned-bottom TOTAL rows', async ({ page }) => {
-    await page.goto(`${BASE}/pulse`);
-    await page.waitForLoadState('domcontentloaded');
+  // 4-Reuse A5: /pulse MarketPulse grids render their pinned-bottom summary row
+  test('4-Reuse A5: /pulse MarketPulse renders with a pinned-bottom summary row', async ({ page }) => {
+    await page.goto('/pulse');
     await page.locator('.ag-root-wrapper').first().waitFor({ state: 'visible', timeout: 20_000 });
-    await page.waitForTimeout(1_000);
 
-    // MarketPulse TOTAL rows have tradingsymbol = 'TOTAL Positions' or 'TOTAL Holdings'
-    const totalRow = page
-      .locator('[col-id="tradingsymbol"]')
-      .filter({ hasText: /TOTAL/i })
-      .first();
-
-    const totalVisible = await totalRow.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (totalVisible) {
-      // Verify the TOTAL row's day_pnl cell exists (even if blank for empty account)
-      const pnlCell = page.locator('.ag-pinned-bottom-container [col-id="day_pnl"]').first();
-      const pnlVisible = await pnlCell.isVisible({ timeout: 3_000 }).catch(() => false);
-      expect(typeof pnlVisible === 'boolean').toBe(true);
-    }
-    // Page must have at least one ag-Grid
-    expect(await page.locator('.ag-root-wrapper').first().isVisible()).toBe(true);
+    const pinned = page.locator('.ag-row-pinned').filter({ hasText: /\d/ }).first();
+    await expect(pinned, 'MarketPulse must render a pinned-bottom summary row').toBeVisible({ timeout: 10_000 });
+    // The summary row carries real figures (percentages / money), not an empty shell.
+    await expect(pinned).toContainText(/\d/);
   });
 });

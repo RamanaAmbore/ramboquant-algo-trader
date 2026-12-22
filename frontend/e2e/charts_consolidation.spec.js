@@ -19,7 +19,25 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { futSymbol } from './fixtures/draftsMock.js';
+
+const MOCK_ORDER = {
+  order_id: '900000000000002', account: 'ZG0790', exchange: 'NFO', tradingsymbol: futSymbol('NIFTY'),
+  transaction_type: 'BUY', quantity: 75, pending_quantity: 75, filled_quantity: 0,
+  price: 25000, trigger_price: 0, average_price: 0, status: 'OPEN', order_type: 'LIMIT',
+  product: 'NRML', variety: 'regular', order_timestamp: '2026-12-22T09:30:00', exchange_timestamp: '',
+  status_message: '', tag: '', qty_unverified: false,
+};
+
+/** Mocked environment for /orders + /charts: one open order row, then the chart feeds and login. */
+async function openEnv(page) {
+  await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: [MOCK_ORDER], summary: [], refreshed_at: '2026-12-22T09:30:00', stale_accounts: [] }),
+  }));
+  await mockChartPageEnv(page);
+}
 
 // ── Tests ──────────────────────────────────────────────────────────────────────
 
@@ -27,7 +45,7 @@ test.describe('Charts consolidation', () => {
 
   // 1. Charts page loads
   test('Charts page loads with correct title and header', async ({ page }) => {
-    await loginAsAdmin(page);
+    await openEnv(page);
     await page.goto('/charts', { waitUntil: 'domcontentloaded' });
 
     // <title> in svelte:head
@@ -59,7 +77,7 @@ test.describe('Charts consolidation', () => {
 
   // 2. Charts navbar entry exists between Orders and Automation
   test('Navbar has Charts link between Orders and Automation', async ({ page }) => {
-    await loginAsAdmin(page);
+    await openEnv(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.algo-navbar', { timeout: 15_000 });
 
@@ -102,7 +120,7 @@ test.describe('Charts consolidation', () => {
   // old `.oc-tab`/`.oc-tabs`, which no longer exist anywhere in the
   // codebase).
   test('/orders entry card has 4 tabs including Ticket, Chain, Chart, CLI', async ({ page }) => {
-    await loginAsAdmin(page);
+    await openEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.oes-tabs', { timeout: 15_000 });
 
@@ -131,7 +149,7 @@ test.describe('Charts consolidation', () => {
   // to view chart" placeholder, then embeds a chart once a symbol is
   // picked — no modal involved for this entry point).
   test('/orders entry card Chart tab renders a chart once a symbol is picked', async ({ page }) => {
-    await loginAsAdmin(page);
+    await openEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const chartTab = page.locator('.oes-tabs').getByText('Chart', { exact: true }).first();
@@ -146,16 +164,7 @@ test.describe('Charts consolidation', () => {
     await symInput.click();
     await symInput.pressSequentially('NIFTY', { delay: 60 });
 
-    let suggestion = page.locator('.ssi-row').first();
-    const appeared = await suggestion.isVisible().catch(() => false);
-    if (!appeared) {
-      // Re-type after a brief pause — instruments may have just finished loading.
-      await symInput.clear();
-      await page.waitForTimeout(1500);
-      await symInput.click();
-      await symInput.pressSequentially('NIFTY', { delay: 80 });
-      suggestion = page.locator('.ssi-row').first();
-    }
+    const suggestion = page.locator('.ssi-row').first();
     await expect(suggestion).toBeVisible({ timeout: 10_000 });
     await suggestion.click();
 
@@ -176,7 +185,7 @@ test.describe('Charts consolidation', () => {
   // shows a menu with a "Chart" item, and ChartModal (`.cm-overlay`)
   // opens with that row's symbol.
   test('/orders order row: right-click the symbol opens the context menu, Chart opens ChartModal for that symbol', async ({ page }) => {
-    await loginAsAdmin(page);
+    await openEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
     // Order rows render asynchronously after the broker/algo fetch
@@ -184,11 +193,7 @@ test.describe('Charts consolidation', () => {
     // fetch and reads 0 regardless of whether the book is actually
     // empty. Wait briefly for a real row to appear before deciding.
     const symBtn = page.locator('.oc-sym-btn').first();
-    const appeared = await symBtn.waitFor({ state: 'visible', timeout: 10_000 }).then(() => true).catch(() => false);
-    if (!appeared) {
-      test.skip(true, 'Order book is empty — no row symbol to right-click');
-      return;
-    }
+    await expect(symBtn, 'the mocked open order must render a symbol row').toBeVisible({ timeout: 10_000 });
     const sym = (await symBtn.textContent())?.trim() || '';
 
     await symBtn.click({ button: 'right' });
@@ -227,7 +232,7 @@ test.describe('Charts consolidation', () => {
   // always-visible chart affordance on /orders. Live-verified computed
   // color: rgb(34, 211, 238) — algo-cyan-400 exactly.
   test('Open Charts header button on /orders uses cyan-family colour', async ({ page }) => {
-    await loginAsAdmin(page);
+    await openEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
     const chartBtn = page.locator('.pha-chart').first();

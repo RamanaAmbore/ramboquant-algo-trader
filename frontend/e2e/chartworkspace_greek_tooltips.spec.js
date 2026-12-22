@@ -29,24 +29,22 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { DEFAULT_SYM } from './fixtures/derivMock.js';
 
-const DERIV_URL = '/admin/derivatives';
+// An option chart (the Greeks strip renders only for an option symbol).
+const DERIV_URL = `/charts?symbol=${encodeURIComponent(DEFAULT_SYM)}&mode=live`;
 
 test.describe('ChartWorkspace Greeks strip — field-as-trigger tooltips (hideButton mode)', () => {
   test.beforeEach(async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   });
 
   test('Greeks strip is present for option chart and uses hideButton tooltips (no separate chip buttons)', async ({ page, viewport }) => {
     // Wait for chart to render; Greeks strip only appears for options
     const greeksStrip = page.locator('.cw-greeks-strip');
-    const stripVisible = await greeksStrip.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!stripVisible) {
-      test.skip(true, 'No option chart rendered (no open option position) — Greeks strip not available');
-      return;
-    }
+    await expect(greeksStrip, 'Greeks strip must render for the option chart').toBeVisible({ timeout: 15_000 });
 
     // Should have exactly 5 Greek items (Δ Γ Θ V ρ); IV is conditional
     const greekItems = greeksStrip.locator('.cw-greek-item');
@@ -64,11 +62,7 @@ test.describe('ChartWorkspace Greeks strip — field-as-trigger tooltips (hideBu
 
   test('CLICK opens and closes Greek tooltip on .cw-greek-item anchor (Delta example)', async ({ page, viewport }) => {
     const greeksStrip = page.locator('.cw-greeks-strip');
-    const stripVisible = await greeksStrip.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!stripVisible) {
-      test.skip(true, 'No option chart — Greeks strip not available');
-      return;
-    }
+    await expect(greeksStrip, 'Greeks strip must render for the option chart').toBeVisible({ timeout: 15_000 });
 
     const greekItems = greeksStrip.locator('.cw-greek-item');
     await expect(greekItems).toHaveCount(5, { timeout: 5000 });
@@ -115,11 +109,7 @@ test.describe('ChartWorkspace Greeks strip — field-as-trigger tooltips (hideBu
 
   test('HOVER shows a preview (not a pin) on the Greek tooltip (2026-10); click pins', async ({ page, viewport }) => {
     const greeksStrip = page.locator('.cw-greeks-strip');
-    const stripVisible = await greeksStrip.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!stripVisible) {
-      test.skip(true, 'No option chart — Greeks strip not available');
-      return;
-    }
+    await expect(greeksStrip, 'Greeks strip must render for the option chart').toBeVisible({ timeout: 15_000 });
 
     const greekItems = greeksStrip.locator('.cw-greek-item');
     await expect(greekItems).toHaveCount(5, { timeout: 5000 });
@@ -152,11 +142,7 @@ test.describe('ChartWorkspace Greeks strip — field-as-trigger tooltips (hideBu
 
   test('All 5 Greeks + IV open distinct, correctly-worded tooltips via click; hover shows a preview only, with suppression respected after dismiss', async ({ page, viewport }) => {
     const greeksStrip = page.locator('.cw-greeks-strip');
-    const stripVisible = await greeksStrip.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!stripVisible) {
-      test.skip(true, 'No option chart — Greeks strip not available');
-      return;
-    }
+    await expect(greeksStrip, 'Greeks strip must render for the option chart').toBeVisible({ timeout: 15_000 });
 
     const greekItems = greeksStrip.locator('.cw-greek-item');
     const baseCount = await greekItems.count();
@@ -203,11 +189,7 @@ test.describe('ChartWorkspace Greeks strip — field-as-trigger tooltips (hideBu
 
   test('Independence: opening one Greek closes another (per-item state, no cross-talk)', async ({ page }) => {
     const greeksStrip = page.locator('.cw-greeks-strip');
-    const stripVisible = await greeksStrip.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!stripVisible) {
-      test.skip(true, 'No option chart — Greeks strip not available');
-      return;
-    }
+    await expect(greeksStrip, 'Greeks strip must render for the option chart').toBeVisible({ timeout: 15_000 });
 
     const greekItems = greeksStrip.locator('.cw-greek-item');
     await expect(greekItems).toHaveCount(5, { timeout: 5000 });
