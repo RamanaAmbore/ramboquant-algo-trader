@@ -30,6 +30,9 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
+import { mockChainEnv } from './fixtures/chainEnv.js';
 
 test.setTimeout(90_000);
 
@@ -52,8 +55,10 @@ test.describe('Ticket-tab footer — exactly one clickable control', () => {
 
   test('(a) no basket toggle, side label is an inert span, Submit is the sole control', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
     const modal = await openTicketModal(page);
-    if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
+    expect(!modal, 'no .pha-order entry point').toBe(false);
 
     // Basket-cart toggle (interactive checkbox AND the Chain-only static
     // badge) must be fully gone — not just hidden.
@@ -133,14 +138,16 @@ test.describe('Ticket-tab side selection — end to end via SideToggle', () => {
     });
 
     await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
     const modal = await openTicketModal(page);
-    if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
+    expect(!modal, 'no .pha-order entry point').toBe(false);
 
     // Symbol picker uses SymbolSearchInput's own `.ssi-input` — select a
     // real suggestion row rather than blind-pressing Enter so the
     // resolved-symbol state (which gates SideToggle) reliably lands.
     const symInput = page.locator('.ssi-input').first();
-    if (await symInput.count() === 0) { test.skip(true, 'no symbol input in this ticket layout'); return; }
+    expect(await symInput.count() === 0, 'no symbol input in this ticket layout').toBe(false);
     await symInput.fill('RELIANCE');
     // Pick the plain equity row specifically (exact "RELIANCE" symbol
     // text) — a bare prefix match can otherwise land the FIRST result,
@@ -159,10 +166,7 @@ test.describe('Ticket-tab side selection — end to end via SideToggle', () => {
 
     const sellPill = page.locator('button.ot-side-sell').first();
     await expect(sellPill).toBeVisible({ timeout: 5_000 });
-    if (!(await sellPill.isEnabled().catch(() => false))) {
-      test.skip(true, 'SideToggle still disabled — symbol did not resolve in this environment');
-      return;
-    }
+    expect(!(await sellPill.isEnabled().catch(() => false)), 'SideToggle still disabled — symbol did not resolve').toBe(false);
     await sellPill.click();
 
     // Wait for the depth-ladder poll to auto-fill the limit price before
@@ -192,10 +196,7 @@ test.describe('Ticket-tab side selection — end to end via SideToggle', () => {
 
     const submitBtn = page.locator('.oes-common-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 5_000 });
-    if (!(await submitBtn.isEnabled().catch(() => false))) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
+    expect(!(await submitBtn.isEnabled().catch(() => false)), 'submit button not enabled — ticket form incomplete').toBe(false);
     await submitBtn.click();
     await page.waitForTimeout(1_500);
 
@@ -209,15 +210,16 @@ test.describe('OptionChainTab — CE/PE buttons still fire after chrome softenin
 
   test('(c) clicking a chain buy pill confirms via toast (or a visible error, not silent no-op)', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockChainEnv(page);
     const modal = await openTicketModal(page);
-    if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
+    expect(!modal, 'no .pha-order entry point').toBe(false);
 
     // Seed a liquid F&O underlying via the shared header symbol picker
     // (SymbolSearchInput), then switch to the Chain tab — same
     // underlying carries across tabs (_localSymbol is header-level,
     // shared by both Ticket and Chain).
     const symInput = page.locator('.ssi-input').first();
-    if (await symInput.count() === 0) { test.skip(true, 'no symbol input in this ticket layout'); return; }
+    expect(await symInput.count() === 0, 'no symbol input in this ticket layout').toBe(false);
     await symInput.fill('NIFTY');
     const symRow = page.locator('.ssi-row').first();
     if (await symRow.waitFor({ state: 'visible', timeout: 6_000 }).then(() => true).catch(() => false)) {
@@ -234,30 +236,19 @@ test.describe('OptionChainTab — CE/PE buttons still fire after chrome softenin
     // (badge-slot layout) — anchor the regex loosely so it doesn't
     // accidentally match "Chart" via a bare substring test either.
     const chainTab = page.locator('.oes-modal .oes-tabs [role="tab"]').filter({ hasText: /^Chain\s*$/i }).first();
-    if (await chainTab.count() === 0) { test.skip(true, 'no Chain tab rendered in this ticket layout'); return; }
-    if (await chainTab.isDisabled().catch(() => false)) {
-      test.skip(true, 'Chain tab disabled — no F&O for this underlying in this environment');
-      return;
-    }
+    expect(await chainTab.count() === 0, 'no Chain tab rendered in this ticket layout').toBe(false);
+    expect(await chainTab.isDisabled().catch(() => false), 'Chain tab disabled — no F&O for this underlying').toBe(false);
     await chainTab.click();
 
     const buyBtn = page.locator('button.chain-btn.chain-btn-buy').first();
-    try {
-      await buyBtn.waitFor({ state: 'visible', timeout: 20_000 });
-    } catch {
-      test.skip(true, 'chain picker rendered but no contracts loaded (Kite outage / illiquid underlying)');
-      return;
-    }
+    await buyBtn.waitFor({ state: 'visible', timeout: 20_000 });
     // Buttons disable per-row until their own live quote lands ("No
     // quote — price unknown") — give the quote poll a real window
     // before deciding the environment can't exercise this (e.g. market
     // closed with no last-quote fallback for this contract).
     const enabled = await buyBtn.isEnabled().catch(() => false)
       || await expect(buyBtn).toBeEnabled({ timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!enabled) {
-      test.skip(true, 'no live quote for this contract in this environment (market closed / no last price)');
-      return;
-    }
+    expect(!enabled, 'no live quote for this contract in this environment (market closed / no last price)').toBe(false);
 
     // Softened-chrome regression check: border must still carry the
     // buy-side tint at rest (not literally invisible/transparent).
@@ -279,8 +270,10 @@ test.describe('.ot-close — info (cyan) token family, distinct from the danger 
 
   test('(d) .ot-close computed background is the info token, .oes-close stays danger', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
     const modal = await openTicketModal(page);
-    if (!modal) { test.skip(true, 'no .pha-order entry point in this environment'); return; }
+    expect(!modal, 'no .pha-order entry point').toBe(false);
 
     // .ot-close only renders when OrderTicket is mounted with
     // standalone=true; SymbolPanel (the app's sole mount point) always
