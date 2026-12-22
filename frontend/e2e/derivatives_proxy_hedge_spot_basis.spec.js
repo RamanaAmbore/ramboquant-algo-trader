@@ -50,6 +50,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 const DERIV_URL = '/admin/derivatives?u=GOLDM';
@@ -58,6 +59,14 @@ const GOLDBEES_LTP        = 124.43;
 const GOLDBEES_PREV_CLOSE = 123.44;
 const GOLDM_SPOT          = 150736;
 const GOLDM_PREV_CLOSE    = 148500;
+
+/** Instrument master rows for GOLDM so getOptionUnderlyingLot resolves a
+ *  real lot size (the PROXY chip shows its ×-multiplier only then). */
+const GOLDM_INSTRUMENTS = [
+  { s: 'GOLDM25DEC72000CE', e: 'MCX', t: 'CE', ls: 10, ts: 1, u: 'GOLDM', x: '2025-12-05', k: 72000 },
+  { s: 'GOLDM25DEC72000PE', e: 'MCX', t: 'PE', ls: 10, ts: 1, u: 'GOLDM', x: '2025-12-05', k: 72000 },
+  { s: 'GOLDM25DECFUT', e: 'MCX', t: 'FUT', ls: 10, ts: 1, u: 'GOLDM', x: '2025-12-05', k: 0 },
+];
 // The exact ~1211× ratio the audit traced.
 const RATIO = GOLDM_SPOT / GOLDBEES_LTP;
 
@@ -194,6 +203,7 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
     await mockHoldings(page);
     await mockHedgeProxies(page);
     await mockUnderlyingSpot(page);
+    await mockInstrumentMaster(page, { items: GOLDM_INSTRUMENTS });
 
     let stratAnalyticsCalls = 0;
     await page.route('**/api/options/strategy-analytics*', (route) => {
@@ -221,6 +231,7 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
     await mockHoldings(page);
     await mockHedgeProxies(page);
     await mockUnderlyingSpot(page);
+    await mockInstrumentMaster(page, { items: GOLDM_INSTRUMENTS });
 
     await page.addInitScript(() => {
       localStorage.setItem('opt.includeHoldings', '1');
@@ -308,6 +319,7 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
     await mockHoldings(page);
     await mockHedgeProxies(page);
     await mockUnderlyingSpot(page);
+    await mockInstrumentMaster(page, { items: GOLDM_INSTRUMENTS });
 
     await page.addInitScript(() => {
       localStorage.setItem('opt.includeHoldings', '1');
