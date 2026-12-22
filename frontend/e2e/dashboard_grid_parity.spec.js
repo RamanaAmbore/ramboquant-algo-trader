@@ -54,9 +54,10 @@ async function openDashboard(page) {
 /** Click a tab by its label text inside .cap-eq-tabbed. */
 async function clickCapEqTab(page, label) {
   const strip = page.locator('.cap-eq-tabbed');
-  await strip.locator('button', { hasText: label }).first().click();
-  // Brief settle time for the tab panel to become visible.
-  await page.waitForTimeout(120);
+  const tab = strip.locator('button', { hasText: label }).first();
+  await tab.click();
+  // The tab panel is ready once its own tab is the selected one.
+  await expect(tab).toHaveAttribute('aria-selected', 'true');
 }
 
 // ── 1. P&L tab: NavBreakdown ag-Grid row height matches Capital/Equity grids ──
@@ -160,7 +161,6 @@ test('dashboard grid parity: perf — tab switches complete < 100ms', async ({ p
 
   // Pre-warm: click to P&L first so Capital/Equity are already mounted.
   await clickCapEqTab(page, 'P&L');
-  await page.waitForTimeout(200);
 
   // Time Capital tab click-to-panel-visible.
   // Click directly (clickCapEqTab's fixed 120 ms settle sleep would

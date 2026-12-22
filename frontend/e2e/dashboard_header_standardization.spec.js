@@ -18,6 +18,20 @@
 //     block, not duplicated here.
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+
+/** NAV history for the Trend card's NAV tab (NavTab renders its SVG only
+ *  with >= 2 rows). Deterministic, so the SVG height checks are stable. */
+async function mockNavHistory(page) {
+  const rows = Array.from({ length: 30 }, (_, i) => ({
+    as_of_date: new Date(Date.UTC(2026, 10, 1 + i)).toISOString().slice(0, 10),
+    captured_at: new Date(Date.UTC(2026, 10, 1 + i, 10, 0)).toISOString(),
+    nav: 1_000_000 + Math.round(20_000 * Math.sin(i / 3)) + i * 500,
+    stale: false,
+  }));
+  await page.route(/\/api\/nav\/\?/, (r) =>
+    r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows, days: 30 }) }));
+}
 
 test.describe('Dashboard header button-group standardization — Part 3 (Fullscreen removed)', () => {
   test.beforeEach(async ({ page }) => {
@@ -59,6 +73,8 @@ test.describe('Dashboard header button-group standardization — Part 3 (Fullscr
 test.describe('Dashboard header button-group standardization — Part 4 (NAV chart fills available height)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulseEnv(page);
+    await mockNavHistory(page);
   });
 
   test('desktop: NAV SVG height is driven by its container, not a fixed aspect-ratio (structural check)', async ({ page }) => {
@@ -111,8 +127,6 @@ test.describe('Dashboard header button-group standardization — Part 4 (NAV cha
     await page.evaluate(() => {
       document.querySelector('.cap-eq-tabbed').style.minHeight = '650px';
     });
-    await page.waitForTimeout(200);
-
     const { svgH, frameH } = await page.evaluate(() => ({
       svgH: document.querySelector('.nav-svg').getBoundingClientRect().height,
       frameH: document.querySelector('.dash-chart-frame').getBoundingClientRect().height,
