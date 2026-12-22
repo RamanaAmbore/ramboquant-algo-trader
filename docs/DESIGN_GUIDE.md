@@ -402,6 +402,9 @@ The oversized modules were split with no behaviour change. The original module s
 | `backend/api/algo/sim/driver.py` (3,507 to 2,298) | `sim_rows`, `sim_moves`, `sim_live_seed` | row/limit helpers, move application and re-pricing, live-frame seed and price history |
 | `frontend/src/routes/(algo)/admin/derivatives/+page.svelte` (10,760 to 9,587) | `StrategySummaryCards.svelte`, `FillToastStack.svelte`, `derivativesPayoffCurve.js`, `derivativesStateCache.js` | Greeks/Risk cards, order-completion toasts, payoff-curve math, state-cache IO |
 | `frontend/src/lib/MarketPulse.svelte` (6,629 to 6,503) | `data/pulsePinning.js` | pin and mover sort helpers |
+| `backend/api/database.py` (2,599 to 963) | `database_display_order` | the PostgreSQL-valid `display_order` seeding UPDATE (expanding `IN`, typed `CASE`) |
+| Stale badge (new, frontend) | `StaleBadge.svelte`, `data/staleSignal.js`, `derivatives/staleReasons.js` | one shared `S@HH:MM` badge shown while a market is open and a feed is failing; `payoff/dteSpinState.js` holds the DTE spinner state |
+| Local PR intake (new, tooling) | `scripts/pr_intake.py` | read-only triage of open pull requests; opt-in via `.claude/pr_intake/enabled`, see `docs/guides/PR_INTAKE.md` |
 
 Rule of thumb: to find a function that is not in the file an older note names, run `grep -rn "def <name>" backend/` before assuming it was removed.
 
