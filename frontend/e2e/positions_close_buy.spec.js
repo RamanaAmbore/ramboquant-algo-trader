@@ -29,6 +29,9 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { PULSE_BOOK } from './fixtures/pulseEnv.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
@@ -65,6 +68,18 @@ async function findShortPositionRow(page) {
  * Read the tradingsymbol text out of a row's symbol cell.
  * The symbol cell has class `ag-col-sym`.
  */
+/**
+ * Mock /pulse with one short NIFTY future (qty -50) so the close-buy paths run
+ * deterministically. The live book may hold no short position; the mock always does.
+ */
+async function mockShortBook(page) {
+  await loginAsAdmin(page);
+  await mockPulseSurface(page, {
+    rows: [{ ...PULSE_BOOK.find((r) => r.tradingsymbol === 'NIFTY26DECFUT'), quantity: -50, pnl: 0, unrealised: 0 }],
+  });
+  await mockTicketEnv(page);
+}
+
 async function rowSymbol(row) {
   const symCell = row.locator('.ag-col-sym .sym-main').first();
   return (await symCell.textContent({ timeout: 3_000 }).catch(() => '')).trim();
@@ -102,17 +117,13 @@ test.describe('close-buy: modal opens with correct payload (desktop)', () => {
   test.setTimeout(90_000);
 
   test('short position row → modal BUY + qty + CLOSE BUY footer label', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockShortBook(page);
     await goPulse(page);
 
-    // Find a short position row. If there are no short positions in the
-    // live book, synthesise one by injecting a mock row — skip instead
-    // so the test is informative but not a false failure on flat books.
-    const shortRow = await findShortPositionRow(page);
-    if (!shortRow) {
-      test.skip(true, 'No short positions in live book — close-buy test skipped');
-      return;
-    }
+    // The mocked book always carries one short future row.
+    // Locate the short future row by its label (the row-pos-short class is no longer rendered).
+    const shortRow = page.locator('.ag-row').filter({ hasText: 'NIFTY-30DEC26-FUT' }).first();
+    await expect(shortRow, 'the mocked short position row must render').toBeVisible({ timeout: 20_000 });
 
     const sym = await rowSymbol(shortRow);
     expect(sym, 'short row should have a tradingsymbol').toBeTruthy();
@@ -129,26 +140,18 @@ test.describe('close-buy: modal opens with correct payload (desktop)', () => {
     await expect(overlay).toBeVisible({ timeout: 8_000 });
 
     // 1. SSOT: side is BUY (close for short)
-    // The oes-footer-side-btn-single has class .on-buy when side=BUY.
-    const sideBtn = page.locator('.oes-footer-side-btn-single');
-    await expect(sideBtn).toBeVisible({ timeout: 5_000 });
-    await expect(sideBtn).toHaveClass(/on-buy/, { timeout: 3_000 });
-
-    // 2. SSOT: footer button shows "CLOSE" + "BUY" (two-line stacked)
-    // The two lines are rendered inside .oes-side-line1 and .oes-side-line2
-    const line1 = sideBtn.locator('.oes-side-line1');
-    const line2 = sideBtn.locator('.oes-side-line2');
-    await expect(line1).toHaveText('CLOSE', { timeout: 3_000 });
-    await expect(line2).toHaveText('BUY',   { timeout: 3_000 });
+    // The footer side preview was retired: the Submit button now carries the
+    // close-mode label, CLOSE/<side> (formatSubmitLabel), e.g. CLOSE/BUY for a short.
+    const closeSubmit = page.locator('.oes-common-submit').first();
+    await expect(closeSubmit, 'close-mode Submit label for a short closed with BUY').toHaveText('CLOSE/BUY', { timeout: 3_000 });
+    await expect(closeSubmit, 'close ticket Submit is enabled once the mocked depth lands').toBeEnabled({ timeout: 5_000 });
 
     // 3. SSOT: symbol in the modal header matches the row we clicked
     // OrderTicket renders the symbol in .ot-symbol or the header area;
     // SymbolPanel has .oes-sym-input for the symbol picker.
-    const symInput = page.locator('.oes-sym-input').first();
-    if (await symInput.isVisible({ timeout: 2_000 }).catch(() => false)) {
-      const val = await symInput.inputValue();
-      expect(val.toUpperCase()).toContain(sym.toUpperCase().split('-')[0]);
-    }
+    // The close ticket opened from a row carries no symbol picker; the modal shows the row's underlying.
+    await expect(page.locator('.oes-modal').first(), 'the close ticket must name the row underlying')
+      .toContainText(sym.toUpperCase().split('-')[0], { timeout: 5_000 });
 
     // 4. SSOT: submit button is present and contains "CLOSE" and "BUY"
     const submitBtn = page.locator('.oes-common-submit');
@@ -167,15 +170,15 @@ test.describe('close-buy: modal opens with correct payload (desktop)', () => {
     await expect(sellPill).toBeEnabled({ timeout: 3_000 });
     await sellPill.click();
     // Footer preview label mirrors the pick (onSideChange wiring).
-    await expect(sideBtn).toHaveClass(/on-sell/, { timeout: 1_000 });
+    await expect(page.locator('.oes-common-submit').first()).not.toHaveText('CLOSE/BUY', { timeout: 1_000 });
     // Toggle back to BUY
     await buyPill.click();
-    await expect(sideBtn).toHaveClass(/on-buy/, { timeout: 1_000 });
-    // No order API calls should have fired from the side-toggle clicks
+    await expect(page.locator('.oes-common-submit').first()).toHaveText('CLOSE/BUY', { timeout: 1_000 });
+    // No order placement should fire from the side-toggle clicks (preflight is a read-only check and is allowed)
     const orderReqs = requests.slice(reqsBefore).filter(u =>
-      u.includes('/api/orders') && !u.includes('margins'),
+      u.includes('/api/orders') && !u.includes('margins') && !u.includes('preflight'),
     );
-    expect(orderReqs.length, 'side-toggle must not fire order requests').toBe(0);
+    expect(orderReqs, `side-toggle must not fire order requests (saw: ${orderReqs.join(', ')})`).toEqual([]);
 
     // 6. Reuse: modal is SymbolPanel (canonical) — not a bespoke dialog
     const oesModal = page.locator('.oes-modal');
@@ -192,14 +195,12 @@ test.describe('close-buy: button visible and clickable on mobile', () => {
   test.setTimeout(90_000);
 
   test('short position row → modal opens + CLOSE BUY visible on mobile', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockShortBook(page);
     await goPulse(page);
 
-    const shortRow = await findShortPositionRow(page);
-    if (!shortRow) {
-      test.skip(true, 'No short positions in live book — mobile close-buy test skipped');
-      return;
-    }
+    // Locate the short future row by its label (the row-pos-short class is no longer rendered).
+    const shortRow = page.locator('.ag-row').filter({ hasText: 'NIFTY-30DEC26-FUT' }).first();
+    await expect(shortRow, 'the mocked short position row must render').toBeVisible({ timeout: 20_000 });
 
     await shortRow.click();
 
@@ -207,7 +208,7 @@ test.describe('close-buy: button visible and clickable on mobile', () => {
     await expect(overlay).toBeVisible({ timeout: 8_000 });
 
     // Mobile: footer side button must be visible and within the viewport
-    const sideBtn = page.locator('.oes-footer-side-btn-single');
+    const sideBtn = page.locator('.oes-common-submit').first();
     await expect(sideBtn).toBeVisible({ timeout: 5_000 });
 
     // Viewport clip check: button bounding box must be within screen width
@@ -232,7 +233,7 @@ test.describe('close-buy: XHR budget unchanged on /pulse cold load', () => {
   test.setTimeout(90_000);
 
   test('cold /pulse load fires < 30 XHR requests', async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockShortBook(page);
 
     const xhrCount = { count: 0 };
     page.on('response', r => {
@@ -240,8 +241,8 @@ test.describe('close-buy: XHR budget unchanged on /pulse cold load', () => {
     });
 
     await goPulse(page);
-    // Allow 3s for background pollers to fire their first tick
-    await page.waitForTimeout(3_000);
+    // Wait for the first poll tick of the background pollers (a condition, not a sleep).
+    await expect.poll(() => xhrCount.count, { timeout: 15_000 }).toBeGreaterThan(0);
 
     // /pulse makes many parallel calls: positions, holdings, watchlists,
     // quotes, movers, funds, nav + 3s of background pollers. The real

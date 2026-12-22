@@ -21,6 +21,10 @@
  *   4. Reuse  — mask helper is invoked; no re-implementation per component
  *   5. UX     — pattern absent on desktop + mobile viewports
  *
+ * LIVE-ONLY: moved to *.live.spec.js (excluded from the gate) because the masking is
+ * decided by the backend for an anonymous request on ramboq.com. The dead-proxy gate
+ * cannot reproduce it, and a mock would only echo back what the test feeds it.
+ *
  * Run against prod only (demo mode is main-branch-only):
  *   PLAYWRIGHT_BASE_URL=https://ramboq.com \
  *   cd frontend && npx playwright test e2e/pulse_demo_account_mask.spec.js \
@@ -29,11 +33,14 @@
 
 import { test, expect } from '@playwright/test';
 
-// Demo mode only fires on the main branch (prod).  Skip if not explicitly
-// targeting ramboq.com so the spec doesn't false-pass on dev/localhost
-// where is_demo_request() always returns False.
+// Demo mode only fires on the main branch (prod). Refuse to run against dev or
+// localhost, where is_demo_request() always returns False and the spec would
+// false-pass. A hard error, not a skip, so a misconfigured run is visible.
 const PROD_URL = process.env.PLAYWRIGHT_BASE_URL ?? '';
 const IS_PROD  = PROD_URL.includes('ramboq.com') && !PROD_URL.includes('dev.');
+if (!IS_PROD) {
+  throw new Error('pulse_demo_account_mask.live.spec.js needs PLAYWRIGHT_BASE_URL=https://ramboq.com (demo mode is main-branch-only)');
+}
 
 // Raw broker-ID pattern — must never appear in the DOM for demo visitors.
 // Matches: ZG0790, ZJ6294, DH3747, DH6847, GR87DF, etc.
@@ -41,7 +48,6 @@ const RAW_ID_RE = /\b[A-Z]{2}\d{4,6}\b/;
 const DH_RAW_RE = /\bDH\d{4}\b/;
 
 test.describe('Pulse page — demo account masking', () => {
-  test.skip(!IS_PROD, 'Demo mode only fires on ramboq.com (main branch). Set PLAYWRIGHT_BASE_URL=https://ramboq.com to run.');
 
   // ── shared setup: visit /pulse anonymously, wait for data to load ──────
 
@@ -64,7 +70,7 @@ test.describe('Pulse page — demo account masking', () => {
     // render asynchronously after the SSE + polling data lands.
     // We look for any cell that looks like an account code OR the masked
     // equivalent, giving the grids up to 8 s to paint.
-    await page.waitForTimeout(4_000);
+    await expect(page.locator('.ag-row').first(), 'the anonymous /pulse grids must paint rows').toBeVisible({ timeout: 8_000 });
   }
 
   // ── 5a. UX — desktop viewport ──────────────────────────────────────────
@@ -138,8 +144,9 @@ test.describe('Pulse page — demo account masking', () => {
     });
 
     // Reload as anonymous — the demo poll must clear the stale entry
+    const demoPoll = page.waitForResponse((r) => r.url().includes('/api/accounts'), { timeout: 15_000 });
     await page.reload({ waitUntil: 'domcontentloaded', timeout: 15_000 });
-    await page.waitForTimeout(3_000);   // let the demo poll fire
+    await demoPoll;   // the demo poll that clears the stale connStatus entry
 
     const lsValue = await page.evaluate(() => {
       try { return localStorage.getItem('rbq.cache.connStatus.v1'); } catch { return null; }

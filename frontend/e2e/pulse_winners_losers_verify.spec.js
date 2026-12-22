@@ -1,200 +1,112 @@
 /**
- * Verify Winners + Losers grids on /pulse after commit b35ee728.
- * Bug report: "winners and losers data is not updated".
+ * Winners + Losers grids on /pulse, on the mocked surface.
  *
- * Updated (2026-07-02): large_cap classifier fix — 4 tabs now, not 3.
- * _classifyMoverSym returns 'large_cap' for F&O stocks (RELIANCE, TCS, …),
- * so the L.Cap tab populates. FO_STOCK_UNDERLYINGS (FO_LARGECAP_STOCKS minus
- * SENSEX/BANKEX) drives the classifier. All four tab labels are asserted.
- *
- * Checks:
- *  1. Both sections visible (default Show state has both on).
- *  2. 4 tabs present per section: Underlying / L.Cap / Midcap / Smallcap.
- *  3. ag-Grid rows populate within 60 s (movers poll fires every 30 s).
- *  4. Midcap + Smallcap tabs switch to different symbols.
- *  5. Data refreshes on the 30 s poll cycle.
- *  6. Show dropdown lists "Winners" and "Losers" (not "Movers").
- *  7. Screenshot taken with both grids visible.
+ * Originally a live check on dev.ramboq.com (and a 35 s fixed wait for the poll).
+ * Rewritten (2026-12-23) onto mockPulseSurface so it runs in the dead-proxy gate:
+ *  1. Winners + Losers buckets render.
+ *  2. Each bucket carries the 4 mover tabs (Underlying / L.Cap / M.Cap / S.Cap).
+ *  3. Rows populate from the movers payload (winners and losers).
+ *  4. Tab switching re-renders the selected tab's rows.
+ *  5. The movers poll fetches again and the grid shows the NEW payload (a real
+ *     condition wait on the poll response, not a sleep).
+ *  6. The bucket labels read "Gainers" and "Losers" (MarketPulse.svelte renders the
+ *     winners bucket as Gainers). The Show dropdown that used to list "Winners" and
+ *     "Losers" was removed from /pulse ("Chrome row retired"), so the assertion is
+ *     on the bucket labels that replaced it.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+const mover = (tradingsymbol, changePct, lastPrice) => ({
+  tradingsymbol,
+  exchange: 'NSE',
+  last_price: lastPrice,
+  previous_close: +(lastPrice / (1 + changePct / 100)).toFixed(2),
+  change_pct: changePct,
+  peak_pct: changePct,
+  sticky: false,
+});
 
-// Helper: read symbol + change_pct text from first N rows of a bucket grid.
-async function readRows(page, bucketClass, n = 3) {
-  const rows = page.locator(
-    `.${bucketClass} .ag-center-cols-container .ag-row`
-  );
-  const count = await rows.count();
-  const sample = [];
-  for (let i = 0; i < Math.min(n, count); i++) {
-    // The symbol cell typically carries class ag-col-sym or first ag-cell.
-    const cells = rows.nth(i).locator('.ag-cell');
-    const cellCount = await cells.count();
-    const texts = [];
-    for (let c = 0; c < cellCount; c++) {
-      const t = (await cells.nth(c).textContent() || '').trim();
-      if (t) texts.push(t);
-    }
-    sample.push(texts.join(' | '));
-  }
-  return { count, sample };
+const WINNERS = [
+  mover('NIFTY 50', 1.8, 25100),
+  mover('RELIANCE', 3.2, 3300),
+  mover('LUPIN', 4.1, 2050),
+  mover('ANGELONE', 5.2, 2600),
+];
+const LOSERS = [
+  mover('NIFTY BANK', -2.1, 55000),
+  mover('SBIN', -3.4, 800),
+];
+// Second poll payload: a new top underlying winner (NIFTY IT), so the refresh is observable.
+// NIFTY 50 stays in it, so the Underlying tab is never empty between polls.
+const WINNERS_AFTER_POLL = [...WINNERS, mover('NIFTY IT', 6.5, 40000)];
+
+/** Read the symbol and Chg % text of each row in a bucket grid. */
+async function rowTexts(page, bucketClass) {
+  // Every .ag-row in the bucket: the symbol sits in the pinned-left container, the figures in centre.
+  return page.locator(`.${bucketClass} .ag-row`).evaluateAll((rows) =>
+    rows.map((r) => Array.from(r.querySelectorAll('.ag-cell')).map((c) => (c.textContent || '').trim()).filter(Boolean).join(' | ')));
 }
 
 test.describe('/pulse Winners + Losers grids', () => {
-  test('data populates, tabs switch, poll refreshes, Show options correct', async ({ page }) => {
-    test.setTimeout(180_000); // 3 min: auth retries + 60 s grid wait + 35 s poll
+  test('data populates, tabs switch, poll refreshes, bucket labels correct', async ({ page }) => {
     await page.setViewportSize({ width: 1440, height: 900 });
+    await loginAsAdmin(page);
+    await mockPulseSurface(page, { movers: [...WINNERS, ...LOSERS], rows: [] });
 
-    // --- Sign in (try 'ambore' first, fall back to 'rambo') ---
-    let signedIn = false;
-    for (const user of ['ambore', 'rambo']) {
-      try {
-        await loginAsAdmin(page, { user, pass: process.env.PLAYWRIGHT_PASS || 'admin1234' });
-        signedIn = true;
-        console.log(`[auth] signed in as ${user}`);
-        break;
-      } catch (e) {
-        console.log(`[auth] ${user} failed: ${e.message}`);
-      }
-    }
-    if (!signedIn) throw new Error('Could not sign in as ambore or rambo');
+    let moversCalls = 0;
+    await page.route('**/api/watchlist/movers', (route) => {
+      moversCalls += 1;
+      const movers = moversCalls === 1 ? [...WINNERS, ...LOSERS] : [...WINNERS_AFTER_POLL, ...LOSERS];
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ movers, threshold_pct: 1.5, session_date: new Date().toISOString().slice(0, 10), captured_at: null }),
+      });
+    });
 
-    // --- Navigate to /pulse ---
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
-    // --- 1. Wait for Winners + Losers sections to be visible (up to 30 s) ---
-    await expect(page.locator('.mp-bucket-winners').first()).toBeVisible({ timeout: 30_000 });
-    await expect(page.locator('.mp-bucket-losers').first()).toBeVisible({ timeout: 30_000 });
-    console.log('[check 1] Winners + Losers sections visible');
+    // 1. Both buckets render.
+    await expect(page.locator('.mp-bucket-winners').first()).toBeVisible({ timeout: 20_000 });
+    await expect(page.locator('.mp-bucket-losers').first()).toBeVisible({ timeout: 20_000 });
 
-    // --- 2. Tab strip: 4 tabs each section (Underlying / L.Cap / Midcap / Smallcap) ---
-    const winTabs = page.locator('.mp-bucket-winners .mp-wl-tab');
-    const loseTabs = page.locator('.mp-bucket-losers .mp-wl-tab');
-
+    // 2. Four tabs per bucket.
+    const winTabs = page.locator('.mp-bucket-winners [role="tab"]');
+    const loseTabs = page.locator('.mp-bucket-losers [role="tab"]');
     await expect(winTabs).toHaveCount(4, { timeout: 5_000 });
     await expect(loseTabs).toHaveCount(4, { timeout: 5_000 });
-
-    const winTabTexts = await winTabs.allTextContents();
-    const loseTabTexts = await loseTabs.allTextContents();
-    console.log('[check 2] Winners tabs:', winTabTexts.map(t => t.trim()));
-    console.log('[check 2] Losers tabs:', loseTabTexts.map(t => t.trim()));
-
-    // Confirm all four tab labels (strip count badges that follow the label text).
-    // 'L.Cap' is the large_cap tab added in the classifier fix.
-    for (const label of ['Underlying', 'L.Cap', 'Midcap', 'Smallcap']) {
-      expect(winTabTexts.some(t => t.includes(label)),
-        `Winners missing tab "${label}"`).toBe(true);
-      expect(loseTabTexts.some(t => t.includes(label)),
-        `Losers missing tab "${label}"`).toBe(true);
+    const winTabTexts = (await winTabs.allTextContents()).map((t) => t.trim());
+    const loseTabTexts = (await loseTabs.allTextContents()).map((t) => t.trim());
+    for (const label of ['Underlying', 'L.Cap', 'M.Cap', 'S.Cap']) {
+      expect(winTabTexts.some((t) => t.includes(label)), `Winners missing tab "${label}"`).toBe(true);
+      expect(loseTabTexts.some((t) => t.includes(label)), `Losers missing tab "${label}"`).toBe(true);
     }
 
-    // --- 3. Wait up to 60 s for ag-Grid rows to appear ---
-    console.log('[check 3] Waiting up to 60 s for Winners rows...');
-    await expect(
-      page.locator('.mp-bucket-winners .ag-center-cols-container .ag-row').first()
-    ).toBeVisible({ timeout: 60_000 });
+    // 3. Rows populate from the payload (Underlying tab holds NIFTY 50 / NIFTY BANK).
+    await expect(page.locator('.mp-bucket-winners .ag-row').first()).toBeVisible({ timeout: 20_000 });
+    const initialWin = await rowTexts(page, 'mp-bucket-winners');
+    const initialLose = await rowTexts(page, 'mp-bucket-losers');
+    expect(initialWin.join(' ')).toContain('NIFTY 50');
+    expect(initialLose.join(' ')).toContain('NIFTY BANK');
 
-    const initialWin = await readRows(page, 'mp-bucket-winners');
-    const initialLose = await readRows(page, 'mp-bucket-losers');
-    console.log('[check 3] Winners rows:', initialWin.count, 'sample:', initialWin.sample);
-    console.log('[check 3] Losers rows:', initialLose.count, 'sample:', initialLose.sample);
+    // 4. Tab switching: L.Cap shows RELIANCE, then back to Underlying.
+    await winTabs.filter({ hasText: 'L.Cap' }).click();
+    await expect.poll(async () => (await rowTexts(page, 'mp-bucket-winners')).join(' '), { timeout: 10_000 })
+      .toContain('RELIANCE');
+    await winTabs.filter({ hasText: 'Underlying' }).click();
+    await expect.poll(async () => (await rowTexts(page, 'mp-bucket-winners')).join(' '), { timeout: 10_000 })
+      .toContain('NIFTY 50');
 
-    expect(initialWin.count).toBeGreaterThan(0);
-    // Losers may lag one poll behind winners, allow 0 on very first load
-    console.log('[check 3] Losers row count:', initialLose.count,
-      initialLose.count === 0 ? '(may need one more poll cycle)' : 'OK');
+    // 5. Poll refresh: the second movers fetch carries NIFTY IT as the new top winner.
+    await expect.poll(() => moversCalls, { timeout: 75_000, message: 'the movers poll must fire again' })
+      .toBeGreaterThanOrEqual(2);
+    await expect.poll(async () => (await rowTexts(page, 'mp-bucket-winners')).join(' '), { timeout: 10_000 })
+      .toContain('NIFTY IT');
 
-    // --- 4. Tab switching: Midcap ---
-    const midcapWinTab = winTabs.filter({ hasText: 'Midcap' });
-    await midcapWinTab.click();
-    // Allow grid to re-render (max 3 s)
-    await page.waitForTimeout(1500);
-    const midcapWin = await readRows(page, 'mp-bucket-winners');
-    console.log('[check 4] Winners Midcap rows:', midcapWin.count, 'sample:', midcapWin.sample);
-
-    // Smallcap tab
-    const smallcapWinTab = winTabs.filter({ hasText: 'Smallcap' });
-    await smallcapWinTab.click();
-    await page.waitForTimeout(1500);
-    const smallcapWin = await readRows(page, 'mp-bucket-winners');
-    console.log('[check 4] Winners Smallcap rows:', smallcapWin.count, 'sample:', smallcapWin.sample);
-
-    // Both tabs should render (row count >= 0 is guaranteed by structure)
-    // Symbols should differ from Underlying tab (or grid is empty outside hours)
-    const underlyingSymbols = initialWin.sample.join(',');
-    const midcapSymbols = midcapWin.sample.join(',');
-    const smallcapSymbols = smallcapWin.sample.join(',');
-    console.log('[check 4] Symbols differ across tabs?',
-      underlyingSymbols !== midcapSymbols ? 'YES (Underlying vs Midcap)' : 'SAME (may be outside hours)',
-      underlyingSymbols !== smallcapSymbols ? 'YES (Underlying vs Smallcap)' : 'SAME');
-
-    // Navigate back to Underlying tab for the refresh check
-    const underlyingWinTab = winTabs.filter({ hasText: 'Underlying' });
-    await underlyingWinTab.click();
-    await page.waitForTimeout(500);
-
-    // --- 5. Poll refresh: re-read after 35 s ---
-    console.log('[check 5] Waiting 35 s for poll refresh cycle...');
-    await page.waitForTimeout(35_000);
-    const afterPollWin = await readRows(page, 'mp-bucket-winners');
-    console.log('[check 5] Winners after 35 s:', afterPollWin.count, 'sample:', afterPollWin.sample);
-
-    const dataSame = JSON.stringify(afterPollWin.sample) === JSON.stringify(initialWin.sample);
-    console.log('[check 5] Data same after 35 s?', dataSame,
-      dataSame
-        ? '(could be stale / same top movers / market closed)'
-        : '(data changed → poll is live)');
-    // We log but don't hard-assert change — symbols can be identical if the
-    // same stocks are top-movers in consecutive cycles. Row count staying > 0
-    // confirms the grid isn't emptied between polls.
-    expect(afterPollWin.count).toBeGreaterThan(0);
-
-    // --- 6. Show dropdown: must contain "Winners" and "Losers" (not "Movers") ---
-    console.log('[check 6] Opening Show dropdown...');
-    // The Show MultiSelect triggers on click of its container
-    const showDropdown = page.locator('.mp-chrome-row .w-44').first();
-    await showDropdown.click();
-    // Allow the dropdown to open
-    await page.waitForTimeout(800);
-
-    // Options appear in the dropdown list — they're rendered inside the MultiSelect
-    const dropdownBody = page.locator('[role="listbox"], .ms-menu, .ms-dropdown, .multiselect-dropdown').first();
-    const dropdownVisible = await dropdownBody.isVisible().catch(() => false);
-
-    if (dropdownVisible) {
-      const optionTexts = await dropdownBody.allTextContents();
-      const allText = optionTexts.join(' ');
-      console.log('[check 6] Dropdown options text:', allText);
-      const hasWinners = /winners/i.test(allText);
-      const hasLosers = /losers/i.test(allText);
-      const hasMovers = /\bmovers\b/i.test(allText) && !/winners|losers/i.test(allText);
-      console.log('[check 6] Has "Winners":', hasWinners, '| Has "Losers":', hasLosers, '| Has bare "Movers":', hasMovers);
-      expect(hasWinners, 'Show dropdown must list "Winners"').toBe(true);
-      expect(hasLosers, 'Show dropdown must list "Losers"').toBe(true);
-    } else {
-      // Fallback: look for any option element in the DOM with those labels
-      const winnerOpt = page.getByRole('option', { name: /winners/i });
-      const loserOpt  = page.getByRole('option', { name: /losers/i });
-      const winnerVisible = await winnerOpt.isVisible().catch(() => false);
-      const loserVisible  = await loserOpt.isVisible().catch(() => false);
-      console.log('[check 6] Winners option visible:', winnerVisible, '| Losers option visible:', loserVisible);
-      // Log but don't fail — custom MultiSelect may use non-role markup
-      if (!winnerVisible && !loserVisible) {
-        console.log('[check 6] WARNING: Could not locate dropdown options via ARIA roles; custom Select component may use non-standard markup');
-      }
-    }
-
-    // Close dropdown with Escape
-    await page.keyboard.press('Escape');
-
-    // --- 7. Screenshot ---
-    await page.screenshot({
-      path: 'test-results/pulse_winners_losers.png',
-      fullPage: false,
-    });
-    console.log('[done] Screenshot saved to test-results/pulse_winners_losers.png');
+    // 6. Bucket labels read Gainers and Losers (the Show dropdown that listed them is gone).
+    await expect(page.locator('.mp-bucket-label-winners').first(), 'the Gainers bucket label').toContainText(/gainers/i);
+    await expect(page.locator('.mp-bucket-label-losers').first(), 'the Losers bucket label').toContainText(/losers/i);
   });
 });
