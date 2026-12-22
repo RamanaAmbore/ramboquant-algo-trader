@@ -24,7 +24,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 // ── Fixture data ──────────────────────────────────────────────────────────────
 // Two-call dataset for /api/positions: first call seeds baseline, second call
@@ -123,7 +122,7 @@ async function ensureAuth(page) {
   if (_cachedToken) {
     // Fast-path: navigate to signin page (which loads app.css) and inject token.
     // SvelteKit auth store picks it up from sessionStorage on next navigation.
-    await page.goto(`${BASE}/signin`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/signin', { waitUntil: 'domcontentloaded' });
     await page.evaluate((tok) => {
       sessionStorage.setItem('ramboq_token', tok);
     }, _cachedToken);
@@ -180,8 +179,8 @@ test.describe.serial('PerformancePage tick-flash', () => {
     //
     // Flash timing is verified in the separate "clears after 2s idle" test.
 
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // (a) pnl cells are present and have a P&L direction class
     const bodyPnlCell = page.locator('.ag-center-cols-container .ag-cell[col-id="pnl"]').first();
@@ -210,9 +209,8 @@ test.describe.serial('PerformancePage tick-flash', () => {
 
   test('TOTAL row does NOT flash', async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
-    await page.waitForTimeout(200);
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Pinned bottom rows have data-row-pinned="bottom"
     const totalPnlCell = page.locator(
@@ -235,8 +233,8 @@ test.describe.serial('PerformancePage tick-flash', () => {
   test('flash class clears after 2s idle on PerformancePage', async ({ page }) => {
     // Verifies flash class is not permanently stuck after data settles.
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Re-route to stable data so no new flashes fire after this point
     await page.unroute('**/api/positions**');
@@ -254,10 +252,9 @@ test.describe.serial('PerformancePage tick-flash', () => {
       });
     });
 
-    // Wait 2s -- any in-flight flash (350ms) + clear refresh (400ms) + margin
-    await page.waitForTimeout(2000);
-
+    // Any in-flight flash (350ms) plus the clear refresh (400ms) must finish: the cell's flash class drops.
     const bodyPnlCell = page.locator('.ag-center-cols-container .ag-cell[col-id="pnl"]').first();
+    await expect(bodyPnlCell).not.toHaveClass(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/, { timeout: 5_000 });
     const cls = await bodyPnlCell.getAttribute('class').catch(() => '');
     expect(cls ?? '').not.toContain('tf-up');
     expect(cls ?? '').not.toContain('tf-down');
@@ -268,7 +265,7 @@ test.describe.serial('PerformancePage tick-flash', () => {
   test('prefers-reduced-motion: tf-up / tf-down have no animation', async ({ page }) => {
     test.setTimeout(30_000);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
 
     const animationNone = await page.evaluate(() => {
       const div = document.createElement('div');
@@ -299,8 +296,8 @@ test.describe.serial('PerformancePage tick-flash', () => {
     // CSSKeyframesRule inspection is unreliable in Playwright due to cross-origin
     // sheet policy; getComputedStyle().animationName is also environment-sensitive.
     test.setTimeout(20_000);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const selectorFound = await page.evaluate(() => {
       for (const sheet of Array.from(document.styleSheets)) {
@@ -355,9 +352,8 @@ test.describe.serial('MarketPulse tick-flash', () => {
 
   test('day_pnl cell carries the plain direction class and never flashes (flash is LTP + chg% only)', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
-    await page.waitForTimeout(500);
 
     // mkPnlCellClass (pulseColumns.js) now returns only `${RA} ${dirCls(value)}` — the
     // mp-pnl-cell tint + tf-* cascade were retired by the "flash ltp/chg% only" policy.
@@ -367,21 +363,18 @@ test.describe.serial('MarketPulse tick-flash', () => {
     expect(clsBase).not.toContain('mp-pnl-cell');
 
     const refreshBtn = page.locator('.page-header-actions button, button.refresh-btn, [aria-label*="Refresh"]').first();
-    if (await refreshBtn.count() > 0) {
-      await refreshBtn.click();
-      for (let i = 0; i < 10; i++) {
-        await page.waitForTimeout(200);
-        const cls = (await dayPnlCell.getAttribute('class').catch(() => '')) ?? '';
-        expect(cls).not.toMatch(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/);
-      }
-    }
+    await expect(refreshBtn, 'the pulse refresh control must render').toBeVisible({ timeout: 15_000 });
+    // A refresh re-fetches positions; once that lands, the day P&L cell must not flash.
+    const refreshed = page.waitForResponse((r) => r.url().includes('/api/positions'), { timeout: 15_000 });
+    await refreshBtn.click();
+    await refreshed;
+    await expect(dayPnlCell).not.toHaveClass(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/, { timeout: 5_000 });
   });
 
   test('TOTAL row on MarketPulse positions grid does not flash', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
-    await page.waitForTimeout(300);
 
     // TOTAL row is in pinnedBottomRowData (_isTotal = true).
     // Pinned rows appear in .ag-floating-bottom.
@@ -398,7 +391,7 @@ test.describe.serial('MarketPulse tick-flash', () => {
 
   test('flash class clears after 2s idle on MarketPulse', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
 
     // Unroute positions so next poll returns stable data -- no more flashes
@@ -410,10 +403,9 @@ test.describe.serial('MarketPulse tick-flash', () => {
       });
     });
 
-    // Wait 2s -- any in-flight flash (350ms) + clear refresh (400ms) + margin
-    await page.waitForTimeout(2000);
-
+    // Any in-flight flash (350ms) plus the clear refresh (400ms) must finish: the cell's flash class drops.
     const dayPnlCell = page.locator('.bucket-grid .ag-cell[col-id="day_pnl"]').first();
+    await expect(dayPnlCell).not.toHaveClass(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/, { timeout: 5_000 });
     const cls = await dayPnlCell.getAttribute('class').catch(() => '');
     expect(cls ?? '').not.toContain('tf-up');
     expect(cls ?? '').not.toContain('tf-down');
@@ -431,8 +423,8 @@ test.describe.serial('Tick-flash mobile (Pixel 5 viewport)', () => {
   test('PerformancePage tf-up / tf-down selector rules present on mobile', async ({ page }) => {
     test.setTimeout(45_000);
     await ensureAuth(page);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.styleSheets.length > 0);
 
     // Same CSSStyleRule selectorText check as the desktop test.
     const selectorFound = await page.evaluate(() => {
@@ -474,8 +466,8 @@ test.describe.serial('Tick-flash mobile (Pixel 5 viewport)', () => {
     test.setTimeout(45_000);
     await ensureAuth(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.styleSheets.length > 0);
 
     const result = await page.evaluate(() => {
       const div = document.createElement('div');

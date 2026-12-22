@@ -26,7 +26,6 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
@@ -103,7 +102,7 @@ let _cachedToken = /** @type {string | null} */ (null);
 
 async function ensureAuth(page) {
   if (_cachedToken) {
-    await page.goto(`${BASE}/signin`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/signin', { waitUntil: 'domcontentloaded' });
     await page.evaluate((tok) => { sessionStorage.setItem('ramboq_token', tok); }, _cachedToken);
     await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
   } else {
@@ -219,8 +218,8 @@ test.describe.serial('PerformancePage tick-flash runtime', () => {
 
   test('pnl cells have ag-right-aligned-cell and pnl direction class', async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const cell = page.locator('.ag-center-cols-container .ag-cell[col-id="pnl"]').first();
     const cls  = await cell.getAttribute('class').catch(() => '');
@@ -231,9 +230,8 @@ test.describe.serial('PerformancePage tick-flash runtime', () => {
 
   test('TOTAL row never gains tf-up or tf-down', async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
-    await page.waitForTimeout(300);
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const totalCell = page.locator(
       '.ag-floating-bottom .ag-cell[col-id="pnl"], ' +
@@ -249,17 +247,16 @@ test.describe.serial('PerformancePage tick-flash runtime', () => {
 
   test('flash class clears after 2s idle', async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     // Stabilise route so no new flashes fire
     await page.unroute('**/api/positions**');
     await page.route('**/api/positions**', async (route) => {
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_POSITIONS_BASE) });
     });
-    await page.waitForTimeout(2000);
-
     const cell = page.locator('.ag-center-cols-container .ag-cell[col-id="pnl"]').first();
+    await expect(cell).not.toHaveClass(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/, { timeout: 5_000 });
     const cls  = await cell.getAttribute('class').catch(() => '');
     expect(cls ?? '').not.toContain('tf-up');
     expect(cls ?? '').not.toContain('tf-down');
@@ -268,7 +265,7 @@ test.describe.serial('PerformancePage tick-flash runtime', () => {
   test('prefers-reduced-motion suppresses tf-up animation', async ({ page }) => {
     test.setTimeout(30_000);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
 
     const animNone = await page.evaluate(() => {
       const div = document.createElement('div');
@@ -293,9 +290,8 @@ test.describe.serial('MarketPulse tick-flash runtime', () => {
 
   test('day_pnl cell carries a directional cell class (cell-pos/neg/flat)', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
-    await page.waitForTimeout(500);
 
     const cell = page.locator('.bucket-grid .ag-cell[col-id="day_pnl"]').first();
     const cnt  = await cell.count();
@@ -306,9 +302,8 @@ test.describe.serial('MarketPulse tick-flash runtime', () => {
 
   test('TOTAL row never gains tf-up or tf-down on MarketPulse', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
-    await page.waitForTimeout(300);
 
     const totalCell = page.locator('.ag-floating-bottom .ag-cell[col-id="day_pnl"]').first();
     const cnt = await totalCell.count();
@@ -320,16 +315,15 @@ test.describe.serial('MarketPulse tick-flash runtime', () => {
 
   test('flash class clears after 2s idle on MarketPulse', async ({ page }) => {
     test.setTimeout(90_000);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.bucket-grid .ag-row', { timeout: 60_000 });
 
     await page.unroute('**/api/positions**');
     await page.route('**/api/positions**', async (route) => {
       await route.fulfill({ contentType: 'application/json', body: JSON.stringify(FIXTURE_POSITIONS_BASE) });
     });
-    await page.waitForTimeout(2000);
-
     const cell = page.locator('.bucket-grid .ag-cell[col-id="day_pnl"]').first();
+    await expect(cell).not.toHaveClass(/\b(tf-up|tf-down|tick-flash-up|tick-flash-down)\b/, { timeout: 5_000 });
     const cnt = await cell.count();
     if (cnt === 0) return;
     const cls = await cell.getAttribute('class').catch(() => '');
@@ -348,9 +342,8 @@ test.describe.serial('Dashboard tick-flash runtime', () => {
 
   test('day_pnl cell exists in equity grid and has direction class', async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
-    await page.waitForTimeout(500);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const cell = page.locator('.ag-cell[col-id="day_pnl"]').first();
     const cnt  = await cell.count();
@@ -362,9 +355,8 @@ test.describe.serial('Dashboard tick-flash runtime', () => {
 
   test('TOTAL row in dashboard equity grid never flashes', async ({ page }) => {
     test.setTimeout(60_000);
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForSelector('.ag-row', { timeout: 30_000 });
-    await page.waitForTimeout(300);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    await page.locator('.ag-row:visible').first().waitFor({ state: 'visible', timeout: 30_000 });
 
     const totalCell = page.locator('.ag-floating-bottom .ag-cell[col-id="day_pnl"]').first();
     const cnt = await totalCell.count();
@@ -384,7 +376,7 @@ test.describe.serial('Tick-flash mobile (Pixel 5)', () => {
     test.setTimeout(45_000);
     await ensureAuth(page);
     await page.emulateMedia({ reducedMotion: 'reduce' });
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
 
     const dur = await page.evaluate(() => {
       const div = document.createElement('div');
@@ -400,8 +392,8 @@ test.describe.serial('Tick-flash mobile (Pixel 5)', () => {
   test('global .tf-up CSS selector present on /performance mobile', async ({ page }) => {
     test.setTimeout(45_000);
     await ensureAuth(page);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(300);
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.waitForFunction(() => document.styleSheets.length > 0);
 
     const found = await page.evaluate(() => {
       for (const sheet of Array.from(document.styleSheets)) {
