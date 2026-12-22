@@ -97,7 +97,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     } else {
       await atsGroup.click();
     }
-    await page.waitForTimeout(300);
 
     // After toggle: refresh should be visible, now hidden
     // AlgoTimestamp hides the inactive half with opacity (.ats-mobile-hide), not display.
@@ -132,16 +131,12 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
       const clickY = headerBox.y + headerBox.height / 2;
 
       // Verify this click point is outside the actions group
-      if (clickX < headerActionsBox.x) {
-        await page.mouse.click(clickX, clickY);
-        await page.waitForTimeout(300);
+      expect(clickX, 'empty header space must lie left of the actions group').toBeLessThan(headerActionsBox.x);
+      await page.mouse.click(clickX, clickY);
 
-        // State should NOT change
-        const nowVisibleAfter = await atsNow.isVisible();
-        expect(nowVisibleAfter).toBe(nowVisibleBefore, 'Clicking empty space should NOT toggle timestamp');
-
-        console.log('[PASS] 2b: Empty space click does not toggle timestamp');
-      }
+      // State should NOT change
+      await expect(atsNow).toBeVisible();
+      expect(await atsNow.isVisible()).toBe(nowVisibleBefore, 'Clicking empty space should NOT toggle timestamp');
     }
   });
 
@@ -168,7 +163,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     const connTab = page.locator('button[role="tab"]', { hasText: /Conn/i }).first();
     await expect(connTab, 'Conn tab must render on /console').toBeVisible({ timeout: 3000 });
     await connTab.click();
-    await page.waitForTimeout(300);
 
     const connRow = page.locator('.lp-conn-row').first();
     await expect(connRow, 'Conn tab must list at least one connection row').toHaveCount(1, { timeout: 10_000 });
@@ -191,7 +185,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
       .first();
     await expect(pValue, '4a: P-slot value must be visible').toBeVisible({ timeout: 10_000 });
     await pValue.click();
-    await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
     await expect(popup, '4a: NavBreakdown popup must open').toBeVisible({ timeout: 5000 });
@@ -232,7 +225,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // makes that outcome visible and distinct from a real pass.
     await expect(mValue).toBeVisible({ timeout: 10_000 });
     await mValue.click();
-    await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
     await expect(popup).toBeVisible({ timeout: 5000 });
@@ -268,7 +260,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     // instead of a console.log-only "else" branch that silently passed.
     await expect(mValue).toBeVisible({ timeout: 10_000 });
     await mValue.click();
-    await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
     await expect(popup).toBeVisible({ timeout: 5000 });
@@ -297,7 +288,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
       .first();
     await expect(hValue, '4d: H-slot value must be visible').toBeVisible({ timeout: 10_000 });
     await hValue.click();
-    await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
     await expect(popup, '4d: NavBreakdown popup must open').toBeVisible({ timeout: 5000 });
@@ -345,7 +335,6 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
       .first();
     await expect(pValue, '5b: P-slot value must be visible').toBeVisible({ timeout: 10_000 });
     await pValue.click();
-    await page.waitForTimeout(300);
 
     const popup = page.locator('.ps-breakdown-panel');
     await expect(popup, '5b: popup must open').toBeVisible({ timeout: 5000 });
