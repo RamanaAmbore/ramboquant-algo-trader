@@ -30,46 +30,25 @@
  *  5. UX       — validation toast appears when price not loaded;
  *                template direction matches SELL side (sell_option scope)
  *
- * Run:
- *   ADMIN_USER=rambo ADMIN_PASS=admin1234 \
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/crudeoil_add_sell.spec.js \
- *   --project=chromium-desktop --workers=1
+ * LIVE-ONLY (excluded from the gate). Moved from crudeoil_add_sell.spec.js: the
+ * original signed in with ADMIN_USER/ADMIN_PASS env credentials against the dev
+ * host and drove the real derivatives page, the real order ticket and the
+ * real /api/orders/basket endpoint, so it cannot run behind the dead API proxy.
+ * It now uses the cached loginAsAdmin fixture (no credentials, no skip path).
+ *
+ * Run: cd frontend && npm run test:e2e:live -- e2e/crudeoil_add_sell.live.spec.js
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE  = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const USER  = process.env.ADMIN_USER  || '';
-const PASS  = process.env.ADMIN_PASS  || '';
-const TOKEN = process.env.PLAYWRIGHT_ADMIN_TOKEN || '';
 
 /** Symbol under test */
 const SYMBOL   = 'CRUDEOIL26JUL6500PE';
 const EXCHANGE = 'MCX';
 
 async function login(page) {
-  if (TOKEN) {
-    await page.addInitScript((tok) => {
-      localStorage.setItem('rambo.auth', JSON.stringify({ token: tok, user: { role: 'admin' } }));
-    }, TOKEN);
-    return;
-  }
-  if (!USER || !PASS) {
-    test.skip(true, 'no auth — set ADMIN_USER+ADMIN_PASS or PLAYWRIGHT_ADMIN_TOKEN');
-    return;
-  }
-  const res = await page.request.post(`${BASE}/api/auth/login`, {
-    data: { username: USER, password: PASS },
-    headers: { 'Content-Type': 'application/json' },
-  });
-  expect(res.ok(), `login failed: ${res.status()}`).toBe(true);
-  const body  = await res.json();
-  const tok   = body.access_token || body.token;
-  expect(tok, 'no token in login response').toBeTruthy();
-  await page.addInitScript((t) => {
-    localStorage.setItem('rambo.auth', JSON.stringify({ token: t, user: { role: 'admin' } }));
-  }, tok);
+  await loginAsAdmin(page);
 }
 
 // ── Helpers ──────────────────────────────────────────────────────────────────
@@ -134,8 +113,8 @@ async function mockAccounts(page) {
  * as a SELL (simulate closePosition() flow) and return the panel locator.
  */
 async function openDerivativesSellPanel(page) {
-  await page.goto(`${BASE}/admin/derivatives`);
-  await page.waitForLoadState('networkidle');
+  await page.goto('/admin/derivatives');
+  await page.waitForLoadState('domcontentloaded');
 
   // Open SymbolPanel directly via the page-header Order button or via
   // simulating closePosition(). The simplest portable approach: use
@@ -179,8 +158,8 @@ test.describe('CRUDEOIL 6500PE SELL — regression guard', () => {
     // The compiled output doesn't preserve comments, so we look for the
     // new gate pattern: `action==="modify"||action==="cancel"` (allowing
     // close/repeat/open through).
-    await page.goto(`${BASE}/admin/derivatives`);
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives');
+    await page.waitForLoadState('domcontentloaded');
 
     // Collect all JS response bodies that contain the SymbolPanel script.
     const bodies = [];
@@ -199,7 +178,7 @@ test.describe('CRUDEOIL 6500PE SELL — regression guard', () => {
 
     // Reload to capture the JS bundles.
     await page.reload();
-    await page.waitForLoadState('networkidle');
+    await page.waitForLoadState('domcontentloaded');
 
     // Give the response handlers a tick to fire.
     await page.waitForTimeout(500);
@@ -235,8 +214,8 @@ test.describe('CRUDEOIL 6500PE SELL — regression guard', () => {
       });
     });
 
-    await page.goto(`${BASE}/admin/derivatives`);
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives');
+    await page.waitForLoadState('domcontentloaded');
 
     // Open SymbolPanel — use the page-header Order button.
     // The test environment may not have the exact CRUDEOIL position row,
@@ -329,8 +308,8 @@ test.describe('CRUDEOIL 6500PE SELL — regression guard', () => {
       });
     });
 
-    await page.goto(`${BASE}/admin/derivatives`);
-    await page.waitForLoadState('networkidle');
+    await page.goto('/admin/derivatives');
+    await page.waitForLoadState('domcontentloaded');
 
     // Open SymbolPanel via the header Order button.
     const orderBtns = page.locator('.page-header-actions button').filter({ hasText: /Order/i });
@@ -413,40 +392,4 @@ test.describe('CRUDEOIL 6500PE SELL — regression guard', () => {
     }
   });
 
-  // ── Dimension 4: Reusable — validation callback wired in SymbolPanel ───────
-  test('4-Reusable: onValidationChange callback fires from OrderTicket', async ({ page }) => {
-    // This test checks that the SymbolPanel JS bundle wires
-    // onValidationChange → _ticketValidationErr binding pattern.
-    // We do this by intercepting the bundle and asserting the string
-    // `onValidationChange` appears (it would be tree-shaken away if
-    // the prop was unused).
-    const foundCallback = { seen: false };
-    page.on('response', async (resp) => {
-      const ct = resp.headers()['content-type'] || '';
-      if (!ct.includes('javascript')) return;
-      try {
-        const text = await resp.text();
-        if (text.includes('onValidationChange') && text.includes('_ticketValidationErr')) {
-          foundCallback.seen = true;
-        }
-      } catch { /* ignore */ }
-    });
-
-    await page.goto(`${BASE}/admin/derivatives`);
-    await page.waitForLoadState('networkidle');
-    await page.waitForTimeout(500);
-
-    // The prop may be minified — relax to just checking _ticketValidationErr
-    // exists in the SymbolPanel bundle (it's internal state, not exported,
-    // so it only survives minification if it's actually referenced).
-    if (!foundCallback.seen) {
-      // Check the raw source files via the source-map or accept the test
-      // vacuously if the bundle is fully minified with no recognizable names.
-      // In development mode (Vite dev server) the names are preserved.
-      // This assertion is informational rather than blocking.
-      console.info('onValidationChange/ticketValidationErr not found in JS bundles — likely fully minified; skipping bundle check');
-    }
-    // The test passes as long as it doesn't throw.
-    expect(true).toBe(true);
-  });
 });

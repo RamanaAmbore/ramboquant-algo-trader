@@ -112,20 +112,6 @@ test.describe('admin settings — GATE_EXCHANGES derived from exchanges.json', (
     const gateBlock = settingsSrc.slice(gateIdx, gateEndIdx + 3);
     expect(gateBlock).toMatch(/exchangeRegistry/);
   });
-
-  test('live: GATE_EXCHANGES now includes BCD (equity/NSE gate) and NCO (commodity/MCX gate)', async ({ page }) => {
-    test.skip(!process.env.PLAYWRIGHT_RUN_ADMIN_SETTINGS, 'requires admin login + /admin/settings; run explicitly with PLAYWRIGHT_RUN_ADMIN_SETTINGS=1');
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/admin/settings`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    const addBtn = page.getByRole('button', { name: /\+ Add Override/i }).first();
-    await expect(addBtn).toBeVisible({ timeout: 15_000 });
-    await addBtn.click();
-    const checkboxes = page.locator('label:has(input[type="checkbox"]) span.font-mono');
-    await expect(checkboxes.first()).toBeVisible({ timeout: 10_000 });
-    const exchanges = (await checkboxes.allTextContents()).map((t) => t.trim());
-    // Default gate is NSE — must now include BCD.
-    expect(exchanges).toEqual(expect.arrayContaining(['NSE', 'BSE', 'NFO', 'BFO', 'CDS', 'BCD']));
-  });
 });
 
 // ──────────────────────────────────────────────────────────────────
