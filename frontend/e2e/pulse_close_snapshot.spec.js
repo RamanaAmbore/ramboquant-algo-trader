@@ -151,9 +151,7 @@ test.describe('per-exchange close-snapshot lifecycle', () => {
     // RefreshButton lives in the page header. Wait for it to settle.
     const refreshBtn = page.locator('button.rf-btn').first();
     await expect(refreshBtn).toBeVisible({ timeout: 20000 });
-    // Allow the 5 s market-state edge tick to hydrate.
-    await page.waitForTimeout(6000);
-    const title = await refreshBtn.getAttribute('title');
-    expect(title || '').toMatch(/cash.*margins.*holdings/i);
+    // Auto-retrying wait: the tooltip hydrates once the market-state fetch lands.
+    await expect(refreshBtn).toHaveAttribute('title', /cash.*margins.*holdings/i, { timeout: 20000 });
   });
 });
