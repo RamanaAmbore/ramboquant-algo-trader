@@ -2196,11 +2196,14 @@
      +page.svelte — only the render location (and therefore which
      component's scoped CSS owns the rule) changed. */
   .payoff-draft-toggle {
-    padding: 2px 8px;
+    padding: 0.1rem 0.35rem;
     border: 1px solid var(--algo-amber-border, var(--algo-amber-45));
     border-radius: var(--btn-radius);
     cursor: pointer;
-    font-size: var(--fs-sm);
+    font-family: var(--font-numeric);
+    font-size: var(--fs-xs);
+    font-weight: 700;
+    letter-spacing: 0.06em;
     flex-shrink: 0;
     white-space: nowrap;
     background: transparent;
