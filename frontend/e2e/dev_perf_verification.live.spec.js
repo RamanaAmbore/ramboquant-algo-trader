@@ -9,6 +9,11 @@
  *  5. Positions/holdings response time (blocking fix) — each responds < 3s
  *
  * Target: dev.ramboq.com
+ *
+ * LIVE-ONLY (excluded from the gate). Moved from dev_perf_verification.spec.js: every
+ * point times a real response from the dev API (health, positions, holdings, the chain's
+ * expiry fetch). Those timings only mean something against the real backend, so the
+ * dead-API-proxy gate cannot run them. Run: npm run test:e2e:live
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';

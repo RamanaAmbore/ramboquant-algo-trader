@@ -31,7 +31,7 @@
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
 
 test.setTimeout(90_000);
 const TIMEOUT = 60_000;
@@ -49,15 +49,15 @@ async function sweepHover(page, svg) {
   if (!box) return null;
   for (const frac of [0.5, 0.35, 0.65, 0.25, 0.75]) {
     await page.mouse.move(box.x + box.width * frac, box.y + box.height * 0.5);
-    await page.waitForTimeout(150);
     const line = svg.locator('g.chart-crosshair line').first();
+    await line.waitFor({ state: 'attached', timeout: 500 }).catch(() => {});
     if (await line.count()) return line;
   }
   return null;
 }
 
 test('crosshair consistency: ChartWorkspace renders the canonical crosshair on hover', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto(CHART_URL, { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
   const svg = page.locator('svg.cw-svg').first();
@@ -65,16 +65,10 @@ test('crosshair consistency: ChartWorkspace renders the canonical crosshair on h
   // 'domcontentloaded' fires, so check for the SVG via a real wait
   // (not an immediate count()) before deciding there's no data to hover.
   const svgAppeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!svgAppeared) {
-    test.skip(true, 'ChartWorkspace SVG not rendered — no OHLCV data (closed hours)');
-    return;
-  }
+  expect(svgAppeared, 'ChartWorkspace SVG not rendered — no OHLCV data (closed hours)').toBe(true);
 
   const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — chart likely has no series data');
-    return;
-  }
+  expect(line, 'No hover-crosshair appeared — chart likely has no series data').toBeTruthy();
 
   const style = await line.evaluate((el) => {
     const s = getComputedStyle(el);
@@ -92,21 +86,15 @@ test('crosshair consistency: ChartWorkspace renders the canonical crosshair on h
 });
 
 test('crosshair consistency: OptionsPayoff renders the SAME canonical crosshair style on hover', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
   const svg = page.locator('svg.payoff-svg').first();
   const svgAppeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!svgAppeared) {
-    test.skip(true, 'OptionsPayoff SVG not rendered — no legs/positions loaded');
-    return;
-  }
+  expect(svgAppeared, 'OptionsPayoff SVG not rendered — no legs/positions loaded').toBe(true);
 
   const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — chart likely has no data to hover');
-    return;
-  }
+  expect(line, 'No hover-crosshair appeared — chart likely has no data to hover').toBeTruthy();
 
   const style = await line.evaluate((el) => {
     const s = getComputedStyle(el);
@@ -130,7 +118,7 @@ test('crosshair consistency: OptionsPayoff renders the SAME canonical crosshair 
  * Wave 2 — the remaining charts (PriceChart, MultiPriceChart, EquityCurve,
  * dashboard Intraday) must render the SAME canonical crosshair as
  * ChartWorkspace on hover, with the dot presence matching each call
- * site's showDot choice. Each test skips with an explicit reason when the
+ * site's showDot choice. Each test asserts the hover state when the
  * chart needs live/sim data that is not present in the local environment.
  */
 
@@ -148,97 +136,24 @@ async function expectCanonicalCrosshairStyle(line) {
   expect(style.dasharray.replace(/px/g, '').replace(/\s+/g, '')).toBe('3,2');
 }
 
-test('crosshair consistency: PriceChart renders the canonical vertical crosshair (no dot)', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto('/admin/execution', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-
-  const svg = page.locator('svg.chart-svg').first();
-  const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!appeared) {
-    test.skip(true, 'PriceChart not rendered — needs open sim/paper orders with price history');
-    return;
-  }
-
-  const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — PriceChart has no price history to hover');
-    return;
-  }
-
-  await expectCanonicalCrosshairStyle(line);
-  // PriceChart passes showDot={false} — see its source comment.
-  await expect(svg.locator('g.chart-crosshair circle')).toHaveCount(0);
-});
-
-test('crosshair consistency: MultiPriceChart renders the canonical vertical crosshair (no dot)', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto('/admin/execution', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-
-  const svg = page.locator('svg.mpc-svg').first();
-  const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!appeared) {
-    test.skip(true, 'MultiPriceChart not rendered — needs a simulator run with leg series');
-    return;
-  }
-
-  const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — MultiPriceChart has no series data');
-    return;
-  }
-
-  await expectCanonicalCrosshairStyle(line);
-  // MultiPriceChart passes showDot={false} — multi-series, no single y at pointer.
-  await expect(svg.locator('g.chart-crosshair circle')).toHaveCount(0);
-});
-
-test('crosshair consistency: EquityCurve renders the canonical crosshair with its P&L dot', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto('/admin/execution', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
-
-  const svg = page.locator('svg.eq-svg').first();
-  const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!appeared) {
-    test.skip(true, 'EquityCurve not rendered — needs a simulator run with P&L ticks');
-    return;
-  }
-
-  const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — EquityCurve has no P&L ticks to hover');
-    return;
-  }
-
-  await expectCanonicalCrosshairStyle(line);
-  // EquityCurve keeps its dot (showDot default), P&L-signed via dotColor.
-  await expect(svg.locator('g.chart-crosshair circle')).toHaveCount(1);
-});
+// PriceChart, MultiPriceChart and the execution-page EquityCurve need a real simulator
+// run with price/P&L history. The simulator is dev-only and runs real ticks, so those
+// three cases moved to chart_crosshair_consistency.live.spec.js (excluded from the gate).
 
 test('crosshair consistency: dashboard Intraday chart renders the canonical crosshair with its line-colored dot', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
-  const chartCard = page.locator('section').filter({ hasText: 'NAV' }).first();
-  const intradayBtn = chartCard.locator('button', { hasText: /intraday/i }).first();
-  if (!(await intradayBtn.count())) {
-    test.skip(true, 'Dashboard Intraday tab not present for this account');
-    return;
-  }
-  await intradayBtn.click();
-  await page.waitForTimeout(300);
+  const intradayTab = page.getByRole('tab', { name: 'Intraday', exact: true }).first();
+  await expect(intradayTab, 'Dashboard Intraday tab must render').toBeVisible({ timeout: TIMEOUT });
+  await intradayTab.click();
 
   const svg = page.locator('svg.eq-svg').first();
   const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!appeared) {
-    test.skip(true, 'Dashboard Intraday SVG not rendered — pre-market, no intraday points');
-    return;
-  }
+  expect(appeared, 'Dashboard Intraday SVG not rendered — pre-market, no intraday points').toBe(true);
 
   const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — no intraday points to hover');
-    return;
-  }
+  expect(line, 'No hover-crosshair appeared — no intraday points to hover').toBeTruthy();
 
   await expectCanonicalCrosshairStyle(line);
   // Dashboard keeps its dot (line-colored fill via dotColor).
@@ -253,21 +168,15 @@ test('crosshair consistency: dashboard Intraday chart renders the canonical cros
  * chart has no data locally.
  */
 test('crosshair consistency: dashboard NavTab renders the vertical crosshair on hover', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
   const svg = page.locator('svg.nav-svg').first();
   const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!appeared) {
-    test.skip(true, 'NavTab not rendered — no firm NAV snapshots in local data');
-    return;
-  }
+  expect(appeared, 'NavTab not rendered — no firm NAV snapshots in local data').toBe(true);
 
   const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — NavTab has fewer than 2 NAV points');
-    return;
-  }
+  expect(line, 'No hover-crosshair appeared — NavTab has fewer than 2 NAV points').toBeTruthy();
 
   await expectCanonicalCrosshairStyle(line);
   // The last-point circle is the data marker; the crosshair adds no second dot.
@@ -275,31 +184,21 @@ test('crosshair consistency: dashboard NavTab renders the vertical crosshair on 
 });
 
 test('crosshair consistency: dashboard PnlAnalysis renders the vertical crosshair on hover', async ({ page }) => {
-  await loginAsAdmin(page);
+  await mockChartPageEnv(page);
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
 
   const perfBtn = page.getByRole('tab', { name: 'Performance', exact: true }).first();
   // Tabs mount after the dashboard data lands — wait, don't just count().
   await perfBtn.waitFor({ state: 'visible', timeout: TIMEOUT }).catch(() => {});
-  if (!(await perfBtn.count())) {
-    test.skip(true, 'Dashboard Performance tab not present for this account');
-    return;
-  }
+  expect(await perfBtn.count(), 'Dashboard Performance tab not present for this account').toBeGreaterThan(0);
   await perfBtn.click();
-  await page.waitForTimeout(300);
 
   const svg = page.locator('svg.perf-svg').first();
   const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
-  if (!appeared) {
-    test.skip(true, 'PnlAnalysis benchmark SVG not rendered — no benchmark data locally');
-    return;
-  }
+  expect(appeared, 'PnlAnalysis benchmark SVG not rendered — no benchmark data locally').toBe(true);
 
   const line = await sweepHover(page, svg);
-  if (!line) {
-    test.skip(true, 'No hover-crosshair appeared — PnlAnalysis has no benchmark dates to hover');
-    return;
-  }
+  expect(line, 'No hover-crosshair appeared — PnlAnalysis has no benchmark dates to hover').toBeTruthy();
 
   await expectCanonicalCrosshairStyle(line);
   // PnlAnalysis passes showDot={false} — its hover readout is the hov-tip.
