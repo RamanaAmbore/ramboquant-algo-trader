@@ -2,22 +2,22 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 /**
- * Canary: ActivityLogModal migration to ModalShell
+ * Canary: ActivityLogModal canonical modal frame (.canonical-modal-overlay)
  *
- * Verifies that ActivityLogModal correctly uses ModalShell with
+ * Verifies that ActivityLogModal correctly uses the canonical modal frame with
  * dim={false} passthrough={true} — transparent backdrop, page underneath
  * stays interactive, panel itself is clickable.
  *
  * Key behaviour:
  * 1. Modal opens with role="dialog" aria-modal="true"
  * 2. Overlay has pointer-events: none (passthrough mode)
- * 3. Panel has pointer-events: auto (restored by .ms-passthrough > * rule)
+ * 3. Panel has pointer-events: auto (canonical frame: panel keeps pointer-events auto)
  * 4. Esc closes the modal
  * 5. Tab switching works
  * 6. Mobile viewport doesn't overflow
  */
 
-test.describe('ActivityLogModal (ModalShell migration)', () => {
+test.describe('ActivityLogModal (canonical modal frame)', () => {
   test.beforeEach(async ({ page }) => {
     // Pre-authenticate so we can access /pulse and the Log button
     await loginAsAdmin(page);
@@ -30,7 +30,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await expect(logButton).toBeVisible({ timeout: 15000 });
     await logButton.click();
     // Wait for the modal overlay to render
-    await expect(page.locator('.ms-overlay[role="dialog"]')).toBeVisible({ timeout: 10000 });
+    await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).toBeVisible({ timeout: 10000 });
   }
 
   // Desktop (1400×900)
@@ -43,28 +43,29 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Assert the modal overlay renders with proper a11y
-    const overlay = page.locator('.ms-overlay[role="dialog"]');
+    const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
     await expect(overlay).toBeVisible();
     await expect(overlay).toHaveAttribute('aria-modal', 'true');
   });
 
-  test('desktop: transparent backdrop with passthrough (pointer-events: none)', async ({ page }) => {
+  test('desktop: dim backdrop with passthrough (pointer-events: none)', async ({ page }) => {
     await page.goto('/pulse');
     // Don't wait for networkidle — dev.ramboq.com can be slow with market data
     // DOMContentLoaded is sufficient to render the page structure
     await openActivityModal(page);
 
     // Verify overlay has pointer-events: none (passthrough mode)
-    const overlay = page.locator('.ms-overlay.ms-passthrough');
+    const overlay = page.locator('.canonical-modal-overlay');
     await expect(overlay).toBeVisible();
 
     // Check computed style
     const pointerEvents = await overlay.evaluate(el => getComputedStyle(el).pointerEvents);
     expect(pointerEvents).toBe('none');
 
-    // Verify no dark background (dim=false). Since passthrough is applied,
-    // the .ms-dim class should NOT be present
-    await expect(overlay).not.toHaveClass('ms-dim');
+    // Canonical frame: a light dim wash (app.css .canonical-modal-overlay),
+    // identical across the Activity / Chart / Order-entry modal family.
+    const bg = await overlay.evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(bg).toBe('rgba(8, 12, 20, 0.42)');
   });
 
   test('desktop: panel inside overlay has pointer-events: auto', async ({ page }) => {
@@ -73,11 +74,11 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     // DOMContentLoaded is sufficient to render the page structure
     await openActivityModal(page);
 
-    // Find the panel — direct child of .ms-overlay with class .canonical-modal-panel
-    const panel = page.locator('.ms-overlay > .canonical-modal-panel');
+    // Find the panel — direct child of .canonical-modal-overlay with class .canonical-modal-panel
+    const panel = page.locator('.canonical-modal-overlay > .canonical-modal-panel');
     await expect(panel).toBeVisible();
 
-    // Panel should have pointer-events: auto (restored by :global(.ms-passthrough) > * rule)
+    // Panel should have pointer-events: auto (canonical frame: panel keeps pointer-events auto)
     const pointerEvents = await panel.evaluate(el => getComputedStyle(el).pointerEvents);
     expect(pointerEvents).toBe('auto');
   });
@@ -92,7 +93,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await page.keyboard.press('Escape');
 
     // Modal should close
-    await expect(page.locator('.ms-overlay[role="dialog"]')).not.toBeVisible();
+    await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).not.toBeVisible();
   });
 
   test('desktop: close button (×) dismisses modal', async ({ page }) => {
@@ -102,12 +103,12 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Click the close button
-    const closeBtn = page.locator('.alm-close');
+    const closeBtn = page.getByRole('button', { name: 'Close activity log' });
     await expect(closeBtn).toBeVisible();
     await closeBtn.click();
 
     // Modal should close
-    await expect(page.locator('.ms-overlay[role="dialog"]')).not.toBeVisible();
+    await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).not.toBeVisible();
   });
 
   test('desktop: tab switching updates active tab', async ({ page }) => {
@@ -117,7 +118,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Find the tab list inside the modal (LogPanel renders it)
-    const tabList = page.locator('.ms-overlay [role="tablist"]').first();
+    const tabList = page.locator('.canonical-modal-overlay [role="tablist"]').first();
     await expect(tabList).toBeVisible();
 
     // Get all tab buttons
@@ -142,7 +143,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Verify the overlay has pointer-events: none (passthrough mode)
-    const overlay = page.locator('.ms-overlay.ms-passthrough');
+    const overlay = page.locator('.canonical-modal-overlay');
     const overlayPointerEvents = await overlay.evaluate(el => getComputedStyle(el).pointerEvents);
     expect(overlayPointerEvents).toBe('none');
   });
@@ -155,25 +156,26 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Assert the modal overlay renders with proper a11y
-    const overlay = page.locator('.ms-overlay[role="dialog"]');
+    const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
     await expect(overlay).toHaveAttribute('aria-modal', 'true');
   });
 
-  test('mobile-portrait: transparent backdrop with passthrough', async ({ page }) => {
+  test('mobile-portrait: dim backdrop with passthrough', async ({ page }) => {
     await page.goto('/pulse');
     // Don't wait for networkidle — dev.ramboq.com can be slow with market data
     // DOMContentLoaded is sufficient to render the page structure
     await openActivityModal(page);
 
     // Verify overlay has pointer-events: none
-    const overlay = page.locator('.ms-overlay.ms-passthrough');
+    const overlay = page.locator('.canonical-modal-overlay');
     await expect(overlay).toBeVisible();
 
     const pointerEvents = await overlay.evaluate(el => getComputedStyle(el).pointerEvents);
     expect(pointerEvents).toBe('none');
 
-    // No dark background
-    await expect(overlay).not.toHaveClass('ms-dim');
+    // Canonical frame dim wash (app.css .canonical-modal-overlay)
+    const bg = await overlay.evaluate(el => getComputedStyle(el).backgroundColor);
+    expect(bg).toBe('rgba(8, 12, 20, 0.42)');
   });
 
   test('mobile-portrait: panel stays within viewport (no horizontal scroll)', async ({ page, browserName }) => {
@@ -183,7 +185,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Find the panel
-    const panel = page.locator('.ms-overlay > .canonical-modal-panel');
+    const panel = page.locator('.canonical-modal-overlay > .canonical-modal-panel');
     await expect(panel).toBeVisible();
 
     // Get the panel's bounding box
@@ -210,7 +212,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await page.keyboard.press('Escape');
 
     // Modal should close
-    await expect(page.locator('.ms-overlay[role="dialog"]')).not.toBeVisible();
+    await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).not.toBeVisible();
   });
 
   test('mobile-portrait: close button is visible and clickable', async ({ page }) => {
@@ -220,7 +222,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await openActivityModal(page);
 
     // Find and click the close button
-    const closeBtn = page.locator('.alm-close');
+    const closeBtn = page.getByRole('button', { name: 'Close activity log' });
     await expect(closeBtn).toBeVisible();
 
     // Ensure it's actually in the viewport and clickable on mobile
@@ -233,7 +235,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await closeBtn.click();
 
     // Modal should close
-    await expect(page.locator('.ms-overlay[role="dialog"]')).not.toBeVisible();
+    await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).not.toBeVisible();
   });
 
   test('keyboard shortcut "h" opens activity modal (bonus check)', async ({ page }) => {
@@ -249,7 +251,7 @@ test.describe('ActivityLogModal (ModalShell migration)', () => {
     await page.keyboard.press('h');
 
     // Modal should open
-    const overlay = page.locator('.ms-overlay[role="dialog"]');
+    const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
     // Give it a longer timeout since keyboard events can be slower
     await expect(overlay).toBeVisible({ timeout: 10000 });
   });

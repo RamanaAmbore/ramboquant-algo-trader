@@ -5,9 +5,9 @@
  * activity surfaces AND the sibling NewsList magazine-flow surface:
  *
  *   1. ActivityLogModal      — opened from /dashboard via the bell button.
- *                              Always single-column (context="modal") even
- *                              on desktop viewports, because the modal's
- *                              content width is bounded ~660px.
+ *                              Two-column on desktop (context="modal" is in
+ *                              the multicol set; the sheet spans ~96vw),
+ *                              single-column on mobile.
  *   2. Activity card on /orders — single-column (context="card") because
  *                              the card width is narrower than the 900px
  *                              container threshold for readable two-up flow.
@@ -56,7 +56,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || '';  // '' → config baseURL (local vite) so the CURRENT code is what gets tested
 
 // The single visible-divider value (slate-400 at 22% alpha). Used as
 // the SSOT reference everywhere in this spec.
@@ -114,48 +113,8 @@ async function multicolInfo(locator) {
   });
 }
 
-/**
- * Inject saved sessionStorage into a page BEFORE navigation so SvelteKit
- * picks up the token on mount (no repeated form submits).
- * @param {import('@playwright/test').Page} page
- * @param {Record<string, string>} items
- */
-async function injectSession(page, items) {
-  await page.addInitScript((data) => {
-    for (const [k, v] of Object.entries(data)) sessionStorage.setItem(k, v);
-  }, items);
-  if (items.ramboq_token) {
-    await page.context().setExtraHTTPHeaders({
-      Authorization: `Bearer ${items.ramboq_token}`,
-    });
-  }
-}
-
 test.describe('activity multi-column layout — context-aware', () => {
   test.describe.configure({ mode: 'serial' });
-
-  /** @type {Record<string, string>} */
-  let _session = {};
-
-  test.beforeAll(async ({ browser }) => {
-    test.setTimeout(60_000);
-    const ctx = await browser.newContext();
-    const setup = await ctx.newPage();
-    await loginAsAdmin(setup);
-    // Fast-path login only injects an init script; sessionStorage is
-    // unreadable on about:blank, so load an origin page first.
-    await setup.goto('/signin', { waitUntil: 'domcontentloaded' });
-    _session = await setup.evaluate(() => {
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
-    await setup.close();
-    await ctx.close();
-  });
 
   // ── Dimension 3: stale code — old alpha values must not appear ───────────
   test('stale code: old low-alpha column-rule values are gone (LogPanel + NewsList)', async () => {
@@ -285,11 +244,10 @@ test.describe('activity multi-column layout — context-aware', () => {
     ).toMatch(/context === 'page' \|\| context === 'modal' \|\| context === 'card-wide'/);
   });
 
-  // ── Mount point 1: ActivityLogModal on desktop is SINGLE column ─────────
-  test('desktop: ActivityLogModal renders the two-column grid (context=modal)', async ({ page, viewport }) => {
-    test.skip(!viewport || viewport.width < 900, 'desktop-only — verifies modal stays 1-col even when viewport >=900px');
+  // ── Mount point 1: ActivityLogModal on desktop is TWO column ─────────
+  test('desktop: ActivityLogModal renders the two-column grid (context=modal) @desktop-only', async ({ page, viewport }) => {
     test.setTimeout(45_000);
-    await injectSession(page, _session);
+    await loginAsAdmin(page);
 
     /** @type {string[]} */
     const apiCalls = [];
@@ -297,7 +255,7 @@ test.describe('activity multi-column layout — context-aware', () => {
       if (req.url().includes('/api/')) apiCalls.push(req.url());
     });
 
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/dashboard`, { waitUntil: 'domcontentloaded' });
 
     const bellBtn = page.locator('button[aria-label="Open Activity"]').first();
     await expect(bellBtn, 'bell button present on /dashboard').toBeVisible({ timeout: 15_000 });
@@ -338,11 +296,10 @@ test.describe('activity multi-column layout — context-aware', () => {
   });
 
   // ── Mount point 2: /orders Activity card is OrderBook — SINGLE column ───
-  test('desktop: /orders Activity card renders single column (OrderBook, no multicol)', async ({ page, viewport }) => {
-    test.skip(!viewport || viewport.width < 900, 'desktop-only — verifies card stays 1-col even at >=900px viewport');
+  test('desktop: /orders Activity card renders single column (OrderBook, no multicol) @desktop-only', async ({ page, viewport }) => {
     test.setTimeout(45_000);
-    await injectSession(page, _session);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await loginAsAdmin(page);
+    await page.goto(`/orders`, { waitUntil: 'domcontentloaded' });
 
     const activityCard = page.locator('section.bucket-card-activity');
     await expect(activityCard, 'activity card present on /orders').toBeVisible({ timeout: 20_000 });
@@ -369,11 +326,10 @@ test.describe('activity multi-column layout — context-aware', () => {
   // (No placeholder test here: an empty-bodied test.skip was removed — it asserted nothing.)
 
   // ── Mount point 4: /activity page on desktop is TWO columns ──────────────
-  test('desktop: /activity page renders two columns (context=page)', async ({ page, viewport }) => {
-    test.skip(!viewport || viewport.width < 900, 'desktop-only — multi-col layout only renders at >=900px viewport');
+  test('desktop: /activity page renders two columns (context=page) @desktop-only', async ({ page, viewport }) => {
     test.setTimeout(45_000);
-    await injectSession(page, _session);
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await loginAsAdmin(page);
+    await page.goto(`/activity`, { waitUntil: 'domcontentloaded' });
 
     // Click a multicol tab (Agents / System / Conn).
     const agentsTab = page.locator('[role="tab"]:has-text("Agents")').first();
@@ -403,11 +359,11 @@ test.describe('activity multi-column layout — context-aware', () => {
   // ── Dimension 5 (UX — mobile): column-count collapses to 1 on /activity ──
   test('mobile: /activity page collapses to 1 column and column-rule is none', async ({ page }) => {
     test.setTimeout(45_000);
-    await injectSession(page, _session);
+    await loginAsAdmin(page);
 
     // Force a narrow viewport that triggers the @media (max-width: 900px) rule.
     await page.setViewportSize({ width: 375, height: 812 });
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/activity`, { waitUntil: 'domcontentloaded' });
 
     const agentsTab = page.locator('[role="tab"]:has-text("Agents")').first();
     await expect(agentsTab).toBeVisible({ timeout: 15_000 });
@@ -428,8 +384,8 @@ test.describe('activity multi-column layout — context-aware', () => {
   // ── Dimension 5 (UX — row heights): verify tap target unchanged ───────────
   test('log-row heights are not changed by the context switch', async ({ page }) => {
     test.setTimeout(30_000);
-    await injectSession(page, _session);
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await loginAsAdmin(page);
+    await page.goto(`/activity`, { waitUntil: 'domcontentloaded' });
 
     const agentsTab = page.locator('[role="tab"]:has-text("Agents")').first();
     await expect(agentsTab).toBeVisible({ timeout: 15_000 });
@@ -451,14 +407,14 @@ test.describe('activity multi-column layout — context-aware', () => {
   // ── Dimension 5 (UX — fluid width): 360/768/1280 no-overlap + no h-scroll ──
   test('fluid: 360 / 768 / 1280 viewports — /activity has no horizontal scroll', async ({ page }) => {
     test.setTimeout(60_000);
-    await injectSession(page, _session);
+    await loginAsAdmin(page);
 
     // Sanity loop: for each viewport, navigate to /activity, switch to a
     // multicol tab, and assert document scrollWidth <= clientWidth + 2px
     // (1px sub-pixel slack on either side).
     for (const width of [360, 768, 1280]) {
       await page.setViewportSize({ width, height: 800 });
-      await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+      await page.goto(`/activity`, { waitUntil: 'domcontentloaded' });
 
       const agentsTab = page.locator('[role="tab"]:has-text("Agents")').first();
       await expect(agentsTab, `Agents tab at ${width}px`).toBeVisible({ timeout: 15_000 });

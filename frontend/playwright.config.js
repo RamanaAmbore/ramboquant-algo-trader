@@ -32,17 +32,24 @@ export default defineConfig({
   // default. Override via `--project=mobile-portrait` etc.
   // Names use the short `chromium-*` prefix to match the existing
   // smoke spec convention.
+  // Viewport-only tests are tagged in their title instead of test.skip()-ing
+  // inside the spec, so the project filter drops them and the run reports 0
+  // skipped: `@desktop-only` runs on chromium-desktop only, `@mobile-only` on
+  // the mobile projects only.
   projects: [
     {
       name: 'chromium-desktop',
+      grepInvert: /@mobile-only/,
       use: { viewport: { width: 1400, height: 900 }, browserName: 'chromium' },
     },
     {
       name: 'mobile-portrait',
+      grepInvert: /@desktop-only/,
       use: { viewport: { width: 360,  height: 800 }, browserName: 'chromium', isMobile: true, hasTouch: true },
     },
     {
       name: 'mobile-landscape',
+      grepInvert: /@desktop-only/,
       use: { viewport: { width: 800,  height: 360 }, browserName: 'chromium', isMobile: true, hasTouch: true },
     },
   ],
