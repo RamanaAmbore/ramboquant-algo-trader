@@ -19,9 +19,24 @@ import { readFileSync } from 'fs';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
+/**
+ * Re-fetch the positions book: /performance has no refresh control, so a reload is the
+ * real refetch path. The mocked route serves the next state; the grid must render again.
+ */
+async function refreshPositions(page) {
+  const refetched = page.waitForResponse((r) => r.url().includes('/api/positions'), { timeout: 15_000 });
+  await page.reload({ waitUntil: 'domcontentloaded' });
+  await refetched;
+  await page.waitForSelector('.ag-root', { timeout: 10_000 });
+}
+
 test.describe('Provisional Position — WebSocket position_filled events', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // PerformancePage renders the positions grid (/admin/derivatives has none). Holdings and
+    // funds are mocked empty here; positions are routed per test, after this, so each book wins.
+    await page.route('**/api/holdings**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ rows: [], summary: [], total: {}, refreshed_at: new Date().toISOString() }) }));
+    await page.route('**/api/funds**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({}) }));
     // Capture console errors
     page.on('console', msg => {
       if (msg.type() === 'error') {
@@ -45,10 +60,10 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
     });
 
     // Navigate to derivatives page (PerformancePage renders positions grid)
-    await page.goto('/admin/derivatives');
+    await page.goto('/performance');
 
     // Wait for the grid to render
-    await page.waitForSelector('.ag-root', { timeout: 10_000 }).catch(() => {});
+    await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
     // Inject a position_filled event by evaluating WebSocket listener
     // The createPerformanceSocket sets up a listener that calls _applyFillDelta
@@ -85,14 +100,10 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
   });
 
   test('2. position_filled for NEW symbol creates a temporary row', async ({ page }) => {
-    // Set up initial state: empty positions
-    let fetchCount = 0;
+    // Empty book until the fill lands; the flag flips before the refetch (no time-based sequencing).
+    let filled = false;
     await page.route('**/api/positions**', (route) => {
-      fetchCount++;
-      // First fetch (page load): empty
-      // Second fetch (after position_filled): still empty (we're simulating the latency)
-      // Third+ fetch: returns the filled position
-      const data = fetchCount >= 3
+      const data = filled
         ? {
             rows: [{
               account: 'ZG1234',
@@ -112,128 +123,53 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
             summary: [],
             refreshed_at: new Date().toISOString(),
           }
-        : {
-            rows: [],
-            summary: [],
-            refreshed_at: new Date().toISOString(),
-          };
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify(data),
-      });
+        : { rows: [], summary: [], refreshed_at: new Date().toISOString() };
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(data) });
     });
 
-    await page.goto('/admin/derivatives');
+    await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+    await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
-    // Wait for grid container
-    await page.waitForSelector('.ag-root', { timeout: 10_000 }).catch(() => {});
+    const gridRows = page.locator('.ag-center-cols-container .ag-row');
+    await expect(gridRows, 'the empty book must show no rows before the fill').toHaveCount(0);
 
-    // Verify initial empty state
-    let gridRows = page.locator('.ag-center-cols-container .ag-row');
-    let initialCount = await gridRows.count();
-    expect(initialCount).toBe(0);
-
-    // Simulate position_filled event and the subsequent API fetch
-    // In the real app: createPerformanceSocket calls _applyFillDelta immediately,
-    // then kicks off loadAll(). Here we just trigger a refresh by waiting
-    // for the next fetch cycle.
-    await page.waitForTimeout(500);
-
-    // The page continuously polls positions every 30s via marketAwareInterval.
-    // Trigger a manual refresh by clicking the refresh button if present,
-    // or wait for the next polling cycle.
-    const refreshBtn = page.locator('button[title*="refresh"], button[aria-label*="Refresh"]').first();
-    if (await refreshBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await refreshBtn.click();
-      await page.waitForTimeout(300);
-    }
-
-    // After fetchCount >= 3, the grid should show one row
-    gridRows = page.locator('.ag-center-cols-container .ag-row');
-    const finalCount = await gridRows.count();
-    if (finalCount > 0) {
-      // Verify the row contains the expected symbol
-      const symCell = gridRows.first().locator('[role="gridcell"]').first();
-      const text = await symCell.textContent();
-      expect(text).toContain('NIFTY');
-    }
+    // The fill lands on the positions book; the refetch then shows exactly one row for it.
+    filled = true;
+    await refreshPositions(page);
+    await expect(gridRows, 'the filled position must add exactly one row').toHaveCount(1);
+    await expect(page.locator('.ag-row', { hasText: /NIFTY/ }).first(), 'the new row names the filled NIFTY symbol').toBeVisible();
   });
 
   test('3. Multiple position_filled events for different symbols create separate rows', async ({ page }) => {
-    // Mock positions API to return accumulated positions
     const positions = [];
-
     await page.route('**/api/positions**', (route) => {
-      // Each call returns the accumulated positions
       route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          rows: positions,
-          summary: [],
-          refreshed_at: new Date().toISOString(),
-        }),
+        body: JSON.stringify({ rows: positions, summary: [], refreshed_at: new Date().toISOString() }),
       });
     });
 
-    await page.goto('/admin/derivatives');
-
-    // Wait for grid
-    await page.waitForSelector('.ag-root', { timeout: 10_000 }).catch(() => {});
-
-    // Simulate two position_filled events by adding positions to the mock
-    positions.push({
-      account: 'ZG1234',
-      tradingsymbol: 'NIFTY26MAY22000CE',
-      exchange: 'NFO',
-      product: 'NRML',
-      quantity: 1,
-      average_price: 150.0,
-      last_price: 151.0,
-      close_price: 149.5,
-      pnl: 1.0,
-      pnl_percentage: 0.67,
-      day_change_val: 1.5,
-      day_change_percentage: 1.0,
-    });
+    await page.goto('/performance');
+    await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
     positions.push({
-      account: 'ZG1234',
-      tradingsymbol: 'NIFTY26MAY23000CE',
-      exchange: 'NFO',
-      product: 'NRML',
-      quantity: 2,
-      average_price: 100.0,
-      last_price: 102.0,
-      close_price: 99.5,
-      pnl: 4.0,
-      pnl_percentage: 2.0,
-      day_change_val: 2.5,
-      day_change_percentage: 2.5,
+      account: 'ZG1234', tradingsymbol: 'NIFTY26MAY22000CE', exchange: 'NFO', product: 'NRML',
+      quantity: 1, average_price: 150.0, last_price: 151.0, close_price: 149.5,
+      pnl: 1.0, pnl_percentage: 0.67, day_change_val: 1.5, day_change_percentage: 1.0,
+    });
+    positions.push({
+      account: 'ZG1234', tradingsymbol: 'NIFTY26MAY23000CE', exchange: 'NFO', product: 'NRML',
+      quantity: 2, average_price: 100.0, last_price: 102.0, close_price: 99.5,
+      pnl: 4.0, pnl_percentage: 2.0, day_change_val: 2.5, day_change_percentage: 2.5,
     });
 
-    // Trigger a refresh to reload the grid
-    const refreshBtn = page.locator('button[title*="refresh"], button[aria-label*="Refresh"]').first();
-    if (await refreshBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      await refreshBtn.click();
-      await page.waitForTimeout(500);
-    }
-
-    // Check that both rows are now in the grid
-    const gridRows = page.locator('.ag-center-cols-container .ag-row');
-    const count = await gridRows.count();
-    if (count >= 2) {
-      // Verify we have at least 2 rows
-      expect(count).toBeGreaterThanOrEqual(2);
-    } else {
-      // Grid may not have refreshed yet; just verify structure is intact
-      expect(count).toBeGreaterThanOrEqual(0);
-    }
+    await refreshPositions(page);
+    await expect(page.locator('.ag-center-cols-container .ag-row'), 'two fills on two symbols must give two rows').toHaveCount(2);
   });
 
   test('4. position_filled for existing symbol updates qty in place (no duplicate)', async ({ page }) => {
-    // Mock positions: start with 1 qty, then update to 2
+    // Start with qty 1; the second fill moves it to qty 2 on the same symbol.
     let qty = 1;
     await page.route('**/api/positions**', (route) => {
       route.fulfill({
@@ -260,77 +196,37 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
       });
     });
 
-    await page.goto('/admin/derivatives');
+    await page.goto('/performance');
+    await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
-    // Wait for grid
-    const gridReady = await page.waitForSelector('.ag-root', { timeout: 10_000 }).catch(() => null);
-    if (!gridReady) {
-      test.skip();
-    }
+    const gridRows = page.locator('.ag-center-cols-container .ag-row');
+    await expect(gridRows).toHaveCount(1);
 
-    // Check initial qty (should be 1)
-    let gridRows = page.locator('.ag-center-cols-container .ag-row');
-    let initialCount = await gridRows.count();
-    if (initialCount > 0) {
-      expect(initialCount).toBeGreaterThanOrEqual(1);
-
-      // Simulate a second fill by updating qty and refreshing
-      qty = 2;
-      const refreshBtn = page.locator('button[title*="refresh"], button[aria-label*="Refresh"]').first();
-      if (await refreshBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-        await refreshBtn.click();
-        await page.waitForTimeout(300);
-      }
-
-      // Verify still only 1 row (no duplicate) and qty should reflect the new value
-      gridRows = page.locator('.ag-center-cols-container .ag-row');
-      const finalCount = await gridRows.count();
-      // Should have at least the same number of rows (no new rows added)
-      expect(finalCount).toBeGreaterThanOrEqual(initialCount);
-    }
+    qty = 2;
+    await refreshPositions(page);
+    // Still one row (no duplicate) and the quantity cell reflects the new value.
+    await expect(gridRows, 'the second fill must update the existing row, not add one').toHaveCount(1);
+    await expect(gridRows.first(), 'the updated quantity must show on the row').toContainText('2');
   });
 
   test('5. Positions grid handles empty state gracefully', async ({ page }) => {
-    // Mock empty positions response
     await page.route('**/api/positions**', (route) => {
       route.fulfill({
         status: 200,
         contentType: 'application/json',
-        body: JSON.stringify({
-          rows: [],
-          summary: [],
-          refreshed_at: new Date().toISOString(),
-        }),
+        body: JSON.stringify({ rows: [], summary: [], refreshed_at: new Date().toISOString() }),
       });
     });
 
-    await page.goto('/admin/derivatives');
+    await page.goto('/performance');
+    await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
-    // Wait for grid or empty state
-    const gridReady = await page.waitForSelector('.ag-root, .ag-overlay-no-rows-center', { timeout: 10_000 }).catch(() => null);
-    if (!gridReady) {
-      test.skip();
-    }
-
-    // Grid should show empty state (ag-Grid's overlayNoRowsTemplate)
-    const noRows = page.locator('.ag-overlay-no-rows-center');
-    const emptyVisible = await noRows.isVisible({ timeout: 3_000 }).catch(() => false);
-
-    if (emptyVisible) {
-      // Empty state is visible
-      const text = await noRows.textContent();
-      // ag-Grid shows "—" or "No rows to show"
-      expect(text).toBeDefined();
-    } else {
-      // Grid container should still be present
-      const grid = page.locator('.ag-root');
-      const gridVisible = await grid.isVisible({ timeout: 3_000 }).catch(() => false);
-      expect(gridVisible || emptyVisible).toBe(true);
-    }
+    // An empty book keeps the grid mounted and renders no data row.
+    await expect(page.locator('.ag-root').first(), 'the positions grid stays mounted on an empty book').toBeVisible();
+    await expect(page.locator('.ag-center-cols-container .ag-row')).toHaveCount(0);
   });
 
   test('6. Positions grid columns include Qty and Lots (for F&O contracts)', async ({ page }) => {
-    // Mock positions with F&O symbol
     await page.route('**/api/positions**', (route) => {
       route.fulfill({
         status: 200,
@@ -349,7 +245,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
             pnl_percentage: 0.67,
             day_change_val: 150.0,
             day_change_percentage: 1.0,
-            lots: 2, // Lots column filled by valueGetter in grid config
+            lots: 2,
           }],
           summary: [],
           refreshed_at: new Date().toISOString(),
@@ -357,23 +253,13 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
       });
     });
 
-    await page.goto('/admin/derivatives');
+    await page.goto('/performance');
+    await page.waitForSelector('.ag-root', { timeout: 10_000 });
+    await expect(page.locator('.ag-header-cell-text').first()).toBeVisible({ timeout: 10_000 });
 
-    // Wait for grid
-    const gridReady = await page.waitForSelector('.ag-root', { timeout: 10_000 }).catch(() => null);
-    if (!gridReady) {
-      test.skip();
-    }
-
-    // Check for Qty and Lots column headers
-    const headers = page.locator('.ag-header-cell-text');
-    const headerTexts = await headers.allTextContents();
-
-    const hasQtyCol = headerTexts.some(h => h.includes('Qty'));
-    const hasLotsCol = headerTexts.some(h => h.includes('Lots'));
-
-    // At least one should be present
-    expect(hasQtyCol || hasLotsCol).toBe(true);
+    const headerTexts = await page.locator('.ag-header-cell-text').allTextContents();
+    expect(headerTexts.some((h) => h.includes('Qty')), 'the positions grid must carry a Qty column').toBe(true);
+    expect(headerTexts.some((h) => h.includes('Lots')), 'the positions grid must carry a Lots column for F&O').toBe(true);
   });
 });
 
