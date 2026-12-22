@@ -98,7 +98,7 @@ from backend.api.routes.options_quote_helpers import (  # noqa: F401,E402  (no-b
 )
 from backend.api.routes.options_strategy_helpers import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
     _leg_curve_cache_key,
-    _strategy_cache_key,
+    _strategy_cache_key, _mcx_leg_scale_ratio,
     _strategy_validate_and_parse,
     _strategy_anchor_from_modal_expiry,
     _strategy_pick_spot_anchor,
@@ -1001,7 +1001,7 @@ async def _strategy_mcx_scale_ratios(
     parsed_by_sym: dict,
     underlying: str,
     S: float,
-    price_broker,
+    price_broker, anchor_contract: Optional[str] = None,
 ) -> dict[str, float]:
     """For MCX baskets, build per-leg scale_ratio = S_leg_current / S_near.
     Non-MCX + fallback → scale_ratio = 1.0 (caller reads via .get(sym, 1.0)).
@@ -1026,7 +1026,7 @@ async def _strategy_mcx_scale_ratios(
         _month_data = month_to_cached.get(_mk)
         if _month_data:
             _fut_sym_leg, _s_leg = _month_data
-            _leg_scale_ratios[_lsym] = _s_leg / S if _s_leg > 0 else 1.0
+            _leg_scale_ratios[_lsym] = _mcx_leg_scale_ratio(_fut_sym_leg, _s_leg, S, anchor_contract)
         else:
             _leg_scale_ratios[_lsym] = 1.0
     return _leg_scale_ratios
@@ -2428,7 +2428,7 @@ class OptionsController(Controller):
         _leg_scale_ratios: dict[str, float] = {}
         if _is_commodity:
             _leg_scale_ratios = await _strategy_mcx_scale_ratios(
-                data, parsed_by_sym, underlying, S, _price_broker,
+                data, parsed_by_sym, underlying, S, _price_broker, anchor_contract=_spot_anchor,
             )
 
         resolved_legs, leg_details, sigma_weight_num, sigma_weight_den = (

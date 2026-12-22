@@ -470,3 +470,21 @@ async def _strategy_snapshot_quote_fallback(need_quote: dict) -> dict:
         if ltp is not None:
             out[quote_key] = {"last_price": None, "ohlc": {"close": ltp}}
     return out
+
+
+def _mcx_leg_scale_ratio(fut_sym: Optional[str], s_leg: float, S: float,
+                         anchor_contract: Optional[str]) -> float:
+    """Per-leg MCX scale ratio S_leg / S.
+
+    A leg whose scaling future IS the contract the spot anchor `S` was priced
+    from is 1.0 by definition (the cached `s_leg` and live `S` only differ by
+    cache age). Contracts compare after dropping an exchange prefix, trimming
+    and upper-casing; no anchor, or any other future, keeps `s_leg / S`.
+    """
+    if not (s_leg > 0):
+        return 1.0
+    def _norm(sym: Optional[str]) -> str:
+        return (sym or "").rsplit(":", 1)[-1].strip().upper()
+    if anchor_contract and _norm(fut_sym) and _norm(fut_sym) == _norm(anchor_contract):
+        return 1.0
+    return s_leg / S
