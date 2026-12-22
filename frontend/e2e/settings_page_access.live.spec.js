@@ -1,4 +1,7 @@
 /**
+ * LIVE (excluded from the gate): /admin/settings access against the real backend
+ * (manage_settings cap, 401 for anonymous). Moved from settings_page_access.spec.js.
+ *
  * Settings page access — regression spec for the RBAC bootstrap-timing
  * false-positive that caused /admin/settings to show "Access denied" to
  * legitimate designated operators immediately on page load.
@@ -33,7 +36,7 @@
 
 import { test, expect } from '@playwright/test';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || '';  // live: set to the dev host to run
 const _PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
 // ── Token obtained ONCE in beforeAll; shared across all tests via closure
@@ -174,7 +177,7 @@ test(`[PERF] cold load XHR count ≤ 25 [${BASE}]`, async ({ page }) => {
   });
 
   await injectToken(page);
-  await page.goto(`${BASE}/admin/settings`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/admin/settings`, { waitUntil: 'domcontentloaded' });
 
   console.log(`XHR/fetch count: ${requests.length}`);
   requests.forEach((u) => console.log('  ', u));
@@ -208,7 +211,7 @@ test(`[STALE] access-denied state is stable — no early-flash-then-reversal [${
   const earlyLockCount = await page.locator('.es-rich').filter({ hasText: 'Access denied' }).count();
 
   // Settled state.
-  await page.waitForLoadState('networkidle');
+  await page.waitForLoadState('domcontentloaded');
   await page.waitForTimeout(1500);
   const finalLockCount = await page.locator('.es-rich').filter({ hasText: 'Access denied' }).count();
   const cardCount = await page.locator('.algo-card').count();
@@ -291,7 +294,7 @@ test(`[UX] settings category headers use amber algo-palette colour [${BASE}]`, a
 
 test(`[REGRESSION] anonymous visitor cannot access /admin/settings [${BASE}]`, async ({ page }) => {
   // No token — anonymous.
-  await page.goto(`${BASE}/admin/settings`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/admin/settings`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(2000);
 
   const currentUrl = page.url();

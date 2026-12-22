@@ -1675,10 +1675,8 @@ test.describe('PerformancePage — Historical Account + Month pinned pair (2026-
     await expect(grid.locator('.ag-cell[col-id="total"]').first()).not.toHaveClass(/left-pinned/);
   });
 
-  test('trailing (unpinned) Account columns on the Breakdown grids carry the fill and per-account stripe classes (cbf3beb6f)', async ({ page, isMobile }) => {
-    // The Positions Breakdown grid is not mounted at 360px (same reason the
-    // 'rendered: the two TRAILING' test below fails only on mobile-portrait).
-    test.skip(isMobile, 'Breakdown grid not rendered at mobile viewport');
+  // The Positions Breakdown grid is not mounted at 360px, so this is desktop-only.
+  test('trailing (unpinned) Account columns on the Breakdown grids carry the fill and per-account stripe classes (cbf3beb6f) @desktop-only', async ({ page }) => {
     await navigateToPerformanceViaShortcut(page);
     const reference = referenceBreakdownGrid(page);
     await expect(reference).toBeVisible({ timeout: 10_000 });

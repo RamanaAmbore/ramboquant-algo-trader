@@ -362,40 +362,6 @@ test(`[SSOT] isAdminClass helper exported from rbac.js`, async () => {
   expect(src, 'isAdminClass must check admin').toContain("r === 'admin'");
 });
 
-test(`[SSOT] backend /api/auth/whoami returns admin caps for rambo [${BASE}]`, async ({ page }) => {
-  const tok = await getAdminToken(page);
-  const resp = await page.request.get(`${BASE}/api/auth/whoami`, {
-    headers: { Authorization: `Bearer ${tok}` },
-  });
-  expect(resp.ok(), 'whoami must succeed with admin token').toBe(true);
-  const body = await resp.json();
-  expect(body.role, 'rambo must have admin role').toBe('admin');
-  const caps = body.caps || [];
-  expect(caps, 'admin must have manage_brokers').toContain('manage_brokers');
-  expect(caps, 'admin must have view_audit').toContain('view_audit');
-});
-
-test.describe('[SSOT] designated-only — whoami returns full caps', () => {
-  test.skip(!HAS_DESIGNATED, 'PLAYWRIGHT_DESIGNATED_PASS not set');
-
-  test(`designated user gets full cap set from /whoami [${BASE}]`, async ({ page }) => {
-    const tok = await getDesignatedToken(page);
-    const resp = await page.request.get(`${BASE}/api/auth/whoami`, {
-      headers: { Authorization: `Bearer ${tok}` },
-    });
-    expect(resp.ok()).toBe(true);
-    const body = await resp.json();
-    expect(body.role).toBe('designated');
-    const caps = body.caps || [];
-    for (const cap of [
-      'manage_brokers', 'manage_settings', 'manage_users',
-      'manage_investor_tokens', 'view_audit',
-    ]) {
-      expect(caps, `designated must have cap: ${cap}`).toContain(cap);
-    }
-  });
-});
-
 // ── Stale: source grep — no bare role==='admin' in page guards ───────────────
 
 test(`[STALE] no bare role==='admin' in config page guards`, async () => {

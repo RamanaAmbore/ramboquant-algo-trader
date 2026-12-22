@@ -28,42 +28,18 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockSimApi } from './fixtures/simApi.js';
+import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
 
-// ── auth (cached token — same pattern as backtest_form.spec.js) ─────────────
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
+// ── auth + deterministic sim/replay envelopes (mocked) ──────────────────────
+// loginAsAdmin() injects a session with no live login; mockSimApi() serves the
+// simulator page's own reads. Each test registers its POST/status routes after
+// these, so the test-specific responses win (last registered route first).
 async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) {
-        tok = (await resp.json()).access_token;
-        break;
-      }
-      if (resp.status() !== 429) {
-        throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) {
-      test.skip(true, 'rate-limited — run in isolation or pass PLAYWRIGHT_AUTH_TOKEN');
-      return;
-    }
-    _cachedToken = tok;
-  }
-  await page.goto('/');
-  await page.evaluate((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
+  await loginAsAdmin(page);
+  await mockSimApi(page, { branch: 'dev', allowedModes: ['paper'] });
+  await mockInstrumentMasterB(page);
 }
 
 const CONFLICT_DETAIL =

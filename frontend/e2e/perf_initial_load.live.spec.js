@@ -1,5 +1,9 @@
 // @ts-check
 //
+// LIVE (excluded from the gate): a diagnostic on real data. It asserts that the
+// grids fill from the live API on mount, so a mock would prove nothing. Moved from
+// perf_initial_load.spec.js.
+//
 // Diagnostic e2e: does PerformancePage actually populate ag-Grid rows
 // on initial load (no manual Refresh click) ?
 //

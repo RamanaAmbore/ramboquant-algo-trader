@@ -1,3 +1,9 @@
+/**
+ * LIVE (excluded from the gate). Every assertion here reads the real account set
+ * (GR87DF Groww masked id, all five accounts) from the live backend's holdings and
+ * NAV breakdown, so a mock would only prove the mock. Moved from
+ * public_performance_groww_breakdown.spec.js.
+ */
 // Regression (2026-07-03): Groww account (GR87DF) breakdown must
 // appear on public /performance page for both signed-in and demo
 // (anonymous) visitors. Also covers the audit that positions +

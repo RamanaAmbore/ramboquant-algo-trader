@@ -5,28 +5,22 @@
 // label trim.
 //
 // Run:
-//   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
-//   npx playwright test e2e/perf_visual_recheck.spec.js \
-//     --project=chromium-desktop --headed
+//   npx playwright test e2e/perf_visual_recheck.spec.js --project=chromium-desktop
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPerformanceData } from './fixtures/performanceMock.js';
 
-const AUTH_USER = process.env.PLAYWRIGHT_USER || 'ambore';
-const AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'Zerodha01#';
-
-/** Drive the real /signin form. Returns when redirected away from /signin. */
-async function signIn(page, user = AUTH_USER, pass = AUTH_PASS) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('#s-user, input[name="username"], input[type="text"]').first().fill(user);
-  await page.locator('#s-pass, input[name="password"], input[type="password"]').first().fill(pass);
-  await page.locator('button.btn-primary, button[type="submit"]').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 20000 });
-  // Give the auth store a moment to populate sessionStorage
-  await page.waitForFunction(() => !!sessionStorage.getItem('ramboq_token'), { timeout: 10000 }).catch(() => {});
+/** Signed-in /performance: login (mocked) and the deterministic book. The
+ *  signature keeps the old (page, user, pass) call sites working; credentials
+ *  are no longer read from source. */
+async function signIn(page) {
+  await loginAsAdmin(page);
+  await mockPerformanceData(page);
 }
 
 // ── All tests serial to avoid burning the 5/min auth rate limit ──────────────
-test.describe.serial('/performance visual recheck (dev.ramboq.com)', () => {
+test.describe.serial('/performance visual recheck (mocked)', () => {
 
   // ── 1. Anonymous on dev: /performance renders as public page (no auth required) ──
   test('1. anonymous on dev — /performance renders as public page', async ({ page }, testInfo) => {
@@ -71,8 +65,8 @@ test.describe.serial('/performance visual recheck (dev.ramboq.com)', () => {
 
     // Wait for content to settle — any grid row or strategy strip or nav-card
     await page.waitForSelector('.ag-row, .perf-strategy-strip, [class*="strategy-strip"], [class*="nav-card"]', { timeout: 20000 }).catch(() => {});
-    // Extra settle time for grids + reactivity
-    await page.waitForTimeout(2000);
+    // Grids are populated once their first row is attached.
+    await expect(page.locator('.ag-row').first()).toBeAttached({ timeout: 20000 });
 
     // ── Strategy strip ──
     const stripSel = '.perf-strategy-strip, [class*="strategy-strip"], [class*="strat-strip"]';
@@ -111,8 +105,8 @@ test.describe.serial('/performance visual recheck (dev.ramboq.com)', () => {
     }
 
     // ── Tabs ──
-    const posTab = page.getByRole('button', { name: 'Positions' });
-    const holdTab = page.getByRole('button', { name: 'Holdings' });
+    const posTab = page.getByRole('tab', { name: 'Positions' });
+    const holdTab = page.getByRole('tab', { name: 'Holdings' });
     const posTabVisible = await posTab.isVisible().catch(() => false);
     const holdTabVisible = await holdTab.isVisible().catch(() => false);
     console.log('[tab Positions visible]', posTabVisible);
@@ -172,7 +166,7 @@ test.describe.serial('/performance visual recheck (dev.ramboq.com)', () => {
     await signIn(page);
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.ag-row, [class*="strategy"], [class*="nav-card"]', { timeout: 20000 }).catch(() => {});
-    await page.waitForTimeout(2000);
+    await expect(page.locator('.ag-row').first()).toBeAttached({ timeout: 20000 });
 
     // ── Swipe hint ──
     // Section headings should carry '· swipe →' or similar at ≤600px
@@ -180,8 +174,8 @@ test.describe.serial('/performance visual recheck (dev.ramboq.com)', () => {
     console.log('[mobile swipe hints]', swipeHints);
 
     // ── Tabs ──
-    const posTabVisible = await page.getByRole('button', { name: 'Positions' }).isVisible().catch(() => false);
-    const holdTabVisible = await page.getByRole('button', { name: 'Holdings' }).isVisible().catch(() => false);
+    const posTabVisible = await page.getByRole('tab', { name: 'Positions' }).isVisible().catch(() => false);
+    const holdTabVisible = await page.getByRole('tab', { name: 'Holdings' }).isVisible().catch(() => false);
     console.log('[mobile Positions tab]', posTabVisible);
     console.log('[mobile Holdings tab]', holdTabVisible);
 
