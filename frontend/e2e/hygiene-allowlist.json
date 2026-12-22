@@ -22,7 +22,6 @@
     "news_columns.spec.js",
     "options_dom_probe.spec.js",
     "options_interaction_precise.spec.js",
-    "order_placement.spec.js",
     "per_card_account_check.spec.js",
     "public_firm_nav.spec.js",
     "pulse_account_isolation.spec.js",
