@@ -24,10 +24,12 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
+import { mockBrokerHealthEnv, BROKER_ACCT } from './fixtures/brokerHealthMock.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = '';  // config baseURL (local server / mocked APIs)
 
 // Ensure artifacts directory exists (spec-level, not relying on shell).
 const ARTIFACTS_DIR = path.join(process.cwd(), 'artifacts');
@@ -135,7 +137,6 @@ test.describe('Conn tab diagnostic — three surfaces', () => {
     });
 
     // Wait for network to settle (orders + agent initial polls).
-    await page.waitForLoadState('networkidle').catch(() => null);
 
     // Click the Conn tab.
     const connTab = page.locator('[role="tab"]:has-text("Conn")').first();
@@ -167,139 +168,59 @@ test.describe('Conn tab diagnostic — three surfaces', () => {
   });
 
   // ── Surface 2: /orders Activity card ─────────────────────────────────
-  test('surface 2 — /orders Activity card Conn tab', async ({ page }) => {
+  test('surface 2 — /orders Activity card is the OrderBook list (no Conn tab)', async ({ page }) => {
     const consoleMessages = [];
-    page.on('console', msg => {
-      if (msg.type() === 'error' || msg.type() === 'warning') {
-        consoleMessages.push(`[${msg.type().toUpperCase()}] ${msg.text()}`);
-      }
-    });
-    // Ignore pageerror (e.g. each_key_duplicate Svelte error) so the test
-    // keeps running instead of crashing the context. We log it for diagnostics.
     page.on('pageerror', err => {
       consoleMessages.push(`[PAGEERROR] ${err.message}`);
     });
-
     await loginAsAdmin(page);
+    await mockOrderModalEnv(page);
     await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
 
-    const connResponses = [];
-    page.on('response', r => {
-      if (r.url().includes('/api/admin/logs/conn')) connResponses.push(r);
-    });
-
-    // Don't wait for networkidle on /orders — it may never settle due to
-    // WebSocket + polling cascade. Use a shorter fixed wait after domcontentloaded.
-    await page.waitForTimeout(3000);
-
-    // The Activity card on /orders. Scroll to it first since the page
-    // is long and the card may be below the fold.
-    // Try scrolling to the section directly.
-    await page.evaluate(() => {
-      const el = document.querySelector('section.bucket-card-activity');
-      if (el) el.scrollIntoView({ behavior: 'instant', block: 'center' });
-    });
-
+    // The /orders card is the OrderBook list: the Conn tab lives on /activity
+    // and in the ActivityLogModal, not on this card.
     const activityCard = page.locator('section.bucket-card-activity');
     await expect(activityCard, 'Activity card visible on /orders').toBeVisible({ timeout: 30_000 });
-
-    // Click Conn tab inside the activity card.
-    const connTab = activityCard.locator('[role="tab"]:has-text("Conn")').first();
-    await expect(connTab, 'Conn tab visible in Activity card').toBeVisible({ timeout: 15_000 });
-    await connTab.click();
-
-    await Promise.race([
-      page.waitForResponse(r => r.url().includes('/api/admin/logs/conn'), { timeout: 6000 }),
-      new Promise(res => setTimeout(res, 4000)),
-    ]).catch(() => null);
-
-    const result = await captureDiagnostics(
-      page,
-      'Surface 2: /orders Activity card',
-      path.join(ARTIFACTS_DIR, 'conn-tab-orders-card.png'),
-      connResponses,
-    );
+    await expect(activityCard.locator('[role="tab"]:has-text("Conn")'), 'no Conn tab on the /orders card').toHaveCount(0);
+    await expect(activityCard.locator('.log-panel'), 'OrderBook card mounts no LogPanel').toHaveCount(0);
+    await expect(activityCard.locator('[role="tablist"]'), 'OrderBook card has no tablist').toHaveCount(0);
+    await expect(activityCard.locator('.lp-multicol'), 'OrderBook card never carries .lp-multicol').toHaveCount(0);
 
     if (consoleMessages.length > 0) {
       console.log('Console messages on /orders:\n' + consoleMessages.join('\n'));
     }
-
-    expect(typeof result.rowCount).toBe('number');
-    expect(typeof result.levelFilterValue).toBe('string');
   });
 
-  // ── Surface 3: broker chip → navigates to /activity?tab=conn ──────────
-  // NOTE: The layout's broker chip uses `onclick={() => goto('/activity?tab=conn')}`
-  // (it navigates, it does NOT open the ActivityLogModal). This test follows
-  // the real navigation path and captures the Conn tab state on /activity.
-  test('surface 3 — broker chip navigates to /activity?tab=conn', async ({ page }) => {
+  // ── Surface 3: broker chip → BrokerHealthBadge popover → Conn tab modal ──
+  // The chip now toggles the BrokerHealthBadge popover (it no longer navigates);
+  // the Conn tab opens from a right-click on that popover's account row.
+  test('surface 3 — broker chip popover opens the Activity modal on the Conn tab', async ({ page }) => {
     const consoleMessages = [];
-    page.on('console', msg => {
-      if (msg.type() === 'error' || msg.type() === 'warning') {
-        consoleMessages.push(`[${msg.type().toUpperCase()}] ${msg.text()}`);
-      }
-    });
     page.on('pageerror', err => {
       consoleMessages.push(`[PAGEERROR] ${err.message}`);
     });
-
     await loginAsAdmin(page);
+    await mockBrokerHealthEnv(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
 
-    const connResponses = [];
-    page.on('response', r => {
-      if (r.url().includes('/api/admin/logs/conn')) connResponses.push(r);
-    });
-
-    // Broker chip appears after connStatus first fires (~2-5s after mount).
     const chip = page.locator('button.broker-chip').first();
     await expect(chip, 'broker chip visible').toBeVisible({ timeout: 30_000 });
-
-    // broker-chip-partial carries a CSS pulse animation making the element
-    // "not stable" by Playwright's actionability check — force:true bypasses.
-    // The onclick handler calls goto('/activity?tab=conn') which is a SvelteKit
-    // client-side navigation, so waitForURL picks it up without a full page load.
-    const navPromise = page.waitForURL(/\/activity/, { timeout: 10_000 });
+    // broker-chip-partial carries a CSS pulse animation; force:true bypasses the stability check.
     await chip.click({ force: true });
-    await navPromise.catch(() => null);
 
-    const currentUrl = page.url();
-    console.log('\nBroker chip click navigated to:', currentUrl);
-    console.log('URL contains /activity:', currentUrl.includes('/activity') ? 'YES' : 'NO');
-    const hasTabParam = currentUrl.includes('tab=conn');
-    console.log('URL has tab=conn param:', hasTabParam ? 'YES' : 'NO');
+    const brokerRow = page.locator('.ag-row').filter({ hasText: BROKER_ACCT }).first();
+    await expect(brokerRow, 'broker popover shows the account row').toBeVisible({ timeout: 10_000 });
+    await brokerRow.click({ button: 'right' });
 
-    // Wait for the page to settle and for conn tab to auto-activate.
-    await page.waitForTimeout(500);
-
-    // Verify Conn tab is active (URL param seeds defaultTab on /activity mount).
-    const connTab = page.locator('[role="tab"]:has-text("Conn")').first();
-    await expect(connTab, 'Conn tab visible after navigation').toBeVisible({ timeout: 15_000 });
-    const isSelected = await connTab.getAttribute('aria-selected').catch(() => null);
-    console.log('Conn tab aria-selected after navigation:', isSelected);
-
-    // If the tab param wasn't picked up, click manually.
-    if (isSelected !== 'true') {
-      await connTab.click();
-    }
-
-    await Promise.race([
-      page.waitForResponse(r => r.url().includes('/api/admin/logs/conn'), { timeout: 6000 }),
-      new Promise(res => setTimeout(res, 4000)),
-    ]).catch(() => null);
-
-    const result = await captureDiagnostics(
-      page,
-      'Surface 3: broker chip → /activity?tab=conn',
-      path.join(ARTIFACTS_DIR, 'conn-tab-modal.png'),
-      connResponses,
-    );
+    const overlay = page.locator('[role="dialog"][aria-label="Activity log"]');
+    await expect(overlay, 'Activity modal opens from the account row').toBeVisible({ timeout: 8_000 });
+    await expect(
+      overlay.locator('[role="tab"][aria-selected="true"]:has-text("Conn")'),
+      'Conn tab is selected on open',
+    ).toBeVisible({ timeout: 5_000 });
 
     if (consoleMessages.length > 0) {
-      console.log('Console messages (broker chip → /activity):\n' + consoleMessages.join('\n'));
+      console.log('Console messages (broker chip → modal):\n' + consoleMessages.join('\n'));
     }
-
-    expect(typeof result.rowCount).toBe('number');
-    expect(typeof result.levelFilterValue).toBe('string');
   });
 });

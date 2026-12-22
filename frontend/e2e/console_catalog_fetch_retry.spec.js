@@ -24,6 +24,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 const CATALOG_PATH = '**/api/admin/grammar/tokens*';
 
@@ -31,12 +32,15 @@ test.describe('ConsoleTab — catalog fetch failure shows a Retry button, not a 
   test('failed catalog fetch shows the error + Retry button with the editor hidden; Retry recovers it', async ({ page }) => {
     await loginAsAdmin(page);
 
+    // Full catalog served underneath; the failing route sits on top and falls
+    // back to it once the retry is allowed to succeed.
+    await mockGrammarCatalog(page);
     let shouldFail = true;
     await page.route(CATALOG_PATH, async (route) => {
       if (shouldFail) {
         await route.abort('failed');
       } else {
-        await route.continue();
+        await route.fallback();
       }
     });
 
@@ -70,6 +74,7 @@ test.describe('ConsoleTab — catalog fetch failure shows a Retry button, not a 
     // requests in parallel (condition/notify/action) per attempt — the
     // first 3 calls (the initial mount) abort, everything after that
     // (the retry's own 3 calls) pends until released.
+    await mockGrammarCatalog(page);
     let releaseRetry = () => {};
     const retryPending = new Promise((resolve) => { releaseRetry = resolve; });
     let callCount = 0;
@@ -80,7 +85,7 @@ test.describe('ConsoleTab — catalog fetch failure shows a Retry button, not a 
         return;
       }
       await retryPending;
-      await route.continue();
+      await route.fallback();
     });
 
     await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });

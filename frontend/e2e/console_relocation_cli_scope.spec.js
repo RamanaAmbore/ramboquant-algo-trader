@@ -44,6 +44,10 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
+import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
+import { GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
@@ -95,9 +99,22 @@ async function waitForCatalogReady(/** @type {import('@playwright/test').Page} *
   ]);
 }
 
+
+/** Deterministic catalog + instrument + account envelopes for the CLI surfaces
+ *  (the dead API proxy cannot serve them). Registered before each test's own
+ *  POST mocks, so those still win for the request they capture. */
+async function mockCliEnv(/** @type {import('@playwright/test').Page} */ page) {
+  await mockGrammarCatalog(page);
+  await mockInstrumentMasterB(page);
+  await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(GROUP_A_ACCOUNTS),
+  }));
+}
+
 test.describe('Automation Console tab — full statement scope (Sprint B)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockCliEnv(page);
   });
 
   test('order(...) statement compiles and submits via POST /api/orders/ticket', async ({ page }) => {
@@ -178,6 +195,8 @@ test.describe('Automation Console tab — full statement scope (Sprint B)', () =
 test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockOrderModalEnv(page);
+    await mockGrammarCatalog(page);
   });
 
   test('order(...) statement submits (PAPER) via the same /api/orders/ticket path', async ({ page }) => {
@@ -356,6 +375,8 @@ test.describe('Orders CLI tab — order-only scope (Sprint B)', () => {
 test.describe('SymbolPanel order-ticket modal — restored CLI tab (Sprint B)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockOrderModalEnv(page);
+    await mockGrammarCatalog(page);
   });
 
   test('order(...) statement submits inside the modal context', async ({ page }) => {
@@ -445,6 +466,7 @@ test.describe('SymbolPanel order-ticket modal — restored CLI tab (Sprint B)', 
 test.describe('/console redirect (Sprint B — Console retirement)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockCliEnv(page);
   });
 
   test('old /console bookmark redirects to the Automation Console tab, not a 404', async ({ page }) => {
