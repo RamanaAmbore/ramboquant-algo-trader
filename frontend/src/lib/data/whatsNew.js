@@ -15,7 +15,7 @@ export const WHATS_NEW = [
   {
     date: '2026-12-16',
     title: 'Model P&L lifecycle rework',
-    body: 'Model Day P&L is now actual plus the open-quantity model correction, and handles futures, flat, flip, partial-close and reopen. NavStrip, the breakdown, Pulse, Legs and Payoff aggregate it per lifecycle and mark gaps instead of hiding them.',
+    body: 'Model Day P&L is now actual plus the open-quantity model correction, and handles futures, flat, flip, partial-close and reopen. NavStrip, the breakdown, Market Pulse, Legs and Payoff aggregate it per lifecycle and mark gaps instead of hiding them.',
     ref: '0ccc5ae85',
   },
   {

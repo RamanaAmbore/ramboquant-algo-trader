@@ -93,19 +93,19 @@
       link: { href: '/admin/execution', label: 'Open Execution' },
     },
     {
-      title: 'Pulse, NavStrip and closed-hours snapshots',
+      title: 'Market Pulse, NavStrip and closed-hours snapshots',
       tag: 'Live book',
       short: 'Live book',
       color: 'var(--c-long)',
-      body: 'Pulse shows the whole book on two side-by-side grids: watchlists and movers on the left, positions and holdings on the right, with directional tints, a Day P&L mini-bar and a TOTAL row. The header NavStrip carries P&L, Margin, Cash and Holdings as compact slash-joined pills that stay consistent with every other page.',
+      body: 'Market Pulse shows the whole book on two side-by-side grids: watchlists and movers on the left, positions and holdings on the right, with directional tints, a Day P&L mini-bar and a TOTAL row. The header NavStrip carries P&L, Margin, Cash and Holdings as compact slash-joined pills that stay consistent with every other page.',
       bullets: [
-        'One shared symbol store arbitrates each price, day change and previous close, so the same number reads the same on Pulse, Dashboard, Derivatives and the order ticket',
+        'One shared symbol store arbitrates each price, day change and previous close, so the same number reads the same on Market Pulse, Dashboard, Derivatives and the order ticket',
         'Day P&L is measured against the prior session settlement price; sold holdings move to positions so nothing is counted twice',
         'Market P&L and Model P&L (a frozen-vol Greeks reprice) sit side by side; Expiry P&L is computed on the Derivatives TOTAL basis',
         'Outside market hours the broker is not called: every surface shows the last in-session snapshot with its own captured-at stamp, never blanks',
         'Currency selector (₹, $, £, €, AED) converts money columns only, and a country selector filters accounts and exchanges; both are display choices',
       ],
-      link: { href: '/pulse', label: 'Open Pulse' },
+      link: { href: '/pulse', label: 'Open Market Pulse' },
     },
     {
       title: 'Dashboard, NAV and performance',

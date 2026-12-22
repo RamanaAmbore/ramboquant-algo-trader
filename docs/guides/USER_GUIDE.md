@@ -186,9 +186,9 @@ You have NIFTY options and CRUDEOIL futures in your portfolio.
 - **CRUDEOIL futures panel:** shows live MCX tick — CRUDEOIL has been trading since 09:00. Day P&L updates in real time.
 - No "stale data" warning for CRUDEOIL — the platform knows MCX is open on NSE holidays.
 
-## Pulse — live positions and holdings at a glance
+## Market Pulse — live positions and holdings at a glance
 
-The **Pulse** page (also called **MarketPulse** elsewhere) is your live monitor for
+The **Market Pulse** page (route `/pulse`) is your live monitor for
 positions, holdings, and market moves. It displays two linked grids: positions (left,
 amber header) and holdings (right, cyan header). Each row updates every second with live
 LTP from the market.
@@ -695,8 +695,8 @@ An estimate never stops an order. Only the broker's own verdict at placement can
 
 ### The currency and country selectors (top navbar)
 
-- **Currency** — a small dropdown showing the current symbol (₹ by default; $, £, € and AED are also offered). Switching it converts the money columns on the NavStrip pills, the Pulse positions and holdings grids and the Performance page at the day's exchange rate. It is a display choice only: orders, alerts and anything the server writes into a message stay in rupees, and volume, open interest and percentages never change. If the rate is unavailable, the rupee figure is shown with a `*`.
-- **Country** — the compact two-letter selector (default IN) on order entry, Pulse, Performance, Derivatives and other pages filters what you see to that country's accounts and exchanges. It is a view filter only: the NavStrip and NAV card totals still include every account.
+- **Currency** — a small dropdown showing the current symbol (₹ by default; $, £, € and AED are also offered). Switching it converts the money columns on the NavStrip pills, the Market Pulse positions and holdings grids and the Performance page at the day's exchange rate. It is a display choice only: orders, alerts and anything the server writes into a message stay in rupees, and volume, open interest and percentages never change. If the rate is unavailable, the rupee figure is shown with a `*`.
+- **Country** — the compact two-letter selector (default IN) on order entry, Market Pulse, Performance, Derivatives and other pages filters what you see to that country's accounts and exchanges. It is a view filter only: the NavStrip and NAV card totals still include every account.
 
 ---
 
@@ -973,7 +973,7 @@ The next NAV snapshot (16:00 IST, or the operator's manual recompute) will refle
 
 The algo navbar reads left-to-right by daily-operator frequency, not alphabetic. Three inline groups + two dropdowns:
 
-- **Monitor** (always visible): Tour · Pulse · Dashboard · **Orders** · Derivatives · Charts · Automation · Strategies · NAV. Sequence tracks the trader's workflow — Pulse + Dashboard for the always-open watch surfaces, then Orders for active trading, then the analysis tier (Derivatives + Charts), then operator-frequency-lower surfaces (Automation rule review, Strategies attribution, NAV for LP / fund views).
+- **Monitor** (always visible): Tour · Market Pulse · Dashboard · **Orders** · Derivatives · Charts · Automation · Strategies · NAV. Sequence tracks the trader's workflow — Market Pulse + Dashboard for the always-open watch surfaces, then Orders for active trading, then the analysis tier (Derivatives + Charts), then operator-frequency-lower surfaces (Automation rule review, Strategies attribution, NAV for LP / fund views).
 - **Explore** (always visible): Sandbox — scenario + replay surface for trying ideas without touching real money. The page itself is `/admin/execution` (the URL didn't change — only the navbar label is "Sandbox" now; older bookmarks still work).
 - **Build** (dropdown): Console · Research · Tokens. Surfaces you reach to extend the platform (custom commands, LLM threads, the agent DSL grammar editor).
 - **Config** (dropdown): Brokers · Settings · Users · Statements · History · Audit · Health. Admin-side surfaces ordered by edit frequency — Brokers most-touched, Health glance-only.
@@ -1022,7 +1022,7 @@ Net effect: a LIVE placement is roughly half the latency it used to be; PAPER is
 
 When you place an order and the broker fills it, you want the whole platform to catch up at once — the order book showing the new status, the positions grid showing the new qty, the snapshot grid recomputing its per-underlying totals, the payoff curve and Greeks recomputing for the new leg, the dashboard hero card refreshing P&L, the performance page reconciling holdings and positions. Pre-July 2026 this was an embarrassing **two-step refresh**: the qty cell would patch immediately, but the aggregations downstream waited for the next 5–15 second poll cycle. Net effect: a basket-order fill produced a flickery, "settling" UI that looked like it had a bug.
 
-The fix is a single coordinated **book_changed** event the backend now fires on every terminal postback (COMPLETE, CANCELLED, REJECTED, EXPIRED). Every algo page that displays position-derived data — Pulse, Dashboard, Derivatives, Orders, Performance — listens for this event and refetches its primary data feed in lockstep. A 200ms debounce coalesces basket-order bursts so 4 leg fills produce one refresh, not four.
+The fix is a single coordinated **book_changed** event the backend now fires on every terminal postback (COMPLETE, CANCELLED, REJECTED, EXPIRED). Every algo page that displays position-derived data — Market Pulse, Dashboard, Derivatives, Orders, Performance — listens for this event and refetches its primary data feed in lockstep. A 200ms debounce coalesces basket-order bursts so 4 leg fills produce one refresh, not four.
 
 You don't have to do anything to opt into this. As long as the operator's browser tab is open to any algo page, the WebSocket connection is live and a fill propagates everywhere within roughly a second. If a page ever feels stale, hit the page-header Refresh button — that fires every loader the page owns regardless of the bus state.
 

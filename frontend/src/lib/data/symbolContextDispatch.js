@@ -50,11 +50,11 @@ export async function dispatchSharedContextAction(action, symbol, exchange) {
       // docblock. Toasted here (unlike MarketPulse's own silent version)
       // because this surface shows no visual feedback otherwise.
       detachSymbol(symbol);
-      toast.success('Detached from Pulse group');
+      toast.success('Detached from Market Pulse group');
       return;
     case 'reattach':
       reattachSymbol(symbol);
-      toast.success('Re-attached to Pulse group');
+      toast.success('Re-attached to Market Pulse group');
       return;
     case 'add-watchlist': {
       const r = await addSymbolToDefaultWatchlist(symbol, exchange || '');

@@ -323,16 +323,16 @@ ended). Sim and replay sessions also keep their start parameters.
 - To replay a past sim or replay session, use the replay start control on `/admin/execution`
   (the control that starts a new run from that session's stored parameters). Paper and shadow sessions have nothing stored to replay.
 
-### The Pulse "non-live" banner
+### The Market Pulse "non-live" banner
 
-When a paper or sim session is active on dev, the **Pulse** grid shows that session's synthetic
-book, not the broker book. A banner at the top of Pulse (`pulse-non-live-banner`) names the mode.
-If you see that banner, the Pulse positions are simulated: do not read them as your real positions.
+When a paper or sim session is active on dev, the **Market Pulse** grid shows that session's synthetic
+book, not the broker book. A banner at the top of Market Pulse (`pulse-non-live-banner`) names the mode.
+If you see that banner, the Market Pulse positions are simulated: do not read them as your real positions.
 
 **Known gap (not fixed).** The same synthetic book also reaches the other position views while a
 dev session runs: the navbar PositionStrip, the derivatives page and Performance. **Those views
 show no banner.** Treat any position or P&L figure on those pages as simulated while a paper or sim
-session is active on dev, and check the Pulse banner or the Sessions list first.
+session is active on dev, and check the Market Pulse banner or the Sessions list first.
 
 ---
 
@@ -1097,7 +1097,7 @@ window with it. Two changes apply from 2026-10-28, and neither needs any configu
 | What you will notice | What has not changed |
 |---|---|
 | Fewer broker calls and log lines overnight | The 05:35 IST market-status report still fires |
-| The ticker health badge shows idle from the MCX close | Pulse, Derivatives and order books show the frozen last-known-good snapshot all night |
+| The ticker health badge shows idle from the MCX close | Market Pulse, Derivatives and order books show the frozen last-known-good snapshot all night |
 | Live ticks resume after 08:00 IST without a manual restart | No new settings in `/admin/settings` |
 
 A trading day where the ticker has not yet connected is never shown as idle. If the badge shows
@@ -1761,7 +1761,7 @@ Pages grouped + ordered by daily-operator frequency. Two inline + two dropdown g
 
 | Group | Items | Visibility |
 |---|---|---|
-| `monitor` (inline) | Tour · Pulse · Dashboard · Orders · Derivatives · Charts · Automation · Strategies · NAV | Always visible |
+| `monitor` (inline) | Tour · Market Pulse · Dashboard · Orders · Derivatives · Charts · Automation · Strategies · NAV | Always visible |
 | `explore` (inline) | Sandbox (URL `/admin/execution`) | Always visible |
 | `build` (dropdown) | Console · Research · Tokens | Click trigger to expand |
 | `config` (dropdown, admin) | Brokers · Settings · Users · Statements · History · Audit · Health | `adminOnly: true` |
@@ -1863,7 +1863,7 @@ postback received
       broadcast({event: "position_filled", qty: signed_delta, ...})
 ```
 
-`position_filled` is preserved — it carries the signed-qty delta for the per-cell optimistic patch on Pulse + Performance. `book_changed` is the new coordinated coverage that ALSO catches cancel / reject paths.
+`position_filled` is preserved — it carries the signed-qty delta for the per-cell optimistic patch on Market Pulse + Performance. `book_changed` is the new coordinated coverage that ALSO catches cancel / reject paths.
 
 **Frontend subscriber** ([$lib/data/bookChanged.js](frontend/src/lib/data/bookChanged.js)):
 

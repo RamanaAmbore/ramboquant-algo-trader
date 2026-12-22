@@ -130,7 +130,7 @@
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
 
   let {
-    title              = 'Pulse',
+    title              = 'Market Pulse',
     enableWatchlists   = true,
     enableMovers       = true, // gate the Movers source pill + 30s mover poll
     enablePinned       = true, // gate the Pinned source pill (indices + commodities + USDINR)

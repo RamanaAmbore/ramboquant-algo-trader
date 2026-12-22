@@ -29,11 +29,11 @@
   }
 </script>
 
-<svelte:head><title>Pulse | RamboQuant Analytics</title></svelte:head>
+<svelte:head><title>Market Pulse | RamboQuant Analytics</title></svelte:head>
 
 <div class="page-header">
   <span class="algo-title-group">
-    <h1 class="page-title-chip">Pulse</h1>
+    <h1 class="page-title-chip">Market Pulse</h1>
   </span>
   <AlgoTimestamp />
   <span class="ml-auto"></span>
@@ -51,6 +51,6 @@
      Per-account summary tables (Account | Day P&L | Day % | P&L | P&L %)
      live on /dashboard. /pulse stays focused on the per-symbol
      unified grid + per-card TOTAL pinned at the bottom. -->
-<MarketPulse bind:this={pulseRef} title="Pulse" flat={true} accountPicker={true} />
+<MarketPulse bind:this={pulseRef} title="Market Pulse" flat={true} accountPicker={true} />
 
 

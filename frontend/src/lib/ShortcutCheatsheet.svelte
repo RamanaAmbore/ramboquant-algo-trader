@@ -35,7 +35,7 @@
   // Four grouped sections keep the cheat-sheet scannable.
   // Nav uses Bloomberg `g` + letter pattern (800 ms window).
   const NAV = [
-    { key: 'g p', label: 'Pulse' },
+    { key: 'g p', label: 'Market Pulse' },
     { key: 'g d', label: 'Dashboard' },
     { key: 'g o', label: 'Orders' },
     { key: 'g e', label: 'Derivatives' },
@@ -43,7 +43,7 @@
     { key: 'g v', label: 'Performance' },
     { key: 'g a', label: 'Automation' },
     { key: 'g h', label: 'History' },
-    { key: 'g m', label: 'Pulse — movers' },
+    { key: 'g m', label: 'Market Pulse — movers' },
   ];
   const ACTIONS = [
     { key: 't',        label: 'Order ticket' },

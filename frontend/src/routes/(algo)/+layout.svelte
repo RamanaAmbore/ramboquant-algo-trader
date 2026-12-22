@@ -367,7 +367,7 @@
     //   Derivatives → Charts (analysis surfaces, reached from Orders)
     //   Automation (rule review, lower frequency than active trading)
     //   Strategies → NAV (attribution + LP / fund views, weekly)
-    { href: '/pulse',            label: 'Pulse',     group: 'monitor' },
+    { href: '/pulse',            label: 'Market Pulse', group: 'monitor' },
     { href: '/dashboard',        label: 'Dashboard', group: 'monitor' },
     { href: '/orders',           label: 'Orders',    group: 'monitor' },
     // 2026-10 (Phase 2 Sprint B) — /console retired as a standalone

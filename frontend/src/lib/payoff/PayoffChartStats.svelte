@@ -140,7 +140,7 @@
             onclick={() => { _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl; }}
             onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.dayModelPnl = !_psHintOpen.dayModelPnl)}>Day Mdl P&amp;L
         <InfoHint popup hideButton id="ps-hint-day-model-pnl" anchor={_psHintAnchor.dayModelPnl} bind:open={_psHintOpen.dayModelPnl}
-          panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Model P&amp;L row further down." />
+          panel title="Day Mdl P&amp;L" text="Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Market Pulse Positions &quot;Model P&amp;L&quot; column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this row never does). Hidden when no enabled leg has one. Distinct from the Model P&amp;L row further down." />
       </span>
       <span class={'ps-v ' + (modelDayPnl >= 0 ? 'ps-pos' : 'ps-neg')}>
         {fmtMoney(modelDayPnl)}

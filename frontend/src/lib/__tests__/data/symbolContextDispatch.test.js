@@ -104,13 +104,13 @@ describe('dispatchSharedContextAction — detach / reattach', () => {
   it('detaches the symbol and toasts success', async () => {
     await dispatchSharedContextAction('detach', 'NIFTY25APR22000CE');
     expect(detachSymbol).toHaveBeenCalledWith('NIFTY25APR22000CE');
-    expect(toastSuccess).toHaveBeenCalledWith('Detached from Pulse group');
+    expect(toastSuccess).toHaveBeenCalledWith('Detached from Market Pulse group');
   });
 
   it('reattaches the symbol and toasts success', async () => {
     await dispatchSharedContextAction('reattach', 'NIFTY25APR22000CE');
     expect(reattachSymbol).toHaveBeenCalledWith('NIFTY25APR22000CE');
-    expect(toastSuccess).toHaveBeenCalledWith('Re-attached to Pulse group');
+    expect(toastSuccess).toHaveBeenCalledWith('Re-attached to Market Pulse group');
   });
 });
 
