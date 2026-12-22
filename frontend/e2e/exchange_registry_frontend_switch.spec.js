@@ -44,7 +44,6 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
 
 const SYMBOL_PANEL_PATH = path.resolve(DIR, '../src/lib/SymbolPanel.svelte');
@@ -81,7 +80,7 @@ test.describe('SymbolPanel.svelte — exchange filter sourced from exchanges.jso
   });
 
   test('live: exchange filter dropdown shows "All" plus all 8 registered exchanges', async ({ page }) => {
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto(`/orders`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     const trigger = page.locator('.oes-exch-filter .rbq-select-trigger').first();
     await expect(trigger).toBeVisible({ timeout: 15_000 });
     await trigger.click();
@@ -215,7 +214,7 @@ test.describe('OrderKnobsRow.svelte — dead exchange props removed', () => {
     // Pre-resolve the real near-month NIFTY future through the URL (the /orders
     // supported prefill) instead of the typeahead, which depends on the cold
     // instrument master; the cleanup under test is the knobs row, not search.
-    await page.goto(`${BASE}/orders?symbol=${NIFTY_SYM}&exchange=NFO`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto(`/orders?symbol=${NIFTY_SYM}&exchange=NFO`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
     const ticketTab = page.locator('[role="tab"]').filter({ hasText: /ticket/i }).first();
     await page.locator('.bucket-card-entry').first().waitFor({ state: 'visible', timeout: 45_000 });
     if (await ticketTab.isVisible({ timeout: 1_500 }).catch(() => false)) await ticketTab.click();

@@ -8,16 +8,14 @@
  * PerformancePage, the derivatives Legs grid, and /orders.
  *
  * Two kinds of coverage:
- *  A. Real-browser checks against MarketPulse (/pulse) — the one host
- *     with existing login + grid fixtures. Right-clicks whatever row
- *     actually renders (dev DB data varies), so assertions are scoped to
- *     what's deterministic regardless of which symbols happen to be in
- *     the account: Copy symbol + Open in Options always render for a
+ *  A. Real-browser checks against MarketPulse (/pulse) on the mocked pulse
+ *     book. Right-clicks the first row, so assertions are scoped to what is
+ *     deterministic for any row: Copy symbol + Open in Options always render for a
  *     non-draft row; exactly one of Add/Remove-watchlist always renders
  *     once membership resolves. A second test specifically targets an
  *     option/future-looking row (symbol ending CE/PE/FUT) to also assert
- *     the Detach/Re-attach item — skipped gracefully if no such row
- *     renders within the wait (dev data may hold none).
+ *     the Detach/Re-attach item. The mocked book holds F&O rows, so the
+ *     check always runs.
  *  B. Source-level structural checks (same convention already used by
  *     null_guard_scheduler.spec.js's "reuse" test and
  *     card_chrome_radius_consistency.spec.js) confirming OrderBook,
@@ -32,9 +30,14 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { resolve } from 'path';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
+/** Mocked pulse book (PULSE_BOOK: equity and F&O rows) behind the dead proxy.
+ *  mockPulseEnv registers last so its positions book wins over the chart env's default. */
 async function gotoPulse(page) {
+  await mockChartPageEnv(page);
+  await mockPulseEnv(page);
   await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 }
 
@@ -49,13 +52,11 @@ function _read(relPath) {
 
 test.describe('MarketPulse context menu — universal extras (real browser)', () => {
   test('any real row: Copy symbol + Open in Options always render; watchlist resolves to exactly one state', async ({ page }) => {
-    await loginAsAdmin(page);
     await gotoPulse(page);
 
     // First non-TOTAL symbol cell to render, from any bucket.
     const cell = page.locator('.ag-cell[col-id="tradingsymbol"]').first();
-    await cell.waitFor({ state: 'visible', timeout: 60_000 }).catch(() => {});
-    test.skip(!(await cell.isVisible().catch(() => false)), 'No MarketPulse row rendered within the wait — dev data unavailable.');
+    await expect(cell, 'a MarketPulse row renders from the mocked book').toBeVisible({ timeout: 30_000 });
 
     await cell.click({ button: 'right' });
     const menu = page.locator('.scm-menu');
@@ -70,14 +71,13 @@ test.describe('MarketPulse context menu — universal extras (real browser)', ()
   });
 
   test('an option/future row additionally shows Detach from group', async ({ page }) => {
-    await loginAsAdmin(page);
     await gotoPulse(page);
 
+    // The mocked book holds F&O rows (NIFTY26DEC25000CE, NIFTY26DECFUT, ...).
     const foCell = page.locator('.ag-cell[col-id="tradingsymbol"]')
-      .filter({ hasText: /(CE|PE|FUT)$/ })
+      .filter({ hasText: /-(CE|PE|FUT)/ })  // rendered F&O labels: NIFTY-30DEC26-25000-CEP, NIFTY-30DEC26-FUTP
       .first();
-    const rendered = await foCell.waitFor({ state: 'visible', timeout: 30_000 }).then(() => true, () => false);
-    test.skip(!rendered, 'No option/future row rendered within the wait — dev account holds no F&O position.');
+    await expect(foCell, 'an option/future row renders from the mocked book').toBeVisible({ timeout: 30_000 });
 
     await foCell.click({ button: 'right' });
     const menu = page.locator('.scm-menu');

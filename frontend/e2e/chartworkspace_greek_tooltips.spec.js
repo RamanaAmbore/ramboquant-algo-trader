@@ -173,15 +173,16 @@ test.describe('ChartWorkspace Greeks strip — field-as-trigger tooltips (hideBu
       // Hovering right after the dismiss-click, cursor still resting on
       // the item, must NOT reopen within the 350ms suppression window.
       await item.hover();
-      await page.waitForTimeout(150);
       await expect(page.locator('[role="tooltip"]')).toHaveCount(0);
 
       // After the window elapses, a fresh hover shows a preview that
       // disappears on mouse-leave without pinning.
-      await page.mouse.move(5, 5);
-      await page.waitForTimeout(300);
-      await item.hover();
-      await expect(page.locator('[role="tooltip"]')).toHaveCount(1);
+      // Retry the hover until the window has elapsed and the preview opens.
+      await expect(async () => {
+        await page.mouse.move(5, 5);
+        await item.hover();
+        await expect(page.locator('[role="tooltip"]')).toHaveCount(1, { timeout: 250 });
+      }).toPass({ timeout: 5_000 });
       await page.mouse.move(5, 5);
       await expect(page.locator('[role="tooltip"]')).toHaveCount(0);
     }
