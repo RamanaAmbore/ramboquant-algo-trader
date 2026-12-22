@@ -41,8 +41,8 @@ test.setTimeout(90_000);
  *  specs) and return the modal locator. */
 async function openTicketModal(page) {
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1_500);
   const orderBtn = page.locator('button.pha-order').first();
+  await expect(orderBtn).toBeVisible({ timeout: 15_000 });
   if (await orderBtn.count() === 0) return null;
   await orderBtn.click({ force: true });
   const modal = page.locator('.oes-modal').first();
@@ -162,9 +162,9 @@ test.describe('Ticket-tab side selection — end to end via SideToggle', () => {
       if (await anyRow.count() > 0) await anyRow.click();
       else await page.keyboard.press('Enter').catch(() => {});
     }
-    await page.waitForTimeout(600);
 
     const sellPill = page.locator('button.ot-side-sell').first();
+    await expect(sellPill).toBeVisible({ timeout: 15_000 });
     await expect(sellPill).toBeVisible({ timeout: 5_000 });
     expect(!(await sellPill.isEnabled().catch(() => false)), 'SideToggle still disabled — symbol did not resolve').toBe(false);
     await sellPill.click();
@@ -177,14 +177,10 @@ test.describe('Ticket-tab side selection — end to end via SideToggle', () => {
     // guard with "Limit price required", masking the actual side-
     // selection behaviour this test verifies.
     const priceInput = page.locator('.ot-price-cell .ot-input').first();
-    if (await priceInput.count() > 0) {
-      await expect(async () => {
-        const v = await priceInput.inputValue();
-        expect(v.trim().length).toBeGreaterThan(0);
-      }).toPass({ timeout: 8_000 });
-    } else {
-      await page.waitForTimeout(1_000);
-    }
+    await expect(async () => {
+      const v = await priceInput.inputValue();
+      expect(v.trim().length, 'limit price must auto-fill').toBeGreaterThan(0);
+    }).toPass({ timeout: 8_000 });
 
     // Footer preview label mirrors the pick (onSideChange wiring) —
     // confirms the whole onSideChange → _modalSide → side-prop chain.
@@ -198,9 +194,8 @@ test.describe('Ticket-tab side selection — end to end via SideToggle', () => {
     await expect(submitBtn).toBeVisible({ timeout: 5_000 });
     expect(!(await submitBtn.isEnabled().catch(() => false)), 'submit button not enabled — ticket form incomplete').toBe(false);
     await submitBtn.click();
-    await page.waitForTimeout(1_500);
 
-    expect(postedBody, 'no POST to /api/orders/ticket fired').not.toBeNull();
+    await expect.poll(() => postedBody, { message: 'no POST to /api/orders/ticket fired' }).not.toBeNull();
     expect(postedBody?.side, 'posted side mismatch').toBe('SELL');
   });
 });
@@ -227,7 +222,6 @@ test.describe('OptionChainTab — CE/PE buttons still fire after chrome softenin
     } else {
       await page.keyboard.press('Enter').catch(() => {});
     }
-    await page.waitForTimeout(600);
 
     // Scoped to the modal's own tab strip (.oes-tabs) — a bare
     // `[role="tab"]` matches page-wide, including unrelated Dashboard
@@ -236,8 +230,7 @@ test.describe('OptionChainTab — CE/PE buttons still fire after chrome softenin
     // (badge-slot layout) — anchor the regex loosely so it doesn't
     // accidentally match "Chart" via a bare substring test either.
     const chainTab = page.locator('.oes-modal .oes-tabs [role="tab"]').filter({ hasText: /^Chain\s*$/i }).first();
-    expect(await chainTab.count() === 0, 'no Chain tab rendered in this ticket layout').toBe(false);
-    expect(await chainTab.isDisabled().catch(() => false), 'Chain tab disabled — no F&O for this underlying').toBe(false);
+    await expect(chainTab, 'Chain tab must render and enable once the underlying resolves').toBeEnabled({ timeout: 15_000 });
     await chainTab.click();
 
     const buyBtn = page.locator('button.chain-btn.chain-btn-buy').first();
