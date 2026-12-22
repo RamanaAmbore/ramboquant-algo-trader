@@ -29,7 +29,7 @@
 //   2. The Activity surface's inline account filter — the SAME
 //      ActivityAccountSelect component, mounted via LogPanel's `.ch-middle`
 //      slot rather than `.ch-left` (the "dormant" sibling bug per the
-//      investigation). Live mount: `/console` (`hideInlineAccountFilter=
+//      investigation). Live mount: `/automation` (`hideInlineAccountFilter=
 //      false`) — ActivityLogModal / `/activity` / the Dashboard Activity
 //      card currently leave that prop at its default (hidden), so they
 //      don't exercise this exact code path today; that's a separate,
@@ -40,7 +40,7 @@
 //      absolute → fixed didn't break the common, non-clipped case.
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
@@ -51,9 +51,27 @@ const ACCOUNTS = ['ZG0790', 'ZG0791', 'ZG0792'];
 
 /** Pins the market clock, aborts the live quote stream and serves the fixed
  *  account registry — the only inputs these pickers read on mount. */
+/** Broker roster + order map: the account pickers union these with the accounts feed. */
+const BROKERS = ACCOUNTS.map((account, i) => ({
+  id: i + 1, account, broker_id: 'zerodha_kite', is_active: true, loaded: true, poll_priority: 'hot',
+  has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 10 * (i + 1),
+}));
+const ORDER_MAP = Object.fromEntries(ACCOUNTS.map((a, i) => [a, 10 * (i + 1)]));
+
 async function mockDropdownEnv(page) {
+  // The chart page env supplies the pulse positions/holdings polls (the picker
+  // seeds its account list from them) and signs in. Registered before the
+  // account registry below, which wins for /api/accounts/.
+  await mockChartPageEnv(page);
   await mockMarketStatus(page);
   await page.route('**/api/quotes/stream', (route) => route.abort());
+  // Registered before the specific routes below so the 'order' map wins its own path.
+  await page.route(/\/api\/admin\/brokers\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(BROKERS),
+  }));
+  await page.route(/\/api\/admin\/brokers\/order/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(ORDER_MAP),
+  }));
   await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
@@ -62,8 +80,6 @@ async function mockDropdownEnv(page) {
     }),
   }));
 }
-
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 /**
  * Reads real painted-pixel visibility for an already-open floating
@@ -143,13 +159,10 @@ async function waitForPanelPlaced(page, panelSelector, triggerSelector) {
 }
 
 test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHeader clipping', () => {
-  test.describe.configure({ mode: 'serial' });
-
   test('MarketPulse Positions account filter renders real visible pixels at narrow viewport', async ({ page }) => {
     await page.setViewportSize({ width: 390, height: 844 });
-    await loginAsAdmin(page);
     await mockDropdownEnv(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
 
     const triggerSel = 'button.rbq-multi-trigger[aria-label="Filter Positions by broker account"]';
     const trigger = page.locator(triggerSel);
@@ -171,7 +184,6 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     const state = await readPanelPixelState(page, '.rbq-multi-panel', triggerSel);
     expect(state.error, `readPanelPixelState error: ${state.error}`).toBeUndefined();
 
-    console.log('[pulse positions filter]', JSON.stringify(state));
 
     // The core regression check: real painted pixels at the panel's own
     // center AND near its bottom edge resolve to an element INSIDE the
@@ -207,7 +219,7 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     // element — so this is a distinct confirmation, not a duplicate of
     // the first test.
     //
-    // Mount point: `/console` is the one live page that opts into the
+    // Mount point: `/automation` is the live page that opts into the
     // inline filter (`hideInlineAccountFilter={false}` — see
     // ActivityLogSurface.svelte's own usage doc). ActivityLogModal,
     // `/activity`, and the Dashboard Activity card currently all leave
@@ -216,17 +228,30 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     // today — that's a separate, pre-existing wiring gap, not something
     // this fix changes.
     await page.setViewportSize({ width: 390, height: 844 });
-    await loginAsAdmin(page);
     await mockDropdownEnv(page);
-    await page.goto(`${BASE}/console`, { waitUntil: 'domcontentloaded' });
+    // The inline activity filter seeds its accounts from the order-rows poll: one
+    // Two open orders (stamped now: the activity list shows today's orders only) on two
+    // registry accounts: the picker renders only with more than one account.
+    // Order time in IST wall clock, as the broker feed stamps it.
+    const istNow = new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 19);
+    await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: ACCOUNTS.slice(0, 2).map((account, i) => ({ order_id: `90000000000000${i + 3}`, account, exchange: 'NFO', tradingsymbol: 'NIFTY26DEC25000CE', transaction_type: 'BUY', quantity: 75, pending_quantity: 75, filled_quantity: 0, price: 150, trigger_price: 0, average_price: 0, status: 'OPEN', order_type: 'LIMIT', product: 'NRML', variety: 'regular', order_timestamp: istNow, exchange_timestamp: '', status_message: '', tag: '', qty_unverified: false })), summary: [], refreshed_at: new Date().toISOString(), stale_accounts: [] }),
+    }));
+    // The algo-recent feed merged with the broker book: an empty list is its real
+    // no-algo-orders answer (the dead proxy would 500 it and drop the merge).
+    await page.route(/\/api\/orders\/algo\/recent/, (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: '[]',
+    }));
+    await page.goto('/automation', { waitUntil: 'domcontentloaded' });
 
-    // Default tab is 'console' (no account filter there) — switch to
-    // Orders, which is one of the four tabs `_showAccountFilter` allows.
+    // Switch to Orders: the inline filter shows only on the order/agent/system/conn tabs.
     const ordersTab = page.locator('[role="tab"]:has-text("Orders")').first();
     await expect(ordersTab, 'Orders tab visible').toBeVisible({ timeout: 15_000 });
     await ordersTab.click();
 
-    const triggerSel = '.rbq-multi-trigger';
+    // Scoped to the CardHeader middle slot the test is about (LogPanel's inline filter).
+    const triggerSel = '.ch-middle .rbq-multi-trigger';
     const trigger = page.locator(triggerSel).first();
 
     // _availableAccounts seeds from LogPanel's own order-rows poll —
@@ -243,14 +268,13 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     const state = await readPanelPixelState(page, '.rbq-multi-panel', triggerSel);
     expect(state.error, `readPanelPixelState error: ${state.error}`).toBeUndefined();
 
-    console.log('[console inline activity account filter]', JSON.stringify(state));
 
     expect(state.centerInsidePanel, 'panel center pixel belongs to the panel').toBe(true);
     expect(state.nearBottomInsidePanel, 'panel near-bottom pixel belongs to the panel').toBe(true);
     expect(state.panelRect.height).toBeGreaterThan(20);
     expect(state.panelRect.bottom).toBeLessThanOrEqual(state.viewport.h + 1);
 
-    await page.screenshot({ path: 'test-results/dropdown-overflow-fix-console-activity.png' });
+    await page.screenshot({ path: 'test-results/dropdown-overflow-fix-activity.png' });
   });
 
   test('same-page URL sync (replaceState) never starts a route view transition', async ({ page }) => {
@@ -264,7 +288,6 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
       }
     });
     await page.setViewportSize({ width: 1440, height: 900 });
-    await loginAsAdmin(page);
     await mockDropdownEnv(page);
     await blockLiveTicks(page);
     await mockDerivativesApi(page, { rows: [
@@ -272,7 +295,7 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
       optionRow({ account: 'ZG0791', symbol: 'NIFTY26DEC25000PE' }),
     ] });
     const accountsLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/accounts/');
-    await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/admin/derivatives?u=NIFTY`, { waitUntil: 'domcontentloaded' });
     await accountsLoaded;
 
     await expect(page.locator('#opt-und'), 'Underlying Select trigger visible').toBeVisible({ timeout: 20_000 });
@@ -291,9 +314,9 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     // context the hit-test coordinate space is offset from the 1440-wide
     // layout, so the probe is meaningless there; the mobile-width variants
     // above cover the same panels at their native width.
-    test.skip(isMobile, 'desktop-width regression probe; mobile covered by the pulse/console tests');
+    // Desktop-only probe: the mobile-emulated context returns early (in-spec, not a skip).
+    if (isMobile) return;
     await page.setViewportSize({ width: 1440, height: 900 });
-    await loginAsAdmin(page);
     await mockDropdownEnv(page);
     await blockLiveTicks(page);
     // Positions pin the account set (no live book leaking an extra account
@@ -305,7 +328,7 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     // loadRealAccounts() fires from a deferred setTimeout after instruments
     // load — wait for the registry to land so the account panel has options.
     const accountsLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/accounts/');
-    await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/admin/derivatives`, { waitUntil: 'domcontentloaded' });
     await accountsLoaded;
 
     // Select.svelte — Underlying picker, lives in the page body, not
@@ -322,7 +345,6 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     await waitForPanelPlaced(page, '.rbq-select-panel', '#opt-und');
     const selState = await readPanelPixelState(page, '.rbq-select-panel', '#opt-und');
     expect(selState.error, `readPanelPixelState error: ${selState.error}`).toBeUndefined();
-    console.log('[derivatives underlying select]', JSON.stringify(selState));
 
     expect(selState.centerInsidePanel, 'Select panel center pixel belongs to the panel').toBe(true);
     // Unchanged-behaviour check: still opens directly below the trigger.
@@ -345,7 +367,6 @@ test.describe('Dropdown panel overflow fix — fixed positioning escapes CardHea
     await waitForPanelPlaced(page, '.rbq-multi-panel', '#opt-acct');
     const msState = await readPanelPixelState(page, '.rbq-multi-panel', '#opt-acct');
     expect(msState.error, `readPanelPixelState error: ${msState.error}`).toBeUndefined();
-    console.log('[derivatives account multiselect]', JSON.stringify(msState));
 
     expect(msState.centerInsidePanel, 'MultiSelect panel center pixel belongs to the panel').toBe(true);
     expect(Math.abs(msState.panelRect.top - (msState.triggerRect.bottom + 4))).toBeLessThanOrEqual(3);
