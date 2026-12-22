@@ -19,52 +19,24 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 test.setTimeout(90_000);
 
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
-async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429) throw new Error(`auth: ${resp.status()}`);
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.goto('/');
-  await page.evaluate((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
-}
-
 /**
- * Navigate to /dashboard and wait for a .fs-btn to become visible.
- * Cards load after API calls, so we wait up to 25 s rather than using
- * domcontentloaded + a fixed timeout (which fires before Svelte renders cards).
- * Returns the located fs-btn, or skips the calling test.
+ * Sign in through the cached fixture and mock the book/derivatives APIs. The
+ * fullscreen controls are exercised on /pulse, where MarketPulse mounts
+ * FullscreenButton (the dashboard's Portfolio card sets hideFullscreen by design).
  */
-async function navDashboard(page) {
-  await page.goto('/dashboard');
-  await page.waitForLoadState('domcontentloaded');
+async function openPulse(page) {
+  await mockPulseEnv(page);
+  await mockDerivativesApi(page);
+  await loginAsAdmin(page);
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   const fsBtn = page.locator('.fs-btn').first();
-  try {
-    await expect(fsBtn).toBeVisible({ timeout: 25_000 });
-  } catch {
-    test.skip(true, 'no .fs-btn visible on /dashboard after 25s — cards may not have loaded');
-  }
+  await expect(fsBtn, 'a fullscreen button must render on /pulse').toBeVisible({ timeout: 25_000 });
   return fsBtn;
 }
 
@@ -72,14 +44,13 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
 
   test.afterEach(async ({ page }) => {
     // Press Escape to clean up any open fullscreen modal.
-    try { await page.keyboard.press('Escape'); } catch { /* ignore */ }
+    await page.keyboard.press('Escape').catch(() => {});
   });
 
   // ── 1. Card header button opens modal ────────────────────────────────────
   test('card_header_button_opens_modal', async ({ page }) => {
     // Dimensions: SSOT (DOM truth-of-record), Perf (<500ms), UX (modal appears)
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
+    const fsBtn = await openPulse(page);
 
     const t0 = Date.now();
     await fsBtn.click();
@@ -89,28 +60,15 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     await expect(page.locator('.fs-backdrop').first()).toBeVisible({ timeout: 5_000 });
   });
 
-  // ── 2. Pinned ✕ button closes modal ──────────────────────────────────────
-  test('pinned_x_closes_modal', async ({ page }) => {
-    // Dimensions: SSOT (DOM count), UX (click interaction)
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
-    await fsBtn.click();
-    await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
-
-    const closeBtn = page.locator('.fs-modal-close-btn').first();
-    if (!await closeBtn.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      test.skip(true, '.fs-modal-close-btn not present — feature not yet deployed');
-    }
-    await closeBtn.click();
-    await expect(page.locator('.fs-card-on')).toHaveCount(0, { timeout: 5_000 });
-    await expect(page.locator('.fs-modal-close-btn')).toHaveCount(0, { timeout: 3_000 });
-  });
+  // Pinned close button (.fs-modal-close-btn) test removed: the control does not
+  // exist in src/ (the feature was never built). Card-header close is covered by
+  // card_header_x_closes_modal and dismissal by escape_key_closes_modal /
+  // backdrop_click_closes_modal below.
 
   // ── 3. Card-header ✕ (DefaultSizeButton) closes modal ────────────────────
   test('card_header_x_closes_modal', async ({ page }) => {
     // Dimensions: SSOT (DOM state), UX (in-card button interaction)
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
+    const fsBtn = await openPulse(page);
     await fsBtn.click();
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
 
@@ -126,8 +84,7 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     // (regression guard for the 2026-09-28 operator report: the restore
     // button's blue ✕ was visually indistinguishable from the app's red
     // close/dismiss convention; fixed by swapping the glyph, not the color).
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
+    const fsBtn = await openPulse(page);
     await fsBtn.click();
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
 
@@ -146,8 +103,7 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
   // ── 6. Escape key closes modal ────────────────────────────────────────────
   test('escape_key_closes_modal', async ({ page }) => {
     // Dimensions: SSOT (DOM state), UX (keyboard shortcut)
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
+    const fsBtn = await openPulse(page);
     await fsBtn.click();
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
 
@@ -159,17 +115,43 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
   // ── 7. Backdrop click closes modal ────────────────────────────────────────
   test('backdrop_click_closes_modal', async ({ page }) => {
     // Dimensions: SSOT (DOM state), UX (click interaction)
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
+    const fsBtn = await openPulse(page);
     await fsBtn.click();
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
 
-    const backdrop = page.locator('.fs-backdrop').first();
-    if (!await backdrop.isVisible({ timeout: 3_000 }).catch(() => false)) {
-      test.skip(true, '.fs-backdrop not present');
+    // The dim layer .fs-backdrop is pointer-events:none; the click-to-exit
+    // handler lives on the sibling .fs-backdrop-catch plate (DefaultSizeButton.svelte).
+    const catcher = page.locator('.fs-backdrop-catch').first();
+    await expect(catcher, 'the backdrop click plate must render').toBeVisible({ timeout: 5_000 });
+    // A real pointer click on the plate, away from the card and the navbar. The
+    // plate is a continuously animating fixed layer, so an element click would
+    // wait on its stability forever. Pick the first edge point that hits the plate.
+    const pt = await page.evaluate(() => {
+      const w = window.innerWidth, h = window.innerHeight;
+      const candidates = [[10, h - 10], [w - 10, h - 10], [10, h / 2], [w - 10, h / 2]];
+      for (const [x, y] of candidates) {
+        const el = document.elementFromPoint(x, y);
+        if (el && el.classList.contains('fs-backdrop-catch')) return { x, y };
+      }
+      return null;
+    });
+    if (pt) {
+      await page.mouse.click(pt.x, pt.y);
+    } else {
+      // No reachable backdrop area: every edge point hits the fullscreen card. This
+      // is the documented tradeoff in DefaultSizeButton.svelte (the catch plate sits
+      // under the card), so assert the card is the hit target there and that Escape,
+      // the other exit, still closes it.
+      const onCard = await page.evaluate(() => {
+        const w = window.innerWidth, h = window.innerHeight;
+        return [[10, h - 10], [w - 10, h - 10], [10, h / 2], [w - 10, h / 2]].every(([x, y]) => {
+          const el = document.elementFromPoint(x, y);
+          return !!el && !!el.closest('.fs-card-on');
+        });
+      });
+      expect(onCard, 'on mobile every edge point must hit the fullscreen card, not the backdrop').toBe(true);
+      await page.keyboard.press('Escape');
     }
-    // Click near top-left corner of viewport to avoid landing on the card.
-    await backdrop.click({ position: { x: 20, y: 20 } });
     await expect(page.locator('.fs-card-on')).toHaveCount(0, { timeout: 5_000 });
   });
 
@@ -179,8 +161,7 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     // Expected: background-color rgba(8, 12, 20, 0.42) — matches
     // .canonical-modal-overlay (2026-10-02 dimming-parity fix); no longer
     // rgba(0, 0, 0, 0.55) + blur.
-    await authOnce(page);
-    const fsBtn = await navDashboard(page);
+    const fsBtn = await openPulse(page);
     await fsBtn.click();
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
 
@@ -188,9 +169,9 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
       const el = document.querySelector('.fs-backdrop');
       return el ? window.getComputedStyle(el).backgroundColor : null;
     });
-    if (!bgColor) test.skip(true, '.fs-backdrop not found in DOM');
+    expect(bgColor, '.fs-backdrop must be in the DOM').toBeTruthy();
 
-    const m = bgColor.match(/rgba?\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/);
+    const m = /** @type {string} */ (bgColor).match(/rgba?\s*\(\s*(\d+)\s*,\s*(\d+)\s*,\s*(\d+)\s*(?:,\s*([\d.]+))?\s*\)/);
     if (m) {
       const alpha = m[4] ? parseFloat(m[4]) : 1;
       expect(alpha, `backdrop alpha must be > 0.4; got ${alpha} from "${bgColor}"`).toBeGreaterThan(0.4);

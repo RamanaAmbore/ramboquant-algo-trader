@@ -1,76 +1,41 @@
-/**
- * MCP chat panel — request box above the MCP page's tabs, calling POST /api/research/chat.
- *
- * The panel is gated by the `use_research_chat` capability (designated only).
- * The endpoint is mocked with page.route, so these tests exercise the UI only.
- *
- * Login selection:
- * - Default login (PLAYWRIGHT_USER, admin in local/dev setups): must NOT see
- *   the panel. Skips with a reason if the login cannot reach the MCP page.
- * - Designated login (PLAYWRIGHT_DESIGNATED_USER + PLAYWRIGHT_DESIGNATED_PASS):
- *   must see the panel. Every functional test below runs as this login and
- *   skips with a reason when those env vars are not set.
- *
- * Run:
- *   cd frontend && PLAYWRIGHT_DESIGNATED_USER=<user> PLAYWRIGHT_DESIGNATED_PASS=<pass> \
- *     npx playwright test e2e/lab_chat_panel.spec.js --project=chromium-desktop
- */
-
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { loginAsAdmin, loginAsRole } from './fixtures/auth.js';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
-
-const PLACEHOLDER_PREFIX = 'Ask about positions, orders, or research.';
-const CHAT_TEXTAREA = `textarea[placeholder^="${PLACEHOLDER_PREFIX}"]`;
-
-const DESIGNATED_USER = process.env.PLAYWRIGHT_DESIGNATED_USER || '';
-const DESIGNATED_PASS = process.env.PLAYWRIGHT_DESIGNATED_PASS || '';
-const HAS_DESIGNATED = Boolean(DESIGNATED_USER && DESIGNATED_PASS);
-const NO_DESIGNATED_REASON =
-  'No designated login available. Set PLAYWRIGHT_DESIGNATED_USER and ' +
-  'PLAYWRIGHT_DESIGNATED_PASS to run the chat panel tests.';
+const CHAT_TEXTAREA = 'section[aria-label="MCP chat"] textarea, textarea[aria-label="Message"]';
 
 /**
- * Open /admin/mcp and wait for either the chat box or the access-denied panel.
- * Returns true when the MCP page content is reachable for this login.
+ * Open /admin/mcp with the research thread lists mocked empty (no backend).
+ * The chat box renders for a designated login; the access-denied panel for admin.
  */
 async function openLab(page) {
-  await page.goto(`${BASE}/admin/mcp`, { waitUntil: 'networkidle' });
-  const chat = page.locator(CHAT_TEXTAREA);
-  const denied = page.locator('text=Access denied').first();
-  await chat.or(denied).first().waitFor({ timeout: 10000 }).catch(() => {});
-  return !(await denied.isVisible().catch(() => false));
+  await page.route('**/api/research/threads**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.route('**/api/research/drafts**', (route) =>
+    route.fulfill({ status: 200, contentType: 'application/json', body: '[]' }));
+  await page.goto('/admin/mcp', { waitUntil: 'domcontentloaded' });
 }
 
 test.describe('Lab chat panel — visibility by capability', () => {
   test('panel is absent for a non-designated login', async ({ page }) => {
     await loginAsAdmin(page);
-    const reachable = await openLab(page);
-    if (!reachable) {
-      // Access denied: the panel cannot be present. Still assert absence.
-      await expect(page.locator(CHAT_TEXTAREA)).toHaveCount(0);
-      return;
-    }
+    await openLab(page);
+    // Admin lacks view_research: the page shows its access-denied panel and no chat.
+    await expect(page.getByText('Access denied').first()).toBeVisible({ timeout: 15_000 });
     await expect(page.locator(CHAT_TEXTAREA)).toHaveCount(0);
     await expect(page.locator('section[aria-label="MCP chat"]')).toHaveCount(0);
   });
 
   test('panel is present for a designated login', async ({ page }) => {
-    test.skip(!HAS_DESIGNATED, NO_DESIGNATED_REASON);
-    await loginAsAdmin(page, { user: DESIGNATED_USER, pass: DESIGNATED_PASS });
-    const reachable = await openLab(page);
-    test.skip(!reachable, 'Designated login cannot reach /admin/mcp (view_research missing).');
-    await expect(page.locator(CHAT_TEXTAREA)).toBeVisible();
+    await loginAsRole(page, 'designated');
+    await openLab(page);
+    await expect(page.locator(CHAT_TEXTAREA)).toBeVisible({ timeout: 15_000 });
   });
 });
 
 test.describe('Lab chat panel — behaviour (designated login)', () => {
   test.beforeEach(async ({ page }) => {
-    test.skip(!HAS_DESIGNATED, NO_DESIGNATED_REASON);
-    await loginAsAdmin(page, { user: DESIGNATED_USER, pass: DESIGNATED_PASS });
-    const reachable = await openLab(page);
-    test.skip(!reachable, 'Designated login cannot reach /admin/mcp (view_research missing).');
+    await loginAsRole(page, 'designated');
+    await openLab(page);
   });
 
   test('textarea and Send are visible', async ({ page }) => {

@@ -18,17 +18,22 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 // Run against desktop only — mobile viewport has the same code path but the
 // LTP column visibility may differ; desktop gives the cleanest assertion surface.
 test.use({ viewport: { width: 1400, height: 900 } });
 
 test.describe('Freshness shimmer — Design B', () => {
+  test.beforeEach(async ({ page }) => {
+    await mockPulseEnv(page);
+    await mockDerivativesApi(page);
+  });
 
   // ── 1. SSOT — shimmer class appears on LTP cell after bus delivery ──────────
   test('1. SSOT: shimmer CSS class is defined and not present before first tick', async ({ page }) => {
     test.setTimeout(45000);
-    await loginAsAdmin(page);
     await page.goto('/pulse');
 
     // Wait for the grid to paint at least one LTP cell.
@@ -63,7 +68,6 @@ test.describe('Freshness shimmer — Design B', () => {
   // ── 2. Perf — <50 cells animating at once; shimmer adds zero new XHRs ───────
   test('2. Perf: shimmer adds no new XHR calls; concurrent shimmer count <50 at peak', async ({ page }) => {
     test.setTimeout(60000);
-    await loginAsAdmin(page);
 
     // Capture XHRs during a narrow 2 s window around first paint.
     // We compare /api/charts, /api/positions, /api/holdings etc. that the
@@ -79,15 +83,12 @@ test.describe('Freshness shimmer — Design B', () => {
     await page.goto('/pulse');
     await page.locator('.ag-cell[col-id="ltp"]').first().waitFor({ state: 'visible', timeout: 15000 });
 
-    // Give one poll cycle to fire shimmers.
-    await page.waitForTimeout(7000);
-
     // Shimmer is pure CSS + $state — no new API calls whatsoever.
     expect(shimmerXhrs.length).toBe(0);
 
     // Count concurrent shimmer-active cells at snapshot time.
-    // Shimmers clear after 700ms so during a slow poll cycle many may have
-    // already cleared. We allow <50 even at peak.
+    // Shimmers clear after 700ms, so the count at this instant is a lower bound on
+    // the peak; the <50 cap is the budget.
     const shimmerCount = await page.locator('.cell-freshness-pulse').count();
     expect(shimmerCount).toBeLessThan(50);
   });
@@ -95,18 +96,12 @@ test.describe('Freshness shimmer — Design B', () => {
   // ── 3. Stale — no orphaned animation classes from the dedup survey ───────────
   test('3. Stale: no unknown "data-updated" animation classes on LTP cells at rest', async ({ page }) => {
     test.setTimeout(45000);
-    await loginAsAdmin(page);
     await page.goto('/pulse');
     await page.locator('.ag-cell[col-id="ltp"]').first().waitFor({ state: 'visible', timeout: 15000 });
-    // Give animations time to clear.
-    await page.waitForTimeout(2000);
-
     // ltp-flash-up / ltp-flash-down are directional and clear after 650ms.
     // At rest (2 s after load) they should not be present.
-    const staticFlashUp   = await page.locator('.ag-cell[col-id="ltp"].ltp-flash-up').count();
-    const staticFlashDown = await page.locator('.ag-cell[col-id="ltp"].ltp-flash-down').count();
-    expect(staticFlashUp).toBe(0);
-    expect(staticFlashDown).toBe(0);
+    await expect(page.locator('.ag-cell[col-id="ltp"].ltp-flash-up')).toHaveCount(0);
+    await expect(page.locator('.ag-cell[col-id="ltp"].ltp-flash-down')).toHaveCount(0);
 
     // Regression guard: no unknown "update" class names on LTP cells.
     const unknownAnimClass = await page.evaluate(() => {
@@ -127,7 +122,6 @@ test.describe('Freshness shimmer — Design B', () => {
   // ── 4. Reuse — shimmer uses canonical cyan-400 palette ───────────────────────
   test('4. Reuse: cell-freshness-pulse::after uses cyan-400 and has overflow clip', async ({ page }) => {
     test.setTimeout(60000);
-    await loginAsAdmin(page);
     await page.goto('/pulse');
     await page.locator('.ag-cell[col-id="ltp"]').first().waitFor({ state: 'visible', timeout: 15000 });
 
@@ -186,7 +180,6 @@ test.describe('Freshness shimmer — Design B', () => {
   // ── 5. UX — duration 600-800ms; no z-index collision ───────────────────────
   test('5. UX: animation duration 600-800ms; ::after has no z-index override', async ({ page }) => {
     test.setTimeout(45000);
-    await loginAsAdmin(page);
     await page.goto('/pulse');
     await page.locator('.ag-cell[col-id="ltp"]').first().waitFor({ state: 'visible', timeout: 15000 });
 
