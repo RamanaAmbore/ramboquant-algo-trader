@@ -39,7 +39,6 @@
     "pulse_picker_screenshot.spec.js",
     "pulse_search_popup.spec.js",
     "pulse_show_filter_verify.spec.js",
-    "pulse_sparkline_render.spec.js",
     "pulse_unified_add_verify.spec.js",
     "recent_fixes_verify.spec.js",
     "research_economic_snapshot_verify.spec.js",

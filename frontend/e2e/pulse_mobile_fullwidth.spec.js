@@ -3,11 +3,9 @@
  *
  * Verifies that Pulse cards fill the full viewport width on mobile.
  *
- * Root cause: `.mp-flat-wrap` had `padding: 0 0.3rem 0.3rem` on
- * mobile, creating ~9.6 px horizontal insets on each side. Fix:
- * zeroed side padding so `.mp-layout` + `.mp-bucket-wrap` expand to
- * 100 % viewport width. Text stays clear of the screen edge via the
- * bucket-label's own 0.35rem horizontal padding.
+ * History: the original fix zeroed .mp-flat-wrap side padding. The current
+ * mobile design restores a 0.35rem gutter on each side (see GUTTER_PX), so the
+ * expectations below measure the viewport minus that gutter.
  *
  * Five quality dimensions:
  * 1. SSOT — checks the root cause was at .mp-flat-wrap padding, not
@@ -20,73 +18,35 @@
  * 5. UX — width within 4 px tolerance (sub-pixel rounding budget);
  *    desktop two-column layout explicitly verified as preserved
  *
- * Auth strategy: login ONCE in beforeAll via ensureJwtWithBrowser, then
- * restore via seedAuth per test — avoids hammering /api/auth/login.
+ * Auth + data: loginAsAdmin (cached token) and mockPulseSurface (no live API).
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
 const BASE     = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const MOBILE_W = 393;
 const MOBILE_H = 851;
 /** Allow up to 4 px tolerance for sub-pixel rounding */
 const PX_TOL   = 4;
+/** MarketPulse mobile gutter: .mp-flat-wrap side padding 0.35rem (MarketPulse.svelte mobile block). */
+const GUTTER_PX = 0.35 * 16;
 const TIMEOUT  = 25_000;
 
 // ── Single-login helpers (mirrored from main_thread_perf.spec.js) ─────────────
 
 /** @type {string} */
-let _sharedJwt = '';
-
-async function ensureJwtWithBrowser(browser) {
-  if (_sharedJwt) return;
-  const ctx  = await browser.newContext({ baseURL: BASE });
-  const page = await ctx.newPage();
-  try {
-    await loginAsAdmin(page);
-    const token = await page.evaluate(() => sessionStorage.getItem('ramboq_token'));
-    if (!token) throw new Error('Login succeeded but no token in sessionStorage');
-    _sharedJwt = token;
-  } finally {
-    // page.close() before ctx.close() so Playwright flushes trace buffers in
-    // the correct order (avoids trace-artifact ENOENT on retain-on-failure).
-    await page.close().catch(() => {});
-    await ctx.close().catch(() => {});
-  }
-}
-
-async function seedAuth(page, jwt) {
-  await page.addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    const parts = token.split('.');
-    if (parts.length === 3) {
-      try {
-        const payload = JSON.parse(atob(parts[1].replace(/-/g, '+').replace(/_/g, '/')));
-        sessionStorage.setItem('ramboq_user', JSON.stringify({
-          username: payload.sub,
-          role: payload.role,
-          display_name: payload.display_name,
-        }));
-      } catch (_) { /* ignore */ }
-    }
-  }, jwt);
-}
-
 // ── Tests ─────────────────────────────────────────────────────────────────────
 
 test.describe('Pulse cards — mobile full-width', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(60_000);
 
-  test.beforeAll(async ({ browser }) => {
-    test.setTimeout(60_000);
-    await ensureJwtWithBrowser(browser);
-  });
 
   test('mobile 393×851 — .mp-layout fills viewport width, no horizontal scroll', async ({ page }) => {
     await page.setViewportSize({ width: MOBILE_W, height: MOBILE_H });
-    await seedAuth(page, _sharedJwt);
+    await loginAsAdmin(page);
+    await mockPulseSurface(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.mp-bucket-wrap').first().waitFor({ state: 'attached', timeout: TIMEOUT });
 
@@ -107,24 +67,25 @@ test.describe('Pulse cards — mobile full-width', () => {
 
     // 1. SSOT — .mp-layout fills the viewport (no side insets from .mp-flat-wrap)
     expect(metrics.layoutW, `mp-layout width ${metrics.layoutW} vs vw ${metrics.vw}`)
-      .toBeGreaterThanOrEqual(metrics.vw - PX_TOL);
+      .toBeGreaterThanOrEqual(metrics.vw - 2 * GUTTER_PX - PX_TOL);
 
     // 2. SSOT — .mp-flat-wrap fills the viewport
     expect(metrics.wrapW, `mp-flat-wrap width ${metrics.wrapW} vs vw ${metrics.vw}`)
-      .toBeGreaterThanOrEqual(metrics.vw - PX_TOL);
+      .toBeGreaterThanOrEqual(metrics.vw - 2 * GUTTER_PX - PX_TOL);
 
     // 3. SSOT — first .mp-bucket-wrap fills the viewport
     expect(metrics.bucketW, `mp-bucket-wrap width ${metrics.bucketW} vs vw ${metrics.vw}`)
-      .toBeGreaterThanOrEqual(metrics.vw - PX_TOL);
+      .toBeGreaterThanOrEqual(metrics.vw - 2 * GUTTER_PX - PX_TOL);
 
     // 4. UX — no horizontal scroll (no min-width forcing overflow)
     expect(metrics.scrollW, `scrollWidth ${metrics.scrollW} > vw ${metrics.vw}`)
       .toBeLessThanOrEqual(metrics.vw + PX_TOL);
   });
 
-  test('mobile 393×851 — .mp-layout starts at x=0 (no left inset)', async ({ page }) => {
+  test('mobile 393×851 — .mp-layout starts at the mobile gutter, not the viewport edge', async ({ page }) => {
     await page.setViewportSize({ width: MOBILE_W, height: MOBILE_H });
-    await seedAuth(page, _sharedJwt);
+    await loginAsAdmin(page);
+    await mockPulseSurface(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.mp-bucket-wrap').first().waitFor({ state: 'attached', timeout: TIMEOUT });
 
@@ -132,24 +93,25 @@ test.describe('Pulse cards — mobile full-width', () => {
       document.querySelector('.mp-layout')?.getBoundingClientRect().left ?? -1
     );
 
-    // Left edge must be at x=0 (≤ 1 px sub-pixel budget)
-    expect(layoutX, `mp-layout left ${layoutX}px from viewport left`).toBeLessThanOrEqual(1);
+    // Left edge sits at the 0.35rem gutter (PX_TOL sub-pixel budget)
+    expect(Math.abs(layoutX - GUTTER_PX), `mp-layout left ${layoutX}px from viewport left`).toBeLessThanOrEqual(PX_TOL);
   });
 
   test('mobile 393×851 — each .mp-bucket-wrap fills viewport (all cards)', async ({ page }) => {
     await page.setViewportSize({ width: MOBILE_W, height: MOBILE_H });
-    await seedAuth(page, _sharedJwt);
+    await loginAsAdmin(page);
+    await mockPulseSurface(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.mp-bucket-wrap').first().waitFor({ state: 'attached', timeout: TIMEOUT });
 
-    const results = await page.evaluate((tol) => {
+    const results = await page.evaluate(({ tol, gutter }) => {
       const vw      = window.innerWidth;
       const buckets = document.querySelectorAll('.mp-bucket-wrap');
       return Array.from(buckets).map((b, i) => {
         const r = b.getBoundingClientRect();
-        return { index: i, width: r.width, fills: r.width >= vw - tol };
+        return { index: i, width: r.width, fills: r.width >= vw - 2 * gutter - tol };
       });
-    }, PX_TOL);
+    }, { tol: PX_TOL, gutter: GUTTER_PX });
 
     for (const { index, width, fills } of results) {
       expect(fills, `mp-bucket-wrap[${index}] width ${width}px < ${MOBILE_W - PX_TOL}px`)
@@ -159,7 +121,8 @@ test.describe('Pulse cards — mobile full-width', () => {
 
   test('desktop 1400×900 — two-column layout preserved (mp-col elements side-by-side)', async ({ page }) => {
     await page.setViewportSize({ width: 1400, height: 900 });
-    await seedAuth(page, _sharedJwt);
+    await loginAsAdmin(page);
+    await mockPulseSurface(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.locator('.mp-col').first().waitFor({ state: 'attached', timeout: TIMEOUT });
 
