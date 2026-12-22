@@ -14,7 +14,6 @@
     "dashboard_dedupe_check.spec.js",
     "dashboard_fs_polish.spec.js",
     "dashboard_no_hang.spec.js",
-    "dashboard_restructure.spec.js",
     "demo_dhan_dropdown.spec.js",
     "detailed_check.spec.js",
     "impersonation.spec.js",
