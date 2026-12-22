@@ -24,16 +24,16 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-
-test.use({ projects: ['chromium-desktop'] });
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 const TIMEOUT = 20_000;
 
 test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
     await page.goto('/console');
-    await page.waitForLoadState('networkidle');
+    await expect(page.locator('.agent-cli-textarea')).toBeVisible({ timeout: TIMEOUT });
   });
 
   test('empty textarea shows no compile error (follow-up fix, same file)', async ({ page }) => {
@@ -51,16 +51,18 @@ test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
     await expect(page.locator('.agent-cli-errors')).toHaveCount(0);
   });
 
-  test('statement-head keywords (WHEN/ALERT/DO/GIVEN) are suggested at the very start (item 1)', async ({ page }) => {
+  test('statement-head keyword WHEN is suggested at the very start (item 1)', async ({ page }) => {
+    // GIVEN and ALERT are no longer keywords (grammar-unify: `alert` is an
+    // ordinary call, GIVEN is removed); WHEN opens every statement.
     const cliTextarea = page.locator('.agent-cli-textarea');
     await cliTextarea.click();
-    await cliTextarea.pressSequentially('ALE', { delay: 15 });
+    await cliTextarea.pressSequentially('WHE', { delay: 15 });
 
-    const alertPill = page.locator('.agent-cli-suggest-pill', { hasText: 'ALERT' }).first();
-    await expect(alertPill).toBeVisible({ timeout: TIMEOUT });
-    await alertPill.click();
+    const whenRow = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: /^WHEN$/ }).first();
+    await expect(whenRow).toBeVisible({ timeout: TIMEOUT });
+    await whenRow.click();
 
-    await expect(cliTextarea).toHaveValue('ALERT');
+    await expect(cliTextarea).toHaveValue(/^WHEN\s*$/);
   });
 
   test('order( gets real parameter suggestions — previously zero (item 4)', async ({ page }) => {
@@ -68,7 +70,7 @@ test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
     await cliTextarea.click();
     await cliTextarea.pressSequentially('order(', { delay: 15 });
 
-    const accountPill = page.locator('.agent-cli-suggest-pill', { hasText: 'account' }).first();
+    const accountPill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: 'account' }).first();
     await expect(accountPill).toBeVisible({ timeout: TIMEOUT });
 
     // lots= (order's own sugar, not on place_order's bare catalog schema)
@@ -78,7 +80,7 @@ test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
     // suggestion row's own top-12 display cap with nothing typed yet —
     // narrow with a partial so it's unambiguously the top (only) match.
     await cliTextarea.pressSequentially('lo', { delay: 15 });
-    const lotsPill = page.locator('.agent-cli-suggest-pill', { hasText: 'lots' }).first();
+    const lotsPill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: 'lots' }).first();
     await expect(lotsPill).toBeVisible({ timeout: TIMEOUT });
   });
 
@@ -86,7 +88,7 @@ test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
     const cliTextarea = page.locator('.agent-cli-textarea');
     await cliTextarea.click();
     await cliTextarea.pressSequentially('token(', { delay: 15 });
-    const kindPill = page.locator('.agent-cli-suggest-pill', { hasText: 'kind' }).first();
+    const kindPill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: 'kind' }).first();
     await expect(kindPill).toBeVisible({ timeout: TIMEOUT });
   });
 
@@ -99,7 +101,7 @@ test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
     await cliTextarea.click();
     await cliTextarea.pressSequentially('bracket(', { delay: 15 });
     await page.waitForTimeout(300);
-    await expect(page.locator('.agent-cli-suggest-pill')).toHaveCount(0);
+    await expect(page.locator('[data-testid="agent-cli-dropdown-row"]')).toHaveCount(0);
   });
 
   test('a bound label is suggested as a whole WHEN condition (item 8)', async ({ page }) => {
@@ -110,23 +112,23 @@ test.describe('AgentCliEditor — Sprint H autocomplete completeness', () => {
     // own top-12 display cap. Type the partial "x" itself so it's an
     // unambiguous exact-prefix match, same as the real operator flow
     // (typing toward what they want, not scanning an unfiltered list).
-    await cliTextarea.pressSequentially('GIVEN x = pnl@positions.total <= -5 WHEN x', { delay: 10 });
+    await cliTextarea.pressSequentially('x = pnl@positions.total <= -5 WHEN x', { delay: 10 });
 
-    const xPill = page.locator('.agent-cli-suggest-pill', { hasText: /^x$/ }).first();
+    const xPill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: /^x$/ }).first();
     await expect(xPill).toBeVisible({ timeout: TIMEOUT });
   });
 
   test('"#" suggests the meta-tag keys (item 5)', async ({ page }) => {
     const cliTextarea = page.locator('.agent-cli-textarea');
     await cliTextarea.click();
-    await cliTextarea.pressSequentially('WHEN always ALERT nop DO nop #', { delay: 10 });
+    await cliTextarea.pressSequentially('WHEN always DO nop #', { delay: 10 });
 
-    const namePill = page.locator('.agent-cli-suggest-pill', { hasText: 'name=' }).first();
+    const namePill = page.locator('[data-testid="agent-cli-dropdown-row"]', { hasText: 'name=' }).first();
     await expect(namePill).toBeVisible({ timeout: TIMEOUT });
     await namePill.click();
 
     // The "#" itself is left in place — only the key fragment after it is
     // replaced by the picked suggestion.
-    await expect(cliTextarea).toHaveValue('WHEN always ALERT nop DO nop #name=');
+    await expect(cliTextarea).toHaveValue('WHEN always DO nop #name=');
   });
 });

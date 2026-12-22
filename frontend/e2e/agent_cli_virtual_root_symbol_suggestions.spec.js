@@ -23,6 +23,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 const TIMEOUT = 20_000;
 
@@ -43,6 +44,7 @@ async function goConsole(page) {
     body: JSON.stringify({ cycle_date: iso(0), count: items.length, items }),
   }));
   await mockMarketStatus(page);
+  await mockGrammarCatalog(page);
   await page.route('**/api/quotes/stream', (route) => route.abort());
   await loginAsAdmin(page);
   await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
@@ -61,7 +63,7 @@ test.describe('Agent CLI symbol= dropdown — virtual-root parity with SymbolSea
     const textarea = await goConsole(page);
     // DO-action call argument context — `symbol=` inside close_position(...)
     // is the exact shape `realKey === 'symbol'` gates on (agents.js).
-    await textarea.fill('WHEN pnl_pct@positions.total <= -5 ALERT telegram DO close_position(account=ZG0790, symbol=CRU');
+    await textarea.fill('WHEN pnl_pct@positions.total <= -5 DO close_position(account=ZG0790, symbol=CRU');
 
     const rows = suggestionRows(page);
     await expect(rows.first()).toBeVisible({ timeout: TIMEOUT });
@@ -72,7 +74,7 @@ test.describe('Agent CLI symbol= dropdown — virtual-root parity with SymbolSea
 
   test('the virtual root sorts ahead of real contract matches for the same prefix', async ({ page }) => {
     const textarea = await goConsole(page);
-    await textarea.fill('WHEN pnl_pct@positions.total <= -5 ALERT telegram DO close_position(account=ZG0790, symbol=GOLD');
+    await textarea.fill('WHEN pnl_pct@positions.total <= -5 DO close_position(account=ZG0790, symbol=GOLD');
 
     const rows = suggestionRows(page);
     await expect(rows.first()).toBeVisible({ timeout: TIMEOUT });
@@ -87,7 +89,7 @@ test.describe('Agent CLI symbol= dropdown — virtual-root parity with SymbolSea
 
   test('below the 3-character gate, no symbol suggestions appear at all (existing behavior unchanged)', async ({ page }) => {
     const textarea = await goConsole(page);
-    await textarea.fill('WHEN pnl_pct@positions.total <= -5 ALERT telegram DO close_position(account=ZG0790, symbol=CR');
+    await textarea.fill('WHEN pnl_pct@positions.total <= -5 DO close_position(account=ZG0790, symbol=CR');
     // Below 3 chars, suggestSymbols is never called (agents.js gate) — no
     // dropdown rows for the symbol value at all.
     const rows = suggestionRows(page);

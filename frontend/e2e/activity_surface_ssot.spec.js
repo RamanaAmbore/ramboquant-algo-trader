@@ -178,9 +178,8 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     await page.goto(`${BASE}/admin/execution?tab=replay`, { waitUntil: 'domcontentloaded' });
 
     // The ReplayPanel's own surface mounts once its dynamic import resolves;
-    // the log's "Orders" tab is the visible proof the shell rendered (the
-    // .log-panel wrapper itself can report a zero box mid-mount).
-    await expect(page.locator('.log-panel').first(), '.log-panel shell from ReplayPanel').toBeAttached({ timeout: 20_000 });
+    // the log's "Orders" tab is the visible proof the ActivityLogSurface
+    // rendered inside ReplayPanel.
     await expect(page.getByRole('tab', { name: 'Orders' }), 'log surface tabs in replay panel').toBeVisible({ timeout: 20_000 });
 
     // ReplayPanel passes defaultTab="order" and mode="replay".

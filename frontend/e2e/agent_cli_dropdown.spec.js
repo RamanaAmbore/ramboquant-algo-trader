@@ -53,8 +53,10 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
+import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
+import { GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 
@@ -68,6 +70,13 @@ const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
  * from ever rendering.
  */
 async function goConsole(page) {
+  // Deterministic grammar catalog: the dead API proxy would otherwise leave the
+  // suggestion catalog empty and no dropdown ever renders.
+  await mockGrammarCatalog(page);
+  await mockInstrumentMasterB(page);
+  await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(GROUP_A_ACCOUNTS),
+  }));
   await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
   // Wait for the agent CLI textarea to be visible.
   const textarea = page.locator('textarea.agent-cli-textarea');
