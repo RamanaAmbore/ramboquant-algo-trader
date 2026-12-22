@@ -23,7 +23,7 @@ test(`pulse — Dhan accounts in picker + holdings visible [${BASE}]`, async ({ 
   }, tok);
   await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
   // Service just restarted — Kite TOTP + Dhan token mint runs on
   // first request, can take ~10-15 s.
   await page.waitForTimeout(15000);

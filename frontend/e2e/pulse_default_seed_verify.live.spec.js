@@ -28,7 +28,7 @@ test(`pulse default seed surfaces sources + accounts [${BASE}]`, async ({ page }
   await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${tok}` });
 
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'networkidle' });
+  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
   await page.waitForTimeout(4500);
 
   const chromeRow = page.locator('.mp-chrome-row').first();
