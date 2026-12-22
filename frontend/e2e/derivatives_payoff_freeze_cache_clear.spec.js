@@ -134,6 +134,20 @@ async function mockCommonEndpoints(page) {
     });
   });
 
+  // The payoff curve's spot comes from POST /api/quote/batch (the underlying's
+  // front-month / anchor quote). Unmocked, the dead proxy fails it, the spot is 0,
+  // and no curve (so no Exp pill) is built. Serve the spot the strategy curve
+  // is centred on.
+  await page.route('**/api/quote/batch', async (route) => {
+    let keys = [];
+    try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+    const items = keys.map((k) => {
+      const [exchange, tradingsymbol] = String(k).split(':');
+      return { exchange, tradingsymbol, ltp: 400, close: 400 };
+    });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+  });
+
   await page.route('**/api/holdings**', (route) => {
     route.fulfill({
       status: 200, contentType: 'application/json',
