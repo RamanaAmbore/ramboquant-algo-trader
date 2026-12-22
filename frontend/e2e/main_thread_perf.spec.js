@@ -35,9 +35,8 @@
  *   3. JS heap growth during an observation window <5 MB/min (leak guard).
  *   4. Relevant API request rate is sane.
  *
- * Run against localhost (default) or dev:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com npx playwright test \
- *     e2e/main_thread_perf.spec.js --project=chromium-desktop --workers=1
+ * Runs against the configured baseURL (the dev server) with the API mocked where the
+ * page feeds are read; see the mock helpers above.
  */
 
 import { test, expect } from '@playwright/test';
@@ -46,7 +45,6 @@ import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
 import { mockDerivativesApi, blockLiveTicks } from './fixtures/derivMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 // ── Shared helpers ──────────────────────────────────────────────────────────
 
@@ -281,7 +279,7 @@ let _sharedJwt = '';
  */
 async function ensureJwtWithBrowser(browser) {
   if (_sharedJwt) return;
-  const ctx = await browser.newContext({ baseURL: BASE });
+  const ctx = await browser.newContext();
   const page = await ctx.newPage();
   try {
     const { token } = await loginAsAdmin(page);
@@ -297,7 +295,6 @@ async function ensureJwtWithBrowser(browser) {
 // ── /admin/derivatives perf ──────────────────────────────────────────────────
 
 test.describe('/admin/derivatives — RefreshButton click: no main-thread block', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -305,7 +302,9 @@ test.describe('/admin/derivatives — RefreshButton click: no main-thread block'
     await ensureJwtWithBrowser(browser);
   });
 
-  test('chromium-desktop: max long task < 100 ms, click-to-feedback < 350 ms', async ({ page }) => {
+  test('chromium-desktop: max long task < 100 ms, click-to-feedback < 350 ms', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await instrumentLongTasks(page);
     await seedAuth(page, _sharedJwt);
     await mockDerivativesPage(page);
@@ -336,7 +335,6 @@ test.describe('/admin/derivatives — RefreshButton click: no main-thread block'
 // ── /pulse perf ─────────────────────────────────────────────────────────────
 
 test.describe('/pulse — RefreshButton click: no main-thread block', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -344,7 +342,9 @@ test.describe('/pulse — RefreshButton click: no main-thread block', () => {
     await ensureJwtWithBrowser(browser);
   });
 
-  test('chromium-desktop: max long task < 100 ms, click-to-feedback < 350 ms', async ({ page }) => {
+  test('chromium-desktop: max long task < 100 ms, click-to-feedback < 350 ms', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await instrumentLongTasks(page);
     await seedAuth(page, _sharedJwt);
     await mockBookPage(page);
@@ -377,7 +377,6 @@ test.describe('/pulse — RefreshButton click: no main-thread block', () => {
 // regression to direct fetchPositions() calls.
 
 test.describe('loadPulse store migration — request-rate guard', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -385,7 +384,9 @@ test.describe('loadPulse store migration — request-rate guard', () => {
     await ensureJwtWithBrowser(browser);
   });
 
-  test('chromium-desktop: /positions request rate < 30/min over 30 s', async ({ page }) => {
+  test('chromium-desktop: /positions request rate < 30/min over 30 s', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     const posReqs = [];
     page.on('request', (req) => {
       if (req.url().includes('/api/positions')) posReqs.push(Date.now());
@@ -406,7 +407,9 @@ test.describe('loadPulse store migration — request-rate guard', () => {
     ).toBeLessThan(30);
   });
 
-  test('chromium-desktop: single Refresh fires at most 3 /positions calls', async ({ page }) => {
+  test('chromium-desktop: single Refresh fires at most 3 /positions calls', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await seedAuth(page, _sharedJwt);
     await mockBookPage(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
@@ -455,7 +458,6 @@ test.describe('loadPulse store migration — request-rate guard', () => {
 // A brief tab switch (< threshold) must NOT spin the button.
 
 test.describe('RefreshButton spin — visibility-return after hibernation', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -507,7 +509,9 @@ test.describe('RefreshButton spin — visibility-return after hibernation', () =
     console.log('[reconnect] RefreshButton stopped spinning and rf-refiring cleared');
   }
 
-  test('chromium-desktop: RefreshButton spins after hibernation, stops within 3 s', async ({ page }) => {
+  test('chromium-desktop: RefreshButton spins after hibernation, stops within 3 s', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await runReconnectTest(page);
   });
 
@@ -542,7 +546,6 @@ test.describe('RefreshButton spin — visibility-return after hibernation', () =
 // ── RefreshButton color distinction — violet refire vs cyan manual ────────────
 
 test.describe('RefreshButton color — manual click is cyan, not amber', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(60_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -575,7 +578,9 @@ test.describe('RefreshButton color — manual click is cyan, not amber', () => {
     ).toBe('rgb(34, 211, 238)');
   }
 
-  test('chromium-desktop: manual Refresh has no rf-refiring, SVG is cyan-400', async ({ page }) => {
+  test('chromium-desktop: manual Refresh has no rf-refiring, SVG is cyan-400', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await runManualColorTest(page);
   });
 
@@ -592,7 +597,6 @@ test.describe('RefreshButton color — manual click is cyan, not amber', () => {
 // button into the spinning state and the glyph element carries the spin class.
 
 test.describe('RefreshButton spinner — animation contract', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(60_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -600,7 +604,9 @@ test.describe('RefreshButton spinner — animation contract', () => {
     await ensureJwtWithBrowser(browser);
   });
 
-  test('chromium-desktop: spinner class present during loading state on /pulse', async ({ page }) => {
+  test('chromium-desktop: spinner class present during loading state on /pulse', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await seedAuth(page, _sharedJwt);
     await mockBookPage(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 90_000 });
@@ -629,7 +635,6 @@ test.describe('RefreshButton spinner — animation contract', () => {
 // cooldown expires the same tick does pulse.
 
 test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(60_000);
 
   test.beforeAll(async ({ browser }) => {
@@ -686,7 +691,9 @@ test.describe('RefreshButton — 800 ms post-loading cooldown', () => {
     console.log('[cooldown] confirmed: no tick pulse inside the cooldown, pulse resumes after it');
   }
 
-  test('chromium-desktop: no rf-tick-rotate during 800 ms cooldown on /pulse', async ({ page }) => {
+  test('chromium-desktop: no rf-tick-rotate during 800 ms cooldown on /pulse', async ({ page }, testInfo) => {
+    // Desktop-named measurement: the mobile-portrait project runs the 390px contract below instead.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await runCooldownTest(page);
   });
 
@@ -748,7 +755,6 @@ function assertOrdering(obs, label) {
 }
 
 test.describe('Primary-before-secondary fetch ordering', () => {
-  test.describe.configure({ mode: 'serial' });
   test.setTimeout(120_000);
 
   test.beforeAll(async ({ browser }) => {

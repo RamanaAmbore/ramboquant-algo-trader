@@ -9,22 +9,21 @@
  *  1. SSOT     — chart exchange routing + tooltip date are single-path issues
  *  2. Perf     — stale-code source-file checks run with zero server round-trips
  *  3. Stale    — source grep prevents silent reintroduction of removed symbols
- *  4. Reusable — shared loginAsAdmin / waitForChart helpers
+ *  4. Reusable — shared chart env (mockChartPageEnv) and chart API mocks
  *  5. UX       — tooltip date must never show the prior calendar day for IST users
  *
  * Run:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
  *   npx playwright test e2e/chart_audit_fixes.spec.js --workers=1
  */
 
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { mockChartApis } from './fixtures/chartMocks.js';
 import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 
 const __dir = dirname(fileURLToPath(import.meta.url));
-const BASE   = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 // Source-file paths for stale-code checks (dimension 3 — no server needed).
 // The root sets moved to the shared registry (underlyingRoots.js); resolveUnderlying.js re-exports them.
@@ -159,22 +158,21 @@ test.describe('stale-code: OhlcvTooltip.svelte', () => {
 
 test.describe('browser: BSE index chart smoke (Fix #18)', () => {
   test.beforeEach(async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
+    await mockChartApis(page, { days: 400 });
   });
 
   test('SENSEX chart loads bars without "No data available" error', async ({ page }) => {
     test.setTimeout(60_000);
 
-    await page.goto(`${BASE}/charts?symbol=SENSEX`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/charts?symbol=SENSEX`, { waitUntil: 'domcontentloaded' });
 
     // Wait for range group to mount
     await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 25_000 });
 
-    // The error state renders a text node containing "No data available."
-    // It should NOT appear within 20s of initial load.
-    await page.waitForTimeout(3_000);
-    const errorEl = page.locator('text=No data available.');
-    await expect(errorEl).toHaveCount(0, { timeout: 5_000 });
+    // Bars render from the mocked SENSEX history, and the error state never appears.
+    await expect(page.locator('.cw-svg rect.cw-candle-body').first(), 'SENSEX bars render').toBeVisible({ timeout: 25_000 });
+    await expect(page.locator('text=No data available.')).toHaveCount(0);
   });
 });
 
@@ -182,13 +180,14 @@ test.describe('browser: BSE index chart smoke (Fix #18)', () => {
 
 test.describe('browser: OhlcvTooltip date display (Fix #13)', () => {
   test.beforeEach(async ({ page }) => {
-    await loginAsAdmin(page);
+    await mockChartPageEnv(page);
+    await mockChartApis(page, { days: 400 });
   });
 
   test('hovering the chart never shows the previous day for a YYYY-MM-DD bar', async ({ page }) => {
     test.setTimeout(60_000);
 
-    await page.goto(`${BASE}/charts?symbol=NIFTY+50`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/charts?symbol=NIFTY+50`, { waitUntil: 'domcontentloaded' });
 
     // Wait for SVG bars to render. The candle body <rect> had no class at
     // all (confirmed via grep — `rect.bar` never matched anything in
@@ -198,21 +197,11 @@ test.describe('browser: OhlcvTooltip date display (Fix #13)', () => {
     await expect(page.locator('.cw-range-group')).toBeVisible({ timeout: 25_000 });
     await expect(page.locator('.cw-svg rect.cw-candle-body').first()).toBeVisible({ timeout: 25_000 });
 
-    // Hover over the first visible bar to trigger the tooltip
+    // Hover over the first visible bar to trigger the tooltip.
     const firstBar = page.locator('.cw-svg rect.cw-candle-body').first();
     await firstBar.hover({ force: true });
-
-    // Wait briefly for tooltip to appear
-    await page.waitForTimeout(500);
     const tooltip = page.locator('.chart-tooltip');
-    const count = await tooltip.count();
-    if (count === 0) {
-      // Tooltip may not appear on daily bars on some viewport sizes; skip
-      // the date assertion but the stale-code check above already covers the fix.
-      return;
-    }
-
-    await expect(tooltip.first()).toBeVisible({ timeout: 5_000 });
+    await expect(tooltip.first(), 'hovering a daily bar shows the OHLCV tooltip').toBeVisible({ timeout: 5_000 });
     const tsText = await tooltip.locator('.chart-tooltip-ts').first().innerText();
 
     // Verify the date is not the empty string — a real date was formatted.
