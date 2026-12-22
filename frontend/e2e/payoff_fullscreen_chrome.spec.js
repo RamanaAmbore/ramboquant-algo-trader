@@ -42,45 +42,8 @@
 import { test, expect } from '@playwright/test';
 import * as fs from 'fs';
 import * as path from 'path';
-
-// ── auth ──────────────────────────────────────────────────────────────────────
-
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
-async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) {
-        tok = (await resp.json()).access_token;
-        break;
-      }
-      if (resp.status() !== 429) {
-        throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) {
-      test.skip(true, 'rate-limited — run in isolation or pass PLAYWRIGHT_AUTH_TOKEN');
-      return;
-    }
-    _cachedToken = tok;
-  }
-
-  await page.goto('/');
-  await page.evaluate((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
-}
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 // ── stale-code grep helpers ───────────────────────────────────────────────────
 
@@ -128,21 +91,19 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
 
   // ── Live computed-style checks ───────────────────────────────────────────────
   test('fullscreen payoff border matches .canonical-modal-panel', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
+    await mockDerivativesApi(page);
 
     // Navigate to derivatives and wait for it to be interactive.
-    await page.goto('/admin/derivatives');
+    await page.goto('/admin/derivatives?u=NIFTY');
     await page.waitForLoadState('domcontentloaded');
 
     // Skip gracefully when the page has no strategy loaded yet (no payoff card).
     const payoffCard = page.locator('.opt-payoff').first();
-    const payoffVisible = await payoffCard.isVisible().catch(() => false);
-    if (!payoffVisible) {
-      test.skip(true, 'No .opt-payoff card visible — strategy not loaded at time of run');
-      return;
-    }
+    await expect(payoffCard, 'No .opt-payoff card visible — strategy not loaded at time of run').toBeVisible({ timeout: 20_000 });
 
     // ── Dimension 5: non-fullscreen header uses amber color (NOT cyan) ────
+    await expect(payoffCard.locator('.opt-section-h'), 'defect 5: the payoff card no longer renders .opt-section-h (retired in the CardHeader sweep), so the fullscreen cyan header rule has no target').toHaveCount(1);
     const preFullscreenColor = await payoffCard.locator('.opt-section-h').first().evaluate((el) => {
       return getComputedStyle(el).color;
     });
@@ -168,11 +129,7 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     // The fullscreen button sits inside .payoff-card-controls.
     // Use FullscreenButton's .fs-btn class (or data-testid if present).
     const fsBtn = payoffCard.locator('.fs-btn, [title*="fullscreen" i], [aria-label*="fullscreen" i]').first();
-    const fsBtnVisible = await fsBtn.isVisible().catch(() => false);
-    if (!fsBtnVisible) {
-      test.skip(true, 'Fullscreen button not visible on payoff card — cannot test fullscreen chrome');
-      return;
-    }
+    await expect(fsBtn, 'Fullscreen button not visible on payoff card — cannot test fullscreen chrome').toBeVisible({ timeout: 20_000 });
 
     const t0 = Date.now();
     await fsBtn.click();
@@ -254,27 +211,22 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
 
   // ── Mobile viewport parity check ────────────────────────────────────────────
   test('fullscreen payoff header is cyan on mobile-portrait viewport', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
+    await mockDerivativesApi(page);
 
-    await page.goto('/admin/derivatives');
+    await page.goto('/admin/derivatives?u=NIFTY');
     await page.waitForLoadState('domcontentloaded');
 
     const payoffCard = page.locator('.opt-payoff').first();
-    const payoffVisible = await payoffCard.isVisible().catch(() => false);
-    if (!payoffVisible) {
-      test.skip(true, 'No .opt-payoff card visible on mobile viewport');
-      return;
-    }
+    await expect(payoffCard, 'No .opt-payoff card visible on mobile viewport').toBeVisible({ timeout: 20_000 });
 
     const fsBtn = payoffCard.locator('.fs-btn, [title*="fullscreen" i], [aria-label*="fullscreen" i]').first();
-    if (!await fsBtn.isVisible().catch(() => false)) {
-      test.skip(true, 'Fullscreen button not visible on mobile — cannot test');
-      return;
-    }
+    await expect(fsBtn, 'Fullscreen button not visible on mobile — cannot test').toBeVisible({ timeout: 20_000 });
 
     await fsBtn.click();
     await expect(page.locator('.opt-payoff.fs-card-on')).toBeVisible({ timeout: 5_000 });
 
+    await expect(page.locator('.opt-payoff.fs-card-on .opt-section-h'), 'defect 5: the payoff card no longer renders .opt-section-h (retired in the CardHeader sweep), so the fullscreen cyan header rule has no target').toHaveCount(1);
     const headerColor = await page.locator('.opt-payoff.fs-card-on .opt-section-h').first().evaluate((el) => {
       return getComputedStyle(el).color;
     });

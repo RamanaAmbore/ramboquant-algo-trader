@@ -1,3 +1,13 @@
+/*
+ * LIVE-ONLY (excluded from the dead-proxy gate by the *.live.spec.js rule).
+ *
+ * Drives the real simulator: POST /api/simulator/seed-live, /start and the
+ * batch tick endpoint, all through page.request, which page.route cannot
+ * intercept. The card assertions need a real sim engine advancing ticks over a
+ * real F&O book, so this cannot run on mocks. Run against dev only
+ * (simulator is gated off on prod). Data-missing cases now throw instead of
+ * skipping, so a run on a book with no F&O positions fails visibly.
+ */
 /**
  * Smoke spec: per-underlying payoff cards on /admin/execution?tab=sim
  *
@@ -22,7 +32,7 @@
  *
  * Target: prod (ramboq.com) — run with:
  *   BASE_URL=https://ramboq.com PLAYWRIGHT_AUTH_TOKEN="$TOK" \
- *   npx playwright test e2e/payoff_cards.spec.js --project=chromium-desktop --workers=1
+ *   npx playwright test e2e/payoff_cards.live.spec.js --project=chromium-desktop --workers=1
  */
 
 import { test, expect } from '@playwright/test';
@@ -49,10 +59,7 @@ async function authOnce(page) {
         throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
       }
     }
-    if (!tok) {
-      test.skip(true, 'rate-limited — run in isolation or pass PLAYWRIGHT_AUTH_TOKEN');
-      return;
-    }
+    expect(!tok, 'rate-limited — run in isolation or pass PLAYWRIGHT_AUTH_TOKEN').toBe(false);
     _cachedToken = tok;
   }
 
@@ -116,10 +123,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     const statusProbe = await page.request.get('/api/simulator/status');
     expect(statusProbe.ok(), 'simulator status probe failed').toBe(true);
     const statusInit = await statusProbe.json();
-    if (statusInit.enabled === false) {
-      test.skip(true, `simulator disabled on branch=${statusInit.branch} — run on dev`);
-      return;
-    }
+    expect(statusInit.enabled === false, `simulator disabled on branch=${statusInit.branch} — run on dev`).toBe(false);
 
     // ── Step 2: clean slate ───────────────────────────────────────────────
     await resetSim(page.request);
@@ -150,10 +154,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     if (!startR.ok()) {
       const txt = await startR.text().catch(() => '');
       // "empty book" or "sim gated" — skip cleanly.
-      if (/empty|no position|not enabled|disabled/i.test(txt)) {
-        test.skip(true, `sim start skipped: ${txt.slice(0, 120)}`);
-        return;
-      }
+      expect(/empty|no position|not enabled|disabled/i.test(txt), `sim start skipped: ${txt.slice(0, 120)}`).toBe(false);
       throw new Error(`POST /api/simulator/start failed ${startR.status()}: ${txt.slice(0, 200)}`);
     }
 
@@ -164,8 +165,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     if (posCount === 0) {
       // Book empty on prod at this moment — payoff cards not expected.
       await resetSim(page.request).catch(() => {});
-      test.skip(true, 'Live broker book has no F&O positions — no payoff cards expected');
-      return;
+      throw new Error('Live broker book has no F&O positions — no payoff cards expected');
     }
 
     // ── Step 6: wait for at least one tick ───────────────────────────────
@@ -198,8 +198,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
       // No payoff cards — either no F&O positions or analytics fetch pending.
       console.warn('[payoff_cards] No .sim-payoff-card visible — skipping card assertions');
       await resetSim(page.request).catch(() => {});
-      test.skip(true, 'No payoff cards rendered (no F&O positions in live book at time of run)');
-      return;
+      throw new Error('No payoff cards rendered (no F&O positions in live book at time of run)');
     }
 
     console.log(`[payoff_cards] .sim-payoff-card count=${cardCount}`);
@@ -278,10 +277,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     const statusProbe = await page.request.get('/api/simulator/status');
     expect(statusProbe.ok(), 'simulator status probe failed').toBe(true);
     const statusInit = await statusProbe.json();
-    if (statusInit.enabled === false) {
-      test.skip(true, `simulator disabled on branch=${statusInit.branch} — run on dev`);
-      return;
-    }
+    expect(statusInit.enabled === false, `simulator disabled on branch=${statusInit.branch} — run on dev`).toBe(false);
 
     // Clean slate.
     await resetSim(page.request);
@@ -307,10 +303,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     });
     if (!startR.ok()) {
       const txt = await startR.text().catch(() => '');
-      if (/empty|no position|not enabled|disabled/i.test(txt)) {
-        test.skip(true, `sim start skipped: ${txt.slice(0, 120)}`);
-        return;
-      }
+      expect(/empty|no position|not enabled|disabled/i.test(txt), `sim start skipped: ${txt.slice(0, 120)}`).toBe(false);
       throw new Error(`POST /api/simulator/start failed ${startR.status()}: ${txt.slice(0, 200)}`);
     }
     const startBody = await startR.json().catch(() => ({}));
@@ -319,8 +312,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
 
     if (posCount === 0) {
       await resetSim(page.request).catch(() => {});
-      test.skip(true, 'Live broker book has no F&O positions — two-chart test not applicable');
-      return;
+      throw new Error('Live broker book has no F&O positions — two-chart test not applicable');
     }
 
     // Wait until at least 2 ticks have fired so the chart batch has data.
@@ -364,8 +356,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
       await cardLocator.first().waitFor({ state: 'visible', timeout: 15_000 });
     } catch (_) {
       await resetSim(page.request).catch(() => {});
-      test.skip(true, 'No payoff cards rendered — no F&O positions at time of run');
-      return;
+      throw new Error('No payoff cards rendered — no F&O positions at time of run');
     }
 
     const cardCount = await cardLocator.count();
@@ -469,10 +460,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     const statusProbe = await page.request.get('/api/simulator/status');
     expect(statusProbe.ok(), 'simulator status probe failed').toBe(true);
     const statusInit = await statusProbe.json();
-    if (statusInit.enabled === false) {
-      test.skip(true, `simulator disabled on branch=${statusInit.branch} — run on prod`);
-      return;
-    }
+    expect(statusInit.enabled === false, `simulator disabled on branch=${statusInit.branch} — run on prod`).toBe(false);
 
     // Clean slate.
     await resetSim(page.request);
@@ -496,10 +484,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
     });
     if (!startR.ok()) {
       const txt = await startR.text().catch(() => '');
-      if (/empty|no position|not enabled|disabled/i.test(txt)) {
-        test.skip(true, `sim start skipped: ${txt.slice(0, 120)}`);
-        return;
-      }
+      expect(/empty|no position|not enabled|disabled/i.test(txt), `sim start skipped: ${txt.slice(0, 120)}`).toBe(false);
       throw new Error(`POST /api/simulator/start failed ${startR.status()}: ${txt.slice(0, 200)}`);
     }
     const startBody = await startR.json().catch(() => ({}));
@@ -508,8 +493,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
 
     if (posCount === 0) {
       await resetSim(page.request).catch(() => {});
-      test.skip(true, 'Live broker book has no F&O positions — per-leg chart test not applicable');
-      return;
+      throw new Error('Live broker book has no F&O positions — per-leg chart test not applicable');
     }
 
     // Wait for tick_index >= 2 (enough ticks for both underlying + leg symbols
@@ -562,8 +546,7 @@ test.describe('Simulator payoff cards (/admin/execution?tab=sim)', () => {
       await cardLocator.first().waitFor({ state: 'visible', timeout: 15_000 });
     } catch (_) {
       await resetSim(page.request).catch(() => {});
-      test.skip(true, 'No .sim-payoff-card rendered — no F&O positions at time of run');
-      return;
+      throw new Error('No .sim-payoff-card rendered — no F&O positions at time of run');
     }
 
     const cardCount = await cardLocator.count();
