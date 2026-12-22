@@ -43,6 +43,9 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 import { readFileSync } from 'fs';
 import path from 'path';
 
@@ -219,54 +222,33 @@ test.describe('Stale-code: no residual elaborate best-row-marker design', () => 
 // reachable, the same convention as order_modal_depth_populated.spec.js.
 // ─────────────────────────────────────────────────────────────────────────
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-async function _loginToken(page) {
-  const r = await page.request.post(`${BASE}/api/auth/login`, {
-    data: { username: _AUTH_USER, password: _AUTH_PASS },
-    timeout: 15_000,
-  }).catch(() => null);
-  if (!r || !r.ok()) return null;
-  return (await r.json()).access_token;
-}
-
 test.describe('OrderDepth — live render: continuous border + bid/ask tint divergence', () => {
   test.setTimeout(60_000);
 
   test('row-wash border-bottom color matches Chain\'s own, and bid-side/ask-side computed backgrounds differ', async ({ page }) => {
-    const token = await _loginToken(page);
-    test.skip(!token, 'auth unavailable — skipping live render check');
-
-    await page.addInitScript((tok) => { sessionStorage.setItem('ramboq_token', tok); }, token);
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2000);
+    await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const orderBtn = page.locator('button.pha-order').first();
-    test.skip((await orderBtn.count()) === 0, 'no order-entry button found on /dashboard');
+    await expect(orderBtn, 'order-entry button must render on /dashboard').toBeVisible({ timeout: 15_000 });
     await orderBtn.click({ force: true });
-    await page.waitForTimeout(1500);
+    await expect(page.locator('.oes-modal').first()).toBeVisible({ timeout: 15_000 });
 
-    // Pick a symbol with F&O depth so the row scaffold is populated
-    // (5 rows render regardless of live quote availability).
-    const symInput = page.locator('input.ssi-input').first();
-    if (await symInput.count()) {
-      await symInput.click();
-      await symInput.fill('CRUDEOIL');
-      await page.waitForTimeout(1200);
-      const firstRow = page.locator('.ssi-row').first();
-      if (await firstRow.count()) {
-        await firstRow.click();
-        await page.waitForTimeout(1200);
-      }
-    }
+    // Pick a symbol with F&O depth so the row scaffold is populated.
+    const symInput = page.locator('.oes-modal input.ssi-input').first();
+    await expect(symInput, 'symbol input must render in the ticket').toBeVisible({ timeout: 10_000 });
+    await symInput.click();
+    await symInput.fill('CRUDEOIL');
+    await expect(page.locator('.ssi-row').first()).toBeVisible({ timeout: 10_000 });
+    await page.locator('.ssi-row').first().click();
 
     const depth = page.locator('.ot-depth').first();
-    test.skip((await depth.count()) === 0, 'OrderDepth not mounted');
+    await expect(depth, 'OrderDepth must mount once the symbol resolves').toBeVisible({ timeout: 15_000 });
 
     const washRow = page.locator('.ot-depth-row-wash').first();
-    test.skip((await washRow.count()) === 0, 'no depth rows rendered');
+    await expect(washRow, 'depth rows must render').toBeVisible({ timeout: 10_000 });
 
     const borderColor = await washRow.evaluate((el) => {
       const cs = getComputedStyle(el, '::before');

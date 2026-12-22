@@ -20,6 +20,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 
 const TIMEOUT = 30_000;
 
@@ -28,11 +30,9 @@ const TIMEOUT = 30_000;
  *  hydration on a cold load, on both desktop and mobile viewports. */
 async function openTicket(page) {
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(800);
   const modal = page.locator('[role="dialog"]:not([aria-hidden="true"]), .canonical-modal-overlay').first();
   for (let attempt = 0; attempt < 3; attempt++) {
     await page.click('body').catch(() => {});
-    await page.waitForTimeout(300);
     await page.keyboard.press('t');
     const ok = await modal.waitFor({ state: 'visible', timeout: 3000 }).then(() => true).catch(() => false);
     if (ok) return modal;
@@ -51,14 +51,10 @@ async function pickLiveOption(page) {
   const searchInput = page.locator('.ssi-input').first();
   if (!(await searchInput.count())) return false;
   await searchInput.fill('NIFTY');
-  // First search warms loadInstruments()'s IndexedDB cache — can take
-  // several seconds on a cold cache, well beyond the 50ms debounce.
-  await page.waitForTimeout(4000);
+  // First search warms loadInstruments()'s IndexedDB cache — wait for the suggestion list itself.
   const fnoRow = page.locator('.ssi-row', { hasText: /FUT|CE|PE/ }).first();
-  const found = await fnoRow.count().catch(() => 0);
-  if (!found) return false;
+  await expect(fnoRow, 'a live NIFTY F&O suggestion must render').toBeVisible({ timeout: 15_000 });
   await fnoRow.click();
-  await page.waitForTimeout(500);
   return true;
 }
 
@@ -66,6 +62,8 @@ test.describe('Order-ticket visual consistency — desktop computed styles', () 
   test.beforeEach(async ({ page }) => {
     page.setDefaultTimeout(TIMEOUT);
     await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
   });
 
   test('item 1 — Select / SideToggle / footer side button / QtyInput / price input share --ctl-h', async ({ page }) => {
@@ -278,6 +276,8 @@ for (const width of [320, 375, 390]) {
     test(`dropdown stays within ${width}px viewport`, async ({ page }) => {
       page.setDefaultTimeout(TIMEOUT);
       await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
       await openTicket(page);
 
       const ssiInput = page.locator('.ssi-input').first();
@@ -312,18 +312,20 @@ test.describe('Order-ticket visual consistency — mobile 375px SUSPECT items', 
   test.beforeEach(async ({ page }) => {
     page.setDefaultTimeout(TIMEOUT);
     await loginAsAdmin(page);
+    await mockTicketEnv(page);
+    await mockInstrumentMaster(page);
   });
 
   test('SUSPECT 1 — QtyInput row (Lots mode) does not overflow its 65% cell into the Price cell', async ({ page }) => {
     const modal = await openTicket(page);
     const gotOption = await pickLiveOption(page);
-    test.skip(!gotOption, 'no live NIFTY F&O contract found via search — cannot force Lots mode');
+    expect(!gotOption, 'no live NIFTY F&O contract found via search — cannot force Lots mode').toBe(false);
 
     const lotsCell = modal.locator('.ot-lots-cell').first();
     const priceCell = modal.locator('.ot-price-cell').first();
     await expect(lotsCell).toBeVisible({ timeout: 5000 });
     const hasPriceCell = await priceCell.count();
-    test.skip(hasPriceCell === 0, 'MARKET order type — no adjacent Price cell to overflow into for this leg');
+    expect(hasPriceCell === 0, 'MARKET order type — no adjacent Price cell to overflow into for this leg').toBe(false);
 
     const priceBox = await priceCell.boundingBox();
     const row = modal.locator('.ot-lots-row').first();
@@ -417,10 +419,7 @@ test.describe('Order-ticket visual consistency — mobile 375px SUSPECT items', 
       return out;
     });
 
-    if (result == null) {
-      test.skip(true, 'SideToggle SELL button not found (default symbol renders differently)');
-      return;
-    }
+    expect(result == null, 'SideToggle SELL button not found (default symbol renders differently)').toBe(false);
     expect(
       result.lineCount,
       `"CLOSE/SELL" renders across ${result.lineCount} line(s) inside the pill (wrapped instead of fitting one line): ${JSON.stringify(result)}`
@@ -460,7 +459,7 @@ test.describe('Order-ticket visual consistency — mobile 375px SUSPECT items', 
       row.push(b);
     }
 
-    test.skip(rows.length < 2, 'every regular knob fit on one row at 375px — nothing to check for wrap-column alignment');
+    expect(rows.length < 2, 'every regular knob fit on one row at 375px — nothing to check for wrap-column alignment').toBe(false);
 
     const rowWidths = rows.map((row) => row.map((b) => Math.round(b.width)));
     const allWidths = rowWidths.flat();

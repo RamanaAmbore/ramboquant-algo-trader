@@ -17,6 +17,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 import { seedRecentSymbol } from './fixtures/groupA_orderModal.js';
 import { TICKET_SYM } from './fixtures/ticketEnv.js';
@@ -74,17 +75,21 @@ test.describe('Order entry — 3 tabs', () => {
     await expect(page.locator('button.chain-btn-buy:not([disabled])').first()).toBeVisible({ timeout: 10000 });
   });
 
-  test('navbar mode chip is present and clickable (admin only)', async ({ page }) => {
+  test('navbar mode chip is present and clickable (admin only) @desktop-only', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseSurface(page);
+    // The chip needs an allowed-mode list from GET /api/admin/execution/mode; with the
+    // API unreachable the layout fails closed on an unknown branch, so answer it here.
+    await page.route('**/api/admin/execution/mode', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', allowed_modes: ['paper', 'sim', 'shadow', 'replay'], branch: 'dev', can_toggle_live_lock: false, session: null }),
+    }));
     await page.goto('/dashboard');
-    if (page.url().includes('/signin')) test.skip(true, 'signin gate');
+    expect(page.url(), 'authenticated admin must not be sent to /signin').not.toContain('/signin');
 
+    // The mode chip is admin-only; the logged-in admin session must render it.
     const modeChip = page.locator('.mode-trigger').first();
-    // The chip only renders for authenticated users. Demo (anonymous on
-    // prod) doesn't see it — skip rather than fail.
-    if (!(await modeChip.count())) {
-      test.skip(true, 'demo session — mode chip is admin-only');
-    }
-    await expect(modeChip).toBeVisible();
+    await expect(modeChip, 'navbar mode chip renders for the admin session').toBeVisible();
     await modeChip.click();
     await expect(page.locator('.mode-combo-dropdown')).toBeVisible({ timeout: 5000 });
   });

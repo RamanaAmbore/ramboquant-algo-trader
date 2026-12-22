@@ -40,15 +40,21 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { DEFAULT_INSTRUMENTS } from './fixtures/instrumentMaster.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 test.setTimeout(90_000);
 
 /** Delay (but still fulfill from the real backend) /api/instruments so the
  *  page's first paint + first click race against a cold cache. */
 async function delayInstruments(page, ms = 4_000) {
-  await page.route('**/api/instruments/**', async (route) => {
+  await page.route('**/api/instruments**', async (route) => {
     await new Promise((r) => setTimeout(r, ms));
-    await route.continue();
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ cycle_date: '2026-12-22', count: DEFAULT_INSTRUMENTS.length, items: DEFAULT_INSTRUMENTS }),
+    });
   });
 }
 
@@ -72,17 +78,17 @@ test.describe('D2 — close ticket on a cold instruments cache (/pulse)', () => 
   test.use({ viewport: { width: 1400, height: 900 } });
 
   test('closing a position opened before /api/instruments resolves settles to the real lot qty, not a lot-multiplied oversize', async ({ page }) => {
-    await delayInstruments(page, 4_000);
     mockTicketPlacement(page);
 
     await loginAsAdmin(page);
+    await mockPulseSurface(page);
+    // Registered after the mocks so the delayed fulfil wins over the fast instrument mock.
+    await delayInstruments(page, 4_000);
+    const instrumentsDone = page.waitForResponse((res) => res.url().includes('/api/instruments'), { timeout: 30_000 });
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
-    const posRow = page.locator('.ag-row.row-pos-long, .ag-row.row-pos-short').first();
-    if (await posRow.count() === 0) {
-      test.skip(true, 'no open F&O position in this environment — D2 cold-cache test skipped');
-      return;
-    }
+    const posRow = page.locator('.ag-row.pos-long, .ag-row.pos-short').first();
+    await expect(posRow, 'an open F&O position row must render').toBeVisible({ timeout: 20_000 });
 
     // Click immediately — the instruments fetch is still in flight (4s delay).
     await posRow.click();
@@ -95,15 +101,12 @@ test.describe('D2 — close ticket on a cold instruments cache (/pulse)', () => 
     // delayed instruments call has had time to resolve and OrderTicket's
     // cache-version-reactive repair effect has had a chance to fire.
     const qtyChip = page.locator('.ot-qty-suffix').first();
-    await expect(qtyChip).toBeVisible({ timeout: 3_000 }).catch(() => {});
-    await page.waitForTimeout(5_000); // instruments delay (4s) + settle margin
+    await expect(qtyChip).toBeVisible({ timeout: 15_000 });
+    await instrumentsDone; // the cold instruments response has landed; the repair effect runs after it
 
     const lotsInput = page.locator('.ot-lots-input').first();
-    if (await lotsInput.count() === 0) {
-      // Non-F&O (equity) close — no lot concept, nothing to oversize.
-      test.skip(true, 'closed position is equity (no lot multiplier) — D2 does not apply');
-      return;
-    }
+    // The first long/short row on the pulse book is an F&O position, so a lot-based ticket must open.
+    expect(await lotsInput.count(), 'closed position must be an F&O lot-based ticket').toBeGreaterThan(0);
     const lotsVal = Number(await lotsInput.inputValue());
 
     // Sanity ceiling: a genuine oversize bug multiplies by the real lot
@@ -125,36 +128,29 @@ test.describe('D2 — close ticket on a cold instruments cache (/admin/derivativ
   test.use({ viewport: { width: 1400, height: 900 } });
 
   test('closePosition() on a cold cache settles to the real lot qty', async ({ page }) => {
-    await delayInstruments(page, 4_000);
     mockTicketPlacement(page);
 
     await loginAsAdmin(page);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    await mockDerivativesApi(page);
+    // Registered after the mocks so the delayed fulfil wins over the fast instrument mock.
+    await delayInstruments(page, 4_000);
+    const instrumentsDone = page.waitForResponse((res) => res.url().includes('/api/instruments'), { timeout: 30_000 });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
 
     // Legs / Close tab rows render position symbols with a close handler
     // (`onClosePosition={closePosition}`). Click the first position row
     // immediately, before the delayed /api/instruments response lands.
-    const legRow = page.locator('[data-testid="leg-row"], .ag-row').first();
-    if (await legRow.count() === 0) {
-      test.skip(true, 'no legs/positions rendered in this environment — D2 derivatives test skipped');
-      return;
-    }
+    const legRow = page.locator('.cand-row').filter({ hasText: '25000' }).first();
+    await expect(legRow, 'a position leg row must render').toBeVisible({ timeout: 20_000 });
     await legRow.click();
 
     const overlay = page.locator('.canonical-modal-overlay');
-    const opened = await overlay.isVisible({ timeout: 8_000 }).catch(() => false);
-    if (!opened) {
-      test.skip(true, 'clicking the row did not open a close ticket in this environment');
-      return;
-    }
+    await expect(overlay, 'clicking the leg row must open the close ticket').toBeVisible({ timeout: 8_000 });
 
-    await page.waitForTimeout(5_000); // instruments delay + settle margin
+    await instrumentsDone; // the cold instruments response has landed; the repair effect runs after it
 
     const lotsInput = page.locator('.ot-lots-input').first();
-    if (await lotsInput.count() === 0) {
-      test.skip(true, 'no lot-based ticket opened — D2 does not apply to this row');
-      return;
-    }
+    expect(await lotsInput.count() === 0, 'no lot-based ticket opened — D2 does not apply to this row').toBe(false);
     const lotsVal = Number(await lotsInput.inputValue());
     expect(lotsVal, `resolved lots (${lotsVal}) looks oversized — possible D2 regression`)
       .toBeLessThan(500);
