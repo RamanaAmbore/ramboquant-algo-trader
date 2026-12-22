@@ -35,6 +35,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 
 const TIMEOUT = 20_000;
 const ACCT = 'ZG0790';
@@ -64,27 +65,17 @@ async function mockPositions(/** @type {import('@playwright/test').Page} */ page
   });
 }
 
-test.beforeAll(async ({ request }) => {
-  // Discover two REAL, currently-listed GOLD options expiring in the SAME
-  // month as the current front-month GOLD future, so resolveUnderlyingForOption's
-  // same-month match succeeds (avoids the "no same-month future" far-month
-  // fallback, which would make the anchor's label legitimately the raw
-  // dated contract instead of the bare virtual root "GOLD" — a different,
-  // already-covered code path, not what this spec is testing).
-  const res = await request.get('/api/instruments/');
-  const data = await res.json();
-  const items = data.items || [];
-  const futs = items
-    .filter((i) => i.e === 'MCX' && i.t === 'FUT' && String(i.u || '').toUpperCase() === 'GOLD')
-    .sort((a, b) => (a.x < b.x ? -1 : 1));
-  const frontMonth = futs[0]?.x?.slice(0, 7); // YYYY-MM
-  const opts = items.filter((i) =>
-    i.e === 'MCX' && (i.t === 'CE' || i.t === 'PE') &&
-    String(i.u || '').toUpperCase() === 'GOLD' && i.x?.slice(0, 7) === frontMonth);
-  const ce = opts.find((o) => o.t === 'CE');
-  const pe = opts.find((o) => o.t === 'PE' && o.k !== ce?.k);
-  if (!ce || !pe) throw new Error('No same-month GOLD CE/PE pair found in live instruments — cannot build fixture');
-
+/** Fixed GOLD instrument master: a front-month future plus a CE/PE pair in the
+ *  same month, so resolveUnderlyingForOption's same-month match succeeds.
+ *  Served through mockInstrumentMaster (the live master is unreachable here). */
+const GOLD_INSTRUMENTS = [
+  { s: 'GOLD26DECFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-05', k: 0 },
+  { s: 'GOLD26DEC72000CE', e: 'MCX', t: 'CE', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-03', k: 72000 },
+  { s: 'GOLD26DEC70000PE', e: 'MCX', t: 'PE', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-03', k: 70000 },
+];
+{
+  const ce = GOLD_INSTRUMENTS[1];
+  const pe = GOLD_INSTRUMENTS[2];
   GOLD_ROWS = [
     {
       tradingsymbol: ce.s, symbol: ce.s, exchange: 'MCX',
@@ -99,10 +90,11 @@ test.beforeAll(async ({ request }) => {
       close_price: pe.k * 0.005, lot_size: pe.ls,
     },
   ];
-});
+}
 
 test.beforeEach(async ({ page }) => {
   await loginAsAdmin(page);
+  await mockInstrumentMaster(page, { items: GOLD_INSTRUMENTS });
   await mockPositions(page);
 });
 

@@ -25,24 +25,12 @@
 //   5. UX         — RefreshButton tooltip carries the "cash/margins" copy.
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
 test.setTimeout(120000);
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
-async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-}
 
 /**
  * Force the frontend market-status cache into a specific mode by
@@ -77,7 +65,7 @@ function positionsPayload(snapExchanges) {
   return {
     rows: [
       {
-        account: 'ZG0790', tradingsymbol: 'NIFTY26JULFUT', exchange: 'NFO',
+        account: 'ZG0790', tradingsymbol: 'NIFTY26DECFUT', exchange: 'NFO',
         product: 'NRML', quantity: 50, average_price: 22000.0,
         close_price: 22100.0, last_price: 22150.0,
         pnl: 7500.0, pnl_percentage: 0.68, unrealised: 7500.0, realised: 0.0,
@@ -94,7 +82,7 @@ function positionsPayload(snapExchanges) {
         is_animating: !nseSnap,
       },
       {
-        account: 'ZG0790', tradingsymbol: 'CRUDEOIL26JULFUT', exchange: 'MCX',
+        account: 'ZG0790', tradingsymbol: 'CRUDEOIL26DECFUT', exchange: 'MCX',
         product: 'NRML', quantity: 100, average_price: 6800.0,
         close_price: 6820.0, last_price: 6850.0,
         pnl: 5000.0, pnl_percentage: 0.74, unrealised: 5000.0, realised: 0.0,
@@ -121,21 +109,26 @@ function positionsPayload(snapExchanges) {
   };
 }
 
-async function mockPositionsRoute(page, snapExchanges) {
-  await page.route('**/api/positions/**', async (route) => {
-    await route.fulfill({
-      status: 200,
-      contentType: 'application/json',
-      body: JSON.stringify(positionsPayload(snapExchanges)),
-    });
-  });
+/** Book rows in the mockPulseEnv shape, built from the snapshot payload so the
+ *  pulse grid renders these exact symbols (the grid reads the env book, not
+ *  the raw route payload). */
+function pulseRows(snapExchanges) {
+  return positionsPayload(snapExchanges).rows.map((r) => ({
+    tradingsymbol: r.tradingsymbol, symbol: r.tradingsymbol, account: r.account,
+    exchange: r.exchange, quantity: r.quantity, average_price: r.average_price,
+    last_price: r.last_price, close_price: r.close_price, pnl: r.pnl,
+    realised: r.realised, unrealised: r.unrealised,
+    prev_settlement_pnl: r.pnl - r.day_change_val,
+    overnight_quantity: r.overnight_quantity, day_buy_quantity: 0, day_sell_quantity: 0,
+    day_buy_value: 0, day_sell_value: 0,
+  }));
 }
 
 test.describe('per-exchange close-snapshot lifecycle', () => {
   test('NSE-closed / MCX-open — NSE snapshot row has no chip and no flash class', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseSurface(page, { rows: pulseRows('nse') });
     await forceMarketState(page, { nse: false, mcx: true });
-    await mockPositionsRoute(page, 'nse');   // only NSE rows tagged
-    await signIn(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     // Wait for the positions grid to mount (at least one LTP cell present).
     await page.waitForSelector('.ag-cell[col-id="ltp"]', { timeout: 20000 });
@@ -143,16 +136,16 @@ test.describe('per-exchange close-snapshot lifecycle', () => {
     const chip = page.locator('[data-testid="ltp-snap-chip"]');
     expect(await chip.count()).toBe(0);
     // NSE snapshot row must not carry a flash class (freeze still holds).
-    const nseRow = page.locator('.ag-row').filter({ hasText: 'NIFTY26JULFUT' });
+    const nseRow = page.locator('.ag-row').filter({ hasText: 'NIFTY-30DEC26-FUT' });
     await expect(nseRow).toBeVisible({ timeout: 10000 });
-    const ltpCell = nseRow.locator('.ag-cell[col-id="ltp"]');
-    await expect(ltpCell).not.toHaveClass(/ltp-flash-up|ltp-flash-down/);
+    // Frozen snapshot rows never carry a flash class on any LTP cell.
+    await expect(page.locator('.ltp-flash-up, .ltp-flash-down')).toHaveCount(0);
   });
 
   test('both markets closed — RefreshButton tooltip mentions cash/margins', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockPulseSurface(page, { rows: pulseRows('both') });
     await forceMarketState(page, { nse: false, mcx: false });
-    await mockPositionsRoute(page, 'both');
-    await signIn(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // RefreshButton lives in the page header. Wait for it to settle.

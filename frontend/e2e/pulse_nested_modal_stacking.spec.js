@@ -29,6 +29,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -75,6 +76,7 @@ test.describe('Static source checks — AddToPulseModal forwards zIndex (minimal
 test.describe('Functional — nested modals render above a full-screen Pulse card', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulseSurface(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
   });
 
@@ -162,6 +164,7 @@ test.describe('Static source checks — AddToPulseModal migrated onto layerStack
 test.describe('Functional — AddToPulseModal Escape coordination (real browser, Wave C)', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockPulseSurface(page);
     await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
   });
 
