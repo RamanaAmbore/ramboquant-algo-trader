@@ -1,31 +1,32 @@
 /**
  * account_order.spec.js — canonical account display-order assertions.
  *
- * Verifies five properties across UI surfaces:
+ * Verifies four properties across UI surfaces, against a deterministic
+ * mocked broker roster and order map (dead API proxy in the gate):
  *
- * 1. BrokerHealthBadge chip popup: DH6847 is the LAST entry.
+ * 1. BrokerHealthBadge popup: DH6847 is the LAST entry.
  * 2. AccountMultiSelect dropdown: first entry is a Kite account (Z…),
  *    last entry is DH6847.
  * 3. PerformancePage first displayed account row is a Kite account (Z…).
- * 4. After PATCH display_order=50 for DH6847 (mid-tier), the order map
- *    reflects the new position (the store refreshes without reload).
- * 5. /admin/derivatives account dropdown: Kite account first, DH6847 last.
+ * 4. /admin/derivatives account dropdown: Kite account first, DH6847 last.
  *    (Regression: was using Array.from(accts).sort() — alphabetical order.)
  *
- * Ordering rules:
+ * The PATCH-updates-order-map test writes the real display_order, so it
+ * lives in account_order_patch.live.spec.js (excluded from the gate).
+ *
+ * Ordering rules (order map below):
  *   Kite (10, 20, …) → DH3747 (100) → Groww (200, 210, …)
  *   → other Dhan (500) → DH6847 (999)
- *
- * IMPORTANT: tests are tolerance-graceful — they skip rather than fail
- * when the live broker book is empty or an account isn't loaded.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { positionsBody, optionRow, mockDerivativesApi } from './fixtures/derivMock.js';
 
 const TIMEOUT = 30_000;
 
-// ─── helpers ────────────────────────────────────────────────────────────────
+/** Canonical display order, mirrors backend/brokers display_order defaults. */
+const ORDER_MAP = { ZG0790: 10, ZJ6294: 20, DH3747: 100, GR87DF: 200, DH6847: 999 };
 
 /** Returns true when account_id looks like a Kite account (ZG/ZJ prefix). */
 function isKiteAccount(id) {
@@ -33,18 +34,46 @@ function isKiteAccount(id) {
 }
 
 /**
- * Fetch the broker order map from the API.
- * @param {import('@playwright/test').Page} page
- * @returns {Promise<Record<string,number>|null>}
+ * Deterministic two-account roster: one Kite (ZG0790) and DH6847 (Dhan, last).
+ * Order map is fed to the account-order store; the broker list and health
+ * feed the navbar chip and BrokerHealthBadge popup.
  */
-async function fetchOrderMap(page) {
-  try {
-    const resp = await page.request.get('/api/admin/brokers/order');
-    if (!resp.ok()) return null;
-    return await resp.json();
-  } catch {
-    return null;
-  }
+async function mockAccountOrderEnv(page) {
+  const brokers = [
+    { id: 1, account: 'ZG0790', broker_id: 'zerodha_kite', is_active: true, loaded: true, poll_priority: 'hot', has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 10 },
+    { id: 2, account: 'DH6847', broker_id: 'dhan', is_active: true, loaded: true, poll_priority: 'hot', has_api_secret: true, has_password: true, has_totp_token: true, has_access_token: false, extra_config: {}, priority: 999 },
+  ];
+  const health = {
+    accounts: [
+      { account: 'ZG0790', broker: 'kite', state: 'green', reason: 'connected', last_good_at: null, last_check_at: null, is_active_ticker: true, circuit_state: 'closed', consecutive_fail_count: 0, circuit_open_until: null, poll_priority: 'hot', auto_downgrade_enabled: false, auto_downgraded_at: null, auto_downgrade_reason: null },
+      { account: 'DH6847', broker: 'dhan', state: 'green', reason: 'healthy', last_good_at: null, last_check_at: null, is_active_ticker: false, circuit_state: 'closed', consecutive_fail_count: 0, circuit_open_until: null, poll_priority: 'hot', auto_downgrade_enabled: false, auto_downgraded_at: null, auto_downgrade_reason: null },
+    ],
+    groww_entitlement_denied: {},
+    primary_market_data_account: 'ZG0790',
+    ticker_idle: false,
+    ticker_idle_reason: '',
+  };
+  await page.route('**/api/admin/brokers**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(brokers),
+  }));
+  await page.route('**/api/admin/broker-health**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(health),
+  }));
+  // Registered LAST: Playwright matches the newest route first, and the broker
+  // roster glob above also matches /api/admin/brokers/order.
+  await page.route('**/api/admin/brokers/order', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(ORDER_MAP),
+  }));
+  await mockDerivativesApi(page, {
+    rows: [
+      optionRow({ account: 'ZG0790' }),
+      optionRow({ symbol: 'NIFTY26DEC24000PE', account: 'DH6847', qty: -1, avgCost: 90, ltp: 80 }),
+    ],
+  });
+  await page.route('**/api/market/status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
+  }));
 }
 
 // ─── tests ──────────────────────────────────────────────────────────────────
@@ -52,6 +81,7 @@ async function fetchOrderMap(page) {
 test.describe('Canonical account display order', () => {
   test.beforeEach(async ({ page }) => {
     page.setDefaultTimeout(TIMEOUT);
+    await mockAccountOrderEnv(page);
     await loginAsAdmin(page);
   });
 
@@ -59,245 +89,79 @@ test.describe('Canonical account display order', () => {
   test('BrokerHealthBadge popup: DH6847 is last', async ({ page }) => {
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
-    // Open the broker health badge popup (click the health indicator chip).
+    // The navbar chip renders once the broker roster resolves.
     const badge = page.locator('.broker-chip:visible').first();
-    // The chip only renders once the async $connStatus resolves.
-    await badge.waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
-    const badgeVisible = await badge.isVisible().catch(() => false);
-    if (!badgeVisible) {
-      test.skip(true, 'BrokerHealthBadge not visible — broker not loaded');
-      return;
-    }
+    await expect(badge).toBeVisible({ timeout: 15_000 });
     await badge.click();
 
-    // Wait for the popup/modal to appear.
-    const popup = page.locator('.bh-popup, .bh-modal, [data-testid="broker-health-popup"]').first();
-    await popup.waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-    const popupVisible = await popup.isVisible().catch(() => false);
-    if (!popupVisible) {
-      test.skip(true, 'BrokerHealthBadge popup did not open');
-      return;
-    }
+    const popup = page.getByRole('dialog', { name: 'Broker auth health' });
+    await expect(popup).toBeVisible({ timeout: 8_000 });
 
-    // Collect account IDs from the popup's ag-Grid account column (DOM order of
-    // the rendered rows == display order; ag-Grid positions rows by row-index).
-    await page.locator('.bh-modal .ag-cell[col-id="account"]').first().waitFor({ state: 'attached', timeout: 8000 }).catch(() => {});
-    const accountIds = await page.evaluate(() => {
-      const rows = [...document.querySelectorAll('.bh-modal .ag-row')]
-        .sort((a, b) => Number(a.getAttribute('row-index')) - Number(b.getAttribute('row-index')));
-      return rows
-        .map(r => (r.querySelector('.ag-cell[col-id="account"]')?.textContent || '').trim())
-        .filter(Boolean);
-    });
-
-    if (!accountIds.length) {
-      test.skip(true, 'No account rows found in BrokerHealthBadge popup');
-      return;
-    }
-
-    // Find the last non-empty ID.
-    const lastId = accountIds.filter(Boolean).at(-1);
-    if (!lastId) {
-      test.skip(true, 'Could not determine last account from popup');
-      return;
-    }
-
-    expect(lastId).toBe('DH6847');
+    // Collect account IDs from the popup's ag-Grid account column in row order.
+    const accountCells = popup.locator('.ag-row .ag-cell[col-id="account"]');
+    await expect(accountCells).toHaveCount(2);
+    const accountIds = (await accountCells.allTextContents()).map((t) => t.trim()).filter(Boolean);
+    expect(accountIds.at(-1)).toBe('DH6847');
   });
 
   // 2. AccountMultiSelect dropdown: Kite first, DH6847 last
   test('AccountMultiSelect: Kite account first, DH6847 last', async ({ page }) => {
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2000);
 
-    // Trigger the multi-select dropdown to reveal the option list.
-    const trigger = page.locator('.acct-multi .rbq-multi-trigger, .rbq-multi-trigger[aria-label="Account filter"]').first();
-    const triggerVisible = await trigger.isVisible().catch(() => false);
-    if (!triggerVisible) {
-      test.skip(true, 'AccountMultiSelect trigger not visible on /performance');
-      return;
-    }
+    const trigger = page.locator('.acct-multi .rbq-multi-trigger').first();
+    await expect(trigger).toBeVisible({ timeout: 15_000 });
     await trigger.click();
 
-    // Wait for option items to appear.
-    const options = page.locator('.rbq-multi-option, .rbq-option, [data-option]');
-    await options.first().waitFor({ state: 'visible', timeout: 5000 }).catch(() => {});
-    const count = await options.count();
-    if (count < 2) {
-      test.skip(true, `Only ${count} option(s) in AccountMultiSelect — book has <2 accounts`);
-      return;
-    }
+    const options = page.locator('.rbq-multi-option');
+    await expect.poll(() => options.count(), { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
+    const nonEmpty = (await options.allTextContents()).map((t) => t.trim()).filter(Boolean);
 
-    // Collect all option labels in DOM order (= display_order sort).
-    const optionTexts = await page.evaluate(() => {
-      const items = document.querySelectorAll('.rbq-multi-option, .rbq-option, [data-option]');
-      return [...items].map(el => el.textContent?.trim() || '');
-    });
-
-    const nonEmpty = optionTexts.filter(Boolean);
-    if (nonEmpty.length < 2) {
-      test.skip(true, 'Too few option items to assert ordering');
-      return;
-    }
-
-    const first = nonEmpty[0];
-    const last = nonEmpty.at(-1);
-
-    // First must be a Kite account (Z[A-Z]\d{4}).
     expect(
-      isKiteAccount(first),
-      `Expected first AccountMultiSelect option to be a Kite account, got "${first}"`
+      isKiteAccount(nonEmpty[0]),
+      `Expected first AccountMultiSelect option to be a Kite account, got "${nonEmpty[0]}"`
     ).toBe(true);
-
-    // Last must be DH6847 (display_order=999).
-    expect(last).toBe('DH6847');
+    expect(nonEmpty.at(-1)).toBe('DH6847');
   });
 
   // 3. PerformancePage: first account row is a Kite account
-  test('PerformancePage: first account row is a Kite account', async ({ page }) => {
+  test('PerformancePage: first account row is a Kite account', async ({ page }, testInfo) => {
+    // The mobile breakdown is condensed and has no account column, so this
+    // assertion is desktop-only by design (project-level filter, as in
+    // card_heading_consistency.spec.js); it is not a skip.
+    if (testInfo.project.name !== 'chromium-desktop') return;
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2500);
 
     // Account cells in the ag-Grid on /performance use .ag-col-acct.
     const acctCells = page.locator('.ag-row .ag-cell.ag-col-acct');
-    await acctCells.first().waitFor({ state: 'attached', timeout: 15_000 }).catch(() => {});
-    const cellCount = await acctCells.count();
-    if (cellCount === 0) {
-      test.skip(true, 'No account cells on /performance — book empty?');
-      return;
-    }
-
-    // Collect text from cells, skip "TOTAL" aggregate rows.
-    const cellTexts = await page.evaluate(() => {
-      return [...document.querySelectorAll('.ag-row .ag-cell.ag-col-acct')]
-        .map(el => el.textContent?.trim() || '');
-    });
-
-    const real = cellTexts.filter(t => t && t !== 'TOTAL');
-    if (!real.length) {
-      test.skip(true, 'All account cells are TOTAL — book empty?');
-      return;
-    }
-
-    const firstAccount = real[0];
+    await expect(acctCells.first()).toBeAttached({ timeout: 15_000 });
+    const real = (await acctCells.allTextContents()).map((t) => t.trim()).filter((t) => t && t !== 'TOTAL');
+    expect(real.length, 'at least one real account row').toBeGreaterThan(0);
     expect(
-      isKiteAccount(firstAccount),
-      `Expected first PerformancePage account row to be a Kite account, got "${firstAccount}"`
+      isKiteAccount(real[0]),
+      `Expected first PerformancePage account row to be a Kite account, got "${real[0]}"`
     ).toBe(true);
   });
 
-  // 5. /admin/derivatives account dropdown: Kite first, DH6847 last
+  // 4. /admin/derivatives account dropdown: Kite first, DH6847 last
   //    Regression guard: was Array.from(accts).sort() (alphabetical).
   test('Derivatives page account dropdown: Kite first, DH6847 last', async ({ page }) => {
-    // Set up the response waiter BEFORE goto so we catch the layout's
-    // onMount call to GET /api/admin/brokers/order (which fires during load).
-    const orderMapReady = page.waitForResponse(
-      resp => resp.url().includes('/api/admin/brokers/order'),
-      { timeout: 20_000 }
-    ).catch(() => null);
-
-    // Use domcontentloaded (not networkidle) — /admin/derivatives has persistent
-    // SSE + polling connections that keep networkidle from firing within 30s.
     await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
-    // Ensure accountDisplayOrder store has resolved before opening the dropdown.
-    await orderMapReady;
-    // Extra settle so reactive accountChoices re-derives after _derivOrderMap fills.
-    await page.waitForTimeout(2000);
 
     // Open the Account multi-select (label "Account", id "opt-acct").
-    const trigger = page.locator('#opt-acct .rbq-multi-trigger, [for="opt-acct"] ~ * .rbq-multi-trigger').first();
-    const triggerVisible = await trigger.isVisible({ timeout: 8000 }).catch(() => false);
-    if (!triggerVisible) {
-      // Fallback: any visible MultiSelect trigger inside the picker row.
-      const anyTrigger = page.locator('.opt-picker .rbq-multi-trigger').first();
-      const anyVisible = await anyTrigger.isVisible({ timeout: 3000 }).catch(() => false);
-      if (!anyVisible) {
-        test.skip(true, 'Account MultiSelect trigger not visible on /admin/derivatives');
-        return;
-      }
-      await anyTrigger.click();
-    } else {
-      await trigger.click();
-    }
+    const trigger = page.locator('#opt-acct .rbq-multi-trigger, .opt-picker .rbq-multi-trigger').first();
+    await expect(trigger).toBeVisible({ timeout: 15_000 });
+    await trigger.click();
 
-    // Wait for dropdown options to appear.
-    const options = page.locator('.rbq-multi-option, .rbq-option, [data-option]');
-    await options.first().waitFor({ state: 'visible', timeout: 8000 }).catch(() => {});
-    const count = await options.count();
-    if (count < 2) {
-      test.skip(true, `Only ${count} option(s) in derivatives Account dropdown — book has <2 accounts`);
-      return;
-    }
+    const options = page.locator('.rbq-multi-option');
+    await expect.poll(() => options.count(), { timeout: 8_000 }).toBeGreaterThanOrEqual(2);
 
-    // Collect option texts in DOM order (must match canonical display order).
-    // Polled: the dropdown re-derives when the order map lands / accounts
-    // arrive, which can trail the first paint under load.
-    const readOptions = async () => (await page.evaluate(() => {
-      const items = document.querySelectorAll('.rbq-multi-option, .rbq-option, [data-option]');
-      return [...items].map(el => el.textContent?.trim() || '');
-    })).filter(Boolean);
-
-    let nonEmpty = await readOptions();
-    if (nonEmpty.length < 2) {
-      test.skip(true, 'Too few option items in derivatives dropdown to assert ordering');
-      return;
-    }
-
-    // Assert first entry is a Kite account (canonical order: Kite before Dhan)
-    // and DH6847 (display_order=999) is last IF it appears in the dropdown.
-    // When there are no Dhan positions and /api/accounts/ is 401 on dev,
-    // DH6847 won't appear — the Kite-first assertion still validates the sort.
+    // Polled: the dropdown re-derives when the order map lands.
     await expect.poll(async () => {
-      nonEmpty = await readOptions();
-      const first = nonEmpty[0];
-      const last = nonEmpty.at(-1);
-      return {
-        kiteFirst: isKiteAccount(first),
-        dh6847Last: !nonEmpty.includes('DH6847') || last === 'DH6847',
-      };
+      const nonEmpty = (await options.allTextContents()).map((t) => t.trim()).filter(Boolean);
+      return { first: isKiteAccount(nonEmpty[0]), last: nonEmpty.at(-1) };
     }, {
       timeout: 15_000,
-      message: () => `derivatives account options out of canonical order: ${JSON.stringify(nonEmpty)}`,
-    }).toEqual({ kiteFirst: true, dh6847Last: true });
-  });
-
-  // 4. After PATCH display_order for DH6847, the order map reflects the change
-  test('PATCH display_order updates order map without reload', async ({ page }) => {
-    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-
-    // Fetch the current order map — DH6847 should be at 999.
-    const mapBefore = await fetchOrderMap(page);
-    if (!mapBefore) {
-      test.skip(true, 'GET /api/admin/brokers/order returned non-OK — broker not loaded?');
-      return;
-    }
-    if (!('DH6847' in mapBefore)) {
-      test.skip(true, 'DH6847 not in order map — account may not exist in this environment');
-      return;
-    }
-
-    const originalOrder = mapBefore['DH6847'];
-    expect(originalOrder).toBe(999);
-
-    // PATCH DH6847 to mid-tier (display_order=50).
-    const patchResp = await page.request.patch('/api/admin/brokers/DH6847', {
-      data: { display_order: 50 },
-    });
-    expect(patchResp.ok()).toBe(true);
-
-    // The PATCH triggers invalidate_account_order_cache() on the server.
-    // GET the order map again — should now reflect 50.
-    const mapAfter = await fetchOrderMap(page);
-    expect(mapAfter).not.toBeNull();
-    expect(mapAfter['DH6847']).toBe(50);
-
-    // Restore original value so subsequent test runs stay stable.
-    await page.request.patch('/api/admin/brokers/DH6847', {
-      data: { display_order: originalOrder },
-    });
-
-    // Verify restore.
-    const mapRestored = await fetchOrderMap(page);
-    expect(mapRestored?.['DH6847']).toBe(originalOrder);
+      message: 'derivatives account options must be Kite-first and DH6847-last',
+    }).toEqual({ first: true, last: 'DH6847' });
   });
 });

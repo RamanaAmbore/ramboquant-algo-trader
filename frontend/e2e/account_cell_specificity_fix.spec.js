@@ -147,6 +147,7 @@ test.describe('Account-cell background specificity fix', () => {
     // element to attach first — confirms app.css's rules are actually
     // active, not just that the DOM is parsed (stylesheets can still be
     // loading at the `domcontentloaded` event in a Vite dev server).
+    await mockBook(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded', timeout: TIMEOUT });
     await page.waitForSelector('.ag-theme-algo', { timeout: TIMEOUT });
 

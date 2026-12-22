@@ -24,6 +24,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 const TOLERANCE_PX = 1;
 
@@ -81,6 +83,7 @@ function parsePx(v) {
 
 test.describe('ag-Grid headerHeight === rowHeight — desktop', () => {
   test('MarketPulse (/pulse, ag-theme-algo) — header row height equals data row height', async ({ page }) => {
+    await mockPulseEnv(page);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
@@ -98,6 +101,7 @@ test.describe('ag-Grid headerHeight === rowHeight — desktop', () => {
   });
 
   test('PerformancePage (/performance, public ag-theme-ramboq) — header row height equals data row height', async ({ page }) => {
+    await mockDerivativesApi(page);
     await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
     let m = null;
@@ -122,6 +126,7 @@ test.describe('ag-Grid headerHeight === rowHeight — mobile (≤720px)', () => 
   test.use({ viewport: { width: 390, height: 844 } });
 
   test('MarketPulse (/pulse, ag-theme-algo, mobile) — header equals row, both at the mobile value', async ({ page }) => {
+    await mockPulseEnv(page);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
@@ -141,6 +146,7 @@ test.describe('ag-Grid headerHeight === rowHeight — mobile (≤720px)', () => 
   });
 
   test('PerformancePage (/performance, ag-theme-ramboq, mobile) — header equals row, both at the mobile value', async ({ page }) => {
+    await mockDerivativesApi(page);
     await page.goto('/performance', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
     let m = null;

@@ -25,6 +25,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { positionsBody, optionRow } from './fixtures/derivMock.js';
 
 const TIMEOUT = 25_000;
 
@@ -68,23 +69,19 @@ async function _readAcctCells(page) {
  * too early can catch the (potentially colliding) hash fallback.
  */
 async function _waitForDistinctColors(page, timeoutMs) {
-  const deadline = Date.now() + timeoutMs;
-  let last = [];
-  while (Date.now() < deadline) {
-    const cells = await _readAcctCells(page);
-    const real = cells.filter(c => c.bw === '3px' && REAL_ACCOUNT_RE.test(c.text));
-    last = real;
-    if (real.length) {
-      const byText = new Map();
-      for (const c of real) byText.set(c.text, c.bc);
-      const colors = [...byText.values()];
-      const distinctTexts = byText.size;
-      const distinctColors = new Set(colors).size;
-      if (distinctTexts === distinctColors) return { real, cells };
+  // Predicate runs in the page on every animation frame: resolves once every
+  // real-account 3px stripe has a colour distinct from every other account's.
+  await page.waitForFunction((re) => {
+    const byText = new Map();
+    for (const el of document.querySelectorAll('.ag-row .ag-cell.ag-col-acct')) {
+      const cs = getComputedStyle(el);
+      const text = el.textContent?.trim() || '';
+      if (cs.borderLeftWidth === '3px' && new RegExp(re).test(text)) byText.set(text, cs.borderLeftColor);
     }
-    await page.waitForTimeout(500);
-  }
-  return { real: last, cells: last };
+    return byText.size > 0 && new Set(byText.values()).size === byText.size;
+  }, REAL_ACCOUNT_RE.source, { timeout: timeoutMs }).catch(() => {});
+  const cells = await _readAcctCells(page);
+  return { real: cells.filter(c => c.bw === '3px' && REAL_ACCOUNT_RE.test(c.text)), cells };
 }
 
 test.describe('Account marker — left-edge stripe', () => {
@@ -96,6 +93,23 @@ test.describe('Account marker — left-edge stripe', () => {
       status: 200, contentType: 'application/json',
       body: JSON.stringify({ ZG0790: 10, ZJ6294: 20, DH3747: 100, GR87DF: 200, DH6847: 999 }),
     }));
+    // Deterministic two-account book (real Kite + Dhan IDs) so the body grid
+    // always renders real-account cells — no dependency on the live book.
+    await page.route('**/api/market/status', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
+    }));
+    await page.route('**/api/positions/**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify(positionsBody([
+        optionRow({ account: 'ZG0790' }),
+        optionRow({ symbol: 'NIFTY26DEC24000PE', account: 'DH6847', qty: -1, avgCost: 90, ltp: 80 }),
+      ])),
+    }));
+    await page.route('**/api/holdings/**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    }));
     await loginAsAdmin(page);
   });
 
@@ -106,24 +120,15 @@ test.describe('Account marker — left-edge stripe', () => {
     // headerClass mirrors its cellClass for theme parity), so we
     // scope on `.ag-row .ag-col-acct` to skip the header.
     const bodyCell = page.locator('.ag-row .ag-cell.ag-col-acct').first();
-    try {
-      await bodyCell.waitFor({ state: 'attached', timeout: TIMEOUT });
-    } catch (_) {
-      test.skip(true, 'no body rows in any grid — book empty?');
-    }
+    await bodyCell.waitFor({ state: 'attached', timeout: TIMEOUT });
 
     const { real, cells } = await _waitForDistinctColors(page, TIMEOUT);
-
-    if (!cells.length) {
-      test.skip(true, 'no body account cells rendered — book empty? skip');
-    }
+    expect(cells.length, 'body account cells rendered').toBeGreaterThan(0);
 
     // Find a non-TOTAL row with a real account ID. Admins see real
     // values like `ZG0790` (NOT masked).
     const first = real.find(c => REAL_ACCOUNT_RE.test(c.text));
-    if (!first) {
-      test.skip(true, `no real-account cells at 3px — likely book is all TOTAL or sim/empty; cells=${JSON.stringify(cells.slice(0, 5))}`);
-    }
+    expect(first, `real-account cell at 3px; cells=${JSON.stringify(cells.slice(0, 5))}`).toBeTruthy();
 
     expect(first.bw).toBe('3px');
     expect(HASH_COLORS.has(first.bc), `borderLeftColor ${first.bc} not in palette`).toBe(true);
