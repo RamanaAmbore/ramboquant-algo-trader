@@ -17,21 +17,34 @@
  *                 Mobile (393×851) and desktop (1280×800): headers fully visible
  *                 as "Avl.Cash" / "Avl.Margin" without truncation.
  *
- * Auth strategy: single beforeAll login per describe → shared sessionStorage
- * injected into each test page via addInitScript. Avoids the 5-req/min
- * rate-limit that breaks sequential beforeEach logins.
- *
- * Run:
- *   cd frontend && PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/funds_available_cash.spec.js \
- *   --project=chromium-desktop --project=mobile-portrait --workers=1
+ * Auth + data: loginAsAdmin() per test and a mocked /api/funds envelope
+ * (signedInWithFunds). The live payload contract lives in
+ * funds_available_cash.live.spec.js.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockEmptyBooks } from './fixtures/watchlistMock.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 const TIMEOUT = 30_000;
+
+
+const FUNDS_ROWS = [
+  { account: 'ZG0790', cash: 500000, avail_margin: 300000, used_margin: 200000, collateral: 100000,
+    live_cash: 450000, option_premium: 25000, available_funds: 300000, available_cash: 475000 },
+  { account: 'ZJ6294', cash: 250000, avail_margin: 150000, used_margin: 100000, collateral: 50000,
+    live_cash: 240000, option_premium: 0, available_funds: 150000, available_cash: 250000 },
+];
+
+/** Signed-in session plus a deterministic funds envelope (derived fields follow the SSOT rule). */
+async function signedInWithFunds(page) {
+  await loginAsAdmin(page);
+  await mockEmptyBooks(page);
+  await page.route('**/api/funds**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ rows: FUNDS_ROWS, refreshed_at: new Date().toISOString(), stale_accounts: [] }),
+  }));
+}
 
 // ---------------------------------------------------------------------------
 // Inject a saved sessionStorage snapshot into `page` before any navigation.
@@ -58,7 +71,7 @@ async function injectSession(page, items) {
 // Returns once the abbreviated "Avl.Margin" header is visible.
 // ---------------------------------------------------------------------------
 async function openFundsGrid(page) {
-  await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+  await page.goto(`/performance`, { waitUntil: 'domcontentloaded' });
 
   // AlgoTabs renders button[role="tab"] — click the Funds tab.
   const fundsTab = page
@@ -80,77 +93,8 @@ async function openFundsGrid(page) {
 // Main test suite — one login shared across all tests via beforeAll.
 // ---------------------------------------------------------------------------
 test.describe('Funds grid — Available Funds + Available Cash columns', () => {
-  test.describe.configure({ mode: 'serial' });
-
-  /** @type {Record<string, string>} */
-  let _session = {};
-
-  test.beforeAll(async ({ browser }) => {
-    test.setTimeout(60_000);
-    const ctx = await browser.newContext();
-    const setup = await ctx.newPage();
-    await loginAsAdmin(setup);
-    _session = await setup.evaluate(() => {
-      /** @type {Record<string, string>} */
-      const out = {};
-      for (const k of ['ramboq_token', 'ramboq_user']) {
-        const v = sessionStorage.getItem(k);
-        if (v) out[k] = v;
-      }
-      return out;
-    });
-    await setup.close();
-    await ctx.close();
-  });
-
-  // -------------------------------------------------------------------------
-  // 1 + 2 + 3 — SSOT + Perf + Stale:
-  //   API payload drives the grid; derived fields present; budget within 5s.
-  // -------------------------------------------------------------------------
-  test('API payload has available_funds and available_cash within perf budget', async ({ page }) => {
-    await injectSession(page, _session);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
-
-    // Capture /api/funds response and measure round-trip time
-    const t0 = Date.now();
-    const fundsResp = await page.waitForResponse(
-      r => r.url().includes('/api/funds') && r.status() === 200,
-      { timeout: TIMEOUT },
-    );
-    const elapsed = Date.now() - t0;
-
-    // Perf budget: response within 5s (broker I/O dominates; derived fields add ~0ms)
-    expect(elapsed).toBeLessThan(5_000);
-
-    const payload = await fundsResp.json().catch(() => null);
-    expect(payload).toBeTruthy();
-    expect(Array.isArray(payload?.rows)).toBe(true);
-    expect(payload.rows.length).toBeGreaterThan(0);
-
-    // Every non-TOTAL row must carry both derived fields
-    const dataRows = payload.rows.filter(r => r.account !== 'TOTAL');
-    for (const row of dataRows) {
-      expect(typeof row.available_funds).toBe('number');
-      expect(typeof row.available_cash).toBe('number');
-      // SSOT: available_cash = cash − option_premium
-      const expected_avail_cash = (row.cash ?? 0) - (row.option_premium ?? 0);
-      expect(row.available_cash).toBeCloseTo(expected_avail_cash, 1);
-      // SSOT: available_funds = avail_margin
-      expect(row.available_funds).toBeCloseTo(row.avail_margin ?? 0, 1);
-    }
-
-    const totalRow = payload.rows.find(r => r.account === 'TOTAL');
-    if (totalRow) {
-      expect(typeof totalRow.available_funds).toBe('number');
-      expect(typeof totalRow.available_cash).toBe('number');
-    }
-  });
-
-  // -------------------------------------------------------------------------
-  // 4 + 5 — Reusable + UX: abbreviated headers visible after switching to Funds tab
-  // -------------------------------------------------------------------------
   test('Funds grid renders Avl.Margin and Avl.Cash column headers', async ({ page }) => {
-    await injectSession(page, _session);
+    await signedInWithFunds(page);
     await openFundsGrid(page);
 
     const avlMarginHeader = page
@@ -189,7 +133,7 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
       await page.setViewportSize({ width: 393, height: 851 });
     }
 
-    await injectSession(page, _session);
+    await signedInWithFunds(page);
     await openFundsGrid(page);
 
     const avlMarginHeader = page
@@ -214,7 +158,7 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
   //     as an infallible proxy for the column-def being wired correctly.
   // -------------------------------------------------------------------------
   test('headerTooltip on Avl.Margin and Avl.Cash shows full term on hover', async ({ page }) => {
-    await injectSession(page, _session);
+    await signedInWithFunds(page);
     await openFundsGrid(page);
 
     const avlMarginHeader = page
@@ -255,8 +199,8 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
   // 5 — UX: cell values format correctly as Indian ₹ numerics
   // -------------------------------------------------------------------------
   test('Available Funds and Available Cash cells render as currency strings', async ({ page }) => {
-    await injectSession(page, _session);
-    await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+    await signedInWithFunds(page);
+    await page.goto(`/performance`, { waitUntil: 'domcontentloaded' });
 
     await page.waitForResponse(
       r => r.url().includes('/api/funds') && r.status() === 200,

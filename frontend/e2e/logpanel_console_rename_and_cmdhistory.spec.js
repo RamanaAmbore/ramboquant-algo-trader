@@ -19,16 +19,28 @@
  * convention as the sibling console_relocation_cli_scope.spec.js — so
  * this spec never creates a real row against dev.
  *
- * Viewport: chromium-desktop only (CLI authoring is not a mobile-first
- * surface — same convention as every sibling CLI spec in this file set).
+ * Viewport: the CLI describe is @desktop-only (CLI authoring is not a
+ * mobile-first surface); the LogPanel tab-bar describe runs on both viewports.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
+import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
+import { GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
-test.use({ projects: ['chromium-desktop'] });
 
 const TIMEOUT = 20_000;
+
+/** Catalog, instrument and account envelopes the CLI editor needs to compile
+ *  (the dead API proxy cannot serve them). */
+async function mockCliEnv(/** @type {import('@playwright/test').Page} */ page) {
+  await mockGrammarCatalog(page);
+  await mockInstrumentMasterB(page);
+  await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(GROUP_A_ACCOUNTS),
+  }));
+}
 
 /** Mocks POST /api/agents/, capturing the posted JSON body and returning
  *  either a success body or a 400 error, depending on `opts.fail`. */
@@ -89,9 +101,10 @@ test.describe('LogPanel — Console tab rename + order (on /automation)', () => 
   });
 });
 
-test.describe('Automation Console (CLI editor) → LogPanel Console tab cmdHistory wiring', () => {
+test.describe('Automation Console (CLI editor) → LogPanel Console tab cmdHistory wiring @desktop-only', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await mockCliEnv(page);
   });
 
   test('a successful CLI agent create produces a ✓ entry in LogPanel\'s Console tab', async ({ page }) => {
@@ -139,7 +152,7 @@ test.describe('Automation Console (CLI editor) → LogPanel Console tab cmdHisto
     await createBtn.click();
 
     // Failure keeps the text in the box (no clear-on-success behavior).
-    await page.waitForTimeout(500);
+    await expect(cli).toHaveValue(/ZZZ E2E CmdHistory Fail/);
 
     const wrap = await openLogPanelConsoleTab(page);
     // ConsoleTab._submitAgentCliAgent sets `_cliSubmitStatus = { ok: false,

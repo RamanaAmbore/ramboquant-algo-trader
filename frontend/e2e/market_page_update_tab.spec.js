@@ -63,8 +63,7 @@ test.describe('Market Update tab — status states (mocked)', () => {
     await expect(page.getByText('Refreshed at 10 Dec 2026, 08:30 IST')).toBeVisible();
   });
 
-  test('stale + digest on mobile: no horizontal overflow', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile-portrait', 'mobile-portrait only');
+  test('stale + digest on mobile: no horizontal overflow @mobile-only', async ({ page }) => {
     const panel = await open(page, { ...base, status: 'stale', age_days: 12, stale: true, generated_by: 'digest' });
     await expect(panel.getByTestId('market-stale-banner')).toBeVisible();
     await expect(panel.getByTestId('market-digest-badge')).toBeVisible();

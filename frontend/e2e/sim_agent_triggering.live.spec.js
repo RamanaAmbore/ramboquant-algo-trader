@@ -1,5 +1,10 @@
 /**
- * Sim agent triggering — exhaustive end-to-end test.
+ * Sim agent triggering — exhaustive end-to-end test (LIVE, excluded from the gate).
+ *
+ * Moved from sim_agent_triggering.spec.js: the spec asserts real `agent_events`
+ * and `AlgoOrder(mode='sim')` rows written by a running simulator, so it needs
+ * the live backend and DB. A mock would prove only the mock.
+ *
  *
  * Verifies the full chain:
  *   1. Pick a `loss-*` agent with a known condition tree.

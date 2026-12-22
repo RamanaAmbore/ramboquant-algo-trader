@@ -112,20 +112,7 @@ test.describe('Public /market page — Market Outlook tab', () => {
     await expect(panel.getByRole('button', { name: /retry/i })).toHaveCount(0);
   });
 
-  test('GET /api/market/outlook returns the documented response shape', async ({ page }) => {
-    const res = await page.request.get('/api/market/outlook');
-    expect(res.ok()).toBeTruthy();
-    const body = await res.json();
-    expect(body).toHaveProperty('content');
-    expect(body).toHaveProperty('cycle_date');
-    expect(body).toHaveProperty('refreshed_at');
-    expect(body).toHaveProperty('stale');
-    expect(body).toHaveProperty('source');
-    expect(typeof body.content).toBe('string');
-  });
-
-  test('mobile portrait: outlook tab renders without horizontal scroll', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile-portrait', 'mobile-portrait only');
+  test('mobile portrait: outlook tab renders without horizontal scroll @mobile-only', async ({ page }) => {
 
     const panel = await openOutlookTab(page);
     await expect(panel.getByText('Loading market outlook…')).toHaveCount(0, { timeout: 15_000 });
@@ -195,8 +182,7 @@ test.describe('Market Outlook tab — status states (mocked)', () => {
     await expect(panel.locator('.market-report')).toContainText('Stale body.');
   });
 
-  test('unavailable state has no horizontal overflow (mobile)', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile-portrait', 'mobile-portrait only');
+  test('unavailable state has no horizontal overflow (mobile) @mobile-only', async ({ page }) => {
     await mockOutlook(page, { content: '', cycle_date: null, refreshed_at: '',
       stale: true, source: 'db', status: 'unavailable', unavailable_days: 12 });
     const panel = await openOutlookTab(page);

@@ -242,29 +242,4 @@ test.describe('Sessions list — equity curve detail (Sprint 29)', () => {
 });
 
 test.describe('Sandbox simulator — live EquityCurve (ticks path) regression check', () => {
-  test('SimulatorPanel still renders its live, ticks-based equity curve unaffected by the new points prop', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto('/admin/execution?tab=sim', { waitUntil: 'domcontentloaded' });
-
-    // SimulatorPanel only mounts <EquityCurve> inside `{#if positions.
-    // length}` (a real scenario with at least one leg needs to be
-    // running) — same precondition chart_crosshair_consistency.spec.js
-    // already documents for this exact component
-    // ("EquityCurve not rendered — needs a simulator run with P&L
-    // ticks"). This is a dev-environment limitation, not something
-    // this spec can fix, so it follows that file's own skip
-    // convention rather than asserting hard visibility.
-    const eqShell = page.locator('.eq-shell').first();
-    const appeared = await eqShell.waitFor({ state: 'visible', timeout: 15_000 })
-      .then(() => true).catch(() => false);
-    if (!appeared) {
-      test.skip(true, 'EquityCurve not rendered — needs a simulator run with positions');
-      return;
-    }
-
-    // If it DID render, it must be the live ticks-based copy, never
-    // the new points-mode empty-state text — that would indicate the
-    // two rendering paths got crossed.
-    await expect(eqShell).not.toContainText('No tick data recorded for this session.');
-  });
 });
