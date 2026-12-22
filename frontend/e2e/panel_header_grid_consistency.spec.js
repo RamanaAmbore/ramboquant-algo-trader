@@ -46,6 +46,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -456,6 +457,8 @@ test.describe('Part D: Label color regression guard', () => {
 test.describe('Part E: CLI dropdown layout-shift fix (description overlays, not flows)', () => {
   test('Hovering CLI dropdown suggestion does not shift content below it', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockGrammarCatalog(page);
+    const catalogLoaded = page.waitForResponse((r) => new URL(r.url()).pathname === '/api/admin/grammar/tokens');
     await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
 
     // Wait for textarea (required for this test)
@@ -472,11 +475,7 @@ test.describe('Part E: CLI dropdown layout-shift fix (description overlays, not 
     const errors = page.locator('.agent-cli-errors');
 
     // Wait for EITHER preview or errors to appear (proof catalog is loaded)
-    await Promise.race([
-      preview.waitFor({ timeout: 5_000 }).catch(() => {}),
-      errors.waitFor({ timeout: 5_000 }).catch(() => {}),
-      page.waitForTimeout(5_000),
-    ]);
+    await catalogLoaded;
     await textarea.focus();
 
     // Type to trigger suggestions. A bare "G" was found to be unreliable

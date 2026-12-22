@@ -19,8 +19,8 @@
  *                  visually distinct from inactive (not #94a3b8 / rgb(148,163,184))
  *
  * Routes checked (desktop 1366×768 + mobile-portrait 390×844):
- *   /dashboard, /pulse, /orders, /admin/derivatives, /admin/history,
- *   /automation, /automation/templates, /admin/execution
+ *   /dashboard, /pulse, /orders, /admin/history,
+ *   /automation, /admin/execution
  */
 
 import { test, expect } from '@playwright/test';
@@ -34,10 +34,13 @@ const ALGO_ROUTES = [
   { path: '/dashboard',             label: 'dashboard'              },
   { path: '/pulse',                 label: 'pulse'                  },
   { path: '/orders',                label: 'orders'                 },
-  { path: '/admin/derivatives',     label: 'derivatives'            },
+  // /admin/derivatives is intentionally not listed: its Legs/Expiry AlgoTabs strip was
+  // retired 2026-11 and replaced by a three-mode Select (see derivatives/+page.svelte,
+  // CLAUDE.md 'Derivatives Legs view is a three-mode dropdown'). It has no .algo-tab strip by design.
   { path: '/admin/history',         label: 'history'                },
   { path: '/automation',            label: 'automation'             },
-  { path: '/automation/templates',  label: 'automation-templates'   },
+  // /automation/templates is intentionally not listed: the route was deleted in Sprint 9 (2026-10,
+  // e1d1a4e13) and its tabs folded into in-page AutomationTabs on /automation (see AutomationTabs.svelte).
   { path: '/admin/execution',       label: 'execution'              },
 ];
 

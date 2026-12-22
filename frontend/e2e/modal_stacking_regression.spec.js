@@ -126,7 +126,7 @@ test.describe('Escape closes only the topmost layer, not an ancestor', () => {
 
     // "Order type" Select is always rendered inside the ticket (OrderKnobsRow).
     await page.locator('#ot-type-sel').click();
-    const selectDropdown = page.locator('.rbq-select-dropdown');
+    const selectDropdown = page.locator('.rbq-select-panel');
     await expect(selectDropdown, 'Select dropdown must open').toBeVisible({ timeout: 3_000 });
 
     await page.keyboard.press('Escape');
@@ -203,9 +203,11 @@ test.describe('Submit button fires correctly through nested overlay layers', () 
     await expect(submitBtn, 'Submit must be enabled once side and qty are set').toBeEnabled({ timeout: 15_000 });
     await submitUntilSent(page, submitBtn);
 
-    // The mocked endpoint was called, and SymbolPanel is still up (stacking did not break).
+    // The mocked endpoint was called. A single-leg accepted submit closes the host
+    // SymbolPanel by design (the host's onSubmit closes it); only basket submits keep it
+    // open across N calls. The panel must close cleanly, not stay stuck on a layer.
     await expect.poll(() => submitCallCount, { timeout: 10_000 }).toBeGreaterThan(0);
-    await expect(symbolPanel).toBeVisible({ timeout: 3_000 });
+    await expect(symbolPanel, 'accepted single-leg submit closes the host SymbolPanel').toBeHidden({ timeout: 10_000 });
   });
 
   test('Submit button remains enabled and functional after user interaction', async ({ page }) => {

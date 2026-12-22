@@ -108,7 +108,7 @@ test.describe('Source-level guards', () => {
   // asserts the opposite of its original intent: the spinner markup/CSS
   // and the `refreshing` prop that drove it must not exist at all, and
   // the LTP label/value markup it used to sit between is unaffected.
-  test('3: OptionsPayoff spinner removed entirely (2026-10) — no markup, no CSS, no refreshing prop; LTP label/value unaffected', () => {
+  test('3: OptionsPayoff spinner removed entirely (2026-10) — no LTP-row markup or CSS; refreshing drives only the DTE slider; LTP label/value unaffected', () => {
     // The payoff chart was split out of OptionsPayoff.svelte: the DTE spinner lives in
     // payoff/PayoffChartDteSlider.svelte and the LTP row in payoff/PayoffChartStats.svelte.
     const src = ['OptionsPayoff.svelte', 'payoff/PayoffChartDteSlider.svelte', 'payoff/PayoffChartStats.svelte']
@@ -116,7 +116,12 @@ test.describe('Source-level guards', () => {
     expect(src, 'spinner markup/CSS must be gone entirely').not.toMatch(/payoff-loading-ring/);
     // 2026-12: `refreshing` is re-purposed for the what-if DTE slider's own
     // reserved-space spinner (.payoff-dte-spin), never the LTP-row ring.
-    expect(src, 'refreshing may only drive the DTE-slider spinner').toMatch(/payoff-dte-spin-idle=\{!refreshing\}/);
+    // The spinner state now lives in a reducer (dteSpinReduce) inside PayoffChartDteSlider;
+    // `refreshing` feeds that reducer only, and the LTP row (PayoffChartStats) never reads it.
+    const dteSrc = readFileSync(`${ROOT}/src/lib/payoff/PayoffChartDteSlider.svelte`, 'utf-8');
+    const statsSrc = readFileSync(`${ROOT}/src/lib/payoff/PayoffChartStats.svelte`, 'utf-8');
+    expect(dteSrc, 'refreshing may only drive the DTE-slider spinner reducer').toMatch(/dteSpinReduce\([^)]*type:\s*'refreshing'/);
+    expect(statsSrc, 'the LTP row must not read refreshing').not.toMatch(/\brefreshing\b/);
     // always-rendered (reserved space), never conditionally mounted: no live `{#if refreshing}` block
     expect(src.replace(/<!--[\s\S]*?-->/g, '').match(/\{#if refreshing\}/g), 'DTE spinner must be always-rendered, not conditionally mounted').toBeNull();
     // 2026-12-14: the LTP label of the loaded row is an InfoHint (title="LTP");
