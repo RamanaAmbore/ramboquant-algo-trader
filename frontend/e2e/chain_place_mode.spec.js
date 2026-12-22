@@ -11,33 +11,9 @@
  */
 
 import { test, expect } from '@playwright/test';
-
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
-async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) { tok = (await resp.json()).access_token; break; }
-      if (resp.status() !== 429) throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-    }
-    if (!tok) { test.skip(true, 'rate-limited'); return; }
-    _cachedToken = tok;
-  }
-  await page.context().addInitScript((token) => {
-    sessionStorage.setItem('ramboq_token', token);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
-}
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockChainEnv } from './fixtures/chainEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 async function pickFirstAccount(page) {
   const acctTrigger = page.locator('button#opt-acct').first();
@@ -77,6 +53,10 @@ async function openChainFromRow(page) {
   throw new Error('openChainFromRow: no candidate row exposes an enabled Chain tab');
 }
 
+function modal0(page) {
+  return page.locator('.oes-modal').first();
+}
+
 async function openChain(page) {
   await pickFirstAccount(page);
   await openChainFromRow(page);
@@ -86,18 +66,16 @@ async function openChain(page) {
 test.describe('Chain Place-mode toggle', () => {
 
   test('Ticket tab Submit footer is visible (not hidden by bottom panel)', async ({ page }) => {
-    await authOnce(page);
+    await loginAsAdmin(page);
+    await mockDerivativesApi(page);
+    await mockChainEnv(page);
     await page.goto('/admin/derivatives');
     await page.waitForLoadState('domcontentloaded');
     await openChain(page);
 
     // Switch into the Order Ticket tab directly via the shell tab strip.
-    const ticketTab = page.locator('.oes-tab')
-      .filter({ hasText: /Order ticket/i }).first();
-    if (await ticketTab.count() === 0) {
-      test.skip(true, 'ticket tab not surfaced — Chain may be locked-on');
-      return;
-    }
+    const ticketTab = modal0(page).getByRole('tab', { name: 'Ticket', exact: true });
+    await expect(ticketTab).toBeVisible({ timeout: 10_000 });
     await ticketTab.click();
     await page.waitForTimeout(300);
 
@@ -107,7 +85,7 @@ test.describe('Chain Place-mode toggle', () => {
     // The footer should fit inside the viewport (its bottom edge above
     // the bottom panel). Sanity-check via boundingBox.
     const box = await ticketFooter.boundingBox();
-    if (!box) test.fail();
+    expect(box, 'ticket footer has a bounding box').not.toBeNull();
     const viewport = page.viewportSize();
     if (viewport && box) {
       // Footer must be entirely above the viewport bottom — at minimum,

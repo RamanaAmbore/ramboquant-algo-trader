@@ -62,7 +62,7 @@ function isMarketOpen() {
  * This is where the chain tab is most accessible for testing.
  */
 async function gotoDerivativesPage(page) {
-  await page.goto('/admin/derivatives', { waitUntil: 'networkidle' });
+  await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
   // Wait for page to hydrate
   await page.waitForTimeout(1000);
   // Verify main content is visible

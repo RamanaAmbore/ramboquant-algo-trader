@@ -24,6 +24,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockWatchlistApi, mockEmptyBooks } from './fixtures/watchlistMock.js';
+import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 
 /** The real, current add-popup trigger. Several older specs in this
  *  directory reference a stale `[title*="Manage watchlist"]` selector
@@ -60,6 +61,7 @@ test.describe('AddToPulseModal — SymbolSearchInput integration', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
     await mockEmptyBooks(page);
+    await mockInstrumentMaster(page);
     wl = await mockWatchlistApi(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await expect(addButtonLocator(page)).toBeVisible({ timeout: 20_000 });
