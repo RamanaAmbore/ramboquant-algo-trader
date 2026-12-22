@@ -40,6 +40,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
+import { pickSideAndQty, submitUntilSent } from './fixtures/ticketEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -95,134 +97,85 @@ test.describe('Static source checks — layerStack coordinator usage', () => {
 });
 
 // ─────────────────────────────────────────────────────────────────────────
-// Functional tests — real browser
+// Functional tests — real browser, dead API proxy (every /api call mocked)
 // ─────────────────────────────────────────────────────────────────────────
+
+/**
+ * Opens SymbolPanel (with its embedded OrderTicket) from the Pulse header's
+ * Order button. mockOrderModalEnv supplies the book, accounts, ticket depth,
+ * preflight and the NFO instrument master the ticket needs to resolve NIFTY.
+ */
+async function openSymbolPanelFromPulse(page) {
+  await mockOrderModalEnv(page);
+  await loginAsAdmin(page);
+  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.ag-root-wrapper').first()).toBeVisible({ timeout: 20_000 });
+  await page.locator('.pha-order').first().click();
+  const symbolPanel = page.locator('.canonical-modal-overlay').first();
+  await expect(symbolPanel, 'SymbolPanel modal must render').toBeVisible({ timeout: 8_000 });
+  await expect(page.locator('.ot-modal').first(), 'embedded OrderTicket must render').toBeVisible({ timeout: 8_000 });
+  return symbolPanel;
+}
 
 test.describe('Escape closes only the topmost layer, not an ancestor', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
   test.setTimeout(90_000);
 
   test('Escape closes Select dropdown inside OrderTicket, leaves SymbolPanel open', async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    const symbolPanel = await openSymbolPanelFromPulse(page);
 
-    // Wait for grid
-    await page.locator('.ag-root-wrapper').first().waitFor({ timeout: 20_000 });
-
-    // Open SymbolPanel via the header order button
-    const orderBtn = page.locator('.pha-order').first();
-    const orderBtnVisible = await orderBtn.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!orderBtnVisible) {
-      test.skip(true, 'Order button (.pha-order) not visible — may be a page variant');
-      return;
-    }
-    await orderBtn.click();
-
-    // Wait for SymbolPanel modal to render
-    const symbolPanel = page.locator('.canonical-modal-overlay').first();
-    await expect(symbolPanel, 'SymbolPanel modal must render').toBeVisible({ timeout: 8_000 });
-
-    // Try to open a Select dropdown inside the ticket (account selector often works)
-    const accountSelect = page.locator('#ot-account-sel').first();
-    const accountSelectVisible = await accountSelect.isVisible({ timeout: 3_000 }).catch(() => false);
-
-    if (!accountSelectVisible) {
-      test.skip(true, 'Account selector not accessible (may be single-account or demo mode)');
-      return;
-    }
-
-    // Click to open the account dropdown
-    await accountSelect.click();
-
-    // Wait for dropdown to render (rbq-select-dropdown class)
+    // "Order type" Select is always rendered inside the ticket (OrderKnobsRow).
+    await page.locator('#ot-type-sel').click();
     const selectDropdown = page.locator('.rbq-select-dropdown');
     await expect(selectDropdown, 'Select dropdown must open').toBeVisible({ timeout: 3_000 });
 
-    // Press Escape
     await page.keyboard.press('Escape');
-
-    // Assert: dropdown closed
     await expect(selectDropdown, 'Select dropdown must close on Escape').toHaveCount(0, { timeout: 3_000 });
-
-    // Assert: SymbolPanel still visible
     await expect(symbolPanel, 'SymbolPanel must stay open when nested dropdown Escapes').toBeVisible({ timeout: 3_000 });
   });
 });
-
-// ─────────────────────────────────────────────────────────────────────────
-// Functional tests — backdrop click behavior
-// ─────────────────────────────────────────────────────────────────────────
 
 test.describe('Clicking a nested overlay\'s backdrop closes only that layer', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
   test.setTimeout(90_000);
 
   test('Clicking OrderTimelineDrawer backdrop closes drawer (standalone test)', async ({ page }) => {
+    const row = {
+      order_id: '999', tradingsymbol: 'INFY', exchange: 'NSE', transaction_type: 'BUY',
+      quantity: 100, status: 'OPEN', order_timestamp: '2026-01-01 09:00:00', price: 1500,
+      account: 'T1', variety: 'regular', product: 'CNC',
+    };
+    await page.route('**/api/charts/paper-status', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ enabled: true, open_order_count: 0, branch: 'main' }),
+    }));
+    await page.route('**/api/orders/**', (route) => {
+      const url = route.request().url();
+      const json = (body) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+      if (route.request().method() !== 'GET') return json({ status: 'ok' });
+      if (/\/orders\/999\/events(\?|$)/.test(url)) {
+        return json([{ id: 1, order_id: 999, ts: '2026-01-01T09:00:00Z', kind: 'placed', message: 'Order placed', payload_json: null }]);
+      }
+      if (url.includes('/orders/events/recent')) return json([]);
+      if (url.includes('/orders/algo/recent')) return json([]);
+      if (url.includes('/orders/gtts')) return json({ gtts: [], count: 0 });
+      if (/\/api\/orders\/?(\?.*)?$/.test(url)) return json({ rows: [row], refreshed_at: new Date().toISOString() });
+      return route.continue();
+    });
+
     await loginAsAdmin(page);
+    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    const card = page.locator('.order-card').filter({ hasText: /INFY/ }).first();
+    await expect(card).toBeVisible({ timeout: 15_000 });
+    await card.click();
 
-    // OrderTimelineDrawer is opened via the navbar Chase chip or OrderBook.
-    // The navbar chip requires active chases. For this test, we mock the endpoints.
-    await page.route('**/api/orders/recent**', (route) => {
-      route.fulfill({
-        json: {
-          orders: [
-            {
-              id: 999,
-              order_id: '123456789',
-              mode: 'paper',
-              side: 'BUY',
-              tradingsymbol: 'INFY',
-              quantity: 100,
-              status: 'OPEN',
-              parent_order_id: null,
-              created_at: new Date().toISOString(),
-            },
-          ],
-        },
-      });
-    });
-
-    await page.route('**/api/orders/**/events**', (route) => {
-      route.fulfill({
-        json: {
-          events: [
-            {
-              id: 1,
-              order_id: '123456789',
-              ts: new Date().toISOString(),
-              kind: 'placed',
-              message: 'Order placed successfully',
-              payload_json: '{}',
-            },
-          ],
-        },
-      });
-    });
-
-    // Go to dashboard or a page where OrderBook/chase-chip is visible
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-
-    // Try to find and click the Chase chip in the navbar
-    const chaseChip = page.locator('.chase-chip, [aria-label*="hase"], button[title*="hase"]').first();
-    const chaseChipVisible = await chaseChip.isVisible({ timeout: 8_000 }).catch(() => false);
-
-    if (!chaseChipVisible) {
-      test.skip(true, 'Chase chip not found in navbar (may need live chases)');
-      return;
-    }
-
-    await chaseChip.click();
-
-    // Wait for drawer to render
+    // OrderBook's per-order drawer (OrderTimelineDrawer) renders over the page.
     const drawer = page.locator('.otd-drawer');
     await expect(drawer, 'OrderTimelineDrawer must render').toBeVisible({ timeout: 5_000 });
+    await expect(drawer.locator('.otd-symbol')).toHaveText(/INFY/);
 
-    // Click the backdrop
-    const backdrop = page.locator('.otd-backdrop');
-    await expect(backdrop).toBeVisible({ timeout: 3_000 });
-    await backdrop.click();
-
-    // Assert: drawer closed
+    // Click the backdrop: the drawer closes.
+    await page.locator('.otd-backdrop').click({ position: { x: 5, y: 5 } });
     await expect(drawer).toHaveCount(0, { timeout: 3_000 });
   });
 });
@@ -236,134 +189,40 @@ test.describe('Submit button fires correctly through nested overlay layers', () 
   test.setTimeout(90_000);
 
   test('Submit button in OrderTicket nested in SymbolPanel fires correctly', async ({ page }) => {
-    // Mock the ticket submit endpoint BEFORE navigation to prevent real orders
+    // Mock the ticket submit endpoint BEFORE the click so no real order leaves.
     let submitCallCount = 0;
     await page.route('**/api/orders/ticket**', (route) => {
-      submitCallCount++;
-      route.fulfill({
-        json: {
-          orderId: 'mock-order-12345',
-          status: 'PLACED',
-          message: 'Order placed successfully',
-        },
-      });
+      if (route.request().method() === 'POST') submitCallCount++;
+      route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ orderId: 'mock-order-12345', status: 'PLACED', message: 'Order placed successfully' }) });
     });
 
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    const symbolPanel = await openSymbolPanelFromPulse(page);
+    await pickSideAndQty(page, 'BUY');
 
-    // Wait for grid
-    await page.locator('.ag-root-wrapper').first().waitFor({ timeout: 20_000 });
-
-    // Open SymbolPanel
-    const orderBtn = page.locator('.pha-order').first();
-    const orderBtnVisible = await orderBtn.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!orderBtnVisible) {
-      test.skip(true, 'Order button not visible');
-      return;
-    }
-    await orderBtn.click();
-
-    const symbolPanel = page.locator('.canonical-modal-overlay').first();
-    await expect(symbolPanel).toBeVisible({ timeout: 8_000 });
-
-    // Wait for OrderTicket modal to render (check for ot-modal container)
-    const ticketModal = page.locator('.ot-modal').first();
-    await expect(ticketModal).toBeVisible({ timeout: 5_000 });
-
-    // Check if Submit button is present and potentially clickable
-    // In DRAFT mode, it should work without depth. Otherwise skip if not reachable.
     const submitBtn = page.locator('.oes-common-submit').first();
-    const submitVisible = await submitBtn.isVisible({ timeout: 3_000 }).catch(() => false);
+    await expect(submitBtn, 'Submit must be enabled once side and qty are set').toBeEnabled({ timeout: 15_000 });
+    await submitUntilSent(page, submitBtn);
 
-    if (!submitVisible) {
-      test.skip(true, 'Submit button not visible (may be gated on market depth or other conditions)');
-      return;
-    }
-
-    // Verify Submit button is not disabled
-    const isDisabled = await submitBtn.isDisabled({ timeout: 2_000 }).catch(() => true);
-    if (isDisabled) {
-      test.skip(true, 'Submit button is disabled (may be gated on market depth or account selection)');
-      return;
-    }
-
-    // Click submit
-    const initialCallCount = submitCallCount;
-    await submitBtn.click();
-
-    // Verify the mocked endpoint was called
-    expect(submitCallCount, 'Submit endpoint must be called when Submit button is clicked').toBeGreaterThan(initialCallCount);
-
-    // Verify that SymbolPanel is still visible (stacking didn't break)
+    // The mocked endpoint was called, and SymbolPanel is still up (stacking did not break).
+    await expect.poll(() => submitCallCount, { timeout: 10_000 }).toBeGreaterThan(0);
     await expect(symbolPanel).toBeVisible({ timeout: 3_000 });
   });
 
   test('Submit button remains enabled and functional after user interaction', async ({ page }) => {
-    // Mock endpoints
-    await page.route('**/api/orders/margin-preview**', (route) => {
-      route.fulfill({
-        json: {
-          account: 'ZG0790',
-          margin_available: 500000,
-          margin_used: 0,
-          estimate: {
-            cash: 'NORMAL',
-            margin: 'NORMAL',
-          },
-        },
-      });
-    });
+    await page.route('**/api/orders/margin-preview**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ account: 'ZG0790', margin_available: 500000, margin_used: 0, estimate: { cash: 'NORMAL', margin: 'NORMAL' } }),
+    }));
 
-    await page.route('**/api/orders/ticket**', (route) => {
-      route.fulfill({
-        json: { orderId: 'mock-12345', status: 'PLACED' },
-      });
-    });
+    const symbolPanel = await openSymbolPanelFromPulse(page);
+    await pickSideAndQty(page, 'BUY');
 
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-
-    // Wait for grid
-    await page.locator('.ag-root-wrapper').first().waitFor({ timeout: 20_000 });
-
-    // Open SymbolPanel
-    const orderBtn = page.locator('.pha-order').first();
-    const orderBtnVisible = await orderBtn.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!orderBtnVisible) {
-      test.skip(true, 'Order button not visible');
-      return;
-    }
-    await orderBtn.click();
-
-    const symbolPanel = page.locator('.canonical-modal-overlay').first();
-    await expect(symbolPanel).toBeVisible({ timeout: 8_000 });
-
-    // Wait for ticket modal to render
-    const ticketModal = page.locator('.ot-modal').first();
-    await expect(ticketModal).toBeVisible({ timeout: 5_000 });
-
-    // Check submit button exists and is enabled (not disabled)
     const submitBtn = page.locator('.oes-common-submit').first();
-    const submitVisible = await submitBtn.isVisible({ timeout: 3_000 }).catch(() => false);
-    if (!submitVisible) {
-      test.skip(true, 'Submit button not reachable');
-      return;
-    }
-
-    // Verify it's not disabled before interaction
-    const isDisabledBefore = await submitBtn.isDisabled({ timeout: 2_000 }).catch(() => true);
-    if (isDisabledBefore) {
-      test.skip(true, 'Submit button is already disabled (may be gated on market depth or account selection)');
-      return;
-    }
-
-    // Verify it's still not disabled after waiting (simulating user interaction pause)
-    // The modal should remain fully functional during the time it's open
-    const isDisabledAfter = await submitBtn.isDisabled({ timeout: 2_000 }).catch(() => true);
-    expect(isDisabledAfter, 'Submit button must remain enabled while SymbolPanel is open').toBe(false);
-
-    // SymbolPanel should still be visible and functional
+    await expect(submitBtn, 'Submit must be enabled once side and qty are set').toBeEnabled({ timeout: 15_000 });
+    // Still enabled after an interaction pause: the modal stays fully functional while open.
+    await page.locator('#ot-type-sel').click();
+    await page.keyboard.press('Escape');
+    await expect(submitBtn, 'Submit button must remain enabled while SymbolPanel is open').toBeEnabled();
     await expect(symbolPanel).toBeVisible();
   });
 });

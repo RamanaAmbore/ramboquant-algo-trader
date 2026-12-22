@@ -1,11 +1,14 @@
 /**
  * Paper Exercise — Phase 1 (multi-account basket) + Phase 2 (auto profit target).
+ * LIVE-ONLY (moved from the gate, 2026-12-22): places real paper baskets on the
+ * shared dev backend and reads its real broker account list, so it cannot run
+ * behind the dead API proxy. Run via `npm run test:e2e:live`.
  * Target: https://dev.ramboq.com (set PLAYWRIGHT_BASE_URL env).
  * Dev branch forces paper → no live broker calls.
  *
  * Run:
  *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/paper_exercise_phase1_2.spec.js \
+ *   npx playwright test -c playwright.live.config.js e2e/paper_exercise_phase1_2.live.spec.js \
  *     --project=chromium-desktop --workers=1
  */
 

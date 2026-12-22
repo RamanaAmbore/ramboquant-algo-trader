@@ -49,6 +49,7 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockBrokerHealthEnv } from './fixtures/brokerHealthMock.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -282,11 +283,12 @@ test.describe('Functional — z-index tiers resolve correctly at runtime (real b
   });
 
   test('BrokerHealthBadge popover resolves to --z-drawer, matching its own .bh-modal tier', async ({ page }) => {
+    // Dead API proxy: the navbar chip mounts only once /api/admin/brokers loads.
+    await mockBrokerHealthEnv(page);
     await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
 
     const brokerChip = page.locator('.broker-chip:visible').first();
-    const chipVisible = await brokerChip.isVisible({ timeout: 8_000 }).catch(() => false);
-    test.skip(!chipVisible, 'no broker chip rendered in this environment (no connected broker accounts)');
+    await expect(brokerChip, 'navbar broker chip must render for the mocked account').toBeVisible({ timeout: 15_000 });
 
     await brokerChip.click();
     const modal = page.locator('.bh-modal');

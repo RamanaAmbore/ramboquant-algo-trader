@@ -8,7 +8,7 @@
 
 import { test, expect } from '@playwright/test';
 
-const BASE = process.env.BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.BASE_URL || process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
 
 let _cachedToken = null;

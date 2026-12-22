@@ -6,20 +6,14 @@
  * for every loaded broker account. Mismatched / missing checksum →
  * 401 with detail referencing the signature failure.
  *
- * Pure API test — no browser interaction. Skipped on localhost
- * unless PLAYWRIGHT_BASE_URL is set, since local dev environments
- * typically have no broker accounts loaded and the postback route
- * has its own short-circuit shape there.
+ * LIVE-ONLY (moved from the gate, 2026-12-22): the HMAC check reads the real
+ * broker accounts' api secrets on the server, so it cannot run behind the dead
+ * API proxy. Run via `npm run test:e2e:live` against a broker-loaded server.
  */
 
 import { test, expect } from '@playwright/test';
 
 test.describe('Postback HMAC validation', () => {
-  test.skip(
-    !process.env.PLAYWRIGHT_BASE_URL,
-    'PLAYWRIGHT_BASE_URL not set — postback HMAC requires a real broker-loaded server',
-  );
-
   test('invalid checksum returns 401', async ({ page }) => {
     const r = await page.request.post('/api/orders/postback', {
       data: {

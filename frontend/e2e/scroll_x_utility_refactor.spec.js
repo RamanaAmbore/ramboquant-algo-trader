@@ -30,6 +30,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPnlRange } from './fixtures/pnlRangeMock.js';
 
 const TIMEOUT = 20_000;
 
@@ -79,6 +80,8 @@ test.describe('.scroll-x utility — representative regression coverage', () => 
   test('(c) PnlAnalysis .legend-chip does not wrap internally at a narrow viewport', async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 360, height: 800 });
+    // Dead API proxy: the Performance card's legend renders only once /pnl/range resolves.
+    await mockPnlRange(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const perfTab = page.getByRole('tab', { name: 'Performance' }).first();

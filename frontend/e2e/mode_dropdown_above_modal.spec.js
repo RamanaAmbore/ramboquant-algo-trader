@@ -17,8 +17,9 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
+const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
@@ -64,6 +65,8 @@ async function openModeDropdown(page) {
 
 test.describe('Mode dropdown renders above order modal', () => {
   test.beforeEach(async ({ page }) => {
+    // Dead API proxy: pulse grid, ticket depth/preflight and the execution mode are mocked.
+    await mockOrderModalEnv(page);
     await loginAsAdmin(page);
   });
 

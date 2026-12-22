@@ -13,28 +13,17 @@
 //                   the `.ltp-snap` class (dimming hook) but NO chip element.
 
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 test.setTimeout(60000);
-
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15000 });
-  for (let i = 0; i < 10; i++) {
-    const has = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (has) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-}
 
 /** Inject a positions payload where one row has price_source='snapshot_settled'
  *  and is_animating=false — the worst-case "should chip appear?" scenario. */
 async function mockSnapshotRow(page) {
+  // Pulse's other endpoints (instruments, quotes, watchlist, firm NAV) mocked first;
+  // the positions + market routes below are registered later, so they win.
+  await mockPulseEnv(page, { marketOpen: false });
   await page.route('**/api/market/status', async (route) => {
     await route.fulfill({
       status: 200,
@@ -42,7 +31,7 @@ async function mockSnapshotRow(page) {
       body: JSON.stringify({ nse_open: false, mcx_open: false, any_open: false, is_holiday: false }),
     });
   });
-  await page.route('**/api/positions/**', async (route) => {
+  await page.route('**/api/positions**', async (route) => {
     await route.fulfill({
       status: 200,
       contentType: 'application/json',
@@ -81,7 +70,7 @@ async function mockSnapshotRow(page) {
 test.describe('no-snap-chip regression', () => {
   test('snapshot_settled row renders numeric LTP with no chip', async ({ page }) => {
     await mockSnapshotRow(page);
-    await signIn(page);
+    await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     // Wait for LTP cells to render.
     await page.waitForSelector('.ag-cell[col-id="ltp"]', { timeout: 20000 });
@@ -91,8 +80,9 @@ test.describe('no-snap-chip regression', () => {
     expect(await chip.count()).toBe(0);
 
     // LTP cell renders a non-empty numeric string.
-    const ltpCell = page.locator('.ag-row').filter({ hasText: 'NIFTY26JULFUT' })
-      .locator('.ag-cell[col-id="ltp"]').first();
+    // The Positions grid splits symbol and numeric columns into sibling rows, so
+    // the LTP cell is located by its own value (last_price 22150 -> 22,150.00).
+    const ltpCell = page.locator('.ag-cell[col-id="ltp"]').filter({ hasText: '22,150.00' }).first();
     await expect(ltpCell).toBeVisible({ timeout: 10000 });
     const text = (await ltpCell.textContent() || '').trim();
     expect(text).toMatch(/\d/);  // at least one digit
@@ -102,6 +92,7 @@ test.describe('no-snap-chip regression', () => {
   });
 
   test('live row also renders no chip', async ({ page }) => {
+    await mockPulseEnv(page, { marketOpen: true });
     // Route with is_animating=true to confirm chip was never present for live rows either.
     await page.route('**/api/market/status', async (route) => {
       await route.fulfill({
@@ -110,7 +101,7 @@ test.describe('no-snap-chip regression', () => {
         body: JSON.stringify({ nse_open: true, mcx_open: true, any_open: true, is_holiday: false }),
       });
     });
-    await page.route('**/api/positions/**', async (route) => {
+    await page.route('**/api/positions**', async (route) => {
       await route.fulfill({
         status: 200,
         contentType: 'application/json',
@@ -144,7 +135,7 @@ test.describe('no-snap-chip regression', () => {
         }),
       });
     });
-    await signIn(page);
+    await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.ag-cell[col-id="ltp"]', { timeout: 20000 });
 

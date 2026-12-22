@@ -18,8 +18,21 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+
+// Stock F&O underlying. Bare index/commodity roots (NIFTY, CRUDEOIL, ...) are
+// deliberately dropped from the typeahead (underlyingRoots.js BARE_UNDERLYINGS,
+// SymbolSearchInput _runSearch), so the option picker is reached through a
+// stock such as RELIANCE. Served from the mocked /api/instruments master.
+const EXP = '2026-12-30';
+const RELIANCE_MASTER = [
+  { s: 'RELIANCE', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05, u: 'RELIANCE', x: '', k: 0 },
+  { s: 'RELIANCE26DECFUT', e: 'NFO', t: 'FUT', ls: 250, ts: 0.05, u: 'RELIANCE', x: EXP, k: 0 },
+  { s: 'RELIANCE26DEC1300CE', e: 'NFO', t: 'CE', ls: 250, ts: 0.05, u: 'RELIANCE', x: EXP, k: 1300 },
+  { s: 'RELIANCE26DEC1300PE', e: 'NFO', t: 'PE', ls: 250, ts: 0.05, u: 'RELIANCE', x: EXP, k: 1300 },
+];
 
 async function openAddToPulseModal(page) {
   await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
@@ -35,6 +48,8 @@ async function openAddToPulseModal(page) {
 test.describe('MarketPulse option picker modal — open/close/ESC', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // Dead API proxy: the typeahead and option picker read the /api/instruments master.
+    await mockPulseEnv(page, { instruments: RELIANCE_MASTER });
   });
 
   test('AddToPulseModal smoke — opens and closes via ESC', async ({ page }) => {
@@ -54,31 +69,26 @@ test.describe('MarketPulse option picker modal — open/close/ESC', () => {
     // Symbol input has placeholder "Symbol (≥ 3 chars) — stocks, futures, options"
     const searchInput = page.locator('input[placeholder*="Symbol"]').first();
     await expect(searchInput).toBeVisible({ timeout: 5000 });
-    await searchInput.fill('NIFTY');
-    await page.waitForTimeout(1000);
+    await searchInput.fill('RELIANCE');
 
     // Never write to the shared dev watchlist: a non-F&O pick takes the
-    // direct-add path (POST /api/watchlist/<id>/items) — swallow and record it.
+    // direct-add path (POST /api/watchlist/<id>/items). Intercept and record it.
     const adds = [];
     await page.route(/\/api\/watchlist\/\d+\/items/, (route) => {
       if (route.request().method() === 'POST') { adds.push(route.request().url()); return route.fulfill({ status: 200, contentType: 'application/json', body: '{"id":1}' }); }
       return route.continue();
     });
 
-    // Look for NIFTY in SymbolSearchInput's result rows (class="ssi-row")
-    const result = page.locator('.ssi-row:has-text("NIFTY")').first();
-    // The first search warms the instrument master (IndexedDB) — slow on a cold
-    // context; wait for it instead of skipping.
-    await expect(result).toBeVisible({ timeout: 60_000 });
+    // The EQ row for the stock underlying (SymbolSearchInput .ssi-row).
+    const result = page.locator('.ssi-row:has-text("RELIANCE"):has-text("EQ")').first();
+    await expect(result).toBeVisible({ timeout: 15_000 });
     await result.click();
 
-    // F&O underlying → the option picker opens as a dialog; anything else is
-    // added straight to the watchlist (the intercepted POST above). Either way
-    // the pick must have an observable outcome — never a silent no-op.
-    await expect.poll(async () => {
-      const dialogs = await page.locator('[role="dialog"]:not([aria-hidden="true"])').count();
-      return dialogs >= 1 || adds.length >= 1;
-    }, { timeout: 15_000 }).toBe(true);
+    // Stock underlying with listed CE/PE → the option picker opens as a dialog
+    // and nothing is added straight to the watchlist.
+    const picker = page.locator('[role="dialog"]:not([aria-hidden="true"])').first();
+    await expect(picker).toBeVisible({ timeout: 15_000 });
+    expect(adds).toHaveLength(0);
   });
 
   test('Option picker ESC closes the top-most dialog', async ({ page }) => {

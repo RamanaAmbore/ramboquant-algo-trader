@@ -31,8 +31,9 @@
  * `underlying`, and `_strategyStale` (strategy.underlying !== selected)
  * gates display.
  *
- * Live data: the dev account holds GOLD MCX option legs, so the strategy
- * is real, not a fixture.
+ * LIVE-ONLY (moved from the gate, 2026-12-22): live data: the dev account holds
+ * GOLD MCX option legs, so the strategy is real, not a fixture. Run via
+ * `npm run test:e2e:live`.
  */
 
 import { test, expect } from '@playwright/test';

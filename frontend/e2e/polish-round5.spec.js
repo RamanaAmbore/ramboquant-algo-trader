@@ -20,6 +20,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockWatchlistApi, PINNED_LIST } from './fixtures/watchlistMock.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 const TIMEOUT = 30_000;
 
@@ -110,6 +112,16 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
   test('Test 3: card headers carry NO collapse button (removed app-wide) but keep the fullscreen control', async ({ page }) => {
     // The per-card Collapse button was removed app-wide (commit 5da7db7d7:
     // "remove Collapse button app-wide"); this used to assert it exists.
+    // The fullscreen control shows only when the card's content overflows
+    // (CardHeader detectOverflow), so the pinned watchlist is seeded with enough
+    // rows to overflow the card. Dead API proxy: the pulse book is mocked too.
+    await mockPulseEnv(page);
+    await mockWatchlistApi(page, {
+      lists: [{
+        ...PINNED_LIST,
+        items: Array.from({ length: 40 }, (_, i) => ({ tradingsymbol: `FIXSYM${String(i).padStart(2, '0')}`, exchange: 'NSE' })),
+      }],
+    });
     await page.goto('/pulse');
     await page.waitForSelector('.ag-root', { timeout: TIMEOUT });
     const firstCardHeader = page.locator('.card-header').first();

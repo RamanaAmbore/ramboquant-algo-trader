@@ -109,7 +109,10 @@ test.describe('Source-level guards', () => {
   // and the `refreshing` prop that drove it must not exist at all, and
   // the LTP label/value markup it used to sit between is unaffected.
   test('3: OptionsPayoff spinner removed entirely (2026-10) — no markup, no CSS, no refreshing prop; LTP label/value unaffected', () => {
-    const src = readFileSync(`${ROOT}/src/lib/OptionsPayoff.svelte`, 'utf-8');
+    // The payoff chart was split out of OptionsPayoff.svelte: the DTE spinner lives in
+    // payoff/PayoffChartDteSlider.svelte and the LTP row in payoff/PayoffChartStats.svelte.
+    const src = ['OptionsPayoff.svelte', 'payoff/PayoffChartDteSlider.svelte', 'payoff/PayoffChartStats.svelte']
+      .map((f) => readFileSync(`${ROOT}/src/lib/${f}`, 'utf-8')).join('\n');
     expect(src, 'spinner markup/CSS must be gone entirely').not.toMatch(/payoff-loading-ring/);
     // 2026-12: `refreshing` is re-purposed for the what-if DTE slider's own
     // reserved-space spinner (.payoff-dte-spin), never the LTP-row ring.
@@ -170,7 +173,9 @@ test.describe('Source-level guards', () => {
   });
 
   test('5: SymbolPanel basket-mode submit title is plain "Submit"', () => {
-    const src = readFileSync(`${ROOT}/src/lib/SymbolPanel.svelte`, 'utf-8');
+    // The submit button and its title moved from SymbolPanel.svelte into SymbolPanelFooter.svelte.
+    const src = ['SymbolPanel.svelte', 'SymbolPanelFooter.svelte']
+      .map((f) => readFileSync(`${ROOT}/src/lib/${f}`, 'utf-8')).join('\n');
     expect(src, 'old count-suffix tooltip string must be gone')
       .not.toMatch(/Submit all \$\{basketLegs\.length\} basket leg/);
     expect(src).toMatch(/title=\{basketLegs\.length > 0\s*\n\s*\?\s*\(_basketDepthPending \? '[^']*' : \(_sharedDraftMode \? '[^']*' : 'Submit'\)\)/);
