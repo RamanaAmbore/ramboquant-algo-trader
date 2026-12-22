@@ -48,7 +48,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin as loginAsAdminFixture } from './fixtures/auth.js';
-import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy } from './fixtures/derivMock.js';
+import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy, DEFAULT_SYM } from './fixtures/derivMock.js';
 
 // Deterministic: cached auth token + a mocked two-root book (NIFTY larger -> the
 // auto-select default; CRUDEOIL on MCX) + a resolved quote batch. The live-data version
@@ -1096,6 +1096,17 @@ test.describe('Suite 9: MCX open / symbol-switch reactive chain', () => {
     // User switches symbol; the new underlying's strategy-analytics request must fire promptly
     // (Bug 1's legs-driven $effect) instead of waiting for the next 5s interval tick.
     await loginAsAdmin(page);
+    // Two underlyings in the book so the picker can switch NIFTY -> CRUDEOIL.
+    await mockDerivativesApi(page, {
+      rows: [
+        optionRow(),
+        optionRow({ symbol: 'CRUDEOIL26DEC8500PE', exchange: 'MCX', qty: -1, avgCost: 120, ltp: 135 }),
+      ],
+      items: [
+        { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+        { s: 'CRUDEOIL26DEC8500PE', e: 'MCX', t: 'PE', ls: 100, ts: 0.05, u: 'CRUDEOIL', x: '2026-12-31', k: 8500 },
+      ],
+    });
     await page.goto(`${DERIV_URL}?u=NIFTY`, { waitUntil: 'domcontentloaded' });
     await expect.poll(() => pickerLabel(page), { timeout: 15_000 }).toBe('NIFTY');
     await expect(page.locator('svg.payoff-svg').first()).toBeVisible({ timeout: 15_000 });

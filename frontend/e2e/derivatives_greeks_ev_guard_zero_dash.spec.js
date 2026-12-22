@@ -34,6 +34,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 const STRATEGY_ROUTE = /\/api\/options\/strategy-analytics/;
 
@@ -60,7 +61,7 @@ function guardZeroResponseFor(reqBody) {
   }));
   const spot = 100000;
   return {
-    underlying: 'GOLD',
+    underlying: reqBody.underlying || 'NIFTY',
     expiry: '2026-01-01',
     days_to_expiry: 0,
     spot,
@@ -103,6 +104,8 @@ async function chipText(page, controlsId) {
 
 test.describe('Derivatives EV/Greeks chips — guard-zero T<=0 renders em-dash, not 0.00', () => {
   test('EV, Gamma, Theta, Vega, Rho show "—"; Delta keeps its real value', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     let sawRequest = false;
     await page.route(STRATEGY_ROUTE, async (route) => {
       const reqBody = route.request().postDataJSON();
@@ -114,8 +117,7 @@ test.describe('Derivatives EV/Greeks chips — guard-zero T<=0 renders em-dash, 
       });
     });
 
-    await loginAsAdmin(page);
-    await page.goto('/admin/derivatives', { waitUntil: 'domcontentloaded' });
+    await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
     await expect(page.locator('.payoff-svg').first()).toBeVisible({ timeout: 60_000 });
     await expect.poll(() => sawRequest, { timeout: 30_000 }).toBe(true);
 

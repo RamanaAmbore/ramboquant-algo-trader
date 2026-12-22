@@ -33,12 +33,14 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 test.describe('Derivatives Greeks/Risk grids — value text vertically centered with its label', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test('Greeks row: each value centers with its own label, not stretched-top-aligned', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     await page.goto('/admin/derivatives', { waitUntil: 'load', timeout: 30_000 });
     await page.waitForSelector('.opt-kv-greeks', { timeout: 20_000 });
 
@@ -70,6 +72,7 @@ test.describe('Derivatives Greeks/Risk grids — value text vertically centered 
 
   test('Risk row: value cells use the same centered inline-flex fix', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     await page.goto('/admin/derivatives', { waitUntil: 'load', timeout: 30_000 });
     await page.waitForSelector('.opt-kv-risk', { timeout: 20_000 });
 
@@ -90,6 +93,7 @@ test.describe('Derivatives Greeks/Risk grids — value text vertically centered 
 
   test('Greeks/Risk grids claim the remaining card height and center their one row within it', async ({ page }) => {
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     await page.goto('/admin/derivatives', { waitUntil: 'load', timeout: 30_000 });
     await page.waitForSelector('.opt-kv-greeks', { timeout: 20_000 });
 
@@ -116,6 +120,7 @@ test.describe('Derivatives Greeks/Risk grids — value text vertically centered 
     // `.kv-k`'s own `color: var(--text-muted)` (the correct label
     // token, already used by every other label in this app) applies.
     await loginAsAdmin(page);
+    await mockDerivativesApi(page);
     await page.goto('/admin/derivatives', { waitUntil: 'load', timeout: 30_000 });
     await page.waitForSelector('.opt-kv-greeks', { timeout: 20_000 });
     await page.waitForSelector('.opt-kv-risk', { timeout: 20_000 });
