@@ -75,7 +75,17 @@ async function assertFourRows(popover) {
  */
 async function closePopover(page) {
   await page.keyboard.press('Escape');
-  await page.waitForTimeout(80);
+  await expect(page.locator('[data-testid="metric-popover"]')).toHaveCount(0);
+}
+
+/**
+ * InfoHint suppresses the hover preview for 350 ms after a pin is dismissed,
+ * measured with Date.now(). Advance the page's virtual clock past that window
+ * instead of sleeping in real time.
+ */
+async function passHoverSuppression(page) {
+  await page.clock.install();
+  await page.clock.fastForward(400);
 }
 
 // ── /admin/metrics ────────────────────────────────────────────────────────────
@@ -133,11 +143,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
 
   // 2. Perf — popover opens within 350 ms via click only (and stays within viewport); hover is a no-op
   test('Perf: click-to-visible < 350 ms and within viewport bounds; hover does not open it', async ({ page, viewport }) => {
-    const hasEmpty = await page.locator('h2:has-text("No snapshots yet")').count() > 0;
-    if (hasEmpty) {
-      test.skip(true, 'No snapshot rows — cannot open table-header tooltip');
-      return;
-    }
+    await expect(page.locator('.metrics-table th.algo-table-num').first()).toBeVisible();
 
     const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
@@ -180,7 +186,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
     // appear on hover and disappear once the cursor leaves, never
     // pinning itself open. Wait out the 350ms post-dismiss suppression
     // window from the click-close above before hovering.
-    await page.waitForTimeout(400);
+    await passHoverSuppression(page);
     // The cursor is still inside the label from the click: leave first so
     // the next hover fires a fresh pointerenter.
     await page.mouse.move(5, 5);
@@ -194,11 +200,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
   //    (This is a static check via DOM: the popover must render structured
   //    .info-struct elements, not plain innerHTML strings.)
   test('Stale: popover content uses structured grid, not raw HTML blob', async ({ page }) => {
-    const hasEmpty = await page.locator('h2:has-text("No snapshots yet")').count() > 0;
-    if (hasEmpty) {
-      test.skip(true, 'No snapshot rows');
-      return;
-    }
+    await expect(page.locator('.metrics-table th.algo-table-num').first()).toBeVisible();
 
     const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
@@ -213,11 +215,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
 
   // 4. Reuse — all metric tooltips use field-as-trigger (hideButton InfoHint pattern)
   test('Reuse: all metric tooltips use .metric-label anchors (hideButton InfoHint pattern)', async ({ page }) => {
-    const hasEmpty = await page.locator('h2:has-text("No snapshots yet")').count() > 0;
-    if (hasEmpty) {
-      test.skip(true, 'No snapshot rows');
-      return;
-    }
+    await expect(page.locator('.metrics-table th.algo-table-num').first()).toBeVisible();
 
     // Every .metric-label span is a hideButton anchor (no button.info-btn inside)
     const labels = page.locator('.metric-label');
@@ -235,11 +233,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
 
   // 5. UX — popover has aria-describedby + role=tooltip + all 4 rows (and stays within viewport)
   test('UX: popover is a11y-correct and shows WHAT/IDEAL/IMPACT/FIX, within viewport bounds', async ({ page, viewport }) => {
-    const hasEmpty = await page.locator('h2:has-text("No snapshots yet")').count() > 0;
-    if (hasEmpty) {
-      test.skip(true, 'No snapshot rows');
-      return;
-    }
+    await expect(page.locator('.metrics-table th.algo-table-num').first()).toBeVisible();
 
     const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();
@@ -285,18 +279,11 @@ test.describe('/admin/metrics — metric tooltips', () => {
 
   // Trend tiles also carry tooltips
   test('UX: trend tile labels carry InfoHint tooltips (click only; hover is a no-op; viewport bounds check)', async ({ page, viewport }) => {
-    const hasEmpty = await page.locator('h2:has-text("No snapshots yet")').count() > 0;
-    if (hasEmpty) {
-      test.skip(true, 'No snapshot rows — trend tiles may not render');
-      return;
-    }
+    await expect(page.locator('.metrics-table th.algo-table-num').first()).toBeVisible();
 
     const tiles = page.locator('.metrics-tile');
+    await expect(tiles.first()).toBeVisible();
     const tileCount = await tiles.count();
-    if (tileCount === 0) {
-      test.skip(true, 'No trend tiles visible');
-      return;
-    }
 
     // Trend tiles use the default chip-mode InfoHint (a visible (i) button
     // beside the label), unlike the table headers' field-as-trigger anchors.
@@ -334,7 +321,7 @@ test.describe('/admin/metrics — metric tooltips', () => {
     // HOVER now shows a transient PREVIEW (2026-10 reintroduction) — not
     // a no-op any more. Wait out the 350ms post-dismiss suppression
     // window before hovering.
-    await page.waitForTimeout(400);
+    await passHoverSuppression(page);
     // The cursor is still inside the label from the click: leave first so
     // the next hover fires a fresh pointerenter.
     await page.mouse.move(5, 5);
@@ -346,16 +333,8 @@ test.describe('/admin/metrics — metric tooltips', () => {
 
   // Mobile portrait — popovers must fit viewport and not occlude sibling headers (click-only, same as desktop)
   test('UX: popover stays within viewport on mobile (click-only)', async ({ page, viewport }) => {
-    if (!viewport || viewport.width > 600) {
-      test.skip(true, 'Mobile-only check');
-      return;
-    }
 
-    const hasEmpty = await page.locator('h2:has-text("No snapshots yet")').count() > 0;
-    if (hasEmpty) {
-      test.skip(true, 'No snapshot rows');
-      return;
-    }
+    await expect(page.locator('.metrics-table th.algo-table-num').first()).toBeVisible();
 
     const firstMetricTh = page.locator('.metrics-table th.algo-table-num').first();
     const label = firstMetricTh.locator('.metric-label').first();

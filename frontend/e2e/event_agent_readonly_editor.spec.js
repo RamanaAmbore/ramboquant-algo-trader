@@ -20,6 +20,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 
 test.use({ projects: ['chromium-desktop'] });
 
@@ -43,6 +44,8 @@ const RENDERERS = [
 ];
 
 async function openEventRow(/** @type {import('@playwright/test').Page} */ page) {
+  // Edit decompiles through the agent CLI grammar catalog (GET /api/admin/grammar/tokens).
+  await mockGrammarCatalog(page);
   await page.route('**/api/agents/', async (route) => {
     if (route.request().method() !== 'GET') { await route.continue(); return; }
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify([EVENT_ROW]) });

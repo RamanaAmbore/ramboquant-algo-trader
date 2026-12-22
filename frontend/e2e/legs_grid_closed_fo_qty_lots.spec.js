@@ -56,6 +56,9 @@ const MATH_PATH = path.resolve(DIR, '../src/lib/data/derivativesMath.js');
 const EXPIRY_PNL_PATH = path.resolve(DIR, '../src/lib/data/expiryPnl.js');
 const SCHEMAS_PATH = path.resolve(DIR, '../../backend/api/schemas.py');
 const POSITIONS_PATH = path.resolve(DIR, '../../backend/api/routes/positions.py');
+// The restore helpers were split out of positions.py into the sibling module
+// positions_aggregate.py (module facade pattern); positions.py keeps the call site.
+const POSITIONS_AGG_PATH = path.resolve(DIR, '../../backend/api/routes/positions_aggregate.py');
 
 test.describe('closed F&O row shows real entry Qty/Lots, not zero', () => {
   test('backend PositionRow exposes a `lots` field for the live-fetch path', () => {
@@ -64,11 +67,12 @@ test.describe('closed F&O row shows real entry Qty/Lots, not zero', () => {
   });
 
   test('positions.py restores lots for a flat (quantity==0) row from whole-life buy/sell fields', () => {
-    const src = readFileSync(POSITIONS_PATH, 'utf8');
-    expect(src).toMatch(/def _restore_closed_position_lots\(/);
-    expect(src).toMatch(/closed_position_entry_lots/);
+    const defSrc = readFileSync(POSITIONS_AGG_PATH, 'utf8');
+    expect(defSrc).toMatch(/def _restore_closed_position_lots\(/);
+    expect(defSrc).toMatch(/closed_position_entry_lots/);
     // Must be called in the live-fetch path, alongside its avg_cost sibling.
-    expect(src).toMatch(/_restore_closed_position_avg_cost\(raw\)\s*\n\s*_restore_closed_position_lots\(raw\)/);
+    const callSrc = readFileSync(POSITIONS_PATH, 'utf8');
+    expect(callSrc).toMatch(/_restore_closed_position_avg_cost\(raw\)\s*\n\s*_restore_closed_position_lots\(raw\)/);
   });
 
   test('expiryPnl.js already threads the backend lots field through (no change needed)', () => {

@@ -10,6 +10,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
 const TIMEOUT = 20_000;
 
@@ -30,6 +32,8 @@ async function assertSingleRow(locators, tol = 4) {
 
 test.describe('Mobile strip — single line', () => {
   test.beforeEach(async ({ page }) => {
+    await mockPulseEnv(page);
+    await mockDerivativesApi(page);
     await loginAsAdmin(page);
   });
 
@@ -47,17 +51,27 @@ test.describe('Mobile strip — single line', () => {
   });
 
   test('P&L summary card — 4 KV cells on one row', async ({ page }) => {
-    await page.goto('/dashboard?tab=pnl');
-    // The summary-row only mounts when /api/pnl/analysis returns
-    // data. Wait briefly; if no snapshots exist on this server,
-    // skip rather than fail — this is a layout test, not a data
-    // conformance test.
+    // Deterministic two-day P&L range so the summary row always mounts
+    // (PnlAnalysis fetches GET /api/admin/pnl/range; the mocked range is
+    // registered last so it wins over the generic admin mocks).
+    await page.route('**/api/admin/pnl/range**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        from_date: '2026-12-01', to_date: '2026-12-18',
+        start_capital: 100000,
+        summary: { n_dates: 2, n_accounts: 1 },
+        daily_series: [
+          { date: '2026-12-17', day_pnl: 1200, portfolio_value: 101200, nifty50_close: 24000 },
+          { date: '2026-12-18', day_pnl: -500, portfolio_value: 100700, nifty50_close: 23900 },
+        ],
+        by_symbol: [], by_segment: [], by_account: [],
+      }),
+    }));
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    // The P&L summary lives in the Trend card's Performance tab (PnlAnalysis).
+    await page.locator('button').filter({ hasText: /^\s*Performance\s*$/ }).first().click();
     const card = page.locator('.summary-row').first();
-    try {
-      await card.waitFor({ state: 'visible', timeout: 8_000 });
-    } catch (_) {
-      test.skip(true, 'no P&L data — summary card did not mount');
-    }
+    await expect(card).toBeVisible({ timeout: TIMEOUT });
     const kv = page.locator('.summary-row .kv');
     // Four KV cells: P% / vN / B↑ / W↓ — the summary-meta sibling
     // doesn't carry the .kv class so it doesn't count.
