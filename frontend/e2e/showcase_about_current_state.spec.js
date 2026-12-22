@@ -16,7 +16,7 @@ test.setTimeout(60_000);
 
 const TITLES = [
   'Execution ladder, mode pill and HALT',
-  'Pulse, NavStrip and closed-hours snapshots',
+  'Market Pulse, NavStrip and closed-hours snapshots',
   'Dashboard, NAV and performance',
   'Derivatives analytics and payoff chart',
   'Proxy hedges',
