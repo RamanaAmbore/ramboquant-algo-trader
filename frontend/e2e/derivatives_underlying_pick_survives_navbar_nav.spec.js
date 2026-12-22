@@ -172,7 +172,7 @@ async function assertStaysOn(page, expected, autoSelected, windowMs = 10_000) {
  *  yet. Returns `{ autoSelected, manualPick }`, or `{ manualPick: null }`
  *  when the book doesn't have a second distinct candidate (caller should
  *  skip). Leaves the page on DERIV_URL with the dropdown closed. */
-async function discoverPickPair(page, testInfo) {
+async function discoverPickPair(page) {
   await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
   const trigger = page.locator('#opt-und');
   await expect(trigger).toBeVisible({ timeout: 10_000 });
@@ -231,35 +231,15 @@ async function discoverPickPair(page, testInfo) {
   return { autoSelected, manualPick };
 }
 
-function skipIfMobile(testInfo) {
-  const vp = testInfo.project.use.viewport;
-  if (vp && vp.width < 1024) {
-    // Desktop-only: the inline `button.algo-nav-btn` links this test
-    // clicks are hidden below the `lg` breakpoint (mobile uses a hamburger
-    // drawer instead) — mirrors the existing desktop-only pattern in
-    // e2e/navigation_feedback.spec.js.
-    test.skip(true, 'desktop-only — algo-nav-btn hidden below lg breakpoint');
-    return true;
-  }
-  return false;
-}
-
 test.setTimeout(90_000);
 
 test.describe('Manual underlying pick survives the auto-select race', () => {
-  test('Test A — cold mount with a previously-saved pick already in sessionStorage', async ({ page }, testInfo) => {
-    if (skipIfMobile(testInfo)) return;
+  test('Test A — cold mount with a previously-saved pick already in sessionStorage @desktop-only', async ({ page }) => {
 
     await loginAsAdmin(page);
-    const { autoSelected, manualPick } = await discoverPickPair(page, testInfo);
-    if (!autoSelected) {
-      test.skip(true, 'no underlying auto-selected within 20s — broker/positions unavailable');
-      return;
-    }
-    if (!manualPick) {
-      test.skip(true, 'only one underlying option available in the dropdown — cannot test a distinct manual pick');
-      return;
-    }
+    const { autoSelected, manualPick } = await discoverPickPair(page);
+    expect(autoSelected, 'no underlying auto-selected within 20s — broker/positions unavailable').toBeTruthy();
+    expect(manualPick, 'only one underlying option available in the dropdown — cannot test a distinct manual pick').toBeTruthy();
 
     // Seed sessionStorage with `manualPick`, representing "a prior
     // successful _saveCache() already persisted this pick".
@@ -285,19 +265,12 @@ test.describe('Manual underlying pick survives the auto-select race', () => {
     await expect.poll(() => page.url(), { timeout: 5_000 }).toContain(`u=${manualPick}`);
   });
 
-  test('Test B — a real navbar round trip (bare "Derivatives" link, no ?u=) keeps the pick', async ({ page }, testInfo) => {
-    if (skipIfMobile(testInfo)) return;
+  test('Test B — a real navbar round trip (bare "Derivatives" link, no ?u=) keeps the pick @desktop-only', async ({ page }) => {
 
     await loginAsAdmin(page);
-    const { autoSelected, manualPick } = await discoverPickPair(page, testInfo);
-    if (!autoSelected) {
-      test.skip(true, 'no underlying auto-selected within 20s — broker/positions unavailable');
-      return;
-    }
-    if (!manualPick) {
-      test.skip(true, 'only one underlying option available in the dropdown — cannot test a distinct manual pick');
-      return;
-    }
+    const { autoSelected, manualPick } = await discoverPickPair(page);
+    expect(autoSelected, 'no underlying auto-selected within 20s — broker/positions unavailable').toBeTruthy();
+    expect(manualPick, 'only one underlying option available in the dropdown — cannot test a distinct manual pick').toBeTruthy();
 
     // Navigate away via a REAL navbar click (SvelteKit SPA `goto()`, not
     // page.goto()/reload) — this unmounts the derivatives page component,
@@ -334,19 +307,12 @@ test.describe('Manual underlying pick survives the auto-select race', () => {
     await assertStaysOn(page, manualPick, autoSelected);
   });
 
-  test('Test C — a bookmarked ?u= URL param is not discarded by the same one-time-promote bounce', async ({ page }, testInfo) => {
-    if (skipIfMobile(testInfo)) return;
+  test('Test C — a bookmarked ?u= URL param is not discarded by the same one-time-promote bounce @desktop-only', async ({ page }) => {
 
     await loginAsAdmin(page);
-    const { autoSelected, manualPick } = await discoverPickPair(page, testInfo);
-    if (!autoSelected) {
-      test.skip(true, 'no underlying auto-selected within 20s — broker/positions unavailable');
-      return;
-    }
-    if (!manualPick) {
-      test.skip(true, 'only one underlying option available in the dropdown — cannot test a distinct manual pick');
-      return;
-    }
+    const { autoSelected, manualPick } = await discoverPickPair(page);
+    expect(autoSelected, 'no underlying auto-selected within 20s — broker/positions unavailable').toBeTruthy();
+    expect(manualPick, 'only one underlying option available in the dropdown — cannot test a distinct manual pick').toBeTruthy();
 
     // No sessionStorage seed at all — this is the OTHER explicit-seed path
     // in onMount #1: `?u=<manualPick>` in the URL itself (a bookmark, a
