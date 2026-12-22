@@ -284,6 +284,29 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
     // live LTP for the new underlying within one poll cycle, confirming
     // they use the same data source.
 
+    // Two roots so the picker can switch. /api/quote/batch is mocked per symbol
+    // (the beforeEach leaves it real, which the dead proxy cannot answer).
+    await mockDerivativesApi(page, {
+      rows: [
+        optionRow({ qty: -1, avgCost: 150, ltp: 120 }),
+        optionRow({ symbol: 'BANKNIFTY26DEC48000PE', qty: -1, avgCost: 200, ltp: 180 }),
+      ],
+      items: [
+        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+        { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: '2026-12-31', k: 48000 },
+      ],
+    });
+    await page.route('**/api/quote/batch', async (route) => {
+      let keys = [];
+      try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+      const items = keys.map((k) => {
+        const [exchange, tradingsymbol] = String(k).split(':');
+        const ltp = /BANK/.test(k) ? 48000 : /NIFTY/.test(k) ? 25200 : 5100;
+        return { exchange, tradingsymbol, ltp, close: ltp };
+      });
+      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+    });
+
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
     const undPicker = page.locator('#opt-und');
@@ -294,11 +317,7 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
     const options = page.locator('.opt-und-row .rbq-select-option');
     await expect(options.first()).toBeVisible({ timeout: 5000 });
 
-    const optionCount = await options.count();
-    if (optionCount < 2) {
-      test.skip(true, 'Picker has < 2 options — cannot test root-switch');
-      return;
-    }
+    expect(await options.count(), 'the picker must list two roots to test a switch').toBeGreaterThanOrEqual(2);
 
     // Pick the first two visible options
     const firstOpt = (await options.nth(0).textContent())?.trim() || '';
@@ -306,7 +325,6 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
 
     // Click the first option to establish a baseline
     await options.nth(0).click();
-    await page.waitForTimeout(500);
 
     // Helper to read Snapshot and Payoff LTPs atomically
     const readLtps = async () => {
@@ -333,13 +351,20 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
     // Read baseline (first option)
     const baseline = await readLtps();
 
-    // Click the second option
+    // Click the second option; the picker label changing is the switch landing.
+    const pickerLabel = () => undPicker.locator('.rbq-select-label').textContent().then((t) => (t || '').trim());
+    const labelBefore = await pickerLabel();
     await undPicker.click();
     await expect(options.nth(1)).toBeVisible({ timeout: 3000 });
     await options.nth(1).click();
+    await expect.poll(pickerLabel, { message: 'the picker must switch to the second root', timeout: 15_000 }).not.toBe(labelBefore);
 
     // Wait for reactive updates and poll cycle
-    await page.waitForTimeout(POLL_INTERVAL_MS + POLL_BUFFER_MS);
+    // Let the live poll land for the new root before reading the consistency values.
+    await expect.poll(async () => Number.isFinite((await readLtps()).snapLtp), {
+      message: 'the Snapshot must show a finite LTP after the switch',
+      timeout: POLL_INTERVAL_MS + POLL_BUFFER_MS + 5000,
+    }).toBe(true);
 
     // Read after switch (second option)
     const afterSwitch = await readLtps();
