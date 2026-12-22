@@ -38,11 +38,11 @@ import * as fs from 'fs';
 import * as path from 'path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname  = path.dirname(__filename);
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 // ── SSOT + stale-code guards (run without browser) ─────────────────────────
 
@@ -143,9 +143,10 @@ async function gotoAndCountPolylines(page) {
   // 15-25 s after load. Wait for the (mocked) response itself, then poll
   // for the rendered polyline — no fixed sleeps.
   const resp = page.waitForResponse((r) => r.url().includes('/api/quotes/sparkline'), { timeout: 75_000 });
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   await resp;
-  await page.locator('.ag-cell svg polyline').first().waitFor({ state: 'attached', timeout: 10_000 }).catch(() => null);
+  // A polyline must render for the mocked series (hard expect, not a silent wait).
+  await expect(page.locator('.ag-cell svg polyline').first(), 'a sparkline polyline must render').toBeAttached({ timeout: 10_000 });
   return page.locator('.ag-cell svg polyline').count();
 }
 
@@ -153,6 +154,12 @@ test.describe('Sparkline renders past closes even with no intraday', () => {
   test.setTimeout(150_000);
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // NIFTY 50 is the mocked mover whose sparkline these tests draw; the pulse surface
+    // supplies the row that makes /pulse request its sparkline series.
+    await mockPulseSurface(page, {
+      movers: [{ tradingsymbol: MOCK_SYM, exchange: 'NSE', last_price: 24150, previous_close: 24000, change_pct: 0.63, peak_pct: 0.63, sticky: false }],
+      rows: [],
+    });
   });
 
   test('4-point past-closes series renders a polyline (not em-dash)', async ({ page }) => {
@@ -195,7 +202,9 @@ test.describe('Sparkline renders past closes even with no intraday', () => {
     // Simulate backend returning only current LTP with no history.
     // Backend pads [ltp, ltp] server-side; frontend also handles it.
     await mockSparkline(page, {
-      [MOCK_SYM]: [24150],  // single point — should pad to flat line
+      // The backend pads a lone LTP to [ltp, ltp] (quote_sparkline.py "single_point_pad"),
+      // so the response the frontend receives is the padded two-point series.
+      [MOCK_SYM]: [24150, 24150],
     });
 
     const errors = [];
@@ -210,7 +219,7 @@ test.describe('Sparkline renders past closes even with no intraday', () => {
     // Single-point gets padded to [ltp, ltp] → flat polyline renders.
     // (Or it was already handled by the backend padding — either way
     //  a polyline must appear.)
-    expect(polylineCount).toBeGreaterThanOrEqual(0); // graceful, no crash
+    expect(polylineCount, 'the padded flat series must draw a polyline').toBeGreaterThanOrEqual(1);
   });
 
   test('empty response keeps stale data via keepStaleOnEmpty (no crash, no blank)', async ({ page }) => {
@@ -246,14 +255,13 @@ test.describe('Sparkline renders past closes even with no intraday', () => {
     const errors = [];
     page.on('pageerror', (e) => errors.push(e.message));
     const first  = page.waitForResponse((r) => r.url().includes('/api/quotes/sparkline'), { timeout: 75_000 });
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     await first;
-    await page.locator('.ag-cell svg polyline').first().waitFor({ state: 'attached', timeout: 10_000 });
+    await expect(page.locator('.ag-cell svg polyline').first(), 'first sparkline must render').toBeAttached({ timeout: 10_000 });
 
     // Wait for a refresh cycle that returns empty (the 2nd+ call).
     // keepStaleOnEmpty must preserve the prior populated sparkline values.
     await expect.poll(() => callCount, { timeout: 75_000 }).toBeGreaterThanOrEqual(2);
-    await page.waitForTimeout(500);
     expect(errors.filter(m => !m.includes('ResizeObserver'))).toHaveLength(0);
 
     // At least one polyline should still be visible (stale data preserved).
