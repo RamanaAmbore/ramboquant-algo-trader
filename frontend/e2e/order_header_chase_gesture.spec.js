@@ -113,8 +113,7 @@ test.describe('Order button — chase drawer gesture, indicator, and click isola
     await expect(page.locator('.chd-drawer.chd-drawer-open')).toHaveCount(0);
   });
 
-  test('mobile: simulated long-press opens the chase drawer; a quick tap still opens the order ticket', async ({ page }, testInfo) => {
-    test.skip(!testInfo.project.use?.hasTouch, 'touch-only gesture; run on a mobile-* project');
+  test('@mobile-only mobile: simulated long-press opens the chase drawer; a quick tap still opens the order ticket', async ({ page }, testInfo) => {
     await loginAsAdmin(page);
     await mockOrdersApis(page, { chases: [_ACTIVE_CHASE] });
     await page.goto('/pulse');

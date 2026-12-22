@@ -117,8 +117,7 @@ async function _openDrawerAndGetRow(page, testInfo) {
 test.describe('ChaseCard header-drawer mobile column layout (compact=false)', () => {
   test.setTimeout(60_000);
 
-  test('mobile: side/qty/att/mode columns are not squeezed to an unreadable, clipped sliver', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'mobile-portrait', 'this is the narrow-viewport regression; desktop is covered by the sibling test below');
+  test('@portrait-only mobile: side/qty/att/mode columns are not squeezed to an unreadable, clipped sliver', async ({ page }, testInfo) => {
 
     const row = await _openDrawerAndGetRow(page, testInfo);
 
@@ -166,8 +165,7 @@ test.describe('ChaseCard header-drawer mobile column layout (compact=false)', ()
     expect(killBox.clientWidth).toBeGreaterThanOrEqual(killBox.scrollWidth);
   });
 
-  test('desktop: the header-drawer row does not need to scroll at all at normal panel width', async ({ page }, testInfo) => {
-    test.skip(testInfo.project.name !== 'chromium-desktop', 'desktop-only regression guard against the mobile fix');
+  test('@desktop-only desktop: the header-drawer row does not need to scroll at all at normal panel width', async ({ page }, testInfo) => {
 
     const row = await _openDrawerAndGetRow(page, testInfo);
 

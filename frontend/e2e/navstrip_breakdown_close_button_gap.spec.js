@@ -216,10 +216,9 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
     expect(distanceFromRight).toBeLessThanOrEqual(EXPECTED_RIGHT_PADDING_PX + TOLERANCE_PX);
   });
 
-  test('desktop: close button position matches BrokerHealthBadge consistency check', async ({ page }, testInfo) => {
+  test('@no-portrait desktop: close button position matches BrokerHealthBadge consistency check', async ({ page }) => {
     // The navbar broker-chip that opens BrokerHealthBadge is hidden at phone
-    // widths (it lives in the hamburger drawer), so this comparison is desktop-only.
-    test.skip(testInfo.project.name === 'mobile-portrait', 'broker-chip is desktop-only navbar chrome');
+    // widths (it lives in the hamburger drawer), so this comparison is skipped on mobile-portrait by tag.
     test.setTimeout(60000);
     const strip = page.locator('.ps-strip');
     await expect(strip).toBeVisible({ timeout: 15000 });

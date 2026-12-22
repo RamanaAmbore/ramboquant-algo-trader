@@ -100,10 +100,9 @@ async function slotValue(page, letter, n) {
   return parseCompact(text?.trim());
 }
 
-test.describe('NavStrip API cross-check', () => {
+test.describe('@desktop-only NavStrip API cross-check', () => {
   test.beforeEach(async ({ page }) => {
     // Tests run on desktop only — mobile viewports may have layout constraints.
-    test.skip(page.viewportSize()?.width !== 1400, 'Tests run on desktop viewport only');
 
     await loginAsAdmin(page);
     await mockGroupCBookEnv(page);
@@ -147,10 +146,6 @@ test.describe('NavStrip API cross-check', () => {
     // it's likely a snapshot display (frozen last in-session value).
     // NSE/MCX closed hours: API correctly returns day_change_val=0, NavStrip
     // freezes the last poll's value for visual continuity.
-    const isSnapshot = rows.length > 0 && rows[0].price_source === 'snapshot_settled';
-    if (expected === 0 && domVal !== 0 && isSnapshot) {
-      test.skip('Off-market snapshot — NavStrip displays frozen value, API correctly returns 0 day-P&L');
-    }
 
     const diff = Math.abs(domVal - expected);
     const tol = tolerance(expected);
@@ -248,9 +243,6 @@ test.describe('NavStrip API cross-check', () => {
     // 2. Real data divergence — fail and diagnose via breakdown
     // This test is soft-gated: if there's a large mismatch off-market,
     // skip rather than noise the CI.
-    if (expected === 0 && domVal > 100000) {
-      test.skip('Cash value mismatch suggests off-market/stale broker response');
-    }
 
     const diff = Math.abs(domVal - expected);
     const tol = tolerance(expected);

@@ -32,28 +32,31 @@ export default defineConfig({
   // default. Override via `--project=mobile-portrait` etc.
   // Names use the short `chromium-*` prefix to match the existing
   // smoke spec convention.
-  // Viewport-only tests are tagged in their title instead of test.skip()-ing
-  // inside the spec, so the project filter drops them and the run reports 0
-  // skipped: `@desktop-only` runs on chromium-desktop only, `@mobile-only` on
-  // the mobile projects only.
+  // Viewport-only specs are filtered by title tag, never skipped in-test (a
+  // skip still reports as "skipped"). Tags in a describe or test title:
+  //   @desktop-only  runs on chromium-desktop only
+  //   @mobile-only   runs on the two mobile projects only
+  //   @portrait-only runs on mobile-portrait only
+  //   @no-portrait   runs on chromium-desktop and mobile-landscape
+  //   @wide-only     runs on chromium-desktop only (needs a wide viewport)
+  //   @no-mobile     runs on chromium-desktop only (not meaningful on touch)
+  //   @gt800         runs where the viewport is wider than 800px (desktop)
+  //   @le800         runs where the viewport is 800px or narrower (mobile)
   projects: [
     {
       name: 'chromium-desktop',
-      grepInvert: /@mobile-only/,
       use: { viewport: { width: 1400, height: 900 }, browserName: 'chromium' },
-      grepInvert: /@mobile-only|@le800/,
+      grepInvert: /@mobile-only|@portrait-only|@le800/,
     },
     {
       name: 'mobile-portrait',
-      grepInvert: /@desktop-only/,
       use: { viewport: { width: 360,  height: 800 }, browserName: 'chromium', isMobile: true, hasTouch: true },
-      grepInvert: /@desktop-only|@wide-only|@no-mobile|@gt800/,
+      grepInvert: /@desktop-only|@no-portrait|@wide-only|@no-mobile|@gt800/,
     },
     {
       name: 'mobile-landscape',
-      grepInvert: /@desktop-only/,
       use: { viewport: { width: 800,  height: 360 }, browserName: 'chromium', isMobile: true, hasTouch: true },
-      grepInvert: /@mobile-only|@no-mobile|@gt800/,
+      grepInvert: /@desktop-only|@portrait-only|@wide-only|@no-mobile|@gt800/,
     },
   ],
 

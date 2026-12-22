@@ -32,14 +32,8 @@ import { mockMarketStatusB, mockPositionRowsB } from './fixtures/groupB_env.js';
 test.use({ viewport: { width: 1440, height: 900 } });
 
 // Single login for the whole describe block.
-test.describe.configure({ mode: 'serial' });
 
-test.describe('/pulse — column order: Chg % before Close', () => {
-
-  // Skip entirely on mobile projects — the viewport skip guard inside each
-  // test fires only after beforeAll, which would still attempt a login and
-  // burn rate-limit tokens unnecessarily.
-  test.skip(({ isMobile }) => isMobile, 'Desktop-only spec');
+test.describe('@desktop-only /pulse — column order: Chg % before Close', () => {
 
   /** Navigate to /pulse as the mocked admin session (no live login, no live book). */
   async function gotoWithAuth(page) {
@@ -53,7 +47,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('1. SSOT: all bucket grids show Chg % before Close', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     await gotoWithAuth(page);
     await page.waitForSelector('.ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
@@ -101,7 +94,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('2. Perf: cold-load unique /api path count ≤30', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     const seenPaths = new Set();
     page.on('request', req => {
@@ -125,7 +117,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('3. Stale: no bucket grid renders Close before Chg %', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     await gotoWithAuth(page);
     await page.waitForSelector('.ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
@@ -160,7 +151,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('4. Reusable: every bucket grid Close header has col-id "close"', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     await gotoWithAuth(page);
     await page.waitForSelector('.ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
@@ -195,7 +185,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('5. UX: LTP headers render; cell-freshness-pulse animation class defined', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     await gotoWithAuth(page);
     await page.waitForSelector('.ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
@@ -255,7 +244,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('6. UX: Positions grid header order has Market P&L immediately after Lots', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     await gotoWithAuth(page);
     await page.waitForSelector('.ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });
@@ -288,7 +276,6 @@ test.describe('/pulse — column order: Chg % before Close', () => {
   test('7. Rename isolation: Positions shows Market P&L + Model P&L; Holdings keeps Day P&L', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
-    if (vp && vp.width < 1000) { test.skip(); return; }
 
     await gotoWithAuth(page);
     await page.waitForSelector('.mp-bucket-positions .ag-theme-algo .ag-header-cell', { state: 'visible', timeout: 30_000 });

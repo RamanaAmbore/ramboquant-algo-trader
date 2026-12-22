@@ -367,12 +367,7 @@ test.describe('PositionStrip — positions summary card', () => {
     }
   });
 
-  test('6. PositionStrip responsive layout (mobile no horizontal scroll)', async ({ page }, { project }) => {
-    // Skip on desktop
-    if (!project.name.includes('mobile')) {
-      test.skip();
-    }
-
+  test('@mobile-only 6. PositionStrip responsive layout (mobile no horizontal scroll)', async ({ page }) => {
     // Set mobile portrait viewport
     await page.setViewportSize({ width: 360, height: 800 });
 

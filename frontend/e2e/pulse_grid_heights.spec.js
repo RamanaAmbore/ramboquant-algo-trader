@@ -28,44 +28,20 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
 const TIMEOUT = 30_000;
-const DATA_WAIT = 3_000;
 
 // Give beforeEach + multi-retry login headroom.
 test.setTimeout(90_000);
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
-/**
- * Fast reachability probe — returns true if the API is up.
- * Uses a short 3 s timeout so we skip quickly when the backend is absent.
- * @param {import('@playwright/test').Page} page
- */
-async function isApiReachable(page) {
-  try {
-    const resp = await page.request.get('/api/health', { timeout: 3000 });
-    return resp.status() < 500;
-  } catch {
-    return false;
-  }
-}
 
-/**
- * Attempt login; if the backend isn't reachable (local dev without API)
- * the test is skipped gracefully rather than timing out.
- * @param {import('@playwright/test').Page} page
- */
+/** Log in and mock the /pulse surface (no live API). */
 async function tryLoginAsAdmin(page) {
-  if (!(await isApiReachable(page))) {
-    test.skip(true, 'Backend API not reachable — skipping auth-dependent test');
-    return;
-  }
-  try {
-    await loginAsAdmin(page);
-  } catch (err) {
-    test.skip(true, `Auth failed: ${err.message}`);
-  }
+  await loginAsAdmin(page);
+  await mockPulseSurface(page);
 }
 
 /** Navigate to /pulse and wait for at least one bucket grid to render. */
@@ -73,8 +49,8 @@ async function goToPulse(page) {
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   await page.locator('.mp-layout').waitFor({ state: 'visible', timeout: TIMEOUT });
   await page.locator('.mp-bucket-wrap').first().waitFor({ state: 'visible', timeout: TIMEOUT });
-  // Give data fetches time to land so proportional sizing has rows to work with.
-  await page.waitForTimeout(DATA_WAIT);
+  // Proportional sizing needs row data: wait for the first rendered grid row.
+  await page.locator('.ag-row').first().waitFor({ state: 'attached', timeout: TIMEOUT });
 }
 
 // ── Desktop-specific tests ─────────────────────────────────────────────────
@@ -100,8 +76,7 @@ test.describe('Pulse grid heights — desktop', () => {
       };
     });
 
-    if (!sizes) { test.skip(true, 'mp-flat-wrap or mp-layout not found'); return; }
-
+    expect(sizes, 'mp-flat-wrap and mp-layout render').not.toBeNull();
     expect(sizes.flatH).toBeGreaterThan(200);
     // layout may be slightly shorter due to padding; allow 30 px slack.
     expect(sizes.layoutH).toBeGreaterThanOrEqual(sizes.flatH - 30);
@@ -118,7 +93,7 @@ test.describe('Pulse grid heights — desktop', () => {
       return cols.map(c => ({ colH: c.getBoundingClientRect().height, lh }));
     });
 
-    if (!result) { test.skip(true, 'mp-layout or mp-col not found'); return; }
+    expect(result, 'mp-layout and mp-col render').not.toBeNull();
     for (const { colH, lh } of result) {
       // Each col must reach at least 90 % of the layout height.
       expect(colH).toBeGreaterThanOrEqual(lh * 0.9);
@@ -129,10 +104,6 @@ test.describe('Pulse grid heights — desktop', () => {
   //    Only meaningful when the backend is running; without it, every
   //    API probe counts as a failed XHR and inflates the number.
   test('XHR count on cold load stays within budget (≤80 in first ~8 s)', async ({ page }) => {
-    if (!(await isApiReachable(page))) {
-      test.skip(true, 'Backend not reachable — XHR budget test skipped');
-      return;
-    }
 
     let xhrCount = 0;
     page.on('request', req => {
@@ -200,7 +171,7 @@ test.describe('Pulse grid heights — desktop', () => {
       };
     });
 
-    if (!result) { test.skip(true, 'positions/holdings buckets not found'); return; }
+    expect(result, 'positions and holdings buckets render').not.toBeNull();
 
     const { posH, holdH } = result;
 
@@ -233,10 +204,7 @@ test.describe('Pulse grid heights — desktop', () => {
       return buckets;
     });
 
-    if (!result || result.length < 2) {
-      test.skip(true, 'fewer than 2 visible left-grid buckets — proportionality check skipped');
-      return;
-    }
+    expect(result?.length ?? 0, 'at least 2 visible left-grid buckets').toBeGreaterThanOrEqual(2);
 
     // For any two left-grid buckets where row counts differ by > 1, the
     // one with more rows must be taller (or equal). 30 px slack absorbs
@@ -288,7 +256,7 @@ test.describe('Pulse grid heights — desktop', () => {
     });
 
     // Skip this test if no buckets rendered (backend absent).
-    if (!buckets.length) { test.skip(true, 'no buckets rendered'); return; }
+    expect(buckets.length, 'buckets render').toBeGreaterThan(0);
 
     for (const { cls, h } of buckets) {
       if (cls.includes('is-collapsed')) continue;
@@ -331,7 +299,7 @@ test.describe('Pulse grid heights — desktop', () => {
     });
 
     // If no bucket had >= 5 rows the check is moot (data-dependent).
-    if (!result.length) { test.skip(true, 'no bucket had >= 5 rows of data'); return; }
+    expect(result.length, 'a bucket with >= 5 rows').toBeGreaterThan(0);
 
     for (const { visibleCount } of result) {
       expect(visibleCount).toBeGreaterThanOrEqual(5);
@@ -374,10 +342,7 @@ test.describe('Pulse grid heights — mobile', () => {
 
     // Filter to non-empty, non-zero grids — those must be 220 px.
     const nonEmpty = heights.filter(({ h, isEmpty }) => h > 0 && !isEmpty);
-    if (!nonEmpty.length) {
-      test.skip(true, 'all bucket-grids are empty-state or hidden');
-      return;
-    }
+    expect(nonEmpty.length, 'at least one populated bucket-grid').toBeGreaterThan(0);
     for (const { h } of nonEmpty) {
       // Allow ±15 px tolerance (subpixel rendering, scrollbar).
       expect(h).toBeGreaterThanOrEqual(205);
