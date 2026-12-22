@@ -88,6 +88,10 @@ const MOCK_HEALTH = {
       auto_downgrade_enabled: true,
       auto_downgraded_at: '2026-07-02T10:00:00+00:00',
       auto_downgrade_reason: '5 breaker opens in 15 min',
+      // The red dot is gated on the per-account circuit-breaker opt-in
+      // (src/routes/(algo)/admin/brokers/+page.svelte `isOpen`), so the
+      // account must be opted in for its open circuit to show.
+      circuit_breaker_enabled: true,
     },
   ],
 };

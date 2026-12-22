@@ -1,60 +1,60 @@
-// Verifies FullscreenButton stays anchored at the top-right corner:
-//   default mode: button is the rightmost child of its header
-//   fullscreen mode: button is position:fixed near viewport top-right
+// Verifies the fullscreen control stays anchored at the top-right corner:
+//   default mode: the expand (FullscreenButton) control is the card's
+//     top-right control, flush with the card's right edge
+//   fullscreen mode: the card is position:fixed (z-index above 9999) and the
+//     restore control (DefaultSizeButton) is pinned to its top-right
+//
+// The dashboard Portfolio card (P&L / Capital / Equity) mounts CardControls
+// with hideFullscreen=true by design, so it carries no expand control. The
+// anchoring is therefore checked on /pulse, whose first card exposes it.
 import { test, expect } from '@playwright/test';
+import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockDerivativesApi } from './fixtures/derivMock.js';
 
-const USER = 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-async function signIn(page) {
-  await page.goto('/signin', { waitUntil: 'domcontentloaded' });
-  await page.locator('input[name="username"], input#username, input#s-user').first().fill(USER);
-  await page.locator('input[name="password"], input#password, input#s-pass').first().fill(PASS);
-  await page.locator('button.btn-primary, button[type="submit"].btn-primary').first().click();
-  await page.waitForURL(/^(?!.*\/signin).*$/, { timeout: 15000 });
-  for (let i = 0; i < 10; i++) {
-    const t = await page.evaluate(() => !!sessionStorage.getItem('ramboq_token'));
-    if (t) break;
-    await new Promise((r) => setTimeout(r, 300));
-  }
-}
-
-test('Capital card: FullscreenButton sits at top-right (default + fullscreen)', async ({ page }) => {
+test('card: fullscreen control sits at top-right (default + fullscreen)', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 900 });
-  await signIn(page);
-  await page.goto('/dashboard', { waitUntil: 'networkidle' });
-  await page.waitForTimeout(2000);
+  await mockPulseEnv(page);
+  await mockDerivativesApi(page);
+  await loginAsAdmin(page);
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
-  // Default mode — button rightmost in the Capital card-header (bucket-header)
-  const capBtn = page.locator('.bucket-cap .fs-btn').first();
-  const cap = page.locator('.bucket-cap');
-  const btnBox = await capBtn.boundingBox();
-  const capBox = await cap.boundingBox();
-  expect(btnBox).toBeTruthy();
-  expect(capBox).toBeTruthy();
-  // Button right edge sits within 30px of card right edge
-  const distFromRight = (capBox.x + capBox.width) - (btnBox.x + btnBox.width);
-  console.log(`[default] Capital fs-btn distance from card right edge: ${distFromRight}px`);
-  expect(distFromRight).toBeLessThan(40);
+  // Default mode — the expand control of the first exposing card.
+  const expandBtn = page.getByRole('button', { name: /^Expand .+ to fullscreen$/ }).first();
+  await expect(expandBtn).toBeVisible({ timeout: 20_000 });
 
-  // Fullscreen mode — button becomes position:fixed near viewport top-right
-  await capBtn.click();
-  await page.waitForTimeout(200);
-  const fsBtn = page.locator('.bucket-cap.fs-card-on .fs-btn').first();
-  const computed = await fsBtn.evaluate((el) => {
-    const s = getComputedStyle(el);
-    return { position: s.position, top: s.top, right: s.right, zIndex: s.zIndex };
+  const distFromCardRight = await expandBtn.evaluate((el) => {
+    const btn = el.getBoundingClientRect();
+    // Walk up to the enclosing card (the first ancestor at least 300px wide).
+    let card = el.parentElement;
+    while (card && card.getBoundingClientRect().width < 300) card = card.parentElement;
+    const c = card.getBoundingClientRect();
+    return (c.x + c.width) - (btn.x + btn.width);
   });
-  console.log('[fullscreen] fs-btn computed:', computed);
-  expect(computed.position).toBe('fixed');
-  expect(parseInt(computed.zIndex, 10)).toBeGreaterThan(9999);
+  expect(distFromCardRight, 'expand control flush with its card right edge').toBeLessThan(40);
 
-  // Distance from viewport top + right edges — should be small (just inside the inset)
-  const fsBox = await fsBtn.boundingBox();
-  const vp = page.viewportSize();
-  expect(fsBox.y).toBeLessThan(80);
-  expect(vp.width - (fsBox.x + fsBox.width)).toBeLessThan(80);
+  // Fullscreen mode — the card is fixed, with the restore control at its top-right.
+  await expandBtn.click();
+  const card = page.locator('.fs-card-on').first();
+  await expect(card).toBeVisible();
+  // The fixed layer is the fullscreen card itself (.fs-card-on); the restore
+  // control (DefaultSizeButton, class default-btn) is pinned to its top-right.
+  const cardStyle = await card.evaluate((el) => {
+    const s = getComputedStyle(el);
+    return { position: s.position, zIndex: s.zIndex };
+  });
+  expect(cardStyle.position).toBe('fixed');
+  // Equal to the SSOT token --z-card-fullscreen-top (app.css), not a literal.
+  const tokenZ = await page.evaluate(() =>
+    getComputedStyle(document.documentElement).getPropertyValue('--z-card-fullscreen-top').trim());
+  expect(cardStyle.zIndex).toBe(tokenZ);
+
+  const restoreBtn = card.locator('.default-btn').first();
+  await expect(restoreBtn).toBeVisible();
+  const cardBox = await card.boundingBox();
+  const box = await restoreBtn.boundingBox();
+  expect(box.y - cardBox.y, 'restore control near the top of the fullscreen card').toBeLessThan(80);
+  expect((cardBox.x + cardBox.width) - (box.x + box.width), 'restore control near the right of the fullscreen card').toBeLessThan(80);
 
   await page.keyboard.press('Escape');
-  await page.screenshot({ path: 'test-results/fs-btn-pinned.png', fullPage: false });
 });

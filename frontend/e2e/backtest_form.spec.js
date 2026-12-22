@@ -1,5 +1,6 @@
 /**
- * Smoke spec: Backtest (Replay) panel grid-form structure on prod.
+ * Backtest (Replay) panel grid-form structure, against the mocked dead-proxy
+ * gate (no prod target, no hand-written login).
  *
  * Verifies the post-15af2e3 rewrite of ReplayPanel:
  *  - .bt-form grid container is visible
@@ -10,65 +11,22 @@
  *  - #bt-agents MultiSelect present
  *  - "Start Backtest" button visible
  *
- * Target: prod (ramboq.com)
- *   TOK=$(curl -s -X POST https://ramboq.com/api/auth/login \
- *     -H 'Content-Type: application/json' \
- *     -d '{"username":"rambo","password":"admin1234"}' \
- *     | python3 -c 'import sys,json; print(json.load(sys.stdin)["access_token"])')
- *   cd /Users/ramanambore/projects/ramboq/frontend
- *   BASE_URL=https://ramboq.com PLAYWRIGHT_AUTH_TOKEN="$TOK" \
- *   npx playwright test backtest_form.spec.js --project=chromium-desktop --workers=1
+ * Session comes from the cached loginAsAdmin fixture (no /api/auth/login
+ * call). The replay tab only needs the simulator status to be idle.
  */
 
 import { test, expect } from '@playwright/test';
-
-// ── auth (one API call per process; bypass PLAYWRIGHT_AUTH_TOKEN when set) ──────
-
-const _AUTH_USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const _AUTH_PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-let _cachedToken = process.env.PLAYWRIGHT_AUTH_TOKEN || null;
-
-async function authOnce(page) {
-  if (!_cachedToken) {
-    let tok = null;
-    for (const delay of [0, 20_000, 65_000]) {
-      if (delay) await new Promise((r) => setTimeout(r, delay));
-      const resp = await page.request.post('/api/auth/login', {
-        data: { username: _AUTH_USER, password: _AUTH_PASS },
-      });
-      if (resp.ok()) {
-        tok = (await resp.json()).access_token;
-        break;
-      }
-      if (resp.status() !== 429) {
-        throw new Error(`authOnce: /api/auth/login returned ${resp.status()}`);
-      }
-    }
-    if (!tok) {
-      test.skip(true, 'rate-limited — run in isolation or pass PLAYWRIGHT_AUTH_TOKEN');
-      return;
-    }
-    _cachedToken = tok;
-  }
-
-  // Plant token directly into sessionStorage — avoids an extra /signin
-  // round-trip that would count against prod's 5/min rate limit.
-  await page.goto('/');
-  await page.evaluate((tok) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _cachedToken);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_cachedToken}` });
-}
+import { loginAsAdmin } from './fixtures/auth.js';
 
 // ── spec ─────────────────────────────────────────────────────────────────────
 
 test.describe('/admin/execution — Backtest panel', () => {
 
   test('Backtest form grid structure renders correctly', async ({ page }) => {
-    await authOnce(page);
+    await page.route('**/api/simulator/status**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json', body: JSON.stringify({ active: false }),
+    }));
+    await loginAsAdmin(page);
 
     // Navigate directly to the Replay tab via query-string shortcut.
     await page.goto('/admin/execution?tab=replay');
@@ -76,7 +34,9 @@ test.describe('/admin/execution — Backtest panel', () => {
 
     // 1. Wait for the Backtest tab subtitle "historical data" to confirm
     //    the Replay tab is active and ReplayPanel has mounted.
-    const activeTab = page.locator('.exec-tab-active');
+    // The subtitle row is the active tab's header (the `.exec-tab-active`
+    // class this spec used no longer exists in src/routes/(algo)/admin/execution).
+    const activeTab = page.locator('.exec-tab-subtitle-row');
     await expect(activeTab).toBeVisible({ timeout: 10_000 });
     const subtitle = activeTab.locator('.exec-tab-subtitle');
     await expect(subtitle).toContainText('historical data', { timeout: 8_000 });

@@ -37,7 +37,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
 
 /** Legacy pre-fix values — MUST NEVER re-appear in requests. */
 const LEGACY_UNDERSCORE_PRESETS = new Set(['all_partners', 'all_designated', 'all_users']);
@@ -233,7 +232,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
     await page.route('**/api/admin/email-events**', (route) =>
       route.fulfill({ status: 200, contentType: 'application/json',
                       body: JSON.stringify({ events: [] }) }));
-    await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/admin', { waitUntil: 'domcontentloaded' });
     const panel = page.locator('section.email-panel').first();
     await panel.waitFor({ state: 'visible', timeout: 15000 });
     return panel;
@@ -304,11 +303,7 @@ test.describe('Email Partners — preset vocabulary contract', () => {
 
   test('button re-enables after Send resolves',
        async ({ page }) => {
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/admin`, { waitUntil: 'domcontentloaded' });
-
-    const panel = page.locator('section.email-panel').first();
-    await panel.waitFor({ state: 'visible', timeout: 15000 });
+    const panel = await setupWithMockUsers(page);
 
     await page.route('**/api/admin/email-partners', async (route) => {
       await route.fulfill({
@@ -317,9 +312,6 @@ test.describe('Email Partners — preset vocabulary contract', () => {
                                 event_id: 126, failures: [] }),
       });
     });
-    await page.route('**/api/admin/email-events**', (route) =>
-      route.fulfill({ status: 200, contentType: 'application/json',
-                      body: JSON.stringify({ events: [] }) }));
 
     await panel.getByLabel('Recipient preset').click();
     await page.getByRole('option', { name: /^All partners$/ }).click();
