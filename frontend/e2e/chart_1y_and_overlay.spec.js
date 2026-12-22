@@ -12,17 +12,16 @@
  * per test where the test needs to hold the response open.
  *
  * Run:
- *   cd frontend && PLAYWRIGHT_BASE_URL=http://localhost:5174 \
+ *   cd frontend && \
  *   npx playwright test e2e/chart_1y_and_overlay.spec.js --project=chromium-desktop
  */
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
-import { mockChartApis, mockChartShell, syntheticBars } from './fixtures/chartMocks.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { mockChartApis, syntheticBars } from './fixtures/chartMocks.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 // NIFTY 50 is the canonical index — always listed, always returns bars.
-const CHART_URL = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
+const CHART_URL = `/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
 
 // Helper: wait for .cw-range-group (the 1D/1W/1M/3M/6M/1Y strip).
 async function waitForRangeGroup(page) {
@@ -31,9 +30,8 @@ async function waitForRangeGroup(page) {
 
 test.describe('/charts — 1Y range + fetch overlay', () => {
   test.beforeEach(async ({ page }) => {
+    await mockChartPageEnv(page);
     await mockChartApis(page, { days: 400 });
-    await mockChartShell(page);
-    await loginAsAdmin(page);
   });
 
   test('1Y range button triggers /api/options/historical with >150 bars', async ({ page }) => {
@@ -111,7 +109,7 @@ test.describe('/charts — 1Y range + fetch overlay', () => {
 
     // Warm path: navigate away and back within the 60s TTL. The module-level
     // bar cache answers synchronously, so the overlay never appears.
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await page.goto(CHART_URL, { waitUntil: 'domcontentloaded' });
     await waitForRangeGroup(page);
     await expect(overlay).toHaveCount(0);
@@ -169,14 +167,14 @@ test.describe('/charts — 1Y range + fetch overlay', () => {
     test.setTimeout(30_000);
 
     // Source-grep the served chart bundle for the legacy NFO fallback chain.
-    const html = await page.request.get(`${BASE}/charts?symbol=NIFTY 50&mode=live`, {
+    const html = await page.request.get(`/charts?symbol=NIFTY 50&mode=live`, {
       timeout: 15_000,
     }).then((r) => r.text());
 
     const scriptMatches = [...html.matchAll(/<script[^>]+src="([^"]+)"/g)].map((m) => m[1]);
     let foundLegacy = false;
     for (const src of scriptMatches.slice(0, 30)) {
-      const absUrl = src.startsWith('http') ? src : new URL(src, BASE).toString();
+      const absUrl = src.startsWith('http') ? src : new URL(src, test.info().project.use.baseURL ?? 'http://localhost:5174').toString();
       const body = await page.request.get(absUrl, { timeout: 10_000 })
         .then((r) => r.text()).catch(() => '');
       if (/["']NFO["']\s*[:)]/i.test(body) && /["']CDS["']/i.test(body) && /["']MCX["']/i.test(body)) {

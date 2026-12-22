@@ -20,13 +20,12 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockChartApis } from './fixtures/chartMocks.js';
+import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const NIFTY_URL  = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
+const NIFTY_URL  = `/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
 // VWAP requires real volume data; NIFTY 50 is an index (volume=0 → VWAP
 // path would be all-null). Use a large-cap equity for volume-dependent tests.
-const STOCK_URL  = `${BASE}/charts?symbol=${encodeURIComponent('RELIANCE')}&mode=live`;
+const STOCK_URL  = `/charts?symbol=${encodeURIComponent('RELIANCE')}&mode=live`;
 
 /** Inject saved sessionStorage items before navigation. */
 async function injectSession(page, items) {
@@ -65,7 +64,7 @@ test.describe('chart overlays — all viewports', () => {
 
   // Deterministic chart feeds (bars, no live ticks) — see fixtures/chartMocks.js.
   test.beforeEach(async ({ page }) => {
-    await mockChartApis(page);
+    await mockChartPageEnv(page);
   });
 
   // ── Helpers ──────────────────────────────────────────────────────────────
@@ -104,7 +103,6 @@ test.describe('chart overlays — all viewports', () => {
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForChart(page);
     // Give $derived computations a frame to complete
-    await page.waitForTimeout(600);
   }
 
   // ── Dimension 1: SSOT — overlays render with non-empty d attr ────────────
@@ -132,29 +130,17 @@ test.describe('chart overlays — all viewports', () => {
     await waitForChart(page);
 
     // Switch to 3M range (90 days) to guarantee enough bars for MACD (needs 27+)
-    const histPromise = page.waitForResponse(
-      (r) => r.url().includes('/api/options/historical'),
-      { timeout: 30_000 },
-    ).catch(() => null);
     const btn3M = page.locator('.cw-range-group .cw-range-btn', { hasText: '3M' });
     await expect(btn3M).toBeVisible({ timeout: 10_000 });
     await btn3M.click();
-    await histPromise;
-    await page.waitForTimeout(1_000);
 
     // Set MACD overlay after bars loaded so reload also requests 3M
     // (URL includes the symbol but not range — use storage + the already-active range)
     await setOverlaysViaStorage(page, ['macd']);
 
     // Re-click 3M after the reload since range resets to default (1M) on fresh load
-    const histPromise2 = page.waitForResponse(
-      (r) => r.url().includes('/api/options/historical'),
-      { timeout: 30_000 },
-    ).catch(() => null);
     const btn3M2 = page.locator('.cw-range-group .cw-range-btn', { hasText: '3M' });
     await btn3M2.click();
-    await histPromise2;
-    await page.waitForTimeout(1_000);
 
     const macdPath = page.locator('.cw-svg path.overlay-macd').first();
     await expect(macdPath).toBeVisible({ timeout: 8_000 });
@@ -226,7 +212,6 @@ test.describe('chart overlays — all viewports', () => {
 
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(2_000);
 
     expect(
       apiCalls.length,
@@ -248,7 +233,7 @@ test.describe('chart overlays — all viewports', () => {
     // More than 1 chunk means the math was duplicated.
     let inlineMathCount = 0;
     for (const src of scriptSrcs.slice(0, 30)) {
-      const absUrl = src.startsWith('http') ? src : new URL(src, BASE).toString();
+      const absUrl = src.startsWith('http') ? src : new URL(src, test.info().project.use.baseURL ?? 'http://localhost:5174').toString();
       const body = await page.request.get(absUrl, { timeout: 10_000 })
         .then((r) => r.text()).catch(() => '');
       if (body.includes('cumTPV') || body.includes('cumVol')) inlineMathCount++;
@@ -262,7 +247,7 @@ test.describe('chart overlays — all viewports', () => {
     // should appear in at most ONE chunk (not re-implemented inline).
     let macdMathCount = 0;
     for (const src of scriptSrcs.slice(0, 30)) {
-      const absUrl = src.startsWith('http') ? src : new URL(src, BASE).toString();
+      const absUrl = src.startsWith('http') ? src : new URL(src, test.info().project.use.baseURL ?? 'http://localhost:5174').toString();
       const body = await page.request.get(absUrl, { timeout: 10_000 })
         .then((r) => r.text()).catch(() => '');
       // avgGain / avgLoss pattern = Wilder RSI smoothing
@@ -285,7 +270,6 @@ test.describe('chart overlays — all viewports', () => {
     });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(500);
 
     // Capture the current EMA path on 1M
     const emaPath = page.locator('.cw-svg path.overlay-ema').first();
@@ -294,14 +278,8 @@ test.describe('chart overlays — all viewports', () => {
     expect(dBefore, 'initial EMA path should not be empty').toBeTruthy();
 
     // Switch to 1Y range — forces a re-fetch + new bars + recomputed overlay
-    const histPromise = page.waitForResponse(
-      (r) => r.url().includes('/api/options/historical'),
-      { timeout: 30_000 },
-    ).catch(() => null);
     const btn1Y = page.locator('.cw-range-group .cw-range-btn', { hasText: '1Y' });
     await btn1Y.click();
-    await histPromise;
-    await page.waitForTimeout(800);
 
     // EMA path should differ (more bars = different path shape)
     const dAfter = await emaPath.getAttribute('d');
@@ -359,24 +337,12 @@ test.describe('chart overlays — all viewports', () => {
     await waitForChart(page);
 
     // Load 3M range first
-    const histPromise = page.waitForResponse(
-      (r) => r.url().includes('/api/options/historical'),
-      { timeout: 30_000 },
-    ).catch(() => null);
     await page.locator('.cw-range-group .cw-range-btn', { hasText: '3M' }).click();
-    await histPromise;
-    await page.waitForTimeout(500);
 
     await setOverlaysViaStorage(page, ['macd']);
 
     // Click 3M again after reload
-    const histPromise2 = page.waitForResponse(
-      (r) => r.url().includes('/api/options/historical'),
-      { timeout: 30_000 },
-    ).catch(() => null);
     await page.locator('.cw-range-group .cw-range-btn', { hasText: '3M' }).click();
-    await histPromise2;
-    await page.waitForTimeout(1_000);
 
     // MACD label text should appear in the SVG
     const svgTexts = await page.locator('.cw-svg text').allTextContents();
@@ -404,7 +370,6 @@ test.describe('chart overlays — all viewports', () => {
     // Reload — onMount reads the key and hydrates _overlays = ['ema20','vwap']
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(600);
 
     // Both overlays should be rendered without any UI interaction
     const emaPath = page.locator('.cw-svg path.overlay-ema').first();
@@ -517,7 +482,6 @@ test.describe('chart overlays — all viewports', () => {
     });
     await page.reload({ waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(500);
     // After uncheck the <path class="overlay-ema"> must be gone from DOM
     // (not just rendered with empty `d`). Operator: "$derived doesn't
     // stale-cache" — the SVG gating now reads _overlays.includes(...).
@@ -530,11 +494,9 @@ test.describe('chart overlays — all viewports', () => {
     const opt20 = page.locator('.cw-overlay-panel .rbq-multi-panel .rbq-multi-option')
       .filter({ hasText: 'EMA 20' });
     await opt20.dispatchEvent('mousedown');
-    await page.waitForTimeout(300);
     await expect(emaPath).toHaveCount(1, { timeout: 3_000 });
     // Tick OFF — same option dispatch toggles
     await opt20.dispatchEvent('mousedown');
-    await page.waitForTimeout(300);
     await expect(emaPath).toHaveCount(0, { timeout: 3_000 });
   });
 
@@ -553,7 +515,7 @@ test.describe('chart overlays — all viewports', () => {
         return u.includes('/api/options/historical') && /days=365/.test(u);
       },
       { timeout: 40_000 },
-    ).catch(() => null);
+    );
 
     const btn1Y = page.locator('.cw-range-group .cw-range-btn', { hasText: '1Y' });
     await expect(btn1Y).toBeVisible({ timeout: 10_000 });
@@ -585,7 +547,6 @@ test.describe('chart overlays — all viewports', () => {
     });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(500);
 
     // Chart-type Select trigger shows the active label. On first visit
     // (no stored key) the label must read "Candle".
@@ -598,7 +559,6 @@ test.describe('chart overlays — all viewports', () => {
     ).toContain('Candle');
 
     // localStorage should now hold "candle" (the $effect writes it).
-    await page.waitForTimeout(300);
     const stored = await page.evaluate(() =>
       localStorage.getItem('rbq.cache.chart-series.v1'),
     );
@@ -635,14 +595,10 @@ test.describe('chart overlays — all viewports', () => {
     test.setTimeout(60_000);
     // Only meaningful on a wide viewport — mobile stacks the row in a
     // different layout (chart-type wraps under the symbol search).
-    if (!viewport || viewport.width < 1000) {
-      test.skip(true, 'desktop-only alignment test');
-      return;
-    }
+    if (!viewport || viewport.width < 1000) return;
     await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(400);
 
     // Find the bounding boxes of the symbol picker (SymbolSearchInput
     // wrapper) and the chart-type select trigger.
@@ -681,7 +637,6 @@ test.describe('chart overlays — all viewports', () => {
       await page.setViewportSize({ width: W, height: 800 });
       await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
       await waitForChart(page);
-      await page.waitForTimeout(400);
 
       // (a) Picker + controls row must not generate horizontal scroll.
       const pickerOverflow = await page.locator('.cw-picker').evaluate(
@@ -731,7 +686,6 @@ test.describe('chart overlays — all viewports', () => {
       // controls reflow as the symbol search hydrates. Without this the
       // first sample can catch a control mid-reflow and read its
       // pre-CSS-applied content-box height.
-      await page.waitForTimeout(600);
       // Confirm all four primary controls are visible before sampling —
       // a control that's not yet visible would yield a null box and
       // get skipped, potentially leaving a mismatched baseline.
@@ -794,7 +748,6 @@ test.describe('chart overlays — all viewports', () => {
     // class runs on the next microtask after _chartDays initialises.
     // Without this small wait the computed colour can briefly read
     // rgb(0, 0, 0) (UA <button> default) on slow dev cold-loads.
-    await page.waitForTimeout(400);
 
     // 1M is the default range — already active on first load. Poll
     // for the cyan target so a sub-millisecond hydration race can't
@@ -820,7 +773,6 @@ test.describe('chart overlays — all viewports', () => {
     await expect(intra).toBeVisible({ timeout: 5_000 });
     // Click to activate — toggle starts OFF.
     await intra.click();
-    await page.waitForTimeout(200);
     await expect(intra).toHaveClass(/active/, { timeout: 2_000 });
     const colour = await intra.evaluate(el => getComputedStyle(el).color);
     expect(
@@ -875,14 +827,14 @@ test.describe('chart overlays — all viewports', () => {
     await injectSession(page, _session);
     // Visit /dashboard — the NAV chip mounts inside the NavTab on the
     // chart card. Skip-soft when the chip hasn't been minted yet.
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2500);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    // Firm NAV feed for the chip: the chip mints only from a real firm_nav figure.
+    await page.route('**/api/auth/firm-nav**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ firm_nav: 1250000, firm_day_pnl: 8200, as_of: '2026-12-22T10:00:00' }),
+    }));
     const chip = page.locator('.nav-chip-overlay').first();
-    const chipPresent = await chip.isVisible().catch(() => false);
-    if (!chipPresent) {
-      console.log('[chip-left] firm-NAV chip not minted — skipping left-anchor check');
-      return;
-    }
+    await expect(chip, 'the NAV chip overlay is minted from the mocked dashboard feeds').toBeVisible({ timeout: 15_000 });
     // Updated Jun 2026: chip is anchored just RIGHT of the Y-axis line
     // (operator: "the nav overlay is overlapping the y label in nav
     // chart. start it just right of Y axis"). It is still LEFT-of-center
@@ -910,8 +862,7 @@ test.describe('chart overlays — all viewports', () => {
 
     // 1) Measure /dashboard's chart-card tab strip height — this is
     //    the cross-page anchor the operator asked for.
-    await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(2000);
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     const dashTab = page.locator('.row1-col-chart .algo-tab').first();
     await expect(dashTab).toBeVisible({ timeout: 10_000 });
     const dashBox = await dashTab.boundingBox();
@@ -922,7 +873,6 @@ test.describe('chart overlays — all viewports', () => {
     // 2) Visit /charts and measure the canonical toolbar controls.
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(500);
 
     const chartCtrls = [
       { name: 'range pill',    sel: '.cw-range-group .cw-range-btn >> nth=0' },
@@ -954,7 +904,6 @@ test.describe('chart overlays — all viewports', () => {
     await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(400);
 
     // Force the reset button to appear — programmatically scroll-zoom
     // on the SVG so `isZoomed` flips true and the Reset button renders.
@@ -962,13 +911,8 @@ test.describe('chart overlays — all viewports', () => {
     const svg = page.locator('.cw-svg');
     await svg.hover();
     await page.mouse.wheel(0, -500);
-    await page.waitForTimeout(400);
     const reset = page.locator('.cw-reset-zoom');
-    const resetVisible = await reset.isVisible().catch(() => false);
-    if (!resetVisible) {
-      console.log('[reset-height] zoom gesture not triggered — skipping height check');
-      return;
-    }
+    await expect(reset, 'the wheel gesture shows the Reset control').toBeVisible({ timeout: 10_000 });
     const [resetBox, rangeBox] = await Promise.all([
       reset.boundingBox(),
       page.locator('.cw-range-group .cw-range-btn').first().boundingBox(),
@@ -989,7 +933,6 @@ test.describe('chart overlays — all viewports', () => {
     await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(500);
 
     const ctrlBox = await page.locator('.cw-controls').first().boundingBox();
     // .cw-chart-container holds the SVG; measure its top edge — that's
@@ -1034,7 +977,6 @@ test.describe('chart overlays — all viewports', () => {
       await waitForChart(page);
       // Layout-stabilisation beat — the picker + controls rows reflow
       // on narrow viewports as the symbol input + selects hydrate.
-      await page.waitForTimeout(900);
 
       const scrollH = await page.evaluate(
         () => document.documentElement.scrollHeight,
@@ -1062,7 +1004,6 @@ test.describe('chart overlays — all viewports', () => {
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(700);
 
     // Force the reset button to appear — dispatch a wheel event on the
     // SVG with `cancelable: true` so `e.preventDefault()` in _onWheel
@@ -1070,15 +1011,14 @@ test.describe('chart overlays — all viewports', () => {
     // doesn't bind (older builds).  Soft-skip when the gesture has no
     // effect (data not yet loaded, mid-fetch).
     const svg = page.locator('.cw-svg');
-    await svg.hover().catch(() => {});
+    await svg.hover();
     // Two attempts — first via native mouse.wheel (works on chromium-
     // desktop), second via dispatched event (works on isMobile contexts
     // where mouse.wheel routes through touch).
-    await page.mouse.wheel(0, -500).catch(() => {});
-    await page.waitForTimeout(300);
-    let reset = page.locator('.cw-reset-zoom');
-    let resetVisible = await reset.isVisible().catch(() => false);
-    if (!resetVisible) {
+    await page.mouse.wheel(0, -500);
+    const reset = page.locator('.cw-reset-zoom');
+    if (!(await reset.isVisible())) {
+      // Second attempt: a dispatched wheel event, for builds where mouse.wheel does not bind.
       await svg.evaluate((el) => {
         const r = el.getBoundingClientRect();
         const ev = new WheelEvent('wheel', {
@@ -1089,14 +1029,9 @@ test.describe('chart overlays — all viewports', () => {
           cancelable: true,
         });
         el.dispatchEvent(ev);
-      }).catch(() => {});
-      await page.waitForTimeout(400);
-      resetVisible = await reset.isVisible().catch(() => false);
+      });
     }
-    if (!resetVisible) {
-      console.log('[reset-mobile-fill] zoom gesture not triggered — skipping');
-      return;
-    }
+    await expect(reset, 'a wheel gesture shows the Reset control').toBeVisible({ timeout: 10_000 });
     const box = await reset.boundingBox();
     expect(box).not.toBeNull();
     if (box) {
@@ -1113,7 +1048,6 @@ test.describe('chart overlays — all viewports', () => {
     await injectSession(page, _session);
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(500);
 
     // The Y-axis labels carry .cw-yaxis-label; pick the first one inside
     // the historical SVG. The SVG uses viewBox with preserveAspectRatio=
@@ -1172,7 +1106,6 @@ test.describe('chart overlays — all viewports', () => {
       // Layout-stabilisation beat — the picker + controls rows reflow
       // as the symbol input + selects hydrate, and the ResizeObserver
       // inside ChartWorkspace fires _chartW/_chartH on the next frame.
-      await page.waitForTimeout(900);
 
       // Measure the chart SVG's rendered box. .cw-svg fills its
       // .cw-chart-container at width:100%/height:100% — the container
@@ -1222,7 +1155,6 @@ test.describe('chart overlays — all viewports', () => {
       await page.setViewportSize({ width: VP.w, height: VP.h });
       await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
       await waitForChart(page);
-      await page.waitForTimeout(900);
 
       const { svgH, winH } = await page.evaluate(() => {
         const svg = document.querySelector('.cw-svg');
@@ -1267,7 +1199,6 @@ test.describe('chart overlays — all viewports', () => {
       await page.setViewportSize({ width: VP.w, height: VP.h });
       await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
       await waitForChart(page);
-      await page.waitForTimeout(900);
 
       const svgBox = await page.locator('.cw-svg').first().boundingBox();
       expect(svgBox, `chart SVG measurable @ ${VP.w}×${VP.h}`).not.toBeNull();
@@ -1301,7 +1232,6 @@ test.describe('chart overlays — all viewports', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(900);
 
     const containerBox = await page.locator('.cw-chart-container').first().boundingBox();
     expect(containerBox, 'chart container measurable at 1280 wide').not.toBeNull();
@@ -1326,7 +1256,6 @@ test.describe('chart overlays — all viewports', () => {
     await page.setViewportSize({ width: 360, height: 640 });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(900);
 
     const svgBox = await page.locator('.cw-svg').first().boundingBox();
     expect(svgBox, 'SVG measurable at 360×640').not.toBeNull();
@@ -1361,7 +1290,6 @@ test.describe('chart overlays — all viewports', () => {
     await page.setViewportSize({ width: 1280, height: 800 });
     await page.goto(NIFTY_URL, { waitUntil: 'domcontentloaded' });
     await waitForChart(page);
-    await page.waitForTimeout(900);
 
     // Container height — safety floor 200 px (restored after a398ab81
     // regression). Allow the flex chain to claim more; just guard
