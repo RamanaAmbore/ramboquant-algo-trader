@@ -145,9 +145,7 @@ test.describe('Public home / — Y-fork cards', () => {
 
 test.describe('Public navbar — Terminal ↗ pill', () => {
 
-  test('desktop: navbar pill reads "Terminal ↗" (not Platform/Platform Demo)', async ({ page }) => {
-    const width = page.viewportSize()?.width ?? 1400;
-    if (width <= 800) test.skip(true, 'desktop-only check — mobile tray tested separately');
+  test('desktop: navbar pill reads "Terminal ↗" (not Platform/Platform Demo) @gt800', async ({ page }) => {
 
     await gotoHome(page);
     // Desktop nav renders: <button class="pub-nav-algo-btn">Terminal ↗</button>
@@ -162,9 +160,7 @@ test.describe('Public navbar — Terminal ↗ pill', () => {
     await page.screenshot({ path: `${SHOT_DIR}/terminal-rename-laptop-home.png`, fullPage: true });
   });
 
-  test('mobile: hamburger tray contains "Terminal ↗" (not Platform/Platform Demo)', async ({ page }) => {
-    const width = page.viewportSize()?.width ?? 1400;
-    if (width > 800) test.skip(true, 'mobile-only check — desktop pill tested separately');
+  test('mobile: hamburger tray contains "Terminal ↗" (not Platform/Platform Demo) @le800', async ({ page }) => {
 
     await gotoHome(page);
     // Mobile bar is inside `md:hidden` section. The hamburger is .pub-hamburger.
@@ -200,9 +196,7 @@ test.describe('Algo navbar — Console entry removed (2026-10-13)', () => {
   // both desktop and mobile, and "Terminal" (the pre-rename label) was
   // never reintroduced either.
 
-  test('desktop: navbar has no "Console" button (removed) and no "Terminal" (old name)', async ({ page }) => {
-    const width = page.viewportSize()?.width ?? 1400;
-    if (width <= 800) test.skip(true, 'desktop-only check');
+  test('desktop: navbar has no "Console" button (removed) and no "Terminal" (old name) @gt800', async ({ page }) => {
 
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await page.waitForURL(/dashboard/, { timeout: TIMEOUT });
@@ -223,9 +217,7 @@ test.describe('Algo navbar — Console entry removed (2026-10-13)', () => {
     expect(automationIdx, `Expected an "Automation" nav button; got: ${JSON.stringify(labels)}`).toBeGreaterThanOrEqual(0);
   });
 
-  test('mobile: hamburger tray has no "Console" entry (removed) and no "Terminal" (old name)', async ({ page }) => {
-    const width = page.viewportSize()?.width ?? 1400;
-    if (width > 800) test.skip(true, 'mobile-only check');
+  test('mobile: hamburger tray has no "Console" entry (removed) and no "Terminal" (old name) @le800', async ({ page }) => {
 
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     await page.waitForURL(/dashboard/, { timeout: TIMEOUT });

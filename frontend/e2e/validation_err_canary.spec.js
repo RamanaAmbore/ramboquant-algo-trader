@@ -19,6 +19,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
 import { execSync } from 'child_process';
 
 const TIMEOUT = 30_000;
@@ -104,40 +105,19 @@ test.describe('OrderTicket validationErr refactor canary', () => {
 
   test('4: OrderTicket modal can be opened and contains form elements', async ({ page }) => {
     page.setDefaultTimeout(TIMEOUT);
+    await mockOrderModalEnv(page);
     await loginAsAdmin(page);
 
-    await page.goto('/pulse', { waitUntil: 'domcontentloaded' }).catch(() => {});
-    await page.waitForSelector('.ag-theme-algo, .ag-root', { timeout: 15000 }).catch(() => {});
-    await page.waitForTimeout(500);
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.ag-root-wrapper').first()).toBeVisible({ timeout: 20_000 });
+    // The page header Order button is the unconditional ticket entry point.
+    await page.locator('button.pha-order').first().click();
 
-    // Try multiple ways to open the order ticket modal
-    // Method 1: Keyboard shortcut 't'
-    await page.locator('body').click();
-    await page.keyboard.press('t');
-    await page.waitForTimeout(500);
-
-    // Check if modal opened
-    let modal = await page.locator('.ot-modal, [role="dialog"]').first().isVisible().catch(() => false);
-
-    // Method 2: If keyboard didn't work, try clicking an order button if visible
-    if (!modal) {
-      const orderBtn = await page.locator('button:has-text("Order"), button:has-text("New Order"), .order-btn').first()
-        .isVisible({ timeout: 2000 }).catch(() => false);
-      if (orderBtn) {
-        await page.locator('button:has-text("Order"), button:has-text("New Order"), .order-btn').first().click();
-        await page.waitForTimeout(500);
-        modal = await page.locator('.ot-modal, [role="dialog"]').first().isVisible().catch(() => false);
-      }
-    }
-
-    // Graceful skip if modal couldn't be opened
-    if (!modal) {
-      test.skip(true, 'OrderTicket modal could not be opened via available methods');
-      return;
-    }
+    const modal = page.locator('.oes-modal').first();
+    await expect(modal, 'OrderTicket modal must open from the header Order button').toBeVisible({ timeout: 8_000 });
 
     // Verify modal contains form elements (qty, price, type, account, etc)
-    const formText = await page.locator('.ot-modal, [role="dialog"]').first().textContent({ timeout: 2000 });
+    const formText = await modal.textContent({ timeout: 2000 });
     expect(formText).toBeTruthy();
 
     // At least one of these should be present

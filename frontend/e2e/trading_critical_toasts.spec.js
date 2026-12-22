@@ -45,11 +45,14 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
+import { pickSideAndQty } from './fixtures/ticketEnv.js';
 
 test.describe('(a) Order placement failure — toast + inline banner both fire', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
   test('a rejected ticket POST shows an error toast AND keeps the inline banner', async ({ page }) => {
+    await mockOrderModalEnv(page);
     // Boot mode on localhost defaults to 'idle' until the layout's first
     // /admin/execution/mode poll "upgrades" it — mock that poll so the
     // ticket's pre-submit idle-gate doesn't short-circuit before this
@@ -63,31 +66,6 @@ test.describe('(a) Order placement failure — toast + inline banner both fire',
     // Instruments + quote are mocked so the symbol picker and OrderDepth
     // don't depend on a live broker/instruments cache — this spec only
     // cares about the submit()-catch → toast wiring, not real market data.
-    await page.route('**/api/instruments/', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          cycle_date: new Date().toISOString().slice(0, 10),
-          count: 1,
-          items: [{ s: 'RELIANCE', e: 'NSE', t: 'EQ', u: 'RELIANCE', x: null, k: null, ls: 1, ts: 0.05 }],
-        }),
-      })
-    );
-    await page.route('**/api/quote/**', (route) =>
-      route.fulfill({
-        status: 200,
-        contentType: 'application/json',
-        body: JSON.stringify({
-          last_price: 2950.5,
-          ohlc: { open: 2900, high: 2960, low: 2890, close: 2900 },
-          depth: {
-            buy:  [{ price: 2950, quantity: 10, orders: 1 }],
-            sell: [{ price: 2951, quantity: 10, orders: 1 }],
-          },
-        }),
-      })
-    );
     // Preflight (margin preview, fired on field change) must resolve —
     // otherwise it hangs against the (absent in this sandbox) real
     // backend and the submit button's debounced preview never settles.
@@ -110,52 +88,23 @@ test.describe('(a) Order placement failure — toast + inline banner both fire',
     );
 
     await loginAsAdmin(page);
-    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(1_500);
-
-    const orderBtn = page.locator('button.pha-order').first();
-    if (await orderBtn.count() === 0) {
-      test.skip(true, 'no .pha-order entry point in this environment');
-      return;
-    }
-    await orderBtn.click({ force: true });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.ag-root-wrapper').first()).toBeVisible({ timeout: 20_000 });
+    await page.locator('button.pha-order').first().click();
 
     const modal = page.locator('.oes-modal').first();
-    await expect(modal).toBeVisible({ timeout: 8_000 });
+    await expect(modal, 'order ticket modal must open').toBeVisible({ timeout: 8_000 });
 
-    const symInput = page.locator('.ssi-input').first();
-    if (await symInput.count() === 0) {
-      test.skip(true, 'no symbol input in this ticket layout');
-      return;
-    }
-    await symInput.fill('RELIANCE');
-    await page.waitForTimeout(800);
-    await page.keyboard.press('Enter').catch(() => {});
-    await page.waitForTimeout(500);
+    // The ticket is seeded with the recent symbol by mockOrderModalEnv, so side,
+    // limit price and quantity are the only inputs this spec drives.
+    await pickSideAndQty(page, 'BUY');
 
-    const buyPill = page.locator('button.ot-side-buy').first();
-    if (await buyPill.count() > 0 && await buyPill.isEnabled().catch(() => false)) {
-      await buyPill.click();
-      await page.waitForTimeout(200);
-    }
-
-    // Default order type is LIMIT — fill a price so the pre-submit
-    // client-side validation (a separate, pre-existing toast in
-    // SymbolPanel.svelte for "Limit price required" etc.) doesn't
-    // short-circuit before this spec's actual target: the submit()
-    // catch-branch toast for a REAL backend rejection.
     const priceInput = page.locator('#ot-price').first();
-    if (await priceInput.count() > 0) {
-      await priceInput.fill('2950');
-      await page.waitForTimeout(200);
-    }
+    await expect(priceInput, 'limit price input must render for a LIMIT order').toBeVisible({ timeout: 8_000 });
+    await priceInput.fill('2950');
 
     const submitBtn = page.locator('.oes-common-submit').first();
-    await expect(submitBtn).toBeVisible({ timeout: 5_000 });
-    if (!(await submitBtn.isEnabled())) {
-      test.skip(true, 'submit button not enabled — ticket form incomplete in this environment');
-      return;
-    }
+    await expect(submitBtn, 'submit must enable once side and price are set').toBeEnabled({ timeout: 15_000 });
     await submitBtn.click();
 
     // Existing inline error banner — unchanged behaviour, must still
@@ -170,4 +119,3 @@ test.describe('(a) Order placement failure — toast + inline banner both fire',
     await expect(errorToast).toContainText(/order failed/i);
   });
 });
-

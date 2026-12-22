@@ -278,7 +278,8 @@ test.describe('NavStrip data completeness', () => {
     }
   });
 
-  test('P/M/H pill groups have clear spacing between them on wide viewports', async ({ page }) => {
+  // @wide-only: the mobile-portrait project filter in playwright.config.js excludes this (it is above the 640px breakpoint only).
+  test('P/M/H pill groups have clear spacing between them on wide viewports @wide-only', async ({ page }) => {
     await injectSession(page, _session);
     // 2026-12-01 (operator: "separate navstrip 3 element groups with a
     // little more space... M should have more space before it,
@@ -286,10 +287,6 @@ test.describe('NavStrip data completeness', () => {
     // viewport above the ≤640px mobile breakpoint (PositionStrip.svelte);
     // mobile's own tuned-for-overflow gap is untouched on purpose, so
     // this assertion only runs above that breakpoint.
-    if ((page.viewportSize()?.width ?? 0) <= 640) {
-      test.skip();
-      return;
-    }
     await page.goto('/pulse');
 
     const strip = page.locator('.ps-strip');

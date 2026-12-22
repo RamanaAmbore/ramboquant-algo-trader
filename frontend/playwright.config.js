@@ -41,16 +41,19 @@ export default defineConfig({
       name: 'chromium-desktop',
       grepInvert: /@mobile-only/,
       use: { viewport: { width: 1400, height: 900 }, browserName: 'chromium' },
+      grepInvert: /@mobile-only|@le800/,
     },
     {
       name: 'mobile-portrait',
       grepInvert: /@desktop-only/,
       use: { viewport: { width: 360,  height: 800 }, browserName: 'chromium', isMobile: true, hasTouch: true },
+      grepInvert: /@desktop-only|@wide-only|@no-mobile|@gt800/,
     },
     {
       name: 'mobile-landscape',
       grepInvert: /@desktop-only/,
       use: { viewport: { width: 800,  height: 360 }, browserName: 'chromium', isMobile: true, hasTouch: true },
+      grepInvert: /@mobile-only|@no-mobile|@gt800/,
     },
   ],
 

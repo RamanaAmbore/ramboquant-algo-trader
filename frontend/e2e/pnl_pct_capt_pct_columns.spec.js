@@ -343,9 +343,10 @@ test.describe('Derivatives Legs grid — P&L % and Capt % columns', () => {
 
 test.describe('Pulse Positions grid — Capt % column', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
-  test.skip(({ isMobile }) => isMobile, 'Desktop-only — ag-Grid column virtualisation hides columns on narrow viewports');
+  // @no-mobile: ag-Grid column virtualisation hides columns on narrow viewports; the
+  // project filter in playwright.config.js keeps mobile projects from running these.
 
-  test('Positions grid renders a "Capt %" header after "P&L %", and Capt % cells are null-safe', async ({ page }) => {
+  test('Positions grid renders a "Capt %" header after "P&L %", and Capt % cells are null-safe @no-mobile', async ({ page }) => {
     test.setTimeout(60_000);
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
@@ -366,11 +367,7 @@ test.describe('Pulse Positions grid — Capt % column', () => {
       return null;
     });
 
-    if (!result) {
-      console.warn('Positions grid (right grid, St + P&L headers) not found — skipping.');
-      test.skip();
-      return;
-    }
+    expect(result, 'Positions grid (St + P&L headers) must render with positions data').not.toBeNull();
 
     const { texts } = result;
     const pnlIdx    = texts.indexOf('P&L');

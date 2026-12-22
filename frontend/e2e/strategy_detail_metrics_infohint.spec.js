@@ -19,43 +19,37 @@
  *               `[role="tooltip"]` contract.
  *  5. UX      — all 8 metrics get a chip, not a partial subset.
  *
- * Run:
- *   npx playwright test e2e/strategy_detail_metrics_infohint.spec.js \
- *   --project=chromium-desktop --workers=1
+ * Rendered against mocked strategy endpoints (dead API proxy).
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 const METRIC_LABELS = ['Sharpe', 'Sortino', 'Max DD', 'Max DD %', 'Win rate', 'Daily avg', 'Daily vol', 'Cumulative'];
+const STRATEGY_ID = 7;
 
 test.describe('/strategies/[id] — Risk-adjusted metrics labels get InfoHint chips', () => {
   test('all 8 metric labels carry a clickable InfoHint chip, none left on a bare title=', async ({ page }) => {
+    const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+    const strategy = {
+      id: STRATEGY_ID, name: 'Mock strategy', description: '', active: true,
+      mode: 'paper', created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-22T00:00:00Z',
+    };
+    const metrics = {
+      days: 90, n_samples: 30, sharpe: 1.23, sortino: 1.5, max_drawdown: 1200,
+      max_drawdown_pct: 0.05, win_rate: 0.6, mean_daily_pnl: 120, daily_vol: 800, cumulative_pnl: 3600,
+    };
+    await page.route(`**/api/strategies/${STRATEGY_ID}/metrics**`, (route) => route.fulfill(json(metrics)));
+    await page.route(`**/api/strategies/${STRATEGY_ID}/snapshots**`, (route) => route.fulfill(json([])));
+    await page.route(`**/api/strategies/${STRATEGY_ID}/lots**`, (route) => route.fulfill(json([])));
+    await page.route(`**/api/strategies/${STRATEGY_ID}`, (route) => route.fulfill(json(strategy)));
+    await page.route('**/api/strategies/', (route) => route.fulfill(json([strategy])));
+
     await loginAsAdmin(page);
-
-    // Resolve a real strategy id via the same REST endpoint the page
-    // itself calls (fetchStrategies) — avoids hardcoding a fixture id
-    // that could rot as seed data changes. loginAsAdmin already set
-    // the Authorization header on the browser context, so page.request
-    // (Playwright's APIRequestContext) carries it automatically.
-    const res = await page.request.get('/api/strategies/');
-    const body = res.ok() ? await res.json() : null;
-    const strategies = Array.isArray(body) ? body : (body?.rows ?? []);
-
-    if (!Array.isArray(strategies) || strategies.length === 0) {
-      test.skip(true, 'No strategies exist on this environment — nothing to check live');
-      return;
-    }
-
-    const id = strategies[0].id;
-    await page.goto(`/strategies/${id}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
+    await page.goto(`/strategies/${STRATEGY_ID}`, { waitUntil: 'domcontentloaded' });
 
     const metricsGrid = page.locator('.strat-metrics-grid');
-    const gridVisible = await metricsGrid.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!gridVisible) {
-      test.skip(true, 'Metrics grid never rendered (needs ≥2 daily snapshots per the empty-state copy) — nothing to check live');
-      return;
-    }
+    await expect(metricsGrid, 'metrics grid must render from the mocked metrics payload').toBeVisible({ timeout: 15_000 });
 
     // Stale check first — no leftover title= on any metric label.
     await expect(page.locator('.metric-lbl[title]')).toHaveCount(0);
