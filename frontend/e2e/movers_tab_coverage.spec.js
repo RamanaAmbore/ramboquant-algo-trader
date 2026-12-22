@@ -1,5 +1,5 @@
 /**
- * Regression spec: all four mover tabs (Underlying / L.Cap / Midcap / Smallcap)
+ * Regression spec: all four mover tabs (Underlying / L.Cap / M.Cap / S.Cap)
  * receive rows when the fixture contains symbols from each bucket.
  *
  * Root cause of the original defect (2026-07-02):
@@ -32,8 +32,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 /** Read visible rows from a bucket grid. Returns { count, sample }. */
 async function readRows(page, bucketClass, n = 20) {
@@ -97,35 +97,30 @@ async function mockAllTabsWinners(page) {
     make('CAMS',     10, 4.5),
   ];
 
-  await page.route('**/api/watchlist/movers', route =>
-    route.fulfill({
-      status:      200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        movers:        winners,
-        threshold_pct: 1.5,
-        session_date:  new Date().toISOString().slice(0, 10),
-        captured_at:   null,
-      }),
-    })
-  );
+  // Full mocked /pulse surface around the movers (book, instruments, watchlist, quotes).
+  await mockPulseSurface(page, { movers: winners, rows: [] });
+  // Mover rows take LTP and prior close from the quote batch; serve each mover's own
+  // prices (the pulse env's default would move every row by +0.20%).
+  await page.route('**/api/quote/batch', async (route) => {
+    let keys = [];
+    try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+    const items = keys.map((k) => {
+      const [exchange, tradingsymbol] = String(k).split(':');
+      const m = winners.find((x) => x.tradingsymbol === tradingsymbol);
+      return m
+        ? { exchange, tradingsymbol, ltp: m.last_price, close: m.previous_close }
+        : { exchange, tradingsymbol, ltp: 100, close: 100 };
+    });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+  });
 }
 
 async function signIn(page) {
-  for (const creds of [
-    { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-    { user: 'rambo', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-  ]) {
-    try {
-      await loginAsAdmin(page, creds);
-      return creds.user;
-    } catch (_) { /* try next */ }
-  }
-  throw new Error('Could not sign in with any known credentials');
+  await loginAsAdmin(page);
 }
 
 test.describe('Movers tab coverage — all four tabs receive rows', () => {
-  test('desktop — Underlying / L.Cap / Midcap / Smallcap each ≥ 1 winner row', async ({ page }) => {
+  test('desktop — Underlying / L.Cap / M.Cap / S.Cap each ≥ 1 winner row', async ({ page }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1440, height: 900 });
 
@@ -135,7 +130,7 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
     // Wire mock BEFORE navigation so the initial fetch hits it.
     await mockAllTabsWinners(page);
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
 
     // Wait for the Winners section to mount.
     await expect(page.locator('.mp-bucket-winners').first())
@@ -146,14 +141,14 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
       page.locator('.mp-bucket-winners .ag-center-cols-container .ag-row').first()
     ).toBeVisible({ timeout: 60_000 });
 
-    const winTabs = page.locator('.mp-bucket-winners .mp-wl-tab');
+    const winTabs = page.locator('.mp-bucket-winners [role="tab"]');
 
     // SSOT: 4 tabs present
     await expect(winTabs).toHaveCount(4, { timeout: 5_000 });
     const tabTexts = await winTabs.allTextContents();
     console.log('[desktop] Winner tab labels:', tabTexts.map(t => t.trim()));
 
-    for (const label of ['Underlying', 'L.Cap', 'Midcap', 'Smallcap']) {
+    for (const label of ['Underlying', 'L.Cap', 'M.Cap', 'S.Cap']) {
       expect(
         tabTexts.some(t => t.includes(label)),
         `Winners tab strip must include "${label}"`
@@ -164,15 +159,15 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
     const tabDefs = [
       { label: 'Underlying', minRows: 1 },
       { label: 'L.Cap',      minRows: 1 },
-      { label: 'Midcap',     minRows: 1 },
-      { label: 'Smallcap',   minRows: 1 },
+      { label: 'M.Cap',       minRows: 1 },
+      { label: 'S.Cap',       minRows: 1 },
     ];
 
     for (const { label, minRows } of tabDefs) {
       const tab = winTabs.filter({ hasText: label });
       await tab.click();
-      // Allow grid to re-render.
-      await page.waitForTimeout(1_500);
+      // Wait for the grid to re-render the selected tab's rows (a condition, not a sleep).
+      await expect.poll(async () => (await readRows(page, 'mp-bucket-winners')).count, { timeout: 10_000 }).toBeGreaterThanOrEqual(minRows);
 
       const result = await readRows(page, 'mp-bucket-winners');
       console.log(`[desktop] "${label}" tab — rows: ${result.count}, sample:`, result.sample.slice(0, 3));
@@ -201,7 +196,7 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
 
     await mockAllTabsWinners(page);
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('.mp-bucket-winners').first())
       .toBeVisible({ timeout: 30_000 });
@@ -210,13 +205,13 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
       page.locator('.mp-bucket-winners .ag-center-cols-container .ag-row').first()
     ).toBeVisible({ timeout: 60_000 });
 
-    const winTabs = page.locator('.mp-bucket-winners .mp-wl-tab');
+    const winTabs = page.locator('.mp-bucket-winners [role="tab"]');
     await expect(winTabs).toHaveCount(4, { timeout: 5_000 });
 
     const tabTexts = await winTabs.allTextContents();
     console.log('[mobile] Winner tab labels:', tabTexts.map(t => t.trim()));
 
-    for (const label of ['Underlying', 'L.Cap', 'Midcap', 'Smallcap']) {
+    for (const label of ['Underlying', 'L.Cap', 'M.Cap', 'S.Cap']) {
       expect(
         tabTexts.some(t => t.includes(label)),
         `Mobile: Winners tab strip must include "${label}"`
@@ -226,7 +221,7 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
     // UX: L.Cap tab specifically — this was the perpetually-empty tab
     const lcapTab = winTabs.filter({ hasText: 'L.Cap' });
     await lcapTab.click();
-    await page.waitForTimeout(1_500);
+    await expect.poll(async () => (await readRows(page, 'mp-bucket-winners')).count, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 
     const lcap = await readRows(page, 'mp-bucket-winners');
     console.log('[mobile] L.Cap rows:', lcap.count, 'sample:', lcap.sample.slice(0, 3));
@@ -242,7 +237,7 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
 
     await mockAllTabsWinners(page);
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto(`/pulse`, { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('.mp-bucket-winners').first())
       .toBeVisible({ timeout: 30_000 });
@@ -251,7 +246,7 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
       page.locator('.mp-bucket-winners .ag-center-cols-container .ag-row').first()
     ).toBeVisible({ timeout: 60_000 });
 
-    const winTabs = page.locator('.mp-bucket-winners .mp-wl-tab');
+    const winTabs = page.locator('.mp-bucket-winners [role="tab"]');
     const lcapTab = winTabs.filter({ hasText: 'L.Cap' });
 
     // The badge inside the tab shows the pool count (pre-cap).
@@ -261,7 +256,7 @@ test.describe('Movers tab coverage — all four tabs receive rows', () => {
 
     // Click and confirm rows
     await lcapTab.click();
-    await page.waitForTimeout(1_500);
+    await expect.poll(async () => (await readRows(page, 'mp-bucket-winners')).count, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
 
     const result = await readRows(page, 'mp-bucket-winners');
     console.log('[badge] L.Cap rows after click:', result.count, result.sample.slice(0, 3));

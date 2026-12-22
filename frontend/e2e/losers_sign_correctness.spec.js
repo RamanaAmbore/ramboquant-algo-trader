@@ -32,6 +32,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
+import { mockInstrumentMaster, DEFAULT_INSTRUMENTS } from './fixtures/instrumentMaster.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -43,16 +45,7 @@ const NEG_RE = /[-−]\d+\.\d+%/;
 const POS_RE = /(?:^|[^0-9\-−])\d+\.\d+%/;
 
 async function signIn(page) {
-  for (const creds of [
-    { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-    { user: 'rambo', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-  ]) {
-    try {
-      await loginAsAdmin(page, creds);
-      return creds.user;
-    } catch (_) { /* try next */ }
-  }
-  throw new Error('Could not sign in');
+  await loginAsAdmin(page);
 }
 
 async function mockMovers(page) {
@@ -79,23 +72,40 @@ async function mockMovers(page) {
     make('HDFCBANK',   5, 1050, 1000),
   ];
 
-  await page.route('**/api/watchlist/movers', route =>
-    route.fulfill({
-      status:      200,
-      contentType: 'application/json',
-      body: JSON.stringify({
-        movers,
-        threshold_pct: 1.5,
-        session_date:  new Date().toISOString().slice(0, 10),
-        captured_at:   null,
-      }),
-    })
-  );
+  // The full mocked /pulse surface (book, instrument master, watchlist) around these movers.
+  // No positions: the mover rows must price from the movers payload alone. The default
+  // book carries its own RELIANCE LTP, which would override the mover's 50% move.
+  await mockPulseSurface(page, { movers, rows: [] });
+  // The Underlying tab only lists symbols the instrument master knows as underlyings.
+  // Add an equity row for every mocked mover, so losers and winners both populate.
+  const known = new Set(DEFAULT_INSTRUMENTS.map((i) => i.s));
+  const equities = movers
+    .filter((m) => !known.has(m.tradingsymbol))
+    .map((m) => ({ s: m.tradingsymbol, e: 'NSE', t: 'EQ', ls: 1, ts: 0.05, u: m.tradingsymbol, x: null, k: 0 }));
+  await mockInstrumentMaster(page, { items: [...DEFAULT_INSTRUMENTS, ...equities] });
+  // Mover rows take LTP and prior close from the quote batch. The pulse env's default
+  // answers unknown keys with 25,100, which flips the Chg % sign. Serve each mover's own
+  // last_price and previous_close so the mocked sign is the one under test.
+  await page.route('**/api/quote/batch', async (route) => {
+    let keys = [];
+    try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+    const items = keys.map((k) => {
+      const [exchange, tradingsymbol] = String(k).split(':');
+      const m = movers.find((x) => x.tradingsymbol === tradingsymbol);
+      return m
+        ? { exchange, tradingsymbol, ltp: m.last_price, close: m.previous_close }
+        : { exchange, tradingsymbol, ltp: 100, close: 100 };
+    });
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+  });
 }
 
 /** Returns raw text content of all rows in a bucket. */
 async function bucketRowTexts(page, cls) {
-  return await page.locator(`${cls} .ag-center-cols-container .ag-row`).allTextContents();
+  // Join cells with a space: allTextContents() concatenates them, so an LTP ending in a
+  // digit runs into the Chg % ("3,000.0050.00%") and the sign-prefix regexes cannot see it.
+  return await page.locator(`${cls} .ag-center-cols-container .ag-row`).evaluateAll((rows) =>
+    rows.map((r) => Array.from(r.querySelectorAll('.ag-cell')).map((c) => (c.textContent || '').trim()).join(' ')));
 }
 
 /** Clear any residual mover cache before navigation. */

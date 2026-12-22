@@ -36,15 +36,6 @@ export async function mockPulseSurface(page, opts = {}) {
   await mockPulseEnv(page, { rows: opts.rows, marketOpen: opts.marketOpen });
   await mockInstrumentMaster(page);
   const movers = opts.movers ?? DEFAULT_MOVERS;
-  await page.route('**/api/watchlist/movers', (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({
-      movers,
-      threshold_pct: 1.5,
-      session_date: new Date().toISOString().slice(0, 10),
-      captured_at: null,
-    }),
-  }));
   await page.route('**/api/quotes/sparkline', async (route) => {
     let symbols = [];
     try {
@@ -57,5 +48,18 @@ export async function mockPulseSurface(page, opts = {}) {
       body: JSON.stringify({ data, refreshed_at: new Date().toISOString(), as_of: null }),
     });
   });
-  return mockWatchlistApi(page, { lists: opts.lists });
+  // Registered AFTER mockWatchlistApi: its generic /api/watchlist route answers
+  // GET /watchlist/movers with an empty list, and Playwright gives the later route
+  // priority. Registering the movers route last makes the supplied movers win.
+  const wl = await mockWatchlistApi(page, { lists: opts.lists });
+  await page.route('**/api/watchlist/movers', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({
+      movers,
+      threshold_pct: 1.5,
+      session_date: new Date().toISOString().slice(0, 10),
+      captured_at: null,
+    }),
+  }));
+  return wl;
 }
