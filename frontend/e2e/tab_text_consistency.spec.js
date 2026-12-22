@@ -145,13 +145,12 @@ test.describe('tab text consistency — mobile 390×844', () => {
       await loginAsAdmin(page);
       await page.goto(`${BASE}${route.path}`, { waitUntil: 'load' });
 
-      // Some routes may not show a tab strip at mobile width (e.g. collapsed to
-      // drawer); allow missing strips without failing.
-      const hasTabs = await page.locator('.algo-tab').count();
-      if (hasTabs === 0) return;
+      // The tab strip must render on mobile for every algo route; a missing
+      // strip is a failure, not a silent pass.
+      await page.waitForSelector('.algo-tab', { timeout: 45_000 });
 
       const metrics = await collectTabMetrics(page);
-      if (metrics === null) return;
+      expect(metrics, `${route.label}: the tab strip must render on mobile`).not.toBeNull();
 
       expect(metrics.styleErrors,
         `mobile ${route.label}: tab style divergence:\n${metrics.styleErrors.join('\n')}`)
