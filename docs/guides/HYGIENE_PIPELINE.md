@@ -13,7 +13,7 @@ runs the dead-man check, then exits unless the day's run is *due*:
 - IST time >= `01:30` **and** no done-marker for the IST date (no 15-minute window, so a Mac that slept through 01:30 catches
   up on wake). Running twice the same day is a no-op unless `--force`.
 - An interrupted/crashed run **resumes** at the unfinished stage (state in `.claude/.hygiene/<date>/state.json`); at most 3
-  attempts per IST day; the 6h wall cap counts from the day's FIRST start. Sleep gaps are recorded in the state.
+  attempts per IST day; the 9h wall cap (e2e stage cap 330 min) counts from the day's FIRST start. Sleep gaps are recorded in the state.
 - Courtesy skip until 10:00 IST: skipped (and retried next tick) while the main checkout has `.git/index.lock` (you are
   mid-commit) or load average exceeds the core count.
 - Single instance: `mkdir` lock with stale-pid detection (a recorded pid only counts if its command still mentions

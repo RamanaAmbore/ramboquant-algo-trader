@@ -2,7 +2,7 @@
 schedule:
   start_ist: "01:30"        # due once IST time >= this and no done-marker for the IST date
   courtesy_cutoff_ist: "10:00"  # courtesy skips (index.lock / load) stop applying after this
-  wall_cap_hours: 6         # global cap measured from the FIRST start of the day
+  wall_cap_hours: 9         # global cap measured from the FIRST start of the day
   max_attempts: 3           # crashed/interrupted runs are resumed at most this many times per IST day
   min_free_gb: 5
   retention_days: 30        # .claude/.hygiene/<date> dirs kept
@@ -26,7 +26,7 @@ stages:
   scan:      {enabled: true, cadence: daily, timeout_min: 40, depends_on: [preflight]}
   cleanup:   {enabled: true, cadence: daily, timeout_min: 30, depends_on: [preflight], skip_if_unchanged: true}
   verify:    {enabled: true, cadence: daily, timeout_min: 60, depends_on: [preflight], skip_if_unchanged: true}
-  e2e:       {enabled: true, cadence: daily, timeout_min: 240, depends_on: [preflight], skip_if_unchanged: true, skip_on_docs_only: true}
+  e2e:       {enabled: true, cadence: daily, timeout_min: 330, depends_on: [preflight], skip_if_unchanged: true, skip_on_docs_only: true}
   fix:       {enabled: true, cadence: daily, timeout_min: 120, depends_on: [e2e], needs_claude: true, skip_if_unchanged: true, only_if_queue: true}
   tighten:   {enabled: true, cadence: daily, timeout_min: 30, depends_on: [verify], skip_if_unchanged: true}
   weekly:    {enabled: true, cadence: weekly, timeout_min: 150, depends_on: [verify], needs_claude: true}

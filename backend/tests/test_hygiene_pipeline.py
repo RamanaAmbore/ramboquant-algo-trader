@@ -54,7 +54,7 @@ def test_due_resume_attempts_and_wall_cap(tmp_path):
     assert core.due(CFG, tmp_path, at(9, 0))[0] == "resume"
     st["attempts"] = 3; core.write_json(core.state_path(tmp_path, "2026-12-19"), st)
     assert core.due(CFG, tmp_path, at(9, 0))[0] == "skip"
-    st["attempts"] = 1; st["first_start_epoch"] = at(9, 0).timestamp() - 7 * 3600; core.write_json(core.state_path(tmp_path, "2026-12-19"), st)
+    st["attempts"] = 1; st["first_start_epoch"] = at(9, 0).timestamp() - 10 * 3600; core.write_json(core.state_path(tmp_path, "2026-12-19"), st)
     assert "wall cap" in core.due(CFG, tmp_path, at(9, 0))[1]
 
 
