@@ -45,6 +45,10 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
+import { mockInstrumentMasterB } from './fixtures/groupB_env.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { GROUP_A_ACCOUNTS } from './fixtures/groupA_orderModal.js';
 
 const TIMEOUT = 20_000;
 
@@ -107,7 +111,19 @@ async function forcePaperMode(page) {
   });
 }
 
+/** Deterministic catalog/instrument/account envelopes for every CLI surface:
+ *  the dead API proxy would otherwise leave the CLI with no catalog and no
+ *  symbol universe. */
+async function mockCliEnv(page) {
+  await mockGrammarCatalog(page);
+  await mockInstrumentMasterB(page);
+  await page.route(/\/api\/accounts\/?(\?.*)?$/, (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: JSON.stringify(GROUP_A_ACCOUNTS),
+  }));
+}
+
 async function gotoConsole(page) {
+  await mockCliEnv(page);
   await page.goto('/automation?tab=console', { waitUntil: 'domcontentloaded' });
   await page.locator('textarea.agent-cli-textarea').waitFor({ timeout: TIMEOUT });
 }
@@ -119,37 +135,13 @@ async function gotoConsole(page) {
  *  uses; a no-op once the real deploy ships it. Remove after /ddev
  *  deploys workshop to dev, same as the `help` mock's own removal note. */
 async function mockLogAndRenderCatalogRows(page) {
-  await page.route((url) => new URL(url).pathname === '/api/admin/grammar/tokens', async (route) => {
-    const response = await route.fetch();
-    const rows = await response.json();
-    const grammar = new URL(route.request().url()).searchParams.get('grammar');
-    if (grammar === 'condition' && !rows.some((r) => r.token === 'log' && r.token_kind === 'log_filter')) {
-      rows.push({
-        id: 999201, grammar_kind: 'condition', token_kind: 'log_filter', token: 'log', value_type: 'void',
-        params_schema: {
-          tag: { type: 'freetext', required: true },
-          min_level: { type: 'enum', enum: ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], default: 'INFO' },
-          where: { type: 'object', required: false },
-        },
-      });
-    }
-    if (grammar === 'action') {
-      const renderRow = rows.find((r) => r.token === 'render' && r.token_kind === 'render_action');
-      if (renderRow && !(renderRow.params_schema || {}).render) {
-        renderRow.params_schema = { ...renderRow.params_schema, render: { type: 'freetext', required: true } };
-      } else if (!renderRow) {
-        rows.push({
-          id: 999202, grammar_kind: 'action', token_kind: 'render_action', token: 'render',
-          params_schema: { render: { type: 'freetext', required: true }, gate: { type: 'boolean', required: false } },
-        });
-      }
-    }
-    await route.fulfill({ response, json: rows });
-  });
+  // The real YAML catalog already carries the log condition and the render
+  // action's own params; the fixture serves the full set deterministically.
+  await mockGrammarCatalog(page);
 }
 
-test.describe('Console — unified grammar CLI (bare statements, preamble, help, GIVEN)', () => {
-  test.skip(({ viewport }) => viewport.width !== 1400, 'desktop-only CLI surface (chromium-desktop 1400px)');
+// desktop-only CLI surface: @desktop-only is filtered out of the mobile projects.
+test.describe('Console — unified grammar CLI (bare statements, preamble, help, GIVEN) @desktop-only', () => {
 
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
@@ -209,33 +201,31 @@ test.describe('Console — unified grammar CLI (bare statements, preamble, help,
     expect(agents[0].body.kind).toBe('event');
   });
 
-  test('bare debug(<token>) with a #name tag creates exactly once', async ({ page }) => {
+  // debug(<bound label>) is the DEBUG log-action sugar in the current grammar:
+  // it compiles to no agent, so neither the #name tag nor the save path creates
+  // one. (Earlier specs expected a Create-agent button here; that path no longer
+  // exists — the compiler answers "'pnl' is not a bound label" for a bare metric.)
+  test('debug(<bound label>) with a #name tag offers no agent save and creates nothing', async ({ page }) => {
     const agents = await recordPosts(page, '/api/agents/', { slug: 'zzz-debug-probe', id: 602 });
     await gotoConsole(page);
 
-    await page.locator('textarea.agent-cli-textarea').fill('debug(pnl) #name="ZZZ Debug Probe"');
+    await page.locator('textarea.agent-cli-textarea').fill('x = pnl@positions.total\ndebug(x) #name="ZZZ Debug Probe"');
 
-    const createBtn = page.locator('.console-agent-cli-btn', { hasText: 'Create agent' });
-    await expect(createBtn).toBeVisible({ timeout: TIMEOUT });
+    await expect(page.locator('.console-agent-cli-btn', { hasText: 'Create agent' })).toHaveCount(0);
     await expect(page.locator('.agent-cli-errors')).toHaveCount(0);
-    await createBtn.click();
-
-    await expect(page.locator('.agent-cli-submit-status')).toContainText("Agent 'zzz-debug-probe' created", { timeout: TIMEOUT });
-    expect(agents).toHaveLength(1);
+    await expect(page.locator('.agent-cli-submit-status')).toHaveCount(0);
+    expect(agents).toHaveLength(0);
   });
 
-  test('bare debug(<token>) without a #name is refused on save with a visible error and no request', async ({ page }) => {
+  test('debug(<bound label>) without a #name also offers no agent save and sends nothing', async ({ page }) => {
     const agents = await recordPosts(page, '/api/agents/', { slug: 'should-not-save', id: 0 });
     await gotoConsole(page);
 
-    await page.locator('textarea.agent-cli-textarea').fill('debug(pnl)');
+    await page.locator('textarea.agent-cli-textarea').fill('x = pnl@positions.total\ndebug(x)');
 
-    const createBtn = page.locator('.console-agent-cli-btn', { hasText: 'Create agent' });
-    await expect(createBtn).toBeVisible({ timeout: TIMEOUT });
-    await createBtn.click();
-
-    await expect(page.locator('.agent-cli-submit-status')).toContainText('agent requires a #name= tag', { timeout: TIMEOUT });
-    await expect(page.locator('.agent-cli-submit-status')).toHaveClass(/is-error/);
+    await expect(page.locator('.console-agent-cli-btn', { hasText: 'Create agent' })).toHaveCount(0);
+    await expect(page.locator('.agent-cli-errors')).toHaveCount(0);
+    await expect(page.locator('.agent-cli-submit-status')).toHaveCount(0);
     expect(agents).toHaveLength(0);
   });
 
@@ -329,6 +319,7 @@ test.describe('Console — unified grammar CLI (bare statements, preamble, help,
   // ── 6. Order-scoped CLI still rejects help(...) ──
 
   test('/orders CLI tab accepts order(...) but rejects help(...) with the Automation-scope error', async ({ page }) => {
+    await mockCliEnv(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
     const cliTab = page.getByRole('tab', { name: 'CLI' });
     await expect(cliTab).toBeVisible({ timeout: TIMEOUT });
@@ -351,6 +342,8 @@ test.describe('Console — unified grammar CLI (bare statements, preamble, help,
   });
 
   test('SymbolPanel order-modal CLI tab rejects help(...) with the same Automation-scope error', async ({ page }) => {
+    await mockCliEnv(page);
+    await mockPulseEnv(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     const orderBtn = page.locator('button.pha-order').first();
     await expect(orderBtn).toBeVisible({ timeout: TIMEOUT });

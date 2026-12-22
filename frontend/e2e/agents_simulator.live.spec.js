@@ -12,6 +12,9 @@
  * condition tree and picks the right primitive: target_pnl / set_margin
  * / etc.). Each spec runs ONE agent so failures localise.
  *
+ * Live-only (*.live.spec.js): drives the real dev simulator and backend
+ * engine state, so it runs via `npm run test:e2e:live`, never in the gate.
+ *
  * Serial mode: the simulator is a singleton, so this entire file runs
  * sequentially to avoid one test's start-for-agent stomping on
  * another's run.
@@ -56,9 +59,7 @@ test.describe('Agents · paper trading via simulator', () => {
     const probe = await page.request.get('/api/simulator/status');
     expect(probe.ok(), 'simulator status probe failed').toBe(true);
     const status = await probe.json();
-    if (!status.enabled) {
-      test.skip(true, `simulator disabled on branch=${status.branch}`);
-    }
+    expect(status.enabled, `simulator enabled on branch=${status.branch}`).toBe(true);
     agentMap = await lossAgentIds(page.request);
     await ctx.close();
   });
@@ -75,7 +76,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // ── Case 1: total positions absolute P&L threshold (₹) ──────────────
   test('loss-pos-total-static-abs fires via target_pnl', async ({ page }) => {
     const id = agentMap['loss-pos-total-static-abs'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     const { event } = await waitForAgentFire(page.request, id, FIRE_TIMEOUT);
@@ -96,7 +97,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // ── Case 2: funds — cash negative (set_margin primitive) ────────────
   test('loss-funds-cash-negative fires via set_margin', async ({ page }) => {
     const id = agentMap['loss-funds-cash-negative'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     const { event } = await waitForAgentFire(page.request, id, FIRE_TIMEOUT);
@@ -111,7 +112,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // ── Case 3: funds — avail_margin negative (set_margin primitive) ────
   test('loss-funds-margin-negative fires via set_margin', async ({ page }) => {
     const id = agentMap['loss-funds-margin-negative'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     const { event } = await waitForAgentFire(page.request, id, FIRE_TIMEOUT);
@@ -127,7 +128,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // fired (commit 944cfa1 fixed this).
   test('loss-pos-total-static-pct fires via target_pnl sized to TOTAL util margin', async ({ page }) => {
     const id = agentMap['loss-pos-total-static-pct'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     const { event } = await waitForAgentFire(page.request, id, FIRE_TIMEOUT);
@@ -142,7 +143,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // each ended up at half the threshold and the agent never crossed.
   test('loss-pos-acct-static-abs fires with the FULL target on each account', async ({ page }) => {
     const id = agentMap['loss-pos-acct-static-abs'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     const { event } = await waitForAgentFire(page.request, id, FIRE_TIMEOUT);
@@ -159,7 +160,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // in sim.
   test('loss-pos-total-rate-abs fires once history accumulates', async ({ page }) => {
     const id = agentMap['loss-pos-total-rate-abs'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     // 60 s — rate scenarios run window_min+1 ticks at 2 s spacing and
@@ -174,7 +175,7 @@ test.describe('Agents · paper trading via simulator', () => {
   // ── UI smoke: /agents page surfaces the fired event in its panel ────
   test('agents page shows the fired event in its scoped event panel', async ({ page }) => {
     const id = agentMap['loss-pos-total-static-abs'];
-    test.skip(!id, 'agent not seeded');
+    expect(id, 'agent seeded on dev').toBeTruthy();
 
     await startForAgent(page.request, id);
     await waitForAgentFire(page.request, id, FIRE_TIMEOUT);

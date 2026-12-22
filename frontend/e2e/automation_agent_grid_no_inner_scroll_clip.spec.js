@@ -22,10 +22,29 @@ import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
 
 const TIMEOUT = 20_000;
 
-test.use({ projects: ['chromium-desktop'], viewport: { width: 1400, height: 900 } });
+test.use({ viewport: { width: 1400, height: 900 } });
+
+// A list long enough that the old capped grid would have clipped it.
+function agentRow(i) {
+  return {
+    id: i + 1, slug: `grid-agent-${i}`, name: `Grid Agent ${i}`, long_name: null,
+    description: '', conditions: { metric: 'pnl', scope: 'positions.total', op: '<=', value: -1 },
+    events: [], actions: [], scope: 'total', schedule: 'market_hours', cooldown_minutes: 30,
+    fire_at_time: null, status: 'active', last_triggered_at: null, trigger_count: 0,
+    last_error: null, is_system: false, lifespan_type: 'persistent', lifespan_max_fires: null,
+    lifespan_expires_at: null, debounce_minutes: 0, tags: [], blackout_windows: [],
+    trade_mode: 'paper', kind: 'cycle', tier: 'medium', topic: 'general',
+    group: null, cli_source: null,
+  };
+}
+const AGENT_ROWS = Array.from({ length: 12 }, (_, i) => agentRow(i));
 
 test('agent-group-grid has no inner max-height/overflow clip — expanded card content is never cut off', async ({ page }) => {
   await loginAsAdmin(page);
+  await page.route('**/api/agents/', async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(AGENT_ROWS) });
+  });
   await page.goto('/automation', { waitUntil: 'domcontentloaded' });
   await expect(agentKindTrigger(page)).toBeVisible({ timeout: TIMEOUT });
   await pickAgentKind(page, 'agents');

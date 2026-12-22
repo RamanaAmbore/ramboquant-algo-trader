@@ -23,6 +23,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
 
 test.use({ projects: ['chromium-desktop'] });
@@ -82,6 +83,8 @@ async function expandRow(/** @type {import('@playwright/test').Page} */ page, /*
 
 test.beforeEach(async ({ page }) => {
   await loginAsAdmin(page);
+  // Edit decompiles the row through the grammar catalog (dead API proxy: mock it).
+  await mockGrammarCatalog(page);
   await mockAgents(page);
 });
 

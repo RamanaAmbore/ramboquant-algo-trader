@@ -181,6 +181,7 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     // the log's "Orders" tab is the visible proof the ActivityLogSurface
     // rendered inside ReplayPanel.
     await expect(page.getByRole('tab', { name: 'Orders' }), 'log surface tabs in replay panel').toBeVisible({ timeout: 20_000 });
+    await expect(page.getByRole('tab', { name: 'Orders' }), 'replay log lands on the Orders tab (defaultTab="order")').toHaveAttribute('aria-selected', 'true');
 
     // ReplayPanel passes defaultTab="order" and mode="replay".
     const tabs = page.locator('.algo-tab');

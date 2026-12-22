@@ -21,6 +21,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockGrammarCatalog } from './fixtures/grammarCatalogYaml.js';
 import { agentKindTrigger, pickAgentKind } from './fixtures/agentKind.js';
 
 test.use({ projects: ['chromium-desktop'] });
@@ -33,44 +34,11 @@ const TIMEOUT = 20_000;
 // spec.js`'s `help` row already uses: fetch the REAL response, add the row
 // only if a live (not-yet-redeployed) backend's catalog doesn't already have
 // it — a no-op once the real deploy ships this. */
-const LOG_CONDITION_ROW = {
-  id: 999101,
-  grammar_kind: 'condition',
-  token_kind: 'log_filter',
-  token: 'log',
-  value_type: 'void',
-  units: null,
-  description: 'Match log records by tag, minimum level, and exact extra-field values.',
-  resolver: 'backend.api.algo.agent_evaluator._eval_log',
-  params_schema: {
-    tag: { type: 'freetext', required: true },
-    min_level: { type: 'enum', enum: ['DEBUG', 'INFO', 'WARNING', 'ERROR', 'CRITICAL'], default: 'INFO' },
-    where: { type: 'object', required: false },
-  },
-};
 
 async function mockLogAndRenderCatalogRows(/** @type {import('@playwright/test').Page} */ page) {
-  await page.route((url) => new URL(url).pathname === '/api/admin/grammar/tokens', async (route) => {
-    const response = await route.fetch();
-    const rows = await response.json();
-    const grammar = new URL(route.request().url()).searchParams.get('grammar');
-    if (grammar === 'condition' && !rows.some((r) => r.token === 'log' && r.token_kind === 'log_filter')) {
-      rows.push(LOG_CONDITION_ROW);
-    }
-    if (grammar === 'action') {
-      const renderRow = rows.find((r) => r.token === 'render' && r.token_kind === 'render_action');
-      if (renderRow && !(renderRow.params_schema || {}).render) {
-        renderRow.params_schema = { ...renderRow.params_schema, render: { type: 'freetext', required: true } };
-      } else if (!renderRow) {
-        rows.push({
-          id: 999102, grammar_kind: 'action', token_kind: 'render_action', token: 'render',
-          description: "kind='event' agent render-action optional params (e.g. gate).",
-          params_schema: { render: { type: 'freetext', required: true }, gate: { type: 'boolean', required: false } },
-        });
-      }
-    }
-    await route.fulfill({ response, json: rows });
-  });
+  // The full YAML catalog (log condition + render action params included),
+  // served deterministically: the dead API proxy cannot be proxied through.
+  await mockGrammarCatalog(page);
 }
 
 const CYCLE_ROW = {
@@ -140,6 +108,9 @@ async function openCardAndRow(/** @type {import('@playwright/test').Page} */ pag
 
 test.beforeEach(async ({ page }) => {
   await loginAsAdmin(page);
+  // Every case decompiles/compiles against the grammar catalog; the dead API
+  // proxy cannot serve it, so the full YAML catalog is mocked for all of them.
+  await mockGrammarCatalog(page);
 });
 
 test('cycle Agent: Edit decompiles, Save PUTs /api/agents/{slug} — never POSTs', async ({ page }) => {

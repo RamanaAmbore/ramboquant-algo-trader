@@ -7,10 +7,10 @@
 //   3. ActivityLogModal (opened from a broker-popover account row) lands on the
 //      Conn tab and lays out two columns at desktop width.
 //
-// The Agents / System / Conn two-column tab layout that used to be asserted on
-// the /orders card is gone: that card is now the OrderBook list (no tabs). The
-// same two-column contract is covered by activity_column_divider.spec.js on
-// /activity, and the modal leg is asserted below.
+// The /orders activity card is the OrderBook list (no LogPanel tabs, single
+// column). Its test asserts that current design; the two-column tab layout
+// lives on /activity and in the modal (activity_column_divider.spec.js and
+// the modal test below).
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
@@ -52,6 +52,21 @@ test.describe('activity card — b50c2524 UX changes', () => {
     expect(minWidth, 'oc-act-acct min-width >= 176px (11rem)').toBeGreaterThanOrEqual(176);
 
     await expect(activityCard.locator('.lp-tabrow-acct'), '.lp-tabrow-acct must not exist (hideInlineAccountFilter=true)').toHaveCount(0);
+  });
+
+  test('/orders activity card is the OrderBook list: no log tabs, never multi-column @desktop-only', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockOrderModalEnv(page);
+    await page.goto('/orders');
+
+    const activityCard = page.locator('section.bucket-card-activity');
+    await expect(activityCard, 'activity card renders').toBeVisible({ timeout: 20_000 });
+    await expect(activityCard.locator('.log-panel'), 'OrderBook card mounts no LogPanel').toHaveCount(0);
+    await expect(activityCard.locator('[role="tab"]:has-text("Agents")'), 'no Agents tab on the /orders card').toHaveCount(0);
+    await expect(activityCard.locator('[role="tab"]:has-text("System")'), 'no System tab on the /orders card').toHaveCount(0);
+    await expect(activityCard.locator('[role="tab"]:has-text("Conn")'), 'no Conn tab on the /orders card').toHaveCount(0);
+    await expect(activityCard.locator('.lp-multicol'), 'OrderBook card never carries .lp-multicol').toHaveCount(0);
+    await expect(activityCard.locator('.lp-tabrow-acct'), 'no inline tab-row account dropdown').toHaveCount(0);
   });
 
   test('ActivityLogModal opens on Conn tab from broker account row with 2-column layout @desktop-only', async ({ page }) => {
