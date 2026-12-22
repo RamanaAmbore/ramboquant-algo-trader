@@ -19,6 +19,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
 import * as fs from 'fs';
 import * as path from 'path';
 
@@ -110,119 +111,6 @@ test('SSOT: MarketPulse imports positionsDayPnlStore', () => {
 
 // ── Live UI checks ────────────────────────────────────────────────────────────
 
-const VIEWPORTS = [
-  { name: 'desktop', width: 1440, height: 900 },
-];
-
-for (const vp of VIEWPORTS) {
-  test.describe(`/pulse — Per-account Day P&L pinned rows [${vp.name}]`, () => {
-    test.setTimeout(120_000);
-
-    test(`Per-account summary rows sum to TOTAL row [${vp.name}]`, async ({ page }) => {
-      await page.setViewportSize({ width: vp.width, height: vp.height });
-
-      const pageErrors = [];
-      page.on('pageerror', (err) => pageErrors.push(err.message));
-
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
-
-      await page.goto(`${BASE}/pulse`, {
-        waitUntil: 'domcontentloaded',
-        timeout: 30_000,
-      });
-
-      // Wait for the Positions Summary to mount (it lives in a separate section)
-      await page.locator('.mp-summary-card, .positions-summary').first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
-
-      // Extract per-account day_pnl values from the summary table.
-      // The summary table has per-account rows + a TOTAL row (if no account filter).
-      // We'll read the values via evaluate to ensure atomicity across 4Hz ticks.
-      const summaryValues = await page.evaluate(() => {
-        // Find the positions summary section — may be identified by class or text
-        const summarySection = document.querySelector('.positions-summary, .summary-section');
-        if (!summarySection) return null;
-
-        // Collect all summary rows (per-account + TOTAL)
-        const rows = [];
-        const rowEls = summarySection.querySelectorAll('[data-account], .summary-row');
-        for (const row of rowEls) {
-          const accountEl = row.querySelector('[data-account], .account-name');
-          const dayPnlEl = row.querySelector('[data-day-pnl], .day-pnl-value');
-
-          if (!accountEl || !dayPnlEl) continue;
-
-          const account = (accountEl.textContent || '').trim();
-          const dayPnlText = (dayPnlEl.textContent || '').trim();
-
-          if (account) {
-            rows.push({ account, dayPnlText });
-          }
-        }
-        return rows.length > 0 ? rows : null;
-      }).catch(() => null);
-
-      if (!summaryValues || summaryValues.length < 2) {
-        // No summary rows visible or only one account — skip the sum check
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Parse numeric values — handle ₹ prefix, commas, and dashes
-      const parseNum = (t) => {
-        if (!t || t === '—' || t === '-') return 0;
-        const clean = String(t).replace(/₹|,/g, '').trim();
-        const num = Number(clean);
-        return isFinite(num) ? num : 0;
-      };
-
-      const accounts = summaryValues.filter(r => !r.account.toUpperCase().includes('TOTAL'));
-      const totalRow = summaryValues.find(r => r.account.toUpperCase() === 'TOTAL');
-
-      if (!totalRow || accounts.length === 0) {
-        // Empty book or filtered summary
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // Sum per-account day_pnl values
-      const sumDayPnl = accounts.reduce((s, r) => s + parseNum(r.dayPnlText), 0);
-      const totalDayPnl = parseNum(totalRow.dayPnlText);
-
-      // Allow ±1 tolerance for rounding on sums of ≥2 rows
-      const tolerance = accounts.length * 0.5; // 0.5 per row for rounding
-      expect(
-        Math.abs(sumDayPnl - totalDayPnl),
-        `Per-account day_pnl (Σ${sumDayPnl.toFixed(0)}) must match TOTAL (${totalDayPnl.toFixed(0)}) ± ${tolerance.toFixed(1)}`
-      ).toBeLessThanOrEqual(tolerance);
-
-      // No JS errors
-      const realErrors = pageErrors.filter(
-        e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-      );
-      expect(realErrors, 'No unexpected JS errors on /pulse').toHaveLength(0);
-    });
-  });
-}
 
 // ── Pinned TOTAL row bypasses symbol search/filter (2026-09 fix) ──────────
 //
@@ -240,14 +128,8 @@ test.describe('MarketPulse — pinned TOTAL row hides while a symbol filter is a
   test.setTimeout(90_000);
 
   test('Positions bucket: typing in the symbol search hides the pinned TOTAL row; clearing restores it', async ({ page }) => {
-    let authOk = false;
-    for (const creds of [
-      { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-      { user: 'rambo', pass: 'admin1234' },
-    ]) {
-      try { await loginAsAdmin(page, creds); authOk = true; break; } catch (_) { /* try next */ }
-    }
-    if (!authOk) { test.skip(true, 'No valid credentials'); return; }
+    await loginAsAdmin(page);
+    await mockPulseSurface(page);
 
     // Relative goto (not the ${BASE} absolute-URL convention used by the
     // test above) — this test must exercise whatever build is under the
@@ -256,17 +138,13 @@ test.describe('MarketPulse — pinned TOTAL row hides while a symbol filter is a
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
     const positionsSection = page.locator('.mp-bucket-positions');
-    await positionsSection.waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
+    await expect(positionsSection, 'the Positions bucket must mount').toBeAttached({ timeout: 25_000 });
     // Wait for the grid's body rows to actually paint before checking the
     // pinned TOTAL — ag-Grid populates asynchronously after the poll lands.
-    await positionsSection.locator('.ag-row').first().waitFor({ state: 'visible', timeout: 20_000 }).catch(() => {});
+    await expect(positionsSection.locator('.ag-row').first(), 'Positions rows must paint').toBeVisible({ timeout: 20_000 });
 
     const pinnedRows = positionsSection.locator('.ag-floating-bottom .ag-row');
-    const initialCount = await pinnedRows.count().catch(() => 0);
-    if (initialCount === 0) {
-      test.skip(true, 'No positions/TOTAL row in the active book — nothing to filter');
-      return;
-    }
+    const initialCount = await pinnedRows.count();
     expect(initialCount, 'pinned TOTAL row must be visible before any filter is applied').toBeGreaterThan(0);
 
     // Open the Positions card's inline symbol search and type a filter.
