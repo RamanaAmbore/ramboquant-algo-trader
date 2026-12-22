@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import re
 import subprocess
+import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
@@ -561,8 +562,30 @@ def check_frontend_quality(ctx):
     return out
 
 
+def pr_intake_findings(repo, run=subprocess.run):
+    """Opt-in (untracked .claude/pr_intake/enabled), read-only, fail-open: never raises, inert without the file."""
+    repo = Path(repo)
+    if not (repo / ".claude" / "pr_intake" / "enabled").exists():
+        return []
+    try:
+        script = str(repo / "scripts" / "pr_intake.py")
+        run([sys.executable, script, "scan"], cwd=repo, capture_output=True, text=True, timeout=300)
+        r = run([sys.executable, script, "check"], cwd=repo, capture_output=True, text=True, timeout=120)
+        m = re.search(r"undecided: (\d+)", r.stdout or "")
+        n = int(m.group(1)) if m else 0
+        if r.returncode == 3 and n:
+            return [F("pr_intake", ".claude/pr_intake", "undecided-prs", f"{n} open PRs undecided", n=n)]
+    except Exception:  # noqa: BLE001 - never fail the stage
+        pass
+    return []
+
+
+def check_pr_intake(ctx):
+    return pr_intake_findings(core.REPO)
+
+
 CHECKS = {
-    "dup_code": check_dup_code, "shared_drift": check_shared_drift, "css_vars": check_css_vars,
+    "pr_intake": check_pr_intake, "dup_code": check_dup_code, "shared_drift": check_shared_drift, "css_vars": check_css_vars,
     "stylelint": check_stylelint, "ssot": check_ssot, "stale_python": check_stale_python,
     "stale_frontend": check_stale_frontend, "docs": check_docs_refs, "size": check_size, "deps": check_deps,
     "secrets": check_secrets, "git": check_git, "test_health": check_test_health, "settings": check_settings,

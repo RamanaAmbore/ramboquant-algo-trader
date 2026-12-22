@@ -53,3 +53,6 @@ test-results/
 !.claude/.hygiene/baseline.json
 tools/hygiene/.venv/
 tools/hygiene/node_modules/
+
+# PR intake local state (never shared)
+.claude/pr_intake/

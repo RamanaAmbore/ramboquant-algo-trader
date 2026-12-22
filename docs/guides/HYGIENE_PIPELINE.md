@@ -123,3 +123,7 @@ Full unattended runs depend on the Mac being awake/plugged in at the scheduled t
 unmocked-api spec attribution is approximate (the vite proxy log carries no spec context). Not implemented (deferred):
 models-vs-migrations drift (DB hygiene), per-file coverage trend, bundle-size/XHR-count budgets, duplicate-fetch and
 console-error counting, gitleaks (a regex scanner is used), cream-theme gap precision.
+
+## PR intake (opt-in)
+
+When the untracked `.claude/pr_intake/enabled` exists, the scan stage runs `scripts/pr_intake.py scan` + `check` (read-only, fail-open) and reports undecided open PRs as a finding. Guide: [PR_INTAKE.md](PR_INTAKE.md).

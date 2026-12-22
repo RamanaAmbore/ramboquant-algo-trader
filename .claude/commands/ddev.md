@@ -23,6 +23,14 @@ Then call `EnterPlanMode`. Also best-effort — if denied, call `EnterPlanMode` 
 
 Run backend tests, frontend type check, Vitest and the Playwright smoke subset in parallel background processes. Push to dev only if all pass. Report results in foreground.
 
+## Step 0 — PR intake (opt-in)
+
+Inert unless `.claude/pr_intake/enabled` exists:
+```bash
+[ -f .claude/pr_intake/enabled ] && venv/bin/python scripts/pr_intake.py scan && venv/bin/python scripts/pr_intake.py check
+```
+On exit 3 STOP and report the undecided PRs to the operator for a decision (see `/pr-triage`); implement nothing without approval. Offline or scan failure fails open with a warning.
+
 ## Steps
 
 Launch all checks simultaneously with `run_in_background: true` in a single message:

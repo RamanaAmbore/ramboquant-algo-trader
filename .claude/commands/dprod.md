@@ -23,6 +23,14 @@ Then call `EnterPlanMode`. Also best-effort — if denied, call `EnterPlanMode` 
 
 Update specs, guides, DESIGN_GUIDE, PDF, and complexity — then merge dev→main and push. Doc agents run in background; report each result in foreground as it completes.
 
+## Step 0 — PR intake (opt-in)
+
+Inert unless `.claude/pr_intake/enabled` exists:
+```bash
+[ -f .claude/pr_intake/enabled ] && venv/bin/python scripts/pr_intake.py scan && venv/bin/python scripts/pr_intake.py check
+```
+On exit 3 STOP and report the undecided PRs to the operator for a decision (see `/pr-triage`); implement nothing without approval. Offline or scan failure fails open with a warning.
+
 ## Prerequisite check
 
 Run `git log main..dev --oneline`. If nothing ahead, report "already up to date" and stop.
