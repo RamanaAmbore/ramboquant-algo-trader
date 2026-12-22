@@ -22,6 +22,8 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDerivativesApi, blockLiveTicks, optionRow } from './fixtures/derivMock.js';
+import { dayFigures, num } from './fixtures/payoffPills.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
@@ -103,54 +105,35 @@ for (const vp of VIEWPORTS) {
       const pageErrors = [];
       page.on('pageerror', (err) => pageErrors.push(err.message));
 
-      let authOk = false;
-      for (const creds of [
-        { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-        { user: 'rambo', pass: 'admin1234' },
-      ]) {
-        try {
-          await loginAsAdmin(page, creds);
-          authOk = true;
-          break;
-        } catch (_) { /* try next */ }
-      }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
+      await loginAsAdmin(page);
+      await blockLiveTicks(page);
+      // Day P&L = (ltp - prev_close) * qty = (170 - 150) * 1 = 20, which needs a prior close.
+      await mockDerivativesApi(page, { rows: [optionRow({ ltp: 170, avgCost: 150, extra: { close_price: 150 } })] });
+      // The payoff curve's spot comes from POST /api/quote/batch; unmocked, the spot is 0
+      // and no curve (so no Day pill) is built.
+      await page.route('**/api/quote/batch', async (route) => {
+        let keys = [];
+        try { keys = JSON.parse(route.request().postData() || '{}').keys || []; } catch { /* ignore */ }
+        const items = keys.map((k) => {
+          const [exchange, tradingsymbol] = String(k).split(':');
+          return { exchange, tradingsymbol, ltp: 25200, close: 25150 };
+        });
+        await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items }) });
+      });
 
-      await page.goto(`${BASE}/admin/derivatives`, {
+      await page.goto(`${BASE}/admin/derivatives?u=NIFTY`, {
         waitUntil: 'domcontentloaded',
         timeout: 30_000,
       });
 
-      // Wait for payoff overlay to appear (usually in a modal or sidebar)
-      await page.locator('[class*="payoff"], .payoff-overlay, .payoff-card').first().waitFor({ state: 'attached', timeout: 25_000 }).catch(() => {});
-
-      // Check if OptionsPayoff component mounted (has a DAY P&L row)
-      // Scope to the payoff overlay's own chip row — a bare text match also hits the Legs grid's "Day P&L" header.
-      const dayPnlRow = page.locator('.ps-row').filter({ has: page.locator('.ps-k', { hasText: /Day P&L/ }) }).first();
-      const dayPnlRowPresent = await dayPnlRow.isVisible().catch(() => false);
-
-      if (!dayPnlRowPresent) {
-        // Payoff overlay not visible or not mounted — static checks cover the guard
-        const realErrors = pageErrors.filter(
-          e => !e.includes('401') && !e.includes('405') && !e.includes('EventSource')
-        );
-        expect(realErrors).toHaveLength(0);
-        return;
-      }
-
-      // DAY P&L row is visible — verify it shows a value (even if ₹0.00 for flat day)
-      const dayPnlValueEl = await dayPnlRow.locator('.ps-v').first().textContent().catch(() => '');
-
-      // Should show some value (₹X or ₹0.00 or — for N/A)
-      if (dayPnlValueEl) {
-        expect(
-          dayPnlValueEl.includes('₹') || dayPnlValueEl.includes('—'),
-          `DAY P&L row should display a formatted value (got "${dayPnlValueEl}")`
-        ).toBe(true);
-      }
+      // The Day P&L figure is read through the Day pill popup (or the stat row when the
+      // spot is panned out of view) — the shared payoffPills reader handles both layouts.
+      // dayFigures reads the DOM at call time, so wait for the chart to be drawn first.
+      await expect(page.locator('.payoff-svg').first(), 'the payoff chart must draw').toBeVisible({ timeout: 30_000 });
+      const figs = await dayFigures(page);
+      expect(figs.market, 'the payoff overlay must show a DAY P&L value').not.toBeNull();
+      // It shows a formatted value: ₹X, ₹0.00 for a flat day, or — when unavailable.
+      expect(num(figs.market), `DAY P&L read "${figs.market}" — expected (170 - 150) x 1 = 20`).toBe(20);
 
       // No JS errors
       const realErrors = pageErrors.filter(
@@ -159,11 +142,37 @@ for (const vp of VIEWPORTS) {
       expect(realErrors, 'No unexpected JS errors on /admin/derivatives payoff overlay').toHaveLength(0);
     });
 
-    test.fixme('KNOWN GAP: Equity holdings in derivatives show lifetime P&L, not Day P&L', async ({ page }) => {
-      // This is a known data availability issue: equity holding legs lack prev_settlement_pnl
-      // from the backend when "include holdings" is toggled on. Tracked separately.
-      // This test documents the gap but does not fail on it.
-      test.skip(true, 'Known gap: equity holdings lack prev_settlement_pnl data from backend');
+    test('Equity holdings in the payoff book show Day P&L, not lifetime P&L (defect 4)', async ({ page }) => {
+      // Holding: qty 10, avg 2800, last 3300, prev close 3200.
+      //   Day P&L  = (3300 - 3200) * 10 = 1000   (day_change_val)
+      //   Lifetime = (3300 - 2800) * 10 = 5000   (pnl)
+      // With holdings included and no F&O legs, the payoff Day pill must read the Day
+      // figure. The backend omits prev_settlement_pnl for holding legs, so the page falls
+      // back to lifetime P&L. Intended behaviour, asserted as-is: this is red until fixed.
+      const HOLDING = {
+        account: 'ZG0790', tradingsymbol: 'RELIANCE', exchange: 'NSE',
+        quantity: 10, average_price: 2800, last_price: 3300,
+        inv_val: 28000, cur_val: 33000, pnl: 5000, pnl_percentage: 17.86,
+        day_change: 100, day_change_val: 1000, day_change_percentage: 3.13,
+        prev_close: 3200, close_price: 3200, price_source: 'live',
+        last_price_stale: false, account_stale: false,
+      };
+      await loginAsAdmin(page);
+      await blockLiveTicks(page);
+      await mockDerivativesApi(page, { rows: [] });
+      await page.route('**/api/holdings**', (route) => {
+        route.fulfill({ status: 200, contentType: 'application/json',
+          body: JSON.stringify({ rows: [HOLDING], summary: [], refreshed_at: new Date().toISOString(), source: 'live', as_of: null }) });
+      });
+      await page.goto('/admin/derivatives?u=RELIANCE', { waitUntil: 'domcontentloaded' });
+
+      const holdingsToggle = page.locator('.payoff-toggle-stack button.legend-toggle', { hasText: 'HOLDINGS' });
+      await expect(holdingsToggle, 'the Holdings toggle must be available to include equity legs').toBeVisible({ timeout: 20_000 });
+      if ((await holdingsToggle.getAttribute('aria-pressed')) !== 'true') await holdingsToggle.click();
+      await expect(holdingsToggle).toHaveAttribute('aria-pressed', 'true');
+
+      const figs = await dayFigures(page);
+      expect(num(figs.market), `Day P&L pill read "${figs.market}" — expected the holding's Day P&L (1,000), not its lifetime P&L (5,000)`).toBe(1000);
     });
   });
 }
