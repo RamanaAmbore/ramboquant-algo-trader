@@ -55,6 +55,13 @@
     }
   }
 
+  // Keep focus in the input while the toggle button is pressed. Without
+  // this, the mousedown blurs the (empty) input, _onBlur collapses it, and
+  // the click that follows re-opens it — so only Escape could close it.
+  function _keepInputFocus(/** @type {MouseEvent} */ ev) {
+    if (_open) ev.preventDefault();
+  }
+
   function _onBlur() {
     // Auto-collapse only when the input was left empty. Operator who
     // typed a filter keeps it pinned open so they can refine.
@@ -79,6 +86,7 @@
         title={_open ? `Close ${label} filter` : `Filter ${label} by symbol`}
         aria-label={`Toggle ${label} symbol filter`}
         aria-pressed={_open}
+        onmousedown={_keepInputFocus}
         onclick={_toggle}>
   <!-- Magnifying glass icon — same stroke weight as the chevron in
        CollapseButton so the cluster reads as one consistent family. -->
