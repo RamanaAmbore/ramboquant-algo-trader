@@ -61,7 +61,8 @@ test.describe('Polish Round 7 — controls, timestamps, activity, chase, tables,
       await expect.poll(async () => (await stamp.textContent()) || '',
         { message: 'wide stamp must show both times separated by |' }).toMatch(/\|/);
     } else {
-      const text = (await stamp.textContent()) || '';
+      // innerText = rendered text: the other half is CSS-hidden (grid overlap) once a refresh has completed.
+      const text = (await stamp.innerText()) || '';
       expect(text, `narrow stamp must show one time at a time, got: ${text}`).not.toMatch(/\|/);
     }
   });
