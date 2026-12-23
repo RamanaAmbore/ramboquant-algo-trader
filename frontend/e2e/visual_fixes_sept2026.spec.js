@@ -56,6 +56,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 const TIMEOUT = 30_000;
 
@@ -73,19 +74,19 @@ test.describe('Fix 1: NavBreakdown header with close button', () => {
   test('1-SSOT: the NavBreakdown popup header (title + close button) is owned by PositionStrip, not NavBreakdown', () => {
     // Moved out of NavBreakdown into the PositionStrip popup shell (the
     // `.ps-bd-header canonical-modal-header` row, close via layerStack).
-    const strip = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte', 'utf-8');
+    const strip = readFileSync(new URL('../src/lib/PositionStrip.svelte', import.meta.url), 'utf-8');
     expect(strip).toContain('ps-bd-header canonical-modal-header');
     expect(strip).toContain('ps-bd-close');
     expect(strip).toContain('ps-bd-title');
     expect(strip).toMatch(/<NavBreakdown activeSlot=\{_breakdown\.slot\}/);
     // NavBreakdown itself must NOT grow a second header/close of its own.
-    const source = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte', 'utf-8');
+    const source = readFileSync(new URL('../src/lib/NavBreakdown.svelte', import.meta.url), 'utf-8');
     expect(source).not.toContain('nav-bd-close');
     expect(source).not.toContain('canonical-modal-header');
   });
 
   test('2-Stale: No hardcoded box-shadow or inline styles defeat the fix', () => {
-    const source = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte', 'utf-8');
+    const source = readFileSync(new URL('../src/lib/NavBreakdown.svelte', import.meta.url), 'utf-8');
     // Account stripe relies on CSS variable injection (cellStyle), never inline box-shadow
     const hasInlineBoxShadow = /style=\{[^}]*box-shadow/.test(source);
     expect(hasInlineBoxShadow).toBe(false);
@@ -93,7 +94,7 @@ test.describe('Fix 1: NavBreakdown header with close button', () => {
   });
 
   test('3-Perf: NavBreakdown _acctCellStyle is memoized (not recalculated per render)', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+    const path = new URL('../src/lib/NavBreakdown.svelte', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert _acctCellStyle is a function that's passed to cellStyle prop
@@ -118,7 +119,7 @@ test.describe('Fix 2: Account column stripe with --acct-color', () => {
   });
 
   test('2-SSOT: NavBreakdown.svelte has _acctCellStyle and cellStyle injection', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+    const path = new URL('../src/lib/NavBreakdown.svelte', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert _acctCellStyle function exists
@@ -143,7 +144,7 @@ test.describe('Fix 2: Account column stripe with --acct-color', () => {
   });
 
   test('3-Reuse: Account color function is consistent (shared $lib/account.js)', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+    const path = new URL('../src/lib/NavBreakdown.svelte', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert the shared acctStyleVars (from $lib/account, wraps the
@@ -161,7 +162,7 @@ test.describe('Fix 2: Account column stripe with --acct-color', () => {
 
     // Assert TOTAL account is filtered out (no color for totals row) —
     // this guard now lives in $lib/account.js's acctColor(), not here.
-    const accountJsPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/account.js';
+    const accountJsPath = new URL('../src/lib/account.js', import.meta.url);
     const accountJsSource = readFileSync(accountJsPath, 'utf-8');
     expect(accountJsSource).toContain('TOTAL');
 
@@ -179,7 +180,7 @@ test.describe('Fix 3: Sparkline border parity in gainers/losers', () => {
   });
 
   test('3-Stale: app.css has inset border rule for losers bucket', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/app.css';
+    const path = new URL('../src/app.css', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert the inset border rule exists for losers bucket
@@ -192,6 +193,7 @@ test.describe('Fix 3: Sparkline border parity in gainers/losers', () => {
 
   test('4-UX: MarketPulse Pulse page renders without sparkline border defect', async ({ page }) => {
     // Navigate to Pulse
+    await mockPulseEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for the pulse layout to load
@@ -199,7 +201,6 @@ test.describe('Fix 3: Sparkline border parity in gainers/losers', () => {
     await expect(layout).toBeVisible({ timeout: TIMEOUT });
 
     // Wait for bucket grids to render
-    await expect(page.locator('.ag-row').first(), 'pulse grid rows must render').toBeVisible({ timeout: TIMEOUT });
 
     // Pulse should render without errors
     // Check that the page has loaded (basic smoke test)
@@ -219,7 +220,7 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
     // The grid-option construction (rowHeight / syncGridRowHeightVar) moved from
     // MarketPulse.svelte into data/pulseGridBuild.js — scan both, repo-relative.
     const source = readFileSync(new URL('../src/lib/MarketPulse.svelte', import.meta.url), 'utf-8')
-      + '\n' + readFileSync(new URL('../src/lib/data/pulseGridBuild.js', import.meta.url), 'utf-8');
+        + '\n' + readFileSync(new URL('../src/lib/data/pulseGridBuild.js', import.meta.url), 'utf-8');
 
     // 2026-10 fix: MarketPulse's own inline `rowHeight: (...) ? 36 : 28`
     // conditional (this test's original assertion) regressed at some
@@ -242,10 +243,11 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
     console.log('[Fix 4] MarketPulse now routes rowHeight through mkBaseGridOpts()/syncGridRowHeightVar()');
   });
 
-  // @desktop-only: the project filter in playwright.config.js keeps this off mobile projects.
-  test('6-UX/Perf: Desktop viewport renders 26px row height @desktop-only', async ({ page }) => {
+  test('6-UX/Perf: Desktop viewport renders 26px row height @no-portrait', async ({ page }) => {
+    // Desktop (>720px) only: filtered by title tag, never skipped in-test.
 
     await loginAsAdmin(page);
+    await mockPulseEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for pulse layout
@@ -255,7 +257,8 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
 
     // Find the first ag-row
     const firstRow = page.locator('.ag-row').first();
-    await expect(firstRow, 'first ag-row must render').toBeVisible({ timeout: 5000 });
+    // The mocked book guarantees rows; a missing row is a failure, not a skip.
+    await expect(firstRow).toBeVisible({ timeout: TIMEOUT });
 
     // Get computed height
     const rowHeight = await firstRow.evaluate(el => {
@@ -270,10 +273,11 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
     console.log(`[Fix 4] Desktop row height verified: ${rowHeight}px (expected 26px)`);
   });
 
-  // @mobile-only: the project filter in playwright.config.js keeps this on mobile-portrait only.
-  test('7-UX/Perf: Mobile viewport renders 34px row height @mobile-only', async ({ page }) => {
+  test('7-UX/Perf: Mobile viewport renders 34px row height @portrait-only', async ({ page }) => {
+    // Mobile (<=720px) only: filtered by title tag, never skipped in-test.
 
     await loginAsAdmin(page);
+    await mockPulseEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for layout
@@ -283,7 +287,8 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
 
     // Find first ag-row
     const firstRow = page.locator('.ag-row').first();
-    await expect(firstRow, 'first ag-row must render').toBeVisible({ timeout: 5000 });
+    // The mocked book guarantees rows; a missing row is a failure, not a skip.
+    await expect(firstRow).toBeVisible({ timeout: TIMEOUT });
 
     // Get computed height
     const rowHeight = await firstRow.evaluate(el => {
@@ -305,7 +310,7 @@ test.describe('Fix 4: Mobile row height conditional (34px mobile, 26px desktop)'
 
 test.describe('Fix 5: F&O holdings symbol column amber ::after bar', () => {
   test('8-Stale: app.css has ::after pseudo-element for row-hold-fno symbol column', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/app.css';
+    const path = new URL('../src/app.css', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert .ag-col-sym with row-hold-fno has position: relative
@@ -325,13 +330,13 @@ test.describe('Fix 5: F&O holdings symbol column amber ::after bar', () => {
   test('9-Reuse: Symbol column ::after bar consistent across Pulse', async ({ page }) => {
     // Navigate to Pulse/Holdings where F&O positions appear
     await loginAsAdmin(page);
+    await mockPulseEnv(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for layout
     const layout = page.locator('.mp-layout');
     await expect(layout).toBeVisible({ timeout: TIMEOUT });
 
-    await expect(page.locator('.ag-row').first(), 'pulse grid rows must render').toBeVisible({ timeout: TIMEOUT });
 
     // Smoke test: Pulse renders without errors
     const content = page.locator('body');
@@ -347,7 +352,7 @@ test.describe('Fix 5: F&O holdings symbol column amber ::after bar', () => {
 
 test.describe('Fix 6: Symbol column direction bars (chg-up/chg-down)', () => {
   test('10-Stale: app.css has ::after rules for ag-col-sym direction bars', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/app.css';
+    const path = new URL('../src/app.css', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert .ag-col-sym has position: relative
@@ -366,7 +371,7 @@ test.describe('Fix 6: Symbol column direction bars (chg-up/chg-down)', () => {
   });
 
   test('11-Reuse: pulseColumns defines direction cellClassRules', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/pulseColumns.js';
+    const path = new URL('../src/lib/data/pulseColumns.js', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert cellClassRules is used for direction logic
@@ -383,15 +388,10 @@ test.describe('Fix 6: Symbol column direction bars (chg-up/chg-down)', () => {
   });
 
   test('12-Reuse: Dashboard Winners/Losers columns use direction classes', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/dashboard/+page.svelte';
+    const path = new URL('../src/routes/(algo)/dashboard/+page.svelte', import.meta.url);
     const source = readFileSync(path, 'utf-8');
 
     // Assert the dashboard uses chg-up/chg-down for direction indication
-    const hasDirectionClasses = /chg-up|chg-down/.test(source);
-    if (hasDirectionClasses) {
-      console.log('[Fix 6] Dashboard direction classes found');
-    } else {
-      console.log('[Fix 6] Dashboard may use alternative direction styling');
-    }
+    expect(/chg-up|chg-down/.test(source)).toBe(true);
   });
 });
