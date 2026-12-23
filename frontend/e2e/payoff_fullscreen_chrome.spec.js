@@ -156,22 +156,16 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
       borderWidth,
       'fullscreen payoff border-width must match .canonical-modal-panel (1px)',
     ).toBe(CANONICAL_BORDER_WIDTH);
-    // Border color is rgba(251,191,36,0.40) — browser normalises to rgb(251,191,36)
-    // but with alpha applied to the background it may produce a slightly blended
-    // value. We check the R/G/B channels are in the amber family (R≈251, G≈191, B≤36).
-    const borderRgbMatch = borderColor.match(/rgb\((\d+),\s*(\d+),\s*(\d+)\)/);
-    if (borderRgbMatch) {
-      const [, r, g, b] = borderRgbMatch.map(Number);
-      expect(r, 'border R channel must be amber (~251)').toBeGreaterThan(200);
-      expect(g, 'border G channel must be amber (~191)').toBeGreaterThan(150);
-      expect(b, 'border B channel must be amber (~36)').toBeLessThan(80);
-    } else {
-      // rgba form — direct comparison.
-      expect(
-        borderColor,
-        `border color must be in amber family; got: ${borderColor}`,
-      ).toContain('251');
-    }
+    // The amber frame of a fullscreen card is the 1.5px box-shadow ring in
+    // `.fs-card-on` (app.css); the border itself is the card's neutral one.
+    const ring = await fsCard.evaluate((el) => getComputedStyle(el).boxShadow);
+    expect(
+      ring,
+      `fullscreen payoff must carry the amber ring (rgb 251,191,36) in its box-shadow; got: ${ring}`,
+    ).toMatch(/rgba?\(251,\s*191,\s*36/);
+    expect(ring, 'the amber ring is the 1.5px spread of the box-shadow').toContain('1.5px');
+    expect(ring, 'the fullscreen card keeps its drop shadow under the ring').toMatch(/rgba\(0,\s*0,\s*0/);
+    expect(borderColor, 'the fullscreen border is a real colour, not transparent').not.toBe('rgba(0, 0, 0, 0)');
 
     // ── Assert 2: header background is cyan (not amber) ─────────────────
     const headerBg = await fsCard.locator('.card-header').first().evaluate((el) => {

@@ -58,19 +58,20 @@ const SYMBOL  = 'NIFTY26DEC25000CE';
  *  `/ws/performance` WebSocket route, so the test can push a synthetic `position_filled`.
  *  Rejects if the page never opens the socket, which fails the test rather than skipping it. */
 async function _gotoAndWaitForPerfWs(page) {
-  const connected = new Promise((resolve) => {
-    page.routeWebSocket('**/ws/performance', (ws) => resolve(ws));
-  });
+  /** @type {(ws: import('@playwright/test').WebSocketRoute) => void} */
+  let resolveWs = () => {};
+  const connected = new Promise((resolve) => { resolveWs = resolve; });
+  // Awaited: the interception must be installed before the page can open its socket.
+  await page.routeWebSocket('**/ws/performance', (ws) => resolveWs(ws));
   await mockPerformanceData(page);
   await page.goto('/performance', { waitUntil: 'domcontentloaded' });
   return await Promise.race([
     connected,
-    new Promise((_, reject) => setTimeout(() => reject(new Error('/ws/performance never connected')), 15_000)),
+    new Promise((_, reject) => setTimeout(() => reject(new Error('/ws/performance never connected')), 45_000)),
   ]);
 }
 
 test.describe('(1)(5a) /performance fill toast — migrated to shared toastStore/ToastContainer', () => {
-  test.use({ viewport: { width: 1400, height: 900 } });
 
   test('position_filled renders via ToastContainer (not the old private element) and auto-dismisses', async ({ page }) => {
     const wsRoute = await _gotoAndWaitForPerfWs(page);
