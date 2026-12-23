@@ -25,6 +25,7 @@ const _TTL_MS = 30_000;
 /** Force-refresh on next call. */
 export function invalidateWatchlistSymbols() {
   _cache = null;
+  _inflight = null;
 }
 
 /**
@@ -36,9 +37,24 @@ export function invalidateWatchlistSymbols() {
  * Cached in-memory for 30 s — auto-poll callsites still get fresh data
  * inside the same tick they need it.
  */
-export async function loadWatchlistSymbols() {
+export function loadWatchlistSymbols() {
   const now = Date.now();
-  if (_cache && (now - _cache.loadedAt) < _TTL_MS) return _cache;
+  if (_cache && (now - _cache.loadedAt) < _TTL_MS) return Promise.resolve(_cache);
+  // Concurrent callers (SymbolSearchInput, ChartWorkspace pins, ...) share one
+  // fetch pipeline; the slot clears on settle so a failure is never replayed.
+  if (_inflight) return _inflight;
+  const p = _loadWatchlistSymbolsUncached(now);
+  _inflight = p;
+  const drop = () => { if (_inflight === p) _inflight = null; };
+  p.then(drop, drop);
+  return p;
+}
+
+/** @type {Promise<any> | null} */
+let _inflight = null;
+
+/** @param {number} now */
+async function _loadWatchlistSymbolsUncached(now) {
 
   try {
     const raw = await fetchWatchlists();

@@ -308,7 +308,13 @@
   // If the derivatives page is also mounted it publishes the same symbols
   // independently — mergeSymbolBatch(ltp_ts=0) handles the collision
   // without conflict; the most recent snapshot_ts wins.
-  async function _loadUnderlyingSpots() {
+  // Signature of the last pair set whose batchQuote resolved. The post-
+  // instruments re-run (cold-cache MCX resolution) passes `onlyIfPairsChanged`
+  // so it fires only when warming the instruments cache actually changed the
+  // keys; the 5 s poll always refetches. Set after success only — a thrown
+  // batchQuote leaves it unset so the next call retries.
+  let _lastSpotSig = '';
+  async function _loadUnderlyingSpots(onlyIfPairsChanged = false) {
     // Collect { root, quoteKey } pairs for all F&O option positions.
     // Futures use their own tradingsymbol as the spot key — already in
     // symbolStore from _publishPositionsRows — so they don't need a
@@ -340,8 +346,11 @@
     }
     const pairs = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     if (pairs.length === 0) return;
+    const sig = pairs.map(p => `${p.root}=${p.quoteKey}`).sort().join('|');
+    if (onlyIfPairsChanged && sig === _lastSpotSig) return;
     debugLog('navstrip:spot', 'request', { pairs });
     await loadUnderlyingSpots(pairs);
+    _lastSpotSig = sig;
     debugLog('navstrip:spot', 'result', { count: pairs.length });
   }
 
@@ -398,7 +407,7 @@
     _load();
     loadInstruments()
       .catch(() => { /* fallback — per-leg spot resolution handles misses */ })
-      .then(() => _loadUnderlyingSpots().catch(() => {}));
+      .then(() => _loadUnderlyingSpots(true).catch(() => {}));
     // Fix 4: 30s _load timer removed — book poller (5s) drives positions/holdings/funds.
     // _loadUnderlyingSpots fires via bookPollerTick $effect above. Event-driven _load()
     // calls (onMount, mode-change, boundary-trigger, bookChanged) still fire as before.

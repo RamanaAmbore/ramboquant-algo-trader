@@ -304,6 +304,7 @@
 
   setContext('algoStatus', {
     get paperStatus() { return paperStatus; },
+    get simStatus()   { return simStatus; },
     get isDemo()      { return isDemo; },
     get branch()      { return paperStatus?.branch; },
   });

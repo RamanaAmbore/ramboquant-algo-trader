@@ -53,9 +53,8 @@
     fetchSimStatus,
     fetchPaperStatus,
     fetchStrategyAnalytics,
-    fetchWatchlists,
-    fetchWatchlist,
   } from '$lib/api';
+  import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols';
   import {
     ema as calcEma, vwap as calcVwap, macd as calcMacd,
     bollinger as calcBollinger, rsi as calcRsi,
@@ -234,30 +233,13 @@
 
   async function _hydratePins() {
     try {
-      const lists = await fetchWatchlists();
-      const rows  = Array.isArray(lists) ? lists : (lists?.watchlists ?? []);
-      const pinned = rows.filter(w => w?.is_pinned);
-      if (!pinned.length) { _PIN_OPTS = []; return; }
-      // Fetch each pinned list in parallel; merge in source order,
-      // dedupe symbols. The watchlist API already expands MCX/CDS
-      // roots to actual futures, so every `tradingsymbol` returned
-      // here is a tradeable contract.
-      const details = await Promise.all(pinned.map(w =>
-        fetchWatchlist(w.id).catch(() => null)
-      ));
-      const out  = [];
-      const seen = new Set();
-      for (const d of details) {
-        const items = d?.items || [];
-        for (const it of items) {
-          const sym = String(it?.tradingsymbol || '').trim();
-          if (sym && !seen.has(sym)) {
-            out.push({ value: sym, label: _pinLabel(sym) });
-            seen.add(sym);
-          }
-        }
-      }
-      _PIN_OPTS = out;
+      // Shared loader (30 s cache + in-flight sharing): SymbolSearchInput's
+      // Pinned section reads the same pipeline, so the chart's own pin list
+      // costs no second /watchlist round-trip on a cold load. `pinnedSyms`
+      // is the deduped, source-ordered union of the pinned lists' symbols
+      // (the watchlist API already expands MCX/CDS roots to real futures).
+      const { pinnedSyms } = await loadWatchlistSymbols();
+      _PIN_OPTS = pinnedSyms.map(sym => ({ value: sym, label: _pinLabel(sym) }));
     } catch (_) { /* leave list as-is; symbol search still works */ }
   }
 
@@ -329,14 +311,29 @@
   let _paperActive = $state(false);
   let _statusTimer = /** @type {any} */ (null);
 
+  // The (algo) layout already polls /simulator/status + /charts/paper-status
+  // (adaptive cadence) and publishes both on the 'algoStatus' context; read
+  // that SSOT instead of re-polling the same two endpoints from every chart.
+  // Outside the layout (no `simStatus` on the context) fall back to polling.
+  const _sharedStatus = _algoStatus != null && 'simStatus' in _algoStatus;
+  function _applyStatus(/** @type {any} */ sim, /** @type {any} */ paper) {
+    _simActive   = !!sim?.active;
+    _paperActive = !!paper?.open_order_count;
+    // Auto-flip mode when sim is active (highest priority)
+    if (_simActive && mode !== 'sim') mode = 'sim';
+    else if (!_simActive && _paperActive && mode === 'sim') mode = 'paper';
+  }
+  $effect(() => {
+    if (!_sharedStatus) return;
+    const sim = _algoStatus.simStatus;
+    const paper = _algoStatus.paperStatus;
+    untrack(() => _applyStatus(sim, paper));
+  });
+
   async function _pollStatus() {
     try {
       const [sim, paper] = await Promise.all([fetchSimStatus(), fetchPaperStatus()]);
-      _simActive   = !!sim?.active;
-      _paperActive = !!paper?.open_order_count;
-      // Auto-flip mode when sim is active (highest priority)
-      if (_simActive && mode !== 'sim') mode = 'sim';
-      else if (!_simActive && _paperActive && mode === 'sim') mode = 'paper';
+      _applyStatus(sim, paper);
     } catch (_) { /* silent */ }
   }
 
@@ -1721,7 +1718,7 @@
       chartStore.clearData();
     }
     await _loadHistorical();
-    if (!_isDemo) {
+    if (!_isDemo && !_sharedStatus) {
       await _pollStatus();
       _statusTimer = visibleInterval(withGuard(_pollStatus), 5000);
     }
