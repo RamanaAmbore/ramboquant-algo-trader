@@ -369,8 +369,9 @@ class TestGetSegmentsFallback:
         assert non_mcx['hours_end'] == time(15, 30)
 
     def test_fallback_mcx_segment_hours(self):
-        """Fallback MCX segment: hours_start=08:00, hours_end=23:30."""
+        """Fallback MCX segment: hours_start=08:00, hours_end=the DST-resolved close."""
         from datetime import time
+        from backend.shared.helpers.date_time_utils import mcx_close_time
 
         with patch("backend.api.background.exchange_clock") as mock_ec:
             mock_ec._CACHE = []  # empty cache → triggers fallback
@@ -380,7 +381,7 @@ class TestGetSegmentsFallback:
 
         mcx = next(s for s in segs if s['name'] == 'MCX')
         assert mcx['hours_start'] == time(8, 0)
-        assert mcx['hours_end'] == time(23, 30)
+        assert mcx['hours_end'] == mcx_close_time()
 
     def test_fallback_has_holiday_exchange_key(self):
         """Fallback segments must have 'holiday_exchange' key for watchdog compat."""

@@ -204,7 +204,7 @@ def _parse_lines(lines: list[str], target: date) -> dict[str, _IPRecord]:
             m.group(1), m.group(2), m.group(3), m.group(4), m.group(5), m.group(6),
         )
         # Filter by IST date — the report cadence is tied to MCX closure
-        # (23:35 IST), so each report covers a calendar IST day that
+        # (MCX close + 5 min), so each report covers a calendar IST day that
         # straddles two UTC dates. `target` is the IST date the report
         # represents.
         try:
@@ -702,7 +702,7 @@ async def arun_daily(
     to the caller's running event loop.
 
     Parse nginx logs for `target_date` (default: today IST — the
-    IST trading day that's just closed at MCX, 23:30 IST). Upserts
+    IST trading day that's just closed at MCX, 23:30 or 23:55 IST). Upserts
     visitor_log, writes markdown report, purges rows older than 30 days.
     Returns the report Path."""
     today_ist = datetime.now(_IST).date()

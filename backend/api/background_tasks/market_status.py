@@ -18,7 +18,7 @@ def _get_segments() -> list[dict]:
 
     When the exchange_clock cache is warm, returns open sessions sourced from the
     DB-backed exchange_schedule table (one dict per gate session with is_open=True).
-    Falls back to a hardcoded two-gate default (NON-MCX 08:00-15:30, MCX 08:00-23:30)
+    Falls back to a hardcoded two-gate default (NON-MCX 08:00-15:30, MCX 08:00 to the DST-resolved close)
     if the cache has not been populated yet or the import fails.  The fallback
     matches the exchange_schedule seed rows so behaviour is unchanged during
     cold-start or tests that do not warm the exchange_clock cache.
@@ -42,7 +42,9 @@ def _get_segments() -> list[dict]:
                 return sessions
     except Exception:
         pass
-    # Hardcoded fallback — mirrors the exchange_schedule seed rows.
+    # Fallback when the exchange_schedule cache is cold. The MCX close is
+    # the DST-resolved one (23:30 or 23:55), never a bare 23:30.
+    from backend.shared.helpers.date_time_utils import mcx_close_time
     return [
         {
             'name':             'NON-MCX',
@@ -54,7 +56,7 @@ def _get_segments() -> list[dict]:
         {
             'name':             'MCX',
             'hours_start':      dtime(8, 0),
-            'hours_end':        dtime(23, 30),
+            'hours_end':        mcx_close_time(),
             'holiday_exchange': 'MCX',
             'exchanges':        {'MCX'},
         },

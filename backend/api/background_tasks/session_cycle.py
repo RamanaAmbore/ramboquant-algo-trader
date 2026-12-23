@@ -1034,8 +1034,9 @@ def _ticker_window_end(today: date) -> dtime:
         # Last-resort fail-safe — never let a resolver hiccup (bad
         # import, zoneinfo failure) crash the background tick loop.
         # Matches the pre-fix literal, so a resolver failure degrades
-        # to the old (non-DST-aware) behaviour rather than raising.
-        return dtime(23, 30)
+        # to the pure DST rule rather than raising.
+        from backend.shared.helpers.date_time_utils import mcx_dst_rule_close_time
+        return mcx_dst_rule_close_time(today)
 
 
 def _ds_tick_mcx_stop(now: datetime, today: date) -> None:

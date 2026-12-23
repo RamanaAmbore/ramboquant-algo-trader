@@ -289,7 +289,7 @@ class TestQuietWindowBoundary:
 
         assert (open_t, close_t) == (
             calendar_gate._MCX_GATE_DEFAULT_OPEN,
-            calendar_gate._MCX_GATE_DEFAULT_CLOSE,
+            calendar_gate._mcx_gate_default_close(holiday_date),
         )
 
 

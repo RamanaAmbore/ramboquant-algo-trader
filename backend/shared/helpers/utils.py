@@ -9,7 +9,7 @@ import pyotp
 import yaml
 from babel.numbers import format_decimal
 
-from backend.shared.helpers.date_time_utils import timestamp_indian
+from backend.shared.helpers.date_time_utils import mcx_close_time, timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -343,9 +343,14 @@ def get_cycle_date(hours=8, mins=0):
     return dt
 
 
-def get_nearest_time(from_hour: int = 9, from_min: int = 0, to_hour: int = 23, to_min: int = 30,
+def get_nearest_time(from_hour: int = 9, from_min: int = 0, to_hour: int | None = None, to_min: int | None = None,
                      interval: int = 10) -> str:
     now = timestamp_indian()
+    if to_hour is None or to_min is None:
+        # Default window end is the MCX close (23:30 or 23:55 IST).
+        from backend.shared.helpers.date_time_utils import mcx_close_time
+        _close = mcx_close_time(now.date())
+        to_hour, to_min = _close.hour, _close.minute
     from_time = now.replace(hour=from_hour, minute=from_min, second=0, microsecond=0)
     to_time = now.replace(hour=to_hour, minute=to_min, second=0, microsecond=0)
 
@@ -361,8 +366,9 @@ def get_nearest_time(from_hour: int = 9, from_min: int = 0, to_hour: int = 23, t
         # Assume get_cycle_date returns a date object
         cycle_date = get_cycle_date(hours=9, mins=0)  # e.g., datetime.date(2025, 9, 7)
 
-        # Combine with fixed time (23:30)
-        fixed_datetime = datetime.combine(cycle_date, datetime.min.time()).replace(hour=23, minute=30)
+        # Combine with the MCX close of the cycle date
+        _c = mcx_close_time(cycle_date)
+        fixed_datetime = datetime.combine(cycle_date, datetime.min.time()).replace(hour=_c.hour, minute=_c.minute)
 
         # Format as desired
         return fixed_datetime.strftime("%d-%b-%y %H:%M")

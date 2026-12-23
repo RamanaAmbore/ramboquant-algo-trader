@@ -56,7 +56,8 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
     exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
     today = now.date()
 
-    sessions = seg_cfg.get("sessions") or [{
+    from backend.shared.helpers.date_time_utils import resolve_dst_aware_sessions
+    sessions = resolve_dst_aware_sessions(seg_cfg, today) or [{
         "start": seg_cfg.get("hours_start", "09:15"),
         "end": seg_cfg.get("hours_end", "15:30"),
     }]

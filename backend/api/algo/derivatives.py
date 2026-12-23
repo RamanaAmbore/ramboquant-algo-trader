@@ -171,9 +171,8 @@ def mcx_non_agri_close_time(date_: date) -> time:
     genuinely still tradeable at 23:37 IST was being treated as already
     past its own day's close (T<=0) for DTE/Greeks/payoff purposes.
     """
-    anchor = datetime(date_.year, date_.month, date_.day, 12, 0,
-                      tzinfo=_US_EASTERN)
-    return time(23, 30) if anchor.dst() else time(23, 55)
+    from backend.shared.helpers.date_time_utils import mcx_dst_rule_close_time
+    return mcx_dst_rule_close_time(date_)
 
 
 # ── Black-Scholes ─────────────────────────────────────────────────────

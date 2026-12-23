@@ -1,4 +1,4 @@
-from datetime import date as _date_cls, datetime, time as dtime
+from datetime import date as _date_cls, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
 
@@ -122,11 +122,64 @@ def _parse_extra_trading_days() -> set:
     return out
 
 
-# Widest plausible Indian-market window across exchanges. NSE is
-# 09:15-15:30, MCX is 09:00-23:30. Outside this window NO exchange
-# can be trading, so probes are guaranteed to return False — skip
-# them entirely. Used as a probe-suppression guard in is_trading_day.
-_WIDEST_MARKET_WINDOW = (dtime(9, 0), dtime(23, 30))
+_US_EASTERN_TZ = ZoneInfo("America/New_York")
+
+
+def mcx_dst_rule_close_time(d) -> dtime:
+    """The DST rule for MCX non-agri close: 23:30 IST while US daylight
+    saving is on, 23:55 IST otherwise. Pure (no DB, no cache); the single
+    place the rule is written. `derivatives.mcx_non_agri_close_time()`
+    delegates here."""
+    anchor = datetime(d.year, d.month, d.day, 12, 0, tzinfo=_US_EASTERN_TZ)
+    return dtime(23, 30) if anchor.dst() else dtime(23, 55)
+
+
+def mcx_close_time(d=None) -> dtime:
+    """MCX evening close for date `d` (default: today IST). Follows the
+    `exchange_schedule` MCX row when the in-process cache holds a row with
+    a close time governing `d` (an operator edit or a special-session
+    override wins), else the DST rule. Never a bare 23:30."""
+    if d is None:
+        d = timestamp_indian().date()
+    try:
+        from backend.api.helpers import exchange_clock
+        if exchange_clock._CACHE:
+            for row in exchange_clock._effective_gate_rows_for_date("MCX", d):
+                if row.close_time is not None:
+                    return row.close_time
+    except Exception as e:
+        logger.debug("mcx_close_time: schedule row unavailable, using the rule: %s", e)
+    try:
+        from backend.api.algo.derivatives import mcx_non_agri_close_time
+        return mcx_non_agri_close_time(d)
+    except Exception:
+        return mcx_dst_rule_close_time(d)
+
+
+def mcx_report_clock(time_str: str, today) -> "tuple[int, int]":
+    """Resolve the visitor report fire time (hour, minute) for `today`.
+    "auto", empty, or the legacy default "23:35" mean MCX close + 5
+    minutes (23:35 in US daylight saving, 00:00 in winter); anything else
+    must be a valid HH:MM and is used as typed. Raises ValueError on a
+    malformed explicit value."""
+    raw = (time_str or "").strip().lower()
+    if raw in ("", "auto", "23:35"):
+        close = mcx_close_time(today)
+        fire = (datetime.combine(today, close) + timedelta(minutes=5)).time()
+        return fire.hour, fire.minute
+    hh_s, mm_s = raw.split(":", 1)
+    hh, mm = int(hh_s), int(mm_s)
+    if not (0 <= hh <= 23 and 0 <= mm <= 59):
+        raise ValueError(f"out-of-range: {time_str}")
+    return hh, mm
+
+
+def _widest_market_window(d=None) -> tuple:
+    """Widest plausible Indian-market window for date `d`: NSE opens
+    09:15 and MCX opens 09:00, and MCX closes at its DST-resolved close
+    (`mcx_close_time`). Outside it NO exchange can be trading, so probes
+    are skipped. Used as a probe-suppression guard in is_trading_day."""
+    return (dtime(9, 0), mcx_close_time(d))
 
 
 def _calendar_says_closed(d, holiday_set: set | None) -> bool:
@@ -151,7 +204,7 @@ def is_trading_day(d, holiday_set: set | None = None,
          Skip probe — calendar is authoritative for the common path.
       3. Calendar says closed (holiday or weekend), AND `exchange` is
          provided, AND `now` is inside the widest Indian market
-         window (09:00-23:30 IST): probe Kite for fresh ticks on
+         window (09:00 to the MCX close, 23:30 or 23:55 IST): probe Kite for fresh ticks on
          the exchange's bellwether. If active → OPEN. Catches:
            * MCX evening session on equity holidays
            * Diwali Muhurat sessions on Saturdays
@@ -166,7 +219,7 @@ def is_trading_day(d, holiday_set: set | None = None,
 
     Probe call rate (rough):
       Mon-Fri non-holiday:  0 probes/day
-      Holiday or weekend:   ~1/min during 09:00-23:30 (cache TTL)"""
+      Holiday or weekend:   ~1/min during 09:00 to the MCX close (cache TTL)"""
     if extra_trading_days is None:
         extra_trading_days = _parse_extra_trading_days()
     if d in extra_trading_days:
@@ -177,7 +230,8 @@ def is_trading_day(d, holiday_set: set | None = None,
     # suggests fresh ticks could exist.
     if exchange and now is not None:
         t = now.time() if hasattr(now, "time") else now
-        if _WIDEST_MARKET_WINDOW[0] <= t <= _WIDEST_MARKET_WINDOW[1]:
+        _w = _widest_market_window(d)
+        if _w[0] <= t <= _w[1]:
             try:
                 from backend.shared.helpers.market_probe import probe_market_active
                 if probe_market_active(exchange) is True:

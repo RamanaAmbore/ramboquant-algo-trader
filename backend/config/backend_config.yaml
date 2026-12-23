@@ -105,6 +105,11 @@ deploy_branch: main
 # open. NSE's 09:15 is unaffected — confirmed correct: 09:00-09:15 is NSE's
 # pre-open auction, not continuous trading. frontend's marketHours.js:
 # MCX_OPEN_MIN must stay in lockstep with this value.
+# commodity.sessions end / hours_end ("23:30") is the US-daylight-saving
+# default ONLY. Every reader resolves the real close (23:30 in DST, 23:55
+# otherwise, or the exchange_schedule MCX row) through
+# date_time_utils.resolve_dst_aware_sessions() / mcx_close_time(); never
+# read this value raw to decide whether MCX is open.
 market_segments:
   equity:
     holiday_exchange: "NSE"

@@ -466,7 +466,8 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
         today = timestamp_indian().date()
     segments = config.get("market_segments", {})
     equity_close = dtime(15, 30)
-    mcx_close    = dtime(23, 30)
+    from backend.shared.helpers.date_time_utils import mcx_close_time
+    mcx_close    = mcx_close_time(today)
     for name, seg in segments.items():
         resolved_sessions = resolve_dst_aware_sessions(seg, today)
         end_str = (

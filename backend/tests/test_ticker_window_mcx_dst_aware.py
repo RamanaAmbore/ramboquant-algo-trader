@@ -138,9 +138,9 @@ def test_ticker_window_end_falls_back_when_db_row_is_a_holiday_override():
         assert bg._ticker_window_end(_WINTER_DATE) == dtime(23, 55)
 
 
-def test_ticker_window_end_resolver_failure_falls_back_to_pre_fix_literal():
+def test_ticker_window_end_resolver_failure_falls_back_to_the_pure_dst_rule():
     """A resolver exception (future zoneinfo/import failure) must never
-    raise — degrades to the pre-fix static 23:30 literal rather than
+    raise — degrades to the pure DST rule (never a bare 23:30) rather than
     crashing the background tick loop."""
     import backend.api.background as bg
 
@@ -148,7 +148,7 @@ def test_ticker_window_end_resolver_failure_falls_back_to_pre_fix_literal():
         "backend.api.algo.derivatives.mcx_non_agri_close_time",
         side_effect=RuntimeError("boom"),
     ):
-        assert bg._ticker_window_end(_WINTER_DATE) == dtime(23, 30)
+        assert bg._ticker_window_end(_WINTER_DATE) == dtime(23, 55)
 
 
 # ── 2. get_ticker_calendar_status — the idle-badge clock window ────────
