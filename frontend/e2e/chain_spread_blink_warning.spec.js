@@ -29,6 +29,7 @@ import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockChainEnv } from './fixtures/chainEnv.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 const DIR = import.meta.dirname ?? new URL('.', import.meta.url).pathname;
@@ -103,6 +104,7 @@ test.describe('Spread-warn blink, source-scan', () => {
 
 async function _openNiftyChain(page, sym = 'NIFTY') {
   await mockChainEnv(page);
+  await mockMarketStatus(page); // open-market chain markup, independent of the wall clock
   await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });

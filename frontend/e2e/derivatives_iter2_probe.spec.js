@@ -23,6 +23,8 @@ test('derivatives page DOM: core containers render, no page errors', async ({ pa
   await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.opt-payoff').first()).toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.cand-row').first()).toBeVisible({ timeout: 20_000 });
+  // The chart draws after the card shell; wait for it so the class scan is not a race.
+  await expect(page.locator('[class*="payoff-svg"]').first()).toBeAttached({ timeout: 20_000 });
 
   // SVG-safe class scan (SVG nodes expose className as an SVGAnimatedString).
   const classes = await page.evaluate(() => {

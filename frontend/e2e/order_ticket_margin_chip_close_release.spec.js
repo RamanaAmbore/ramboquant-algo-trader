@@ -60,11 +60,13 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 /** Route-mock /api/orders/preflight with a fixed diagnostics payload. */
 async function mockPreflight(page, diagnostics) {
+  await mockMarketStatus(page);
   await page.route('**/api/orders/preflight', async (route) => {
     await route.fulfill({
       status: 200,

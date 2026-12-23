@@ -22,8 +22,8 @@ import { readFileSync } from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { blockLiveTicks, mockDerivativesApi, DEFAULT_SYM } from './fixtures/derivMock.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { blockLiveTicks, mockDerivativesApi, DEFAULT_SYM } from './fixtures/derivMock.js';
 import { mockChainEnv } from './fixtures/chainEnv.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
@@ -1332,6 +1332,7 @@ test.describe('Static source checks — Chain "Fetching live prices" no longer s
   test('live: CE/Strike/PE header labels stay visible (not covered by the overlay) while "Fetching live prices" shows', async ({ page }) => {
     await loginAsAdmin(page);
     await mockChainEnv(page);
+    await mockMarketStatus(page);
     await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
     const symInput = page.locator('.ssi-input').first();
     await expect(symInput).toBeVisible({ timeout: 15_000 });
