@@ -7,7 +7,8 @@
    *
    * Props:
    *   orderId?       — when set, narrows display to rows matching this id
-   *   accountFilter? — optional external account filter (bindable)
+   *   accountFilter? — account filter (bindable); showAccountFilter=true
+   *                    renders the header dropdown that writes it (multi-account only)
    *   title?         — header label (default 'Order Book')
    *   pollMs?        — polling cadence in ms (default 5000, matching the
    *                    `polling.fast_ms` registry setting's own default —
@@ -55,6 +56,8 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
+  import ActivityAccountSelect from '$lib/ActivityAccountSelect.svelte';
+  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { isDraftOrderRow } from '$lib/data/draftOrderRow.js';
   import { groupPropFor } from '$lib/data/pulseDetached.svelte.js';
@@ -65,6 +68,7 @@
   /** @type {{
    *   orderId?: string | null,
    *   accountFilter?: string[],
+   *   showAccountFilter?: boolean,
    *   title?: string,
    *   pollMs?: number,
    *   statusFilter?: 'chase'|'open'|'complete'|'rejected_cancelled',
@@ -73,7 +77,8 @@
    * }} */
   let {
     orderId       = null,
-    accountFilter = /** @type {string[]} */ ([]),
+    accountFilter = $bindable(/** @type {string[]} */ ([])),
+    showAccountFilter = false,
     title         = 'Order Book',
     pollMs        = 5000,
     statusFilter  = /** @type {'chase'|'open'|'complete'|'rejected_cancelled'} */ ('open'),
@@ -298,6 +303,21 @@
       return oid === String(id);
     });
   }
+
+  // Account codes present in the loaded rows, in the canonical display order.
+  // `accountDisplayOrder` is a legacy store: bridged via $state + subscribe
+  // (same as LogPanel) so the derived below tracks it.
+  let _acctOrderMap = $state(/** @type {Record<string,number>} */ ({}));
+  const _unsubAcctOrder = accountDisplayOrder.subscribe(m => { _acctOrderMap = m; });
+  onDestroy(_unsubAcctOrder);
+  const _availableAccounts = $derived.by(() => {
+    const seen = new Set();
+    for (const o of orderRows || []) {
+      const a = String(o?.account || '').trim();
+      if (a) seen.add(a);
+    }
+    return sortAccountsBy([...seen], _acctOrderMap);
+  });
 
   const filteredOrderRows = $derived.by(() => {
     let rows = orderRows || [];
@@ -570,8 +590,13 @@
 
 <div class="ob-root" class:fs-card-on={isFullscreen}>
 
-<!-- Header -->
+<!-- Header. The middle zone (and its separator) mounts only when the
+     account dropdown will actually render (opt-in, more than one account). -->
+{#snippet _acctMiddle()}
+  <ActivityAccountSelect bind:value={accountFilter} availableAccounts={_availableAccounts} />
+{/snippet}
 <CardHeader title={title} showSearch={false} bind:isFullscreen
+  middle={showAccountFilter && _availableAccounts.length > 1 ? _acctMiddle : undefined}
   detectOverflow={false} staleScope="orderbook"
   onRefresh={() => { _loadOrders({ force: true }); }}
   onDownload={_downloadCsv}

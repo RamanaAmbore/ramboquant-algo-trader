@@ -471,7 +471,8 @@
   <HeldOrdersCard />
   <OrderBook
     statusFilter={_statusFilter}
-    accountFilter={_actAccountFilter}
+    bind:accountFilter={_actAccountFilter}
+    showAccountFilter={true}
     bind:isFullscreen={_fsActivity}
   />
 </section>

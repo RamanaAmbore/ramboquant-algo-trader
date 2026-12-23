@@ -18,6 +18,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockTwoAccountOrders } from './fixtures/activityAccountsMock.js';
 
 /** Computed layout of a `.log-panel.log-rows` element: grid track count + display. */
 const layoutOf = (el) => {
@@ -58,11 +59,12 @@ test.describe('activity card — b50c2524 UX changes', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   test.setTimeout(60_000);
 
-  // NOTE (product defect, this test stays red on purpose): /orders passes
-  // `accountFilter={_actAccountFilter}` to OrderBook but nothing renders an
-  // account dropdown for it any more (ActivityAccountSelect is only mounted by
-  // LogPanel with hideInlineAccountFilter=false; /orders, /activity and the
-  // modal use the default true).
+  // ── assertion 1 + 2 ────────────────────────────────────────────────────
+  // The /orders Activity card is the OrderBook card; its header carries the
+  // account dropdown (ActivityAccountSelect, `.act-acct`) only when the loaded
+  // rows span more than one account. A mocked two-account feed makes that
+  // deterministic. (Selectors: the header is the shared CardHeader
+  // `.card-header`; the dropdown's shared class is `.act-acct`.)
   test('header account dropdown present when multi-account; inline tabrow dropdown absent', async ({ page }) => {
     await loginAsAdmin(page);
     await mockTwoAccountOrders(page);
@@ -73,18 +75,44 @@ test.describe('activity card — b50c2524 UX changes', () => {
     await activityCard.scrollIntoViewIfNeeded();
     await expect(activityCard.locator('.order-card').first(), 'orders loaded').toBeVisible({ timeout: 20_000 });
 
-    const headerDropdown = activityCard.locator('.oc-act-acct, .act-acct').first();
-    const inlineDropdown = activityCard.locator('.lp-tabrow-acct');
+    const headerDropdown = activityCard.locator('.card-header .act-acct');
+    await expect(headerDropdown, 'header .act-acct is visible').toBeVisible({ timeout: 15_000 });
 
-    await expect(headerDropdown, 'header account dropdown is visible (2 accounts)').toBeVisible({ timeout: 10_000 });
-    const triggerText = await headerDropdown.locator('.multiselect-trigger, .multiselect-control, [class*="trigger"]')
-      .first().textContent({ timeout: 3_000 });
-    expect(triggerText, 'placeholder contains "All accounts"').toMatch(/all accounts|account/i);
-    const minWidth = await headerDropdown.evaluate((el) => parseFloat(getComputedStyle(el).minWidth));
-    expect(minWidth, 'account dropdown min-width >= 176px (11rem)').toBeGreaterThanOrEqual(176);
+    const trigger = headerDropdown.locator('.rbq-multi-trigger');
+    await expect(trigger, 'placeholder is "All accounts"').toContainText('All accounts');
 
-    // The inline tab-row dropdown MUST be absent regardless.
-    await expect(inlineDropdown, '.lp-tabrow-acct must not exist (hideInlineAccountFilter=true)').toHaveCount(0);
+    // Computed min-width >= 11rem (176px).
+    const minWidth = await headerDropdown.evaluate(el => parseFloat(getComputedStyle(el).minWidth));
+    expect(minWidth, 'act-acct min-width >= 176px (11rem)').toBeGreaterThanOrEqual(176);
+
+    // Both accounts' rows show with no filter; picking T1 narrows to T1.
+    await expect(activityCard.getByText('RBQ-ACT1').first()).toBeVisible({ timeout: 10_000 });
+    await expect(activityCard.getByText('RBQ-ACT2').first()).toBeVisible();
+    await trigger.click();
+    await page.locator('[role="option"]', { hasText: 'T1' }).first().click();
+    await page.keyboard.press('Escape');
+    await expect(activityCard.getByText('RBQ-ACT2'), 'T2 row filtered out').toHaveCount(0);
+    await expect(activityCard.getByText('RBQ-ACT1').first()).toBeVisible();
+
+    // Assertion 2: inline tab-row dropdown MUST be absent regardless.
+    await expect(activityCard.locator('.lp-tabrow-acct'), '.lp-tabrow-acct must not exist').toHaveCount(0);
+  });
+
+  test('header account dropdown fits a 375px phone viewport', async ({ page }) => {
+    await page.setViewportSize({ width: 375, height: 800 });
+    await loginAsAdmin(page);
+    await mockTwoAccountOrders(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+
+    const dropdown = page.locator('section.bucket-card-activity .card-header .act-acct');
+    await expect(dropdown).toBeVisible({ timeout: 20_000 });
+    await dropdown.scrollIntoViewIfNeeded();
+    const box = await dropdown.boundingBox();
+    expect(box, 'dropdown has a box').not.toBeNull();
+    expect(box.x, 'starts inside the viewport').toBeGreaterThanOrEqual(0);
+    expect(box.x + box.width, 'ends inside the 375px viewport').toBeLessThanOrEqual(375);
+    const docW = await page.evaluate(() => document.documentElement.scrollWidth);
+    expect(docW, 'no horizontal page overflow').toBeLessThanOrEqual(376);
   });
 
   test('Agents / System / Conn tabs use 2-column layout at desktop, 1-col at mobile', async ({ page }) => {
