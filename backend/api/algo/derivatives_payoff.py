@@ -239,6 +239,53 @@ def find_breakevens(curve: list[dict], *, key: str = "expiry_value"
     # next segment crosses immediately.
     return sorted(set(round(x, 2) for x in out))
 
+def multileg_breakevens(legs: list[dict], *, S: float, span_pct: float,
+                        eval_T: "float | None" = None,
+                        r: float = DEFAULT_RISK_FREE) -> list[float]:
+    """Exact expiry-P&L zero-crossings inside the chart window.
+
+    `find_breakevens()` interpolates the drawn grid, which is centred on
+    spot, so a zero that shares a cell with a strike kink moves with every
+    spot tick. Here the same expiry function the curve uses
+    (`_leg_today_expiry_arrays`) is sampled on the grid PLUS every strike
+    kink (K / scale_ratio), so each bracket between samples is linear (or
+    smooth for a calendar's far leg) and a vectorised bisection lands on
+    the true root, independent of where spot is.
+    """
+    if S <= 0 or not legs:
+        return []
+    lo_w, hi_w = S * (1.0 - span_pct), S * (1.0 + span_pct)
+    total_cost = sum(float(l.get("entry_price") or 0) * int(l.get("qty") or 0)
+                     for l in legs)
+
+    def f(x: "np.ndarray") -> "np.ndarray":
+        acc = np.zeros(len(x), dtype=np.float64)
+        for l in legs:
+            acc += _leg_today_expiry_arrays(l, x, r, eval_T)[1]
+        return acc - total_cost
+
+    kinks = [float(l["strike"]) / float(l.get("scale_ratio") or 1.0)
+             for l in legs if (l.get("kind") or "opt") != "fut"]
+    xs = np.unique(np.concatenate([
+        np.linspace(lo_w, hi_w, 401),
+        np.array([k for k in kinks if lo_w < k < hi_w], dtype=np.float64),
+    ]))
+    ys = f(xs)
+    roots = [float(x) for x in xs[ys == 0.0]]
+    idx = np.nonzero((ys[:-1] * ys[1:]) < 0.0)[0]
+    if len(idx):
+        a, b = xs[idx].copy(), xs[idx + 1].copy()
+        fa = ys[idx].copy()
+        for _ in range(60):
+            m = 0.5 * (a + b)
+            fm = f(m)
+            left = (fa * fm) <= 0.0
+            b = np.where(left, m, b)
+            a = np.where(left, a, m)
+            fa = np.where(left, fa, fm)
+        roots += [float(v) for v in 0.5 * (a + b)]
+    return sorted(set(round(x, 2) for x in roots))
+
 def multileg_pop(curve: list[dict], *, S: float, T_years: float,
                  sigma: float, r: float = DEFAULT_RISK_FREE,
                  key: str = "expiry_value",

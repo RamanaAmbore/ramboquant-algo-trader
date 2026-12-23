@@ -45,7 +45,7 @@ from backend.api.algo.derivatives import (
     black_scholes,
     days_to_expiry,
     expected_value,
-    find_breakevens,
+    multileg_breakevens,
     futures_symbol_for_expiry,
     greeks,
     greeks_76,
@@ -1396,7 +1396,8 @@ def _strategy_aggregate(
         current_dte_days=eval_T * 365.0,
     )
     agg_greeks = multileg_greeks(resolved_legs, S=S)
-    bes        = find_breakevens(curve)
+    bes        = multileg_breakevens(
+        resolved_legs, S=S, span_pct=span_pct_resolved, eval_T=eval_T)
     pop        = multileg_pop(curve, S=S, T_years=T_yrs_shared, sigma=sigma_proxy,
                               drift=_pop_ev_drift)
     net_cost   = sum(l["entry_price"] * l["qty"] for l in resolved_legs)

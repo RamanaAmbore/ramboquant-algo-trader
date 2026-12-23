@@ -83,6 +83,7 @@ from backend.api.algo.derivatives_payoff import (  # noqa: F401
     _slice_label,
     find_breakevens,
     intermediate_curves,
+    multileg_breakevens,
     multileg_extremes,
     multileg_intermediate_curves,
     multileg_pop,
