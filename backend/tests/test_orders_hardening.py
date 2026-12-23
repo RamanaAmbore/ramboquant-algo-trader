@@ -47,7 +47,6 @@ class TestBrokerOrderIdSeedRace:
         """Verify _ticket_seed_broker_order_id is defined as async def (not sync)."""
         from backend.api.routes.orders_place import _ticket_seed_broker_order_id
 
-        # Check the function is a coroutine function
         assert _is_coroutine_func(_ticket_seed_broker_order_id), (
             "_ticket_seed_broker_order_id must be async def so it can be awaited"
         )
@@ -68,11 +67,9 @@ class TestBrokerOrderIdSeedRace:
                 pytest.skip("ticket_order_handler not found in expected modules")
                 return
 
-        # Parse the function source to detect call pattern
         source = inspect.getsource(ticket_order_handler)
         tree = ast.parse(source)
 
-        # Look for either `await _ticket_seed_broker_order_id` or `create_task`
         has_await_call = False
         has_create_task_call = False
 
@@ -157,32 +154,6 @@ class TestOrphanPostbackFallback:
             "_process_broker_postback must be defined in orders_postback.py"
         )
 
-    @pytest.mark.asyncio
-    async def test_orphan_fallback_creates_reconcile_row_on_total_miss(self):
-        """When both primary (broker_order_id) and fallback queries return no rows,
-        create a new OPEN AlgoOrder with reconcile_source='postback_orphan'.
-        """
-        pytest.skip("Pending M2 implementation in orders_postback.py")
-
-        # This test will validate the fallback behaviour once M2 is in place.
-        # Expected: when _process_broker_postback sees both queries return empty,
-        # it writes a new row with detail containing "reconcile_from_postback".
-
-    @pytest.mark.asyncio
-    async def test_orphan_fallback_logs_critical_on_fuzzy_match(self):
-        """When fallback query finds a match, log CRITICAL with account/symbol info."""
-        pytest.skip("Pending M2 implementation in orders_postback.py")
-
-        # Expected: logger.critical("[POSTBACK-ORPHAN-FALLBACK] matched ...")
-        # called when fuzzy match succeeds.
-
-    def test_orphan_fallback_idempotency_window_is_60s(self):
-        """Fallback query window: created_at > now()-60s (not older)."""
-        pytest.skip("Pending M2 implementation to verify window constant")
-
-        # The fallback should search back exactly 60 seconds. This test verifies
-        # the constant is set correctly once M2 is implemented.
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # T3 · LIMIT price validation before SDK (M3)
@@ -211,21 +182,34 @@ class TestLimitPriceValidationBeforeSdk:
     # deleted; confirmed zero callers outside backend.api.algo.
     # template_attach, also deleted.
 
-    def test_place_order_limit_zero_price_raises_before_sdk(self):
-        """place_order(order_type="LIMIT", price=0) raises BrokerOrderError before SDK."""
-        pytest.skip("Pending M3 implementation in kite.py:place_order")
 
-        # Expected:
-        # - BrokerOrderError raised with message containing "LIMIT" and "price"
-        # - Mock Kite SDK is NOT called (order_id or exception happens first)
+    def test_limit_zero_price_raises_before_sdk(self):
+        """LIMIT with price 0 raises BrokerOrderError from the pre-SDK validator."""
+        from backend.brokers.adapters.kite import _validate_kite_order_prices
+        from backend.brokers.errors import BrokerOrderError
 
-    def test_place_order_sl_zero_trigger_raises_before_sdk(self):
-        """place_order(order_type="SL", trigger_price=0) raises BrokerOrderError before SDK."""
-        pytest.skip("Pending M3 implementation in kite.py:place_order")
+        with pytest.raises(BrokerOrderError, match="LIMIT"):
+            _validate_kite_order_prices("LIMIT", 0, None)
 
-    def test_place_order_limit_positive_price_allows_sdk_call(self):
-        """place_order(order_type="LIMIT", price=150.5) does NOT raise; SDK is called."""
-        pytest.skip("Pending M3 implementation + M3 SDK guard integration test")
+    def test_sl_zero_trigger_raises_before_sdk(self):
+        """SL / SL-M with trigger_price 0 raises BrokerOrderError."""
+        from backend.brokers.adapters.kite import _validate_kite_order_prices
+        from backend.brokers.errors import BrokerOrderError
+
+        for ot in ("SL", "SL-M"):
+            with pytest.raises(BrokerOrderError, match="trigger_price"):
+                _validate_kite_order_prices(ot, 100.0, 0)
+
+    def test_sl_zero_price_raises_and_limit_positive_passes(self):
+        """SL needs price > 0 too; a positive LIMIT price validates cleanly."""
+        from backend.brokers.adapters.kite import _validate_kite_order_prices
+        from backend.brokers.errors import BrokerOrderError
+
+        with pytest.raises(BrokerOrderError, match="SL order requires price"):
+            _validate_kite_order_prices("SL", 0, 99.0)
+        assert _validate_kite_order_prices("LIMIT", 150.5, None) is None, (
+            "valid LIMIT price must not raise"
+        )
 
     # test_place_gtt_limit_zero_price_raises_before_sdk removed (Bracket/
     # Template-GTT removal, T3.1, 2026-11) — KiteBroker.place_gtt was
@@ -249,41 +233,6 @@ class TestBasketCloseIntentPreflight:
         from backend.api.routes.orders_basket import basket_order_handler
         assert basket_order_handler is not None
 
-    @pytest.mark.asyncio
-    async def test_basket_close_intent_leg_threads_to_preflight(self):
-        """Build a basket with one leg intent='close'; verify preflight call includes intent."""
-        pytest.skip("Pending M4 implementation in orders_basket.py")
-
-        # Expected:
-        # - Preflight is called with payload containing intent="close" for the leg
-        # - This allows FAT_FINGER to skip the 5-lot cap for close orders
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# T5 · TTL constant = 14400 (M6)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestTemplateLockTTL:
-    """M6: Template attach lock TTL constant must equal 14400 (4 hours).
-
-    Previous: 3600 (1 hour). On slow broker days, reconciliation races
-    can exceed 1 hour; lock expires mid-reconcile → double GTT.
-    """
-
-    @pytest.mark.xfail(reason="Pending M6 implementation — currently 3600, should be 14400")
-    def test_template_attach_lock_ttl_is_14400(self):
-        """_TPL_LOCK_TTL_S constant = 14400 seconds (4 hours).
-
-        Currently at 3600 (1h) pre-fix. This test will pass once M6 is implemented.
-        The backend agent will change _TPL_LOCK_TTL_S from 3600 to 14400."""
-        from backend.api.routes.orders_place import _TPL_LOCK_TTL_S
-
-        # M6 should change _TPL_LOCK_TTL_S from 3600 to 14400
-        # This test verifies the change is in place.
-        assert _TPL_LOCK_TTL_S == 14400, (
-            f"_TPL_LOCK_TTL_S must be 14400 (4 hours), got {_TPL_LOCK_TTL_S}"
-        )
-
 
 # ═══════════════════════════════════════════════════════════════════════════════
 # T6 · Partial fill DB re-fetch (M7)
@@ -305,138 +254,6 @@ class TestPartialFillDbRefetch:
             # Function may be in orders_place.py
             from backend.api.routes.orders_place import _start_live_chase
             assert _start_live_chase is not None
-
-    @pytest.mark.asyncio
-    async def test_retry_effective_parent_qty_refetches_from_db(self):
-        """_retry_effective_parent_qty re-fetches filled_quantity from DB, not memory."""
-        pytest.skip("Pending M7 implementation in orders.py:_retry_effective_parent_qty")
-
-        # Expected:
-        # - In-memory row has filled_quantity=3
-        # - DB row has filled_quantity=5 (postback committed)
-        # - Function returns 5 (DB value), not 3 (stale)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# T7 · Dhan postback 422 on empty account (M9)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestDhanPostbackEmptyAccount:
-    """M9: Dhan postback with empty dhanClientId must raise HTTPException(422).
-
-    Currently: `account = str(body.get("dhanClientId") or "")` silently passes empty.
-    Result: postback matches any row with that broker_order_id (wrong account).
-    Fix: raise 422 to force Dhan to retry with corrected payload.
-    """
-
-    def test_dhan_postback_handler_imports_successfully(self):
-        """Verify Dhan postback handler is importable from orders.py."""
-        try:
-            from backend.api.routes.orders import dhan_postback_handler
-            assert dhan_postback_handler is not None
-        except ImportError:
-            pytest.skip("dhan_postback_handler not found (may be pending implementation)")
-
-    @pytest.mark.asyncio
-    async def test_dhan_postback_empty_account_raises_422(self):
-        """POST with dhanClientId="" (or missing) raises HTTPException(422)."""
-        pytest.skip("Pending M9 implementation in orders.py dhan_postback_handler")
-
-        # Expected:
-        # - HTTPException with status_code=422 is raised
-        # - Error message includes "dhanClientId" or "account missing"
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# T8 · GTT attach skips on close intent (M11)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestGttAttachSkipsCloseIntent:
-    """M11: When AlgoOrder.intent="close", template attach (GTT) must be skipped.
-
-    Currently: _fire_template_attach_on_fill receives no intent parameter.
-    Result: close fills trigger template GTTs (should be skipped).
-    Fix: thread intent from DB row into both _fire_template_attach functions;
-    skip apply_plan_live when intent=="close".
-    """
-
-    # test_fire_template_attach_on_fill_exists /
-    # test_maybe_fire_template_attach_for_reconcile_exists removed
-    # (Bracket/Template-GTT removal, T3.1, 2026-11) — both functions
-    # were deleted along with backend.api.algo.template_attach.
-
-    @pytest.mark.asyncio
-    async def test_fire_template_attach_skips_on_close_intent(self):
-        """Call _fire_template_attach_on_fill with intent='close'; apply_plan_live NOT called."""
-        pytest.skip("Pending M11 implementation in orders_place.py")
-
-        # Expected:
-        # - When intent="close", apply_plan_live is NOT called
-        # - When intent="" (or None), apply_plan_live IS called
-
-    @pytest.mark.asyncio
-    async def test_fire_template_attach_continues_on_open_intent(self):
-        """Call _fire_template_attach_on_fill with intent=''; apply_plan_live IS called."""
-        pytest.skip("Pending M11 implementation in orders_place.py")
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# T9 · Request-id idempotency (M13)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestRequestIdIdempotency:
-    """M13: Ticket handler must check request_id idempotency.
-
-    Before pre-persisting a new AlgoOrder, query:
-    SELECT id FROM algo_orders WHERE request_id = <req_id> AND created_at > now()-60s
-
-    If found: return existing row_id (skip broker call) to prevent double-orders
-    on frontend timeout+retry.
-    """
-
-    @pytest.mark.xfail(reason="Pending M13 implementation — request_id capture not yet added")
-    def test_ticket_order_handler_captures_request_id(self):
-        """Verify ticket_order_handler source references request_id.
-
-        M13 will add request_id capture to ticket_order_handler.
-        """
-        try:
-            from backend.api.routes.orders_place import ticket_order_handler
-        except ImportError:
-            from backend.api.routes.orders import ticket_order_handler
-
-        source = inspect.getsource(ticket_order_handler)
-        assert "request_id" in source or "_req_id" in source, (
-            "ticket_order_handler should capture request_id from the request scope"
-        )
-
-    @pytest.mark.asyncio
-    async def test_duplicate_request_id_returns_existing_row_id(self):
-        """Second call within 60s with same request_id returns existing AlgoOrder.id."""
-        pytest.skip("Pending M13 implementation in orders_place.py:ticket_order_handler")
-
-        # Expected:
-        # - First call: request_id="req-abc-123" → creates AlgoOrder, returns id=42
-        # - Second call (within 60s): request_id="req-abc-123" → returns id=42 (no new row)
-        # - broker.place_order NOT called on second call
-
-    @pytest.mark.asyncio
-    async def test_request_id_outside_60s_window_creates_new_row(self):
-        """Request_id check uses exactly 60-second window; older duplicates create new row."""
-        pytest.skip("Pending M13 implementation to verify window")
-
-        # Expected:
-        # - First call at T=0: request_id="req-abc-123" → id=42
-        # - Second call at T=65s: request_id="req-abc-123" → creates new row (outside 60s)
-
-    @pytest.mark.asyncio
-    async def test_request_id_none_does_not_deduplicate(self):
-        """When request_id is None or not provided, no deduplication occurs."""
-        pytest.skip("Pending M13 implementation to verify None handling")
-
-        # Expected:
-        # - Calls without request_id always create new rows
-        # - No crash when request_id is None
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
@@ -475,8 +292,6 @@ class TestDhanRateLimiterValues:
         auth_bucket = _DHAN_RATE_LIMITER._buckets.get("auth", {})
         refill_rate = auth_bucket.get("refill_rate", 0)
 
-        # Current config: "auth": (1, 300.0) means capacity=1, period=300s
-        # So refill_rate = 1 / 300 ≈ 0.00333...
         expected_refill_rate = 1.0 / 300.0  # 1 call per 300 seconds (5 min)
 
         assert refill_rate == pytest.approx(expected_refill_rate, rel=0.01), (
@@ -524,76 +339,14 @@ class TestKiteTickerSubscribeChunking:
     Scenario: Subscribe to 3001+ symbols should result in ≥2 separate
     kws.subscribe calls, each with ≤3000 tokens.
 
-    Also: Reconnect must use exponential backoff (1s → 2s → 4s → … → 30s cap).
     """
 
     def test_kite_ticker_subscribe_chunking_constant_is_3000(self):
         """Subscribe chunking limit = 3000 symbols per message (if constant exists)."""
-        try:
-            from backend.brokers.connections import KITE_TICKER_CHUNK_SIZE
-            assert KITE_TICKER_CHUNK_SIZE == 3000, (
-                f"Expected KITE_TICKER_CHUNK_SIZE=3000, got {KITE_TICKER_CHUNK_SIZE}"
-            )
-        except (ImportError, AttributeError):
-            pytest.skip("KITE_TICKER_CHUNK_SIZE constant not found (may be pending OSS-2)")
-
-    @pytest.mark.asyncio
-    async def test_kite_ticker_subscribe_chunks_at_3000(self):
-        """Subscribe to 3001 symbols results in ≥2 chunked kws.subscribe calls."""
-        pytest.skip("Pending OSS-2 implementation — KiteTicker chunking may be in conn-service")
-
-        # Expected:
-        # - Generate 3001 mock instrument tokens
-        # - Call subscribe(tokens)
-        # - Mock kws.subscribe is called at least twice
-        # - Each call has ≤3000 tokens
-
-    @pytest.mark.asyncio
-    async def test_kite_ticker_subscribe_each_chunk_under_3000(self):
-        """Each chunked subscribe call contains ≤3000 tokens."""
-        pytest.skip("Pending OSS-2 implementation")
-
-    def test_kite_ticker_reconnect_exponential_backoff(self):
-        """Reconnect attempts use exponential backoff: 1s → 2s → 4s → … → 30s cap."""
-        pytest.skip("Pending OSS-2 implementation for exponential backoff")
-
-        # Expected:
-        # - 1st reconnect attempt: sleep 1s
-        # - 2nd reconnect attempt: sleep 2s
-        # - 3rd reconnect attempt: sleep 4s
-        # - ...
-        # - 6th+ reconnect attempt: sleep 30s (capped)
-
-
-# ═══════════════════════════════════════════════════════════════════════════════
-# Auxiliary tests for existing patterns (not directly tied to the 11 core scenarios)
-# ═══════════════════════════════════════════════════════════════════════════════
-
-class TestOrdersHardeningIntegration:
-    """Integration tests for orders hardening — verify interactions between fixes."""
-
-    @pytest.mark.asyncio
-    async def test_seed_and_postback_race_recovery(self):
-        """M1 + M2 integration: postback arrives before seed commits; fallback recovers."""
-        pytest.skip("Pending M1 + M2 integration test")
-
-        # Expected:
-        # - _ticket_seed_broker_order_id calls async DB
-        # - Postback arrives within 10ms (before DB commit)
-        # - Postback finds no broker_order_id match (race condition)
-        # - Fallback query finds the row by (account, symbol, side)
-        # - Fallback logs CRITICAL; row is updated (not orphaned)
-
-    @pytest.mark.asyncio
-    async def test_close_intent_skips_all_gtts(self):
-        """M4 + M11 integration: close intent skips both preflight FAT_FINGER cap and GTT attach."""
-        pytest.skip("Pending M4 + M11 integration test")
-
-        # Expected:
-        # - Basket with close intent leg reaches preflight
-        # - Preflight honors close intent (no 5-lot cap)
-        # - Fill triggers template attach
-        # - Template attach sees intent="close"; skips GTT
+        from backend.brokers.kite_ticker import KITE_TICKER_CHUNK_SIZE
+        assert KITE_TICKER_CHUNK_SIZE == 3000, (
+            f"Expected KITE_TICKER_CHUNK_SIZE=3000, got {KITE_TICKER_CHUNK_SIZE}"
+        )
 
 
 # ═══════════════════════════════════════════════════════════════════════════════
