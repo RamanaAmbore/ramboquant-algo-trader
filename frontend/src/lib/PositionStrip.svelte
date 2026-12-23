@@ -308,17 +308,9 @@
   // If the derivatives page is also mounted it publishes the same symbols
   // independently — mergeSymbolBatch(ltp_ts=0) handles the collision
   // without conflict; the most recent snapshot_ts wins.
-  // Signature of the last pair set whose batchQuote resolved. The post-
-  // instruments re-run (cold-cache MCX resolution) passes `onlyIfPairsChanged`
-  // so it fires only when warming the instruments cache actually changed the
-  // keys; the 5 s poll always refetches. Set after success only — a thrown
-  // batchQuote leaves it unset so the next call retries.
-  let _lastSpotSig = '';
+  let _lastSpotSig = ''; // last resolved pair set; the post-instruments re-run skips an unchanged one
   async function _loadUnderlyingSpots(onlyIfPairsChanged = false) {
-    // Collect { root, quoteKey } pairs for all F&O option positions.
-    // Futures use their own tradingsymbol as the spot key — already in
-    // symbolStore from _publishPositionsRows — so they don't need a
-    // separate batchQuote here.
+    // { root, quoteKey } pairs for F&O option positions (futures are already in symbolStore).
     /** @type {Set<string>} */
     const roots = new Set();
     /** @type {Array<{ anchor: string, fallbackExchange: string }>} */
@@ -326,8 +318,7 @@
     const snap = untrack(() => positions);
     for (const p of snap) {
       const sym  = String(p?.tradingsymbol || '').toUpperCase();
-      // Registry F&O exchanges (exchanges.json fo_exchanges), digit-anchored
-      // option test — an equity ending in CE/PE (RELIANCE) is not an option.
+      // Registry F&O exchanges; digit-anchored option test (RELIANCE is not an option).
       if (!isFOExchange(p?.exchange)) continue;
       if (!isOptionSymbol(sym)) continue;
       // Use decomposeSymbol (pure regex, no cache) as primary so spots

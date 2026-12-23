@@ -1583,22 +1583,12 @@ async def _chain_quotes_snapshot_fallback(
     the caller supplies), so this function reads
     `out[sym]["ohlc"]["close"]` straight back off it.
 
-    `daily_book` is only ever written for a symbol some account actually
-    held (see `DailyBook`'s own docstring: "Per-account, per-symbol daily
-    snapshot"). A strike/side nobody has ever held (the common case for
-    most far-OTM strikes in a chain) genuinely has no row — it stays
-    bid=ask=None, same as today's existing "no data for this leg" shape.
-    That is the allowed exception; the bug is the BLANKET case where
-    every row was empty regardless of what data actually existed.
+    `daily_book` only holds symbols some account actually held, so a far-OTM
+    strike nobody held has no row and stays bid=ask=None (the allowed exception).
 
-    Known residual (not fixed here, inherited from the reused query):
-    `_strategy_snapshot_quote_fallback`'s DISTINCT ON has no recency floor
-    — a strike closed weeks ago still surfaces its last-ever ltp, under
-    the same `stale: true` a genuinely-last-session value would carry. The
-    strategy-analytics caller gets away with this because its legs are
-    currently-held positions; an arbitrary chain strike is not. Flagged
-    for the operator, matching `_positions_snapshot`'s own latest-batch
-    semantics would need a bound this shared helper does not have.
+    Known residual (inherited from the reused query):
+    `_strategy_snapshot_quote_fallback`'s DISTINCT ON has no recency floor, so a
+    strike closed weeks ago still surfaces its last-ever ltp under `stale: true`.
 
     Returns a book_by_strike dict in the same shape
     `_chain_quotes_build_book` produces. bid=ask are both set to the

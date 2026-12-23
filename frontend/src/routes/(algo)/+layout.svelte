@@ -293,9 +293,7 @@
   // Demo mode == anonymous visitor on the prod (main) branch. The
   // `paperStatus.branch` flag arrives via the poll; before the
   // first response lands, `isDemo` is conservatively false so the
-  // page doesn't flicker.
-  //
-  // Both `isDemo` and the template `{#if $authStore.user}` read the
+  // page doesn't flicker. Both `isDemo` and the template `{#if $authStore.user}` read the
   // same `$authStore` rune subscription, so they update atomically
   // in one render tick — no DEMO + Sign Out co-visibility glitch.
   const isDemo = $derived(
