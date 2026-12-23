@@ -3964,6 +3964,7 @@
               bind:isFullscreen={_fsWinners}
               bind:filter={_filterWinners}
               label="Gainers"
+              timestamp={_moversAsOf}
               onRefresh={refreshAllNow}
               refreshLoading={_refreshing}
               onDownload={() => gridWin?.exportDataAsCsv({ fileName: 'winners.csv' })}
@@ -3994,6 +3995,7 @@
               bind:isFullscreen={_fsLosers}
               bind:filter={_filterLosers}
               label="Losers"
+              timestamp={_moversAsOf}
               onRefresh={refreshAllNow}
               refreshLoading={_refreshing}
               onDownload={() => gridLose?.exportDataAsCsv({ fileName: 'losers.csv' })}
