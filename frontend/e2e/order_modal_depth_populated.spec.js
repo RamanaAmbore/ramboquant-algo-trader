@@ -13,11 +13,13 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockOrderModalEnv, GROUP_A_ACCOUNTS, RECENT_SYMBOL } from './fixtures/groupA_orderModal.js';
 
 
 
 async function login(page) {
+  await mockMarketStatus(page);   // depth ladder renders only while open (#24)
   await loginAsAdmin(page);
   await mockOrderModalEnv(page);
 }

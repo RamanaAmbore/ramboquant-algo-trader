@@ -10,9 +10,11 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 for (const sym of ['GOLD', 'GOLDM']) {
   test(`${sym} chain defaults to an MCX expiry with real quotes`, async ({ page }) => {
+    await mockMarketStatus(page);   // quotes render as bid/ask only while open (#24)
     await loginAsAdmin(page);
     const chainReqs = [];
     page.on('response', async (r) => {

@@ -58,6 +58,7 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import path from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockChainEnv, openOrdersChain } from './fixtures/chainEnv.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
@@ -918,6 +919,7 @@ test.describe('CE/PE quote/stepper overflow fix — min-width:0 shrink, not over
   for (const width of [320, 340, 375]) {
     test(`live @ ${width}px: injected long CE/PE quotes never overlap or cover the +/- steppers`, async ({ page }) => {
       await page.setViewportSize({ width, height: 800 });
+      await mockMarketStatus(page);   // bid/ask cells exist only while open (#24)
       await loginAsAdmin(page);
       await _seedNiftyAndOpenChain(page);
 

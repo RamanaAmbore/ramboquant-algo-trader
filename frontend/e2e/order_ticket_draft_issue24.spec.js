@@ -193,6 +193,34 @@ test.describe('Chain - draft position, market closed vs open', () => {
     expect(hits).toEqual([]);
   });
 
+  test('market closed, Draft OFF: a staged leg is sent to the basket priced at the last LTP (behaviour change, real-order path)', async ({ page }) => {
+    const { hits } = await openChain(page, { closed: true });
+    /** @type {any[]} */
+    const baskets = [];
+    await page.route('**/api/orders/basket', (route) => {
+      const body = route.request().postDataJSON();
+      baskets.push(body);
+      return route.fulfill({
+        status: 200, contentType: 'application/json',
+        body: JSON.stringify({ groups: (body?.groups || []).map((g) => ({
+          account: g.account, basket_id: 'b1',
+          results: (g.legs || []).map((_, i) => ({ leg_index: i, order_id: `T${i}`, status: 'OPEN', error: null })),
+        })) }),
+      });
+    });
+    await page.locator('.chain-row-atm .chain-td-ce .chain-btn-buy').first().click();
+    await expect(page.locator('.oes-basket-pill').first()).toBeVisible({ timeout: 5_000 });
+    const submit = page.locator('.oes-common-submit').first();
+    await expect(submit).not.toHaveClass(/draft-d-prefix/);
+    await submit.click();
+    const confirm = page.getByRole('button', { name: /confirm|place|yes/i }).first();
+    if (await confirm.isVisible({ timeout: 2_000 }).catch(() => false)) await confirm.click();
+    await expect.poll(() => baskets.length, { timeout: 10_000 }).toBeGreaterThanOrEqual(1);
+    const leg = baskets[0].groups[0].legs[0];
+    expect(Number(leg.price ?? leg.limit_price ?? leg.limit), 'priced at the shown last LTP, not a stale ask').toBe(CE_LTP);
+    expect(hits.filter((h) => /chase/i.test(h)), 'no chase call').toEqual([]);
+  });
+
   test('a leg staged BEFORE Draft is switched on becomes a draft on Submit (market open: live path priced from the chain)', async ({ page }) => {
     const { drafts, hits } = await openChain(page, { closed: false });
     await page.locator('.chain-row-atm .chain-td-ce .chain-btn-buy').first().click();
@@ -203,7 +231,7 @@ test.describe('Chain - draft position, market closed vs open', () => {
     await expect(submit).toHaveClass(/draft-d-prefix/);
     await submit.click();
     await expect.poll(() => drafts.rows.length, { message: 'the staged leg became a draft' }).toBe(1);
-    // Open + no live tick in the mock: the leg's chain price (marketable ask) is the entry.
+    // Open + no live tick in the mock: the polled chain-row LTP (quoteLtp) is the entry price.
     expect(lastDraft(drafts).price).toBe(CE_LTP);
     expect(hits, 'the staged order never reached the broker').toEqual([]);
   });

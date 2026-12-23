@@ -35,12 +35,17 @@
 
 import { test, expect } from '@playwright/test';
 import { openOrdersTicket, mockTicketEnv } from './fixtures/ticketEnv.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 // The ticket environment (one account, depth quote, green preflight, paper
 // mode) is mocked by fixtures/ticketEnv.js, so every test below always has an
 // open ticket on /orders and none of them can skip.
 
 test.describe('OrderTicket analytics enhancements', () => {
+  test.beforeEach(async ({ page }) => {
+    // The depth ladder is hidden while the market is closed (issue #24): pin open.
+    await mockMarketStatus(page);
+  });
 
   // ── SSOT + stale-data guard ───────────────────────────────────────────
   test('depth stats strip is present in DOM when order ticket renders', async ({ page }) => {

@@ -14,9 +14,11 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 /** Navigate to /orders and wait for SymbolPanel to mount. */
 async function gotoOrders(page) {
+  await mockMarketStatus(page);   // depth ladder renders only while open (#24)
   await loginAsAdmin(page);
   await page.goto('/orders');
   // Wait for the AlgoTabs tab strip that SymbolPanel renders.

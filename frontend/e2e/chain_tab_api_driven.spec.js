@@ -25,6 +25,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const STRIKES = Array.from({ length: 161 }, (_, i) => 20000 + i * 50); // 20000..28000 = the fixture's NIFTY ladder
 
@@ -77,6 +78,9 @@ const isPrices = (u) => u.includes('prices=1');
 
 test.describe('OptionChainTab — instruments-driven grid + prices overlay', () => {
   test.beforeEach(async ({ page }) => {
+    // Bid/ask cells render only while the chain's exchange is open (issue #24):
+    // pin the server status so the spec does not depend on the wall clock.
+    await mockMarketStatus(page);
     await loginAsAdmin(page);
   });
 
