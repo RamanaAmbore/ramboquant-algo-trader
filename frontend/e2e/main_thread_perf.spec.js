@@ -102,17 +102,35 @@ async function clickRefreshAndMeasure(page) {
   const refreshBtn = page.locator('.page-header .rf-btn').first();
   await expect(refreshBtn).toBeVisible({ timeout: 10_000 });
 
-  const tClick = Date.now();
+  // Latency is measured IN-PAGE, from the input event's own timestamp to the
+  // first feedback the page produces for it. Timing it from the Playwright side
+  // was wrong twice over: listeners attached after click() returns (dispatch
+  // takes ~70 ms) missed a fast fixture-backed refresh and sat out their full
+  // 350 ms timeout, and a race against ANY /api request let an unrelated
+  // background poll satisfy it. "feedback" = the button enters loading (spinner
+  // class) OR an /api request that starts at/after the press completes. A
+  // blocked main thread delays the observer callbacks, so it still measures
+  // long and fails the 350 ms budget below.
+  await page.evaluate(() => {
+    const fb = { t0: null, tf: null };
+    window.__fb = fb;
+    const note = () => { if (fb.t0 != null && fb.tf == null) fb.tf = performance.now(); };
+    document.addEventListener('pointerdown', (e) => { fb.t0 = e.timeStamp; }, { capture: true, once: true });
+    new MutationObserver(() => {
+      if (document.querySelector('.rf-btn.rf-spinning')) note();
+    }).observe(document.body, { subtree: true, attributes: true, attributeFilter: ['class'], childList: true });
+    new PerformanceObserver((list) => {
+      for (const e of list.getEntries()) {
+        if (fb.t0 != null && e.startTime >= fb.t0 && /\/api\//.test(e.name)) note();
+      }
+    }).observe({ type: 'resource' });
+  });
   await refreshBtn.click();
-  // "feedback" = the button enters loading (spinner class) OR an /api request
-  // starts. Whichever comes first confirms the click was processed by JS.
-  await Promise.race([
-    page.waitForFunction(() => !!document.querySelector('.rf-btn.rf-spinning'),
-      null, { timeout: 350 }).catch(() => null),
-    page.waitForRequest((req) => req.url().includes('/api/'), { timeout: 350 })
-      .catch(() => null),
-  ]);
-  const clickToFeedbackMs = Date.now() - tClick;
+  await page.waitForFunction(() => window.__fb?.tf != null, null, { timeout: 1000 }).catch(() => null);
+  const clickToFeedbackMs = await page.evaluate(() => {
+    const fb = window.__fb;
+    return fb && fb.t0 != null && fb.tf != null ? Math.round(fb.tf - fb.t0) : 1000;
+  });
   console.log(`[click] refresh → feedback: ${clickToFeedbackMs} ms`);
 
   // Drain: wait for the refresh to finish, then one full frame + macrotask so
