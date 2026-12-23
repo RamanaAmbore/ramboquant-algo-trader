@@ -1282,12 +1282,46 @@
   );
 </script>
 
+{#snippet toggleStack()}
+  {#if (onToggleHoldings && includeHoldings !== null) || (onToggleDraft && includeDraft !== null)}
+    <div class="payoff-toggle-stack">
+      {#if onToggleHoldings && includeHoldings !== null}
+        <!-- Holdings toggle — compact press-button (slice AX). Default
+             OFF. Active state: cyan filled chip. Inactive: bare dim
+             outline. -->
+        <button type="button" class="legend-toggle"
+                class:legend-toggle-on={includeHoldings}
+                aria-pressed={includeHoldings}
+                title={includeHoldings
+                  ? 'Holdings ON — equity holdings included in Legs + overlaid on payoff. Click to hide.'
+                  : 'Holdings OFF — equity holdings hidden. Click to include.'}
+                onclick={() => onToggleHoldings && onToggleHoldings()}>HOLDINGS</button>
+      {/if}
+      {#if onToggleDraft && includeDraft !== null}
+        <!-- Draft toggle — relocated out of the CardHeader (iteration
+             3). Gating logic / click handler owned by the caller
+             (+page.svelte), unchanged — see onToggleDraft's own prop
+             comment above. -->
+        <button type="button" class="payoff-draft-toggle"
+                class:is-on={includeDraft}
+                onclick={() => onToggleDraft && onToggleDraft()}
+                title={draftToggleTitle ?? (includeDraft
+                  ? 'Draft legs count toward payoff/Greeks/Snapshot — click to exclude'
+                  : 'Draft legs are excluded from payoff/Greeks/Snapshot — click to include')}>
+          DRAFT {includeDraft ? 'ON' : 'OFF'}
+        </button>
+      {/if}
+    </div>
+  {/if}
+{/snippet}
+
 <div class="payoff-chart algo-chart-frame" style="--chart-h: {height}px">
   {#if (legCount ?? 0) === 0 && !payoff.length}
     <!-- No legs selected — chart has nothing to plot. Tell the
          operator instead of leaving a stale "Resolving spot…" message
          that implied an in-flight fetch when there's actually nothing
          to fetch. -->
+    {@render toggleStack()}
     <div class="payoff-empty">
       Pick legs to see payoff.
     </div>
@@ -1324,6 +1358,7 @@
       Resolving spot…
     </div>
   {:else if !payoff.length}
+    {@render toggleStack()}
     <div class="payoff-empty">
       No payoff data.
     </div>
@@ -1389,46 +1424,8 @@
       seeing was the fg curve drifting off the bg coordinate grid.
     -->
     <div class="payoff-svg-stack {_pulse.classOf('payoff')}" class:payoff-snap={_snapTransition}>
-    <!-- Top-right toggle stack (iteration 3 relocation) — mirrors
-         `.payoff-stats`'s top-left placement (position:absolute;
-         top:0.5rem) but anchored `right` instead of `left`, reclaiming
-         the chart canvas's genuinely empty top-right corner. Holdings
-         moved out of the bottom `.payoff-legend` row; Draft moved out
-         of the CardHeader `right()` snippet. Stacked two rows, Holdings
-         first. Both buttons reuse their existing classes verbatim
-         (`.legend-toggle`/`.legend-toggle-on`, `.payoff-draft-toggle`)
-         — only the render location changed, not the gating logic,
-         click handler, or button styling. -->
-    {#if (onToggleHoldings && includeHoldings !== null) || (onToggleDraft && includeDraft !== null)}
-      <div class="payoff-toggle-stack">
-        {#if onToggleHoldings && includeHoldings !== null}
-          <!-- Holdings toggle — compact press-button (slice AX). Default
-               OFF. Active state: cyan filled chip. Inactive: bare dim
-               outline. -->
-          <button type="button" class="legend-toggle"
-                  class:legend-toggle-on={includeHoldings}
-                  aria-pressed={includeHoldings}
-                  title={includeHoldings
-                    ? 'Holdings ON — equity holdings included in Legs + overlaid on payoff. Click to hide.'
-                    : 'Holdings OFF — equity holdings hidden. Click to include.'}
-                  onclick={() => onToggleHoldings && onToggleHoldings()}>HOLDINGS</button>
-        {/if}
-        {#if onToggleDraft && includeDraft !== null}
-          <!-- Draft toggle — relocated out of the CardHeader (iteration
-               3). Gating logic / click handler owned by the caller
-               (+page.svelte), unchanged — see onToggleDraft's own prop
-               comment above. -->
-          <button type="button" class="payoff-draft-toggle"
-                  class:is-on={includeDraft}
-                  onclick={() => onToggleDraft && onToggleDraft()}
-                  title={draftToggleTitle ?? (includeDraft
-                    ? 'Draft legs count toward payoff/Greeks/Snapshot — click to exclude'
-                    : 'Draft legs are excluded from payoff/Greeks/Snapshot — click to include')}>
-            DRAFT {includeDraft ? 'ON' : 'OFF'}
-          </button>
-        {/if}
-      </div>
-    {/if}
+    <!-- Top-right Holdings/Draft toggle stack (iteration 3 relocation; see toggleStack snippet). -->
+    {@render toggleStack()}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <!-- Payoff SVG: wheel-zoom + drag-pan + click-pin are pointer-native.
