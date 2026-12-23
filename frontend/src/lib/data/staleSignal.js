@@ -36,12 +36,6 @@ export const STALE_SCOPES = /** @type {Record<string, string[]>} */ ({
   pulse:       ['pulsePositions', 'pulseHoldings', 'ticks'],
   derivatives: ['positions', 'holdings', 'strategy', 'spot', 'ticks'],
   orders:      ['orders', 'ticks'],
-  // Card-level scopes (CardHeader `staleScope`): only the feeds that card renders.
-  payoff:         ['strategy', 'spot', 'ticks'],
-  book:           ['positions'],
-  pulsePositions: ['pulsePositions', 'ticks'],
-  pulseHoldings:  ['pulseHoldings'],
-  orderbook:      ['orders'],
 });
 
 /** Page scope for a route; every other algo page is covered by the NavStrip feeds ('portfolio'). */

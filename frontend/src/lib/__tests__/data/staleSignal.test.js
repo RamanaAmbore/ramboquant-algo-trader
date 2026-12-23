@@ -77,6 +77,9 @@ describe('scopes', () => {
   it('every scope key list is non-empty', () => {
     for (const k of Object.values(STALE_SCOPES)) expect(k.length).toBeGreaterThan(0);
   });
+  it('only page-level scopes exist: the badge lives in the page header, never in a card header', () => {
+    expect(Object.keys(STALE_SCOPES).sort()).toEqual(['derivatives', 'orders', 'portfolio', 'pulse']);
+  });
 });
 
 describe('page extras', () => {

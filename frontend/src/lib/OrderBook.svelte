@@ -7,22 +7,12 @@
    *
    * Props:
    *   orderId?       — when set, narrows display to rows matching this id
-   *   accountFilter? — account filter (bindable); showAccountFilter=true
-   *                    renders the header dropdown that writes it (multi-account only)
+   *   accountFilter? — account filter (bindable); showAccountFilter adds the header dropdown
    *   title?         — header label (default 'Order Book')
-   *   pollMs?        — polling cadence in ms (default 5000, matching the
-   *                    `polling.fast_ms` registry setting's own default —
-   *                    see backend/shared/helpers/settings.py. A static
-   *                    literal, not a settings-driven read: this
-   *                    component's onMount creates its visibleInterval
-   *                    synchronously, before any async settings fetch
-   *                    could resolve — the same race (algo)/+layout.svelte
-   *                    had to explicitly re-arm around for the fill-watch
-   *                    backstop (2026-10-02). True settings-driven wiring
-   *                    for this cadence would need a getFastPollMs()/
-   *                    setFastPollMs() pair in marketDataStores.svelte.js
-   *                    (out of scope for this change) plus the same
-   *                    re-arm-on-resolve treatment.
+   *   pollMs?        — polling cadence in ms (default 5000 = the `polling.fast_ms` default in
+   *                    backend/shared/helpers/settings.py). A static literal, not a settings read:
+   *                    onMount creates its visibleInterval before any async settings fetch can
+   *                    resolve (the race (algo)/+layout.svelte re-arms around, 2026-10-02).
    *   statusFilter?  — 'chase'|'open'|'complete'|'rejected_cancelled' —
    *                    INERT for the no-chip-clicked default (2026-09-30):
    *                    both existing call sites pass 'open' as a literal
@@ -56,8 +46,7 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
-  import ActivityAccountSelect from '$lib/ActivityAccountSelect.svelte';
-  import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
+  import OrderBookAccountSelect from '$lib/OrderBookAccountSelect.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { isDraftOrderRow } from '$lib/data/draftOrderRow.js';
   import { groupPropFor } from '$lib/data/pulseDetached.svelte.js';
@@ -304,20 +293,8 @@
     });
   }
 
-  // Account codes present in the loaded rows, in the canonical display order.
-  // `accountDisplayOrder` is a legacy store: bridged via $state + subscribe
-  // (same as LogPanel) so the derived below tracks it.
-  let _acctOrderMap = $state(/** @type {Record<string,number>} */ ({}));
-  const _unsubAcctOrder = accountDisplayOrder.subscribe(m => { _acctOrderMap = m; });
-  onDestroy(_unsubAcctOrder);
-  const _availableAccounts = $derived.by(() => {
-    const seen = new Set();
-    for (const o of orderRows || []) {
-      const a = String(o?.account || '').trim();
-      if (a) seen.add(a);
-    }
-    return sortAccountsBy([...seen], _acctOrderMap);
-  });
+  // More than one account in the loaded rows -> the header dropdown mounts (OrderBookAccountSelect).
+  const _multiAcct = $derived(showAccountFilter && new Set((orderRows || []).map(o => o?.account).filter(Boolean)).size > 1);
 
   const filteredOrderRows = $derived.by(() => {
     let rows = orderRows || [];
@@ -590,14 +567,11 @@
 
 <div class="ob-root" class:fs-card-on={isFullscreen}>
 
-<!-- Header. The middle zone (and its separator) mounts only when the
-     account dropdown will actually render (opt-in, more than one account). -->
-{#snippet _acctMiddle()}
-  <ActivityAccountSelect bind:value={accountFilter} availableAccounts={_availableAccounts} />
-{/snippet}
+<!-- Header. The account dropdown (middle zone) mounts only with more than one account. -->
+{#snippet _acctMiddle()}<OrderBookAccountSelect rows={orderRows} bind:value={accountFilter} />{/snippet}
 <CardHeader title={title} showSearch={false} bind:isFullscreen
-  middle={showAccountFilter && _availableAccounts.length > 1 ? _acctMiddle : undefined}
-  detectOverflow={false} staleScope="orderbook"
+  middle={_multiAcct ? _acctMiddle : undefined}
+  detectOverflow={false}
   onRefresh={() => { _loadOrders({ force: true }); }}
   onDownload={_downloadCsv}
 >

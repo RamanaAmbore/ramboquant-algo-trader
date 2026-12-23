@@ -293,9 +293,9 @@ test.describe('Stale-cache hydration on tab-return reload (SWR cold start)', () 
     await expect(page.locator('.payoff-svg').first()).toBeVisible({ timeout: 20_000 });
     const badge = page.locator(STRAT_BADGE).first();
     await expect(badge).toHaveText(/^S@/, { timeout: 10_000 });
-    // The Payoff card's OWN header carries the badge too (card-scope `payoff`), before its button group.
+    // The badge lives ONLY in the page header: the Payoff card header carries none.
     await expect(page.locator('.card-header', { has: page.locator('.ch-title', { hasText: 'Payoff' }) })
-      .locator('.ch-right ' + STRAT_BADGE)).toHaveCount(1);
+      .locator(STRAT_BADGE)).toHaveCount(0);
     await badge.click();
     await expect(page.locator('[role="tooltip"]').filter({ hasText: /Strategy: last good .*cached copy/ })).toBeVisible();
     await page.keyboard.press('Escape');

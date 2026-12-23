@@ -6037,7 +6037,7 @@
          in the Aggregate / Risk kv-block below the chart. SPOT / TDAY /
          EXP / DTE / σ / LEGS live in the on-chart stat overlay. -->
     <CardHeader
-      title="Payoff" staleScope="payoff"
+      title="Payoff"
       loading={loading || _strategyInFlight > 0}
       bind:isFullscreen={_fsPayoff}
       label="Payoff"
@@ -6269,7 +6269,7 @@
          fullscreen/refresh) is unchanged — only the wrapper
          markup changed. -->
     <CardHeader
-      title="Positions" staleScope="book"
+      title="Positions"
       bind:isFullscreen={_fsLegs}
       bind:filter={_filterLegs}
       label="Legs"
