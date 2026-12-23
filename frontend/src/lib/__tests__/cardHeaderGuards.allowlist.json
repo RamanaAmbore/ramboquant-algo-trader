@@ -1,0 +1,6 @@
+{
+  "emptyMiddle": {
+    "routes/ui-primitives/+page.svelte": 1
+  },
+  "literalTitleColor": {}
+}
