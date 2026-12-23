@@ -513,24 +513,8 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     max-width: 100%; align-self: center;
   }
-  /* Cancel Order (modify mode) — red outline secondary, same family as
-     .ot-btn-cancel-order in TicketFooterActions. */
+  .oes-common-submit,
   .oes-common-cancel-order {
-    height: var(--ctl-h, 1.7rem);
-    padding: 0 0.85rem;
-    border-radius: 3px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    font-weight: 700;
-    cursor: pointer;
-    flex-shrink: 0;
-    border: 1px solid var(--btn-sell-border);
-    background: transparent;
-    color: var(--c-short);
-  }
-  .oes-common-cancel-order:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
-  .oes-common-cancel-order:disabled { opacity: 0.45; cursor: not-allowed; }
-  .oes-common-submit {
     /* Operator: "all buttons should be of same height." Submit + side
        single button + basket icon all pinned to the shared --ctl-h. */
     height: var(--ctl-h, 1.7rem);
@@ -546,6 +530,15 @@
     color: var(--algo-sky);
     transition: background 0.12s, border-color 0.12s, color 0.12s;
   }
+  /* Cancel Order (modify mode) — red outline secondary on the shared button
+     base above, same family as .ot-btn-cancel-order in TicketFooterActions. */
+  .oes-common-cancel-order {
+    flex-shrink: 0;
+    border-color: var(--btn-sell-border);
+    color: var(--c-short);
+  }
+  .oes-common-cancel-order:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
+  .oes-common-cancel-order:disabled { opacity: 0.45; cursor: not-allowed; }
   /* Compact Submit label when basket is active — short "Submit (N)"
      text + slightly smaller font + tighter padding so the cluster
      fits even on narrow viewports. */

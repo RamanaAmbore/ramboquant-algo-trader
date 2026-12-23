@@ -1639,9 +1639,7 @@ async def _chain_quotes_snapshot_fallback(
                 continue
             ltp = (entry.get("ohlc") or {}).get("close")
             if ltp is not None:
-                book_by_strike[strike][side]["bid"] = ltp
-                book_by_strike[strike][side]["ask"] = ltp
-                book_by_strike[strike][side]["ltp"] = float(ltp)
+                book_by_strike[strike][side].update(bid=ltp, ask=ltp, ltp=float(ltp))
     return book_by_strike
 
 

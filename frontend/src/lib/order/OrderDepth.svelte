@@ -22,8 +22,12 @@
    *   onQuote?: (q: any, polledSymbol?: string, polledExchange?: string) => void,
    *   refreshKey?: number,
    *   paused?: boolean,
+   *   marketClosed?: boolean,
    * }} */
-  let { symbol, exchange = 'NFO', onQuote = null, refreshKey = 0, paused = false } = $props();
+  // `marketClosed` (issue #24): the host says this contract's exchange is closed.
+  // Polling continues (the quote still feeds the ticket's price + submit gating)
+  // but no bid/ask ladder is drawn - a closed book is stale; only the last LTP.
+  let { symbol, exchange = 'NFO', onQuote = null, refreshKey = 0, paused = false, marketClosed = false } = $props();
 
   /** @type {{ ltp: number, bid: number|null, ask: number|null, depth_buy: any[], depth_sell: any[], depth_total_buy?: number|null, depth_total_sell?: number|null, oi?: number|null, volume?: number|null, ohlc?: { close?: number } | null } | null} */
   let q = $state(null);
@@ -236,6 +240,13 @@
     </div>
   {/if}
 
+  {#if marketClosed}
+    <div class="ot-depth-closed" data-testid="depth-closed"
+         title="Market closed - no live depth. The last traded price is used.">
+      <span class="ot-depth-closed-lbl">Market closed · last LTP</span>
+      <span class="ot-depth-closed-val">{q && q.ltp > 0 ? priceFmt(q.ltp) : '—'}</span>
+    </div>
+  {:else}
   <div class="ot-depth-grid">
     <div class="ot-depth-header-bg" aria-hidden="true"></div>
     <span class="ot-depth-label">Bid qty</span>
@@ -246,34 +257,12 @@
       {@const a = sellRows[i]}
       {@const isLastRow = i === buyRows.length - 1}
       {@const gridRow = i + 2}
-      <!-- Per-row wash, full-bleed (2026-10-29, operator: "extend the
-           background shading for depth to container left to right. no
-           gap in background shading between bid and ask and other
-           numbers") — same technique as .ot-depth-header-bg above: one
-           element spanning all 4 explicit column tracks, painted
-           BEHIND the row's cells, with its own ::before bleeding past
-           the grid's centered content width out to .ot-depth's full
-           edges. Per-cell backgrounds (the old approach) left visible
-           gaps at the 0.9rem column-gap AND at the centering gutter on
-           each side of the content-sized column group — this div's
-           explicit grid-row (shared with the 4 cells below) makes it a
-           true overlap, not a 5th auto-placed item competing for the
-           same cells (see the header-bg comment above for why that
-           class of fix needs BOTH axes explicit).
-           Two side-wash divs added (2026-10-31, operator: "chain border
-           lines for strikes and order border line for depth are not in
-           sync. reuse chain border and look to order ticket. follow
-           different background shade ask qty and price, and bid qty
-           and price") — .ot-depth-row-wash-bid / -ask paint the actual
-           per-side colored fill; .ot-depth-row-wash (this div) now
-           paints ONLY the row-bottom divider (see its own ::before
-           below for why the background-color was removed from it).
-           Placed BEFORE the bid/ask wash divs in the DOM, same
-           default z-index (auto) as them, so the two colored fills
-           paint on top of it; its ::before carries no background of
-           its own so the border-bottom line still shows through
-           on top, unobscured — see that rule's comment for the full
-           reasoning. -->
+      <!-- Per-row wash, full-bleed (2026-10-29/31): one element spanning all 4
+           explicit column tracks, painted BEHIND the row's cells, its ::before
+           bleeding past the grid's centered content to .ot-depth's edges (per-
+           cell backgrounds left gaps at the column-gap and centering gutter).
+           This div paints ONLY the row-bottom divider; the -bid/-ask side-wash
+           divs below paint the colored fills on top (same z-index, later in DOM). -->
       <div class="ot-depth-row-wash" class:ot-depth-row-wash-last={isLastRow}
            style="grid-row:{gridRow}" aria-hidden="true"></div>
       <div class="ot-depth-row-wash-bid" style="grid-row:{gridRow}" aria-hidden="true"></div>
@@ -284,23 +273,12 @@
       <span class="ot-depth-cell ot-depth-ask-qty" style="grid-row:{gridRow}; grid-column:4">{a ? qtyFmt(a.quantity) : '—'}</span>
     {/each}
   </div>
-  <!-- Additional-info strip (2026-09-30, operator: "use your judgement
-       on how to show the additional info order ticket. get inspired
-       from chain to quote depth in order ticket") — CONSOLIDATED from
-       two separate strips (an OI/Spread/Volume row ABOVE the grid, and
-       a Buy levels/Sell levels/Volume(raw) diagnostic row BELOW it)
-       into this single row below the grid. Chain doesn't sandwich its
-       strike grid between two separate info bands; one clean strip
-       after the data reads more like that. The compact "Vol" stat
-       (e.g. "13K") is dropped per explicit operator request — OI and
-       Spread are the genuinely useful at-a-glance numbers; the raw,
-       unformatted Volume further below is a distinct value (exact
-       broker figure, not compact-rounded) kept for the diagnostic
-       "is this field really populated?" purpose it was originally
-       added for. Levels count is the UNPADDED depth_buy/depth_sell
-       length (0-5), distinct from buyRows/sellRows above which always
-       render 5 rows (null-padded for visual alignment). -->
-  {#if q}
+  {/if}
+  <!-- Additional-info strip (2026-09-30): one consolidated row below the grid
+       (OI, Spread, unpadded Buy/Sell level counts, raw Volume) rather than
+       two bands sandwiching it; the compact "Vol" stat was dropped on request,
+       and raw Volume stays as the exact-broker-figure diagnostic. -->
+  {#if q && !marketClosed}
     <div class="ot-depth-diag" title="Depth stats + raw /api/quote response — depth level counts and volume as returned by the broker, unpadded">
       {#if q.oi != null && q.oi > 0}
         <span class="ot-depth-diag-item">
@@ -413,6 +391,18 @@
     text-transform: none;
     letter-spacing: 0;
   }
+  /* Market closed: one honest line instead of a stale ladder. */
+  .ot-depth-closed {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 0.6rem;
+    padding: 0.9rem 0.5rem;
+    font-family: var(--font-numeric);
+    font-variant-numeric: tabular-nums;
+  }
+  .ot-depth-closed-lbl { color: var(--text-lo); font-size: var(--fs-sm); }
+  .ot-depth-closed-val { color: var(--algo-sky, var(--c-sky)); font-size: var(--fs-lg); font-weight: 700; }
   .ot-depth-grid {
     display: grid;
     /* Content-sized columns, centered as a group (2026-09-30, operator:

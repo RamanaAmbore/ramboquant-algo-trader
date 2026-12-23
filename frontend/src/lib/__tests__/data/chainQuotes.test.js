@@ -552,3 +552,18 @@ describe('isChainSpotRefreshResponseCurrent', () => {
     expect(isChainSpotRefreshResponseCurrent(issued, current)).toBe(false);
   });
 });
+
+describe('parseChainQuoteRow — last LTP per side (issue #24, chain closed shows LTP)', () => {
+  it('carries ce_ltp / pe_ltp as numbers next to bid/ask', () => {
+    const [, q] = parseChainQuoteRow({ k: 24000, ce_bid: 100, ce_ask: 102, ce_ltp: 101.5, pe_bid: null, pe_ask: null, pe_ltp: '42.25' }, 'NFO');
+    expect(q.ce.ltp).toBe(101.5);
+    expect(q.pe.ltp).toBe(42.25);
+    expect(q.ce.bid).toBe(100);
+  });
+
+  it('a missing ltp is null, never 0 (an unknown last price is not a free option)', () => {
+    const [, q] = parseChainQuoteRow({ k: 24000, ce_bid: 1, ce_ask: 2, pe_bid: 1, pe_ask: 2 }, 'NFO');
+    expect(q.ce.ltp).toBeNull();
+    expect(q.pe.ltp).toBeNull();
+  });
+});

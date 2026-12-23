@@ -227,8 +227,7 @@
     // internal handler. Pattern: host calls `count++`, the $effect
     // here observes the delta and dispatches.
     triggerSubmit = 0,
-    // Modify mode only: the host's shared footer bumps this to fire the
-    // ticket's own Cancel Order (the one cancel path, `_cancelOrderClick`).
+    // Modify mode: the host footer bumps this to fire `_cancelOrderClick`.
     triggerCancel = 0,
     triggerBasket = 0,
     // When true, OrderTicket skips its own Escape keydown listener.
@@ -1368,37 +1367,12 @@
     // worst-marketable-side price even when LTP was a tighter
     // anchor, which forced the operator to retype every time.
     //
-    // 2026-12-14 store-derivation audit fix — prefer the canonical,
-    // SSE-tick-driven `liveSnap(sym)?.ltp` (same read the draft-pricing
-    // path below already uses) over the 2s REST depth-poll's own `ltp`
-    // field — a live tick is lower-latency than the depth poll. BUT
-    // (caught in review) `symbolStore` cold-hydrates from localStorage,
-    // so a symbol no longer actively tracked (not held/watchlisted/
-    // pulsed) can carry an `ltp` from a stale prior session. Trust the
-    // store value only when it was genuinely WS-ticked recently.
-    //
-    // 2026-12-14 follow-up fix (pre-merge audit) — the first cut only
-    // checked `!isTimestampStale(snap.ltp_ts, Date.now())`, but
-    // `isTimestampStale` returns `false` ("not stale") whenever
-    // `storedTs <= 0`, BY DESIGN for its own caller (`computeSymbolMerge`'s
-    // write-arbitration gate, where `ltp_ts: 0` stored means "nothing
-    // authoritative yet, accept any write"). Reusing it here with no
-    // `ltp_ts > 0` guard answers a DIFFERENT question — "is this a recent
-    // live tick?" — wrong: EVERY REST publisher in this codebase
-    // (marketDataStores.svelte.js — positions/holdings/watchlist/pulse/
-    // movers) writes `ltp_ts: 0` on purpose, including the pre-open
-    // `ltp = prev_close` pin, so any such REST-origin value (or a
-    // never-ticked cold-hydrated entry) read as "fresh" and could
-    // silently override this ticket's own genuinely fresh depth-poll
-    // price. Verified exhaustively that `ltp_ts > 0` means "written by a
-    // real SSE tick at receive time" — quoteStream.js is the only caller
-    // that ever passes a positive `ltp_ts`, and `computeSymbolMerge` only
-    // bumps the stored `ltp_ts` when the write actually carries an `ltp`
-    // field, so a snapshot-only write can never backslide it to a false
-    // `Date.now()` default either. Requiring `snap.ltp_ts > 0` restores
-    // the pre-change behavior for every REST-origin/abandoned entry —
-    // `_lastQuote.ltp` (this ticket's OWN 2s poll) is the fallback either
-    // way — while still trusting a genuinely recent WS tick.
+    // 2026-12-14 — prefer the SSE-tick `liveSnap(sym)?.ltp` over the 2s depth
+    // poll's own `ltp`, but ONLY when it is a genuinely recent WS tick:
+    // `ltp_ts > 0` (REST publishers and cold-hydrated entries write
+    // `ltp_ts: 0` on purpose, and `isTimestampStale(0, ...)` answers "not
+    // stale" by design for its own caller) AND not stale. Otherwise
+    // `_lastQuote.ltp` (this ticket's own poll) is the fallback.
     const storeLtp = untrack(() => {
       const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
       const snap = sym ? liveSnap(sym) : null;
@@ -2544,11 +2518,8 @@
         : -Math.abs(_qty || _lots * Math.max(_lotSize, 1));
       submitting = true; submitErr = ''; submitErrFull = '';
       try {
-        // Issue #24 — draft entry price: live LTP while the market is open,
-        // the LAST LTP while it is closed (shared resolver, see
-        // data/draftPricing.js). Never depth, never a fabricated 0: an
-        // unresolved price stays null. `_price` is only the last resort
-        // (it is routinely '' for a draft - price validation is skipped).
+        // #24: live LTP open / last LTP closed (data/draftPricing.js); `_price`
+        // (routinely '' for a draft) is the last resort; unresolved stays null.
         const _dp = resolveDraftPrice({
           snap:      liveSnap(sym),
           quoteLtp:  _lastQuote?.ltp ?? null,
@@ -3276,6 +3247,7 @@
       exchange={_effExchange}
       refreshKey={refreshKey + _internalRefreshKey}
       paused={suspended || !_effExchange}
+      marketClosed={!!_effExchange && !_isOpen}
       onQuote={onDepthQuote} />
 
     <!-- Chase row — only relevant when *placing* a new order.

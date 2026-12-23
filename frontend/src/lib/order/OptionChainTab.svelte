@@ -12,7 +12,7 @@
   import { isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
   import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { visibleInterval } from '$lib/stores';
-  import { isMarketOpen } from '$lib/marketHours';
+  import { isMarketOpen, segmentOpenForExchange } from '$lib/marketHours';
   import {
     fetchOptionsSpot, fetchChainQuotesPrices,
     placeTicketOrder,
@@ -394,7 +394,7 @@
   );
   // ── Chain quotes (bid/ask per strike) — declared here so chainStrikes
   //    can reference it before the polling $effect below.
-  /** @type {Record<string,{ce:{bid:number|null,ask:number|null,depthAvail:boolean},pe:{bid:number|null,ask:number|null,depthAvail:boolean}}>|null} */
+  /** @type {Record<string,{ce:{bid:number|null,ask:number|null,ltp:number|null,depthAvail:boolean},pe:{bid:number|null,ask:number|null,ltp:number|null,depthAvail:boolean}}>|null} */
   let chainQuotesMap = $state(null);
   let _pricesFetching = $state(false);
   let _pricesAbort = /** @type {AbortController|null} */ (null);
@@ -533,6 +533,14 @@
   // bid/ask cells show '—' until the first poll resolves.
 
   let chainQuotesKey = '';
+  // #24: chain's own exchange closed -> cells show last LTP, not stale bid/ask.
+  // Plain $state, written from the poll callback and the marketOpenStore subscriber.
+  let _chainClosed = $state(false);
+  function _recomputeChainClosed() {
+    const first = /** @type {any} */ (chainQuotesMap ? Object.values(chainQuotesMap)[0] : null);
+    const exch = String(first?.ce?.exchange || first?.pe?.exchange || '').toUpperCase();
+    _chainClosed = !!exch && !segmentOpenForExchange(exch);
+  }
   let chainQuotesPoll = /** @type {any} */ (null);
   // 2026-12-14 Fix B tracking var — the ms value the currently-running
   // `chainQuotesPoll` was started with, so the marketOpenStore subscriber
@@ -586,19 +594,13 @@
         if (q?.pe) { const id = _flashId(k, 'PE', q.pe); _bidAskFlash.update(`${id}:bid`, q.pe.bid); _bidAskFlash.update(`${id}:ask`, q.pe.ask); }
       }
       chainQuotesMap = map;
+      _recomputeChainClosed();
     }).catch(() => {}).finally(() => { clearTimeout(_tout); _pricesFetching = false; });
   }
-  // 2026-12-14 Fix B (live incident: "chain strike prices flicker to a
-  // stale value for GOLD/GOLDM") — poll the bid/ask overlay faster
-  // (`resolveChainQuotesPollMs`, see its own docstring in chainQuotes.js
-  // for the full reasoning, incl. a same-day audit correction to the
-  // backend-cadence claim this fix first shipped with) while the market
-  // is genuinely open, falling back to the original 30s cadence while
-  // closed — there's no reason to poll a closed market aggressively.
-  // `isMarketOpen()` is the same check `_refreshChainSpot` below already
-  // uses (any-segment-open — so this ALSO runs at the open cadence for
-  // the whole MCX evening session, not just NSE hours — holiday-aware
-  // once the server poll has landed).
+  // 2026-12-14 Fix B (GOLD/GOLDM strike prices flickered stale on a 30s poll):
+  // poll the bid/ask overlay at `resolveChainQuotesPollMs` while the market is
+  // open (any-segment-open, holiday-aware once the server poll landed — so also
+  // the whole MCX evening), the original 30s while closed.
   function _startChainQuotesPoll() {
     if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
     _chainQuotesPollMs = resolveChainQuotesPollMs(isMarketOpen());
@@ -609,9 +611,9 @@
     untrack(() => {
       if (chainQuotesPoll) { chainQuotesPoll(); chainQuotesPoll = null; }
       _pricesAbort?.abort(); _pricesAbort = null; _pricesFetching = false;
-      if (!chainUnderlying || !chainExpiry) { chainQuotesMap = null; chainQuotesKey = ''; return; }
+      if (!chainUnderlying || !chainExpiry) { chainQuotesMap = null; chainQuotesKey = ''; _chainClosed = false; return; }
       const key = `${chainUnderlying.toUpperCase()}|${chainExpiry}`;
-      if (key !== chainQuotesKey) { chainQuotesMap = null; chainQuotesKey = key; }
+      if (key !== chainQuotesKey) { chainQuotesMap = null; chainQuotesKey = key; _chainClosed = false; }
       _refreshChainQuotes();
       _startChainQuotesPoll();
     });
@@ -629,6 +631,7 @@
   let _chainQuotesMktTimer = /** @type {(() => void)|null} */ (null);
   onMount(() => {
     _chainQuotesMktTimer = marketOpenStore.subscribe(() => {
+      _recomputeChainClosed();   // the flip itself, independent of the poll cadence below
       if (!chainQuotesPoll) return;
       const ms = resolveChainQuotesPollMs(isMarketOpen());
       if (ms === _chainQuotesPollMs) return;
@@ -880,13 +883,17 @@
       basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), '+1 lot'); return;
     }
     const q = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
-    const limit = sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
+    // Closed: price at the shown last LTP; open: marketable side as before.
+    const limit = (_chainClosed && q?.ltp > 0) ? q.ltp
+      : sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
     const newLeg = {
       key:      `${sideTag}|${_quickKeyOpt(String(inst.s))}|${Date.now()}`,
       side:     sideTag, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  _account,
       lots: 1, lotSize: Number(inst.ls || 1), product: 'NRML',
       limit: Number(limit) || 0, chaseAgg: 'low',
+      // Last traded price from the chain row - the draft pricer's polled-LTP input.
+      ltp: Number(q?.ltp) > 0 ? Number(q.ltp) : null,
       // productAuto (2026-11 real-money audit fix) — marks this leg's
       // `product` as a Chain-tab default, safe for SymbolPanel's
       // submit/preview builders to re-resolve against the account's
@@ -1703,9 +1710,9 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="chain-th-ce">CE</th>
+            <th class="chain-th-ce">CE{#if _chainClosed}<span class="chain-th-closed" data-testid="chain-closed-label"> · last LTP</span>{/if}</th>
             <th class="chain-th-strike">Strike</th>
-            <th class="chain-th-pe">PE</th>
+            <th class="chain-th-pe">PE{#if _chainClosed}<span class="chain-th-closed"> · last LTP</span>{/if}</th>
           </tr>
         </thead>
         <tbody>
@@ -1736,9 +1743,10 @@
                 <td class="chain-td-ce">
                   <span class="chain-cell-row chain-cell-row-ce">
                     <span class="chain-cell-quote">
+                    {#if _chainClosed}<span class="chain-cell-ltp" data-testid="chain-ltp" title="Market closed — last traded price">{_fmtLtp(ceQ?.ltp)}</span>{:else}
                       <span class="chain-cell-bid {_bidAskFlash.classOf(`${ceFid}:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>{/if}
                     </span>
                     <span class="chain-side-action">
                       <span class="chain-btn-pair">
@@ -1784,9 +1792,10 @@
                       {/if}
                     </span>
                     <span class="chain-cell-quote">
+                    {#if _chainClosed}<span class="chain-cell-ltp" data-testid="chain-ltp" title="Market closed — last traded price">{_fmtLtp(peQ?.ltp)}</span>{:else}
                       <span class="chain-cell-bid {_bidAskFlash.classOf(`${peFid}:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>{/if}
                     </span>
                   </span>
                 </td>
@@ -1796,9 +1805,10 @@
                 <td class="chain-td-ce">
                   <span class="chain-cell-row chain-cell-row-ce">
                     <span class="chain-cell-quote">
+                    {#if _chainClosed}<span class="chain-cell-ltp" data-testid="chain-ltp" title="Market closed — last traded price">{_fmtLtp(ceQ?.ltp)}</span>{:else}
                       <span class="chain-cell-bid {_bidAskFlash.classOf(`${ceFid}:bid`)}">{_fmtLtp(ceQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${ceFid}:ask`)}">{_fmtLtp(ceQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={ceSpreadWide} aria-hidden={!ceSpreadWide} title={ceSpreadWide ? `Wide spread — ${_fmtLtp(ceQ.ask - ceQ.bid)} (${((ceQ.ask - ceQ.bid)/((ceQ.ask+ceQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>{/if}
                     </span>
                     <span class="chain-side-action">
                       <span class="chain-btn-pair">
@@ -1844,9 +1854,10 @@
                       {/if}
                     </span>
                     <span class="chain-cell-quote">
+                    {#if _chainClosed}<span class="chain-cell-ltp" data-testid="chain-ltp" title="Market closed — last traded price">{_fmtLtp(peQ?.ltp)}</span>{:else}
                       <span class="chain-cell-bid {_bidAskFlash.classOf(`${peFid}:bid`)}">{_fmtLtp(peQ?.bid)}</span><span
                             class="chain-cell-sep">-</span><span
-                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>
+                            class="chain-cell-ask {_bidAskFlash.classOf(`${peFid}:ask`)}">{_fmtLtp(peQ?.ask)}</span><span class="chain-cell-spread-warn" class:chain-cell-spread-warn-on={peSpreadWide} aria-hidden={!peSpreadWide} title={peSpreadWide ? `Wide spread — ${_fmtLtp(peQ.ask - peQ.bid)} (${((peQ.ask - peQ.bid)/((peQ.ask+peQ.bid)/2)*100).toFixed(0)}% of mid)` : undefined}>⚠</span>{/if}
                     </span>
                   </span>
                 </td>
@@ -2726,6 +2737,9 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
+  /* Market closed: one last-LTP value in place of bid-ask (issue #24). */
+  .chain-cell-ltp { color: var(--algo-sky, var(--c-sky)); font-variant-numeric: tabular-nums; }
+  .chain-th-closed { color: var(--text-lo); font-weight: 400; text-transform: none; letter-spacing: 0; }
   .chain-cell-bid { color: var(--algo-green, var(--c-long)); }
   .chain-cell-ask { color: var(--algo-red, var(--c-short)); }
   .chain-cell-sep { color: var(--algo-muted); opacity: 0.7; margin: 0 0.18rem; }

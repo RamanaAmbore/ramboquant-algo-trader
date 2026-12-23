@@ -1027,26 +1027,12 @@
   // steppers and side flips made INSIDE the ticket, not just the
   // initial props this modal was opened with.
   const _submitLabel = $derived.by(() => {
-    // 2026-10-23 fix (operator: "it is not add to payoff. better to use
-    // the same submit button.") — Draft mode no longer gets a distinct
-    // "Add to Payoff" label; it falls through to the exact same label
-    // logic every other mode uses. The DRAFT toggle itself already
-    // signals the mode; the button's `title` tooltip still says "no
-    // broker order" on hover. A dedicated label existed from the
-    // 2026-10-21 shared-row re-wire (matching OrderTicket's own
-    // now-unreachable-at-the-real-mount footer label) but made this the
-    // one button whose text changes shape/width based on mode, which is
-    // also what caused it to drop to its own row on a narrow viewport
-    // instead of sitting beside the single-leg basket pill above it.
-    //
-    // 2026-10-23 follow-up (operator: "use submit draft like close buy
-    // format for button when draft is selected") — a single staged
-    // Chain-tab leg has one unambiguous side, same as the Ticket tab's
-    // single order, so it gets the same CLOSE/BUY-style formatted label
-    // instead of a bare "Submit" — even in draft mode. A multi-leg
-    // basket has no one coherent side to format and keeps the existing
-    // plain "Submit" (unchanged, this is the pre-existing non-draft rule
-    // too — operator 2026-09-30: "chain button ... shows submit").
+    // 2026-10-23 — Draft gets no distinct "Add to Payoff" label (it would change
+    // the button's width and drop it to its own row on a narrow viewport); the
+    // DRAFT toggle and the button's tooltip already signal the mode. A single
+    // staged Chain leg has one unambiguous side, so it gets the same
+    // CLOSE/BUY-style label as the Ticket tab; a multi-leg basket keeps the
+    // plain "Submit" (as does the non-draft Chain tab, operator 2026-09-30).
     if (_sharedDraftMode && basketLegs.length === 1) {
       const leg = basketLegs[0];
       const legCq = Number(_ticketProps?.currentQty ?? currentQty) || 0;
@@ -1108,7 +1094,6 @@
     return _modalSide === 'BUY' ? 'buy' : 'sell';
   });
   let _modalTriggerSubmit = $state(0);
-  // Modify mode: the shared footer's Cancel Order bumps this; OrderTicket owns the cancel itself.
   let _modalTriggerCancel = $state(0);
   // Latest validation error from the Ticket form — updated whenever
   // OrderTicket's validationErr changes via the onValidationChange
@@ -1587,23 +1572,12 @@
     // may be stale. `onSubmit` is deliberately never called for a
     // drafted leg — same as OrderTicket's own draft path.
     //
-    // CRITICAL FIX (2026-10-21, correctness bug found via advisor
-    // review) — a leg is "draftable" only when `lotSize > 1` (F&O,
-    // pre-existing rule that predates this fix and is NOT being
-    // expanded here — equity legs, only reachable via the Ticket tab's
-    // own +Basket, still never draft). The bug: a leg whose lotSize is
-    // missing/undefined/≤1 for ANY reason — equity, OR an F&O leg
-    // whose lot-size resolution hasn't completed yet (cold instruments
-    // cache; confirmed on dev the cache can take minutes to warm) —
-    // used to fall through to the REAL `placeBasket` call below even
-    // though `_sharedDraftMode` was on and the Submit button read "Add
-    // to Payoff." Fix: while `_sharedDraftMode` is on, this function
-    // NEVER reaches `placeBasket` at all — every non-draftable leg is
-    // refused-and-reported (same per-leg `fails`-array/toast/sticky-
-    // banner shape the real-submission path below already uses for a
-    // broker rejection) and left IN the basket (not stripped) so the
-    // operator can retry once e.g. the lot-size cache warms, or
-    // explicitly turn Draft off to place an equity leg for real.
+    // CRITICAL FIX (2026-10-21) — a leg is "draftable" only when `lotSize > 1`
+    // (F&O; equity legs never draft). While `_sharedDraftMode` is on this
+    // function NEVER reaches `placeBasket`: every non-draftable leg (equity,
+    // or F&O whose lot size has not resolved yet on a cold cache) is refused
+    // and reported, and left IN the basket so the operator can retry or turn
+    // Draft off to place it for real.
     if (_sharedDraftMode) {
       const draftLegs   = basketLegs.filter(_isDraftableLeg);
       const skippedLegs = basketLegs.filter(l => !_isDraftableLeg(l));
@@ -1615,10 +1589,10 @@
       const draftFails = [];
       for (const leg of draftLegs) {
         try {
-          // Issue #24: live LTP while the leg's exchange is open, the LAST LTP
-          // while closed (shared resolver; `leg.limit` is only the last resort).
+          // #24: live LTP open / last LTP closed; `leg.limit` is the last resort.
           const dp = resolveDraftPrice({
             snap:       liveSnap(String(leg.sym || '').toUpperCase()),
+            quoteLtp:   leg.ltp ?? null,
             limit:      leg.limit,
             marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
           });
@@ -1655,7 +1629,6 @@
       basketSubmitting = false;
 
       if (!allFails.length) {
-        // Honest price label: 'last LTP' when any leg was priced while its market is closed.
         const _lastNote = draftNotes.includes('last') ? ' (last LTP)' : '';
         toast.success(`${draftOk} leg${draftOk > 1 ? 's' : ''} added to payoff${_lastNote}`, { timeoutMs: 3000 });
         basketResultMsg = `${draftOk} added to payoff${_lastNote}`;

@@ -245,8 +245,7 @@ async def _finding20_sqlite_session_factory():
         transaction_type = Column(String(4), nullable=False)
         status           = Column(String(16), nullable=False, default="OPEN")
         mode             = Column(String(8), nullable=False, default="live")  # predicate excludes drafts
-        created_at       = Column(DateTime, nullable=False,
-                                   default=lambda: datetime.now(timezone.utc))
+        created_at       = Column(DateTime, nullable=False, default=lambda: datetime.now(timezone.utc))
 
     engine = create_async_engine("sqlite+aiosqlite:///:memory:", echo=False)
     async with engine.begin() as conn:

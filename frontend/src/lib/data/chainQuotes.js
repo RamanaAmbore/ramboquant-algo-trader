@@ -14,6 +14,7 @@
  * @typedef {{
  *   bid:          number | null,
  *   ask:          number | null,
+ *   ltp:          number | null,
  *   sym:          string | null,
  *   ls:           number | null,
  *   exchange:     string | null,
@@ -48,6 +49,7 @@ export function parseChainQuoteRow(row, exchange) {
       ce: {
         bid:        row.ce_bid  == null ? null : Number(row.ce_bid),
         ask:        row.ce_ask  == null ? null : Number(row.ce_ask),
+        ltp:        row.ce_ltp  == null ? null : Number(row.ce_ltp),
         sym:        /** @type {string|null} */ (row.ce_sym  || null),
         ls:         row.ce_ls   == null ? null : Number(row.ce_ls),
         exchange:   exch,
@@ -56,6 +58,7 @@ export function parseChainQuoteRow(row, exchange) {
       pe: {
         bid:        row.pe_bid  == null ? null : Number(row.pe_bid),
         ask:        row.pe_ask  == null ? null : Number(row.pe_ask),
+        ltp:        row.pe_ltp  == null ? null : Number(row.pe_ltp),
         sym:        /** @type {string|null} */ (row.pe_sym  || null),
         ls:         row.pe_ls   == null ? null : Number(row.pe_ls),
         exchange:   exch,
