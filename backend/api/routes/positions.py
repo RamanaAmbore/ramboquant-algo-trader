@@ -2117,7 +2117,13 @@ async def _enrich_model_day_pnl(rows: list, *, anchor_ts=None) -> None:
     session (i.e. the close BEFORE Friday — Thursday), matching
     `ltp_base` exactly.
 
-    `S_now`/T_now (the repricing-"now" side) deliberately stay anchored
+    UPDATE 2026-12-24 (#25 OBS-04): when `anchor_ts` is given (closed-hours
+    snapshot path) T_now is `anchor_ts` too, so Model P&L is frozen at the
+    snapshot time and no longer decays by wall-clock theta; the paragraph
+    below describes the superseded behaviour and still holds for the live
+    path (`anchor_ts=None`).
+
+    SUPERSEDED for the snapshot path: `S_now`/T_now (the repricing-"now" side) stayed anchored
     to REAL wall-clock `now` regardless of `anchor_ts` — same convention
     the derivatives Payoff chart's own `days_to_expiry()` calls use
     (never pass `ref=`), the operator's own named precedent for this
@@ -2220,12 +2226,17 @@ async def _enrich_model_day_pnl(rows: list, *, anchor_ts=None) -> None:
             return
 
         baseline_ts = _dt.combine(prior_day, _time(15, 30), tzinfo=ref.tzinfo)
+        # 2026-12-24 (#25 OBS-04): on the closed-hours snapshot path
+        # (`anchor_ts` given) T_now is the snapshot's own time, so the model
+        # price freezes with the displayed prices instead of decaying by
+        # wall-clock theta overnight / over a weekend. Live path: wall-clock.
+        reprice_now = ref if anchor_ts is not None else now
 
         for i, (p, anchor_exch, anchor_sym) in opt_candidates.items():
             if rows[i].model_day_pnl_basis == "settled":
                 continue
             price_now, delta = _model_price_one_option_candidate(
-                rows[i], p, anchor_exch, anchor_sym, S_base_map, baseline_ts, now, entry_map,
+                rows[i], p, anchor_exch, anchor_sym, S_base_map, baseline_ts, reprice_now, entry_map,
             )
             if price_now is not None:
                 rows[i].model_price = price_now
