@@ -29,30 +29,21 @@ class TestRetentionRules:
 
     def test_retain_until_critical_is_permanent(self):
         """Critical messages never expire."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="system down", tags=["system"], level="critical")
         assert _retain_until(msg) is None, "critical severity should have None (permanent) retain_until"
 
     def test_retain_until_error_is_permanent(self):
         """Error messages never expire."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="broker auth failed", tags=["order"], level="error")
         assert _retain_until(msg) is None, "error severity should have None (permanent) retain_until"
 
     def test_retain_until_warning_is_90_days(self):
         """Warning messages expire in 90 days."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="high leverage", tags=["system"], level="warning")
         result = _retain_until(msg)
@@ -61,10 +52,7 @@ class TestRetentionRules:
 
     def test_retain_until_order_tag_is_30_days(self):
         """Order-tagged messages expire in 30 days."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="order filled", tags=["order"], level="info")
         result = _retain_until(msg)
@@ -73,10 +61,7 @@ class TestRetentionRules:
 
     def test_retain_until_system_tag_is_7_days(self):
         """System-tagged messages expire in 7 days."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="background sync", tags=["system"], level="info")
         result = _retain_until(msg)
@@ -85,10 +70,7 @@ class TestRetentionRules:
 
     def test_retain_until_uses_shortest_retention_for_multiple_tags(self):
         """Multiple tags use the minimum retention window."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         # order=30, system=7 → min=7
         msg = AppMessage(body="order with system note", tags=["order", "system"], level="info")
@@ -98,10 +80,7 @@ class TestRetentionRules:
 
     def test_retain_until_deploy_tag_is_7_days(self):
         """Deploy-tagged messages expire in 7 days."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="api deployed", tags=["deploy"], level="info")
         result = _retain_until(msg)
@@ -110,10 +89,7 @@ class TestRetentionRules:
 
     def test_retain_until_news_tag_ephemeral(self):
         """News-tagged (ephemeral) messages should not be persisted at all."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _retain_until
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _retain_until
 
         msg = AppMessage(body="market news", tags=["news"], level="info")
         # Ephemeral messages may return None or special marker
@@ -134,10 +110,7 @@ class TestDispatchDBWrite:
     @pytest.mark.asyncio
     async def test_dispatch_writes_to_db(self):
         """dispatch() writes AppMessage to database."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, dispatch
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, dispatch
 
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
@@ -156,10 +129,7 @@ class TestDispatchDBWrite:
     @pytest.mark.asyncio
     async def test_dispatch_skips_ephemeral_only_tags(self):
         """dispatch() does not persist news-only messages."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, dispatch
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, dispatch
 
         with patch("backend.shared.helpers.app_message.async_session") as mock_sess:
             msg = AppMessage(body="market news", tags=["news"], level="info")
@@ -171,10 +141,7 @@ class TestDispatchDBWrite:
     @pytest.mark.asyncio
     async def test_dispatch_swallows_db_failure(self):
         """dispatch() does not raise on database errors."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, dispatch
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, dispatch
 
         with patch("backend.shared.helpers.app_message.async_session",
                    side_effect=Exception("DB connection lost")), \
@@ -186,10 +153,7 @@ class TestDispatchDBWrite:
     @pytest.mark.asyncio
     async def test_dispatch_schedules_ntfy_routing(self):
         """dispatch() schedules _route_sinks as background task."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, dispatch
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, dispatch
 
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
@@ -218,10 +182,7 @@ class TestFireSyncEntry:
 
     def test_fire_schedules_task_on_running_loop(self):
         """fire() schedules dispatch() on the running event loop."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, fire
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, fire
 
         mock_loop = MagicMock()
         with patch("backend.shared.helpers.app_message.asyncio.get_running_loop",
@@ -232,10 +193,7 @@ class TestFireSyncEntry:
 
     def test_fire_silent_when_no_event_loop(self):
         """fire() silently returns if no event loop is running."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, fire
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, fire
 
         with patch("backend.shared.helpers.app_message.asyncio.get_running_loop",
                    side_effect=RuntimeError("no running event loop")):
@@ -245,10 +203,7 @@ class TestFireSyncEntry:
 
     def test_fire_returns_none(self):
         """fire() is fire-and-forget, returns None."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, fire
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, fire
 
         mock_loop = MagicMock()
         with patch("backend.shared.helpers.app_message.asyncio.get_running_loop",
@@ -282,10 +237,7 @@ class TestRouteSinks:
         """`_route_sinks` must never call `send_ntfy_alert`/`asyncio.
         to_thread` directly — even for an error-level message, which is
         exactly the case that used to trigger the direct-send call."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _route_sinks
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _route_sinks
 
         with patch("backend.shared.helpers.app_message.asyncio.to_thread",
                    new_callable=AsyncMock) as mock_thread, \
@@ -307,10 +259,7 @@ class TestRouteSinks:
         cause this closes — a CRITICAL `AppMessage` used to look
         "routed" to ERROR_AGENT's condition while that agent's own
         self-alerted gate silently refused to actually send it)."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
 
         with patch.object(logger, "log") as mock_log:
             msg = AppMessage(body="broker auth failed", tags=["system"], level="error", title="Auth Error")
@@ -329,10 +278,7 @@ class TestRouteSinks:
     async def test_route_sinks_logs_tagged_record_on_critical(self):
         """Critical messages are logged at CRITICAL, same tagging
         contract as the error case."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
 
         with patch.object(logger, "log") as mock_log:
             msg = AppMessage(body="system failure", tags=["system"], level="critical", title="Critical")
@@ -354,10 +300,7 @@ class TestRouteSinks:
         of double-firing `ERROR_AGENT`) no longer applies: `self_alerted
         =True` on every such record is what actually prevents that, not
         withholding the tag."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
 
         with patch.object(logger, "log") as mock_log:
             msg = AppMessage(body="api deployed to prod", tags=["deploy", "system"], level="info")
@@ -375,10 +318,7 @@ class TestRouteSinks:
         """`_route_sinks` stays a no-op for generic system info — the
         same gate as before (error/critical level, or a deploy/alert
         tag) applies, just with a different delivery mechanism."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
 
         with patch.object(logger, "log") as mock_log:
             msg = AppMessage(body="background sync tick", tags=["system"], level="info")
@@ -389,10 +329,7 @@ class TestRouteSinks:
     async def test_route_sinks_no_log_for_news(self):
         """`_route_sinks` does not log on news (ephemeral, info-level,
         no deploy/alert tag)."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, _route_sinks, logger
 
         with patch.object(logger, "log") as mock_log:
             msg = AppMessage(body="market news", tags=["news"], level="info")
@@ -410,10 +347,7 @@ class TestMessagesController:
     @pytest.mark.asyncio
     async def test_messages_endpoint_filters_by_tag(self):
         """GET /api/messages?tags=order returns only order-tagged rows."""
-        try:
-            from backend.api.routes.messages import list_messages
-        except ImportError:
-            pytest.skip("messages routes module not yet implemented")
+        from backend.api.routes.messages import list_messages
 
         mock_row = MagicMock()
         mock_row.id = 1
@@ -445,10 +379,7 @@ class TestMessagesController:
     @pytest.mark.asyncio
     async def test_messages_endpoint_filters_by_account(self):
         """GET /api/messages?account=ZG0790 filters by account."""
-        try:
-            from backend.api.routes.messages import list_messages
-        except ImportError:
-            pytest.skip("messages routes module not yet implemented")
+        from backend.api.routes.messages import list_messages
 
         mock_row = MagicMock()
         mock_row.id = 2
@@ -479,10 +410,7 @@ class TestMessagesController:
     @pytest.mark.asyncio
     async def test_messages_endpoint_caps_limit_at_500(self):
         """GET /api/messages limits results to 500 even if limit=9999."""
-        try:
-            from backend.api.routes.messages import list_messages
-        except ImportError:
-            pytest.skip("messages routes module not yet implemented")
+        from backend.api.routes.messages import list_messages
 
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
@@ -502,10 +430,7 @@ class TestMessagesController:
     @pytest.mark.asyncio
     async def test_messages_endpoint_filters_by_since_date(self):
         """GET /api/messages?since=2026-07-20 filters messages after that date."""
-        try:
-            from backend.api.routes.messages import list_messages
-        except ImportError:
-            pytest.skip("messages routes module not yet implemented")
+        from backend.api.routes.messages import list_messages
 
         mock_row = MagicMock()
         mock_row.id = 3
@@ -535,10 +460,7 @@ class TestMessagesController:
     @pytest.mark.asyncio
     async def test_messages_endpoint_returns_ordered_by_date_desc(self):
         """GET /api/messages returns rows ordered by created_at DESC (newest first)."""
-        try:
-            from backend.api.routes.messages import list_messages
-        except ImportError:
-            pytest.skip("messages routes module not yet implemented")
+        from backend.api.routes.messages import list_messages
 
         mock_row1 = MagicMock()
         mock_row1.id = 10
@@ -585,65 +507,41 @@ class TestMessagesController:
 # ============================================================================
 
 class TestLateNightCleanup:
-    """Test post-market message cleanup cronjob."""
+    """Nightly app_messages prune (`post_market._run_late_night_once`).
+
+    Window / idempotency / failure-retry behaviour is covered in
+    test_background_loop_behaviour_extra.py; this checks the SQL contract:
+    only rows with a non-NULL retain_until in the past are deleted, so
+    permanent (critical/error) rows are preserved.
+    """
 
     @pytest.mark.asyncio
-    async def test_late_night_cleanup_deletes_expired_rows(self):
-        """_run_late_night (or similar) deletes app_messages with retain_until < today."""
-        try:
-            from backend.api.background import _run_late_night
-        except ImportError:
-            pytest.skip("_run_late_night not yet implemented")
+    async def test_late_night_cleanup_sql_preserves_permanent_rows(self):
+        from datetime import datetime as _dt
+        from backend.api.background_tasks import post_market
 
-        mock_session = AsyncMock()
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_result = MagicMock()
-        mock_result.rowcount = 5
-        mock_session.execute = AsyncMock(return_value=mock_result)
+        sess = MagicMock()
+        sess.execute = AsyncMock(return_value=MagicMock(rowcount=5))
+        sess.commit = AsyncMock()
 
-        today = date(2026, 7, 26)
-        with patch("backend.api.background.async_session", return_value=mock_session):
-            await _run_late_night(today, {})
+        class _Ctx:
+            async def __aenter__(self_inner):
+                return sess
 
-        mock_session.execute.assert_awaited()
-        mock_session.commit.assert_awaited()
+            async def __aexit__(self_inner, *a):
+                return False
 
-    @pytest.mark.asyncio
-    async def test_late_night_cleanup_preserves_permanent_rows(self):
-        """_run_late_night does not delete messages with retain_until=None."""
-        try:
-            from backend.api.background import _run_late_night
-        except ImportError:
-            pytest.skip("_run_late_night not yet implemented")
+        state: dict = {}
+        with patch.object(post_market, "timestamp_indian", lambda: _dt(2026, 7, 26, 2, 45)), \
+             patch("backend.api.database.async_session", lambda: _Ctx()):
+            await post_market._run_late_night_once(state)
 
-        mock_session = AsyncMock()
-        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-        mock_session.__aexit__ = AsyncMock(return_value=False)
-        mock_result = MagicMock()
-        mock_result.rowcount = 0
-        mock_session.execute = AsyncMock(return_value=mock_result)
-
-        today = date(2026, 7, 26)
-        with patch("backend.api.background.async_session", return_value=mock_session):
-            await _run_late_night(today, {})
-
-        # Should still execute (filter for retain_until IS NOT NULL)
-        mock_session.execute.assert_awaited()
-
-    @pytest.mark.asyncio
-    async def test_late_night_cleanup_swallows_db_errors(self):
-        """_run_late_night does not raise on database errors."""
-        try:
-            from backend.api.background import _run_late_night
-        except ImportError:
-            pytest.skip("_run_late_night not yet implemented")
-
-        with patch("backend.api.background.async_session",
-                   side_effect=Exception("DB error")):
-            today = date(2026, 7, 26)
-            # Should not raise
-            await _run_late_night(today, {})
+        sess.commit.assert_awaited_once()
+        stmt = str(sess.execute.await_args.args[0])
+        params = sess.execute.await_args.args[1]
+        assert "DELETE FROM app_messages" in stmt, stmt
+        assert "retain_until IS NOT NULL" in stmt, "permanent rows (NULL) must be preserved"
+        assert params == {"today": date(2026, 7, 26)}, params
 
 
 # ============================================================================
@@ -655,10 +553,7 @@ class TestAppMessageDataclass:
 
     def test_app_message_minimal_fields(self):
         """AppMessage can be constructed with body, tags, level."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage
 
         msg = AppMessage(body="test", tags=["system"], level="info")
         assert msg.body == "test"
@@ -668,10 +563,7 @@ class TestAppMessageDataclass:
 
     def test_app_message_with_optional_fields(self):
         """AppMessage accepts optional title, account, symbol fields."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage
 
         msg = AppMessage(
             body="error message",
@@ -687,10 +579,7 @@ class TestAppMessageDataclass:
 
     def test_app_message_created_at_timestamp(self):
         """AppMessage auto-generates created_at if not provided."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage
 
         before = datetime.now(timezone.utc)
         msg = AppMessage(body="test", tags=["system"], level="info")
@@ -710,10 +599,7 @@ class TestDispatchLifecycle:
     @pytest.mark.asyncio
     async def test_full_error_message_lifecycle(self):
         """Error message flows: fire → dispatch → DB & ntfy."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, fire, dispatch
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, fire, dispatch
 
         mock_session = AsyncMock()
         mock_session.__aenter__ = AsyncMock(return_value=mock_session)
@@ -743,10 +629,7 @@ class TestDispatchLifecycle:
     @pytest.mark.asyncio
     async def test_ephemeral_news_not_persisted(self):
         """News messages are not persisted to DB, only routed to ntfy if warranted."""
-        try:
-            from backend.shared.helpers.app_message import AppMessage, dispatch
-        except ImportError:
-            pytest.skip("app_message module not yet implemented")
+        from backend.shared.helpers.app_message import AppMessage, dispatch
 
         with patch("backend.shared.helpers.app_message.async_session") as mock_sess:
             msg = AppMessage(body="market news headline", tags=["news"], level="info")
