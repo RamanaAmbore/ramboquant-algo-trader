@@ -24,34 +24,34 @@ import pandas as pd
 # ---------------------------------------------------------------------------
 
 def test_is_exchange_closed_now_delegates_to_exchange_clock():
-    """snapshot_gate.is_exchange_closed_now should delegate to exchange_clock when available.
+    """snapshot_gate.is_exchange_closed_now returns exchange_clock.is_exchange_closed()."""
+    from backend.api.helpers import snapshot_gate
 
-    Currently, snapshot_gate.is_exchange_closed_now uses an inline implementation.
-    This test documents the expected future behavior when exchange_clock is refactored out.
-    """
-    pytest.skip("exchange_clock module not yet available for delegation")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_exchange_open",
-    #            return_value=False) as mock_is_open:
-    #     result = snapshot_gate.is_exchange_closed_now("NSE")
-    #     assert result is True
-    #     mock_is_open.assert_called_once_with("NSE")
+    with patch("backend.api.helpers.exchange_clock.is_exchange_closed",
+               return_value=True) as mock_closed:
+        result = snapshot_gate.is_exchange_closed_now("NSE")
+    assert result is True, f"expected True, got {result}"
+    mock_closed.assert_called_once_with("NSE")
 
 
 def test_is_exchange_closed_now_delegates_when_open():
-    """snapshot_gate.is_exchange_closed_now returns False when exchange is open.
+    """is_exchange_closed_now is False when exchange_clock says the exchange is open."""
+    from backend.api.helpers import snapshot_gate
 
-    This test documents the expected future delegation to exchange_clock.
-    """
-    pytest.skip("exchange_clock module not yet available for delegation")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_exchange_open",
-    #            return_value=True) as mock_is_open:
-    #     result = snapshot_gate.is_exchange_closed_now("MCX")
-    #     assert result is False
-    #     mock_is_open.assert_called_once_with("MCX")
+    with patch("backend.api.helpers.exchange_clock.is_exchange_closed",
+               return_value=False) as mock_closed:
+        result = snapshot_gate.is_exchange_closed_now("MCX")
+    assert result is False, f"expected False, got {result}"
+    mock_closed.assert_called_once_with("MCX")
+
+
+def test_is_exchange_closed_now_fails_open_on_clock_error():
+    """An exchange_clock failure keeps the broker value (treated as open)."""
+    from backend.api.helpers import snapshot_gate
+
+    with patch("backend.api.helpers.exchange_clock.is_exchange_closed",
+               side_effect=RuntimeError("cache broken")):
+        assert snapshot_gate.is_exchange_closed_now("NSE") is False
 
 
 # ---------------------------------------------------------------------------
@@ -59,99 +59,71 @@ def test_is_exchange_closed_now_delegates_when_open():
 # ---------------------------------------------------------------------------
 
 def test_any_segment_open_delegates_to_exchange_clock():
-    """snapshot_gate._any_segment_open should eventually call exchange_clock functions.
+    """snapshot_gate._any_segment_open returns exchange_clock.is_any_segment_open()."""
+    from backend.api.helpers import snapshot_gate
 
-    This test documents the expected future delegation pattern.
-    """
-    pytest.skip("exchange_clock module not yet available for delegation")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_any_segment_open",
-    #            return_value=True) as mock_is_any:
-    #     result = snapshot_gate._any_segment_open(exchanges=None)
-    #     assert result is True
-    #     mock_is_any.assert_called_once()
+    with patch("backend.api.helpers.exchange_clock.is_any_segment_open",
+               return_value=True) as mock_is_any:
+        result = snapshot_gate._any_segment_open(exchanges=None)
+    assert result is True
+    mock_is_any.assert_called_once_with(None)
 
 
 def test_any_segment_open_respects_exchange_filter():
-    """snapshot_gate._any_segment_open respects the exchange filter parameter.
+    """The exchange filter is forwarded to exchange_clock unchanged."""
+    from backend.api.helpers import snapshot_gate
 
-    This test documents the expected behavior and is a stub pending full exchange_clock integration.
-    """
-    pytest.skip("exchange_clock module not yet available for delegation")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_any_segment_open",
-    #            return_value=True) as mock_is_any:
-    #     result = snapshot_gate._any_segment_open(exchanges=["NSE"])
-    #     assert result is True
-    #     mock_is_any.assert_called_once()
-    #     call_args = mock_is_any.call_args
-    #     assert call_args[0][0] == ["NSE"] or call_args[1].get("exchanges") == ["NSE"]
+    with patch("backend.api.helpers.exchange_clock.is_any_segment_open",
+               return_value=True) as mock_is_any:
+        result = snapshot_gate._any_segment_open(exchanges=["NSE"])
+    assert result is True
+    mock_is_any.assert_called_once_with(["NSE"])
+
+
+def test_any_segment_open_fails_closed_on_clock_error():
+    """An exchange_clock exception resolves to closed (snapshot path), never open."""
+    from backend.api.helpers import snapshot_gate
+
+    with patch("backend.api.helpers.exchange_clock.is_any_segment_open",
+               side_effect=RuntimeError("boom")):
+        assert snapshot_gate._any_segment_open() is False
 
 
 # ---------------------------------------------------------------------------
-# Tests: Per-row snapshot LTP overlay
+# Tests: per-exchange row gating (NSE vs MCX) through exchange_clock
 # ---------------------------------------------------------------------------
 
-@pytest.mark.asyncio
-async def test_positions_row_overlay_nse_closed():
-    """When NSE closes, positions rows use snapshot LTP instead of broker LTP.
-
-    This test documents the expected behavior when exchange_clock delegation is complete.
-    """
-    pytest.skip("exchange_clock delegation not yet implemented")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # snapshot_ltp_map = {
-    #     ("ZG0790", "RELIANCE"): 2850.50,
-    # }
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_exchange_open",
-    #            return_value=False):
-    #     with patch("backend.api.helpers.snapshot_gate.latest_snapshot_ltp_map",
-    #                return_value=snapshot_ltp_map):
-    #         is_closed = snapshot_gate.is_exchange_closed_now("NSE")
-    #         assert is_closed is True
+def _open_only(open_exchanges):
+    """is_exchange_closed side_effect: closed unless exchange is in open_exchanges."""
+    return lambda exchange: exchange.upper() not in open_exchanges
 
 
-@pytest.mark.asyncio
-async def test_positions_row_overlay_nse_open():
-    """When NSE is open, positions rows use broker LTP (no overlay needed).
+def test_row_gate_nse_closed():
+    """When NSE is closed the per-row gate reports closed."""
+    from backend.api.helpers import snapshot_gate
 
-    This test documents the expected behavior pending exchange_clock delegation.
-    """
-    pytest.skip("exchange_clock delegation not yet implemented")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_exchange_open",
-    #            return_value=True):
-    #     is_closed = snapshot_gate.is_exchange_closed_now("NSE")
-    #     assert is_closed is False
+    with patch("backend.api.helpers.exchange_clock.is_exchange_closed",
+               side_effect=_open_only(set())):
+        assert snapshot_gate.is_exchange_closed_now("NSE") is True
 
 
-@pytest.mark.asyncio
-async def test_positions_row_overlay_mcx_closed_nse_open():
-    """When MCX is closed but NSE is open, MCX rows use snapshot while NSE rows use live.
+def test_row_gate_nse_open():
+    """When NSE is open the per-row gate reports not closed (broker LTP kept)."""
+    from backend.api.helpers import snapshot_gate
 
-    This test documents the expected behavior pending exchange_clock delegation.
-    """
-    pytest.skip("exchange_clock delegation not yet implemented")
-    # from backend.api.helpers import snapshot_gate
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_exchange_open") as mock_is_open:
-    #     def side_effect(exchange):
-    #         if exchange.upper() in ("NSE", "BSE", "NFO", "BFO", "CDS"):
-    #             return True
-    #         if exchange.upper() == "MCX":
-    #             return False
-    #         return True
-    #
-    #     mock_is_open.side_effect = side_effect
-    #     nse_closed = snapshot_gate.is_exchange_closed_now("NSE")
-    #     assert nse_closed is False
-    #     mcx_closed = snapshot_gate.is_exchange_closed_now("MCX")
-    #     assert mcx_closed is True
+    with patch("backend.api.helpers.exchange_clock.is_exchange_closed",
+               side_effect=_open_only({"NSE"})):
+        assert snapshot_gate.is_exchange_closed_now("NSE") is False
+
+
+def test_row_gate_mcx_closed_nse_open():
+    """MCX closed + NSE open: MCX rows gate to snapshot, NSE rows stay live."""
+    from backend.api.helpers import snapshot_gate
+
+    with patch("backend.api.helpers.exchange_clock.is_exchange_closed",
+               side_effect=_open_only({"NSE", "BSE", "NFO", "BFO", "CDS"})):
+        assert snapshot_gate.is_exchange_closed_now("NSE") is False
+        assert snapshot_gate.is_exchange_closed_now("MCX") is True
 
 
 # ---------------------------------------------------------------------------
@@ -449,65 +421,62 @@ async def test_stale_live_cache_used_on_broker_failure():
 # Gate mapping moved from snapshot_gate._EXCHANGE_TO_GATE → exchange_clock.EXCHANGE_TO_GATE
 # ---------------------------------------------------------------------------
 
+def _fake_schedule_rows():
+    from types import SimpleNamespace as NS
+    return [
+        NS(gate="NSE", exchanges=["NSE", "BSE", "NFO", "BFO", "CDS"]),
+        NS(gate="MCX", exchanges=["MCX"]),
+    ]
+
+
 def test_exchange_to_nse_gate():
-    """NSE, BSE, NFO, BFO, CDS all map to the NSE gate (in exchange_clock)."""
-    try:
-        from backend.api.helpers import exchange_clock
+    """NSE, BSE, NFO, BFO, CDS all resolve to the NSE gate."""
+    from backend.api.helpers import exchange_clock
+
+    with patch.object(exchange_clock, "_CACHE", _fake_schedule_rows()):
         for exchange in ["NSE", "BSE", "NFO", "BFO", "CDS"]:
-            gate = exchange_clock.EXCHANGE_TO_GATE.get(exchange, "NSE")
-            assert gate == "NSE", f"{exchange} should map to NSE gate"
-    except (ImportError, AttributeError):
-        pytest.skip("exchange_clock.EXCHANGE_TO_GATE not yet available")
+            gate = exchange_clock._exchange_to_gate(exchange)
+            assert gate == "NSE", f"{exchange} should map to NSE gate, got {gate}"
 
 
 def test_exchange_to_mcx_gate():
-    """MCX maps to MCX gate (in exchange_clock)."""
-    try:
-        from backend.api.helpers import exchange_clock
-        gate = exchange_clock.EXCHANGE_TO_GATE.get("MCX", "NSE")
-        assert gate == "MCX"
-    except (ImportError, AttributeError):
-        pytest.skip("exchange_clock.EXCHANGE_TO_GATE not yet available")
+    """MCX resolves to the MCX gate."""
+    from backend.api.helpers import exchange_clock
+
+    with patch.object(exchange_clock, "_CACHE", _fake_schedule_rows()):
+        gate = exchange_clock._exchange_to_gate("MCX")
+    assert gate == "MCX", f"expected MCX, got {gate}"
 
 
-def test_unknown_exchange_defaults_to_nse():
-    """Unknown exchanges default to NSE gate (fail-open)."""
-    try:
-        from backend.api.helpers import exchange_clock
-        gate = exchange_clock.EXCHANGE_TO_GATE.get("UNKNOWN_EXCHANGE", "NSE")
-        assert gate == "NSE"
-    except (ImportError, AttributeError):
-        pytest.skip("exchange_clock.EXCHANGE_TO_GATE not yet available")
+def test_unknown_exchange_has_no_gate_and_is_open():
+    """An exchange absent from the schedule has no gate and is fail-open (open)."""
+    from backend.api.helpers import exchange_clock
+
+    with patch.object(exchange_clock, "_CACHE", _fake_schedule_rows()):
+        assert exchange_clock._exchange_to_gate("UNKNOWN_EXCHANGE") is None
+        assert exchange_clock.is_exchange_open("UNKNOWN_EXCHANGE") is True
 
 
 # ---------------------------------------------------------------------------
 # Tests: Positions settlement_cutoff_for delegation
 # ---------------------------------------------------------------------------
 
-@pytest.mark.asyncio
-async def test_positions_uses_exchange_clock_settlement_cutoff():
-    """positions.py _override_stale_close_from_snapshot calls exchange_clock.settlement_cutoff_for."""
-    try:
-        from backend.api.helpers import exchange_clock
-    except ImportError:
-        pytest.skip("exchange_clock not yet available")
+def test_positions_module_uses_exchange_clock_settlement_cutoff():
+    """positions.py reaches exchange_clock.settlement_cutoff_for rather than a hardcoded cutoff."""
+    import inspect
+    from backend.api.helpers import exchange_clock
+    from backend.api.routes import positions as _pos_mod
+    import backend.api.routes as _routes_pkg
+    from pathlib import Path
 
-    from datetime import datetime
-    from zoneinfo import ZoneInfo
-
-    expected_cutoff = datetime(2026, 8, 25, 8, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
-
-    with patch.object(exchange_clock, "settlement_cutoff_for",
-                      return_value=expected_cutoff) as mock_cutoff:
-        # Import positions module and call the function under test
-        try:
-            from backend.api.routes import positions as _pos_mod
-            # The function should call settlement_cutoff_for; we verify the
-            # exchange_clock function was reached rather than hardcoded datetime
-            await mock_cutoff("NSE")
-            mock_cutoff.assert_called_with("NSE")
-        except (ImportError, AttributeError):
-            pytest.skip("positions._override_stale_close_from_snapshot not yet updated")
+    assert inspect.iscoroutinefunction(exchange_clock.settlement_cutoff_for)
+    src = "".join(
+        p.read_text() for p in Path(_routes_pkg.__file__).parent.glob("positions*.py")
+    )
+    assert "settlement_cutoff_for" in src, (
+        "positions modules must resolve the settlement cutoff via exchange_clock"
+    )
+    assert hasattr(_pos_mod, "_override_stale_close_from_snapshot")
 
 
 if __name__ == "__main__":
