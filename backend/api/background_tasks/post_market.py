@@ -17,6 +17,7 @@ from backend.api.background_tasks.broker_fetch import (
 )
 from backend.api.background_tasks._common import _run, logger
 from backend.api.helpers.post_market_markers import CLOSE_KEY, NAV_KEY, close_window, mark_done, marker_is
+from backend.shared.helpers import market_times as _mt
 
 
 # Tracks the last date _task_expiry_check successfully ran its engine pass.
@@ -730,13 +731,13 @@ def _nav_resolve_clamped_target(mcx_rows: list, non_mcx_rows: list) -> dtime:
 
     target = _effective_snapshot_time(mcx_rows[0]) if mcx_rows else None
     if target is not None and mcx_rows and _effective_snapshot_day_offset(mcx_rows[0]) == 1:
-        return dtime(23, 59)  # same-day clamp
+        return _mt.DAY_END  # same-day clamp
     if target is not None:
         return target
 
     target = _effective_snapshot_time(non_mcx_rows[0]) if non_mcx_rows else None
     if target is not None and non_mcx_rows and _effective_snapshot_day_offset(non_mcx_rows[0]) == 1:
-        return dtime(23, 59)  # defensive — NON-MCX never wraps today, kept for symmetry
+        return _mt.DAY_END  # defensive — NON-MCX never wraps today, kept for symmetry
     if target is not None:
         return target
 
@@ -825,7 +826,7 @@ async def _run_nav_compute_once(state: dict) -> None:
     # force-write guarantee still fires SOME time today rather than
     # never (the skip-and-retry protection window is simply shorter on
     # such a day — unavoidable given "must resolve before midnight").
-    _cutoff = _cutoff_dt.time() if _cutoff_dt.date() == today else dtime(23, 59)
+    _cutoff = _cutoff_dt.time() if _cutoff_dt.date() == today else _mt.DAY_END
     force_write = now.time() >= _cutoff
     try:
         # 2026-09-28 audit fix — write_nav_snapshot() computes
@@ -1009,7 +1010,7 @@ async def _run_strategy_snapshot_once(state: dict) -> None:
     today = now.date()
     if state.get("strategy_done") == today:
         return
-    if now.time() < dtime(15, 45):
+    if now.time() < _mt.nse_snapshot_time():
         return
     state["strategy_done"] = today
     try:

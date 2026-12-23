@@ -7,6 +7,7 @@ from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day
 from backend.api.background_tasks._common import logger
+from backend.shared.helpers import market_times as _mt
 
 
 # ---------------------------------------------------------------------------
@@ -48,14 +49,14 @@ def _get_segments() -> list[dict]:
     return [
         {
             'name':             'NON-MCX',
-            'hours_start':      dtime(8, 0),
-            'hours_end':        dtime(15, 30),
+            'hours_start':      _mt.SESSION_RESET,
+            'hours_end':        _mt.NSE_CLOSE,
             'holiday_exchange': 'NSE',
             'exchanges':        {'NSE', 'BSE', 'NFO', 'BFO', 'CDS'},
         },
         {
             'name':             'MCX',
-            'hours_start':      dtime(8, 0),
+            'hours_start':      _mt.SESSION_RESET,
             'hours_end':        mcx_close_time(),
             'holiday_exchange': 'MCX',
             'exchanges':        {'MCX'},

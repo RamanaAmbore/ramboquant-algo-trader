@@ -38,6 +38,7 @@ from backend.api.algo.order_hold import (
     HoldCategory, _resolve_hold_auto_release_at, EXPIRY_REJECTION_HOLD_RELEASE_POLICY,
 )
 from backend.api.algo.order_hold_gate import expiry_close_held, record_held_order
+from backend.shared.helpers import market_times as _mt
 
 logger = get_logger(__name__)
 
@@ -465,7 +466,7 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
     if today is None:
         today = timestamp_indian().date()
     segments = config.get("market_segments", {})
-    equity_close = dtime(15, 30)
+    equity_close = _mt.NSE_CLOSE
     from backend.shared.helpers.date_time_utils import mcx_close_time
     mcx_close    = mcx_close_time(today)
     for name, seg in segments.items():
@@ -473,7 +474,7 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
         end_str = (
             resolved_sessions[-1].get("end")
             if resolved_sessions
-            else seg.get("hours_end", "15:30")
+            else seg.get("hours_end", _mt.NSE_CLOSE_STR)
         )
         h, m = map(int, end_str.split(":"))
         if name == "equity":

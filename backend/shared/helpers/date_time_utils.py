@@ -4,6 +4,7 @@ from zoneinfo import ZoneInfo
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import segment_for_exchange as _registry_segment_for_exchange
+from backend.shared.helpers import market_times as _mt
 
 logger = get_logger(__name__)
 
@@ -179,7 +180,7 @@ def _widest_market_window(d=None) -> tuple:
     09:15 and MCX opens 09:00, and MCX closes at its DST-resolved close
     (`mcx_close_time`). Outside it NO exchange can be trading, so probes
     are skipped. Used as a probe-suppression guard in is_trading_day."""
-    return (dtime(9, 0), mcx_close_time(d))
+    return (_mt.MCX_OPEN, mcx_close_time(d))
 
 
 def _calendar_says_closed(d, holiday_set: set | None) -> bool:
@@ -467,16 +468,16 @@ def _parse_session_windows(
     windows: list[tuple[dtime, dtime]] = []
     for s in sessions:
         try:
-            sh, sm = (int(x) for x in str(s.get("start", "09:15")).split(":", 1))
-            eh, em = (int(x) for x in str(s.get("end",   "15:30")).split(":", 1))
+            sh, sm = (int(x) for x in str(s.get("start", _mt.NSE_OPEN_STR)).split(":", 1))
+            eh, em = (int(x) for x in str(s.get("end",   _mt.NSE_CLOSE_STR)).split(":", 1))
             windows.append((dtime(sh, sm), dtime(eh, em)))
         except Exception:
             continue
     return windows if windows else [(market_start, market_end)]
 
 
-def is_market_open(now, holiday_set: set, market_start: dtime = dtime(9, 15),
-                   market_end: dtime = dtime(15, 30),
+def is_market_open(now, holiday_set: set, market_start: dtime = _mt.NSE_OPEN,
+                   market_end: dtime = _mt.NSE_CLOSE,
                    exchange: str | None = None,
                    *,
                    sessions: list | None = None,
@@ -549,7 +550,7 @@ def is_market_open(now, holiday_set: set, market_start: dtime = dtime(9, 15),
     #    holiday read "open" at 17:05 purely because it also happened to be
     #    in `holiday_set` AND past 17:00, independent of the weekend itself.
     if today in holiday_set:
-        if evening_open_on_holidays and t >= dtime(17, 0) and today.weekday() < 5:
+        if evening_open_on_holidays and t >= _mt.MCX_EVENING_OPEN and today.weekday() < 5:
             # Also require the clock to be in a published session window.
             return in_window
         return False
@@ -579,8 +580,8 @@ def _segment_is_open(seg_cfg: dict, now) -> bool:
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
     evening  = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
     exch     = (seg_cfg or {}).get("holiday_exchange", "NSE")
-    h_s, m_s = map(int, (seg_cfg or {}).get("hours_start", "09:15").split(":"))
-    h_e, m_e = map(int, (seg_cfg or {}).get("hours_end",   "15:30").split(":"))
+    h_s, m_s = map(int, (seg_cfg or {}).get("hours_start", _mt.NSE_OPEN_STR).split(":"))
+    h_e, m_e = map(int, (seg_cfg or {}).get("hours_end",   _mt.NSE_CLOSE_STR).split(":"))
     seg_start = dtime(h_s, m_s)
     seg_end   = dtime(h_e, m_e)
     try:

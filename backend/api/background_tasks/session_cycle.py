@@ -13,6 +13,7 @@ from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_
 from backend.shared.helpers.utils import config
 from backend.api.background_tasks.broker_fetch import _fetch_settlement_closes
 from backend.api.background_tasks._common import _run, logger
+from backend.shared.helpers import market_times as _mt
 
 
 # Per-gate daily dedup sentinel for _snapshot_probe_nse_mcx.
@@ -482,7 +483,7 @@ async def _pcf_eod_already_fired_today(today: date) -> bool:
 
 async def _sg_recover_close_reset(now: datetime, now_t: dtime) -> None:
     """a. CloseReset: prev_close new-session transition at ≥ 08:00 IST."""
-    if now_t < dtime(8, 0):
+    if now_t < _mt.SESSION_RESET:
         return
     today = now.date()
     if await _pcf_marker_date() == today:
@@ -638,7 +639,7 @@ async def _sg_recover_ticker_connect(now_t: dtime, today: date) -> None:
     `_ds_tick_ticker_restart()` already use, so this backstop never
     disagrees with either of them about when the connect window ends.
     """
-    if not (dtime(8, 0) <= now_t < _ticker_window_end(today)):
+    if not (_mt.SESSION_RESET <= now_t < _ticker_window_end(today)):
         return
     if _ticker_restart_done_global == today:
         return
@@ -1330,7 +1331,7 @@ def get_ticker_calendar_status(now: "datetime | None" = None) -> dict:
     st = _TICKER_CALENDAR_STATE
     same_day = st.get("date") == now.date()
     window_end = _ticker_window_end(now.date())
-    if not (dtime(8, 0) <= now.time() < window_end):
+    if not (_mt.SESSION_RESET <= now.time() < window_end):
         # Prefer the more specific calendar reason when today's own state
         # already explains it (e.g. a genuine holiday) — the generic
         # clock-window text is only the fallback, for the common case
@@ -1603,7 +1604,7 @@ async def _ds_tick_ticker_restart(now: datetime, today: date) -> None:
     global _ticker_restart_done_global
     if _ticker_restart_done_global == today:
         return
-    if not (dtime(8, 0) <= now.time() < _ticker_window_end(today)):
+    if not (_mt.SESSION_RESET <= now.time() < _ticker_window_end(today)):
         return
     if await _ticker_calendar_decide_and_act(
         today, _snapshot_restart_ticker, label="08:00-23:30 tick", throttle=True,
@@ -1714,7 +1715,7 @@ async def _ds_tick_draft_sweep(now: datetime, today: date, done_ref: list) -> No
     literal process name, not a fake-agent lookup — this scheduled
     sweep has no known trigger.
     """
-    if now.time() < dtime(8, 0) or done_ref[0] == today:
+    if now.time() < _mt.SESSION_RESET or done_ref[0] == today:
         return
     if not await _draft_sweep_is_trading_day(today):
         return
@@ -1783,11 +1784,11 @@ def _market_status_window_end() -> "dtime":
         for seg_cfg in segments.values():
             sessions = (seg_cfg or {}).get("sessions") or []
             for sess in sessions:
-                hh, mm = (int(x) for x in str(sess.get("start", "09:15")).split(":", 1))
+                hh, mm = (int(x) for x in str(sess.get("start", _mt.NSE_OPEN_STR)).split(":", 1))
                 starts.append(dtime(hh, mm))
-        return min(starts) if starts else dtime(9, 0)
+        return min(starts) if starts else _mt.MCX_OPEN
     except Exception:
-        return dtime(9, 0)
+        return _mt.MCX_OPEN
 
 
 async def _market_status_agent_is_active() -> bool:
@@ -1863,7 +1864,7 @@ async def _ds_tick_market_status_report(now: datetime, today: date, done_ref: li
     itself; `send_ntfy_alert` in particular has no idle-suppression of
     its own, unlike `_send_telegram`).
     """
-    if now.time() < dtime(5, 35) or now.time() >= _market_status_window_end():
+    if now.time() < _mt.market_status_report_start() or now.time() >= _market_status_window_end():
         return
     if done_ref[0] == today:
         return

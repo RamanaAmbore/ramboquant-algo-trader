@@ -86,6 +86,7 @@ from backend.api.routes.watchlist import WatchlistController
 from backend.api.routes.symbols import SymbolsController
 from backend.api.routes.ws import performance_ws_handler
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers import market_times as _mt
 
 logger = get_logger(__name__)
 
@@ -415,7 +416,7 @@ async def _start_kite_ticker() -> None:
         # this connect itself lands inside the normal [08:00, 23:30)
         # window; an earlier connect still marks `connected=True` (so the
         # watchdog runs real checks in the interim) without blocking it.
-        _cal_seed_sentinel = _cal_now.time() >= _dtime(8, 0)
+        _cal_seed_sentinel = _cal_now.time() >= _mt.SESSION_RESET
 
         if _os.environ.get("RAMBOQ_USE_CONN_SERVICE", "").strip().lower() in (
             "1", "true", "yes", "on",

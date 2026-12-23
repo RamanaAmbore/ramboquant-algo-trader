@@ -21,9 +21,10 @@ pnl_sync.py, which is at its file-size cap).
 """
 import asyncio
 from datetime import date, time as dtime
+from backend.shared.helpers import market_times as _mt
 
 PNL_SYNC_RESUME_DEADLINE = dtime(22, 0)
-PNL_SYNC_GATE_EARLIEST = dtime(8, 0)
+PNL_SYNC_GATE_EARLIEST = _mt.SESSION_RESET
 PNL_SYNC_GATE_FALLBACK = dtime(12, 0)
 PNL_SYNC_GATE_POLL_S = 60
 

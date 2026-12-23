@@ -148,6 +148,7 @@ from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers import market_times as _mt
 
 logger = get_logger(__name__)
 
@@ -395,7 +396,7 @@ async def _tr_resolve_probe_date(now_ist: datetime) -> date:
     from backend.api.routes.brokers import _last_completed_trading_session_date
 
     probe_date = await _last_completed_trading_session_date(now_ist)
-    if now_ist.time() >= dtime(8, 0) and probe_date == now_ist.date():
+    if now_ist.time() >= _mt.SESSION_RESET and probe_date == now_ist.date():
         # Resolved to TODAY's in-progress session -- step back one more
         # real trading day, reusing the SAME holiday-aware floor-walk
         # (never a bare `timedelta(days=1)` plus weekday arithmetic,
