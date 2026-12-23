@@ -16,20 +16,24 @@
  */
 
 import { test, expect } from '@playwright/test';
+// @ts-ignore - plain JS fixtures
 import { loginAsAdmin } from './fixtures/auth.js';
+// @ts-ignore
+import { mockChartApis } from './fixtures/chartMocks.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const CHART_URL = `${BASE}/charts?symbol=${encodeURIComponent('NIFTY 50')}`;
+const CHART_URL = `/charts?symbol=${encodeURIComponent('NIFTY 50')}`;
 
 test.describe('chart range selector + 3M loading + indicator multi-select', () => {
   test.beforeEach(async ({ page }) => {
-    // Pre-authenticate so we can access /charts
+    // Pre-authenticate so we can access /charts; bars come from a fixture
+    // (no live /api/options/historical).
     await loginAsAdmin(page);
+    await mockChartApis(page);
   });
 
   // ── Test 1: Range selector default and persistence ──────────────────────
 
-  test('range selector default is 1M, persists after attempting 3M change', async ({ page }) => {
+  test('range selector default is 1M, selecting 3M sticks', async ({ page }) => {
     test.setTimeout(60_000);
 
     // Navigate to /charts with NIFTY 50 as the default symbol
@@ -60,28 +64,17 @@ test.describe('chart range selector + 3M loading + indicator multi-select', () =
 
     // Perform a click action on the 3M button
     // The critical test is that clicking 3M doesn't crash the page and is a valid interaction
-    const clickPromise = btn3M.click().catch(() => {});
-    await Promise.race([
-      clickPromise,
-      new Promise(r => setTimeout(r, 2000)),
-    ]);
+    await btn3M.click();
 
     // Verify the page is still responsive after the click attempt
     await expect(rangeGroup).toBeVisible({ timeout: 5_000 });
 
-    // Store the initial 1M active state to verify it persists
-    const btn1MClassesAfterClick = await btn1M.getAttribute('class');
-
-    // Wait 500ms as per the spec requirement to verify persistence
-    await page.waitForTimeout(500);
-
-    // After 500ms, the 1M button should still be active (state hasn't reverted)
-    // This is the critical test: range state persists and doesn't flicker/race
-    const btn1MClassesAfterWait = await btn1M.getAttribute('class');
-    expect(btn1MClassesAfterWait).toMatch(/active/);
-
-    // Both states before click and after 500ms wait should match (stable)
-    expect(btn1MClassesAfterClick).toBe(btn1MClassesAfterWait);
+    // The 3M click selects 3M (auto-retrying, no fixed wait); the selection must
+    // stay put once the fixture series has rendered (no flicker back to 1M).
+    await expect(btn3M).toHaveClass(/active/, { timeout: 5_000 });
+    await expect(btn1M).not.toHaveClass(/active/);
+    await expect(yAxisLabels.first()).toBeVisible({ timeout: 10_000 });
+    await expect(btn3M).toHaveClass(/active/);
   });
 
   // ── Test 2: 3M chart loads with retry ───────────────────────────────────
