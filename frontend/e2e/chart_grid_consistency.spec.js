@@ -138,8 +138,23 @@ test('chart grid consistency: NavTab SVG has .chart-grid-line elements', async (
   // The fixture carries 20 NAV rows, so the chart must render.
   const navSvg = page.locator('.nav-tab-wrap svg.nav-svg');
   await expect(navSvg.first()).toBeVisible({ timeout: TIMEOUT });
+  expect(await navSvg.count(), 'NavTab: mocked NAV history must render the curve').toBeGreaterThan(0);
 
   await assertSvgHasGridLines(navSvg.first(), 'NavTab');
+
+  // Containment + tap reachability (360px phone regression): the curve
+  // stays inside its card and the card's tab strip is not covered by it.
+  const geo = await page.evaluate(() => {
+    const svg = document.querySelector('.nav-tab-wrap svg.nav-svg').getBoundingClientRect();
+    const card = document.querySelector('.row1-col-chart').getBoundingClientRect();
+    const tab = document.querySelector('.cap-eq-tabbed button.algo-tab, .cap-eq-tabbed button');
+    tab.scrollIntoView({ block: 'center' });
+    const q = tab.getBoundingClientRect();
+    const hit = document.elementFromPoint(q.x + q.width / 2, q.y + q.height / 2);
+    return { svgBottom: svg.bottom, cardBottom: card.bottom, tabHit: tab === hit || tab.contains(hit) };
+  });
+  expect(geo.svgBottom, 'NavTab: .nav-svg overflows its card').toBeLessThanOrEqual(geo.cardBottom + 1);
+  expect(geo.tabHit, 'Portfolio tab must be the tap target').toBe(true);
 });
 
 // ── 3. Dashboard Intraday SVG (.eq-svg) ──────────────────────────────────────
