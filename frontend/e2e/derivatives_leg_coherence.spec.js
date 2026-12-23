@@ -199,12 +199,11 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     // Force a fresh SSE connection so the mocked route is re-fetched with
     // the newly-armed tick (EventSource auto-reconnects on the backoff
     // timer after the first, heartbeat-only connection closes).
-    await page.waitForTimeout(3_500);
     const ltpCell = row.locator('.leg-ltp');
-    await expect(ltpCell).toHaveText('212.50', { timeout: 10_000 });
+    await expect(ltpCell).toHaveText('212.50', { timeout: 20_000 });
 
-    for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
+    // The page's /ws/performance socket must be connected before an event is injected.
+    await expect.poll(() => wsRoute !== null, { timeout: 10_000, message: 'WebSocket to /ws/performance connected' }).toBe(true);
 
     // The position closes — real row, not provisional, so this exercises
     // the poll-cadence path directly. Driven via the SAME
@@ -228,7 +227,8 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     // Arm a NEW, different tick for the same symbol — if the ghost-leg
     // bug were present, the LTP cell would pick this up.
     state.tickLtp = 999.99;
-    await page.waitForTimeout(4_000); // give the SSE reconnect a window to deliver it
+    // Wait for the SSE reconnect that would deliver it (the armed tick is served on the next request).
+    await page.waitForRequest((r) => r.url().includes('/api/quotes/stream'), { timeout: 20_000 });
 
     await expect(ltpCell).toHaveText(frozenText ?? '', { timeout: 2_000 });
     await expect(ltpCell).not.toHaveText('999.99');
@@ -259,8 +259,7 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     const legsGrid = page.locator('.cand-grid');
     await expect(legsGrid).toBeVisible({ timeout: 15_000 });
 
-    for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
+    await expect.poll(() => wsRoute !== null, { timeout: 10_000, message: 'WebSocket to /ws/performance connected' }).toBe(true);
 
     wsRoute.send(JSON.stringify({
       event: 'position_filled', account: ACCOUNT, exchange: 'NFO',
@@ -280,11 +279,10 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
 
     // Arm and deliver a real tick for the symbol.
     state.tickLtp = 225.0;
-    await page.waitForTimeout(4_000);
 
     // Once the first tick lands, the row is still provisional (~) but no
     // longer pending — the PNL cell now shows a real computed value.
-    await expect(pnlCell).not.toHaveText('—', { timeout: 10_000 });
+    await expect(pnlCell).not.toHaveText('—', { timeout: 20_000 });
     // ...and it is the GENUINE value: (225 tick − 210 fill) × 50 = 750 — not the seeded proxy 0.
     await expect(pnlCell).toHaveText(/^750(\.00)?$/);
   });

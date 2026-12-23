@@ -34,7 +34,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 /** Read visible rows from a bucket grid. Returns { count, sample }. */
 async function readRows(page, bucketClass, n = 20) {
@@ -110,16 +109,9 @@ async function mockMovers(page) {
 }
 
 async function signIn(page) {
-  for (const creds of [
-    { user: process.env.PLAYWRIGHT_USER || 'ambore', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-    { user: 'rambo', pass: process.env.PLAYWRIGHT_PASS || 'admin1234' },
-  ]) {
-    try {
-      await loginAsAdmin(page, creds);
-      return creds.user;
-    } catch (_) { /* try next */ }
-  }
-  throw new Error('Could not sign in with any known credentials');
+  // Cached-token fast path; the API is mocked per test (no live credential probing).
+  await loginAsAdmin(page);
+  return process.env.PLAYWRIGHT_USER || 'rambo';
 }
 
 test.describe('Pulse: Losers grid row count regression', () => {
@@ -133,7 +125,7 @@ test.describe('Pulse: Losers grid row count regression', () => {
     // Wire mock BEFORE navigation so the initial fetch hits it.
     await mockMovers(page);
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for the Losers section to mount.
     await expect(page.locator('.mp-bucket-losers').first())
@@ -176,7 +168,7 @@ test.describe('Pulse: Losers grid row count regression', () => {
 
     await mockMovers(page);
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('.mp-bucket-losers').first())
       .toBeVisible({ timeout: 30_000 });
@@ -228,7 +220,7 @@ test.describe('Pulse: Losers grid row count regression', () => {
       });
     });
 
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     await expect(
       page.locator('.mp-bucket-losers .ag-center-cols-container .ag-row').first()
