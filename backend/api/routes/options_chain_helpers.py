@@ -16,6 +16,21 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger("backend.api.routes.options")
 
+def _primary_chain_exchange(exchanges) -> str:
+    """Root's primary exchange among `exchanges`: lowest registry priority rank
+    (MCX over NCO), via `exchange_priority_rank`. "" when none is a known
+    exchange (rows without exchange data are then never filtered)."""
+    from backend.shared.exchanges import exchange_priority_rank, EXCHANGE_PRIORITY
+    known = [e for e in set(exchanges) if e and e.upper() in EXCHANGE_PRIORITY]
+    return min(known, key=exchange_priority_rank, default="")
+
+
+def _option_exchange(inst) -> str:
+    """Normalised exchange of an instrument row ("" when absent/non-string)."""
+    e = getattr(inst, "e", "")
+    return e.upper().strip() if isinstance(e, str) else ""
+
+
 def _chain_quotes_build_sym_map(
     inst_resp, und: str, exp: str
 ) -> tuple[dict[float, dict[str, dict]], list[str]]:
@@ -31,12 +46,15 @@ def _chain_quotes_build_sym_map(
     today_iso = date.today().isoformat()
     sym_by_strike: dict[float, dict[str, dict]] = {}
     expiry_set: set[str] = set()
-    for inst in inst_resp.items:
-        # Key by tradingsymbol prefix (strip digits onward) — mirrors frontend rootOf derivation.
-        inst_root = _re.sub(r'\d.*', '', inst.s)
-        if inst_root != und:
-            continue
-        if inst.t not in ("CE", "PE"):
+    # One exchange per root (PR #20 follow-up): NCO shares MCX tradingsymbols
+    # and expiries; mixing them lets a dead NCO strike overwrite an MCX one.
+    root_opts = [
+        i for i in inst_resp.items
+        if i.t in ("CE", "PE") and _re.sub(r'\d.*', '', i.s) == und
+    ]
+    primary = _primary_chain_exchange(_option_exchange(i) for i in root_opts)
+    for inst in root_opts:
+        if primary and _option_exchange(inst) not in ("", primary):
             continue
         if inst.x and inst.x >= today_iso:
             expiry_set.add(inst.x)

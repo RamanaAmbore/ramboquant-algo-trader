@@ -814,7 +814,8 @@ async def _chain_snapshot_instruments(
     download on the hot path.
     """
     from backend.api.cache import peek
-    inst_resp = peek("instruments")
+    # NFO+MCX-only subset when warm (no NCO/BCD rows); full cache otherwise.
+    inst_resp = peek("instruments_chain") or peek("instruments")
     if inst_resp is None:
         logger.warning("chain-snapshot: instruments cache cold — returning 503")
         raise HTTPException(
@@ -822,13 +823,21 @@ async def _chain_snapshot_instruments(
             detail="instruments cache warming — retry in a few seconds",
         )
 
+    from backend.api.routes.options_chain_helpers import (
+        _option_exchange, _primary_chain_exchange,
+    )
     sym_by_strike: dict[float, dict[str, str]] = {}
-    for inst in inst_resp.items:
-        if (inst.u or "").upper() != und:
+    # One exchange per root (PR #20 follow-up): never let NCO rows that share
+    # an MCX root and expiry supply strikes.
+    root_opts = [
+        i for i in inst_resp.items
+        if (i.u or "").upper() == und and i.t in ("CE", "PE")
+    ]
+    primary = _primary_chain_exchange(_option_exchange(i) for i in root_opts)
+    for inst in root_opts:
+        if primary and _option_exchange(inst) not in ("", primary):
             continue
         if inst.x != exp:
-            continue
-        if inst.t not in ("CE", "PE"):
             continue
         if inst.k is None:
             continue
