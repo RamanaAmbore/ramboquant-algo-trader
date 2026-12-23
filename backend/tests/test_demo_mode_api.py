@@ -217,32 +217,6 @@ async def test_demo_rename_watchlist_blocked(async_client):
     )
 
 
-# =============================================================================
-# Group 3: Authenticated requests work normally (read endpoints return real data)
-# =============================================================================
-
-
-@pytest.mark.asyncio
-async def test_authenticated_watchlist_list(async_client):
-    """
-    GET /api/watchlist/ WITH a valid JWT returns 200 (not 401).
-    The important behavior: authenticated requests don't trigger the demo
-    path (request.state.is_demo is False), so they go through normal DB queries
-    instead of the demo fixture path.
-
-    This test verifies that auth_or_demo_guard delegates to jwt_guard for
-    authenticated requests and sets is_demo=False, allowing the normal
-    authenticated flow.
-    """
-    # We test this via the unit test for auth_or_demo_guard behavior instead,
-    # since setting up a full DB user is complex. The key integration point is
-    # tested in: test_auth_or_demo_guard_calls_jwt_guard_for_authenticated
-    # which verifies the guard delegates properly.
-    pytest.skip(
-        "Tested via test_auth_or_demo_guard_calls_jwt_guard_for_authenticated "
-        "which verifies jwt_guard is called and is_demo=False is set for auth requests. "
-        "Full DB setup not needed to verify this behavior."
-    )
 
 
 # =============================================================================

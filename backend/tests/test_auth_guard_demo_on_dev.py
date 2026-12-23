@@ -94,16 +94,3 @@ async def test_auth_or_demo_guard_no_branch_check():
         assert connection.state.is_demo is True
 
 
-@pytest.mark.asyncio
-async def test_watchlist_endpoint_demo_on_dev():
-    """
-    Integration test: GET /api/watchlist/ with anonymous session on dev branch
-    should return 200 with demo watchlist (not 401).
-
-    This tests the actual watchlist route with the fixed auth_or_demo_guard.
-    """
-    from backend.tests.conftest import app as app_fixture
-
-    # We need to use the async_client fixture from conftest
-    # This is tested via the async_client in a full pytest session
-    pytest.skip("Requires async_client fixture; run via pytest integration")
