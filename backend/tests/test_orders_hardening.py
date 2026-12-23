@@ -57,15 +57,7 @@ class TestBrokerOrderIdSeedRace:
         Inspect the ticket_order_handler source to ensure the call pattern is
         `await _ticket_seed_broker_order_id(...)` not `asyncio.create_task(...)`.
         """
-        try:
-            from backend.api.routes.orders_place import ticket_order_handler
-        except ImportError:
-            # If ticket_order_handler is in orders.py, try there
-            try:
-                from backend.api.routes.orders import ticket_order_handler
-            except ImportError:
-                pytest.skip("ticket_order_handler not found in expected modules")
-                return
+        from backend.api.routes.orders_place import ticket_order_handler
 
         source = inspect.getsource(ticket_order_handler)
         tree = ast.parse(source)

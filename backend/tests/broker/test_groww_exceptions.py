@@ -57,22 +57,13 @@ def _reset_entitlement(account: str | None = None) -> None:
 # Import the SDK exception classes (skip if not installed)
 # ---------------------------------------------------------------------------
 
-try:
-    from growwapi.groww.exceptions import (
-        GrowwAPIAuthenticationException,
-        GrowwAPIAuthorisationException,
-        GrowwAPIBadRequestException,
-        GrowwAPINotFoundException,
-        GrowwAPIRateLimitException,
-        GrowwAPITimeoutException,
-    )
-    _SDK_AVAILABLE = True
-except ImportError:
-    _SDK_AVAILABLE = False
-
-pytestmark = pytest.mark.skipif(
-    not _SDK_AVAILABLE,
-    reason="growwapi SDK not installed",
+from growwapi.groww.exceptions import (
+    GrowwAPIAuthenticationException,
+    GrowwAPIAuthorisationException,
+    GrowwAPIBadRequestException,
+    GrowwAPINotFoundException,
+    GrowwAPIRateLimitException,
+    GrowwAPITimeoutException,
 )
 
 

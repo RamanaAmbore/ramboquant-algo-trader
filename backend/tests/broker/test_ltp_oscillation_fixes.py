@@ -486,8 +486,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_holdings_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_holdings_local"
 
         lkg_frame = pd.DataFrame([{
             "tradingsymbol": "RELIANCE",
@@ -520,8 +519,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_holdings_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_holdings_local"
 
         broker = MagicMock()
 
@@ -546,8 +544,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_positions_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_positions_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_positions_local"
 
         lkg_frame = pd.DataFrame([{
             "tradingsymbol": "NIFTY26AUG25000CE",
@@ -579,8 +576,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_positions_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_positions_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_positions_local"
 
         broker = MagicMock()
 
@@ -605,8 +601,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_margins_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_margins_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_margins_local"
 
         lkg_frame = pd.DataFrame([{
             "net": 50000.0,
@@ -635,8 +630,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_margins_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_margins_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_margins_local"
 
         broker = MagicMock()
 
@@ -663,8 +657,7 @@ class TestDhanIntervalSkipLkgFallback:
         from backend.brokers import broker_apis
 
         inner = _inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute on _fetch_holdings_local")
+        assert inner is not None, "No __wrapped__ attribute on _fetch_holdings_local"
 
         lkg_with_circuit_open = pd.DataFrame([{"tradingsymbol": "INFY", "quantity": 5}])
         lkg_with_circuit_open.attrs["stale"] = True

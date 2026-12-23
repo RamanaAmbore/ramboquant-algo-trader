@@ -2238,8 +2238,7 @@ class TestFetchMarginsIntervalSkipped:
     def test_interval_skipped_returns_empty_with_attr(self):
         """When Dhan interval not due, returns empty df with interval_skipped attr."""
         inner = _get_inner(broker_apis._fetch_margins_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=False):
             with patch("backend.brokers.broker_apis._is_dhan_interval_due", return_value=False):
@@ -2255,8 +2254,7 @@ class TestFetchMarginsIntervalSkipped:
     def test_no_broker_no_kite_returns_empty(self):
         """When both broker and kite are None, returns empty DataFrame."""
         inner = _get_inner(broker_apis._fetch_margins_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=False):
             with patch("backend.brokers.broker_apis._is_dhan_interval_due", return_value=True):
@@ -2339,8 +2337,7 @@ class TestFetchHoldingsLocalDirect:
     def test_broker_holdings_none_records_failure(self):
         """When broker.holdings() returns None, fetch_failed attr is set."""
         inner = _get_inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute")
+        assert inner is not None, "No __wrapped__ attribute"
 
         mock_broker = MagicMock()
         mock_broker.holdings.return_value = None
@@ -2359,8 +2356,7 @@ class TestFetchHoldingsLocalDirect:
     def test_circuit_open_returns_stale_substitute(self):
         """When circuit is open, _fetch_holdings_local returns stale substitute frame."""
         inner = _get_inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute")
+        assert inner is not None, "No __wrapped__ attribute"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=True):
             with patch("backend.brokers.broker_apis._stale_substitute_frame") as mock_stale:
@@ -2377,8 +2373,7 @@ class TestFetchHoldingsLocalDirect:
     def test_interval_skipped_returns_empty_with_attr(self):
         """When interval not due, returns empty df with interval_skipped attr."""
         inner = _get_inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute")
+        assert inner is not None, "No __wrapped__ attribute"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=False):
             with patch("backend.brokers.broker_apis._is_dhan_interval_due", return_value=False):
@@ -2394,8 +2389,7 @@ class TestFetchHoldingsLocalDirect:
     def test_kite_holdings_returns_data(self):
         """When kite.holdings() returns rows, a DataFrame is built."""
         inner = _get_inner(broker_apis._fetch_holdings_local)
-        if inner is None:
-            pytest.skip("No __wrapped__ attribute")
+        assert inner is not None, "No __wrapped__ attribute"
 
         mock_kite = MagicMock()
         mock_kite.holdings.return_value = [
@@ -2427,8 +2421,7 @@ class TestFetchPositionsLocalDirect:
     def test_circuit_open_returns_stale_substitute(self):
         """When circuit is open, returns stale substitute frame."""
         inner = _get_inner(broker_apis._fetch_positions_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=True):
             with patch("backend.brokers.broker_apis._stale_substitute_frame") as mock_stale:
@@ -2444,8 +2437,7 @@ class TestFetchPositionsLocalDirect:
     def test_interval_skipped_returns_empty_with_attr(self):
         """When interval not due, returns empty df with interval_skipped attr."""
         inner = _get_inner(broker_apis._fetch_positions_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=False):
             with patch("backend.brokers.broker_apis._is_dhan_interval_due", return_value=False):
@@ -2461,8 +2453,7 @@ class TestFetchPositionsLocalDirect:
     def test_net_rows_none_records_failure(self):
         """When positions returns None net rows, fetch_failed is set."""
         inner = _get_inner(broker_apis._fetch_positions_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         with patch("backend.brokers.broker_apis._extract_net_rows", return_value=None):
             with patch("backend.brokers.broker_apis._is_circuit_open", return_value=False):
@@ -2479,8 +2470,7 @@ class TestFetchPositionsLocalDirect:
     def test_positions_data_builds_dataframe(self):
         """When positions returns net rows, a DataFrame with account col is built."""
         inner = _get_inner(broker_apis._fetch_positions_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         net_rows = [
             {"tradingsymbol": "CRUDEOIL", "quantity": 1,
@@ -2511,8 +2501,7 @@ class TestFetchMarginsLocalDirect:
     def test_circuit_open_returns_stale_substitute(self):
         """When circuit is open, returns stale substitute frame."""
         inner = _get_inner(broker_apis._fetch_margins_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         with patch("backend.brokers.broker_apis._is_circuit_open", return_value=True):
             with patch("backend.brokers.broker_apis._stale_substitute_frame") as mock_stale:
@@ -2528,8 +2517,7 @@ class TestFetchMarginsLocalDirect:
     def test_broker_margins_builds_dataframe(self):
         """When broker.margins() returns data, a DataFrame with account col is built."""
         inner = _get_inner(broker_apis._fetch_margins_local)
-        if inner is None:
-            pytest.skip("No __wrapped__")
+        assert inner is not None, "No __wrapped__"
 
         margins_data = {
             "net": 50000.0,

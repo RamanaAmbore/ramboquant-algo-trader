@@ -57,19 +57,10 @@ from backend.brokers.errors import (
     BrokerAuthError, BrokerInputError, BrokerNetworkError, BrokerRateLimitError,
 )
 
-try:
-    from growwapi.groww.exceptions import (
-        GrowwAPIAuthenticationException,
-        GrowwAPIBadRequestException,
-        GrowwAPIRateLimitException,
-    )
-    _SDK_AVAILABLE = True
-except ImportError:
-    _SDK_AVAILABLE = False
-
-pytestmark = pytest.mark.skipif(
-    not _SDK_AVAILABLE,
-    reason="growwapi SDK not installed",
+from growwapi.groww.exceptions import (
+    GrowwAPIAuthenticationException,
+    GrowwAPIBadRequestException,
+    GrowwAPIRateLimitException,
 )
 
 

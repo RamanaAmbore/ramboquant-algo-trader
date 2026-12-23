@@ -14,10 +14,7 @@ from unittest.mock import patch, MagicMock, AsyncMock
 import pytest_asyncio
 import pytest
 
-exchange_clock = pytest.importorskip(
-    "backend.api.helpers.exchange_clock",
-    reason="exchange_clock module not yet implemented",
-)
+from backend.api.helpers import exchange_clock
 
 IST = ZoneInfo("Asia/Kolkata")
 

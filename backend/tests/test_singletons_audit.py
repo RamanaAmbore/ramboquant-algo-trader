@@ -178,19 +178,15 @@ def test_service_app_logger_is_module_level():
     # Import without triggering Litestar app init — we only need the attribute.
     # Guard: this module has a module-level `app = create_app()` at the bottom;
     # that requires litestar which is available in the test env.
-    try:
-        import importlib
-        app_mod = importlib.import_module("backend.brokers.service.app")
-        assert hasattr(app_mod, "logger"), (
-            "backend.brokers.service.app must expose a module-level `logger`"
-        )
-        import logging
-        assert isinstance(app_mod.logger, logging.Logger), (
-            "service/app.logger must be a logging.Logger instance"
-        )
-    except ImportError:
-        import pytest
-        pytest.skip("litestar not available in test environment")
+    import importlib
+    app_mod = importlib.import_module("backend.brokers.service.app")
+    assert hasattr(app_mod, "logger"), (
+        "backend.brokers.service.app must expose a module-level `logger`"
+    )
+    import logging
+    assert isinstance(app_mod.logger, logging.Logger), (
+        "service/app.logger must be a logging.Logger instance"
+    )
 
 
 # ---------------------------------------------------------------------------

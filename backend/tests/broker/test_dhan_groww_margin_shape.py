@@ -31,10 +31,7 @@ from backend.api.algo.actions_preflight import (
     _preflight_parse_basket_margin,
 )
 
-try:
-    from growwapi import GrowwAPI
-except ImportError:
-    GrowwAPI = None
+from growwapi import GrowwAPI
 
 
 # ---------------------------------------------------------------------------
@@ -155,8 +152,6 @@ class TestGrowwMarginRealShape:
 
     @pytest.fixture
     def autospec_groww(self):
-        if GrowwAPI is None:
-            pytest.skip("growwapi SDK not installed in this environment")
         return create_autospec(GrowwAPI, instance=True)
 
     def test_basket_order_margins_calls_real_batch_signature(self, groww_broker, autospec_groww):

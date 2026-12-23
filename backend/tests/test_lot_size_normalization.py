@@ -25,17 +25,14 @@ from datetime import date, datetime, timezone
 
 
 # ============================================================================
-# Fixture to get _annotate_lot_size (or skip if not yet renamed)
+# Fixture to get _annotate_lot_size
 # ============================================================================
 
 @pytest.fixture
 def annotate_lot_size():
-    """Get _annotate_lot_size function. Skips if not yet defined."""
-    try:
-        from backend.brokers.broker_apis import _annotate_lot_size
-        return _annotate_lot_size
-    except ImportError:
-        pytest.skip("_annotate_lot_size not yet defined (backend agent pending)")
+    """Get the `_annotate_lot_size` function under test."""
+    from backend.brokers.broker_apis import _annotate_lot_size
+    return _annotate_lot_size
 
 
 # ============================================================================
@@ -512,10 +509,7 @@ class TestPositionsRowsMCXContracts:
 
         The _positions_rows function already handles MCX multiplier scaling correctly,
         computing contract qty = raw_qty × multiplier for the database record."""
-        try:
-            from backend.api.algo.daily_snapshot import _positions_rows
-        except ImportError:
-            pytest.skip("_positions_rows not yet defined")
+        from backend.api.algo.daily_snapshot import _positions_rows
 
         account = "ZG0790"
         target_date = date(2026, 8, 23)
@@ -555,10 +549,7 @@ class TestPositionsRowsMCXContracts:
 
     def test_positions_rows_equity_unchanged(self):
         """_positions_rows processes equity as-is."""
-        try:
-            from backend.api.algo.daily_snapshot import _positions_rows
-        except ImportError:
-            pytest.skip("_positions_rows not yet defined")
+        from backend.api.algo.daily_snapshot import _positions_rows
 
         account = "ZG0790"
         target_date = date(2026, 8, 23)

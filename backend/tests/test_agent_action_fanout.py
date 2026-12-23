@@ -546,7 +546,7 @@ class TestAggregateRowRefFailsClosed:
         """A pandas/numpy scalar (the real shape row.to_dict() produces)
         must be converted to a native Python type, not passed through
         raw (json.dumps would reject a numpy scalar)."""
-        np = pytest.importorskip("numpy")
+        import numpy as np
         params = {"qty": {"$row": "qty"}}
         resolved, err = resolve_row_ref_params(
             params,
