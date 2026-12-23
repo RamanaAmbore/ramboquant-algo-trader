@@ -166,6 +166,20 @@ def _led(oq, lc):
     return _Ledger(oq, _fills(lc, book))
 
 
+def _cells(pred):
+    """(params, ids) of the matrix cells for which pred(oq, lc, ledger) holds."""
+    sel = [(oq, lc) for oq, lc in CELLS if pred(oq, lc, _led(oq, lc))]
+    return sel, [f"oq{oq:+d}-{lc}" for oq, lc in sel]
+
+
+NEW_CELLS = _cells(lambda oq, lc, led: oq == 0)
+OPEN_CELLS = _cells(lambda oq, lc, led: led.qty != 0)
+FLAT_CELLS = _cells(lambda oq, lc, led: led.qty == 0)
+TODAY_LOT_CELLS = _cells(
+    lambda oq, lc, led: led.qty != 0 and pos._model_option_portions(_row(OPT, led))[1] != 0
+)
+
+
 @pytest.mark.parametrize("oq,lc", CELLS, ids=IDS)
 class TestDayAndLifetimeMatrix:
     def test_I1_baseline_diff_day_pnl_equals_fifo_truth(self, oq, lc):
@@ -182,17 +196,19 @@ class TestDayAndLifetimeMatrix:
         got = decomposed_intraday_pnl(led.oq, LTP, PC, led.bq, led.bv, led.sv, led.sq)
         assert got == pytest.approx(led.day, abs=1e-6)
 
-    def test_I3_new_position_lifetime_equals_day(self, oq, lc):
-        if oq != 0:
-            pytest.skip("I3 applies to positions with no overnight qty (cell is a different invariant)")
-        led = _led(oq, lc)
-        assert led.life == pytest.approx(led.day, abs=1e-6)
-        assert pos._model_actual_day_pnl(_row(OPT, led)) == pytest.approx(led.life, abs=1e-6)
-
     def test_overnight_lifetime_minus_baseline_is_day(self, oq, lc):
         led = _led(oq, lc)
         base = led.psp or 0.0
         assert led.life - base == pytest.approx(led.day, abs=1e-6)
+
+
+@pytest.mark.parametrize("oq,lc", NEW_CELLS[0], ids=NEW_CELLS[1])
+class TestNewPositionLifetime:
+    def test_I3_new_position_lifetime_equals_day(self, oq, lc):
+        """I3 applies to positions with no overnight qty."""
+        led = _led(oq, lc)
+        assert led.life == pytest.approx(led.day, abs=1e-6)
+        assert pos._model_actual_day_pnl(_row(OPT, led)) == pytest.approx(led.life, abs=1e-6)
 
 
 @pytest.mark.parametrize("oq,lc", CELLS, ids=IDS)
@@ -201,29 +217,6 @@ class TestModelMatrix:
         led = _led(oq, lc)
         r = _row(FUT, led)
         assert pos._model_price_futures_leg(r) == pytest.approx(led.day, abs=1e-6)
-
-    def test_I5_option_model_uses_correct_baseline_per_lot(self, oq, lc):
-        led = _led(oq, lc)
-        r = _row(OPT, led)
-        price, got = _model(r, _entry_map(led, OPT))
-        if led.qty == 0:
-            pytest.skip("flat: covered by the realised-basis test below")
-        assert got is not None, "an open option with its entry fills must resolve"
-        assert got == pytest.approx(led.day + led.model_correction(), abs=1e-4)
-
-    def test_I5b_flat_option_model_is_realised(self, oq, lc):
-        led = _led(oq, lc)
-        if led.qty != 0:
-            pytest.skip("open leg")
-        r = _row(OPT, led)
-        pos_rows = [r]
-        import asyncio
-        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.shared.helpers.date_time_utils.timestamp_indian",
-                   return_value=datetime(2026, 12, 16, 22, 0, tzinfo=IST)):
-            asyncio.run(pos._enrich_model_day_pnl(pos_rows))
-        assert r.model_day_pnl == pytest.approx(led.realised_day, abs=1e-6)
-        assert r.model_day_pnl_basis == "realised"
 
     def test_I6_equity_has_no_model(self, oq, lc):
         led = _led(oq, lc)
@@ -235,11 +228,35 @@ class TestModelMatrix:
             asyncio.run(pos._enrich_model_day_pnl([r]))
         assert r.model_day_pnl is None
 
+@pytest.mark.parametrize("oq,lc", OPEN_CELLS[0], ids=OPEN_CELLS[1])
+class TestOpenOptionModel:
+    def test_I5_option_model_uses_correct_baseline_per_lot(self, oq, lc):
+        led = _led(oq, lc)
+        r = _row(OPT, led)
+        price, got = _model(r, _entry_map(led, OPT))
+        assert got is not None, "an open option with its entry fills must resolve"
+        assert got == pytest.approx(led.day + led.model_correction(), abs=1e-4)
+
+
+@pytest.mark.parametrize("oq,lc", FLAT_CELLS[0], ids=FLAT_CELLS[1])
+class TestFlatOptionModel:
+    def test_I5b_flat_option_model_is_realised(self, oq, lc):
+        led = _led(oq, lc)
+        r = _row(OPT, led)
+        pos_rows = [r]
+        import asyncio
+        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+             patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+                   return_value=datetime(2026, 12, 16, 22, 0, tzinfo=IST)):
+            asyncio.run(pos._enrich_model_day_pnl(pos_rows))
+        assert r.model_day_pnl == pytest.approx(led.realised_day, abs=1e-6)
+        assert r.model_day_pnl_basis == "realised"
+
+
+@pytest.mark.parametrize("oq,lc", TODAY_LOT_CELLS[0], ids=TODAY_LOT_CELLS[1])
+class TestMissingEntryFillGap:
     def test_I7_missing_entry_fill_for_today_lots_is_a_gap_not_prev_close(self, oq, lc):
         led = _led(oq, lc)
-        carried, today = pos._model_option_portions(_row(OPT, led))
-        if led.qty == 0 or today == 0:
-            pytest.skip("no today lots in this cell")
         price, got = _model(_row(OPT, led), {})
         assert (price, got) == (None, None)
 
