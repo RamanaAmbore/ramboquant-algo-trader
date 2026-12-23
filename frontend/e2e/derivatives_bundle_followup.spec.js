@@ -144,10 +144,7 @@ for (const vp of VIEWPORTS) {
       } catch (e) {
         skipReason = String(e.message || e);
       }
-      if (skipReason) {
-        test.skip(true, `auth failed: ${skipReason}`);
-        return;
-      }
+      expect(!(skipReason), `auth failed: ${skipReason}`).toBe(true);
 
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -208,10 +205,7 @@ for (const vp of VIEWPORTS) {
       } catch (e) {
         skipReason = String(e.message || e);
       }
-      if (skipReason) {
-        test.skip(true, `auth failed: ${skipReason}`);
-        return;
-      }
+      expect(!(skipReason), `auth failed: ${skipReason}`).toBe(true);
 
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -265,10 +259,7 @@ for (const vp of VIEWPORTS) {
       } catch (e) {
         skipReason = String(e.message || e);
       }
-      if (skipReason) {
-        test.skip(true, `auth failed: ${skipReason}`);
-        return;
-      }
+      expect(!(skipReason), `auth failed: ${skipReason}`).toBe(true);
 
       const pageErrors = [];
       page.on('pageerror', (e) => pageErrors.push(e.message));
@@ -303,10 +294,7 @@ for (const vp of VIEWPORTS) {
       } catch (e) {
         skipReason = String(e.message || e);
       }
-      if (skipReason) {
-        test.skip(true, `auth failed: ${skipReason}`);
-        return;
-      }
+      expect(!(skipReason), `auth failed: ${skipReason}`).toBe(true);
 
       const xhrUrls = new Set();
       page.on('request', (req) => {

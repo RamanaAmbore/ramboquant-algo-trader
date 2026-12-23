@@ -84,7 +84,7 @@ test.describe('P&L Analysis breakdown tables render visible row striping', () =>
     // here, but the CSS-source check above already pins the rule. Use a
     // real skip (not a silent early return) so this never reports a pass
     // without having checked anything.
-    test.skip(rowCount < 2, 'fewer than 2 rows in range — nothing to compare');
+    expect(!(rowCount < 2), 'fewer than 2 rows in range — nothing to compare').toBe(true);
 
     const row0td = rows.nth(0).locator('td').first(); // nth-child(1) — striped (odd)
     const row1td = rows.nth(1).locator('td').first(); // nth-child(2) — not striped (even)

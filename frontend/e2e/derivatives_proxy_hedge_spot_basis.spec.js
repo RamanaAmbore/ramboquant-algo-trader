@@ -332,10 +332,7 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
 
     const proxyChip = page.locator('.cand-proxy-tag').first();
     const chipVisible = await proxyChip.isVisible().catch(() => false);
-    if (!chipVisible) {
-      test.skip(true, 'PROXY chip not visible — GOLDBEES proxy leg row did not render (candidates panel layout, unrelated to this fix); skip');
-      return;
-    }
+    expect(chipVisible, 'PROXY chip not visible — GOLDBEES proxy leg row did not render (candidates panel layout, unrelated to this fix); skip').toBeTruthy();
     const chipText = (await proxyChip.textContent()) || '';
     // Chip format: "PROXY 0.10× β1.00" — extract the multiplier.
     const m = chipText.match(/([\d.]+)\s*×/);

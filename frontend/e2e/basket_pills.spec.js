@@ -222,11 +222,7 @@ test('switching the shared account mid-build tags each leg with its own account 
   await acctTrigger.click();
   const acctOptions = page.locator('.oes-account-pick .rbq-select-panel li.rbq-select-option');
   const acctCount = await acctOptions.count();
-  if (acctCount < 2) {
-    await page.keyboard.press('Escape');
-    test.skip(true, `need ≥2 broker accounts in the modal account picker — got ${acctCount}`);
-    return;
-  }
+  expect(!(acctCount < 2), `need ≥2 broker accounts in the modal account picker — got ${acctCount}`).toBe(true);
   const accountA = (await acctOptions.nth(0).locator('.rbq-select-option-label').innerText()).trim();
   const accountB = (await acctOptions.nth(1).locator('.rbq-select-option-label').innerText()).trim();
   console.log(`[switch-acct] accountA=${accountA} accountB=${accountB}`);

@@ -169,10 +169,7 @@ test.describe('Derivatives — optimistic apply for position_filled', () => {
     await expect(page.locator('.cand-provisional-tag')).toHaveCount(0);
 
     for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot inject test event');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
 
     const _fillSentAt = Date.now();
     wsRoute.send(JSON.stringify({
@@ -212,10 +209,7 @@ test.describe('Derivatives — optimistic apply for position_filled', () => {
     await expect(qty5Cell).toHaveCount(1, { timeout: 15_000 });
 
     for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot inject test event');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
 
     wsRoute.send(JSON.stringify({
       event: 'position_filled', account: ACCOUNT, exchange: 'NFO',

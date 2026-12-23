@@ -116,10 +116,7 @@ async function openTicketWithPrefill(page, prefill) {
     )
     .then(() => true)
     .catch(() => false);
-  if (!hooksReady) {
-    test.skip(true, 'window.__stores test hooks not present in this build');
-    return false;
-  }
+  expect(hooksReady, 'window.__stores test hooks present').toBe(true);
 
   // Force the positions store to pull the mocked held-long feed.
   const positionsResponse = page.waitForResponse((r) => r.url().includes('/api/positions/'));
@@ -192,7 +189,7 @@ test.describe('OrderTicket currentQty resolves from the held position, regardles
       accounts: [ACCOUNT],
       action: 'open',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await expectClosingLongLabel(page, 'watchlist-shaped');
   });
@@ -215,7 +212,7 @@ test.describe('OrderTicket currentQty resolves from the held position, regardles
       currentQty: LOT_SIZE,
       action: 'close',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await expectClosingLongLabel(page, 'position-row-control');
   });

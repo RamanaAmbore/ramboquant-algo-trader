@@ -212,10 +212,7 @@ for (const vp of VIEWPORTS) {
           break;
         } catch (_) { /* try next */ }
       }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static checks cover the fix');
-        return;
-      }
+      expect(authOk, 'No valid credentials — static checks cover the fix').toBeTruthy();
 
       await page.goto(`${BASE}/dashboard`, {
         waitUntil: 'domcontentloaded',

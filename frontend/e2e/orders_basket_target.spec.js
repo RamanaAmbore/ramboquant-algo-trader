@@ -135,7 +135,7 @@ async function addSecondCeLeg(page) {
 
 // ── Config ────────────────────────────────────────────────────────────────
 // Serial so tests share the module-level token cache and the
-// auth context state is consistent. Test 1 uses test.fail() to
+// auth context state is consistent. Test 1 uses an expected-failure annotation to
 // report a defect without stopping the suite.
 test.describe.configure({ mode: 'serial' });
 test.setTimeout(90_000);

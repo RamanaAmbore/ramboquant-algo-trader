@@ -149,10 +149,7 @@ test.describe('closePosition() exchange ground truth (MCX/NCO collision safety)'
       try { await expect(realRow).toBeVisible({ timeout: 20_000 }); return true; }
       catch (_) { return false; }
     })();
-    if (!found) {
-      test.skip(true, 'candidate row did not render visibly in this environment');
-      return;
-    }
+    expect(found, 'candidate row did not render visibly in this environment').toBeTruthy();
     await realRow.click();
 
     const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
@@ -160,10 +157,7 @@ test.describe('closePosition() exchange ground truth (MCX/NCO collision safety)'
       try { await expect(overlay).toBeVisible({ timeout: 8_000 }); return true; }
       catch (_) { return false; }
     })();
-    if (!opened) {
-      test.skip(true, 'clicking the NCO position row did not open a ticket in this environment');
-      return;
-    }
+    expect(opened, 'clicking the NCO position row did not open a ticket in this environment').toBeTruthy();
 
     // Margin preview fires automatically once side/account are known for a
     // close ticket. Wait for the intercepted request to land.

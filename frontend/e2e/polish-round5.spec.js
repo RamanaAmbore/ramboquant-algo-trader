@@ -39,16 +39,10 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
     await page.goto('/pulse');
 
     // Wait for a card to be present
-    try {
-      await page.waitForSelector('.card-header', { timeout: TIMEOUT });
-    } catch (e) {
-      test.skip();
-    }
+    await page.waitForSelector('.card-header', { timeout: TIMEOUT });
 
     const cardHeaders = await page.locator('.card-header').all();
-    if (cardHeaders.length === 0) {
-      test.skip();
-    }
+    expect(!(cardHeaders.length === 0), 'cardHeaders.length === 0').toBe(true);
 
     // Find a card with a fullscreen button (Gainers, Losers, or Pinned typically have it)
     let fsBtn = null;
@@ -63,10 +57,7 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
       }
     }
 
-    if (!fsBtn) {
-      console.log('[INFO] No fullscreen button found on any card header');
-      test.skip();
-    }
+    expect(fsBtn, 'No fullscreen button found on any card header').toBeTruthy();
 
     // Click fullscreen to enter fullscreen mode
     await fsBtn.click();
@@ -91,12 +82,7 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
 
     // Wait for PositionStrip (NavStrip) to load
     let psStrip = null;
-    try {
-      psStrip = await page.waitForSelector('.ps-strip', { timeout: TIMEOUT });
-    } catch (e) {
-      console.log('[INFO] NavStrip (.ps-strip) not found on /pulse');
-      test.skip();
-    }
+    psStrip = await page.waitForSelector('.ps-strip', { timeout: TIMEOUT });
 
     // Verify NavStrip is visible
     const psStripLocator = page.locator('.ps-strip').first();
@@ -138,18 +124,11 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
     await page.goto('/pulse');
 
     // Wait for card headers to load
-    try {
-      await page.waitForSelector('.card-header', { timeout: TIMEOUT });
-    } catch (e) {
-      test.skip();
-    }
+    await page.waitForSelector('.card-header', { timeout: TIMEOUT });
 
     // Get the second card header (typically Gainers has fullscreen capability)
     const cardHeaders = await page.locator('.card-header').all();
-    if (cardHeaders.length < 2) {
-      console.log('[INFO] Less than 2 card headers found');
-      test.skip();
-    }
+    expect(!(cardHeaders.length < 2), 'Less than 2 card headers found').toBe(true);
 
     const gainersHeader = cardHeaders[1];
 
@@ -174,12 +153,7 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
 
     // Wait for Activity log to load
     let logEl = null;
-    try {
-      logEl = await page.waitForSelector('[class*="log"], [class*="activity"]', { timeout: TIMEOUT });
-    } catch (e) {
-      console.log('[INFO] Activity log element not found on /orders');
-      test.skip();
-    }
+    logEl = await page.waitForSelector('[class*="log"], [class*="activity"]', { timeout: TIMEOUT });
 
     // Verify the page loaded without errors
     try {
@@ -196,21 +170,14 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
     await page.goto('/pulse');
 
     // Wait for card headers to load
-    try {
-      await page.waitForSelector('.card-header .ch-right button', { timeout: TIMEOUT });
-    } catch (e) {
-      test.skip();
-    }
+    await page.waitForSelector('.card-header .ch-right button', { timeout: TIMEOUT });
 
     // Get the first ch-right with buttons
     const chRight = page.locator('.card-header .ch-right').first();
     const buttons = chRight.locator('button');
     const count = await buttons.count();
 
-    if (count < 2) {
-      console.log('[INFO] Fewer than 2 buttons in ch-right, skipping spacing test');
-      test.skip();
-    }
+    expect(!(count < 2), 'Fewer than 2 buttons in ch-right, skipping spacing test').toBe(true);
 
     // Measure gaps between consecutive buttons
     const gaps = [];
@@ -224,10 +191,7 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
       }
     }
 
-    if (gaps.length === 0) {
-      console.log('[INFO] Could not measure button gaps');
-      test.skip();
-    }
+    expect(!(gaps.length === 0), 'Could not measure button gaps').toBe(true);
 
     // Check that gaps are positive (buttons don't overlap) and reasonable (< 20px)
     const maxGap = Math.max(...gaps);
@@ -247,21 +211,11 @@ test.describe('UI Polish Round 5 — fullscreen, tooltips, collapse, spacing', (
 
     // Wait for NavStrip to load
     let psStrip = null;
-    try {
-      psStrip = await page.waitForSelector('.ps-strip', { timeout: TIMEOUT });
-    } catch (e) {
-      console.log('[INFO] NavStrip (.ps-strip) not found on mobile viewport');
-      test.skip();
-    }
+    psStrip = await page.waitForSelector('.ps-strip', { timeout: TIMEOUT });
 
     const psStripLocator = page.locator('.ps-strip').first();
 
-    try {
-      await expect(psStripLocator).toBeVisible({ timeout: 5000 });
-    } catch (e) {
-      console.log('[INFO] NavStrip not visible on mobile');
-      test.skip();
-    }
+    await expect(psStripLocator).toBeVisible({ timeout: 5000 });
 
     // Measure NavStrip scroll width vs client width
     const psOverflow = await psStripLocator.evaluate(el => {

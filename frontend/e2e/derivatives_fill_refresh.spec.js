@@ -228,10 +228,7 @@ test.describe('Derivatives page — Legs grid + Payoff refresh on fill', () => {
 
     // Wait for the WS route to register before injecting events.
     for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot inject test event');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
 
     // Simulate the fill: broker book now shows qty=10 on the same leg.
     state.qty = 10;

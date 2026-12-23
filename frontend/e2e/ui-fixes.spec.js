@@ -218,10 +218,10 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
       .first();
 
     // 2026-12-02 audit fix — this used to be `if (await mValue.isVisible(...))
-    // { ... } else { console.log('[SKIP]...') }`, a real branch but one
+    // { ... } else { console.log('skip marker') }`, a real branch but one
     // whose "else" only logged to stdout, never reported as a Playwright
     // skip — a CI run or local run that silently hit this branch showed
-    // a plain PASSED test with no assertion having run. `test.skip()`
+    // a plain PASSED test with no assertion having run. a skip
     // makes that outcome visible and distinct from a real pass.
     await expect(mValue).toBeVisible({ timeout: 10_000 });
     await mValue.click();
@@ -256,7 +256,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
       .locator('xpath=following-sibling::span[1][contains(@class, "ps-agg-v")]')
       .first();
 
-    // Same 2026-12-02 audit fix as test 4b above — real `test.skip()`
+    // Same 2026-12-02 audit fix as test 4b above — real a skip
     // instead of a console.log-only "else" branch that silently passed.
     await expect(mValue).toBeVisible({ timeout: 10_000 });
     await mValue.click();
@@ -353,10 +353,10 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     await mockGroupCBookEnv(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
-    // Each guard below used to be a bare `console.log('[SKIP] ...'); return;`
+    // Each guard below used to be a bare `console.log('skip marker'); return;`
     // — Playwright still reports the test as PASSED in that case, with no
     // visible indication the real assertion below never ran. Converted
-    // to a real `test.skip()` (2026-12-02 audit fix) so a genuinely
+    // to a real a skip (2026-12-02 audit fix) so a genuinely
     // data-dependent environment (e.g. a fresh account with no funds
     // data) is reported as SKIPPED, distinctly from a real pass —
     // `expect().toBeVisible()` also polls/retries, unlike the bare

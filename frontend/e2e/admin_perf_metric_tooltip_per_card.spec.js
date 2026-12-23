@@ -51,10 +51,7 @@ test.describe('Admin Perf page — per-card metric tooltip independence', () => 
 
     const feCards = page.locator('.perf-card'); // Container for each FE card
     const cardCount = await feCards.count();
-    if (cardCount < 2) {
-      test.skip(true, 'Fewer than 2 FE cards rendered — cannot test per-card independence');
-      return;
-    }
+    expect(!(cardCount < 2), 'Fewer than 2 FE cards rendered — cannot test per-card independence').toBe(true);
 
     // Find LOC labels in the first two cards
     const firstCard = feCards.nth(0);
@@ -146,10 +143,7 @@ test.describe('Admin Perf page — per-card metric tooltip independence', () => 
 
     const feCards = page.locator('.perf-card');
     const cardCount = await feCards.count();
-    if (cardCount < 1) {
-      test.skip(true, 'No FE cards rendered');
-      return;
-    }
+    expect(!(cardCount < 1), 'No FE cards rendered').toBe(true);
 
     const firstCard = feCards.nth(0);
     const locLabel = firstCard.locator('.metric-label:has-text("LOC")').first();

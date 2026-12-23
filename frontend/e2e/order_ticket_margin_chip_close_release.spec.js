@@ -81,10 +81,7 @@ async function openTicketWithPrefill(page, prefill) {
   const hookReady = await page.evaluate(
     () => typeof (/** @type {any} */ (window).__stores?.openOrderTicketModal) === 'function',
   );
-  if (!hookReady) {
-    test.skip(true, 'window.__stores.openOrderTicketModal test hook not present in this build');
-    return false;
-  }
+  expect(hookReady, 'window.__stores.openOrderTicketModal test hook present').toBe(true);
   await page.evaluate((p) => {
     /** @type {any} */ (window).__stores.openOrderTicketModal(p);
   }, prefill);
@@ -124,14 +121,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       action: 'close',
       price: 500,
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const title = (await pill.getAttribute('title')) || '';
     const text = (await pill.textContent()) || '';
     console.log(`[close-long] pill title: "${title}" · text: "${text}"`);
@@ -161,14 +155,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       action: 'close',
       // price deliberately omitted — no estimate possible yet.
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const text = (await pill.textContent()) || '';
     console.log(`[close-long-no-price] pill text: "${text}"`);
     expect(text.toLowerCase()).toContain('releases cash');
@@ -199,14 +190,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       currentQty: -50, // one held short lot
       action: 'close',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const title = (await pill.getAttribute('title')) || '';
     const text = (await pill.textContent()) || '';
     console.log(`[close-short] pill title: "${title}" · text: "${text}"`);
@@ -235,14 +223,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       currentQty: 0,
       action: 'open',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const title = (await pill.getAttribute('title')) || '';
     console.log(`[open-long] pill title: "${title}"`);
     expect(title.toLowerCase()).toContain('cash debit');
@@ -260,14 +245,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       currentQty: 0,
       action: 'open',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const title = (await pill.getAttribute('title')) || '';
     console.log(`[open-short] pill title: "${title}"`);
     expect(title.toLowerCase()).toContain('margin required');
@@ -288,14 +270,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       currentQty: 0,
       action: 'open',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const text = (await pill.textContent()) || '';
     console.log(`[negative-required] pill text: "${text}"`);
     expect(text).not.toMatch(/-\s*₹|₹\s*-/);
@@ -320,14 +299,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       currentQty: 20,
       action: 'close',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     // InfoHint renders as a SIBLING right after the pill, gated on
     // closeExemptionNote — scoped via the sibling selector so this
     // doesn't collide with other, unrelated InfoHints in the modal
@@ -349,14 +325,11 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
       currentQty: 0,
       action: 'open',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     const pill = page.locator('.oes-margin-pill').first();
-    if (await pill.count() === 0) {
-      test.skip(true, 'margin pill did not render in this environment');
-      return;
-    }
+    expect(await pill.count(), 'margin pill rendered').toBeGreaterThan(0);
     const hintCount = await page.locator('.oes-margin-pill ~ .info-wrap').count();
     console.log(`[bug3-note-absent] .info-wrap siblings right after the pill: ${hintCount}`);
     expect(hintCount).toBe(0);
@@ -388,7 +361,7 @@ test.describe('Bug 1 — a close ticket carries the REAL product, not a defaulte
       action: 'close',
       product: 'MIS',
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     expect(preflightBody, 'expected a /api/orders/preflight call').not.toBeNull();
@@ -418,7 +391,7 @@ test.describe('Bug 1 — a close ticket carries the REAL product, not a defaulte
       action: 'close',
       // product deliberately omitted
     });
-    if (!opened) return;
+    expect(opened, 'ticket opened via the test hook').toBe(true);
 
     await page.waitForTimeout(1_200);
     expect(preflightBody, 'expected a /api/orders/preflight call').not.toBeNull();

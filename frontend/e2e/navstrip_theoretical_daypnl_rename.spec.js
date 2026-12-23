@@ -69,19 +69,12 @@ import { mockPulseEnv } from './fixtures/pulseEnv.js';
  * precondition gate. `expect(locator).toBeVisible({timeout})` DOES
  * poll/retry, so this is a genuine fix-the-condition (not a formalized
  * skip): the underlying feature is reliably present, the check was
- * just not waiting for it correctly. A `test.skip()` fallback stays in
- * place for a genuinely different environment (brand-new account with
- * no snapshot/live data at all), which is the one case this can't make
- * reliable through better waiting.
+ * just not waiting for it correctly. There is no skip fallback: the strip must render.
  * @param {import('@playwright/test').Page} page
  */
 async function requirePsStrip(page) {
   const strip = page.locator('.ps-strip');
-  try {
-    await expect(strip).toBeVisible({ timeout: 15000 });
-  } catch {
-    test.skip(true, 'PositionStrip not visible (market closed or no data)');
-  }
+  await expect(strip).toBeVisible({ timeout: 15000 });
   return strip;
 }
 

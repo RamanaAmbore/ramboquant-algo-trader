@@ -299,10 +299,7 @@ for (const vp of VIEWPORTS) {
           break;
         } catch (_) { /* try next */ }
       }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — skipping live UI check (static SSOT checks pass)');
-        return;
-      }
+      expect(authOk, 'No valid credentials — skipping live UI check (static SSOT checks pass)').toBeTruthy();
 
       await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
 
@@ -350,20 +347,14 @@ for (const vp of VIEWPORTS) {
           break;
         } catch (_) { /* try next */ }
       }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static SSOT checks already cover the logic');
-        return;
-      }
+      expect(authOk, 'No valid credentials — static SSOT checks already cover the logic').toBeTruthy();
 
       await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await page.waitForSelector('.cand-row, .legs-empty, [data-testid="legs-card"]', {
         timeout: 20000,
       }).catch(() => { /* no positions */ });
 
-      if (!(await _selectExpCloseView(page))) {
-        test.skip(true, 'No Exp Close view selectable — no positions; SSOT checks cover logic');
-        return;
-      }
+      expect((await _selectExpCloseView(page)), 'No Exp Close view selectable — no positions; SSOT checks cover logic').toBeTruthy();
 
       // If band headers are present, their labels must be the human-readable
       // strings from BAND_LABELS, not the raw internal keys.
@@ -422,20 +413,14 @@ for (const vp of VIEWPORTS) {
           break;
         } catch (_) { /* try next */ }
       }
-      if (!authOk) {
-        test.skip(true, 'No valid credentials — static SSOT + matrix checks cover the logic');
-        return;
-      }
+      expect(authOk, 'No valid credentials — static SSOT + matrix checks cover the logic').toBeTruthy();
 
       await page.goto(`${BASE}/admin/derivatives`, { waitUntil: 'domcontentloaded', timeout: 30000 });
       await page.waitForSelector('.cand-row, .legs-empty, [data-testid="legs-card"]', {
         timeout: 20000,
       }).catch(() => { /* no positions */ });
 
-      if (!(await _selectExpCloseView(page))) {
-        test.skip(true, 'No Exp Close view selectable — no positions in book');
-        return;
-      }
+      expect((await _selectExpCloseView(page)), 'No Exp Close view selectable — no positions in book').toBeTruthy();
       await page.waitForTimeout(1000); // let the derived settle
 
       // Locate any OTM section rows that contain a PE symbol chip.

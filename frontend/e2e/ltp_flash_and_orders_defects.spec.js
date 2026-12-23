@@ -118,10 +118,7 @@ test.describe('LTP flash timing + orders lot-size defects', () => {
     // Holdings section must be present when there are holdings in the account.
     // If not present, skip gracefully (no holdings in test account).
     const cardVisible = await holdingsCard.isVisible().catch(() => false);
-    if (!cardVisible) {
-      test.skip(true, 'No Holdings section visible — test account has no holdings; structural check only');
-      return;
-    }
+    expect(cardVisible, 'No Holdings section visible — test account has no holdings; structural check only').toBeTruthy();
 
     // The ag-Grid for holdings renders inside .ag-root-wrapper within the card.
     // TOTAL pinned bottom row has text "TOTAL Holdings".

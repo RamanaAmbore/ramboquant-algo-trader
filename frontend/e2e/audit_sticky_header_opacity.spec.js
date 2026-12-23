@@ -102,9 +102,7 @@ test.describe('Sticky-header opacity fix — live /admin/audit', () => {
 
     const denied = page.getByText('Access denied', { exact: false });
     const deniedShown = await denied.waitFor({ state: 'visible', timeout: 5_000 }).then(() => true).catch(() => false);
-    if (deniedShown) {
-      test.skip(true, 'test account lacks view_audit capability on this environment');
-    }
+    expect(!(deniedShown), 'test account lacks view_audit capability on this environment').toBe(true);
 
     const th = page.locator('.audit-table thead th').first();
     await expect(th).toBeVisible({ timeout: TIMEOUT });

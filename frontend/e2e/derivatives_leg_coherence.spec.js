@@ -204,10 +204,7 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     await expect(ltpCell).toHaveText('212.50', { timeout: 10_000 });
 
     for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot inject test event');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
 
     // The position closes — real row, not provisional, so this exercises
     // the poll-cadence path directly. Driven via the SAME
@@ -263,10 +260,7 @@ test.describe('Derivatives — leg coherence (live tick vs poll-cadence qty)', (
     await expect(legsGrid).toBeVisible({ timeout: 15_000 });
 
     for (let i = 0; i < 25 && !wsRoute; i++) await page.waitForTimeout(200);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot inject test event');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
 
     wsRoute.send(JSON.stringify({
       event: 'position_filled', account: ACCOUNT, exchange: 'NFO',

@@ -143,18 +143,12 @@ for (const vp of VIEWPORTS) {
       // The snapshot TOTAL row is always mounted (not data-gated).
       const totalRow = page.locator('.byund-row-total');
       const exists = await totalRow.count();
-      if (exists === 0) {
-        test.skip(true, 'No snapshot total row present (empty book)');
-        return;
-      }
+      expect(!(exists === 0), 'No snapshot total row present (empty book)').toBe(true);
 
       // Day P&L cell — carries flash.classOf('total:day') = tf-cell class.
       const tfCells = totalRow.locator('span.tf-cell');
       const dayCellExists = await tfCells.count();
-      if (dayCellExists === 0) {
-        test.skip(true, 'No tf-cell on TOTAL row (no positions)');
-        return;
-      }
+      expect(!(dayCellExists === 0), 'No tf-cell on TOTAL row (no positions)').toBe(true);
 
       // tf-cell marker must exist (CSS rule coverage check).
       expect(dayCellExists).toBeGreaterThanOrEqual(3);
@@ -202,18 +196,12 @@ for (const vp of VIEWPORTS) {
       // If strategy is loaded, the payoff card is visible and EV chip carries tf-cell.
       const payoffCard = page.locator('.opt-payoff');
       const exists = await payoffCard.count();
-      if (exists === 0) {
-        test.skip(true, 'No payoff card (no strategy loaded)');
-        return;
-      }
+      expect(!(exists === 0), 'No payoff card (no strategy loaded)').toBe(true);
 
       // EV chip is an opt-section-tag with tf-cell on the payoff header.
       const evChip = payoffCard.locator('.opt-section-tag.tf-cell').first();
       const evChipExists = await evChip.count();
-      if (evChipExists === 0) {
-        test.skip(true, 'No tf-cell chip in payoff header (strategy not yet loaded)');
-        return;
-      }
+      expect(!(evChipExists === 0), 'No tf-cell chip in payoff header (strategy not yet loaded)').toBe(true);
 
       // Chip must carry tf-cell (marker class for the animation rule).
       const cls = await evChip.getAttribute('class');
@@ -223,10 +211,7 @@ for (const vp of VIEWPORTS) {
     test(`Legs TOTAL row P&L cells carry tf-cell marker [${vp.name}]`, async ({ page }) => {
       const legsTotal = page.locator('.cand-row-total');
       const exists = await legsTotal.count();
-      if (exists === 0) {
-        test.skip(true, 'No Legs TOTAL row (no candidates)');
-        return;
-      }
+      expect(!(exists === 0), 'No Legs TOTAL row (no candidates)').toBe(true);
 
       // All three P&L cells in cand-row-total must carry tf-cell.
       const tfCells = legsTotal.locator('span.tf-cell');
@@ -239,19 +224,13 @@ for (const vp of VIEWPORTS) {
       // Each candidate leg row has an LTP span with class="num tf-cell ...".
       const legRows = page.locator('.cand-row:not(.cand-row-total)');
       const rowCount = await legRows.count();
-      if (rowCount === 0) {
-        test.skip(true, 'No candidate leg rows present (empty book)');
-        return;
-      }
+      expect(!(rowCount === 0), 'No candidate leg rows present (empty book)').toBe(true);
 
       // The LTP span is the first tf-cell in a non-total cand-row
       // (P&L cells also carry tf-cell but appear later in the row).
       const ltpCell = legRows.first().locator('span.tf-cell').first();
       const ltpExists = await ltpCell.count();
-      if (ltpExists === 0) {
-        test.skip(true, 'No tf-cell span in first cand-row');
-        return;
-      }
+      expect(!(ltpExists === 0), 'No tf-cell span in first cand-row').toBe(true);
 
       // Verify the scoped animation fires: inject tf-up and check animation-name.
       const animName = await ltpCell.evaluate((el) => {
@@ -284,17 +263,11 @@ for (const vp of VIEWPORTS) {
 
       const totalRow = page.locator('.byund-row-total');
       const exists = await totalRow.count();
-      if (exists === 0) {
-        test.skip(true, 'No snapshot total row present');
-        return;
-      }
+      expect(!(exists === 0), 'No snapshot total row present').toBe(true);
 
       const tfCell = totalRow.locator('span.tf-cell').first();
       const tfExists = await tfCell.count();
-      if (tfExists === 0) {
-        test.skip(true, 'No tf-cell on TOTAL row');
-        return;
-      }
+      expect(!(tfExists === 0), 'No tf-cell on TOTAL row').toBe(true);
 
       // Even if tf-up/tf-down class is applied, animation-name must be 'none'
       // under prefers-reduced-motion: reduce.
@@ -313,17 +286,11 @@ for (const vp of VIEWPORTS) {
     test(`flash decays in 350ms — class absent 450ms after trigger [${vp.name}]`, async ({ page }) => {
       const totalRow = page.locator('.byund-row-total');
       const exists = await totalRow.count();
-      if (exists === 0) {
-        test.skip(true, 'No snapshot total row (empty book)');
-        return;
-      }
+      expect(!(exists === 0), 'No snapshot total row (empty book)').toBe(true);
 
       const tfCell = totalRow.locator('span.tf-cell').first();
       const tfExists = await tfCell.count();
-      if (tfExists === 0) {
-        test.skip(true, 'No tf-cell on snapshot TOTAL row');
-        return;
-      }
+      expect(!(tfExists === 0), 'No tf-cell on snapshot TOTAL row').toBe(true);
 
       // Manually add the class and verify it clears via the CSS transition alone
       // (this tests CSS decay timing, not the JS timeout — those are covered by the

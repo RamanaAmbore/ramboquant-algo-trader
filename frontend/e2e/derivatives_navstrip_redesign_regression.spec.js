@@ -7,7 +7,7 @@
  * derivatives e2e specs (derivatives_underlying_ltp_desync.spec.js,
  * derivatives_snapshot_spot_smoke.spec.js, navstrip_p_slot_derivatives.spec.js)
  * rather than duplicating their setup — same loginAsAdmin/seedToken
- * pattern, same graceful test.skip(!_sharedJwt, ...) fallback when the
+ * pattern, same graceful skip-on-missing-JWT fallback when the
  * server is unreachable.
  *
  * Three scenarios (per plan Verification section; tests 2 and 3 rewritten

@@ -106,10 +106,7 @@ test.describe('Chase/Draft click-to-help tooltips', () => {
 
     const draftToggle = page.locator('.ot-draft-toggle').first();
     const draftCheckbox = draftToggle.locator('input[type="checkbox"]');
-    if (await draftToggle.count() === 0) {
-      test.skip(true, 'Draft toggle not visible for this symbol/action');
-      return;
-    }
+    expect(!(await draftToggle.count() === 0), 'Draft toggle not visible for this symbol/action').toBe(true);
     const wasChecked = await draftCheckbox.isChecked();
 
     const draftHint = draftToggle.locator('xpath=following-sibling::*[1]//button');
@@ -180,10 +177,7 @@ test.describe('Chase/Draft click-to-help tooltips', () => {
     await _seedNiftyOnTicket(page);
 
     const chaseLabel = page.locator('.oes-common-chase-label').first();
-    if (await chaseLabel.count() === 0) {
-      test.skip(true, 'Chase label not visible for this symbol/order type');
-      return;
-    }
+    expect(!(await chaseLabel.count() === 0), 'Chase label not visible for this symbol/order type').toBe(true);
     await expect(chaseLabel).toBeVisible({ timeout: 10_000 });
     await chaseLabel.click();
 

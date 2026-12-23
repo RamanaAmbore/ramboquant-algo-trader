@@ -194,10 +194,7 @@ test.describe('RefreshButton tick-pulse animation', () => {
     await gotoAndWaitForRefreshBtn(page);
 
     const storeReady = await page.evaluate(() => typeof window.__stores !== 'undefined');
-    if (!storeReady) {
-      test.skip(true, 'window.__stores not exposed in this build');
-      return;
-    }
+    expect(storeReady, 'window.__stores not exposed in this build').toBeTruthy();
 
     // Drive the REAL loading state: delay every API call, click Refresh, and
     // bump ticks while the spinner is on. (The previous version only added

@@ -52,7 +52,7 @@ import { blockLiveTicks, mockDerivativesApi, optionRow, defaultStrategy, DEFAULT
 
 // Deterministic: cached auth token + a mocked two-root book (NIFTY larger -> the
 // auto-select default; CRUDEOIL on MCX) + a resolved quote batch. The live-data version
-// `test.skip()`ped whenever the operator's book was empty/short, the market closed, or a
+// skipped whenever the operator's book was empty/short, the market closed, or a
 // sim run (shared dev backend) flipped the page to SIM mode.
 const NIFTY_SYM = 'NIFTY26DEC25000CE';
 const CRUDE_SYM = 'CRUDEOIL26DEC5000CE';

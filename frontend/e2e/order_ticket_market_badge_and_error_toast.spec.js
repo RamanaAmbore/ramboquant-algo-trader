@@ -249,10 +249,7 @@ test.describe('OrderTicket market-state badge', () => {
     await expect(page.locator('.oes-chase-row')).toHaveCount(1);
 
     const chartTab = page.getByRole('tab', { name: /chart/i }).first();
-    if (await chartTab.count() === 0) {
-      test.skip(true, 'Chart tab not present in this build/account state');
-      return;
-    }
+    expect(!(await chartTab.count() === 0), 'Chart tab not present in this build/account state').toBe(true);
     await chartTab.click();
     await expect(page.locator('.oes-chase-row')).toHaveCount(0);
 

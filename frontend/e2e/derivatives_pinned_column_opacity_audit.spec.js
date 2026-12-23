@@ -285,9 +285,7 @@ test.describe('Fix 2 (P1) — St badge composite never drops the opaque floor be
 
     const anchorStateCell = page.locator('.cand-row-underlying-anchor > .cand-state-cell').first();
     const count = await anchorStateCell.count();
-    if (count === 0) {
-      test.skip(true, 'no underlying-anchor row rendered for this fixture');
-    }
+    expect(!(count === 0), 'no underlying-anchor row rendered for this fixture').toBe(true);
     const d = await anchorStateCell.evaluate((el) => {
       const cs = getComputedStyle(el);
       return { bgImage: cs.backgroundImage, bgColor: cs.backgroundColor };
@@ -331,9 +329,7 @@ test.describe('Fix 3 & 4 (P1/P2) — Snapshot grid genuinely shares the --row-bg
     await setupDerivativesPage(page);
     const byundScroll = page.locator('.byund-scroll').first();
     const count = await byundScroll.count();
-    if (count === 0) {
-      test.skip(true, 'Snapshot grid not rendered for this fixture');
-    }
+    expect(!(count === 0), 'Snapshot grid not rendered for this fixture').toBe(true);
     await byundScroll.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
     await page.waitForTimeout(150);
 
@@ -360,9 +356,7 @@ test.describe('Fix 3 & 4 (P1/P2) — Snapshot grid genuinely shares the --row-bg
     await setupDerivativesPage(page);
     const byundScroll = page.locator('.byund-scroll').first();
     const count = await byundScroll.count();
-    if (count === 0) {
-      test.skip(true, 'Snapshot grid not rendered for this fixture');
-    }
+    expect(!(count === 0), 'Snapshot grid not rendered for this fixture').toBe(true);
     await byundScroll.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
     await page.waitForTimeout(150);
 
@@ -596,9 +590,7 @@ test.describe('Fix 8 (P2) — Snapshot TOTAL row gets the same pinned divider as
     await setupDerivativesPage(page);
     const totalLabel = page.locator('.byund-row-total > .byund-und-total').first();
     const count = await totalLabel.count();
-    if (count === 0) {
-      test.skip(true, 'Snapshot TOTAL row not rendered for this fixture');
-    }
+    expect(!(count === 0), 'Snapshot TOTAL row not rendered for this fixture').toBe(true);
     const boxShadow = await totalLabel.evaluate((el) => getComputedStyle(el).boxShadow);
     expect(boxShadow, `expected the shared --grid-pin-divider box-shadow, got: ${boxShadow}`)
       .toMatch(/rgba\(255,\s*255,\s*255,\s*0\.08\)/);
@@ -622,9 +614,7 @@ test.describe('Fix 9 (P2) — Exp Close band header pill is pinned, header has a
 
     const bandHeader = page.locator('.expiry-band-header').first();
     const count = await bandHeader.count();
-    if (count === 0) {
-      test.skip(true, 'no Exp Close band header rendered for this fixture');
-    }
+    expect(!(count === 0), 'no Exp Close band header rendered for this fixture').toBe(true);
     await expect(bandHeader).toBeVisible({ timeout: 10_000 });
 
     const scrollEl = page.locator('.cand-scroll').first();

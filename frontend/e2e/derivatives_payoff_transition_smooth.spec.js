@@ -323,10 +323,7 @@ test.describe('Payoff chart — live: transition is present, reduced-motion-safe
     await expect(stack).not.toHaveClass(/payoff-snap/, { timeout: 10_000 });
 
     const supportsDPath = await page.evaluate(() => CSS.supports('d', 'path("M0 0")'));
-    if (!supportsDPath) {
-      test.skip(true, 'This browser does not support animating SVG d — the snap gate has nothing to guard here.');
-      return;
-    }
+    expect(supportsDPath, 'This browser does not support animating SVG d — the snap gate has nothing to guard here.').toBeTruthy();
 
     // Record (class, computed duration) at every class mutation on the stack,
     // so the snap window is observed atomically. The 350ms window can close

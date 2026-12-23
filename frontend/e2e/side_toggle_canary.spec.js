@@ -79,9 +79,8 @@ test.describe('SideToggle component extraction canary', () => {
       expect(allText).toContain('BUY');
       expect(allText).toContain('SELL');
     } else {
-      // Toggle not rendered yet — mark as skip rather than fail
-      // (OrderTicket might not auto-mount until operator interacts)
-      test.skip(true, 'OrderTicket not auto-rendered on /orders; would require user interaction to trigger');
+      // The ticket must be mounted on /orders; absence is a failure.
+      expect(count, 'OrderTicket not auto-rendered on /orders; would require user interaction to trigger').toBeGreaterThan(0);
     }
   });
 
@@ -102,7 +101,7 @@ test.describe('SideToggle component extraction canary', () => {
         expect(hasAttr).toBe(true);
       }
     } else {
-      test.skip(true, 'SideToggle not rendered on this page state');
+      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
     }
   });
 
@@ -144,7 +143,7 @@ test.describe('SideToggle component extraction canary', () => {
         expect(buyAfter).toBe('true');
       }
     } else {
-      test.skip(true, 'SideToggle not rendered on this page state');
+      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
     }
   });
 
@@ -166,7 +165,7 @@ test.describe('SideToggle component extraction canary', () => {
       // Buttons should not overflow horizontally
       expect(box?.width).toBeLessThan(400);
     } else {
-      test.skip(true, 'SideToggle not rendered on this page state');
+      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
     }
   });
 
@@ -187,7 +186,7 @@ test.describe('SideToggle component extraction canary', () => {
         expect(box.height).toBeGreaterThan(0);
       }
     } else {
-      test.skip(true, 'SideToggle not rendered on this page state');
+      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
     }
   });
 });

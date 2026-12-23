@@ -390,17 +390,11 @@ test.describe('Fix 2 — MarketPulse bare-root virtual-root rows', () => {
 
     const row = page.locator('.ag-row', { hasText: GOLD_FUT.slice(0, 4) }).first();
     const found = await _waitVisible(row, 15_000);
-    if (!found) {
-      test.skip(true, 'resolved MCX position row did not render in this environment — skipping runtime check');
-      return;
-    }
+    expect(found, 'resolved MCX position row did not render in this environment — skipping runtime check').toBeTruthy();
     await row.click();
     const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
     const opened = await _waitVisible(overlay, 8_000);
-    if (!opened) {
-      test.skip(true, 'clicking the resolved MCX row did not open a ticket in this environment');
-      return;
-    }
+    expect(opened, 'clicking the resolved MCX row did not open a ticket in this environment').toBeTruthy();
     const label = await overlay.getAttribute('aria-label');
     expect(label).toContain(GOLD_FUT);
   });

@@ -201,20 +201,14 @@ test.describe('Derivatives payoff — stale-while-revalidate on underlying switc
     console.log(`[Initial] SVG path count: ${initialPathCount}`);
 
     // If no derivative positions, we can't test the switch (chart shows placeholder).
-    if (initialPathCount === 0) {
-      test.skip(true, 'No derivative positions to switch underlying');
-      return;
-    }
+    expect(!(initialPathCount === 0), 'No derivative positions to switch underlying').toBe(true);
 
     // ── Step 2: Get available underlyings to switch to ─────────────────
     const optionLabels = await getUnderlyingOptions(page, trigger);
     console.log(`[Underlyings] Available: ${optionLabels.join(', ')}`);
 
     // Need at least 2 underlyings to test the switch.
-    if (optionLabels.length < 2) {
-      test.skip(true, 'Only one underlying available; cannot test switch');
-      return;
-    }
+    expect(!(optionLabels.length < 2), 'Only one underlying available; cannot test switch').toBe(true);
 
     // Get the current underlying label (first in dropdown is typically selected).
     const currentLabel = optionLabels[0];
@@ -305,10 +299,7 @@ test.describe('Derivatives payoff — stale-while-revalidate on underlying switc
 
     // Get underlyings.
     const optionLabels = await getUnderlyingOptions(page, trigger);
-    if (optionLabels.length < 2) {
-      test.skip(true, 'Only one underlying available');
-      return;
-    }
+    expect(!(optionLabels.length < 2), 'Only one underlying available').toBe(true);
 
     // Switch to the second underlying using keyboard navigation.
     await selectNextOption(trigger);

@@ -151,10 +151,7 @@ test.describe('PerformancePage — LTP/Avg flash only fires on a genuine display
   test('two polls with an unchanged last_price never flash LTP or Avg', async ({ page }) => {
     const state = { lastPrice: 210.0 };
     const { wsRoute, ltpCell, avgCell } = await _gotoAndWaitForRow(page, state);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot drive a second poll deterministically');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot drive a second poll deterministically').toBeTruthy();
 
     // Baseline poll already landed on page load (first sample — no flash
     // by design). Trigger a SECOND poll with the SAME last_price via the
@@ -171,10 +168,7 @@ test.describe('PerformancePage — LTP/Avg flash only fires on a genuine display
   test('a changed last_price flashes LTP but not the unrelated Avg cell', async ({ page }) => {
     const state = { lastPrice: 210.0 };
     const { wsRoute, ltpCell, avgCell } = await _gotoAndWaitForRow(page, state);
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot drive a second poll deterministically');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot drive a second poll deterministically').toBeTruthy();
 
     // Change the value the NEXT /api/positions/ response will carry, then
     // trigger the second poll. average_price stays at 200.0 throughout —

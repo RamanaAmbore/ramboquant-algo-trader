@@ -186,23 +186,14 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
 
     const legsCard = page.locator('.opt-legs-card').first();
     const legsVisible = await legsCard.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!legsVisible) {
-      test.skip(true, 'No .opt-legs-card visible — page not loaded in time');
-      return;
-    }
+    expect(legsVisible, 'No .opt-legs-card visible — page not loaded in time').toBeTruthy();
 
     const legsCount = await pickUnderlyingWithLegs(page);
-    if (legsCount === 0) {
-      test.skip(true, 'No F&O legs available on any underlying in this environment — data-availability, not a layout regression');
-      return;
-    }
+    expect(!(legsCount === 0), 'No F&O legs available on any underlying in this environment — data-availability, not a layout regression').toBe(true);
 
     const fsBtn = legsCard.locator('.fs-btn, [title*="fullscreen" i], [aria-label*="fullscreen" i]').first();
     const fsBtnVisible = await fsBtn.isVisible().catch(() => false);
-    if (!fsBtnVisible) {
-      test.skip(true, 'Fullscreen button not visible on Legs card');
-      return;
-    }
+    expect(fsBtnVisible, 'Fullscreen button not visible on Legs card').toBeTruthy();
 
     // See waitForLayoutSettled's own comment: an unrelated async page
     // settle a few seconds after load can otherwise contaminate the
@@ -284,10 +275,7 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
 
     const legsCard = page.locator('.opt-legs-card').first();
     const legsCount = await pickUnderlyingWithLegs(page);
-    if (legsCount === 0) {
-      test.skip(true, 'No F&O legs available — data-availability, not a layout regression');
-      return;
-    }
+    expect(!(legsCount === 0), 'No F&O legs available — data-availability, not a layout regression').toBe(true);
 
     // Filter down to a single row via the Legs card's own search box, so
     // the "1fr body row taller than content" case is exercised live rather
@@ -308,10 +296,7 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
     }
 
     const fsBtn = legsCard.locator('.fs-btn, [title*="fullscreen" i], [aria-label*="fullscreen" i]').first();
-    if (!await fsBtn.isVisible().catch(() => false)) {
-      test.skip(true, 'Fullscreen button not visible on Legs card');
-      return;
-    }
+    expect(!(!await fsBtn.isVisible().catch(() => false)), 'Fullscreen button not visible on Legs card').toBe(true);
     await waitForLayoutSettled(page);
     await fsBtn.click();
     await expect(page.locator('.opt-legs-card.fs-card-on')).toBeVisible({ timeout: 5_000 });
@@ -341,10 +326,7 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
 
     const legsCard = page.locator('.opt-legs-card').first();
     const legsVisible = await legsCard.waitFor({ state: 'visible', timeout: 15_000 }).then(() => true).catch(() => false);
-    if (!legsVisible) {
-      test.skip(true, 'No .opt-legs-card visible');
-      return;
-    }
+    expect(legsVisible, 'No .opt-legs-card visible').toBeTruthy();
 
     // The fullscreen-only `min-height: 100%` + 3-row pin-to-bottom template
     // must NOT leak outside `.fs-card-on`. `min-height` is the cleanest

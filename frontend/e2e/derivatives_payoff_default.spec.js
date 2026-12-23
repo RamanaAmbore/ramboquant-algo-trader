@@ -37,7 +37,7 @@ const DERIV_URL = '/admin/derivatives';
 
 // Deterministic: cached auth token + mocked book/instruments/strategy. (This
 // spec used to log in against the live dev API, mocked positions with a
-// stale `positions:` response key the page ignores, and `test.skip()`ped
+// stale `positions:` response key the page ignores, and skipped
 // whenever the live book was empty or login was rate-limited.)
 async function authOnce(page) {
   await loginAsAdmin(page);

@@ -42,10 +42,7 @@ test.describe('Derivatives positions fresh load', () => {
     const legsGrid = page.locator('.cand-grid, .legs-grid, .positions-grid').first();
     const gridWaitResult = await legsGrid.waitFor({ state: 'visible', timeout: 15000 }).catch(() => null);
 
-    if (gridWaitResult === null) {
-      test.skip(true, 'Positions grid did not load on derivatives page');
-      return;
-    }
+    expect(!(gridWaitResult === null), 'Positions grid did not load on derivatives page').toBe(true);
 
     // Verify grid is visible.
     const gridVisible = await legsGrid.isVisible().catch(() => false);
@@ -148,10 +145,7 @@ test.describe('Derivatives positions fresh load', () => {
     for (let i = 0; i < 25 && !wsRoute; i++) {
       await page.waitForTimeout(200);
     }
-    if (!wsRoute) {
-      test.skip(true, 'WebSocket to /ws/performance never connected — cannot inject test event');
-      return;
-    }
+    expect(wsRoute, 'WebSocket to /ws/performance never connected — cannot inject test event').toBeTruthy();
 
     // Arm the request listener BEFORE sending the message to avoid a race.
     let resolved = false;

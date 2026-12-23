@@ -73,9 +73,7 @@ test('UX: Account/Underlying/Expiry triggers share the same bottom edge', async 
   await gotoDerivatives(page);
 
   const picker = page.locator('.opt-picker').first();
-  if (!await picker.isVisible({ timeout: 10_000 }).catch(() => false)) {
-    test.skip(true, '.opt-picker not visible — page may not have loaded positions');
-  }
+  await expect(picker, '.opt-picker visible once positions loaded').toBeVisible({ timeout: 10_000 });
 
   const acctTrigger = picker.locator('#opt-acct').first();
   const undTrigger = picker.locator('#opt-und').first();

@@ -95,7 +95,7 @@ async function moverCounts(page) {
 
 /**
  * Deterministic backend for the two data feeds this spec guards. The
- * original version read whatever dev served and test.skip()ed when it
+ * original version read whatever dev served and skipped when it
  * had no sparkline/movers data (off-hours, cold backend cache), which made
  * the regression guards silently inert. Both endpoints are fulfilled here
  * so the hydration/merge/keep-stale paths are always exercised.
