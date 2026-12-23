@@ -147,23 +147,14 @@ _TRADES = [
 # Helper — build a mock Connections singleton
 # ---------------------------------------------------------------------------
 
-def _make_broker(holdings=None, positions=None, trades=None, account="ZG0790"):
-    """Fake registry `Broker` adapter (no network): the snapshot writer reads
-    holdings()/positions()/trades()/margins() off it."""
-    broker = MagicMock()
-    broker.account = account
+def _make_connections(holdings=None, positions=None, trades=None):
+    """(connections stub, fake registry Broker): the writer reads per-account
+    data off `registry.all_brokers()` (see `_patch_context`); no network."""
+    broker = MagicMock(account="ZG0790")
     broker.holdings.return_value = holdings or []
     broker.positions.return_value = {"net": positions or []}
     broker.trades.return_value = trades or []
     broker.margins.return_value = {}
-    return broker
-
-
-def _make_connections(holdings=None, positions=None, trades=None):
-    """Return (connections singleton stub, fake broker). The singleton only
-    needs a non-empty `.conn`; the per-account data comes from the broker
-    that `registry.all_brokers()` yields (see `_patch_context`)."""
-    broker = _make_broker(holdings, positions, trades)
     conn_singleton = MagicMock()
     conn_singleton.conn = {"ZG0790": MagicMock()}
     conn_singleton._test_brokers = [broker]
@@ -601,22 +592,15 @@ def _patch_context(db_session, conn_singleton, ist_datetime):
         patch("backend.api.algo.daily_snapshot.timestamp_indian",
               return_value=ist_datetime)
     )
-    # `_fetch_account_data` decides "is today" from the date_time_utils clock.
-    stack.enter_context(
-        patch("backend.shared.helpers.date_time_utils.timestamp_indian",
-              return_value=ist_datetime)
-    )
-    # Registry yields the fake broker(s); everything else that would reach the
-    # live DB / market-data fan-out / WS broadcast is neutralised.
-    stack.enter_context(
-        patch("backend.brokers.registry.all_brokers",
-              return_value=conn_singleton._test_brokers)
-    )
-    stack.enter_context(patch.object(ds, "_prune_and_mark_positions", AsyncMock()))
-    stack.enter_context(patch.object(ds, "_snap_broadcast_book_changed", MagicMock()))
-    stack.enter_context(
-        patch("backend.api.algo.daily_snapshot_fetch._backfill_market_data_dicts", return_value=0)
-    )
+    # Fake registry brokers; clock for "is today"; DB prune / WS broadcast / backfill off.
+    for target, kw in (
+        ("backend.shared.helpers.date_time_utils.timestamp_indian", dict(return_value=ist_datetime)),
+        ("backend.brokers.registry.all_brokers", dict(return_value=conn_singleton._test_brokers)),
+        ("backend.api.algo.daily_snapshot_fetch._backfill_market_data_dicts", dict(return_value=0)),
+        ("backend.api.algo.daily_snapshot._prune_and_mark_positions", dict(new=AsyncMock())),
+        ("backend.api.algo.daily_snapshot._snap_broadcast_book_changed", dict(new=MagicMock())),
+    ):
+        stack.enter_context(patch(target, **kw))
     return stack
 
 

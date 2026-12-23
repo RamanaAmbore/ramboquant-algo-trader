@@ -311,14 +311,8 @@ class TestComputeFirmNavPerf:
         assert avg_ms < 10, f"_positions_from_df (5×100) took {avg_ms:.2f}ms (budget: 10ms)"
 
     def test_holdings_from_df_5accounts_100rows(self):
-        """_holdings_from_df: 5 accounts × 100 rows, best of 10 runs < 40ms.
-
-        The polars implementation costs ~9ms for 5×100 on a quiet machine (a
-        fixed per-frame conversion overhead), so the old 10ms mean budget sat
-        exactly on the noise floor and failed under any load. The budget is now
-        a regression guard (an iterrows-style rewrite is several times slower):
-        best-of-N removes scheduler noise, 40ms leaves ~4x headroom.
-        """
+        """_holdings_from_df: 5×100 rows, best of 10 runs < 40ms (polars path costs
+        ~9ms on a quiet machine, so the old 10ms mean budget sat on the noise floor)."""
         from backend.api.algo.nav import _holdings_from_df
 
         dfs = self._make_holdings_dfs(5, 100)
