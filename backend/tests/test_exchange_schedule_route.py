@@ -1,232 +1,194 @@
-"""Tests for exchange schedule admin route.
+"""Tests for the exchange-schedule admin controller
+(`backend/api/routes/exchange_schedule.py`).
 
-This module tests the REST endpoints for managing market schedules:
-  - GET /api/admin/exchange-schedule — list all schedules
-  - PUT /api/admin/exchange-schedule — upsert a schedule (date override or default)
-  - DELETE /api/admin/exchange-schedule/{id} — delete a schedule override
-
-Five test dimensions:
-  1. SSOT        — All schedule state lives in DB; routes are thin read/write wrappers
-  2. Performance — Upsert uses SQL ON CONFLICT; no separate delete-then-insert
-  3. Stale code  — No hardcoded date/gate logic in route handlers
-  4. Reusable    — Same PUT endpoint handles both defaults and date overrides
-  5. Correctness — Delete blocks default rows; date overrides are deletable
+Covers the DTO derivation (editable/deletable flags) and the guard rules of
+the handlers (404 on a missing row, 409 on default rows / past overrides,
+cache invalidation, upper-casing on create) using a fake async session —
+the DB layer is not a broker, so a fake session is fine here.
 """
 
-from datetime import date, time, datetime
-from zoneinfo import ZoneInfo
+from contextlib import asynccontextmanager
+from datetime import date, time, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
+
 import pytest
+from litestar.exceptions import HTTPException
 
-pytestmark = pytest.mark.skip(
-    reason="exchange_schedule route not yet implemented — tests are stubs pending implementation"
+from backend.api.routes import exchange_schedule as route
+from backend.api.routes.exchange_schedule import (
+    ExchangeScheduleController as Ctl,
+    ExchangeScheduleWrite,
 )
+from backend.shared.helpers.date_time_utils import timestamp_indian
+
+
+def _row(id=1, d=None, gate="NSE", session_name="regular"):
+    return SimpleNamespace(
+        id=id, gate=gate, exchanges=["NSE", "BSE"], date=d, weekdays=[0, 1] if d is None else None,
+        session_name=session_name, is_open=True, open_time=time(9, 15),
+        close_time=time(15, 30), snapshot_time=None, snapshot_reset_time=None,
+        reason=None, source="seed",
+    )
+
+
+def _today():
+    return timestamp_indian().date()
+
+
+class _Txn:
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+
+def _patch_session(session):
+    @asynccontextmanager
+    async def _ctx():
+        yield session
+    return patch.object(route, "async_session", _ctx)
+
+
+def _session(row=None, rows=None):
+    s = MagicMock()
+    s.get = AsyncMock(return_value=row)
+    s.delete = AsyncMock()
+    s.refresh = AsyncMock()
+    s.add = MagicMock()
+    s.begin = MagicMock(return_value=_Txn())
+    res = MagicMock()
+    res.scalars.return_value.all.return_value = rows or []
+    s.execute = AsyncMock(return_value=res)
+    return s
+
+
+def test_dto_default_row_is_editable_not_deletable():
+    dto = route._to_dto(_row(d=None))
+    assert dto.editable is True and dto.deletable is False, (dto.editable, dto.deletable)
+    assert dto.weekdays == [0, 1]
+
+
+def test_dto_future_override_is_editable_and_deletable():
+    dto = route._to_dto(_row(d=_today() + timedelta(days=3)))
+    assert dto.editable and dto.deletable
+
+
+def test_dto_past_override_is_frozen():
+    dto = route._to_dto(_row(d=_today() - timedelta(days=1)))
+    assert not dto.editable and not dto.deletable
 
 
 @pytest.mark.asyncio
-async def test_list_exchange_schedules():
-    """GET /api/admin/exchange-schedule returns a list of schedules."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    #
-    # # Mock DB session
-    # mock_session = AsyncMock()
-    # mock_rows = [
-    #     {
-    #         "id": 1, "gate": "NSE", "exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS"],
-    #         "date": None, "session_name": "regular",
-    #         "open_time": time(9, 15), "close_time": time(15, 30),
-    #     },
-    #     {
-    #         "id": 2, "gate": "MCX", "exchanges": ["MCX"],
-    #         "date": None, "session_name": "morning",
-    #         "open_time": time(9, 0), "close_time": time(17, 0),
-    #     },
-    # ]
-    # mock_session.execute.return_value.scalars.return_value.all.return_value = mock_rows
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     # Call the endpoint
-    #     result = await admin_routes.list_exchange_schedules()
-    #     assert len(result) == 2
-    #     assert result[0]["gate"] == "NSE"
-    #     assert result[1]["gate"] == "MCX"
+async def test_list_schedules_returns_dtos():
+    rows = [_row(1), _row(2, gate="MCX")]
+    with _patch_session(_session(rows=rows)):
+        out = await Ctl.list_schedules.fn(None)
+    assert [o.id for o in out] == [1, 2], f"got {[o.id for o in out]}"
+    assert out[1].gate == "MCX"
 
 
 @pytest.mark.asyncio
-async def test_upsert_schedule_date_override():
-    """PUT /api/admin/exchange-schedule creates or updates a date-specific override."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    # from datetime import date
-    #
-    # # Request payload: date-specific closed override
-    # payload = {
-    #     "gate": "NSE",
-    #     "date": "2026-08-15",  # Independence Day
-    #     "session_name": "closed",
-    #     "is_open": False,
-    # }
-    #
-    # mock_session = AsyncMock()
-    # mock_session.merge.return_value = MagicMock(id=42)
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     result = await admin_routes.upsert_exchange_schedule(payload)
-    #     # Should return the created/updated row with id
-    #     assert result["id"] == 42
-    #     assert result["date"] == date(2026, 8, 15)
-    #     assert result["is_open"] is False
+async def test_get_schedule_404_when_missing():
+    with _patch_session(_session(row=None)):
+        with pytest.raises(HTTPException) as ei:
+            await Ctl.get_schedule.fn(None, 99)
+    assert ei.value.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_upsert_schedule_default():
-    """PUT /api/admin/exchange-schedule creates a default (template) row when date=None."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    #
-    # payload = {
-    #     "gate": "MCX",
-    #     "date": None,  # Template row
-    #     "session_name": "morning",
-    #     "is_open": True,
-    #     "open_time": "09:00",
-    #     "close_time": "17:00",
-    # }
-    #
-    # mock_session = AsyncMock()
-    # mock_session.merge.return_value = MagicMock(id=99)
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     result = await admin_routes.upsert_exchange_schedule(payload)
-    #     assert result["id"] == 99
-    #     assert result["date"] is None
+async def test_get_schedule_returns_row():
+    with _patch_session(_session(row=_row(7))):
+        dto = await Ctl.get_schedule.fn(None, 7)
+    assert dto.id == 7
 
 
 @pytest.mark.asyncio
-async def test_delete_schedule_override():
-    """DELETE /api/admin/exchange-schedule/{id} removes a date-specific override."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    # from backend.api.models import ExchangeSchedule
-    #
-    # mock_session = AsyncMock()
-    # mock_row = MagicMock(spec=ExchangeSchedule)
-    # mock_row.date = date(2026, 8, 15)  # Date-specific row
-    # mock_session.execute.return_value.scalar_one_or_none.return_value = mock_row
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     result = await admin_routes.delete_exchange_schedule(123)
-    #     # Should return 204 or success indicator
-    #     assert result is None or result.status_code == 204
-    #     mock_session.delete.assert_called_once_with(mock_row)
+async def test_delete_blocks_default_row():
+    with _patch_session(_session(row=_row(d=None))):
+        with pytest.raises(HTTPException) as ei:
+            await Ctl.delete_schedule.fn(None, 1)
+    assert ei.value.status_code == 409 and "default" in ei.value.detail
 
 
 @pytest.mark.asyncio
-async def test_delete_schedule_default_blocked():
-    """DELETE /api/admin/exchange-schedule/{id} rejects deletion of default rows (date=None)."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    # from backend.api.models import ExchangeSchedule
-    # from litestar import HTTPException
-    #
-    # mock_session = AsyncMock()
-    # mock_row = MagicMock(spec=ExchangeSchedule)
-    # mock_row.date = None  # Default/template row
-    # mock_session.execute.return_value.scalar_one_or_none.return_value = mock_row
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     with pytest.raises(HTTPException) as exc_info:
-    #         await admin_routes.delete_exchange_schedule(1)
-    #     assert exc_info.value.status_code == 400
-    #     assert "cannot delete default" in str(exc_info.value).lower()
+async def test_delete_blocks_past_override():
+    with _patch_session(_session(row=_row(d=_today() - timedelta(days=2)))):
+        with pytest.raises(HTTPException) as ei:
+            await Ctl.delete_schedule.fn(None, 1)
+    assert ei.value.status_code == 409 and "past" in ei.value.detail
 
 
 @pytest.mark.asyncio
-async def test_upsert_validates_time_fields():
-    """PUT validates that open_time < close_time."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    # from litestar import HTTPException
-    #
-    # payload = {
-    #     "gate": "NSE",
-    #     "session_name": "regular",
-    #     "open_time": "16:00",
-    #     "close_time": "09:00",  # Invalid: after open
-    # }
-    #
-    # with pytest.raises(HTTPException) as exc_info:
-    #     await admin_routes.upsert_exchange_schedule(payload)
-    # assert exc_info.value.status_code == 400
+async def test_delete_missing_row_404():
+    with _patch_session(_session(row=None)):
+        with pytest.raises(HTTPException) as ei:
+            await Ctl.delete_schedule.fn(None, 1)
+    assert ei.value.status_code == 404
 
 
 @pytest.mark.asyncio
-async def test_list_filters_by_gate_optional():
-    """GET /api/admin/exchange-schedule?gate=NSE filters results (optional)."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    #
-    # mock_session = AsyncMock()
-    # mock_rows = [
-    #     {"id": 1, "gate": "NSE", "session_name": "regular"},
-    #     {"id": 2, "gate": "NSE", "session_name": "muhurat"},
-    # ]
-    # mock_session.execute.return_value.scalars.return_value.all.return_value = mock_rows
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     result = await admin_routes.list_exchange_schedules(gate="NSE")
-    #     assert len(result) == 2
-    #     assert all(r["gate"] == "NSE" for r in result)
+async def test_delete_future_override_deletes_and_invalidates_cache():
+    row = _row(d=_today() + timedelta(days=5))
+    s = _session(row=row)
+    with _patch_session(s), patch.object(route, "_invalidate_clock_cache", AsyncMock()) as inv:
+        await Ctl.delete_schedule.fn(None, 1)
+    s.delete.assert_awaited_once_with(row)
+    inv.assert_awaited_once()
 
 
 @pytest.mark.asyncio
-async def test_upsert_invalidates_cache():
-    """After PUT, the exchange_clock cache is invalidated."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    # from backend.api.helpers import exchange_clock
-    #
-    # payload = {
-    #     "gate": "NSE",
-    #     "session_name": "regular",
-    # }
-    #
-    # mock_session = AsyncMock()
-    # mock_session.merge.return_value = MagicMock(id=1)
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db, \
-    #      patch.object(exchange_clock, "_invalidate_cache") as mock_invalidate:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     await admin_routes.upsert_exchange_schedule(payload)
-    #     mock_invalidate.assert_called_once()
+async def test_update_blocks_past_override():
+    payload = ExchangeScheduleWrite(gate="NSE", exchanges=["NSE"])
+    with _patch_session(_session(row=_row(d=_today() - timedelta(days=1)))):
+        with pytest.raises(HTTPException) as ei:
+            await Ctl.update_schedule.fn(None, 1, payload)
+    assert ei.value.status_code == 409
 
 
 @pytest.mark.asyncio
-async def test_delete_invalidates_cache():
-    """After DELETE, the exchange_clock cache is invalidated."""
-    pytest.skip("Pending exchange_schedule route implementation")
-    # from backend.api.routes import admin_routes
-    # from backend.api.models import ExchangeSchedule
-    # from backend.api.helpers import exchange_clock
-    #
-    # mock_session = AsyncMock()
-    # mock_row = MagicMock(spec=ExchangeSchedule)
-    # mock_row.date = date(2026, 8, 15)
-    # mock_session.execute.return_value.scalar_one_or_none.return_value = mock_row
-    #
-    # with patch("backend.api.routes.admin_routes.async_session") as mock_db, \
-    #      patch.object(exchange_clock, "_invalidate_cache") as mock_invalidate:
-    #     mock_db.return_value.__aenter__.return_value = mock_session
-    #     await admin_routes.delete_exchange_schedule(123)
-    #     mock_invalidate.assert_called_once()
+async def test_update_missing_row_404():
+    payload = ExchangeScheduleWrite(gate="NSE", exchanges=["NSE"])
+    with _patch_session(_session(row=None)):
+        with pytest.raises(HTTPException) as ei:
+            await Ctl.update_schedule.fn(None, 1, payload)
+    assert ei.value.status_code == 404
 
 
-if __name__ == "__main__":
-    pytest.main([__file__, "-v"])
+@pytest.mark.asyncio
+async def test_update_replaces_fields_uppercased():
+    row = _row(d=None)
+    payload = ExchangeScheduleWrite(gate="mcx", exchanges=["mcx"], close_time=time(23, 30))
+    with _patch_session(_session(row=row)), \
+            patch.object(route, "_invalidate_clock_cache", AsyncMock()) as inv:
+        dto = await Ctl.update_schedule.fn(None, 1, payload)
+    assert row.gate == "MCX" and row.exchanges == ["MCX"], (row.gate, row.exchanges)
+    assert row.close_time == time(23, 30)
+    assert dto.gate == "MCX"
+    inv.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_create_uppercases_adds_row_and_invalidates():
+    s = _session()
+    payload = ExchangeScheduleWrite(gate="nse", exchanges=["nse", "bse"],
+                                    date=_today() + timedelta(days=1), is_open=False,
+                                    session_name="closed", reason="holiday")
+    with _patch_session(s), patch.object(route, "_invalidate_clock_cache", AsyncMock()) as inv:
+        # _to_dto reads row.id; the fake refresh leaves it None, which is fine for the DTO
+        # constructor only if id is an int, so assign one on add.
+        s.add.side_effect = lambda r: setattr(r, "id", 11)
+        dto = await Ctl.create_schedule.fn(None, payload)
+    added = s.add.call_args[0][0]
+    assert added.gate == "NSE" and added.exchanges == ["NSE", "BSE"]
+    assert dto.id == 11 and dto.is_open is False and dto.deletable is True
+    inv.assert_awaited_once()
+
+
+@pytest.mark.asyncio
+async def test_invalidate_clock_cache_resets_loaded_marker():
+    from backend.api.helpers import exchange_clock
+    exchange_clock._cache_loaded_at = 123.0
+    await route._invalidate_clock_cache()
+    assert exchange_clock._cache_loaded_at == 0.0
