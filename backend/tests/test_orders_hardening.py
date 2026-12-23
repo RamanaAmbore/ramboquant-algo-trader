@@ -147,6 +147,61 @@ class TestOrphanPostbackFallback:
         )
 
 
+class TestOrphanFallbackBinding:
+    """M2(a): `_pb_fallback_lookup_row` binds an orphan postback to the recent
+    OPEN row (fake session — no DB, no broker)."""
+
+    @staticmethod
+    def _session_returning(row):
+        res = MagicMock()
+        res.scalars.return_value.first.return_value = row
+        sess = MagicMock()
+        sess.execute = AsyncMock(return_value=res)
+        return sess
+
+    @pytest.mark.asyncio
+    async def test_fallback_match_binds_broker_order_id_and_marks_fuzzy(self):
+        from backend.api.algo.trade_fills import FUZZY_BIND_MARKER
+        from backend.api.routes.orders_postback import _pb_fallback_lookup_row
+
+        row = MagicMock()
+        row.id = 7
+        row.broker_order_id = None
+        row.detail = "chase placed"
+        sess = self._session_returning(row)
+
+        got = await _pb_fallback_lookup_row(
+            sess, order_id="ORD-9", tradingsymbol="NIFTY25APRFUT", txn="buy",
+            qty=50, account="ZG0790",
+        )
+
+        assert got is row
+        assert row.broker_order_id == "ORD-9", row.broker_order_id
+        assert FUZZY_BIND_MARKER in row.detail, row.detail
+
+    @pytest.mark.asyncio
+    async def test_fallback_without_match_returns_none(self):
+        from backend.api.routes.orders_postback import _pb_fallback_lookup_row
+
+        sess = self._session_returning(None)
+        got = await _pb_fallback_lookup_row(
+            sess, order_id="ORD-9", tradingsymbol="X", txn="SELL", qty=1, account="ZG0790",
+        )
+        assert got is None
+
+    @pytest.mark.asyncio
+    async def test_fallback_query_is_scoped_to_60s_open_unbound_live_rows(self):
+        from backend.api.routes.orders_postback import _pb_fallback_lookup_row
+
+        sess = self._session_returning(None)
+        await _pb_fallback_lookup_row(
+            sess, order_id="ORD-9", tradingsymbol="X", txn="BUY", qty=3, account="ZG0790",
+        )
+        sql = str(sess.execute.await_args.args[0].compile(compile_kwargs={"literal_binds": False}))
+        for needle in ("broker_order_id IS NULL", "status", "mode", "created_at >=", "ORDER BY", "LIMIT"):
+            assert needle in sql, f"{needle!r} missing from fallback query: {sql}"
+
+
 # ═══════════════════════════════════════════════════════════════════════════════
 # T3 · LIMIT price validation before SDK (M3)
 # ═══════════════════════════════════════════════════════════════════════════════
