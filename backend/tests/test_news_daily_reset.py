@@ -39,6 +39,19 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
+
+@pytest.fixture(autouse=True)
+def _freeze_clock_inside_content_window():
+    """The daily content cycle only runs 05:30-08:00 IST; pin the clock
+    inside that window (real date) so the tests pass at any hour."""
+    from unittest.mock import patch as _p
+    from backend.api.background_tasks import market_content as _mc
+    from backend.shared.helpers.date_time_utils import timestamp_indian as _real
+    _now = _real().replace(hour=6, minute=0, second=0, microsecond=0)
+    with _p.object(_mc, "timestamp_indian", return_value=_now):
+        yield
+
+
 def _setting_session_ctx(row):
     session = AsyncMock()
     exec_result = MagicMock()
