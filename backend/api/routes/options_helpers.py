@@ -823,9 +823,7 @@ async def _chain_snapshot_instruments(
             detail="instruments cache warming — retry in a few seconds",
         )
 
-    from backend.api.routes.options_chain_helpers import (
-        _option_exchange, _primary_chain_exchange,
-    )
+    from backend.api.routes.options_chain_helpers import _option_exchange, _primary_chain_exchange
     sym_by_strike: dict[float, dict[str, str]] = {}
     # One exchange per root (PR #20 follow-up): never let NCO rows that share
     # an MCX root and expiry supply strikes.
