@@ -1610,7 +1610,7 @@ async def _chain_quotes_snapshot_fallback(
     book_by_strike: dict[float, dict[str, dict]] = {
         k: {
             side: {
-                "bid": None, "ask": None, "depth_available": False,
+                "bid": None, "ask": None, "depth_available": False, "ltp": None,
                 "sym": meta["sym"], "ls": meta["ls"], "e": meta["e"],
             }
             for side, meta in sides.items()
@@ -1641,6 +1641,7 @@ async def _chain_quotes_snapshot_fallback(
             if ltp is not None:
                 book_by_strike[strike][side]["bid"] = ltp
                 book_by_strike[strike][side]["ask"] = ltp
+                book_by_strike[strike][side]["ltp"] = float(ltp)
     return book_by_strike
 
 

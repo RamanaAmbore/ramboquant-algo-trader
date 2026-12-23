@@ -84,6 +84,8 @@ def _chain_quotes_build_rows(book_by_strike: dict) -> list:
             exchange=sides["CE"]["e"] or sides["PE"]["e"] or None,
             ce_depth_available=sides["CE"].get("depth_available", False),
             pe_depth_available=sides["PE"].get("depth_available", False),
+            ce_ltp=sides["CE"].get("ltp"),
+            pe_ltp=sides["PE"].get("ltp"),
         )
         for strike, sides in sorted(book_by_strike.items())
     ]
@@ -206,9 +208,9 @@ def _chain_quotes_build_book(
     book_by_strike: dict[float, dict[str, dict]] = {}
     for k, sides in sym_by_strike.items():
         book_by_strike[k] = {
-            "CE": {"bid": None, "ask": None, "depth_available": False,
+            "CE": {"bid": None, "ask": None, "depth_available": False, "ltp": None,
                    "sym": sides["CE"]["sym"], "ls": sides["CE"]["ls"], "e": sides["CE"]["e"]},
-            "PE": {"bid": None, "ask": None, "depth_available": False,
+            "PE": {"bid": None, "ask": None, "depth_available": False, "ltp": None,
                    "sym": sides["PE"]["sym"], "ls": sides["PE"]["ls"], "e": sides["PE"]["e"]},
         }
     for qk, (strike, side) in key_meta.items():
@@ -217,6 +219,8 @@ def _chain_quotes_build_book(
         book_by_strike[strike][side]["bid"] = bid
         book_by_strike[strike][side]["ask"] = ask
         book_by_strike[strike][side]["depth_available"] = depth_available
+        lp = float(q.get("last_price") or 0.0)
+        book_by_strike[strike][side]["ltp"] = lp if lp > 0 else None
     return book_by_strike
 
 def _chain_quotes_resolve_exchanges(

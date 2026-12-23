@@ -77,6 +77,10 @@ class ChainQuoteRow(msgspec.Struct):
     exchange:           str | None = None
     ce_depth_available: bool = False
     pe_depth_available: bool = False
+    # Last traded price per side (None when unknown). Closed market: the chain
+    # shows this instead of bid/ask (issue #24) - a closed book's depth is stale.
+    ce_ltp:             float | None = None
+    pe_ltp:             float | None = None
 
 
 class ChainQuotesResponse(msgspec.Struct):
