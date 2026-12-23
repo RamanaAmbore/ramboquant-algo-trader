@@ -132,22 +132,23 @@ async def test_ticket_unknown_account(async_client, stub_connections):
     assert "UNKNOWN_ACCT" in data.get("detail", "")
 
 
-@pytest.mark.skip(reason="Requires proper async_session mocking; integration test only")
 @pytest.mark.asyncio
 async def test_ticket_valid_account_paper(async_client, stub_connections, reset_singletons):
     """
     POST /api/orders/ticket with a valid account in Connections()
-    proceeds past the account validation (response may be other errors,
-    but not account validation error).
+    proceeds past the account validation.
+
+    Deterministic: the stage right after account validation
+    (`_ticket_enforce_lot_and_fat_finger`) is replaced by a sentinel
+    that answers 418, so reaching it proves account validation passed,
+    and nothing downstream (DB write, broker call) is ever executed.
 
     Sprint 6 (D1/OD-1) — uses `mode='live'`; `'paper'` would now be
     rejected outright on prod (`_ticket_reject_non_live_on_prod`)
     before ever reaching the account-validation logic this test
     exercises.
     """
-    from unittest.mock import patch, AsyncMock
-    from backend.api.database import async_session
-    from backend.api.models import AlgoOrder
+    from litestar.exceptions import HTTPException
 
     payload = {
         "mode": "live",
@@ -159,30 +160,17 @@ async def test_ticket_valid_account_paper(async_client, stub_connections, reset_
         "account": "ZG0790",
     }
 
-    # Mock the database session to avoid real DB writes
-    with patch("backend.api.routes.orders.async_session") as mock_session:
-        mock_async_ctx = AsyncMock()
-        mock_async_ctx.__aenter__ = AsyncMock(return_value=mock_async_ctx)
-        mock_async_ctx.__aexit__ = AsyncMock(return_value=None)
+    async def _sentinel(*_a, **_k):
+        raise HTTPException(status_code=418, detail="reached-lot-check")
 
-        # Mock the row commitment
-        mock_async_ctx.add = MagicMock()
-        mock_async_ctx.commit = AsyncMock()
+    with _admin_auth_patches(), \
+         patch("backend.brokers.adapters.kite.get_lot_size", AsyncMock(return_value=50)), \
+         patch("backend.brokers.adapters.kite.instrument_listing_status",
+               AsyncMock(return_value="unknown")), \
+         patch("backend.api.routes.orders_place._ticket_enforce_lot_and_fat_finger", _sentinel):
+        response = await async_client.post("/api/orders/ticket", json=payload)
 
-        # Create a mock AlgoOrder row with an id
-        mock_row = MagicMock()
-        mock_row.id = 42
-
-        # Patch AlgoOrder constructor to return our mock
-        with patch("backend.api.routes.orders.AlgoOrder", return_value=mock_row):
-            mock_session.return_value = mock_async_ctx
-
-            response = await async_client.post("/api/orders/ticket", json=payload)
-
-    # The request should NOT return a 400 about account validation
-    # (it may return other errors, but the account check passed)
-    assert response.status_code != 400 or "account" not in response.json().get("detail", "").lower()
-    # If we did get past validation, we'd get a 200 response
-    if response.status_code == 200:
-        data = response.json()
-        assert "order_id" in data or "mode" in data
+    assert response.status_code == 418, (
+        f"expected to reach the post-account stage (418 sentinel), got "
+        f"{response.status_code}: {response.text}"
+    )
