@@ -4,8 +4,12 @@ Integration test: ntfy deploy receipt round-trip.
 Simulates webhook/notify_deploy.py → ntfy POST and monitors receipt via polling API.
 Skips automatically when ntfy_topic is not configured in secrets.yaml.
 
+LIVE test (sends a real ntfy.sh message): lives in backend/tests/live/ so the
+default pytest run never collects it; the offline delivery logic is covered by
+test_alert_utils.py.
+
 Run explicitly:
-    venv/bin/pytest backend/tests/test_ntfy_deploy_receipt.py -v -m integration
+    venv/bin/pytest backend/tests/live/live_ntfy_deploy_receipt.py -v -m integration
 """
 from __future__ import annotations
 

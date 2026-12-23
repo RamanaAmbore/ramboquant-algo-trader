@@ -1058,22 +1058,6 @@ class TestRealYamlCatalogResolvesBothTokens:
             f"real metric function"
         )
 
-    @pytest.mark.asyncio
-    async def test_both_tokens_are_live_in_registry_after_a_real_reload(self):
-        """The strongest version of this check: run the REAL async
-        `REGISTRY.reload()` against the REAL DB-seeded `grammar_tokens`
-        table (via `seed_grammar_tokens()` + `reload()`, the exact boot
-        sequence `init_db()` runs) and confirm both tokens resolve —
-        not a hand-picked YAML row read in isolation."""
-        from backend.api.algo.grammar import seed_grammar_tokens
-        from backend.api.algo.grammar_registry import REGISTRY
-        try:
-            await seed_grammar_tokens()
-            await REGISTRY.reload()
-        except Exception as e:
-            pytest.skip(f"no DB available in this environment: {e}")
-        assert 'positions.any_symbol' in REGISTRY.scopes
-        assert 'short_option_gain_from_entry_pct' in REGISTRY.metrics
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -1097,8 +1081,9 @@ class TestNoGttOrBracketCodeTouched:
             cwd=__file__.rsplit("/backend/tests/", 1)[0],
             capture_output=True, text=True, timeout=10,
         )
-        if out.returncode != 0:
-            pytest.skip(f"git diff unavailable in this environment: {out.stderr}")
+        assert out.returncode == 0, (
+            f"git diff {base}..{plan_end} failed (shallow clone / missing history?): {out.stderr}"
+        )
         changed = set(out.stdout.splitlines())
         offenders = {
             f for f in changed

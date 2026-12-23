@@ -5,8 +5,12 @@ Sends real alerts to ntfy and verifies receipt via the ntfy polling API
 (GET /topic/json?poll=1&since=30s). Skips automatically when ntfy_topic
 is not configured in secrets.yaml.
 
+LIVE test (sends a real ntfy.sh message): lives in backend/tests/live/ so the
+default pytest run never collects it; the offline delivery logic is covered by
+test_alert_utils.py.
+
 Run explicitly:
-    venv/bin/pytest backend/tests/test_ntfy_integration.py -v -m integration
+    venv/bin/pytest backend/tests/live/live_ntfy_integration.py -v -m integration
 """
 import json
 import time
