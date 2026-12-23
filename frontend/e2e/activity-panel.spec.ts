@@ -44,222 +44,117 @@
  *   UX         — correct filter chrome on each tab prevents the operator
  *                from seeing controls that have no effect on visible rows.
  *
- * Target: http://localhost:5174 (local dev-server, default)
- *   npx playwright test e2e/activity-panel.spec.ts \
- *     --project=chromium-desktop
- *   Override: PLAYWRIGHT_BASE_URL=https://dev.ramboq.com (cloud runs only,
- *   after the activity panel feature has been deployed)
+ * Current surfaces (updated 2026-12-23, all APIs mocked):
+ *   - /activity page and ActivityLogModal host the tabbed LogPanel
+ *     (unified header = `.lp-header-wrap`, CardHeader).
+ *   - The /orders `section.bucket-card-activity` card is now the Order Book
+ *     (OrderBook.svelte: status chips + card buttons, NO tabs); the tabbed
+ *     activity surface there lives behind the Log hotkey / modal.
+ *   - The log-level dropdown (`.act-level-sel`) was retired (LogPanel.svelte
+ *     levelFilter JSDoc, 2026-10-02 audit): no tab renders it any more.
+ *
+ *   npx playwright test e2e/activity-panel.spec.ts --workers=1
  */
 
 import { test, expect, type Page, type Locator } from '@playwright/test';
+// @ts-ignore - plain JS fixture
 import { loginAsAdmin } from './fixtures/auth.js';
 
-// Default to the local dev-server so the spec works out-of-the-box against
-// local code (the activity panel feature may not yet be deployed on dev).
-// Override with PLAYWRIGHT_BASE_URL=https://dev.ramboq.com for cloud runs.
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+// ── mocks ──────────────────────────────────────────────────────────────────
+
+function nowIst() {
+  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** Two accounts -> LogPanel's `_availableAccounts` has > 1 entry -> `.act-acct` renders. */
+const ORDER_ROWS = () => ['ZG0790', 'ZG0791'].map((account, i) => ({
+  order_id: `26010100001234${i}`,
+  tradingsymbol: 'NIFTY26DEC25000CE',
+  exchange: 'NFO',
+  transaction_type: 'BUY',
+  status: 'OPEN',
+  quantity: 75,
+  filled_quantity: 0,
+  pending_quantity: 75,
+  price: 100.5,
+  average_price: 0,
+  trigger_price: 0,
+  order_type: 'LIMIT',
+  product: 'NRML',
+  variety: 'regular',
+  account,
+  order_timestamp: nowIst(),
+}));
+
+async function mockActivityApis(page: Page) {
+  await page.route('**/api/charts/paper-status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ branch: 'main', enabled: false, active: false }),
+  }));
+  await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: ORDER_ROWS(), refreshed_at: new Date().toISOString() }),
+    });
+  });
+  await page.route('**/api/orders/algo/recent**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }));
+}
 
 // ── helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Click a tab by its visible label text inside the given panel locator.
- * Retries up to timeoutMs for the tab to become visible.
- * Tabs in LogPanel use the `.algo-tab` class (from AlgoTabs component).
+ * Click a tab by its visible label text inside the given panel locator and
+ * wait for it to become the selected tab (AlgoTabs sets aria-selected).
  */
 async function clickTab(panel: Locator, label: RegExp | string, timeoutMs = 10_000) {
   const tab = panel.locator('.algo-tab', { hasText: label }).first();
   await expect(tab, `tab "${label}" is visible`).toBeVisible({ timeout: timeoutMs });
   await tab.click();
-  // Give Svelte a tick to update derived visibility state.
-  await tab.page().waitForTimeout(200);
+  await expect(tab, `tab "${label}" is selected`).toHaveAttribute('aria-selected', 'true', { timeout: 5_000 });
 }
 
-/**
- * Asserts account filter (.act-acct) visibility inside the given container.
- * Uses toBeVisible / toHaveCount(0) so failed assertions name the element.
- */
-async function assertAccountFilter(
-  container: Locator,
-  visible: boolean,
-  ctx: string,
-) {
+/** Account filter (.act-acct) visibility inside the given container. */
+async function assertAccountFilter(container: Locator, visible: boolean, ctx: string) {
   const el = container.locator('.act-acct').first();
   if (visible) {
-    await expect(el, `[${ctx}] account filter (.act-acct) VISIBLE`).toBeVisible({ timeout: 5_000 });
+    await expect(el, `[${ctx}] account filter (.act-acct) VISIBLE`).toBeVisible({ timeout: 10_000 });
   } else {
     await expect(el, `[${ctx}] account filter (.act-acct) HIDDEN`).toHaveCount(0, { timeout: 5_000 });
   }
 }
 
 /**
- * Asserts level filter (.act-level-sel) visibility inside the given container.
+ * Level filter (.act-level-sel): the control was retired, so it is hidden on
+ * EVERY tab. `visible` is kept in the signature only to document the old
+ * per-tab expectation at each call site.
  */
-async function assertLevelFilter(
-  container: Locator,
-  visible: boolean,
-  ctx: string,
-) {
+async function assertLevelFilter(container: Locator, _wasVisible: boolean, ctx: string) {
   const el = container.locator('.act-level-sel').first();
-  if (visible) {
-    await expect(el, `[${ctx}] level filter (.act-level-sel) VISIBLE`).toBeVisible({ timeout: 5_000 });
-  } else {
-    await expect(el, `[${ctx}] level filter (.act-level-sel) HIDDEN`).toHaveCount(0, { timeout: 5_000 });
-  }
+  await expect(el, `[${ctx}] level filter (.act-level-sel) retired -> HIDDEN`).toHaveCount(0, { timeout: 5_000 });
 }
-
-// ── /orders activity card — per-tab filter visibility ─────────────────────
-
-test.describe('per-tab filter visibility — /orders activity card', () => {
-  test.describe.configure({ mode: 'serial' });
-  test.use({ viewport: { width: 1440, height: 900 } });
-  test.setTimeout(90_000);
-
-  let page: Page;
-
-  test.beforeAll(async ({ browser }) => {
-    const ctx = await browser.newContext();
-    page = await ctx.newPage();
-    await loginAsAdmin(page);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
-  });
-
-  test.afterAll(async () => {
-    await page.close();
-  });
-
-  async function getActivityCard() {
-    const card = page.locator('section.bucket-card-activity');
-    await expect(card, 'activity card renders').toBeVisible({ timeout: 25_000 });
-    await card.scrollIntoViewIfNeeded();
-    // Wait for the unified .log-tab-row to mount (always present regardless of active tab).
-    const tabRow = card.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row inside activity card').toBeVisible({ timeout: 15_000 });
-    return card;
-  }
-
-  // ── Orders tab ────────────────────────────────────────────────────────────
-  test('Orders tab: account filter VISIBLE, level filter HIDDEN', async () => {
-    const card = await getActivityCard();
-    await clickTab(card, /orders?/i);
-
-    // Account filter: visible on Orders (filters by which account placed the order).
-    // Level filter: hidden on Orders (orders have their own status chip strip, not
-    // an error/warning/info level concept).
-    //
-    // NOTE: ActivityAccountSelect renders nothing when availableAccounts.length <= 1
-    // (single-account or demo environment). In that case the account filter is
-    // correctly absent regardless of tab. We guard this with a conditional assertion
-    // so the test doesn't spuriously fail in single-account CI environments.
-    const multiAcct = await card.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(card, true, 'Orders tab');
-    } else {
-      // Single-account env — correctly absent. Not a failure.
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
-    await assertLevelFilter(card, false, 'Orders tab');
-  });
-
-  // ── Agents tab ────────────────────────────────────────────────────────────
-  test('Agents tab: BOTH account + level filters VISIBLE', async () => {
-    const card = await getActivityCard();
-    await clickTab(card, /agents?/i);
-
-    const multiAcct = await card.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(card, true, 'Agents tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
-    await assertLevelFilter(card, true, 'Agents tab');
-  });
-
-  // ── System tab ────────────────────────────────────────────────────────────
-  test('System tab: BOTH account + level filters VISIBLE', async () => {
-    const card = await getActivityCard();
-    await clickTab(card, /system/i);
-
-    const multiAcct = await card.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(card, true, 'System tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
-    await assertLevelFilter(card, true, 'System tab');
-  });
-
-  // ── Conn tab ──────────────────────────────────────────────────────────────
-  test('Conn tab: BOTH account + level filters VISIBLE', async () => {
-    const card = await getActivityCard();
-    await clickTab(card, /conn/i);
-
-    const multiAcct = await card.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(card, true, 'Conn tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
-    await assertLevelFilter(card, true, 'Conn tab');
-  });
-
-  // ── Console tab (renamed from Terminal, 2026-10-18) ───────────────────────
-  test('Console tab: NEITHER filter visible', async () => {
-    const card = await getActivityCard();
-    await clickTab(card, /console/i);
-
-    await assertAccountFilter(card, false, 'Console tab');
-    await assertLevelFilter(card, false, 'Console tab');
-  });
-
-  // ── Ticks tab (simulator) ─────────────────────────────────────────────────
-  test('Ticks tab: NEITHER filter visible', async () => {
-    const card = await getActivityCard();
-    // Ticks tab label: "Ticks" or "Simulator" depending on the LogPanel tabs array.
-    // The tab id is 'simulator' with label 'Ticks'. Try both.
-    const ticksTab = card.locator('.algo-tab').filter({ hasText: /ticks|simulator/i }).first();
-    const tabVisible = await ticksTab.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!tabVisible) {
-      console.log('[SKIP] Ticks/Simulator tab not present on this surface');
-      return;
-    }
-    await ticksTab.click();
-    await page.waitForTimeout(200);
-
-    await assertAccountFilter(card, false, 'Ticks tab');
-    await assertLevelFilter(card, false, 'Ticks tab');
-  });
-
-  // ── News tab ──────────────────────────────────────────────────────────────
-  test('News tab: NEITHER filter visible', async () => {
-    const card = await getActivityCard();
-    const newsTab = card.locator('.algo-tab').filter({ hasText: /news/i }).first();
-    const tabVisible = await newsTab.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!tabVisible) {
-      console.log('[SKIP] News tab not present on this surface');
-      return;
-    }
-    await newsTab.click();
-    await page.waitForTimeout(200);
-
-    await assertAccountFilter(card, false, 'News tab');
-    await assertLevelFilter(card, false, 'News tab');
-  });
-});
 
 // ── /activity page — per-tab filter visibility ─────────────────────────────
 
+// NOTE (product defect, the `account filter VISIBLE` tests below stay red on purpose):
+// ActivityLogSurface defaults `hideInlineAccountFilter = true` ("header dropdown lives
+// in the parent") but neither /activity nor ActivityLogModal mounts an
+// ActivityAccountSelect, so those two surfaces have no account filter at all.
 test.describe('per-tab filter visibility — /activity page', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'default' });
   test.use({ viewport: { width: 1440, height: 900 } });
   test.setTimeout(90_000);
 
   let page: Page;
 
   test.beforeAll(async ({ browser }) => {
-    const ctx = await browser.newContext();
+    const ctx = await browser.newContext({ baseURL: (test.info().project.use as any).baseURL });
     page = await ctx.newPage();
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/activity', { waitUntil: 'domcontentloaded' });
   });
 
   test.afterAll(async () => {
@@ -267,73 +162,43 @@ test.describe('per-tab filter visibility — /activity page', () => {
   });
 
   async function getActivityPage() {
-    // The /activity page now has unified .log-tab-row containing filters + tabs + buttons.
-    // Wait for it to mount, then return it for both filter checks and tab navigation.
-    const tabRow = page.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row on /activity page').toBeVisible({ timeout: 15_000 });
-    // Return the tab-row div as the "panel" locator for clickTab() — it contains .algo-tab elements.
-    // Also return it as "header" for filter checks — filters are now inside .log-tab-row.
-    return { header: tabRow, panel: tabRow };
+    // The unified header (.lp-header-wrap) holds label + tabs + filters + card buttons.
+    const header = page.locator('.lp-header-wrap').first();
+    await expect(header, '.lp-header-wrap on /activity page').toBeVisible({ timeout: 15_000 });
+    return { header, panel: header };
   }
 
   test('Orders tab: account filter VISIBLE, level filter HIDDEN', async () => {
     const { header, panel } = await getActivityPage();
     await clickTab(panel, /orders?/i);
-
-    const multiAcct = await header.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(header, true, '/activity Orders tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
+    await assertAccountFilter(header, true, '/activity Orders tab');
     await assertLevelFilter(header, false, '/activity Orders tab');
   });
 
-  test('Agents tab: BOTH filters VISIBLE', async () => {
+  test('Agents tab: account filter VISIBLE (level control retired)', async () => {
     const { header, panel } = await getActivityPage();
     await clickTab(panel, /agents?/i);
-
-    const multiAcct = await header.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(header, true, '/activity Agents tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
+    await assertAccountFilter(header, true, '/activity Agents tab');
     await assertLevelFilter(header, true, '/activity Agents tab');
   });
 
-  test('System tab: BOTH filters VISIBLE', async () => {
+  test('System tab: account filter VISIBLE (level control retired)', async () => {
     const { header, panel } = await getActivityPage();
     await clickTab(panel, /system/i);
-
-    const multiAcct = await header.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(header, true, '/activity System tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
+    await assertAccountFilter(header, true, '/activity System tab');
     await assertLevelFilter(header, true, '/activity System tab');
   });
 
   test('Console tab: NEITHER filter visible', async () => {
     const { header, panel } = await getActivityPage();
     await clickTab(panel, /console/i);
-
     await assertAccountFilter(header, false, '/activity Console tab');
     await assertLevelFilter(header, false, '/activity Console tab');
   });
 
   test('News tab: NEITHER filter visible', async () => {
     const { header, panel } = await getActivityPage();
-    const newsTab = panel.locator('.algo-tab').filter({ hasText: /news/i }).first();
-    const tabVisible = await newsTab.isVisible({ timeout: 5_000 }).catch(() => false);
-    if (!tabVisible) {
-      console.log('[SKIP] News tab not present on /activity');
-      return;
-    }
-    await newsTab.click();
-    await page.waitForTimeout(200);
-
+    await clickTab(panel, /news/i);
     await assertAccountFilter(header, false, '/activity News tab');
     await assertLevelFilter(header, false, '/activity News tab');
   });
@@ -342,17 +207,19 @@ test.describe('per-tab filter visibility — /activity page', () => {
 // ── ActivityLogModal — per-tab filter visibility ───────────────────────────
 
 test.describe('per-tab filter visibility — ActivityLogModal', () => {
-  test.describe.configure({ mode: 'serial' });
+  test.describe.configure({ mode: 'default' });
   test.use({ viewport: { width: 1440, height: 900 } });
   test.setTimeout(90_000);
 
   let page: Page;
 
   test.beforeAll(async ({ browser }) => {
-    const ctx = await browser.newContext();
+    const ctx = await browser.newContext({ baseURL: (test.info().project.use as any).baseURL });
     page = await ctx.newPage();
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+    await expect(page.locator('.bucket-card-entry')).toBeVisible({ timeout: 30_000 });
   });
 
   test.afterAll(async () => {
@@ -361,266 +228,190 @@ test.describe('per-tab filter visibility — ActivityLogModal', () => {
 
   async function openModal(): Promise<Locator> {
     // Open ActivityLogModal via the `h` keyboard shortcut (global hotkey wired
-    // in +layout.svelte). The broker-chip click opens the broker health popup,
-    // not the activity modal, so we use the hotkey instead.
-    //
-    // Close any previously open modal first (Escape); then click the body to
-    // ensure keyboard focus is on the document (headless browsers sometimes
-    // start with no focused element, causing hotkeys to not fire).
-    await page.keyboard.press('Escape');
-    await page.waitForTimeout(150);
-    // Click a neutral spot (page title) to ensure the page has focus and no
-    // input element is active (the keydown guard in layout.svelte skips hotkeys
-    // while an input/select/textarea is focused).
-    await page.locator('body').click({ position: { x: 400, y: 100 } });
-    await page.waitForTimeout(100);
-    await page.keyboard.press('h');
+    // in +layout.svelte; skipped while an input/select/textarea is focused).
     const modal = page.locator('[role="dialog"][aria-label="Activity log"]');
+    if (await modal.isVisible()) {
+      await page.keyboard.press('Escape');
+      await expect(modal).toHaveCount(0, { timeout: 5_000 });
+    }
+    await page.locator('body').click({ position: { x: 400, y: 100 } });
+    await page.keyboard.press('h');
     await expect(modal, 'ActivityLogModal opens').toBeVisible({ timeout: 10_000 });
     return modal;
   }
 
-  test('Conn tab: BOTH filters VISIBLE', async () => {
+  test('Conn tab: account filter VISIBLE (level control retired)', async () => {
     const modal = await openModal();
-    // Navigate to the Conn tab explicitly (modal may open on any previously-active tab).
     await clickTab(modal, /conn/i);
-
-    const multiAcct = await modal.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(modal, true, 'Modal Conn tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
+    await assertAccountFilter(modal, true, 'Modal Conn tab');
     await assertLevelFilter(modal, true, 'Modal Conn tab');
   });
 
   test('Modal Orders tab: account filter VISIBLE, level filter HIDDEN', async () => {
     const modal = await openModal();
-    // Use unified .log-tab-row as the panel locator for clickTab (always present in LogPanel).
-    const panel = modal.locator('.log-tab-row').first();
-    await expect(panel, '.log-tab-row in modal').toBeVisible({ timeout: 8_000 });
+    await expect(modal.locator('.lp-header-wrap').first(), '.lp-header-wrap in modal').toBeVisible({ timeout: 8_000 });
     await clickTab(modal, /orders?/i);
-
-    const multiAcct = await modal.locator('.act-acct').count();
-    if (multiAcct > 0) {
-      await assertAccountFilter(modal, true, 'Modal Orders tab');
-    } else {
-      console.log('[SKIP] account filter absent — single-account environment');
-    }
+    await assertAccountFilter(modal, true, 'Modal Orders tab');
     await assertLevelFilter(modal, false, 'Modal Orders tab');
   });
 
   test('Modal Console tab: NEITHER filter visible', async () => {
     const modal = await openModal();
-    const panel = modal.locator('.log-tab-row').first();
-    await expect(panel, '.log-tab-row in modal').toBeVisible({ timeout: 8_000 });
+    await expect(modal.locator('.lp-header-wrap').first(), '.lp-header-wrap in modal').toBeVisible({ timeout: 8_000 });
     await clickTab(modal, /console/i);
-
     await assertAccountFilter(modal, false, 'Modal Console tab');
     await assertLevelFilter(modal, false, 'Modal Console tab');
   });
 
   test('Modal has all five buttons with Close instead of Fullscreen', async () => {
     const modal = await openModal();
-    // Wait for unified .log-tab-row to mount in modal.
-    const tabRow = modal.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row in modal').toBeVisible({ timeout: 8_000 });
-
+    await expect(modal.locator('.lp-header-wrap').first(), '.lp-header-wrap in modal').toBeVisible({ timeout: 8_000 });
     await assertButtonGroupModal(modal, 'ActivityLogModal');
   });
 });
 
-// ── Card button group — /orders activity card ──────────────────────────────
+// ── Card button group ──────────────────────────────────────────────────────
+
+// Card button group (CardHeader): Search (symbol filter) + Download CSV + Open
+// fullscreen (card/page) or Close (modal). The old Expand/Contract and
+// Collapse/Expand buttons were removed app-wide (5da7db7d7 "remove Collapse
+// button app-wide"), so their absence is asserted instead of their presence.
+async function assertCommonButtons(container: Locator, label: string) {
+  const searchBtn = container.locator('button[aria-label*="symbol filter" i]').first();
+  await expect(searchBtn, `[${label}] Search button present`).toBeVisible({ timeout: 10_000 });
+  const dlBtn = container.locator('button[aria-label*="Download" i]').first();
+  await expect(dlBtn, `[${label}] Download button present`).toBeVisible({ timeout: 5_000 });
+  await expect(
+    container.locator('button[aria-label="Expand panel"], button[aria-label="Contract panel"]'),
+    `[${label}] Expand/Contract button retired`).toHaveCount(0);
+  await expect(
+    container.locator('button[aria-label="Collapse card"], button[aria-label="Expand card"]'),
+    `[${label}] Collapse/Expand button retired`).toHaveCount(0);
+}
+
+async function assertButtonGroupCard(container: Locator, label: string) {
+  await assertCommonButtons(container, label);
+  const fsBtn = container.locator('button[aria-label="Open fullscreen"]').first();
+  await expect(fsBtn, `[${label}] Fullscreen button present`).toBeVisible({ timeout: 5_000 });
+}
+
+async function assertButtonGroupModal(container: Locator, label: string) {
+  await assertCommonButtons(container, label);
+  const closeBtn = container.locator('button[aria-label="Close activity log"]').first();
+  await expect(closeBtn, `[${label}] Close button present`).toBeVisible({ timeout: 5_000 });
+  await expect(container.locator('button[aria-label="Open fullscreen"]'),
+    `[${label}] Fullscreen replaced by Close in the modal`).toHaveCount(0);
+}
 
 test.describe('card button group — ActivityLogSurface', () => {
-  test.describe.configure({ mode: 'serial' });
   test.use({ viewport: { width: 1440, height: 900 } });
   test.setTimeout(90_000);
 
-  // The button group is built into .lp-card-btns inside .log-tab-row (unified row).
-  // Aria-labels on icon buttons are used as selectors.
-  //
-  // Expected buttons in card context (canonical order): Search · Expand/Contract ·
-  // Collapse/Expand · Fullscreen · Download
-  // Expected buttons in modal context: Search · Expand/Contract · Collapse/Expand · Close · Download
-
-  async function assertButtonGroupCard(container: Locator, label: string) {
-    // Search button — aria-label="Search rows" (static, always "Search rows")
-    const searchBtn = container.locator('button[aria-label="Search rows"]').first();
-    await expect(searchBtn, `[${label}] Search button present`).toBeVisible({ timeout: 10_000 });
-
-    // Expand/Contract button — aria-label is dynamic: "Expand panel" (default) or
-    // "Contract panel" (when expanded). Match either.
-    const expandBtn = container.locator(
-      'button[aria-label="Expand panel"], button[aria-label="Contract panel"]'
-    ).first();
-    await expect(expandBtn, `[${label}] Expand/Contract button present`).toBeVisible({ timeout: 5_000 });
-
-    // Collapse/Expand button — aria-label is dynamic: "Collapse card" (expanded) or
-    // "Expand card" (collapsed). Match either.
-    const collapseBtn = container.locator(
-      'button[aria-label="Collapse card"], button[aria-label="Expand card"]'
-    ).first();
-    await expect(collapseBtn, `[${label}] Collapse/Expand button present`).toBeVisible({ timeout: 5_000 });
-
-    // Fullscreen button — aria-label="Open fullscreen" (only shown outside modal context)
-    const fsBtn = container.locator('button[aria-label="Open fullscreen"]').first();
-    await expect(fsBtn, `[${label}] Fullscreen button present`).toBeVisible({ timeout: 5_000 });
-
-    // Download button — aria-label="Download CSV" (when not on news tab)
-    const dlBtn = container.locator('button[aria-label="Download CSV"]').first();
-    await expect(dlBtn, `[${label}] Download button present`).toBeVisible({ timeout: 5_000 });
-  }
-
-  async function assertButtonGroupModal(container: Locator, label: string) {
-    // Search button — aria-label="Search rows" (static, always "Search rows")
-    const searchBtn = container.locator('button[aria-label="Search rows"]').first();
-    await expect(searchBtn, `[${label}] Search button present`).toBeVisible({ timeout: 10_000 });
-
-    // Expand/Contract button — aria-label is dynamic: "Expand panel" (default) or
-    // "Contract panel" (when expanded). Match either.
-    const expandBtn = container.locator(
-      'button[aria-label="Expand panel"], button[aria-label="Contract panel"]'
-    ).first();
-    await expect(expandBtn, `[${label}] Expand/Contract button present`).toBeVisible({ timeout: 5_000 });
-
-    // Collapse/Expand button — aria-label is dynamic: "Collapse card" (expanded) or
-    // "Expand card" (collapsed). Match either.
-    const collapseBtn = container.locator(
-      'button[aria-label="Collapse card"], button[aria-label="Expand card"]'
-    ).first();
-    await expect(collapseBtn, `[${label}] Collapse/Expand button present`).toBeVisible({ timeout: 5_000 });
-
-    // Close button — aria-label="Close activity log" (only shown in modal context)
-    const closeBtn = container.locator('button[aria-label="Close activity log"]').first();
-    await expect(closeBtn, `[${label}] Close button present`).toBeVisible({ timeout: 5_000 });
-
-    // Download button — aria-label="Download CSV" (when not on news tab)
-    const dlBtn = container.locator('button[aria-label="Download CSV"]').first();
-    await expect(dlBtn, `[${label}] Download button present`).toBeVisible({ timeout: 5_000 });
-  }
-
-  test('/orders activity card has all five card buttons (card context)', async ({ page }) => {
+  test('/orders card is the Order Book (no tabs); its card buttons are present', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
     const card = page.locator('section.bucket-card-activity');
-    await expect(card, 'activity card renders').toBeVisible({ timeout: 25_000 });
+    await expect(card, 'order-book card renders').toBeVisible({ timeout: 25_000 });
     await card.scrollIntoViewIfNeeded();
+    // The tabbed activity header is NOT part of this card any more.
+    await expect(card.locator('.lp-header-wrap'), 'no tabbed LogPanel header on /orders card').toHaveCount(0);
+    await expect(card.locator('.ob-sc').first(), 'status chips render').toBeVisible({ timeout: 15_000 });
 
-    // Wait for the unified .log-tab-row to mount — .lp-card-btns is always present
-    // regardless of active tab (.log-tab-row is the unified row containing all controls).
-    const tabRow = card.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row in activity card').toBeVisible({ timeout: 15_000 });
-
-    await assertButtonGroupCard(card, '/orders activity card');
+    const dl = card.locator('button[aria-label*="Download" i]').first();
+    await expect(dl, 'Order Book Download button present').toBeVisible({ timeout: 10_000 });
+    const fs = card.locator('button[aria-label*="fullscreen" i]').first();
+    await expect(fs, 'Order Book Fullscreen button present').toBeVisible({ timeout: 5_000 });
   });
 
   test('/activity page has all five card buttons (card context)', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/activity', { waitUntil: 'domcontentloaded' });
 
     const body = page.locator('.activity-page-body');
     await expect(body, '.activity-page-body renders').toBeVisible({ timeout: 20_000 });
-
-    // Wait for LogPanel to mount via unified .log-tab-row — always present regardless of tab.
-    const tabRow = page.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row on /activity').toBeVisible({ timeout: 15_000 });
+    await expect(page.locator('.lp-header-wrap').first(), '.lp-header-wrap on /activity').toBeVisible({ timeout: 15_000 });
 
     await assertButtonGroupCard(page.locator('body'), '/activity page');
   });
 
-  // ── Search button smoke — toggle and text-filter ──────────────────────────
-
-  test('/orders activity card: Search button toggles a search input', async ({ page }) => {
+  // Search button smoke -- toggle the search input (moved from the /orders card,
+  // which no longer hosts a LogPanel, to the /activity page).
+  test('/activity page: Search button toggles a search input', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/activity', { waitUntil: 'domcontentloaded' });
 
-    const card = page.locator('section.bucket-card-activity');
-    await expect(card).toBeVisible({ timeout: 25_000 });
-    await card.scrollIntoViewIfNeeded();
-    // Wait for unified .log-tab-row to mount.
-    await expect(card.locator('.log-tab-row').first()).toBeVisible({ timeout: 15_000 });
+    const header = page.locator('.lp-header-wrap').first();
+    await expect(header).toBeVisible({ timeout: 20_000 });
 
-    const searchBtn = card.locator('button[aria-label="Search rows"]').first();
+    const searchBtn = header.locator('button[aria-label*="symbol filter" i]').first();
     await expect(searchBtn, 'Search button present before click').toBeVisible({ timeout: 10_000 });
 
-    // Clicking search should reveal a text input for filtering rows.
     await searchBtn.click();
-    const searchInput = card.locator('input[type="search"], input[type="text"][placeholder*="search" i], input[type="text"][aria-label*="search" i]').first();
+    const searchInput = header.locator('input.grid-search-input').first();
     await expect(searchInput, 'search input visible after clicking Search').toBeVisible({ timeout: 5_000 });
 
-    // Clicking again should hide it (toggle).
-    await searchBtn.click();
-    await expect(searchInput, 'search input hidden after second click').not.toBeVisible({ timeout: 5_000 });
+    // Close with Escape: a second click on the button blurs the empty input first
+    // (GridSearchButton._onBlur collapses it) and then re-toggles it open again.
+    await searchInput.press('Escape');
+    await expect(searchInput, 'search input hidden after Escape').not.toBeVisible({ timeout: 5_000 });
   });
 
-  // ── Download button smoke — clicking Download on Orders tab exports CSV ───
-
+  // Download button smoke -- clicking Download on the Orders tab exports CSV.
   test('/activity page: Download button triggers a file download', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/activity', { waitUntil: 'domcontentloaded' });
 
-    // Wait for unified .log-tab-row to mount; use it for clickTab.
-    const tabRow = page.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row on /activity').toBeVisible({ timeout: 20_000 });
+    const header = page.locator('.lp-header-wrap').first();
+    await expect(header, '.lp-header-wrap on /activity').toBeVisible({ timeout: 20_000 });
+    await clickTab(header, /orders?/i);
 
-    // Land on Orders tab (default) — Downloads on Orders tab produce CSV.
-    await clickTab(tabRow, /orders?/i);
-
-    const dlBtn = page.locator('button[aria-label="Download CSV"]').first();
+    const dlBtn = page.locator('button[aria-label*="Download" i]').first();
     await expect(dlBtn, 'Download button visible').toBeVisible({ timeout: 10_000 });
 
-    // Set up a download listener before clicking.
     const [ download ] = await Promise.all([
       page.waitForEvent('download', { timeout: 10_000 }),
       dlBtn.click(),
     ]);
 
-    // Download should be triggered; filename should contain "activity" and the tab name.
     const filename = download.suggestedFilename();
     expect(filename, `download filename contains "activity": "${filename}"`).toMatch(/activity/i);
     expect(filename, `download filename is a CSV: "${filename}"`).toMatch(/\.csv$/i);
   });
 });
 
-// ── Filter state persists across tab switches ─────────────────────────────
+// ── Filter state across tab switches ───────────────────────────────────────
 
 test.describe('filter state persists across tab switches', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   test.setTimeout(60_000);
 
-  test('/activity page: level filter value persists when switching between tabbed views', async ({ page }) => {
+  test('/activity page: filter chrome follows the active tab through a round trip', async ({ page }) => {
     await loginAsAdmin(page);
-    await page.goto(`${BASE}/activity`, { waitUntil: 'domcontentloaded' });
+    await mockActivityApis(page);
+    await page.goto('/activity', { waitUntil: 'domcontentloaded' });
 
-    // Wait for unified .log-tab-row to mount; use it for both tabs and filters.
-    const tabRow = page.locator('.log-tab-row').first();
-    await expect(tabRow, '.log-tab-row on /activity').toBeVisible({ timeout: 20_000 });
+    const header = page.locator('.lp-header-wrap').first();
+    await expect(header, '.lp-header-wrap on /activity').toBeVisible({ timeout: 20_000 });
 
-    // Navigate to Agents tab (level filter visible).
-    await clickTab(tabRow, /agents?/i);
-    await expect(tabRow.locator('.act-level-sel'), 'level filter visible on Agents tab').toBeVisible({ timeout: 5_000 });
+    // The log-level dropdown is retired: absent on every tab; the account filter
+    // is hidden on Console. (Account-filter VISIBILITY on Orders/Agents/System/Conn
+    // is asserted in the per-tab tests above.)
+    await clickTab(header, /agents?/i);
+    await expect(header.locator('.act-level-sel'), 'level filter absent on Agents tab').toHaveCount(0);
 
-    // Change level filter to "error".
-    await tabRow.locator('.act-level-sel').selectOption('error');
-    const selectedAfterChange = await tabRow.locator('.act-level-sel').inputValue();
-    expect(selectedAfterChange, 'level filter set to "error"').toBe('error');
+    await clickTab(header, /system/i);
+    await expect(header.locator('.act-level-sel'), 'level filter absent on System tab').toHaveCount(0);
 
-    // Switch to System tab — level filter should still show "error".
-    await clickTab(tabRow, /system/i);
-    await expect(tabRow.locator('.act-level-sel'), 'level filter visible on System tab').toBeVisible({ timeout: 5_000 });
-    const selectedOnSystem = await tabRow.locator('.act-level-sel').inputValue();
-    expect(selectedOnSystem, 'level filter value persists on System tab').toBe('error');
+    await clickTab(header, /console/i);
+    await assertAccountFilter(header, false, 'Console tab');
 
-    // Switch to Orders tab — level filter should be hidden, but state is preserved.
-    await clickTab(tabRow, /orders?/i);
-    await expect(tabRow.locator('.act-level-sel'), 'level filter hidden on Orders tab').toHaveCount(0, { timeout: 5_000 });
-
-    // Switch back to Agents tab — level filter re-appears with "error" still set.
-    await clickTab(tabRow, /agents?/i);
-    await expect(tabRow.locator('.act-level-sel'), 'level filter visible on Agents tab again').toBeVisible({ timeout: 5_000 });
-    const selectedBackOnAgents = await tabRow.locator('.act-level-sel').inputValue();
-    expect(selectedBackOnAgents, 'level filter still "error" after round-trip').toBe('error');
+    // Back on Agents the level control is still absent.
+    await clickTab(header, /agents?/i);
+    await expect(header.locator('.act-level-sel'), 'level filter absent on Agents tab again').toHaveCount(0);
   });
 });
