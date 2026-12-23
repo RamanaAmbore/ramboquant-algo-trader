@@ -188,40 +188,10 @@ test.describe('ActivityLogSurface — browser mounts', () => {
     await expect(tabs.first(), 'tab strip in replay panel').toBeVisible({ timeout: 10_000 });
   });
 
-  // ── SymbolPanel bottom panel (via /orders → open SymbolPanel modal) ────────
-  test('SymbolPanel bottom panel — ActivityLogSurface renders in card context', async ({ page }) => {
-    await loginAsAdmin(page);
-    // Navigate to /pulse or /orders — either page can open a SymbolPanel
-    // modal via the Order button or symbol click.
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
-
-    // The /orders page has an "Order" button in the page header that
-    // opens SymbolPanel as a modal.
-    const orderBtn = page.locator('button', { hasText: /^Order$/ }).first();
-    if (await orderBtn.count() > 0 && await orderBtn.isVisible({ timeout: 5_000 }).catch(() => false)) {
-      await orderBtn.click();
-
-      // SymbolPanel modal renders its bottom panel with .oes-bottom-panel
-      // wrapping the ActivityLogSurface.
-      const bottomPanel = page.locator('.oes-bottom-panel');
-      const panelVisible = await bottomPanel.isVisible({ timeout: 10_000 }).catch(() => false);
-
-      if (panelVisible) {
-        const logPanel = bottomPanel.locator('.log-panel');
-        await expect(logPanel, '.log-panel inside SymbolPanel bottom panel').toBeVisible({ timeout: 10_000 });
-        // context="card" — single-column (multiColumn derives false from 'card')
-        const logRows = logPanel.locator('.log-rows');
-        if (await logRows.count() > 0) {
-          const colCount = await logRows.evaluate(el => getComputedStyle(el).columnCount);
-          console.log(`[SymbolPanel] .log-rows column-count = ${colCount}`);
-        }
-      } else {
-        console.log('[SKIP] SymbolPanel bottom panel not visible — no modal opened');
-      }
-    } else {
-      console.log('[SKIP] Order button not found on /orders — surface layout may differ');
-    }
-  });
+  // Removed 2026-12-23 (group 6): "SymbolPanel bottom panel — ActivityLogSurface
+  // renders in card context". SymbolPanel's .oes-bottom-panel now mounts
+  // <OrderBook statusFilter="open">, not ActivityLogSurface (SymbolPanel.svelte
+  // ~L2952), so the test could only ever log a skip marker and pass vacuously.
 
   // ── multiColumn prop override ────────────────────────────────────────────
   test('multiColumn override: explicit true overrides context-derived value', async ({ page }) => {
@@ -234,27 +204,14 @@ test.describe('ActivityLogSurface — browser mounts', () => {
 
     const panel = await waitForLogPanel(page, page.locator('body'));
 
-    // Switch to Agents tab to get log rows populated.
-    const agentTab = page.locator('.algo-tab').filter({ hasText: /agent/i }).first();
-    if (await agentTab.count() > 0) await agentTab.click();
-    await page.waitForTimeout(800);
-
-    // Check that the lp-multicol class is present on .log-rows when
-    // multiColumn={true} is passed (regardless of container width —
-    // the class is set by the prop, the @media handles collapse).
-    const logRows = panel.locator('.log-rows').first();
-    if (await logRows.count() > 0) {
-      const hasMulticolClass = await logRows.evaluate(
-        el => el.classList.contains('lp-multicol')
-      );
-      // lp-multicol should be present because multiColumn={true} was passed.
-      expect(
-        hasMulticolClass,
-        'lp-multicol class present when multiColumn={true} passed explicitly'
-      ).toBe(true);
-    } else {
-      console.log('[SKIP] .log-rows not rendered on /automation (no agent events yet)');
-    }
+    // `.log-panel` and `.log-rows` are the SAME element (class="log-panel
+    // log-rows lp-multicol"), so the panel itself carries the class.
+    // lp-multicol is set by the multiColumn={true} prop regardless of container
+    // width (the @media rule handles the collapse).
+    await expect(
+      panel,
+      'lp-multicol class present when multiColumn={true} passed explicitly'
+    ).toHaveClass(/lp-multicol/);
   });
 
   // ── mobile viewport — no regressions ────────────────────────────────────
