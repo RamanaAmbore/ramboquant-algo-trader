@@ -13,12 +13,12 @@
  *      .canonical-modal-panel borderColor + borderWidth.
  *      Expected: 1px solid rgba(251, 191, 36, 0.40).
  *
- *   2. HEADER BACKGROUND — .opt-payoff.fs-card-on .opt-section-h
+ *   2. HEADER BACKGROUND — .opt-payoff.fs-card-on > .card-header
  *      computed background must contain a cyan tint (matches .cm-header
  *      gradient rgba(34, 211, 238, ...) family), NOT the default amber
  *      border-only treatment used in non-fullscreen mode.
  *
- *   3. HEADER COLOR — .opt-payoff.fs-card-on .opt-section-h computed color
+ *   3. HEADER COLOR — .opt-payoff.fs-card-on > .card-header computed color
  *      must equal .cm-header computed color (#67e8f9 → rgb(103, 232, 249)).
  *
  * Five quality dimensions (feedback_test_dimensions.md):
@@ -81,7 +81,7 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     // The scoped rule that applies cyan gradient to the header in fullscreen
     expect(
       src,
-      'derivatives page must contain .opt-payoff.fs-card-on .opt-section-h cyan bg',
+      'derivatives page must contain .opt-payoff.fs-card-on > .card-header cyan bg',
     ).toContain('rgba(34, 211, 238, 0.18)');
     expect(
       src,
@@ -103,11 +103,11 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     await expect(payoffCard, 'No .opt-payoff card visible — strategy not loaded at time of run').toBeVisible({ timeout: 20_000 });
 
     // ── Dimension 5: non-fullscreen header uses amber color (NOT cyan) ────
-    await expect(payoffCard.locator('.opt-section-h'), 'defect 5: the payoff card no longer renders .opt-section-h (retired in the CardHeader sweep), so the fullscreen cyan header rule has no target').toHaveCount(1);
-    const preFullscreenColor = await payoffCard.locator('.opt-section-h').first().evaluate((el) => {
+    await expect(payoffCard.locator('.card-header'), 'defect 5: the payoff card must render its CardHeader (.card-header)').toHaveCount(1);
+    const preFullscreenColor = await payoffCard.locator('.card-header').first().evaluate((el) => {
       return getComputedStyle(el).color;
     });
-    console.log(`[payoff_fs_chrome] non-fullscreen .opt-section-h color: ${preFullscreenColor}`);
+    console.log(`[payoff_fs_chrome] non-fullscreen .card-header color: ${preFullscreenColor}`);
     // Amber = var(--c-action) = #fbbf24 → rgb(251, 191, 36).
     // Cyan = #67e8f9 → rgb(103, 232, 249).
     // Non-fullscreen must NOT be cyan.
@@ -174,7 +174,7 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     }
 
     // ── Assert 2: header background is cyan (not amber) ─────────────────
-    const headerBg = await fsCard.locator('.opt-section-h').first().evaluate((el) => {
+    const headerBg = await fsCard.locator('.card-header').first().evaluate((el) => {
       return getComputedStyle(el).backgroundImage;
     });
     console.log(`[payoff_fs_chrome] fs header backgroundImage: ${headerBg}`);
@@ -186,7 +186,7 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
 
     // ── Assert 3: header color is cyan (#67e8f9 = rgb(103, 232, 249)) ───
     const t1 = Date.now();
-    const headerColor = await fsCard.locator('.opt-section-h').first().evaluate((el) => {
+    const headerColor = await fsCard.locator('.card-header').first().evaluate((el) => {
       return getComputedStyle(el).color;
     });
     const readMs = Date.now() - t1;
@@ -226,8 +226,8 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     await fsBtn.click();
     await expect(page.locator('.opt-payoff.fs-card-on')).toBeVisible({ timeout: 5_000 });
 
-    await expect(page.locator('.opt-payoff.fs-card-on .opt-section-h'), 'defect 5: the payoff card no longer renders .opt-section-h (retired in the CardHeader sweep), so the fullscreen cyan header rule has no target').toHaveCount(1);
-    const headerColor = await page.locator('.opt-payoff.fs-card-on .opt-section-h').first().evaluate((el) => {
+    await expect(page.locator('.opt-payoff.fs-card-on > .card-header'), 'defect 5: the payoff card must render its CardHeader (.card-header)').toHaveCount(1);
+    const headerColor = await page.locator('.opt-payoff.fs-card-on > .card-header').first().evaluate((el) => {
       return getComputedStyle(el).color;
     });
     console.log(`[payoff_fs_chrome/mobile] fs header color: ${headerColor}`);

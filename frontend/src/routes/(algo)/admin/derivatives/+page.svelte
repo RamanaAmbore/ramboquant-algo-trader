@@ -9543,15 +9543,15 @@
     border: 1px solid var(--algo-amber-40) !important;
   }
 
-  /* 2. Header accent — scoped to payoff fullscreen only.
-        Gradient bg + cyan title match .cm-header; hairline border-bottom
-        matches app.css comment intent (low-alpha separator). */
-  :global(.opt-payoff.fs-card-on) .opt-section-h {
+  /* 2. Header accent on CardHeader (.opt-section-h is retired); !important
+        beats app.css's `.fs-card-on .card-header` background. */
+  :global(.opt-payoff.fs-card-on > .card-header) {
     background: linear-gradient(180deg,
                   rgba(34, 211, 238, 0.18) 0%,
-                  rgba(34, 211, 238, 0.06) 100%);
+                  rgba(34, 211, 238, 0.06) 100%) !important;
+    --ch-border-bottom: 1px solid rgba(34, 211, 238, 0.40);
+    --ch-title-color: var(--algo-cyan-text);
     color: var(--algo-cyan-text);
-    border-bottom-color: rgba(34, 211, 238, 0.40);
   }
   .byund-chg-sep {
     box-shadow: inset -1px 0 0 0 var(--slate-40);
