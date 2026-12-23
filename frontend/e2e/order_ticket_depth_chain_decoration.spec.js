@@ -46,6 +46,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockTicketEnv } from './fixtures/ticketEnv.js';
 import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { readFileSync } from 'fs';
 import path from 'path';
 
@@ -229,6 +230,7 @@ test.describe('OrderDepth — live render: continuous border + bid/ask tint dive
     await loginAsAdmin(page);
     await mockTicketEnv(page);
     await mockInstrumentMaster(page);
+    await mockMarketStatus(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const orderBtn = page.locator('button.pha-order').first();

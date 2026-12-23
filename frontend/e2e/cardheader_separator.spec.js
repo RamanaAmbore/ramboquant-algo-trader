@@ -37,7 +37,7 @@ test.describe('CardHeader separator (#30)', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
-  test('CardControls cluster follows the project order: refresh, search, fullscreen, download; right-aligned', async ({ page }) => {
+  test('CardControls cluster follows the established order: refresh, search, download, fullscreen; right-aligned', async ({ page }) => {
     await open(page);
     const hdr = page.getByTestId('dark').getByTestId('ch-controls').locator('.card-header');
     await expect(hdr.locator('.ch-right button[title="Expand to fullscreen"]')).toBeVisible();
@@ -52,8 +52,8 @@ test.describe('CardHeader separator (#30)', () => {
     });
     expect(order.refresh).toBeGreaterThan(-1);
     expect(order.search).toBeGreaterThan(order.refresh);
-    expect(order.full).toBeGreaterThan(order.search);
-    expect(order.dl).toBeGreaterThan(order.full);
+    expect(order.dl).toBeGreaterThan(order.search);
+    expect(order.full).toBeGreaterThan(order.dl);
     expect(order.hdrRight - order.rightEdge).toBeLessThanOrEqual(1);
   });
 

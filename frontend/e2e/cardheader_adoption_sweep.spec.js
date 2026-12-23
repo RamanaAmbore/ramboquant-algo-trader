@@ -477,12 +477,12 @@ test.describe('CardHeader adoption sweep round 2 — admin/brokers "Accounts" + 
     // ALSO uses `.algo-card` as an outer page-wrapper class, so that
     // broader ancestor would match too (see the Connection Log test
     // below for the same pitfall, hit first there).
-    const card = page.locator('.card-header').filter({ has: page.locator('.brokers-h', { hasText: 'Accounts' }) }).first();
+    const card = page.locator('.card-header').filter({ has: page.locator('.ch-title', { hasText: 'Accounts' }) }).first();
     await expect(card).toBeVisible({ timeout: 20_000 });
 
     // 1. Title preserved (dynamic count badge).
-    await expect(card.locator('.brokers-h')).toContainText('Accounts');
-    await expect(card.locator('.brokers-h')).toContainText('(2)');
+    await expect(card.locator('.ch-title')).toContainText('Accounts');
+    await expect(card.locator('.ch-left')).toContainText('(2)');
 
     // 2. "+ New account" button still opens the create form.
     const newBtn = card.getByRole('button', { name: '+ New account' });
