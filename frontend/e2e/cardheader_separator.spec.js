@@ -57,6 +57,19 @@ test.describe('CardHeader separator (#30)', () => {
     expect(order.hdrRight - order.rightEdge).toBeLessThanOrEqual(1);
   });
 
+  test('EquityCurve and MultiPriceChart heads are shared CardHeaders (title left, value / scale toggle right)', async ({ page }) => {
+    await open(page);
+    const wrap = page.getByTestId('dark').getByTestId('chart-headers');
+    const eq = wrap.locator('.eq-shell .card-header');
+    await expect(eq.locator('.ch-title')).toHaveText('Equity demo');
+    await expect(eq.locator('.ch-right .eq-final')).toContainText('₹');
+    const mpc = wrap.locator('.mpc-shell .card-header');
+    await expect(mpc.locator('.ch-title')).toHaveText('Legs demo');
+    await expect(mpc.locator('.ch-right .mpc-yscale-btn')).toHaveCount(2);
+    await expect(wrap.locator('.ch-sep')).toHaveCount(0);
+    await expect(wrap.locator('.eq-header, .mpc-header')).toHaveCount(0);
+  });
+
   test('stale guard: the derivatives summary cards no longer pass an empty middle snippet', () => {
     const src = readFileSync(new URL('../src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte', import.meta.url), 'utf8');
     expect(src).not.toMatch(/\{#snippet middle\(\)\}\s*\{\/snippet\}/);

@@ -7,6 +7,8 @@
 -->
 <script>
   import CardHeader from '$lib/CardHeader.svelte';
+  import EquityCurve from '$lib/EquityCurve.svelte';
+  import MultiPriceChart from '$lib/MultiPriceChart.svelte';
   import Pill from '$lib/Pill.svelte';
   import Switch from '$lib/Switch.svelte';
   import Notice from '$lib/Notice.svelte';
@@ -83,6 +85,10 @@
   <section class="up-dark card-theme-dark" data-testid="dark">
     <h2 class="up-h2">Dark</h2>
     {@render demo()}
+    <div class="up-col" data-testid="chart-headers">
+      <EquityCurve title="Equity demo" points={[[0, 0], [1, 120], [2, 80]]} height={90} />
+      <MultiPriceChart title="Legs demo" height={90} series={[]} />
+    </div>
     <div class="up-row" data-testid="modal-triggers">
       {#each MODAL_SIZES as s (s)}
         <button type="button" class="algo-btn" data-testid={`open-${s}`} onclick={() => (modalSize = s)}>{s}</button>

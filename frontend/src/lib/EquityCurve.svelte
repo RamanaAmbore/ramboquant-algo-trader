@@ -12,6 +12,7 @@
   // glance. X-axis: timestamps from each captured tick.
 
   import { untrack } from 'svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
   import { priceFmt } from '$lib/format';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
@@ -246,16 +247,15 @@
 </script>
 
 <div class="eq-shell {_pulse.classOf('equity')}">
-  <div class="eq-header-row">
-    {#if title}
-      <div class="eq-header">{title}</div>
-    {/if}
-    {#if _hasData}
-      <span class="eq-final {pnlClass}">
-        {finalPnl >= 0 ? '+' : ''}₹{priceFmt(finalPnl)}
-      </span>
-    {/if}
-  </div>
+  <CardHeader {title} showControls={false} detectOverflow={false}>
+    {#snippet right()}
+      {#if _hasData}
+        <span class="eq-final {pnlClass}">
+          {finalPnl >= 0 ? '+' : ''}₹{priceFmt(finalPnl)}
+        </span>
+      {/if}
+    {/snippet}
+  </CardHeader>
 
   {#if !_hasData}
     <!-- Sprint 29 — the `points` path needs its own empty-state copy: a
@@ -398,22 +398,8 @@
     max-width: 960px;
     box-sizing: border-box;
   }
-  .eq-header-row {
-    display: flex;
-    align-items: baseline;
-    gap: 0.5rem;
-    margin-bottom: 0.35rem;
-  }
-  .eq-header {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    color: var(--algo-slate);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    flex: 1 1 auto;
-  }
+  .eq-shell :global(.card-header) { margin-bottom: 0.35rem; }
   .eq-final {
-    margin-left: auto;
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);
     font-weight: 800;

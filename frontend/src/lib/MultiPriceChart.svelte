@@ -22,6 +22,7 @@
   import { untrack } from 'svelte';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
+  import CardHeader from '$lib/CardHeader.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
   const { series = [], height = 240, title = '',
@@ -232,10 +233,8 @@
 </script>
 
 <div class="mpc-shell algo-chart-frame {_pulse.classOf('mpc')}">
-  <div class="mpc-header-row">
-    {#if title}
-      <div class="mpc-header">{title}</div>
-    {/if}
+  <CardHeader {title} showControls={false} detectOverflow={false}>
+    {#snippet right()}
     <!-- Y-axis scale toggle. Linear default; symlog when a wide-range
          leg basket has both ±400 % and ±5 % moves on the same chart. -->
     <div class="mpc-yscale" role="group" aria-label="Y-axis scale">
@@ -248,7 +247,8 @@
               onclick={() => _yScale = 'log'}
               title="Symmetric-log scale — compresses big moves so small-magnitude legs stay readable.">log</button>
     </div>
-  </div>
+    {/snippet}
+  </CardHeader>
 
   {#if !normSeries.length}
     <div class="mpc-empty">{emptyMsg}</div>
@@ -366,20 +366,7 @@
     width: 100%;
     max-width: 960px;
   }
-  .mpc-header-row {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 0.35rem;
-  }
-  .mpc-header {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    color: var(--algo-slate);
-    text-transform: uppercase;
-    letter-spacing: 0.06em;
-    flex: 1 1 auto;
-  }
+  .mpc-shell :global(.card-header) { margin-bottom: 0.35rem; }
   .mpc-yscale {
     display: inline-flex;
     border: 1px solid rgba(255,255,255,0.18);
