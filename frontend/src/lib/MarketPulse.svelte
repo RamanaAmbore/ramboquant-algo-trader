@@ -3863,8 +3863,7 @@
           <CardHeader
             bind:isFullscreen={_fsPinWatch}
             bind:filter={_filterPinWatch}
-            label="Pinned/Watchlist"
-            detectOverflow={false}
+            label="Pinned/Watchlist" detectOverflow={false}
             onRefresh={refreshAllNow}
             refreshLoading={_refreshing}
             onDownload={() => (topTab === 'pinned' ? gridPinned : gridWatch)?.exportDataAsCsv({ fileName: 'watchlist.csv' })}
@@ -3963,8 +3962,7 @@
             <CardHeader
               bind:isFullscreen={_fsWinners}
               bind:filter={_filterWinners}
-              label="Gainers"
-              timestamp={_moversAsOf}
+              label="Gainers" timestamp={_moversAsOf}
               onRefresh={refreshAllNow}
               refreshLoading={_refreshing}
               onDownload={() => gridWin?.exportDataAsCsv({ fileName: 'winners.csv' })}
@@ -3994,8 +3992,7 @@
             <CardHeader
               bind:isFullscreen={_fsLosers}
               bind:filter={_filterLosers}
-              label="Losers"
-              timestamp={_moversAsOf}
+              label="Losers" timestamp={_moversAsOf}
               onRefresh={refreshAllNow}
               refreshLoading={_refreshing}
               onDownload={() => gridLose?.exportDataAsCsv({ fileName: 'losers.csv' })}
