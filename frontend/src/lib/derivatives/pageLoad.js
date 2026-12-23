@@ -708,7 +708,7 @@ export function buildCandidatePositions({
  *
  * @param {any[]} legs
  * @param {(sym: string) => {x?: string} | null} getInstrument
- * @returns {{symbol:string, qty:number, avg_cost:number|null, ltp:number|null, expiry:string|null}[]}
+ * @returns {{symbol:string, qty:number, avg_cost:number|null, ltp:number|null, fallback_ltp:number|null, expiry:string|null}[]}
  */
 export function buildCleanLegs(legs, getInstrument) {
   return legs
@@ -718,14 +718,20 @@ export function buildCleanLegs(legs, getInstrument) {
       const sym    = String(l.symbol || '').trim().toUpperCase();
       const inst   = sym ? getInstrument(sym) : null;
       const expiry = inst?.x || null;
+      const inline = l.source === 'sim' || l.source === 'draft' ||
+                     l.source === 'provisional' || l.source === 'draft_store';
+      // Real broker leg: send its positions-row LTP as `fallback_ltp` (used
+      // by the backend only when its own quote is missing), never as the
+      // `ltp` override (idea from PR #22).
+      const fbNum = inline ? NaN : Number(l.ltp);
       return {
         symbol:   sym,
         qty:      l.qty === '' || l.qty == null ? 0 : Number(l.qty),
         avg_cost: l.avg_cost === '' || l.avg_cost == null ? null : Number(l.avg_cost),
-        ltp: (l.source === 'sim' || l.source === 'draft' ||
-              l.source === 'provisional' || l.source === 'draft_store')
+        ltp: inline
           ? (l.ltp === '' || l.ltp == null ? null : Number(l.ltp))
           : null,
+        fallback_ltp: l.ltp != null && l.ltp !== '' && fbNum > 0 ? fbNum : null,
         expiry,
       };
     })

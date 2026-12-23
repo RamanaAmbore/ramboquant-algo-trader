@@ -1282,3 +1282,29 @@ describe('resolveAnchorPollSpot — picks the leg matching the backend\'s anchor
     expect(v).toBe(6100);
   });
 });
+
+// buildCleanLegs: a real broker leg sends its positions-row LTP as
+// `fallback_ltp` (backend uses it only when its own quote is missing), never
+// as the `ltp` override. Sim/draft legs keep the inline `ltp`, no fallback.
+describe('buildCleanLegs — fallback_ltp for real broker legs', () => {
+  const getInstrument = () => ({ x: '2099-01-01' });
+  const mk = (ltp, source) => buildCleanLegs(
+    [{ symbol: 'GOLDM26DEC140000CE', kind: 'opt', qty: -40, avg_cost: 314.5, ltp, source }],
+    getInstrument,
+  )[0];
+
+  it('live leg: LTP goes to fallback_ltp, ltp override stays null', () => {
+    const leg = mk(40.5, 'live');
+    expect(leg.ltp).toBeNull();
+    expect(leg.fallback_ltp).toBe(40.5);
+  });
+  it.each(['sim', 'draft', 'provisional', 'draft_store'])('%s leg keeps ltp override, no fallback', (source) => {
+    const leg = mk(120, source);
+    expect(leg.ltp).toBe(120);
+    expect(leg.fallback_ltp).toBeNull();
+  });
+  it.each([['', null], [null, null], [undefined, null], [0, null], [-5, null], ['abc', null], ['41.25', 41.25]])(
+    'live ltp=%p -> fallback_ltp=%p', (ltp, want) => {
+      expect(mk(ltp, 'live').fallback_ltp).toBe(want);
+    });
+});

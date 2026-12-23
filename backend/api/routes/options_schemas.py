@@ -237,6 +237,10 @@ class StrategyLeg(msgspec.Struct):
     avg_cost:  float | None = None       # per-share entry premium; defaults to ltp
     ltp:       float | None = None       # current premium; fetched from broker if absent
     iv:        float | None = None       # IV override; calibrated from ltp otherwise
+    # Caller's positions-row LTP for a real broker leg. NOT an override:
+    # used only when the broker quote / closed-hours snapshot has no price,
+    # ahead of the avg_cost (entry premium) fallback; ltp_source='position'.
+    fallback_ltp: float | None = None
     # ISO-date expiry override (YYYY-MM-DD). The backend symbol parser
     # assumes NSE F&O's last-Thursday-of-month rule — fine for NIFTY,
     # BANKNIFTY, RELIANCE, etc., but wrong for MCX commodities (GOLDM
