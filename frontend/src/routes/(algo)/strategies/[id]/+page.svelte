@@ -256,14 +256,15 @@
        at least 2 snapshot days. Until then shows the "needs N days"
        hint instead of placeholder numbers. -->
   <section class="strat-detail-metrics">
-    <div class="strat-section-head">
-      <h2 class="section-heading">Risk-adjusted metrics</h2>
-      {#if metrics && metrics.n_samples > 0}
-        <span class="strat-metrics-meta">
-          {metrics.n_samples} daily delta{metrics.n_samples === 1 ? '' : 's'} · last {metrics.days}d
-        </span>
-      {/if}
-    </div>
+    <CardHeader title="Risk-adjusted metrics" showControls={false} detectOverflow={false}>
+      {#snippet right()}
+        {#if metrics && metrics.n_samples > 0}
+          <span class="strat-metrics-meta">
+            {metrics.n_samples} daily delta{metrics.n_samples === 1 ? '' : 's'} · last {metrics.days}d
+          </span>
+        {/if}
+      {/snippet}
+    </CardHeader>
     {#if !metrics || metrics.n_samples < 1}
       <div class="strat-metrics-empty">
         Needs at least 2 daily snapshots. First one lands at 15:45 IST tonight.
@@ -342,14 +343,15 @@
          - realised — emerald, dashed
          - unrealised — slate, dotted (when meaningful) -->
   <section class="strat-detail-snapshot">
-    <div class="strat-section-head">
-      <h2 class="section-heading">P&amp;L curve</h2>
-      <span class="strat-curve-meta">
+    <CardHeader title="P&amp;L curve" showControls={false} detectOverflow={false}>
+      {#snippet right()}
+        <span class="strat-curve-meta">
         {#if snapshots.length > 0}
           {snapshots.length} day{snapshots.length === 1 ? '' : 's'}
         {/if}
-      </span>
-    </div>
+        </span>
+      {/snippet}
+    </CardHeader>
     {#if snapshots.length === 0}
       <div class="strat-curve-placeholder">
         No daily snapshots yet for this strategy. The first roll-up
@@ -496,26 +498,10 @@
     font-variant-numeric: tabular-nums;
   }
 
-  .strat-section-head {
-    display: flex; align-items: center; justify-content: space-between;
-    margin-bottom: 0.5rem;
-  }
-  /* Lot ledger's own header now renders via <CardHeader> (2026-10
-     CardHeader adoption sweep, round 2) — this replaces the
-     .strat-section-head margin-bottom for that one section only;
-     Risk-adjusted metrics / P&L curve below still use the bare
-     .strat-section-head + .section-heading pattern unchanged (no
-     control in their header row — just read-only meta text). */
+  /* Section headers (Lot ledger, Risk-adjusted metrics, P&L curve) render via <CardHeader>. */
+  .strat-detail-metrics :global(.card-header),
+  .strat-detail-snapshot :global(.card-header),
   .strat-detail-lots :global(.card-header) { margin-bottom: 0.5rem; }
-  /* Canonical .algo-card-title palette + typography — operator: "GREEKS
-     is good, make every header uniform". Was: fs-md / 800 / slate-muted
-     which drifted from every other card heading on the page. */
-  .section-heading {
-    margin: 0;
-    font-size: var(--fs-md); font-weight: 700; letter-spacing: 0.04em;
-    text-transform: uppercase; color: var(--c-action);
-    font-family: var(--font-numeric);
-  }
   .show-closed {
     font-size: var(--fs-md); color: var(--text-muted);
     display: inline-flex; align-items: center; gap: 0.3rem;

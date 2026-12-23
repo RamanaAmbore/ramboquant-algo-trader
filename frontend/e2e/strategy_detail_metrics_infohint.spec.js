@@ -72,3 +72,26 @@ test.describe('/strategies/[id] — Risk-adjusted metrics labels get InfoHint ch
     await expect(page.locator('[role="tooltip"]')).toHaveCount(0);
   });
 });
+
+// #30: section titles are shared CardHeaders (no hand-rolled h2.section-heading, no divider bar).
+test('/strategies/[id] — Risk-adjusted metrics and P&L curve titles render through CardHeader', async ({ page }) => {
+  const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+  const id = 7;
+  const strategy = { id, name: 'Mock strategy', description: '', active: true, mode: 'paper',
+    created_at: '2026-12-01T00:00:00Z', updated_at: '2026-12-22T00:00:00Z' };
+  const metrics = { days: 90, n_samples: 30, sharpe: 1.2, sortino: 1.5, max_drawdown: 1, max_drawdown_pct: 0.05,
+    win_rate: 0.6, mean_daily_pnl: 1, daily_vol: 1, cumulative_pnl: 1 };
+  await page.route(`**/api/strategies/${id}/metrics**`, (r) => r.fulfill(json(metrics)));
+  await page.route(`**/api/strategies/${id}/snapshots**`, (r) => r.fulfill(json([])));
+  await page.route(`**/api/strategies/${id}/lots**`, (r) => r.fulfill(json([])));
+  await page.route(`**/api/strategies/${id}`, (r) => r.fulfill(json(strategy)));
+  await page.route('**/api/strategies/', (r) => r.fulfill(json([strategy])));
+  await loginAsAdmin(page);
+  await page.goto(`/strategies/${id}`, { waitUntil: 'domcontentloaded' });
+  const m = page.locator('.strat-detail-metrics .card-header');
+  await expect(m.locator('.ch-title')).toHaveText('Risk-adjusted metrics');
+  await expect(m.locator('.strat-metrics-meta')).toContainText('30 daily deltas');
+  await expect(page.locator('.strat-detail-snapshot .card-header .ch-title')).toHaveText('P&L curve');
+  await expect(page.locator('.strat-detail-metrics .ch-sep, .strat-detail-snapshot .ch-sep')).toHaveCount(0);
+  await expect(page.locator('.strat-detail-metrics h2.section-heading, .strat-detail-snapshot h2.section-heading')).toHaveCount(0);
+});

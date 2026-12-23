@@ -105,8 +105,8 @@ test('SSOT stale-code: heading selectors in app.css resolve to canonical amber +
       if (colorMatch) {
         const val = colorMatch[1].trim().toLowerCase();
         expect(
-          val === '#fbbf24',
-          `.${sel} color="${val}" — must be #fbbf24 (canonical amber)`
+          val === '#fbbf24' || val === 'var(--c-action)', // --c-action is the amber token (#30)
+          `.${sel} color="${val}" — must be #fbbf24 or var(--c-action) (canonical amber)`
         ).toBe(true);
       }
       const fsMatch = body.match(/font-size\s*:\s*([^;]+);/);
