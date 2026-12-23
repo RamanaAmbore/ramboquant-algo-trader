@@ -44,7 +44,8 @@
  *                 as HOLD; OrderTicket reuses `.ot-chase-row` layout.
  *
  *   UX          — draft rows have `.cand-draft` class (magenta inset bar);
- *                 draft submit button has `.ot-submit-draft` class (violet).
+ *                 draft submit button has the `.ot-submit-draft` class and the shared circled-D prefix
+ *                 (`.draft-d-prefix`), keeping the normal BUY/SELL colours.
  *
  * Fully mocked (derivMock.js for the derivatives page, ticketEnv.js for the
  * order ticket); no live API, no login form, no silent skips.
@@ -170,6 +171,7 @@ test('submit button takes the draft class (no "Add to Payoff" label) when Draft 
   // draft colour class instead; the label stays the normal side/qty label.
   await expect(submitBtn).toHaveClass(/oes-common-submit-draft/, { timeout: 5_000 });
   await expect(submitBtn).not.toHaveText(/add to payoff/i);
+  await expect(submitBtn).toHaveClass(/draft-d-prefix/, { timeout: 5_000 });
 
   // Disable draft mode -- the draft class is dropped.
   await draftCheckbox.uncheck({ force: true });

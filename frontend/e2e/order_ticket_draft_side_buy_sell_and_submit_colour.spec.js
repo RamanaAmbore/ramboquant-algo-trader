@@ -102,13 +102,18 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     expect(panelSrc).toMatch(/class:oes-common-submit-draft=\{_sharedDraftMode\}/);
   });
 
-  test('the draft override rule uses the app-wide muted-slate palette, dashed border, and out-ranks buy/sell/basket on specificity', () => {
-    const rule = panelSrc.match(/\.oes-common-submit\.oes-common-submit-draft\s*\{([\s\S]*?)\}/)?.[1] ?? '';
-    expect(rule).toMatch(/rgba\(126, 151, 184, 0\.18\)|var\(--slate-18\)/);
-    expect(rule).toMatch(/rgba\(126, 151, 184, 0\.65\)/);
-    expect(rule).toMatch(/border-style:\s*dashed/);
-    expect(rule).toMatch(/var\(--algo-muted\)/);
-    expect(panelSrc).toMatch(/\.oes-common-submit\.oes-common-submit-draft:hover \{ background: rgba\(126, 151, 184, 0\.28\); \}/);
+  test('draft mode keeps the normal buy/sell/basket colours: no slate override rule, no dashed border; the circled-D prefix is the only marker', () => {
+    // Issue #24: the draft button looks like the normal order button; the
+    // only draft marker is the shared `.draft-d-prefix` circled "D".
+    expect(panelSrc).not.toMatch(/\.oes-common-submit\.oes-common-submit-draft\s*\{/);
+    expect(panelSrc).not.toMatch(/border-style:\s*dashed/);
+    expect(panelSrc).toMatch(/class:draft-d-prefix=\{_sharedDraftMode\}/);
+    const css = readFileSync(path.resolve(DIR, '../src/app.css'), 'utf8');
+    const rule = css.match(/\.draft-d-prefix::before\s*\{([\s\S]*?)\}/)?.[1] ?? '';
+    expect(rule).toMatch(/content:\s*'D'/);
+    expect(rule).toMatch(/border:\s*1px solid currentColor/);
+    expect(rule).toMatch(/border-radius:\s*50%/);
+    expect(rule).toMatch(/font-size:\s*0\.9em/);
   });
 
   test('the draft class binding sits on the ONE shared button whose onclick serves both the Ticket submit and the Chain basket submit', () => {
@@ -127,20 +132,18 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     expect(btnBlock).toMatch(/_modalFireSubmit\(\)/);
   });
 
-  test("OrderTicket's own internal .ot-submit-draft footer button is confirmed dead code (unreachable via SymbolPanel) — left untouched on purpose", () => {
-    // SymbolPanel always mounts OrderTicket with
-    // actionsHidden={actionsHidden || showCommonActions}, and
-    // showCommonActions defaults to true (the one external caller, the
-    // /orders page, also passes it explicitly true) — so OrderTicket's own
-    // `{#if !actionsHidden}` footer (and its violet .ot-submit-draft) never
-    // renders on any reachable path. Confirmed via a repo-wide grep:
-    // OrderTicket.svelte is imported ONLY by SymbolPanel.svelte.
+  test("OrderTicket's own footer (TicketFooterActions) keeps buy/sell colours in draft and carries the same D prefix", () => {
+    // The shared footer is what operators see (SymbolPanel passes
+    // actionsHidden={actionsHidden || showCommonActions}); the ticket's own
+    // footer follows the same visual rule so the two can never disagree.
     expect(panelSrc).toMatch(/actionsHidden=\{actionsHidden \|\| showCommonActions\}/);
     expect(panelSrc).toMatch(/showCommonActions\s*=\s*true,/);
     expect(ticketSrc).toMatch(/\{#if !actionsHidden\}/);
-    expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{/);
-    // Still violet — confirming this spec did not (and should not) touch it.
-    expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-draft \{\s*background: (?:rgba\(192,132,252,0\.22\)|var\(--algo-violet-bg-strong\));/);
+    expect(ticketSrc).toMatch(/class:draft-d-prefix=\{draftMode\}/);
+    expect(ticketSrc).toMatch(/class:ot-submit-buy=\{_side === 'BUY' && !\(!_isDemo && !draftMode && _depthPending\)\}/);
+    expect(ticketSrc).toMatch(/class:ot-submit-sell=\{_side === 'SELL' && !\(!_isDemo && !draftMode && _depthPending\)\}/);
+    // The old violet draft override is gone.
+    expect(ticketSrc).not.toMatch(/\.ot-submit\.ot-submit-draft \{/);
   });
 
   test('regression pin: draft OFF keeps buy/sell/basket flavour resolution and ADD/CLOSE-qualified side labels exactly as before', () => {
@@ -301,7 +304,7 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
     expect(buyText, 'BUY must read plain, not ADD/BUY, once Draft is on').toBe('BUY');
   });
 
-  test('Draft ON: the shared Submit button carries the muted-slate draft class and visually paints over buy/sell/basket', async ({ page }) => {
+  test('Draft ON: the shared Submit keeps the normal SELL colour with a solid border and a circled-D prefix', async ({ page }) => {
     await mockHeldLong(page);
     await loginAsAdmin(page);
 
@@ -321,25 +324,24 @@ test.describe('Draft mode collapses the side toggle to plain BUY/SELL and colour
     // The held-long fixture always qualifies for the DRAFT toggle; a missing
     // toggle is a regression and must fail, not skip.
     await expect(draftCheckbox, 'DRAFT toggle rendered for the held long').toBeVisible({ timeout: 8_000 });
-    await draftCheckbox.click();
-
     const submitBtn = page.locator('.oes-common-submit').first();
     await expect(submitBtn).toBeVisible({ timeout: 8_000 });
+    await draftCheckbox.click();
+
     const classes = (await submitBtn.getAttribute('class')) || '';
-    // The draft class and the buy/sell/basket flavour class CAN coexist in
-    // the DOM (same coexistence pattern this file already uses for
-    // `oes-common-submit-depth-pending` alongside `-buy`/`-sell`) — the CSS
-    // two-class-selector specificity trick is what makes the draft colour
-    // win visually, not JS excluding the other class. So the real proof is
-    // the COMPUTED style, not class-string absence.
-    expect(classes, 'draft class must be present').toContain('oes-common-submit-draft');
-    // Categorical (not alpha-fragile) proof the override actually painted:
-    // the draft rule is the ONLY one of buy/sell/basket/draft that sets a
-    // dashed border — the base rule and the buy/sell/basket rules are all
-    // solid.
-    await expect(submitBtn).toHaveCSS('border-style', 'dashed');
-    // Border colour is the muted-slate draft rgb, not the sell-flavour red
-    // this button would otherwise carry for a closing SELL on a held long.
-    await expect(submitBtn).toHaveCSS('border-color', 'rgba(126, 151, 184, 0.65)');
+    expect(classes, 'D prefix class must be present').toContain('draft-d-prefix');
+    expect(classes, 'SELL flavour class is kept').toContain('oes-common-submit-sell');
+    // Same colour coding as the non-draft SELL button: solid border, red.
+    await expect(submitBtn).toHaveCSS('border-style', 'solid');
+    await expect(submitBtn).toHaveCSS('border-color', 'rgba(248, 113, 113, 0.65)');
+    // The circled D: pseudo-element text, the button's own colour, a round border.
+    const pseudo = await submitBtn.evaluate((el) => {
+      const b = getComputedStyle(el, '::before');
+      return { content: b.content, radius: b.borderTopLeftRadius, color: b.color, btnColor: getComputedStyle(el).color };
+    });
+    expect(pseudo.content).toBe('"D"');
+    expect(pseudo.radius).not.toBe('0px');
+    expect(pseudo.color).toBe(pseudo.btnColor);
   });
+
 });

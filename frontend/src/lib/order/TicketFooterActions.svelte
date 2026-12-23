@@ -64,9 +64,10 @@
                  for those. Label varies by action so the operator knows
                  what's about to fire. -->
             <button type="button" class="ot-submit"
-                    class:ot-submit-buy={_side === 'BUY' && !draftMode && !(!_isDemo && _depthPending)}
-                    class:ot-submit-sell={_side === 'SELL' && !draftMode && !(!_isDemo && _depthPending)}
+                    class:ot-submit-buy={_side === 'BUY' && !(!_isDemo && !draftMode && _depthPending)}
+                    class:ot-submit-sell={_side === 'SELL' && !(!_isDemo && !draftMode && _depthPending)}
                     class:ot-submit-draft={draftMode}
+                    class:draft-d-prefix={draftMode}
                     class:ot-submit-demo={_isDemo}
                     class:ot-submit-depth-pending={!_isDemo && !draftMode && _depthPending}
                     disabled={_isDemo ? false : (!!validationErr || submitting || _noSymbol || (!draftMode && _depthPending))}
@@ -191,15 +192,7 @@
      .ot-submit-draft styling below is UNRELATED to the toggle markup
      (it's keyed off the bound `draftMode` prop, not any local toggle)
      and stays — OrderTicket's own footer submit button still needs it. */
-  .ot-submit.ot-submit-draft {
-    background: var(--algo-violet-bg-strong);
-    border-color: var(--algo-violet-border);
-    color: var(--algo-violet);
-  }
-  .ot-submit.ot-submit-draft:hover:not(:disabled) {
-    background: rgba(192,132,252,0.35);
-    border-color: rgba(192,132,252,0.80);
-    color: #e9d5ff;
-  }
+  /* Draft keeps the normal BUY/SELL colours; the circled-D prefix
+     (.draft-d-prefix in app.css) is the only draft marker. */
   .ot-submit-basket-mode:disabled { opacity: 0.45; cursor: not-allowed; }
 </style>

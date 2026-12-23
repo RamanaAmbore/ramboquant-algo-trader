@@ -3711,6 +3711,26 @@
   border-color: rgba(126,151,184,0.45);
   border-style: dashed;
 }
+/* DRAFT prefix — a circled "D" before a button label (Submit/Add/Close/
+   Buy/Sell in draft mode). Inherits the button's colour via currentColor so
+   it needs no tokens of its own; sized in em so it scales with the label. */
+.draft-d-prefix::before {
+  content: 'D';
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  box-sizing: border-box;
+  width: 1.3em;
+  height: 1.3em;
+  margin-right: 0.45em;
+  border: 1px solid currentColor;
+  border-radius: 50%;
+  font-size: 0.9em;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0;
+  vertical-align: middle;
+}
 .mode-pill-armed {
   background: rgba(167,139,250,0.14);
   color: var(--algo-ai);

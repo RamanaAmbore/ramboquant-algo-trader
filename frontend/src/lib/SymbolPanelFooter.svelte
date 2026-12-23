@@ -230,6 +230,7 @@
         class:oes-common-submit-narrow={basketLegs.length > 0}
         class:oes-common-submit-depth-pending={_ticketDepthPending || _basketDepthPending}
         class:oes-common-submit-draft={_sharedDraftMode}
+        class:draft-d-prefix={_sharedDraftMode}
         title={basketLegs.length > 0
           ? (_basketDepthPending ? 'Waiting for market depth (bid/ask) for a leg' : (_sharedDraftMode ? 'Add legs to payoff chart (no broker order)' : 'Submit'))
           : (_activeTab === 'chain'
@@ -278,6 +279,9 @@
     --ctl-fs: var(--fs-md);
     display: flex;
     align-items: center;
+    /* Buttons stay pinned right on the same row as the margin chip /
+       message; with no chip (e.g. draft) they still sit at the right edge. */
+    justify-content: flex-end;
     gap: 0.45rem;
   }
 
@@ -556,25 +560,11 @@
     color: var(--algo-sky);
   }
   .oes-common-submit-basket:hover { background: rgba(125, 211, 252, 0.28); }
-  /* Draft mode — overrides buy/sell/basket colour with the app-wide
-     muted-slate "DRAFT" palette (same rgb(126,151,184) as app.css's
-     .mode-pill-draft, dashed border to match). A draft Add-to-Payoff
-     never places a real broker order, so the Submit button must never
-     look like one — keyed on `_sharedDraftMode`, the identical flag
-     OrderTicket.svelte's `draftMode && !isEquity` check and
-     submitBasket()'s own draft branch gate the real no-broker-call
-     behaviour on, so the colour can never show while a live order is
-     actually about to be placed. Two-class selector (same trick as
-     .oes-common-submit-depth-pending above) gives this higher
-     specificity than the single-class -buy/-sell/-basket rules, so it
-     wins regardless of which of those also matches. */
-  .oes-common-submit.oes-common-submit-draft {
-    background: var(--slate-18);
-    border-color: rgba(126, 151, 184, 0.65);
-    border-style: dashed;
-    color: var(--algo-muted);
-  }
-  .oes-common-submit.oes-common-submit-draft:hover { background: rgba(126, 151, 184, 0.28); }
+  /* Draft mode keeps the normal buy / sell / basket colour coding (green,
+     red, sky); only the circled-D prefix (.draft-d-prefix, app.css) marks
+     it as "no broker order". Keyed on `_sharedDraftMode`, the identical flag
+     the real no-broker-call behaviour is gated on, so the D can never show
+     while a live order is about to be placed. */
   /* Depth-pending — LIMIT/SL ticket path OR any basket leg still
      waiting on a live chain quote (mirrors OrderTicket's own
      .ot-submit-depth-pending; GTT exit legs never reach this button).
