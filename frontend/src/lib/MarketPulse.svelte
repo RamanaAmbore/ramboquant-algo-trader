@@ -3864,6 +3864,7 @@
             bind:isFullscreen={_fsPinWatch}
             bind:filter={_filterPinWatch}
             label="Pinned/Watchlist"
+            detectOverflow={false}
             onRefresh={refreshAllNow}
             refreshLoading={_refreshing}
             onDownload={() => (topTab === 'pinned' ? gridPinned : gridWatch)?.exportDataAsCsv({ fileName: 'watchlist.csv' })}
