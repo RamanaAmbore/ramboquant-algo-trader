@@ -2,5 +2,96 @@
   "emptyMiddle": {
     "routes/ui-primitives/+page.svelte": 1
   },
-  "literalTitleColor": {}
+  "literalTitleColor": {},
+  "handRolledHeader": {
+    "lib/AddToPulseModal.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/AgentFireModal.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/BrokerHealthBadge.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/ChartModal.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/NavCardBreakdown.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/PnlAnalysis.svelte": {
+      "n": 1,
+      "reason": "Inline section label inside the P&L analysis surface, not a standalone card header"
+    },
+    "lib/PositionStrip.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/PulseOptionPickerModal.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "lib/UnifiedLog.svelte": {
+      "n": 1,
+      "reason": "Per-row head line of a log card (timestamp + kind chip), not a card header"
+    },
+    "lib/execution/SimulatorPanel.svelte": {
+      "n": 1,
+      "reason": "<details>/<summary> collapsible: summary row cannot be a CardHeader"
+    },
+    "routes/(algo)/admin/+page.svelte": {
+      "n": 13,
+      "reason": "Admin form sub-section headings and modal section labels, not card headers"
+    },
+    "routes/(algo)/admin/settings/+page.svelte": {
+      "n": 3,
+      "reason": "Page-level section heading above a group of cards (.section-heading role), not a card header"
+    },
+    "routes/(algo)/automation/+page.svelte": {
+      "n": 1,
+      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+    },
+    "routes/(algo)/automation/guide/+page.svelte": {
+      "n": 9,
+      "reason": "Page-level section heading above a group of cards (.section-heading role), not a card header"
+    },
+    "routes/(algo)/showcase/+page.svelte": {
+      "n": 4,
+      "reason": "Marketing showcase card tag row, not a card header"
+    },
+    "routes/(algo)/strategies/+page.svelte": {
+      "n": 1,
+      "reason": "Page-level section heading above a group of cards (.section-heading role), not a card header"
+    },
+    "routes/(public)/auth/change-password/+page.svelte": {
+      "n": 1,
+      "reason": "Public/marketing form panel or page heading outside the algo card chrome"
+    },
+    "routes/(public)/auth/reset/+page.svelte": {
+      "n": 1,
+      "reason": "Public/marketing form panel or page heading outside the algo card chrome"
+    },
+    "routes/(public)/contact/+page.svelte": {
+      "n": 1,
+      "reason": "Public/marketing form panel or page heading outside the algo card chrome"
+    },
+    "routes/(public)/faq/+page.svelte": {
+      "n": 1,
+      "reason": "Public/marketing form panel or page heading outside the algo card chrome"
+    },
+    "routes/(public)/signin/+page.svelte": {
+      "n": 1,
+      "reason": "Public/marketing form panel or page heading outside the algo card chrome"
+    },
+    "routes/investor/[token]/+page.svelte": {
+      "n": 2,
+      "reason": "Public/marketing form panel or page heading outside the algo card chrome"
+    }
+  },
+  "infoHintOutsideLeft": {}
 }
