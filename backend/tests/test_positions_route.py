@@ -1277,65 +1277,59 @@ async def test_prev_batch_null_ltp_rows_excluded():
 
 
 # ---------------------------------------------------------------------------
-# Bug Fix: snap_ltp=None overlay guard
-#
-# When a position row's snapshot LTP is None (e.g., symbol sold out of holdings,
-# no daily_book snapshot available), the overlay function must NOT attempt to
-# recompute day_change_val using None. This test verifies the guard condition.
+# Bug Fix: snap_ltp=None overlay guard (no snapshot -> keep broker day_change_val)
 # ---------------------------------------------------------------------------
+
+def _overlay_row_struct():
+    import msgspec
+
+    class _Row(msgspec.Struct):
+        account: str; tradingsymbol: str; exchange: str; quantity: int  # noqa: E702
+        last_price: float; day_change_val: float; day_change_percentage: float  # noqa: E702
+        prev_close: float = 0.0; price_source: str = ""  # noqa: E702
+        current_price: float = 0.0; is_animating: bool = False  # noqa: E702
+
+    return _Row
+
 
 @pytest.mark.asyncio
 async def test_snap_ltp_none_skips_overlay():
-    """When snap_ltp is None, do NOT overlay (preserve broker day_change_val).
+    """When snap_ltp is None (no snapshot for the pair), the closed-exchange
+    overlay must NOT recompute day_change_val — the broker values are kept."""
+    from backend.api.routes import positions as positions_module
 
-    Scenario: A position has a valid day_change_val from the broker, but the
-    snapshot LTP map returns None for that (account, symbol) pair — perhaps the
-    symbol was sold out of holdings or the daily_book has no recent snapshot.
+    Row = _overlay_row_struct()
+    r = Row(account="ZG0790", tradingsymbol="RELIANCE", exchange="NSE", quantity=100,
+            last_price=2850.50, day_change_val=5050.0, day_change_percentage=1.807)
 
-    Expected: The overlay function checks if snap_ltp is not None before
-    attempting any recomputation. If None, return the row unchanged.
+    with patch.object(positions_module, "is_exchange_closed_now", return_value=True):
+        out = await positions_module._process_overlay_row(
+            r, "positions", snap_map={}, ref_close_map={("ZG0790", "RELIANCE"): 2800.0},
+            exchange_closed={},
+        )
 
-    Bugfix: Commit 42d782ec added row-level overlay logic but did not guard
-    against snap_ltp=None. This test ensures the guard is present.
+    assert out.day_change_val == 5050.0, f"day_change_val overwritten: {out.day_change_val}"
+    assert out.day_change_percentage == 1.807, out.day_change_percentage
 
-    Status: This test is a stub pending the implementation of
-    _apply_per_exchange_overlay in positions.py. The function should:
-    - Accept a DataFrame and snapshot_ltp_map
-    - For each row, check if (account, symbol) exists in snapshot_ltp_map
-    - If snap_ltp is None or missing, SKIP the overlay (preserve broker values)
-    - If snap_ltp is valid, recompute day_change_val and day_change_percentage
-    """
-    pytest.skip("_apply_per_exchange_overlay not yet implemented")
-    # from backend.api.routes.positions import _apply_per_exchange_overlay
-    #
-    # row_data = {
-    #     'account': 'ZG0790',
-    #     'tradingsymbol': 'RELIANCE',
-    #     'exchange': 'NSE',
-    #     'last_price': 2850.50,
-    #     'close_price': 2800.00,
-    #     'quantity': 100,
-    #     'overnight_quantity': 100,
-    #     'day_buy_quantity': 0,
-    #     'day_sell_quantity': 0,
-    #     'average_price': 2750.00,
-    #     'day_change_val': 5050.00,
-    #     'day_change_percentage': 1.807,
-    #     'pnl': 10050.00,
-    # }
-    #
-    # df = pd.DataFrame([row_data])
-    # original_dcv = df.at[0, 'day_change_val']
-    # original_dcp = df.at[0, 'day_change_percentage']
-    #
-    # snapshot_ltp_map = {}  # snap_ltp is effectively None for this row
-    #
-    # with patch("backend.api.helpers.exchange_clock.is_exchange_open",
-    #            return_value=False):
-    #     if hasattr(_apply_per_exchange_overlay, '__call__'):
-    #         _apply_per_exchange_overlay(df, snapshot_ltp_map)
-    #
-    # assert abs(df.at[0, 'day_change_val'] - original_dcv) < 0.01
+
+@pytest.mark.asyncio
+async def test_snap_ltp_present_recomputes_day_change_from_ref_close():
+    """With a snapshot LTP + reference close: day_change_val = (snap - ref) * qty."""
+    from backend.api.routes import positions as positions_module
+
+    Row = _overlay_row_struct()
+    r = Row(account="ZG0790", tradingsymbol="RELIANCE", exchange="NSE", quantity=100,
+            last_price=2850.50, day_change_val=5050.0, day_change_percentage=1.807)
+    key = ("ZG0790", "RELIANCE")
+
+    with patch.object(positions_module, "is_exchange_closed_now", return_value=True):
+        out = await positions_module._process_overlay_row(
+            r, "positions", snap_map={key: (2860.0, None)}, ref_close_map={key: 2800.0},
+            exchange_closed={},
+        )
+
+    assert out.day_change_val == pytest.approx(6000.0), out.day_change_val
+    assert out.prev_close == 2800.0
 
 
 # ---------------------------------------------------------------------------
