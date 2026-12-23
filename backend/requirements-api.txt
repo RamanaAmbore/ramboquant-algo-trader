@@ -56,6 +56,9 @@ fpdf2~=2.8
 radon>=6.0
 vulture>=2.10
 pytest-json-report>=1.5
+# Test suite (`backend/tests/conftest.py` imports pytest_asyncio).
+pytest>=8
+pytest-asyncio>=1.0
 
 # DESIGN_GUIDE.pdf generation (`generate_pdf.py`). pandoc + xelatex
 # (BasicTeX / MacTeX) provide the LaTeX engine; pikepdf compresses

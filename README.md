@@ -202,6 +202,8 @@ webhook/              — deploy.sh, dispatch.sh, service files, hooks.json
 
 ## Running Locally
 
+> **Set the branch to `dev` first.** `deploy_branch` in `backend/config/backend_config.yaml` is `main` in the repo, which is production mode (live orders possible with your own broker login). Change it to `dev` on your machine only, never commit that edit, and start the API with `RAMBOQ_BRANCH=dev` so it refuses to start if the edit is missing.
+
 ```bash
 # Install dependencies
 pip install -r backend/requirements.txt -r backend/requirements-api.txt
