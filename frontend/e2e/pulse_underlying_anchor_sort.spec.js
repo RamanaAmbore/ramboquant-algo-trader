@@ -26,8 +26,8 @@
  * calls (see derivatives_legs_underlying_anchor.spec.js), not the raw
  * dated contract.
  *
- * Fixture pattern: fetch the REAL /api/positions/ envelope and override
- * only `rows` — same precedent as position_lot_pair_split.spec.js.
+ * Fixture pattern: /api/positions/ and /api/instruments/ are fully mocked
+ * (date-relative GOLD futures + same-month CE/PE) — see buildFixture().
  *
  * Run:
  *   npx playwright test e2e/pulse_underlying_anchor_sort.spec.js --project=chromium-desktop
@@ -35,47 +35,39 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 
 const TIMEOUT = 20_000;
 const ACCT = 'ZG0790';
 
-// Same-expiry-month as the real current GOLD front-month future (whatever
-// month that is "today" — MCX GOLD options' own last-trading-day is a few
-// business days before their matching future's expiry, so hardcoding a
-// specific month here would drift and fall into the "no same-month future"
-// far-month fallback edge case once that month's own future rolls off the
-// instruments master). Resolved dynamically in `test.beforeAll` below.
+// Hermetic fixture (2026-12-23): the instruments master is MOCKED relative to
+// "today" instead of read from the live API. Reading the live master made the
+// spec date-dependent: its "front-month" pick (earliest listed GOLD future)
+// could be a contract that has already expired (isMcxFutureStillCurrent ==
+// false), which legitimately falls out of the virtual-root slot map and
+// renders as the raw dated contract ("GOLD-05DEC26-FUT") — the documented
+// far-month pass-through, not the anchor-label behaviour under test. Here the
+// two listed futures are always the next two future months, so the first is
+// the real current front month and the anchor label must be the bare root.
 let GOLD_ROWS = [];
+let INSTRUMENTS = [];
 
-const POSITIONS_RE = /\/api\/positions\/(\?.*)?$/;
+const _MON = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
-async function mockPositions(/** @type {import('@playwright/test').Page} */ page) {
-  await page.route(POSITIONS_RE, async (route) => {
-    if (route.request().method() !== 'GET') { await route.continue(); return; }
-    let body = { rows: [] };
-    try {
-      const real = await route.fetch();
-      body = { ...(await real.json()) };
-    } catch (_) {
-      // backend unreachable — minimal envelope below
-    }
-    body.rows = GOLD_ROWS;
-    await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
-  });
-}
-
-/** Fixed GOLD instrument master: a front-month future plus a CE/PE pair in the
- *  same month, so resolveUnderlyingForOption's same-month match succeeds.
- *  Served through mockInstrumentMaster (the live master is unreachable here). */
-const GOLD_INSTRUMENTS = [
-  { s: 'GOLD26DECFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-05', k: 0 },
-  { s: 'GOLD26DEC72000CE', e: 'MCX', t: 'CE', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-03', k: 72000 },
-  { s: 'GOLD26DEC70000PE', e: 'MCX', t: 'PE', ls: 100, ts: 1, u: 'GOLD', x: '2026-12-03', k: 70000 },
-];
-{
-  const ce = GOLD_INSTRUMENTS[1];
-  const pe = GOLD_INSTRUMENTS[2];
+function buildFixture() {
+  const now = new Date();
+  const mk = (offset) => {
+    const d = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() + offset, 1));
+    const yy = String(d.getUTCFullYear()).slice(2);
+    const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+    return { yy, mon: _MON[d.getUTCMonth()], x: `${d.getUTCFullYear()}-${mm}-25` };
+  };
+  const m1 = mk(1);
+  const m2 = mk(2);
+  const fut = (m) => ({ s: `GOLD${m.yy}${m.mon}FUT`, e: 'MCX', t: 'FUT', u: 'GOLD', x: m.x, ls: 1, ts: 1, k: 0 });
+  const opt = (t, k) => ({ s: `GOLD${m1.yy}${m1.mon}${k}${t}`, e: 'MCX', t, u: 'GOLD', x: m1.x, ls: 1, ts: 1, k });
+  const ce = opt('CE', 120000);
+  const pe = opt('PE', 118000);
+  INSTRUMENTS = [fut(m1), fut(m2), ce, pe];
   GOLD_ROWS = [
     {
       tradingsymbol: ce.s, symbol: ce.s, exchange: 'MCX',
@@ -92,9 +84,26 @@ const GOLD_INSTRUMENTS = [
   ];
 }
 
+const POSITIONS_RE = /\/api\/positions\/(\?.*)?$/;
+
+async function mockPositions(/** @type {import('@playwright/test').Page} */ page) {
+  await page.route('**/api/instruments**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ cycle_date: new Date().toISOString().slice(0, 10), count: INSTRUMENTS.length, items: INSTRUMENTS }),
+  }));
+  await page.route(POSITIONS_RE, async (route) => {
+    if (route.request().method() !== 'GET') { await route.continue(); return; }
+    await route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows: GOLD_ROWS, summary: [], refreshed_at: new Date().toISOString(), source: 'live', as_of: null }),
+    });
+  });
+}
+
+test.beforeAll(() => { buildFixture(); });
+
 test.beforeEach(async ({ page }) => {
   await loginAsAdmin(page);
-  await mockInstrumentMaster(page, { items: GOLD_INSTRUMENTS });
   await mockPositions(page);
 });
 
