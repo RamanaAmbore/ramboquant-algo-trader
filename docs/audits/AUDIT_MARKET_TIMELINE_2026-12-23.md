@@ -505,6 +505,79 @@ Facts that apply to every row:
 
 ---
 
+## 12b. Closing, settlement and auction price timelines (NON-MCX vs MCX)
+
+Legend: **CODE** = verified at file:line. **RULE** = real-exchange rule, not from code. **UNCLEAR** = not provable from the repo.
+
+**Headline (grep-verified):** the code never uses an exchange-published BHAV, DSP or closing-price file. Every close, settlement and
+auction-related price comes only from the Kite broker API (positions/holdings `last_price` and `close_price`, quote `ohlc.close`).
+No code handles NSE pre-open order matching, an indicative price, a closing auction, the 15:40-16:00 post-close session, or
+circuit-limit/price-band on prices. Pre-open is handled only by pinning `last_price` to `prev_close` until the segment's configured open.
+"BHAV" appears only in comments (`daily_snapshot.py:118-121`, `sc.py:783,1901,1915`, `CLAUDE.md:490`); "auction" only as an order variety and the Muhurat comment (`database.py:750`).
+
+### A. NON-MCX (NSE, BSE, NFO, BFO, CDS, BCD)
+| Clock | Exchange event | Price produced | What our code does | file:line | Gap |
+|---|---|---|---|---|---|
+| 08:00 | CODE: NON-MCX gate opens; `fix_daily_book_prev_close` fires at the first 30 s tick at/after open | Kite positions/holdings `close_price` (renamed `prev_close`) | `_build_settlement_map` keeps only entries with close > 0 (holdings override positions), then UPDATEs today's `daily_book` rows: `prev_close = ltp = close_price`. Once-per-day marker. Fallback to yesterday's `daily_book.ltp` only if the map is empty or raises | `sc.py:341-366,934-975`; `daily_snapshot.py:561-690` | G1, G2, G10 |
+| 09:00-09:08 | RULE: NSE cash pre-open order collection. CODE: no handling | Indicative equilibrium price (RULE); whether Kite shows it is UNCLEAR | Rows whose segment is not yet open are pinned: `last_price = prev_close`, pnl/day change 0, `price_source=pending_open`. Equity segment opens 09:15 in config, so the pin holds 09:00-09:15 for NSE, BSE, NFO, BFO, CDS, BCD | `backend_config.yaml:104-123`; `snapshot_gate.py:249-327`; `positions.py:1650-1740`; `holdings.py:541` | G5, G6 |
+| 09:08-09:15 | RULE: order matching, equilibrium open price, buffer. CODE: none | Open price fixed (RULE) | Same pin. No tick, depth or `ohlc.open` consumed; ticker mode is MODE_LTP only | `kite_ticker.py:355,1180,1205` | G5 |
+| 09:15 | Continuous session opens (code and rule agree) | Live LTP | Pin lifts. `_override_stale_close_from_snapshot` sets `prev_close` from `daily_book.ltp` (cutoff = last 08:00) and recomputes day change | `snapshot_gate.py:249`; `positions.py:1575-1648`; `holdings.py:430` | G3 |
+| 09:15-15:30 | Continuous trading | Ticks (last_price only); REST quote carries ohlc | `ohlc.close` is read as the prev-close lookup, `close_price` as fallback, for backfilling missing values | `broker_apis.py:2145-2170` | |
+| 15:30 | RULE: session ends. Cash close = VWAP of last 30 min; futures daily settlement price; options valued at the close. Published some minutes later (exact time UNCLEAR) | | Lifecycle poll (30 s) fires `nse:close` / `cds:close`: `snapshot_daily_book(settled=False)`, sparkline, interim NAV, movers. Prices are whatever Kite returns at that moment | `market_lifecycle.py:256-278`; `market_lifecycle_handlers.py:46-96,189-196` | G4 |
+| 15:31 | CODE: non-MCX ticker tokens unsubscribed at close + 1 min (direct-ticker mode only; no-op in conn-service mode). Includes CDS/BCD, which trade to 17:00 (RULE) | | | `sc.py:166-190,498-520`; `kite_ticker.py:742-770` (docstring says "16:15", stale) | G7 |
+| 15:40-16:00 | RULE: NSE cash post-close session, trades at the closing price. CODE: none | Close price itself does not change | No ticks consumed | n/a | G8 |
+| 15:45 | CODE: `close_settled` fires at close + 15 (`settled_offset_min`); the exchange_clock gate snapshot (close + 15) also fires; second overwrites first by UPSERT; `settled=True` stored in `payload_json.snapshot_extras` | `last_price` as Kite returns it; `snapshot_extras.close_settled = ohlc.close` | Writes `daily_book.ltp` = broker `last_price` (fallback `close_price`/`prev_close` if 0). `day_pnl` is None when `close_price == 0` (the "BHAV not yet published" guard). **This `ltp` becomes the next day's `prev_close`** | `market_lifecycle.py:50-56,292-324`; `exchange_clock.py:460-481`; `daily_snapshot.py:93-165`; `daily_snapshot_rows.py:10-58` | G4, G9, G11 |
+| 16:00 | RULE: post-close ends; final EOD files published later (time UNCLEAR) | NSE closing price final | No code touch until 08:00 | n/a | G4 |
+| 17:00 | RULE: CDS/BCD close. CODE: order gating only (`currency_hours` 09:00-17:00); lifecycle `cds` inherits equity 15:30 | | `cds:close` fires 15:30 and `cds:close_settled` 15:45, ahead of the 17:00 close | `backend_config.yaml:125-135`; `market_lifecycle.py:615-628` | G7 |
+| Closed hours | CODE: reads come from `daily_book` (`closed_hours_or_broker`); cutoff = last 08:00 IST | | Frozen snapshot served; live broker not called | `snapshot_gate.py:484`; `exchange_clock.py:603-625` | |
+| Expiry day (F&O) | RULE: final settlement = underlying closing price; ITM options exercised; contract leaves the feed | | `expiry_freeze` defers deletion of expired rows and serves them from `daily_book` until next 08:00. No exchange final-settlement price is fetched | `expiry_freeze.py:1-60,199,438,532`; `pnl_history_dhan.py:226`; `pnl_history.py:900-912` | G12 |
+
+### B. MCX / NCO
+| Clock | Exchange event | What our code does | file:line | Gap |
+|---|---|---|---|---|
+| 08:00 | CODE: same global 08:00 prev-close fix (`prev_close = ltp = broker close_price`) | Same as NON-MCX | `sc.py:934-975` | G1, G2 |
+| 08:00-09:00 | RULE: no MCX pre-open or call auction | `pending_open` pin until the commodity segment opens 09:00 (17:00 on a holiday with evening session) | `snapshot_gate.py:126-216,249-327` | G6 (mild) |
+| 09:00 to 23:30 / 23:55 | CODE: continuous session; close is DST-aware (23:30 in US DST, 23:55 in winter) | `resolve_dst_aware_sessions` feeds lifecycle `_exchange_is_open`. The `exchange_schedule` MCX seed close is 23:30; whether the DB row is shifted to 23:55 elsewhere is UNCLEAR | `derivatives.py:150-178`; `date_time_utils.py:201-246`; `exchange_clock.py:654-665` | G13 |
+| 23:30 / 23:55 | RULE: session ends; MCX DSP computed from last-30-min prices, published later (time UNCLEAR) | `mcx:close` fires on the transition; EOD snapshot via `_snapshot_close` | `market_lifecycle_handlers.py:189-196` | G4 |
+| close + 1 | CODE: ticker stops (`_snapshot_stop_ticker` at `_ticker_window_end + 1`). REST still used for the later snapshot | | `sc.py:192-260,537-556`; `calendar_gate.py:125,176-260` | |
+| close + 15 (23:45 / 00:10) | CODE: `mcx:close_settled` fires; gate snapshot = close + 15 (winter crosses midnight, `_anchor_snapshot_datetime`); NAV anchored here (~23:45) | `daily_book` EOD upsert with `settled=True` | `exchange_clock.py:484-530`; `market_lifecycle_handlers.py:189-206`; `nav.py:256` | G4, G14 |
+| Holiday evening | CODE: MCX holiday with evening open opens 17:00; a zero-width special row = closed all day | `close_settled` skipped if the exchange reopened inside the window | `snapshot_gate.py:126-216`; `market_lifecycle.py:280-310` | G15 |
+| Expiry day | RULE: final settlement/DSP; futures may devolve | `expiry_freeze` freezes the row until next 08:00; hardening exists for the 2026-09-29 GOLDM incident; the 2026-11-27 post-close pin incident is fixed | `expiry_freeze.py`; `perf_refresh.py:1318-1335,1550` | G12 |
+| 00:15 | stale comments only | The 16:15/00:15 "settlement" passes were removed; sessions named "settlement" are skipped | `sc.py:49-100` | G9 |
+
+### C. Price-field glossary
+| Field | Meaning | Source | When final |
+|---|---|---|---|
+| `last_price` / `ltp` (live) | last traded price | KiteTicker MODE_LTP, REST quote, positions | Last trade of the session; behaviour after close UNCLEAR |
+| `ohlc.close` (REST quote) | In code: prior-close lookup (`_bmd_extract_lookups`); `daily_snapshot_rows.py:22` labels it "Kite adjusted close (weighted avg last 30 min)" when `settled=True` | Kite quote | Widely reported to be the PREVIOUS session close in Kite (broker behaviour, not provable here) |
+| `close_price` (positions/holdings; renamed `prev_close`) | previous-session settlement per Kite BHAV | Kite | `CLAUDE.md:490`: lags to ~08:00 next day |
+| `prev_close` (row field) | Day P&L baseline | `_override_stale_close_from_snapshot` from `daily_book.ltp` (cutoff last 08:00), else broker `close_price`; the 08:00 fix writes broker `close_price` | Set 08:00; frozen to next 08:00 |
+| `daily_book.ltp` | EOD snapshot LTP, which becomes the next-day `prev_close` baseline | close and close + 15 snapshots | Last write wins (normally close + 15) |
+| `snapshot_extras.close_settled` | `ohlc.close` captured only when `settled=True` | Kite | Same as `ohlc.close` |
+| `snapshot_extras.settled` | produced by the `close_settled` path | code | Carries no exchange price confirmation |
+| `price_source` (`pending_open`, `snapshot_settled`, `snapshot_unsettled`, live) | row tag for the UI | `schemas.py:52-60,230-238`; `positions_pending_open.py:59` | Per row, per request |
+
+### D. Gaps in close/auction handling
+| ID | Sev | Basis | Gap | Suggested fix / detector |
+|---|---|---|---|---|
+| G1 | HIGH | CODE | The 08:00 fix overwrites today's `ltp` and `prev_close` with Kite `close_price`, but `CLAUDE.md:488-490` says the canonical prev_close is `daily_book.ltp` from the settlement snapshot and NOT Kite `close_price`. Both statements are in the repo; which wins at runtime needs confirming. No per-symbol fallback: entries with close <= 0 are skipped, and the `daily_book` fallback runs only if the whole map is empty or raises | Alert on symbols in today's `daily_book` missing from the settlement map; compare map close to EOD `ltp`, flag deviation above a threshold |
+| G2 | MED | CODE | The `_pcf_eod_already_fired_today` guard skips the 08:00 transition when any today-dated row exists; marker is shared across restarts; a skipped run is only a warning | Alert on the "SKIPPED" log line |
+| G3 | MED | CODE | `prev_close` at 09:15 comes from `daily_book.ltp` (last snapshot LTP), which the code assumes equals the official closing price, but the snapshot is broker `last_price`, not the NSE closing price / DSP | Compare against an exchange BHAV/DSP file, or Kite `close_price` next morning; alert on drift above tolerance |
+| G4 | HIGH | CODE + RULE | No closing/settlement price is ever fetched from the exchange. `close_settled` is just `ohlc.close`, which Kite documents as the previous close (mismatch, broker behaviour). Publish time on both exchanges UNCLEAR. The "+15 min, Kite publishes within ~10-15 min" comment (`market_lifecycle.py:50-56`) is an operator-approved assumption, not verified | Add an NSE BHAV / MCX settlement file fetch (T + ~30-60 min) and reconcile with `daily_book.ltp`; make `settled_offset_min` per exchange |
+| G5 | MED | RULE | NSE pre-open (09:00-09:15) is not modelled: `last_price` pinned to `prev_close`, equilibrium/open price invisible, `ohlc.open` not consumed. Rows show zero move until 09:15 even if the real open gaps | Expose an indicative price when available, tagged apart from `pending_open` |
+| G6 | MED | CODE | The pin covers CDS/BCD via the equity segment (opens 09:15) although currency trades 09:00-17:00 | Derive the pin from `currency_hours` for CDS/BCD |
+| G7 | HIGH | CODE | CDS/BCD lifecycle uses the equity window: `cds:close` at 15:30, ticker unsub 15:31, but currency trades to 17:00. The NON-MCX gate lists `[NSE,BSE,NFO,BFO,CDS]`, BCD missing. The 15:45 EOD snapshot therefore stores CDS mid-session as EOD, and `close_settled` is wrong for currency | Separate CDS/BCD gate: close 17:00, snapshot 17:15 |
+| G8 | LOW | RULE | The 15:40-16:00 post-close session is unmodelled; the 15:45 snapshot lands inside it. Likely benign if trades occur at the closing price. A closing auction on regular days is UNCLEAR (the Muhurat comment, `database.py:750`, mentions one for Diwali) | |
+| G9 | LOW | CODE | Stale comments: `kite_ticker.py:745-748` ("16:15", "00:30"), `sc.py:169`, `lifecycle.py:67` | Refresh comments |
+| G10 | MED | CODE | `_build_settlement_map` reads Kite `close_price` at 08:00 though the repo's own invariant says it lags to ~08:00. A 0 at the first tick is skipped per symbol and the once-per-day marker blocks any retry | Retry until the map is complete or a deadline passes |
+| G11 | MED | CODE | The `close` (15:30) and `close_settled` (15:45) snapshots write the same fields from the same call; nothing checks the second is better than the first | Store both LTP and Kite `close_price`; flag when they differ beyond tolerance |
+| G12 | MED | RULE | Expiry final settlement price (NSE underlying close; MCX expiry-day DSP) is not fetched; `expiry_freeze` only preserves the last snapshot; devolved contracts stay at last LTP | Reconcile expiry-day rows against the exchange settlement file |
+| G13 | MED | UNCLEAR | MCX winter close 23:55 is DST-aware in lifecycle and snapshot-offset code, but the seeded `exchange_schedule` MCX row closes 23:30; if the DB row is not shifted, the 23:45 snapshot fires before the winter 23:55 close and stores mid-session prices as EOD | Daily assert: MCX snapshot_time >= actual close + offset |
+| G14 | LOW | CODE | The MCX gate lists only `["MCX"]`; NCO missing | Assert every registry exchange resolves to a gate |
+| G15 | LOW | CODE | MCX holiday evening: `close_settled` skipped if the exchange reopened in the window; check the evening session's own close still settles | |
+
+---
+
 ## 13. Snapshot inventory
 
 | Snapshot | Writer | Trigger | Dedup key | Readers | Retention | Failure / recovery |
