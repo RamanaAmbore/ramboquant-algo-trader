@@ -13,7 +13,7 @@ Covers:
 import asyncio
 import json
 from datetime import date, datetime, timezone
-from unittest.mock import MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 import pytest_asyncio
@@ -54,6 +54,8 @@ async def db_session():
         Column("ltp", Numeric, nullable=True),
         Column("day_pnl", Numeric, nullable=True),
         Column("total_pnl", Numeric, nullable=True),
+        Column("prev_close", Numeric, nullable=True),
+        Column("prev_close_backup", Numeric, nullable=True),
         Column("payload_json", Text, nullable=True),
         Column("captured_at", DateTime(timezone=True), nullable=False),
         UniqueConstraint("date", "account", "kind", "symbol",
@@ -86,6 +88,7 @@ def _make_patch_upsert(session):
         now_utc = datetime.now(timezone.utc)
         for r in rows:
             r["captured_at"] = now_utc
+            r.setdefault("previous_close_backup", r.get("previous_close"))
         await session.execute(_UPSERT_SQL, rows)
         await session.commit()
         return len(rows)
@@ -144,18 +147,27 @@ _TRADES = [
 # Helper — build a mock Connections singleton
 # ---------------------------------------------------------------------------
 
+def _make_broker(holdings=None, positions=None, trades=None, account="ZG0790"):
+    """Fake registry `Broker` adapter (no network): the snapshot writer reads
+    holdings()/positions()/trades()/margins() off it."""
+    broker = MagicMock()
+    broker.account = account
+    broker.holdings.return_value = holdings or []
+    broker.positions.return_value = {"net": positions or []}
+    broker.trades.return_value = trades or []
+    broker.margins.return_value = {}
+    return broker
+
+
 def _make_connections(holdings=None, positions=None, trades=None):
-    kite = MagicMock()
-    kite.holdings.return_value = holdings or []
-    kite.positions.return_value = {"net": positions or []}
-    kite.trades.return_value = trades or []
-
-    kite_conn = MagicMock()
-    kite_conn.get_kite_conn.return_value = kite
-
+    """Return (connections singleton stub, fake broker). The singleton only
+    needs a non-empty `.conn`; the per-account data comes from the broker
+    that `registry.all_brokers()` yields (see `_patch_context`)."""
+    broker = _make_broker(holdings, positions, trades)
     conn_singleton = MagicMock()
-    conn_singleton.conn = {"ZG0790": kite_conn}
-    return conn_singleton, kite
+    conn_singleton.conn = {"ZG0790": MagicMock()}
+    conn_singleton._test_brokers = [broker]
+    return conn_singleton, broker
 
 
 # ---------------------------------------------------------------------------
@@ -589,12 +601,23 @@ def _patch_context(db_session, conn_singleton, ist_datetime):
         patch("backend.api.algo.daily_snapshot.timestamp_indian",
               return_value=ist_datetime)
     )
+    # `_fetch_account_data` decides "is today" from the date_time_utils clock.
+    stack.enter_context(
+        patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+              return_value=ist_datetime)
+    )
+    # Registry yields the fake broker(s); everything else that would reach the
+    # live DB / market-data fan-out / WS broadcast is neutralised.
+    stack.enter_context(
+        patch("backend.brokers.registry.all_brokers",
+              return_value=conn_singleton._test_brokers)
+    )
+    stack.enter_context(patch.object(ds, "_prune_and_mark_positions", AsyncMock()))
+    stack.enter_context(patch.object(ds, "_snap_broadcast_book_changed", MagicMock()))
+    stack.enter_context(patch.object(ds, "_backfill_market_data_dicts", return_value=0))
     return stack
 
 
-@pytest.mark.skip(reason="SQLite ON CONFLICT does not honour the UniqueConstraint here; "
-                          "production code targets PostgreSQL which handles it correctly. "
-                          "Track in follow-up: build a SQLite-compatible upsert path for tests.")
 @pytest.mark.asyncio
 async def test_snapshot_row_counts(db_session):
     """snapshot_daily_book inserts correct rows per kind."""
@@ -621,7 +644,6 @@ async def test_snapshot_row_counts(db_session):
     assert count == 4  # 2 holdings + 1 positions + 1 trades
 
 
-@pytest.mark.skip(reason="SQLite ON CONFLICT incompatibility — same as test_snapshot_row_counts.")
 @pytest.mark.asyncio
 async def test_snapshot_upsert_idempotency(db_session):
     """Re-running the snapshot for the same date updates values, not duplicates."""
@@ -687,22 +709,13 @@ async def test_snapshot_no_trades_for_past_date(db_session):
     kite.trades.assert_not_called()
 
 
-@pytest.mark.skip(reason="SQLite ON CONFLICT incompatibility — same as test_snapshot_row_counts.")
 @pytest.mark.asyncio
 async def test_snapshot_per_account_error_is_tolerated(db_session):
     """A broker failure on one account logs an error but doesn't abort."""
     from backend.api.algo import daily_snapshot as ds
 
-    kite = MagicMock()
-    kite.holdings.side_effect = Exception("Kite outage")
-    kite.positions.return_value = {"net": _POSITIONS}
-    kite.trades.return_value = _TRADES
-
-    kite_conn = MagicMock()
-    kite_conn.get_kite_conn.return_value = kite
-
-    conn_singleton = MagicMock()
-    conn_singleton.conn = {"ZG0790": kite_conn}
+    conn_singleton, broker = _make_connections(positions=_POSITIONS, trades=_TRADES)
+    broker.holdings.side_effect = Exception("Kite outage")
 
     with _patch_context(db_session, conn_singleton,
                         datetime(2026, 5, 8, 12, 0, 0, tzinfo=timezone.utc)):
