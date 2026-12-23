@@ -1,0 +1,608 @@
+# Market-day timeline, open/closed-day behaviour, restart impact and idempotency
+
+Point-in-time audit, 2026-12-23. **Read-only code review: nothing was run and no server was touched.**
+Every statement cites `file:line` as found in the code at `workshop` head `6ce78df66` (v3.0.0 plus unpushed work).
+Anything the reviewers could not confirm is marked **unclear** and is listed in section 9. All times are IST unless
+stated. 2026-12-23 is a US-winter date, so MCX non-agri closes at **23:55** (US summer: **23:30**).
+
+Purpose: a review document for hunting defects around scheduled events, market open/close days, server restarts and
+idempotency. Section 8 collects the open questions and candidate defects found so far.
+
+Path shorthand: `bt/` = `backend/api/background_tasks/`, `bg.py` = `backend/api/background.py`,
+`settings.py` = `backend/shared/helpers/settings.py`, `sc.py` = `backend/api/background_tasks/session_cycle.py`.
+
+---
+
+## 1. Findings that change how the rest reads
+
+1. **Two independent "is the market open" systems exist and they disagree on holidays.**
+   - **Path A: YAML + `market_holidays` + `market_special_sessions` + a Kite probe**, through `is_market_open()`
+     (`backend/shared/helpers/date_time_utils.py:424`). It drives the lifecycle, the order gates, the agent flags and
+     `/api/market/status`. It is holiday-aware.
+   - **Path B: DB `exchange_schedule`** through `backend/api/helpers/exchange_clock.py`. It drives the end-of-day
+     snapshot triggers, the non-MCX unsubscribe, the MCX ticker stop, `closed_hours_or_broker`, `_is_market_day_today`
+     and `fix_daily_book_prev_close`.
+     - The default rows are weekday-only (Mon-Fri), seeded at `exchange_clock.py:638-660`.
+     - A holiday is visible to path B only if a date-specific row with `open_time=NULL` exists.
+     - The only writers of `exchange_schedule` rows: the exchange_clock seed and migrations
+       (`exchange_clock.py:694-748`), the MCX DST `UPDATE` (`backend/brokers/broker_calendar.py:227`) and the
+       operator CRUD route (`backend/api/routes/exchange_schedule.py:154`). **No code copies `market_holidays` into
+       `exchange_schedule`.**
+     - Consequence: on a weekday NSE holiday, path B reads "open 08:00-15:30" unless an operator added a date row.
+       The 15:31 unsubscribe, the 15:45 snapshot and the 08:00 prev-close job still fire.
+2. **BCD and NCO are in no `exchange_schedule` gate.** The seeded `NON-MCX` gate holds `[NSE, BSE, NFO, BFO, CDS]`
+   (`exchange_clock.py:641`) and the `MCX` gate holds `[MCX]` (`:653`). `is_exchange_open()` returns True for an
+   exchange in no gate (`:297-299`, "Fail-open: unknown exchange"), so on path B BCD and NCO always read open. No
+   migration adds them. The live DB could differ (unclear from code).
+3. **"16:15 / 00:15" is stale text.** It appears only in comments and docstrings: `backend/brokers/kite_ticker.py:745`
+   (also "00:30 IST full stop"), `sc.py:52-53,81,169`, `bt/lifecycle.py:67`, `backend/api/routes/positions.py:669-672,
+   1522,1601`, `backend/api/routes/holdings.py:87-108`. No `dtime(16, 15)` or `dtime(0, 15)` exists in code. Real code
+   uses close + 1 minute for the unsubscribe and ticker stop, and close + 15 minutes for the EOD snapshot. The
+   `lifecycle.py:13` docstring says "45-min close_settled"; the code default is 15 (`backend/api/algo/market_lifecycle.py:57`).
+4. **MCX agri has no distinct handling.** `grep -i agri` finds only a `# Agri` comment
+   (`backend/api/algo/derivatives_symbols.py:210`) and the non-agri close helper. The commodity segment is one window.
+5. **No ARQ cron.** `webhook/ramboq_worker.service` runs `run_worker.sh`, which is not in the repo root. The post-market
+   "cron" is an asyncio loop (`bg.py:307`, `bt/post_market.py:1176`).
+
+---
+
+## 2. Config sources and defaults
+
+| Item | Value | Source |
+|---|---|---|
+| `market_segments.equity` | exchanges NSE, BSE, NFO, BFO, CDS, BCD. Session 09:15-15:30. `holiday_exchange` NSE. `evening_open_on_holidays` false | `backend/config/backend_config.yaml:108-118` |
+| `market_segments.commodity` | exchanges MCX, NCO. Session 09:00-23:30 (static). `holiday_exchange` MCX. `evening_open_on_holidays` true | `backend_config.yaml:119-126` |
+| `currency_hours` | 09:00-17:00. `holiday_exchange` NSE. Weekends closed. Outside `market_segments` on purpose. Used by the order-hours gate only | `backend_config.yaml:133-141` |
+| `holiday_refresh_time` | "05:30". Retries every 30 min until 08:00 on failure | `backend_config.yaml:145` |
+| `deploy_branch` | main | `backend_config.yaml:59` |
+| Exchange registry | 8 exchanges. NSE, BSE, NFO, BFO, CDS, BCD are segment `equity`; MCX, NCO are `commodity`. CDS and BCD carry `hours_group="currency"` | `backend/shared/exchanges.py:93-102,127-129` |
+| `exchange_schedule` seed, gate `NON-MCX` | open 08:00, close 15:30, snapshot_time NULL (derived close+15 = 15:45), reset 08:00, weekdays Mon-Fri, source `system` | `exchange_clock.py:638-650` |
+| `exchange_schedule` seed, gate `MCX` | open 08:00, close 23:30, snapshot NULL (derived 23:45), reset 08:00, weekdays Mon-Fri | `exchange_clock.py:651-663` |
+| Derived snapshot time | `snapshot_time` if set, else `close_time + 15 min`; midnight wrap handled | `exchange_clock.py:460-530` |
+| MCX DST rule | 23:30 if the US Eastern date is in DST, else 23:55 (zoneinfo) | `backend/api/algo/derivatives.py:150-178` |
+| DST sync into the DB row | `_sync_mcx_dst_close_time_coro` updates the default MCX row (`source='system'`, `date IS NULL`, `session_name='regular'`) inside the 05:30 holiday refresh | `backend/brokers/broker_calendar.py:174-250` |
+| "Gate" window used by background tasks | `_get_segments()` returns 08:00 to close (not 09:15). Falls back to a hardcoded copy when the schedule cache is cold or no rows (weekend/holiday-override day) | `bt/market_status.py:16-61` |
+| `market_lifecycle.settled_offset_min` | 15 | `backend/api/algo/market_lifecycle.py:57,505-519` |
+| `market.extra_trading_days` | CSV of dates, default empty; weekend/holiday dates forced open | `settings.py:116`, `date_time_utils.py:89-117` |
+| `simulator.block_during_market_hours` | False | `settings.py:246` |
+| `performance.refresh_interval` | 5 (minutes) | `settings.py:177` |
+| `performance.open_summary_offset_min` / `close_summary_offset_min` | 15 / 15 | `settings.py:185,188` |
+| `polling.slow_ms` | 60000 | `settings.py:161` |
+| `polling.trade_fill_poll_seconds` | 20 (floor 10) | `settings.py:165` |
+| `orders.open_order_watchdog_seconds` | 60 (floor 60) | `settings.py:627` |
+| `orders.order_poll_seconds` | derived max(60, `performance.refresh_interval` x 60) = 300 | `backend/api/algo/order_poll.py:271-293` |
+| `hold.agent_close_auto_release_poll_seconds` | 30 (floor 30) | `bt/order_tasks.py:651` |
+| `algo.expiry_check_time` | "09:20" | `settings.py:575` |
+| `visitors.report_time_ist` | "23:35" | `settings.py:263` |
+| Retention (days) | algo_events 30, algo_order_events 90, auth_tokens 7, audit_log 365, visitor_log 90, impersonation 365, admin_email 90, perf_snapshots 365; simulator iteration 30; MCP audit 90 | `settings.py:257,292,305-346` |
+| `perf_snapshot.runtime_enabled` / `runtime_timeout_s` | False / 600 | `settings.py:356,364` |
+| `hedge_proxies.regression_*` | enabled True, max_age 7, window 60 | `settings.py:375-385` |
+| `market.claude_primary_enabled` / `market.claude_wait_until_ist` | False / "06:45" | `backend/shared/helpers/claude_market_seeds.py:7-13`, `bt/claude_market.py:24-45` |
+
+### `is_market_open()` precedence (`date_time_utils.py:424-508`)
+1. A special-session row for today overrides everything. Test is `start <= t < end`, half-open (`:190-198`). A zero-width row means closed all day.
+2. If today is in `holiday_set`: open only if `evening_open_on_holidays` and `t >= 17:00` and `weekday < 5` and the clock is in a session window (`:498-499`). Otherwise closed.
+3. If the clock is outside the windows, closed. The window test is inclusive, `w_start <= t <= w_end`, with `t` truncated to the minute (`:487`), so a segment reads open through the whole end minute (15:30:59).
+4. Otherwise `is_trading_day()` decides. A weekend or a holiday-set date is closed; in that case, when `exchange=` is passed and the clock is 09:00-23:30 (`_WIDEST_MARKET_WINDOW`, `:129`), a Kite bellwether probe runs, cached 60 s (`market_probe.py:75,141-186`). A probe hit flips the result to open.
+
+### Holiday and special-session sources
+- Holiday set `fetch_holidays` (`backend/brokers/broker_apis.py:2865-2940`), four tiers: in-process store, `_HOLIDAY_CACHE`, `market_holidays` table, NSE `holiday-master?type=trading` (`broker_calendar.py:29-69`). The NSE feed segment map is NSE/BSE to CM, NFO to FO, CDS to CD, MCX to COM (`broker_calendar.py:15-22`); BFO, BCD and NCO are not in the map and fall back to CM.
+- MCX evening-closed holidays: COM entries with `evening_session == "Closed"` become zero-width `market_special_sessions` rows (`exchange='MCX'`, `source='nse_auto'`), via `_fetch_mcx_evening_closed_dates` (`broker_calendar.py:97`), upserted from `_task_holiday_refresh` (`bt/data_refresh.py:~290-300`).
+- Special sessions: table `market_special_sessions`, primary key `(exchange, date, start_time)` (`backend/api/models_sys.py:571`); `fetch_special_sessions` at `broker_apis.py:2567`, cached per IST date. A boot seed inserts NSE 2026-11-08 14:20-15:40 and MCX 14:20-15:30 "Diwali Muhurat" (`backend/api/database.py:734-790`). Same-day DB edits take effect only after the next daily refresh or a restart (`docs/reference/market-hours-calendar.md:91`).
+- `docs/reference/market-hours-calendar.md` is mostly accurate; stale: line numbers for `broker_apis.py` (code moved to `broker_calendar.py`), and it names a `_handle_close_settled` handler (real function: `_snapshot_close`).
+
+### CDS and BCD by path
+| Path | CDS / BCD behaviour |
+|---|---|
+| Order and agent gate (`currency_hours`) | 09:00-17:00. `_symbol_exchange_open` reads `cds_open` (`backend/api/algo/agent_engine.py:426-431,1419-1425`); `/api/market/status` carries `cds_open` (`backend/api/routes/market.py:48,322-339`) |
+| Lifecycle (`cds` entry copied from equity) | 09:15-15:30, so `cds:close` fires about 15:31 while the order gate keeps CDS open to 17:00 |
+| `exchange_schedule` | CDS rides the `NON-MCX` gate (08:00-15:30). BCD is in no gate (fail-open) |
+
+---
+
+## 3. Process boot sequence
+
+Litestar `on_startup` order (`backend/api/app.py:830`): `init_db`, `release_stale_sessions_on_boot`,
+`_rebuild_broker_connections`, `seed_hedge_proxies`, `exchange_clock_seed_and_warm`, `_start_kite_ticker`,
+**`bg_startup`**, `_start_write_queue`, `_start_event_queues`, `_start_log_store`, `_seed_event_agents`.
+
+`bg.on_startup` (`bg.py:235-356`) in order:
+
+| # | Step | file:line |
+|---|---|---|
+| 1 | `start_persist_flush()` | bg.py:~242 |
+| 2 | `_preload_snapshot_sentinels()` restores `_snapshot_fired_today` from `daily_book`; non-fatal on failure | bg.py:247; sc.py:778 |
+| 3 | `_session_guard()` runs inline and **blocks startup**: six recovery steps, each in its own try/except (below) | bg.py:252; sc.py:651-743 |
+| 4 | `run_prod_live_only_migration()` before any task is created (no-op on dev and after the first prod boot) | bg.py:264 |
+| 5 | `app.state.bg_tasks = [...]` creates all tasks at once | bg.py:271-319 |
+| 6 | `paper_engine.recover_from_db()` | bg.py:335 |
+| 7 | `sleep(3)`, then `recover_live_chases()` | bg.py:345-346 |
+| 8 | `bg-paper-chase` (`paper_engine.tick_loop(5)`) created, **unsupervised** | bg.py:350 |
+
+`_session_guard` recovery steps: (a) CloseReset if now >= 08:00 and the `_pcf` marker is not today (sc.py:483);
+(b) non-MCX unsubscribe if now >= 15:31 (:506); (c) NON-MCX EOD snapshot (:522); (d) MCX ticker stop (:537);
+(e) MCX EOD snapshot, window [snapshot anchor, next day 02:00) (:558); (f) ticker connect if 08:00 <= now < window end (:620).
+
+**Supervision** (`_supervised`, bg.py:210-232): loops forever; on any exception logs `[BG-CRASH]` and restarts after 60 s;
+`CancelledError` propagates; **a coroutine that returns normally restarts with zero delay**, so every task must park.
+Not supervised: `bg-market` (one-shot) and `bg-paper-chase`. Trade-fill tasks use `spawn_retained(supervised(...))`
+(`bt/trade_fill_poll.py:139-145`). Dead code, never scheduled: `_task_nav_compute` and `_task_monthly_statement`
+(`bt/post_market.py:139,208`); their work is done by `_task_post_market_cron`. Shutdown cancels all tasks, then
+`_DAILY_CONTENT_TASK`, then the executor (bg.py:359-).
+
+### Per-task start delay after boot
+| Task | Delay | Notes |
+|---|---|---|
+| `bg-market` | 0 | Hydrates the market cache. Spawns the daily-content cycle only if the clock is in 05:30-08:00 (`bt/market_content.py:294-325`) |
+| `bg-news-keepwarm` | 0 | Runs once, then sleeps 300 s (`market_content.py:892-924`) |
+| `bg-performance` | first fetch after interval x 60 = 300 s | Preloads the DB LKG cache first (`bt/perf_refresh.py:1586,1634`) |
+| `bg-expiry` | 0 | See 09:20 row |
+| `bg-instruments` | 120 s | `bt/data_refresh.py:52` |
+| `bg-chain-instruments` | 10 s | Retries at +30, +60, +120 s while the cache is cold (`data_refresh.py:117-131`) |
+| `bg-daily-snapshot` | startup snapshot at once, then a 30 s loop | |
+| `bg-sim-cleanup` | 30 s | Purges once at boot (`bt/ops_tasks.py:63`) |
+| `bg-mcp-audit-cleanup` | 45 s | Purges once at boot (`ops_tasks.py:111`) |
+| `bg-visitor-log` | 60 s | Writes the report to disk once at boot, no Telegram (`ops_tasks.py:150,225`) |
+| `bg-sparkline-warm` | startup warm DISABLED (OOM guard); boundary-driven only | `bt/warm_tasks.py:~420` |
+| `bg-ticker-watchdog` | first check after 30 s | `bt/ticker_watchdog.py:432` |
+| `bg-holiday-refresh` | 0 | If past 05:30 and the `task_markers.holiday_refresh_date` marker is not today, runs the whole 05:30 body immediately (`data_refresh.py:516-523`); otherwise checks whether a P&L sync needs resuming |
+| `bg-hedge-proxy-regression` | 120 s | Runs once at boot (`data_refresh.py:677`) |
+| `bg-trade-fill-poll` | first sweep after 20 s | `bt/trade_fill_poll.py:131` |
+| `bg-trade-fill-reconcile` | 120 s, then every 1800 s | `backend/api/algo/trade_fill_reconcile.py:225,277-283` |
+| `bg-open-order-watchdog` | first sweep after 60 s | `bt/order_tasks.py:65` |
+| `bg-order-poll` | first sweep after 300 s | |
+| `bg-agent-close-auto-release` | first sweep after 30 s | |
+| `bg-post-market-cron` | first poll after 30 s | `bt/post_market.py:1192` |
+| `bg-purge-persistence` | 180 s, then sleeps to 03:10, **no boot purge** | `bt/retention.py:140` |
+| `bg-purge-audit-log` / `visitor-log` / `impersonation-events` / `admin-email-events` | 210 / 240 / 270 / 300 s, purge once at boot | `retention.py:188,235,282,334` |
+| `bg-market-lifecycle` | 8 s | `bt/lifecycle.py:34` |
+| `bg-closed-hours-refresh` | 120 s | `lifecycle.py:79` |
+| `bg-warm-backfill` | 60 s | One-shot per process. If instruments Tier-1 is cold it sleeps 86400 s and `_supervised` re-invokes it (`warm_tasks.py:698-742`) |
+| `bg-perf-snapshot` | 120 s | Backfills from disk (`bt/perf_snapshot.py:403`) |
+| `bg-purge-perf-snapshots` | 300 s | Purges once at boot (`perf_snapshot.py:454`) |
+| `bg-broker-daily` | 0 | Aggregates yesterday's rows at boot (`ops_tasks.py:~296`) |
+| `bg-deploy-sync-check` | 120 s | `ops_tasks.py:486` |
+| `bg-paper-chase` | after the sleep(3) and recoveries | 5 s loop |
+
+---
+
+## 4. One normal trading day, in time order
+
+"poll" = evaluated on a 30 s loop.
+
+| Time | Event / task | What happens | file:line |
+|---|---|---|---|
+| 00:00-02:00 | session cycle ticks (30 s) | Post-midnight windows for the MCX ticker stop and the expiry-devolve backfill, both for yesterday's session | sc.py:1041-1075,1108-1160 |
+| 00:00-00:25 (winter) | MCX close-snapshot | The MCX effective snapshot is close 23:55 + 15 = 00:10 next calendar day. `sessions_with_snapshot_time_now()` checks both today's and yesterday's session and fires `trigger_close_snapshot("MCX")` -> `snapshot_daily_book`. Writes `daily_book`; dedup via `_snapshot_fired_today` | exchange_clock.py:489-532,533-; sc.py:64-100 |
+| 00:10 (winter) | `market_lifecycle` `mcx:close_settled` | Fires once 15 min after `mcx:close`, even across midnight: `snapshot_daily_book(settled=True)` + `snapshot_sparkline` | market_lifecycle.py:282-300; handlers:46-105 |
+| 00:25 (winter) / 00:00 (summer) | Expiry-devolve backfill | Fires at MCX close + 30 min: `run_expiry_devolve_backfill()`, sets the `_edb` DB marker. Skipped if no MCX gate row for the session day | sc.py:1108-1160 |
+| 00:30 | `_task_sparkline_warm` "daily-midnight" | `_do_warm("daily-midnight")`: up to 300 symbols registered with the ticker, `warm_sparkline_cache(days=5)`. Skipped if `is_engine_idle()` (dev) or instruments Tier-1 cold (OOM guard) | warm_tasks.py:427-505,330-345 |
+| 02:00 | monthly statement (inside `bg-post-market-cron`) | Polled; once per calendar day (`state["monthly_done"]`). Sends unsent LP statements for the prior month. Skipped unless the `mail` capability is on and `notifications.monthly_statement_email` is True (default False) | post_market.py:1081-1147 |
+| 02:30 | `_task_hedge_proxy_regression` | Beta regression on active `HedgeProxy` rows older than 7 days. Needs `regression_enabled` and a market-data broker. 1 s per row | data_refresh.py:546-690 |
+| 02:30-04:00 | `_run_late_night_once` | Polled. Deletes `app_messages` rows whose `retain_until <= today` | post_market.py:1150-1173 |
+| 03:00 | `_task_sim_cleanup` | Purges simulator iterations, events and orders (30 d) | ops_tasks.py:14-75 |
+| 03:10 | `_task_purge_persistence_caches` | `ohlcv_daily` (5 y), `instruments_snapshot` (7 d), `intraday_bars` (90 d), `movers_snapshots` (7 d), `algo_events` (30), `algo_order_events` (90), `auth_tokens` (expired 7 d) | retention.py:43-150 |
+| 03:15 | `_task_mcp_audit_cleanup` | MCP audit table (90 d) | ops_tasks.py:78-123 |
+| 03:20 | `_task_purge_audit_log` | `audit_log` (365 d); 0 disables | retention.py:153-200 |
+| 03:25 | `_task_purge_visitor_log` | `visitor_log` (90 d) | retention.py:203-247 |
+| 03:30 | `_task_purge_impersonation_events` | 365 d | retention.py:250-297 |
+| 03:35 | `_task_purge_admin_email_events` | 90 d | retention.py:300-349 |
+| 04:00 | `_task_perf_snapshot` | Runs `scripts/perf_baseline.py`, inserts `perf_snapshots`. Playwright capture only if `perf_snapshot.runtime_enabled` (default False) | perf_snapshot.py:130-420 |
+| 04:05 | `_task_purge_perf_snapshots` | 365 d | perf_snapshot.py:426-468 |
+| 05:30 | **holiday-refresh wake-up** (`_hr_run_once`) | In order: (1) spawn `_daily_content_refresh_cycle` if the clock is in 05:30-08:00 (dev no-ops); (2) `_spawn_daily_pnl_sync()` (prod only); (3) `exchange_clock.load_today_open_time()`; (4) `_do_all()`: NSE+MCX holiday calendars upserted into `market_holidays`, MCX evening-closed special sessions upserted, MCX DST close time synced to `exchange_schedule`; (5) `warm_special_sessions_cache()`; (6) `_resolve_market_status_today(force=True)`; (7) token refresh for Kite/Dhan/Groww only when `RAMBOQ_USE_CONN_SERVICE` is unset; (8) writes the `task_markers.holiday_refresh_date` marker **only at the end** | data_refresh.py:195-545 (body 409-495; catch-up 516-523; loop 531-545); bg.py:287 |
+| 05:30-08:00 | holiday retry | A failed or empty exchange fetch retries every 30 min; gives up with a WARNING once hour >= 8 | data_refresh.py:395-418 |
+| 05:30-08:00 | `_daily_content_refresh_cycle` | Prod only. Gemini market summary + news refresh + outlook. With Claude primary on, the Gemini attempt waits for a Claude row until 06:45 (polls every 60 s). Unfinished passes repeat every 30 min. Give-up at hour >= 8 or on quota publishes a deterministic digest + a give-up alert. News retention purge each pass. Writes `MarketReport`, news/outlook tables, `task_markers.daily_content_*`. Runs every calendar day incl. weekends | market_content.py:780-950; claude_market.py |
+| 05:35-09:00 | `_ds_tick_market_status_report` | Polled; once per calendar day, NOT trading-day gated, window [05:35, 09:00) (09:00 = earliest `market_segments` start). Sends the NSE/MCX status report. Guards: `is_engine_idle` (dev), the DB `_msr` marker, the Agent row `market-status-report` active | sc.py:1816-1892 |
+| 08:00 | `_task_instruments` | Warms the Kite instruments cache, rebuilds the chain expiries index (NFO, MCX) | data_refresh.py:20-65 |
+| 08:00 | `_ds_tick_prev_close_fix` | Fires at `get_nse_open_time()` (default 08:00). Builds the settlement map, `fix_daily_book_prev_close`, writes the `_pcf` marker. Skipped if today's EOD snapshot already fired. Suppressed only if `get_nse_open_time()` is None (holiday override row) | sc.py:934-973 |
+| 08:00 | `_ds_tick_draft_sweep` | Polled; once per trading day (`is_trading_day` vs NSE holidays, no broker probe). Deletes `AlgoOrder` rows `mode='draft'`, `status='OPEN'`, created before the 08:00 boundary. Logs a `draft_sweep` alert only when N > 0 | sc.py:1688-1735,1613 |
+| 08:00 | ticker connect | Polled; the 08:00-to-window-end tick runs `_ticker_calendar_decide_and_act`. A CLOSED verdict rechecked at most every 300 s; OPEN/UNKNOWN connects | sc.py:1570-1612,1217 |
+| 08:00 | `_task_sparkline_warm` NON-MCX-open and MCX-open | Once per day at the gate `hours_start` (08:00 for both) -> `_do_warm` | warm_tasks.py:~485-505 |
+| 08:00-12:00 | P&L sync (prod) | Spawned at 05:30. `wait_for_session_roll` polls every 60 s, proceeds once the `_pcf` marker equals today; if absent by 12:00 logs CRITICAL and proceeds anyway. Non-trading day goes immediately. Never starts after 22:00. Skipped if the cycle-done marker is today. Cycle: Kite console sync (2700 s timeout), entry-baseline reconcile, tradebook gap check, Dhan sync + derive-pnl (900 s each). Kite retries up to 5 times, 30 min apart. Ends with the staleness check (CRITICAL `pnl_sync_stale` if the Kite marker trails by 3+ weekdays) and writes `task_markers.pnl_sync_cycle_done_date` | pnl_sync_guard.py:25-99; pnl_sync.py:534-674,464-495; data_refresh.py:~436 |
+| 08:02 | `_task_chain_instruments` | Warms the NFO/MCX chain cache from the full instruments cache if present, else downloads | data_refresh.py:67-143 |
+| 08:00 to MCX close | `_task_performance` | See section 5. The `open_segments` gate is the 08:00-to-close window, not 09:15 | perf_refresh.py:1586-1752 |
+| 09:00 (MCX) / 09:15 (NSE, CDS) | lifecycle `:open` | Open transition detected. **No handlers registered**; only re-arms `_settled_fired` and writes an audit row | market_lifecycle.py:220-250; handlers:179-215 |
+| 09:15 | `market-open-nse` cycle agent | `fire_at_time` 09:15 with an always-true `avail_margin` sentinel; cooldown 1320 min; notify only (telegram, ntfy, log) | agent_engine_specs.py:1285 |
+| 09:20 | `_task_expiry_check` | Prod only. **Skeleton**: logs one "no broker call" line and sets `_expiry_last_run_date`. Real expiry actions live in the agent engine | post_market.py:45-137 |
+| 15:30 | lifecycle `nse:close`, `cds:close` | `_snapshot_close`: `daily_book` snapshot + sparkline snapshot; `nse` only: interim NAV (`_snapshot_nav`) and NSE movers snapshot (`_snapshot_movers`). The CDS entry copies the equity sessions (15:30, not 17:00). State flips when the minute-truncated t exceeds 15:30, so it fires on the first 30 s poll in the 15:31 minute | market_lifecycle.py:535-615; handlers:179-210 |
+| 15:31 | `_ds_tick_nonmcx_unsub` | Once per day at NON-MCX close + 1 min. Unsubscribes the non-MCX ticker tokens (no-op in conn-service mode). Reads the NON-MCX gate row, so a weekend gives none | sc.py:976-997,166; kite_ticker.py:742 |
+| 15:45 | non-MCX close snapshot | Fires when the effective snapshot time matches the minute (±1) -> `snapshot_daily_book`; also written by lifecycle `close_settled` (upsert, overwrites) | sc.py:64-100; exchange_clock.py:533 |
+| 15:45 | lifecycle `nse:close_settled` (and cds) | `snapshot_daily_book(settled=True)` + sparkline snapshot | handlers:46-105 |
+| 15:45 | `_run_strategy_snapshot_once` | Polled; once per **process** per calendar day (in-memory `state["strategy_done"]`, no DB marker) at any time >= 15:45, so a late boot fires immediately. Upserts `StrategySnapshot` per active strategy. **No trading-day gate** | post_market.py:993-1078 |
+| 23:00-23:30 | `_task_performance` agent-engine cycle | Continues every 5 min while the MCX gate is open | perf_refresh.py |
+| 23:30 (summer) | MCX close | lifecycle `mcx:close` (`daily_book` + sparkline); `_ds_tick_mcx_stop` at 23:31; NAV at 23:45; close summary trigger 23:45 | market_lifecycle.py; sc.py:1041-1074 |
+| 23:35 | `_task_visitor_log_daily` | Parses the day's nginx log, upserts `visitor_log` and a markdown report daily. The Telegram `visitor_report` alert is sent only on Sunday. Needs the `visitor_report` capability | ops_tasks.py:136-258,124-133 |
+| 23:45 | `_task_broker_issue_daily` | Aggregates `broker_connection_events` into `broker_issue_daily` for today | ops_tasks.py:262-330 |
+| 23:45 (summer) | NAV snapshot | `_run_nav_compute_once` target = MCX effective snapshot time = 23:45. `write_nav_snapshot(target_date=today, force=now >= target+10min)`. Writes `nav_daily` and audit `NAV_SNAPSHOT` / `NAV_SNAPSHOT_FAILED` / `NAV_SNAPSHOT_SKIPPED`. If skipped as understated it retries every poll and force-writes after +10 min | post_market.py:746-916,711-743 |
+| 23:45 (summer) | MCX close snapshot | Normal MCX gate trigger | sc.py:64 |
+| 23:45 (summer) | close summary | `_run_close_once` (MCX only, `is_enabled('market_summary')`). Window trigger..trigger+60 min capped at midnight. Checks `_market_status_for_segment("commodity")`; not a trading day -> marks done, logs "skipped"; lookup error -> sends anyway. Else fetches holdings/positions/margins (45 s timeouts), `send_summary(..., "close")`, writes `task_markers.close_summary_done_date`, fires an AppMessage | post_market.py:529-705; post_market_markers.py:53-62 |
+| 23:55 (winter) | MCX close | `mcx:close` fires (about 23:56). `_ds_tick_mcx_stop` at 23:56 | sc.py:1041 |
+| 23:59 (winter) | NAV (winter) | `_nav_resolve_clamped_target` returns 23:59 because 23:55+15 crosses midnight (same-day clamp). The force-write cutoff also collapses to 23:59, so the first attempt is forced | post_market.py:711-743,826-829 |
+| 23:59 (winter) | close summary (winter) | The trigger is clamped to 23:59; the window is [23:59, 00:00), **one minute wide**. NAV runs before it in the same poll. If the summary is not sent by 24:00 it is missed for the day | post_market_markers.py:53-62; post_market.py:1188-1200 |
+
+---
+
+## 5. Interval tasks
+
+| Task | Cadence | Gating / what it does | file:line |
+|---|---|---|---|
+| `_task_performance` | 300 s (`performance.refresh_interval`); `_PERF_KICK_EVENT` can wake it early; settings re-read each iteration | Skips if `is_engine_idle()` (non-prod branch with no mode picked) or no segment open (`open_segments` empty: gate window, special-session override, MCX evening-on-holiday rule, `is_market_open` with `exchange=`). When open: fetch holdings/positions/margins, append the intraday equity point (skipped if the simulator is active), run the agent engine `run_cycle` (prod only, skipped under sim), subscribe new book symbols to the ticker, invalidate holdings/positions/funds/orders caches, broadcast WS `performance_updated`. `_perf_send_open_summaries` is a permanent no-op | perf_refresh.py:1586-1752,902-931,275-287 |
+| `_task_post_market_cron` | 30 s | Skips if `is_engine_idle()`. Each poll: NAV, close summary, strategy snapshot, monthly statement, late-night cleanup; each once per day | post_market.py:1176-1200 |
+| `_task_daily_snapshot` | 30 s | Each poll: `_snapshot_probe_nse_mcx`, prev-close fix (08:00), non-MCX unsub (close+1), MCX ticker stop (close+1), ticker connect tick (08:00..window end), draft sweep (08:00), market-status report (05:35-09:00), expiry-devolve backfill (close+30) | sc.py:1893-1958 |
+| `_task_market_lifecycle` | 30 s | `market_lifecycle.poll()` for open/close/close_settled. Fires nothing on a cold start. `close_settled` follows `close` by 15 min | lifecycle.py:10-48; market_lifecycle.py:144-300 |
+| `_task_closed_hours_refresh` | 30 min | Only when `is_any_segment_open` is False. Invalidates the raw broker cache (positions, holdings, margins) and the API cache (positions, holdings). Does NOT touch funds | lifecycle.py:51-109 |
+| `_task_ticker_watchdog` | 30 s | Skips the whole tick if `ticker_connected_today()` is False (refreshes idle status only). When connected: deferred-recycle consumer, then `is_engine_idle`, then the market-open probe. Started-and-disconnected for 90 s or more -> fail over to another account; per-account cool-off 300 s; no eligible account -> `[TICKER-DEGRADED]`, re-alerting every 1800 s; `[TICKER-RECOVERED]` on reconnect. In conn-service mode only `check_and_heal()` on the mmap reader every 30 s | ticker_watchdog.py:393-487,333-390 |
+| `_task_news_keepwarm` | 300 s | Prod only. Re-primes the plain "news" cache key (TTL 360 s); never primes an empty result; runs on weekends and holidays too | market_content.py:892-950 |
+| `_task_open_order_watchdog` | 60 s | **No market-hours gate.** Reconciles live `AlgoOrder` OPEN rows older than 5 min | order_tasks.py:12-85 |
+| `_task_order_poll` | 300 s | Skips if `is_engine_idle()` or `is_any_segment_open_cached()` False. Retries halt-deferred TP arms, reconciles live OPEN and CANCEL_FAILED orders older than 5 min. Logs `[ORDER-POLL]` | algo/order_poll.py:271-375 |
+| `_task_agent_close_auto_release` | 30 s | **No gate.** Each iteration: the AGENT_CLOSE/EXPIRY_CLOSE/agent_order auto-release sweep; stuck-OPEN agent-close recovery; halt-deferred live-chase recovery | order_tasks.py:593-672 |
+| `_task_trade_fill_poll` | 20 s | Prod only, skipped if `is_engine_idle()`. While `is_any_segment_open_cached()` polls every account's `trades()` (Groww fills derived from the cached order book). After close: 7 tail sweeps (~2.5 min) then skips. Writes `trade_fills`. WARNING once per 10 min per account | trade_fill_poll.py:12-145 |
+| `_task_trade_fill_reconcile` | 1800 s | Prod only. Runs only when the Kite Console "synced through" marker is newer than the done marker | algo/trade_fill_reconcile.py:225-289 |
+| `paper_engine.tick_loop` | 5 s | No gating. `step()` in the executor | algo/paper.py:271-288 |
+| `_task_deploy_sync_check` | 15 min | Compares local HEAD with origin; skipped if the local branch differs from `deploy_branch`. After divergence persists past 10 min fires one `deploy_out_of_sync` alert | ops_tasks.py:466-548 |
+
+---
+
+## 6. Market open and close by segment, and the event reaction
+
+### Market-cycle event dispatch
+- **Detector:** `MarketLifecycle.poll()` (`backend/api/algo/market_lifecycle.py:144`), driven by `_task_market_lifecycle` (`bt/lifecycle.py:10-48`): 8 s startup sleep, then every 30 s; registered at `bg.py:313`.
+- **State machine:** state keyed per lower-case exchange: `nse`, `mcx`, and a synthesized `cds`. The first poll only seeds state and fires nothing (`:236-241`). `closed->open` fires `<x>:open` (`:243`); `open->closed` fires `<x>:close` (`:256`) and records `last_close_at`. `<x>:close_settled` fires once the exchange is still closed and `now >= last_close_at + offset` (`:290-325`); skipped if it reopened. State is restored from the `market_lifecycle_events` table on restart with a 26 h lookback (`:380-460`), so a late restart never fires a stale settled event. An audit row is written per fired event.
+- **Handlers** (`backend/api/algo/market_lifecycle_handlers.py`): `{nse,mcx,cds}:open` has **zero handlers** (`:192-206`, audit-only; no agent trigger consumes lifecycle events). `:close` runs `_snapshot_close` (`snapshot_daily_book(settled=False)` for all accounts + `snapshot_sparkline`) (`:46-100,193`). `:close_settled` runs the same with `settled=True`, upserting over the close rows (`:194`). `nse:close` only: `_snapshot_nav` (`write_nav_snapshot`, interim) and `_snapshot_movers` (`_force_movers_snapshot`) (`:200,206`).
+- **Timing derived from code:** NSE close about 15:31:00-15:31:30, settled about 15:46. CDS same (copies equity). MCX summer: close about 23:31, settled about 23:46. MCX winter (today): close about 23:56, settled about 00:11; `snapshot_daily_book` default date uses `session_date_of` (08:00 IST boundary) so a post-midnight write is attributed to the prior session (`backend/api/algo/daily_snapshot.py:797-840`, `expiry_freeze.py:~165-178`). Special sessions use a half-open test, so the close fires at the end minute itself.
+
+### Per-segment table (times IST)
+| Segment / exchanges | Open | Close | Settlement / snapshot | Pre-open pin | At close |
+|---|---|---|---|---|---|
+| NSE, BSE (equity) | 09:15 (YAML `:112`); DB gate says 08:00 (`exchange_clock.py:643`) | 15:30, inclusive through the end minute | close snapshot 15:45; lifecycle close ~15:31, settled ~15:46 | lifts at 09:15 | `nse:close`: daily_book, sparkline, NAV, movers; non-MCX unsub 15:31; closed-hours routes serve snapshots |
+| NFO, BFO | 09:15 | 15:30 | same as NSE; BFO is in the `NON-MCX` gate | same | same; expiry agents use `NFO` |
+| CDS | order gate 09:00 | order gate 17:00 | lifecycle close ~15:31 / settled ~15:46; `NON-MCX` gate 15:30 / 15:45 | `cds:open` 09:15, no handlers | `cds:close` repeats the full `snapshot_daily_book` |
+| BCD | 09:00 | 17:00 | in no `exchange_schedule` gate: path B fail-open | | |
+| MCX non-agri (GOLD, CRUDEOIL ...) | 09:00 (YAML `:122`); DB gate 08:00 | 23:30 under US DST, 23:55 in winter (`derivatives.py:178`) | close snapshot = DB close + 15 (23:45 or 00:10 anchored to the session date); lifecycle close ~23:31/23:56, settled ~23:46/00:11 | lifts at 09:00 | `mcx:close` snapshot; MCX ticker stop at DB close + 1; closed window 23:31 (winter 23:56) to 08:00: ticker quiet |
+| MCX agri | **unclear**: no agri-specific hours or close in code | | | | |
+| NCO | 09:00 (commodity segment; `exchanges.py:101`) | 23:30 / 23:55 | not in the MCX gate (finding 2) | | |
+
+The DB gates open at 08:00, which is the broad broker-connectivity window (docs: 08:00-23:31; `bt/market_status.py:19-50`).
+
+### Cycle agents seeded for the market windows (`backend/api/algo/agent_engine_specs.py`)
+Cycle agents are evaluated by `run_cycle` using tokens from `_ae_segment_flags` (`agent_engine_windows.py:225-363`), not the lifecycle events. `event_agents.py` agents are `kind='event'`, matched per new log record, with no cooldown, and are not market-cycle driven.
+Token semantics: `minutes_until_{p}_close` is None while closed; `minutes_until_{p}_open` is 0 once open, None after close; `minutes_since_{p}_open` is 0 while closed. On a holiday with `evening_open_on_holidays`, `open_time` is anchored to 17:00 (`:341-346`). `run_cycle` runs only when `any_market_open = nse_open or mcx_open` (`agent_engine.py:2420-2422`); `schedule="market_hours"` agents are skipped when no market is open (`agent_engine_cycle_gates.py:10-23`); `schedule="always"` agents are not gated; `schedule="never"` is always skipped.
+
+| Slug | Line | Trigger | Schedule / cooldown | Action |
+|---|---|---|---|---|
+| `market-open-nse` | 1285 | `fire_at_time` 09:15 + always-true `avail_margin` sentinel | always / 1320 min | notify only (telegram, ntfy, log) |
+| `market-preclose-mcx-v2` | 1306 | `minutes_until_mcx_close <= 30` | always / 1320 | notify only; email opted out in `alert_routing` |
+| `market-preclose-nonmcx` | 1366 | `minutes_until_nse_close <= 30` and `is_nse_expiry_today == 0` | always / 1320 | notify only |
+| `market-status-report` | 1427 | fire_at 05:35 but `schedule="never"`; the real trigger is `_ds_tick_market_status_report` | never | `send_market_status` |
+| `expiry-day-{mcx,nse}-morning-preview` | 1050 / 1080 | exchange expiring exactly today and `minutes_since_open >= OPEN_BUFFER_MINUTES = 5` (`grammar_tokens/metric_is_expiry_morning_preview_window.py:52`) | always / 1320 | notify only |
+| `expiry-day-{mcx,nse}-preclose-alert` | 816 / 848 | `is_{mcx,nse}_expiry_preclose_alert_window`, `ALERT_LEAD_MINUTES = 65` (`metric_is_expiry_preclose_alert_window.py:134`) | always / 30 | notify only |
+| `expiry-day-mcx-itm-auto-close` | 880 | `is_mcx_expiry_preclose_close_window`, `CLOSE_LEAD_MINUTES = 60` (`metric_is_expiry_preclose_close_window.py:25`) | always / 15 | `expiry_auto_close` (MCX), `trade_mode=live`; orders HELD by default (`HoldCategory.EXPIRY_CLOSE`) |
+| `expiry-day-nse-itm-auto-close` | 949 | `is_nse_expiry_preclose_close_window` (60 min) | always / 15 | `expiry_auto_close` (NFO), HELD by default |
+| `expiry-nfo-risk-alert` / `expiry-mcx-risk-alert` | 674 / 699 | `is_{nse,mcx}_expiry_today == 1`, suppressed when `minutes_until_{nse,mcx}_close <= 65` | market_hours / 240 | notify only |
+| `expiry-day-positions-alert` | 526 | `days_until_expiry <= 1.5` | market_hours / 180, status inactive | notify only |
+| `exit-tp-short-option-90` | 1212 | `short_option_gain_from_entry_pct >= 90` | market_hours / 0, `require_release`, `release_timeout_minutes` 5 | `close_position`, HELD |
+
+The loss agents (`loss-*`, line 42 onward) use `_LOSS_AGENT_DEFAULTS` (`:482`) with `schedule="market_hours"`; their conditions were **not reviewed**.
+Hold gate and release: the release switch is the setting `hold.expiry_close_released`, default held (`backend/api/algo/order_hold_gate.py:10,37-47`). A hold carries a snapshotted `auto_release_at` (`order_hold.py:86-111`); `_task_agent_close_auto_release` scans every 30 s (`order_tasks.py:~596-640`); the kill switch is `agent.status != 'inactive'`. On expiry day the 65-minute alert, the 60-minute close and the 5-minute hold timeout are all relative to that exchange's own close (the MCX DST-aware value).
+
+---
+
+## 7. Broker layer, ticker, snapshots and schedulers outside the API
+
+### Broker layer and ticker (`backend/brokers/service/app.py` unless noted)
+| Mechanism | Time / rule | Citation |
+|---|---|---|
+| Quiet window start | `t >= MCX close_time + 1 min` (23:31, or 23:56 in winter) | calendar_gate.py:296-298 |
+| Quiet window end | `t < MCX gate open_time` (08:00) | calendar_gate.py:298 |
+| Bounds source | `exchange_schedule` MCX row for today (override row wins, else the default row). Fallback 08:00 / 23:30 | calendar_gate.py:132-133,167-254 |
+| Nightly cycle task | `_task_daily_ticker_cycle`: 60 s startup sleep, then every 30 s. If quiet, `_disconnect_ticker_for_quiet_window` (`disconnect_keep_reactor`, no reactor stop). **No per-day dedup** | app.py:1144,1205,1214,985-1036 |
+| Morning restart | Once per day when `open_t <= now < open_t + 5 min` (08:00-08:05), only if `conn_should_attempt_connect()`. `_preresolve_morning_creds` then `_restart_ticker_for_new_day` | app.py:1217-1236 |
+| Watchdog | Every 30 s (`app.py:652`). Phase 1 (not started): skip in the quiet window, skip on a calendar-closed day (`app.py:~720-735`). Phase 2b: if `any_segment_open_now()` is false, reset the unhealthy counter and idle (`app.py:749`), so no failover at close | app.py:606-830 |
+| Calendar verdict | Tri-state: special-session row open, then extra trading day, then holiday set, then evening-open on a weekday. Unknown counts as open | calendar_gate.py:337-433 |
+| Boot inside the quiet window | Skips the inline connect | app.py:347-353 |
+| Token prewarm | Kite: only 06:00-06:14 (`now_ist.hour == 6 and minute < 15`). Dhan: age > 22 h. Groww: when expired | app.py:840-957,872 |
+| Login cool-off (Kite) | After a failed login: 120, 240, 480, 960, 1800 s (`exponential_backoff_seconds(streak-1, base=120, cap=1800)`); state persisted in a file (`_KITE_LOGIN_COOLOFF_PATH`); alert at `cooloff_s >= 1800` | connections.py:710,54,769 |
+| Login cool-off (Dhan) | Flat 120 s, persisted | connections.py:44,685-690 |
+| Heartbeat | Every 90 s after a 30 s startup sleep; skips accounts in login cool-off | app.py:383-486,425,486 |
+| Non-MCX unsub | `_ds_tick_nonmcx_unsub`: once per day at NON-MCX close + 1 min; reads the NON-MCX gate row (weekend: none, returns); `_snapshot_unsub_nonmcx` then `KiteTicker.unsubscribe_non_mcx()` | sc.py:976-997; kite_ticker.py:742 |
+| MCX ticker stop | `_ds_tick_mcx_stop`: DB MCX close + 1 min (23:31 / 23:56 winter). A 00:00-02:00 post-midnight guard uses the prior day | sc.py:1041-1066 |
+| Main-API ticker restart tick | `_ds_tick_ticker_restart`: in `[08:00, _ticker_window_end(today))`, once a day, calendar-gated | sc.py:1570-1600 |
+| Ticker window end | DB MCX close, else `mcx_non_agri_close_time`, else 23:30 | sc.py:1000-1030 |
+
+### Snapshots, prev_close, Day P&L, simulator
+- **EOD close snapshot:** trigger `exchange_clock.sessions_with_snapshot_time_now(tolerance=1)` (`:533-600`), a +-1 minute match to the derived close+15 time, anchored to an absolute datetime for today's and yesterday's session. Dedup `_snapshot_fired_today[gate]` is set **only on a clean run** (`sc.py:21,64-100,137-170`); a run with per-account errors retries on the next 30 s tick. Rows with `session_name == "settlement"` are skipped; no settlement pass exists. **No holiday guard on this path beyond the `exchange_schedule` date rows (finding 1):** on a weekday holiday with no override row the 15:45 and 23:45 triggers still fire.
+- **Settlement `ltp`:** the `daily_book.ltp` column holds the close snapshot value; the `settled=True` rewrite at +15 overwrites it with the broker's adjusted close. Settlement snapshots never touch `prev_close` (`docs/reference/market-hours-calendar.md:35-46`).
+- **08:00 job:** `_ds_tick_prev_close_fix` (`sc.py:934-975`) fires when `now >= get_nse_open_time()` (today's NON-MCX `open_time`, 08:00 by default, None on a date-override holiday; `exchange_clock.py:188-216`). Skips if the shared marker `_pcf_marker_date()` is today, or if `_pcf_eod_already_fired_today` (so a late catch-up never overwrites that day's EOD `ltp`). Else builds a settlement map from broker `close_price`, calls `fix_daily_book_prev_close` (`daily_snapshot.py:561-730`). New-session mode (now >= open) sets both `ltp` and `prev_close` to the close price; overnight mode (now < open) fixes only rows where `prev_close` is about equal to `ltp`. It returns 0 on a non-trading day via `_is_market_day_today()` (`daily_snapshot.py:590-595`), which is path B and therefore holiday-blind.
+- **Session date:** the 08:00-08:00 IST boundary is `session_date_of` (`expiry_freeze.py:~163-178`); the positions SQL mirrors it with an 8-hour shift (`backend/api/routes/positions.py:388-390`). Closed-hours snapshot cutoffs are weekday-aware (`positions.py:655-690`): Mon-Fri uses tomorrow midnight, Saturday 02:00 (to include MCX settlement), Sunday Saturday 02:00.
+- **Pre-open pin:** `is_segment_pending_open` (`backend/api/helpers/snapshot_gate.py:249`) is true while the segment's own session has not opened today. Opening time from `_segment_today_open_time` (`:126`): a real special-session start wins and a zero-width row means never opens (`time.max`); a holiday gives 17:00 on a weekday with `evening_open_on_holidays`, else `time.max`; otherwise the earliest configured window start, DST-aware. Positions and holdings then show `last_price = prev_close` with zero day change, `price_source = 'pending_open'`.
+- **Paper positions:** Day P&L baseline is rebuilt from fills before today's 08:00 IST boundary (`backend/api/algo/paper.py:1236-1250`).
+- **Simulator:** its agent context uses a scenario `market_state` and ignores the wall clock (`backend/api/algo/sim/driver.py:1870-1882`). The only wall-clock gate is `_market_hours_block_check` (`backend/api/routes/simulator.py:194-250`), off by default; it returns 409 when a segment from `_get_segments()` is open. No daily wall-clock reset of simulator or execution-mode state was found.
+- **Agent pnl history:** `session_start` wipes `pnl_history` when the session date changes (`agent_engine_pnl_history.py:45-110`).
+
+### Schedulers outside the API
+| Where | Time | What | Citation |
+|---|---|---|---|
+| launchd `com.ramboq.hygiene` (`scripts/com.ramboq.hygiene.plist`) | every 900 s; due when IST >= 01:30 and no done-marker for the IST date | `scripts/hygiene/run.sh`. Not auto-loaded; installed by the operator. Stages 0-8; weekly stage on Sunday | run.sh:4-24; hygiene.yaml:3-4 |
+| launchd `com.ramboq.nightly-e2e` (legacy) | every 900 s; self-gates to IST 03:00-03:14, once per IST date | `scripts/nightly_e2e_runner.sh` | nightly_e2e_runner.sh:9-11,55; plist:22 |
+| launchd `com.ramboq.claude-market` | `StartCalendarInterval` 05:45 (plist comment says "local (IST)") | `scripts/claude_market_agent.sh`; Gemini backup after `market.claude_wait_until_ist` (06:45) | plist:8-9 |
+| TLM cron | Documented only, not installed from the repo. Two conflicting examples: 10:33 UTC weekdays (labelled 4:03 PM IST) and 03:15 UTC weekdays (labelled 08:45 IST) | `docs/guides/TLM_GUIDE.md:175-209`, `tools/tlm/README.md:173-190` | |
+| `scripts/kite_console_pnl_sync.py` | "Invoke via cron (operator-managed)"; no time given | | kite_console_pnl_sync.py:12-24 |
+| systemd units | `ramboq_api`, `ramboq_conn`, `ramboq_dev_api`, `ramboq_worker`, `ramboq_hook`, all `Restart=always`; no timers in the repo | `webhook/*.service` | |
+| `webhook/deploy.sh` | Push-triggered via the webhook, `flock -w 900`. **No market-hours deferral** (grep finds nothing). Restarts `ramboq_conn` only when conn-layer code changed | deploy.sh:31,233-290,357-376 | |
+| certbot | systemd `certbot.timer` | docs/deployment.md:216-218 | |
+
+---
+
+## 8. Weekend, holiday and special-session behaviour
+
+| Case | Path A (YAML / `is_market_open`: lifecycle, order gate, agent flags, status) | Path B (`exchange_schedule`: EOD snapshot, unsub, stop, closed-hours gate) | Ticker (conn_service) |
+|---|---|---|---|
+| Weekend (Sat/Sun) | Closed. MCX evening-open applies only to a weekday holiday (`date_time_utils.py:498`). A probe can flip it open. No lifecycle transitions while state stays closed; a Friday close fires once | Weekday filter excludes it: no rows, so no snapshots, unsub or stop. `_is_market_day_today()` is False | `conn_should_attempt_connect` false; watchdog skips connect; an already-live ticker is only disconnected by the quiet window |
+| Weekday NSE holiday | NSE closed all day. MCX judged on the MCX holiday list: if not on it, trades normally; if on it, opens 17:00 unless an evening-closed zero-width row exists | Reads open 08:00-15:30 unless an operator date row exists: the 15:45 snapshot, 15:31 unsub and 08:00 prev_close job still fire | `_segment_verdict` open if MCX evening-open applies, so the ticker stays connected for the evening |
+| Weekday MCX holiday, evening open | Open from 17:00 to the DST-aware close; morning closed | Reads open 08:00-23:30 | Open |
+| Special session (e.g. Muhurat) | The row overrides everything: open only in `[start, end)`; zero-width = closed all day | An `exchange_schedule` row is needed separately; not automatic | Special row with `start != end` counts as open |
+| `market.extra_trading_days` date | Treated as a trading day | Not consulted (no `exchange_schedule` row) | Open (`calendar_gate.py:337-361`) |
+
+Task-level behaviour:
+- **Follow the calendar:** `_task_performance` (loop runs, skips fetch and engine when `open_segments` is empty); `order_poll`, `trade_fill_poll`, `closed_hours_refresh` (cached segment-open check); lifecycle (no events while closed); draft sweep (`is_trading_day`); non-MCX unsub, MCX stop, close and snapshot triggers (need an effective gate row); ticker connect (a CLOSED verdict skips, rechecked every 300 s); the startup snapshot (`_ds_startup_snapshot` skips when the session date is not a trading day, or when NSE or MCX is open).
+- **Run regardless of the calendar:** the 05:30 holiday refresh, daily-content cycle, 05:35 market-status report, instruments 08:00/08:02, hedge-proxy 02:30, all retention/cleanup tasks, perf snapshot 04:00, visitor log 23:35, broker-daily 23:45, `news_keepwarm`, `open_order_watchdog`, `agent_close_auto_release`, paper tick, `deploy-sync`.
+- **Quirks:**
+  - Prev-close fix: `get_nse_open_time()` returns 08:00 when there is no `exchange_schedule` row (a plain weekend), so the tick appears to fire on weekends at 08:00 and is suppressed only by a holiday override row (None) (source comment `sc.py:1662`). Whether `fix_daily_book_prev_close` itself no-ops on weekends: **unclear** (the report says it returns 0 on a non-trading day via the path-B check).
+  - NAV: `_run_nav_compute_once` has no trading-day gate. On a weekend or MCX holiday it falls back to the NON-MCX effective snapshot time (15:45), then 16:00, so it may write a NAV row on non-trading days. `write_nav_snapshot` may itself skip; **not traced**.
+  - Strategy snapshot: no trading-day gate (15:45 daily).
+  - Close summary: gated by `_market_status_for_segment("commodity")`; skipped on an MCX non-trading day unless the MCX evening opens on a holiday (`evening_open_on_holidays: true`), in which case it is sent.
+  - Sparkline warm: boundary times come from `_get_segments()`; on a weekend `_effective_gate_rows` returns `[]`, so the hardcoded fallback applies and the 08:00 warms are still scheduled (inferred, not proven).
+  - P&L sync: spawned at 05:30 every day (prod); on a non-trading day the session-roll gate is "go", so it starts right away; on a trading day it waits for the `_pcf` marker.
+  - Visitor Telegram alert: Sunday only. Monthly statement: processed daily at 02:00; effectively only the first run after a month roll sends.
+  - Holiday-calendar fetch failures retry every 30 min until 08:00.
+- **MCX evening on an equity holiday:** `is_market_open` treats the holiday as open from 17:00; the performance loop, lifecycle (`_enumerate_exchanges` / `_exchange_is_open`) and closed-hours skip loops therefore run in the evening. The nightly MCX snapshot and NAV use the MCX gate rows; on that day the MCX row is a holiday override with no close time, so those triggers are suppressed (`_effective_snapshot_time` returns None).
+- **Special sessions:** a `market_special_sessions` row supersedes holiday and regular-session rules; the segment status cache (`_resolve_segment_status_today`) uses the special start and end; the holiday refresh runs `warm_special_sessions_cache()` at 05:30; the cache is resolved once per day, so a row added after the first resolve is not seen by the cached closed-hours loops (`order_poll`, `trade_fill_poll`) until the next day or a restart (`bt/market_status.py:~255`). `_snapshot_probe_nse_mcx` follows `exchange_schedule` overrides, including an explicit `snapshot_time`.
+- **Dev branch** (`deploy_branch != main` or `is_engine_idle()`): `bg-expiry` loops forever sleeping 300 s; the daily content cycle, `news_keepwarm`, P&L sync, trade-fill poll and reconcile, and the agent engine do nothing; `post_market_cron`, `order_poll`, the performance fetch and sparkline warm skip when idle.
+
+---
+
+## 9. Open questions and candidate defects (from the timeline review)
+
+Severity is a first guess for triage, not a verdict. Restart and idempotency findings follow in section 10.
+
+| # | Candidate | Why it matters | Evidence |
+|---|---|---|---|
+| 1 | Two open/closed systems disagree on weekday holidays (path A vs path B) | On a weekday NSE holiday with no operator date row the 08:00 prev-close fix, the 15:31 unsub, and the 15:45 snapshot still fire; they may write rows for a non-trading day | section 1 item 1; `exchange_clock.py:638-660`; `daily_snapshot.py:590-595` |
+| 2 | BCD and NCO have no `exchange_schedule` gate (fail-open) | Path B always treats BCD/NCO as open; NCO is also missing from the MCX gate | `exchange_clock.py:297-299,641,653` |
+| 3 | Winter MCX close summary window is one minute wide (23:59-00:00) | A late 30 s poll skips the summary for the day | `post_market_markers.py:53-62`; `post_market.py:1188-1200` |
+| 4 | NAV and strategy snapshot have no trading-day gate | May write rows on weekends/holidays | `post_market.py:711-743,993-1078` |
+| 5 | Strategy snapshot fire-state is in-memory per process (no DB marker) | Restart after 15:45 re-fires; upsert makes it idempotent only if the write is an upsert (confirm in section 10) | `post_market.py:993-1078` |
+| 6 | Weekend 08:00 prev-close tick fires when no `exchange_schedule` row exists | Depends on `fix_daily_book_prev_close` returning 0; unconfirmed on weekday holidays | `sc.py:934-975,1662` |
+| 7 | Stale "16:15 / 00:15 / 45-min" comments | Misleads reviewers; code uses close+1 and close+15 | section 1 item 3 |
+| 8 | `lifecycle :open` has no handlers; `market-open-nse` is a `fire_at_time` agent at 09:15 not tied to the open transition | If the market opens late (special session) the alert still fires at 09:15 | `market_lifecycle_handlers.py:192-206`; `agent_engine_specs.py:1285` |
+| 9 | CDS: order gate is 09:00-17:00, lifecycle copies the equity 09:15-15:30 | `cds:close` snapshot fires 90 minutes before the CDS order window ends | section 2 |
+| 10 | `webhook/deploy.sh` has no market-hours deferral | A deploy restart can land mid-session or in a snapshot window (see section 10) | `deploy.sh:31,233-290` |
+| 11 | `claude-market` plist runs at 05:45 local time; the Mac may observe US DST | May fire at the wrong IST hour | plist:8-9 |
+| 12 | Hygiene wall cap disagrees: `run.sh:6` says 6 h, `hygiene.yaml:5` says 9 h | Config drift | |
+| 13 | A special session added after the first daily resolve is not seen until the next day or a restart | Same-day Muhurat edits silently ignored by cached loops | `bt/market_status.py:~255` |
+| 14 | `ticker_watchdog` returns when the cutover switches off and `_supervised` restarts it with zero delay | Possible tight restart loop; shutdown path not traced | section 5 |
+| 15 | TLM cron has two conflicting documented schedules | Operator confusion | `TLM_GUIDE.md:175-209`; `tools/tlm/README.md:173-190` |
+
+### Not reviewed
+`fix_daily_book_prev_close` internals, `write_nav_snapshot` internals, `_start_kite_ticker` in `app.py`, the loss-agent conditions, `trigger_close_snapshot` beyond `sc.py:20-62`, and the frontend `marketHours.js` duplicate. Whether the live `exchange_schedule` DB holds BCD/NCO rows or date overrides is unknown (only the seed was read).
+
+---
+
+## 10. Restart impact and idempotency, by time of day
+
+Review scope note: the reviewer did **not** fully read `ticker_watchdog.py`, `warm_tasks.py`, `order_poll`, `trade_fill_poll`
+internals, `entry_baseline_reconcile`, `dhan_pnl_sync` idempotency and `perf_snapshot` internals; those rows are UNCLEAR.
+
+Facts that apply to every row:
+- Dev and prod use **separate databases** (`backend/api/database.py:37`), so every `task_markers.*` key is per environment.
+- Dev and prod **share the broker credentials and the conn-service UDS**. A dev push never restarts `ramboq_conn`. A prod
+  deploy restarts it only if `backend/brokers/`, `backend/shared/` or the conn unit changed (`webhook/deploy.sh` ~L283-290),
+  and it first deletes `kite_tokens.json` (~L330), which forces a fresh Kite login.
+- Prod-only jobs: content generation (`market_content.py:353`), P&L sync (`pnl_sync.py:651`), expiry and live orders.
+  `is_engine_idle` gates most dev jobs.
+- "Fire-state" key: **MEM** = lost on restart; **DB** = persistent marker.
+
+### 05:00-08:00
+| Event | Fire-state | Restart behaviour | Verdict |
+|---|---|---|---|
+| 05:30 holiday refresh (`data_refresh.py:195-543`) | DB `task_markers.holiday_refresh_date`, written only at the END of `_hr_run_once` (L503) | A restart during the 05:30-08:00 retry loop re-runs everything via catch-up (L516). Holiday/special-session upserts and the DST sync are idempotent. If `_do_all` gives up after 08:00 it still marks done (L415, L503), so no retry that day | SAFE (see D19) |
+| Daily content cycle (`market_content.py:780-833`) | DB (report/outlook `generated_at` date, quota-block marker, give-up marker) | Spawned from the 05:30 wake-up (`data_refresh.py:433`) and `_task_market` (L323), only inside 05:30-08:00 (L349). Re-spawn is idempotent via DB needs-refresh checks. A restart mid-Gemini call can pay twice. Dev never generates | RISK: restart after 08:00 loses the digest and give-up alert (D4) |
+| 05:35 market-status report (`sc.py:1816-1890`) | DB `market_status_report_date` + MEM | Window [05:35, ~09:00) (L1865). The marker is written **before** the send (L1883), so it is at-most-once. No catch-up after the window | RISK (D2) |
+| P&L sync (`pnl_sync.py:534-674`, `pnl_sync_guard.py`) | DB `pnl_sync_cycle_done_date` (written by `_pnl_sync_finish`); the in-flight handle `_PNL_SYNC_TASK` is MEM | Spawned from `_hr_run_once` (L440). Waits for the `_pcf` marker == today, releases at 12:00 with CRITICAL, skips at >= 22:00. Resume needs a cycle marker, hr_marker == today and time < 22:00 (L450). Kite retries up to 5x at 30 min. A restart mid-Kite means another Playwright login | RISK/UNCLEAR: a first-ever run has no marker so never resumes (L456); `derive-pnl --write` idempotency not verified |
+| 08:00 prev-close fix (`_ds_tick_prev_close_fix` `sc.py:934-973`, `_sg_recover_close_reset` L483-503) | DB `prev_close_fix_date` shared by both call sites, plus MEM | Runs once on or after 08:00. Sets `ltp = prev_close = close_price` on today-dated rows (`daily_snapshot.py:634-646`). **The marker is set even when the settlement map is empty or the fix swallowed an exception (L725).** The EOD guard skips and marks done if ANY today-dated holdings/positions row exists (L468) | RISK (D6, D7) |
+| 08:00 draft sweep (`sc.py:1688-1735`) | MEM only | A restart re-sweeps, deleting only pre-cutoff drafts, so idempotent. Alert only if n > 0. Skipped on non-trading days | SAFE |
+| 08:00 ticker, API side (`sc.py:1570`, L620) | MEM sentinel | In conn mode it only calls `check_and_heal()` (L309-318) | SAFE |
+| 08:00 ticker, conn-service (`service/app.py:1144-1246`) | MEM `_last_restart_date`, window [open, open+5 min). The quiet window is stateless (`calendar_gate.py:257`) | A conn restart after 08:05 is covered by watchdog Phase 1 (L723-733). `_last_restart_date` is set before the attempt (L1225) | SAFE |
+| Instruments/chain warm (`data_refresh.py:20-144`) | MEM TTL | Every API restart re-warms at +120 s and +10 s on **both dev and prod**. A restart before ~07:30 warms yesterday's dump | Resource RISK only (OOM history, L47) |
+| Kite prewarm in conn (`app.py:840-957`) | window 06:00-06:14 | A deploy restart deletes `kite_tokens.json` and forces a fresh login | RISK (D12) |
+
+### 08:00-15:30
+| Event | Fire-state | Restart behaviour | Verdict |
+|---|---|---|---|
+| Lifecycle open/close/close_settled (`market_lifecycle.py:218-330`, hydrate 357-486) | MEM, hydrated from `market_lifecycle_events` over 26 h | A cold start seeds silently. A restart inside the +15 min window fires settled correctly. After the window it is treated as settled, never retroactive. Handlers (`market_lifecycle_handlers.py:49-190`) are idempotent upserts | RISK (D8) |
+| 09:15 `market-open-nse` | DB Agent status, `last_triggered_at`, cooldown 1320 (`agent_engine_specs.py:1263,1289`) | `fire_at` window is 360 s (`agent_engine_windows.py:95`). The perf loop waits the full interval BEFORE its first cycle (`perf_refresh.py:1634`). No double fire | RISK (D3) |
+| Pre-close alerts | DB agent cooldown + MEM `_V2_LATCH`, hydrated once per process from `agent_events` (`agent_engine.py:288-355`) | A DB hiccup at hydration means a cold latch | SAFE (D15) |
+| Expiry auto-close (`actions_live.py:2369`) | DB cooldown 15 min; per-leg in-flight check against the DB (`expiry.py:1430`) | HELD by default. No double order | SAFE |
+| Hold auto-release (`order_tasks.py:136-200,593-672`) | DB `hold_json.auto_release_at` | Overdue rows are released on the first sweep after restart. `release_held_order` uses `with_for_update` + a status guard | UNCLEAR (D14) |
+| `_task_expiry_check` (`post_market.py:45`) | MEM | Log-only | SAFE |
+
+### 15:30-23:30
+| Event | Fire-state | Restart behaviour | Verdict |
+|---|---|---|---|
+| 15:31 non-MCX unsub (`sc.py:976`, L506) | MEM | Re-fires on every restart after 15:31, including weekends. No-op in conn mode (L181) | SAFE |
+| 15:45 close snapshot (probe `sc.py:64`, SessionGuard L522) | MEM `_snapshot_fired_today` seeded from `daily_book` (L778-887) | Match window +-1 min; NON-MCX catch-up has **no upper bound**. Upsert on `(date, account, kind, symbol)` (`daily_snapshot.py:276`). A per-account error returns False so the 30 s tick retries (L146-153) | SAFE (D10) |
+| Strategy snapshot (`post_market.py:993-1078`) | MEM `state["strategy_done"]` only | Re-fires on any restart after 15:45, rewriting from **LIVE MTM** | RISK (D5) |
+| Visitor report (`ops_tasks.py:130-218`) | none | A restart runs with Telegram suppressed (L210) | RISK (D9) |
+
+### 23:30-00:15
+| Event | Fire-state | Restart behaviour | Verdict |
+|---|---|---|---|
+| MCX ticker stop (`sc.py:1041`, L537) | MEM | The post-midnight [00:00, 02:00) rule counts as the previous day. Skipped on Sat/Sun 00:xx because gate rows are [] (L1050-1053). Conn mode is a no-op that marks idle | SAFE in conn mode (D16) |
+| Conn nightly disconnect (`app.py:1214`, L985) | stateless | | SAFE |
+| MCX close snapshot | Sentinel seeded with `ltp > 0 AND captured_at >= close boundary` (L850-880) | SessionGuard window [anchor, next-day 02:00) (L596-607). **Three writers hit the same upsert key** | D10 |
+| NAV (`post_market.py:746-916`) | DB `nav_compute_done_date` + MEM | Winter 23:55+15 wraps, so clamped to 23:59 with a near-zero force grace. A restart after midnight loses the day. `nav_daily` is dated by calendar date (`nav.py:1412`). Force never downgrades an existing row | RISK (D1) |
+| Close summary (`post_market.py:529-690`, `post_market_markers.py`) | DB `close_summary_done_date`, written **after** a successful send | Window [23:45, 00:00); winter [23:59, 00:00). No catch-up. A partial send-then-raise retries and **doubles** the send | RISK (D1) |
+| Expiry-devolve backfill (`sc.py:1108-1185`) | DB marker + MEM, marked BEFORE the run | Failures are not retried | RISK (low) |
+| Broker issue daily (`ops_tasks.py:221-282`) | none | Startup aggregates only yesterday; the 23:45 run covers only that day | RISK (D11) |
+| Monthly statement (`post_market.py:1081-1147`) | MEM `monthly_done`; per-LP DB `MonthlyStatement` dedup | Runs daily after 02:00. Double-send between send and row write is UNCLEAR | UNCLEAR |
+
+### 00:15-05:30
+| Event | Fire-state | Behaviour | Verdict |
+|---|---|---|---|
+| 02:30 `app_messages` prune (`post_market.py:1150`) | MEM, window [02:30, 04:00) | A restart outside the window skips the day | SAFE |
+| 03:00-03:35 purges and sim cleanup (`ops_tasks.py`, `retention.py:140-348`) | each runs at startup +30..+300 s then daily | Time-cutoff DELETEs | SAFE |
+| 04:00 perf snapshot | | | UNCLEAR |
+| Closed-hours refresh (`lifecycle.py:49-109`) | | Cache bust only | SAFE |
+
+### Boundaries
+- **Midnight:** the MCX stop and backfill ticks treat `now < 02:00` as the previous session (`sc.py:1056`, L1160). The latch resets at the first live cycle after the date flips (`agent_engine.py:140-145`). NAV and close-summary windows end at midnight with no catch-up. `daily_book` uses `session_date_of`; NAV, sparkline, visitor and broker-issue use the calendar date.
+- **08:00:** pcf, draft sweep, instruments, conn ticker, content give-up and the P&L gate all coincide. SessionGuard runs CloseReset before the startup snapshot, which is the correct order. `_startup_spawn_window_open` is false from 08:00, so there is no content catch-up.
+- **Weekend/holiday:** the NAV target falls back to 16:00. The strategy snapshot fires on any day after 15:45. `fix_daily_book_prev_close` returns early on non-trading days, yet the pcf marker is still set (`sc.py:970-973`). The ticker is not connected by design when the calendar says closed. `_ds_startup_snapshot` skips when the session date is not a trading day (L906).
+
+---
+
+## 11. Impact of server inactivity, by outage window
+
+"API down" = `ramboq_api` stopped (crash, deploy, host). "Conn down" = `ramboq_conn` stopped.
+
+| Outage window | Lost | Recovered on restart | Stays wrong until | What the operator sees |
+|---|---|---|---|---|
+| API down 00:00-05:30 | Nothing time-critical | SessionGuard + sentinel preload; the 05:30 catch-up runs if up after 05:30 | | |
+| API down 05:30-08:00 | 05:30 refresh, content cycle, P&L spawn, 05:35 report | Holiday catch-up and pcf run on restart. The report is **not** recovered. Content is stale if the outage passes 08:00 | Next day (report); next generation (content) | Stale Market page, no 05:35 message |
+| API down 08:00-09:00 | The 08:00 tick (pcf, sweep, ticker) | Catch-up on restart | `prev_close`/`ltp` hold yesterday's values until the fix runs | |
+| API down in market hours | Performance and agent cycles, `market-open-nse` if it spans the 360 s window, order poll | Lifecycle hydration, `recover_live_chases`; the first cycle comes **5 min after restart**. The intraday equity MEM deque is lost (`perf_refresh.py:47`). A missed close is detected only if an `open` audit row exists (D8) | Intraday charts | Gaps in intraday charts |
+| API down 15:30-15:45 | `nse:close`, interim NAV, movers | Lifecycle open_pending or the 15:45 SessionGuard | EOD row gets a later `captured_at` | |
+| API down 15:45-23:30 | Probes and the strategy snapshot | NON-MCX recovered by SessionGuard with no upper bound. Strategy snapshot re-fires with **live** values | Strategy snapshot values | |
+| API down across the MCX close window (23:30/23:55-00:15) | MCX EOD, `mcx:close`/`close_settled`, NAV, close summary, devolve backfill, visitor report | SessionGuard McxSnapshot recovers while now < next-day 02:00 (`sc.py:605`). **NAV and close summary are NOT recovered** | Permanently for that day | No close summary; a NAV gap or interim value |
+| API down 00:15-02:00 | Same as above | Catch-up window ends at 02:00; then the 08:00 job repairs prev_close only | | |
+| API down 02:00-05:30 | Purges, monthly statement, `app_messages` prune (window ends 04:00) | Startup runs of the purges catch up | | |
+| Full-day outage | | Only date-keyed markers help (holiday, pcf, content, P&L resume) | NAV and close summary for that day are unrecoverable | |
+| Weekend outage | Little | Monday catch-up runs. A Sunday-session restart does not write a live-fetch snapshot (`sc.py:906`) | | |
+| Outage spanning a holiday | A same-day special-session row or MCX evening-closed row is missed until the next 05:30 run | `_TODAY_NSE_OPEN` is cached at startup and 05:30 only (`exchange_clock.py:188-205`), so a long-running process can be stale (UNCLEAR) | | |
+| Conn-service down only | Live ticks stop (mmap buffer), broker REST and orders fail, Kite re-login with cool-off | API schedulers keep running | LTPs freeze while broker-side Chg% may move | Ticker idle badge, amber account chips. Cool-off restored from `/tmp` but the failure streak is not (D12) |
+| Both down | Everything above | | | A prod deploy touching `backend/shared/` in market hours forces re-logins and a ticker restart |
+
+---
+
+## 12. Closing-price pipeline (end to end)
+
+- **Sources:** live ticks via the conn mmap buffer; broker `close_price` via `_fetch_settlement_closes` (`sc.py:338-368`); stored `daily_book.ltp` and `prev_close`.
+- **Close snapshot:** triggered by the `<exch>:close` lifecycle event, the 30 s probe, or SessionGuard. It calls `snapshot_daily_book` with `target_date = session_date_of(now)` (`daily_snapshot.py:844-857`).
+- **Upsert rules** (`daily_snapshot.py:276-293`): `ltp` keeps the existing value if the new one is 0/NULL, or if the existing row has qty 0. `prev_close` is **never** overwritten by the upsert. `captured_at` is always overwritten.
+- **Settled rewrite:** `close_settled` fires at close + 15 min (`settled_offset_min`) and re-snapshots with `settled=True` (`payload_json.snapshot_extras.settled`).
+- **08:00 new-session mode:** `fix_daily_book_prev_close` runs only when `_is_market_day_today()` (path B). It sets `prev_close = ltp = broker close_price` from the settlement map (L627-646), then fills NULL `day_pnl` as `(ltp - prev_close) * qty`. Without a map it falls back to yesterday's `daily_book.ltp` (L673-695).
+- **Overnight mode:** only `prev_close` changes, and only where `prev_close` is about equal to `ltp` (epsilon 0.005); `ltp` is untouched (L607-612).
+- **Readers:** `_override_stale_close_from_snapshot` (`positions.py:1575`) and `_override_stale_close_for_holdings` (`holdings.py:430`) use `settlement_cutoff_for("NON-MCX")` = the last passed 08:00 IST. Holdings reads `DISTINCT ON (account, symbol) ... captured_at < today_08`. Both recompute `day_change_val`. NavStrip and Pulse consume these. A pending-open pin (`positions.py _pin_pending_open_rows`) holds `last_price = prev_close` before a segment's real open. Closed hours select the latest batch by `MAX(captured_at)` per account; a restart-time live fetch would outrank the EOD row (mitigated by sentinel seeding, `sc.py:798-836`).
+- **Freeze:** the 08:00 boundary (`_SESSION_ANCHOR_CUTOFF_TS_SQL`, `positions.py:388`). Expiry-day-final rows follow `expiry_freeze`. `_task_closed_hours_refresh` only busts caches (`lifecycle.py:72-98`).
+
+**When a step is missed:**
+| Missed step | Result | Repair |
+|---|---|---|
+| Late close snapshot | SessionGuard writes it with a later `captured_at` | Automatic |
+| Missed 08:00 job | A late restart runs it, unless EOD already fired or any today-dated row exists; then it is skipped and marked done (D6, D7) | None automatic once the marker is set; a manual re-run was not verified |
+| Empty settlement map | `ltp` and `prev_close` both equal yesterday's close; no retry once the marker is set (`sc.py:970-973`) | None |
+| Mid-session restart after 08:00 | The marker plus the EOD guard stop the historic "stomp ltp" bug (`sc.py:371-389`) | |
+
+---
+
+## 13. Snapshot inventory
+
+| Snapshot | Writer | Trigger | Dedup key | Readers | Retention | Failure / recovery |
+|---|---|---|---|---|---|---|
+| `daily_book` holdings/positions/trades/funds (close) | `snapshot_daily_book` (`daily_snapshot.py:797`) | probe, lifecycle close and close_settled, SessionGuard, startup snapshot | `(date, account, kind, symbol)` | positions, holdings, NavStrip, Pulse, LKG | forever (`retention.py:161` comment) | A per-account error is retried on the next 30 s tick inside the window |
+| `daily_book` positions_empty marker | `_write_confirmed_empty_marker` (`daily_snapshot.py:509`) | | | `_pcf_eod_already_fired_today` | | |
+| `nav_daily` interim | `write_nav_snapshot` via the `nse:close` handler (`market_lifecycle_handlers.py:105`) | 15:31 | `as_of_date` | | forever | Overwritten by the final write |
+| `nav_daily` final | `_run_nav_compute_once` | MCX snapshot time, clamped to 23:59 in winter; DB `nav_compute_done_date` | `as_of_date` | | forever | Skipped/forced as in D1 |
+| Sparkline snapshot | `daily_snapshot.py:1358-1463` (`daily_book kind=sparkline`, account `__firm__`) | close and close_settled handlers | date = `now_ist.date()` (calendar, **not** session) | | | D13 |
+| `movers_snapshots` | `_force_movers_snapshot` (`watchlist.py:265`) | `nse:close` | `on_conflict_do_update` | | 7 days | |
+| `strategy_snapshots` | `_run_strategy_snapshot_once` | after 15:45 | `(strategy_id, as_of_date)`; MEM fire-state | | not seen | Rewritten on restart (D5) |
+| Intraday equity points | MEM deque, maxlen 200 (`perf_refresh.py:47`) | each perf cycle | | | lost on restart | |
+| LKG caches | `_preload_db_lkg_cache` (`perf_refresh.py:1442`) | seeded from `daily_book` at `_task_performance` start and conn startup | | | | Best-effort |
+| `instruments_snapshot` + in-memory cache | `_task_instruments` | startup +120 s and 08:00 | | | 7 days | |
+| `market_lifecycle_events` | `_persist_audit_rows` (`market_lifecycle.py:727`) | each fired event | | hydration | ~30 days per the model docstring | **Fire-and-forget**; lost on a DB outage or crash (D8) |
+| `perf_snapshots` | `_task_perf_snapshot` | 04:00 | | | purged by `_task_purge_perf_snapshots` | Internals not read |
+| Holidays / special sessions / `exchange_schedule` | `_task_holiday_refresh` | 05:30 | upsert | | | Retry every 30 min until 08:00 |
+| `MarketReport` / `MarketOutlook` (id=1) | content cycle | 05:30-08:00 | | | | Digest fallback only if the process is alive after 08:00 |
+| `broker_issue_daily` | `_task_broker_issue_daily` | 23:45 | `(broker_id, account, issue_date)` | | | D11 |
+| `trade_fills` | `trade_fill_poll` (prod only, 20 s, 7 post-close tail sweeps) | | | | | The trade book is today-only, so a long outage loses fills until the Console reconcile |
+
+---
+
+## 14. Candidate defects from the restart/idempotency review (ranked)
+
+Accuracy and double-send impact first. "Reproduce" gives a restart minute.
+
+| # | Defect | Evidence | Reproduce |
+|---|---|---|---|
+| D1 | **Close summary and NAV have no catch-up across the midnight/close window.** The close window caps at midnight (`post_market_markers.py`); in winter it is [23:59, 00:00) (`post_market.py:591`). NAV clamps to 23:59 with a near-zero force grace (`post_market.py:819,828`). A deploy overlapping 23:44-00:00 loses both. A NAV run after midnight is never written for that day. A partial send-then-raise retries and **doubles** the close summary (L688-689) | | Restart the API at 23:44:30 for 2 minutes; check `task_markers.close_summary_done_date` and `nav_daily` |
+| D2 | **The 05:35 report is at-most-once**: the marker is written before the send (`sc.py:1881-1888`). A failure, pause or restart mid-send loses it | | Restart at 05:35:05 |
+| D3 | **`market-open-nse` can miss its day.** Window 360 s (`agent_engine_windows.py:95`), the first cycle after restart waits the full interval (`perf_refresh.py:1634`), and a slow fetch can push it past 09:21. UNCLEAR whether it also fires on an NSE holiday when MCX is open at 09:15 (no holiday gate seen) | | Restart at 09:14:30 |
+| D4 | **Daily-content give-up and digest are lost** if the process restarts after 08:00 (`market_content.py:349,829-833`) | | Stop the API 07:50-08:10 on a day Gemini failed |
+| D5 | **The strategy snapshot is MEM-only and time-unbounded** (`post_market.py:1008-1014`). It re-fires on every restart after 15:45, including weekends, rewriting the row from **live MTM** | | Restart at 23:00 Saturday and compare `strategy_snapshots.unrealised_pnl` |
+| D6 | **The pcf marker is set on failure or an empty map** (`sc.py:970-973`, `daily_snapshot.py:725`). A transient failure at 08:00 permanently skips the day's transition, leaving yesterday's values | | |
+| D7 | **The pcf EOD guard can skip a legitimate run.** Any today-dated holdings/positions row triggers skip-and-mark (`sc.py:468`). A forced refresh before the job (e.g. `snapshot_daily_book(accounts=...)`) can cause it. UNCLEAR whether that route can write before 08:00 on the session date | | |
+| D8 | **Lifecycle audit rows are fire-and-forget** (`market_lifecycle.py:324-327,727`). A cold boot after the open leaves no `open` row, so a later restart at 15:35 seeds cold and silently misses `nse:close` (L236-240, hydrate L473). Coverage then depends on the 15:45 probe and SessionGuard | | |
+| D9 | **The weekly visitor Telegram is lost** on a restart around 23:35 Sunday (`ops_tasks.py:210,257`) | | |
+| D10 | **Multiple writers hit the same key within minutes** (`market_lifecycle.py:297`, `sc.py:99-101`): NSE `close_settled` at 15:45 and the probe's NON-MCX snapshot fire in the same minute, and `cds:close` snapshots every account while MCX is open. They are idempotent, but `captured_at` is overwritten each time, which affects latest-batch selection. UNCLEAR whether a mid-session write nulls `ltp` | | |
+| D11 | **Broker issue aggregation:** events after 23:45 are never aggregated unless a restart follows (`ops_tasks.py:242-282`). The `event_ts::date` day basis (UTC vs IST) is unclear | | |
+| D12 | **A conn restart on deploy deletes `kite_tokens.json` and forces a re-login.** The cool-off failure streak is in memory (`connections.py:709`) and the file write is a non-atomic read-modify-write in `/tmp` (L738-748) | | Push a prod change under `backend/shared/` during 09:00-15:30 |
+| D13 | **Day-attribution mismatches.** `snapshot_sparkline` uses `now_ist.date()` (`daily_snapshot.py:1380`) while `daily_book` uses `session_date_of`. NAV, the strategy snapshot and the broker-issue job also use the calendar date. In winter MCX `close_settled` fires at 00:10, so the sparkline row lands on D+1 | | |
+| D14 | **Overdue HELD holds are released immediately on restart** (`order_tasks.py:136-200`). UNCLEAR whether the release handler refuses when the exchange is already closed | | Stage a hold, stop the API past its `auto_release_at` and the close, then restart |
+| D15 | **Latch hydration runs once per process** (`agent_engine.py:288-355`); a DB hiccup starts cold and can re-alert standing breaches after the agent cooldown expires | | |
+| D16 | The post-midnight MCX stop uses calendar-today gate rows (`sc.py:1050-1053`) and is skipped on Sat/Sun 00:xx. Harmless in conn mode; UNCLEAR in direct mode | | |
+| D17 | Every API restart re-downloads instruments at +120 s on both dev and prod (`data_refresh.py:52`), and conn deploys re-login Kite | | |
+| D18 | Intraday equity points are lost on restart (`perf_refresh.py:47`) and the first post-restart cycle is delayed by the full interval | | |
+| D19 | The holiday refresh gives up after 08:00 yet still marks done (`data_refresh.py:415-418,503`), so there is no retry that day | | |
+| D20 | UNCLEAR, not reviewed in detail: `ticker_watchdog`, `warm_tasks`, `order_poll`, `trade_fill_poll`, `entry_baseline_reconcile`, `dhan_pnl_sync` idempotency | | |
+
+---
+
+## 14b. Money-accuracy re-ranking and per-write matrix (addendum to section 14)
+
+"2x" = what a second run does. "Skip" = what is wrong if the window is missed. "Late" = a later run overwriting better data.
+
+| Write | 2x | Skip | Late-overwrite |
+|---|---|---|---|
+| `daily_book` close snapshot (`daily_snapshot.py:797`) | Same key `(date, account, kind, symbol)`. Upsert (L276-293): `ltp = COALESCE(NULLIF(new,0), old)` (a later non-zero replaces the earlier; protected only for qty=0 rows); `total_pnl` always replaced; `day_pnl`/`payload_json` replaced when new `ltp` is not NULL, so a non-settled write **clears the `settled` flag**; `captured_at` always replaced; `prev_close` never overwritten. Routine overlaps: 15:45 probe + `nse:close_settled`; 23:45 probe + `mcx:close_settled`; `cds:close` snapshots every account while MCX is open | Closed-hours positions, holdings, Day P&L show the previous session until the next session's first snapshot. SessionGuard recovers NON-MCX with no upper bound, MCX until next-day 02:00 (`sc.py:596-607`) | **Retroactive lifecycle `close`** after a lost audit row (fire-and-forget, `market_lifecycle.py:324-327,473`): a restart within 26 h finds `open` with no `close`, marks `open_pending`, and fires `close` even at 07:00 next day: live-broker snapshot overwrites the settled `ltp`/`total_pnl`/flag, moves `captured_at`, calls `write_nav_snapshot()` with no `target_date` (a `nav_daily` row dated TODAY at 07:00) and re-runs movers |
+| 08:00 prev-close fix (`daily_snapshot.py:561`) | Guarded by DB marker + EOD guard (`sc.py:371-480`); an unguarded second run would set `ltp = prev_close = close_price` and wipe the day's `ltp` | **Marker is set anyway** on: empty/failed settlement map (L970-973, `_build_settlement_map` swallows errors L361-366), SQL failure (L725), EOD guard seeing any today-dated row (L468). Day P&L is wrong or zero for the whole day; no retry | Guarded by the EOD check; its MEM sentinel is asymmetric (below) |
+| NAV (`post_market.py:746`, `nav.py:1332`) | DB `nav_compute_done_date` written after success (L884); overlapping writers (the `nse:close` interim, the retroactive replay, manual `POST /compute`) ignore it and upsert by `as_of_date`. Only an understated **forced** write is blocked from downgrading (`nav.py:1459-1474`) | Winter 23:55+15 clamps to 23:59 with ~1 min force window (L828); a restart after midnight loses the day; the `nse:close` interim row stands in; if that failed too the previous day's row or a carry-forward serves (`nav.py:1418`) | Wrong day: the replay writes today's calendar date at 07:00 |
+| Strategy snapshot (`post_market.py:993-1078`) | MEM only; re-fires on every restart after 15:45; recomputed LIVE (`compute_unrealised_marked_to_ltp`) | | A 23:00 or Saturday restart replaces the 15:45 numbers with later/weekend marks; row date `timestamp_indian().date()` |
+| Sparkline snapshot (`daily_snapshot.py:1358-1463`) | Same key as daily_book; replaced by `close_settled` | | Dated `now_ist.date()` (L1380): winter MCX settled write at ~00:10 lands on D+1 |
+| Movers (`watchlist.py:265`) | Upsert | | The replay re-fetches live quotes and overwrites close-time movers |
+| Close summary (`post_market.py:529`) | Marker written only after a successful send: a partial failure (Telegram sent, then raise) retries on the 30 s tick and **double-sends** | Window 15 min, 1 min in winter (`post_market_markers.py:close_window`); no catch-up | Figures fetched live after close via `_override_stale_close_from_snapshot`; accurate if the broker is reachable |
+| 05:35 report | Impossible (marker precedes send) | Lost on any failure/restart | No money figures |
+| Agent alerts | `market-open-nse`/pre-close: DB cooldown + hydrated `_V2_LATCH`; 2x only with a cold latch (`agent_engine.py:354`) and an elapsed cooldown | `fire_at_time` can be skipped (360 s window, first cycle delayed, `perf_refresh.py:1634`) | |
+| Orders | Expiry auto-close 2x blocked by DB check `_exp_leg_in_flight_this_session` (`expiry.py:1430`); not blocked for a leg whose earlier order ended CANCELLED/REJECTED and is still open (re-chase by design). HELD auto-release: overdue rows release on the first sweep after restart (`order_tasks.py:136-200`); whether `release_held_order` refuses on a closed exchange or expired row is UNCLEAR | | An order placed hours after the intended deadline |
+| P&L sync | Marker `pnl_sync_cycle_done_date`; a re-run repeats Playwright logins and relies on script upserts | Data stays behind; CRITICAL after 3 weekdays (`pnl_sync.py:437-494`) | The 12:00 fallback releases even if pcf failed, so Day P&L and realised P&L can overlap |
+| Trade fills | | A long outage loses fills (trade book is today-only) | Console reconcile repairs |
+
+**Sentinel asymmetry** (`sc.py:868-880`): the MCX sentinel needs `ltp > 0 AND captured_at >= close boundary`; the NON-MCX sentinel (`has_non_mcx`) is ANY holdings row, or any non-MCX positions row, in the 08:00-to-08:00 window. An 08:00-09:00 startup snapshot or forced refresh followed by an API restart seeds NON-MCX as "fired", so the 15:45 probe and SessionGuard/startup paths skip it (`sc.py:88`); only lifecycle writes remain.
+
+### Ranking by money accuracy, then double-send/order risk
+1. Retroactive lifecycle `close` after an audit-row loss overwrites settled values and writes a wrong-day NAV. Reproduce: kill the process seconds after the NSE close, restart at 07:00 next morning, compare `daily_book.captured_at` and `nav_daily`.
+2. 08:00 prev-close failure paths mark done, so Day P&L rests on yesterday's `ltp` for a whole day. Reproduce: make the settlement fetch fail at 08:00.
+3. NAV day lost or misdated (winter 1-minute window). Reproduce: restart at 23:58.
+4. Late HELD hold release after an outage (UNCLEAR whether blocked).
+5. NON-MCX sentinel over-seeding.
+6. Strategy snapshot overwritten by later or weekend live values.
+7. Close summary missed or double-sent.
+8. Overlapping close-event writers (`captured_at`, `settled` flag, `total_pnl`).
+9. Sparkline calendar-date misattribution.
+10. Non-money: `market-open-nse` miss, 05:35 report, weekly visitor Telegram, content give-up.
+11. Cold `_V2_LATCH`; 12. broker-issue day basis; 13. conn deploy deletes tokens (streak not persisted), which can leave stale data feeding the cases above.
+Also UNCLEAR: whether `market_open=True` nulls `ltp` on mid-session lifecycle writes; chase placement window on restart.
+
+---
+
+## 15. Database write-path idempotency (constraints and write statements)
+
+*Pending: a separate read-only review of every table written by timed or restart-recovered code is in progress
+(write type, dedup key, backing DB constraint or "NONE", effect of a second run, concurrent writers, accuracy guards).*
+
+---
+
+## 16. Manual intervention around market hours
+
+*Pending: a separate read-only review of manual edits of market-hours configuration (`exchange_schedule`, special
+sessions, holidays, `market.extra_trading_days`) and manual triggers/entries (forced snapshots, refresh endpoints,
+backfills, connection re-enable, manual orders and drafts at each time window, hold release, mode changes) is in progress.*
