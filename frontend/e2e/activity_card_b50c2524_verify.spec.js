@@ -27,34 +27,6 @@ const layoutOf = (el) => {
 };
 
 /** IST wall-clock "now" in the format OrderBook's session filter parses. */
-function nowIst() {
-  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
-}
-
-/** Two accounts so the account dropdown's `> 1 account` condition is met. */
-async function mockTwoAccountOrders(page) {
-  const rows = ['ZG0790', 'ZG0791'].map((account, i) => ({
-    order_id: `26010100001234${i}`, tradingsymbol: 'NIFTY26DEC25000CE', exchange: 'NFO',
-    transaction_type: 'BUY', status: 'OPEN', quantity: 75, filled_quantity: 0, pending_quantity: 75,
-    price: 100.5, average_price: 0, trigger_price: 0, order_type: 'LIMIT', product: 'NRML',
-    variety: 'regular', account, order_timestamp: nowIst(),
-  }));
-  await page.route('**/api/charts/paper-status', (route) => route.fulfill({
-    status: 200, contentType: 'application/json',
-    body: JSON.stringify({ branch: 'main', enabled: false, active: false }),
-  }));
-  await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => {
-    if (route.request().method() !== 'GET') return route.continue();
-    return route.fulfill({
-      status: 200, contentType: 'application/json',
-      body: JSON.stringify({ rows, refreshed_at: new Date().toISOString() }),
-    });
-  });
-  await page.route('**/api/orders/algo/recent**', (route) => route.fulfill({
-    status: 200, contentType: 'application/json', body: '[]',
-  }));
-}
-
 test.describe('activity card — b50c2524 UX changes', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
   test.setTimeout(60_000);
