@@ -2706,7 +2706,10 @@
 .log-panel .log-error   { color: #f87171; background: rgba(248,113,113,0.08); display: block; padding: 0 4px; border-radius: 2px; }
 .log-panel .log-warning { color: #fbbf24; background: rgba(251,191,36,0.06); display: block; padding: 0 4px; border-radius: 2px; }
 .log-panel .log-info    { color: #e2e8f0; }
-.log-panel .log-debug   { color: #94a3b8; }
+/* .lp-multicol paints a 22% slate divider gradient the contrast checker
+   treats as full-bleed (composite ~#313d50): --algo-dim measured 4.18:1 there,
+   --text-med clears 4.5:1 on both that and the plain #152033 panel. */
+.log-panel .log-debug   { color: var(--text-med); }
 .log-panel .log-news-head {
   color: var(--algo-slate);
   font-weight: 600;

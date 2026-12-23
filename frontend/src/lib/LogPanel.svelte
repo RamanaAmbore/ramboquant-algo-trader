@@ -2679,7 +2679,7 @@
   :global(.log-panel.log-rows .log-row.log-agent-cooldown)  { color: var(--algo-dim); }
   :global(.log-panel.log-rows .log-row.log-error)   { color: var(--c-short); }
   :global(.log-panel.log-rows .log-row.log-warning) { color: var(--c-action); }
-  :global(.log-panel.log-rows .log-row.log-debug)   { color: var(--algo-dim); font-style: italic; }
+  :global(.log-panel.log-rows .log-row.log-debug)   { color: var(--text-med); font-style: italic; }
 
   .lp-order-scroll {
     flex: 1 1 0;
