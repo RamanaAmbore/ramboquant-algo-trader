@@ -1747,12 +1747,9 @@
          renders the hand-rolled amber SVG line. Lives ABOVE the
          Intraday + Performance panels so the operator's first glance
          on the chart card is the firm's net-liq trajectory. -->
-    <div class="card-body" hidden={_chartTab !== 'nav'}>
+    <div class="card-body dash-nav-body" hidden={_chartTab !== 'nav'}>
       {#if _navFetchError}
-        <!-- Chip-fetch error strip — shown when GET /api/auth/firm-nav
-             (the live NAV chip fetch, polled every 60s) fails. Small
-             banner above the chart so the curve (if available) still
-             renders and the operator has a clear Retry call-to-action. -->
+        <!-- Chip-fetch error strip: shown when GET /api/auth/firm-nav fails; the curve still renders below. -->
         <div class="dash-nav-err" role="alert" data-testid="dash-nav-error">
           <span aria-hidden="true">⚠</span>
           <span>NAV chip unavailable — {_navFetchError}</span>
@@ -2219,6 +2216,8 @@
     flex: 1 1 auto;
     min-height: 0;
   }
+  /* NAV body is a column so the chart shrinks beside the error strip, not overflow. */
+  .dash-nav-body { display: flex; flex-direction: column; min-height: 0; } .dash-nav-body[hidden] { display: none; }
   /* Tabbed NAV | Capital | Equity card — tab buttons now rendered by
      AlgoTabs (global .algo-tab rules in app.css). */
   .cap-eq-tabbed { display: flex; flex-direction: column; }

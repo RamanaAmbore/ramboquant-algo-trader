@@ -9,6 +9,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDashboardCharts } from './fixtures/dashboardChartsMock.js';
 
 const NOW = () => new Date().toISOString();
 
@@ -43,6 +44,7 @@ test.describe('Dashboard — Trend + Portfolio card layout', () => {
   test('title, tab strips, section order and Equity-tab grids', async ({ page }) => {
     await loginAsAdmin(page);
     await mockApis(page);
+    await mockDashboardCharts(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     await expect(page).toHaveTitle(/Dashboard/);

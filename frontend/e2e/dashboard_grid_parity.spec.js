@@ -23,6 +23,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDashboardCharts } from './fixtures/dashboardChartsMock.js';
 
 test.setTimeout(90_000);
 
@@ -31,6 +32,7 @@ const TIMEOUT = 60_000;
 /** Navigate to /dashboard and wait for the tabbed equity card. */
 async function openDashboard(page) {
   await loginAsAdmin(page);
+  await mockDashboardCharts(page); // NAV history fixture: no error strip covering the tabs
   // Deterministic book: every NavBreakdown grid has real rows + a TOTAL row.
   const json = (body) => (route) =>
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });

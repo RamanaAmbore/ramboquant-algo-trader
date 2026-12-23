@@ -11,6 +11,7 @@
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockDashboardCharts } from './fixtures/dashboardChartsMock.js';
 
 const FUNDS_ROWS = [
   { account: 'ZG0790', cash: 500000, avail_margin: 300000, used_margin: 200000, collateral: 100000,
@@ -38,6 +39,7 @@ test.describe('Dashboard — Portfolio card Capital tab (Funds grids)', () => {
   test('Capital tab renders Margin Utilisation + Cash & Funds grids with one row per account', async ({ page }) => {
     await loginAsAdmin(page);
     await mockDashboardApis(page);
+    await mockDashboardCharts(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
     const card = page.locator('.cap-eq-tabbed').first();
