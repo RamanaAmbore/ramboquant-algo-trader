@@ -72,10 +72,15 @@ test.describe('OrderTicket — price/trigger validation never blocks Submit whil
 });
 
 test.describe('OrderTicket — draft entry avg_cost never silently coerces a blank price field to ₹0', () => {
-  test('the no-live-tick fallback checks for the empty string explicitly, not just != null', () => {
+  test('the draft price comes from the shared resolver, and a blank price field is "no price", not ₹0', () => {
     const src = readFileSync(ORDER_TICKET_PATH, 'utf8');
-    expect(src).toMatch(/: \(_price !== '' && _price != null \? Number\(_price\) : null\),/);
+    // Issue #24: the entry price is resolved once, by data/draftPricing.js
+    // (live LTP open / last LTP closed), with the price field only a last resort.
+    expect(src).toMatch(/const _dp = resolveDraftPrice\(\{[\s\S]*?limit:\s+_price,/);
+    expect(src).toMatch(/avg_cost:\s+_dp\.price,/);
     expect(src).not.toMatch(/: \(_price != null \? Number\(_price\) : null\),/);
+    const helper = readFileSync(new URL('../src/lib/data/draftPricing.js', import.meta.url).pathname, 'utf8');
+    expect(helper).toMatch(/a\.limit === '' \? 0 : pos\(a\.limit\)/);
   });
 });
 

@@ -75,6 +75,7 @@
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
+  import { resolveDraftPrice, draftPriceNote } from '$lib/data/draftPricing.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
@@ -2543,26 +2544,22 @@
         : -Math.abs(_qty || _lots * Math.max(_lotSize, 1));
       submitting = true; submitErr = ''; submitErrFull = '';
       try {
-        // 2026-10-21 — price the draft entry from the latest live tick
-        // (same canonical read `liveSnap()` CandidateLegRow.svelte uses)
-        // instead of whatever happens to be sitting in the price field —
-        // operator ask: draft entries should price from live LTP. Falls
-        // back to `_price` only when no live snapshot exists yet (cold
-        // symbol, no tick seen this session).
-        const _liveLtp = liveSnap(sym)?.ltp;
+        // Issue #24 — draft entry price: live LTP while the market is open,
+        // the LAST LTP while it is closed (shared resolver, see
+        // data/draftPricing.js). Never depth, never a fabricated 0: an
+        // unresolved price stays null. `_price` is only the last resort
+        // (it is routinely '' for a draft - price validation is skipped).
+        const _dp = resolveDraftPrice({
+          snap:      liveSnap(sym),
+          quoteLtp:  _lastQuote?.ltp ?? null,
+          limit:     _price,
+          marketOpen: _isOpen,
+        });
         const draftEntry = {
           symbol:     sym,
           exchange:   _effExchange,
           qty:        signedQty,
-          avg_cost:   (_liveLtp != null && _liveLtp > 0)
-                        ? Number(_liveLtp)
-                        // `_price !== ''` (not just `!= null`) — the
-                        // price-required validation is now skipped for
-                        // drafts (see `validationErr` above), so `_price`
-                        // routinely IS the empty string here; `Number('')`
-                        // is 0, not "unknown", which would silently record
-                        // a ₹0 cost basis instead of a genuinely unresolved one.
-                        : (_price !== '' && _price != null ? Number(_price) : null),
+          avg_cost:   _dp.price,
           underlying: rootOf(sym, _effExchange),
           account:    _account || null,
         };
@@ -2572,7 +2569,7 @@
           await payoffDrafts.add(draftEntry);
         }
         const verb = initialDraftId ? 'Updated draft' : 'Added';
-        _draftOk = `${verb} ${sym} in payoff`;
+        _draftOk = `${verb} ${sym} in payoff${draftPriceNote(_dp)}`;
         setTimeout(() => { _draftOk = ''; }, 2500);
       } catch (e) {
         submitErr = /** @type {any} */ (e)?.message || String(e);

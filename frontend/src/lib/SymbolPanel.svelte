@@ -60,6 +60,7 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
+  import { resolveDraftPrice } from '$lib/data/draftPricing.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
   import { resolveLegRequestQty } from '$lib/order/lotQty.js';
@@ -1609,13 +1610,20 @@
 
       let draftOk = 0;
       /** @type {string[]} */
+      const draftNotes = [];
+      /** @type {string[]} */
       const draftFails = [];
       for (const leg of draftLegs) {
         try {
-          const liveLtp = liveSnap(String(leg.sym || '').toUpperCase())?.ltp;
-          const px = (liveLtp != null && liveLtp > 0)
-            ? Number(liveLtp)
-            : (Number(leg.limit) > 0 ? Number(leg.limit) : null);
+          // Issue #24: live LTP while the leg's exchange is open, the LAST LTP
+          // while closed (shared resolver; `leg.limit` is only the last resort).
+          const dp = resolveDraftPrice({
+            snap:       liveSnap(String(leg.sym || '').toUpperCase()),
+            limit:      leg.limit,
+            marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
+          });
+          draftNotes.push(dp.source);
+          const px = dp.price;
           const signedQty = ((Number(leg.lots) || 1) * (Number(leg.lotSize) || 1))
             * (leg.side === 'SELL' ? -1 : 1);
           const id = await payoffDrafts.add({
@@ -1647,8 +1655,10 @@
       basketSubmitting = false;
 
       if (!allFails.length) {
-        toast.success(`${draftOk} leg${draftOk > 1 ? 's' : ''} added to payoff`, { timeoutMs: 3000 });
-        basketResultMsg = `${draftOk} added to payoff`;
+        // Honest price label: 'last LTP' when any leg was priced while its market is closed.
+        const _lastNote = draftNotes.includes('last') ? ' (last LTP)' : '';
+        toast.success(`${draftOk} leg${draftOk > 1 ? 's' : ''} added to payoff${_lastNote}`, { timeoutMs: 3000 });
+        basketResultMsg = `${draftOk} added to payoff${_lastNote}`;
       } else if (draftOk > 0) {
         basketResultMsg = `${draftOk} added to payoff — ${allFails.length} not placed: ${allFails[0]}`;
         toast.warning(`Draft: ${draftOk} added, ${allFails.length} not placed — see basket`, { timeoutMs: 5000 });
