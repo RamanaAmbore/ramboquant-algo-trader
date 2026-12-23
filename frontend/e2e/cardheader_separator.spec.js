@@ -37,6 +37,26 @@ test.describe('CardHeader separator (#30)', () => {
     expect(overflow).toBeLessThanOrEqual(0);
   });
 
+  test('CardControls cluster follows the project order: refresh, search, fullscreen, download; right-aligned', async ({ page }) => {
+    await open(page);
+    const hdr = page.getByTestId('dark').getByTestId('ch-controls').locator('.card-header');
+    await expect(hdr.locator('.ch-right button[title="Expand to fullscreen"]')).toBeVisible();
+    const order = await hdr.evaluate((h) => {
+      const right = h.querySelector('.ch-right');
+      const x = (sel) => right.querySelector(sel)?.getBoundingClientRect().x ?? -1;
+      return {
+        refresh: x('[aria-label*="efresh" i]'), search: x('[aria-label*="Filter" i]'),
+        full: x('[title="Expand to fullscreen"]'), dl: x('[aria-label*="Download" i]'),
+        rightEdge: right.getBoundingClientRect().right, hdrRight: h.getBoundingClientRect().right,
+      };
+    });
+    expect(order.refresh).toBeGreaterThan(-1);
+    expect(order.search).toBeGreaterThan(order.refresh);
+    expect(order.full).toBeGreaterThan(order.search);
+    expect(order.dl).toBeGreaterThan(order.full);
+    expect(order.hdrRight - order.rightEdge).toBeLessThanOrEqual(1);
+  });
+
   test('stale guard: the derivatives summary cards no longer pass an empty middle snippet', () => {
     const src = readFileSync(new URL('../src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte', import.meta.url), 'utf8');
     expect(src).not.toMatch(/\{#snippet middle\(\)\}\s*\{\/snippet\}/);

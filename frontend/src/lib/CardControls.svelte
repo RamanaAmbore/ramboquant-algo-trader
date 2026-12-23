@@ -2,8 +2,8 @@
   CardControls — canonical card-chrome control cluster.
 
   Composes the card buttons every page-section card uses, in
-  canonical order: Refresh (fullscreen only) · Search · DefaultSize ·
-  Fullscreen. Replaces the 5-line hand-rolled cluster that was
+  project order (#30): Refresh (fullscreen only) · Search · Fullscreen /
+  DefaultSize (one slot, they alternate) · Download. Replaces the 5-line hand-rolled cluster that was
   duplicated across cards.
 
   Collapse removed 2026-10-13 (header button-group standardization) —
@@ -106,8 +106,6 @@
 {#if showSearch}
   <GridSearchButton bind:filter {label} />
 {/if}
-<GridDownloadButton onClick={onDownload} {label} autoMargin={false}
-  loading={downloadLoading} title={downloadTitle} disabled={downloadDisabled} />
 {#if !hideFullscreen || isFullscreen}
   {#if !isFullscreen}
     <FullscreenButton bind:isFullscreen {label} />
@@ -115,3 +113,5 @@
     <DefaultSizeButton bind:isFullscreen {label} />
   {/if}
 {/if}
+<GridDownloadButton onClick={onDownload} {label} autoMargin={false}
+  loading={downloadLoading} title={downloadTitle} disabled={downloadDisabled} />

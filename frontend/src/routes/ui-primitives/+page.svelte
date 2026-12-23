@@ -61,6 +61,9 @@
       </CardHeader>
       <button type="button" class="algo-btn" data-testid="ch-toggle" onclick={() => (chMiddleOn = !chMiddleOn)}>toggle</button>
     </div>
+    <div data-testid="ch-controls">
+      <CardHeader title="Controls" detectOverflow={false} refreshAlwaysVisible onRefresh={() => {}} onDownload={() => {}} />
+    </div>
     <div data-testid="ch-real-middle">
       <CardHeader title="Real middle" showControls={false} detectOverflow={false}>
         {#snippet middle()}<span class="up-mid">tabs</span>{/snippet}

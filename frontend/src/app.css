@@ -2710,23 +2710,8 @@
    treats as full-bleed (composite ~#313d50): --algo-dim measured 4.18:1 there,
    --text-med clears 4.5:1 on both that and the plain #152033 panel. */
 .log-panel .log-debug   { color: var(--text-med); }
-.log-panel .log-news-head {
-  color: var(--algo-slate);
-  font-weight: 600;
-  letter-spacing: 0.02em;
-  display: block;
-  /* Tight: just enough room for the underline to read as a divider
-     without a visible empty zone between it and the first row. */
-  padding-bottom: 0.15rem;
-  margin-bottom: 0.15rem;
-  border-bottom: 1px solid rgba(255,255,255,0.08);
-}
-
-/* News tab — row layout shaped after the public Market News card,
-   but using the algo dark palette tokens so the look stays
-   consistent. Time chip on the left (yellow #fde047, matches
-   .log-ts), title flexes, source tag aligns right. Hairline
-   separator between rows; subtle row hover. */
+/* News tab panel shell. The per-row classes (.log-news-row/-time/-title/-src,
+   .log-news-head) were retired with the legacy NEWS rows (#30 sprint B). */
 .log-news-panel {
   font-family: ui-monospace, monospace;
   font-size: 0.7rem;
@@ -2734,61 +2719,6 @@
   background: #0c1830;
   padding: 0.3rem 0.6rem;
   overflow-y: auto;
-}
-.log-news-panel .log-news-list {
-  list-style: none;
-  margin: 0;
-  padding: 0;
-  display: flex;
-  flex-direction: column;
-}
-.log-news-panel .log-news-row {
-  display: flex;
-  align-items: baseline;
-  /* Very tight gap — timestamp sits flush next to the headline. */
-  gap: 0.15rem;
-  padding: 0.32rem 0;
-  border-bottom: 1px solid var(--sep-color);
-  line-height: 1.35;
-}
-.log-news-panel .log-news-row:last-child { border-bottom: 0; }
-.log-news-panel .log-news-row:hover { background: rgba(255,255,255,0.02); }
-.log-news-panel .log-news-time {
-  flex: 0 0 auto;
-  color: #fbbf24;
-  font-weight: 700;
-  font-size: 0.6rem;
-  letter-spacing: 0.02em;
-  font-variant-numeric: tabular-nums;
-}
-.log-news-panel .log-news-title {
-  flex: 1 1 auto;
-  color: #e2e8f0;
-  font-weight: 500;
-  text-decoration: none;
-  word-break: break-word;
-}
-.log-news-panel .log-news-title:hover {
-  color: #fbbf24;
-  text-decoration: underline;
-}
-/* Source label sits inline at the tail of the title link — small,
-   muted, with a subtle leading separator dot so it reads as a
-   provenance tag rather than another piece of the headline text.
-   Inherits hover colour from the parent <a>. */
-.log-news-panel .log-news-src {
-  margin-left: 0.5rem;
-  color: #7dd3fc;
-  font-size: 0.6rem;
-  font-weight: 500;
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
-  white-space: nowrap;
-}
-.log-news-panel .log-news-src::before {
-  content: '·';
-  margin-right: 0.4rem;
-  color: rgba(125,211,252,0.45);
 }
 .log-panel .log-agent-triggered   { color: #fb923c; background: rgba(251,146,60,0.1); display: block; padding: 0 4px; border-radius: 2px; }
 .log-panel .log-agent-alert       { color: #fbbf24; background: rgba(251,191,36,0.08); display: block; padding: 0 4px; border-radius: 2px; }
@@ -3531,7 +3461,7 @@
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: #fbbf24;
+  color: var(--c-action);
   margin-bottom: 0.25rem;
 }
 /* Bespoke dashboard decoration — amber left-edge bar. Opt-in via modifier
@@ -3754,7 +3684,7 @@
   font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   font-size: 0.6rem;
   font-weight: 700;
-  color: #fbbf24;
+  color: var(--c-action);
   letter-spacing: 0.04em;
   text-transform: uppercase;
   margin-bottom: 0.35rem;
