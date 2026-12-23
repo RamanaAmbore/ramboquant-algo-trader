@@ -6,6 +6,7 @@
 
   import { onDestroy } from 'svelte';
   import { branchLabel, visibleInterval } from '$lib/stores';
+  import CardHeader from '$lib/CardHeader.svelte';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
@@ -161,7 +162,7 @@
 
     <!-- ── Header card: branch + build + uptime ──────────────────── -->
     <div class="algo-card algo-card-wide">
-      <div class="hcard-title">Deployment</div>
+      <CardHeader title="Deployment" showControls={false} detectOverflow={false} />
       <div class="kv-row">
         <span class="kv-key">Branch</span>
         <span class="kv-val kv-amber">{branchLabel(health.branch ?? '') || '—'}</span>
@@ -182,7 +183,7 @@
 
     <!-- ── Broker accounts card ──────────────────────────────────── -->
     <div class="algo-card">
-      <div class="hcard-title">Broker Accounts</div>
+      <CardHeader title="Broker Accounts" showControls={false} detectOverflow={false} />
       {#if health.broker_accounts?.length}
         {#each health.broker_accounts as b}
           <div class="broker-row">
@@ -199,7 +200,7 @@
 
     <!-- ── Database row-counts card ──────────────────────────────── -->
     <div class="algo-card">
-      <div class="hcard-title">Database</div>
+      <CardHeader title="Database" showControls={false} detectOverflow={false} />
       <div class="kv-row">
         <span class="kv-key">Users</span>
         <span class="kv-val kv-num">{_n(health.db?.users)}</span>
@@ -224,7 +225,7 @@
 
     <!-- ── Cache card ────────────────────────────────────────────── -->
     <div class="algo-card">
-      <div class="hcard-title">Cache</div>
+      <CardHeader title="Cache" showControls={false} detectOverflow={false} />
       <div class="kv-row">
         <span class="kv-key">Keys</span>
         <span class="kv-val kv-num">{_n(health.cache?.key_count)}</span>
@@ -242,7 +243,7 @@
 
     <!-- ── Simulator card ────────────────────────────────────────── -->
     <div class="algo-card">
-      <div class="hcard-title">Simulator</div>
+      <CardHeader title="Simulator" showControls={false} detectOverflow={false} />
       {#if health.sim?.enabled === false}
         <div class="kv-row">
           <span class="kv-key">Status</span>
@@ -274,7 +275,7 @@
 
     <!-- ── Paper engine card ─────────────────────────────────────── -->
     <div class="algo-card">
-      <div class="hcard-title">Paper Engine</div>
+      <CardHeader title="Paper Engine" showControls={false} detectOverflow={false} />
       {#if health.paper?.enabled === false}
         <div class="kv-row">
           <span class="kv-key">Status</span>
@@ -297,7 +298,7 @@
 
     <!-- ── KiteTicker card ───────────────────────────────────────── -->
     <div class="algo-card algo-card-wide">
-      <div class="hcard-title">KiteTicker (live WebSocket)</div>
+      <CardHeader title="KiteTicker (live WebSocket)" showControls={false} detectOverflow={false} />
       <div class="kv-row">
         <span class="kv-key">Status</span>
         {#if health.ticker?.connected}
@@ -340,7 +341,7 @@
 
     <!-- ── Persistence refresh-cycle mode card (slice Z) ─────────── -->
     <div class="algo-card algo-card-wide">
-      <div class="hcard-title">Persistence refresh cycle</div>
+      <CardHeader title="Persistence refresh cycle" showControls={false} detectOverflow={false} />
       <div class="kv-row">
         <span class="kv-key">Mode</span>
         {#if _persMode === 'off'}
@@ -427,7 +428,7 @@
 
     <!-- ── IPv6 source IPs card ──────────────────────────────────── -->
     <div class="algo-card algo-card-wide">
-      <div class="hcard-title">IPv6 Bindings</div>
+      <CardHeader title="IPv6 Bindings" showControls={false} detectOverflow={false} />
       {#if health.broker_accounts?.filter(b => b.source_ip)?.length}
         {#each health.broker_accounts.filter(b => b.source_ip) as b}
           <div class="ip-row">
@@ -466,21 +467,9 @@
   @media (max-width: 768px) {
     .health-grid { grid-template-columns: 1fr; }
   }
-  /* .hcard / .hcard-wide migrated to canonical .algo-card /
-     .algo-card-wide — the chrome (gradient, border, radius,
-     padding) was a pixel-perfect duplicate of the canonical class.
-     .hcard-title kept as a page-local title decoration since its
-     amber underline accent is intentionally distinct from
-     .algo-card-title (which is slate, no underline). */
-  .hcard-title {
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    color: var(--c-action);
-    text-transform: uppercase;
-    letter-spacing: 0.09em;
+  /* Card titles use the shared CardHeader (#30); spacing below it only. */
+  .health-grid :global(.card-header) {
     margin-bottom: 0.45rem;
-    padding-bottom: 0.3rem;
-    border-bottom: 1px solid var(--algo-amber-20);
   }
 
   /* KV rows */
