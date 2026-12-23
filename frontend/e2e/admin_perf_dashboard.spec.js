@@ -168,13 +168,13 @@ test.describe('/admin/perf — Perf Dashboard', () => {
     const feCards = page.locator('.perf-card-grid').first().locator('.perf-card');
     await expect(feCards.first()).toBeVisible({ timeout: 6000 });
     // Check /pulse card by name
-    await expect(page.locator('.perf-card-name').filter({ hasText: 'pulse' }).first()).toBeVisible();
+    await expect(page.locator('.perf-card .ch-title').filter({ hasText: 'pulse' }).first()).toBeVisible();
     // Check /dashboard card
-    await expect(page.locator('.perf-card-name').filter({ hasText: 'dashboard' }).first()).toBeVisible();
+    await expect(page.locator('.perf-card .ch-title').filter({ hasText: 'dashboard' }).first()).toBeVisible();
 
     // BE section present
     await expect(page.getByText('Backend routes')).toBeVisible();
-    await expect(page.locator('.perf-card-name').filter({ hasText: 'quote' }).first()).toBeVisible();
+    await expect(page.locator('.perf-card .ch-title').filter({ hasText: 'quote' }).first()).toBeVisible();
   });
 
   // ── 2. SSOT — regression count matches fixture ──────────────────────────
@@ -244,12 +244,22 @@ test.describe('/admin/perf — Perf Dashboard', () => {
     await gotoPerf(page);
 
     // /dashboard has 72.2% regression → REGRESSED badge
-    const regressedBadges = page.locator('.perf-card-badge--red');
+    const regressedBadges = page.locator('.perf-card .pill-short');
     await expect(regressedBadges.first()).toBeVisible({ timeout: 6000 });
 
     // /pulse has 20% → WATCH badge
-    const watchBadges = page.locator('.perf-card-badge--amber');
+    const watchBadges = page.locator('.perf-card .pill-action');
     await expect(watchBadges.first()).toBeVisible();
+  });
+
+  // #30: card heads render through the shared CardHeader + Pill, no divider bar.
+  test('perf card heads use CardHeader and Pill without a .ch-sep bar', async ({ page }) => {
+    await mockPerfEndpoints(page);
+    await gotoPerf(page);
+    await expect(page.locator('.perf-card .card-header .ch-title').first()).toBeVisible({ timeout: 6000 });
+    await expect(page.locator('.perf-card .card-header .ch-sep')).toHaveCount(0);
+    await expect(page.locator('.perf-card .card-header .pill-short').first()).toHaveText('REGRESSED');
+    await expect(page.locator('.perf-card-head')).toHaveCount(0);
   });
 
   // ── 7. No regressions empty state ────────────────────────────────────────

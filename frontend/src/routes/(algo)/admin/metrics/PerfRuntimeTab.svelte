@@ -33,6 +33,8 @@
     fetchPerfHistory,
     fetchPerfRegressions,
   } from '$lib/api';
+  import CardHeader from '$lib/CardHeader.svelte';
+  import Pill from '$lib/Pill.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -348,21 +350,16 @@
             class:perf-card--regressed={badge !== null}
             aria-label="Page metrics: {shortName(card.page_or_route)}"
           >
-            <div class="perf-card-head">
-              <span class="perf-card-name" title={card.page_or_route}>
-                {shortName(card.page_or_route)}
-              </span>
-              {#if badge}
-                <span
-                  class="perf-card-badge"
-                  class:perf-card-badge--amber={badge.color === 'amber'}
-                  class:perf-card-badge--red={badge.color === 'red'}
-                  title="{badge.metric} +{badge.delta_pct}%"
-                >
-                  {badge.color === 'red' ? 'REGRESSED' : 'WATCH'}
-                </span>
-              {/if}
-            </div>
+            <CardHeader title={shortName(card.page_or_route)} showControls={false} detectOverflow={false}>
+              {#snippet right()}
+                {#if badge}
+                  <Pill tone={badge.color === 'red' ? 'short' : 'action'}
+                        title="{badge.metric} +{badge.delta_pct}%">
+                    {badge.color === 'red' ? 'REGRESSED' : 'WATCH'}
+                  </Pill>
+                {/if}
+              {/snippet}
+            </CardHeader>
 
             <!-- Headline stats row -->
             <div class="perf-stats">
@@ -501,21 +498,16 @@
             class:perf-card--regressed={badge !== null}
             aria-label="Route metrics: {shortName(card.page_or_route)}"
           >
-            <div class="perf-card-head">
-              <span class="perf-card-name" title={card.page_or_route}>
-                {shortName(card.page_or_route)}
-              </span>
-              {#if badge}
-                <span
-                  class="perf-card-badge"
-                  class:perf-card-badge--amber={badge.color === 'amber'}
-                  class:perf-card-badge--red={badge.color === 'red'}
-                  title="{badge.metric} +{badge.delta_pct}%"
-                >
-                  {badge.color === 'red' ? 'REGRESSED' : 'WATCH'}
-                </span>
-              {/if}
-            </div>
+            <CardHeader title={shortName(card.page_or_route)} showControls={false} detectOverflow={false}>
+              {#snippet right()}
+                {#if badge}
+                  <Pill tone={badge.color === 'red' ? 'short' : 'action'}
+                        title="{badge.metric} +{badge.delta_pct}%">
+                    {badge.color === 'red' ? 'REGRESSED' : 'WATCH'}
+                  </Pill>
+                {/if}
+              {/snippet}
+            </CardHeader>
 
             <div class="perf-stats">
               <span class="perf-stat">
@@ -778,42 +770,8 @@
     background: rgba(251, 191, 36, 0.04);
   }
 
-  /* Card header */
-  .perf-card-head {
-    display: flex;
-    justify-content: space-between;
-    align-items: center;
-    gap: 0.4rem;
-  }
-  .perf-card-name {
-    font-size: var(--fs-lg);
-    font-weight: 600;
-    color: var(--text, var(--algo-slate));
-    font-family: var(--font-numeric);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    min-width: 0;
-  }
-  .perf-card-badge {
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    padding: 0.08rem 0.38rem;
-    border-radius: 3px;
-    flex-shrink: 0;
-    cursor: default;
-  }
-  .perf-card-badge--amber {
-    background: var(--algo-amber-bg);
-    border: 1px solid var(--algo-amber-45);
-    color: var(--c-action);
-  }
-  .perf-card-badge--red {
-    background: var(--algo-red-bg-mid);
-    border: 1px solid var(--algo-red-45);
-    color: var(--c-short);
-  }
+  /* Card header: shared CardHeader + Pill (#30). Route names keep their case. */
+  .perf-card { --ch-title-transform: none; --ch-title-letter-spacing: 0; }
 
   /* Stats row */
   .perf-stats {
