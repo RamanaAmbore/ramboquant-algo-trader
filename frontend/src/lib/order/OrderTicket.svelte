@@ -113,13 +113,14 @@
    *   accountHidden?: boolean,
    *   actionsHidden?: boolean,
    *   triggerSubmit?: number,
+   *   triggerCancel?: number,
    *   triggerBasket?: number,
    *   onAccountChange?: (account: string) => void,
    *   onSideChange?: ((side: 'BUY'|'SELL') => void) | null,
    *   hostManagesEsc?: boolean,
    *   onMarginUpdate?: ((preview:any, loading:boolean, meta?: {isCashMode:boolean, cash:number|null, availMargin:number|null, usedMargin:number|null, fundsAccount:string, kind:string, side:string}) => void) | null,
    *   onValidationChange?: ((err: string) => void) | null,
-   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number, summary?: string}) => void) | null,
+   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number, summary?: string}) => void) | null,
    *   fundsHidden?: boolean,
    *   symbolHidden?: boolean,
    *   symType?: 'ALL' | 'EQ' | 'FUT' | 'OPT',
@@ -225,6 +226,9 @@
     // internal handler. Pattern: host calls `count++`, the $effect
     // here observes the delta and dispatches.
     triggerSubmit = 0,
+    // Modify mode only: the host's shared footer bumps this to fire the
+    // ticket's own Cancel Order (the one cancel path, `_cancelOrderClick`).
+    triggerCancel = 0,
     triggerBasket = 0,
     // When true, OrderTicket skips its own Escape keydown listener.
     // SymbolPanel already attaches a window-level Esc → onClose handler;
@@ -2064,6 +2068,8 @@
       mktOpen: _isOpen,
       mktExch: _mktBadgeExch,
       showDraftToggle,
+      action,
+      orderId,
       resolvedSymbol: _resolvedSymbol,
       // 2026-11 audit fix — the resolved currentQty (see `_effCurrentQty`'s
       // own comment above). Hosts rendering their OWN ADD/CLOSE submit
@@ -2125,6 +2131,16 @@
       const { fire, seen } = nextTriggerState(_lastSubmitTrigger, t, submitting);
       _lastSubmitTrigger = seen;
       if (fire) submit();
+    });
+  });
+  let _lastCancelTrigger = $state(/** @type {number} */ (-1));
+  $effect(() => {
+    const t = triggerCancel;
+    untrack(() => {
+      const fire = _lastCancelTrigger >= 0 && t !== _lastCancelTrigger && !submitting
+        && action === 'modify' && !!orderId;
+      _lastCancelTrigger = t;
+      if (fire) _cancelOrderClick();
     });
   });
   $effect(() => {

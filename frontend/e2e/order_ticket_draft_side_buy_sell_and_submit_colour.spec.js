@@ -107,7 +107,7 @@ test.describe('Draft-mode side toggle + Submit colour — source-scan', () => {
     // only draft marker is the shared `.draft-d-prefix` circled "D".
     expect(panelSrc).not.toMatch(/\.oes-common-submit\.oes-common-submit-draft\s*\{/);
     expect(panelSrc).not.toMatch(/border-style:\s*dashed/);
-    expect(panelSrc).toMatch(/class:draft-d-prefix=\{_sharedDraftMode\}/);
+    expect(panelSrc).toMatch(/class:draft-d-prefix=\{_sharedDraftMode && !_isModifyTicket\}/);
     const css = readFileSync(path.resolve(DIR, '../src/app.css'), 'utf8');
     const rule = css.match(/\.draft-d-prefix::before\s*\{([\s\S]*?)\}/)?.[1] ?? '';
     expect(rule).toMatch(/content:\s*'D'/);

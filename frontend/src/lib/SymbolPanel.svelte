@@ -1059,6 +1059,8 @@
     // gate now checks the tab directly so Chain is unconditionally
     // "Submit" whether or not legs are staged yet.
     if (basketLegs.length > 0 || _activeTab === 'chain') return 'Submit';
+    // Modify mode: the ticket edits a working order — say so (never BUY/ADD).
+    if (_isModifyTicket) return 'Modify Order';
     const liveSide = _ticketState.side || _modalSide;
     const liveQty  = _ticketState.qty || Number(_ticketProps?.qty ?? qty) || 0;
     return formatSubmitLabel({ side: liveSide, currentQty: _effTicketCurrentQty, qty: liveQty, basketCount: 0 });
@@ -1105,6 +1107,8 @@
     return _modalSide === 'BUY' ? 'buy' : 'sell';
   });
   let _modalTriggerSubmit = $state(0);
+  // Modify mode: the shared footer's Cancel Order bumps this; OrderTicket owns the cancel itself.
+  let _modalTriggerCancel = $state(0);
   // Latest validation error from the Ticket form — updated whenever
   // OrderTicket's validationErr changes via the onValidationChange
   // callback. Used to surface a toast when the common-action Submit
@@ -1126,9 +1130,13 @@
   // showsWing/isUsingNone) this payload used to carry are gone —
   // T3.3, bracket-removal.
   let _ticketState = $state(
-    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, resolvedSymbol: string|null, currentQty: number|null, summary?: string}} */
+    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number|null, summary?: string}} */
     ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
-       mktOpen: false, mktExch: '', showDraftToggle: false, resolvedSymbol: '', currentQty: null, summary: '' })
+       mktOpen: false, mktExch: '', showDraftToggle: false, action: 'open', orderId: '', resolvedSymbol: '', currentQty: null, summary: '' })
+  );
+  // True while the Ticket tab is editing a working order (action='modify').
+  const _isModifyTicket = $derived(
+    _activeTab === 'ticket' && basketLegs.length === 0 && _ticketState.action === 'modify' && !!_ticketState.orderId
   );
   // Effective currentQty for the Ticket tab's OWN (non-leg) ADD/CLOSE
   // labelling (2026-11 audit fix — see docs/reference/orders-chase.md's "currentQty defaults
@@ -2747,6 +2755,7 @@
             fundsHidden={true}
             refreshKey={_ticketBump}
             triggerSubmit={triggerSubmit + _modalTriggerSubmit}
+            triggerCancel={_modalTriggerCancel}
             triggerBasket={triggerBasket}
             hostManagesEsc={true}
             mode={_sharedMode}
@@ -2900,6 +2909,8 @@
         {_sharedDraftMode}
         {basketSubmitting}
         {_ticketOwnSubmitBusy}
+        {_isModifyTicket}
+        onCancelOrder={() => { _modalTriggerCancel++; }}
         disabled={basketSubmitting
                       || (basketLegs.length === 0 && _activeTab === 'chain')
                       || _ticketOwnSubmitBusy

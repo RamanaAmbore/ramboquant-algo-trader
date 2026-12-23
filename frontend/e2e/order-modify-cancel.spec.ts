@@ -115,23 +115,19 @@ test('stale-code: cc-pending-row class exists in ChaseCard.svelte', async () => 
 });
 
 // -- DIMENSION: UX -- Cancel Order button in modify modal footer -------------
-// NOTE (product defect, spec left red on purpose): in the real modify modal
-// SymbolPanel renders only the shared footer (`.oes-common-submit`, reading
-// "BUY"); OrderTicket's own footer (TicketFooterActions: Cancel Order +
-// "Modify Order") is suppressed by `actionsHidden={actionsHidden || showCommonActions}`
-// (SymbolPanel.svelte ~2746) and SymbolPanelFooter has no modify/cancel branch.
 
 test('OrderTicket with action=modify shows Cancel Order button', async ({ page }) => {
   await openOrders(page);
   const modal = await openModifyTicket(page);
 
-  // The Cancel Order button must be present.
-  const cancelBtn = modal.locator('.ot-btn-cancel-order').first();
+  // The Cancel Order button must be present. SymbolPanel hides OrderTicket's own
+  // footer (actionsHidden), so it lives in the shared footer (`.oes-common-cancel-order`).
+  const cancelBtn = modal.locator('.oes-common-cancel-order').first();
   await expect(cancelBtn).toBeVisible({ timeout: 10_000 });
   await expect(cancelBtn).toContainText('Cancel Order');
 
-  // The submit button must read "Modify Order".
-  const submitBtn = modal.locator('.ot-submit').first();
+  // The submit button (same row as Cancel Order) must read "Modify Order".
+  const submitBtn = modal.locator('.oes-common-actions:has(.oes-common-cancel-order) .oes-common-submit').first();
   await expect(submitBtn).toContainText('Modify Order', { timeout: 5_000 });
 });
 
@@ -139,7 +135,7 @@ test('Modify Order submit button label is "Modify Order" not bare "Modify"', asy
   await openOrders(page);
   const modal = await openModifyTicket(page);
 
-  const submitBtn = modal.locator('.ot-submit').first();
+  const submitBtn = modal.locator('.oes-common-actions:has(.oes-common-cancel-order) .oes-common-submit').first();
   await expect(submitBtn).toBeVisible({ timeout: 10_000 });
   const label = await submitBtn.textContent();
   // Must contain "Modify Order", NOT just "Modify ·" or bare "Modify".

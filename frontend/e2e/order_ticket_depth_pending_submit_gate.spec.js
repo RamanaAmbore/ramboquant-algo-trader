@@ -71,10 +71,15 @@ test.describe('OrderTicket — depth-pending submit gate', () => {
     expect(ticketSrc).toMatch(
       /class:ot-submit-depth-pending=\{!_isDemo && !draftMode && _depthPending\}/
     );
-    // buy/sell colour classes are suppressed while depth-pending so the
-    // gray override isn't fighting a higher-specificity colour rule.
+    // buy/sell colour classes are suppressed while a NON-draft submit is
+    // depth-pending so the gray override isn't fighting a higher-specificity
+    // colour rule. A draft keeps its normal buy/sell colour (issue #24):
+    // it never waits on depth, so the suppression is keyed on !draftMode too.
     expect(ticketSrc).toMatch(
-      /class:ot-submit-buy=\{_side === 'BUY' && !draftMode && !\(!_isDemo && _depthPending\)\}/
+      /class:ot-submit-buy=\{_side === 'BUY' && !\(!_isDemo && !draftMode && _depthPending\)\}/
+    );
+    expect(ticketSrc).toMatch(
+      /class:ot-submit-sell=\{_side === 'SELL' && !\(!_isDemo && !draftMode && _depthPending\)\}/
     );
     expect(ticketSrc).toMatch(/\.ot-submit\.ot-submit-depth-pending \{/);
   });

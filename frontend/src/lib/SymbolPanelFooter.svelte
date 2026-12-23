@@ -24,6 +24,8 @@
    *   _sharedDraftMode: boolean,
    *   basketSubmitting: boolean,
    *   _ticketOwnSubmitBusy: boolean,
+   *   _isModifyTicket?: boolean,
+   *   onCancelOrder?: () => void,
    *   disabled: boolean,
    *   onSubmitClick: () => void,
    * }} */
@@ -45,6 +47,8 @@
     _sharedDraftMode,
     basketSubmitting,
     _ticketOwnSubmitBusy,
+    _isModifyTicket = false,
+    onCancelOrder = () => {},
     disabled,
     onSubmitClick,
   } = $props();
@@ -223,6 +227,15 @@
         <span class="oes-submit-summary" data-testid="submit-summary"
               title="Exactly what Submit will place">{_ticketState.summary}</span>
       {/if}
+      {#if _isModifyTicket}
+        <!-- Modify mode: Cancel Order cancels the working order with the broker
+             (OrderTicket owns the one cancel path; this only bumps its trigger). -->
+        <button type="button" class="oes-common-cancel-order"
+          data-testid="cancel-order"
+          disabled={_ticketState.submitting}
+          title="Cancel this working order with the broker"
+          onclick={onCancelOrder}>{_ticketState.submitting ? '…' : 'Cancel Order'}</button>
+      {/if}
       <button type="button" class="oes-common-submit"
         class:oes-common-submit-buy={_submitFlavor === 'buy'}
         class:oes-common-submit-sell={_submitFlavor === 'sell'}
@@ -230,7 +243,7 @@
         class:oes-common-submit-narrow={basketLegs.length > 0}
         class:oes-common-submit-depth-pending={_ticketDepthPending || _basketDepthPending}
         class:oes-common-submit-draft={_sharedDraftMode}
-        class:draft-d-prefix={_sharedDraftMode}
+        class:draft-d-prefix={_sharedDraftMode && !_isModifyTicket}
         title={basketLegs.length > 0
           ? (_basketDepthPending ? 'Waiting for market depth (bid/ask) for a leg' : (_sharedDraftMode ? 'Add legs to payoff chart (no broker order)' : 'Submit'))
           : (_activeTab === 'chain'
@@ -500,6 +513,23 @@
     white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
     max-width: 100%; align-self: center;
   }
+  /* Cancel Order (modify mode) — red outline secondary, same family as
+     .ot-btn-cancel-order in TicketFooterActions. */
+  .oes-common-cancel-order {
+    height: var(--ctl-h, 1.7rem);
+    padding: 0 0.85rem;
+    border-radius: 3px;
+    font-family: var(--font-numeric);
+    font-size: var(--fs-md);
+    font-weight: 700;
+    cursor: pointer;
+    flex-shrink: 0;
+    border: 1px solid var(--btn-sell-border);
+    background: transparent;
+    color: var(--c-short);
+  }
+  .oes-common-cancel-order:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
+  .oes-common-cancel-order:disabled { opacity: 0.45; cursor: not-allowed; }
   .oes-common-submit {
     /* Operator: "all buttons should be of same height." Submit + side
        single button + basket icon all pinned to the shared --ctl-h. */
