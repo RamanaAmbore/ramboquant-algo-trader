@@ -578,6 +578,72 @@ circuit-limit/price-band on prices. Pre-open is handled only by pinning `last_pr
 
 ---
 
+## 12c. What if the close price is not updated (server problem)
+
+Read-only code analysis; no prod logs or DB were reachable, so nothing here is checked against runtime data. Paths under `backend/`.
+Money scale of any error below: about the sum over held symbols of (close[D] - close[D-1]) x qty, i.e. one extra session's price move.
+
+### Central facts (they decide every scenario)
+| ID | Fact | Evidence | Why it matters |
+|---|---|---|---|
+| CF1 | **Live prev_close ignores the `prev_close` column and ignores the 08:00 fix.** Live positions take the latest `daily_book.ltp > 0` per (account, symbol) with `captured_at < last 08:00 IST`; live holdings do the same. `DISTINCT ON ... ORDER BY captured_at DESC`, **no lower date bound** | `routes/positions_snapshot_close.py:241-248`; `positions.py:1518+`; `holdings.py:466-474` | If day D's close row is missing, D+1's live prev_close silently becomes D-1's (or older) `ltp`; Day P&L then covers two or more sessions of move |
+| CF2 | Closed-hours readers differ: positions use the `db.prev_close` column directly (the prev_close ~ ltp corruption guard was removed on purpose); holdings use stored `day_pnl` when non-zero, else prev_close, with fallbacks | `routes/positions_snapshot_rows.py:~487-496`; `holdings.py:144-145`; `positions_snapshot_rows.py:18-36` | Wrong prev_close flows straight into positions Day P&L; holdings get some protection |
+| CF3 | **`prev_close` is frozen at first insert.** UPSERT keeps it; first value is the broker `close_price` at that moment (a new position gets `avg_cost`). The later `close_settled` rewrite cannot correct it | `algo/daily_snapshot.py:288,226-228,189-192`; `daily_snapshot_rows.py:252-253` | A stale `close_price` at first insert stays wrong for that row |
+| CF4 | The snapshot `ltp` is broker REST `last_price` (+ quote backfill), not the ticker tick map | `daily_snapshot_fetch.py:200-244` | A frozen ticker does not directly poison the stored `ltp`; a conn-service outage can still break the REST fetch (CF6) |
+| CF5 | **The 08:00 fix is probably close to a no-op (strong hypothesis, not proven).** `snapshot_daily_book` dates rows with `session_date_of(now)` (8 h shift), so any write before 08:00 is dated the prior session. The fix updates only `date = today` rows, and is skipped whenever ANY today-dated holdings/positions row exists (no account filter). So it runs only when its target set is empty, and then updates 0 rows. Comment at `daily_snapshot.py:625` is stale | `daily_snapshot.py:857,639,692`; `expiry_freeze.py:195`; `sc.py:464-473` | If `[PREV-CLOSE-FIX] mode=new-session ... updated=` is 0 every day, most of the 08:00 scenarios are moot and live prev_close is simply "last pre-08:00 ltp". Side effect: MCX Day P&L is measured against the ~23:45 last-traded price, not the exchange settlement price |
+| CF6 | **The snapshot swallows failures, so the retry logic is largely ineffective.** `_safe_fetch` returns `[]` on any holdings error; a positions error leaves `positions=None`. With conn-service or the broker down, `snapshot_daily_book` upserts nothing and returns `errors=[]`; `_snapshot_fire` returns True and the dedup sentinel is set. The lifecycle path `_snapshot_close` swallows all errors and `_settled_fired` is set before dispatch | `daily_snapshot_fetch.py:15-25,223-224`; `daily_snapshot.py:938-941`; `sc.py:146-163`; `market_lifecycle_handlers.py:69-85`; `market_lifecycle.py:~312` | A clean-looking run that wrote nothing; nothing retries |
+
+### Scenarios
+| # | Scenario | Stored data | Readers wrong | Operator warning? | Self-heal | Manual repair |
+|---|---|---|---|---|---|---|
+| 1a | **No close snapshot for D** (all writers failed or never ran) | No D batch. Live prev_close falls back to D-1 or older (CF1) | Live Day P&L = two or more days of move in positions, holdings, NavStrip, Pulse and loss-guard agents (`perf_refresh.py:126-158`, `auth.py:471-479`, tokens `metric_day_val`/`metric_day_pct`). Closed-hours readers show the D-1 batch. **NAV:** `nav_daily` for D is written from the snapshot reader using D-1 prices with no batch-age check (`nav.py:631-679`) | **None found.** "As of" time exists (`positions.py:609`) but no age threshold; `last_price_stale` and `price_source="snapshot_settled"` are constants (`holdings.py:215-216`) | D+1's own close restores the chain; until then D+1 intraday Day P&L is inflated | Section 3 below |
+| 1b | Ran late | Restart before 08:00: `_ds_startup_snapshot` writes a D-dated row (heals CF1). Restart 15:45-23:59 on D: SessionGuard heals NSE; MCX heals only in [anchor, D+1 02:00). Restart at/after D+1 08:00: startup snapshot skipped while markets open, NSE catch-up needs `now >= 15:45`, so **no catch-up** | A startup snapshot at 08:00-09:00 writes a row dated D+1 with `captured_at` > 08:00: the live reader excludes it (fallback to D-1 persists), the closed-hours reader treats it as "latest". Its prev_close is Kite `close_price` at that time; if Kite already rolled it to D's close, prev_close ~ ltp and closed-hours positions Day P&L shows 0 (Kite behaviour unproven) | None | Partial, only in the windows listed | Same as 1a |
+| 1c | Partial accounts (one failed) | Per-account batches: that account's rows absent, or the error swallowed (CF6) | Closed-hours reader picks `DISTINCT ON (account)`, so the missing account shows an older batch; total silently mixes days | None. `check_stale_snapshots.py` has a 4-day tolerance | The `accounts=` re-enable refresh writes only if no row exists for the target date (`routes/brokers.py:520-540`): handles a disabled account, not a transient failure | Section 3 |
+| 1d | Ticker/conn-service down at close | REST-sourced `ltp` (CF4); if REST fails, zero rows and a "clean" return (CF6) | Same as 1a/1c. Live: `_override_stale_ltp_from_ticker` shows stale live `ltp` | Ticker/idle badges for live hours only; nothing for the close snapshot | No | Re-run after recovery |
+| 1e | Pre-close tick stored (snapshot fires early, e.g. 15:30:00 or MCX 23:30) | `close_settled` at +15 corrects it (`COALESCE(NULLIF(new,0), old)`); if that never ran, `ltp` stays slightly off (tick-sized for NSE, up to a few % for MCX; unclear without data) | D close and D+1 prev_close inherit it | None | Only via the +15 rewrite | Re-run snapshot |
+| 2a | 08:00 fix never ran | Per CF5 it mostly updates 0 rows anyway; rows created after 08:00 keep broker `close_price` at first insert | Live readers unaffected (CF1) | None | n/a | None needed in the common case |
+| 2b | Fix ran with an EMPTY settlement map | `_build_settlement_map` returns `{}` on exception or 30 s timeout (`sc.py:361-368`); the fix falls back to the latest `date < today` `daily_book.ltp` and sets BOTH prev_close and `ltp` to it (`daily_snapshot.py:673-695`). Marker written regardless (`sc.py:501-503,970-973`) | Only today-dated rows (rare per CF5): `ltp` clobbered with yesterday's value | None | No retry that day | SQL |
+| 2c | Fix raised, marker still written | Confirmed: the fix returns 0 (`daily_snapshot.py:724-726`) and `_pcf_mark_done` runs unconditionally | As 2b | None | None until next day | SQL |
+| 2d | Skipped by the EOD guard | Intentional (`sc.py:491-499,956-967`) | None by design | WARNING log only | n/a | n/a |
+| 2e | Weekday NSE holiday | Tick returns when `open_t` is None (`sc.py:947`); SessionGuard runs the fix when MCX is open; on a full holiday the fix returns 0 (`daily_snapshot.py:593-595`) but the marker is written | Harmless | None | n/a | n/a |
+| 2f | Latent contradiction | Fix comment says "fail-open when the cache is empty" (`daily_snapshot.py:592`) but `_is_market_day_today()` is fail-closed (`exchange_clock.py:451-452`): a cold cache returns 0, marker written | Minor given CF5 | None | None | None |
+| 3 | Server down through 08:00, restarted 09:20 / 11:00 / 15:00 / next day | 09:20 or 11:00: SessionGuard runs the fix, skipped if any today row exists, else runs and finds nothing (CF5); startup snapshot skipped while a market is open. 15:00: same, 15:45 probe/lifecycle close still runs. After 15:45: SessionGuard fires NSE; MCX in [anchor, D+1 02:00). Next day: nothing recovers D | If D's close was missed and restart was at/after D+1 08:00, then 1a applies | None | Via the D+1 close | Section 3 |
+| 4 | Broker `close_price` stale (BHAV lag) | `prev_close` and stored `day_pnl` are frozen at first insert. Zero `close_price`: holdings `day_pnl = None` (`daily_snapshot.py:118-129`), positions return None (`daily_snapshot_rows.py:137-138`). Stale-but-nonzero: `day_pnl` is simply wrong and never recomputed | Closed-hours positions and holdings Day P&L wrong; live readers unaffected (CF1) | None | Second-pass fallback (`positions.py:1518+`) covers only `prev_close == 0`, not stale non-zero | SQL on `prev_close` |
+| 5 | Conn-service/ticker down so live `ltp` is stale at close | As 1d | Live `ltp` shown during the day is stale; Day P&L uses it | Ticker/idle badges apply to live hours only | Ticker reconnects | n/a |
+
+### Multi-day inheritance
+- **Yes.** One missed close for D makes D+1's live prev_close equal D-1's `ltp` (CF1, unbounded lookback): two sessions of move reaching NavStrip, Pulse and loss-guard agents. `_BASELINE_PNL_CTE_SQL` (`positions_snapshot_close.py:80-112`) also falls back to the D-1 batch.
+- It ends when D+1's own close lands (that row becomes the latest pre-08:00 row for D+2).
+- The 08:00 fallback (`daily_snapshot.py:673-695`) copies "yesterday's ltp" with no date floor, so if it ever runs after a missed D it propagates D-1 as "yesterday".
+
+### Section 3. Manual repair options
+| Repair | Where | Safe / idempotent? |
+|---|---|---|
+| `POST /admin/pnl/snapshot` | `routes/admin.py:1196-1250` | **Hazardous.** `captured_at` is now; `target` "today" is the calendar date, not the session date; a past date still fetches today's LIVE book. Run after D+1 08:00, the new batch is invisible to the live cutoff yet becomes the closed-hours "latest". `prev_close` and the `ltp` of qty=0 rows are immutable through the UPSERT (CF3). Safe only before 08:00 on D+1 with `target=D` |
+| Re-enable refresh | `routes/brokers.py:520-540` | Writes only when no row exists for the target date; cannot fix a wrong row |
+| Fix route | none | No admin route for `fix_daily_book_prev_close` |
+| Script precedent | `scripts/repair_nav_daily_weekend_2026_12_21.py` | Exists for NAV only |
+| Correct approach | SQL only | `INSERT ... ON CONFLICT` / `UPDATE` with explicit `captured_at` before the next 08:00 IST cutoff and `date` = the session date; not idempotent through the app. Restore `ltp`, `prev_close`, `day_pnl` together and re-run `write_nav_snapshot` for D |
+
+### Detectors that exist today
+**None** for "prev_close ~ ltp for many rows" or "close snapshot missing for D". `scripts/check_stale_snapshots.py` has `MAX_SNAPSHOT_AGE_DAYS = 4` (cannot see one missing day), is referenced only by `tools/tlm/README.md`, and no scheduler was found (unclear whether it runs). The only alerting is ERROR_AGENT's catch-all on `logger.error` (`sc.py:147-152`), which fires only for per-account exceptions, not the swallowed failures in CF6.
+
+### Candidate defects (ranked by money impact; IDs prefixed C)
+| ID | Defect | Reproduce | Detector / repair |
+|---|---|---|---|
+| C1 | **Silent empty snapshot reported as success (CF6)**: errors swallowed, sentinel set, nothing retries | Stop conn-service or break the broker at 15:45: `snapshot_daily_book` returns `errors=[]` and writes 0 rows | Return `errors` from `_fetch_account_data`; treat "0 rows for an account holding symbols" as failure and do not set the sentinel; alert if no batch for the session date by 16:15 NSE / 00:30 MCX |
+| C2 | **Unbounded live prev_close fallback (CF1)** double-counts a day of move for loss guards, NavStrip, Pulse | Delete D's batch rows, load positions on D+1 in market hours | Cap lookback to the last trading session; flag "baseline stale" instead of using it silently |
+| C3 | **NAV persisted at stale prices**: `nav_daily` for D written from the D-1 batch with no age check; feeds investor units | Skip D's close, let the 23:45 NAV job run | Check holdings batch age against the session date in `write_nav_snapshot`; refuse or tag the row; recompute D's NAV after the batch is fixed |
+| C4 | **Frozen `prev_close` column**: stale broker `close_price` at first insert never corrected; positions closed-hours has no corruption guard | Insert a row during BHAV lag, or after Kite rolls `close_price` | `COUNT(*) WHERE kind IN ('positions','holdings') AND ABS(prev_close-ltp) < 0.005 AND qty != 0` on the latest batch, alert above a threshold; repair by SQL from the prior batch `ltp` |
+| C5 | **Late startup snapshot (08:00-09:00) is dated the new session with `captured_at` > cutoff**: does not heal live prev_close but becomes the closed-hours "latest" | Restart at 08:30 on D+1 when D's close was missed | `_ds_startup_snapshot` should backfill with explicit D date and `captured_at` before the cutoff, or skip |
+| C6 | **08:00 fix practically dead and its markers misleading**: marker written after failure, empty map or cold cache; stale comment at `daily_snapshot.py:625` | See CF5, 2b, 2c, 2f | Verify `updated=` in logs; if always 0, remove or repurpose; write the marker only on success |
+| C7 | **Admin snapshot repair hazards** | `POST /admin/pnl/snapshot` with a past date after 08:00 | Add a session-date target and explicit `captured_at`, or document the SQL repair |
+| C8 | **Detector gap**: no scheduled per-session batch-existence check, no prev_close ~ ltp ratio check | Section above | Add both, scheduled after each close |
+
+**Evidence to collect from prod to confirm CF5:** grep logs for `[PREV-CLOSE-FIX] mode=new-session` and `CloseReset SKIPPED`; run `SELECT date, kind, COUNT(*), COUNT(*) FILTER (WHERE ABS(prev_close-ltp)<0.005) FROM daily_book GROUP BY 1,2`. (SSH to the server is currently blocked from this machine; the operator or a later session must run these.)
+
+---
+
 ## 13. Snapshot inventory
 
 | Snapshot | Writer | Trigger | Dedup key | Readers | Retention | Failure / recovery |
