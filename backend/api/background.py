@@ -355,28 +355,48 @@ async def on_startup(app) -> None:
                 "ticker-watchdog, paper-chase)")
 
 
+# Upper bound on how long shutdown waits for background tasks to honour
+# cancellation. Kept well under the unit's TimeoutStopSec so a task that
+# swallows CancelledError (or sits in a blocking call) cannot push the
+# process into a SIGKILL.
+_SHUTDOWN_CANCEL_TIMEOUT_S = 10.0
+
+
+async def _cancel_and_wait(tasks: "list[asyncio.Task]", timeout: float) -> "list[asyncio.Task]":
+    """Cancel every unfinished task at once and wait up to ``timeout``
+    seconds in total (not per task). Returns the tasks that were still
+    running afterwards; never raises."""
+    pending = [t for t in tasks if t is not None and not t.done()]
+    for t in pending:
+        t.cancel()
+    if not pending:
+        return []
+    _done, still = await asyncio.wait(pending, timeout=timeout)
+    return list(still)
+
+
 async def on_shutdown(app) -> None:
-    """Cancel all background tasks. Called by Litestar on shutdown."""
-    tasks: list[asyncio.Task] = getattr(app.state, 'bg_tasks', [])
-    for task in tasks:
-        if not task.done():
-            task.cancel()
-            try:
-                await task
-            except asyncio.CancelledError:
-                pass
+    """Cancel all background tasks. Called by Litestar on shutdown.
+
+    Tasks are cancelled together and awaited under one shared deadline:
+    the previous sequential ``await task`` could block forever on one
+    task that ignores cancellation, which ran the restart into the stop
+    timeout and a SIGKILL (prod, 2026-12-23 23:35 IST).
+    """
+    tasks: list[asyncio.Task] = list(getattr(app.state, 'bg_tasks', []))
     # _DAILY_CONTENT_TASK is spawned dynamically (from _task_market's
     # startup call or _task_holiday_refresh's 05:30 wake-up), not part of
     # app.state.bg_tasks — cancel it explicitly so shutdown doesn't leave
     # a dangling market/news refresh mid-flight.
     # The handle is rebound by the spawner, so read it off its owning module.
-    _dc_task = _bt_market_content._DAILY_CONTENT_TASK
-    if _dc_task is not None and not _dc_task.done():
-        _dc_task.cancel()
-        try:
-            await _dc_task
-        except asyncio.CancelledError:
-            pass
+    tasks.append(_bt_market_content._DAILY_CONTENT_TASK)
+    stragglers = await _cancel_and_wait(tasks, _SHUTDOWN_CANCEL_TIMEOUT_S)
+    if stragglers:
+        logger.warning(
+            "Background: %d task(s) ignored cancellation for %.0fs, abandoning: %s",
+            len(stragglers), _SHUTDOWN_CANCEL_TIMEOUT_S,
+            ", ".join(t.get_name() for t in stragglers[:10]),
+        )
     _executor.shutdown(wait=False)
     logger.info("Background: all tasks stopped")
 
