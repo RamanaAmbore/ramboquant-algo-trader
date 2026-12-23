@@ -614,7 +614,9 @@ def _patch_context(db_session, conn_singleton, ist_datetime):
     )
     stack.enter_context(patch.object(ds, "_prune_and_mark_positions", AsyncMock()))
     stack.enter_context(patch.object(ds, "_snap_broadcast_book_changed", MagicMock()))
-    stack.enter_context(patch.object(ds, "_backfill_market_data_dicts", return_value=0))
+    stack.enter_context(
+        patch("backend.api.algo.daily_snapshot_fetch._backfill_market_data_dicts", return_value=0)
+    )
     return stack
 
 
