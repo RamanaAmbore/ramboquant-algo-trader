@@ -9,6 +9,7 @@
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
   import { authStore, logTime, dualTsHtml } from '$lib/stores';
+  import CardHeader from '$lib/CardHeader.svelte';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import RefreshButton from '$lib/RefreshButton.svelte';
@@ -96,7 +97,7 @@
 
     <!-- Metadata card -->
     <div class="card">
-      <div class="card-title">Metadata</div>
+      <CardHeader title="Metadata" showControls={false} detectOverflow={false} />
       <table class="kv">
         <tbody>
           <tr><th>Slug</th><td class="slug">{iteration.slug}</td></tr>
@@ -114,7 +115,7 @@
 
     <!-- Summary card -->
     <div class="card">
-      <div class="card-title">Summary</div>
+      <CardHeader title="Summary" showControls={false} detectOverflow={false} />
       {#if iteration.summary}
         <table class="kv">
           <tbody>
@@ -192,15 +193,7 @@
     border-radius: 4px;
     padding: 0.65rem 0.75rem;
   }
-  .card-title {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    color: var(--c-action);
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    margin-bottom: 0.45rem;
-  }
+  .card :global(.card-header) { margin-bottom: 0.45rem; }
   .kv {
     width: 100%;
     border-collapse: collapse;

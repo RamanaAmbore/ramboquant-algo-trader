@@ -43,5 +43,12 @@ for (const width of [375, 1400]) {
       await expect(page.locator('tr', { has: page.locator('th', { hasText: 'Duration' }) })).toContainText('3m 5s');
       expect(await er.evaluate((el) => getComputedStyle(el).textTransform)).toBe('uppercase');
     });
+
+    test('detail: Metadata and Summary titles are shared CardHeaders without a divider', async ({ page }) => {
+      await open(page, width, '/admin/simulator/iterations/it-7', [['**/api/simulator/iterations/it-7', IT]]);
+      await expect(page.locator('.card .card-header .ch-title')).toHaveText(['Metadata', 'Summary']);
+      await expect(page.locator('.card .card-header .ch-sep')).toHaveCount(0);
+      await expect(page.locator('.card-title')).toHaveCount(0);
+    });
   });
 }
