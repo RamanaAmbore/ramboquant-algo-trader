@@ -7,18 +7,20 @@
   Encapsulates the canonical config so callers don't repeat the same
   prop dance:
 
-      hideInlineAccountFilter = true     (header dropdown lives in the parent,
-                                          override to false for inline-filter mounts)
+      hideInlineAccountFilter = true     (pass false to show LogPanel's own
+                                          header account dropdown)
       bind:accountFilter                 (state owned by parent)
       bind:availableAccounts             (state mirrored to parent)
       multiColumn = (context-derived)    (2-col only on wide containers;
                                           override with `multiColumn` prop)
 
-  Pair with `ActivityAccountSelect` for the header dropdown — same
-  bindable state is threaded through both.
+  The header account dropdown (`ActivityAccountSelect`) is rendered by
+  LogPanel itself when `hideInlineAccountFilter={false}`; the bindable
+  accountFilter state is shared with it.
 
   Usage (header-driven):
     <ActivityLogSurface
+      hideInlineAccountFilter={false}
       bind:accountFilter={_accountFilter}
       bind:availableAccounts={_availableAccounts}
       defaultTab="order"
@@ -137,14 +139,11 @@
      */
     tabs                = /** @type {string[] | undefined} */ (undefined),
     /**
-     * Hide the inline account dropdown in the tab row.
-     * Default true — callers that provide their own header dropdown
-     * (ActivityLogModal, /activity page) pass no value or true.
-     * Simple mounts that want the inline filter (SymbolPanel bottom
-     * panel, execution panels) pass false.
-     * Retained for backwards compat; no longer used for rendering —
-     * LogPanel renders the account dropdown itself via
-     * `ActivityAccountSelect`, not via this prop.
+     * Hide LogPanel's own header account dropdown (`ActivityAccountSelect`,
+     * shown only on the Orders/Agents/System/Conn tabs and only with more
+     * than one account). Default true. Mounts that have no dropdown of
+     * their own and want the filter (ActivityLogModal, /activity page,
+     * execution panels) pass false.
      */
     hideInlineAccountFilter = true,
   } = $props();

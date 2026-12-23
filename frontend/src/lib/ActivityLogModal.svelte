@@ -85,6 +85,7 @@
         defaultTab={activityStore.activeTab}
         context="modal"
         label="Log"
+        hideInlineAccountFilter={false}
         {onClose}
         symbolFilter={$selectedStrategyId == null ? null : $strategyOpenSymbols}
         bind:accountFilter={activityStore.accountFilter}

@@ -77,6 +77,7 @@
       defaultTab={activityStore.activeTab}
       context="page"
       label="Log"
+      hideInlineAccountFilter={false}
       symbolFilter={$selectedStrategyId == null ? null : $strategyOpenSymbols}
       bind:accountFilter={activityStore.accountFilter}
       bind:levelFilter={activityStore.levelFilter}
