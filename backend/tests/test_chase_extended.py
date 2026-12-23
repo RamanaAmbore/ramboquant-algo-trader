@@ -74,7 +74,6 @@ from unittest.mock import MagicMock, AsyncMock, patch
 
 
 @pytest.mark.asyncio
-@pytest.mark.xfail(reason="timing-sensitive: elapsed < 5s check flaky under concurrent test load", strict=False)
 async def test_broker_input_error_terminates_immediately():
     """
     BrokerInputError (e.g. margin shortfall) terminates the chase loop
@@ -134,9 +133,10 @@ async def test_broker_input_error_terminates_immediately():
         f"Expected status FAILED, got {result.status}"
     )
 
-    # Verify detail contains "input error" (from the message format)
-    assert "input error" in result.detail.lower(), (
-        f"Expected 'input error' in detail, got: {result.detail}"
+    # Verify detail carries the broker rejection class + original message
+    # (chase formats it as "Order rejected by broker (input_rejected): <msg>")
+    assert "input_rejected" in result.detail and "insufficient funds" in result.detail, (
+        f"Expected input_rejected + broker message in detail, got: {result.detail}"
     )
 
     # Verify elapsed time is very short (no sleep/retry happened)

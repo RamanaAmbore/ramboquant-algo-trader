@@ -404,7 +404,6 @@ class TestAnnotateLotSizePerf:
         assert df.iloc[1]['lot_size'] == 1, f"row1 lot_size mismatch: {df.iloc[1].to_dict()}"
         assert df.iloc[1]['quantity'] == 50
 
-    @pytest.mark.xfail(strict=False, reason="timing/import-order sensitive under concurrent test suite load; passes in isolation")
     def test_equity_short_position(self, annotate_lot_size):
         """Equity short: quantity=-50, multiplier=1."""
         df = pd.DataFrame([{
