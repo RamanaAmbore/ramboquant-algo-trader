@@ -99,6 +99,19 @@ test.describe('Broker circuit-breaker opt-in', () => {
     await expect(kiteRow.locator('.auto-dg-label').filter({ hasText: 'breaker' })).toHaveCount(0);
   });
 
+  // ── #30: card titles come from the shared CardHeader ──
+
+  test('Accounts and form titles render through CardHeader with the count beside the title', async ({ page }) => {
+    await page.goto('/admin/brokers', { waitUntil: 'domcontentloaded' });
+    const head = page.locator('.card-header', { has: page.locator('.ch-title', { hasText: 'Accounts' }) });
+    await expect(head.locator('.ch-title')).toHaveText('Accounts', { timeout: 25_000 });
+    await expect(head.locator('.brokers-count')).toHaveText(`(${ROSTER.length})`);
+    await expect(head.getByRole('button', { name: '+ New account' })).toBeVisible();
+    await head.getByRole('button', { name: '+ New account' }).click();
+    await expect(page.locator('.card-header .ch-title', { hasText: 'New account' })).toBeVisible();
+    await expect(page.locator('.brokers-h, h3.section-heading')).toHaveCount(0);
+  });
+
   // ── Stale-code: brokers page polls through visibleInterval, not setInterval ──
 
   test('Stale-code — brokers page uses visibleInterval, not raw setInterval', async () => {

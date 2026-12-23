@@ -630,11 +630,9 @@
 
 <!-- Account list -->
 <div class="algo-card mb-3" data-status="inactive">
-  <CardHeader showControls={false} detectOverflow={false}>
+  <CardHeader title="Accounts" showControls={false} detectOverflow={false}>
     {#snippet left()}
-      <h2 class="brokers-h">
-        Accounts <span class="opacity-60 font-normal ml-1">({accounts.length})</span>
-      </h2>
+      <span class="ch-ts brokers-count">({accounts.length})</span>
     {/snippet}
     {#snippet right()}
       <button type="button" class="btn-primary text-[0.6rem] py-1 px-3"
@@ -786,10 +784,8 @@
 
 <!-- Create / Edit form -->
 {#if editing !== '' || !accounts.length}
-  <div class="algo-status-card cmd-surface p-3 mb-3" data-status="inactive">
-    <h3 class="section-heading">
-      {isEditing ? `Edit ${editing}` : 'New account'}
-    </h3>
+  <div class="algo-status-card cmd-surface p-3 mb-3 brokers-form-card" data-status="inactive">
+    <CardHeader title={isEditing ? `Edit ${editing}` : 'New account'} showControls={false} detectOverflow={false} />
     <div class="brokers-form">
       <div class="bf-field">
         <label class="field-label" for="bf-acct">Account code</label>
@@ -985,20 +981,9 @@
   /* .brokers-list-header retired (2026-10 CardHeader adoption sweep,
      round 2) — both "Accounts"/"Connection Log" headers now render via
      <CardHeader>, which owns the row layout + bottom divider itself. */
-  /* Canonical .algo-card-title palette + typography — operator: "header
-     text color is not consistent. GREEKS is good." Was slate-400 which
-     read as muted next to the amber Snapshot / Order Entry headings on
-     the same nav level. */
-  .brokers-h {
-    font-size: var(--fs-md);
-    font-weight: 700;
-    text-transform: uppercase;
-    letter-spacing: 0.04em;
-    color: var(--c-action);
-    font-family: var(--font-numeric);
-    margin: 0;
-  }
-  .section-heading { font-size: var(--fs-sm, 0.6rem); font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; color: var(--c-action, var(--algo-amber)); padding-bottom: 0.3rem; margin-bottom: 0.5rem; border-bottom: 1px solid var(--white-10); }
+  .brokers-count { font-size: var(--fs-md); color: var(--c-muted); white-space: nowrap; }
+  /* Card titles render via <CardHeader> (#30); keep the form heading off the fields. */
+  .brokers-form-card :global(.card-header) { margin-bottom: 0.5rem; }
 
   /* Horizontal scroll wrapper — narrow viewports otherwise push the
      status pill (and the action buttons) out past the card edge.
