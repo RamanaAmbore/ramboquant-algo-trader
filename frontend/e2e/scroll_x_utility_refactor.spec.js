@@ -80,7 +80,7 @@ test.describe('.scroll-x utility — representative regression coverage', () => 
   test('(c) PnlAnalysis .legend-chip does not wrap internally at a narrow viewport', async ({ page }) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width: 360, height: 800 });
-    // Dead API proxy: the Performance card's legend renders only once /pnl/range resolves.
+    // PnlAnalysis mounts its legend only once /pnl/range resolves.
     await mockPnlRange(page);
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
 
