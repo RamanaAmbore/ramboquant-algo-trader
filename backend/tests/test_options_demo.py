@@ -1,169 +1,58 @@
 """
 FIX 3 — Options demo cannot probe live broker positions
 
-Tests for /api/options/analytics endpoint demo-mode gating.
+Tests for the /api/options/analytics demo-mode gate
+(`_analytics_validate_request`, called first by `OptionsController.analytics`).
 
-The analytics endpoint now rejects mode=live for demo sessions
-(anonymous visitors on prod) to prevent account-data leakage.
-Demo may use 'sim' or 'hypothetical' modes only.
+The analytics endpoint rejects mode=live for demo sessions (anonymous
+visitors on prod) to prevent account-data leakage. Demo may use 'sim' or
+'hypothetical' modes only. The gate is exercised directly: it is a pure
+function of (mode, request.state.is_demo, symbol), so no broker, DB or
+controller instantiation is involved.
 """
 
+from types import SimpleNamespace
+
 import pytest
-from unittest.mock import MagicMock, patch
+from litestar.exceptions import HTTPException
+
+from backend.api.routes.options_quote_helpers import _analytics_validate_request
+
+SYMBOL = "NIFTY25APR22000CE"
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
-@pytest.mark.asyncio
-async def test_options_live_mode_demo_rejected(async_client):
-    """
-    GET /api/options/analytics?mode=live with demo session (is_demo=True)
-    returns 403 with "Demo: read-only."
-
-    Verifies that live-mode probing is blocked for anonymous visitors.
-    """
-    # Patch the request to simulate demo mode
-    with patch("backend.api.routes.options.auth_or_demo_guard") as mock_guard:
-        # Create a mock connection with is_demo=True
-        mock_conn = MagicMock()
-        mock_conn.state.is_demo = True
-
-        async def demo_guard_func(conn):
-            # Set is_demo on the connection state for the route to see
-            conn.state = MagicMock()
-            conn.state.is_demo = True
-            return conn
-
-        # We need to patch the route's access to request.state.is_demo
-        # Litestar's request object carries this in request.state
-
-        # Use a direct request with proper request object mocking
-        from litestar import Request
-        from unittest.mock import AsyncMock
-
-        mock_request = AsyncMock(spec=Request)
-        mock_request.state = MagicMock()
-        mock_request.state.is_demo = True
-
-        # Call the analytics route directly with is_demo=True
-        from backend.api.routes.options import OptionsController
-
-        controller = OptionsController()
-        from litestar.exceptions import HTTPException
-
-        with pytest.raises(HTTPException) as exc_info:
-            await controller.analytics(
-                request=mock_request,
-                mode="live",
-                symbol="NIFTY25APR22000CE"
-            )
-
-        assert exc_info.value.status_code == 403
-        assert "Demo: read-only" in exc_info.value.detail
+def _request(is_demo: bool):
+    return SimpleNamespace(state=SimpleNamespace(is_demo=is_demo))
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
-@pytest.mark.asyncio
-async def test_options_sim_mode_demo_allowed(async_client):
-    """
-    GET /api/options/analytics?mode=sim with demo session is allowed
-    (no 403).
-
-    Demonstrates that sim mode bypasses the demo gate.
-    """
-    from litestar.exceptions import HTTPException
-    from unittest.mock import AsyncMock
-    from litestar import Request
-    from backend.api.routes.options import OptionsController
-
-    controller = OptionsController()
-    mock_request = AsyncMock(spec=Request)
-    mock_request.state = MagicMock()
-    mock_request.state.is_demo = True
-
-    # sim mode should not raise 403 on demo
-    # (may raise other errors like unparseable symbol, but not the demo gate)
-    try:
-        await controller.analytics(
-            request=mock_request,
-            mode="sim",
-            symbol="NIFTY25APR22000CE"
-        )
-        # If we get here without raising, the demo gate is not blocking
-        passed = True
-    except HTTPException as e:
-        # If we raise, it should NOT be the demo gate (403)
-        passed = e.status_code != 403 or "Demo: read-only" not in e.detail
-
-    assert passed, "sim mode should not be blocked for demo"
+def test_options_live_mode_demo_rejected():
+    """mode=live with a demo session -> 403 "Demo: read-only."."""
+    with pytest.raises(HTTPException) as exc_info:
+        _analytics_validate_request("live", _request(True), SYMBOL)
+    assert exc_info.value.status_code == 403
+    assert "Demo: read-only" in exc_info.value.detail
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
-@pytest.mark.asyncio
-async def test_options_live_mode_admin_allowed(async_client):
-    """
-    GET /api/options/analytics?mode=live with admin session (is_demo=False)
-    bypasses the demo gate.
-
-    Verifies that admin users can access live-mode analytics.
-    """
-    from litestar.exceptions import HTTPException
-    from unittest.mock import AsyncMock
-    from litestar import Request
-    from backend.api.routes.options import OptionsController
-
-    controller = OptionsController()
-    mock_request = AsyncMock(spec=Request)
-    mock_request.state = MagicMock()
-    mock_request.state.is_demo = False  # Admin
-
-    # Admin calling with mode=live should NOT raise the 403 demo gate
-    try:
-        await controller.analytics(
-            request=mock_request,
-            mode="live",
-            symbol="NIFTY25APR22000CE"
-        )
-        passed = True
-    except HTTPException as e:
-        # May fail for other reasons (broker, symbol parsing, etc.)
-        # but should NOT be the 403 demo gate
-        passed = e.status_code != 403 or "Demo: read-only" not in e.detail
-
-    assert passed, "admin mode=live should not be gated by demo check"
+def test_options_sim_mode_demo_allowed():
+    """mode=sim bypasses the demo gate and returns the normalised symbol."""
+    assert _analytics_validate_request("sim", _request(True), SYMBOL.lower()) == SYMBOL
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
-@pytest.mark.asyncio
-async def test_options_hypothetical_mode_demo_allowed(async_client):
-    """
-    GET /api/options/analytics?mode=hypothetical with demo session
-    is allowed (no 403).
+def test_options_live_mode_admin_allowed():
+    """Admin (is_demo=False) may use mode=live."""
+    assert _analytics_validate_request("live", _request(False), SYMBOL) == SYMBOL
 
-    Demonstrates that hypothetical mode (operator-typed symbol, no broker
-    position read) is safe for demo.
-    """
-    from litestar.exceptions import HTTPException
-    from unittest.mock import AsyncMock
-    from litestar import Request
-    from backend.api.routes.options import OptionsController
 
-    controller = OptionsController()
-    mock_request = AsyncMock(spec=Request)
-    mock_request.state = MagicMock()
-    mock_request.state.is_demo = True
+def test_options_hypothetical_mode_demo_allowed():
+    """hypothetical (operator-typed symbol, no broker position read) is safe for demo."""
+    assert _analytics_validate_request("hypothetical", _request(True), SYMBOL) == SYMBOL
 
-    # hypothetical mode should not raise 403 on demo
-    try:
-        await controller.analytics(
-            request=mock_request,
-            mode="hypothetical",
-            symbol="NIFTY25APR22000CE",
-            qty=1,
-            avg_cost=500.0
-        )
-        passed = True
-    except HTTPException as e:
-        # May fail for other reasons, but not the demo gate
-        passed = e.status_code != 403 or "Demo: read-only" not in e.detail
 
-    assert passed, "hypothetical mode should not be blocked for demo"
+def test_options_invalid_mode_400_and_missing_symbol_400():
+    """Unknown mode and empty symbol are 400s, checked after the mode/demo gates."""
+    with pytest.raises(HTTPException) as e1:
+        _analytics_validate_request("bogus", _request(False), SYMBOL)
+    assert e1.value.status_code == 400
+    with pytest.raises(HTTPException) as e2:
+        _analytics_validate_request("sim", _request(False), "")
+    assert e2.value.status_code == 400
