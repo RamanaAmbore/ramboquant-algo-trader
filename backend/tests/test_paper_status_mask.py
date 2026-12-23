@@ -13,9 +13,8 @@ import re
 from unittest.mock import MagicMock, patch, AsyncMock
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
 @pytest.mark.asyncio
-async def test_paper_status_masks_demo(async_client):
+async def test_paper_status_masks_demo():
     """
     GET /api/charts/paper-status as demo session returns masked
     account codes (ZG#### format) in open_order_details.
@@ -54,9 +53,8 @@ async def test_paper_status_masks_demo(async_client):
 
         # Mock is_admin_request to return False (demo)
         with patch("backend.api.routes.charts.is_admin_request", return_value=False):
-            with patch("backend.api.routes.charts.config", {"deploy_branch": "main"}):
-                controller = ChartsController()
-                response = await controller.paper_status(mock_request)
+            with patch.dict("backend.shared.helpers.utils.config", {"deploy_branch": "main"}):
+                response = await ChartsController.paper_status.fn(None, mock_request)
 
     # Verify accounts are masked in the response
     assert response.open_order_count == 2
@@ -74,9 +72,8 @@ async def test_paper_status_masks_demo(async_client):
     assert second_detail["symbol"] == "BANKNIFTY25APRCALL"
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
 @pytest.mark.asyncio
-async def test_paper_status_unmasked_admin(async_client):
+async def test_paper_status_unmasked_admin():
     """
     GET /api/charts/paper-status as admin session returns unmasked
     account codes in open_order_details.
@@ -104,9 +101,8 @@ async def test_paper_status_unmasked_admin(async_client):
         mock_engine.return_value = mock_eng
 
         with patch("backend.api.routes.charts.is_admin_request", return_value=True):
-            with patch("backend.api.routes.charts.config", {"deploy_branch": "main"}):
-                controller = ChartsController()
-                response = await controller.paper_status(mock_request)
+            with patch.dict("backend.shared.helpers.utils.config", {"deploy_branch": "main"}):
+                response = await ChartsController.paper_status.fn(None, mock_request)
 
     # Admin should see unmasked accounts
     assert response.open_order_count == 1
@@ -114,9 +110,8 @@ async def test_paper_status_unmasked_admin(async_client):
     assert detail["account"] == "ZG0790", f"Expected ZG0790, got {detail['account']}"
 
 
-@pytest.mark.skip(reason="Requires proper Litestar controller instantiation with owner; integration test only")
 @pytest.mark.asyncio
-async def test_paper_status_empty_orders_demo(async_client):
+async def test_paper_status_empty_orders_demo():
     """
     GET /api/charts/paper-status with no open orders returns empty
     list in demo mode (no masking needed but gate still applies).
@@ -136,9 +131,8 @@ async def test_paper_status_empty_orders_demo(async_client):
         mock_engine.return_value = mock_eng
 
         with patch("backend.api.routes.charts.is_admin_request", return_value=False):
-            with patch("backend.api.routes.charts.config", {"deploy_branch": "main"}):
-                controller = ChartsController()
-                response = await controller.paper_status(mock_request)
+            with patch.dict("backend.shared.helpers.utils.config", {"deploy_branch": "main"}):
+                response = await ChartsController.paper_status.fn(None, mock_request)
 
     assert response.open_order_count == 0
     assert len(response.open_order_details) == 0
