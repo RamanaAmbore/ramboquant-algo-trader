@@ -90,11 +90,17 @@ describe('formatters', () => {
 
 describe('decisionRows', () => {
   const base = { decision: { maxProfit: 8000, maxLoss: -3000, pop: 0.62, ev: 450 }, breakevens: [20400], spot: 20000, iv: 0.3, dte: 30 };
-  it('two rows in order with hints (Max P&L moved to maxPlRow)', () => {
+  it('Max P&L, BE dist, POP in order with hints', () => {
     const r = decisionRows(base, fmt);
-    expect(r.map((x) => x.key)).toEqual(['bedist', 'pop']);
+    expect(r.map((x) => x.key)).toEqual(['maxpl', 'bedist', 'pop']);
     expect(r.every((x) => x.hint.length > 10)).toBe(true);
-    expect(r[1].value).toBe('62%');
+    expect(r[0].value).toMatch(/^\+/);
+    expect(r[2].value).toBe('62%');
+  });
+  it('no Max P&L row when profit is unbounded or missing (never a fabricated 0)', () => {
+    for (const maxProfit of [null, undefined, NaN]) {
+      expect(decisionRows({ ...base, decision: { ...base.decision, maxProfit } }, fmt).map((x) => x.key)).toEqual(['bedist', 'pop']);
+    }
   });
   it('empty without decision or spot', () => {
     expect(decisionRows({ ...base, decision: null }, fmt)).toEqual([]);

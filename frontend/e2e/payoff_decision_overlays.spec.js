@@ -179,12 +179,13 @@ async function guardRects(page) {
 }
 
 test.describe('Payoff decision overlays (2026-12-20)', () => {
-  test('rows: BE dist and POP show with spot in view, Max P&L shows only out of view, equal the Risk & EV figures, and hide out of view', async ({ page }) => {
+  test('rows: Max P&L, BE dist and POP show with spot in view, equal the Risk & EV figures, and hide out of view', async ({ page }) => {
     const overlay = await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL });
     const row = (k) => overlay.locator(`[data-testid="pd-row-${k}"]`);
-    // Max P&L is NOT a decision row while the spot is in view (it moved to the out-of-view list).
+    // Max P&L (profit side) is shown with the spot in view too.
     await expect(row('bedist')).toHaveCount(1, { timeout: 15_000 });
-    await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(0);
+    await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(1);
+    expect(((await overlay.locator('[data-testid="ps-row-maxpl"] .ps-v').textContent()) || '')).toMatch(/^\+[^/−]*8[^/−]*$/);
     await expect(row('pop')).toHaveCount(1);
     // Rows live inside the overlay grid: exactly 2 grid cells per row (no layout shift).
     await expect(row('pop').locator('.ps-v')).toHaveText('62%');
@@ -214,7 +215,7 @@ test.describe('Payoff decision overlays (2026-12-20)', () => {
     expect(after.height).toBeLessThanOrEqual(before.height + 60); // fallback rows (+ Max P&L) replace, never stack on top of, the decision rows
     await page.getByRole('button', { name: 'Reset zoom' }).click();
     await expect(row('pop')).toHaveCount(1);
-    await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(0);
+    await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(1);
   });
 
   test('chips default OFF with no extra SVG; each chip on draws its element without overlapping pills / zoom / legend', async ({ page }) => {

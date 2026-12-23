@@ -1,7 +1,7 @@
 /**
  * payoffDecisionStats.js - pure helpers behind the Payoff chart's decision
- * overlays (2026-12-20): BE distance and POP overlay rows (Max P&L moved to
- * the out-of-view list, see maxPlRow), the
+ * overlays (2026-12-20): Max P&L, BE distance and POP overlay rows (Max P&L is
+ * also the only row while the spot is out of view, see maxPlRow), the
  * 1σ/2σ expected-move band and the 50% / 90% profit-capture levels.
  *
  * Null discipline: a missing / non-finite input yields null (rows show '—'),
@@ -110,12 +110,14 @@ export function maxPlRow(decision, fmt) {
 }
 
 /**
- * Overlay rows in display order; [] when there is nothing to say or the spot
+ * Overlay rows in display order (Max P&L first when bounded); [] when there is nothing to say or the spot
  * is unresolved. Each row: { key, label, value, hint }.
  */
 export function decisionRows({ decision, breakevens, spot, iv, dte }, fmt) {
   if (!decision || fin(spot) == null) return [];
+  const maxPl = maxPlRow(decision, fmt);
   return [
+    ...(maxPl ? [maxPl] : []),
     { key: 'bedist', label: 'BE dist', value: fmtBeDist(beDistance({ breakevens, spot, iv, dte })),
       hint: 'Distance from spot to the nearest breakeven, as a % of spot and in σ (one-σ expected move to expiry: spot × IV × √(DTE/365)). Sign shows the side: + above spot, − below.' },
     { key: 'pop', label: 'POP', value: fmtPop(decision.pop),
