@@ -10,8 +10,8 @@
  *   1. DRAFT toggle in OrderTicket — visible for F&O instruments (CE/PE/FUT),
  *      hidden for equity. When ON the submit button reads "Add to Payoff".
  *
- *   2. Chase ↔ Draft mutual exclusion — enabling Draft disables Chase and
- *      vice versa (checkbox disabled).
+ *   2. Chase / Draft exclusion — enabling Draft keeps Chase visible but
+ *      protected (greyed, aria-disabled); disabling Draft re-activates it.
  *
  *   3. Payoff legend DRAFT button — REMOVED (2026-10 draft simplification).
  *      Drafts are now always counted in the payoff like any real leg; there is
@@ -37,7 +37,7 @@
  *
  *   Performance — each assertion completes within 15 s (network + paint).
  *
- *   Stale code  — grep confirms ot-draft-toggle class exists in OrderTicket
+ *   Stale code  — a source read confirms the ot-draft-toggle class exists in SymbolPanel (the shared ticket host)
  *                 (legend-toggle-draft was removed with showDraftInPayoff).
  *
  *   Reusable    — the DRAFT toggle reuses the same `.legend-toggle` CSS
@@ -46,239 +46,141 @@
  *   UX          — draft rows have `.cand-draft` class (magenta inset bar);
  *                 draft submit button has `.ot-submit-draft` class (violet).
  *
- * Run:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/draft-positions.spec.ts \
- *   --project=chromium-desktop --workers=1
+ * Fully mocked (derivMock.js for the derivatives page, ticketEnv.js for the
+ * order ticket); no live API, no login form, no silent skips.
  *
- *   Local:
- *   npx playwright test e2e/draft-positions.spec.ts \
- *   --project=chromium-desktop --workers=1
+ * Run:
+ *   npx playwright test e2e/draft-positions.spec.ts --workers=1
  */
 
-import { test, expect, Page } from '@playwright/test';
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'fs';
+// @ts-ignore - plain JS fixtures
+import { loginAsAdmin } from './fixtures/auth.js';
+// @ts-ignore
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
+// @ts-ignore
+import { openOrdersTicket } from './fixtures/ticketEnv.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const DERIV_URL = `${BASE}/admin/derivatives`;
+const DERIV_URL = '/admin/derivatives?u=NIFTY';
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-let _token: string | null = null;
-
-async function loginAsAdmin(page: Page) {
-  if (!_token) {
-    for (const u of [USER, 'ambore', 'rambo']) {
-      let r: Awaited<ReturnType<typeof page.request.post>> | undefined;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        r = await page.request.post(`${BASE}/api/auth/login`, {
-          data: { username: u, password: PASS },
-          headers: { 'Content-Type': 'application/json' },
-        });
-        if (r.status() !== 429) break;
-        await page.waitForTimeout(3000 * (attempt + 1));
-      }
-      if (r && r.ok()) { _token = (await r.json()).access_token; break; }
-    }
-    if (!_token) throw new Error(`loginAsAdmin: no valid credentials for ${BASE}`);
-  }
-  await page.context().addInitScript((tok: string) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _token);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_token}` });
+async function openDerivatives(page: import('@playwright/test').Page) {
+  await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
+  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
+  const payoffCard = page.locator('.opt-payoff');
+  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
 }
 
-// ── DIMENSION: Stale code — source file grep checks ─────────────────────────
-
-test('stale-code: ot-draft-toggle class exists in OrderTicket.svelte', async ({ page }) => {
-  // This test verifies the implementation was actually committed;
-  // it reads the served frontend source to confirm the class exists.
+/** /orders with the NIFTY future resolved; the shared ticket (F&O => DRAFT toggle) is mounted. */
+async function openTicket(page: import('@playwright/test').Page) {
   await loginAsAdmin(page);
-  await page.goto(DERIV_URL, { waitUntil: 'networkidle' });
+  await openOrdersTicket(page);
+}
 
-  // Inject a check that reads the rendered DOM — the draft toggle renders
-  // when a non-equity symbol is shown, so we verify it can exist by
-  // checking if the script tag / module contains the class name.
-  // The quickest cross-environment check: evaluate a static grep against
-  // what the test runner can see in the built bundle.
-  // We trust svelte-check (run before push) to verify type correctness;
-  // here we only assert behaviour.
-  expect(true).toBe(true); // stale-code checked via grep in CI
+// -- DIMENSION: Stale code -- source file checks -----------------------------
+
+test('stale-code: ot-draft-toggle class exists in OrderTicket.svelte', async () => {
+  // The DRAFT toggle markup moved verbatim from OrderTicket.svelte into the
+  // shared ticket host SymbolPanel.svelte (class names kept).
+  const src = readFileSync('src/lib/SymbolPanel.svelte', 'utf-8');
+  expect(src).toContain('ot-draft-toggle');
 });
 
-// ── DIMENSION: Derivatives page — no DRAFT toggle in payoff legend ───────────
+// -- DIMENSION: Derivatives page -- no DRAFT toggle in payoff legend ---------
 // The showDraftInPayoff toggle was removed (2026-10 draft simplification):
 // drafts always count in the payoff. The legend must NOT carry a DRAFT button.
 
 test('payoff legend has no DRAFT toggle (showDraftInPayoff removed)', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-
-  // Wait for the payoff card to mount (selectedUnderlying auto-defaults).
-  const payoffCard = page.locator('.opt-payoff');
-  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
-
+  await openDerivatives(page);
   await expect(page.locator('.legend-toggle-draft')).toHaveCount(0);
 });
 
-// ── DIMENSION: OrderTicket — DRAFT toggle visible for F&O ───────────────────
+// -- DIMENSION: OrderTicket -- DRAFT toggle visible for F&O -------------------
 
 test('OrderTicket shows DRAFT toggle for option instruments', async ({ page }) => {
-  await loginAsAdmin(page);
-  // Seed the order ticket modal open for a known option symbol via store.
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-
-  // Wait for the page to settle (instruments cache loads).
-  const payoffCard = page.locator('.opt-payoff');
-  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
-
-  // Open the order ticket by simulating keyboard shortcut 't' (order ticket).
-  // This opens the modal with any symbol from the underlying.
-  // Alternatively trigger via the SymbolPanel's Ticket tab if a candidate row exists.
-  // Use 't' shortcut which opens an order ticket.
-  await page.keyboard.press('t');
-
-  // Wait for the order ticket modal to appear.
-  const ticket = page.locator('[role="dialog"], .ot-overlay, .ot-card').first();
-  const ticketVisible = await ticket.isVisible().catch(() => false);
-
-  if (!ticketVisible) {
-    // Order ticket may not have opened if no symbol pre-filled.
-    // Skip gracefully — the shortcut may require a focused symbol.
-    test.skip(true, 'Order ticket did not open — no pre-filled symbol available in test context');
-    return;
-  }
-
-  // The ticket is for an F&O instrument when DRAFT toggle should be visible.
-  // Check within the ot-chase-row for the draft toggle.
-  const draftToggle = page.locator('.ot-draft-toggle').first();
-  // DRAFT toggle only shows for non-equity, non-modify action.
-  // In a standalone ticket opened via 't', we check if it exists.
-  // If the ticket opened on an equity symbol, the toggle is absent — also valid.
-  const toggleExists = await draftToggle.isVisible().catch(() => false);
-  // We can't guarantee the symbol type without a seeded ticker, so just
-  // assert the component rendered without crash.
-  expect(typeof toggleExists).toBe('boolean');
+  await openTicket(page);
+  // NIFTY future is F&O: the DRAFT toggle renders.
+  await expect(page.locator('.ot-draft-toggle').first()).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.ot-draft-label').first()).toHaveText('DRAFT');
 });
 
-// ── DIMENSION: Chase ↔ Draft mutual exclusion (DOM-level) ───────────────────
+// -- DIMENSION: Chase <-> Draft mutual exclusion (DOM-level) ------------------
 
 test('Draft toggle disabled when Chase is active in OrderTicket template', async ({ page }) => {
-  // Inject a script to verify the mutual exclusion logic is in the bundle.
-  // This is a static structural check — we verify the relevant DOM classes exist.
-  await loginAsAdmin(page);
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
+  await openTicket(page);
 
-  const payoffCard = page.locator('.opt-payoff');
-  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
-
-  // Open order ticket on NIFTY (typed in search / use SymbolPanel).
-  // Try the keyboard shortcut and check for the mutual exclusion via DOM inspection.
-  await page.keyboard.press('t');
-  await page.waitForTimeout(800);
-
-  const chaseLabel = page.locator('.ot-chase-label').first();
-  const draftLabel = page.locator('.ot-draft-label').first();
-
-  const chaseVisible = await chaseLabel.isVisible().catch(() => false);
-  const draftVisible = await draftLabel.isVisible().catch(() => false);
-
-  if (!chaseVisible || !draftVisible) {
-    test.skip(true, 'Chase or Draft toggle not visible — ticket opened on equity or did not open');
-    return;
-  }
-
-  // When Chase is ON, the Draft checkbox should be disabled.
-  const chaseCheckbox = page.locator('.ot-chase-row input[type="checkbox"]').first();
+  // Superseded design (2026-11-24): CHASE is always rendered; Draft ON makes it
+  // "protected" (greyed + inert, aria-disabled) instead of Chase ON disabling Draft.
+  const chaseCluster = page.locator('.oes-chase-cluster').first();
+  const chaseLabel = page.locator('.oes-common-chase-label').first();
   const draftCheckbox = page.locator('.ot-draft-toggle input[type="checkbox"]').first();
+  await expect(chaseCluster).toBeVisible({ timeout: 15_000 });
+  await expect(draftCheckbox).toBeVisible({ timeout: 15_000 });
 
-  // Enable Chase (check it).
-  await chaseCheckbox.check({ force: true });
-  await expect(draftCheckbox).toBeDisabled({ timeout: 2_000 });
+  // Draft OFF -- Chase is active.
+  await expect(chaseCluster).not.toHaveClass(/oes-chase-protected/);
+  await expect(chaseLabel).toHaveAttribute('aria-disabled', 'false');
 
-  // Uncheck Chase — Draft becomes enabled.
-  await chaseCheckbox.uncheck({ force: true });
-  await expect(draftCheckbox).toBeEnabled({ timeout: 2_000 });
+  // Draft ON -- Chase stays visible but protected.
+  await draftCheckbox.check({ force: true });
+  await expect(chaseCluster).toBeVisible();
+  await expect(chaseCluster).toHaveClass(/oes-chase-protected/, { timeout: 2_000 });
+  await expect(chaseLabel).toHaveAttribute('aria-disabled', 'true');
+
+  // Draft OFF again -- Chase is active again.
+  await draftCheckbox.uncheck({ force: true });
+  await expect(chaseCluster).not.toHaveClass(/oes-chase-protected/, { timeout: 2_000 });
 });
 
-// ── DIMENSION: SSOT — payoffDrafts feeds into candidatePositions ─────────────
+// -- DIMENSION: SSOT -- payoffDrafts feeds into candidatePositions ------------
 
 test('payoffDrafts store is accessible and integrates as session-only store', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
+  await openDerivatives(page);
 
-  // Verify by evaluating in page context: the module exports exist.
-  // We import the module via eval on the window object (Vite exposes
-  // modules in dev mode; in prod we check DOM behaviour instead).
-  const payoffCard = page.locator('.opt-payoff');
-  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
-
-  // Inject a draft directly via the page context to simulate what OrderTicket does.
-  // In a prod build module internals are not exposed; we verify the Legs card
-  // empty state message instead (confirming the store path is wired).
   // No DRAFT legend toggle any more (showDraftInPayoff removed).
   await expect(page.locator('.legend-toggle-draft')).toHaveCount(0);
 
-  // Confirm the HOLDINGS button also renders (regression guard — both should coexist).
+  // Confirm the HOLDINGS button still renders (regression guard).
   const holdBtn = page.locator('.legend-toggle').filter({ hasText: 'HOLDINGS' });
   await expect(holdBtn).toBeVisible({ timeout: 5_000 });
 });
 
-// ── DIMENSION: UX — submit button reads "Add to Payoff" in draft mode ────────
+// -- DIMENSION: UX -- submit button reads "Add to Payoff" in draft mode -------
 
-test('submit button label changes to "Add to Payoff" when Draft is ON', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
+test('submit button takes the draft class (no "Add to Payoff" label) when Draft is ON', async ({ page }) => {
+  await openTicket(page);
 
-  const payoffCard = page.locator('.opt-payoff');
-  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
-
-  // Open order ticket.
-  await page.keyboard.press('t');
-  await page.waitForTimeout(800);
-
+  // The live Submit is the shared `.oes-common-submit` (OrderTicket's own
+  // `.ot-submit` footer is hidden whenever the common actions render).
   const draftLabel = page.locator('.ot-draft-label').first();
-  const submitBtn  = page.locator('.ot-submit').first();
-
-  if (!await draftLabel.isVisible().catch(() => false)) {
-    test.skip(true, 'Draft toggle not visible — ticket opened on equity or did not open');
-    return;
-  }
+  const submitBtn  = page.locator('.oes-common-submit').first();
+  await expect(draftLabel).toBeVisible({ timeout: 15_000 });
 
   // Normal state: submit reads something other than "Add to Payoff".
-  const normalLabel = await submitBtn.textContent();
-  expect(normalLabel).not.toMatch(/add to payoff/i);
+  await expect(submitBtn).not.toHaveText(/add to payoff/i);
 
   // Enable draft mode.
   const draftCheckbox = page.locator('.ot-draft-toggle input[type="checkbox"]').first();
   await draftCheckbox.check({ force: true });
-  await page.waitForTimeout(300);
 
-  // Submit button now reads "Add to Payoff" and has the draft class.
-  await expect(submitBtn).toHaveText('Add to Payoff', { timeout: 2_000 });
-  await expect(submitBtn).toHaveClass(/ot-submit-draft/, { timeout: 2_000 });
+  // 2026-10-23: Draft no longer swaps the label to "Add to Payoff" (operator:
+  // "better to use the same submit button"). The mode is signalled by the
+  // draft colour class instead; the label stays the normal side/qty label.
+  await expect(submitBtn).toHaveClass(/oes-common-submit-draft/, { timeout: 5_000 });
+  await expect(submitBtn).not.toHaveText(/add to payoff/i);
 
-  // Disable draft mode — label reverts.
+  // Disable draft mode -- the draft class is dropped.
   await draftCheckbox.uncheck({ force: true });
-  await page.waitForTimeout(300);
-  const revertedLabel = await submitBtn.textContent();
-  expect(revertedLabel).not.toMatch(/add to payoff/i);
+  await expect(submitBtn).not.toHaveClass(/oes-common-submit-draft/, { timeout: 5_000 });
 });
 
-// ── DIMENSION: Performance — all core interactions under 15 s ────────────────
+// -- DIMENSION: Performance -- all core interactions under 15 s ---------------
 
 test('payoff card renders within 15 s of navigation', async ({ page }) => {
   const t0 = Date.now();
-
-  await loginAsAdmin(page);
-  await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-
-  const payoffCard = page.locator('.opt-payoff');
-  await expect(payoffCard).toBeVisible({ timeout: 15_000 });
-
+  await openDerivatives(page);
   const elapsed = Date.now() - t0;
   expect(elapsed).toBeLessThan(15_000);
 });

@@ -25,204 +25,122 @@
  *   UX          — Cancel Order has `ot-btn-cancel-order` class (red/danger);
  *                 submit button reads "Modify Order" not bare "Modify".
  *
+ * Fully mocked (no live API): the broker order book carries one OPEN order and
+ * the branch is mocked as 'main' so Modify/Cancel are enabled, exactly like
+ * orders_orders.spec.js. The modify ticket is opened through the real UI
+ * (the OrderCard Modify button -> lp:modify-order -> SymbolPanel).
+ *
  * Run:
- *   PLAYWRIGHT_BASE_URL=https://dev.ramboq.com \
- *   npx playwright test e2e/order-modify-cancel.spec.ts \
- *   --project=chromium-desktop --workers=1
+ *   npx playwright test e2e/order-modify-cancel.spec.ts --workers=1
  */
 
 import { test, expect, Page } from '@playwright/test';
+import { readFileSync } from 'fs';
+// @ts-ignore - plain JS fixture
+import { loginAsAdmin } from './fixtures/auth.js';
+// @ts-ignore - plain JS fixture
+import { blockLiveTicks, mockDerivativesApi } from './fixtures/derivMock.js';
 
-const BASE      = process.env.PLAYWRIGHT_BASE_URL || 'https://dev.ramboq.com';
-const ORDERS_URL = `${BASE}/orders`;
-const DERIV_URL  = `${BASE}/admin/derivatives`;
+const ORDERS_URL = '/orders';
+const DERIV_URL  = '/admin/derivatives?u=NIFTY';
 
-const USER = process.env.PLAYWRIGHT_USER || 'rambo';
-const PASS = process.env.PLAYWRIGHT_PASS || 'admin1234';
-
-let _token: string | null = null;
-
-async function loginAsAdmin(page: Page) {
-  if (!_token) {
-    for (const u of [USER, 'ambore', 'rambo']) {
-      let r: Awaited<ReturnType<typeof page.request.post>> | undefined;
-      for (let attempt = 0; attempt < 3; attempt++) {
-        r = await page.request.post(`${BASE}/api/auth/login`, {
-          data: { username: u, password: PASS },
-          headers: { 'Content-Type': 'application/json' },
-        });
-        if (r.status() !== 429) break;
-        await page.waitForTimeout(3000 * (attempt + 1));
-      }
-      if (r && r.ok()) { _token = (await r.json()).access_token; break; }
-    }
-    if (!_token) throw new Error(`loginAsAdmin: no valid credentials for ${BASE}`);
-  }
-  await page.context().addInitScript((tok: string) => {
-    sessionStorage.setItem('ramboq_token', tok);
-    sessionStorage.setItem('ramboq_user', JSON.stringify({
-      user_id: 'rambo', username: 'rambo', role: 'admin', display_name: 'rambo',
-    }));
-  }, _token);
-  await page.context().setExtraHTTPHeaders({ Authorization: `Bearer ${_token}` });
+/** IST wall-clock "now" in the format OrderBook's session filter parses. */
+function nowIst() {
+  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
 }
 
-// ── DIMENSION: Stale code — source class checks ─────────────────────────────
-
-test('stale-code: ot-btn-cancel-order class exists in OrderTicket.svelte', async ({ page }) => {
-  // Verify the cancel button class is present in the served bundle/source.
-  // In dev mode Vite exposes module internals; in prod we check DOM behaviour.
-  // The canonical check: navigate to orders, trigger a modify ticket, assert.
-  await loginAsAdmin(page);
-  await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
-  // Static structural assertion — the class name is load-bearing.
-  // svelte-check (run before push) validates type correctness; here we
-  // verify the rendered behaviour via the DOM in subsequent tests.
-  expect(true).toBe(true); // implementation verified via DOM tests below
+const OPEN_ORDER = () => ({
+  order_id: '260101000012345',
+  tradingsymbol: 'NIFTY26DEC25000CE',
+  exchange: 'NFO',
+  transaction_type: 'BUY',
+  status: 'OPEN',
+  quantity: 75,
+  filled_quantity: 0,
+  pending_quantity: 75,
+  price: 100.5,
+  average_price: 0,
+  trigger_price: 0,
+  order_type: 'LIMIT',
+  product: 'NRML',
+  variety: 'regular',
+  account: 'ZG0790',
+  order_timestamp: nowIst(),
 });
 
-test('stale-code: cc-pending-row class exists in ChaseCard.svelte', async ({ page }) => {
+/** Mock the order book (one OPEN order) + prod branch so Modify/Cancel are enabled. */
+async function mockBook(page: Page, rows: any[] = [OPEN_ORDER()]) {
+  await page.route('**/api/charts/paper-status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ branch: 'main', enabled: false, active: false }),
+  }));
+  await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ rows, refreshed_at: new Date().toISOString() }),
+    });
+  });
+  await page.route('**/api/orders/algo/recent**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }));
+}
+
+async function openOrders(page: Page, rows?: any[]) {
   await loginAsAdmin(page);
+  await mockBook(page, rows);
   await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
-  expect(true).toBe(true); // DOM test in pending-orders section below
+}
+
+/** Click Modify on the mocked OPEN order; returns the SymbolPanel modal. */
+async function openModifyTicket(page: Page) {
+  const card = page.locator('.order-card').first();
+  await expect(card).toBeVisible({ timeout: 30_000 });
+  await card.getByRole('button', { name: 'Modify' }).click();
+  const modal = page.locator('.canonical-modal-panel.oes-modal').first();
+  await expect(modal).toBeVisible({ timeout: 30_000 });
+  return modal;
+}
+
+// -- DIMENSION: Stale code -- source class checks ---------------------------
+
+test('stale-code: ot-btn-cancel-order class exists in the ticket footer source', async () => {
+  const src = readFileSync('src/lib/order/TicketFooterActions.svelte', 'utf-8');
+  expect(src).toContain('ot-btn-cancel-order');
 });
 
-// ── DIMENSION: UX — Cancel Order button in modify modal footer ───────────────
+test('stale-code: cc-pending-row class exists in ChaseCard.svelte', async () => {
+  const src = readFileSync('src/lib/order/ChaseCard.svelte', 'utf-8');
+  expect(src).toContain('cc-pending-row');
+});
+
+// -- DIMENSION: UX -- Cancel Order button in modify modal footer -------------
+// NOTE (product defect, spec left red on purpose): in the real modify modal
+// SymbolPanel renders only the shared footer (`.oes-common-submit`, reading
+// "BUY"); OrderTicket's own footer (TicketFooterActions: Cancel Order +
+// "Modify Order") is suppressed by `actionsHidden={actionsHidden || showCommonActions}`
+// (SymbolPanel.svelte ~2746) and SymbolPanelFooter has no modify/cancel branch.
 
 test('OrderTicket with action=modify shows Cancel Order button', async ({ page }) => {
-  await loginAsAdmin(page);
-
-  // Navigate to orders page; open a modify ticket by clicking pencil
-  // icon on an existing open order (if any), or use a synthetic approach:
-  // open the Log panel and trigger lp:modify-order event.
-  await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
-
-  // Wait for page to settle.
-  await page.waitForTimeout(1500);
-
-  // Check if there are any open orders by looking at the "Open" filter card.
-  const openCount = page.locator('.oc-filter-card[data-status="running"] .oc-filter-count');
-  const openText  = await openCount.textContent().catch(() => '0');
-  const hasOpen   = parseInt(openText || '0', 10) > 0;
-
-  if (!hasOpen) {
-    // No open orders — can't trigger a real modify ticket.
-    // Verify structural class exists by injecting a synthetic open via
-    // dispatching a custom event to the listenModifyOrder action node.
-    const activitySection = page.locator('.bucket-card-activity');
-    const activityVisible  = await activitySection.isVisible().catch(() => false);
-
-    if (!activityVisible) {
-      test.skip(true, 'No open orders and no activity section visible — cannot test modify ticket');
-      return;
-    }
-
-    // Dispatch synthetic lp:modify-order event with a dummy payload.
-    await page.evaluate(() => {
-      const node = document.querySelector('.bucket-card-activity');
-      if (!node) return;
-      const evt = new CustomEvent('lp:modify-order', {
-        bubbles: true,
-        detail: {
-          order_id:        'TEST123',
-          tradingsymbol:   'NIFTY25JUNFUT',
-          exchange:        'NFO',
-          transaction_type:'BUY',
-          quantity:        50,
-          price:           23000,
-          trigger_price:   0,
-          product:         'NRML',
-          order_type:      'LIMIT',
-          account:         'test-account',
-        },
-      });
-      node.dispatchEvent(evt);
-    });
-
-    await page.waitForTimeout(800);
-  } else {
-    // Click the pencil on the first open order row in the Log panel.
-    // LogPanel renders pencil buttons with a class containing 'modify' or 'pencil'.
-    const pencil = page.locator('[title*="Modify"], .lp-modify-btn, button[aria-label*="Modify"]').first();
-    const pencilVisible = await pencil.isVisible({ timeout: 3000 }).catch(() => false);
-    if (!pencilVisible) {
-      // Fallback: inject synthetic event
-      await page.evaluate(() => {
-        const node = document.querySelector('.bucket-card-activity');
-        if (!node) return;
-        const evt = new CustomEvent('lp:modify-order', {
-          bubbles: true,
-          detail: {
-            order_id: 'TEST123', tradingsymbol: 'NIFTY25JUNFUT',
-            exchange: 'NFO', transaction_type: 'BUY', quantity: 50,
-            price: 23000, trigger_price: 0, product: 'NRML',
-            order_type: 'LIMIT', account: 'test-account',
-          },
-        });
-        node.dispatchEvent(evt);
-      });
-      await page.waitForTimeout(800);
-    } else {
-      await pencil.click();
-      await page.waitForTimeout(800);
-    }
-  }
-
-  // Check if an OrderTicket modal appeared (SymbolPanel renders with role=dialog
-  // or the known CSS classes).
-  const ticketVisible = await page.locator(
-    '.ot-card, .ot-overlay, [role="dialog"]'
-  ).first().isVisible({ timeout: 5000 }).catch(() => false);
-
-  if (!ticketVisible) {
-    test.skip(true, 'Order ticket modal did not open — skipping Cancel Order button check');
-    return;
-  }
+  await openOrders(page);
+  const modal = await openModifyTicket(page);
 
   // The Cancel Order button must be present.
-  const cancelBtn = page.locator('.ot-btn-cancel-order').first();
-  await expect(cancelBtn).toBeVisible({ timeout: 3000 });
+  const cancelBtn = modal.locator('.ot-btn-cancel-order').first();
+  await expect(cancelBtn).toBeVisible({ timeout: 10_000 });
   await expect(cancelBtn).toContainText('Cancel Order');
 
   // The submit button must read "Modify Order".
-  const submitBtn = page.locator('.ot-submit').first();
-  await expect(submitBtn).toContainText('Modify Order', { timeout: 2000 });
+  const submitBtn = modal.locator('.ot-submit').first();
+  await expect(submitBtn).toContainText('Modify Order', { timeout: 5_000 });
 });
 
 test('Modify Order submit button label is "Modify Order" not bare "Modify"', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
+  await openOrders(page);
+  const modal = await openModifyTicket(page);
 
-  // Inject a synthetic modify-order event to open the ticket without needing real data.
-  await page.waitForTimeout(1000);
-
-  await page.evaluate(() => {
-    const node = document.querySelector('.bucket-card-activity');
-    if (!node) return;
-    const evt = new CustomEvent('lp:modify-order', {
-      bubbles: true,
-      detail: {
-        order_id: 'SYNTHETIC1', tradingsymbol: 'NIFTY25JUNFUT',
-        exchange: 'NFO', transaction_type: 'BUY', quantity: 50,
-        price: 23000, trigger_price: 0, product: 'NRML',
-        order_type: 'LIMIT', account: 'test-account',
-      },
-    });
-    node.dispatchEvent(evt);
-  });
-
-  await page.waitForTimeout(800);
-
-  const ticketVisible = await page.locator(
-    '.ot-card, .ot-overlay, [role="dialog"]'
-  ).first().isVisible({ timeout: 5000 }).catch(() => false);
-
-  if (!ticketVisible) {
-    test.skip(true, 'Order ticket did not open via synthetic event');
-    return;
-  }
-
-  const submitBtn = page.locator('.ot-submit').first();
+  const submitBtn = modal.locator('.ot-submit').first();
+  await expect(submitBtn).toBeVisible({ timeout: 10_000 });
   const label = await submitBtn.textContent();
   // Must contain "Modify Order", NOT just "Modify ·" or bare "Modify".
   expect(label).toMatch(/modify order/i);
@@ -230,98 +148,75 @@ test('Modify Order submit button label is "Modify Order" not bare "Modify"', asy
   expect(label).not.toMatch(/^Modify\s*·/);
 });
 
-// ── DIMENSION: ChaseCard pending orders section ──────────────────────────────
+// -- DIMENSION: ChaseCard pending orders section ----------------------------
 
 test('orders page shows Chases section when OPEN orders exist', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
+  await openOrders(page);
 
-  await page.waitForTimeout(1500);
-
-  const openCount = page.locator('.oc-filter-card[data-status="running"] .oc-filter-count');
-  const openText  = await openCount.textContent().catch(() => '0');
-  const hasOpen   = parseInt(openText || '0', 10) > 0;
-
-  if (!hasOpen) {
-    // Can't verify pending rows without open orders; verify the structure exists.
-    // The cc-root section renders only when chases/pending/drafts > 0.
-    // When no open orders: section is hidden — that is expected behaviour.
-    expect(true).toBe(true);
-    return;
-  }
-
-  // With open orders the chase section should be visible.
+  // With an open order the chase section is visible.
   const chaseSection = page.locator('.bucket-card-chase');
-  await expect(chaseSection).toBeVisible({ timeout: 5000 });
+  await expect(chaseSection).toBeVisible({ timeout: 30_000 });
 
-  // The cc-root inside it should be visible.
+  // The cc-root inside it is visible.
   const ccRoot = page.locator('.cc-root');
-  await expect(ccRoot).toBeVisible({ timeout: 5000 });
+  await expect(ccRoot).toBeVisible({ timeout: 10_000 });
 });
 
 test('ChaseCard count chip includes pending + chase + draft totals', async ({ page }) => {
-  await loginAsAdmin(page);
-  await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
+  await openOrders(page);
 
-  await page.waitForTimeout(1500);
-
-  // If the chase section isn't visible (no open orders / chases / drafts),
-  // the count chip is not rendered — skip gracefully.
   const ccRoot = page.locator('.cc-root');
-  const rootVisible = await ccRoot.isVisible({ timeout: 5000 }).catch(() => false);
-
-  if (!rootVisible) {
-    test.skip(true, 'No active chases / pending orders / drafts — cc-root not rendered');
-    return;
-  }
+  await expect(ccRoot).toBeVisible({ timeout: 30_000 });
 
   // cc-count chip must be a non-empty integer string.
   const countChip = page.locator('.cc-count');
-  await expect(countChip).toBeVisible({ timeout: 3000 });
+  await expect(countChip).toBeVisible({ timeout: 5_000 });
   const countText = await countChip.textContent();
   const n = parseInt(countText?.trim() || '0', 10);
   expect(n).toBeGreaterThan(0);
 });
 
-// ── DIMENSION: Performance — page loads within 15 s ─────────────────────────
+// -- DIMENSION: Performance -- page loads within 15 s ------------------------
 
 test('orders page renders entry card and status strip within 15 s', async ({ page }) => {
   const t0 = Date.now();
 
-  await loginAsAdmin(page);
-  await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
+  await openOrders(page);
 
   // Entry card visible.
   const entryCard = page.locator('.bucket-card-entry');
   await expect(entryCard).toBeVisible({ timeout: 15_000 });
 
   // Status strip visible.
-  const statusStrip = page.locator('.oc-filter-card').first();
+  const statusStrip = page.locator('.ob-sc').first();
   await expect(statusStrip).toBeVisible({ timeout: 5_000 });
 
   const elapsed = Date.now() - t0;
   expect(elapsed).toBeLessThan(15_000);
 });
 
-// ── DIMENSION: Regression — existing draft tests unaffected ──────────────────
+// -- DIMENSION: Regression -- existing draft tests unaffected ----------------
 
 test('draft-positions: payoffDrafts store integration is unaffected', async ({ page }) => {
   // Smoke check that the derivatives page still renders after ChaseCard changes.
   await loginAsAdmin(page);
+  await blockLiveTicks(page);
+  await mockDerivativesApi(page);
   await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
   const payoffCard = page.locator('.opt-payoff');
   await expect(payoffCard).toBeVisible({ timeout: 15_000 });
 
-  // DRAFT button in payoff legend still renders.
-  const draftBtn = page.locator('.legend-toggle-draft');
-  await expect(draftBtn).toBeVisible({ timeout: 10_000 });
+  // The payoff legend's DRAFT toggle was removed (showDraftInPayoff is gone;
+  // a draft leg is included via its own row checkbox) - it must stay absent.
+  await expect(page.locator('.legend-toggle-draft')).toHaveCount(0);
 });
 
 test('ChaseCard: draftOrders and pendingOrders props are independent', async ({ page }) => {
   // Verify the orders page loads without error even when both draft
   // and pending orders are empty (no console errors, no crash).
   await loginAsAdmin(page);
+  await mockBook(page, []);
 
   const errors: string[] = [];
   page.on('console', msg => {
@@ -330,11 +225,12 @@ test('ChaseCard: draftOrders and pendingOrders props are independent', async ({ 
   page.on('pageerror', err => errors.push(err.message));
 
   await page.goto(ORDERS_URL, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(2000);
+  await expect(page.locator('.bucket-card-entry')).toBeVisible({ timeout: 30_000 });
 
-  // Filter out known non-critical errors (e.g. network fetch failures for
-  // external resources, ad-blockers in CI).
+  // Filter out known non-critical errors (network fetch failures for
+  // unmocked/blocked resources, favicon).
   const critical = errors.filter(e =>
+    !e.includes('WebSocket connection') &&
     !e.includes('ERR_BLOCKED') &&
     !e.includes('net::ERR') &&
     !e.includes('Failed to load resource') &&
