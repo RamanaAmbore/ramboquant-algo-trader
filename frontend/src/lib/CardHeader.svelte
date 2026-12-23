@@ -13,7 +13,8 @@
   Slots:
     prefix  — content rendered BEFORE the title in the left zone (e.g. an icon)
     left    — extra content after title + timestamp in the left zone
-    middle  — content between left and right (tabs, spacer, etc.)
+    middle  — content between left and right (tabs, spacer, etc.); the
+              .ch-sep divider shows only while it has content (see `separator`)
     right   — extra content before the CardControls cluster in the right zone
 
   Theming tokens (all optional — algo and public layouts each define a full set):
@@ -61,11 +62,32 @@
     showControls = true,
     detectOverflow = true,
     hideFullscreen = false,
+    // Divider between the left zone and the middle zone. undefined = auto:
+    // drawn only while the middle zone actually has content (a `middle`
+    // snippet that renders nothing, e.g. a conditional {#if}, gets no bar).
+    // true/false force it (false never draws; true still needs a snippet).
+    separator = undefined,
     /** @type {Snippet | undefined} */ prefix = undefined,
     /** @type {Snippet | undefined} */ left = undefined,
     /** @type {Snippet | undefined} */ middle = undefined,
     /** @type {Snippet | undefined} */ right = undefined,
   } = $props();
+
+  let _midEl = $state(/** @type {HTMLElement | null} */ (null));
+  let _midHasContent = $state(false);
+  const _showSep = $derived(!!middle && (separator ?? _midHasContent));
+
+  $effect(() => {
+    if (!_midEl || separator !== undefined) return;
+    const el = _midEl;
+    const check = () => {
+      _midHasContent = el.childElementCount > 0 || (el.textContent ?? '').trim() !== '';
+    };
+    check();
+    const mo = new MutationObserver(check);
+    mo.observe(el, { childList: true, subtree: true, characterData: true });
+    return () => mo.disconnect();
+  });
 
   let _hasOverflow = $state(false);
   let _overflowAnchorEl = $state(/** @type {HTMLElement | null} */ (null));
@@ -128,8 +150,8 @@
     {@render left?.()}
   </div>
 
-  {#if middle}<span class="ch-sep" aria-hidden="true"></span>{/if}
-  <div class="ch-middle scroll-x">
+  {#if _showSep}<span class="ch-sep" aria-hidden="true"></span>{/if}
+  <div class="ch-middle scroll-x" bind:this={_midEl}>
     {@render middle?.()}
   </div>
 
@@ -163,6 +185,10 @@
     padding: var(--ch-padding, 0);
     background: var(--ch-bg, transparent);
     border-bottom: var(--ch-border-bottom, none);
+    /* Opt-in height floor: a title-only header (no CardControls row) is
+       shorter than one with controls; a host sets --ch-min-height to match
+       the controls-row height instead of patching .card-header from outside. */
+    min-height: var(--ch-min-height, 0);
     flex-shrink: 0;
   }
   .ch-left {

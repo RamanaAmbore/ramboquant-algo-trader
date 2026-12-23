@@ -6,6 +6,7 @@
   Sits outside the (algo) and (public) groups on purpose: no auth, no API.
 -->
 <script>
+  import CardHeader from '$lib/CardHeader.svelte';
   import Pill from '$lib/Pill.svelte';
   import Switch from '$lib/Switch.svelte';
   import Notice from '$lib/Notice.svelte';
@@ -19,6 +20,7 @@
   let off = $state(true);
   /** @type {string} */
   let modalSize = $state('');
+  let chMiddleOn = $state(false);
 </script>
 
 {#snippet demo()}
@@ -45,6 +47,25 @@
     {#each ['', 'primary', 'action', 'amber', 'danger', 'ghost', 'sky'] as tone (tone)}
       <button type="button" class="algo-btn {tone ? `algo-btn-${tone}` : ''}">{tone || 'default'}</button>
     {/each}
+  </div>
+  <div class="up-col" data-testid="card-headers">
+    <div data-testid="ch-title-only"><CardHeader title="Title only" showControls={false} detectOverflow={false} /></div>
+    <div data-testid="ch-empty-middle">
+      <CardHeader title="Empty middle" showControls={false} detectOverflow={false}>
+        {#snippet middle()}{/snippet}
+      </CardHeader>
+    </div>
+    <div data-testid="ch-cond-middle">
+      <CardHeader title="Conditional middle" showControls={false} detectOverflow={false}>
+        {#snippet middle()}{#if chMiddleOn}<span class="up-mid">tabs</span>{/if}{/snippet}
+      </CardHeader>
+      <button type="button" class="algo-btn" data-testid="ch-toggle" onclick={() => (chMiddleOn = !chMiddleOn)}>toggle</button>
+    </div>
+    <div data-testid="ch-real-middle">
+      <CardHeader title="Real middle" showControls={false} detectOverflow={false}>
+        {#snippet middle()}<span class="up-mid">tabs</span>{/snippet}
+      </CardHeader>
+    </div>
   </div>
   <div class="up-row">
     <span class="tabular" data-testid="tabular">1,234.50</span>
