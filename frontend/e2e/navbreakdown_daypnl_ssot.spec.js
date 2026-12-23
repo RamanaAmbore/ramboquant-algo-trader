@@ -30,12 +30,7 @@ test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
   // ── Test 1: SSOT — NavBreakdown imports positionsDayPnlStore ─────────────
   test('1-SSOT: NavBreakdown.svelte imports positionsDayPnlStore from the correct module', () => {
     let source = '';
-    try {
-      source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
 
     // Must import positionsDayPnlStore
     expect(source, 'NavBreakdown should import positionsDayPnlStore').toContain(
@@ -54,12 +49,7 @@ test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
   // ── Test 2: Usage — _pTotal.dayPnl reads positionsDayPnlStore.total ──────
   test('2-Usage: _pTotal.dayPnl is set to positionsDayPnlStore.total', () => {
     let source = '';
-    try {
-      source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
 
     // The _pTotal block must assign positionsDayPnlStore.total to dayPnl.
     // Accept any whitespace between 'dayPnl:' and 'positionsDayPnlStore.total'.
@@ -72,12 +62,7 @@ test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
   // ── Test 3: Stale-code grep — old reduce pattern is absent from _pTotal ──
   test('3-Stale: _pTotal does NOT compute dayPnl via _pByAcct.reduce', () => {
     let source = '';
-    try {
-      source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
 
     // Locate the _pTotal block — everything between the `const _pTotal` declaration
     // and the closing `}));` of that specific derived block.
@@ -122,12 +107,7 @@ test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
 test.describe('NavBreakdown P&L sign colour (A6)', () => {
   test('Day P&L / Lifetime P&L columns use the red-for-negative variant; Expiry untouched', () => {
     let source = '';
-    try {
-      source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
 
     // mkDirCellText({ lossRed: true }) imported + assigned once at
     // module level (not recreated inline per column-def, per the file's
@@ -155,12 +135,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
 
   test('H-slot Today MTM / Lifetime columns also use the red-for-negative variant; Value untouched', () => {
     let source = '';
-    try {
-      source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read NavBreakdown.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
 
     // Extract the _hCols array block specifically — both P slot and H
     // slot declare a `field: 'lifetime', headerName: 'P&L'` column, so a
@@ -190,12 +165,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
   test('the misleading "matches NavStrip pill values" colour-convention comment is corrected', () => {
     const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/algoGridUtils.js';
     let source = '';
-    try {
-      source = readFileSync(path, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read algoGridUtils.js: ${e.message}`);
-      return;
-    }
+    source = readFileSync(path, 'utf-8');
     // The old, wrong claim ("Color convention matches NavStrip pill
     // values" as a blanket statement for agDirCellText) must be gone —
     // it's now scoped/qualified, not a blanket claim.

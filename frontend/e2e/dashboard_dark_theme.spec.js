@@ -69,13 +69,7 @@ test.describe('Stale: no hard-coded cream colors in migrated components', () => 
     const shortName = path.basename(filePath);
     test(`${shortName} — no bare cream/champagne hex values remain`, () => {
       let src;
-      try {
-        src = fs.readFileSync(filePath, 'utf-8');
-      } catch {
-        // File not found means we're running from a different cwd — skip.
-        test.skip(true, `Could not read ${filePath}; check working directory`);
-        return;
-      }
+      src = fs.readFileSync(filePath, 'utf-8');
 
       // Strip CSS comment blocks (/* ... */) so mentions in comments
       // (e.g. "was #f0ead8") don't trip the guard. The spec cares about
@@ -109,8 +103,7 @@ test.describe('Stale: card-theme-dark on algo layout, not per-route section', ()
       'src/routes/(algo)/+layout.svelte',
     );
     let src;
-    try { src = fs.readFileSync(layoutPath, 'utf-8'); }
-    catch { test.skip(true, 'Cannot read algo layout source'); return; }
+    src = fs.readFileSync(layoutPath, 'utf-8');
 
     expect(src).toMatch(/class="algo-viewport card-theme-dark"/);
   });
@@ -121,8 +114,7 @@ test.describe('Stale: card-theme-dark on algo layout, not per-route section', ()
       'src/routes/(algo)/dashboard/+page.svelte',
     );
     let src;
-    try { src = fs.readFileSync(dashPage, 'utf-8'); }
-    catch { test.skip(true, 'Cannot read dashboard page source'); return; }
+    src = fs.readFileSync(dashPage, 'utf-8');
 
     // cap-eq-tabbed section must NOT carry the class — layout handles it.
     expect(src).not.toMatch(/cap-eq-tabbed[^"]*card-theme-dark|card-theme-dark[^"]*cap-eq-tabbed/);
@@ -134,8 +126,7 @@ test.describe('Stale: card-theme-dark on algo layout, not per-route section', ()
       'src/routes/(public)/+layout.svelte',
     );
     let src;
-    try { src = fs.readFileSync(pubLayout, 'utf-8'); }
-    catch { test.skip(true, 'Cannot read public layout source'); return; }
+    src = fs.readFileSync(pubLayout, 'utf-8');
 
     expect(src).toMatch(/class="pub-viewport card-theme-cream"/);
   });
@@ -149,8 +140,7 @@ test.describe('Reuse: wrapper class applied in route HTML', () => {
       'src/routes/(public)/performance/+page.svelte',
     );
     let src;
-    try { src = fs.readFileSync(perfPage, 'utf-8'); }
-    catch { test.skip(true, 'Cannot read performance page source'); return; }
+    src = fs.readFileSync(perfPage, 'utf-8');
     expect(src).toMatch(/class="card-theme-cream"/);
   });
 });

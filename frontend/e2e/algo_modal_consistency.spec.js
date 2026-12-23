@@ -70,12 +70,7 @@ const STALE_PATTERNS_MODAL = [
  */
 function readModalSrc(filename) {
   const filePath = path.join(process.cwd(), 'src/lib', filename);
-  let src;
-  try {
-    src = fs.readFileSync(filePath, 'utf-8');
-  } catch {
-    return null;
-  }
+  let src = fs.readFileSync(filePath, 'utf-8');
   // Strip CSS block comments
   src = src.replace(/\/\*[\s\S]*?\*\//g, '');
   // Strip JS line comments
@@ -98,10 +93,7 @@ test.describe('Stale: no bare cream or hardcoded palette values in algo modals',
   for (const filename of MODAL_FILES) {
     test(`${filename} — no stale bare color assignments`, () => {
       const src = readModalSrc(filename);
-      if (src === null) {
-        test.skip(true, `Cannot read ${filename}; check working directory`);
-        return;
-      }
+      expect(src, `${filename} readable`).not.toBeNull();
       for (const pattern of STALE_PATTERNS_MODAL) {
         expect(
           pattern.test(src),
@@ -124,12 +116,7 @@ test.describe('SSOT: modal CSS references canonical --algo-* variables', () => {
     test(`${filename} — references required --algo-* tokens`, () => {
       const filePath = path.join(process.cwd(), 'src/lib', filename);
       let src;
-      try {
-        src = fs.readFileSync(filePath, 'utf-8');
-      } catch {
-        test.skip(true, `Cannot read ${filename}`);
-        return;
-      }
+      src = fs.readFileSync(filePath, 'utf-8');
       for (const cssVar of requiredVars) {
         expect(
           src.includes(cssVar),
@@ -152,8 +139,7 @@ test.describe('Reuse: ConfirmModal uses the canonical shared component', () => {
     test(`${relPath} imports ConfirmModal from $lib/ConfirmModal.svelte`, () => {
       const filePath = path.join(process.cwd(), relPath);
       let src;
-      try { src = fs.readFileSync(filePath, 'utf-8'); }
-      catch { test.skip(true, `Cannot read ${relPath}`); return; }
+      src = fs.readFileSync(filePath, 'utf-8');
 
       // Each of these routes must import the shared lib component, not
       // a local copy.
@@ -173,8 +159,7 @@ test.describe('Reuse: TourModal scoped to algo context only', () => {
       'src/routes/(algo)/showcase/+page.svelte',
     );
     let showcaseSrc;
-    try { showcaseSrc = fs.readFileSync(algoShowcase, 'utf-8'); }
-    catch { test.skip(true, 'Cannot read showcase page'); return; }
+    showcaseSrc = fs.readFileSync(algoShowcase, 'utf-8');
 
     // Confirm the showcase page (algo route) does import TourModal.
     expect(showcaseSrc).toMatch(/import\s+TourModal\s+from\s+['"]\$lib\/TourModal\.svelte['"]/);
@@ -304,12 +289,7 @@ test.describe('UX desktop: AgentFireModal on algo /automation — dark theme', (
     // Read the raw source for SSOT presence check (var() contents must be intact).
     const filePath = path.join(process.cwd(), 'src/lib', 'AgentFireModal.svelte');
     let rawSrc;
-    try {
-      rawSrc = fs.readFileSync(filePath, 'utf-8');
-    } catch {
-      test.skip(true, 'Cannot read AgentFireModal.svelte');
-      return;
-    }
+    rawSrc = fs.readFileSync(filePath, 'utf-8');
     // Must reference canonical var() tokens in the CSS style block.
     expect(rawSrc).toContain('--algo-amber');
     expect(rawSrc).toContain('--algo-slate');

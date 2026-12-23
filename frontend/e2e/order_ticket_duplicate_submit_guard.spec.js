@@ -36,12 +36,7 @@ test.describe('Order ticket duplicate-submit guard', () => {
     // Read OrderTicket.svelte source.
     const orderTicketPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte';
     let source = '';
-    try {
-      source = readFileSync(orderTicketPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read OrderTicket.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(orderTicketPath, 'utf-8');
 
     // Assertion 1: component must have a 'submitting' state variable
     expect(source, 'OrderTicket should have submitting state variable').toContain('submitting');
@@ -63,12 +58,7 @@ test.describe('Order ticket duplicate-submit guard', () => {
     // Read OrderTicket.svelte source.
     const orderTicketPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte';
     let source = '';
-    try {
-      source = readFileSync(orderTicketPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read OrderTicket.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(orderTicketPath, 'utf-8');
 
     // Assertion 1: there should be a handler for Escape key (onKeyDown, on:keydown, etc)
     const hasEscapeHandler = /on[Kk]ey[Dd]own|on:keydown|key.*Escape|submitting.*Escape/i.test(source);
@@ -86,12 +76,7 @@ test.describe('Order ticket duplicate-submit guard', () => {
     // Read the OrderTicket source directly to verify it has the guard logic.
     const orderTicketPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte';
     let source = '';
-    try {
-      source = readFileSync(orderTicketPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read OrderTicket.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(orderTicketPath, 'utf-8');
 
     // Assertion: the file must exist and contain the component definition
     expect(source, 'OrderTicket.svelte should have component script').toContain('<script>');

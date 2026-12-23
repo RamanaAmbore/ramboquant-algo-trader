@@ -45,12 +45,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     // Read marketDataStores.svelte.js source.
     const marketDataStoresPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/marketDataStores.svelte.js';
     let source = '';
-    try {
-      source = readFileSync(marketDataStoresPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read marketDataStores.svelte.js: ${e.message}`);
-      return;
-    }
+    source = readFileSync(marketDataStoresPath, 'utf-8');
 
     // Assertion 1: _tickBookPollers function must exist
     expect(source, 'marketDataStores should define _tickBookPollers function').toContain('_tickBookPollers');
@@ -79,12 +74,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     // Read PositionStrip.svelte source.
     const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
     let source = '';
-    try {
-      source = readFileSync(positionStripPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read PositionStrip.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(positionStripPath, 'utf-8');
 
     // Assertion 1: PositionStrip must reference pulseHoldingsStore or holdings variable
     const hasHoldingsRef = /pulseHoldingsStore|holdings|\$derived.*holdings/.test(source);
@@ -108,12 +98,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     // Read PositionStrip.svelte source.
     const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
     let source = '';
-    try {
-      source = readFileSync(positionStripPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read PositionStrip.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(positionStripPath, 'utf-8');
 
     // Assertion 1: PositionStrip must have dispHoldingsToday variable or function
     const hasDispHoldingsToday = /dispHoldingsToday|displayHoldingsToday|fmtMoney.*holdings|fmtMoney.*_liveHoldingsToday/.test(source);
@@ -142,12 +127,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
   test('4-Stale: _liveHoldingsToday in PositionStrip uses close_price (holdings formula)', () => {
     const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
     let source = '';
-    try {
-      source = readFileSync(positionStripPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read PositionStrip.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(positionStripPath, 'utf-8');
 
     // The inline _liveHoldingsToday copy was removed — the formula lives once in
     // portfolioStore (_holdTier2 -> nav.js holdingDayPnl, prev_close basis).
@@ -169,12 +149,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
   test('5-Stale: _livePositionsToday in PositionStrip uses close_price and has no isMarketOpen gate on LTP', () => {
     const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
     let source = '';
-    try {
-      source = readFileSync(positionStripPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read PositionStrip.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(positionStripPath, 'utf-8');
 
     expect(source, 'inline _livePositionsToday must stay deleted').not.toContain('const _livePositionsToday');
     expect(source).toContain('portfolioAggregates.livePositionsPnl');

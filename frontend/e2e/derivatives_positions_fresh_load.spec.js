@@ -59,12 +59,7 @@ test.describe('Derivatives positions fresh load', () => {
     // Read the derivatives page source to verify the fresh param is used.
     const derivativesPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     let source = '';
-    try {
-      source = readFileSync(derivativesPagePath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read derivatives page: ${e.message}`);
-      return;
-    }
+    source = readFileSync(derivativesPagePath, 'utf-8');
 
     // Assertion: source must contain positionsStore.load({ fresh: ... })
     // or similar, indicating the fresh parameter is passed.
@@ -79,12 +74,7 @@ test.describe('Derivatives positions fresh load', () => {
     // Read the derivatives page source code.
     const derivativesPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     let source = '';
-    try {
-      source = readFileSync(derivativesPagePath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read derivatives page: ${e.message}`);
-      return;
-    }
+    source = readFileSync(derivativesPagePath, 'utf-8');
 
     // Assertion 1: positionsStore.load() must be called with an argument
     // (e.g., { fresh: true }), NOT bare .load() or .load(undefined).
@@ -114,12 +104,7 @@ test.describe('Derivatives positions fresh load', () => {
   test('4-SSOT: derivatives page socket handler reacts to positions_refreshed', () => {
     const derivativesPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     let source = '';
-    try {
-      source = readFileSync(derivativesPagePath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read derivatives page: ${e.message}`);
-      return;
-    }
+    source = readFileSync(derivativesPagePath, 'utf-8');
 
     // The socket handler must check for msg.event === 'positions_refreshed'
     // and react with a fresh loadPositions() call — matching the exact

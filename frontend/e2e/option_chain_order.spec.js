@@ -36,16 +36,12 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
   let source = '';
 
   test.beforeAll(() => {
-    try {
-      source = readFileSync(OPTION_CHAIN_PATH, 'utf-8');
-    } catch (e) {
-      // tests will skip individually if source is empty
-    }
+    source = readFileSync(OPTION_CHAIN_PATH, 'utf-8');
   });
 
   // ── Test 1: isMarketOpen gate removed from _refreshChainQuotes ──────────
   test('1-SSOT: _refreshChainQuotes does not contain isMarketOpen guard', () => {
-    if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
+    expect(source.length, 'OptionChainTab.svelte source readable').toBeGreaterThan(0);
 
     // Extract the _refreshChainQuotes function body
     const fnIdx = source.indexOf('function _refreshChainQuotes()');
@@ -62,7 +58,7 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
 
   // ── Test 2: _chainQuotesLoading state variable added ────────────────────
   test('2-SSOT: _refreshChainQuotes sets _pricesFetching', () => {
-    if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
+    expect(source.length, 'OptionChainTab.svelte source readable').toBeGreaterThan(0);
 
     const fnIdx = source.indexOf('function _refreshChainQuotes()');
     expect(fnIdx, '_refreshChainQuotes function must exist').toBeGreaterThan(-1);
@@ -74,7 +70,7 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
 
   // ── Test 3: _chainQuotesError state variable added ──────────────────────
   test('3-UX: _refreshChainQuotes degrades a failed fetch to last-good + clears loading', () => {
-    if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
+    expect(source.length, 'OptionChainTab.svelte source readable').toBeGreaterThan(0);
 
     const fnIdx = source.indexOf('function _refreshChainQuotes()');
     expect(fnIdx, '_refreshChainQuotes function must exist').toBeGreaterThan(-1);
@@ -90,7 +86,7 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
 
   // ── Test 4: template renders "Fetching quotes…" loading message ──────────
   test('4-UX: template contains "Fetching quotes" loading message', () => {
-    if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
+    expect(source.length, 'OptionChainTab.svelte source readable').toBeGreaterThan(0);
 
     expect(source, 'template must contain the Fetching live prices loading message').toContain('Fetching live prices');
     console.log('[option_chain_order] 4-UX "Fetching quotes" message found in template');
@@ -98,7 +94,7 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
 
   // ── Test 5: state declarations present at module level ──────────────────
   test('5-Stale: _pricesFetching and chainQuotesMap declared as $state', () => {
-    if (!source) test.skip(true, `Could not read ${OPTION_CHAIN_PATH}`);
+    expect(source.length, 'OptionChainTab.svelte source readable').toBeGreaterThan(0);
 
     expect(source, '_pricesFetching must be declared as $state').toContain('let _pricesFetching = $state(');
     expect(source, 'chainQuotesMap must be declared as $state').toContain('let chainQuotesMap = $state(');

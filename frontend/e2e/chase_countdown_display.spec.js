@@ -41,12 +41,7 @@ test.describe('Chase countdown display', () => {
     // Read the orders page source.
     const ordersPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/orders/+page.svelte';
     let source = '';
-    try {
-      source = readFileSync(ordersPagePath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read orders page: ${e.message}`);
-      return;
-    }
+    source = readFileSync(ordersPagePath, 'utf-8');
 
     // Assertion: orders page must import ChaseCard component
     expect(source, 'Orders page should import ChaseCard').toContain('ChaseCard');
@@ -63,12 +58,7 @@ test.describe('Chase countdown display', () => {
     // Read the ChaseCard.svelte file from disk.
     const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
-    try {
-      source = readFileSync(chaseCardPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read ChaseCard.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(chaseCardPath, 'utf-8');
 
     // Assertion 1: component must read next_attempt_at from the chase row
     expect(source, 'ChaseCard should reference next_attempt_at').toContain('next_attempt_at');
@@ -90,12 +80,7 @@ test.describe('Chase countdown display', () => {
     // Read the ChaseCard.svelte file from disk.
     const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
-    try {
-      source = readFileSync(chaseCardPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read ChaseCard.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(chaseCardPath, 'utf-8');
 
     // Assertion: source must contain 'next_attempt_at' reference.
     // This verifies the component exposes the timing field from AlgoOrderInfo.
@@ -124,12 +109,7 @@ test.describe('Chase countdown display', () => {
     // button's own column already used.
     const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
-    try {
-      source = readFileSync(chaseCardPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read ChaseCard.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(chaseCardPath, 'utf-8');
     const ageTracks = source.match(/minmax\([^)]*\)\s*\/\*\s*age[^*]*\*\//g) || [];
     expect(ageTracks.length, 'expected one age-column track in each of .cc-row and .cc-compact .cc-row').toBe(2);
     for (const track of ageTracks) {
@@ -145,12 +125,7 @@ test.describe('Chase countdown display', () => {
     // want to see the value clearly." Bumped to --fs-sm + bold.
     const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
-    try {
-      source = readFileSync(chaseCardPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read ChaseCard.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(chaseCardPath, 'utf-8');
     const countdownRule = (source.match(/\.cc-countdown\s*\{[^}]*\}/) || [])[0] || '';
     expect(countdownRule, '.cc-countdown rule not found').not.toBe('');
     // Strip comments before checking for an ACTIVE declaration — the

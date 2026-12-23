@@ -41,12 +41,7 @@ test.describe('Funds cache freshness', () => {
     // Read PositionStrip.svelte source.
     const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
     let source = '';
-    try {
-      source = readFileSync(positionStripPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read PositionStrip.svelte: ${e.message}`);
-      return;
-    }
+    source = readFileSync(positionStripPath, 'utf-8');
 
     // Assertion: PositionStrip must reference funds (fundsStore or funds data)
     const hasFundsRef = /fundsStore|funds|cash/i.test(source);
@@ -60,12 +55,7 @@ test.describe('Funds cache freshness', () => {
     // Read the backend orders.py route file.
     const ordersRoutePath = '/Users/ramanambore/projects/ramboq/backend/api/routes/orders.py';
     let source = '';
-    try {
-      source = readFileSync(ordersRoutePath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read orders.py: ${e.message}`);
-      return;
-    }
+    source = readFileSync(ordersRoutePath, 'utf-8');
 
     // Assertion: _rco_invalidate_terminal_caches function must include "funds"
     // in the list of cache keys to invalidate.
@@ -85,12 +75,7 @@ test.describe('Funds cache freshness', () => {
     // Read the frontend api.js file.
     const apijsPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/api.js';
     let source = '';
-    try {
-      source = readFileSync(apijsPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read api.js: ${e.message}`);
-      return;
-    }
+    source = readFileSync(apijsPath, 'utf-8');
 
     // Assertion 1: api.js should have a function or call to /funds endpoint.
     // The endpoint is called via /funds (BASE is /api, so /api/funds in full URL).
@@ -105,12 +90,7 @@ test.describe('Funds cache freshness', () => {
     // Read the marketDataStores file.
     const marketDataPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/marketDataStores.svelte.js';
     let source = '';
-    try {
-      source = readFileSync(marketDataPath, 'utf-8');
-    } catch (e) {
-      test.skip(true, `Could not read marketDataStores.svelte.js: ${e.message}`);
-      return;
-    }
+    source = readFileSync(marketDataPath, 'utf-8');
 
     // Assertion: fundsStore should be exported and used to fetch funds.
     expect(source, 'marketDataStores should export fundsStore')
