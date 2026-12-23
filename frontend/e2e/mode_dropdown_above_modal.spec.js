@@ -17,36 +17,64 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
+import { mockTicketEnv } from './fixtures/ticketEnv.js';
 
-const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
+/** IST wall-clock "now" in the format OrderBook's session filter parses. */
+function nowIst() {
+  return new Date(Date.now() + 5.5 * 3600_000).toISOString().slice(0, 19).replace('T', ' ');
+}
+
+/** Mocked broker book with one OPEN order + prod branch so the card's Modify is enabled. */
+async function mockOpenOrder(page) {
+  await page.route('**/api/charts/paper-status', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ branch: 'main', enabled: false, active: false }),
+  }));
+  await page.route(/\/api\/orders\/?(\?.*)?$/, (route) => {
+    if (route.request().method() !== 'GET') return route.continue();
+    return route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({
+        rows: [{
+          order_id: '260101000012345', tradingsymbol: 'NIFTY26DEC25000CE', exchange: 'NFO',
+          transaction_type: 'BUY', status: 'OPEN', quantity: 75, filled_quantity: 0,
+          pending_quantity: 75, price: 100.5, average_price: 0, trigger_price: 0,
+          order_type: 'LIMIT', product: 'NRML', variety: 'regular', account: 'ZG0790',
+          order_timestamp: nowIst(),
+        }],
+        refreshed_at: new Date().toISOString(),
+      }),
+    });
+  });
+  await page.route('**/api/orders/algo/recent**', (route) => route.fulfill({
+    status: 200, contentType: 'application/json', body: '[]',
+  }));
+}
 
 // ── Helpers ────────────────────────────────────────────────────────────────
 
 /**
- * Open an OrderTicket modal via /pulse symbol context menu.
+ * Open an OrderTicket modal from /orders (Modify on a mocked OPEN order).
  * This path mounts .canonical-modal-overlay at z-index 10500.
  */
 async function openOrderModalFromPulse(page) {
-  await page.goto(`${BASE}/pulse`, { waitUntil: 'domcontentloaded' });
-  // Wait for at least one ag-Grid row to populate.
-  const row = page.locator('.ag-row').first();
-  await row.waitFor({ state: 'visible', timeout: 20_000 });
-
-  // Open the order ticket via the global `t` shortcut (same path the modal-canonicalization
-  // spec uses) — independent of any row's context menu, which varies with mode/data.
-  await page.locator('body').click({ position: { x: 5, y: 5 } });
-  await page.keyboard.press('t');
+  await mockTicketEnv(page);
+  // Last-registered route wins: pin a mode + the allowed list so the navbar picker is selectable.
+  await page.route('**/api/admin/execution/mode', (route) => route.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ mode: 'paper', allowed_modes: ['paper', 'live', 'shadow', 'sim', 'replay'], branch: 'main' }),
+  }));
+  await mockOpenOrder(page);
+  await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+  const card = page.locator('.order-card').first();
+  await card.waitFor({ state: 'visible', timeout: 30_000 });
+  await card.getByRole('button', { name: 'Modify' }).click();
 
   // Wait for the canonical modal overlay to appear.
   const overlay = page.locator('.canonical-modal-overlay').first();
-  await overlay.waitFor({ state: 'visible', timeout: 8_000 });
-
-  // Wait for the order form inside the modal. (`.ot-row-quick` can be an empty,
-  // zero-height strip when the account picker is suppressed, so wait on the
-  // always-populated modal panel instead.)
+  await overlay.waitFor({ state: 'visible', timeout: 15_000 });
   const form = overlay.locator('.canonical-modal-panel').first();
-  await form.waitFor({ state: 'visible', timeout: 8_000 });
+  await form.waitFor({ state: 'visible', timeout: 15_000 });
 
   return overlay;
 }
@@ -65,22 +93,20 @@ async function openModeDropdown(page) {
 
 test.describe('Mode dropdown renders above order modal', () => {
   test.beforeEach(async ({ page }) => {
-    // Dead API proxy: pulse grid, ticket depth/preflight and the execution mode are mocked.
-    await mockOrderModalEnv(page);
     await loginAsAdmin(page);
   });
 
   // STALE guard: the in-modal .ot-mode-chip block was reverted in
   // commit ba80dfac.  Assert it is absent on both /orders and /pulse.
   test('ot-mode-chip is absent — revert ba80dfac confirmed [/orders]', async ({ page }) => {
-    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded' });
+    await page.goto('/orders', { waitUntil: 'domcontentloaded' });
     await page.locator('.ot-footer, .oes-tabs').first().waitFor({ state: 'visible', timeout: 15_000 });
     await expect(page.locator('.ot-mode-chip')).toHaveCount(0);
   });
 
   for (const vp of [
     { label: 'desktop', width: 1280, height: 800 },
-    { label: 'mobile',  width: 390,  height: 844 },
+    { label: 'mobile', width: 390,  height: 844 },
   ]) {
     test(`dropdown position:fixed + above modal z-index [${vp.label}]`, async ({ page }) => {
       test.setTimeout(60_000);
