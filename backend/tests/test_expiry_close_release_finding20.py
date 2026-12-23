@@ -244,6 +244,7 @@ async def _finding20_sqlite_session_factory():
         exchange         = Column(String(8), nullable=False, default="MCX")
         transaction_type = Column(String(4), nullable=False)
         status           = Column(String(16), nullable=False, default="OPEN")
+        mode             = Column(String(8), nullable=False, default="live")  # predicate excludes drafts
         created_at       = Column(DateTime, nullable=False,
                                    default=lambda: datetime.now(timezone.utc))
 

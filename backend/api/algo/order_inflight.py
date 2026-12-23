@@ -110,6 +110,10 @@ async def _exp_leg_in_flight_this_session(
             AlgoOrder.exchange == exchange,
             AlgoOrder.transaction_type == side,
             AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES),
+            # A draft (mode='draft', status='OPEN') places nothing at the
+            # broker and is never worked by a chase, so it is never an
+            # in-flight order that should suppress an expiry/agent close.
+            AlgoOrder.mode != "draft",
         ]
         if product is not None:
             _filters.append(AlgoOrder.product == product)
