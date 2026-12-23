@@ -39,6 +39,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockConsoleCliCatalog } from './fixtures/consoleCliCatalog.js';
 
 const TIMEOUT  = 25_000;
 const SHOT_DIR = '/tmp';
@@ -146,6 +147,7 @@ test.describe('Public home / — Y-fork cards', () => {
 test.describe('Public navbar — Terminal ↗ pill', () => {
 
   test('desktop: navbar pill reads "Terminal ↗" (not Platform/Platform Demo) @gt800', async ({ page }) => {
+    // Desktop-only (mobile tray is tested separately); viewport-filtered by title tag.
 
     await gotoHome(page);
     // Desktop nav renders: <button class="pub-nav-algo-btn">Terminal ↗</button>
@@ -161,6 +163,7 @@ test.describe('Public navbar — Terminal ↗ pill', () => {
   });
 
   test('mobile: hamburger tray contains "Terminal ↗" (not Platform/Platform Demo) @le800', async ({ page }) => {
+    // Mobile-only (desktop pill is tested separately); viewport-filtered by title tag.
 
     await gotoHome(page);
     // Mobile bar is inside `md:hidden` section. The hamburger is .pub-hamburger.
@@ -250,6 +253,8 @@ test.describe('/console redirect lands on the Automation Console tab', () => {
   // the AUTOMATION page's own title/h1, plus that the Console tab content
   // (the CLI textarea) actually rendered — not a blank Agents-tab fallback.
   test('old /console bookmark redirects to /automation and lands on the Console tab', async ({ page }) => {
+    // The Console tab's CLI editor compiles against the grammar catalog; pin it.
+    await mockConsoleCliCatalog(page);
     await page.goto('/console', { waitUntil: 'domcontentloaded' });
     await expect(page).toHaveURL(/\/automation\?tab=console/, { timeout: TIMEOUT });
     await expect(page).toHaveTitle('Automation | RamboQuant Analytics', { timeout: TIMEOUT });
