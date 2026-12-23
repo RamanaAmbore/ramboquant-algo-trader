@@ -796,7 +796,10 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     if not raw_rows:
         return None
 
-    snap_captured_at_dt = raw_rows[0][9]  # index 9 = captured_at (previous_close=10, prev_ltp=11, prev_settlement_pnl=12)
+    # Newest captured_at over the served rows (index 9), not raw_rows[0]: rows
+    # are in (account, symbol) order and may include an older expiry-frozen
+    # row, which would stamp as_of (and the Model P&L anchor) with a stale day.
+    snap_captured_at_dt = max((r[9] for r in raw_rows if r[9] is not None), default=None)
     snap_captured_at: str = snap_captured_at_dt.isoformat() if snap_captured_at_dt else ""
 
     # Log when the snapshot predates the most recent real trading-day floor
