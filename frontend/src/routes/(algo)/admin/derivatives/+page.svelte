@@ -5865,13 +5865,6 @@
   </span>
 </div>
 
-{#if (positionsLoadErr || positionsStore.meta.fetchFailed) && _brokerWorstState === 'green'}
-  <div class="pos-stale-bar" title={positionsLoadErr || positionsStore.error || 'Showing last known positions'}>
-    <span class="pos-stale-dot" aria-hidden="true"></span>
-    <span class="pos-stale-text">Positions delayed</span>
-  </div>
-{/if}
-
 <!-- Picker bar — two dropdowns + a "+" toggle for the option-chain
      picker. Strategy auto-recomputes whenever the leg set changes;
      no Analyze button needed. -->

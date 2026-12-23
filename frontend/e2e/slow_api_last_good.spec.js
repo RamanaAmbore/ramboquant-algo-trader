@@ -72,9 +72,11 @@ test.describe('slow API — last-good data stays on screen', () => {
       const dayCurve = await pathD(page);
 
       ctl.mode = mode;
-      // Stale indicator: positions chip/banner after 2 consecutive failures.
-      await expect(page.locator('.pos-stale-text').or(page.getByText('Positions feed unavailable')).first())
+      // Stale indicator: the shared badge names positions after 2 consecutive failures;
+      // the old separate "Positions delayed" line is gone (the badge is enough).
+      await expect(page.locator('[data-testid="stale-badge"][data-reasons~="positions"]').first())
         .toBeVisible({ timeout: 45_000 });
+      await expect(page.getByText('Positions delayed')).toHaveCount(0);
       expect(ctl.hits).toBeGreaterThan(0);
 
       // Last-good retained: grid not cleared, no empty-state, payoff intact.
