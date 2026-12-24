@@ -56,6 +56,7 @@ import time as _time
 from typing import Any, Awaitable, Callable, TypeVar
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.api.helpers.segment_cfg import segment_cfg_for_exchange
 
 logger = get_logger(__name__)
 
@@ -304,22 +305,18 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
     pinned forever.
     """
     try:
-        from backend.shared.helpers.utils import config as _cfg
         from backend.shared.helpers.date_time_utils import _segment_is_open, timestamp_indian, _mt
         if now is None:
             now = timestamp_indian()
         exch_upper = (exchange or "").upper()
-        segments = _cfg.get("market_segments", {}) or {}
-        for seg_cfg in segments.values():
-            seg_exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
-            seg_exchanges = {e.upper() for e in (seg_cfg.get("exchanges") or [seg_exch])}
-            if exch_upper in seg_exchanges or exch_upper == seg_exch:
-                if _segment_is_open(seg_cfg, now):
-                    return False
-                open_t = _segment_today_open_time(seg_cfg, now)
-                if open_t is None:
-                    return False
-                return _mt.SESSION_RESET <= now.time() < open_t  # midnight-08:00 is not pre-open (#25 OBS-01)
+        seg_cfg = segment_cfg_for_exchange(exch_upper)  # CDS/BCD -> currency_hours (GAP-66)
+        if seg_cfg is not None:
+            if _segment_is_open(seg_cfg, now):
+                return False
+            open_t = _segment_today_open_time(seg_cfg, now)
+            if open_t is None:
+                return False
+            return _mt.SESSION_RESET <= now.time() < open_t  # midnight-08:00 is not pre-open (#25 OBS-01)
         _warn_once_no_segment_match(exch_upper)
         return False
     except Exception as exc:  # noqa: BLE001

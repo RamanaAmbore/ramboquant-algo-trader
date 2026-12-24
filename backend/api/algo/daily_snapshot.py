@@ -23,6 +23,7 @@ from sqlalchemy import text
 
 from backend.api.database import async_session
 from backend.api.helpers import exchange_clock as _exchange_clock
+from backend.api.helpers.segment_cfg import snapshot_mid_session
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -144,7 +145,7 @@ def _holdings_rows(
             continue
         exchange = r.get("exchange", "NSE")
         # When market_open=False (e.g., holiday startup), force EOD mode unconditionally.
-        mid_session = False if not market_open else _exchange_clock.is_exchange_open(exchange)
+        mid_session = snapshot_mid_session(exchange, market_open)
         ltp_val, day_pnl_v, total_pnl_v = _snap_holding_eod_vals(r, mid_session)
 
         # ltp=0 neutralisation (non-mid-session only):
@@ -225,7 +226,7 @@ def _positions_rows(
             multiplier = 1
 
         # When market_open=False (e.g., holiday startup), force EOD mode unconditionally.
-        mid_session = False if not market_open else _exchange_clock.is_exchange_open(exchange)
+        mid_session = snapshot_mid_session(exchange, market_open)
         # Use broker's close_price/prev_close as prior-session settlement reference.
         # Falls back to None when absent/zero (cold-boot first day).
         # Kite raw rows use "close_price"; Dhan/Groww normalized rows use "prev_close".
