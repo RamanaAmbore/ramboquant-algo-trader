@@ -1409,7 +1409,8 @@ async def write_nav_snapshot(
     from backend.shared.helpers.date_time_utils import timestamp_indian
 
     snap = await compute_firm_nav()
-    target = target_date or timestamp_indian().date()
+    from backend.api.algo.expiry_freeze import session_date_of  # session date, not calendar (GAP-21)
+    target = target_date or session_date_of(timestamp_indian())
 
     note = None
     if snap["errors"]:

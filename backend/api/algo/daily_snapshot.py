@@ -1351,7 +1351,9 @@ async def snapshot_sparkline(*, settled: bool = False) -> dict:
     Cap 500 symbols so a single UPSERT stays under a few MB.
     """
     now_ist = timestamp_indian()
-    target_date = now_ist.date()  # type: ignore[attr-defined]
+    # Session date, not calendar date (GAP-21): MCX close_settled fires at 00:10 in winter.
+    from backend.api.algo.expiry_freeze import session_date_of
+    target_date = session_date_of(now_ist)
 
     try:
         universe = await _sparkline_universe_symbols(cap=500)
