@@ -288,3 +288,15 @@ Full incident history: CLAUDE_HISTORY.md.
 - Tests: `backend/tests/test_alert_utils.py` (`TestSendNtfyAlertUrgentRepeatCountSetting`),
   `backend/tests/test_ntfy_alert.py` (`TestNtfyUrgentRepeatCountParameter`), `backend/tests/test_agent_latch.py`.
 
+
+
+**Alert delivery restart-safety (2026-12-24, #25 GAP-19, 33, 34, 35, 38, 45, 51)** — a restart or a failed send must neither lose nor double an alert.
+- **Close summary (GAP-19).** `close_window()` is a full 60 minutes even when the clamped winter trigger (23:59) runs it past midnight; `active_close_window()` ([post_market_markers.py](../../backend/api/helpers/post_market_markers.py)) returns the trading day the summary belongs to, so the marker and in-memory latch are keyed on that day and a post-midnight restart still sends it. The in-memory latch is set before `send_summary`, so a raise mid-send is never retried (it used to double-send); a fetch failure before the send still retries. The trading-day check is evaluated at the trigger instant, not at the post-midnight wall clock.
+- **05:35 market-status report (GAP-33).** `task_markers.market_status_report_date` is written after a successful send (a deliberate agent pause still marks the day). A raise retries on the next 30 s tick, bounded to 3 attempts per day (`retry_allowed`); a delivery failure downstream of the log record (event-agent channel) is outside this marker.
+- **NSE open alert (GAP-34).** [agent_fire_at.py](../../backend/api/algo/agent_fire_at.py): `market-open-nse` fires at today's NSE special-session start when one exists (else 09:15), and its window is widened to 900 s so a late first cycle after a restart still reports the open (22 h cooldown keeps it to one fire). Other `fire_at_time` agents are unchanged.
+- **Daily content give-up (GAP-35).** Already resolved by the #48 startup catch-up (`market_startup_catchup.py`): a restart after 08:00 makes one AI attempt, then the digest and the marker-deduped give-up alert.
+- **Latch hydration (GAP-38).** `_v2_hydrate_latch()` marks itself done only on success; a failure is retried each cycle up to 5 times, then the process runs cold as before.
+- **Dispatch replay (GAP-45).** Verified: `dispatch_rows` consumes freshly drained in-memory rows only; nothing reads `log_events`/`app_messages` back, and a failed insert drops the batch (never re-queues), so a restart cannot replay an alert. Pinned by `test_alert_dispatch_no_replay_2026_12_24.py`.
+- **Weekly visitor Telegram (GAP-51).** [visitor_weekly.py](../../backend/api/background_tasks/visitor_weekly.py): `task_markers.visitor_weekly_sent_date` holds the Sunday report day whose digest went out; a startup within 48 h after a missed Sunday send sends it once.
+- Invariant: a done-marker is written only after the send it guards; a retry budget is bounded; a mid-send raise is never retried into a double send.
+- Tests: `test_close_summary_window_2026_12_24.py`, `test_market_status_marker_after_send_2026_12_24.py`, `test_market_open_alert_window_2026_12_24.py`, `test_latch_hydration_retry_2026_12_24.py`, `test_alert_dispatch_no_replay_2026_12_24.py`, `test_visitor_weekly_catchup_2026_12_24.py`.

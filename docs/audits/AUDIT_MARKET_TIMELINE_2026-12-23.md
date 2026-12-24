@@ -1394,3 +1394,15 @@ Committed on `workshop`, not pushed. Detail: `docs/reference/orders-chase.md` "S
 - **GAP-71, fixed.** Agent create and update responses carry `warnings[]` when `fire_at_time` passed more than the 6-minute engine window ago; the frontend toasts them.
 - **GAP-69, no change** (documented residual; the audit's own fix is "none until the design changes").
 - **GAP-40, open question.** Needs the live check (`trade_fill_reconcile_last` `inserted` vs `present`) and prod data; no code change without it.
+
+### Sprint 6a of #25, group Alerts and notifications (2026-12-24)
+
+Committed on `workshop`, not pushed. Detail: `docs/reference/alerts.md` "Alert delivery restart-safety".
+
+- **GAP-19, fixed.** The close-summary window runs a full hour past midnight under the trading day; a raise mid-send is not retried (no double send).
+- **GAP-33, fixed.** The 05:35 marker is written after a successful send; failures retry up to 3 times.
+- **GAP-34, fixed (timing).** Late first cycle caught (900 s window); special-session start replaces 09:15. Open question: whether the alert should fire on an NSE holiday while MCX is open (not changed).
+- **GAP-35, already fixed** by the #48 startup catch-up (no new change).
+- **GAP-38, fixed.** Hydration retried each cycle (max 5).
+- **GAP-45, verified, no defect.** Dispatch has no replay path; pinned by tests. A dedup key was not added because nothing can replay.
+- **GAP-51, fixed.** Marker plus 48 h startup catch-up. One-time effect: the first restart within 48 h after a Sunday send that predates the marker re-sends that digest once.
