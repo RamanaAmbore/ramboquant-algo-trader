@@ -555,6 +555,8 @@ look. Parity is proven by `e2e/ui_token_parity_b1`, `ui_z_index_parity_b1`, `ui_
 - Header chips (status, regression, count): use the shared `Pill` (`tone` long / short / info / action / muted / warn / stale), not a page-local chip class, when the look is a plain pill.
 - Controls: `CardControls` order is refresh (fullscreen only), search, fullscreen / default size, download, right-aligned and `flex-shrink: 0`.
 - Height: a title-only header is shorter than one with controls. A host that needs parity sets `--ch-min-height` on a wrapper; there is no global floor.
+- Modal title bars: `<CardHeader modal title="...">` renders `.card-header.canonical-modal-header` (cyan modal chrome and title style carried by `--ch-*` tokens in `app.css`), no CardControls and no overflow detector; the close button (and any modal refresh) goes in the `right` snippet. Never hand-roll a `.canonical-modal-header` div. A cream-themed modal overrides `--ch-bg`, `--ch-border-bottom` and `--ch-title-color` (use `var(--cream-label)`, the champagne label token, not a hex) on its own wrapper.
+- A CardHeader with `showControls={false}` and no use for the overflow probe (PriceChart head) also passes `detectOverflow={false}`: the probe observes the parent and, over a self-updating chart, tripped `effect_update_depth_exceeded`.
 - Ratchet: `frontend/src/lib/__tests__/cardHeaderGuards.test.js` counts empty middle snippets, literal title colours, hand-rolled header classes and misplaced InfoHints per file against `cardHeaderGuards.allowlist.json`. Hand-rolled headers that cannot move (modal chrome, `<details>` summaries, page-level section headings, public pages) are listed with a reason; the list only shrinks.
 
 ## Estimated-price "*" marker (operator rule 2026-12-24)
