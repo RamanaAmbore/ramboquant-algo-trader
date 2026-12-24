@@ -535,7 +535,7 @@ def test_upsert_sql_guard_on_day_pnl_not_total_pnl():
     assert "NULLIF(EXCLUDED.day_pnl" not in full_update_section, (
         "NULLIF(EXCLUDED.day_pnl, 0) must be removed — use ltp IS NOT NULL gate instead"
     )
-    # total_pnl should update normally (EXCLUDED.total_pnl without guard)
-    assert "total_pnl" in full_update_section and "= EXCLUDED.total_pnl" in full_update_section, (
-        "total_pnl should update normally without guard (no COALESCE)"
-    )
+    # total_pnl follows ltp (GAP-64, #25): replaced by EXCLUDED.total_pnl only when
+    # the write carries an ltp; never by a COALESCE/NULLIF value guard.
+    assert "ELSE EXCLUDED.total_pnl" in full_update_section
+    assert "NULLIF(EXCLUDED.total_pnl" not in full_update_section

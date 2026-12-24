@@ -262,36 +262,7 @@ def _positions_rows(
 # Upsert helper
 # ---------------------------------------------------------------------------
 
-_UPSERT_SQL = text("""
-    INSERT INTO daily_book
-        (date, account, segment, kind, symbol, exchange,
-         qty, lots, lot_size, avg_cost, ltp, day_pnl, total_pnl, prev_close,
-         prev_close_backup,
-         payload_json, captured_at)
-    VALUES
-        (:date, :account, :segment, :kind, :symbol, :exchange,
-         :qty, :lots, :lot_size, :avg_cost, :ltp, :day_pnl, :total_pnl, :previous_close,
-         :previous_close_backup,
-         :payload_json, :captured_at)
-    ON CONFLICT (date, account, kind, symbol) DO UPDATE SET
-        segment        = EXCLUDED.segment,
-        exchange       = EXCLUDED.exchange,
-        qty            = EXCLUDED.qty,
-        lots           = EXCLUDED.lots,
-        lot_size       = EXCLUDED.lot_size,
-        avg_cost       = EXCLUDED.avg_cost,
-        ltp            = CASE
-                           WHEN daily_book.qty = 0 AND daily_book.ltp IS NOT NULL
-                               THEN daily_book.ltp
-                           ELSE COALESCE(NULLIF(EXCLUDED.ltp, 0), daily_book.ltp)
-                         END,
-        day_pnl        = CASE WHEN EXCLUDED.ltp IS NOT NULL THEN COALESCE(EXCLUDED.day_pnl, daily_book.day_pnl) ELSE daily_book.day_pnl END,
-        total_pnl      = EXCLUDED.total_pnl,
-        prev_close     = daily_book.prev_close,
-        prev_close_backup = COALESCE(daily_book.prev_close_backup, daily_book.prev_close),
-        payload_json   = CASE WHEN EXCLUDED.ltp IS NOT NULL THEN EXCLUDED.payload_json ELSE daily_book.payload_json END,
-        captured_at    = EXCLUDED.captured_at
-""")
+from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL, stamp_batch_rows  # noqa: E402,F401
 
 
 async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = None) -> int:
@@ -321,6 +292,7 @@ async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = Non
     """
     if not rows:
         return 0
+    explicit_stamp = captured_at is not None
     stamp = captured_at if captured_at is not None else datetime.now(timezone.utc)
     for r in rows:
         r["captured_at"] = stamp
@@ -333,6 +305,8 @@ async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = Non
             r["previous_close_backup"] = r.get("previous_close")
     async with async_session() as session:
         await session.execute(_UPSERT_SQL, rows)
+        if not explicit_stamp:  # GAP-63 (the devolve backfill joins an existing batch)
+            await stamp_batch_rows(session, rows, stamp)
         await session.commit()
     return len(rows)
 
