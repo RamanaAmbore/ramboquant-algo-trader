@@ -36,9 +36,11 @@ test('SSOT: every chart Y-axis label is slanted -45°', () => {
 });
 
 test('SSOT: no rupee symbol in NavTab Y-axis formatter', () => {
-  const src = SRC('lib/NavTab.svelte');
-  const fn = src.match(/function _fmtChipInr\([\s\S]*?\n  \}/);
-  expect(fn, '_fmtChipInr present').not.toBeNull();
+  // fmtChipInr moved from NavTab.svelte to lib/format.js (NavTab file-size ratchet); NavTab imports it.
+  expect(SRC('lib/NavTab.svelte')).toMatch(/import \{[^}]*fmtChipInr[^}]*\} from '\$lib\/format'/);
+  const src = SRC('lib/format.js');
+  const fn = src.match(/export function fmtChipInr\([\s\S]*?\n\}/);
+  expect(fn, 'fmtChipInr present').not.toBeNull();
   expect(fn[0]).not.toContain('₹');
   expect(fn[0]).toMatch(/Cr`/);
 });
