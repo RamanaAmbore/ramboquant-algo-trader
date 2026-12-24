@@ -90,6 +90,12 @@ class MarketLifecycle:
         # current close cycle. Cleared on every `<exchange>:open`.
         self._settled_fired: dict[str, bool] = {}
 
+        # Exchanges whose close episode is a LATE restart replay (hydrated
+        # `open` with no `close`, GAP-72). Handlers read it through
+        # `is_replay_close()` to pass market_open=False. Cleared on the
+        # episode's close_settled or the next open.
+        self._replay_close: set[str] = set()
+
         # event -> list[handler]. Event keys: `<exchange>:open`,
         # `<exchange>:close`, `<exchange>:close_settled`.
         self._callbacks: dict[str, list[HandlerCB]] = {}
@@ -243,6 +249,7 @@ class MarketLifecycle:
             if is_open_now and not prev_open:
                 self._open_state[exch_lower] = True
                 self._settled_fired[exch_lower] = False
+                self._replay_close.discard(exch_lower)
                 event_key = f"{exch_lower}:open"
                 ran, failed = await self._dispatch(event_key, exch_lower, "open")
                 fired.append({
@@ -314,6 +321,7 @@ class MarketLifecycle:
                             ran, failed = await self._dispatch(
                                 event_key, exch_lower, "close_settled",
                             )
+                            self._replay_close.discard(exch_lower)
                             fired.append({
                                 "exchange":       exch_lower,
                                 "event_type":     "close_settled",
@@ -472,6 +480,7 @@ class MarketLifecycle:
             # incident.
             for exch in open_pending:
                 self._open_state[exch] = True
+                self._replay_close.add(exch.lower())
 
             if last_close or settled or open_pending:
                 logger.info(
@@ -485,6 +494,10 @@ class MarketLifecycle:
                 f"market_lifecycle: audit hydration failed (starting cold): {e}"
             )
 
+    def is_replay_close(self, exchange: str) -> bool:
+        """True while *exchange*'s close episode is a restart replay."""
+        return exchange.lower() in self._replay_close
+
     # ------------------------------------------------------------------
     # Testing helpers
     # ------------------------------------------------------------------
@@ -494,6 +507,7 @@ class MarketLifecycle:
         self._open_state.clear()
         self._last_close_at.clear()
         self._settled_fired.clear()
+        self._replay_close.clear()
         self._callbacks.clear()
         self._hydrated = False
 

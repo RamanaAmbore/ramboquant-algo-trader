@@ -68,7 +68,12 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
 
     try:
         from backend.api.algo.daily_snapshot import snapshot_daily_book
-        result = await snapshot_daily_book(settled=settled)
+        from backend.api.algo.market_lifecycle import market_lifecycle
+        # GAP-72: a restart replay runs hours after the close, when the
+        # broker's day bucket may have dropped closed positions; it must
+        # pass market_open=False so the orphan prune never runs.
+        replay = market_lifecycle.is_replay_close(exchange)
+        result = await snapshot_daily_book(settled=settled, market_open=not replay)
         logger.info(
             f"market_lifecycle[{exchange}:{event_type}] daily_book snapshot "
             f"settled={settled} — "

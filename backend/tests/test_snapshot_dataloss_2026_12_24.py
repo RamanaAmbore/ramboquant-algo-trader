@@ -31,3 +31,38 @@ def test_gap04_confirmed_empty_still_prunes():
     p1, p2 = _run({"positions": [], "positions_confirmed": True})
     p1.assert_awaited_once()
     p2.assert_awaited_once()
+
+
+# ── GAP-72: late lifecycle close replay must not prune ─────────────────────
+
+def _drive_close(replay: bool, event="close"):
+    from backend.api.algo import market_lifecycle_handlers as mlh
+    from backend.api.algo.market_lifecycle import market_lifecycle as lc
+    lc._reset_for_test()
+    if replay:
+        lc._replay_close.add("nse")
+    snap = AsyncMock(return_value={"accounts": [ACC], "errors": []})
+    spark = AsyncMock(return_value={"symbols": 0})
+    with patch("backend.api.algo.daily_snapshot.snapshot_daily_book", snap), \
+         patch("backend.api.algo.daily_snapshot.snapshot_sparkline", spark):
+        asyncio.run(mlh._snapshot_close("nse", event))
+    lc._reset_for_test()
+    return snap
+
+
+def test_gap72_replay_close_passes_market_open_false():
+    snap = _drive_close(replay=True)
+    assert snap.call_args.kwargs["market_open"] is False
+
+
+def test_gap72_live_close_keeps_market_open_true():
+    snap = _drive_close(replay=False)
+    assert snap.call_args.kwargs["market_open"] is True
+
+
+def test_gap72_hydrate_marks_open_pending_as_replay():
+    from backend.api.algo.market_lifecycle import MarketLifecycle
+    lc = MarketLifecycle()
+    assert lc.is_replay_close("NSE") is False
+    lc._replay_close.add("nse")
+    assert lc.is_replay_close("NSE") is True
