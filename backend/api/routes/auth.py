@@ -28,6 +28,7 @@ from litestar.exceptions import HTTPException
 from litestar.response import Redirect
 from sqlalchemy import func, or_, select, update
 
+from backend.api.algo.nav_estimated import current_estimated, remember_estimated
 from backend.api.auth_guard import jwt_guard
 from backend.api.database import async_session
 from backend.api.models import AuthToken, ImpersonationEvent, User
@@ -804,6 +805,7 @@ async def _compute_firm_nav() -> tuple[float, float, float, str, bool]:
         stale = True
     else:
         stale = bool(nav_errors)
+        remember_estimated(nav_errors)
         # Only remember this as "last good" when nothing is genuinely
         # understated (2026-09-27 council audit follow-up) — an
         # understated compute overwriting a better remembered value
@@ -1317,10 +1319,8 @@ class AuthController(Controller):
         firm_nav, firm_day_pnl, firm_cum_pnl, as_of, stale = await _compute_firm_nav()
         return {
             "firm_nav":     round(firm_nav,     2),
-            "firm_day_pnl": round(firm_day_pnl, 2),
-            "firm_cum_pnl": round(firm_cum_pnl, 2),
-            "as_of":        as_of,
-            "stale":        stale,
+            "firm_day_pnl": round(firm_day_pnl, 2), "firm_cum_pnl": round(firm_cum_pnl, 2),
+            "as_of": as_of, "stale": stale, "price_estimated": current_estimated(),
         }
 
     @get("/me/nav", guards=[jwt_guard])

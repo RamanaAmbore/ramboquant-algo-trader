@@ -42,6 +42,7 @@ from litestar import Request
 
 
 from backend.api.algo.nav_write_policy import is_estimated
+from backend.api.algo.nav_estimated import any_estimated
 
 
 class NavRow(msgspec.Struct):
@@ -146,6 +147,7 @@ class NavByAccountRow(msgspec.Struct):
     # `_nav_account_row()`'s own docstring in backend/api/algo/nav.py.
     nav_cash:      float = 0.0
     nav_positions: float = 0.0
+    price_estimated: bool = False  # GAP-06: leg rests on an estimate, UI shows "*"
 
 
 class NavByAccountResponse(msgspec.Struct):
@@ -316,7 +318,9 @@ async def _nav_scoped_accounts(request: Request, by_acct: dict) -> dict:
     return {a: v for a, v in by_acct.items() if str(a).upper() in allowed_set}
 
 
-def _nav_build_account_rows(by_acct: dict, admin: bool) -> list["NavByAccountRow"]:
+def _nav_build_account_rows(
+    by_acct: dict, admin: bool, estimated: bool = False,
+) -> list["NavByAccountRow"]:
     """Build one `NavByAccountRow` per account (sorted by account code),
     masking the account code for non-admin callers.
 
@@ -341,6 +345,7 @@ def _nav_build_account_rows(by_acct: dict, admin: bool) -> list["NavByAccountRow
             nav_formula=str(v.get("nav_formula", "")),
             nav_cash=float(v.get("nav_cash", 0.0)),
             nav_positions=float(v.get("nav_positions", 0.0)),
+            price_estimated=estimated,
         ))
     return rows
 
@@ -376,6 +381,7 @@ def _nav_build_total_row(rows: list["NavByAccountRow"]) -> Optional["NavByAccoun
         nav_formula=_nav_total_formula(rows),
         nav_cash=round(sum(r.nav_cash for r in rows), 2),
         nav_positions=round(sum(r.nav_positions for r in rows), 2),
+        price_estimated=any(r.price_estimated for r in rows),
     )
 
 
@@ -530,10 +536,12 @@ class NavController(Controller):
         by_acct = await _nav_scoped_accounts(request, by_acct)
 
         mask = should_mask_accounts(request)
-        rows = _nav_build_account_rows(by_acct, not mask)
+        raw_errors = list(snap.get("errors") or [])
+        rows = _nav_build_account_rows(
+            by_acct, not mask, any_estimated(raw_errors),
+        )
         total = _nav_build_total_row(rows)
 
-        raw_errors = list(snap.get("errors") or [])
         errors = _nav_mask_errors(raw_errors, not mask)
 
         return NavByAccountResponse(
