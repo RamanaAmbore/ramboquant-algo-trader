@@ -132,6 +132,12 @@ def stage_preflight(s):
         if not path or not Path(path).exists():
             notes.append(f"missing tool: {tool}")
             status = "failed" if tool in ("node", "git", "app-venv-python") else "degraded"
+    # A sandbox hooks path in the shared repo config blocks every push from the main checkout (#46): repair it, loudly.
+    hp = subprocess.run(["git", "-C", str(s.root), "config", "--local", "--get", "core.hooksPath"], capture_output=True, text=True).stdout.strip()
+    if hp and Path(hp).resolve() == (SCRIPTS / "hooks").resolve():
+        subprocess.run(["git", "-C", str(s.root), "config", "--local", "--unset", "core.hooksPath"], capture_output=True)
+        notes.append("repaired: core.hooksPath pointed at the sandbox hooks in the shared git config (#46)")
+        status = "degraded" if status == "ok" else status
     # orphans from a previous crashed run: only pids WE recorded, and only if their command still mentions hygiene
     killed = 0
     for pf in s.hyg.glob("*/children.pids"):
@@ -417,8 +423,8 @@ def claude_auth_ok_cfg(cfg):
 
 def sandbox_env(s, wt, extra=None):
     hooks = SCRIPTS / "hooks"
-    subprocess.run(["git", "-C", str(wt), "config", "core.hooksPath", str(hooks)], capture_output=True)
-    env = dict(os.environ, HYGIENE_NO_PUSH="1", HYGIENE_WORKTREE=str(wt), HYGIENE_BRANCH=s.branch, HYGIENE_E2E_DIR=str(s.hyg / "e2e"),
+    # Per-process only: `git config` would write the repository-wide config shared with the main checkout (#46).
+    env = dict(os.environ, GIT_CONFIG_COUNT="1", GIT_CONFIG_KEY_0="core.hooksPath", GIT_CONFIG_VALUE_0=str(hooks), HYGIENE_NO_PUSH="1", HYGIENE_WORKTREE=str(wt), HYGIENE_BRANCH=s.branch, HYGIENE_E2E_DIR=str(s.hyg / "e2e"),
                HYGIENE_DATE=s.date, PATH=f"{SCRIPTS / 'shims'}:{os.environ.get('PATH', '')}")
     env.update(extra or {})
     return env
