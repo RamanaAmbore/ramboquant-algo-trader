@@ -19,6 +19,44 @@ def _pending_open_mask(raw: pd.DataFrame, pending_exchanges: set) -> "pd.Series"
     return raw['exchange'].astype(str).str.upper().isin(pending_exchanges) & (pc > 0)
 
 
+def is_segment_preopen_estimate_window(exchange: str, now=None) -> bool:
+    """True when *exchange* is in its equity-segment NSE pre-open window
+    (09:00 until the session opens) on a day the segment really trades.
+
+    GAP-31 (operator 2026-12-24, "best estimate or proxy with * as
+    suffix"): inside this window a live ticker ltp that differs from
+    prev_close is shown as a best-estimate price (flagged
+    ``price_estimated``) instead of being pinned to prev_close. Narrower
+    than `is_segment_pending_open` on purpose: the 08:00-09:00 MCX gap
+    that caused the 2026-10-22 phantom-P&L incident stays pinned, and a
+    holiday (segment never opens today) stays pinned. Fail-closed (False
+    -> keep the pin) on any error.
+    """
+    try:
+        from datetime import time as _dtime
+        from backend.api.helpers.snapshot_gate import (
+            is_segment_pending_open, _segment_today_open_time,
+        )
+        from backend.shared.exchanges import segment_for_exchange
+        from backend.api.helpers.segment_cfg import segment_cfg_for_exchange
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+        if now is None:
+            now = timestamp_indian()
+        exch_upper = (exchange or "").upper()
+        if segment_for_exchange(exch_upper) != "equity":
+            return False
+        if now.time() < _dtime(9, 0):
+            return False
+        if not is_segment_pending_open(exch_upper, now):
+            return False
+        seg_cfg = segment_cfg_for_exchange(exch_upper)
+        open_t = _segment_today_open_time(seg_cfg, now) if seg_cfg is not None else None
+        return open_t is not None and open_t != _dtime.max
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"is_segment_preopen_estimate_window({exchange!r}) failed: {exc}")
+        return False
+
+
 def _preopen_estimate_mask(raw: pd.DataFrame, base_mask: "pd.Series", now=None) -> "pd.Series":
     """GAP-31: subset of *base_mask* (pending-open rows with a resolved
     prev_close) that sit in the NSE pre-open estimate window AND carry a
@@ -28,7 +66,6 @@ def _preopen_estimate_mask(raw: pd.DataFrame, base_mask: "pd.Series", now=None) 
     none = pd.Series(False, index=raw.index, dtype=bool)
     if raw.empty or not base_mask.any() or 'last_price' not in raw.columns:
         return none
-    from backend.api.helpers.snapshot_gate import is_segment_preopen_estimate_window
     if now is None:
         from backend.shared.helpers.date_time_utils import timestamp_indian
         now = timestamp_indian()
@@ -39,11 +76,37 @@ def _preopen_estimate_mask(raw: pd.DataFrame, base_mask: "pd.Series", now=None) 
     return base_mask & in_window & (ltp > 0) & ((ltp - pc).abs() > 1e-9)
 
 
-def _mark_price_estimated(raw: pd.DataFrame, est: "pd.Series") -> None:
-    """Stamp the additive ``price_estimated`` bool column (False default)."""
-    if 'price_estimated' not in raw.columns:
-        raw['price_estimated'] = False
-    raw.loc[est, 'price_estimated'] = True
+def _split_preopen_estimates(raw: pd.DataFrame, mask: "pd.Series", now=None) -> "pd.Series":
+    """Flag the GAP-31 estimate rows (``price_estimated`` column, False
+    default) and return *mask* minus them, i.e. the rows still to be pinned."""
+    est = _preopen_estimate_mask(raw, mask, now)
+    if est.any():
+        if 'price_estimated' not in raw.columns:
+            raw['price_estimated'] = False
+        raw.loc[est, 'price_estimated'] = True
+    return mask & ~est
+
+
+def _keep_estimated_price(r, _msc, pc: float):
+    """Tag-pass helper: a flagged estimate row keeps its live price; None otherwise."""
+    if not getattr(r, "price_estimated", False):
+        return None
+    return _msc.structs.replace(
+        r, price_source="pending_open", is_animating=False,
+        current_price=float(getattr(r, "last_price", 0.0) or pc))
+
+
+def _tag_expiry_frozen_estimates(rows: list, frozen_keys: set) -> list:
+    """GAP-30: an expiry-frozen row serves the last snapshot, not the
+    exchange's final settlement price (never fetched) -> price_estimated."""
+    if not frozen_keys:
+        return rows
+    import msgspec as _msc
+    return [
+        _msc.structs.replace(r, price_estimated=True)
+        if (r.account, r.tradingsymbol) in frozen_keys else r
+        for r in rows
+    ]
 
 
 def _apply_pending_open_tag(rows: list) -> list:
@@ -74,12 +137,48 @@ def _apply_pending_open_tag(rows: list) -> list:
     for r in rows:
         pc = getattr(r, "prev_close", 0.0) or 0.0
         if pc > 0 and _pending(getattr(r, "exchange", "")):
-            if getattr(r, "price_estimated", False):
-                # GAP-31: estimate row keeps its live price (flagged).
-                out.append(_msc.structs.replace(
-                    r, price_source="pending_open", is_animating=False,
-                    current_price=float(getattr(r, "last_price", 0.0) or pc),
-                ))
+            _kept = _keep_estimated_price(r, _msc, pc)  # GAP-31
+            if _kept is not None:
+                out.append(_kept)
+                continue
+            out.append(_msc.structs.replace(
+                r, price_source="pending_open", is_animating=False,
+                current_price=float(pc),
+            ))
+        else:
+            out.append(r)
+    return out
+
+
+def _apply_pending_open_tag_holdings(rows: list) -> list:
+    """Final post-overlay pass (Item 1, 2026-10-22): re-tag any holding row
+    whose exchange segment has not genuinely opened yet as
+    ``price_source='pending_open'``, ``is_animating=False`` — mirrors
+    `positions.py:_apply_pending_open_tag`. Numeric fields were already
+    pinned upstream in `_pin_pending_open_holdings`.
+    """
+    if not rows:
+        return rows
+    import msgspec as _msc
+    from backend.api.helpers.snapshot_gate import is_segment_pending_open
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    now = timestamp_indian()
+    cache: dict = {}
+
+    def _pending(exch: str) -> bool:
+        e = (exch or "").upper()
+        if e not in cache:
+            cache[e] = is_segment_pending_open(e, now)
+        return cache[e]
+
+    out = []
+    for r in rows:
+        pc = getattr(r, "prev_close", 0.0) or 0.0
+        if pc > 0 and _pending(getattr(r, "exchange", "")):
+            from backend.api.routes.positions_pending_open import _keep_estimated_price
+            _kept = _keep_estimated_price(r, _msc, pc)  # GAP-31
+            if _kept is not None:
+                out.append(_kept)
                 continue
             out.append(_msc.structs.replace(
                 r, price_source="pending_open", is_animating=False,

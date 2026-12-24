@@ -526,19 +526,6 @@ async def _union_and_filter_expiry_frozen_rows(
     return filtered_rows
 
 
-def _tag_expiry_frozen_estimates(rows: list, frozen_keys: set) -> list:
-    """GAP-30: an expiry-frozen row serves the last snapshot, not the
-    exchange's final settlement price (never fetched) -> price_estimated."""
-    if not frozen_keys:
-        return rows
-    import msgspec as _msc
-    return [
-        _msc.structs.replace(r, price_estimated=True)
-        if (r.account, r.tradingsymbol) in frozen_keys else r
-        for r in rows
-    ]
-
-
 async def _filter_expired_live_rows(raw: "pd.DataFrame", now_ist: "object") -> "pd.DataFrame":
     """Live-fetch-path counterpart to `_union_and_filter_expiry_frozen_rows`
     — fixes the 2026-09-29 incident (account ZJ6294) where the LIVE broker
@@ -1134,29 +1121,6 @@ from backend.api.routes.positions_aggregate import (  # noqa: F401,E402  (no-beh
 )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
-
 async def _patch_raw_positions(raw: "pd.DataFrame") -> "pd.DataFrame":
     """Apply the close-price override, day P&L backstop, and pending-open
     pin to the raw positions DataFrame, in that order.
@@ -1414,9 +1378,6 @@ from backend.api.routes.positions_prev_settlement import (  # noqa: F401,E402  (
 )
 
 
-
-
-
 def _override_stale_ltp_from_ticker(raw: pd.DataFrame) -> None:
     """Patch `last_price` from the live KiteTicker tick_map for any
     row whose tradingsymbol the ticker is currently subscribed to.
@@ -1517,25 +1478,12 @@ def _override_stale_ltp_from_ticker(raw: pd.DataFrame) -> None:
     )
 
 
-
-
-
-
-
-
 from backend.api.routes.positions_snapshot_close import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
     _BASELINE_PNL_CTE_SQL,
     _fetch_baseline_pnl_map,
     _fetch_snapshot_close_map,
     _patch_close_from_snapshot_map,
 )
-
-
-
-
-
-
-
 
 
 async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
@@ -1692,11 +1640,10 @@ def _resolve_pending_open_exchanges(raw: pd.DataFrame) -> set:
 from backend.api.routes.positions_pending_open import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
     _apply_pending_open_tag,
     _pending_open_mask,
-    _preopen_estimate_mask,
-    _mark_price_estimated,
+    _split_preopen_estimates,
+    _tag_expiry_frozen_estimates,
     tag_position_rows_price_source,
 )
-
 
 
 def _pin_pending_open_rows(raw: pd.DataFrame, pending_exchanges: set) -> None:
@@ -1724,10 +1671,7 @@ def _pin_pending_open_rows(raw: pd.DataFrame, pending_exchanges: set) -> None:
     mask = _pending_open_mask(raw, pending_exchanges)
     # GAP-31: NSE pre-open rows with a live ltp != prev_close keep that
     # ltp as a flagged best estimate (`price_estimated`) instead of the pin.
-    est = _preopen_estimate_mask(raw, mask)
-    if est.any():
-        _mark_price_estimated(raw, est)
-        mask = mask & ~est
+    mask = _split_preopen_estimates(raw, mask)
     if not mask.any():
         return
     sel = raw.index[mask]
@@ -1751,10 +1695,6 @@ def _pin_pending_open_rows(raw: pd.DataFrame, pending_exchanges: set) -> None:
         f"positions: pending_open pin applied to {len(sel)}/{len(raw)} rows "
         f"(exchanges={sorted(pending_exchanges)})"
     )
-
-
-
-
 
 
 async def _build_paper_positions_response() -> PositionsResponse:
@@ -1892,11 +1832,6 @@ from backend.api.routes.positions_spots import (  # noqa: F401,E402  (no-behavio
 )
 
 
-
-
-
-
-
 def _enrich_position_greeks(rows: list, *, closed_hours: bool = False) -> None:
     """In-place: compute Δ-exposure (delta × qty) and Θ-per-day (theta × qty)
     for every row whose tradingsymbol parses as an option (CE / PE). Non-
@@ -1999,7 +1934,6 @@ def _enrich_position_greeks(rows: list, *, closed_hours: bool = False) -> None:
             # response — the operator gets 0/0 for this row and keeps
             # going. Log at debug, not error.
             logger.debug(f"Greeks compute failed for {row.tradingsymbol}", exc_info=True)
-
 
 
 from backend.api.routes.positions_model_pnl import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)

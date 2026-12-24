@@ -563,13 +563,8 @@ def _pin_pending_open_holdings(raw: pd.DataFrame) -> None:
     pc = pd.to_numeric(raw['prev_close'], errors='coerce').fillna(0)
     mask = raw['exchange'].astype(str).str.upper().isin(pending) & (pc > 0)
     # GAP-31: NSE pre-open live ltp != prev_close stays as a flagged estimate.
-    from backend.api.routes.positions_pending_open import (
-        _preopen_estimate_mask, _mark_price_estimated,
-    )
-    est = _preopen_estimate_mask(raw, mask, now)
-    if est.any():
-        _mark_price_estimated(raw, est)
-        mask = mask & ~est
+    from backend.api.routes.positions_pending_open import _split_preopen_estimates
+    mask = _split_preopen_estimates(raw, mask, now)
     if not mask.any():
         return
     sel = raw.index[mask]
@@ -682,44 +677,7 @@ async def _overlay_snapshot_for_closed_exchanges(rows: list) -> list:
     return out
 
 
-def _apply_pending_open_tag_holdings(rows: list) -> list:
-    """Final post-overlay pass (Item 1, 2026-10-22): re-tag any holding row
-    whose exchange segment has not genuinely opened yet as
-    ``price_source='pending_open'``, ``is_animating=False`` — mirrors
-    `positions.py:_apply_pending_open_tag`. Numeric fields were already
-    pinned upstream in `_pin_pending_open_holdings`.
-    """
-    if not rows:
-        return rows
-    import msgspec as _msc
-    from backend.api.helpers.snapshot_gate import is_segment_pending_open
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    now = timestamp_indian()
-    cache: dict = {}
-
-    def _pending(exch: str) -> bool:
-        e = (exch or "").upper()
-        if e not in cache:
-            cache[e] = is_segment_pending_open(e, now)
-        return cache[e]
-
-    out = []
-    for r in rows:
-        pc = getattr(r, "prev_close", 0.0) or 0.0
-        if pc > 0 and _pending(getattr(r, "exchange", "")):
-            if getattr(r, "price_estimated", False):
-                out.append(_msc.structs.replace(
-                    r, price_source="pending_open", is_animating=False,
-                    current_price=float(getattr(r, "last_price", 0.0) or pc),
-                ))
-                continue
-            out.append(_msc.structs.replace(
-                r, price_source="pending_open", is_animating=False,
-                current_price=float(pc),
-            ))
-        else:
-            out.append(r)
-    return out
+from backend.api.routes.positions_pending_open import _apply_pending_open_tag_holdings  # noqa: F401,E402
 
 
 def _is_full_outage(per_acct: list) -> bool:

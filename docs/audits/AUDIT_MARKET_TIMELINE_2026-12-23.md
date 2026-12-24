@@ -1329,7 +1329,7 @@ It is distinct from `price_source == "pending_open"`.
 
 - **GAP-31, fixed.** In the equity-segment pre-open window (09:00 until the session opens, on a day the segment
   trades) a live `last_price` that differs from `prev_close` is kept and flagged instead of pinned
-  (`_preopen_estimate_mask`, `snapshot_gate.is_segment_preopen_estimate_window`). No live ltp, no divergence, the
+  (`_preopen_estimate_mask`, `positions_pending_open.is_segment_preopen_estimate_window`). No live ltp, no divergence, the
   MCX 08:00-09:00 gap and holidays keep the pin. `prev_close` is untouched; Day P&L formulas are unchanged and now
   simply read the live price for flagged rows. The same raw-frame pins feed positions, holdings, firm-nav and the
   performance refresh, so all of them carry the flag/numbers. The source is the raw broker/ticker `last_price`

@@ -7,7 +7,6 @@ Litestar has native msgspec support — no adapter needed.
 from typing import Optional
 import msgspec
 
-
 # ---------------------------------------------------------------------------
 # Holdings
 # ---------------------------------------------------------------------------
@@ -59,11 +58,7 @@ class HoldingRow(msgspec.Struct):
     # Legacy value "snapshot" is still accepted by consumers — treat it as
     # equivalent to "snapshot_settled".
     price_source: str = "live"
-    # GAP-31/18/30 (operator 2026-12-24): True when the displayed price is a
-    # best-estimate or proxy, not a confirmed exchange price (NSE pre-open
-    # live ltp, expiry-frozen last snapshot, ...). Frontend renders "*".
-    # Additive; distinct from price_source=='pending_open'.
-    price_estimated: bool = False
+    price_estimated: bool = False  # best-estimate/proxy price; UI shows "*"
     # Unified-model alias for last_price. Populated alongside last_price
     # in the route overlay so consumers can migrate off the LTP-specific
     # name gradually. Zero here means "unset" (frontend falls back to
@@ -242,11 +237,7 @@ class PositionRow(msgspec.Struct):
     # Legacy value "snapshot" is still accepted by consumers — treat it as
     # equivalent to "snapshot_settled".
     price_source: str = "live"
-    # GAP-31/18/30 (operator 2026-12-24): True when the displayed price is a
-    # best-estimate or proxy, not a confirmed exchange price (NSE pre-open
-    # live ltp, expiry-frozen last snapshot, ...). Frontend renders "*".
-    # Additive; distinct from price_source=='pending_open'.
-    price_estimated: bool = False
+    price_estimated: bool = False  # best-estimate/proxy price; UI shows "*"
     # Unified-model alias for last_price. Populated alongside last_price
     # in the route overlay so consumers can migrate off the LTP-specific
     # name gradually. Zero here means "unset" (frontend falls back to
