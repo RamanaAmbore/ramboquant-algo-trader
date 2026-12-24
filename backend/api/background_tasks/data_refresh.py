@@ -6,6 +6,7 @@ from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import time as _time
 from backend.api.cache import peek as _cache_peek_chain
+from backend.api.persistence.instruments_warm_policy import warm_fresh as _instruments_warm_fresh
 from datetime import date, datetime, timedelta, time as dtime, timezone
 from backend.api.helpers import exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian
@@ -44,13 +45,12 @@ async def _task_instruments() -> None:
         except Exception as e:
             logger.error(f"Background: instruments warm failed: {e}")
 
-    # Delay startup warm by 120 s so _task_sparkline_warm's _qt_broker_token_map
-    # (which downloads all 6 exchanges sequentially) can complete and release its
-    # raw instrument lists before _fetch_instruments starts its own 5-exchange
-    # download.  Overlapping these two downloads causes a double-NFO-peak OOM
-    # (seen 2026-07-25 on expiry day with 300K+ NFO rows).
+    # 120 s delay: _task_sparkline_warm's _qt_broker_token_map download (6 exchanges)
+    # must finish first; overlapping the two downloads is a double-NFO-peak OOM
+    # (2026-07-25, expiry day, 300K+ NFO rows).
     await asyncio.sleep(120)
-    await _warm()
+    if not _instruments_warm_fresh(_store.get("instruments")):  # GAP-53
+        await _warm()
 
     while True:
         now = timestamp_indian()
