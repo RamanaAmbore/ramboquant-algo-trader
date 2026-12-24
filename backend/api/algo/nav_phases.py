@@ -295,6 +295,10 @@ async def _fetch_positions_from_snapshot(
         rows = snap.rows or []
         if not rows:
             return 0.0
+        from backend.api.algo.nav_write_policy import stale_baseline_error
+        _stale = stale_baseline_error("positions", getattr(snap, "as_of", "") or "")
+        if _stale:
+            errors.append(_stale)  # GAP-06: estimate, flagged, never blank
         df = pd.DataFrame([
             {
                 "account": str(getattr(r, "account", "") or ""),

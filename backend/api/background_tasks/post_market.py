@@ -842,7 +842,7 @@ async def _run_nav_compute_once(state: dict) -> None:
         # this started) is the day the snapshot is actually FOR. Pass it
         # through explicitly so the write always lands on the day the
         # retry/force logic above was reasoning about.
-        snap = await write_nav_snapshot(target_date=today, force=force_write)
+        snap = await write_nav_snapshot(target_date=today, force=force_write, kind="final")
         if snap.get("skipped_write"):
             # 2026-09-27 council audit: write_nav_snapshot() itself
             # decided the recompute is understated (no last-known-good

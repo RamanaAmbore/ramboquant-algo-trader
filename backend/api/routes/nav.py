@@ -41,6 +41,9 @@ from backend.api.auth_guard import jwt_guard
 from litestar import Request
 
 
+from backend.api.algo.nav_write_policy import is_estimated
+
+
 class NavRow(msgspec.Struct):
     as_of_date:        str
     nav:               float
@@ -49,6 +52,7 @@ class NavRow(msgspec.Struct):
     holdings_mtm:      float
     accounts_snapshot: list[str]
     note:              Optional[str]
+    price_estimated:   bool = False  # GAP-06/62: row rests on an estimate, UI shows "*"
 
 
 class NavListResponse(msgspec.Struct):
@@ -248,7 +252,7 @@ def _to_row(r: NavDaily) -> NavRow:
         positions_mtm=float(r.positions_mtm or 0.0),
         holdings_mtm=float(r.holdings_mtm or 0.0),
         accounts_snapshot=list(r.accounts_snapshot or []),
-        note=r.note,
+        note=r.note, price_estimated=is_estimated(r.note),
     )
 
 
@@ -644,34 +648,19 @@ class NavController(Controller):
 
     @post("/compute", guards=[cap_guard("trigger_nav_compute")])
     async def compute_now(self) -> NavComputeResponse:
-        """Operator-triggered NAV recompute. Re-aggregates funds +
-        positions + holdings for today's IST date and upserts into
-        `nav_daily`. Same code path the daily background task
-        (`_run_nav_compute_once`, fires at MCX's close-settled moment,
-        ≈23:45 IST) uses; idempotent so repeated triggers within the
-        day just overwrite the row.
-
-        Use cases:
-        - Mid-day check after a position close
-        - Backfill after a broker outage
-        - Operator wants to see current NAV before EOD
-
-        `written=False` in the response (2026-09-27 council audit) means
-        `write_nav_snapshot()` computed these figures but deliberately
-        did NOT persist them to `nav_daily` — at least one leg is
-        genuinely understated (no last-known-good available anywhere;
-        see `snap['errors']`), and writing an understated number would
-        be worse than not writing at all. The figures above are still
-        the live computed values for the operator's own inspection —
-        they are just not (yet) in `nav_daily`. Retrying later (after
-        the underlying broker issue clears) will write normally; this
-        endpoint does not force a write the way the scheduled
-        `_run_nav_compute_once`'s last-ditch-before-midnight call does.
+        """Operator-triggered NAV recompute for the current SESSION date, via the
+        same path as the scheduled run but as an INTERIM write: it never
+        overwrites a clean final row (`written=False`, GAP-61) and its row is
+        tagged so the scheduled run replaces it. `written=False` also means
+        an understated leg was not persisted (see `snap['errors']`); the
+        figures are still the live computed values, and this endpoint never
+        forces a write.
         """
         from backend.api.algo.nav import write_nav_snapshot
         from backend.shared.helpers.date_time_utils import timestamp_indian
-        snap = await write_nav_snapshot()
-        today = timestamp_indian().date().isoformat()
+        from backend.api.algo.expiry_freeze import session_date_of
+        today = session_date_of(timestamp_indian()).isoformat()
+        snap = await write_nav_snapshot(target_date=date.fromisoformat(today))
         return NavComputeResponse(
             as_of_date=today,
             nav=float(snap["nav"]),

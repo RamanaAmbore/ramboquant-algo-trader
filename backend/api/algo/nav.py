@@ -643,29 +643,17 @@ async def _fetch_holdings_from_snapshot(
     try:
         snap = await _holdings_snapshot()
         if snap is None:
-            # `_holdings_snapshot()` returns None for BOTH "no snapshot
-            # exists yet" (legitimately empty) AND "the DB query failed"
-            # (per its own docstring — `_query_holdings_snapshot_rows()`
-            # catches its own exceptions and returns None) — the two are
-            # conflated at the source, indistinguishable here. Flagged
-            # via `errors` for visibility, but deliberately NOT tagged
-            # `_UNDERSTATED_TAG`:
-            #   1. Tagging it would make write_nav_snapshot() skip EVERY
-            #      day for a genuinely zero-holdings firm/account
-            #      (harmless empty book), not just genuine failures —
-            #      the false-positive rate would be too high given the
-            #      two cases are conflated.
-            #   2. A DB that's actually down at the 23:45 IST write
-            #      moment will ALSO fail the write itself (`s.execute`
-            #      below raises), which DOES propagate as an exception
-            #      out of `write_nav_snapshot()` and hits the existing,
-            #      well-tested exception-based retry path in
-            #      `_run_nav_compute_once` (background.py pops the
-            #      `nav_done` latch on any exception already) — so a
-            #      real DB outage still self-heals via that path even
-            #      without tagging this specific read as understated.
+            # None means BOTH "no snapshot yet" and "DB query failed" (conflated
+            # at the source), so it is flagged via `errors` but NOT tagged
+            # `_UNDERSTATED_TAG`: that would skip every day for a genuinely
+            # zero-holdings firm. A real DB outage also fails the write itself
+            # and takes the exception-retry path in `_run_nav_compute_once`.
             errors.append("holdings_snapshot: no snapshot available")
             return 0.0
+        from backend.api.algo.nav_write_policy import stale_baseline_error
+        _stale = stale_baseline_error("holdings", getattr(snap, "as_of", "") or "")
+        if _stale:
+            errors.append(_stale)  # GAP-06: estimate, flagged, never blank
         total = 0.0
         for row in (snap.rows or []):
             cur = float(getattr(row, "cur_val", 0) or 0)
@@ -1331,10 +1319,12 @@ async def compute_firm_nav() -> dict:
 
 
 async def write_nav_snapshot(
-    target_date: Optional[date] = None, force: bool = False,
+    target_date: Optional[date] = None, force: bool = False, kind: str = "interim",
 ) -> dict:
     """Compute today's NAV and write it to `nav_daily` (upsert).
-    Returns the snapshot dict + the row id.
+    Returns the snapshot dict + the row id. `kind="final"` is the scheduled EOD
+    run only; any other writer is interim and never overwrites a clean final
+    row (see `nav_write_policy`, GAP-61/62).
 
     Idempotent — same `as_of_date` re-writes the existing row (e.g.
     operator triggers a recompute mid-day after an outage clears).
@@ -1413,6 +1403,10 @@ async def write_nav_snapshot(
     from backend.api.algo.expiry_freeze import session_date_of  # session date, not calendar (GAP-21)
     target = target_date or session_date_of(timestamp_indian())
 
+    from backend.api.algo.nav_write_policy import gate_write, is_interim, tag_note
+    _protected = await gate_write(target, kind)
+    if _protected is not None:
+        return {**snap, **_protected}
     note = tag_non_trading_note(target, ("errors: " + " | ".join(snap["errors"])[:500]) if snap["errors"] else None)  # GAP-32
 
     # 2026-12-21: non-trading day + understated -> carry last good row forward.
@@ -1429,31 +1423,31 @@ async def write_nav_snapshot(
         return {**snap, "skipped_write": True}
 
     if snap.get("understated") and force:
-        from sqlalchemy import select
+        from sqlalchemy import func, select
 
         async with async_session() as _chk:
             _existing_id = await _chk.scalar(
-                select(NavDaily.id).where(NavDaily.as_of_date == target)
+                select(func.coalesce(NavDaily.note, "")).where(NavDaily.as_of_date == target)
             )
-        if _existing_id is not None:
-            # A row for today already exists (an earlier clean cycle, or an
-            # interim snapshot) — never downgrade it with a later, worse
-            # understated number. Forcing only ever fills a genuine gap.
+        if _existing_id is not None and not is_interim(_existing_id):
+            # A non-interim row already exists - never downgrade it with a
+            # worse understated number. An INTERIM row never counts as the
+            # day's final NAV, so a forced write replaces it (GAP-62).
             logger.warning(
-                f"nav_daily: SKIPPED forced write for {target.isoformat()} — "
-                f"a row already exists for today; never downgrade an "
-                f"existing good/interim snapshot with an understated one: "
+                f"nav_daily: SKIPPED forced write for {target.isoformat()} - "
+                f"a row already exists; never downgrade it: "
                 f"{' | '.join(snap['understated'])[:400]}"
             )
             return {**snap, "skipped_write": True}
         logger.warning(
             f"nav_daily: FORCED write for {target.isoformat()} after the "
-            f"retry grace period despite understated legs — no row exists "
-            f"for today yet, so a degraded row beats a permanent gap: "
+            f"retry grace period despite understated legs "
+            f"(replacing interim: {_existing_id is not None}): "
             f"{' | '.join(snap['understated'])[:400]}"
         )
         note = (note or "") + " [FORCED after retry grace — value UNDERSTATED]"
 
+    note = tag_note(note, kind)
     async with async_session() as s:
         stmt = pg_insert(NavDaily).values(
             as_of_date=target,
