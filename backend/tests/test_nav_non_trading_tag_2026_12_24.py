@@ -39,6 +39,6 @@ async def test_clean_write_note(trading, expect_tag):
     with patch.object(nav_mod, "compute_firm_nav", new=AsyncMock(return_value=dict(CLEAN))), \
          patch("backend.api.algo.nav_phases._nav_target_is_trading_day", return_value=trading), \
          patch("backend.api.database.async_session", return_value=sess):
-        await nav_mod.write_nav_snapshot(target_date=SAT)
+        await nav_mod.write_nav_snapshot(target_date=SAT, kind="final")
     note = sess.execute.await_args.args[0].compile().params["note"]
     assert (note == NON_TRADING_TAG) if expect_tag else note is None
