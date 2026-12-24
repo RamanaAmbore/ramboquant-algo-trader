@@ -1156,4 +1156,3 @@ async def test_exchange_is_open_mcx_stays_open_past_old_static_close_in_winter()
     assert genuinely_closed is False, (
         "MCX must read CLOSED once the real 23:55 IST winter close has passed"
     )
-
