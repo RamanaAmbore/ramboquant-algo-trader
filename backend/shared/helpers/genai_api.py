@@ -156,25 +156,10 @@ def _generate_content(client, **kwargs):
 # an operator-actionable quota exhaustion (429 RESOURCE_EXHAUSTED) from a
 # transient failure when it gives up. Only the class is kept, never the raw
 # error text.
-_LAST_FAILURE: "dict[str, str | None]" = {"kind": None}
-
-
-def classify_genai_error(exc: BaseException) -> str:
-    """'quota_exhausted' | 'server_overloaded' | 'other'."""
-    code = getattr(exc, "code", None)
-    text = f"{type(exc).__name__} {exc}"
-    if code == 429 or "RESOURCE_EXHAUSTED" in text or "429" in text:
-        return "quota_exhausted"
-    if code in (500, 502, 503, 504) or "UNAVAILABLE" in text or "overloaded" in text.lower():
-        return "server_overloaded"
-    return "other"
-
-
-def last_genai_failure() -> "str | None":
-    """Class of the most recent Gemini failure, or None if the last call
-    succeeded (or none has failed since boot)."""
-    return _LAST_FAILURE["kind"]
-
+from backend.shared.helpers.genai_errors import (  # noqa: E402,F401
+    _FALLBACK_FAILURE, _LAST_FAILURE, classify_fallback_failure,
+    classify_genai_error, last_genai_failure, last_genai_fallback_failure,
+)
 
 _FALLBACK_ON = ("quota_exhausted", "server_overloaded")
 _DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
@@ -202,6 +187,7 @@ def _generate_with_fallback(client, *, prompt, system_msg):
     default, and sending only what every model accepts avoids a parameter
     rejection on the very path that exists to survive a failure."""
     primary = ramboq_config.get('genai_model', 'gemini-3.5-flash')
+    _FALLBACK_FAILURE["kind"] = None
     common = dict(
         system_instruction=system_msg,
         tools=[types.Tool(google_search=types.GoogleSearch())],
@@ -226,10 +212,19 @@ def _generate_with_fallback(client, *, prompt, system_msg):
             raise
         logger.warning(f"[GENAI] primary model {primary} {kind.replace('_', ' ')} "
                        f"- falling back to {fb}")
-    resp = _generate_content(
-        client, model=fb, contents=prompt,
-        config=types.GenerateContentConfig(**common),
-    )
+    try:
+        resp = _generate_content(
+            client, model=fb, contents=prompt,
+            config=types.GenerateContentConfig(**common),
+        )
+    except Exception as fe:
+        _FALLBACK_FAILURE["kind"] = classify_fallback_failure(fe)
+        try:
+            fe._primary_kind = kind
+        except Exception:  # exotic exception without a settable __dict__
+            pass
+        raise
+    _FALLBACK_FAILURE["kind"] = None
     logger.info(f"[GENAI] content produced by fallback model {fb}")
     return resp
 

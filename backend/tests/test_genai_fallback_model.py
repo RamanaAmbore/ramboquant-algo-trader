@@ -72,10 +72,12 @@ class TestFallback:
         assert out is None and gen.call_count == 2
         assert genai_api.last_genai_failure() == "quota_exhausted"
 
-    def test_fallback_other_error_not_quota(self, fn):
+    def test_fallback_other_error_keeps_primary_quota_class(self, fn):
+        # 2026-12-24 (#31): the primary's 429 is the day's real cause; the
+        # fallback's own failure must not hide it from the quota-block marker.
         out, _ = _run(fn, [_Err("429", 429), ValueError("bad")])
         assert out is None
-        assert genai_api.last_genai_failure() == "other"
+        assert genai_api.last_genai_failure() == "quota_exhausted"
 
     def test_empty_setting_disables_fallback(self, fn):
         out, gen = _run(fn, [_Err("429", 429)], fallback="")

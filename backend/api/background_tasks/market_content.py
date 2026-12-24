@@ -663,14 +663,7 @@ async def _daily_content_note_quota_failure() -> bool:
     return True
 
 
-_GENAI_CAUSE_TEXT = {
-    "quota_exhausted": (
-        "Gemini quota exhausted (429 RESOURCE_EXHAUSTED) - check the plan/billing "
-        "and rate limits at aistudio.google.com/rate-limit"
-    ),
-    "server_overloaded": "Gemini server overloaded/unavailable (5xx)",
-    "other": "Gemini call failed (see error log)",
-}
+from backend.shared.helpers.genai_errors import _FALLBACK_CAUSE_TEXT, _GENAI_CAUSE_TEXT  # noqa: E402
 
 
 async def _daily_content_last_success_dates() -> "tuple[date | None, date | None]":
@@ -698,7 +691,7 @@ async def _daily_content_last_success_dates() -> "tuple[date | None, date | None
 def _build_daily_content_giveup_message(
     market_done: bool, news_done: bool, outlook_done: bool, today: date,
     market_last: "date | None", outlook_last: "date | None", cause: "str | None",
-    market_digest: bool = False,
+    market_digest: bool = False, fallback_cause: "str | None" = None,
 ) -> "tuple[str, int | None]":
     """(message, consecutive_failed_days). Failed days = today minus the
     oldest last-success date among the failed generated components
@@ -722,6 +715,8 @@ def _build_daily_content_giveup_message(
         parts.append("A failed item has never been generated successfully.")
     if cause:
         parts.append(_GENAI_CAUSE_TEXT.get(cause, _GENAI_CAUSE_TEXT["other"]) + ".")
+    if cause and fallback_cause in _FALLBACK_CAUSE_TEXT:
+        parts.append(_FALLBACK_CAUSE_TEXT[fallback_cause] + ".")
     if not market_done and not outlook_done:
         parts.append("Outlook waits for market and news, so it was not attempted.")
     if market_digest:
@@ -749,7 +744,8 @@ async def _daily_content_giveup_alert(
     cause = genai_api.last_genai_failure()
     msg, days = _build_daily_content_giveup_message(
         market_done, news_done, outlook_done, today, market_last, outlook_last, cause,
-        market_digest=market_digest)
+        market_digest=market_digest,
+        fallback_cause=genai_api.last_genai_fallback_failure())
     try:
         await set_string(
             _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
@@ -836,6 +832,11 @@ async def _daily_content_refresh_cycle() -> None:
 async def _dc_market_step(quota_blocked: bool) -> tuple[bool, bool]:
     """Market step of one cycle pass -> (market_done, quota_blocked)."""
     market_done = not await _market_needs_refresh_today()
+    give_up_now = quota_blocked or timestamp_indian().hour >= 8
+    # A digest row dated today is not a finished AI report (#31): before the
+    # give-up point it must not suppress the AI attempts or the outlook.
+    if market_done and not give_up_now and await _dc_market_digest_only(True):
+        market_done = False
     if not market_done and not quota_blocked and not await claude_gate_active():
         market_done = await _perform_market_refresh_once()
         if not market_done:
