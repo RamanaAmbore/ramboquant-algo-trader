@@ -126,9 +126,11 @@ def nse_close_on(d) -> _t:
     NSE_CLOSE fallback. Used for 'prior-day close' model baselines (GAP-82)."""
     try:
         from backend.api.helpers.exchange_clock import _effective_gate_rows_for_date
-        closes = [r.close_time for r in _effective_gate_rows_for_date("NON-MCX", d) if r.close_time]
-        if closes:
-            return max(closes)
+        rows = _effective_gate_rows_for_date("NON-MCX", d)
     except Exception:
-        pass
-    return NSE_CLOSE
+        return NSE_CLOSE
+    # default rows: the 'regular' session only (not settlement / pre-open rows);
+    # a date-override row (special session) is already the whole day.
+    closes = [r.close_time for r in rows if r.close_time and r.open_time is not None
+              and (r.date is not None or r.session_name == "regular")]
+    return max(closes) if closes else NSE_CLOSE

@@ -16,11 +16,11 @@ def test_pure_checks():
 
 
 def test_check_reads_default_row_and_warns():
-    row = SimpleNamespace(date=None, close_time=time(23, 30), snapshot_time=None, source="operator")
+    row = SimpleNamespace(date=None, session_name="regular", close_time=time(23, 30), snapshot_time=None, source="operator")
     with patch("backend.api.helpers.exchange_clock._effective_gate_rows_for_date", return_value=[row]), \
          patch("backend.api.algo.derivatives.mcx_non_agri_close_time", return_value=time(23, 55)):
         assert "earlier than the resolved close" in a.check_mcx_schedule_row(date(2026, 12, 24))
-    ok = SimpleNamespace(date=None, close_time=time(23, 55), snapshot_time=None, source="system")
+    ok = SimpleNamespace(date=None, session_name="regular", close_time=time(23, 55), snapshot_time=None, source="system")
     with patch("backend.api.helpers.exchange_clock._effective_gate_rows_for_date", return_value=[ok]), \
          patch("backend.api.algo.derivatives.mcx_non_agri_close_time", return_value=time(23, 55)):
         assert a.check_mcx_schedule_row(date(2026, 12, 24)) is None

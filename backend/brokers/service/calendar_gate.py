@@ -442,7 +442,6 @@ async def _segment_open_now(seg_cfg: dict, now) -> bool:
     The decision itself is delegated to the shared pure ``is_market_open``,
     so evening-open-on-holiday and special-session precedence can never
     drift from the main API's gate."""
-    from datetime import time as dtime
     from backend.shared.helpers.date_time_utils import is_market_open
     from backend.brokers.broker_apis import (
         _read_market_holidays_async, _read_special_sessions_async,

@@ -10,7 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 
 
 def test_nse_close_on_uses_schedule_row_then_fallback():
-    early = SimpleNamespace(close_time=time(13, 0))
+    early = SimpleNamespace(date=date(2026, 11, 8), session_name="early", open_time=time(9, 15), close_time=time(13, 0))
     with patch("backend.api.helpers.exchange_clock._effective_gate_rows_for_date", return_value=[early]):
         assert mt.nse_close_on(date(2026, 11, 8)) == time(13, 0)
     with patch("backend.api.helpers.exchange_clock._effective_gate_rows_for_date", return_value=[]):

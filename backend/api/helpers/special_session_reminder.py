@@ -37,9 +37,11 @@ async def check_special_session_coverage(today: "date | None" = None) -> bool:
             rows = (await s.execute(select(MarketSpecialSession.date).where(
                 MarketSpecialSession.exchange == "NSE"))).scalars().all()
         if reminder_needed(today, list(rows)):
-            logger.warning(
-                "[SPECIAL-SESSION-REMINDER] no NSE special session (Diwali Muhurat) is recorded for %d; "
-                "add the row from the exchange circular (the 2026 seed is a dated constant)", today.year)
+            from backend.api.helpers.calendar_alert import emit_calendar_alert
+            emit_calendar_alert(
+                "special_session_missing", "Muhurat session not recorded",
+                f"no NSE special session (Diwali Muhurat) is recorded for {today.year}; add the row "
+                "from the exchange circular (the 2026 seed is a dated constant)", "Special sessions")
             return True
     except Exception as e:
         logger.debug("special-session coverage check skipped: %s", e)

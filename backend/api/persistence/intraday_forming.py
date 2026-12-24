@@ -32,13 +32,17 @@ def drop_forming_bars(bars: list, interval: str, now: "datetime | None" = None) 
     now = now or datetime.now(timezone.utc)
     out = []
     for b in bars:
-        try:
-            ts = datetime.fromisoformat(str(b["bar_ts"]).replace("Z", "+00:00"))
-            if ts.tzinfo is None:
-                ts = ts.replace(tzinfo=timezone.utc)
-            if ts + timedelta(minutes=step) > now:
-                continue
-        except Exception:
-            pass
+        if _still_forming(b, step, now):
+            continue
         out.append(b)
     return out
+
+
+def _still_forming(bar, step: int, now: datetime) -> bool:
+    try:
+        ts = datetime.fromisoformat(str(bar["bar_ts"]).replace("Z", "+00:00"))
+    except (KeyError, ValueError, TypeError):
+        return False                          # unparseable stamp: keep the bar
+    if ts.tzinfo is None:
+        ts = ts.replace(tzinfo=timezone.utc)
+    return ts + timedelta(minutes=step) > now

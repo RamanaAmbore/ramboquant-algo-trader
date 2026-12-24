@@ -45,14 +45,17 @@ def check_mcx_schedule_row(today=None) -> "str | None":
         )
         from backend.shared.helpers.date_time_utils import timestamp_indian
         today = today or timestamp_indian().date()
-        rows = [r for r in _effective_gate_rows_for_date("MCX", today) if r.date is None]
+        rows = [r for r in _effective_gate_rows_for_date("MCX", today)
+                if r.date is None and r.session_name == "regular"]
         if not rows:
             return None
         row = rows[0]
         problem = mcx_row_problem(row.close_time, _effective_snapshot_time(row),
                                   mcx_non_agri_close_time(today))
         if problem:
-            logger.warning("[MCX-SCHEDULE-ASSERT] %s (source=%s)", problem, getattr(row, "source", "?"))
+            from backend.api.helpers.calendar_alert import emit_calendar_alert
+            emit_calendar_alert("mcx_schedule_mismatch", "MCX schedule row mismatch",
+                                f"{problem} (source={getattr(row, 'source', '?')})", "MCX schedule")
         return problem
     except Exception as e:
         logger.debug("mcx schedule assert skipped: %s", e)

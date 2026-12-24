@@ -3,14 +3,15 @@
 Runs after each `<exch>:close_settled` snapshot. Two checks over the session's
 `daily_book` positions rows for the closing gate:
 
-1. Missing batch: an (account, exchange) pair that had positions rows in the
-   previous LOOKBACK_DAYS but has none for today's session.
+1. Missing batch: an account with snapshot rows (any kind) in the previous
+   LOOKBACK_DAYS but none at all for today's session. Per account, so a
+   flattened segment is not a finding.
 2. prev_close ~ ltp: most rows carry prev_close equal to ltp, so the next
    session's Day P&L would read ~0 (the prev_close pin or the close capture
    went wrong).
 
-Findings go through the existing alert-tagged CRITICAL record
-(`snapshot_failure_alert`); this module never routes channels. Pure
+Findings go through `calendar_alert` (an alert-tagged CRITICAL record); this
+module never routes channels. Pure
 evaluation is separated from the DB read so it is testable without a DB.
 """
 from __future__ import annotations
@@ -25,17 +26,20 @@ LOOKBACK_DAYS = 7
 FLAT_RATIO_MIN_ROWS = 5
 FLAT_RATIO_THRESHOLD = 0.8
 
-_TODAY_SQL = """
+_KINDS = "('positions', 'positions_empty', 'holdings', 'funds')"
+_FLAT_SQL = """
     SELECT account, exchange, COUNT(*) AS n,
            SUM(CASE WHEN ltp > 0 AND prev_close > 0
                      AND ABS(prev_close - ltp) <= ltp * 0.000001 THEN 1 ELSE 0 END) AS flat
     FROM daily_book WHERE kind = 'positions' AND date = :d
     GROUP BY account, exchange
 """
-_EXPECTED_SQL = """
-    SELECT DISTINCT account, exchange FROM daily_book
-    WHERE kind = 'positions' AND date >= :lo AND date < :d
-"""
+# Presence is per ACCOUNT over every snapshot kind (positions, the confirmed-empty
+# marker, holdings, funds): an account that simply flattened a segment has no
+# positions rows there, which is not a missing batch.
+_PRESENT_SQL = f"SELECT DISTINCT account FROM daily_book WHERE kind IN {_KINDS} AND date = :d"
+_EXPECTED_SQL = (f"SELECT DISTINCT account FROM daily_book WHERE kind IN {_KINDS} "
+                 "AND date >= :lo AND date < :d")
 
 
 def _gate(exchange) -> str:
@@ -43,18 +47,14 @@ def _gate(exchange) -> str:
     return "MCX" if is_commodity_exchange(exchange) else "NON-MCX"
 
 
-def evaluate(gate: str, today_rows, expected_pairs) -> list[str]:
-    """Findings (masking is applied by the alert emitter) for one gate.
-
-    today_rows: iterable of (account, exchange, n, flat); expected_pairs:
-    iterable of (account, exchange) seen in the lookback window."""
+def evaluate(gate: str, flat_rows, present_accounts, expected_accounts) -> list[str]:
+    """Findings for one gate. flat_rows: (account, exchange, n, flat) of today's
+    positions rows; present/expected: iterables of account ids."""
     findings: list[str] = []
-    present = {a for a, e, n, f in today_rows if _gate(e) == gate}
-    expected = {a for a, e in expected_pairs if _gate(e) == gate}
-    for acct in sorted(expected - present):
-        findings.append(f"no positions batch for account {acct} ({gate}) in today's session")
-    n_tot = sum(int(n) for a, e, n, f in today_rows if _gate(e) == gate)
-    flat = sum(int(f or 0) for a, e, n, f in today_rows if _gate(e) == gate)
+    for acct in sorted(set(expected_accounts) - set(present_accounts)):
+        findings.append(f"no snapshot rows at all for account {acct} in today's session")
+    n_tot = sum(int(n) for a, e, n, f in flat_rows if _gate(e) == gate)
+    flat = sum(int(f or 0) for a, e, n, f in flat_rows if _gate(e) == gate)
     if n_tot >= FLAT_RATIO_MIN_ROWS and flat / n_tot >= FLAT_RATIO_THRESHOLD:
         findings.append(f"{flat}/{n_tot} {gate} position rows have prev_close == ltp (Day P&L would read ~0)")
     return findings
@@ -64,10 +64,11 @@ async def _load(session_date: date):
     from sqlalchemy import text
     from backend.api.database import async_session
     async with async_session() as s:
-        today = (await s.execute(text(_TODAY_SQL), {"d": session_date})).fetchall()
+        flat = (await s.execute(text(_FLAT_SQL), {"d": session_date})).fetchall()
+        present = (await s.execute(text(_PRESENT_SQL), {"d": session_date})).fetchall()
         exp = (await s.execute(text(_EXPECTED_SQL), {
             "d": session_date, "lo": session_date - timedelta(days=LOOKBACK_DAYS)})).fetchall()
-    return [tuple(r) for r in today], [tuple(r) for r in exp]
+    return [tuple(r) for r in flat], [r[0] for r in present], [r[0] for r in exp]
 
 
 async def check_close_snapshot(exchange: str, event_type: str = "close_settled") -> list[str]:
@@ -80,11 +81,12 @@ async def check_close_snapshot(exchange: str, event_type: str = "close_settled")
         from backend.shared.helpers.date_time_utils import timestamp_indian
         sd = session_date_of(timestamp_indian())
         gate = gate_of_exchange(exchange)
-        today, expected = await _load(sd)
-        findings = evaluate(gate, today, expected)
+        flat, present, expected = await _load(sd)
+        findings = evaluate(gate, flat, present, expected)
         if findings:
-            from backend.api.algo.snapshot_failure_alert import emit_snapshot_failure_alert
-            emit_snapshot_failure_alert(f"{exchange}:health", findings, final=True)
+            from backend.api.helpers.calendar_alert import emit_calendar_alert
+            emit_calendar_alert("close_snapshot_health", "Close snapshot health",
+                                findings, f"Close snapshot ({exchange})")
         return findings
     except Exception as e:
         logger.warning(f"snapshot_health[{exchange}:{event_type}] check failed: {e}")
