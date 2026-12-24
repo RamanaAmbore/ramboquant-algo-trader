@@ -83,7 +83,7 @@ def _always_valid(_payload) -> bool:
     return True
 
 
-async def fetch_from_prod(path: str, response_type, is_valid=_always_valid):
+async def fetch_from_prod(path: str, response_type, is_valid=_always_valid, persist: "str | None" = None):
     """One network attempt: GET `path` from prod over loopback, decode as
     `response_type` (a msgspec.Struct matching the prod route's own
     response schema — the shape is unchanged by proxying, so this is a
@@ -147,4 +147,7 @@ async def fetch_from_prod(path: str, response_type, is_valid=_always_valid):
         return _degrade("prod returned a degraded/empty payload (200 masking a failure)")
 
     _last_good[path] = (now, raw)
+    if persist:  # 'market' | 'outlook': also keep dev's own DB row current (#48 c)
+        from backend.api.helpers.dev_content_persist import persist_proxied
+        await persist_proxied(persist, payload)
     return msgspec.structs.replace(payload, stale=False, source="live")

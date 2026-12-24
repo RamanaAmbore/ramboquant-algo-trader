@@ -184,7 +184,7 @@ async def _dev_market_content() -> MarketResponse:
 
     try:
         return await fetch_from_prod(
-            "/api/market", MarketResponse,
+            "/api/market", MarketResponse, persist="market",
             is_valid=lambda m: bool(m.content) and m.content != _UNAVAILABLE,
         )
     except ProdProxyUnavailable:
@@ -275,7 +275,7 @@ async def _dev_outlook_content() -> MarketOutlookResponse:
 
     try:
         return await fetch_from_prod(
-            "/api/market/outlook", MarketOutlookResponse,
+            "/api/market/outlook", MarketOutlookResponse, persist="outlook",
             is_valid=lambda m: bool(m.content) and m.content != _OUTLOOK_UNAVAILABLE,
         )
     except ProdProxyUnavailable:

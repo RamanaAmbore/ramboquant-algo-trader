@@ -178,3 +178,27 @@ called right after the id=1 commit in `_save_market_row` (covers AI and digest p
 - **Gating settings** (`/admin/settings`, bucket genai): `market.claude_primary_enabled` (default false, so nothing changes until flipped) and `market.claude_wait_until_ist` (default `06:45`, malformed -> default, clamped to 07:59). While enabled, before the deadline and with no 'claude' row today, `_dc_market_step` skips the Gemini attempt (no quota note, no digest) and `gate_sleep()` replaces the 30-minute sleep with a 60-second DB-only poll that returns early when the row appears or the deadline passes (never longer than 30 minutes; cancellation propagates). The news step and outlook run each pass as before. After the deadline the existing chain (fallback model, backup provider, digest) runs unchanged.
 - **Chat allow-list.** `publish_market_report` is in `lab_chat.DENIED_TOOLS`; only `get_market_inputs` is offered to the in-app research chat. No confirm-token step: an unattended agent cannot satisfy one; the admin guard and validation are the gate.
 - **Invariants.** A Claude publish never overwrites a same-day 'claude' row without `replace=true` (409). Gemini only runs after the wait deadline (or when the flag is off / Gemini quota is already blocked for the day). The outlook stays Gemini-only (it contains portfolio impact). Neither the MCP tools nor the routes carry portfolio, holdings, positions or account text. Tests: `test_claude_market_publish_2026_12_21.py`. Operator/agent guide: `docs/guides/CLAUDE_MARKET_AGENT.md`.
+
+## 2026-12-24 — backup covers the outlook, startup catch-up at any hour, dev persists prod's copy (#48)
+
+Amends the 2026-12-16 section ("the OUTLOOK deliberately does not use the backup" no longer holds).
+- **Backup for the outlook.** `genai_api.get_market_outlook(..., backup_context)` hops to the same single backup config
+  (one base_url / model / key) after Gemini primary + flash-lite fail, on the same exception path as the market update, with the
+  same failure-class handling (Gemini's class stays recorded unless some provider produced content). Builder:
+  `genai_backup_outlook.build_backup_outlook_prompt(now, data_context, headlines)`, no portfolio and no market-report parameter
+  (the stored report can carry a "Portfolio Highlights" section, so it is never forwarded). It drops the "Portfolio Impact" item and the
+  `market_report` / `portfolio` blocks, swaps the disclaimer to "backup model ... from exchange data and news headlines", and fails closed
+  (`ValueError`, hop skipped) if the system/user template still matches the forbidden-word guard. Data (verified index block via
+  `_market_backup_context()`, public headlines) is appended after the guard. A backup outlook therefore has no portfolio-impact section.
+- **Startup catch-up.** `_task_market` outside 05:30-08:00 IST calls `market_startup_catchup.spawn_startup_catchup()`: prod only, single
+  flight on `_DAILY_CONTENT_TASK`, skipped on a quota-blocked IST day and while the Claude gate is active. It acts when today has no AI
+  (non-digest) market row or no outlook row, so a digest-only day retries the AI on restart. One market attempt, news, one outlook attempt,
+  no loop. Digest and the give-up alert happen only at the give-up point (>= 08:00 IST, or quota after 05:30); the alert stays
+  marker-deduped to once per IST day. The in-window path and the scheduled cycle are unchanged.
+- **Dev persists prod's copy.** `fetch_from_prod(..., persist='market'|'outlook')` writes each successful loopback payload into dev's own
+  `market_report` / `market_outlook` row via `dev_content_persist.persist_proxied` (loopback HTTP only, never on prod, never raises).
+  Keyed by `cycle_date`: a newer row is never overwritten, an identical copy is a no-op, a prod digest never replaces an AI copy of the
+  same cycle. Frozen (`snapshot-fallback`) copies are not re-persisted.
+- Invariants unchanged: the backup never receives portfolio/account text; digest only at the give-up point and never over a same-day AI
+  report; quota block honoured; prod is the sole generator.
+  Tests: `test_backup_outlook_2026_12_24.py`, `test_market_startup_catchup_2026_12_24.py`, `test_dev_content_persist_2026_12_24.py`.
