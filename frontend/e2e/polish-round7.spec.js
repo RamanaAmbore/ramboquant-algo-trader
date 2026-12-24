@@ -47,24 +47,20 @@ test.describe('Polish Round 7 — controls, timestamps, activity, chase, tables,
     expect(dx, 'Download must sit left of Fullscreen').toBeLessThan(fx);
   });
 
-  // Test 2: AlgoTimestamp format by viewport.
-  test('Test 2: AlgoTimestamp — wide shows "current | refresh", narrow shows one stamp', async ({ page }) => {
+  // Test 2: AlgoTimestamp is one plain stamp at every width (#50: the last-refreshed half was removed).
+  test('Test 2: AlgoTimestamp — one stamp, no "current | refresh" pair, at any width', async ({ page }) => {
     await mockPulseEnv(page, { marketOpen: true });
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const stamp = page.locator('.ats-root').first();
     await expect(stamp).toBeVisible({ timeout: 20_000 });
     const width = page.viewportSize()?.width ?? 0;
     if (width >= 900) {
-      // The refresh half appears only after a completed refresh cycle (RefreshButton
-      // stamps lastRefreshAt on loading true->false while a segment is open).
+      // A completed refresh used to add the second half after a "|"; it must not any more.
       await page.getByRole('button', { name: /^Refresh / }).first().click();
-      await expect.poll(async () => (await stamp.textContent()) || '',
-        { message: 'wide stamp must show both times separated by |' }).toMatch(/\|/);
-    } else {
-      // innerText = rendered text: the other half is CSS-hidden (grid overlap) once a refresh has completed.
-      const text = (await stamp.innerText()) || '';
-      expect(text, `narrow stamp must show one time at a time, got: ${text}`).not.toMatch(/\|/);
     }
+    await page.waitForTimeout(400);
+    const text = (await stamp.innerText()) || '';
+    expect(text, `stamp must be a single time, got: ${text}`).not.toMatch(/\|/);
   });
 
   // Test 3: Activity Download presence per tab.
