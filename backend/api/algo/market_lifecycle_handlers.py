@@ -74,6 +74,9 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
         # pass market_open=False so the orphan prune never runs.
         replay = market_lifecycle.is_replay_close(exchange)
         result = await snapshot_daily_book(settled=settled, market_open=not replay)
+        if result.get("errors"):  # GAP-03: never report a failed capture as success
+            from backend.api.algo.snapshot_failure_alert import report_failure
+            report_failure(f"{exchange}:{event_type}", result["errors"])
         logger.info(
             f"market_lifecycle[{exchange}:{event_type}] daily_book snapshot "
             f"settled={settled} — "
@@ -88,6 +91,8 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
             f"market_lifecycle[{exchange}:{event_type}] "
             f"snapshot_daily_book failed: {e}"
         )
+        from backend.api.algo.snapshot_failure_alert import report_failure
+        report_failure(f"{exchange}:{event_type}", [str(e)])  # GAP-03
 
     # Sparkline snapshot — persist per-symbol closing-bar series for
     # frontend cell renderer's non-animating path. Idempotent.

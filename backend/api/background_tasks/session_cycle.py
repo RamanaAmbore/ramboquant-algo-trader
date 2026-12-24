@@ -108,13 +108,11 @@ async def _snapshot_fire(label: str, *, market_open: bool = True) -> bool:
     Returns whether the caller should mark its daily dedup sentinel as
     "fired" (see ``_snapshot_fired_today``):
 
-    - A raised exception (e.g. DB unreachable) always returns ``True`` —
-      catches and logs it so the sentinel still gets marked, same as
-      before this function returned a value at all. A systemic failure
-      like this is unlikely to self-heal within the same ~1-2 minute
-      snapshot_time window, so retrying it every 30s would just repeat
-      the same failure noisily with no benefit (the original "no retry
-      storm" rationale this function's docstring used to carry).
+    - A raised exception (e.g. DB unreachable) is treated like a per-account
+      error since GAP-03 (#25): alert-tagged log, retry on the next tick,
+      bounded to ``snapshot_failure_alert.MAX_ATTEMPTS`` per label per day
+      so a systemic failure cannot storm; the last attempt returns ``True``
+      (stop retrying) with a "giving up" alert.
     - A clean run (``result["errors"]`` empty) returns ``True`` — the
       normal case.
     - A run with per-account errors (``result["errors"]`` non-empty, but
@@ -141,6 +139,7 @@ async def _snapshot_fire(label: str, *, market_open: bool = True) -> bool:
     every other unscoped error in this codebase.
     """
     from backend.api.algo.daily_snapshot import snapshot_daily_book
+    from backend.api.algo import snapshot_failure_alert as _sfa
 
     try:
         result = await snapshot_daily_book(market_open=market_open)
@@ -151,7 +150,7 @@ async def _snapshot_fire(label: str, *, market_open: bool = True) -> bool:
                 f"h={result['holdings_rows']} p={result['positions_rows']} "
                 f"t={result['trades_rows']} errors={result['errors']}"
             )
-            return False
+            return not _sfa.report_failure(label, result["errors"])  # GAP-03
         logger.info(
             f"Background: daily snapshot [{label}] — "
             f"accounts={result['accounts']} "
@@ -161,7 +160,8 @@ async def _snapshot_fire(label: str, *, market_open: bool = True) -> bool:
         return True
     except Exception as e:
         logger.error(f"Background: daily snapshot [{label}] failed: {e}")
-        return True
+        # GAP-03: a raised failure retries (bounded) instead of marking the day done.
+        return not _sfa.report_failure(label, [str(e)])
 
 
 async def _snapshot_unsub_nonmcx() -> None:

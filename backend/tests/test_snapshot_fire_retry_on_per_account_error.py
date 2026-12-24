@@ -96,17 +96,18 @@ class TestSnapshotFireReturnValue:
 
     @pytest.mark.asyncio
     async def test_raised_exception_returns_true_preserving_anti_storm(self):
-        """A systemic failure (snapshot_daily_book itself raises) still
-        marks the sentinel — unlike the per-account case, retrying this
-        every 30s is unlikely to help and was the original "no retry
-        storm" design intent."""
+        """A raised failure retries (GAP-03, #25) but stays bounded: the
+        anti-storm intent survives as MAX_ATTEMPTS, after which it stops."""
+        from backend.api.algo import snapshot_failure_alert as sfa
+        sfa._attempts.clear()
         with patch(
             "backend.api.algo.daily_snapshot.snapshot_daily_book",
             new=AsyncMock(side_effect=RuntimeError("DB unreachable")),
         ), patch("backend.api.background.logger") as mock_logger:
-            result = await bg._snapshot_fire("mcx")
+            results = [await bg._snapshot_fire("mcx") for _ in range(sfa.MAX_ATTEMPTS)]
 
-        assert result is True
+        assert results[0] is False
+        assert results[-1] is True
         mock_logger.error.assert_called()
 
 

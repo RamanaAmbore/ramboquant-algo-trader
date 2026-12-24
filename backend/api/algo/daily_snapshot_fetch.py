@@ -12,7 +12,8 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger("backend.api.algo.daily_snapshot")
 
 
-def _safe_fetch(label: str, fn: _Callable[..., _Any], *args: _Any, default: _Any = None) -> _Any:
+def _safe_fetch(label: str, fn: _Callable[..., _Any], *args: _Any, default: _Any = None,
+                errors: "list | None" = None) -> _Any:
     """Call *fn* with *args*, log a warning and return *default* on any exception.
 
     Used for per-kind broker fetches in ``_fetch_account_data`` where a failure
@@ -23,6 +24,8 @@ def _safe_fetch(label: str, fn: _Callable[..., _Any], *args: _Any, default: _Any
         return fn(*args)
     except Exception as e:
         logger.warning("Snapshot %s fetch failed: %s", label, e)
+        if errors is not None:
+            errors.append(f"{label} fetch failed: {e}")  # GAP-03
         return default if default is not None else []
 
 def _backfill_build_df(rows: list[dict], qty_col: str):
@@ -195,9 +198,13 @@ def _fetch_account_data(broker, account: str, target_date: date) -> dict:
         # coerced/defaulted empty must never be treated the same as a
         # broker-confirmed real empty).
         "positions_confirmed": False,
+        # GAP-03: holdings/positions fetch failures, surfaced to the caller
+        # (a swallowed failure must not look like a clean empty account).
+        "fetch_errors": [],
     }
 
-    out["holdings"] = _safe_fetch(f"[{account}] holdings", broker.holdings) or []
+    out["holdings"] = _safe_fetch(f"[{account}] holdings", broker.holdings,
+                                  errors=out["fetch_errors"]) or []
 
     try:
         raw_pos = broker.positions()
@@ -222,6 +229,7 @@ def _fetch_account_data(broker, account: str, target_date: date) -> dict:
             out["positions"] = list(raw_pos_dict.get("net") or [])
     except Exception as e:
         logger.warning(f"Snapshot [{account}] positions fetch failed: {e}")
+        out["fetch_errors"].append(f"[{account}] positions fetch failed: {e}")
 
     # Market-data backfill — critical for Groww + Dhan where holdings /
     # positions rows ship with `last_price=0` + `close_price=0` when

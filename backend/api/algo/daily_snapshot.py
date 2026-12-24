@@ -904,6 +904,7 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
                 _local_executor, _fetch_account_data, broker, account, target_date
             )
 
+            errors.extend(raw.get("fetch_errors") or [])  # GAP-03
             h_rows = _holdings_rows(account,  target_date, raw["holdings"],       now_ist, settled=settled, market_open=market_open)
             p_rows = _positions_rows(account, target_date, raw["positions"] or [], now_ist, settled=settled, market_open=market_open)
             t_rows = _trades_rows(account,    target_date, raw["trades"])
@@ -913,10 +914,8 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
                 processed.append(account)
                 continue
 
-            _n_h = await _upsert_rows(h_rows)
-            _n_p = await _upsert_rows(p_rows)
-            _n_t = await _upsert_rows(t_rows)
-            _n_f = await _upsert_rows(f_rows)
+            _n_h, _n_p = await _upsert_rows(h_rows), await _upsert_rows(p_rows)
+            _n_t, _n_f = await _upsert_rows(t_rows), await _upsert_rows(f_rows)
             totals["holdings_rows"]  += _n_h
             totals["positions_rows"] += _n_p
             totals["trades_rows"]    += _n_t
