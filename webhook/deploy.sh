@@ -250,6 +250,21 @@ PYEOF
   if echo "$CHANGED" | grep -qE '^(backend/|webhook/notify_|etc/systemd/)'; then
       BACKEND_TOUCHED=true
   fi
+  # GAP-16: restarting in market hours can lose the close summary / NAV window and
+  # (conn restart) force a fresh Kite login. Always WARN; defer only when
+  # DEPLOY_DEFER_IN_MARKET_HOURS=1 (default off: a deferred restart leaves new code
+  # on disk under the running old process). Guard fails open.
+  if [ "$BACKEND_TOUCHED" = "true" ] && [ -x "$APP_ROOT/venv/bin/python" ]; then
+      "$APP_ROOT/venv/bin/python" "$APP_ROOT/scripts/deploy_market_guard.py" && GUARD_RC=0 || GUARD_RC=$?
+      if [ "$GUARD_RC" = "10" ]; then
+          echo "[$TS] WARNING: backend deploy while a market segment is open"
+          if [ "${DEPLOY_DEFER_IN_MARKET_HOURS:-0}" = "1" ]; then
+              echo "[$TS] DEFERRED: restart skipped (DEPLOY_DEFER_IN_MARKET_HOURS=1); run a deploy after close"
+              touch "$APP_ROOT/.log/deploy_pending_restart" 2>/dev/null || true
+              BACKEND_TOUCHED=false
+          fi
+      fi
+  fi
   DEPLOY_TYPE=$([ "$BACKEND_TOUCHED" = "true" ] && echo "full" || echo "fe-only")
   echo "[$TS] Deploy type: $DEPLOY_TYPE"
 
