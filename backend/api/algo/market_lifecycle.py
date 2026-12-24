@@ -314,7 +314,9 @@ class MarketLifecycle:
                                 f"market_lifecycle: skipping {exch_lower}:close_settled "
                                 "— exchange has reopened (evening session on holiday?)"
                             )
-                            self._settled_fired[exch_lower] = True
+                            # Not marked fired (GAP-49): the reopened session's own
+                            # close restarts the settle cycle, and a one-probe flicker
+                            # must not suppress this close's settle for good.
                         else:
                             self._settled_fired[exch_lower] = True
                             event_key = f"{exch_lower}:close_settled"
