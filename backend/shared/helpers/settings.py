@@ -605,7 +605,7 @@ SEEDS: list[tuple] = [
     # tasks always run. Seeded False; operator can also flip it manually
     # from /admin/settings if they want to keep dev active continuously
     # (e.g. for an integration test loop).
-    ("execution",   "execution.dev_active",      "bool",   "false",
+    ("execution",   "execution.dev_active",      "bool",   False,
      "Engine kill-switch on non-main branches. When OFF (default), dev "
      "background tasks + KiteTicker stay idle so dev never hammers broker "
      "APIs. Picking PAPER/SIM/REPLAY from the navbar flips this ON; "
