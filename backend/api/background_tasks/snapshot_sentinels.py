@@ -28,11 +28,12 @@ def nse_eod_close_boundary_ist(sess_date: date) -> Optional[datetime]:
     from backend.api.helpers import exchange_clock
     from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
     try:
-        for row in exchange_clock._effective_gate_rows_for_date("NON-MCX", sess_date):
-            if row.close_time is not None:
-                return datetime.combine(sess_date, row.close_time, tzinfo=INDIAN_TIMEZONE)
-    except Exception:
-        pass
+        rows = exchange_clock._effective_gate_rows_for_date("NON-MCX", sess_date)
+    except Exception:  # cold schedule cache: caller keeps the broad condition
+        return None
+    for row in rows:
+        if row.close_time is not None:
+            return datetime.combine(sess_date, row.close_time, tzinfo=INDIAN_TIMEZONE)
     return None
 
 

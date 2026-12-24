@@ -17,8 +17,11 @@ from __future__ import annotations
 from datetime import date, datetime, time as dtime, timedelta
 from typing import Callable, Optional
 
-SESSION_ROLLOVER = dtime(8, 0)
-FALLBACK_TARGET = dtime(16, 0)
+from backend.shared.helpers import market_times as _mt
+
+SESSION_ROLLOVER = _mt.SESSION_RESET
+# Last resort when no gate resolves: equity close + 30 min (16:00 on a normal day).
+FALLBACK_OFFSET = timedelta(minutes=30)
 
 
 def session_date(now_date: date, now_time: dtime) -> date:
@@ -42,7 +45,7 @@ def target_datetime(sess: date, mcx_rows: list, non_mcx_rows: list) -> datetime:
         t = _row_target(sess, rows[0]) if rows else None
         if t is not None:
             return t
-    return datetime.combine(sess, FALLBACK_TARGET)
+    return datetime.combine(sess, _mt.NSE_CLOSE) + FALLBACK_OFFSET
 
 
 def rows_for_session(gate: str, sess: date, today: date) -> list:
