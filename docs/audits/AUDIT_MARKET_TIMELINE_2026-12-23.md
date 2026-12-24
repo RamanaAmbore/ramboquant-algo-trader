@@ -1342,3 +1342,16 @@ It is distinct from `price_source == "pending_open"`.
 - **GAP-30, fixed (flag only).** Rows the closed-hours snapshot serves under `expiry_freeze` status `frozen` carry
   `price_estimated=True` (`_tag_expiry_frozen_estimates`); no exchange final-settlement price is fetched.
 
+
+### Sprint 3 of #25, group Calendar (2026-12-24)
+
+Committed on `workshop`, not pushed. Detail: `docs/reference/market-hours-calendar.md` "Calendar sprint".
+
+- **GAP-14, fixed** for the NON-MCX gate (feed holidays overlay the schedule; date overrides still win). MCX not overlaid (evening session); open question: whether an MCX full-holiday list should close the MCX gate.
+- **GAP-17, fixed** in the lifecycle (`cds` close 17:00, settle 17:15) and in `is_exchange_open`. Open: direct-ticker-mode 15:31 unsubscribe still includes CDS/BCD (no-op in conn-service mode).
+- **GAP-26, fixed** (5-minute expiry plus `invalidate?store=special_sessions`); no CRUD route added. conn_service's own cache is unchanged.
+- **GAP-27, fixed** (Tier 1 mirror keeps manual rows; invalidate clears Tier 2).
+- **GAP-29, partial.** BCD/NCO now answer from their own session config; no `exchange_schedule` gate rows or migration added (prod-data decision: a CURRENCY gate row for CDS/BCD and NCO in the MCX gate).
+- **GAP-32, open question.** The strategy snapshot is gated (GAP-13). NAV still writes on non-trading days by design (the 2026-12-21 carry-forward policy depends on weekend rows); operator rule needed on whether weekend/holiday NAV rows should exist.
+- **GAP-36, fixed.** **GAP-52, fixed.** **GAP-54, fixed** (docstring). **GAP-67, fixed.** **GAP-73, fixed** (skip while cold; no estimate applies, no row is written).
+- **GAP-77, already resolved** by the GAP-02 removal; pinned by a test.
