@@ -394,9 +394,11 @@ export function listUnderlyingsByType(type, prefix = '', limit = 20) {
   return out;
 }
 
-/** Look up a single tradingsymbol (exact match, case-insensitive). */
+/** Look up a single tradingsymbol (exact match, case-insensitive).
+ *  A blank symbol is "not found": the scoped header chip is deliberately
+ *  null for a chain expiry whose underlying future is not the front month. */
 export function getInstrument(tradingsymbol) {
-  if (!_byTradingsymbol) return null;
+  if (!_byTradingsymbol || !tradingsymbol) return null;
   return _byTradingsymbol.get(tradingsymbol.toUpperCase()) || null;
 }
 

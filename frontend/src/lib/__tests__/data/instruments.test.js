@@ -150,3 +150,15 @@ describe('_buildIndexes — exchange-collision dedup (first-write-wins)', () => 
     expect(getInstrument('goldm26dec125000ce')?.ls).toBe(10);
   });
 });
+
+describe('getInstrument — blank symbol', () => {
+  beforeEach(() => { _buildIndexes([mkInst({ s: 'GOLDM27JANFUT', e: 'MCX' })]); });
+
+  it.each([null, undefined, ''])('returns null for %s instead of throwing', (sym) => {
+    expect(getInstrument(sym)).toBeNull();
+  });
+
+  it('still finds a real symbol, case-insensitively', () => {
+    expect(getInstrument('goldm27janfut')?.s).toBe('GOLDM27JANFUT');
+  });
+});
