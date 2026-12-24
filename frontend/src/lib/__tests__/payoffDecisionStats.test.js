@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow,
+  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow, shiftDecisionByOffset,
 } from '$lib/payoff/payoffDecisionStats.js';
 
 const fmt = (n) => `₹${n}`;
@@ -124,5 +124,30 @@ describe('maxPlRow', () => {
     expect(maxPlRow({ maxProfit: null, maxLoss: -1 }, fmt)).toBeNull();
     expect(maxPlRow(null, fmt)).toBeNull();
     expect(maxPlRow({ maxProfit: NaN }, fmt)).toBeNull();
+  });
+});
+
+describe('shiftDecisionByOffset (issue #53)', () => {
+  const d = { maxProfit: 8000, maxLoss: -3000, pop: 0.62, ev: 450 };
+  it('shifts finite maxProfit/maxLoss/ev by the expiry offset, pop untouched', () => {
+    expect(shiftDecisionByOffset(d, 600)).toEqual({ maxProfit: 8600, maxLoss: -2400, pop: 0.62, ev: 1050 });
+    expect(shiftDecisionByOffset(d, -1000)).toEqual({ maxProfit: 7000, maxLoss: -4000, pop: 0.62, ev: -550 });
+  });
+  it('is identity for 0 / null / non-finite offset', () => {
+    expect(shiftDecisionByOffset(d, 0)).toBe(d);
+    expect(shiftDecisionByOffset(d, null)).toBe(d);
+    expect(shiftDecisionByOffset(d, NaN)).toBe(d);
+  });
+  it('keeps null / unbounded sides as they are', () => {
+    const r = shiftDecisionByOffset({ maxProfit: null, maxLoss: -Infinity, pop: null, ev: undefined }, 500);
+    expect(r.maxProfit).toBeNull();
+    expect(r.maxLoss).toBe(-Infinity);
+    expect(r.ev).toBeUndefined();
+  });
+  it('null decision passes through; capture levels and Max P&L row follow the shift', () => {
+    expect(shiftDecisionByOffset(null, 5)).toBeNull();
+    const s = shiftDecisionByOffset(d, 600);
+    expect(captureLevels({ maxProfit: s.maxProfit, ev: s.ev })[0].value).toBeCloseTo(4300, 6);
+    expect(maxPlRow(s, fmt).value).toBe('+₹8600');
   });
 });

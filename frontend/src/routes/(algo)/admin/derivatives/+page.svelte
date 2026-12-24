@@ -87,6 +87,7 @@
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
+  import { shiftDecisionByOffset } from '$lib/payoff/payoffDecisionStats.js';
   import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
   import ChartModal from '$lib/ChartModal.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -5609,6 +5610,26 @@
     return moneyCompact(v, { bare: true });
   }
 
+  /** Payoff-chart decision figures (Max P&L / max loss / EV / POP / Capture
+   *  levels). The plotted expiry curve is shifted by `_expiryPnlOffset`
+   *  (OptionsPayoff `adjustedPayoff`), so these shift with it (#53); POP is
+   *  recomputed on the shifted curve when an offset exists. */
+  const _payoffDecision = $derived.by(() => {
+    const base = {
+      maxProfit: _mergedRisk?.max_profit ?? null, maxLoss: _mergedRisk?.max_loss ?? null,
+      pop: _mergedPop ?? strategy?.risk?.pop ?? null, ev: _mergedEv ?? strategy?.risk?.ev ?? null,
+    };
+    const off = _expiryPnlOffset;
+    if (!off || !Number.isFinite(off)) return base;
+    const shifted = shiftDecisionByOffset(base, off);
+    const S = Number(strategy?.spot || 0), dte = Number(strategy?.days_to_expiry || 0), sigma = Number(strategy?.iv_proxy || 0);
+    if (S > 0 && dte > 0 && sigma > 0 && _mergedPayoff.length > 1) {
+      const pop = _multilegPopOnCurve(_mergedPayoff.map(p => ({ ...p, expiry_value: p.expiry_value + off })), S, dte / 365.0, sigma);
+      if (pop !== null && Number.isFinite(pop)) return { ...shifted, pop };
+    }
+    return shifted;
+  });
+
   /** Risk-of-ruin ratio (|max_loss| / |net_cost|). Hoisted out of an
    *  `{#if true}` wrapper in the template — that was needed to
    *  satisfy Svelte's "immediate-child-of-block" rule for `{@const}`.
@@ -5666,7 +5687,7 @@
     spanSigmas:         strategy?.span_sigmas,
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
-    ivProxy:            strategy?.iv_proxy, decision:           { maxProfit: _mergedRisk?.max_profit ?? null, maxLoss: _mergedRisk?.max_loss ?? null, pop: _mergedPop ?? strategy?.risk?.pop ?? null, ev: _mergedEv ?? strategy?.risk?.ev ?? null },
+    ivProxy:            strategy?.iv_proxy, decision:           _payoffDecision,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
     // Suspended while the what-if DTE slider is non-default. `chartPnlOffset`

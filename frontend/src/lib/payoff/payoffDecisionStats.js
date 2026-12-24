@@ -8,6 +8,27 @@
  * never 0, and never a fabricated band or level.
  */
 
+/**
+ * SSOT (#53): the plotted expiry curve is shifted by the realised / frozen
+ * expiry offset (OptionsPayoff `expiryPnlOffset`), so every curve-derived
+ * decision figure shifts by the same constant. Max P&L, max loss and EV
+ * (a probability-weighted mean, so it moves by exactly the offset) are
+ * shifted when finite; null / unbounded sides stay as they are. POP is
+ * NOT shifted here: it is zero-crossing based and must be recomputed on the
+ * shifted curve by the caller. Returns the same object for a zero /
+ * unusable offset.
+ * @template {{maxProfit?: any, maxLoss?: any, pop?: any, ev?: any}} D
+ * @param {D|null|undefined} decision @param {number|null|undefined} offset
+ * @returns {D|null|undefined}
+ */
+export function shiftDecisionByOffset(decision, offset) {
+  const off = fin(offset);
+  if (!decision || off == null || off === 0) return decision;
+  /** @param {any} v */
+  const sh = (v) => { const n = fin(v); return n == null ? v : n + off; };
+  return { ...decision, maxProfit: sh(decision.maxProfit), maxLoss: sh(decision.maxLoss), ev: sh(decision.ev) };
+}
+
 /** Capture fractions: 90% mirrors the auto-close agent's "90% of premium captured" rule. */
 export const CAPTURE_FRACTIONS = [0.5, 0.9];
 
