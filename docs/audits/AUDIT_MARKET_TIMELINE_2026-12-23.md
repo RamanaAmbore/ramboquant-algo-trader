@@ -1277,3 +1277,22 @@ Gap rows in A.3 are unchanged; GAP-79 to GAP-90 were added by the 2026-12-24 lit
 - **OBS-03, held.** Waiting for an operator rule decision. No code change in this round.
 - **OBS-04, fixed.** Commits `29dc48f78` (snapshot `as_of` is the newest `captured_at` of the served
   rows) and `445d9c4c6` (closed-hours Model P&L repriced at the snapshot time, not wall clock).
+
+### Sprint 1 of #25, group Snapshots (2026-12-24)
+
+Committed on `workshop`, not pushed. prev_close semantics untouched (GAP-05, GAP-10, OBS-03 stay held).
+
+- **GAP-04, fixed.** The orphan prune runs only for a confirmed broker positions reply (`positions_confirmed`).
+- **GAP-72, fixed.** A lifecycle close replay (hydrated `open` with no `close`) passes `market_open=False`
+  (`MarketLifecycle.is_replay_close`).
+- **GAP-44, fixed.** `write_dhan_derived_pnl_rows` deletes nothing when the account has no groups.
+- **GAP-03, fixed.** Holdings/positions fetch failures are reported in `errors`; a failed close snapshot logs
+  an alert-tagged `close_snapshot_failed` record and is retried (3 attempts per label per day, then it stops).
+- **GAP-01, GAP-12, fixed.** A replayed close and the startup snapshot skip a gate whose settled row exists;
+  a replayed NAV write uses the session date.
+- **GAP-09, GAP-63, GAP-64, fixed** in `daily_snapshot_upsert.py`: a settled row is never regressed by an
+  unsettled or earlier write, `total_pnl` follows `ltp`, every positions/holdings row of an account shares the
+  newest `captured_at`.
+- **GAP-13, fixed.** Strategy snapshot: trading days only, the stored row is the restart marker, no cold 0.0.
+- **GAP-21, GAP-42, not done** in this round (time cap).
+
