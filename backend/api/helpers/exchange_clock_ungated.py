@@ -26,9 +26,10 @@ def _currency_window(now: datetime) -> "bool | None":
     cur = _cfg.get("currency_hours", None)
     if not cur:
         return None
-    raw = cur.get("sessions") or [{"start": cur.get("hours_start", "09:00"),
-                                   "end": cur.get("hours_end", "17:00")}]
+    raw = cur.get("sessions") or [{"start": cur.get("hours_start"), "end": cur.get("hours_end")}]
     t = now.strftime("%H:%M")
+    if not all(s.get("start") and s.get("end") for s in raw):
+        return None  # incomplete config: keep the gate's own window
     return any(str(s["start"]) <= t < str(s["end"]) for s in raw)
 
 

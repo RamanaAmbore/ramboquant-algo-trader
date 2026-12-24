@@ -24,8 +24,7 @@ def currency_segment(equity: dict, cur_cfg: "dict | None") -> dict:
     start, end = equity["hours_start"], equity["hours_end"]
     if cur_cfg:
         raw = cur_cfg.get("sessions") or [
-            {"start": cur_cfg.get("hours_start", "09:00"),
-             "end": cur_cfg.get("hours_end", "17:00")}]
+            {"start": cur_cfg.get("hours_start"), "end": cur_cfg.get("hours_end")}]
         try:
             sessions = [{"start": _t(s["start"]), "end": _t(s["end"])} for s in raw]
             start, end = sessions[0]["start"], sessions[-1]["end"]
