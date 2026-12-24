@@ -340,6 +340,7 @@ from backend.api.algo.nav_phases import (  # noqa: F401 — re-exported facade n
     _nav_target_is_trading_day,
     _nav_carry_forward_row,
 )
+from backend.api.algo.nav_note_tags import tag_non_trading_note
 
 
 
@@ -1412,9 +1413,7 @@ async def write_nav_snapshot(
     from backend.api.algo.expiry_freeze import session_date_of  # session date, not calendar (GAP-21)
     target = target_date or session_date_of(timestamp_indian())
 
-    note = None
-    if snap["errors"]:
-        note = "errors: " + " | ".join(snap["errors"])[:500]
+    note = tag_non_trading_note(target, ("errors: " + " | ".join(snap["errors"])[:500]) if snap["errors"] else None)  # GAP-32
 
     # 2026-12-21: non-trading day + understated -> carry last good row forward.
     _cf = await _nav_carry_forward_if_closed(target, snap)
