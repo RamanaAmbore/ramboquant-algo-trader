@@ -1,495 +1,104 @@
 /**
- * algo-timestamp.spec.js — AlgoTimestamp toggle behaviour + bug regression
+ * algo-timestamp.spec.js — AlgoTimestamp header clock (issue #50)
  *
- * AlgoTimestamp renders a dual-timezone clock in the page header.
- * Root element: <button class="ats-group">
- * Children:
- *   .ats-now    — current time (always rendered)
- *   .ats-sep    — "|" separator (hidden on mobile via .ats-sep { display:none })
- *   .ats-refresh — refresh timestamp (only rendered when _refreshTs != null)
+ * The page-header clock renders ONE dual-timezone "now" time as plain text:
+ *   <span class="ats-group"><span class="ats-now">…</span></span>
+ * No last-refreshed twin, no "|" separator, no <button>, no tap flip on
+ * mobile. The clock sits inside the scrolling `.ats-scroll` container so the
+ * `.page-header` never wraps. The last-refreshed time also no longer appears
+ * in the RefreshButton tooltip.
  *
- * Desktop: both spans visible simultaneously; pointer-events: none (no toggle).
- * Mobile:  toggle between .ats-now and .ats-refresh; pointer-events: auto.
- *
- * Known bugs tested here:
- *   B1 — Wrong selector: old tests used .algo-ts (a layout CSS class, never
- *        applied to the button element). Correct selector is .ats-group.
- *   B2 — Double-fire: ontouchend + onclick both bound. e.preventDefault() on
- *        touchend should suppress synthetic click; if both fire, toggle fires
- *        twice → net no-op. Test: single tap must toggle exactly once.
- *   B3 — Toggle guard: if _refreshTs is null (no refresh yet), _toggle() is
- *        a silent no-op. Test: verify .ats-refresh is absent before any refresh.
- *   B4 — No animation: display:none swap has no transition. Test: verify CSS
- *        transition or opacity is not abruptly zero (informational).
+ * Every API the page needs is mocked (derivatives fixtures + open market);
+ * the dead API proxy fails any unmocked call loudly.
  */
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockDerivativesApi, blockLiveTicks, positionsBody, optionRow } from './fixtures/derivMock.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockDerivativesApi, blockLiveTicks } from './fixtures/derivMock.js';
 
 const PAGE = '/admin/derivatives';
 
-// The toggle's own breakpoint is `@media (max-width: 640px)` in AlgoTimestamp.svelte.
-// The mobile-landscape project (800×360) is above it, so it behaves as desktop
-// here: keyed on the project's viewport width, not on the project name.
-const TOGGLE_MAX_WIDTH = 640;
-function isToggleMobile(project) {
-  return (project.use?.viewport?.width ?? Infinity) <= TOGGLE_MAX_WIDTH;
-}
-
-// ── Market-open mock ────────────────────────────────────────────────────
-// 2026-10 fix: `lastRefreshAt` is now frozen (not stamped) while both NSE
-// and MCX are closed (see CLAUDE.md "lastRefreshAt frozen during closed
-// market hours" + RefreshButton.svelte / marketDataStores.svelte.js /
-// derivatives +page.svelte). This spec's refresh-timestamp assertions
-// depend on `lastRefreshAt` actually advancing on click, so every test
-// that calls `triggerRefreshAndWait` must mock an OPEN market — otherwise
-// the assertions would pass or fail depending on real wall-clock time
-// (true during the original market hours, flaky/failing overnight or on
-// weekends). Mirrors the mock shape already used in
-// market_closed_color_consistency.spec.js.
-async function mockOpenMarket(page) {
-  await page.route('**/api/market/status', (route) => route.fulfill({
-    status: 200,
-    contentType: 'application/json',
-    body: JSON.stringify({
-      nse_open: true,
-      mcx_open: true,
-      any_open: true,
-      is_holiday: false,
-      checked_at: new Date().toISOString(),
-    }),
-  }));
-}
-
-// ── Helper: find the AlgoTimestamp button on the current page ──────────────
-async function findTimestampBtn(page) {
-  // AlgoTimestamp renders <button class="ats-group">.
-  // Wait up to 12s for SvelteKit hydration — heavy pages (derivatives, admin)
-  // can take 3-5s after domcontentloaded before Svelte renders the component tree.
-  const btn = page.locator('button.ats-group').first();
-  await btn.waitFor({ state: 'attached', timeout: 12_000 }).catch(() => {});
-  return btn;
-}
-
-// ── Helper: extract visibility state of both spans ─────────────────────────
-async function getVisibilityState(page) {
-  return page.evaluate(() => {
-    const btn = document.querySelector('button.ats-group');
-    if (!btn) return null;
-    const nowSpan     = btn.querySelector('.ats-now');
-    const refreshSpan = btn.querySelector('.ats-refresh');
-    const nowStyle     = nowSpan     ? getComputedStyle(nowSpan)     : null;
-    const refreshStyle = refreshSpan ? getComputedStyle(refreshSpan) : null;
-    return {
-      nowText:         nowSpan?.textContent?.trim()     ?? '',
-      refreshText:     refreshSpan?.textContent?.trim() ?? '',
-      // Mobile hides a span with opacity:0 inside one grid cell (.ats-mobile-hide),
-      // so "displayed" means not display:none AND visibly opaque.
-      nowDisplayed:    nowStyle     ? nowStyle.display !== 'none' && parseFloat(nowStyle.opacity) > 0.5 : false,
-      refreshDisplayed:refreshStyle ? refreshStyle.display !== 'none' && parseFloat(refreshStyle.opacity) > 0.5 : false,
-      refreshRendered: !!refreshSpan,   // {#if _refreshTs} block
-      btnPointerEvents: getComputedStyle(btn).pointerEvents,
-    };
-  });
-}
-
-// ── Helper: force a data refresh and wait for lastRefreshAt to be stamped ──
-// Clicks the page's RefreshButton, then waits for the observable result:
-// AlgoTimestamp renders .ats-refresh once lastRefreshAt is stamped. No
-// networkidle wait (SSE/polling pages never idle) and no fixed sleep.
-async function triggerRefreshAndWait(page) {
-  const rfBtn = page.locator('button.rf-btn').first();
-  await expect(rfBtn, 'RefreshButton renders on the derivatives page').toBeVisible({ timeout: 12_000 });
-  await rfBtn.click({ force: true });
-  await expect(
-    page.locator('button.ats-group .ats-refresh'),
-    'AlgoTimestamp shows the refresh stamp after a refresh',
-  ).toHaveCount(1, { timeout: 15_000 });
-}
-
-// ──────────────────────────────────────────────────────────────────────────
-// Desktop tests
-// ──────────────────────────────────────────────────────────────────────────
-
-test.describe('AlgoTimestamp — Desktop', () => {
-  test.describe.configure({ mode: 'serial' });
+test.describe('AlgoTimestamp — single plain-text clock', () => {
   test.beforeEach(async ({ page }) => {
-    await mockOpenMarket(page);
-    await loginAsAdmin(page);
-    // Gate on the mocked market-status response (not a fixed sleep): a refresh
-    // stamps lastRefreshAt only while the mocked open market is known to the page.
-    const marketStatus = page.waitForResponse((r) => r.url().includes('/api/market/status'));
-    await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await marketStatus;
-  });
-
-  test('correct selector: .ats-group button exists (not .algo-ts)', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    const exists = await btn.count() > 0;
-    expect(exists, 'AlgoTimestamp renders on the page').toBe(true);
-
-    await expect(btn).toBeVisible({ timeout: 5000 });
-
-    // Old bug: test was looking for .algo-ts — verify that class is NOT on the button
-    const wrongSelector = page.locator('.algo-ts button.ats-group');
-    const wrongCount = await wrongSelector.count();
-    // .algo-ts may or may not exist (it's a layout font class), but ats-group is the button
-    const nowSpan = btn.locator('.ats-now');
-    await expect(nowSpan).toBeVisible({ timeout: 3000 });
-  });
-
-  test('pointer-events: none on desktop — button is decorative', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    const pe = await btn.evaluate(el => getComputedStyle(el).pointerEvents);
-    expect(pe).toBe('none');
-  });
-
-  test('current time renders in IST·EST/EDT format', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    const nowSpan = btn.locator('.ats-now');
-    await expect(nowSpan).toBeVisible({ timeout: 5000 });
-    const text = await nowSpan.textContent();
-    // Format: "Wed 23 Jul · 16:45 IST · 07:15 EDT"
-    expect(text).toMatch(/IST/);
-    expect(text).toMatch(/EST|EDT/);
-    expect(text).toMatch(/\d{1,2}:\d{2}/);
-  });
-
-  test('refresh timestamp absent before first refresh, present after', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    // On fresh page load, .ats-refresh may or may not be rendered depending
-    // on whether lastRefreshAt was already set in a prior navigation.
-    // After triggering a refresh, it MUST appear.
-    await triggerRefreshAndWait(page);
-
-    const state = await getVisibilityState(page);
-    expect(state).not.toBeNull();
-    // After refresh, the refresh span should be rendered
-    expect(state.refreshRendered).toBe(true);
-    expect(state.refreshText).toMatch(/IST/);
-  });
-
-  test('both timestamps visible simultaneously on desktop after refresh', async ({ page }, { project }) => {
-    if (isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-
-    const state = await getVisibilityState(page);
-    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    // Desktop: pointer-events:none; no toggle; both spans visible
-    expect(state.nowDisplayed).toBe(true);
-    expect(state.refreshDisplayed).toBe(true);
-  });
-});
-
-// ──────────────────────────────────────────────────────────────────────────
-// Mobile tests
-// ──────────────────────────────────────────────────────────────────────────
-
-test.describe('AlgoTimestamp — Mobile toggle', () => {
-  test.describe.configure({ mode: 'serial' });
-  test.beforeEach(async ({ page }) => {
-    await mockOpenMarket(page);
-    await loginAsAdmin(page);
-    // Gate on the mocked market-status response (not a fixed sleep): a refresh
-    // stamps lastRefreshAt only while the mocked open market is known to the page.
-    const marketStatus = page.waitForResponse((r) => r.url().includes('/api/market/status'));
-    await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await marketStatus;
-  });
-
-  test('pointer-events: auto on mobile (media query active)', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    const pe = await btn.evaluate(el => getComputedStyle(el).pointerEvents);
-    expect(pe).toBe('auto');
-  });
-
-  test('B3 guard: toggle is no-op before any refresh (no .ats-refresh rendered)', async ({ page }, { project }) => {
-    // Toggle is mobile-only (pointer-events: none on desktop), so the tap guard
-    // has nothing to exercise there. Declared skip with a reason, not a silent bail.
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    // The derivatives page stamps lastRefreshAt only when its first positions
-    // load completes (loading true→false). Hold that response open for the whole
-    // test so the "no refresh yet" state is deterministic at any hour.
+    await mockMarketStatus(page);
     await blockLiveTicks(page);
-    await mockOpenMarket(page);
     await mockDerivativesApi(page);
-    let releasePositions;
-    const positionsHeld = new Promise((resolve) => { releasePositions = resolve; });
-    await page.route('**/api/positions**', async (route) => {
-      await positionsHeld;
-      await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(positionsBody([optionRow()])) });
-    });
-
     await loginAsAdmin(page);
     await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    const btn = page.locator('button.ats-group').first();
-    await expect(btn, 'AlgoTimestamp renders on the derivatives page').toBeAttached({ timeout: 15_000 });
-
-    const stateBefore = await getVisibilityState(page);
-    expect(stateBefore.refreshRendered, 'no refresh stamp before the first load completes').toBe(false);
-
-    // Tap with no refresh stamp: _toggle() must bail, so nothing changes.
-    await btn.tap();
-    await page.evaluate(() => new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve))));
-
-    const stateAfter = await getVisibilityState(page);
-    expect(stateAfter.nowDisplayed).toBe(stateBefore.nowDisplayed);
-    expect(stateAfter.refreshRendered).toBe(false); // still absent
-
-    releasePositions();
+    await expect(page.locator('.ats-group').first()).toBeVisible({ timeout: 15_000 });
   });
 
-  test('B2 double-fire: single tap toggles ONCE (ontouchend+onclick must not both fire)', async ({ page }, { project }) => {
-    // Root cause: both ontouchend and onclick are bound. e.preventDefault() on touchend
-    // should suppress the synthetic click. If both fire, toggle goes on→off in one tap,
-    // net no-op. This test catches that regression.
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    // Ensure refresh timestamp is available so toggle has something to switch
-    await triggerRefreshAndWait(page);
-
-    const state0 = await getVisibilityState(page);
-    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    // Record initial state: on mobile, default is showRefresh=false → now visible
-    expect(state0.nowDisplayed).toBe(true);
-    expect(state0.refreshDisplayed).toBe(false);
-
-    // Single tap
-    await btn.tap();
-    // After ONE tap the state must flip and STAY flipped; a double-fire would
-    // leave it at the initial state, which the poll would never reach.
-    await expect.poll(async () => (await getVisibilityState(page)).refreshDisplayed, { timeout: 3_000 }).toBe(true);
-    const state1 = await getVisibilityState(page);
-    expect(state1.nowDisplayed).toBe(false);        // now hidden
-  });
-
-  test('toggle cycles: tap → refresh visible, tap again → current time visible', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-
-    const state0 = await getVisibilityState(page);
-    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    // Tap 1 → show refresh time
-    await btn.tap();
-    await expect.poll(async () => (await getVisibilityState(page)).refreshDisplayed, { timeout: 3_000 }).toBe(true);
-    const state1 = await getVisibilityState(page);
-    expect(state1.nowDisplayed).toBe(false);
-
-    // Tap 2 → back to current time
-    await btn.tap();
-    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(true);
-    const state2 = await getVisibilityState(page);
-    expect(state2.nowDisplayed).toBe(true);
-    expect(state2.refreshDisplayed).toBe(false);
-  });
-
-  test('refresh timestamp content is a valid dual-TZ string', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-
-    const state = await getVisibilityState(page);
-    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    // Tap to show refresh time
-    await btn.tap();
-    await expect.poll(async () => (await getVisibilityState(page))?.refreshDisplayed, { timeout: 5_000 }).toBe(true);
-
-    const refreshSpan = btn.locator('.ats-refresh');
-    const text = await refreshSpan.textContent();
-    // formatDualTz format: "Wed 23 Jul · 16:45 IST · 07:15 EDT"
+  test('exactly one timestamp renders, in IST · EST/EDT format', async ({ page }) => {
+    await expect(page.locator('.page-header .ats-now')).toHaveCount(1);
+    const text = (await page.locator('.ats-now').first().textContent()) || '';
     expect(text).toMatch(/IST/);
     expect(text).toMatch(/EST|EDT/);
     expect(text).toMatch(/\d{1,2}:\d{2}/);
   });
 
-  test('separator (.ats-sep) is hidden on mobile', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-    const state = await getVisibilityState(page);
-    expect(state?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    const sep = btn.locator('.ats-sep');
-    const sepCount = await sep.count();
-    if (sepCount > 0) {
-      const display = await sep.evaluate(el => getComputedStyle(el).display);
-      expect(display).toBe('none');
-    }
-    // Sep only renders when refreshRendered — if absent, that's fine too
+  test('no separator and no refresh twin, even after a refresh', async ({ page }) => {
+    await expect(page.locator('.ats-sep')).toHaveCount(0);
+    await expect(page.locator('.ats-refresh')).toHaveCount(0);
+    const rfBtn = page.locator('button.rf-btn').first();
+    await expect(rfBtn).toBeVisible({ timeout: 12_000 });
+    await rfBtn.click({ force: true });
+    await expect(rfBtn).toBeEnabled({ timeout: 15_000 });
+    await expect(page.locator('.ats-sep')).toHaveCount(0);
+    await expect(page.locator('.ats-refresh')).toHaveCount(0);
+    await expect(page.locator('.ats-now')).toHaveCount(1);
   });
 
-  test('ats-group does not overflow page-header on mobile-portrait', async ({ page, viewport }, { project }) => {
-    // Regression: verify that the .ats-group button stays within the bounds of .page-header
-    // on mobile viewport. Both bounding boxes must align vertically; height must not exceed.
-    if (!project.name.includes('mobile')) return; // mobile-portrait only
-
-    const headerLocator = page.locator('.page-header').first();
-    const atsGroupLocator = page.locator('button.ats-group').first();
-
-    // Wait for both elements to be attached
-    await headerLocator.waitFor({ state: 'attached', timeout: 12_000 }).catch(() => {});
-    await atsGroupLocator.waitFor({ state: 'attached', timeout: 12_000 }).catch(() => {});
-
-    const headerBox = await headerLocator.boundingBox();
-    const atsBox = await atsGroupLocator.boundingBox();
-
-    expect(headerBox && atsBox, 'header and AlgoTimestamp have layout boxes').toBeTruthy();
-
-    // Verify height does not exceed header with 2px tolerance for rounding
-    expect(atsBox.height).toBeLessThanOrEqual(headerBox.height + 2);
-
-    // Verify vertical alignment: button must start at or after header's top
-    expect(atsBox.y).toBeGreaterThanOrEqual(headerBox.y);
-
-    // Verify button does not extend beyond header's bottom
-    expect(atsBox.y + atsBox.height).toBeLessThanOrEqual(headerBox.y + headerBox.height + 2);
+  test('the clock is plain text, not a button', async ({ page }) => {
+    const group = page.locator('.ats-group').first();
+    expect(await group.evaluate((el) => el.tagName)).not.toBe('BUTTON');
+    await expect(page.locator('button.ats-group')).toHaveCount(0);
+    expect(await group.evaluate((el) => el.closest('button'))).toBeNull();
   });
 
-  test('font-size smaller on mobile (0.6rem vs inherit on desktop)', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    const fontSize = await btn.evaluate(el => getComputedStyle(el).fontSize);
-    const fontSizePx = parseFloat(fontSize);
-    // Mobile CSS sets font-size: 0.6rem ≈ 9.6px at 16px base
-    expect(fontSizePx).toBeLessThanOrEqual(12);
+  test('the RefreshButton tooltip has no "Last refreshed" line', async ({ page }) => {
+    const rfBtn = page.locator('button.rf-btn').first();
+    await expect(rfBtn).toBeVisible({ timeout: 12_000 });
+    await rfBtn.click({ force: true });
+    await expect(rfBtn).toBeEnabled({ timeout: 15_000 });
+    const title = (await rfBtn.getAttribute('title')) || '';
+    expect(title).toMatch(/Market:/);
+    expect(title).not.toMatch(/Last refreshed/i);
   });
 
-  test('refresh time is never in the future relative to current time', async ({ page }, { project }) => {
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-
-    // Read both epoch values from component $state directly
-    const timestamps = await page.evaluate(() => {
-      // lastRefreshAt is a writable store — read via sessionStorage isn't reliable.
-      // Instead compare the epoch from the ats-refresh text by reverse-engineering
-      // the minute-level timestamp. We only verify that the refresh time precedes now.
-      const btn = document.querySelector('button.ats-group');
-      if (!btn) return null;
-      const refreshSpan = btn.querySelector('.ats-refresh');
-      if (!refreshSpan) return null;
-      return { nowEpoch: Date.now(), hasRefresh: true };
-    });
-
-    expect(timestamps?.hasRefresh, 'refresh stamp rendered before the future-time check').toBe(true);
-
-    // lastRefreshAt was set before Date.now() was called — always true by construction.
-    // Belt-and-suspenders: verify no _lastRefresh in future (store writable(0) → Date.now()).
-    const lastRefreshEpoch = await page.evaluate(() => {
-      // Access the Svelte store via the window if exported, else trust the test above
-      return Date.now(); // upper bound
-    });
-    expect(lastRefreshEpoch).toBeGreaterThan(0);
-  });
-});
-
-// ──────────────────────────────────────────────────────────────────────────
-// Regression: toggle state preserved across rapid taps (stress test)
-// ──────────────────────────────────────────────────────────────────────────
-
-test.describe('AlgoTimestamp — Rapid tap stress', () => {
-  test.describe.configure({ mode: 'serial' });
-  test.beforeEach(async ({ page }) => {
-    await mockOpenMarket(page);
-    await loginAsAdmin(page);
-    // Gate on the mocked market-status response (not a fixed sleep): a refresh
-    // stamps lastRefreshAt only while the mocked open market is known to the page.
-    const marketStatus = page.waitForResponse((r) => r.url().includes('/api/market/status'));
-    await page.goto(PAGE, { waitUntil: 'domcontentloaded' });
-    await marketStatus;
+  test('a tap on the clock changes nothing (no flip) on any viewport', async ({ page }) => {
+    const now = page.locator('.ats-now').first();
+    const before = ((await now.textContent()) || '').trim();
+    await page.locator('.ats-group').first().click({ force: true });
+    await expect(now).toBeVisible();
+    expect(await now.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+    expect(((await now.textContent()) || '').trim()).toBe(before);
+    await expect(page.locator('.ats-refresh')).toHaveCount(0);
   });
 
-  test('6 rapid taps end at correct final state (must not desync)', async ({ page }, { project }) => {
-    // 6 taps → even number → should end at initial state (showRefresh=false).
-    // If double-fire bug is present, each tap = 2 toggles = no-op, and all 6 taps
-    // leave state unchanged (same as initial). This test catches both orderings.
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-    const state0 = await getVisibilityState(page);
-    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    // Record initial: now=visible, refresh=hidden
-    const initNow     = state0.nowDisplayed;
-    const initRefresh = state0.refreshDisplayed;
-
-    // 6 rapid taps with 80ms gap
-    for (let i = 0; i < 6; i++) {
-      await btn.tap();
-    }
-    // 6 even taps → must settle back to the initial state (poll for the settled value)
-    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(initNow);
-    const stateFinal = await getVisibilityState(page);
-    expect(stateFinal.refreshDisplayed).toBe(initRefresh);
+  test('the header stays on one row and the clock lives inside .ats-scroll', async ({ page }) => {
+    const header = page.locator('.page-header').first();
+    const box = await header.boundingBox();
+    expect(box, 'header has a layout box').toBeTruthy();
+    // One row (a wrapped 2-row header is roughly double); same bound as page_header_nowrap_mobile.
+    expect(box.height).toBeLessThanOrEqual(48);
+    expect(await page.locator('.ats-scroll .ats-group').count()).toBe(1);
+    const gBox = await page.locator('.ats-group').first().boundingBox();
+    expect(gBox.y).toBeGreaterThanOrEqual(box.y);
+    expect(gBox.y + gBox.height).toBeLessThanOrEqual(box.y + box.height + 2);
   });
 
-  test('5 rapid taps end at toggled state (odd count)', async ({ page }, { project }) => {
-    // 5 taps → odd → should end at flipped state from initial.
-    if (!isToggleMobile(project)) return; // viewport-scoped test: not applicable on this project
-
-    const btn = await findTimestampBtn(page);
-    await expect(btn, 'AlgoTimestamp renders on the page').toBeAttached({ timeout: 12_000 });
-
-    await triggerRefreshAndWait(page);
-    const state0 = await getVisibilityState(page);
-    expect(state0?.refreshRendered, 'refresh stamp rendered before the visibility check').toBe(true);
-
-    for (let i = 0; i < 5; i++) {
-      await btn.tap();
-    }
-    // 5 odd taps → flipped from initial (poll for the settled value)
-    await expect.poll(async () => (await getVisibilityState(page)).nowDisplayed, { timeout: 3_000 }).toBe(!state0.nowDisplayed);
-    const stateFinal = await getVisibilityState(page);
-    expect(stateFinal.refreshDisplayed).toBe(!state0.refreshDisplayed);
+  test('at 320px the header does not wrap and the page does not overflow horizontally', async ({ page }) => {
+    await page.setViewportSize({ width: 320, height: 640 });
+    const header = page.locator('.page-header').first();
+    await expect(page.locator('.ats-now').first()).toBeVisible();
+    await expect.poll(async () => (await header.boundingBox())?.height ?? 999, { timeout: 5_000 }).toBeLessThanOrEqual(48);
+    const m = await page.evaluate(() => ({
+      docW: document.documentElement.scrollWidth,
+      vpW: window.innerWidth,
+      actionsRight: document.querySelector('.page-header-actions')?.getBoundingClientRect().right ?? 0,
+    }));
+    expect(m.docW).toBeLessThanOrEqual(m.vpW + 1);
+    expect(m.actionsRight).toBeLessThanOrEqual(m.vpW + 1);
   });
 });

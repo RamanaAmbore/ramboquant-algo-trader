@@ -136,7 +136,7 @@ test.describe('AlgoTimestamp market-status badge — source', () => {
     expect(src).toMatch(/onclick=\{\(\) => \{ _mktInfoOpen = !_mktInfoOpen; \}\}/);
   });
 
-  test('badge markup is a sibling of the clock button, not nested inside it (pointer-events / tap-toggle isolation)', () => {
+  test('badge markup is a sibling of the clock text, not nested inside it', () => {
     // Operator: "move market open badge before timstamp" — the badge now
     // precedes the clock <button> in markup order (was: after). Sibling-
     // ness (not nesting) is what actually matters for pointer-events/

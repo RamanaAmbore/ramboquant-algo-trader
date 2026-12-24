@@ -31,7 +31,7 @@
 -->
 <script>
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { connStatus, startConnStatusPoller, lastRefreshAt, formatDualTz, postHibernationRefiring, marketOpenStore } from '$lib/stores';
+  import { connStatus, startConnStatusPoller, lastRefreshAt, postHibernationRefiring, marketOpenStore } from '$lib/stores';
   import { isNseOpen, isMcxOpen } from '$lib/marketHours';
   import { symbolTickCount } from '$lib/data/symbolStore.svelte.js';
   import { bookPollerTick } from '$lib/data/marketDataStores.svelte.js';
@@ -185,7 +185,6 @@
     //    separate fourth onMount block; collapsed here so all teardowns and
     //    subscriptions share a single lifecycle anchor. All unsubs are paired
     //    in onDestroy below.
-    _unsubLast = lastRefreshAt.subscribe((v) => { _lastTs = v || 0; });
     _unsubConn = connStatus.subscribe((v) => {
       _loaded = Number(v?.loaded) || 0;
       _total  = Number(v?.total)  || 0;
@@ -289,7 +288,6 @@
     if (_pulseTimer) clearTimeout(_pulseTimer);
     if (_cooldownTimer) clearTimeout(_cooldownTimer);
     _pulseUnsub?.();
-    _unsubLast?.();
     _unsubConn?.();
     _unsubRefiring?.();
     if (_onRefreshKey) window.removeEventListener('refresh-page', _onRefreshKey);
@@ -412,9 +410,6 @@
   // 15 s connStatus poller / each manual refresh fanned out work to
   // every dead consumer. Bind subscribes through onMount/onDestroy so
   // unmount tears them down.
-  let _lastTs = $state(0);
-  /** @type {(() => void) | null} */
-  let _unsubLast = null;
   /** @type {(() => void) | null} */
   let _unsubConn = null;
 
@@ -437,8 +432,6 @@
   //            accounts loaded`, or `API unreachable — retrying…`
   //            when the backend is down, or `Refreshing…` mid-fetch).
   //   Line 2 — failing broker accounts list, only when some are down.
-  //   Line 3 — Last refreshed: <dual-tz timestamp>, matches the
-  //            page-header wall clock format.
   const _connTitle = $derived.by(() => {
     /** @type {string[]} */
     const lines = [];
@@ -456,9 +449,6 @@
     // is down because the list may be stale anyway.
     if (_backendOk && _failingAccounts.length > 0) {
       lines.push(`Failed: ${_failingAccounts.join(', ')}`);
-    }
-    if (_lastTs) {
-      lines.push(`Last refreshed: ${formatDualTz(new Date(_lastTs))}`);
     }
     lines.push(`Market: ${_mktTooltip}`);
     return lines.join('\n');

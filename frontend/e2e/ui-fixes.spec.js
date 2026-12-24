@@ -72,38 +72,25 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
   // 2. No click zone in .algo-viewport — only .algo-ts toggles
   // ─────────────────────────────────────────────────────────────────
 
-  test('2a. Mobile: clicking .algo-ts button toggles timestamp @mobile-only', async ({ page }) => {
+  test('2a. Mobile: the header timestamp is plain text and a tap does not flip it @mobile-only', async ({ page }) => {
 
     await page.goto('/pulse');
 
     const atsGroup = page.locator('.ats-group');
     await expect(atsGroup).toBeVisible({ timeout: TIMEOUT });
+    // Issue #50: no button, no last-refreshed twin to flip to.
+    expect(await atsGroup.evaluate((el) => el.tagName)).not.toBe('BUTTON');
+    await expect(page.locator('.page-header button.ats-group')).toHaveCount(0);
 
     const atsNow = atsGroup.locator('.ats-now');
-    const atsRefresh = atsGroup.locator('.ats-refresh');
+    const before = (await atsNow.textContent())?.trim();
+    await atsGroup.click();
+    await expect(atsNow).toBeVisible();
+    expect(await atsNow.evaluate((el) => getComputedStyle(el).opacity)).toBe('1');
+    expect((await atsNow.textContent())?.trim()).toBe(before);
+    await expect(page.locator('.ats-refresh')).toHaveCount(0);
 
-    // The refresh half renders only after a completed refresh cycle, so run one first.
-    await page.getByRole('button', { name: /^Refresh / }).first().click();
-    await expect(atsRefresh, '2a: a refresh timestamp must exist after a refresh cycle').toHaveCount(1, { timeout: 15_000 });
-
-    // Initial state: now visible
-    let nowVisible = await atsNow.isVisible();
-    expect(nowVisible).toBe(true, 'ats-now should be visible initially');
-
-    // Click the .algo-ts button (or .ats-group if that's the button)
-    const algoTs = page.locator('.algo-ts').first();
-    if (await algoTs.count() > 0) {
-      await algoTs.click();
-    } else {
-      await atsGroup.click();
-    }
-
-    // After toggle: refresh should be visible, now hidden
-    // AlgoTimestamp hides the inactive half with opacity (.ats-mobile-hide), not display.
-    await expect.poll(() => atsNow.evaluate((el) => getComputedStyle(el).opacity), { message: 'ats-now must fade out after toggle' }).toBe('0');
-    await expect.poll(() => atsRefresh.evaluate((el) => getComputedStyle(el).opacity), { message: 'ats-refresh must show after toggle' }).toBe('1');
-
-    console.log('[PASS] 2a: Clicking .algo-ts button toggles timestamp visibility');
+    console.log('[PASS] 2a: Tapping the timestamp does not toggle anything');
   });
 
   test('2b. Mobile: clicking empty space in .page-header does NOT toggle @mobile-only', async ({ page }) => {
@@ -116,7 +103,8 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     const atsNow = page.locator('.ats-group .ats-now');
     const atsRefresh = page.locator('.ats-group .ats-refresh');
 
-    await expect(atsRefresh, '2b: a refresh timestamp must exist after a refresh cycle').toHaveCount(1, { timeout: 15_000 });
+    await expect(atsNow).toBeVisible({ timeout: 15_000 });
+    await expect(atsRefresh, '2b: no refresh timestamp exists at all').toHaveCount(0);
 
     // Get initial state
     const nowVisibleBefore = await atsNow.isVisible();
@@ -302,26 +290,22 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
   // Regression: ensure timestamp colours correct and popup closes
   // ─────────────────────────────────────────────────────────────────
 
-  test('5a. Regression: timestamp colours correct (cyan for now, amber for refresh) @gt800', async ({ page }) => {
+  test('5a. Regression: timestamp colour correct (cyan for now) and no amber refresh twin @gt800', async ({ page }) => {
 
     await page.goto('/pulse');
 
     const atsNow = page.locator('.ats-group .ats-now');
-    const atsRefresh = page.locator('.ats-group .ats-refresh');
-
     await expect(atsNow).toBeVisible({ timeout: TIMEOUT });
 
-    // .ats-now should have cyan (#22d3ee)
+    // .ats-now keeps the info colour (--c-info, cyan)
     const nowColor = await atsNow.evaluate(el => getComputedStyle(el).color);
     expect(nowColor).toMatch(/rgb\(34,\s*211,\s*238\)|rgb\(34,211,238\)/, `ats-now should be cyan, got ${nowColor}`);
 
-    // .ats-refresh should have amber (#fbbf24)
+    // Issue #50: the amber last-refreshed half is gone, even after a refresh cycle.
     await page.getByRole('button', { name: /^Refresh / }).first().click();
-    await expect(atsRefresh, '5a: refresh timestamp must render after a refresh cycle').toHaveCount(1, { timeout: 15_000 });
-    const refreshColor = await atsRefresh.evaluate(el => getComputedStyle(el).color);
-    expect(refreshColor).toMatch(/rgb\(251,\s*191,\s*36\)|rgb\(251,191,36\)/, `ats-refresh should be amber, got ${refreshColor}`);
+    await expect(page.locator('.ats-refresh'), '5a: no refresh timestamp renders after a refresh cycle').toHaveCount(0);
 
-    console.log('[PASS] 5a: Timestamp colours verified (cyan + amber)');
+    console.log('[PASS] 5a: Timestamp colour verified (cyan only)');
   });
 
   test('5b. Regression: NavBreakdown popup closes when overlay clicked', async ({ page }) => {

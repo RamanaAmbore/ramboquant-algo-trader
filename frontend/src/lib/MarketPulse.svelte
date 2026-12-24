@@ -71,7 +71,7 @@
   import CardControls from '$lib/CardControls.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import { createPerformanceSocket } from '$lib/ws';
-  import { lastRefreshAt, formatDualTz, logTimeIst } from '$lib/stores';
+  import { logTimeIst } from '$lib/stores';
   import { priceFmt, pctFmt, aggCompact, pctFmtGrid, qtyFmt, directional } from '$lib/format';
   // Currency selector (navbar) — every usage of `aggFmtGrid` in this file
   // is on a genuinely money-valued column (day_pnl/pnl/model_day_pnl/
