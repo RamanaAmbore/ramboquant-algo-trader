@@ -82,7 +82,8 @@ async def _snapshot_probe_nse_mcx() -> None:
     """
     from datetime import date as _date
     global _snapshot_fired_today
-    today = timestamp_indian().date()
+    from backend.api.algo.expiry_freeze import session_date_of
+    today = session_date_of(timestamp_indian())  # GAP-65: session date, not calendar
     sessions = exchange_clock.sessions_with_snapshot_time_now()
     for session in sessions:
         if _snapshot_fired_today.get(session.gate) == today:
@@ -864,28 +865,17 @@ async def _preload_snapshot_sentinels() -> None:
     )
     session_end = session_start + timedelta(days=1)
     mcx_close_boundary = _mcx_eod_close_boundary_ist(sess_date)
+    from backend.api.background_tasks.snapshot_sentinels import (
+        nse_eod_close_boundary_ist, sentinel_conditions,
+    )
+    non_mcx_cond, mcx_condition, params = sentinel_conditions(
+        mcx_close_boundary, nse_eod_close_boundary_ist(sess_date), session_start, session_end,
+    )
     try:
         async with async_session() as session:
-            if mcx_close_boundary is not None:
-                mcx_condition = (
-                    "kind = 'positions' AND exchange = 'MCX' "
-                    "AND ltp > 0 AND captured_at >= :mcx_close_boundary"
-                )
-                params = {
-                    "session_start": session_start, "session_end": session_end,
-                    "mcx_close_boundary": mcx_close_boundary,
-                }
-            else:
-                # Cold DST-resolver dependency — fall back to the prior
-                # (broad) condition rather than regressing coverage.
-                mcx_condition = "kind = 'positions' AND exchange = 'MCX'"
-                params = {"session_start": session_start, "session_end": session_end}
             result = await session.execute(_sql(f"""
                 SELECT
-                  bool_or(
-                    kind = 'holdings'
-                    OR (kind = 'positions' AND exchange != 'MCX')
-                  ) AS has_non_mcx,
+                  bool_or({non_mcx_cond}) AS has_non_mcx,
                   bool_or({mcx_condition}) AS has_mcx
                 FROM daily_book
                 WHERE captured_at >= :session_start
