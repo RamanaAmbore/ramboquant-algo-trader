@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Deploy robustness checks (#46).
 
-  deploy_check.py preflight <dev|prod> [--dry-run]
+  deploy_check.py preflight <dev|prod> [--held <sha> ...] [--dry-run]
   deploy_check.py verify <dev|prod> <short-sha> [--dry-run]
 
 Stdlib only. All external effects (git, gh, ssh, http, sleep) go through an injected
@@ -108,7 +108,21 @@ def _count(r, rng):
         return None
 
 
-def check_branches(r, env, info):
+def _held_leftover(r, tgt, src, held):
+    """Commits in the tgt/src symmetric difference that are NOT covered by a
+    --held sha (a held sha covers itself and its ancestors back to the merge
+    base). Empty list = the divergence is exactly the intentionally held-back
+    commits (#52 split release)."""
+    _, base = git(r, "merge-base", tgt, src)
+    _, diff = git(r, "rev-list", f"{tgt}...{src}")
+    covered = set()
+    for h in held:
+        _, out = git(r, "rev-list", h, "--not", base.strip() or tgt)
+        covered |= set(out.split())
+    return [c for c in diff.split() if c not in covered]
+
+
+def check_branches(r, env, info, held=()):
     probs = []
     for br in ("workshop", "dev", "main"):
         c = _count(r, f"{br}...origin/{br}")
@@ -121,7 +135,14 @@ def check_branches(r, env, info):
     tgt, src = ENV[env]["target"], ENV[env]["src"]
     rc, _ = git(r, "merge-base", "--is-ancestor", tgt, src)
     if rc != 0:
-        probs.append(f"{tgt} is not fast-forwardable to {src} (diverged); sync before deploying")
+        left = _held_leftover(r, tgt, src, held) if held else None
+        if held and left == []:
+            info.append(f"split release: {tgt} and {src} differ only by held commit(s) {', '.join(h[:9] for h in held)}")
+        elif held:
+            probs.append(f"{tgt} and {src} diverge by {len(left)} commit(s) not covered by --held")
+        else:
+            probs.append(f"{tgt} is not fast-forwardable to {src} (diverged); sync before deploying, "
+                         "or pass --held <sha> for an intentionally split release")
     return probs
 
 
@@ -207,11 +228,11 @@ def check_unit_drift(r, env):
     return warns
 
 
-def preflight(env, r, out=print):
+def preflight(env, r, out=print, held=()):
     info, probs, warns = [], [], []
     probs += check_hooks_path(r)
     probs += check_hygiene_lock(r)
-    probs += check_branches(r, env, info)
+    probs += check_branches(r, env, info, held)
     paths = changed_paths(r, env)
     info.append(f"changed files vs origin/{ENV[env]['target']}: {len(paths)}")
     probs += check_ratchets(r, paths)
@@ -245,6 +266,23 @@ def _head_ok(head, sha):
     return bool(h) and (h.startswith(sha[:7]) or sha.startswith(h))
 
 
+def check_restarted(r, env):
+    """The API service must have (re)started AFTER the deploy moved the checked-out
+    commit; otherwise /health is still answered by the OLD process (#52). Compares
+    the service's ActiveEnterTimestamp with the mtime of the checkout's HEAD reflog,
+    both as epoch seconds read on the server. Fails closed when either is unknown."""
+    e = ENV[env]
+    rc, out = r.ssh(f"echo $(stat -c %Y {e['dir']}/.git/logs/HEAD) "
+                    f"$(date -d \"$(systemctl show -p ActiveEnterTimestamp --value {e['api']})\" +%s)")
+    try:
+        head_ts, start_ts = (int(x) for x in out.split()[:2])
+    except ValueError:
+        return [f"cannot tell whether {e['api']} restarted since the deploy (HEAD/start time unreadable)"]
+    if start_ts < head_ts:
+        return [f"{e['api']} has not restarted since the deploy moved HEAD (started {head_ts - start_ts}s before it); old process may still be answering"]
+    return []
+
+
 def verify_once(env, sha, r):
     e = ENV[env]
     probs = []
@@ -255,6 +293,9 @@ def verify_once(env, sha, r):
         _, st = r.ssh(f"systemctl is-active {u}")
         if st.strip() != "active":
             probs.append(f"{u} is '{st.strip() or 'unknown'}'")
+    stale = check_restarted(r, env)
+    if stale:  # an old process's 200 proves nothing: do not even ask it
+        return probs + stale
     for path in ("/health", "/api/auth/firm-nav"):
         code = r.http(e["base"] + path)
         if code != 200:
@@ -266,14 +307,25 @@ def verify_once(env, sha, r):
     return probs
 
 
-def verify(env, sha, r, interval=20, out=print):
+def _settled(env, r, settle):
+    """After the first green pass, re-hit both endpoints once more: a 502 seen
+    after the restart was confirmed fails the verify outright."""
+    r.sleep(settle)
+    return [f"{p} -> {c} after restart was confirmed"
+            for p in ("/health", "/api/auth/firm-nav") for c in [r.http(ENV[env]["base"] + p)] if c != 200]
+
+
+def verify(env, sha, r, interval=20, out=print, settle=5):
     deadline_n = max(1, ENV[env]["wait"] // interval)
     probs = []
     for i in range(deadline_n):
         probs = verify_once(env, sha, r)
         if not probs:
-            out(f"verify {env} {sha}: PASS")
-            return 0
+            probs = _settled(env, r, settle)
+            if not probs:
+                out(f"verify {env} {sha}: PASS")
+                return 0
+            break
         if r.dry_run:
             break
         if i < deadline_n - 1:
@@ -282,11 +334,25 @@ def verify(env, sha, r, interval=20, out=print):
     return 1
 
 
+def _held_args(a):
+    held, rest, it = [], [], iter(a)
+    for x in it:
+        if x == "--held":
+            held.append(next(it, ""))
+        else:
+            rest.append(x)
+    return [h for h in held if re.fullmatch(r"[0-9a-fA-F]{7,40}", h)], rest, len(held)
+
+
 def main(argv, runner=None):
     a = [x for x in argv if x != "--dry-run"]
     r = runner or Runner(dry_run="--dry-run" in argv)
+    held, a, n_held = _held_args(a)
+    if n_held != len(held):
+        print("--held needs a hex commit sha (7-40 chars)")
+        return 2
     if len(a) >= 2 and a[0] == "preflight" and a[1] in ENV:
-        return preflight(a[1], r)
+        return preflight(a[1], r, held=tuple(held))
     if len(a) >= 3 and a[0] == "verify" and a[1] in ENV:
         return verify(a[1], a[2], r)
     print(__doc__)

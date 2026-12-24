@@ -126,7 +126,8 @@ def test_journal_filter():
 
 
 def _good_ssh(sha="abc1234"):
-    return {"rev-parse": (0, sha + "\n"), "is-active": (0, "active\n"), "journalctl": (0, "fine\n")}
+    return {"rev-parse": (0, sha + "\n"), "is-active": (0, "active\n"), "journalctl": (0, "fine\n"),
+            "ActiveEnterTimestamp": (0, "1000 1090\n")}  # service started 90s AFTER HEAD moved
 
 
 def test_verify_pass_prod():
@@ -173,3 +174,62 @@ def test_http_sends_a_named_user_agent(monkeypatch):
     monkeypatch.setattr(urllib.request, "urlopen", fake)
     assert dc.Runner().http("https://example.invalid/health") == 200
     assert seen["ua"] == "deploy-check/1.0"
+
+
+# ---- #52: restart ordering, post-restart 502, split release ----------------------
+def test_verify_fails_while_old_process_still_serving():
+    """HEAD already matches and /health answers 200, but the service started BEFORE the deploy moved HEAD."""
+    ssh = _good_ssh()
+    ssh["ActiveEnterTimestamp"] = (0, "2000 1500\n")
+    r = FakeRunner(ssh=ssh)
+    p = dc.verify_once("prod", "abc1234", r)
+    assert len(p) == 1 and "has not restarted" in p[0]
+    out = []
+    assert dc.verify("prod", "abc1234", FakeRunner(ssh=ssh), interval=240, out=out.append) == 1
+    assert "has not restarted" in out[0]
+
+
+def test_verify_fails_closed_when_restart_time_unreadable():
+    ssh = _good_ssh()
+    ssh["ActiveEnterTimestamp"] = (1, "")
+    assert "cannot tell" in dc.verify_once("dev", "abc1234", FakeRunner(ssh=ssh))[0]
+
+
+def test_verify_passes_once_restarted_and_endpoints_green():
+    r = FakeRunner(ssh=_good_ssh())
+    assert dc.verify_once("prod", "abc1234", r) == []
+
+
+def test_verify_fails_on_502_after_restart_confirmed():
+    calls = {"n": 0}
+
+    class R(FakeRunner):
+        def http(self, url, timeout=15):
+            calls["n"] += 1
+            return 200 if calls["n"] <= 2 else 502   # green pass, then 502 on the settle re-check
+    out = []
+    assert dc.verify("dev", "abc1234", R(ssh=_good_ssh()), out=out.append) == 1
+    assert "after restart was confirmed" in out[0] and "502" in out[0]
+
+
+def test_preflight_held_split_release():
+    base = {"rev-list --left-right": (0, "0\t0"), "merge-base --is-ancestor": (1, ""),
+            "merge-base dev workshop": (0, "BASE\n"), "rev-list dev...workshop": (0, "h2\nh1\n"),
+            "rev-list HELD --not BASE": (0, "h2\nh1\n")}
+    info = []
+    assert dc.check_branches(FakeRunner(git=base), "dev", info, held=("HELD",)) == []
+    assert any("split release" in i for i in info)
+    # without --held it still fails, and says how to fix it
+    p = dc.check_branches(FakeRunner(git=base), "dev", [])
+    assert "diverged" in p[0] and "--held" in p[0]
+    # a commit outside the held set keeps failing
+    extra = dict(base, **{"rev-list dev...workshop": (0, "h3\nh2\nh1\n")})
+    p = dc.check_branches(FakeRunner(git=extra), "dev", [], held=("HELD",))
+    assert "1 commit(s) not covered" in p[0]
+
+
+def test_held_option_parsing():
+    assert dc._held_args(["preflight", "dev", "--held", "abc1234"]) == (["abc1234"], ["preflight", "dev"], 1)
+    held, _, n = dc._held_args(["preflight", "dev", "--held", "zz"])
+    assert held == [] and n == 1
+    assert dc.main(["preflight", "dev", "--held", "zz"], FakeRunner()) == 2

@@ -450,8 +450,12 @@ sudo nginx -t && sudo systemctl reload nginx
 Stdlib-only helper used by `/ddev`, `/dprod`, `/depl`.
 
 ```bash
-venv/bin/python scripts/deploy_check.py preflight <dev|prod>        # read-only; non-zero on any FAIL line
+venv/bin/python scripts/deploy_check.py preflight <dev|prod> [--held <sha> ...]   # read-only; non-zero on any FAIL line
 venv/bin/python scripts/deploy_check.py verify <dev|prod> <short-sha>   # polls ~6 min (dev) / ~8 min (prod)
 ```
 
 Preflight checks: `core.hooksPath` not leaked to `scripts/hygiene/hooks` (prints the repair command, never fixes it); no live hygiene run holding `.claude/.hygiene/lock`; workshop/dev/main vs origin and fast-forwardability; hygiene ratchets on the changed paths; the e2e record for frontend changes; open PR count; and installed-vs-repo systemd unit drift (warning only, skipped if ssh fails). Verify checks server HEAD, `systemctl is-active`, `/health` and `/api/auth/firm-nav` on the public domain, and the last 6 minutes of the api journal for Traceback/CRITICAL (DAILY-CONTENT and PNL-SYNC noise excluded). `--dry-run` prints the commands without running them.
+
+**Restart ordering (#52).** `verify` passes only after the API service has restarted since the deploy: it compares the service's `ActiveEnterTimestamp` with the mtime of the checkout's `.git/logs/HEAD` (both read on the server). While the service started before HEAD moved, `/health` is NOT asked (the old process would answer 200 during its up-to-90 s stop) and the result is a FAIL line "has not restarted since the deploy"; an unreadable time also fails closed. Once restarted and green, both endpoints are hit once more after a short settle; a 502 there fails the verify outright. The installed unit files still lacking `TimeoutStopSec`/graceful-shutdown (repo has it) show as the unit-drift warning; fixing that is a server action (copy `webhook/*.service`, `systemctl daemon-reload`), not done by this script.
+
+**Split release (#52).** When `dev` and `workshop` diverge only because some commits are intentionally held back, pass their tip sha(s): `preflight dev --held <sha>`. A held sha covers itself and its ancestors back to the merge base; the divergence is accepted (INFO "split release") only if every commit in `dev...workshop` is covered, otherwise it fails naming the uncovered count. Without `--held` the "diverged" failure is unchanged and now mentions the option.
