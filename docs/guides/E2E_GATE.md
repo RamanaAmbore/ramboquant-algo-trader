@@ -1,5 +1,7 @@
 # Playwright push gate: sizing, retries, selection
 
+> Scope of what a deploy runs: Test scope is defined once in CLAUDE.md "Scoped test policy" (effective Sprint 1 of #25). This page documents the CURRENT runner; its selection (shared-file fan-out, essential list) is to be narrowed to match by a separate tracked item, and this page updated then.
+
 Runner: `frontend/e2e/run-affected.mjs` (`npm run test:e2e:affected`). Pure logic: `gate-compare.mjs`
 (classification, auth-state guard), `gate-resources.mjs` (sizing, pool), `gate-select.mjs` (selection).
 Tests: `frontend/src/lib/__tests__/gate{Compare,Resources,Select,Flow}.test.js`.

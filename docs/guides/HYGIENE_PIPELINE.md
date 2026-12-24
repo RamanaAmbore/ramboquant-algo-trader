@@ -5,6 +5,8 @@ safe cleanups, verifies, runs the full Playwright suite, fixes the failing-spec 
 report. **Everything it changes lands on branch `hygiene/<IST-date>`; it never pushes and never touches `dev`, `main` or prod.**
 You merge it yourself with `scripts/hygiene/merge.sh <date>`.
 
+This pipeline owns the FULL frontend cycle (all specs, desktop + mobile, 0 failed / 0 skipped target); deploy gates run only the scoped set. Test scope is defined once in CLAUDE.md "Scoped test policy" (effective Sprint 1 of #25).
+
 ## Schedule and due semantics
 
 launchd calls `run.sh` every 15 minutes (`scripts/com.ramboq.hygiene.plist`, `StartInterval 900`). A tick is cheap: it

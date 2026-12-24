@@ -55,7 +55,9 @@ python3 docs/generate_pdf.py
 Use Monitor to collect output when it completes. Must exit 0. Report file size.
 
 ### 4. Complexity + coverage gate
-Launch all three checks in parallel with `run_in_background: true` in one message:
+**Scoped flow (effective from Sprint 1 of #25; rules in CLAUDE.md "Scoped test policy").** Classify the release with `git diff --name-only main..dev`: a backend-only release runs ONLY the complexity and the two coverage checks below and skips Playwright and Vitest (and svelte-check); a release with frontend changes also runs the impacted-component Playwright specs + essential list and Vitest for the related files. The full frontend cycle is the nightly hygiene pipeline's job, never a prod gate. Frontend changes ship as one bunched release per sprint; backend-only commits go to prod independently, and an urgent backend fix is never held for the frontend gate.
+
+Launch the applicable checks in parallel with `run_in_background: true` in one message:
 
 **Complexity**:
 ```
@@ -78,18 +80,18 @@ cd /Users/ramanambore/projects/ramboq && \
   venv/bin/coverage report --include="backend/api/*" --fail-under=45
 ```
 
-**Playwright affected + smoke** (gate on NEW failures only; desktop + mobile-portrait, mocked, local vite server):
+**Playwright impacted specs + essential list** (frontend release only; gate on NEW failures only; desktop + mobile-portrait, mocked, local vite server):
 ```
 cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:affected 2>&1
 ```
 (Pre-existing failures — also red at the base commit — are recorded as `preexisting_failures` and do not block; strict specs matching order|pnl|nav|position|chase|margin block on any red. They are cleared by the nightly `/e2efix` queue, never by skipping.)
 
-**Frontend Vite unit tests**:
+**Frontend Vite unit tests** (frontend release only; related files):
 ```
 cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
 ```
 
-Use Monitor to collect all five results.
+Use Monitor to collect all applicable results (three for backend-only, five for a frontend release).
 - Any D/E/F CC grade → **block prod deploy**. Report hotspots and point the operator at
   `/refact` as the fix path (batch complexity-gate pass → re-run `/dprod`). Do NOT
   auto-invoke `/refact` from inside this pipeline — a mid-deploy refactor is a

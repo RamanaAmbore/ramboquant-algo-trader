@@ -6409,7 +6409,7 @@ The codebase has fewer tests than ideal — that's a known debt. Where tests exi
 - **`frontend/e2e/`** — Playwright. Run via `cd frontend && npx playwright test`.
 - **No unit tests for frontend** — relies on `svelte-check` + manual flows + e2e.
 
-The Playwright tests run against `dev.ramboq.com` (deployed dev branch). They're slow but high-confidence. Use them for any UX flow that changes; backend pytest for any algo/broker change.
+The Playwright tests are slow but high-confidence. Use them for any UX flow that changes; backend pytest for any algo/broker change. A deploy runs only the tests of the impacted surface: backend-only changes run backend tests alone, frontend changes run svelte-check, related Vitest and the impacted-component Playwright specs plus a small essential list, and the full frontend cycle runs nightly (see CLAUDE.md "Scoped test policy", effective Sprint 1 of #25).
 
 **Rule of thumb:** if you're touching `chase.py`, `template_attach.py`, or any broker adapter, add a pytest test. If you're touching SymbolPanel / OrderTicket flow, add a Playwright spec.
 
@@ -7033,8 +7033,7 @@ given underlying. This is a broker-hitting (live) action.
 
 1. **Run pre-flight checks locally.**
    - `cd backend && pytest` (or scoped to affected files)
-   - `cd frontend && npm run check` (svelte-check)
-   - `cd frontend && npx playwright test --workers=1` if frontend-touching
+   - Only if `frontend/` changed: `cd frontend && npm run check` (svelte-check) and the impacted-component Playwright specs plus the essential list (not the full suite; the nightly pipeline runs that). Backend-only: skip all frontend checks. See CLAUDE.md "Scoped test policy".
 
 2. **Commit on dev.** Use the conventional format:
    ```

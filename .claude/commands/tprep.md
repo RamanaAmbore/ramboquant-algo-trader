@@ -62,14 +62,14 @@ not spin up `sonnet` agents for routine test authoring).
 
 ## Step 4 — Loop to green (max 5 iterations)
 
-1. Run the full gate set in parallel, background:
+1. Run the gate set scoped to what this run touched (backend gaps: the pytest + coverage lines only; frontend gaps: the frontend lines too; see CLAUDE.md "Scoped test policy"), in parallel, background:
    - `venv/bin/pytest backend/tests/ -q --tb=line --cov=backend/brokers --cov=backend/api --cov-report=term-missing`
    - `venv/bin/coverage report --include="backend/brokers/*" --fail-under=<current threshold from Step 1>`
    - `venv/bin/coverage report --include="backend/api/*" --fail-under=<current threshold from Step 1>`
    - `cd frontend && npx svelte-check --output machine 2>&1`
    - `cd frontend && npx vitest run 2>&1`
    - `cd frontend && npx playwright test 2>&1` (only the specs touched/added this run,
-     to keep the loop fast — full suite only on the final confirmation pass)
+     in the loop AND on the final pass; the full suite is the nightly pipeline's)
 2. Any failure: diagnose which side is wrong (the new test, or production code the
    new test correctly caught a real bug in) and fix that side — per the standing
    rule "every test case must pass — fix the test or the code, never leave it red,

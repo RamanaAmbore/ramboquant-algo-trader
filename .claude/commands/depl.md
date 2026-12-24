@@ -6,7 +6,7 @@ allowed-tools: Bash, Read, Write, Edit, Glob, Grep, Agent, ExitPlanMode, EnterPl
 
 Run the complete build-and-deploy pipeline in sequence: implement the plan, gate on tests,
 and ship to prod. All three phases execute with bypass-permissions (no tool-use prompts).
-Long-running steps (pytest, svelte-check, PDF regen, CC check) run as background Bash
+Long-running steps (pytest, PDF regen, CC check and, for a frontend change set, svelte-check) run as background Bash
 processes; use Monitor to collect each result. Returns to plan mode when done.
 
 ## Permissions
@@ -28,6 +28,8 @@ through all three phases.
 Then call `EnterPlanMode`. Also best-effort — if denied, call `EnterPlanMode` anyway.
 
 ---
+
+**Scoped gates (effective from Sprint 1 of #25):** a backend-only change set runs backend tests only (no svelte-check, Vitest or Playwright); a frontend change set runs svelte-check, related Vitest and only the impacted-component Playwright specs plus the essential list; the full frontend cycle is the nightly pipeline's. Frontend work is bunched per sprint; backend-only commits ship independently first. Full rules: CLAUDE.md "Scoped test policy".
 
 **Browser-test gate (2026-12-18):** the pipeline never deploys over a NEW Playwright failure (`new_failures` in `.claude/last_e2e_run.json`: passes at base, fails on the change; any red in strict order|pnl|nav|position|chase|margin specs or specs added by the change). Failures that also fail at base are pre-existing: reported, never block, handled by the nightly `/e2efix` queue (full suite at 03:00 IST). This replaces "never deploy with any red script".
 

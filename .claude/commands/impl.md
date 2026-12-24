@@ -53,7 +53,7 @@ Stop.
 Read `.claude/plans/active.md` in full. Extract:
 - **Title** — from the `# Plan:` heading
 - **Agent tasks** — each non-"skip" line under `## Agents`
-- **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests` (a missing/absent flag never disables a surface: frontend source changes always run Playwright, backend changes always run pytest)
+- **Test strategy** — `pytest`, `svelte-check`, `playwright` flags under `## Tests` (a missing/absent flag never disables a surface: frontend source changes run the scoped Playwright set, backend changes run pytest). **Scoped flow (effective from Sprint 1 of #25; CLAUDE.md "Scoped test policy"):** a backend-only change set runs pytest only (skip svelte-check, Vitest, Playwright); a frontend change set runs svelte-check, related Vitest and only the impacted-component specs + essential list; never run the full backend/Playwright suites in the loop (nightly does). Commit frontend work to `workshop` and let it accumulate for the sprint release
 - **Commit message** — line under `## Commit message`
 - **Done criteria** — text under `## Done when`
 
@@ -103,20 +103,20 @@ cd /Users/ramanambore/projects/ramboq && \
 ```
 Use Monitor to collect output when it completes. Capture: passed/skipped/failed counts + FAILED lines + broker coverage % + api coverage %.
 
-**Frontend type check** (`svelte-check: yes`) — launch with `run_in_background: true`:
+**Frontend type check** (frontend change set only) — launch with `run_in_background: true`:
 ```
 cd /Users/ramanambore/projects/ramboq/frontend && npx svelte-check --output machine 2>&1
 ```
 Use Monitor to collect output when it completes. Capture: error count + ERROR lines.
 
-**Frontend Vite unit tests** (always run, regardless of flags) — launch with `run_in_background: true`:
+**Frontend Vite unit tests** (frontend change set only; related files) — launch with `run_in_background: true`:
 ```
 cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
 ```
 Use Monitor to collect output when it completes. Capture: passed/failed counts.
 
-**Playwright (browser) — ALWAYS when any `frontend/src/**/*.svelte` or `frontend/src/lib/**/*.js` changed, whatever the plan's `## Tests` flags say** (a plan that omits the Tests section does NOT waive this):
-1. Compute the affected specs: for each changed frontend source basename, `grep -lF <basename> frontend/e2e/*.spec.js`, plus every spec the plan names, plus `npm run test:e2e:smoke`.
+**Playwright (browser) — whenever any `frontend/src/**/*.svelte` or `frontend/src/lib/**/*.js` changed, whatever the plan's `## Tests` flags say; NEVER for a backend-only change set** (a plan that omits the Tests section does NOT waive this):
+1. Compute the affected specs: for each changed frontend source basename, `grep -lF <basename> frontend/e2e/*.spec.js`, plus every spec the plan names, plus the essential list (`npm run test:e2e:smoke`). A shared file (`app.css`, `stores.js`, `ws.js`, CardHeader/CardControls) adds only the essential list and the pages explicitly touched, not every page.
 2. Run `cd frontend && npm run test:e2e:affected` (deterministic: computes steps 1 itself, own vite port, writes the run record the pre-push hook checks). Equivalent manual form: run them with the local server (never `PLAYWRIGHT_SKIP_WEBSERVER`): `cd frontend && npx playwright test <specs> --project=chromium-desktop --project=mobile-portrait --workers=2 --reporter=list` (the local vite server proxies `/api` to dev).
 3. Every NEW failure (passes at the base commit, fails on your change; or any red in a strict spec: order|pnl|nav|position|chase|margin, or a spec you added) is fixed before the commit; a failure that also fails at base is pre-existing, reported, and left to the nightly queue: stale spec → update to the new behaviour so it still guards something real; real defect → fix the code; live-data dependency → mock with `page.route`. Never skip, xfail or delete without an equivalent replacement. Dispatch the `playwright` (or `frontend`) subagent for fixes.
 4. New or changed UI behaviour needs a spec that OPENS the page and asserts the rendered result (mocked APIs, explicit element waits). A spec that only reads the `.svelte` source text does not count as browser coverage. Banned in new specs: `waitForLoadState('networkidle')` (SSE/polling never idles — use `domcontentloaded` + an element wait), hardcoded `https://dev.ramboq.com` baseURL or password literals (use the default config + cached-token `loginAsAdmin`), and silent `test.skip` on missing data.
@@ -277,6 +277,6 @@ Call `EnterPlanMode` to return to plan mode after completion.
 
 - Never push — `/impl` only commits. `/ddev` pushes.
 - Never modify `secrets.yaml` or any file listed in `.gitignore`.
-- If active.md has `playwright: no` and `svelte-check: no` and `pytest: no`, still run svelte-check as a baseline sanity check (background).
+- If active.md has `playwright: no` and `svelte-check: no` and `pytest: no`: run svelte-check as a baseline sanity check only when the change set touches `frontend/`; otherwise run nothing beyond the targeted tests.
 - The plan's `## Done when` is informational — tests passing is the machine-checkable gate.
 - **Standing rule (hard gate)**: Every code change must ship with a new or updated test. This is enforced in Step 2 (agent brief) and Step 4 (self-audit). No commit without tests.

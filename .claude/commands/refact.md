@@ -47,7 +47,7 @@ per-step confirmation — batch, background, cost-efficient.
 
 1. After each wave of refactors, run in parallel (background):
    - `venv/bin/python -m radon cc backend/ -s -n D 2>/dev/null` (must be empty)
-   - The full existing test suite + coverage gates (same commands `/ddev` uses):
+   - The backend test suite + coverage gates (same commands `/ddev` uses; refactors here are backend-only, so skip svelte-check/Vitest/Playwright unless the wave touched `frontend/`):
      ```
      cd /Users/ramanambore/projects/ramboq && \
        venv/bin/pytest backend/tests/ -q --tb=line \
