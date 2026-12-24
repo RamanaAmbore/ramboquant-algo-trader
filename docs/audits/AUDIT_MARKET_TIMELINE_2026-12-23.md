@@ -1262,3 +1262,18 @@ Not reviewed (old section 10 scope note): `ticker_watchdog.py`, `warm_tasks.py`,
 ### F.8 Not a gap / informational
 
 The single copy of this list is the "Not a gap / informational" table right after the crosswalk in A.3.
+
+## Resolution log 2026-12-24
+
+Status of the #25 OBS items raised by this review. Fixes are committed on `workshop`, not pushed.
+Gap rows in A.3 are unchanged; GAP-79 to GAP-90 were added by the 2026-12-24 literal sweep.
+
+- **OBS-01, fixed.** Commits `16d63799c` (bound background-task cancellation at shutdown),
+  `0f9eb5087` (one MCX close clock), `8e4025584` (pre-open pin no longer applies between midnight
+  and the 08:00 reset), and `62bcca875` (market-hour literals routed through `market_times` and the
+  schedule rows, with a shrink-only ratchet).
+- **OBS-02, fixed** in 8e4025584: the pre-open pin no longer applies between midnight and the
+  08:00 session reset (that commit carries the OBS-01 tag).
+- **OBS-03, held.** Waiting for an operator rule decision. No code change in this round.
+- **OBS-04, fixed.** Commits `29dc48f78` (snapshot `as_of` is the newest `captured_at` of the served
+  rows) and `445d9c4c6` (closed-hours Model P&L repriced at the snapshot time, not wall clock).
