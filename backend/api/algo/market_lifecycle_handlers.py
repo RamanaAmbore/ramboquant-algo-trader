@@ -230,6 +230,9 @@ def register_default_handlers() -> None:
     for exch in ("nse", "mcx", "cds"):
         market_lifecycle.register(f"{exch}:close",          _snapshot_close)
         market_lifecycle.register(f"{exch}:close_settled",  _snapshot_close)
+    from backend.api.algo.snapshot_health import check_close_snapshot  # GAP-20
+    for exch in ("nse", "mcx"):
+        market_lifecycle.register(f"{exch}:close_settled", check_close_snapshot)
 
     # NAV — early/interim write on NSE close only. The authoritative
     # end-of-day NAV write is `_run_nav_compute_once()` (background.py),
