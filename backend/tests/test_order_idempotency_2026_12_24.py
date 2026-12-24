@@ -30,6 +30,7 @@ def _req(key=None):
 
 def test_client_key_validation():
     assert oi.client_key(_req()) is None
+    assert oi.client_key(MagicMock()) is None  # in-process caller (MCP): no real header
     assert oi.client_key(_req("abcdefgh-1234")) == "abcdefgh-1234"
     with pytest.raises(HTTPException) as e:
         oi.client_key(_req("bad key!"))

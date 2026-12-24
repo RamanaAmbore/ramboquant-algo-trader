@@ -36,9 +36,9 @@ def client_key(request) -> str | None:
         raw = request.headers.get(HEADER)
     except Exception:
         return None
-    if raw is None or not str(raw).strip():
-        return None
-    key = str(raw).strip()
+    if not isinstance(raw, str) or not raw.strip():
+        return None  # absent, or a non-HTTP caller (MCP) with no real header
+    key = raw.strip()
     if not _KEY_RE.match(key):
         raise HTTPException(status_code=400,
                             detail="X-Idempotency-Key must be 8-64 chars of [A-Za-z0-9_-]")
