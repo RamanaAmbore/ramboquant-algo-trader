@@ -5,7 +5,6 @@ See backend/api/background.py for the facade that re-exports every name."""
 from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import time as _time
-from backend.api.background_tasks.holiday_refresh_util import refresh_complete
 from backend.api.cache import peek as _cache_peek_chain
 from datetime import date, datetime, timedelta, time as dtime, timezone
 from backend.api.helpers import exchange_clock
@@ -17,7 +16,6 @@ from backend.api.background_tasks.pnl_sync import (
 from backend.api.background_tasks.market_status import _resolve_market_status_today
 from backend.api.background_tasks._common import _run, logger
 from backend.api.background_tasks.market_content import _spawn_daily_content_refresh, _startup_spawn_window_open
-
 
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
@@ -501,6 +499,7 @@ async def _task_holiday_refresh() -> None:
                         "decorator will recover: %s",
                         type(_conn).__name__, _acct, _e,
                     )
+        from backend.api.background_tasks.holiday_refresh_util import refresh_complete
         if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
             await _hr_mark_done(now_ist.date())
 
