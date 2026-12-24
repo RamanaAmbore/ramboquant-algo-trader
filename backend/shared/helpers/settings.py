@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import asyncio
 from typing import Any
-
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config as yaml_config
