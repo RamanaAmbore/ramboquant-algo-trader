@@ -271,6 +271,12 @@ def pytest_alert_transport_blocked() -> bool:
     return os.environ.get('RAMBOQ_ALERT_TRANSPORT_OK') != '1'
 
 
+# cap name -> DB setting key, where the seed key is not `<cap>_enabled`.
+_CAP_SETTING_ALIASES: dict[str, str] = {
+    "mail": "notifications.email_enabled",
+}
+
+
 def is_enabled(cap: str) -> bool:
     """
     Is capability `cap` (e.g., 'genai', 'telegram', 'mail', 'notify_on_deploy',
@@ -294,6 +300,9 @@ def is_enabled(cap: str) -> bool:
         db_raw = _settings._lookup_raw(f"notifications.{cap}_enabled")
         if db_raw is None:
             db_raw = _settings._lookup_raw(f"notifications.{cap}")
+        if db_raw is None and cap in _CAP_SETTING_ALIASES:
+            # CFG-01: cap name and seed key differ ('mail' vs email_enabled).
+            db_raw = _settings._lookup_raw(_CAP_SETTING_ALIASES[cap])
         if db_raw is not None:
             return str(db_raw).strip().lower() in ("1", "true", "yes", "on")
     except Exception:
