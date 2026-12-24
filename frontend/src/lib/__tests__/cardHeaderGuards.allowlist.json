@@ -4,37 +4,13 @@
   },
   "literalTitleColor": {},
   "handRolledHeader": {
-    "lib/AddToPulseModal.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
-    },
     "lib/AgentFireModal.svelte": {
       "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
-    },
-    "lib/BrokerHealthBadge.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
-    },
-    "lib/ChartModal.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
-    },
-    "lib/NavCardBreakdown.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
+      "reason": "Modal chrome with a three-row header (tier chips, name, when line); does not fit a single CardHeader title, needs a design decision"
     },
     "lib/PnlAnalysis.svelte": {
       "n": 1,
       "reason": "Inline section label inside the P&L analysis surface, not a standalone card header"
-    },
-    "lib/PositionStrip.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
-    },
-    "lib/PulseOptionPickerModal.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
     },
     "lib/UnifiedLog.svelte": {
       "n": 1,
@@ -51,10 +27,6 @@
     "routes/(algo)/admin/settings/+page.svelte": {
       "n": 3,
       "reason": "Page-level section heading above a group of cards (.section-heading role), not a card header"
-    },
-    "routes/(algo)/automation/+page.svelte": {
-      "n": 1,
-      "reason": "Modal chrome: .canonical-modal-header carries bespoke close-button CSS in app.css; needs a per-modal pass before CardHeader can host it"
     },
     "routes/(algo)/automation/guide/+page.svelte": {
       "n": 9,

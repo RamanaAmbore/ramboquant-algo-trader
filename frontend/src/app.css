@@ -814,6 +814,7 @@
   --cream-divider:   #e7e0cf;
   --cream-field-alt: #faf7f0;
   --cream-gold:      #c8a84b;   /* champagne gold accent */
+  --cream-label:     #7a5e1e;   /* champagne gold label text (AA); same value as --card-label-text */
   --cream-gold-18:   rgba(200, 168, 75, 0.18);
   --cream-gold-45:   rgba(200, 168, 75, 0.45);
   --cream-gold-80:   rgba(200, 168, 75, 0.80);
@@ -1117,6 +1118,21 @@
   border-bottom: 1px solid rgba(34, 211, 238, 0.18);
   gap: 0.5rem;
   flex-shrink: 0;
+}
+/* CardHeader `modal` variant: the same chrome, carried by the shared --ch-* tokens so the title
+   goes through CardHeader's `title` prop (#30). Scoped CardHeader rules beat the plain class, so
+   padding / gap / border are tokens here, not properties. */
+.card-header.canonical-modal-header {
+  --ch-padding: 0.35rem 0.85rem;
+  --ch-gap: 0.5rem;
+  --ch-bg: linear-gradient(180deg, rgba(34, 211, 238, 0.28) 0%, rgba(34, 211, 238, 0.10) 100%);
+  --ch-border-bottom: 1px solid rgba(34, 211, 238, 0.18);
+  --ch-title-font-family: var(--font-numeric);
+  --ch-title-size: var(--fs-lg);
+  --ch-title-weight: 800;
+  --ch-title-color: var(--algo-cyan-text);
+  --ch-title-letter-spacing: 0.10em;
+  --ch-title-transform: uppercase;
 }
 
 /* ── AG Grid — RamboQuant theme ──────────────────────────────────────────── */
@@ -2498,11 +2514,13 @@
    a LONE icon button (no icon-button sibling) gets the full 44x44. */
 @media (hover: none) and (pointer: coarse) {
   .algo-icon-btn,
-  .canonical-modal-header > button {
+  .canonical-modal-header > button,
+  .canonical-modal-header .ch-right > button {
     position: relative;
   }
   .algo-icon-btn::after,
-  .canonical-modal-header > button::after {
+  .canonical-modal-header > button::after,
+  .canonical-modal-header .ch-right > button::after {
     content: '';
     position: absolute;
     left: 50%;
@@ -2512,7 +2530,8 @@
     transform: translate(-50%, -50%);
   }
   .algo-icon-btn:not(.algo-icon-btn + .algo-icon-btn):not(:has(+ .algo-icon-btn))::after,
-  .canonical-modal-header > button:only-of-type::after {
+  .canonical-modal-header > button:only-of-type::after,
+  .canonical-modal-header .ch-right > button:only-of-type::after {
     width: max(100%, 44px);
   }
 }

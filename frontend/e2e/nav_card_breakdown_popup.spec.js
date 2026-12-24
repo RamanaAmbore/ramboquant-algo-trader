@@ -204,7 +204,7 @@ test('Day P&L value is clickable and opens a breakdown popup whose total matches
   await dayPnl.click();
   const panel = breakdownPanel(page);
   await expect(panel).toBeVisible();
-  await expect(panel.locator('.ncb-title')).toHaveText('DAY P&L BREAKDOWN');
+  await expect(panel.locator('.card-header .ch-title')).toHaveText('DAY P&L BREAKDOWN');
 
   const panelText = await panel.textContent();
   // Masked account codes render verbatim — never re-masked, never unmasked.
@@ -231,7 +231,7 @@ test('Realized value opens a breakdown popup whose total matches the card figure
   await realized.click();
   const panel = breakdownPanel(page);
   await expect(panel).toBeVisible();
-  await expect(panel.locator('.ncb-title')).toHaveText('REALIZED BREAKDOWN');
+  await expect(panel.locator('.card-header .ch-title')).toHaveText('REALIZED BREAKDOWN');
 
   const panelText = await panel.textContent();
   expect(panelText).toContain('Z1####');
@@ -257,7 +257,7 @@ test('Unrealized value opens a breakdown popup whose total matches the card figu
   await unrealized.click();
   const panel = breakdownPanel(page);
   await expect(panel).toBeVisible();
-  await expect(panel.locator('.ncb-title')).toHaveText('UNREALIZED BREAKDOWN');
+  await expect(panel.locator('.card-header .ch-title')).toHaveText('UNREALIZED BREAKDOWN');
 
   const panelText = await panel.textContent();
   expect(panelText).toContain('Z1####');
@@ -285,14 +285,14 @@ test('clicking a different value while one popup is open swaps to the new kind',
 
   await dayPnlValue(page).click();
   const panel = breakdownPanel(page);
-  await expect(panel.locator('.ncb-title')).toHaveText('DAY P&L BREAKDOWN');
+  await expect(panel.locator('.card-header .ch-title')).toHaveText('DAY P&L BREAKDOWN');
 
   await page.keyboard.press('Escape');
   await expect(panel).not.toBeVisible();
 
   await unrealizedValue(page).click();
   await expect(panel).toBeVisible();
-  await expect(panel.locator('.ncb-title')).toHaveText('UNREALIZED BREAKDOWN');
+  await expect(panel.locator('.card-header .ch-title')).toHaveText('UNREALIZED BREAKDOWN');
 });
 
 test('backdrop click closes the popup', async ({ page }) => {

@@ -521,21 +521,6 @@
     outline-offset: -2px;
     overflow: hidden;
   }
-  /* search-header adopts canonical-modal-header gradient via class in markup;
-     local override adds justify-content so title + close sit at opposite ends. */
-  .search-header {
-    justify-content: space-between;
-  }
-  /* Modal title — canonical cyan-text, numeric font, bold uppercase.
-     Matches ChartModal .cm-title and ActivityLogModal header. */
-  .search-title {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-lg);
-    font-weight: 800;
-    color: var(--algo-cyan-text);
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-  }
   .search-close {
     display: inline-flex;
     align-items: center;

@@ -1,6 +1,7 @@
 <script>
   import Select from '$lib/Select.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
 
   /**
    * Option-chain picker modal extracted from MarketPulse.svelte. All form
@@ -34,10 +35,11 @@
      _resolveTargetListId. -->
 <ModalShell {open} {onClose} ariaLabel="Pick option strike" zIndex="var(--z-modal-nested)">
     <div class="search-modal" role="presentation" onclick={(e) => e.stopPropagation()}>
-      <div class="search-header canonical-modal-header">
-        <span class="search-title">{underlyingName} — pick contract</span>
-        <button type="button" class="search-close" title="Close" aria-label="Close" onclick={onClose}>×</button>
-      </div>
+      <CardHeader modal title="{underlyingName} — pick contract">
+        {#snippet right()}
+          <button type="button" class="search-close" title="Close" aria-label="Close" onclick={onClose}>×</button>
+        {/snippet}
+      </CardHeader>
       <div class="search-body">
         <!-- Watchlist target — same dropdown as the Add popup. Lets the
              operator change target without backing out to the prior

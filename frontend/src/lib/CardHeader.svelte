@@ -7,6 +7,7 @@
     title            — card title string (omit to skip the span)
     timestamp        — optional muted timestamp string (omit to skip)
     showControls     — set false to suppress the embedded CardControls cluster
+    modal            — modal title bar variant: cyan modal chrome, no CardControls
     All CardControls props forwarded (isFullscreen, filter, …) — Collapse
     was removed app-wide (2026-10-13 header standardization sweep)
 
@@ -60,6 +61,9 @@
     downloadTitle = null,
     downloadDisabled = false,
     showControls = true,
+    // Modal title bar: the canonical cyan modal chrome (app.css `.card-header.canonical-modal-header`)
+    // with title left and the close button (right snippet) pinned right. Implies no CardControls.
+    modal = false,
     detectOverflow = true,
     hideFullscreen = false,
     // Divider between the left zone and the middle zone. undefined = auto:
@@ -93,7 +97,7 @@
   let _overflowAnchorEl = $state(/** @type {HTMLElement | null} */ (null));
 
   $effect(() => {
-    if (!detectOverflow || !_overflowAnchorEl?.parentElement?.parentElement) return;
+    if (modal || !detectOverflow || !_overflowAnchorEl?.parentElement?.parentElement) return;
     const el = _overflowAnchorEl.parentElement.parentElement;
 
     const checkOverflow = () => {
@@ -125,7 +129,7 @@
   });
 </script>
 
-<div class="card-header" role="presentation">
+<div class="card-header" class:canonical-modal-header={modal} role="presentation">
   <span class="ch-overflow-anchor" aria-hidden="true" bind:this={_overflowAnchorEl} style="position:absolute;pointer-events:none;"></span>
   <div class="ch-left scroll-x">
     {@render prefix?.()}
@@ -156,7 +160,7 @@
   </div>
 
   <div class="ch-right">
-    {#if showControls}
+    {#if showControls && !modal}
       <CardControls
         bind:isFullscreen
         bind:filter

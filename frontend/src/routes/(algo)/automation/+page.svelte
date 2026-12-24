@@ -935,10 +935,11 @@
 
 <ModalShell open={_exportOpen} onClose={_closeExport} ariaLabel="Export CLI source">
   <div class="aw-export-modal algo-modal" role="document">
-    <div class="aw-export-header canonical-modal-header">
-      <span class="aw-export-title">Export CLI source — {_exportRowName}</span>
-      <button type="button" class="aw-export-close" onclick={_closeExport} aria-label="Close">×</button>
-    </div>
+    <CardHeader modal title="Export CLI source — {_exportRowName}">
+      {#snippet right()}
+        <button type="button" class="aw-export-close" onclick={_closeExport} aria-label="Close">×</button>
+      {/snippet}
+    </CardHeader>
     <div class="aw-export-body">
       <p class="aw-export-warn">
         Remember to set <code>trade_mode: live</code> before using this agent on prod —
@@ -1956,17 +1957,6 @@
   .aw-export-modal {
     width: min(40rem, 92vw);
     max-height: min(34rem, 88vh);
-  }
-  .aw-export-header {
-    justify-content: space-between;
-  }
-  .aw-export-title {
-    font-weight: 600;
-    font-size: var(--fs-md);
-    color: var(--text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
   }
   .aw-export-close {
     background: none;

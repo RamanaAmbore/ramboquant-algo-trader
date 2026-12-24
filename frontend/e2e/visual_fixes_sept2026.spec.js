@@ -75,9 +75,9 @@ test.describe('Fix 1: NavBreakdown header with close button', () => {
     // Moved out of NavBreakdown into the PositionStrip popup shell (the
     // `.ps-bd-header canonical-modal-header` row, close via layerStack).
     const strip = readFileSync(new URL('../src/lib/PositionStrip.svelte', import.meta.url), 'utf-8');
-    expect(strip).toContain('ps-bd-header canonical-modal-header');
+    expect(strip).toMatch(/<CardHeader modal title=/);
     expect(strip).toContain('ps-bd-close');
-    expect(strip).toContain('ps-bd-title');
+    expect(strip).not.toContain('ps-bd-title');
     expect(strip).toMatch(/<NavBreakdown activeSlot=\{_breakdown\.slot\}/);
     // NavBreakdown itself must NOT grow a second header/close of its own.
     const source = readFileSync(new URL('../src/lib/NavBreakdown.svelte', import.meta.url), 'utf-8');

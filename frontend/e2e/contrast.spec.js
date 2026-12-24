@@ -639,7 +639,7 @@ test.describe('contrast — live DOM — desktop', () => {
     expect(footer.ratio, `bh-footer-note ${footer.ratio?.toFixed(2)} fg=${footer.fg} bg=${footer.bg}`).toBeGreaterThanOrEqual(4.5);
 
     // bh-modal-title (amber accent)
-    const title = await domCheck(sharedPage, '.bh-modal-title');
+    const title = await domCheck(sharedPage, '.bh-modal .ch-title');
     expect(title.ratio, `bh-modal-title ${title.ratio?.toFixed(2)} fg=${title.fg} bg=${title.bg}`).toBeGreaterThanOrEqual(4.5);
 
     // Close the popup

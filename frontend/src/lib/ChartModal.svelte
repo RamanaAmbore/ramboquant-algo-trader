@@ -11,6 +11,7 @@
   import { chartStore } from '$lib/data/chartStore.svelte.js';
   import { closeChartModal } from '$lib/stores';
   import { portal } from '$lib/portal';
+  import CardHeader from '$lib/CardHeader.svelte';
 
   let {
     /** @type {string} */ symbol = '',
@@ -79,16 +80,9 @@
      use:portal
      onclick={(e) => { if (e.target === e.currentTarget) { closeChartModal(); onClose?.(); } }}>
   <div class="canonical-modal-panel cm-modal" class:cm-busy={_loading} bind:this={_modalEl}>
-    <div class="cm-header canonical-modal-header">
-      <!-- Modal-name only — the symbol picker lives inside ChartWorkspace,
-           and showing the symbol up here too would duplicate it.
-           Plural matches the /charts page route name. The leading icon
-           mirrors the page-header Chart button glyph so the operator
-           reads "I'm in Charts" at a glance. -->
-      <span class="cm-title">
-        <!-- Chart glyph stays static — operator: "instead of rotating
-             chart icon, keep it static". Refresh-state lives on the
-             separate refresh icon to the right of the title now. -->
+    <CardHeader modal title="Charts">
+      {#snippet prefix()}
+        <!-- Chart glyph stays static; refresh state lives on the refresh icon in the right cluster. -->
         <svg class="cm-title-icon"
              width="12" height="12" viewBox="0 0 16 16"
              fill="none" stroke="currentColor" stroke-width="1.9"
@@ -96,12 +90,8 @@
              aria-hidden="true">
           <path d="M2 13h12M3 11l3-4 3 2 4-6" />
         </svg>
-        Charts
-      </span>
-      <!-- Right-side action cluster — refresh-state icon + X close.
-           Refresh icon rotates while a fetch is in flight; static
-           otherwise. Operator: "add rotating refresh icon before X
-           and rotate it while refreshing. keep it right aligned". -->
+      {/snippet}
+      {#snippet right()}
       <span class="cm-actions canonical-card-btn-group">
         <button type="button" class="cm-refresh-btn"
                 title={_loading ? 'Refreshing…' : 'Refresh chart'}
@@ -122,7 +112,8 @@
                 onclick={() => { closeChartModal(); onClose?.(); }}
                 aria-label="Close chart modal">×</button>
       </span>
-    </div>
+      {/snippet}
+    </CardHeader>
     <div class="cm-body">
       <div class="cm-chart-card">
         <ChartWorkspace
@@ -159,43 +150,6 @@
     pointer-events: auto;
   }
 
-  .cm-header {
-    /* canonical-modal-header supplies gradient/border/box-shadow AND the
-       0.35rem/0.85rem padding (shared with 6 other modals —
-       AddToPulseModal, PositionStrip, MarketPulse, AgentFireModal,
-       LogPanel, BrokerHealthBadge). Local override here is just the gap
-       between icon+title+actions, plus no-shrink.
-       2026-10-31 — operator: "X button location inconsistent on popup
-       windows ... some flush to right-top corner, some with a gap."
-       Playwright measurement (getBoundingClientRect) confirmed ChartModal
-       was the outlier: `.cm-close` sat ~1px/0px from the panel's
-       top-right corner while every other canonical-modal-header popup
-       (NavBreakdown, BrokerHealthBadge) sits at the shared ~14.6px
-       right / ~6.6px top inset. Root cause: a prior (2026-10) local
-       `padding: 0` override here, added to sync this modal's header
-       height with the order-ticket's CardHeader-based header. That
-       height-sync is deliberately reversed by this fix — the shared
-       canonical-modal-header padding wins so the close button lands at
-       the same inset as every sibling popup. Header height grows from
-       ~23.7px to ~34.9px as a direct, accepted consequence. */
-    gap: 0.5rem;
-    flex-shrink: 0;
-  }
-
-  .cm-title {
-    /* Plain title text — operator: "remove pill kind of decoration
-       for modal header text". Bold uppercase cyan glyphs on the
-       navy gradient strip; the gradient itself is the prominence. */
-    font-family: var(--font-numeric);
-    font-size: var(--fs-lg);
-    color: #67e8f9;
-    font-weight: 800;
-    letter-spacing: 0.10em;
-    text-transform: uppercase;
-    display: inline-flex;
-    align-items: center;
-    gap: 0.35rem;
-  }
   /* Matches the page-header Chart button's resting colour (#22d3ee
      = cyan-400) so the modal title icon is the exact same shade as
      the button that opened it. */

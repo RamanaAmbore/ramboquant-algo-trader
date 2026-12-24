@@ -2,6 +2,7 @@
   import { tick } from 'svelte';
   import Select from '$lib/Select.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
   import SymbolSearchInput from '$lib/SymbolSearchInput.svelte';
   import CountrySelect from '$lib/CountrySelect.svelte';
   import { countryScope } from '$lib/data/countryScope.svelte.js';
@@ -156,10 +157,9 @@
 
 <ModalShell open={!!open} {onClose} ariaLabel="Add to Pulse" {zIndex}>
     <div class="search-modal" role="presentation" onclick={(e) => e.stopPropagation()}>
-      <div class="search-header canonical-modal-header">
-        <span class="search-title">Manage watchlists</span>
-        <button type="button" class="search-close" title="Close" aria-label="Close" onclick={onClose}>×</button>
-      </div>
+      <CardHeader modal title="Manage watchlists">
+        {#snippet right()}<button type="button" class="search-close" title="Close" aria-label="Close" onclick={onClose}>×</button>{/snippet}
+      </CardHeader>
       <div class="search-body">
         <!-- Watchlist target — Default ★ pre-selected; "+ New watchlist"
              reveals an inline name input which is created on Add. The

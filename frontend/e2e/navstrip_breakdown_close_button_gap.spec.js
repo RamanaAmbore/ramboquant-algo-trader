@@ -283,7 +283,7 @@ test.describe('NavStrip breakdown close-button gap regression', () => {
     await expect(panel).toBeVisible({ timeout: 5000 });
 
     // Measure the header's position
-    const header = panel.locator('.ps-bd-header');
+    const header = panel.locator('.card-header');
     const headerBoxBefore = await header.boundingBox();
 
     // Try to scroll the body (if there's scrollable content)

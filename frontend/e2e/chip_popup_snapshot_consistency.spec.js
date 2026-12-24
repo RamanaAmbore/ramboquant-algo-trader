@@ -19,7 +19,7 @@
  * Five quality dimensions:
  *  1. SSOT  — popup title is amber (#fbbf24); grid-header row is muted (#7e97b8)
  *  2. Perf  — popup opens within 500 ms of click
- *  3. Stale — no muted/slate color on .bh-modal-title; no missing .bh-headrow
+ *  3. Stale — no muted/slate color on .bh-modal .ch-title; no missing .bh-headrow
  *  4. Reuse — same CSS tokens / values as CLAUDE.md canonical card heading
  *  5. UX    — palette, font-family, border, border-radius confirmed across viewports
  *
@@ -133,7 +133,7 @@ test.describe('BrokerHealthBadge popup — Snapshot palette consistency', () => 
       return;
     }
 
-    const title = P.locator('.bh-modal-title').first();
+    const title = P.locator('.bh-modal .ch-title').first();
     const color = await title.evaluate(el => getComputedStyle(el).color);
     expectColorNear(color, TITLE_AMBER_COLOR, 'popup title color vs amber-400', 10);
   });
@@ -147,7 +147,7 @@ test.describe('BrokerHealthBadge popup — Snapshot palette consistency', () => 
       return;
     }
 
-    const title = P.locator('.bh-modal-title').first();
+    const title = P.locator('.bh-modal .ch-title').first();
     const fontPx = await title.evaluate(el => parseFloat(getComputedStyle(el).fontSize));
     expect(fontPx, 'popup title font-size ≥ 13px (0.85rem)').toBeGreaterThanOrEqual(TITLE_MIN_FONT_PX);
   });
@@ -161,7 +161,7 @@ test.describe('BrokerHealthBadge popup — Snapshot palette consistency', () => 
       return;
     }
 
-    const header = P.locator('.bh-modal-header').first();
+    const header = P.locator('.bh-modal .card-header').first();
     const borderColor = await header.evaluate(
       el => getComputedStyle(el).borderBottomColor
     );
@@ -208,7 +208,7 @@ test.describe('BrokerHealthBadge popup — Snapshot palette consistency', () => 
     expectColorNear(color, SNAP_ROW_TEXT, 'spare account row color vs #c8d8f0', 12);
   });
 
-  // ── 4. Stale: .bh-modal-header must NOT have the old slate border ─────────
+  // ── 4. Stale: .bh-modal .card-header must NOT have the old slate border ─────────
 
   test('Header border is NOT the old slate rgba(148,163,184,0.12)', async () => {
     const found = await openBrokerPopup();
@@ -217,7 +217,7 @@ test.describe('BrokerHealthBadge popup — Snapshot palette consistency', () => 
       return;
     }
 
-    const header = P.locator('.bh-modal-header').first();
+    const header = P.locator('.bh-modal .card-header').first();
     const borderColor = await header.evaluate(el => getComputedStyle(el).borderBottomColor);
     const parsed = parseRgba(borderColor);
     if (!parsed) return;
@@ -237,7 +237,7 @@ test.describe('BrokerHealthBadge popup — Snapshot palette consistency', () => 
       return;
     }
 
-    const title = P.locator('.bh-modal-title').first();
+    const title = P.locator('.bh-modal .ch-title').first();
     const titleFont = await title.evaluate(el => getComputedStyle(el).fontFamily);
     expect(titleFont, 'title font-family includes monospace stack').toMatch(
       /ui-monospace|SFMono|Menlo|Consolas|monospace/i

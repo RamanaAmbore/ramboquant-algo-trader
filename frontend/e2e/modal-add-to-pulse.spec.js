@@ -34,7 +34,7 @@ test.describe('AddToPulseModal — open/close/ESC/backdrop', () => {
   test('AddToPulseModal opens with role=dialog and aria-modal', async ({ page }) => {
     const modal = await openModal(page);
     await expect(modal).toHaveAttribute('aria-modal', 'true');
-    await expect(page.locator('.search-title')).toBeVisible();
+    await expect(page.locator('.search-modal .ch-title')).toBeVisible();
   });
 
   test('AddToPulseModal closes on ESC key press', async ({ page }) => {

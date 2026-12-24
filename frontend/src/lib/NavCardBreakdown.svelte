@@ -50,6 +50,7 @@
   import { mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
   import { portal } from '$lib/portal';
+  import CardHeader from '$lib/CardHeader.svelte';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
 
@@ -180,8 +181,8 @@
        onclick={(e) => { if (e.target === e.currentTarget) onClose?.(); }}>
     <div class="ncb-panel" class:ncb-cream={theme === 'cream'} role="dialog" aria-modal="true" aria-label={title}
          tabindex="-1" onclick={(e) => e.stopPropagation()}>
-      <div class="ncb-header canonical-modal-header">
-        <span class="ncb-title">{title}</span>
+      <CardHeader modal {title}>
+        {#snippet right()}
         <span class="ncb-actions canonical-card-btn-group">
           {#if csvColumns.length}
             <button type="button" class="ncb-icon-btn" onclick={_downloadCsv}
@@ -195,7 +196,8 @@
           {/if}
           <button type="button" class="ncb-close" onclick={() => onClose?.()} aria-label="Close">×</button>
         </span>
-      </div>
+        {/snippet}
+      </CardHeader>
       <div class="ncb-body">
         <div class="ag-theme-quartz {theme === 'cream' ? 'ag-theme-ramboq' : 'ag-theme-algo'} ncb-ag" bind:this={_el}></div>
         {#if caption}
@@ -242,18 +244,6 @@
     outline-offset: -2px;
   }
 
-  .ncb-header {
-    justify-content: space-between;
-    flex-shrink: 0;
-  }
-  .ncb-title {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    color: var(--algo-cyan-text);
-    text-transform: uppercase;
-  }
   .ncb-actions {
     display: inline-flex;
     align-items: center;
@@ -346,16 +336,13 @@
     box-shadow: 0 8px 32px rgba(12, 24, 48, 0.18);
     outline: none;
   }
-  /* .ncb-header also carries the shared `canonical-modal-header` class
-     (app.css), which paints a cyan gradient + cyan border-bottom meant
-     for the dark/algo modal family — override both for the cream
-     variant, scoped to this component only. */
-  .ncb-cream .ncb-header {
-    background: linear-gradient(180deg, rgba(143, 96, 0, 0.12) 0%, rgba(143, 96, 0, 0.04) 100%);
-    border-bottom: 1px solid rgba(143, 96, 0, 0.18);
-  }
-  .ncb-cream .ncb-title {
-    color: #7a5e1e;                    /* --card-label-text */
+  /* The CardHeader `modal` variant paints a cyan gradient + cyan border-bottom meant
+     for the dark/algo modal family — override its tokens for the cream variant,
+     scoped to this component only. */
+  .ncb-cream :global(.card-header.canonical-modal-header) {
+    --ch-bg: linear-gradient(180deg, rgba(143, 96, 0, 0.12) 0%, rgba(143, 96, 0, 0.04) 100%);
+    --ch-border-bottom: 1px solid rgba(143, 96, 0, 0.18);
+    --ch-title-color: var(--cream-label);
   }
   .ncb-cream .ncb-icon-btn {
     background: rgba(143, 96, 0, 0.08);

@@ -29,6 +29,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { longPress } from '$lib/actions/longPress.js';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
 
   /** Bindable: parent (algo layout) toggles this from the 5/5 chip. */
   let { open = $bindable(false) } = $props();
@@ -345,10 +346,11 @@
   <!-- Modal overlay -->
   <div class="bh-overlay" role="presentation"></div>
   <div class="bh-modal algo-modal" role="dialog" aria-label="Broker auth health">
-    <div class="bh-modal-header canonical-modal-header">
-      <span class="bh-modal-title">Broker Auth Health</span>
-      <button class="bh-close" onclick={() => open = false} aria-label="Close">×</button>
-    </div>
+    <CardHeader modal title="Broker Auth Health">
+      {#snippet right()}
+        <button class="bh-close" onclick={() => open = false} aria-label="Close">×</button>
+      {/snippet}
+    </CardHeader>
     {#if _tickerIdle}
       <!-- Ticker-idle banner — shown independent of per-account row
            states (red/amber facts are independent of this one, per
@@ -417,20 +419,7 @@
     max-height: min(90vh, 480px);
   }
 
-  /* ── Modal header — canonical-modal-header gradient applied via class.
-     Local overrides: justify-content (title + close side-by-side) and
-     title color (amber action token for broker auth context). ── */
-  .bh-modal-header {
-    justify-content: space-between;
-  }
-  .bh-modal-title {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-lg);
-    font-weight: 800;
-    letter-spacing: 0.10em;
-    color: var(--algo-cyan-text);
-    text-transform: uppercase;
-  }
+  /* ── Modal header — shared CardHeader `modal` variant (title + close). ── */
   .bh-close {
     display: inline-flex;
     align-items: center;

@@ -30,6 +30,7 @@
   // just moved). positionsDayPnlStore is a backward-compat shim over portfolioStore.
   import NavBreakdown from '$lib/NavBreakdown.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { debugLog } from '$lib/debug/debugLog.js';
 
@@ -964,14 +965,13 @@
            role="dialog" tabindex="-1"
            onclick={(e) => e.stopPropagation()}
            onkeydown={(e) => e.stopPropagation()}>
-        <div class="ps-bd-header canonical-modal-header">
-          <span class="ps-bd-title">
-            {_breakdown.slot === 'P' ? 'Positions P&L'
+        <CardHeader modal title={_breakdown.slot === 'P' ? 'Positions P&L'
               : _breakdown.slot === 'M' ? 'Margin'
-              : 'Holdings'}
-          </span>
-          <button class="ps-bd-close" onclick={() => (_breakdown.open = false)} aria-label="Close">×</button>
-        </div>
+              : 'Holdings'}>
+          {#snippet right()}
+            <button class="ps-bd-close" onclick={() => (_breakdown.open = false)} aria-label="Close">×</button>
+          {/snippet}
+        </CardHeader>
         <div class="ps-bd-body">
           <NavBreakdown activeSlot={_breakdown.slot} expiryByAcct={positionsDerivedStore.expiryByAcct} />
         </div>
@@ -1261,18 +1261,6 @@
   /* Canonical header for the NavBreakdown popup — title + close button.
      Title uses cyan-text (same as BrokerHealthBadge / former nav-bd-title).
      Close button mirrors .bh-close in BrokerHealthBadge. */
-  .ps-bd-header {
-    justify-content: space-between;
-    flex-shrink: 0;
-  }
-  .ps-bd-title {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-md);
-    font-weight: 700;
-    letter-spacing: 0.08em;
-    color: var(--algo-cyan-text);
-    text-transform: uppercase;
-  }
   .ps-bd-close {
     display: inline-flex;
     align-items: center;

@@ -434,11 +434,9 @@ test.describe('Static source checks — PositionStrip.svelte', () => {
     expect(body).toMatch(/width:\s*min\(\s*25\.2rem\s*,\s*calc\(100vw\s*-\s*16px\)\s*\)/);
   });
 
-  test('.ps-bd-header keeps justify-content: space-between (header-group exception)', () => {
-    // Explicitly NOT changed — title + close button is a header-group
-    // element under the operator's own stated exception.
-    const body = ruleBody(content, '.ps-bd-header');
-    expect(body).toMatch(/justify-content:\s*space-between/);
+  test('NavBreakdown popup header is the shared CardHeader modal variant (title left, close right) (#30)', () => {
+    expect(content).toMatch(/<CardHeader modal title=/);
+    expect(content).not.toMatch(/\.ps-bd-header\s*\{/);
   });
 
   test('_openBreakdown JS clamps popup width to (innerWidth - 16)', () => {
