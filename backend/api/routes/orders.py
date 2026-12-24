@@ -2081,8 +2081,9 @@ class OrdersController(Controller):
         layered on this same controller) and `agents.py:create_agent`
         (cap_guard layered on a controller-level guard).
         """
+        from backend.api.routes.order_idempotency import ticket_once
         from backend.api.routes.orders_place import ticket_order_handler
-        return await ticket_order_handler(data, request)
+        return await ticket_once(data, request, ticket_order_handler)
 
     # ── Draft orders (2026-10) ────────────────────────────────────────────
     # Server-side CRUD for the OrderTicket "Add to Payoff" draft flow.
@@ -2090,26 +2091,9 @@ class OrdersController(Controller):
 
     @post("/drafts")
     async def create_draft(self, data: DraftOrderRequest, request: Request) -> DraftOrderCreateResponse:
-        from backend.api.database import async_session
-        from backend.api.models import AlgoOrder
-
+        from backend.api.routes.order_idempotency import create_draft_once
         _draft_validate_input(data)
-        sym = data.symbol.upper().strip()
-        side = data.transaction_type.upper()
-        exch = (data.exchange or "NFO").upper()
-        acct = (data.account or "").strip()
-
-        async with async_session() as s:
-            row = AlgoOrder(
-                account=acct, symbol=sym, exchange=exch,
-                transaction_type=side, quantity=int(data.quantity),
-                initial_price=(float(data.price) if data.price is not None else None),
-                status="OPEN", engine="manual", mode="draft",
-                detail=f"[DRAFT] {side} {int(data.quantity)} {sym}",
-            )
-            s.add(row)
-            await s.commit()
-            return DraftOrderCreateResponse(id=row.id)
+        return await create_draft_once(data, request)
 
     @get("/drafts")
     async def list_drafts(self, request: Request) -> list[AlgoOrderInfo]:
