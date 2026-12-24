@@ -43,6 +43,7 @@ from backend.shared.helpers.date_time_utils import (
 )
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config
+from backend.api.algo.market_lifecycle_currency import currency_segment
 
 logger = get_logger(__name__)
 
@@ -626,20 +627,10 @@ def _enumerate_exchanges(today=None) -> dict[str, dict]:
                 (seg_cfg or {}).get("evening_open_on_holidays", False)
             ),
         }
-    # CDS shares the equity 09:15-15:30 window; backend_config.yaml lumps
-    # it into the equity segment via `exchanges: [..., CDS]`. Surface it
-    # as a distinct lifecycle exchange so frontend polling can gate on
-    # `cds` independently of `nse`. Inherit equity hours when present.
+    # CDS is a distinct lifecycle exchange on the currency window
+    # (`currency_hours`, 09:00-17:00); falls back to equity hours (GAP-17).
     if "nse" in out and "cds" not in out:
-        equity = out["nse"]
-        out["cds"] = {
-            "name":        "currency",
-            "exchange":    "CDS",
-            "sessions":    list(equity["sessions"]),
-            "hours_start": equity["hours_start"],
-            "hours_end":   equity["hours_end"],
-            "evening_open_on_holidays": False,
-        }
+        out["cds"] = currency_segment(out["nse"], config.get("currency_hours"))
     return out
 
 
