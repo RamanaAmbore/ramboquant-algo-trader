@@ -22,6 +22,7 @@ from backend.api.auth_guard import auth_or_demo_guard, is_admin_request
 from backend.api.database import async_session
 from backend.api.models import Agent, AgentEvent, AlgoOrder, AlgoOrderEvent
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.utils import mask_account, mask_account_in_text
 
 logger = get_logger(__name__)
 
@@ -50,19 +51,15 @@ class UnifiedLogRow(msgspec.Struct):
     sim_mode: bool
 
 
-_ACCOUNT_RE = re.compile(r'\b([A-Z]{2})\d{4,8}\b')
-
-
 def _mask_account(val: str | None) -> str | None:
+    """Registry-aware mask (same shape as every grid)."""
     if val is None:
         return None
-    return _ACCOUNT_RE.sub(r'\1####', val)
+    return mask_account(val)
 
 
 def _mask_payload(raw: str | None) -> str | None:
-    if raw is None:
-        return None
-    return _ACCOUNT_RE.sub(r'\1####', raw)
+    return mask_account_in_text(raw)
 
 
 # ---------------------------------------------------------------------------
@@ -205,7 +202,8 @@ def _extract_agent_account(ae) -> str | None:
     return m.group(1) if m else None
 
 
-def _build_agent_row(ae, slug, *, mask) -> UnifiedLogRow:
+def _build_agent_row(ae, slug, *, mask, mask_p=None) -> UnifiedLogRow:
+    mask_p = mask_p or _identity
     kind = ae.event_type or "agent_fire"
     acct_raw = _extract_agent_account(ae)
     return UnifiedLogRow(
@@ -213,7 +211,7 @@ def _build_agent_row(ae, slug, *, mask) -> UnifiedLogRow:
         source="agent",
         ts=ae.timestamp.isoformat() if ae.timestamp else "",
         kind=kind,
-        message=ae.detail or ae.trigger_condition or "",
+        message=mask_p(ae.detail or ae.trigger_condition or ""),
         order_id=None,
         agent_slug=slug,
         account=mask(acct_raw) if acct_raw else None,
@@ -291,7 +289,7 @@ class LogsController(Controller):
             if _order_matches_account(account, oe.payload_json, acct_set)
         ]
         rows.extend(
-            _build_agent_row(ae, slug, mask=mask)
+            _build_agent_row(ae, slug, mask=mask, mask_p=mask_p)
             for ae, slug in ae_rows
             if _agent_row_survives_filters(ae, kind_set=kind_set, acct_set=acct_set)
         )
