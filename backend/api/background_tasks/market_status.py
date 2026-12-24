@@ -35,7 +35,7 @@ def _get_segments() -> list[dict]:
                             'name':             sess.gate,
                             'hours_start':      sess.open_time,
                             'hours_end':        sess.close_time,
-                            'holiday_exchange': sess.gate,
+                            'holiday_exchange': 'NSE' if sess.gate == 'NON-MCX' else sess.gate,  # GAP-67: gate name is not a feed key
                             'exchanges':        set(sess.exchanges or []),
                         })
             if sessions:

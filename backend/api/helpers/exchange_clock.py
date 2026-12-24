@@ -62,6 +62,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from backend.api.helpers import exchange_clock_holidays as _ech
 from backend.shared.helpers.ramboq_logger import get_logger
 
 if TYPE_CHECKING:
@@ -165,6 +166,8 @@ def _effective_gate_rows_for_date(gate: str, for_date: date) -> list["ExchangeSc
     if overrides:
         return overrides  # suppresses default rows entirely
     default_rows = [r for r in _CACHE if r.gate.upper() == upper and r.date is None]
+    if _ech.is_feed_holiday(upper, for_date):  # GAP-14
+        return [_ech.holiday_row(gate, for_date, default_rows)]
     return [r for r in default_rows if _row_matches_date(r, for_date)]
 
 
@@ -246,25 +249,13 @@ async def _force_refresh() -> None:
         async with async_session() as session:
             result = await session.execute(select(ExchangeSchedule))
             rows = list(result.scalars().all())
-            # 2026-11-27 fix (live P1) — explicitly expunge before the
-            # `async with` block closes this session. `ExchangeSchedule`
-            # carries only plain, non-deferred scalar `mapped_column`s and
-            # no relationships (confirmed via `models.py`), so every
-            # attribute `_is_within_session()`/`_effective_gate_rows()`
-            # read is already eagerly loaded into each row's `__dict__` by
-            # this one `select(ExchangeSchedule)` — a lazy-load-triggered
-            # `DetachedInstanceError` should be structurally impossible
-            # against today's model. `expunge_all()` is still the
-            # SQLAlchemy-documented idiom for "load now, cache beyond this
-            # session's lifetime" (what `_CACHE` does for up to
-            # `_CACHE_TTL_S`): it formally detaches these rows from the
-            # about-to-close session right away instead of relying on
-            # implicit close-time detachment, and it guards against ANY
-            # future schema change (a new deferred column or relationship
-            # on `ExchangeSchedule`) silently reintroducing exactly this
-            # crash class for a cached row accessed long after its own
-            # session has closed.
+            # Detach rows before the session closes: the cache outlives it.
             session.expunge_all()
+            try:  # GAP-14: overlay market_holidays on the schedule calendar
+                from backend.api.helpers import exchange_clock_holidays as _ech
+                await _ech.load_from_db(session)
+            except Exception as hexc:
+                logger.warning("exchange_clock: holiday overlay load failed — %s", hexc)
         _CACHE = rows
         _cache_loaded_at = _time.monotonic()
         logger.debug("exchange_clock: cache refreshed — %d rows", len(_CACHE))
