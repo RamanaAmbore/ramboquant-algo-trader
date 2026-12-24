@@ -79,3 +79,19 @@ def active_close_window(now: datetime, hours_end: dtime, offset_min: int):
     if yt <= now < yd:
         return yday.date(), yt, yd
     return now.date(), t, d
+
+
+# GAP-33: bounded in-process retry budget for a send that raised before its
+# done marker was written (marker-after-send is at-least-once; the cap keeps a
+# persistent failure from looping every 30 s until the window closes).
+_RETRY_MAX = 3
+_retries: "dict[tuple[str, date], int]" = {}
+
+
+def retry_allowed(job: str, day: date) -> bool:
+    """Count one failed attempt of `job` for `day`; True while within budget."""
+    n = _retries.get((job, day), 0) + 1
+    _retries[(job, day)] = n
+    for k in [k for k in _retries if k[1] < day]:
+        del _retries[k]
+    return n < _RETRY_MAX

@@ -1888,14 +1888,14 @@ async def _ds_tick_market_status_report(now: datetime, today: date, done_ref: li
         return
     done_ref[0] = today
     try:
-        await _msr_mark_done(today)
-        if not await _market_status_agent_is_active():
-            logger.debug("[MARKET-STATUS] agent paused (status != active) — skipping")
-            return
-        from backend.api.algo.actions_live import _action_live_send_market_status
-        await _action_live_send_market_status({}, {})
+        if await _market_status_agent_is_active():  # a pause is final for the day
+            from backend.api.algo.actions_live import _action_live_send_market_status
+            await _action_live_send_market_status({}, {})
+        await _msr_mark_done(today)  # GAP-33: marker only after a successful send
     except Exception as e:
         logger.warning(f"[MARKET-STATUS] send failed: {e}")
+        from backend.api.helpers.post_market_markers import retry_allowed
+        done_ref[0] = None if retry_allowed("market_status_report", today) else today
 
 
 async def _task_daily_snapshot() -> None:
