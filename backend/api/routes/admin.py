@@ -1225,7 +1225,6 @@ class AdminController(Controller):
             except ValueError:
                 raise HTTPException(status_code=422, detail=f"Invalid date: {date_str!r} — use YYYY-MM-DD")
         check_snapshot_target(target, timestamp_indian().date())
-
         if data.market_open is not None:
             _market_open = data.market_open
         else:
