@@ -193,7 +193,7 @@ class TestListAllRouteMasking:
         fake_request = object()
 
         with patch.object(settings_mod, "async_session", factory), \
-             patch.object(settings_mod, "is_admin_request", return_value=False):
+             patch.object(settings_mod, "should_mask_accounts", return_value=True):
             result = await list_all_fn(controller, fake_request)
 
         by_key = {r.key: r for r in result}
@@ -218,7 +218,7 @@ class TestListAllRouteMasking:
         fake_request = object()
 
         with patch.object(settings_mod, "async_session", factory), \
-             patch.object(settings_mod, "is_admin_request", return_value=True):
+             patch.object(settings_mod, "should_mask_accounts", return_value=False):
             result = await list_all_fn(controller, fake_request)
 
         by_key = {r.key: r for r in result}
@@ -245,7 +245,7 @@ class TestListAllRouteMasking:
         fake_request = object()
 
         with patch.object(settings_mod, "async_session", factory), \
-             patch.object(settings_mod, "is_admin_request", return_value=False):
+             patch.object(settings_mod, "should_mask_accounts", return_value=True):
             result = await list_all_fn(controller, fake_request)
 
         body = msgspec.json.encode(result).decode()
@@ -265,7 +265,7 @@ class TestReadOneRouteMasking:
         fake_request = object()
 
         with patch.object(settings_mod, "async_session", factory), \
-             patch.object(settings_mod, "is_admin_request", return_value=False):
+             patch.object(settings_mod, "should_mask_accounts", return_value=True):
             result = await read_one_fn(controller, fake_request, "orders.default_account")
 
         assert result.value == mask_account("ZG0790")
@@ -281,7 +281,7 @@ class TestReadOneRouteMasking:
         fake_request = object()
 
         with patch.object(settings_mod, "async_session", factory), \
-             patch.object(settings_mod, "is_admin_request", return_value=True):
+             patch.object(settings_mod, "should_mask_accounts", return_value=False):
             result = await read_one_fn(controller, fake_request, "orders.default_account")
 
         assert result.value == "ZG0790"
@@ -297,7 +297,7 @@ class TestReadOneRouteMasking:
         fake_request = object()
 
         with patch.object(settings_mod, "async_session", factory), \
-             patch.object(settings_mod, "is_admin_request", return_value=False):
+             patch.object(settings_mod, "should_mask_accounts", return_value=True):
             result = await read_one_fn(controller, fake_request, "polling.idle_timeout_min")
 
         assert result.value == "5"

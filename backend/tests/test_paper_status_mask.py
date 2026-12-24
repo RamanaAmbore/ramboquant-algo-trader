@@ -52,7 +52,7 @@ async def test_paper_status_masks_demo():
         mock_engine.return_value = mock_eng
 
         # Mock is_admin_request to return False (demo)
-        with patch("backend.api.routes.charts.is_admin_request", return_value=False):
+        with patch("backend.api.routes.charts.should_mask_accounts", return_value=True):
             with patch.dict("backend.shared.helpers.utils.config", {"deploy_branch": "main"}):
                 response = await ChartsController.paper_status.fn(None, mock_request)
 
@@ -100,7 +100,7 @@ async def test_paper_status_unmasked_admin():
         mock_eng._underlying_history = {}
         mock_engine.return_value = mock_eng
 
-        with patch("backend.api.routes.charts.is_admin_request", return_value=True):
+        with patch("backend.api.routes.charts.should_mask_accounts", return_value=False):
             with patch.dict("backend.shared.helpers.utils.config", {"deploy_branch": "main"}):
                 response = await ChartsController.paper_status.fn(None, mock_request)
 
@@ -130,7 +130,7 @@ async def test_paper_status_empty_orders_demo():
         mock_eng._underlying_history = {}
         mock_engine.return_value = mock_eng
 
-        with patch("backend.api.routes.charts.is_admin_request", return_value=False):
+        with patch("backend.api.routes.charts.should_mask_accounts", return_value=True):
             with patch.dict("backend.shared.helpers.utils.config", {"deploy_branch": "main"}):
                 response = await ChartsController.paper_status.fn(None, mock_request)
 

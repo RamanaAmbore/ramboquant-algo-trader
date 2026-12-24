@@ -175,7 +175,7 @@ class TestHoldingsTraderScopeTotalRecompute:
             "backend.api.routes.holdings.user_scope_for_connection",
             new=AsyncMock(return_value=(["ZG0790"], [])),
         ), patch(
-            "backend.api.routes.holdings.is_admin_request", return_value=True,
+            "backend.api.routes.holdings.should_mask_accounts", return_value=False,
         ):
             scoped = await _scope_and_mask_holdings(resp, req)
 

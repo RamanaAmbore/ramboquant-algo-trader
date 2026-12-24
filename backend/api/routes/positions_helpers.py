@@ -13,7 +13,7 @@ from __future__ import annotations
 
 import msgspec
 
-from backend.api.auth_guard import is_admin_request
+from backend.api.auth_guard import should_mask_accounts
 from backend.api.rbac import (
     normalise_role,
     resolve_role_from_connection,
@@ -251,7 +251,7 @@ async def apply_scope_and_mask(
     if role == "trader":
         resp = await _apply_trader_scope(resp, request)
 
-    if not is_admin_request(request):
+    if should_mask_accounts(request):
         resp = _apply_account_mask(resp)
 
     return resp

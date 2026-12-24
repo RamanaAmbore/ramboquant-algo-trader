@@ -15,6 +15,7 @@ import { isMarketOpen, isNseOpen, isMcxOpen, fetchMarketStatus, createMarketOpen
 import { activityStore as _activityStore } from '$lib/data/activityStore.svelte.js';
 import { toBrokerHealthState } from '$lib/data/brokerHealthState.js';
 import { guardTick } from '$lib/data/requestResilience.js';
+import { purgeMaskedCache } from '$lib/data/maskedCachePurge.js';
 
 // ---------------------------------------------------------------------------
 // Post-hibernation refiring state
@@ -99,6 +100,9 @@ function _readSession() {
   }
 }
 
+/** Tell live sockets the session changed so the server re-picks masked vs real account ids. */
+const _reidWs = () => { if (browser) import('$lib/ws').then((m) => m.reidentifySockets()).catch(() => {}); };
+
 function createAuthStore() {
   const { subscribe, set } = writable(_readSession());
 
@@ -145,7 +149,7 @@ function createAuthStore() {
         } catch { /* quota / privacy mode — non-fatal */ }
       }
       const claims = _decodeJwt(token);
-      set({ token, user, impBy: claims?.imp_by || null });
+      set({ token, user, impBy: claims?.imp_by || null }); _reidWs();
     },
 
     /** Call on logout or 401. */
@@ -178,7 +182,7 @@ function createAuthStore() {
           for (const k of sKeys) sessionStorage.removeItem(k);
         } catch { /* quota / privacy mode — non-fatal */ }
       }
-      set({ token: null, user: null, impBy: null });
+      set({ token: null, user: null, impBy: null }); _reidWs();
     },
 
     /** Read token directly (non-reactive). */
@@ -199,7 +203,7 @@ function createAuthStore() {
         sessionStorage.setItem('ramboq_user', JSON.stringify(user));
       }
       const claims = _decodeJwt(token);
-      set({ token, user, impBy: claims?.imp_by || null });
+      set({ token, user, impBy: claims?.imp_by || null }); _reidWs();
     },
 
     /** End the current impersonation. The caller has already POSTed
@@ -212,12 +216,14 @@ function createAuthStore() {
         sessionStorage.removeItem('ramboq_orig_token');
         sessionStorage.removeItem('ramboq_orig_user');
       }
-      set({ token, user, impBy: null });
+      set({ token, user, impBy: null }); _reidWs();
     },
   };
 }
 
 export const authStore = createAuthStore();
+// Signed-in tab carrying pre-rule masked cache rows: drop them (issue #33).
+if (browser && authStore.getToken()) { purgeMaskedCache(localStorage); purgeMaskedCache(sessionStorage); }
 
 // ---------------------------------------------------------------------------
 // Data cache — stale-while-revalidate for all data pages

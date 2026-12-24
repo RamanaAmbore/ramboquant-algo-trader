@@ -18,6 +18,7 @@ Ping/pong for connection health:
 """
 
 import asyncio
+import json
 
 from litestar import WebSocket, websocket as ws_handler
 from litestar.exceptions import WebSocketDisconnect
@@ -29,6 +30,43 @@ logger = get_logger(__name__)
 # Module-level registry — each active WS connection has a dedicated asyncio.Queue.
 # broadcast() puts messages into every queue; each connection's send-loop drains it.
 _connection_queues: set[asyncio.Queue] = set()
+
+
+# Queues of sockets that proved a valid JWT (first frame `auth <jwt>`).
+# Producers broadcast REAL account ids; a queue NOT in this set belongs to an
+# anonymous/demo visitor and gets `account` masked at send time (operator rule
+# 2026-12-24, issue #33: mask only when the caller is not signed in).
+_signed_in_queues: set[asyncio.Queue] = set()
+
+
+def mask_ws_message(message: str) -> str:
+    """Mask the `account` field of a broadcast JSON frame (a comma-joined list
+    is masked part by part). Non-JSON frames and frames without `account`
+    pass through byte-identical."""
+    try:
+        data = json.loads(message)
+    except (TypeError, ValueError):
+        return message
+    if not isinstance(data, dict) or not isinstance(data.get("account"), str):
+        return message
+    from backend.shared.helpers.utils import mask_account
+    data["account"] = ",".join(mask_account(a) for a in data["account"].split(",") if a)
+    return json.dumps(data)
+
+
+def _frame_for(queue: asyncio.Queue, message: str) -> str:
+    return message if queue in _signed_in_queues else mask_ws_message(message)
+
+
+def _auth_frame_valid(data: str) -> bool:
+    """True for an `auth <jwt>` frame carrying a valid token."""
+    if not isinstance(data, str) or not data.startswith("auth "):
+        return False
+    try:
+        from backend.api.routes.auth import verify_token
+        return verify_token(data[5:].strip()) is not None
+    except Exception:
+        return False
 
 
 def broadcast(message: str) -> None:
@@ -54,7 +92,7 @@ async def performance_ws_handler(socket: WebSocket) -> None:
         """Wait for queued messages and push them to the client."""
         while True:
             msg = await queue.get()
-            await socket.send_data(msg)
+            await socket.send_data(_frame_for(queue, msg))
 
     async def _recv_loop() -> None:
         """Handle incoming frames — only ping/pong for now."""
@@ -62,6 +100,8 @@ async def performance_ws_handler(socket: WebSocket) -> None:
             data = await socket.receive_data(mode="text")
             if data == "ping":
                 await socket.send_data("pong")
+            elif _auth_frame_valid(data):
+                _signed_in_queues.add(queue)
 
     send_task = asyncio.create_task(_send_loop())
     recv_task = asyncio.create_task(_recv_loop())
@@ -81,6 +121,7 @@ async def performance_ws_handler(socket: WebSocket) -> None:
         pass
     finally:
         _connection_queues.discard(queue)
+        _signed_in_queues.discard(queue)
         logger.info(
             f"WS client disconnected: {socket.client}  total={len(_connection_queues)}"
         )

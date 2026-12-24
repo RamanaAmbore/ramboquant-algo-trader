@@ -12,7 +12,7 @@ from litestar import Controller, Request, get
 from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error
 
-from backend.api.auth_guard import is_admin_request
+from backend.api.auth_guard import should_mask_accounts
 from backend.api.rbac import (
     cap_guard, resolve_role_from_connection, user_scope_for_connection, normalise_role,
 )
@@ -972,7 +972,7 @@ async def _scope_and_mask_holdings(
     # Account filter runs after trader-scope (uses raw codes, pre-mask).
     if account:
         resp = _filter_holdings_by_account(resp, account, _msc)
-    if not is_admin_request(request):
+    if should_mask_accounts(request):
         resp = _hold_mask_account_in_resp(resp, _msc)
     return resp
 

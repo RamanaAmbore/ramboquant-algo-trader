@@ -188,6 +188,7 @@ class TestAccountsApiShape:
         conn.conn = {a: object() for a in accounts}
         with patch.object(o, "Connections", return_value=conn), \
                 patch.object(o, "is_admin_request", return_value=True), \
+                patch.object(o, "should_mask_accounts", return_value=False), \
                 patch.object(o, "_account_country_map", new=AsyncMock(return_value=country_map)):
             return await o.AccountsController.list_accounts.fn(ctrl, MagicMock())
 

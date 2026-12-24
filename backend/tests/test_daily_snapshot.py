@@ -1647,8 +1647,8 @@ class TestSnapshotDailyBookBroadcastsBookChanged:
     async def test_broadcasts_when_rows_actually_written(self):
         """A real write (here: one holdings row) must fan out exactly one
         book_changed event, shaped like the postback fan-out's own event
-        (_postback_broadcast_fanout in orders.py), with the masked
-        account and a reason distinct from a postback's terminal-status
+        (_postback_broadcast_fanout in orders.py), with the real
+        account (masked per socket) and a reason distinct from a postback's terminal-status
         vocabulary."""
         messages = await self._run(
             holdings_rows=[{"symbol": "INFY", "exchange": "NSE"}],
@@ -1658,10 +1658,11 @@ class TestSnapshotDailyBookBroadcastsBookChanged:
         payload = json.loads(messages[0])
         assert payload["event"] == "book_changed"
         assert payload["reason"] == "books_refreshed"
-        assert payload["account"]  # masked account code, non-empty
-        assert "ZG0790" not in payload["account"].split(","), (
-            "raw account code must never reach the broadcast unmasked"
-        )
+        # issue #33: the broadcast carries REAL ids; masking is per-socket (routes/ws.py
+        # `_frame_for`), so an anonymous client still never receives the raw code.
+        assert "ZG0790" in payload["account"].split(",")
+        from backend.api.routes.ws import mask_ws_message
+        assert "ZG0790" not in json.loads(mask_ws_message(messages[0]))["account"].split(",")
         assert "exchange" in payload and "tradingsymbol" in payload and "ts" in payload
 
     @pytest.mark.asyncio

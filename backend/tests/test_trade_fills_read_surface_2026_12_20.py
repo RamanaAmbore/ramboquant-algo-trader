@@ -67,10 +67,12 @@ async def test_symbol_account_origin_filters(seeded):
     assert {x.trade_id for x in (await q(origin="broker-direct")).rows} == {"4"}
 
 
-async def test_output_is_masked_and_limit_is_hard_capped(seeded):
+async def test_output_is_real_account_and_limit_is_hard_capped(seeded):
     r = await seeded.query_trade_fills("2026-12-01", "2026-12-31", None, None, None, 10**9)
     assert r.limit == seeded.MAX_LIMIT
-    assert all("ZG0790" not in str(x) and "ZJ6294" not in str(x) for x in r.rows)
+    # issue #33: stored masked, returned REAL on this signed-in route
+    assert {x.account for x in r.rows} == {"ZG0790", "ZJ6294"}
+    assert not any("####" in x.account for x in r.rows)
     assert (await seeded.query_trade_fills("2026-12-01", "2026-12-31", None, None, None, 2)).count == 2
 
 

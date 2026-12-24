@@ -70,7 +70,7 @@ from backend.api.database import (
     PnlHistorySourceUnavailable,
 )
 from backend.api.models import AlgoOrder, DailyBook, BrokerPnlHistory
-from backend.api.auth_guard import admin_guard, is_admin_request
+from backend.api.auth_guard import admin_guard, should_mask_accounts
 from backend.api.rbac import cap_guard
 from backend.shared.helpers.settings import get_int
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -173,7 +173,7 @@ class FundsBackfillResponse(msgspec.Struct):
 
 
 class _RealizedPnlRow(msgspec.Struct):
-    account:         str              # masked form, e.g. 'Z1####'
+    account:         str              # real id (console rows are stored masked, unmasked on read)
     segment:         str              # 'equity' | 'derivatives' | 'commodities'
     instrument_type: str              # 'equity' | 'future' | 'option'
     symbol_root:     str
@@ -192,7 +192,7 @@ class _TradebookRow(msgspec.Struct):
     `price`/`trade_type`/`order_execution_time` come from `raw_row` —
     not typed columns, surfaced here because pattern analysis over
     individual fills needs them."""
-    account:               str               # masked form, e.g. 'Z1####'
+    account:               str               # real id (console rows are stored masked, unmasked on read)
     broker:                str               # 'kite' | 'dhan' — the stored broker column
     segment:               str               # 'equity' | 'derivatives' | 'commodities'
     symbol:                Optional[str]
@@ -236,7 +236,7 @@ class _LedgerRow(msgspec.Struct):
     `net_balance`, which will jump around once other-segment rows are
     excluded. This is not computed differently per filter; it is the
     raw Console-reported number either way."""
-    account:       str               # masked form, e.g. 'Z1####'
+    account:       str               # real id (console rows are stored masked, unmasked on read)
     broker:        str               # 'kite' | 'dhan' — the stored broker column
     posting_date:  Optional[str]     # == trade_date column; Console's voucher/posting date
     cost_center:   Optional[str]     # raw, e.g. 'MCX-F&O - Z'
@@ -292,7 +292,7 @@ class _PnlByAccountMonthCell(msgspec.Struct):
     for this account simply never produces one of these — the frontend
     pivot must treat an absent cell as unknown (render '—'), never as a
     confirmed 0."""
-    account:      str      # masked form, e.g. 'Z1####'
+    account:      str      # real id (console rows are stored masked, unmasked on read)
     month:        str      # 'YYYY-MM'
     realized_pnl: float
 
@@ -307,7 +307,7 @@ class _PnlBySegmentCell(msgspec.Struct):
     ranked/latest rows in `get_pnl_by_account_month()`, never computed
     independently. A (account, segment, month) combination absent here
     means "not yet synced for that segment", never a fabricated 0."""
-    account:      str      # masked form, e.g. 'Z1####'
+    account:      str      # real id (console rows are stored masked, unmasked on read)
     month:        str      # 'YYYY-MM'
     segment:      str      # 'equity' | 'derivatives' | 'commodities'
     realized_pnl: float
@@ -721,7 +721,7 @@ def _hist_realized_pnl_rows(
         ):
             continue
         rows.append(_RealizedPnlRow(
-            account=acct, segment=seg, instrument_type=itype, symbol_root=root,
+            account=unmask_account(acct), segment=seg, instrument_type=itype, symbol_root=root,
             expiry=(exp.isoformat() if exp else None),
             realized_pnl=float(pnl or 0.0),
         ))
@@ -936,7 +936,7 @@ def _hist_tradebook_row(r: "BrokerPnlHistory") -> "_TradebookRow":
     raw = r.raw_row or {}
     console_expiry = raw.get("expiry_date")
     return _TradebookRow(
-        account=r.account,
+        account=unmask_account(r.account),
         broker=_hist_console_broker_value(r),
         segment=r.segment,
         symbol=r.symbol,
@@ -967,7 +967,7 @@ def _hist_ledger_row(r: "BrokerPnlHistory") -> "_LedgerRow":
     raw = r.raw_row or {}
     cost_center = raw.get("cost_center")
     return _LedgerRow(
-        account=r.account,
+        account=unmask_account(r.account),
         broker=_hist_console_broker_value(r),
         posting_date=(r.trade_date.isoformat() if r.trade_date else None),
         cost_center=cost_center,
@@ -1555,8 +1555,8 @@ class HistoryController(Controller):
         _apply_account_mask` pattern (mask for everyone EXCEPT admin) is
         backwards here: there is nothing to mask, only something to
         reveal. `_unmask_pnl_by_account_month_result()` runs the OPPOSITE
-        transform — `unmask_account()` — when `is_admin_request(request)`
-        is true, so an admin/designated viewer sees the SAME real codes
+        transform — `unmask_account()` — when `should_mask_accounts(request)`
+        is false, so an admin/designated viewer sees the SAME real codes
         on this grid as on Breakdown, instead of masked codes here and
         real ones everywhere else purely because of which table the
         data happened to come from. A masked/demo caller is untouched —
@@ -1606,7 +1606,7 @@ class HistoryController(Controller):
         result = await _hist_call_pnl_source(lambda: get_pnl_by_account_month(
             accounts=acct_list or None, months=month_list or None, broker=broker,
         ))
-        if is_admin_request(request):
+        if not should_mask_accounts(request):
             result = _unmask_pnl_by_account_month_result(result)
         cells = [
             _PnlByAccountMonthCell(account=a, month=m, realized_pnl=float(p))

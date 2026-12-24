@@ -30,7 +30,7 @@ from sqlalchemy import desc, select
 
 from backend.api.algo.paper import get_prod_paper_engine
 from backend.api.algo.sim.driver import get_driver
-from backend.api.auth_guard import admin_guard, auth_or_demo_guard, is_admin_request
+from backend.api.auth_guard import admin_guard, auth_or_demo_guard, should_mask_accounts
 from backend.api.database import async_session
 from backend.api.models import AlgoOrder
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -273,7 +273,7 @@ class ChartsController(Controller):
         # when two Dhan accounts loaded). Previous inline re.sub was
         # digit-only so it produced 'DH####' for both Dhan codes,
         # leaking that they're distinct accounts.
-        if not is_admin_request(request):
+        if should_mask_accounts(request):
             from backend.shared.helpers.utils import mask_account
             details = [
                 {**d, "account": mask_account(str(d.get("account") or ""))}

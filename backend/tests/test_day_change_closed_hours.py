@@ -385,7 +385,7 @@ class TestClosedHoursRouteReturnsSnapshot:
             handler_fn = PositionsController.get_positions.fn
 
             mock_request = MagicMock()
-            with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+            with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
                  patch("backend.api.routes.positions_helpers.resolve_role_from_connection",
                        return_value="admin"), \
                  patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"):
@@ -454,7 +454,7 @@ class TestClosedHoursRouteReturnsSnapshot:
             handler_fn = HoldingsController.get_holdings.fn
 
             mock_request = MagicMock()
-            with patch("backend.api.routes.holdings.is_admin_request", return_value=True), \
+            with patch("backend.api.routes.holdings.should_mask_accounts", return_value=False), \
                  patch("backend.api.routes.holdings.resolve_role_from_connection",
                        return_value="admin"), \
                  patch("backend.api.routes.holdings.normalise_role", return_value="admin"):
@@ -800,7 +800,7 @@ class TestClosedHoursRouteReturnsSnapshot:
             handler_fn = PositionsController.get_positions.fn
 
             mock_request = MagicMock()
-            with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+            with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
                  patch("backend.api.routes.positions_helpers.resolve_role_from_connection",
                        return_value="admin"), \
                  patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"):

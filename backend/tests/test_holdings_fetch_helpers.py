@@ -659,7 +659,7 @@ class TestScopeAndMaskHoldingsTraderStaleAccounts:
         monkeypatch.setattr(
             holdings, "resolve_role_from_connection", lambda request: "trader",
         )
-        monkeypatch.setattr(holdings, "is_admin_request", lambda request: True)
+        monkeypatch.setattr(holdings, "should_mask_accounts", lambda request: False)
 
         resp = _make_holdings_response(
             rows=[_make_holding_row("ZG0790"), _make_holding_row("DH6847", "TCS")],
@@ -687,7 +687,7 @@ class TestScopeAndMaskHoldingsTraderStaleAccounts:
         monkeypatch.setattr(
             holdings, "resolve_role_from_connection", lambda request: "trader",
         )
-        monkeypatch.setattr(holdings, "is_admin_request", lambda request: True)
+        monkeypatch.setattr(holdings, "should_mask_accounts", lambda request: False)
 
         resp = _make_holdings_response(stale_accounts=["ZG0790"])
         out = await holdings._scope_and_mask_holdings(resp, request=object())

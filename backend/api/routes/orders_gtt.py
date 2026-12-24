@@ -40,7 +40,7 @@ from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 
-from backend.api.auth_guard import auth_or_demo_guard, admin_guard, is_admin_request
+from backend.api.auth_guard import auth_or_demo_guard, admin_guard, should_mask_accounts
 from backend.api.cache import get_or_fetch, invalidate
 from backend.api.schemas import GttCancelResponse, GttListResponse, GttRow
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -263,7 +263,7 @@ class GttController(Controller):
 
         # Mask account codes for non-admin callers — symmetric with
         # OrdersController.list_orders.
-        if not is_admin_request(request):
+        if should_mask_accounts(request):
             rows = [msgspec.structs.replace(r, account=mask_account(r.account)) for r in rows]
 
         return GttListResponse(gtts=rows, count=len(rows))

@@ -203,7 +203,7 @@ async def test_positions_closed_hours_returns_snapshot_no_broker():
 
         # Patch auth helpers to admin so no masking interferes
         # (they're imported into positions_helpers, not positions)
-        with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+        with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
              patch("backend.api.routes.positions_helpers.resolve_role_from_connection",
                    return_value="admin"), \
              patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"):
@@ -242,7 +242,7 @@ async def test_positions_open_hours_calls_broker():
         handler_fn = PositionsController.get_positions.fn
 
         mock_request = MagicMock()
-        with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+        with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
              patch("backend.api.routes.positions_helpers.resolve_role_from_connection",
                    return_value="admin"), \
              patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"):
@@ -377,7 +377,7 @@ async def test_positions_closed_no_snapshot_falls_through():
         handler_fn = PositionsController.get_positions.fn
 
         mock_request = MagicMock()
-        with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+        with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
              patch("backend.api.routes.positions_helpers.resolve_role_from_connection",
                    return_value="admin"), \
              patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"):
@@ -904,7 +904,7 @@ async def test_positions_fresh_bypasses_closed_hours_guard():
         handler_fn = PositionsController.get_positions.fn
 
         mock_request = MagicMock()
-        with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+        with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
              patch("backend.api.routes.positions_helpers.resolve_role_from_connection",
                    return_value="admin"), \
              patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"), \

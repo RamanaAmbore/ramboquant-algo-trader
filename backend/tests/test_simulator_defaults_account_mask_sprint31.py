@@ -1,4 +1,7 @@
 """
+SUPERSEDED 2026-12-24 (issue #33): the operator rule is that signed-in responses carry
+REAL account ids, so these tests now pin the opposite of Sprint 31 (real codes, no masks).
+
 Sprint 31 (2026-12-06) — execution-mode architecture rework, PLAN.md.
 
 `GET /api/simulator/defaults` (`backend/api/routes/simulator.py`) returned
@@ -61,14 +64,14 @@ def _fake_connections_with_raw_accounts():
     return conn
 
 
-class TestSimulatorDefaultsNeverCarriesRawAccountCodes:
+class TestSimulatorDefaultsCarriesRealAccountCodes:
     """Full HTTP round trip — the real `/defaults` handler, with only
     `Connections()` mocked (the narrowest seam), for each of the roles this
     route is reachable by."""
 
     @pytest.mark.asyncio
     @pytest.mark.parametrize("role", ["trader", "risk", "designated", "admin"])
-    async def test_available_accounts_contains_no_raw_codes(self, async_client, role):
+    async def test_available_accounts_contains_real_codes(self, async_client, role):
         with patch.multiple(
             "backend.api.auth_guard",
             is_authenticated_request=lambda _conn: True,
@@ -85,21 +88,18 @@ class TestSimulatorDefaultsNeverCarriesRawAccountCodes:
         )
         body_text = resp.text
         for raw in _RAW_ACCOUNTS:
-            assert raw not in body_text, (
-                f"role={role!r}: raw account code {raw!r} leaked into the "
-                f"/defaults HTTP response body: {body_text!r}"
-            )
+            assert raw in body_text, f"role={role!r}: real account {raw!r} missing: {body_text!r}"
+        assert "####" not in body_text
 
         payload = resp.json()
         assert payload["available_accounts"], (
             "available_accounts must be non-empty — positive confirmation "
             "masking actually ran, not a vacuous pass from an early-exit"
         )
-        expected_masked = sorted({mask_account(a) for a in _RAW_ACCOUNTS})
-        assert payload["available_accounts"] == expected_masked
+        assert payload["available_accounts"] == sorted(_RAW_ACCOUNTS)
 
     @pytest.mark.asyncio
-    async def test_no_raw_account_substring_survives_anywhere_in_payload(self, async_client):
+    async def test_real_account_codes_present_and_no_masks_in_payload(self, async_client):
         """Dedicated structural check — serialises the ENTIRE response body
         (every key, not only `available_accounts`) and confirms no raw
         account substring is anywhere inside it. Same convention as
@@ -118,10 +118,8 @@ class TestSimulatorDefaultsNeverCarriesRawAccountCodes:
         assert resp.status_code == 200
         serialised = json.dumps(resp.json())
         for raw in _RAW_ACCOUNTS:
-            assert raw not in serialised, (
-                f"raw account code {raw!r} found somewhere in the "
-                f"serialised /defaults response: {serialised!r}"
-            )
+            assert raw in serialised
+        assert "####" not in serialised
 
     @pytest.mark.asyncio
     async def test_empty_connections_produces_empty_accounts_list_not_an_error(
@@ -147,7 +145,7 @@ class TestSimulatorDefaultsNeverCarriesRawAccountCodes:
         assert resp.json()["available_accounts"] == []
 
     @pytest.mark.asyncio
-    async def test_cutover_branch_accounts_are_also_masked(self, async_client):
+    async def test_cutover_branch_accounts_are_also_real(self, async_client):
         """The conn_service cutover branch (`list_remote_accounts()`) is a
         second source of raw account codes feeding the same field — must be
         masked too, not just the primary `Connections().conn.keys()` path."""
@@ -170,7 +168,5 @@ class TestSimulatorDefaultsNeverCarriesRawAccountCodes:
 
         assert resp.status_code == 200
         body_text = resp.text
-        for raw in _RAW_ACCOUNTS:
-            assert raw not in body_text
-        expected_masked = sorted({mask_account(a) for a in _RAW_ACCOUNTS})
-        assert resp.json()["available_accounts"] == expected_masked
+        assert "####" not in body_text
+        assert resp.json()["available_accounts"] == sorted(_RAW_ACCOUNTS)

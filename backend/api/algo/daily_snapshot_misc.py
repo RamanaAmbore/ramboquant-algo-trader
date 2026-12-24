@@ -89,11 +89,10 @@ def _snap_broadcast_book_changed(accounts: list[str]) -> None:
     try:
         import time as _time
         from backend.api.routes.ws import broadcast as _broadcast
-        from backend.shared.helpers.utils import mask_account
-        masked = ",".join(mask_account(a) for a in accounts if a)
+        joined = ",".join(a for a in accounts if a)
         _broadcast(json.dumps({
             "event": "book_changed",
-            "account": masked, "exchange": "",
+            "account": joined, "exchange": "",
             "tradingsymbol": "", "reason": "books_refreshed",
             "ts": int(_time.time() * 1000),
         }))

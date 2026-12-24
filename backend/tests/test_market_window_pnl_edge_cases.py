@@ -635,7 +635,7 @@ class TestClosedHoursPerformance:
             handler = PositionsController.get_positions.fn
             request = MagicMock()
 
-            with patch("backend.api.routes.positions_helpers.is_admin_request", return_value=True), \
+            with patch("backend.api.routes.positions_helpers.should_mask_accounts", return_value=False), \
                  patch("backend.api.routes.positions_helpers.resolve_role_from_connection", return_value="admin"), \
                  patch("backend.api.routes.positions_helpers.normalise_role", return_value="admin"):
                 resp = await handler(None, request, fresh=False)

@@ -359,23 +359,21 @@ def _fake_positions_and_margins_rows():
     return positions, margins
 
 
-class TestSeedLiveManifestNeverCarriesRawAccountCodes:
+class TestSeedLiveManifestCarriesRealAccountCodes:
     """Unit-level coverage of the actual masking fix, isolated from the
     broker fetch / HTTP layers entirely — exercises the real,
     unmodified `_sd_build_live_manifest()` static method directly."""
 
-    def test_accounts_list_contains_no_raw_codes(self):
+    def test_accounts_list_contains_real_codes(self):
         positions, margins = _fake_positions_and_margins_rows()
         manifest = SimDriver._sd_build_live_manifest(
             "2026-12-05T00:00:00", positions, margins,
         )
+        # SUPERSEDED 2026-12-24 (issue #33): signed-in = real ids on this cap-guarded route.
         for raw in _RAW_ACCOUNTS:
-            assert raw not in manifest["accounts"], (
-                f"raw account code {raw!r} leaked into seed-live "
-                f"manifest's 'accounts' list: {manifest['accounts']!r}"
-            )
+            assert raw in manifest["accounts"], manifest["accounts"]
 
-    def test_accounts_list_contains_masked_codes_instead(self):
+    def test_accounts_list_is_real_not_masked(self):
         """Not just "the raw code is absent" — the masked code (which
         `mask_account()` actually produces for an unregistered test
         account) must be PRESENT, proving real masking happened rather
@@ -385,10 +383,9 @@ class TestSeedLiveManifestNeverCarriesRawAccountCodes:
         manifest = SimDriver._sd_build_live_manifest(
             "2026-12-05T00:00:00", positions, margins,
         )
-        expected_masked = sorted({mask_account(a) for a in _RAW_ACCOUNTS})
-        assert manifest["accounts"] == expected_masked
+        assert manifest["accounts"] == sorted(_RAW_ACCOUNTS)  # real, 2026-12-24 (issue #33)
 
-    def test_no_raw_account_substring_survives_in_the_whole_manifest_dict(self):
+    def test_no_mask_substring_in_the_whole_manifest_dict(self):
         """Dedicated structural check (per the task's own instruction:
         "needs its own dedicated assertion, not just it returns 200")
         — serialises the ENTIRE manifest dict (every key, not only
@@ -400,11 +397,7 @@ class TestSeedLiveManifestNeverCarriesRawAccountCodes:
             "2026-12-05T00:00:00", positions, margins,
         )
         serialised = json.dumps(manifest)
-        for raw in _RAW_ACCOUNTS:
-            assert raw not in serialised, (
-                f"raw account code {raw!r} found somewhere in the "
-                f"serialised seed-live manifest: {serialised!r}"
-            )
+        assert "####" not in serialised  # real ids, never masked (issue #33)
 
     def test_symbols_list_is_unaffected_by_masking(self):
         """Regression guard: the fix must mask accounts only — the
@@ -444,7 +437,7 @@ class TestSeedLiveManifestNeverCarriesRawAccountCodes:
         assert manifest["accounts"] == []
 
 
-class TestSeedLiveEndToEndHttpResponseNeverCarriesRawAccountCodes:
+class TestSeedLiveEndToEndHttpResponseCarriesRealAccountCodes:
     """Full HTTP round trip (not just the static helper) — an
     authorized caller's real `/seed-live` response body, inspected as
     raw JSON text, never contains a raw account code. Exercises
@@ -454,7 +447,7 @@ class TestSeedLiveEndToEndHttpResponseNeverCarriesRawAccountCodes:
     the real production code path)."""
 
     @pytest.mark.asyncio
-    async def test_seed_live_http_response_body_has_zero_raw_account_codes(
+    async def test_seed_live_http_response_body_has_no_masked_codes(
         self, async_client, reset_singletons,
     ):
         positions, margins = _fake_positions_and_margins_rows()
@@ -489,11 +482,7 @@ class TestSeedLiveEndToEndHttpResponseNeverCarriesRawAccountCodes:
 
         assert resp.status_code == 201
         body_text = resp.text
-        for raw in _RAW_ACCOUNTS:
-            assert raw not in body_text, (
-                f"raw account code {raw!r} leaked into the real "
-                f"/seed-live HTTP response body: {body_text!r}"
-            )
+        assert "####" not in body_text  # real ids, never masked (issue #33)
         # Positive confirmation the masking fix actually ran (not a
         # vacuous pass from an unrelated early-exit/error response).
         payload = resp.json()

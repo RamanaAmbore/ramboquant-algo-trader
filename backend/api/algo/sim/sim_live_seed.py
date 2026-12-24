@@ -55,20 +55,18 @@ class SimLiveSeedMixin:
 
         This manifest IS the HTTP response body for
         `POST /api/simulator/seed-live` (Sprint 3, 2026-12-05) — any
-        account code it carries must be masked via `mask_account()`
-        before it leaves this function, same convention as every other
-        account-bearing response in this codebase. Only the `accounts`
+        account codes are returned REAL (operator rule 2026-12-24: signed-in
+        responses are never masked; the route is cap-guarded). Only the `accounts`
         list carries account data; `positions`/`margins` rows
         themselves are never echoed back raw, only their counts.
         """
-        from backend.shared.helpers.utils import mask_account
         return {
             "snapshot_at":     snap_at,
             "positions_count": len(positions),
             "margins_count":   len(margins),
             "watchlist_count": 0,
             "accounts": sorted({
-                mask_account(str(r.get("account", "")))
+                str(r.get("account", ""))
                 for r in positions + margins if r.get("account")
             }),
             "symbols": sorted({

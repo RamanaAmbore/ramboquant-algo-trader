@@ -171,7 +171,8 @@ async def test_list_drafts_returns_only_draft_rows(
 ):
     draft_id, live_id = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), \
+         patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
         resp = await async_client.get(
             "/api/orders/drafts", headers={"Authorization": "Bearer test"},
         )
@@ -189,7 +190,8 @@ async def test_list_drafts_masks_account_for_non_admin(
 ):
     draft_id, _ = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=False):
+         patch("backend.api.routes.orders.is_admin_request", return_value=False), \
+         patch("backend.api.routes.orders.should_mask_accounts", return_value=True):
         resp = await async_client.get(
             "/api/orders/drafts", headers={"Authorization": "Bearer test"},
         )
@@ -205,7 +207,8 @@ async def test_list_drafts_shows_real_account_for_admin(
 ):
     draft_id, _ = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), \
+         patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
         resp = await async_client.get(
             "/api/orders/drafts", headers={"Authorization": "Bearer test"},
         )
@@ -275,7 +278,8 @@ async def test_patch_draft_updates_only_supplied_fields(
 ):
     draft_id, _ = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), \
+         patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
         resp = await async_client.patch(
             f"/api/orders/drafts/{draft_id}",
             json={"quantity": 75},
@@ -317,7 +321,8 @@ async def test_drafts_route_does_not_collide_with_generic_order_id_route(
     cancel_order), which would require admin + a live broker call."""
     draft_id, _ = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), \
+         patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
         resp = await async_client.get(
             "/api/orders/drafts", headers={"Authorization": "Bearer test"},
         )
@@ -355,7 +360,8 @@ async def test_chases_active_excludes_draft_rows(sqlite_session_factory, seeded_
                return_value=set()), \
          patch("backend.api.routes.orders._chase_snapshot_broker_status_by_id",
                new=AsyncMock(return_value={})), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), \
+         patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
         rows = await OrdersController.list_active_chases.fn(controller, request=mock_request)
 
     ids = [r.id for r in rows]

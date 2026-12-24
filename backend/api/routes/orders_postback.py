@@ -762,10 +762,9 @@ def _pb_dispatch_take_profit_and_template(filled_rows: list) -> None:
         try:
             import json as _json
             from backend.api.routes.ws import broadcast as _ws_broadcast
-            from backend.shared.helpers.utils import mask_account as _mask
             _ws_broadcast(_json.dumps({
                 "event":   "fill_event",
-                "account": _mask(str(_r.account or "")),
+                "account": str(_r.account or ""),
                 "symbol":  str(_r.symbol or ""),
             }))
         except Exception as _fe:

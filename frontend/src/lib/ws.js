@@ -67,6 +67,29 @@ function _poolFor(/** @type {string} */ path) {
   return pool;
 }
 
+/** Send `auth <jwt>` when a token exists (server ignores it otherwise). */
+function _sendAuth(/** @type {WebSocket | null} */ socket) {
+  const token = _token();
+  if (token && socket?.readyState === WebSocket.OPEN) socket.send(`auth ${token}`);
+}
+
+/** Current session JWT (same sessionStorage key the auth store writes). */
+function _token() {
+  try { return sessionStorage.getItem('ramboq_token'); } catch { return null; }
+}
+
+/** Re-identify live sockets when the session changes (called by the auth store
+ *  on login/logout): login re-sends the auth frame, logout drops the socket so
+ *  it reconnects anonymous (masked). */
+export function reidentifySockets() {
+  const token = _token();
+  for (const pool of _pools.values()) {
+    if (!pool.socket) continue;
+    if (token) _sendAuth(pool.socket);
+    else { try { pool.socket.close(); } catch {} }
+  }
+}
+
 function _ensureConnected(/** @type {string} */ path) {
   const pool = _poolFor(path);
   if (pool.socket || pool.closed) return;
@@ -80,6 +103,10 @@ function _ensureConnected(/** @type {string} */ path) {
   pool.socket = socket;
 
   socket.addEventListener('open', () => {
+    // Identify a signed-in session so the server sends real account ids on
+    // this socket (anonymous sockets get masked ids). Frame, not URL, so the
+    // JWT never lands in an access log.
+    _sendAuth(socket);
     // Heartbeat: send ping every 25 s. ONE per shared socket — previously
     // each subscriber's own socket ran its own heartbeat (3-5 pings/25s
     // per tab on a typical algo page).

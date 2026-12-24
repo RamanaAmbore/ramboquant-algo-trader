@@ -301,7 +301,7 @@ class TestTraderScopeThroughRealGuardChain:
         body = resp.json()
         accounts = {r["account"] for r in body["rows"]}
         assert "DH6847" not in accounts
-        assert "ZG0790" not in accounts, "trader is non-admin — own account must be masked too"
+        assert "ZG0790" in accounts, "signed-in trader sees own account REAL (issue #33; scope still horizontal)"
         assert len(body["rows"]) == 1
         total = next(s for s in body["summary"] if s["account"] == "TOTAL")
         assert total["pnl"] == pytest.approx(500.0), (
@@ -394,8 +394,8 @@ class TestTraderScopeThroughRealGuardChain:
         body = resp.json()
         accounts = {r["account"] for r in body["rows"]}
         assert "DH6847" not in accounts
-        assert "ZG0790" not in accounts, "trader is non-admin — own account must be masked too"
-        assert len(accounts) == 2, "own (masked) account + recomputed TOTAL, nothing else"
+        assert "ZG0790" in accounts, "signed-in trader sees own account REAL (issue #33; scope still horizontal)"
+        assert len(accounts) == 2, "own (real) account + recomputed TOTAL, nothing else"
         total = next(r for r in body["rows"] if r["account"] == "TOTAL")
         assert total["cash"] == pytest.approx(10000.0), (
             "TOTAL reaching the wire must be recomputed from the trader's "
@@ -427,7 +427,7 @@ class TestTraderScopeThroughRealGuardChain:
         body = resp.json()
         accounts = {r["account"] for r in body["rows"]}
         assert "DH6847" not in accounts
-        assert "ZG0790" not in accounts, "trader is non-admin — own account must be masked too"
+        assert "ZG0790" in accounts, "signed-in trader sees own account REAL (issue #33; scope still horizontal)"
         assert len(accounts) == 1
         assert body["total"]["nav"] == pytest.approx(26250.0), (
             "TOTAL reaching the wire must reflect only the trader's own "

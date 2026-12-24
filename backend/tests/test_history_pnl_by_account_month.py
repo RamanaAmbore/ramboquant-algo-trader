@@ -48,7 +48,8 @@ from backend.api.routes.history import (
 )
 
 _PATCH_TARGET = "backend.api.algo.pnl_history.get_pnl_by_account_month"
-_IS_ADMIN_TARGET = "backend.api.routes.history.is_admin_request"
+# Masking decision point (issue #33): masked unless signed in. `is_admin` here means "signed in".
+_IS_ADMIN_TARGET = "backend.api.routes.history.should_mask_accounts"
 _NON_ADMIN_REQUEST = MagicMock()
 
 # Every mocked return value must carry "segment_cells" — the route
@@ -100,7 +101,7 @@ async def _call(result=None, mock_fn=None, is_admin=False, **kwargs):
     `is_admin=True`. One shared helper instead of a hand-rolled
     double-`patch` block per test."""
     fn = mock_fn if mock_fn is not None else AsyncMock(return_value=result)
-    with patch(_PATCH_TARGET, fn), patch(_IS_ADMIN_TARGET, return_value=is_admin):
+    with patch(_PATCH_TARGET, fn), patch(_IS_ADMIN_TARGET, return_value=not is_admin):
         return await HistoryController.pnl_by_account_month.fn(
             None, _NON_ADMIN_REQUEST, **kwargs,
         )

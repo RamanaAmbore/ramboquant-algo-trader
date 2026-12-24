@@ -156,6 +156,18 @@ def is_authenticated_request(connection: ASGIConnection) -> bool:
         return False
 
 
+def should_mask_accounts(connection: ASGIConnection) -> bool:
+    """SINGLE decision point for masking broker account ids in an API or
+    WebSocket response (operator rule 2026-12-24, issue #33): mask only
+    when the caller is NOT signed in (anonymous / demo / invalid token).
+    Any valid JWT, whatever its role, receives real ids. This is a
+    DISPLAY decision only: it never widens authorisation (use
+    `is_admin_request` for that) and never changes trader horizontal
+    account scoping. Logs, `log_events` and every outbound alert channel
+    mask independently of this helper."""
+    return not is_authenticated_request(connection)
+
+
 def is_admin_request(connection: ASGIConnection) -> bool:
     """Check if the request has a valid admin-tier JWT (`designated`
     firm-owner OR `admin` operational). Signature-and-expiry check

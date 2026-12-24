@@ -111,8 +111,8 @@ async def test_positions_snapshot_closed_hours_enriches_greeks():
     ) as mock_batch_fetch:
         # Also patch auth to allow admin bypass
         with patch(
-            "backend.api.routes.positions_helpers.is_admin_request",
-            return_value=True,
+            "backend.api.routes.positions_helpers.should_mask_accounts",
+            return_value=False,
         ), patch(
             "backend.api.routes.positions_helpers.resolve_role_from_connection",
             return_value="admin",
@@ -198,8 +198,8 @@ async def test_positions_snapshot_enrichment_no_call_on_live_path():
         mock_enrich,
     ):
         with patch(
-            "backend.api.routes.positions_helpers.is_admin_request",
-            return_value=True,
+            "backend.api.routes.positions_helpers.should_mask_accounts",
+            return_value=False,
         ), patch(
             "backend.api.routes.positions_helpers.resolve_role_from_connection",
             return_value="admin",
@@ -272,8 +272,8 @@ async def test_positions_snapshot_enrichment_zero_spot_price_skip():
         side_effect=mock_batch_fetch_spots_fail,
     ):
         with patch(
-            "backend.api.routes.positions_helpers.is_admin_request",
-            return_value=True,
+            "backend.api.routes.positions_helpers.should_mask_accounts",
+            return_value=False,
         ), patch(
             "backend.api.routes.positions_helpers.resolve_role_from_connection",
             return_value="admin",

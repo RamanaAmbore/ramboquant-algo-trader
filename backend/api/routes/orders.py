@@ -30,7 +30,7 @@ from litestar.params import Parameter
 from litestar.status_codes import HTTP_200_OK
 
 from backend.shared.exchanges import is_commodity_exchange
-from backend.api.auth_guard import jwt_guard, auth_or_demo_guard, admin_guard, is_admin_request
+from backend.api.auth_guard import jwt_guard, auth_or_demo_guard, admin_guard, is_admin_request, should_mask_accounts
 from backend.api.rbac import cap_guard
 from backend.api.cache import get_or_fetch, invalidate
 from backend.api.routes.ws import broadcast
@@ -438,7 +438,7 @@ from backend.api.routes.orders_parse import (  # noqa: E402,F401
 
 
 def _rco_broadcast_position_filled(
-    masked: str, exchange: str, symbol: str, txn: str, qty, price, order_id
+    account: str, exchange: str, symbol: str, txn: str, qty, price, order_id
 ) -> None:
     """Broadcast position_filled WS event on COMPLETE. No-op when qty is zero.
 
@@ -451,7 +451,7 @@ def _rco_broadcast_position_filled(
             _side_sign = 1 if (txn or "").upper() == "BUY" else -1
             broadcast(json.dumps({
                 "event": "position_filled",
-                "account": masked, "exchange": exchange,
+                "account": account, "exchange": exchange,
                 "tradingsymbol": symbol,
                 "qty": _qty_int * _side_sign,
                 "fill_price": float(price or 0),
@@ -782,7 +782,7 @@ def _postback_broadcast_fanout(
 
         broadcast(json.dumps({
             "event": "order_update",
-            "order_id": order_id, "account": masked, "status": status,
+            "order_id": order_id, "account": account, "status": status,
             "tradingsymbol": symbol, "transaction_type": txn,
             "quantity": qty, "price": price, "status_message": status_message,
         }))
@@ -794,7 +794,7 @@ def _postback_broadcast_fanout(
             # the WS position_filled event nor the post-fill refresh poll
             # under/over-count by lot_size. See _mcx_postback_qty_to_contracts.
             _qty_contracts = _mcx_postback_qty_to_contracts(exchange, symbol, qty, broker)
-            _rco_broadcast_position_filled(masked, exchange, symbol, txn, _qty_contracts, price, order_id)
+            _rco_broadcast_position_filled(account, exchange, symbol, txn, _qty_contracts, price, order_id)
             # 2026-10 fix: paper/sim/replay fills never touch a real
             # broker position — all three modes share PaperTradeEngine
             # and fan out through this SAME helper with the one literal
@@ -815,7 +815,7 @@ def _postback_broadcast_fanout(
         if _terminal:
             broadcast(json.dumps({
                 "event": "book_changed",
-                "account": masked, "exchange": exchange,
+                "account": account, "exchange": exchange,
                 "tradingsymbol": symbol, "reason": status,
                 "ts": int(_time.time() * 1000),
             }))
@@ -1303,7 +1303,7 @@ class OrdersController(Controller):
             # Copy-not-mutate so the shared cache doesn't keep the masked
             # codes (was the demo→signin lag bug — first masked caller
             # poisoned the cached resp for subsequent admin requests).
-            if not is_admin_request(request):
+            if should_mask_accounts(request):
                 import msgspec as _ms
                 return _ms.structs.replace(
                     resp,
@@ -1355,7 +1355,7 @@ class OrdersController(Controller):
         # Mask account codes for everyone who is NOT admin/designated.
         # Partner JWTs see masked codes too (audit fix). Same masking
         # the /performance grids apply — turns ZG0790 into ZG####.
-        do_mask = not is_admin_request(request)
+        do_mask = should_mask_accounts(request)
         masked_acct = mask_account if do_mask else (lambda a: a)
         return [_chase_row_to_info(r, masked_acct, child_map, agent_name_map) for r in rows]
 
@@ -1495,7 +1495,7 @@ class OrdersController(Controller):
         # Template-GTT removal, T3.1, 2026-11) — it called
         # `_maybe_fire_template_attach_for_reconcile`, deleted along
         # with `backend/api/algo/template_attach.py`.
-        do_mask = not is_admin_request(request)
+        do_mask = should_mask_accounts(request)
         masked_acct = mask_account if do_mask else (lambda a: a)
         return [_chase_row_to_info(r, masked_acct, child_map, agent_name_map) for r in kept]
 
@@ -1850,7 +1850,7 @@ class OrdersController(Controller):
             )).scalars().all()
 
         # Admin/designated only — partners + demo see masked codes.
-        do_mask = not is_admin_request(request)
+        do_mask = should_mask_accounts(request)
         _mask = mask_account_in_text if do_mask else (lambda raw: raw)
 
         return [
@@ -1916,7 +1916,7 @@ class OrdersController(Controller):
                 )).scalars().all()
 
         # Admin/designated only — partners + demo see masked codes.
-        do_mask = not is_admin_request(request)
+        do_mask = should_mask_accounts(request)
         _mask = mask_account_in_text if do_mask else (lambda raw: raw)
 
         return [
@@ -2128,7 +2128,7 @@ class OrdersController(Controller):
                 .order_by(desc(AlgoOrder.id))
             )).scalars().all()
 
-        do_mask = not is_admin_request(request)
+        do_mask = should_mask_accounts(request)
         masked_acct = mask_account if do_mask else (lambda a: a)
         return [_chase_row_to_info(r, masked_acct, {}) for r in rows]
 
@@ -2182,7 +2182,7 @@ class OrdersController(Controller):
                 row.account = data.account.strip()
 
             await s.commit()
-            masked_acct = mask_account if not is_admin_request(request) else (lambda a: a)
+            masked_acct = mask_account if should_mask_accounts(request) else (lambda a: a)
             return _chase_row_to_info(row, masked_acct, {})
 
     @put("/{order_id:str}")
@@ -2558,7 +2558,7 @@ class AccountsController(Controller):
                 loaded_accounts = [
                     r["account"] for r in list_remote_accounts() if r.get("account")
                 ]
-        do_mask = not is_admin_request(request)
+        do_mask = should_mask_accounts(request)
         country_map = await _account_country_map()
         accounts = [
             AccountInfo(

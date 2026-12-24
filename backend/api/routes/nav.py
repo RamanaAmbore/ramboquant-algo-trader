@@ -513,7 +513,7 @@ class NavController(Controller):
         requests since the guard populates `token_payload`.
         """
         from backend.api.algo.nav import compute_firm_nav as _algo_compute_firm_nav
-        from backend.api.auth_guard import is_admin_request
+        from backend.api.auth_guard import should_mask_accounts
 
         if _nav_caller_role_from_header(request) == "partner":
             return NavByAccountResponse(
@@ -525,12 +525,12 @@ class NavController(Controller):
         by_acct: dict = dict(snap.get("by_account") or {})
         by_acct = await _nav_scoped_accounts(request, by_acct)
 
-        admin = is_admin_request(request)
-        rows = _nav_build_account_rows(by_acct, admin)
+        mask = should_mask_accounts(request)
+        rows = _nav_build_account_rows(by_acct, not mask)
         total = _nav_build_total_row(rows)
 
         raw_errors = list(snap.get("errors") or [])
-        errors = _nav_mask_errors(raw_errors, admin)
+        errors = _nav_mask_errors(raw_errors, not mask)
 
         return NavByAccountResponse(
             rows=rows,

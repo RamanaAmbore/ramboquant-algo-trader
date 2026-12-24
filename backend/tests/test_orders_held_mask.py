@@ -71,7 +71,7 @@ async def test_held_route_shows_real_account_for_admin_request(async_client):
     account code, matching every sibling list route's convention."""
     row = _held_row()
     with patch("backend.api.database.async_session", return_value=_mock_session([row])), \
-         patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
         resp = await async_client.get(
             "/api/orders/held", headers={"Authorization": "Bearer test"},
         )
@@ -95,7 +95,7 @@ async def test_list_held_fn_direct_masks_for_non_admin():
     ctrl = HeldOrdersController(owner=None)
 
     with patch("backend.api.database.async_session", return_value=_mock_session([row])), \
-         patch("backend.api.routes.orders_held.is_admin_request", return_value=False):
+         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=True):
         resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
     assert resp["held"][0]["account"] != "ZG0790"
@@ -123,7 +123,7 @@ async def test_list_held_surfaces_status_and_auto_release_at():
     ctrl = HeldOrdersController(owner=None)
 
     with patch("backend.api.database.async_session", return_value=_mock_session([row])), \
-         patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
         resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
     held = resp["held"][0]
@@ -145,7 +145,7 @@ async def test_list_held_auto_release_at_is_none_when_absent_from_hold_json():
     ctrl = HeldOrdersController(owner=None)
 
     with patch("backend.api.database.async_session", return_value=_mock_session([row])), \
-         patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
         resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
     assert resp["held"][0]["auto_release_at"] is None
@@ -162,7 +162,7 @@ async def test_list_held_auto_release_at_none_on_malformed_hold_json():
     ctrl = HeldOrdersController(owner=None)
 
     with patch("backend.api.database.async_session", return_value=_mock_session([row])), \
-         patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
         resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
     assert resp["held"][0]["auto_release_at"] is None

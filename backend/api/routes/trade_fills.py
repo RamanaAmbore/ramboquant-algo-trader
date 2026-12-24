@@ -1,7 +1,7 @@
 """GET /api/admin/history/trade-fills — read-only view of the per-fill `trade_fills` log.
 
 Reader only (never writes). Gated by `cap_guard("view_audit")` like the sibling
-history routes. Accounts are returned MASKED (`account_key` is stored masked);
+history routes. Accounts are returned REAL (`account_key` is stored masked and unmasked on read, signed-in route);
 the `account` filter accepts a raw account code (mapped to its mask) or an
 already-masked key. `limit` is hard-capped at `MAX_LIMIT`.
 See docs/reference/broker-conn.md ("Per-fill trade log").
@@ -18,7 +18,7 @@ from sqlalchemy import and_, desc, select
 from backend.api.database import async_session
 from backend.api.models_trade_fills import TradeFill
 from backend.api.rbac import cap_guard
-from backend.shared.helpers.utils import is_account_registered, mask_account
+from backend.shared.helpers.utils import is_account_registered, mask_account, unmask_account
 
 MAX_LIMIT = 1000
 DEFAULT_LIMIT = 200
@@ -27,7 +27,7 @@ _DEFAULT_DAYS = 7
 
 class TradeFillRow(msgspec.Struct):
     broker: str
-    account: str            # masked
+    account: str            # real id (stored masked, unmasked on read; operator rule 2026-12-24)
     trade_id: str
     order_id: str
     exchange: str
@@ -100,7 +100,7 @@ def build_conditions(df: _date, dt: _date, symbol: Optional[str], account: Optio
 
 def to_row(r: TradeFill, include_context: bool = False) -> TradeFillRow:
     return TradeFillRow(
-        broker=r.broker, account=r.account_key, trade_id=r.trade_id, order_id=r.order_id,
+        broker=r.broker, account=unmask_account(r.account_key), trade_id=r.trade_id, order_id=r.order_id,
         exchange=r.exchange, symbol=r.symbol, product=r.product, side=r.side,
         quantity=int(r.quantity), price=float(r.price), filled_at=r.filled_at.isoformat(),
         session_date=r.session_date.isoformat(), origin=r.origin, algo_order_id=r.algo_order_id,

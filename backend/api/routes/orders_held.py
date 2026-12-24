@@ -2,7 +2,7 @@
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 
-from backend.api.auth_guard import admin_guard, auth_or_demo_guard, is_admin_request
+from backend.api.auth_guard import admin_guard, auth_or_demo_guard, should_mask_accounts
 from backend.shared.helpers.utils import mask_account, mask_account_in_text
 
 
@@ -25,11 +25,11 @@ class HeldOrdersController(Controller):
             # Mask account codes for everyone who is NOT admin/designated —
             # same convention this codebase already applies on /orders,
             # /orders/drafts, /orders/chases/* etc (see orders.py's
-            # `do_mask = not is_admin_request(request)` pattern). This route
+            # `do_mask = should_mask_accounts(request)` pattern). This route
             # is gated by `auth_or_demo_guard`, which also admits anonymous
             # demo sessions, so without this branch a demo visitor saw raw
             # account codes.
-            do_mask = not is_admin_request(request)
+            do_mask = should_mask_accounts(request)
             masked_acct = mask_account if do_mask else (lambda a: a)
             masked_text = mask_account_in_text if do_mask else (lambda t: t)
             out = []

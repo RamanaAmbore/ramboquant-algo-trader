@@ -83,7 +83,7 @@ class TestHeldOrdersListSurfacesTemplateExitHolds:
         ctrl = HeldOrdersController(owner=None)
         mock_request = MagicMock()
         with patch("backend.api.database.async_session", sqlite_session_factory), \
-             patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+             patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
             resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
         ids = [r["id"] for r in resp["held"]]
@@ -108,7 +108,7 @@ class TestHeldOrdersListSurfacesTemplateExitHolds:
         ctrl = HeldOrdersController(owner=None)
         mock_request = MagicMock()
         with patch("backend.api.database.async_session", sqlite_session_factory), \
-             patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+             patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
             resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
         ids = [r["id"] for r in resp["held"]]
@@ -133,7 +133,7 @@ class TestHeldOrdersListSurfacesTemplateExitHolds:
         ctrl = HeldOrdersController(owner=None)
         mock_request = MagicMock()
         with patch("backend.api.database.async_session", sqlite_session_factory), \
-             patch("backend.api.routes.orders_held.is_admin_request", return_value=True):
+             patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
             resp = await HeldOrdersController.list_held.fn(ctrl, request=mock_request)
 
         ids = {r["id"] for r in resp["held"]}

@@ -18,7 +18,7 @@ from litestar import Controller, Request, get, patch, post
 from litestar.exceptions import HTTPException
 from sqlalchemy import select
 
-from backend.api.auth_guard import is_admin_request
+from backend.api.auth_guard import should_mask_accounts
 from backend.api.rbac import cap_guard
 from backend.api.database import async_session
 from backend.api.models import Setting
@@ -246,7 +246,7 @@ class SettingsController(Controller):
                 select(Setting).order_by(Setting.category, Setting.key)
             )).scalars().all()
         infos = [_to_info(r) for r in rows]
-        if not is_admin_request(request):
+        if should_mask_accounts(request):
             infos = [_mask_account_shaped_setting(i) for i in infos]
         return infos
 
@@ -259,7 +259,7 @@ class SettingsController(Controller):
         if not row:
             raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
         info = _to_info(row)
-        if not is_admin_request(request):
+        if should_mask_accounts(request):
             info = _mask_account_shaped_setting(info)
         return info
 
