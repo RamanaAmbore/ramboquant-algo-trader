@@ -75,6 +75,7 @@ import { writable } from 'svelte/store';
 import { untrack } from 'svelte';
 import { cachedRead, cachedWrite, TTL } from './persistentCache.js';
 import { createTickBus } from './tickFlash.svelte.js';
+import { setEstSnapReader } from './priceEstimate.js';
 import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange, LTP_FIELD_STALE_MS } from './symbolStoreArbitration.js';
 
 const _STORE_KEY = 'md.symbolStore';
@@ -102,6 +103,7 @@ const _PRUNE_AGE_MS = 7 * 24 * 60 * 60 * 1000;
  * @property {string=}  exchange
  * @property {string=}  close_source  // priority tag of whoever last won the `close` field (see symbolStoreArbitration.js CLOSE_SOURCE_PRIORITY)
  * @property {number=}  close_ts      // epoch-ms of the last accepted `close` write (session-boundary gated, like ltp_ts)
+ * @property {boolean=} price_estimated // the held ltp is a best-estimate/proxy (UI shows "*"); bound to the ltp write
  * @property {number}   ltp_ts        // epoch-ms of last LTP write
  * @property {number}   snapshot_ts   // epoch-ms of last snapshot-field write
  * @property {number}   touched_at    // max(ltp_ts, snapshot_ts) — prune key
@@ -446,6 +448,7 @@ export function getSnapshot(sym) {
   if (!sym) return null;
   return symbolStore.get(String(sym).toUpperCase()) ?? null;
 }
+setEstSnapReader(getSnapshot); // "*" estimate marker reads the held price's flag (priceEstimate.js)
 
 /**
  * Reactive snapshot getter safe for use inside $derived / $derived.by().

@@ -6,6 +6,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { tickBus } from '$lib/data/symbolStore.svelte.js';
+  import { estFmt, estTipOf } from '$lib/data/priceEstimate.js';
   // ag-Grid is lazy-loaded in onMount so it doesn't bloat the initial bundle
   // for public /performance visitors. createGrid is populated after the
   // dynamic import resolves; makeGrid() guards on _agGridReady.
@@ -842,8 +843,8 @@
     // governs the unpinned center columns). Was 132 — operator: "make
     // symbol... column widths across all grids... consistent."
     { field: 'tradingsymbol',         headerName: 'Symbol',   width: 186, pinned: 'left', cellClass: symFill, headerClass: symFill, cellRenderer: _symWithChartRenderer },
-    { field: 'last_price',            headerName: 'LTP',      width: 68, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
-    { field: 'day_change_percentage', headerName: 'Chg %',    width: 60, valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'last_price',            headerName: 'LTP',      width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
+    { field: 'day_change_percentage', headerName: 'Chg %',    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'quantity',              headerName: 'Qty',      width: 52, type: 'numericColumn', headerClass: numericHdr },
     { field: 'average_price',         headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'close_price',           headerName: 'P.Close', width: 78, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr },
@@ -989,14 +990,14 @@
     // F&O symbols are wider than equities (e.g. NIFTY26MAY22000CE);
     // 140 when options link active (extra room for the pill), 130 otherwise.
     positionsSymbolCol,
-    { field: 'last_price',           headerName: 'LTP',       width: 68, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
+    { field: 'last_price',           headerName: 'LTP',       width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
     // Row Chg % (2026-12-15, PLAN 11c) derives from the SAME per-row pair
     // as the Market P&L cell — dayChangePct(baseDayPnl, prev market value)
     // — so the two columns can never disagree; the raw broker
     // `day_change_percentage` used a different basis. TOTAL keeps its own
     // precomputed value. A baseline-gap row shows null ('—'), matching its
     // Market P&L cell.
-    { colId: 'day_change_percentage', headerName: 'Chg %',     width: 64, valueFormatter: (p) => (p.value == null ? '—' : pctFmtGrid(p)), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
+    { colId: 'day_change_percentage', headerName: 'Chg %',     width: 64, valueFormatter: estFmt((p) => (p.value == null ? '—' : pctFmtGrid(p))), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => {
         const d = p.data;
         if (!d) return null;

@@ -60,6 +60,7 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
+  import { withEstMark, estTip } from '$lib/data/priceEstimate.js';
   import { resolveDraftPrice } from '$lib/data/draftPricing.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import RefreshButton from '$lib/RefreshButton.svelte';
@@ -2462,7 +2463,7 @@
         <a href="/automation/guide" title="CLI grammar guide" class="btn-secondary oes-cli-guide-link">Trader Guide</a>
       {:else}
         {#if _ltp != null && _ltp > 0}
-          <span class="oes-tab-ltp {_ltpFlash.classOf(_ltpSym)}"><span class="oes-tab-ltp-label">LTP</span>{priceFmt(_ltp)}</span>
+          <span class="oes-tab-ltp {_ltpFlash.classOf(_ltpSym)}" title={estTip(liveSnap(_ltpSym)?.price_estimated)}><span class="oes-tab-ltp-label">LTP</span>{withEstMark(priceFmt(_ltp), liveSnap(_ltpSym)?.price_estimated)}</span>
         {/if}
       {/if}
     </div>

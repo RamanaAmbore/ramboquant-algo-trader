@@ -386,8 +386,13 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
       // "unwritten" to the staleness gate below.
       if (!(v > 0)) continue; // price-zero guard
       const valueChanged = next.ltp !== v;
+      // Operator "*" rule: the estimate flag rides with the ltp write. An
+      // unflagged publisher (SSE tick, quote poll) clears it; a rejected
+      // write (above) leaves it. A flag flip alone is a change.
+      const wantEst = fields?.price_estimated === true;
+      const estFlip = (next.price_estimated === true) !== wantEst;
       const stampAge = now - (Number(next.ltp_written_at) || 0);
-      if (!valueChanged && !(stampAge > STALE_THRESHOLD_MS)) {
+      if (!valueChanged && !estFlip && !(stampAge > STALE_THRESHOLD_MS)) {
         // True no-op: identical value, and the stamp is still fresh
         // enough that re-stamping it now wouldn't change any staleness
         // decision. Skipping `changed` here avoids re-triggering a
@@ -397,6 +402,7 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
         continue;
       }
       next.ltp = v;
+      if (wantEst || next.price_estimated !== undefined) next.price_estimated = wantEst;
       next.ltp_written_at = now;
       changed = true;
       continue; // ltp fully handled — skip the generic numeric tail below
@@ -448,6 +454,7 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
       delete next.ltp;
       next.ltp_ts = 0;
       delete next.ltp_written_at;
+      delete next.price_estimated;
     }
   }
 

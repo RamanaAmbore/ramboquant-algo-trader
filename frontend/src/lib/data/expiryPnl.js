@@ -268,6 +268,7 @@ export function buildPositionRowFromBroker(p, source) {
     source,
     avg_cost: p?.average_price != null ? Number(p.average_price) : null,
     ltp:      p?.last_price    != null ? Number(p.last_price)    : null,
+    price_estimated: p?.price_estimated === true, // operator "*" rule: ltp is a best estimate
     prev_close: Number(p?.prev_close) || null,
     // model_price (2026-12-03) — raw per-leg model-derived fair value from
     // the frozen-vol Black-Scholes/Black-76 reprice (`PositionRow.

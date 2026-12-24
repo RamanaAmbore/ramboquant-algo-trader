@@ -739,3 +739,35 @@ describe('computeSymbolMerge — cross-exchange write guard (NCO vs MCX, 2026-12
     expect(n.ltp).toBe(2);
   });
 });
+
+// ── price_estimated rides with the LTP write (operator "*" rule, 2026-12-24) ─
+describe('computeSymbolMerge — price_estimated is bound to the ltp write', () => {
+  const ctx = (now) => ({ now, boundaryMs: 0 });
+  it('is set from a publisher that flags the price', () => {
+    const r = computeSymbolMerge(null, { ltp: 100, price_estimated: true }, { ltp_ts: 0, snapshot_ts: 1 }, ctx(1));
+    expect(r.next.price_estimated).toBe(true);
+  });
+  it('is cleared by a later write that does not flag it (live tick, same value)', () => {
+    const r1 = computeSymbolMerge(null, { ltp: 100, price_estimated: true }, { ltp_ts: 0, snapshot_ts: 1 }, ctx(1));
+    const r2 = computeSymbolMerge(r1.next, { ltp: 100 }, { ltp_ts: 5 }, ctx(5));
+    expect(r2.changed).toBe(true);
+    expect(r2.next.price_estimated).toBe(false);
+  });
+  it('flips on an identical value (poll re-confirms the same price, now real)', () => {
+    const r1 = computeSymbolMerge(null, { ltp: 100, price_estimated: true }, { ltp_ts: 0, snapshot_ts: 1 }, ctx(1));
+    const r2 = computeSymbolMerge(r1.next, { ltp: 100, price_estimated: false }, { ltp_ts: 0, snapshot_ts: 2 }, ctx(2));
+    expect(r2.changed).toBe(true);
+    expect(r2.next.price_estimated).toBe(false);
+  });
+  it('survives a stale-rejected ltp write', () => {
+    const r1 = computeSymbolMerge(null, { ltp: 100, price_estimated: true }, { ltp_ts: 50, snapshot_ts: 50 }, ctx(50));
+    const r2 = computeSymbolMerge(r1.next, { ltp: 90 }, { ltp_ts: 10 }, ctx(51));
+    expect(r2.changed).toBe(false);
+    expect(r2.next.price_estimated).toBe(true);
+  });
+  it('a write without ltp never touches the flag', () => {
+    const r1 = computeSymbolMerge(null, { ltp: 100, price_estimated: true }, { ltp_ts: 0, snapshot_ts: 1 }, ctx(1));
+    const r2 = computeSymbolMerge(r1.next, { close: 95 }, { snapshot_ts: 2 }, ctx(2));
+    expect(r2.next.price_estimated).toBe(true);
+  });
+});

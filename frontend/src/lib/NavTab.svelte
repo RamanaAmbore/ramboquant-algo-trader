@@ -24,6 +24,8 @@
   import { marketAwareInterval } from '$lib/stores';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import { fmtPctFraction } from '$lib/format';
+  import { withEstMark, estTip, navSessionEstimated } from '$lib/data/priceEstimate.js';
+  import { tradingSessionDateIST } from '$lib/dateFormat.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
   import { priceFmt } from '$lib/format';
@@ -168,6 +170,11 @@
     if (_ac) { _ac.abort(); _ac = null; }
   });
 
+  // Operator "*" rule: the stored nav_daily row for the chip's own date rests on
+  // an estimated price (`NavRow.price_estimated`, GET /api/nav/). The live
+  // firm-nav route does not carry the flag, so the history row is the source.
+  const _chipEst = $derived(!!chipLatest && navSessionEstimated(history, tradingSessionDateIST()));
+
   function _fmtChipInr(/** @type {number|null|undefined} */ v) {
     if (v == null || !isFinite(v)) return '—';
     if (Math.abs(v) >= 10000000) return `${(v/10000000).toFixed(2)}Cr`;
@@ -190,9 +197,9 @@
          class:nav-chip-neg={(chipDelta ?? 0) < 0}
          title={chipStale
            ? `NAV ${_fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date} — degraded (last-known-good)`
-           : `NAV ${_fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date}`}>
+           : estTip(_chipEst, `NAV ${_fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date}`)}>
       <span class="nav-chip-lbl">NAV</span>
-      <span class="nav-chip-val">{_fmtChipInr(chipLatest.nav)}</span>
+      <span class="nav-chip-val">{withEstMark(_fmtChipInr(chipLatest.nav), _chipEst)}</span>
       {#if chipDeltaPct != null}
         <span class="nav-chip-delta">
           {fmtPctFraction(chipDeltaPct, 2, true)}

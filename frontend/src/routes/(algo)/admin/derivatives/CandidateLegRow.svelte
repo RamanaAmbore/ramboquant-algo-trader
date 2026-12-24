@@ -32,6 +32,7 @@
   //   onContextMenu(c, ev)  — parent sets _ctxMenu from right-click / long-press
 
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
+  import { withEstMark, estTip, resolveEstimated } from '$lib/data/priceEstimate.js';
   import { formatSymbol }           from '$lib/data/decomposeSymbol';
   import { getOptionUnderlyingLot } from '$lib/data/instruments';
   import { acctColor }              from '$lib/account';
@@ -116,7 +117,7 @@
   // instrument lot size — 2026-11-06 live fix).
   const isClosed  = $derived(legIsClosed(c));
   const ltp       = $derived(legLiveLtp(c, lg, liveSnap(String(c.symbol || '').toUpperCase())?.ltp));
-  const cost      = $derived(legCost(c, lg));
+  const cost      = $derived(legCost(c, lg)); const _estLtp = $derived(resolveEstimated(isClosed ? null : liveSnap(String(c.symbol || '').toUpperCase()), c.price_estimated)); // "*" estimated price
   const displayQty = $derived(legDisplayQty(c));
 
   const _ltpFromFallback = $derived(!!(lg && lg.ltp_source === 'avg_cost'));
@@ -634,9 +635,9 @@
        `.cand-grid`/`.cand-grid-no-state` track lists. -->
   <span class="font-mono cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider">{c.account}</span>
   <!-- Cells follow header order (size, price, performance, time & risk): one cell per grid track. -->
-  <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">{ltp != null ? priceFmt(ltp) : '—'}</span>
-  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}">
-    {_chgPct != null ? pctFmt(_chgPct) + '%' : '—'}
+  <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}" title={estTip(_estLtp)}>{ltp != null ? withEstMark(priceFmt(ltp), _estLtp) : '—'}</span>
+  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}" title={estTip(_estLtp)}>
+    {_chgPct != null ? withEstMark(pctFmt(_chgPct) + '%', _estLtp) : '—'}
   </span>
   {#if pendingQty > 0}
     <!-- ONE subgrid cell: both chips are children of a single span (two direct children would shift later cells). -->

@@ -141,6 +141,7 @@ function _publishPositionsRows(rows) {
         // showed portfolio-₹ as the per-share day_change.
         day_change: r.day_change,
         exchange:   r.exchange,
+        price_estimated: r.price_estimated === true,
       },
       ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'position' },
     });
@@ -173,6 +174,7 @@ function _publishHoldingsRows(rows) {
         day_change:     r.day_change,
         day_change_pct: r.day_change_percentage,
         exchange:       r.exchange,
+        price_estimated: r.price_estimated === true,
       },
       ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'holding' },
     });

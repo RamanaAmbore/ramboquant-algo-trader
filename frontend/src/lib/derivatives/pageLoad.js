@@ -78,6 +78,7 @@ export function buildHoldingRowFromBroker(h) {
     opening_qty: openingQty,
     avg_cost:   h?.average_price != null ? Number(h.average_price) : null,
     ltp:        h?.last_price    != null ? Number(h.last_price)    : null,
+    price_estimated: h?.price_estimated === true,
     prev_close: Number(h?.prev_close) || null,
     pnl:        h?.pnl != null ? Number(h.pnl) : 0,
     day_change_val: h?.day_change_val != null ? Number(h.day_change_val) : 0,

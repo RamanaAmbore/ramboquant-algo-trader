@@ -237,6 +237,7 @@ function _applyQuoteFields(row, snap, liveQ) {
   const snapLtp = snap?.ltp;
   if (snapLtp != null) {
     row.ltp        = snapLtp;
+    row.price_estimated = snap.price_estimated === true;
     row.bid        = snap.bid        ?? liveQ?.bid        ?? row.bid        ?? null;
     row.ask        = snap.ask        ?? liveQ?.ask        ?? row.ask        ?? null;
     row.open       = snap.open       ?? liveQ?.open       ?? row.open       ?? null;
@@ -249,6 +250,7 @@ function _applyQuoteFields(row, snap, liveQ) {
   }
   if (liveQ?.ltp) {
     row.ltp        = liveQ.ltp;
+    row.price_estimated = false; // a REST batch quote is a real quote
     row.bid        = liveQ.bid        ?? row.bid        ?? null;
     row.ask        = liveQ.ask        ?? row.ask        ?? null;
     row.open       = liveQ.open       ?? row.open       ?? null;
@@ -274,6 +276,7 @@ function _applyQuoteFields(row, snap, liveQ) {
  */
 function _applyWatchlistQuoteFields(row, snap) {
   row.ltp        = snap?.ltp            ?? row.ltp        ?? null;
+  row.price_estimated = snap?.ltp != null ? snap.price_estimated === true : (row.price_estimated === true);
   row.bid        = snap?.bid            ?? row.bid        ?? null;
   row.ask        = snap?.ask            ?? row.ask        ?? null;
   row.open       = snap?.open           ?? row.open       ?? null;
@@ -640,6 +643,7 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
       // — also the ONLY source for ltp while nonLiveMode is set, since the
       // branch above never populates snap/liveQ for a synthetic-book row.
       row.ltp = r.last_price ?? null;
+      row.price_estimated = r.price_estimated === true;
     }
     // Fallback to broker prev_close (mirrors mergeHoldingRows' fallback at
     // lines ~583-586/594-595, collapsed to one unconditional check since
@@ -854,7 +858,7 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     }
     if (!_hadLtp) {
       // r.last_price is the broker-seed value (ltp_ts=0); valid fallback before first SSE tick
-      if (row.ltp == null) row.ltp = r.last_price ?? null;
+      if (row.ltp == null) { row.ltp = r.last_price ?? null; row.price_estimated = r.price_estimated === true; }
       if (r.day_change != null && row.change == null)
         row.change = Number(r.day_change);
       if (r.day_change_percentage != null && row.change_pct == null)

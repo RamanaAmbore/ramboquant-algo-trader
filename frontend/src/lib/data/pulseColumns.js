@@ -20,6 +20,7 @@ import { dayChangePct } from '$lib/data/nav.js';
 import { positionStateBadge } from '$lib/data/positionStateBadge.js';
 import { pulseDisplayQty } from '$lib/data/lotsForRow.js';
 import { getInstrument } from '$lib/data/instruments';
+import { withEstMark, estTip, estFmt, estTipOf, rowPriceEstimated } from '$lib/data/priceEstimate.js';
 
 /** Minimal HTML-escape for values interpolated into a cellRenderer's
  *  returned string (ag-Grid sets it via innerHTML) — the glyph is a
@@ -359,8 +360,8 @@ export function mkLtpCol({ getLiveLtpSnap, getLtpFlashUp, getLtpFlashDown, numFm
     type: 'numericColumn', headerClass: numericHdr,
     cellClass: (p) => _ltpCellClass(p, RA, resolveCellLtp, getLtpFlashUp, getLtpFlashDown),
     valueGetter: resolveCellLtp,
-    valueFormatter: (p) => (p.data?._isTotal) ? '' : numFmt({ value: p.value }),
-    tooltipValueGetter: (p) => p.value == null ? 'No live price' : null,
+    valueFormatter: (p) => (p.data?._isTotal) ? '' : withEstMark(numFmt({ value: p.value }), rowPriceEstimated(p.data)),
+    tooltipValueGetter: (p) => p.value == null ? 'No live price' : estTip(!p.data?._isTotal && rowPriceEstimated(p.data)),
   };
 }
 
@@ -532,7 +533,8 @@ export function mkLeftColDefs({ symColLeft, sparkCol, ltpCol, prevCol, openCol, 
         const base = changePctCellClass(p);
         return base ? `${base} chg-right-sep` : 'chg-right-sep';
       },
-      valueFormatter: pctFmtGrid,
+      valueFormatter: estFmt(pctFmtGrid, rowPriceEstimated),
+      tooltipValueGetter: estTipOf(rowPriceEstimated),
       headerTooltip: 'Raw symbol day-change % (no qty).' },
     prevCol,
     openCol,
@@ -715,7 +717,8 @@ export function mkRightColDefs({
         return fc ? `${base} ${fc}` : base;
       },
       valueGetter: _dayPnlPctValueGetter,
-      valueFormatter: pctFmtGrid,
+      valueFormatter: estFmt(pctFmtGrid, rowPriceEstimated),
+      tooltipValueGetter: estTipOf(rowPriceEstimated),
       headerTooltip: `Day P&L as % of yesterday's market value (close × qty).` },
     { field: 'lots', headerName: 'Lots', width: 52, colId: 'lots',
       type: 'numericColumn', headerClass: numericHdr,
