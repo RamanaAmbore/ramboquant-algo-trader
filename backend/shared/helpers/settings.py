@@ -437,11 +437,11 @@ SEEDS: list[tuple] = [
     # flag. Operators can toggle these live from /admin/settings without
     # a redeploy.
     ("notifications", "notifications.telegram_enabled",    "bool",  True,
-     "Send alerts to Telegram (overrides cap_in_<branch>.telegram).", None, None),
+     "Send alerts to Telegram (overrides cap_in_<branch>.telegram).", None, None, False),
     ("notifications", "notifications.email_enabled",       "bool",  True,
-     "Send alerts via SMTP email (overrides cap_in_<branch>.mail).", None, None),
+     "Send alerts via SMTP email (overrides cap_in_<branch>.mail).", None, None, False),
     ("notifications", "notifications.notify_on_deploy",    "bool",  True,
-     "Send a Telegram/email ping on every deploy.", None, None),
+     "Send a Telegram/email ping on every deploy.", None, None, False),
     ("notifications", "notifications.monthly_statement_email", "bool", False,
      "Auto-email monthly investor statements at 02:00 IST. Off by "
      "default — operator must opt in after validating the first "
