@@ -417,10 +417,8 @@ class KiteConnection:
         # get_kite_conn / _attempt_login_with_cooloff below. Restored
         # from disk (if still active) inside _try_restore_token(), same
         # as DhanConnection does for its own cool-off. `_login_fail_streak`
-        # is in-memory only (not persisted) — same as Dhan, which also
-        # only persists the blocked-until timestamp, not a fail count.
-        # A process restart therefore keeps an already-active block but
-        # restarts escalation from the first tier on the next failure.
+        # is persisted beside the block (cooloff_store, GAP-37) and restored
+        # only while that block is still active.
         self._login_blocked_until: float = 0.0
         self._login_fail_streak: int = 0
 
@@ -482,10 +480,11 @@ class KiteConnection:
         try:
             _cooloff_path = self._login_cooloff_path()
             if os.path.exists(_cooloff_path):
-                with open(_cooloff_path) as _cf:
-                    _cd = json.load(_cf)
-                _blocked = float(_cd.get(self.account, 0.0))
+                from backend.brokers import cooloff_store
+                _blocked, _streak = cooloff_store.read(_cooloff_path, self.account)
                 if _blocked > _time_mod.time():
+                    # GAP-37: an active block keeps its escalation tier across a restart
+                    self._login_fail_streak = max(self._login_fail_streak, _streak)
                     _prev = self._login_blocked_until
                     self._login_blocked_until = max(self._login_blocked_until, _blocked)
                     if self._login_blocked_until != _prev:
@@ -736,17 +735,11 @@ class KiteConnection:
             # Kite's login endpoint — same read-merge-write pattern as
             # DhanConnection._mint_and_build's own cooloff persistence.
             try:
-                _cooloff_path = self._login_cooloff_path()
-                _cooloff_data: dict = {}
-                if os.path.exists(_cooloff_path):
-                    try:
-                        with open(_cooloff_path) as _cf:
-                            _cooloff_data = json.load(_cf)
-                    except Exception:
-                        _cooloff_data = {}
-                _cooloff_data[self.account] = self._login_blocked_until
-                with open(_cooloff_path, "w") as _cf:
-                    json.dump(_cooloff_data, _cf)
+                from backend.brokers import cooloff_store
+                cooloff_store.update(
+                    self._login_cooloff_path(), self.account,
+                    self._login_blocked_until, self._login_fail_streak,
+                )
             except Exception as _persist_err:
                 logger.warning(
                     "[KITE-LOGIN-COOLOFF] %r: failed to persist login cooloff: %s",
@@ -816,13 +809,8 @@ class KiteConnection:
             # Clear persisted cool-off so the next process restart doesn't
             # restore a now-stale block.
             try:
-                _cooloff_path = self._login_cooloff_path()
-                if os.path.exists(_cooloff_path):
-                    with open(_cooloff_path) as _cf:
-                        _cd = json.load(_cf)
-                    _cd.pop(self.account, None)
-                    with open(_cooloff_path, "w") as _cf:
-                        json.dump(_cd, _cf)
+                from backend.brokers import cooloff_store
+                cooloff_store.update(self._login_cooloff_path(), self.account, None)
             except Exception:
                 pass
 
