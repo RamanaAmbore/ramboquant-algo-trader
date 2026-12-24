@@ -47,7 +47,7 @@ class MarketStatusResponse(msgspec.Struct):
     checked_at: str
     # Additive 2026-12-16: CDS/BCD currency derivatives (09:00-17:00 IST).
     cds_open: bool = False
-
+    sessions: "dict | None" = None   # GAP-79: today's resolved window per segment
 logger = get_logger(__name__)
 
 # Flow: in-process cache → DB row (<24h old) → Gemini. Never YAML.
@@ -78,7 +78,6 @@ def fetch_fresh(backup_context: "str | None" = None) -> MarketResponse | None:
         refreshed_at=timestamp_display(),
         generated_by="ai",
     )
-
 
 
 #: IST hour at which the daily content cycle (market update + outlook,
@@ -288,7 +287,7 @@ async def _compute_market_status() -> MarketStatusResponse:
     so a single fetch per day across the whole process). Weekends + holidays
     return False without hitting the broker."""
     from backend.brokers.broker_apis import fetch_holidays
-
+    from backend.api.helpers.market_status_sessions import today_session_windows
     now = timestamp_indian()
     segments = app_config.get("market_segments", {}) or {}
 
@@ -337,6 +336,7 @@ async def _compute_market_status() -> MarketStatusResponse:
         is_holiday=bool(is_holiday),
         checked_at=timestamp_display(),
         cds_open=cds_open,
+        sessions=await today_session_windows(now),
     )
 
 
