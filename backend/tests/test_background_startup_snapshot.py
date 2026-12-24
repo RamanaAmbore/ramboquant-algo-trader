@@ -653,6 +653,8 @@ async def test_ds_startup_snapshot_fires_when_sentinels_not_set():
 
         with patch("backend.api.background.exchange_clock") as mock_clock, \
              patch("backend.api.background.is_trading_day_today", return_value=True), \
+             patch("backend.api.background_tasks.startup_snapshot_guard.schedule_cold",
+                   new=AsyncMock(return_value=False)), \
              patch("backend.api.background._snapshot_fire", new_callable=AsyncMock) as mock_fire:
             mock_clock.is_exchange_open.return_value = False
 
