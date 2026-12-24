@@ -5,11 +5,12 @@ import inspect
 from backend.shared import exchanges as ex
 
 
-def test_search_order_covers_every_registered_exchange_first_match_preserved():
-    assert set(ex.INSTRUMENT_SEARCH_EXCHANGES) == set(ex.ALL_EXCHANGES)
-    assert len(ex.INSTRUMENT_SEARCH_EXCHANGES) == len(ex.ALL_EXCHANGES)
-    assert ex.INSTRUMENT_SEARCH_EXCHANGES[:6] == ("NFO", "BFO", "NSE", "BSE", "MCX", "CDS")
-    assert {"BCD", "NCO"} <= set(ex.INSTRUMENT_SEARCH_EXCHANGES)
+def test_not_found_symbol_loads_no_bcd_nco_dump():
+    """Operator decision (OOM history): the historical all-exchange search never walks BCD/NCO,
+    so a symbol found nowhere triggers no extra instrument dump."""
+    assert ex.INSTRUMENT_SEARCH_EXCHANGES == ("NFO", "BFO", "NSE", "BSE", "MCX", "CDS")
+    assert not {"BCD", "NCO"} & set(ex.INSTRUMENT_SEARCH_EXCHANGES)
+    assert set(ex.INSTRUMENT_SEARCH_EXCHANGES) <= set(ex.ALL_EXCHANGES)
 
 
 def test_historical_search_arms_use_the_registry(monkeypatch):

@@ -276,12 +276,11 @@ _TOKEN_WALK_ORDER: tuple[str, ...] = ("NSE", "NFO", "BSE", "BFO", "MCX", "CDS")
 SPARKLINE_EXCHANGES: tuple[str, ...] = tuple(c for c in _TOKEN_WALK_ORDER if c in EXCHANGES)
 
 
-#: All-exchange instrument/historical search order (#44): the established
-#: first-match preference, then every other registered exchange (BCD, NCO...),
-#: so a newly registered exchange is searched without a hand-edited tuple.
+#: All-exchange instrument/historical search order: first match wins. Deliberately
+#: EXCLUDES BCD and NCO (shadow listings; extra instrument dumps, see the OOM incident
+#: notes), exactly the walk this path always had. Validated against the registry.
 _SEARCH_FIRST: tuple[str, ...] = ("NFO", "BFO", "NSE", "BSE", "MCX", "CDS")
-INSTRUMENT_SEARCH_EXCHANGES: tuple[str, ...] = (
-    tuple(c for c in _SEARCH_FIRST if c in EXCHANGES) + tuple(c for c in ALL_EXCHANGES if c not in _SEARCH_FIRST))
+INSTRUMENT_SEARCH_EXCHANGES: tuple[str, ...] = tuple(c for c in _SEARCH_FIRST if c in EXCHANGES)
 
 
 def token_lookup_order(exchange: "str | None") -> list[str]:
