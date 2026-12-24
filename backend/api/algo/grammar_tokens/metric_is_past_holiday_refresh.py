@@ -12,11 +12,7 @@ def _metric_is_past_holiday_refresh(ctx, row):
     now = ctx.now
     if now is None:
         return None
-    from backend.shared.helpers.utils import config as _cfg
-    target_str = str(_cfg.get("holiday_refresh_time", "05:30") or "05:30")
-    try:
-        hh, mm = (int(x) for x in target_str.split(":", 1))
-    except Exception:
-        hh, mm = 5, 30
-    target_t = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
+    from backend.shared.helpers.market_times import holiday_refresh_time
+    _t = holiday_refresh_time()
+    target_t = now.replace(hour=_t.hour, minute=_t.minute, second=0, microsecond=0)
     return 1.0 if now >= target_t else 0.0

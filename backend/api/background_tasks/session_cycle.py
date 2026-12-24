@@ -560,7 +560,7 @@ def _sg_recover_mcx_close(now_t: dtime, today: date) -> None:
         return
     stop_t = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
     # 00:30 IST crosses midnight — for times in [00:00, 02:00) treat as post-midnight.
-    is_post_midnight = now_t < dtime(2, 0)
+    is_post_midnight = now_t < _mt.POST_MIDNIGHT_GUARD
     stop_date = today - timedelta(days=1) if is_post_midnight else today
     if not (is_post_midnight or now_t >= stop_t):
         return
@@ -583,7 +583,7 @@ async def _sg_recover_mcx_snapshot(mcx_rows: list, now: datetime, today: date) -
     just its bare `.time()`). MCX's winter non-agri close (23:55 IST)
     derives a close-snapshot trigger (`close_time + 15 min`) that wraps
     to 00:10 THE NEXT CALENDAR DAY. The old bare-time heuristic
-    (`now_t >= snap_t or now_t < dtime(2, 0)`) could not represent that:
+    (`now_t >= snap_t or now_t < _mt.POST_MIDNIGHT_GUARD`) could not represent that:
     `now_t >= time(0, 10)` is true at almost ANY time of day (e.g.
     10:00 AM), so a server restart at any point during the winter window
     — not just shortly after the real close — would wrongly fire a
@@ -596,7 +596,7 @@ async def _sg_recover_mcx_snapshot(mcx_rows: list, now: datetime, today: date) -
 
     An UPPER bound is also enforced:
     `[anchor_dt, datetime.combine(today + 1 day, time(2, 0)))`. The old
-    heuristic's `now_t < dtime(2, 0)` term was not only a carve-out for
+    heuristic's `now_t < _mt.POST_MIDNIGHT_GUARD` term was not only a carve-out for
     a normal post-midnight restart — paired with the `now_t >= snap_t`
     term, it bounded the WHOLE catch-up window to end at 02:00 the day
     after the session (e.g. a restart several days later must NOT
@@ -616,7 +616,7 @@ async def _sg_recover_mcx_snapshot(mcx_rows: list, now: datetime, today: date) -
     if anchor_dt is None:
         return
     catchup_deadline = datetime.combine(
-        today + timedelta(days=1), dtime(2, 0), tzinfo=now.tzinfo,
+        today + timedelta(days=1), _mt.POST_MIDNIGHT_GUARD, tzinfo=now.tzinfo,
     )
     in_window = anchor_dt <= now < catchup_deadline
     if not in_window or _snapshot_fired_today.get("MCX") == today:
@@ -1054,7 +1054,7 @@ def _ds_tick_mcx_stop(now: datetime, today: date) -> None:
     the date-rollover case where now_t < MCX close_t but the event is past.
     """
     global _ticker_stop_done_global
-    is_post_midnight = now.time() < dtime(2, 0)
+    is_post_midnight = now.time() < _mt.POST_MIDNIGHT_GUARD
     stop_date = today - timedelta(days=1) if is_post_midnight else today
     # GAP-52: post-midnight belongs to the previous day's session
     rows = (exchange_clock._effective_gate_rows_for_date("MCX", stop_date) if is_post_midnight else exchange_clock._effective_gate_rows("MCX"))
@@ -1164,7 +1164,7 @@ async def _ds_tick_expiry_devolve_backfill(now: datetime, today: date, done_ref:
     # applied before building the threshold rather than after). Resolved
     # FIRST, before the gate-rows lookup below, so that lookup always
     # resolves the SESSION's own governing rows rather than "today"'s.
-    is_post_midnight = now.time() < dtime(2, 0)
+    is_post_midnight = now.time() < _mt.POST_MIDNIGHT_GUARD
     session_day = today - timedelta(days=1) if is_post_midnight else today
     fire_date = session_day
     if done_ref[0] == fire_date:

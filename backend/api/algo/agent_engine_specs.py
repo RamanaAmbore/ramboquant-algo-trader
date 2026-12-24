@@ -1,5 +1,6 @@
 """Built-in agent seed specs (loss / expiry / info / market-status / manual). Pure data, extracted from agent_engine.py."""
 
+from backend.shared.helpers import market_times as _mt
 
 BUILTIN_AGENTS = []
 
@@ -1286,7 +1287,7 @@ _INFO_AGENTS = [
         "name": "NSE market open",
         "long_name": "when:fire_at=09:15   alert:info/tg+ntfy(default)+log   do:notify-only",
         "description": "Fires once at NSE open (09:15 IST) on trading days.",
-        "fire_at_time": "09:15",
+        "fire_at_time": _mt.NSE_OPEN_STR,
         "conditions": {"op": ">=", "scope": "funds.any_acct", "metric": "avail_margin", "value": -999999999},
     },
     {
@@ -1435,7 +1436,7 @@ _MARKET_STATUS_AGENTS = [
             "always (open or closed); ntfy only when at least one segment "
             "is open today. Pause/resume via this row's status toggle."
         ),
-        "fire_at_time": "05:35",
+        "fire_at_time": _mt.hhmm(_mt.market_status_report_start()),
         "schedule": "never",
         "conditions": {"op": ">=", "scope": "funds.any_acct", "metric": "avail_margin", "value": -999999999},
         "actions": [{"type": "send_market_status"}],

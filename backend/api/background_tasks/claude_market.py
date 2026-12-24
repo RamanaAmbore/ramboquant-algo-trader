@@ -14,6 +14,7 @@ import asyncio
 from datetime import datetime
 from typing import Awaitable, Callable, Optional
 
+from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import get_bool, get_string
@@ -22,7 +23,7 @@ logger = get_logger(__name__)
 
 POLL_SECONDS = 60
 _HARD_STOP_MINUTES = 8 * 60          # the cycle's own 08:00 IST give-up
-_DEFAULT_DEADLINE = (6, 45)
+_DEFAULT_DEADLINE = (_mt.CLAUDE_WAIT_DEFAULT.hour, _mt.CLAUDE_WAIT_DEFAULT.minute)
 
 
 def claude_primary_enabled() -> bool:
@@ -31,7 +32,7 @@ def claude_primary_enabled() -> bool:
 
 def deadline_hm() -> "tuple[int, int]":
     """(hour, minute) of the wait deadline; malformed -> 06:45; clamped to 07:59."""
-    raw = (get_string("market.claude_wait_until_ist", "06:45") or "").strip()
+    raw = (get_string("market.claude_wait_until_ist", _mt.CLAUDE_WAIT_DEFAULT_STR) or "").strip()
     try:
         h, m = raw.split(":")
         hm = (int(h), int(m))

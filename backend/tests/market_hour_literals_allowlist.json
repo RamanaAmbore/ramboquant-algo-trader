@@ -1,20 +1,13 @@
 {
-  "backend/api/algo/agent_engine_specs.py": 2,
-  "backend/api/algo/agent_engine_windows.py": 4,
-  "backend/api/algo/grammar_tokens/action_send_market_status.py": 2,
-  "backend/api/algo/grammar_tokens/metric_is_past_holiday_refresh.py": 2,
-  "backend/api/algo/market_lifecycle.py": 7,
-  "backend/api/background_tasks/claude_market.py": 1,
-  "backend/api/background_tasks/data_refresh.py": 4,
+  "backend/api/algo/agent_engine_windows.py": 2,
+  "backend/api/algo/market_lifecycle.py": 2,
   "backend/api/background_tasks/pnl_sync_guard.py": 2,
-  "backend/api/background_tasks/post_market.py": 9,
-  "backend/api/background_tasks/session_cycle.py": 9,
+  "backend/api/background_tasks/post_market.py": 4,
+  "backend/api/background_tasks/session_cycle.py": 3,
   "backend/api/database.py": 4,
   "backend/api/helpers/post_market_markers.py": 2,
-  "backend/api/helpers/snapshot_gate.py": 3,
   "backend/api/routes/positions.py": 2,
   "backend/api/routes/positions_model_pnl.py": 2,
-  "backend/brokers/service/calendar_gate.py": 5,
-  "backend/shared/helpers/claude_market_seeds.py": 1,
-  "backend/shared/helpers/settings.py": 4
+  "backend/brokers/service/calendar_gate.py": 1,
+  "backend/shared/helpers/settings.py": 3
 }

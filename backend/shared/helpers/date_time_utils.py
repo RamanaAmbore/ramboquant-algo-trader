@@ -525,10 +525,7 @@ def _segment_is_open(seg_cfg: dict, now) -> bool:
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
     evening  = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
     exch     = (seg_cfg or {}).get("holiday_exchange", "NSE")
-    h_s, m_s = map(int, (seg_cfg or {}).get("hours_start", _mt.NSE_OPEN_STR).split(":"))
-    h_e, m_e = map(int, (seg_cfg or {}).get("hours_end",   _mt.NSE_CLOSE_STR).split(":"))
-    seg_start = dtime(h_s, m_s)
-    seg_end   = dtime(h_e, m_e)
+    seg_start, seg_end = _mt.segment_hours(seg_cfg)
     try:
         holidays = fetch_holidays(exch)
     except Exception:

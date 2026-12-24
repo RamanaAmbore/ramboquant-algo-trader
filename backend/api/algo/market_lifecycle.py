@@ -41,6 +41,7 @@ from typing import Awaitable, Callable, Optional
 from backend.shared.helpers.date_time_utils import (
     is_market_open, resolve_dst_aware_sessions, timestamp_indian,
 )
+from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config
 from backend.api.algo.market_lifecycle_currency import currency_segment
@@ -543,7 +544,7 @@ def _parse_time(t: str) -> dtime:
         h, m = (int(x) for x in str(t).split(":", 1))
         return dtime(h, m)
     except Exception:
-        return dtime(9, 15)
+        return _mt.NSE_OPEN
 
 
 def _enumerate_exchanges(today=None) -> dict[str, dict]:
@@ -605,16 +606,14 @@ def _enumerate_exchanges(today=None) -> dict[str, dict]:
             for s in sessions_raw:
                 try:
                     parsed_sessions.append({
-                        "start": _parse_time(s.get("start", "09:15")),
-                        "end":   _parse_time(s.get("end",   "15:30")),
+                        "start": _parse_time(s.get("start", _mt.NSE_OPEN_STR)),
+                        "end":   _parse_time(s.get("end",   _mt.NSE_CLOSE_STR)),
                     })
                 except Exception:
                     continue
         if not parsed_sessions:
-            parsed_sessions = [{
-                "start": _parse_time((seg_cfg or {}).get("hours_start", "09:15")),
-                "end":   _parse_time((seg_cfg or {}).get("hours_end",   "15:30")),
-            }]
+            _hs, _he = _mt.segment_hours(seg_cfg)
+            parsed_sessions = [{"start": _hs, "end": _he}]
         first_start = parsed_sessions[0]["start"]
         last_end    = parsed_sessions[-1]["end"]
         out[exch.lower()] = {

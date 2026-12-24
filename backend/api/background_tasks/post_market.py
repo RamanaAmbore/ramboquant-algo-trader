@@ -107,7 +107,7 @@ async def _task_expiry_check() -> None:
         # Operator can update via /admin/settings (e.g. "15:00" for an
         # EOD-only close window) — re-read each loop so changes apply
         # on the next cycle without a service restart.
-        cfg_time = get_string("algo.expiry_check_time", "09:20") or "09:20"
+        cfg_time = get_string("algo.expiry_check_time", _mt.EXPIRY_CHECK_DEFAULT_STR) or _mt.EXPIRY_CHECK_DEFAULT_STR
         hh, mm = _bg_parse_expiry_check_time(cfg_time)
         check_time = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if now >= check_time:
@@ -1034,7 +1034,7 @@ async def _run_monthly_statement_once(state: dict) -> None:
     today = now.date()
     if state.get("monthly_done") == today:
         return
-    if now.time() < dtime(2, 0):
+    if now.time() < _mt.POST_MIDNIGHT_GUARD:
         return
     state["monthly_done"] = today
 
@@ -1098,7 +1098,7 @@ async def _run_late_night_once(state: dict) -> None:
     if state.get("late_night_done") == today:
         return
     # Window: [02:30, 04:00) IST to avoid a daytime restart re-firing.
-    if not (dtime(2, 30) <= now.time() < dtime(4, 0)):
+    if not (_mt.HEDGE_WINDOW_START <= now.time() < _mt.HEDGE_WINDOW_END):
         return
     state["late_night_done"] = today
     try:

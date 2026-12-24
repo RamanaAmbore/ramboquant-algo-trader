@@ -228,11 +228,9 @@ async def _task_holiday_refresh() -> None:
 
     def _next_run_at(now_ist: datetime) -> datetime:
         """Return the next 05:30 IST slot after `now_ist`."""
-        target_str = str(_cfg.get("holiday_refresh_time", "05:30") or "05:30")
-        try:
-            hh, mm = (int(x) for x in target_str.split(":", 1))
-        except Exception:
-            hh, mm = 5, 30
+        from backend.shared.helpers.market_times import holiday_refresh_time
+        _hr = holiday_refresh_time()
+        hh, mm = _hr.hour, _hr.minute
         slot = now_ist.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if slot <= now_ist:
             slot += timedelta(days=1)
@@ -509,11 +507,8 @@ async def _task_holiday_refresh() -> None:
     # marker — survives the restart that caused this), run it immediately
     # instead of silently waiting until tomorrow's 05:30 slot.
     _now0 = timestamp_indian()
-    _target_str0 = str(_cfg.get("holiday_refresh_time", "05:30") or "05:30")
-    try:
-        _hh0, _mm0 = (int(x) for x in _target_str0.split(":", 1))
-    except Exception:
-        _hh0, _mm0 = 5, 30
+    from backend.shared.helpers.market_times import holiday_refresh_time as _hrt
+    _hh0, _mm0 = _hrt().hour, _hrt().minute
     if _hr_needs_catchup(_now0, await _hr_marker_date(), dtime(_hh0, _mm0)):
         logger.info(
             "Background: holiday-refresh restart catch-up — running "

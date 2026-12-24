@@ -32,6 +32,17 @@ DAY_END = _t(23, 59)
 # Daily holiday refresh and the market-status report that follows it.
 HOLIDAY_REFRESH = _t(5, 30)
 MARKET_STATUS_REPORT_DELAY_MIN = 5
+# Default of `algo.expiry_check_time` (settings) and of `market.claude_wait_until_ist`.
+EXPIRY_CHECK_DEFAULT = _t(9, 20)
+CLAUDE_WAIT_DEFAULT = _t(6, 45)
+# Post-midnight guards (GAP-85). ASSUMPTION: the latest settlement snapshot
+# (MCX winter close 23:55 + 15 min = 00:10) lands before this time, so a
+# "post-midnight" run before it still belongs to the previous session day.
+POST_MIDNIGHT_GUARD = _t(2, 0)
+# Window in which the hedge/post-close housekeeping retry may run (after the
+# post-midnight guard, before the overnight quiet period ends).
+HEDGE_WINDOW_START = _t(2, 30)
+HEDGE_WINDOW_END = _t(4, 0)
 
 
 def hhmm(t: _t) -> str:
@@ -40,6 +51,44 @@ def hhmm(t: _t) -> str:
 
 NSE_OPEN_STR = hhmm(NSE_OPEN)
 NSE_CLOSE_STR = hhmm(NSE_CLOSE)
+EXPIRY_CHECK_DEFAULT_STR = hhmm(EXPIRY_CHECK_DEFAULT)
+CLAUDE_WAIT_DEFAULT_STR = hhmm(CLAUDE_WAIT_DEFAULT)
+HOLIDAY_REFRESH_STR = hhmm(HOLIDAY_REFRESH)
+
+
+def parse_hhmm(raw, default: _t) -> _t:
+    """`'05:30' -> time(5, 30)`; `default` on anything malformed."""
+    try:
+        hh, mm = (int(x) for x in str(raw).split(":", 1))
+        return _t(hh, mm)
+    except Exception:
+        return default
+
+
+def segment_hours_str(seg_cfg) -> "tuple[str, str]":
+    """THE accessor for a YAML `market_segments` entry's legacy window
+    (`hours_start`/`hours_end`), with the equity fallback in ONE place.
+    GAP-80/81: no other module repeats the "09:15"/"15:30" defaults.
+    MCX's real close is still resolved by `resolve_dst_aware_sessions()`."""
+    cfg = seg_cfg or {}
+    return (cfg.get("hours_start", NSE_OPEN_STR),
+            cfg.get("hours_end", NSE_CLOSE_STR))
+
+
+def segment_hours(seg_cfg) -> "tuple[_t, _t]":
+    s, e = segment_hours_str(seg_cfg)
+    return parse_hhmm(s, NSE_OPEN), parse_hhmm(e, NSE_CLOSE)
+
+
+def holiday_refresh_time() -> _t:
+    """Config `holiday_refresh_time` (default 05:30 IST) as a time; the one
+    reader for the next-run slot, the catch-up check and the grammar metric."""
+    try:
+        from backend.shared.helpers.utils import config as _cfg
+        raw = _cfg.get("holiday_refresh_time", "") or HOLIDAY_REFRESH_STR
+    except Exception:
+        raw = HOLIDAY_REFRESH_STR
+    return parse_hhmm(raw, HOLIDAY_REFRESH)
 
 
 def nse_snapshot_time() -> _t:
@@ -66,13 +115,6 @@ def _fallback_snapshot() -> _t:
 def market_status_report_start() -> _t:
     """Earliest time the market-status report may fire: the daily holiday
     refresh time (config `holiday_refresh_time`) plus the report delay."""
-    base = HOLIDAY_REFRESH
-    try:
-        from backend.shared.helpers.utils import config as _cfg
-        raw = str(_cfg.get("holiday_refresh_time", "") or hhmm(HOLIDAY_REFRESH))
-        hh, mm = (int(x) for x in raw.split(":", 1))
-        base = _t(hh, mm)
-    except Exception:
-        base = HOLIDAY_REFRESH
+    base = holiday_refresh_time()
     return (_dt(2000, 1, 1, base.hour, base.minute)
             + _td(minutes=MARKET_STATUS_REPORT_DELAY_MIN)).time()

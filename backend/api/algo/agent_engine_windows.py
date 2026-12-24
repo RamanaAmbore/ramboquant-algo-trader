@@ -269,10 +269,8 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = 
     sessions = resolve_dst_aware_sessions(seg_cfg, now.date())
     evening_open = bool(seg_cfg.get("evening_open_on_holidays", False))
 
-    h, m = map(int, seg_cfg.get("hours_start", "09:15").split(":"))
-    legacy_start = _dtime(h, m)
-    h, m = map(int, seg_cfg.get("hours_end", "15:30").split(":"))
-    legacy_end = _dtime(h, m)
+    from backend.shared.helpers import market_times as _mt
+    legacy_start, legacy_end = _mt.segment_hours(seg_cfg)
 
     try:
         holidays = fetch_holidays(holiday_exchange)

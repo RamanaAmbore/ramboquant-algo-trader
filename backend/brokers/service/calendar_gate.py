@@ -450,19 +450,19 @@ async def _segment_open_now(seg_cfg: dict, now) -> bool:
 
     today = now.date()
     exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
+    from backend.shared.helpers import market_times as _mt
+    _hs, _he = _mt.segment_hours_str(seg_cfg)
     sessions = [dict(w) for w in ((seg_cfg or {}).get("sessions") or [{
-        "start": (seg_cfg or {}).get("hours_start", "09:15"),
-        "end":   (seg_cfg or {}).get("hours_end", "15:30"),
+        "start": _hs, "end": _he,
     }])]
     if exch == "MCX":
         _open, close_t = await resolve_mcx_gate_bounds(today)
         sessions[-1]["end"] = f"{close_t.hour:02d}:{close_t.minute:02d}"
     holidays = await _read_market_holidays_async(exch)
     special = await _read_special_sessions_async(exch, today)
-    h_s, m_s = map(int, (seg_cfg or {}).get("hours_start", "09:15").split(":"))
-    h_e, m_e = map(int, (seg_cfg or {}).get("hours_end", "15:30").split(":"))
+    _t_s, _t_e = _mt.segment_hours(seg_cfg)
     return is_market_open(
-        now, holidays, dtime(h_s, m_s), dtime(h_e, m_e), exchange=exch,
+        now, holidays, _t_s, _t_e, exchange=exch,
         sessions=sessions,
         evening_open_on_holidays=bool((seg_cfg or {}).get("evening_open_on_holidays", False)),
         special_sessions=special,

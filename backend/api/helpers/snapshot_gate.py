@@ -198,15 +198,16 @@ def _segment_today_open_time(seg_cfg: dict, now):
     if today in holidays:
         evening = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
         if evening and today.weekday() < 5:
-            return _dtime(17, 0)
+            from backend.shared.helpers.market_times import MCX_EVENING_OPEN
+            return MCX_EVENING_OPEN
         return _dtime.max
 
     # ③ Regular session(s) — earliest configured window start, resolved
     # through the same DST-aware/hours_start fallback `_segment_is_open`
     # uses, so the two functions never read a different session list.
-    h_s, m_s = map(int, (seg_cfg or {}).get("hours_start", "09:15").split(":"))
+    from backend.shared.helpers import market_times as _mt
     sessions = resolve_dst_aware_sessions(seg_cfg, today)
-    windows = _parse_session_windows(sessions, _dtime(h_s, m_s), _dtime(15, 30))
+    windows = _parse_session_windows(sessions, _mt.segment_hours(seg_cfg)[0], _mt.NSE_CLOSE)
     # `_parse_session_windows` always falls back to one window when
     # `sessions` is empty — `None` here is a defensive, should-never-
     # happen fallback (empty `windows`), not a real holiday case.

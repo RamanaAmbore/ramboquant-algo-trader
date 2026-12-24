@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 
+from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config as yaml_config
 
@@ -572,7 +573,7 @@ SEEDS: list[tuple] = [
     # one reader was the now-fully-dead legacy `ExpiryEngine.run()`
     # loop. `_prune_retired_keys()` drops the already-seeded row on the
     # next boot.
-    ("algo",        "algo.expiry_check_time",       "string", "09:20",
+    ("algo",        "algo.expiry_check_time",       "string", _mt.EXPIRY_CHECK_DEFAULT_STR,
      "Wall-clock IST time-of-day (HH:MM) when the bg-expiry task "
      "wakes to scan for expiring positions. Default 09:20 = market "
      "open + 5 min. Change to e.g. '15:00' for an EOD-only close "

@@ -57,9 +57,10 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
     today = now.date()
 
     from backend.shared.helpers.date_time_utils import resolve_dst_aware_sessions
+    from backend.shared.helpers import market_times as _mt
+    _hs, _he = _mt.segment_hours_str(seg_cfg)
     sessions = resolve_dst_aware_sessions(seg_cfg, today) or [{
-        "start": seg_cfg.get("hours_start", "09:15"),
-        "end": seg_cfg.get("hours_end", "15:30"),
+        "start": _hs, "end": _he,
     }]
     hours_str = f"{sessions[0]['start']}–{sessions[-1]['end']} IST"
 
