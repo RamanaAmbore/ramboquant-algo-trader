@@ -423,6 +423,7 @@ from backend.api.database_migrations_agents import (  # noqa: F401 — re-export
     _migrate_agents_owner_user_id,
 )
 from backend.api.database_display_order import build_display_order_update
+from backend.api.database_migrations_unique import _migrate_unique_indexes
 from backend.api.database_migrations import (  # noqa: F401 — re-exported facade names
     _migrate_rename_kite_console_pnl_sync_to_broker_pnl_history,
     _migrate_algo_orders_base,
@@ -582,6 +583,7 @@ async def init_db() -> None:
         await _migrate_s7_trgm_index(conn)
         await _migrate_persistence_tables(conn)
         await _migrate_audit_stability_indexes(conn)
+        await _migrate_unique_indexes(conn)
         await _migrate_code_metrics_perf_snapshots(conn)
         await _migrate_daily_book_previous_close(conn)
         await _migrate_daily_book_previous_close_backup(conn)
