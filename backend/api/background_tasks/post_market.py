@@ -17,7 +17,7 @@ from backend.api.background_tasks.broker_fetch import (
 )
 from backend.api.background_tasks._common import _run, logger
 from backend.api.helpers.exchange_clock import is_trading_day_today
-from backend.api.helpers.post_market_markers import CLOSE_KEY, NAV_KEY, close_window, mark_done, marker_is
+from backend.api.helpers.post_market_markers import CLOSE_KEY, NAV_KEY, active_close_window, mark_done, marker_is
 from backend.shared.helpers import market_times as _mt
 
 
@@ -586,16 +586,16 @@ async def _run_close_once(state: dict) -> None:
             # trigger is simply never evaluated.
             continue
         ss = seg_state[seg["name"]]
+        today, close_trigger, close_deadline = active_close_window(now, seg["hours_end"], close_offset)
         if ss["last_close"] == today or marker_is(CLOSE_KEY, today):
             continue
-        close_trigger, close_deadline = close_window(now, seg["hours_end"], close_offset)
 
         if close_trigger <= now < close_deadline:
             from backend.api.algo.grammar_tokens.action_send_market_status import (
                 _market_status_for_segment,
             )
             try:
-                mcx_status = await _market_status_for_segment("commodity", now)
+                mcx_status = await _market_status_for_segment("commodity", close_trigger)
                 mcx_traded_today = bool(mcx_status.get("open"))
             except Exception as e:
                 # Fail OPEN (send) rather than silently losing the one
@@ -672,13 +672,13 @@ async def _run_close_once(state: dict) -> None:
                 # `get_agent_id_by_slug("market-summary")` round-trip
                 # (and its own resolve-failure warning, now moot — a
                 # literal string can never fail to resolve).
+                ss["last_close"] = today  # GAP-19: latch before sending; a raise mid-send is never retried (double send)
                 await _run(lambda: send_summary(_sh, _sp, ist_display, "close",
                                                 label=_label,
                                                 df_margins=df_margins,
                                                 df_positions=df_p,
                                                 source_type="process",
                                                 source_name="Market summary"))
-                ss["last_close"] = today
                 await mark_done(CLOSE_KEY, today)
                 logger.info(f"Background[cron]: close summary sent for {seg['name']}")
                 _fire(AppMessage(

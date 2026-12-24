@@ -58,5 +58,24 @@ def close_window(now: datetime, hours_end: dtime, offset_min: int) -> "tuple[dat
     trigger = datetime.combine(today, hours_end, tzinfo=now.tzinfo) + timedelta(minutes=offset_min)
     if trigger.date() != today:
         trigger = datetime.combine(today, dtime(23, 59), tzinfo=now.tzinfo)
-    midnight = datetime.combine(today + timedelta(days=1), dtime(0, 0), tzinfo=now.tzinfo)
-    return trigger, min(trigger + CLOSE_SUMMARY_WINDOW, midnight)
+    # GAP-19: the window is a full CLOSE_SUMMARY_WINDOW even when the clamped
+    # winter trigger (23:59) leaves it running past midnight (it used to be
+    # cut at 00:00, a one-minute window with no catch-up). See active_close_window.
+    return trigger, trigger + CLOSE_SUMMARY_WINDOW
+
+
+def active_close_window(now: datetime, hours_end: dtime, offset_min: int):
+    """(day, trigger, deadline) of the close-summary window `now` can act on.
+
+    `day` is the trading day the summary belongs to: today's window once its
+    trigger has passed, else yesterday's if that window still runs past midnight
+    (winter). Marker and in-memory latch are keyed on `day`, not the wall date.
+    """
+    t, d = close_window(now, hours_end, offset_min)
+    if now >= t:
+        return now.date(), t, d
+    yday = now - timedelta(days=1)
+    yt, yd = close_window(yday, hours_end, offset_min)
+    if yt <= now < yd:
+        return yday.date(), yt, yd
+    return now.date(), t, d

@@ -29,14 +29,14 @@ def test_close_window_winter_clamps_to_2359_same_day():
     now = datetime(2026, 12, 21, 23, 58, tzinfo=IST)
     trig, dl = pmm.close_window(now, dtime(23, 55), 15)
     assert trig == datetime(2026, 12, 21, 23, 59, tzinfo=IST)
-    assert dl == datetime(2026, 12, 22, 0, 0, tzinfo=IST)
+    assert dl == datetime(2026, 12, 22, 0, 59, tzinfo=IST)  # GAP-19: full 60 min
 
 
-def test_close_window_summer_normal_and_capped_at_midnight():
+def test_close_window_summer_normal_runs_full_window():
     now = datetime(2026, 8, 21, 23, 50, tzinfo=IST)
     trig, dl = pmm.close_window(now, dtime(23, 30), 15)
     assert trig == datetime(2026, 8, 21, 23, 45, tzinfo=IST)
-    assert dl == datetime(2026, 8, 22, 0, 0, tzinfo=IST)
+    assert dl == datetime(2026, 8, 22, 0, 45, tzinfo=IST)
 
 
 # ── _run_close_once harness ──────────────────────────────────────────────────
@@ -94,8 +94,8 @@ def test_summer_close_summary_still_fires():
     send.assert_called_once()
 
 
-def test_close_summary_never_fires_after_midnight_or_late_restart():
-    send, fetch_h, _ = _run_close(datetime(2026, 12, 19, 0, 5, tzinfo=IST), MCX_WINTER)
+def test_close_summary_never_fires_after_window_or_late_restart():
+    send, fetch_h, _ = _run_close(datetime(2026, 12, 19, 1, 5, tzinfo=IST), MCX_WINTER)
     send.assert_not_called()
     fetch_h.assert_not_called()
 
