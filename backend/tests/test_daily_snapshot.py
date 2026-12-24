@@ -711,9 +711,7 @@ async def test_snapshot_per_account_error_is_tolerated(db_session):
     assert result["holdings_rows"] == 0
     assert result["positions_rows"] == 1
     assert result["trades_rows"] == 1
-    # GAP-03 (#25): the other kinds still land, but the failure is reported
-    # (it used to be swallowed, so the caller marked the day done).
-    assert len(result["errors"]) == 1 and "holdings fetch failed" in result["errors"][0]
+    assert len(result["errors"]) == 1 and "holdings fetch failed" in result["errors"][0]  # GAP-03: reported, not swallowed
 
 
 # ---------------------------------------------------------------------------
