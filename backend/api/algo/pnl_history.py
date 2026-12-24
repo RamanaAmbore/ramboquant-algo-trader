@@ -1142,11 +1142,11 @@ async def write_dhan_derived_pnl_rows(session, masked_account: str, groups: "lis
     from backend.api.models import BrokerPnlHistory
 
     T = BrokerPnlHistory
-    await session.execute(sa_delete(T).where(
-        T.account == masked_account, T.report_type == "pnl_derived", T.broker == "dhan",
-    ))
     own_groups = [g for g in groups if g["account"] == masked_account]
-    if own_groups:
+    if own_groups:  # GAP-44: empty (partial fetch) never wipes the account
+        await session.execute(sa_delete(T).where(
+            T.account == masked_account, T.report_type == "pnl_derived", T.broker == "dhan",
+        ))
         payloads = [build_pnl_derived_sync_row(masked_account, g) for g in own_groups]
         await session.execute(pg_insert(T).values(payloads))
     await session.commit()

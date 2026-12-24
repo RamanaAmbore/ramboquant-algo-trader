@@ -66,3 +66,25 @@ def test_gap72_hydrate_marks_open_pending_as_replay():
     assert lc.is_replay_close("NSE") is False
     lc._replay_close.add("nse")
     assert lc.is_replay_close("NSE") is True
+
+
+# ── GAP-44: empty own_groups must not wipe the Dhan derived rows ───────────
+import pytest
+from backend.tests.test_dhan_derived_pnl import (  # noqa: E402,F401  (fixtures)
+    derived_engine, derived_session_factory, _insert_pnl_derived, _DH6847_MASKED,
+)
+
+
+@pytest.mark.asyncio
+async def test_gap44_empty_groups_keep_existing_derived_rows(derived_session_factory):
+    from sqlalchemy import text as _t
+    from backend.api.algo import pnl_history as m
+    async with derived_session_factory() as session:
+        await _insert_pnl_derived(session)
+        await session.commit()
+    async with derived_session_factory() as session:
+        n = await m.write_dhan_derived_pnl_rows(session, _DH6847_MASKED, [])
+    assert n == 0
+    async with derived_session_factory() as session:
+        rows = (await session.execute(_t("SELECT account FROM broker_pnl_history"))).all()
+    assert [r[0] for r in rows] == [_DH6847_MASKED]
