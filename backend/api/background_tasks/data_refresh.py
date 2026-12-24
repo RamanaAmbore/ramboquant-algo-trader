@@ -373,6 +373,8 @@ async def _task_holiday_refresh() -> None:
                     "[HOLIDAY-REFRESH] MCX non-agri DST close_time check: %s IST",
                     _resolved_close.strftime("%H:%M") if _resolved_close else "unresolved (DB error)",
                 )
+                from backend.api.helpers.mcx_schedule_assert import check_mcx_schedule_row  # GAP-28
+                check_mcx_schedule_row()
             except Exception as e:
                 logger.warning(
                     f"[HOLIDAY-REFRESH] MCX non-agri DST close_time sync "
