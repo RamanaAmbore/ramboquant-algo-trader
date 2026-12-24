@@ -16,7 +16,7 @@ Invoked by stage 7 of the hygiene pipeline (`scripts/hygiene/run.sh`) ONLY on Su
 
 ## Rules
 
-- No behaviour change. One commit per logical step; trailer `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`.
+- No behaviour change. One commit per logical step; no trailer (standing rule).
 - Pair every changed source file with a test change per the CLAUDE.md Test Coverage Rules (new specs OPEN the page with mocked APIs).
 - Before finishing: `venv/bin/pytest backend/tests/ -q --tb=line`, `venv/bin/python -m radon cc backend/ -s -n D`,
   `cd frontend && npx svelte-check --output machine && npx vitest run`, and `npm run test:e2e:affected` (E2E_API_TARGET is

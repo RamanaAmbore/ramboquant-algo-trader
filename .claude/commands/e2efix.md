@@ -68,8 +68,8 @@ PROMINENTLY at the top of your final report as `APP REGRESSION: <spec> — <one 
      would change a P&L/NAV/close_price invariant, do NOT change it — leave the spec queued with a diagnosis.
 4. Re-run the fixed spec on desktop + mobile-portrait until it passes 3 times in a row. Then run the
    spec-hygiene unit test (`npx vitest run src/lib/__tests__/e2eHygiene.test.js`).
-5. Commit each fix separately (one defect per commit, `test(e2e): ...` or `fix(...): ...`), trailer
-   `Co-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>`, onto `workshop` by pathspec.
+5. Commit each fix separately (one defect per commit, `test(e2e): ...` or `fix(...): ...`), no trailer
+   (standing rule), onto `workshop` by pathspec.
 6. Append a diagnosis for anything you could NOT resolve to `docs/audits/NIGHTLY_E2E_LOG.md`
    (spec, nights failing, spec-stale vs regression verdict, what was tried, the exact blocker) and commit that
    file by pathspec. Unresolved specs stay in the queue; never remove them from `queue.json` by hand

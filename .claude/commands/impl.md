@@ -200,8 +200,6 @@ specifies (do not hardcode a model name/version here — it goes stale):
 ```bash
 git commit -m "$(cat <<'EOF'
 <message from diff>
-
-<Co-Authored-By trailer from the current session's attribution reminder>
 EOF
 )"
 ```
@@ -247,8 +245,6 @@ After committing, identify which documentation surfaces are affected and update 
    git add docs/
    git commit -m "$(cat <<'EOF'
    docs: sync specs/DESIGN_GUIDE after $(git log -1 --format='%s' HEAD~1)
-
-   <Co-Authored-By trailer from the current session's attribution reminder>
    EOF
    )"
    ```
