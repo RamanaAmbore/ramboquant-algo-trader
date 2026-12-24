@@ -10,8 +10,8 @@
 // resting order) while OrderCard and LogPanel each re-derived their own text.
 
 import { qtyFmt } from '$lib/format';
+import { ORDER_TERMINAL_STATUSES as TERMINAL } from '$lib/data/orderLimits.js';
 
-const TERMINAL = new Set(['COMPLETE', 'FILLED', 'REJECTED', 'CANCELLED', 'UNFILLED', 'CANCEL_FAILED']);
 const num = (/** @type {any} */ v) => { const n = Number(v); return Number.isFinite(n) ? Math.abs(n) : 0; };
 
 /**

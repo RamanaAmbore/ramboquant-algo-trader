@@ -126,6 +126,7 @@
   import { groupPropFor } from '$lib/data/pulseDetached.svelte.js';
   import { isSymbolInWatchlist } from '$lib/data/watchlistContextActions.js';
   import { isSharedContextAction, dispatchSharedContextAction } from '$lib/data/symbolContextDispatch.js';
+  import { isTerminalStatus, terminalNeedsPositionRefresh } from '$lib/data/orderLimits.js';
 
   // Row-level chart modal for Candidates panel rows.
   let _chartModalSym  = $state('');
@@ -5497,12 +5498,10 @@
     // Debounce handle for order_update bursts (basket fills, rapid postbacks).
     wsTeardown = createPerformanceSocket((msg) => {
       if (msg?.event === 'order_update') {
-        const terminal = ['COMPLETE', 'REJECTED', 'CANCELLED'].includes(String(msg.status || '').toUpperCase());
-        if (terminal) {
-          // CANCELLED/REJECTED won't trigger position_filled, so we must
-          // refresh positions directly so the candidates panel reconciles.
-          const s = String(msg.status || '').toUpperCase();
-          if (s === 'CANCELLED' || s === 'REJECTED') loadPositions({ fresh: true });
+        if (isTerminalStatus(msg.status)) {
+          // Non-fill terminals (CANCELLED/REJECTED/EXPIRED...) won't trigger
+          // position_filled, so refresh positions so the panel reconciles.
+          if (terminalNeedsPositionRefresh(msg.status)) loadPositions({ fresh: true });
           return;
         }
         // Non-terminal: debounce to coalesce rapid postback bursts (basket fills).

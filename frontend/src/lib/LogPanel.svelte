@@ -32,6 +32,7 @@
   import { isSymbolInWatchlist } from '$lib/data/watchlistContextActions.js';
   import { isSharedContextAction, dispatchSharedContextAction } from '$lib/data/symbolContextDispatch.js';
   import { cachedRead, cachedWrite, TTL } from '$lib/data/persistentCache.js';
+  import { isTerminalStatus } from '$lib/data/orderLimits.js';
 
   // mode (sim/paper/live/shadow/replay): when set, auto-flips logTab to
   // the mapped tab AND auto-applies the matching order filter — sim →
@@ -1605,7 +1606,6 @@
     });
   }
 
-  const _TERMINAL_STATUSES = new Set(['COMPLETE', 'CANCELLED', 'REJECTED', 'EXPIRED']);
   function _applyDateFilter(rows) {
     const today = todayIST();
     return rows.filter(o => {
@@ -1617,7 +1617,7 @@
         const cd = parseBrokerTs(o.created_at, { naiveAs: 'utc' });
         ts = cd ? ymdIST(cd) : '';
       }
-      const term = _TERMINAL_STATUSES.has((o.status || '').toUpperCase());
+      const term = isTerminalStatus(o.status);
       return !(ts && ts !== today && term);
     });
   }

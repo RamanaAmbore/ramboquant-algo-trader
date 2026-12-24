@@ -21,18 +21,19 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockOrderModalEnv } from './fixtures/groupA_orderModal.js';
 import { execSync } from 'child_process';
+import { readFileSync } from 'fs';
 
 const TIMEOUT = 30_000;
 
 test.describe('OrderTicket validationErr refactor canary', () => {
   test('1: source contains three validation helpers with expected error messages', () => {
     // Verify the three helpers exist in the source
-    const source = execSync('cat /Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte').toString();
+    const source = readFileSync(new URL('../src/lib/order/OrderTicket.svelte', import.meta.url), 'utf-8');
 
     // Check _validateQtyLots exists
     expect(source).toContain('function _validateQtyLots');
     expect(source).toContain('Qty required');
-    expect(source).toContain('5-lot safety cap');
+    expect(source).toContain('lotCapMessage');
 
     // Check _validatePriceTrigger exists
     expect(source).toContain('function _validatePriceTrigger');
@@ -53,7 +54,7 @@ test.describe('OrderTicket validationErr refactor canary', () => {
   });
 
   test('2: error strings preserve original keywords (qty, price, account, trigger, lots)', () => {
-    const source = execSync('cat /Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte').toString();
+    const source = readFileSync(new URL('../src/lib/order/OrderTicket.svelte', import.meta.url), 'utf-8');
 
     // Extract validation error messages
     const qtyErrors = source.match(/(?:return\s+`)([^`]*qty[^`]*)(?:`)/gi) || [];
