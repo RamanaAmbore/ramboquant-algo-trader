@@ -37,6 +37,10 @@ class TradeFill(Base):
     account_key: Mapped[str] = mapped_column(String(16), nullable=False)     # MASKED, registered accounts only
     trade_id: Mapped[str] = mapped_column(String(64), nullable=False)
     order_id: Mapped[str] = mapped_column(String(64), nullable=False, default="")
+    # Exchange-side order id (Kite `exchange_order_id`, Dhan `exchangeOrderId`, Console tradebook
+    # order id). NULL when the broker payload does not carry it; never invented. Rows written
+    # before 2026-12-24 stay NULL. Deliberately unindexed (GAP-42).
+    exchange_order_id: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
     exchange: Mapped[str] = mapped_column(String(8), nullable=False, default="")
     symbol: Mapped[str] = mapped_column(String(64), nullable=False)
     product: Mapped[str] = mapped_column(String(8), nullable=False, default="")

@@ -469,6 +469,7 @@ from backend.api.database_migrations import (  # noqa: F401 — re-exported faca
     _migrate_mode_sessions_start_params,
     _migrate_mode_sessions_summary,
 )
+from backend.api.database_migrations_trade_fills import _migrate_trade_fills_exchange_order_id
 
 
 async def _migrate_create_tables(conn) -> None:
@@ -560,6 +561,7 @@ async def init_db() -> None:
         await _migrate_create_tables(conn)
         await _migrate_algo_orders_base(conn)
         await _migrate_fo_entry_baselines_columns(conn)
+        await _migrate_trade_fills_exchange_order_id(conn)
         await _migrate_agent_events_rename(conn)
         await _migrate_agent_events_mode(conn)
         await _migrate_market_report_generated_by(conn)

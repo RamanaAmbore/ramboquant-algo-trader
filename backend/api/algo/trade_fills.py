@@ -93,6 +93,14 @@ def _fill_core(raw: dict) -> Optional[dict]:
     return {"trade_id": trade_id, "symbol": sym, "quantity": qty, "price": price, "side": side}
 
 
+def _exchange_order_id(raw: dict) -> Optional[str]:
+    """Exchange-side order id from the broker payload (Kite `exchange_order_id`, Dhan raw
+    `exchangeOrderId`), or None. Never derived or invented."""
+    v = raw.get("exchange_order_id") or (raw.get("_raw") or {}).get("exchangeOrderId")
+    v = str(v or "").strip()
+    return v[:64] or None
+
+
 def _fill_time(raw: dict, captured_at: datetime) -> tuple[datetime, str]:
     """(UTC fill time, quality). No usable broker timestamp -> capture time, 'delayed'."""
     ts = _aware_ist(raw.get("fill_timestamp")) or _aware_ist(raw.get("exchange_timestamp")) \
@@ -114,6 +122,7 @@ def normalise_fill(broker: str, raw: dict, captured_at: datetime) -> Optional[di
     ts, quality = _fill_time(raw, captured_at)
     return {
         **core, "broker": broker, "order_id": str(raw.get("order_id") or ""),
+        "exchange_order_id": _exchange_order_id(raw),
         "exchange": str(raw.get("exchange") or ""), "product": product[:8],
         "filled_at": ts, "session_date": session_date_of(ts), "quality": quality,
     }

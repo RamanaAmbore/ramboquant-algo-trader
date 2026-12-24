@@ -60,21 +60,30 @@ def _console_fill(row: Any, xo_to_kite: dict[str, str]) -> Optional[dict]:
     if not (tid and row.symbol and qty > 0 and price > 0 and side in ("BUY", "SELL") and ts):
         return None
     xo = str(row.order_id or "")
-    return {"trade_id": tid, "order_id": xo_to_kite.get(xo, xo), "exchange": str(row.exchange or "")[:8],
+    return {"trade_id": tid, "order_id": xo_to_kite.get(xo, xo), "exchange_order_id": xo or None,
+            "exchange": str(row.exchange or "")[:8],
             "symbol": str(row.symbol), "product": "", "side": side, "quantity": qty, "price": price,
             "filled_at": ts, "session_date": session_date_of(ts), "quality": "backfilled",
             "_xo_known": xo in xo_to_kite}
 
 
 async def _exchange_order_map(session, raw_account: str, d0: date, d1: date) -> dict[str, str]:
-    """{exchange order id: Kite order id} from the `daily_book` trades snapshots (raw
-    Kite `trades()` rows). Empty when no snapshot exists."""
+    """{exchange order id: Kite order id}: `trade_fills` rows carrying `exchange_order_id`
+    first (GAP-42), then the `daily_book` trades snapshots (raw Kite `trades()` rows) for
+    ids not found there (older rows). Empty when neither has data."""
     from sqlalchemy import select
     from backend.api.models import DailyBook
+    from backend.api.models_trade_fills import TradeFill
+    out: dict[str, str] = {}
+    for xo, oid in (await session.execute(select(TradeFill.exchange_order_id, TradeFill.order_id).where(
+            TradeFill.broker == "kite", TradeFill.account_key == mask_account(raw_account),
+            TradeFill.exchange_order_id.isnot(None), TradeFill.session_date >= d0,
+            TradeFill.session_date <= d1 + timedelta(days=1)))).all():
+        if xo and oid and oid != xo:        # reconcile rows with no mapping hold the exchange id itself
+            out[str(xo)] = str(oid)
     rows = (await session.execute(select(DailyBook.payload_json).where(
         DailyBook.kind == "trades", DailyBook.account.in_([raw_account, mask_account(raw_account)]),
         DailyBook.date >= d0, DailyBook.date <= d1 + timedelta(days=1)))).scalars().all()
-    out: dict[str, str] = {}
     for p in rows:
         try:
             d = json.loads(p) if isinstance(p, str) else (p or {})
@@ -82,7 +91,7 @@ async def _exchange_order_map(session, raw_account: str, d0: date, d1: date) -> 
             continue
         xo, oid = str(d.get("exchange_order_id") or ""), str(d.get("order_id") or "")
         if xo and oid:
-            out[xo] = oid
+            out.setdefault(xo, oid)
     return out
 
 
