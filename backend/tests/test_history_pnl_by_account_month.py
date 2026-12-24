@@ -48,8 +48,7 @@ from backend.api.routes.history import (
 )
 
 _PATCH_TARGET = "backend.api.algo.pnl_history.get_pnl_by_account_month"
-# Masking decision point (issue #33): masked unless signed in. `is_admin` here means "signed in".
-_IS_ADMIN_TARGET = "backend.api.routes.history.should_mask_accounts"
+_IS_ADMIN_TARGET = "backend.api.routes.history.should_mask_accounts"  # issue #33: `is_admin` = signed in
 _NON_ADMIN_REQUEST = MagicMock()
 
 # Every mocked return value must carry "segment_cells" — the route
