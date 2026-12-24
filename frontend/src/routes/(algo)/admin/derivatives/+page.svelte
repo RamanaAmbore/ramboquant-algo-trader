@@ -3855,7 +3855,7 @@
    *  option-only numbers. When no eq legs are enabled this is a thin
    *  pass-through of `strategy.risk` so behaviour for pure-option
    *  baskets is unchanged. */
-  const _mergedRisk = $derived.by(() => {
+  const _mergedRiskRaw = $derived.by(() => {
     const baseRisk = strategy?.risk;
     if (!baseRisk) return null;
     if (_equityLegs.length === 0) return baseRisk;
@@ -3924,7 +3924,7 @@
   /** EV recomputed over the merged curve. Falls back to the backend's
    *  strategy.risk.ev when no eq legs are present (zero overhead) or
    *  when prereqs are missing. */
-  const _mergedEv = $derived.by(() => {
+  const _mergedEvRaw = $derived.by(() => {
     const baseEv = _baseEvDisplay;
     if (_equityLegs.length === 0) return baseEv;
     const S     = Number(strategy?.spot || 0);
@@ -3936,7 +3936,7 @@
     return Number.isFinite(ev) ? ev : baseEv;
   });
   /** POP recomputed over the merged curve. Same fallback shape as EV. */
-  const _mergedPop = $derived.by(() => {
+  const _mergedPopRaw = $derived.by(() => {
     const basePop = strategy?.risk?.pop ?? null;
     if (_equityLegs.length === 0) return basePop;
     const S     = Number(strategy?.spot || 0);
@@ -3947,6 +3947,14 @@
     const pop = _multilegPopOnCurve(_mergedPayoff, S, T, sigma);
     return pop !== null && Number.isFinite(pop) ? pop : basePop;
   });
+  /** SSOT (#53): Max P&L / max loss / EV / POP shifted by the expiry offset the curve is plotted with.
+   *  `_mergedRisk` / `_mergedEv` / `_mergedPop` below feed every surface (chart rows, Capture, cards, R:R). */
+  const _offsetDecision = $derived(decisionWithOffset({
+    maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _mergedPopRaw, ev: _mergedEvRaw,
+  }, _expiryPnlOffset, _mergedPayoff, Number(strategy?.spot || 0), Number(strategy?.days_to_expiry || 0), Number(strategy?.iv_proxy || 0), _multilegPopOnCurve));
+  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetDecision.maxProfit, max_loss: _offsetDecision.maxLoss } : _mergedRiskRaw);
+  const _mergedEv = $derived(_offsetDecision.ev);
+  const _mergedPop = $derived(_offsetDecision.pop);
   /** EV-as-pct-of-cost when eq legs are layered. Back-derives the
    *  underlying |cost| basis from the backend's
    *  `base.ev_pct = base.ev / |cost| × 100` identity, then rescales
@@ -3954,7 +3962,7 @@
    *  base values can't be inverted (ev=0). */
   const _mergedEvPct = $derived.by(() => {
     const baseEvPct = _baseEvPctDisplay;
-    if (_equityLegs.length === 0 || baseEvPct == null) return baseEvPct;
+    if ((_equityLegs.length === 0 && !_expiryPnlOffset) || baseEvPct == null) return baseEvPct;
     const baseEv = Number(strategy?.risk?.ev ?? 0);
     const mergedEv = _mergedEv;
     if (!baseEv || mergedEv == null) return baseEvPct;
@@ -5610,12 +5618,6 @@
     return moneyCompact(v, { bare: true });
   }
 
-  /** Payoff decision figures shifted by the plotted curve's expiry offset (#53). */
-  const _payoffDecision = $derived(decisionWithOffset({
-    maxProfit: _mergedRisk?.max_profit ?? null, maxLoss: _mergedRisk?.max_loss ?? null,
-    pop: _mergedPop ?? strategy?.risk?.pop ?? null, ev: _mergedEv ?? strategy?.risk?.ev ?? null,
-  }, _expiryPnlOffset, _mergedPayoff, Number(strategy?.spot || 0), Number(strategy?.days_to_expiry || 0), Number(strategy?.iv_proxy || 0), _multilegPopOnCurve));
-
   /** Risk-of-ruin ratio (|max_loss| / |net_cost|). Hoisted out of an
    *  `{#if true}` wrapper in the template — that was needed to
    *  satisfy Svelte's "immediate-child-of-block" rule for `{@const}`.
@@ -5673,7 +5675,7 @@
     spanSigmas:         strategy?.span_sigmas,
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
-    ivProxy:            strategy?.iv_proxy, decision:           _payoffDecision,
+    ivProxy:            strategy?.iv_proxy, decision:           _offsetDecision,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
     // Suspended while the what-if DTE slider is non-default. `chartPnlOffset`

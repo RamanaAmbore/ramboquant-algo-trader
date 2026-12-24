@@ -157,6 +157,12 @@ test.describe('Payoff Max P&L follows the expiry offset (#53)', () => {
     await expect(row).toHaveCount(1, { timeout: 15_000 });
     // Backend peak 8000 + realised 4000 = 12K (unshifted would read 8K).
     expect(parseMoney(await row.textContent())).toBeCloseTo(8000 + OFFSET, -2);
+    // Risk & EV card shares the same shifted decision: EV 450 + 4000 realised (unshifted would read ~450).
+    const evCell = page.locator('.kv-pair', { has: page.locator('.kv-k', { hasText: /^EV/ }) }).locator('.kv-v').first();
+    await expect(evCell).toBeVisible({ timeout: 10_000 });
+    const cardEv = parseMoney(await evCell.textContent());
+    expect(cardEv).toBeGreaterThan(3500);
+    expect(cardEv).toBeLessThan(5500);
     await page.locator('[data-testid="pd-chip-capture"]').click();
     const lab = page.locator('[data-testid="pd-cap-label-50"]');
     await expect(lab).toHaveCount(1);

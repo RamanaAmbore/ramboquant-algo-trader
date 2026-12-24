@@ -121,7 +121,8 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, modelDa
 
   const SYM = 'NIFTY26NOV20000CE';
   await mockCommonEndpoints(page, {
-    positionsRows: [dayPnlOptionRow({ symbol: SYM, account: ACCOUNT_A, qty: QTY, avgCost: AVG_COST, ltp: LTP, modelDayPnl })],
+    // realised: 0 keeps the expiry offset at 0 so these rows assert the raw backend risk (offset case: payoff_decision_max_pl_offset.spec.js)
+    positionsRows: [{ ...dayPnlOptionRow({ symbol: SYM, account: ACCOUNT_A, qty: QTY, avgCost: AVG_COST, ltp: LTP, modelDayPnl }), realised: 0 }],
     instrumentItems: [
       { s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-11-27', k: spot },
     ],
