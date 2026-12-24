@@ -5,6 +5,7 @@ See backend/api/background.py for the facade that re-exports every name."""
 from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import time as _time
+from backend.api.background_tasks.holiday_refresh_util import refresh_complete
 from backend.api.cache import peek as _cache_peek_chain
 from datetime import date, datetime, timedelta, time as dtime, timezone
 from backend.api.helpers import exchange_clock
@@ -167,7 +168,6 @@ async def _hr_marker_date() -> "date | None":
         return date.fromisoformat(raw)
     except Exception:
         return None
-
 
 async def _hr_mark_done(d: date) -> None:
     from backend.shared.helpers.settings import set_string
@@ -383,7 +383,7 @@ async def _task_holiday_refresh() -> None:
                     f"failed (non-fatal): {e}"
                 )
 
-        _mirror_to_holidays_store(exch, got)
+        _mirror_to_holidays_store(exch, got | prev)  # GAP-27: keep manual rows
         added = sorted(d.isoformat() for d in (got - prev))
         removed = sorted(d.isoformat() for d in (prev - got))
         logger.info(
@@ -440,6 +440,7 @@ async def _task_holiday_refresh() -> None:
         # fully independent fire-and-forget task, for the identical reason.
         _spawn_daily_pnl_sync()
 
+        outcomes: dict = {}
         try:
             await exchange_clock.load_today_open_time()
             logger.info("Background: 05:30 IST — NSE session open time loaded: %s",
@@ -500,7 +501,8 @@ async def _task_holiday_refresh() -> None:
                         "decorator will recover: %s",
                         type(_conn).__name__, _acct, _e,
                     )
-        await _hr_mark_done(now_ist.date())
+        if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
+            await _hr_mark_done(now_ist.date())
 
     # ── Restart catch-up ──────────────────────────────────────────────
     # If this process starts cold AFTER today's scheduled time has

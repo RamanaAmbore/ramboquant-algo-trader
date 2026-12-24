@@ -253,7 +253,7 @@ async def invalidate_holidays(exchange: str | None = None) -> int:
         keys_to_drop.append(key)
     for k in keys_to_drop:
         holidays_store._MEM_CACHE.pop(k, None)
-
+    holidays_store.drop_tier2(exch)  # GAP-27: Tier 2 too
     sql = text(
         "DELETE FROM holidays_snapshot"
         + (" WHERE exchange = :exch" if exch else "")

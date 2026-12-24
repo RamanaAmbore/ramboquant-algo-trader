@@ -150,3 +150,13 @@ async def get_or_fetch_holidays(
     yr   = year if year is not None else _ist_year()
     key: _MemKey = (exch, yr)
     return await _holidays_store.get(key, bypass_cache=bypass_cache)
+
+
+def drop_tier2(exchange: "str | None" = None) -> int:
+    """Clear broker_apis' daily ``_HOLIDAY_CACHE`` (Tier 2) so invalidation
+    reaches every tier (GAP-27, #25). Returns the number of keys dropped."""
+    from backend.brokers import broker_apis
+    keys = [k for k in list(broker_apis._HOLIDAY_CACHE) if not exchange or k.upper() == exchange.upper()]
+    for k in keys:
+        broker_apis._HOLIDAY_CACHE.pop(k, None)
+    return len(keys)
