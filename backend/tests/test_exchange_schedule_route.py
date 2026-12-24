@@ -58,6 +58,7 @@ def _session(row=None, rows=None):
     s.refresh = AsyncMock()
     s.add = MagicMock()
     s.begin = MagicMock(return_value=_Txn())
+    s.commit = AsyncMock()
     res = MagicMock()
     res.scalars.return_value.all.return_value = rows or []
     s.execute = AsyncMock(return_value=res)

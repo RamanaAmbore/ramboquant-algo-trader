@@ -31,6 +31,7 @@ from backend.api.database import async_session
 from backend.api.helpers import exchange_clock
 from backend.api.models import ExchangeSchedule
 from backend.api.rbac import cap_guard
+from backend.api.routes.exchange_schedule_guards import check_edit_vs_clock, resolved_source
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -151,6 +152,7 @@ class ExchangeScheduleController(Controller):
         status_code=201,
     )
     async def create_schedule(self, data: ExchangeScheduleWrite) -> ExchangeScheduleDTO:
+        check_edit_vs_clock(None, data, timestamp_indian())
         row = ExchangeSchedule(
             gate=data.gate.upper(),
             exchanges=[e.upper() for e in data.exchanges],
@@ -196,6 +198,8 @@ class ExchangeScheduleController(Controller):
                     status_code=409,
                     detail="past-date overrides cannot be updated",
                 )
+            check_edit_vs_clock(row, data, timestamp_indian())
+            new_source = resolved_source(row, data)  # before close_time is overwritten
             row.gate = data.gate.upper()
             row.exchanges = [e.upper() for e in data.exchanges]
             row.date = data.date
@@ -207,9 +211,10 @@ class ExchangeScheduleController(Controller):
             row.snapshot_time = data.snapshot_time
             row.snapshot_reset_time = data.snapshot_reset_time
             row.reason = data.reason
-            row.source = data.source
-            async with session.begin():
-                session.add(row)
+            row.source = new_source
+            # `session.get` above already began the transaction; a nested
+            # `session.begin()` raised InvalidRequestError (GAP-43).
+            await session.commit()
             await session.refresh(row)
         await _invalidate_clock_cache()
         logger.info(
@@ -242,7 +247,7 @@ class ExchangeScheduleController(Controller):
                     status_code=409,
                     detail="past-date overrides cannot be deleted",
                 )
-            async with session.begin():
-                await session.delete(row)
+            await session.delete(row)
+            await session.commit()
         await _invalidate_clock_cache()
         logger.info("exchange_schedule: deleted id=%d", schedule_id)
