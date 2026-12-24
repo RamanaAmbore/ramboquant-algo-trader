@@ -926,6 +926,12 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
             "for this session (existing EOD data serves closed-hours positions correctly)"
         )
         return
+    # GAP-12: a final (settled) row for a gate also counts as that gate done.
+    from backend.api.algo.snapshot_replay_guard import settled_gates
+    done = {g for g in ("NON-MCX", "MCX") if _snapshot_fired_today.get(g) == sess_date}
+    if done | await settled_gates(sess_date) >= {"NON-MCX", "MCX"}:
+        logger.info("Background: skipping startup snapshot — settled EOD rows exist for this session")
+        return
     # market_open=False: holiday or off-hours restart — force EOD mode so
     # _is_exchange_open_at's time-of-day check (which has no holiday
     # awareness) cannot suppress ltp capture for Dhan accounts.

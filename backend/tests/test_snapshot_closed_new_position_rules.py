@@ -206,7 +206,7 @@ def test_mcx_closed_position_exit_price_divides_by_lot_size():
 def test_upsert_sql_contains_qty_zero_freeze():
     """UPSERT SQL must freeze ltp when daily_book.qty = 0 AND ltp IS NOT NULL."""
     import inspect
-    import backend.api.algo.daily_snapshot as ds
+    import backend.api.algo.daily_snapshot_upsert as ds  # SQL moved here (GAP-09 split)
 
     src = inspect.getsource(ds)
     assert "daily_book.qty = 0" in src, (

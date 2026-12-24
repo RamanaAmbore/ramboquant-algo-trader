@@ -43,6 +43,22 @@ logger = get_logger(__name__)
 # Close → daily_book snapshot
 # ---------------------------------------------------------------------------
 
+async def _replay_redundant(exchange: str, event_type: str) -> bool:
+    """GAP-01: a restart replay of `close` finds the session's final (settled)
+    EOD row already written; re-running the close handlers hours later would
+    overwrite it with whatever the broker shows then. True means skip."""
+    from backend.api.algo.market_lifecycle import market_lifecycle
+    if not market_lifecycle.is_replay_close(exchange):
+        return False
+    from backend.api.algo.expiry_freeze import session_date_of
+    from backend.api.algo.snapshot_replay_guard import gate_of_exchange, settled_gates
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    if gate_of_exchange(exchange) not in await settled_gates(session_date_of(timestamp_indian())):
+        return False
+    logger.info(f"market_lifecycle[{exchange}:{event_type}] replay skipped: settled EOD row exists")
+    return True
+
+
 async def _snapshot_close(exchange: str, event_type: str) -> None:
     """Persist today's positions / holdings / funds / trades rows for the
     just-closed exchange. Idempotent: ``snapshot_daily_book`` upserts on
@@ -65,6 +81,8 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
     tick-flash / animation gate has a durable 5-day close-bar series.
     """
     settled = (event_type == "close_settled")
+    if await _replay_redundant(exchange, event_type):
+        return
 
     try:
         from backend.api.algo.daily_snapshot import snapshot_daily_book
@@ -125,9 +143,17 @@ async def _snapshot_nav(exchange: str, event_type: str) -> None:
     an empty chart until the MCX-close snapshot lands — the MCX-anchored
     write later in the day overwrites it (idempotent upsert on
     `as_of_date`) with the true full-session figure."""
+    if await _replay_redundant(exchange, event_type):
+        return
     try:
         from backend.api.algo.nav import write_nav_snapshot
-        snap = await write_nav_snapshot()
+        from backend.api.algo.market_lifecycle import market_lifecycle
+        target = None
+        if market_lifecycle.is_replay_close(exchange):  # GAP-01: session date, not today
+            from backend.api.algo.expiry_freeze import session_date_of
+            from backend.shared.helpers.date_time_utils import timestamp_indian
+            target = session_date_of(timestamp_indian())
+        snap = await write_nav_snapshot(target_date=target)
         try:
             navtot = float(snap.get("nav", 0)) if isinstance(snap, dict) else 0
         except Exception:
@@ -165,6 +191,8 @@ async def _snapshot_movers(exchange: str, event_type: str) -> None:
     `GET /watchlist/movers` call after 15:30 IST will read this row from
     `_load_latest_movers_snapshot()` instead of returning an empty list.
     """
+    if await _replay_redundant(exchange, event_type):
+        return
     try:
         from backend.api.routes.watchlist import _force_movers_snapshot
         rows_written = await _force_movers_snapshot()

@@ -106,3 +106,111 @@ async def test_gap63_other_kinds_and_accounts_untouched(db_session):
     await up([_base_row(symbol="A")])
     after = [await _row(db_session, "H"), await _row(db_session, "O")]
     assert [b[4] for b in before] == [a[4] for a in after]
+
+
+# ── GAP-01 / GAP-12: a late replay never rewrites a final (settled) EOD row ─
+from datetime import datetime as _dt
+from unittest.mock import AsyncMock, MagicMock
+
+SD = date(2026, 8, 14)
+
+
+@pytest.mark.asyncio
+async def test_settled_gates_reads_real_rows_by_exchange(db_session):
+    from backend.api.algo import snapshot_replay_guard as g
+    up = _upsert(db_session)
+    await up([_base_row(date=SD, symbol="NIFTY26AUGFUT", exchange="NFO", payload_json=SETTLED),
+              _base_row(date=SD, symbol="CRUDEOIL26AUGFUT", exchange="MCX", payload_json=INITIAL)])
+
+    @asynccontextmanager
+    async def _sess():
+        yield db_session
+    with patch.object(g, "async_session", _sess):
+        assert await g.settled_gates(SD) == {"NON-MCX"}
+        assert await g.settled_gates(date(2026, 8, 13)) == set()
+
+
+@pytest.mark.asyncio
+async def test_settled_gates_fails_open_on_db_error():
+    from backend.api.algo import snapshot_replay_guard as g
+
+    def _boom():
+        raise RuntimeError("db down")
+    with patch.object(g, "async_session", _boom):
+        assert await g.settled_gates(SD) == set()
+
+
+def _handler_run(replay, gates):
+    from backend.api.algo import market_lifecycle_handlers as mlh
+    from backend.api.algo.market_lifecycle import market_lifecycle as lc
+    lc._reset_for_test()
+    if replay:
+        lc._replay_close.add("nse")
+    snap = AsyncMock(return_value={"accounts": [], "errors": []})
+    nav = AsyncMock(return_value={"nav": 1})
+    mov = AsyncMock(return_value=0)
+
+    async def _go():
+        await mlh._snapshot_close("nse", "close")
+        await mlh._snapshot_nav("nse", "close")
+        await mlh._snapshot_movers("nse", "close")
+    with patch("backend.api.algo.daily_snapshot.snapshot_daily_book", snap), \
+         patch("backend.api.algo.daily_snapshot.snapshot_sparkline", AsyncMock(return_value={})), \
+         patch("backend.api.algo.nav.write_nav_snapshot", nav), \
+         patch("backend.api.routes.watchlist._force_movers_snapshot", mov), \
+         patch("backend.api.algo.snapshot_replay_guard.settled_gates",
+               AsyncMock(return_value=gates)):
+        import asyncio
+        asyncio.run(_go())
+    lc._reset_for_test()
+    return snap, nav, mov
+
+
+def test_gap01_replay_with_settled_row_skips_snapshot_nav_and_movers():
+    snap, nav, mov = _handler_run(replay=True, gates={"NON-MCX"})
+    snap.assert_not_awaited()
+    nav.assert_not_awaited()
+    mov.assert_not_awaited()
+
+
+def test_gap01_replay_without_settled_row_runs_and_nav_gets_session_date():
+    snap, nav, _ = _handler_run(replay=True, gates=set())
+    snap.assert_awaited_once()
+    assert nav.call_args.kwargs["target_date"] is not None
+
+
+def test_gap01_live_close_is_unaffected():
+    snap, nav, mov = _handler_run(replay=False, gates={"NON-MCX"})
+    snap.assert_awaited_once()
+    assert nav.call_args.kwargs["target_date"] is None
+    mov.assert_awaited_once()
+
+
+def _startup(settled, sentinels=None):
+    import asyncio
+    from zoneinfo import ZoneInfo
+    from backend.api.background_tasks import session_cycle as sc
+    now = _dt(2026, 8, 14, 7, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    fire = AsyncMock(return_value=True)
+    saved = dict(sc._snapshot_fired_today)
+    sc._snapshot_fired_today.clear()
+    sc._snapshot_fired_today.update(sentinels or {})
+    try:
+        with patch.object(sc, "is_trading_day_today", return_value=True), \
+             patch.object(sc.exchange_clock, "is_exchange_open", return_value=False), \
+             patch.object(sc, "_snapshot_fire", fire), \
+             patch("backend.api.algo.snapshot_replay_guard.settled_gates",
+                   AsyncMock(return_value=settled)):
+            asyncio.run(sc._ds_startup_snapshot(now))
+    finally:
+        sc._snapshot_fired_today.clear()
+        sc._snapshot_fired_today.update(saved)
+    return fire
+
+
+def test_gap12_startup_snapshot_skipped_when_both_gates_settled():
+    _startup({"NON-MCX", "MCX"}).assert_not_awaited()
+
+
+def test_gap12_startup_snapshot_still_heals_a_missing_gate():
+    _startup({"NON-MCX"}).assert_awaited_once()
