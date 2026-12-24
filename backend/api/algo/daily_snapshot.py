@@ -768,7 +768,9 @@ async def _prune_and_mark_positions(
     if raw["positions"] is None:
         return
     _p_syms = {r["symbol"] for r in p_rows}
-    if market_open:
+    # GAP-04: an ambiguous reply (None / {} / no 'net') is coerced to [] by
+    # the fetch; only a CONFIRMED response may drive the irreversible prune.
+    if market_open and raw.get("positions_confirmed"):
         _pruned = await _delete_orphan_positions(target_date, account, _p_syms)
         if _pruned:
             logger.info(

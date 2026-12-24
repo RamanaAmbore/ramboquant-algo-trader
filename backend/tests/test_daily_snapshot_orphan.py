@@ -213,7 +213,7 @@ def test_snapshot_prunes_orphan_on_refresh():
     # positions is a list (not None) → pruning guard fires
     raw_data = {
         "holdings": [],
-        "positions": [reliance_pos],
+        "positions": [reliance_pos], "positions_confirmed": True,
         "trades": [],
         "funds": [],
     }
@@ -308,7 +308,7 @@ def test_snapshot_skips_prune_when_market_open_is_false():
 
     raw_data = {
         "holdings": [],
-        "positions": [reliance_pos],
+        "positions": [reliance_pos], "positions_confirmed": True,
         "trades": [],
         "funds": [],
     }
@@ -726,7 +726,7 @@ def test_snapshot_calls_prior_orphan_delete_after_orphan_delete():
 
     raw_data = {
         "holdings": [],
-        "positions": [reliance_pos],
+        "positions": [reliance_pos], "positions_confirmed": True,
         "trades": [],
         "funds": [],
     }
