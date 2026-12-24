@@ -7,7 +7,6 @@ import time as _time
 from datetime import date, datetime, timedelta, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today
-from backend.api.algo.daily_snapshot import fix_daily_book_prev_close
 from backend.brokers.client import is_cutover_on
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day
 from backend.shared.helpers.utils import config
@@ -413,6 +412,24 @@ async def _pcf_mark_done(today: date) -> None:
     )
 
 
+async def _pcf_transition(today: date) -> None:
+    """08:00 new-session prev_close transition: a deliberate no-op (GAP-02, GAP-59).
+
+    The old job rewrote today-dated rows to the broker `close_price`, but no
+    today-dated row exists before 08:00 (writes are dated by session_date_of),
+    so it never updated anything. The only rows it could reach are the prior
+    session's, whose `daily_book.ltp` IS the canonical prev_close; overwriting
+    it with Kite's lagging `close_price` would break the close_price/ltp
+    invariant. So no broker fetch and no UPDATE happen here; only the
+    restart-safety marker is written (there is nothing to fail or retry).
+    """
+    logger.info(
+        "[PREV-CLOSE-FIX] 08:00 transition is a no-op: daily_book.ltp of the "
+        "prior session is the canonical prev_close (not rewritten, no broker fetch)"
+    )
+    await _pcf_mark_done(today)
+
+
 async def _pcf_eod_already_fired_today(today: date) -> bool:
     """True when EITHER exchange's EOD close snapshot (NON-MCX ~15:45 IST,
     MCX ~23:45 IST) has already fired for *today*'s trading session.
@@ -498,10 +515,7 @@ async def _sg_recover_close_reset(now: datetime, now_t: dtime) -> None:
         )
         await _pcf_mark_done(today)
         return
-    logger.info("SessionGuard: running CloseReset (prev_close transition)")
-    _settlement_map = await _build_settlement_map()
-    await fix_daily_book_prev_close(now, settlement_map=_settlement_map or None)
-    await _pcf_mark_done(today)
+    await _pcf_transition(today)
 
 
 async def _sg_recover_nonmcx_close(now_t: dtime, today: date) -> None:
@@ -972,11 +986,7 @@ async def _ds_tick_prev_close_fix(now: datetime, today: date, done_ref: list) ->
         await _pcf_mark_done(today)
         done_ref[0] = today
         return
-    logger.info("Background: %s IST — daily prev_close new-session transition",
-                open_t.strftime("%H:%M"))
-    _settlement_map = await _build_settlement_map()
-    await fix_daily_book_prev_close(now, settlement_map=_settlement_map or None)
-    await _pcf_mark_done(today)
+    await _pcf_transition(today)
     done_ref[0] = today
 
 

@@ -445,8 +445,8 @@ async def test_sg_recover_close_reset_runs_and_marks_when_not_done():
          patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
         await bg._sg_recover_close_reset(now, now.time())
 
-    m_build.assert_awaited_once()
-    m_fix.assert_awaited_once()
+    m_build.assert_not_awaited()  # GAP-02: no broker fetch, no UPDATE
+    m_fix.assert_not_awaited()
     assert store.values["task_markers.prev_close_fix_date"] == now.date().isoformat()
 
 
@@ -512,8 +512,8 @@ async def test_ds_tick_prev_close_fix_runs_and_marks_shared_marker():
          patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
         await bg._ds_tick_prev_close_fix(now, now.date(), done_ref)
 
-    m_build.assert_awaited_once()
-    m_fix.assert_awaited_once()
+    m_build.assert_not_awaited()  # GAP-02: no broker fetch, no UPDATE
+    m_fix.assert_not_awaited()
     assert done_ref[0] == now.date()
     assert store.values["task_markers.prev_close_fix_date"] == now.date().isoformat()
 
