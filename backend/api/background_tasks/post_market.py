@@ -710,41 +710,6 @@ async def _run_close_once(state: dict) -> None:
 _NAV_FORCE_GRACE = timedelta(minutes=10)
 
 
-def _nav_resolve_clamped_target(mcx_rows: list, non_mcx_rows: list) -> dtime:
-    """Resolve `_run_nav_compute_once`'s trigger `target`, extracted to
-    keep that function's own cyclomatic complexity under the project's
-    radon D-grade gate (pushed from C(15) to D(21) by the inline
-    same-day-clamp branches before this extraction).
-
-    Resolution order: MCX's own effective snapshot time, else NON-MCX's
-    (MCX holiday/weekend), else the fixed `dtime(16, 0)` last resort.
-    Whichever row supplies the value, if THAT row's own `close_time +
-    15 min` derivation crosses midnight
-    (`exchange_clock._effective_snapshot_day_offset(row) == 1` — e.g.
-    MCX's winter non-agri close, 23:55 IST), the target is clamped to
-    `dtime(23, 59)` the SAME day instead of the unclamped value rolling
-    to the next calendar day — see `_run_nav_compute_once`'s own
-    docstring for the operator-chosen tradeoffs this accepts.
-    """
-    from backend.api.helpers.exchange_clock import (
-        _effective_snapshot_time, _effective_snapshot_day_offset,
-    )
-
-    target = _effective_snapshot_time(mcx_rows[0]) if mcx_rows else None
-    if target is not None and mcx_rows and _effective_snapshot_day_offset(mcx_rows[0]) == 1:
-        return _mt.DAY_END  # same-day clamp
-    if target is not None:
-        return target
-
-    target = _effective_snapshot_time(non_mcx_rows[0]) if non_mcx_rows else None
-    if target is not None and non_mcx_rows and _effective_snapshot_day_offset(non_mcx_rows[0]) == 1:
-        return _mt.DAY_END  # defensive — NON-MCX never wraps today, kept for symmetry
-    if target is not None:
-        return target
-
-    return dtime(16, 0)
-
-
 async def _run_nav_compute_once(state: dict) -> None:
     """Write a NAV snapshot once per day, at the MCX EOD settlement moment
     (MCX close + 15 min ≈ 23:45 IST) — not a fixed 16:00 IST.
@@ -787,48 +752,26 @@ async def _run_nav_compute_once(state: dict) -> None:
     See `write_nav_snapshot`'s own docstring for the full write-policy
     rationale.
 
-    2026-11-21 fix (operator-chosen "same-day clamp") — `target` is a
-    BARE time with no date, and `today = now.date()` is a bare calendar
-    date, not session-aware. MCX's winter non-agri close (23:55 IST)
-    derives a snapshot trigger (`close_time + 15 min`) that crosses
-    midnight to 00:10 the NEXT calendar day
-    (`exchange_clock._effective_snapshot_day_offset` returns 1 for this
-    row). Left alone, `now.time() < target` would be false at almost
-    ANY time of day once that happens — confirmed empirically — firing
-    a mid-session NAV write almost immediately once `nav_done` resets
-    for the new day. Operator-chosen fix shape (not a session-dated
-    latch, which would also need the latch/`target_date` semantics
-    rewritten): when the resolved row's own derivation wraps, CLAMP
-    `target` to 23:59 the SAME day rather than letting it roll to
-    tomorrow. This reuses the identical clamp-to-23:59 pattern the
-    `_cutoff` fallback below already applies to the force-write grace
-    deadline — accepted tradeoffs: NAV fires ~4 minutes after the real
-    close instead of ~15, and the force-write grace window collapses to
-    (near-)zero on such a day, exactly like the pre-existing `_cutoff`
-    fallback's own documented tradeoff for an unusually late target.
+    2026-12-24 (GAP-07, supersedes the 2026-11-21 same-day 23:59 clamp): the
+    run is keyed on the trading-SESSION date and its trigger is an absolute
+    datetime (`nav_schedule.nav_run_plan`), so MCX's winter 00:10 trigger is
+    honoured after midnight under the session's own date, the force grace is
+    no longer clamped, and a restart any time before the 08:00 rollover still
+    writes the missed session's row.
     """
     from backend.api.algo.nav import write_nav_snapshot
-    from backend.api.helpers.exchange_clock import _effective_gate_rows
+    from backend.api.algo.nav_schedule import nav_run_plan, session_date
 
-    now   = timestamp_indian()
-    today = now.date()
+    now = timestamp_indian()
+    # GAP-07: keyed on the SESSION date; the trigger may fall after midnight
+    # (winter MCX 00:10) and the run lasts until the 08:00 session rollover.
+    today = session_date(now.date(), now.time())
     if state.get("nav_done") == today or marker_is(NAV_KEY, today):
         return
-
-    target = _nav_resolve_clamped_target(
-        _effective_gate_rows("MCX"), _effective_gate_rows("NON-MCX"),
-    )
-    if now.time() < target:
+    _, due, force_write = nav_run_plan(now.date(), now.time(), _NAV_FORCE_GRACE)
+    if not due:
         return
     state["nav_done"] = today
-    _cutoff_dt = datetime.combine(today, target) + _NAV_FORCE_GRACE
-    # If target + grace would roll past midnight (an unusually late
-    # target — e.g. a retuned MCX close), fall back to 23:59 so the
-    # force-write guarantee still fires SOME time today rather than
-    # never (the skip-and-retry protection window is simply shorter on
-    # such a day — unavoidable given "must resolve before midnight").
-    _cutoff = _cutoff_dt.time() if _cutoff_dt.date() == today else _mt.DAY_END
-    force_write = now.time() >= _cutoff
     try:
         # 2026-09-28 audit fix — write_nav_snapshot() computes
         # target=target_date or timestamp_indian().date() AFTER its own

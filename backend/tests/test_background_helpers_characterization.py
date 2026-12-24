@@ -197,23 +197,6 @@ def test_bg_build_degraded_msg_variants():
     assert "Degraded (re-alert)" in re_msg and "? → ?" in re_msg
 
 
-# ── nav target clamp ─────────────────────────────────────────────────────
-def test_nav_resolve_clamped_target(monkeypatch):
-    import backend.api.helpers.exchange_clock as ec
-    times = {"mcx": dtime(23, 45), "non": dtime(15, 45)}
-    offs = {"mcx": 0, "non": 0}
-    monkeypatch.setattr(ec, "_effective_snapshot_time", lambda r: times[r] if r in times else None)
-    monkeypatch.setattr(ec, "_effective_snapshot_day_offset", lambda r: offs[r])
-    assert bg._nav_resolve_clamped_target(["mcx"], ["non"]) == dtime(23, 45)
-    offs["mcx"] = 1
-    assert bg._nav_resolve_clamped_target(["mcx"], ["non"]) == dtime(23, 59)
-    offs["mcx"] = 0
-    assert bg._nav_resolve_clamped_target([], ["non"]) == dtime(15, 45)
-    offs["non"] = 1
-    assert bg._nav_resolve_clamped_target([], ["non"]) == dtime(23, 59)
-    assert bg._nav_resolve_clamped_target([], []) == dtime(16, 0)
-
-
 # ── sparkline universe collectors ────────────────────────────────────────
 def _rows(*pairs):
     return SimpleNamespace(rows=[SimpleNamespace(tradingsymbol=s, exchange=e) for s, e in pairs])

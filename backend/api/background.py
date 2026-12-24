@@ -135,7 +135,7 @@ from backend.api.background_tasks.post_market import (  # noqa: F401
     _bg_parse_expiry_check_time, _task_expiry_check, _task_nav_compute,
     _task_monthly_statement, _bg_compute_and_send_statement, _bg_statement_audit,
     _send_one_monthly_statement, _monthly_statement_html, _html_inr, _run_close_once,
-    _NAV_FORCE_GRACE, _nav_resolve_clamped_target, _run_nav_compute_once,
+    _NAV_FORCE_GRACE, _run_nav_compute_once,
     _strategy_snapshot_notional_by_id, _strategy_snapshot_algo_pnl_fallback_by_id, _strategy_snapshot_existing_ids,
     _run_strategy_snapshot_once, _run_monthly_statement_once, _run_late_night_once,
     _task_post_market_cron,

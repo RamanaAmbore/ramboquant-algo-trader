@@ -376,155 +376,83 @@ async def test_pops_latch_on_write_failure_for_retry():
 # docstring above and CLAUDE.md "MCX DST-aware non-agri close time".
 # This is why _sync_mcx_dst_close_time_coro stays unwired.
 # ---------------------------------------------------------------------------
-
-class TestWinterWrapBugConfirmedNotFixed:
-    """Winter non-agri close_time wrap — FIXED (2026-11-21, operator-
-    chosen same-day clamp). Class name kept for history/grep continuity
-    with the earlier "confirmed not fixed" pass — these tests now
-    assert the FIXED (clamped) behaviour, flipped per the operator's
-    explicit instruction rather than deleted.
-    """
-
-    @pytest.mark.asyncio
-    async def test_does_not_fire_mid_session_with_winter_close_time(self):
-        """FIXED: with MCX's winter close_time (23:55 IST, which would
-        have derived an unclamped target of 00:10 the next day), a
-        check at 10:00 AM — clearly mid-session, hours before the real
-        close — must NOT fire. The clamp pins the target to 23:59 the
-        SAME day, so 10:00 AM is still well before it."""
-        state: dict = {}
-        fake_now = SimpleNamespace(date=lambda: date(2026, 11, 21), time=lambda: dtime(10, 0))
-        with patch(
-            "backend.api.background.timestamp_indian", return_value=fake_now,
-        ), patch(
-            "backend.api.helpers.exchange_clock._effective_gate_rows",
-            side_effect=lambda gate: [_row(close_time=dtime(23, 55))] if gate == "MCX" else [],
-        ), patch(
-            "backend.api.algo.nav.write_nav_snapshot", new=AsyncMock(),
-        ) as mock_write:
-            await _run_nav_compute_once(state)
-
-        mock_write.assert_not_awaited(), (
-            "FIXED: must not fire at 10:00 AM mid-session once the MCX "
-            "close_time is the winter DST value — the same-day clamp "
-            "pins the target to 23:59, hours later"
-        )
-        assert "nav_done" not in state
-
-    @pytest.mark.asyncio
-    async def test_does_not_fire_just_before_the_clamped_target(self):
-        """At 23:58 — one minute before the clamped 23:59 target — must
-        not fire yet."""
-        state: dict = {}
-        fake_now = SimpleNamespace(date=lambda: date(2026, 11, 20), time=lambda: dtime(23, 58))
-        with patch(
-            "backend.api.background.timestamp_indian", return_value=fake_now,
-        ), patch(
-            "backend.api.helpers.exchange_clock._effective_gate_rows",
-            side_effect=lambda gate: [_row(close_time=dtime(23, 55))] if gate == "MCX" else [],
-        ), patch(
-            "backend.api.algo.nav.write_nav_snapshot", new=AsyncMock(),
-        ) as mock_write:
-            await _run_nav_compute_once(state)
-
-        mock_write.assert_not_awaited()
-        assert "nav_done" not in state
-
-    @pytest.mark.asyncio
-    async def test_fires_at_the_clamped_target_same_day(self):
-        """At 23:59 — the clamped target, same day as the session being
-        recorded — must fire, and must latch `nav_done` to THAT day
-        (2026-11-20), never the next calendar day the unclamped 00:10
-        trigger would have belonged to."""
-        state: dict = {}
-        fake_now = SimpleNamespace(date=lambda: date(2026, 11, 20), time=lambda: dtime(23, 59))
-        with patch(
-            "backend.api.background.timestamp_indian", return_value=fake_now,
-        ), patch(
-            "backend.api.helpers.exchange_clock._effective_gate_rows",
-            side_effect=lambda gate: [_row(close_time=dtime(23, 55))] if gate == "MCX" else [],
-        ), patch(
-            "backend.api.algo.nav.write_nav_snapshot",
-            new=AsyncMock(return_value={"nav": 1000.0, "cash_total": 0,
-                                        "positions_mtm": 0, "holdings_mtm": 0}),
-        ) as mock_write:
-            await _run_nav_compute_once(state)
-
-        mock_write.assert_awaited_once()
-        assert state["nav_done"] == date(2026, 11, 20)
-
-    @pytest.mark.asyncio
-    async def test_force_write_grace_window_collapses_on_a_wrapping_day(self):
-        """Accepted tradeoff, pinned: because `target` clamps to 23:59,
-        `_cutoff_dt = combine(today, 23:59) + 10min` rolls past
-        midnight, so the pre-existing `_cutoff` fallback clamps the
-        force-write deadline to 23:59 too — force_write is only True in
-        the last-minute window, not after the usual ~10-minute grace."""
-        state: dict = {}
-        fake_now = SimpleNamespace(date=lambda: date(2026, 11, 20), time=lambda: dtime(23, 59))
-        with patch(
-            "backend.api.background.timestamp_indian", return_value=fake_now,
-        ), patch(
-            "backend.api.helpers.exchange_clock._effective_gate_rows",
-            side_effect=lambda gate: [_row(close_time=dtime(23, 55))] if gate == "MCX" else [],
-        ), patch(
-            "backend.api.algo.nav.write_nav_snapshot",
-            new=AsyncMock(return_value={
-                "nav": 1000.0, "cash_total": 0, "positions_mtm": 0, "holdings_mtm": 0,
-            }),
-        ) as mock_write:
-            await _run_nav_compute_once(state)
-
-        # force=True is passed at exactly 23:59 on a clamped day (the
-        # grace window has already collapsed to this single minute).
-        assert mock_write.await_args.kwargs.get("force") is True
-
-    @pytest.mark.asyncio
-    async def test_non_wrapping_close_time_is_never_clamped(self):
-        """Sanity / non-regression: a normal (non-wrapping) MCX close
-        (23:30, deriving 23:45) must NOT be clamped — the clamp only
-        applies when the row's own derivation crosses midnight."""
-        state: dict = {}
-        fake_now = SimpleNamespace(date=lambda: date(2026, 11, 20), time=lambda: dtime(23, 40))
-        with patch(
-            "backend.api.background.timestamp_indian", return_value=fake_now,
-        ), patch(
-            "backend.api.helpers.exchange_clock._effective_gate_rows",
-            side_effect=lambda gate: [_row(close_time=dtime(23, 30))] if gate == "MCX" else [],
-        ), patch(
-            "backend.api.algo.nav.write_nav_snapshot", new=AsyncMock(),
-        ) as mock_write:
-            await _run_nav_compute_once(state)
-
-        # 23:40 < 23:45 (the real, unclamped derived target) -> must not fire.
-        mock_write.assert_not_awaited()
-
-
-# ---------------------------------------------------------------------------
-# _nav_resolve_clamped_target — direct unit tests for the extracted helper
-# (pulled out of _run_nav_compute_once to stay under the radon D-grade
-# complexity gate; C(15) -> D(21) with the inline clamp branches -> C(11)
-# for both functions after this extraction).
+# GAP-07 (2026-12-24): the run is keyed on the SESSION date; the winter MCX
+# 00:10 trigger is honoured after midnight under the session's own date.
+# (Replaces the 2026-11-21 same-day 23:59 clamp tests.)
 # ---------------------------------------------------------------------------
 
-def test_nav_resolve_clamped_target_mcx_winter_clamps_to_2359():
-    from backend.api.background import _nav_resolve_clamped_target
-    mcx_rows = [_row(close_time=dtime(23, 55))]
-    assert _nav_resolve_clamped_target(mcx_rows, []) == dtime(23, 59)
+def _winter_patches(now, mock_write):
+    rows = lambda gate, *a: [_row(close_time=dtime(23, 55))] if gate == "MCX" else []
+    return (
+        patch("backend.api.background.timestamp_indian", return_value=now),
+        patch("backend.api.helpers.exchange_clock._effective_gate_rows", side_effect=rows),
+        patch("backend.api.helpers.exchange_clock._effective_gate_rows_for_date", side_effect=rows),
+        patch("backend.api.algo.nav.write_nav_snapshot", new=mock_write),
+    )
 
 
-def test_nav_resolve_clamped_target_mcx_normal_unclamped():
-    from backend.api.background import _nav_resolve_clamped_target
-    mcx_rows = [_row(close_time=dtime(23, 30))]
-    assert _nav_resolve_clamped_target(mcx_rows, []) == dtime(23, 45)
+async def _run_winter(d, t, state=None):
+    state = {} if state is None else state
+    mock_write = AsyncMock(return_value={"nav": 1000.0, "cash_total": 0,
+                                         "positions_mtm": 0, "holdings_mtm": 0})
+    now = SimpleNamespace(date=lambda: d, time=lambda: t)
+    p1, p2, p3, p4 = _winter_patches(now, mock_write)
+    with p1, p2, p3, p4:
+        await _run_nav_compute_once(state)
+    return state, mock_write
 
 
-def test_nav_resolve_clamped_target_falls_back_to_non_mcx():
-    from backend.api.background import _nav_resolve_clamped_target
-    non_mcx_rows = [_row(close_time=dtime(15, 30))]
-    assert _nav_resolve_clamped_target([], non_mcx_rows) == dtime(15, 45)
+@pytest.mark.asyncio
+async def test_winter_does_not_fire_before_the_real_0010_trigger():
+    _, w = await _run_winter(date(2026, 11, 20), dtime(23, 59))
+    w.assert_not_awaited()
 
 
-def test_nav_resolve_clamped_target_falls_back_to_1600():
-    from backend.api.background import _nav_resolve_clamped_target
-    assert _nav_resolve_clamped_target([], []) == dtime(16, 0)
+@pytest.mark.asyncio
+async def test_winter_catches_up_after_midnight_under_the_session_date():
+    """A restart/poll at 00:12 on D+1 writes session D's row (it used to return)."""
+    state, w = await _run_winter(date(2026, 11, 21), dtime(0, 12))
+    w.assert_awaited_once()
+    assert w.await_args.kwargs["target_date"] == date(2026, 11, 20)
+    assert w.await_args.kwargs["force"] is False and w.await_args.kwargs["kind"] == "final"
+    assert state["nav_done"] == date(2026, 11, 20)
+
+
+@pytest.mark.asyncio
+async def test_winter_force_grace_is_not_clamped():
+    _, w = await _run_winter(date(2026, 11, 21), dtime(0, 21))
+    assert w.await_args.kwargs["force"] is True
+
+
+@pytest.mark.asyncio
+async def test_new_session_after_0800_does_not_refire_yesterdays_trigger():
+    _, w = await _run_winter(date(2026, 11, 21), dtime(9, 0))
+    w.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_non_wrapping_close_time_fires_only_at_its_own_target():
+    state: dict = {}
+    fake_now = SimpleNamespace(date=lambda: date(2026, 11, 20), time=lambda: dtime(23, 40))
+    with patch(
+        "backend.api.background.timestamp_indian", return_value=fake_now,
+    ), patch(
+        "backend.api.helpers.exchange_clock._effective_gate_rows",
+        side_effect=lambda gate: [_row(close_time=dtime(23, 30))] if gate == "MCX" else [],
+    ), patch(
+        "backend.api.algo.nav.write_nav_snapshot", new=AsyncMock(),
+    ) as mock_write:
+        await _run_nav_compute_once(state)
+    mock_write.assert_not_awaited()  # 23:40 < 23:45
+
+
+def test_nav_schedule_target_datetime_and_session_date():
+    from datetime import datetime
+    from backend.api.algo import nav_schedule as ns
+    D = date(2026, 11, 20)
+    assert ns.session_date(date(2026, 11, 21), dtime(7, 59)) == D
+    assert ns.session_date(date(2026, 11, 21), dtime(8, 0)) == date(2026, 11, 21)
+    assert ns.target_datetime(D, [_row(close_time=dtime(23, 55))], []) == datetime(2026, 11, 21, 0, 10)
+    assert ns.target_datetime(D, [_row(close_time=dtime(23, 30))], []) == datetime(2026, 11, 20, 23, 45)
+    assert ns.target_datetime(D, [], [_row(close_time=dtime(15, 30))]) == datetime(2026, 11, 20, 15, 45)
+    assert ns.target_datetime(D, [], []) == datetime(2026, 11, 20, 16, 0)
