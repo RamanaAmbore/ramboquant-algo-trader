@@ -471,14 +471,14 @@ SEEDS: list[tuple] = [
      "Retry attempts for broker calls before giving up.", None,
      {"min": 1, "max": 10, "step": 1}),
     ("connections", "connections.price_account",    "string", "",
-     "Account code (e.g. ZG0790) used for shared market-data fetches "
+     "Account code (e.g. an account code) used for shared market-data fetches "
      "— underlying spot snapshots in the paper engine, historical "
      "candles + quotes for the options-analytics page. Blank = "
      "auto-pick the first account in secrets.yaml. Doesn't affect "
      "per-account holdings / positions / orders calls; those still "
      "hit each account directly.", None, None),
     ("connections", "connections.sparkline_account", "string", "",
-     "Account code (e.g. ZG0790) to use for the KiteTicker WebSocket "
+     "Account code (e.g. an account code) to use for the KiteTicker WebSocket "
      "sparkline/LTP feed. Blank = auto-pick the first eligible account "
      "that is NOT pinned to connections.price_account (the reserved "
      "chart-historical account). Set explicitly to override the auto "
@@ -544,6 +544,12 @@ SEEDS: list[tuple] = [
     ("algo",        "algo.expiry_ntm_buffer_pct",   "float", 2.0,
      "% from strike to flag as near-the-money on expiry-day scan.",
      "%", {"min": 0, "max": 10, "step": 0.1}),
+    ("hold",        "hold.agent_close_auto_release_poll_seconds", "int", 30,
+     "Cadence (seconds) of the auto-release poll for held agent closes.",
+     "s", {"min": 5, "max": 600, "step": 5}),
+    ("market_lifecycle", "market_lifecycle.settled_offset_min", "int", 15,
+     "Minutes after a segment close before the close_settled event fires.",
+     "min", {"min": 1, "max": 120, "step": 1}),
     ("hold",        "hold.expiry_close_released",   "bool", False,
      "Release automated expiry closes. Off = closes are held for review.",
      "", None),
@@ -619,11 +625,15 @@ SEEDS: list[tuple] = [
     # falls through to "auto-pick when exactly one account is loaded";
     # otherwise the operator picks manually.
     ("orders",      "orders.default_account",    "string", "",
-     "Broker account code (e.g. ZG0790) the order modal pre-selects "
+     "Broker account code (e.g. an account code) the order modal pre-selects "
      "when no host-supplied context overrides it. Leave blank to "
      "auto-pick when exactly one account is loaded; otherwise the "
      "operator chooses from the Account dropdown each time.",
      None, None),
+    ("orders",      "orders.order_poll_seconds", "int", 300,
+     "Cadence (seconds) of the live-order status poll sweep. Default "
+     "equals the performance refresh cadence (5 min x 60).",
+     "s", {"min": 60, "max": 3600, "step": 30}),
     ("orders",      "orders.open_order_watchdog_seconds", "int", 60,
      "Open-order watchdog poll cadence (seconds). Safety-net backstop, not "
      "the primary fill-detection path (that's event-driven via postback) — "
@@ -741,6 +751,10 @@ SEEDS: list[tuple] = [
     # confirms the real field names/units/available-margin semantics per
     # broker (see CLAUDE.md's margin-gate activation notes). Flip
     # independently per broker once confirmed — no code change needed.
+    ("preflight", "preflight.margin_blocks_placement", "bool", False,
+     "Margin shortfall blocks order placement (True) vs. advisory only "
+     "(False, default).",
+     None, None),
     ("preflight", "preflight.enforce_margin_dhan", "bool", False,
      "Dhan margin-shortfall gate: block real orders on MARGIN_SHORTFALL/ "
      "INSUFFICIENT_FUNDS (True) vs. only log the would-be verdict at "
