@@ -13,6 +13,7 @@ const BASE = '/api';
 
 import { authStore, kickChasePoll } from '$lib/stores';
 import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
+import { surfaceWarnings } from '$lib/data/saveWarnings.js';
 import { beginIntent, settleIntent, IDEMPOTENCY_HEADER } from '$lib/data/idempotencyKey.js';
 
 /** Return auth headers if a token is present, empty object otherwise. */
@@ -749,7 +750,7 @@ export const updateSetting     = (key, value) =>
 export const resetSetting      = (key) =>
   _post(`/admin/settings/${encodeURIComponent(key)}/reset`, {}, { auth: true });
 export const fetchRecentAgentEvents = (n = 100) => _get(`/agents/events/recent?n=${n}`, { auth: true });
-export const createAgent      = (payload) => _post('/agents/', payload, { auth: true });
+export const createAgent      = async (payload) => surfaceWarnings(await _post('/agents/', payload, { auth: true }));
 
 // GET /api/agents/renderers — one entry per available event-agent
 // renderer: [{key, label, description}, ...]. Never hardcode this
@@ -961,7 +962,7 @@ export const fetchSimIteration    = (slug) =>
 export const replaySimIteration   = (slug) =>
   _post(`/simulator/iterations/${encodeURIComponent(slug)}/replay`, {}, { auth: true });
 
-export const updateAgent     = (slug, payload) => _put(`/agents/${slug}`, payload, { auth: true });
+export const updateAgent     = async (slug, payload) => surfaceWarnings(await _put(`/agents/${slug}`, payload, { auth: true }));
 export const activateAgent   = (slug) => _put(`/agents/${slug}/activate`, undefined, { auth: true });
 export const deactivateAgent = (slug) => _put(`/agents/${slug}/deactivate`, undefined, { auth: true });
 // Sprint C (2026-10, Phase 2 "Automation redesign") — the Agents-tab row
