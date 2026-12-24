@@ -216,11 +216,8 @@ async def _fetch_snapshot_close_map(
     if isinstance(cutoff, _dt):
         today_08 = cutoff
     else:
-        now_ist = timestamp_indian()
-        today_08 = now_ist.replace(hour=8, minute=0, second=0, microsecond=0)
-        if today_08 > now_ist:
-            from datetime import timedelta as _td
-            today_08 -= _td(days=1)
+        from backend.shared.helpers.session_anchor import session_anchor
+        today_08 = session_anchor(timestamp_indian())
 
     snapshot_map: dict[tuple[str, str], float] = {}
     prev_pnl_map: dict[tuple[str, str], float] = {}

@@ -859,10 +859,8 @@ async def _preload_snapshot_sentinels() -> None:
 
     now = timestamp_indian()
     sess_date = session_date_of(now)
-    session_start = now.replace(
-        year=sess_date.year, month=sess_date.month, day=sess_date.day,
-        hour=8, minute=0, second=0, microsecond=0,
-    )
+    from backend.shared.helpers.session_anchor import session_anchor
+    session_start = session_anchor(now)
     session_end = session_start + timedelta(days=1)
     mcx_close_boundary = _mcx_eod_close_boundary_ist(sess_date)
     from backend.api.background_tasks.snapshot_sentinels import (

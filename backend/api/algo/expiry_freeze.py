@@ -177,23 +177,9 @@ EMPTY_MARKER_SYMBOL = "__EMPTY__"
 EMPTY_MARKER_KIND = "positions_empty"
 
 
-def session_date_of(captured_at: datetime) -> date:
-    """Return the trading-SESSION calendar date (the `[08:00 IST, next
-    08:00 IST)` window) that *captured_at* falls into.
-
-    Mirrors `positions.py:_SESSION_ANCHOR_CUTOFF_TS_SQL`'s date arithmetic
-    exactly (shift back 8h, truncate to day) so a row written just after
-    midnight IST during MCX settlement is attributed to the PRIOR trading
-    day's session — the same session as its own earlier same-day 23:4x
-    write, not the next calendar day. Implemented in Python (not by
-    calling out to SQL) because this function operates on `datetime`
-    objects already loaded from a query result, not against a live table.
-    """
-    if captured_at.tzinfo is None:
-        captured_at = captured_at.replace(tzinfo=timezone.utc)
-    ist_dt = captured_at.astimezone(_IST)
-    shifted = ist_dt - timedelta(hours=8)
-    return shifted.date()
+# Single definition lives in shared.helpers.session_anchor (#39); re-exported here
+# because ~15 callers import it from this module.
+from backend.shared.helpers.session_anchor import session_date_of  # noqa: E402,F401
 
 
 def expiry_if_closed_on_own_expiry_day(symbol: str, captured_at: datetime) -> Optional[date]:
@@ -318,7 +304,8 @@ async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datet
                 "for %s (exchange=%s) — failing open: %s", d, exchange, exc,
             )
             break
-    return datetime(d.year, d.month, d.day, 8, 0, tzinfo=_IST)
+    from backend.shared.helpers.market_times import SESSION_RESET
+    return datetime.combine(d, SESSION_RESET, tzinfo=_IST)
 
 
 async def is_mcx_future_still_current(

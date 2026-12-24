@@ -1,0 +1,45 @@
+"""One session anchor (#39, DRV-06): the start of the `[SESSION_RESET, next
+SESSION_RESET)` IST trading-session window a moment falls into.
+
+Every cutoff in the codebase (Python datetimes, session dates, the SQL
+`captured_at` expression) derives from `market_times.SESSION_RESET` through
+the functions below, so an override of the reset moves them together.
+Pure functions, no I/O.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+from backend.shared.helpers import market_times as _mt
+
+_IST = ZoneInfo("Asia/Kolkata")
+
+
+def _reset_offset() -> timedelta:
+    return timedelta(hours=_mt.SESSION_RESET.hour, minutes=_mt.SESSION_RESET.minute)
+
+
+def session_date_of(ref: datetime) -> date:
+    """Trading-session calendar date of *ref* (naive input is read as UTC)."""
+    if ref.tzinfo is None:
+        ref = ref.replace(tzinfo=timezone.utc)
+    return (ref.astimezone(_IST) - _reset_offset()).date()
+
+
+def session_anchor(ref: datetime) -> datetime:
+    """IST-aware start of the session window *ref* falls into."""
+    return datetime.combine(session_date_of(ref), _mt.SESSION_RESET, tzinfo=_IST)
+
+
+def session_anchor_sql(col: str = "captured_at") -> str:
+    """SQL twin of `session_anchor` over timestamptz column *col*."""
+    total_min = _mt.SESSION_RESET.hour * 60 + _mt.SESSION_RESET.minute
+    if total_min % 60 == 0:
+        iv = f"{total_min // 60} hours"
+    else:
+        iv = f"{total_min} minutes"
+    return (
+        f"(date_trunc('day', ({col} AT TIME ZONE 'Asia/Kolkata') - INTERVAL '{iv}')"
+        f" + INTERVAL '{iv}') AT TIME ZONE 'Asia/Kolkata'"
+    )

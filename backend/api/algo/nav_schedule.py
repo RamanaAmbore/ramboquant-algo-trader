@@ -26,7 +26,7 @@ FALLBACK_OFFSET = timedelta(minutes=30)
 
 def session_date(now_date: date, now_time: dtime) -> date:
     """Trading-session date for a wall-clock moment (before 08:00 = prior day)."""
-    return now_date - timedelta(days=1) if now_time < SESSION_ROLLOVER else now_date
+    return now_date - timedelta(days=1) if now_time < SESSION_ROLLOVER else now_date  # same rule as session_anchor.session_date_of
 
 
 def _row_target(sess: date, row) -> Optional[datetime]:

@@ -385,10 +385,8 @@ def _annotate_gtt(rows: "list[PositionRow]", gtt_set: "set[tuple[str, str]]") ->
 # the 08:00 IST start of the `[08:00, next 08:00)` trading-day window
 # `captured_at` itself falls into, regardless of whichever calendar day
 # the `date` column happens to carry.
-_SESSION_ANCHOR_CUTOFF_TS_SQL = (
-    "(date_trunc('day', (captured_at AT TIME ZONE 'Asia/Kolkata') - INTERVAL '8 hours')"
-    " + INTERVAL '8 hours') AT TIME ZONE 'Asia/Kolkata'"
-)
+from backend.shared.helpers.session_anchor import session_anchor_sql as _session_anchor_sql  # noqa: E402
+_SESSION_ANCHOR_CUTOFF_TS_SQL = _session_anchor_sql()
 
 async def _union_and_filter_expiry_frozen_rows(
     raw_rows: list, now_ist: "object", frozen_out: "set | None" = None,
