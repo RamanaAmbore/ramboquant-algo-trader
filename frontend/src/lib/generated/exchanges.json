@@ -42,6 +42,25 @@
       "NCO"
     ]
   ],
+  "order_limits": {
+    "fo_fat_finger_lot_cap": 5,
+    "mcx_max_lots": 20
+  },
+  "order_status": {
+    "terminal": [
+      "CANCELLED",
+      "CANCEL_FAILED",
+      "COMPLETE",
+      "EXPIRED",
+      "FILLED",
+      "REJECTED",
+      "UNFILLED"
+    ],
+    "final": [
+      "FILLED",
+      "REJECTED"
+    ]
+  },
   "exchange_meta": {
     "NSE": {
       "country": "IN",

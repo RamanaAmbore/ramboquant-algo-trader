@@ -126,7 +126,7 @@ class TestExchangesJsonCountryKeys:
         assert list(data) == [
             "all_exchanges", "fo_exchanges", "commodity_exchanges",
             "countries", "currency_hours_exchanges", "demotion_classes",
-            "exchange_meta",
+            "order_limits", "order_status", "exchange_meta",
         ]
         assert data["currency_hours_exchanges"] == ["CDS", "BCD"]
         assert data["demotion_classes"] == [["NFO", "BFO"], ["CDS", "BCD"], ["MCX", "NCO"]]

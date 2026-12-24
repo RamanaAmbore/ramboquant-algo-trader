@@ -58,6 +58,12 @@ _REPO_ROOT = Path(__file__).resolve().parent.parent
 if str(_REPO_ROOT) not in sys.path:
     sys.path.insert(0, str(_REPO_ROOT))
 
+from backend.shared.order_limits import (  # noqa: E402
+    ALGO_ORDER_FINAL_STATUSES,
+    FO_FAT_FINGER_LOT_CAP,
+    MCX_MAX_LOTS,
+    ORDER_TERMINAL_STATUSES,
+)
 from backend.shared.exchanges import (  # noqa: E402
     ALL_EXCHANGES,
     COMMODITY_EXCHANGES,
@@ -129,6 +135,14 @@ def render_exchanges_json() -> str:
         "countries": list(COUNTRIES),
         "currency_hours_exchanges": list(CURRENCY_HOURS_EXCHANGES),
         "demotion_classes": [list(c) for c in DEMOTION_CLASSES],
+        "order_limits": {
+            "fo_fat_finger_lot_cap": FO_FAT_FINGER_LOT_CAP,
+            "mcx_max_lots": MCX_MAX_LOTS,
+        },
+        "order_status": {
+            "terminal": sorted(ORDER_TERMINAL_STATUSES),
+            "final": sorted(ALGO_ORDER_FINAL_STATUSES),
+        },
         "exchange_meta": {
             code: {"country": EXCHANGES[code].country, "currency": EXCHANGES[code].currency}
             for code in ALL_EXCHANGES

@@ -812,9 +812,7 @@ class ModeSession(Base):
 # (informational/query use — e.g. "is this row done, one way or another").
 # NOT the set used to guard against a late/duplicate status write — see
 # ALGO_ORDER_FINAL_STATUSES below for that.
-ALGO_ORDER_TERMINAL_STATUSES: frozenset[str] = frozenset({
-    "FILLED", "CANCELLED", "REJECTED", "UNFILLED", "CANCEL_FAILED",
-})
+from backend.shared.order_limits import ALGO_ORDER_TERMINAL_STATUSES  # noqa: E402,F401  (single definition, #45)
 
 # The narrower subset of the above from which NO further status write may
 # ever be accepted. CANCELLED/CANCEL_FAILED/UNFILLED are deliberately
@@ -832,7 +830,7 @@ ALGO_ORDER_TERMINAL_STATUSES: frozenset[str] = frozenset({
 # the repair path that corrects stuck rows from broker truth and must be
 # able to write any status. See orders_postback.py:_sync_apply_row_status /
 # _pb_apply_status_to_row, chase.py:_chase_apply_terminal_mutation.
-ALGO_ORDER_FINAL_STATUSES: frozenset[str] = frozenset({"FILLED", "REJECTED"})
+from backend.shared.order_limits import ALGO_ORDER_FINAL_STATUSES  # noqa: E402,F401  (single definition, #45)
 
 
 # Re-exports: models split across sibling modules, all on the same Base.metadata.

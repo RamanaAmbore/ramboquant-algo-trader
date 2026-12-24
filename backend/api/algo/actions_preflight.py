@@ -19,8 +19,7 @@ logger = get_logger(__name__)
 # guard against them silently drifting apart on a future edit to just one
 # call site. Both /ticket and /basket import these directly rather than
 # redefining them.
-MCX_MAX_LOTS = 20
-FO_FAT_FINGER_LOT_CAP = 5
+from backend.shared.order_limits import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP  # noqa: E402,F401  (single definition, #45)
 
 # 2026-11 real-money audit fix ("show both" — operator-confirmed): Dhan's
 # margin_calculator and Groww's get_order_margin_details price every order
