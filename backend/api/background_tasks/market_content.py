@@ -588,7 +588,7 @@ async def _perform_outlook_refresh_once() -> bool:
         headlines = []
 
     try:
-        content = await _run(genai_api.get_market_outlook, market_content, headlines)
+        content = await _run(genai_api.get_market_outlook, market_content, headlines, await _market_backup_context())
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] outlook fetch raised: {e}")
         return False

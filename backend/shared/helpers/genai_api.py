@@ -254,8 +254,8 @@ def _clean_genai_markdown(resp: str) -> str:
 # OpenAI-compatible chat-completions endpoint, market update ONLY. It gets a
 # PORTFOLIO-FREE prompt (no holdings/positions/accounts, by construction: the
 # builder has no portfolio parameter and a fail-closed guard rejects any
-# prompt still mentioning a portfolio). The outlook never uses it: its whole
-# point is the portfolio-impact section.
+# prompt still mentioning a portfolio). Since #48 the outlook uses it too, via
+# genai_backup_outlook (Portfolio Impact section dropped).
 _BACKUP_DISCLAIMER_OLD = "AI (Gemini) with Google Search grounding"
 _BACKUP_DISCLAIMER_NEW = "AI (backup model) from exchange data and news headlines"
 _BACKUP_FORBIDDEN = re.compile(r"portfolio|\{\{|holding|position[s ]", re.I)
@@ -436,7 +436,8 @@ def get_market_update(strict: bool = False, backup_context: "str | None" = None)
         return fallback
 
 
-def get_market_outlook(market_content: "str | None", recent_headlines: "list[str] | None" = None):
+def get_market_outlook(market_content: "str | None", recent_headlines: "list[str] | None" = None,
+                       backup_context: "str | None" = None):
     """
     Return a Gemini-generated QUALITATIVE month-ahead market outlook/thesis:
     directional bias + named catalysts/risks per asset class (NSE/Nifty
@@ -511,7 +512,11 @@ def get_market_outlook(market_content: "str | None", recent_headlines: "list[str
         from backend.shared.helpers.recovery import already_logged
         if not already_logged(e):
             logger.error(f"Gemini market outlook failed: {e}")
-        return None
+        from backend.shared.helpers.genai_backup_outlook import outlook_via_backup
+        backup = outlook_via_backup(formatted_ist + " IST | " + formatted_est + " EST", backup_context, recent_headlines)
+        if backup:
+            _LAST_FAILURE["kind"] = None
+        return backup
 
 
 if __name__ == "__main__":
