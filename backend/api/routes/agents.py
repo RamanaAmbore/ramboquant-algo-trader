@@ -33,7 +33,7 @@ from backend.api.routes.alerts import VALID_ALERT_MODES, agent_event_mode_filter
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
-
+from backend.api.routes.agents_fire_at import fire_at_extra
 # Extracted helpers — re-exported so every name still resolves from this module.
 from backend.api.routes.agents_schemas import (  # noqa: F401
     AgentCreateRequest,
@@ -470,7 +470,7 @@ class AgentController(Controller):
             from backend.api.algo.template_registry import REGISTRY as _tmpl_registry
             await _tmpl_registry.reload()
         logger.info(f"Agent created: {data.slug} [lifespan={lifespan_type}] [kind={kind}]")
-        return {"detail": f"Agent '{data.slug}' created"}
+        return {"detail": f"Agent '{data.slug}' created", **fire_at_extra(data.fire_at_time)}
 
     def _age_apply_lifespan_fields(self, agent, data: 'AgentUpdateRequest') -> None:
         """Apply lifespan_type, lifespan_max_fires, lifespan_expires_at updates.
@@ -606,7 +606,7 @@ class AgentController(Controller):
             from backend.api.algo.template_registry import REGISTRY as _tmpl_registry
             await _tmpl_registry.reload()
         logger.info(f"Agent updated: {slug}")
-        return {"detail": f"Agent '{slug}' updated"}
+        return {"detail": f"Agent '{slug}' updated", **fire_at_extra(data.fire_at_time)}
 
     async def _age_set_status(
         self, slug: str, status: str, request: Request,
