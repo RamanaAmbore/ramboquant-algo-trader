@@ -118,3 +118,17 @@ def market_status_report_start() -> _t:
     base = holiday_refresh_time()
     return (_dt(2000, 1, 1, base.hour, base.minute)
             + _td(minutes=MARKET_STATUS_REPORT_DELAY_MIN)).time()
+
+
+def nse_close_on(d) -> _t:
+    """NON-MCX close for calendar date *d*: the `exchange_schedule` row that
+    governs that date (a special session or early close wins), else the
+    NSE_CLOSE fallback. Used for 'prior-day close' model baselines (GAP-82)."""
+    try:
+        from backend.api.helpers.exchange_clock import _effective_gate_rows_for_date
+        closes = [r.close_time for r in _effective_gate_rows_for_date("NON-MCX", d) if r.close_time]
+        if closes:
+            return max(closes)
+    except Exception:
+        pass
+    return NSE_CLOSE

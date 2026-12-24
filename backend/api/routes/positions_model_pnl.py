@@ -442,7 +442,8 @@ async def _model_fetch_unheld_anchor_baseline(pairs: set, cutoff, prior_trading_
     # valid row from `prior_trading_day`'s own session further back in
     # time, incorrectly yielding `None` for an anchor the old code
     # (and `ltp_base`'s own baseline) correctly resolved.
-    lo = _dt.combine(prior_trading_day, _time(8, 0), tzinfo=_ist_tz)
+    from backend.shared.helpers.market_times import SESSION_RESET as _RESET  # GAP-82
+    lo = _dt.combine(prior_trading_day, _RESET, tzinfo=_ist_tz)
     hi = lo + _timedelta(days=1)
     try:
         async with async_session() as session:
@@ -571,7 +572,8 @@ def _model_session_boundary_cutoff(ref):
     baseline_reconciles`."""
     from backend.api.algo.expiry_freeze import session_date_of
     from datetime import datetime as _dt, time as _time
-    return _dt.combine(session_date_of(ref), _time(8, 0), tzinfo=ref.tzinfo)
+    from backend.shared.helpers.market_times import SESSION_RESET as _RESET  # GAP-82
+    return _dt.combine(session_date_of(ref), _RESET, tzinfo=ref.tzinfo)
 
 
 def _model_option_portions(r) -> "tuple[int, int]":

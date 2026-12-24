@@ -6,8 +6,7 @@
   "backend/api/background_tasks/session_cycle.py": 3,
   "backend/api/database.py": 4,
   "backend/api/helpers/post_market_markers.py": 2,
-  "backend/api/routes/positions.py": 2,
-  "backend/api/routes/positions_model_pnl.py": 2,
+  "backend/api/routes/positions.py": 1,
   "backend/brokers/service/calendar_gate.py": 1,
   "backend/shared/helpers/settings.py": 3
 }

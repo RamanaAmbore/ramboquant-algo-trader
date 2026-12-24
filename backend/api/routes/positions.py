@@ -2180,7 +2180,8 @@ async def _enrich_model_day_pnl(rows: list, *, anchor_ts=None) -> None:
         if not S_base_map and not entry_map:
             return
 
-        baseline_ts = _dt.combine(prior_day, _time(15, 30), tzinfo=ref.tzinfo)
+        from backend.shared.helpers.market_times import nse_close_on  # GAP-82
+        baseline_ts = _dt.combine(prior_day, nse_close_on(prior_day), tzinfo=ref.tzinfo)
         reprice_now = ref if anchor_ts is not None else now  # #25 OBS-04: snapshot freezes T_now
 
         for i, (p, anchor_exch, anchor_sym) in opt_candidates.items():
