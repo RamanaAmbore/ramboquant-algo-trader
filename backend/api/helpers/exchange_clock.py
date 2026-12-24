@@ -63,6 +63,7 @@ from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
 from backend.api.helpers import exchange_clock_holidays as _ech
+from backend.api.helpers import exchange_clock_ungated as _ecu
 from backend.shared.helpers.ramboq_logger import get_logger
 
 if TYPE_CHECKING:
@@ -286,12 +287,12 @@ def is_exchange_open(exchange: str) -> bool:
         return False  # Fail-closed: schedule not loaded → treat as closed.
     upper = exchange.upper()
     gate = _exchange_to_gate(exchange)
-    if gate is None:
-        return True  # Fail-open: unknown exchange not in schedule — assume open.
+    if gate is None:  # in no gate (BCD, NCO, unknown): its own session config
+        return _ecu.ungated_open(exchange, _now_ist())  # GAP-29; True when unconfigured
     for row in _effective_gate_rows(gate):
         if upper not in [e.upper() for e in (row.exchanges or [])]:
             continue  # this row's session does not cover this exchange
-        if _is_within_session(row):
+        if _ecu.within(exchange, row, _is_within_session(row), _now_ist()):  # GAP-17
             return True
     return False
 
