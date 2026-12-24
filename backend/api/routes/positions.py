@@ -391,7 +391,7 @@ _SESSION_ANCHOR_CUTOFF_TS_SQL = (
 )
 
 async def _union_and_filter_expiry_frozen_rows(
-    raw_rows: list, now_ist: "object",
+    raw_rows: list, now_ist: "object", frozen_out: "set | None" = None,
 ) -> list:
     """Layer the expiry-day-final freeze onto `_positions_snapshot`'s raw
     rows. See `backend.api.algo.expiry_freeze` module docstring for the
@@ -520,8 +520,23 @@ async def _union_and_filter_expiry_frozen_rows(
             continue
         if status == "not_expiry" and await is_live_row_past_freeze_window(r[1], r[2], now_ist):
             continue
+        if status == "frozen" and frozen_out is not None:
+            frozen_out.add((r[0], r[1]))  # GAP-30: caller tags these price_estimated
         filtered_rows.append(r)
     return filtered_rows
+
+
+def _tag_expiry_frozen_estimates(rows: list, frozen_keys: set) -> list:
+    """GAP-30: an expiry-frozen row serves the last snapshot, not the
+    exchange's final settlement price (never fetched) -> price_estimated."""
+    if not frozen_keys:
+        return rows
+    import msgspec as _msc
+    return [
+        _msc.structs.replace(r, price_estimated=True)
+        if (r.account, r.tradingsymbol) in frozen_keys else r
+        for r in rows
+    ]
 
 
 async def _filter_expired_live_rows(raw: "pd.DataFrame", now_ist: "object") -> "pd.DataFrame":
@@ -792,7 +807,8 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     if not raw_rows:
         return None
 
-    raw_rows = await _union_and_filter_expiry_frozen_rows(raw_rows, _now_ist)
+    _frozen_keys: set = set()
+    raw_rows = await _union_and_filter_expiry_frozen_rows(raw_rows, _now_ist, _frozen_keys)
     if not raw_rows:
         return None
 
@@ -816,6 +832,7 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     # (pnl_final / pnl_ranked CTE in the query above, positions-over-holdings
     # precedence) — no separate Python-side patch needed.
     rows: list[PositionRow] = [build_row_from_snapshot_raw(r) for r in raw_rows]
+    rows = _tag_expiry_frozen_estimates(rows, _frozen_keys)
     rows = _auto_pair_positions(rows)
     rows = _auto_pair_same_side_hedges(rows)
     try:

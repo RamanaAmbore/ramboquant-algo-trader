@@ -1339,4 +1339,6 @@ It is distinct from `price_source == "pending_open"`.
   `price_estimated=True`. A settled row is NOT flagged: every stored close is the broker `last_price` at close + 15
   and no exchange BHAV/DSP is fetched, so flagging all of them would put a `*` on every closed-hours price; that
   blanket choice is left to the operator (one-line change at `_replace_row_price` / `_hold_tag_closed_row`).
+- **GAP-30, fixed (flag only).** Rows the closed-hours snapshot serves under `expiry_freeze` status `frozen` carry
+  `price_estimated=True` (`_tag_expiry_frozen_estimates`); no exchange final-settlement price is fetched.
 
