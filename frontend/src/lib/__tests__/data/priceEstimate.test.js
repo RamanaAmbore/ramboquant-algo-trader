@@ -32,14 +32,14 @@ describe('resolveEstimated / rowPriceEstimated', () => {
     expect(resolveEstimated(null, true)).toBe(true);
     expect(resolveEstimated({}, true)).toBe(true);
   });
-  it('reads the registered store snapshot by quote symbol and clears on a real tick', () => {
+  it('reads the registered store snapshot by quote symbol and clears on a new price after the open', () => {
     /** @type {Record<string, any>} */
     const store = {};
     const put = (sym, f, ts) => { store[sym] = computeSymbolMerge(store[sym], f, ts, { now: 10, boundaryMs: 0 }).next; };
     setEstSnapReader((sym) => store[sym] ?? null);
     put('TCS', { ltp: 100, price_estimated: true }, { ltp_ts: 0, snapshot_ts: 1 });
     expect(rowPriceEstimated({ tradingsymbol: 'tcs', price_estimated: false })).toBe(true);
-    put('TCS', { ltp: 101 }, { ltp_ts: 5 });
+    store.TCS = computeSymbolMerge(store.TCS, { ltp: 101 }, { ltp_ts: 5 }, { now: 10, boundaryMs: 0, exchangeOpen: true }).next;
     expect(rowPriceEstimated({ tradingsymbol: 'TCS', price_estimated: true })).toBe(false);
     expect(rowPriceEstimated({ tradingsymbol: 'UNKNOWN', price_estimated: true })).toBe(true);
   });

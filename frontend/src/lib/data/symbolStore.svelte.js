@@ -76,6 +76,7 @@ import { untrack } from 'svelte';
 import { cachedRead, cachedWrite, TTL } from './persistentCache.js';
 import { createTickBus } from './tickFlash.svelte.js';
 import { setEstSnapReader } from './priceEstimate.js';
+import { segmentOpenForExchange } from '../marketHours.js';
 import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange, LTP_FIELD_STALE_MS } from './symbolStoreArbitration.js';
 
 const _STORE_KEY = 'md.symbolStore';
@@ -375,6 +376,8 @@ function _mergeSymbolWrite(sym, fields, ts = {}) {
   const { next, changed } = /** @type {{ next: MarketSnapshot, changed: boolean }} */ (computeSymbolMerge(prev, fields, ts, {
     now: Date.now(),
     boundaryMs: sessionBoundaryMs(),
+    // estimate-flag clearing needs the row's own exchange state (symbolStoreArbitration.js)
+    exchangeOpen: prev?.price_estimated === true ? segmentOpenForExchange(String(prev.exchange || fields?.exchange || '').toUpperCase()) : false,
   }));
   if (!changed) return false;
 

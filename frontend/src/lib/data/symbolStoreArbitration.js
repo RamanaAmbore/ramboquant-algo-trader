@@ -386,10 +386,16 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
       // "unwritten" to the staleness gate below.
       if (!(v > 0)) continue; // price-zero guard
       const valueChanged = next.ltp !== v;
-      // Operator "*" rule: the estimate flag rides with the ltp write. An
-      // unflagged publisher (SSE tick, quote poll) clears it; a rejected
-      // write (above) leaves it. A flag flip alone is a change.
-      const wantEst = fields?.price_estimated === true;
+      // Operator "*" rule: the estimate flag is set/cleared by the positions /
+      // holdings publishers (an explicit `price_estimated` key). A write without
+      // the key (SSE tick, quote poll) leaves it alone, because during pre-open
+      // the estimate IS the live last_price and a quote returns the same number.
+      // It clears only on a genuinely new accepted price after the row's own
+      // exchange opened (`ctx.exchangeOpen`). A rejected write never reaches here.
+      const hasEstKey = fields != null && Object.prototype.hasOwnProperty.call(fields, 'price_estimated');
+      const wantEst = hasEstKey
+        ? fields.price_estimated === true
+        : (next.price_estimated === true && !(ctx?.exchangeOpen === true && valueChanged));
       const estFlip = (next.price_estimated === true) !== wantEst;
       const stampAge = now - (Number(next.ltp_written_at) || 0);
       if (!valueChanged && !estFlip && !(stampAge > STALE_THRESHOLD_MS)) {

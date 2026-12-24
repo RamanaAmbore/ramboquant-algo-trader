@@ -46,11 +46,13 @@ test.describe('price_estimated "*" marker', () => {
     await expect(await cellOf(page, OK_SYM, 'day_pnl_pct')).not.toContainText('*');
   });
 
-  test('a real quote for the same symbol clears the star', async ({ page }) => {
-    await mockPulseSurface(page, { rows: book(true) });
+  test('a batch quote carrying the same price (pre-open: estimate == live price) keeps the star', async ({ page }) => {
+    await mockPulseSurface(page, { rows: book(true) }); // default batch mock echoes the row's own price
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const cell = await ltpText(page, EST_SYM);
-    await expect(cell).not.toContainText('*', { timeout: 15_000 });
+    await expect(cell).toHaveText(/3,?300(\.\d+)?\*$/);
+    await page.waitForTimeout(1500); // let the quote poll land; the star must survive it
+    await expect(cell).toHaveText(/\*$/);
   });
 
   test('no horizontal overflow at a phone viewport with the marker present', async ({ page }) => {
