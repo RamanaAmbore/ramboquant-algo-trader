@@ -64,6 +64,7 @@ from zoneinfo import ZoneInfo
 
 from backend.api.helpers import exchange_clock_holidays as _ech
 from backend.api.helpers import exchange_clock_ungated as _ecu
+from backend.api.helpers import exchange_schedule_gates as _egg
 from backend.shared.helpers.ramboq_logger import get_logger
 
 if TYPE_CHECKING:
@@ -135,12 +136,9 @@ def _is_within_session(row: "ExchangeSchedule") -> bool:
 
 
 def _exchange_to_gate(exchange: str) -> str | None:
-    """Return the gate name whose ``exchanges`` list contains *exchange*, or None."""
-    upper = exchange.upper()
-    for row in _CACHE:
-        if upper in [e.upper() for e in (row.exchanges or [])]:
-            return row.gate
-    return None
+    """Gate name whose ``exchanges`` list contains *exchange* (the most specific, i.e. fewest members, wins), or None."""
+    rows = [r for r in _CACHE if exchange.upper() in [e.upper() for e in (r.exchanges or [])]]
+    return min(rows, key=lambda r: len(r.exchanges)).gate if rows else None
 
 
 def _effective_gate_rows_for_date(gate: str, for_date: date) -> list["ExchangeSchedule"]:
@@ -572,7 +570,7 @@ def sessions_with_snapshot_time_now(tolerance_minutes: int = 1) -> list["Exchang
     yesterday = today - timedelta(days=1)
     delta_s = timedelta(minutes=tolerance_minutes).total_seconds()
     matched: list["ExchangeSchedule"] = []
-    for gate in {r.gate for r in _CACHE}:
+    for gate in {r.gate for r in _CACHE} - _egg.LIFECYCLE_SNAPSHOT_GATES:  # GAP-29: CURRENCY snapshot is lifecycle-owned
         for row in _effective_gate_rows(gate):             # today's session
             if row.open_time is None:
                 continue
@@ -759,6 +757,7 @@ async def seed_and_warm() -> None:
                         "snapshot_reset_time": row.get("snapshot_reset_time"),
                         "source": row["source"],
                     })
+                await _egg.seed_missing_gates(session, _SEED_ROWS[0]["snapshot_reset_time"])  # GAP-29: CURRENCY gate + NCO in MCX
         logger.info("exchange_clock: migration + seed complete")
     except Exception as exc:
         logger.warning("exchange_clock: seed failed — %s", exc)

@@ -20,7 +20,7 @@ import types
 from datetime import date
 
 # gate -> holiday exchange whose market_holidays rows close the whole gate
-GATE_HOLIDAY_EXCHANGE: dict[str, str] = {"NON-MCX": "NSE", "MCX": "MCX_FULL"}
+GATE_HOLIDAY_EXCHANGE: dict[str, str] = {"NON-MCX": "NSE", "CURRENCY": "NSE", "MCX": "MCX_FULL"}
 
 _HOLIDAYS: dict[str, frozenset] = {}
 
