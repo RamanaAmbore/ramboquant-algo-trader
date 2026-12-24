@@ -70,6 +70,24 @@ async def wait_for_session_roll(now_fn, sleep=asyncio.sleep) -> bool:
         await sleep(PNL_SYNC_GATE_POLL_S)
 
 
+async def cli_session_roll_refusal(now_fn=None) -> "str | None":
+    """Refusal text when an operator CLI P&L sync is started before the session
+    roll (GAP-22): a run before the 08:00 prev-close marker imports yesterday's
+    realized profit that positions Day P&L still carries, double counting it in
+    NAV. None = go. `PNL_SYNC_SKIP_SESSION_ROLL_GATE=1` is the explicit override;
+    the fallback verdict (marker never landed) is allowed, as in the background."""
+    import os
+    if os.environ.get("PNL_SYNC_SKIP_SESSION_ROLL_GATE") == "1":
+        return None
+    if now_fn is None:
+        from backend.shared.helpers.date_time_utils import timestamp_indian as now_fn
+    if await session_roll_gate(now_fn()) != "wait":
+        return None
+    return ("refusing to sync before the session roll (08:00 IST prev-close marker): realized "
+            "profit would be counted twice in NAV. Re-run after it, or set "
+            "PNL_SYNC_SKIP_SESSION_ROLL_GATE=1 to override.")
+
+
 def cycle_done_on(day: date) -> bool:
     from backend.api.background_tasks.pnl_sync import _PNL_SYNC_CYCLE_MARKER_KEY
     from backend.shared.helpers.settings import get_string

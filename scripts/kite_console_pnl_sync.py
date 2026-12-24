@@ -4416,9 +4416,7 @@ async def main(argv: "list[str] | None" = None) -> int:
     args = _build_arg_parser().parse_args(argv)
     rows = await load_active_kite_accounts(args.account)
     register_accounts([r.account for r in rows])
-
     today = timestamp_indian().date()
-
     # `combined` carries the expiry-plan / MTD-plan split so the
     # marker-writing block below (near the end of this function) knows
     # WHICH trigger(s) actually fired today — only set in the `sync`
@@ -4447,7 +4445,6 @@ async def main(argv: "list[str] | None" = None) -> int:
             return 0
 
     plan, ledger_range = _resolve_plan_and_ledger_range(plan, args)
-
     if args.dry_run:
         print(json.dumps({
             "mode": args.mode,
@@ -4458,7 +4455,9 @@ async def main(argv: "list[str] | None" = None) -> int:
             ),
         }, indent=2))
         return 0
-
+    from backend.api.background_tasks.pnl_sync_guard import cli_session_roll_refusal  # GAP-22
+    if (_r := await cli_session_roll_refusal()):
+        return logger.error("[KITE-CONSOLE-SYNC] %s", _r) or 75
     if not rows:
         logger.warning("[KITE-CONSOLE-SYNC] no active Kite accounts to sync")
         return 0

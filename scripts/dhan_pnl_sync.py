@@ -1125,10 +1125,8 @@ async def main(argv: "list[str] | None" = None) -> int:
     if args.ledger_only and args.trades_only:
         logger.error("dhan_pnl_sync: --ledger-only and --trades-only are mutually exclusive")
         return 1
-
     if args.mode == "derive-pnl":
         return await _run_derive_pnl_mode(args)
-
     all_rows = await load_active_dhan_accounts()
     _register_all_active_dhan_masks(all_rows)
 
@@ -1144,7 +1142,9 @@ async def main(argv: "list[str] | None" = None) -> int:
             indent=2,
         ))
         return 0
-
+    from backend.api.background_tasks.pnl_sync_guard import cli_session_roll_refusal  # GAP-22
+    if (_r := await cli_session_roll_refusal()):
+        return logger.error("dhan_pnl_sync: %s", _r) or 75
     if not target_rows:
         logger.warning("dhan_pnl_sync: no active Dhan accounts to sync")
         return 0

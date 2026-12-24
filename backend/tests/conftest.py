@@ -57,6 +57,17 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _pnl_cli_session_roll_gate_off(request, monkeypatch):
+    """The CLI P&L syncs refuse to start before the 08:00 session roll (GAP-22), which
+    would make every script test depend on the wall clock; the gate's own tests unset this."""
+    if request.module.__name__.endswith("test_pnl_cli_session_roll_2026_12_24"):
+        monkeypatch.delenv("PNL_SYNC_SKIP_SESSION_ROLL_GATE", raising=False)
+    else:
+        monkeypatch.setenv("PNL_SYNC_SKIP_SESSION_ROLL_GATE", "1")
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _release_gate_open_by_default(request, monkeypatch):
     """`release_held_order` refuses while the row's exchange is closed (GAP-15), which
     would make every release test depend on the wall clock. Pin it open; the gate's
