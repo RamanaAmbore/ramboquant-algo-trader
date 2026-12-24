@@ -2892,7 +2892,6 @@ def fetch_holidays(exchange="NSE"):
     cache and serving yesterday's holiday set (or re-querying under the
     wrong key) for that ~5.5h window every night.
     """
-    from datetime import datetime as dt_datetime
     from backend.shared.helpers.date_time_utils import timestamp_indian
     from backend.brokers.holiday_feed_key import holiday_feed_key
 
