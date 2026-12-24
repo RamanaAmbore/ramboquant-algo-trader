@@ -375,6 +375,8 @@ async def _task_holiday_refresh() -> None:
                 )
                 from backend.api.helpers.mcx_schedule_assert import check_mcx_schedule_row  # GAP-28
                 check_mcx_schedule_row()
+                from backend.api.helpers.special_session_reminder import check_special_session_coverage  # GAP-86
+                await check_special_session_coverage()
             except Exception as e:
                 logger.warning(
                     f"[HOLIDAY-REFRESH] MCX non-agri DST close_time sync "
