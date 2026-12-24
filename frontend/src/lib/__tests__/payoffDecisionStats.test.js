@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow, shiftDecisionByOffset,
+  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow, shiftDecisionByOffset, decisionWithOffset,
 } from '$lib/payoff/payoffDecisionStats.js';
 
 const fmt = (n) => `₹${n}`;
@@ -149,5 +149,21 @@ describe('shiftDecisionByOffset (issue #53)', () => {
     const s = shiftDecisionByOffset(d, 600);
     expect(captureLevels({ maxProfit: s.maxProfit, ev: s.ev })[0].value).toBeCloseTo(4300, 6);
     expect(maxPlRow(s, fmt).value).toBe('+₹8600');
+  });
+});
+
+describe('decisionWithOffset', () => {
+  const base = { maxProfit: 100, maxLoss: -50, pop: 0.4, ev: 10 };
+  const curve = [{ spot: 1, expiry_value: -20 }, { spot: 2, expiry_value: 100 }];
+  it('shifts and recomputes POP on the shifted curve', () => {
+    const seen = [];
+    const r = decisionWithOffset(base, 30, curve, 1, 73, 0.2, (c, S, T, sg) => { seen.push([c[0].expiry_value, T]); return 0.7; });
+    expect(r).toEqual({ maxProfit: 130, maxLoss: -20, pop: 0.7, ev: 40 });
+    expect(seen[0][0]).toBe(10);
+    expect(seen[0][1]).toBeCloseTo(0.2, 9);
+  });
+  it('keeps base pop when prereqs missing; base untouched at zero offset', () => {
+    expect(decisionWithOffset(base, 30, curve, 0, 73, 0.2, () => 0.7).pop).toBe(0.4);
+    expect(decisionWithOffset(base, 0, curve, 1, 73, 0.2, () => 0.7)).toBe(base);
   });
 });

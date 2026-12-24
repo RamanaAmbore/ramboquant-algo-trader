@@ -29,6 +29,25 @@ export function shiftDecisionByOffset(decision, offset) {
   return { ...decision, maxProfit: sh(decision.maxProfit), maxLoss: sh(decision.maxLoss), ev: sh(decision.ev) };
 }
 
+/**
+ * Decision shifted by the expiry offset, POP recomputed on the shifted curve
+ * (zero-crossings move) via the caller's `popFn(curve, S, T, sigma)`; keeps
+ * the base POP when prereqs are missing.
+ * @param {any} base @param {number|null|undefined} offset @param {any[]} curve
+ * @param {number} S @param {number} dte @param {number} sigma
+ * @param {(curve:any[], S:number, T:number, sigma:number)=>number|null} popFn
+ */
+export function decisionWithOffset(base, offset, curve, S, dte, sigma, popFn) {
+  const off = fin(offset);
+  if (!off) return base;
+  const shifted = shiftDecisionByOffset(base, off);
+  if (S > 0 && dte > 0 && sigma > 0 && Array.isArray(curve) && curve.length > 1) {
+    const pop = popFn(curve.map((p) => ({ ...p, expiry_value: p.expiry_value + off })), S, dte / 365, sigma);
+    if (fin(pop) != null) return { ...shifted, pop };
+  }
+  return shifted;
+}
+
 /** Capture fractions: 90% mirrors the auto-close agent's "90% of premium captured" rule. */
 export const CAPTURE_FRACTIONS = [0.5, 0.9];
 
