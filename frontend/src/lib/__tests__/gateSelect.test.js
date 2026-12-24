@@ -91,11 +91,12 @@ describe('selection', () => {
     expect(s).toEqual(expect.arrayContaining(['e2e/pulse.spec.js', 'e2e/orders.spec.js', 'e2e/strat.spec.js']));
     expect(s).not.toContain('e2e/about.spec.js'); // (public) is outside (algo)
   });
-  it('global css and config select every spec', () => {
+  it('global css and config select every spec only under graph-full (default: shared, no fan-out, #35)', () => {
     const all = [...specTexts.keys()].sort();
-    expect(run(['src/app.css']).specs).toEqual(all);
-    expect(run(['tailwind.config.js']).specs).toEqual(all);
-    expect(run(['src/routes/+layout.svelte']).specs).toEqual(all);
+    expect(run(['src/app.css'], false).specs).toEqual(all);
+    expect(run(['tailwind.config.js'], false).specs).toEqual(all);
+    expect(run(['src/routes/+layout.svelte'], false).specs).toEqual(all);
+    expect(run(['src/app.css']).specs).toEqual([]);
   });
   it('graph-full restores the full transitive set for root-layout-reaching files', () => {
     expect(run(['src/lib/stores.js'], false).specs).toEqual(expect.arrayContaining(['e2e/about.spec.js', 'e2e/pulse.spec.js']));
@@ -142,7 +143,7 @@ describe('shared-chrome rule', () => {
   it('root-layout-reaching file selects only direct-import routes (none here) + notes it', () => {
     const r = run(['src/lib/stores.js']);
     expect(r.specs).toEqual([]);
-    expect(r.notes.join()).toMatch(/shared-chrome/);
+    expect(r.notes.join()).toMatch(/shared module/);
   });
   it('a direct route importer is still selected, with the reason line', () => {
     const t = { ...tree, 'src/lib/Chrome.svelte': '', 'src/lib/Shell.svelte': `<script>import C from './Chrome.svelte';</script>`, 'src/routes/(algo)/pulse/+page.svelte': `<script>import C from '$lib/Chrome.svelte';</script>` };
@@ -154,12 +155,44 @@ describe('shared-chrome rule', () => {
     const full = selectByGraph({ changed: ['src/lib/Chrome.svelte'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()], sharedChrome: false }).sel;
     expect(full.size).toBeGreaterThan(sel.size);
   });
-  it('strict paths keep the full transitive selection; global css unchanged', () => {
+  it('strict paths keep the full transitive selection', () => {
     const t = { ...tree, 'src/lib/NavStrip.svelte': '', 'src/lib/Shell.svelte': `<script>import C from './NavStrip.svelte';</script>` };
     const g = buildGraph(new Map(Object.entries(t)));
     const info = analyzeSpecs(specTexts, fixtureTexts, g.fileSet);
     const { sel } = selectByGraph({ changed: ['src/lib/NavStrip.svelte'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()] });
     expect(sel.size).toBeGreaterThan(4);
-    expect(run(['src/app.css']).specs).toHaveLength(specTexts.size);
+    expect(run(['src/app.css'], false).specs).toHaveLength(specTexts.size); // graph-full restores the fan-out
+  });
+});
+
+describe('shared files never fan out (#35, Scoped test policy rule 2)', () => {
+  it('app.css, root layout and configs select no spec by themselves and are reported as shared', () => {
+    for (const f of ['src/app.css', 'src/routes/+layout.svelte', 'tailwind.config.js']) {
+      const r = run([f]);
+      expect(r.specs, f).toEqual([]);
+      expect(r.notes.join(), f).toMatch(/shared global file/);
+    }
+  });
+  it('named shared modules (stores.js, ws.js, CardHeader, CardControls) run direct importers only', () => {
+    const t = { ...tree, 'src/lib/ws.js': '', 'src/lib/CardHeader.svelte': '', 'src/lib/Grid.svelte': `<script>import H from './CardHeader.svelte'; import './ws.js';</script>` };
+    const g = buildGraph(new Map(Object.entries(t)));
+    const spT = new Map([...specTexts, ['e2e/card_header_src.spec.js', `import { readFileSync } from 'fs'; readFileSync('src/lib/CardHeader.svelte');`]]);
+    const info = analyzeSpecs(spT, fixtureTexts, g.fileSet);
+    for (const f of ['src/lib/ws.js', 'src/lib/CardHeader.svelte', 'src/lib/stores.js']) {
+      const out = selectByGraph({ changed: [f], graph: g, specTexts: spT, specInfo: info, allSpecs: [...spT.keys()] });
+      expect(out.shared, f).toEqual([f]);
+      expect(out.sel.has('e2e/pulse.spec.js'), f).toBe(false); // the page that imports Grid is NOT pulled in
+    }
+    const direct = selectByGraph({ changed: ['src/lib/CardHeader.svelte'], graph: g, specTexts: spT, specInfo: info, allSpecs: [...spT.keys()] });
+    expect([...direct.sel.keys()]).toEqual(['e2e/card_header_src.spec.js']); // a spec reading the file is still selected
+  });
+  it('a touched page next to a shared file is still selected; strict-domain shared paths keep full reach', () => {
+    const r = run(['src/app.css', 'src/lib/Leaf.svelte']);
+    expect(r.specs).toEqual(['e2e/strat.spec.js']);
+    const t = { ...tree, 'src/lib/order_stores.js': '', 'src/lib/Grid.svelte': `<script>import './order_stores.js';</script>` };
+    const g = buildGraph(new Map(Object.entries(t)));
+    const info = analyzeSpecs(specTexts, fixtureTexts, g.fileSet);
+    const out = selectByGraph({ changed: ['src/lib/order_stores.js'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()] });
+    expect(out.sel.has('e2e/pulse.spec.js')).toBe(true);
   });
 });

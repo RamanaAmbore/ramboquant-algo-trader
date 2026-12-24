@@ -144,8 +144,10 @@ if (!reclass && !ONLY && !srcChanged.length && !specChanged.length) {
 }
 console.log(ONLY ? `e2e-affected: --only ${specs.length} spec(s) (${strict.size} strict), base ${base.slice(0, 10)}` : `e2e-affected: ${affected.size} affected spec(s) [select=${SELECT}] + ${smoke.length} smoke (${strict.size} strict), base ${base.slice(0, 10)}`);
 for (const spec of specs) console.log(`  select ${spec}: ${reasonLines(spec).slice(0, 2).join(' | ')}`);
-if (!reclass && !ONLY && srcChanged.length && !affected.size) {
-  console.error('e2e-affected: WARNING changed frontend source has NO spec mentioning it:\n  ' + srcChanged.join('\n  '));
+const sharedSkipped = new Set((graphRes.shared || []).map((f) => `frontend/${f}`)); // shared files never need their own spec (#35)
+const specless = srcChanged.filter((f) => !sharedSkipped.has(f));
+if (!reclass && !ONLY && specless.length && !affected.size) {
+  console.error('e2e-affected: WARNING changed frontend source has NO spec mentioning it:\n  ' + specless.join('\n  '));
   if (process.env.E2E_REQUIRE_SPEC_PER_FILE !== '0') {
     record({ frontend_tree: treeHash, head, base, status: 'fail', reason: 'no-spec-for-changed-source', new_failures: [], preexisting_failures: [], flaky_recovered: [], ts: new Date().toISOString() });
     process.exit(3);

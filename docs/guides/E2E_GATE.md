@@ -57,8 +57,18 @@ A non-global file that reaches the ROOT layout transitively (InfoHint, authorPro
 select nearly every spec. In that case only these are selected: the smoke list, specs visiting routes that import the
 file DIRECTLY (not via the root layout), specs that read/import it, new/changed specs. Reason lines carry
 `shared-chrome: reaches root layout, nightly covers rest`; the nightly full run covers the remainder. Strict-domain paths
-(order|pnl|nav|position|chase|margin) keep the full transitive selection. Global files stay global-all.
+(order|pnl|nav|position|chase|margin) keep the full transitive selection.
 `E2E_SELECT=graph-full` restores the full transitive selection.
+
+### Shared files never fan out (#35, Scoped test policy rule 2)
+Global files (`app.css`, `app.html`, root `+layout`, tailwind/vite/svelte/postcss config) and the named shared modules
+(`stores.js`, `ws.js`, `CardHeader.svelte`, `CardControls.svelte`; `SHARED_RE` in `gate-select.mjs`) no longer select
+every spec / every importing page. They select only specs that import or read the file directly; the gate then runs the
+smoke (essential) list plus the specs of the pages touched elsewhere in the same change set, and the nightly run covers
+the rest. They need no spec of their own (the no-spec-for-changed-source guard ignores them). Strict-domain paths keep
+full reach. `--list` prints a `shared ...` note per such file; `E2E_SELECT=graph-full` restores the old fan-out. A
+backend-only change set records `not-needed` and `tools/hooks/pre-push` skips the browser gate unless `frontend/src|e2e`
+changed. Tests: `frontend/src/lib/__tests__/gateSelect.test.js`.
 
 ## Strict specs and base verdicts; `--reclassify`
 Strict specs (order|pnl|nav|position|chase|margin) are now also measured at the base commit. Policy is unchanged:

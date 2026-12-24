@@ -16,6 +16,11 @@ import path from 'node:path';
 const EXTS = ['.js', '.ts', '.svelte', '.svelte.js', '.svelte.ts', '.css', '.json', '.mjs'];
 const NODE_RE = /\.(svelte|js|ts|mjs|css)$/;
 export const GLOBAL_RE = /^(src\/app\.(css|html)|src\/routes\/\+layout(@[^.]*)?\.(svelte|js|ts)|(tailwind|vite|svelte|postcss)\.config\.(js|cjs|mjs|ts))$/;
+// Shared surfaces (Scoped test policy rule 2, #35): a change to one of these never fans out to every page.
+// The gate runs the essential (smoke) list plus the specs of the pages touched elsewhere in the same change
+// set, plus any spec that imports/reads the file directly; the nightly full run covers the rest.
+// GLOBAL_RE files (app.css, root layout, configs) are shared by definition; this adds the named shared modules.
+export const SHARED_RE = /(^|\/)(stores\.js|ws\.js|CardHeader\.svelte|CardControls\.svelte)$/;
 export const STRICT_PATH_RE = /order|pnl|nav|position|chase|margin/i;
 const ENTRY_RE = /^src\/routes\/(.*\/)?\+(page|layout|error)(@[^./]*)?(\.server)?\.(svelte|js|ts)$/;
 
@@ -211,15 +216,22 @@ export function selectByGraph({ changed, graph, specTexts, specInfo, allSpecs, s
     for (const [s, t] of specTexts) if (t.includes(needleOf(f))) add(sel, s, `fallback(${why}): mentions ${needleOf(f)}`, f, 'fallback');
   };
   const unknownSpecs = [...specInfo].filter(([, i]) => !specHasKnownRoute(i, graph)).map(([s]) => s);
+  const shared = [];
   for (const f of changed) {
     if (GLOBAL_RE.test(f)) {
-      for (const s of allSpecs) add(sel, s, `global file ${f}`, f, 'global');
+      if (sharedChrome && !STRICT_PATH_RE.test(f)) { // shared file: no fan-out (graph-full / E2E_SELECT=graph-full restores it)
+        shared.push(f); notes.push(`${f}: shared global file: essential list + touched pages only, nightly covers rest`);
+      } else for (const s of allSpecs) add(sel, s, `global file ${f}`, f, 'global');
       continue;
     }
     // static source-check specs: read / import the file directly
     for (const [s, i] of specInfo) {
       if (i.directSrc.has(f)) add(sel, s, `imports ${baseOf(f)}`, f, 'direct');
       else if (mentionsDirectly(specTexts.get(s), i.readsSource, f)) add(sel, s, `reads ${baseOf(f)}`, f, 'direct');
+    }
+    if (sharedChrome && SHARED_RE.test(f) && !STRICT_PATH_RE.test(f)) {
+      shared.push(f); notes.push(`${f}: shared module: direct importers only, essential list + touched pages, nightly covers rest`);
+      continue;
     }
     const entries = routeEntriesReaching(f, graph);
     if (entries === null) { textFallback(f, 'not in import graph'); continue; }
@@ -244,7 +256,7 @@ export function selectByGraph({ changed, graph, specTexts, specInfo, allSpecs, s
     // specs whose routes cannot be determined: text match for that spec only
     for (const s of unknownSpecs) if (specTexts.get(s).includes(needleOf(f))) add(sel, s, `fallback(spec routes unknown): mentions ${needleOf(f)}`, f, 'fallback');
   }
-  return { sel, notes };
+  return { sel, notes, shared };
 }
 
 let _routesCache = new WeakMap();
