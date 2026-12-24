@@ -297,23 +297,12 @@ def _live_chase_config(aggressiveness: str, intent: str | None = None,
     byte-identical to before the extraction, including the
     unknown-aggressiveness→"low" fallback and the `cfg.level` stamp.
     """
-    from backend.api.algo.chase import ChaseConfig
-    from backend.api.algo.chase_tiers import resolve_chase_tier
-    level, tier = resolve_chase_tier(aggressiveness)
-    cfg = ChaseConfig(interval_seconds=tier["interval_seconds"],
-                      aggression_step=tier["aggression_step"],
-                      max_attempts=tier["max_attempts"])
+    from backend.api.algo.chase_tiers import build_chase_config
+    cfg = build_chase_config(aggressiveness, stamp_level=True)   # #43: settings-scaled tier numbers
     cfg.intent = intent
     cfg.product = product
     cfg.variety = variety
     cfg.validity = validity
-    # P1 fix (2026-10): stamp the NORMALISED L/M/H tag (one of the three
-    # branch-local `level` values above, never the raw `a`) onto the cfg
-    # itself so a hold recorded mid-chase
-    # (`chase.py:_ch_hold_on_repeated_rejection`) can persist which tier
-    # the order was ORIGINALLY placed with — see `ChaseConfig.level`'s
-    # own docstring.
-    cfg.level = level
     return cfg
 
 

@@ -569,11 +569,5 @@ def _chase_default_cfg() -> "ChaseConfig":
     Extracted from chase_order to keep that function's branch count low.
     Lazy-imports settings helpers to avoid circular imports at module load.
     """
-    from backend.shared.helpers.settings import get_float, get_int
-    return _c.ChaseConfig(
-        interval_seconds=get_int("algo.chase_interval_seconds", 20),
-        aggression_step=get_float("algo.aggression_step", 0.10),
-        max_attempts=get_int("algo.max_attempts", 20),
-        rejection_backoff_seconds=get_int(
-            "algo.chase_rejection_backoff_seconds", 0),
-    )
+    from backend.api.algo.chase_tiers import build_chase_config
+    return build_chase_config("med")   # #43: the one accessor (settings-scaled 'med')
