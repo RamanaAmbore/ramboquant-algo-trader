@@ -365,8 +365,7 @@ async def _upsert_records(records: dict[str, _IPRecord], target: date, geo_map: 
     stmt = stmt.on_conflict_do_update(
         index_elements=["ip", "seen_date"],
         set_={
-            # GAP-39: day total (whole-log parse), idempotent across reruns
-            "request_count": func.greatest(VisitorLog.request_count, stmt.excluded.request_count),
+            "request_count": func.greatest(VisitorLog.request_count, stmt.excluded.request_count),  # GAP-39 day total
             "last_seen_at":  func.greatest(VisitorLog.last_seen_at, stmt.excluded.last_seen_at),
             "first_seen_at": func.least(VisitorLog.first_seen_at, stmt.excluded.first_seen_at),
             "last_path":     func.coalesce(VisitorLog.last_path,  stmt.excluded.last_path),
