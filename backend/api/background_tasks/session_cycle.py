@@ -909,13 +909,13 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
     _supervised's tight-loop invariant is satisfied (park, don't return).
     """
     from backend.api.algo.expiry_freeze import session_date_of
-    # The trading decision is made on the SESSION date (08:00-to-08:00 IST,
-    # `session_date_of`), never the calendar date: a Mon 00:30 restart
-    # belongs to Sunday's session (not trading -> a live fetch would write
-    # a batch outranking Friday's EOD under MAX(captured_at)), and a Sat
-    # 00:30 restart belongs to Friday's (trading -> missed MCX EOD is
-    # recovered). Muhurat/override rows are honoured by the calendar check.
+    # Decide on the SESSION date (08:00-to-08:00 IST, `session_date_of`), never the
+    # calendar date: Mon 00:30 belongs to Sunday's session (no live fetch), Sat 00:30
+    # to Friday's (missed MCX EOD recovered). Muhurat/override rows are honoured.
     sess_date = session_date_of(now_ist)
+    from backend.api.background_tasks.startup_snapshot_guard import schedule_cold
+    if await schedule_cold():  # GAP-73: cold schedule would store mid-session prices as EOD
+        return
     nse_open = exchange_clock.is_exchange_open("NSE")
     mcx_open = exchange_clock.is_exchange_open("MCX")
     if not is_trading_day_today(sess_date):

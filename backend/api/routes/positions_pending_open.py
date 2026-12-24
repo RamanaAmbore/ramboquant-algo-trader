@@ -82,9 +82,8 @@ def _split_preopen_estimates(raw: pd.DataFrame, mask: "pd.Series", now=None) -> 
     default) and return *mask* minus them, i.e. the rows still to be pinned."""
     est = _preopen_estimate_mask(raw, mask, now)
     if est.any():
-        if 'price_estimated' not in raw.columns:
-            raw['price_estimated'] = False
-        raw.loc[est, 'price_estimated'] = True
+        from backend.api.helpers.price_estimate import mark_estimated_frame
+        mark_estimated_frame(raw, est)
     return mask & ~est
 
 
@@ -102,10 +101,9 @@ def _tag_expiry_frozen_estimates(rows: list, frozen_keys: set) -> list:
     exchange's final settlement price (never fetched) -> price_estimated."""
     if not frozen_keys:
         return rows
-    import msgspec as _msc
+    from backend.api.helpers.price_estimate import mark_estimated_row
     return [
-        _msc.structs.replace(r, price_estimated=True)
-        if (r.account, r.tradingsymbol) in frozen_keys else r
+        mark_estimated_row(r) if (r.account, r.tradingsymbol) in frozen_keys else r
         for r in rows
     ]
 

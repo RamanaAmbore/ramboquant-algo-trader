@@ -109,7 +109,6 @@ class HoldingsResponse(msgspec.Struct):
     # HH:MM" when any account in this list contributes to the sum.
     stale_accounts: list[str] = []
 
-
 # ---------------------------------------------------------------------------
 # Positions
 # ---------------------------------------------------------------------------

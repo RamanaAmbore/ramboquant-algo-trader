@@ -48,3 +48,18 @@ def test_tag_helper_noop_without_keys():
     from backend.api.routes.positions import _tag_expiry_frozen_estimates
     rows = [object()]
     assert _tag_expiry_frozen_estimates(rows, set()) is rows
+
+
+def test_ssot_helpers():
+    import pandas as pd
+    from backend.api.helpers.price_estimate import (
+        PRICE_ESTIMATED_FIELD, mark_estimated_frame, mark_estimated_row)
+    from backend.api.schemas import PositionRow
+    assert PRICE_ESTIMATED_FIELD == "price_estimated"
+    df = pd.DataFrame({"a": [1, 2]})
+    mark_estimated_frame(df, pd.Series([True, False]))
+    assert df[PRICE_ESTIMATED_FIELD].tolist() == [True, False]
+    r = PositionRow(account="A", tradingsymbol="X", exchange="NSE", product="CNC",
+                    quantity=1, average_price=1.0, pnl=0.0)
+    assert mark_estimated_row(r, {"last_price": 2.0}).price_estimated is True
+    assert mark_estimated_row(object()) is not None
