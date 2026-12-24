@@ -197,10 +197,8 @@ class TestBackupNeverLogsSecrets:
 
     def test_http_error_body_not_logged(self, backup_on, monkeypatch):
         _mock_backup_http(monkeypatch, lambda r: httpx.Response(401, text=f"bad key {SECRET}"))
-        fake_logger = MagicMock()
-        monkeypatch.setattr(genai_api, "logger", fake_logger)
-        from backend.shared.helpers import genai_backup_diag
-        monkeypatch.setattr(genai_backup_diag, "logger", fake_logger)  # outcome line moved there (#51)
+        monkeypatch.setattr(genai_api, "logger", fake_logger := MagicMock())
+        monkeypatch.setattr("backend.shared.helpers.genai_backup_diag.logger", fake_logger)  # #51
         _run_update()
         logged = " ".join(str(c) for c in fake_logger.method_calls)
         assert SECRET not in logged and "401" in logged
