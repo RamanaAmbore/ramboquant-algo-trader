@@ -163,6 +163,12 @@ test.describe('Payoff Max P&L follows the expiry offset (#53)', () => {
     const cardEv = parseMoney(await evCell.textContent());
     expect(cardEv).toBeGreaterThan(3500);
     expect(cardEv).toBeLessThan(5500);
+    // Breakevens on the card are the zero crossings of the SHIFTED curve: the mocked curve never
+    // drops below -3000, so +4000 realised leaves none (unshifted backend list: 19,600 / 20,400).
+    const beCell = page.locator('.kv-pair', { has: page.locator('.kv-k', { hasText: /^Breakevens/ }) }).locator('.kv-v').first();
+    await expect(beCell).toBeVisible({ timeout: 10_000 });
+    await expect(beCell).not.toContainText('19,600');
+    await expect(beCell).not.toContainText('20,400');
     await page.locator('[data-testid="pd-chip-capture"]').click();
     const lab = page.locator('[data-testid="pd-cap-label-50"]');
     await expect(lab).toHaveCount(1);

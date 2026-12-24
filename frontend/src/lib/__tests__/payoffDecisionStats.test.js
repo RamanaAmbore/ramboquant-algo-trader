@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow, shiftDecisionByOffset, decisionWithOffset,
+  expectedMove, sigmaBand, beDistance, fmtBeDist, captureLevels, fmtMaxPl, fmtPop, decisionRows, maxPlRow, shiftDecisionByOffset, decisionWithOffset, curveBreakevens,
 } from '$lib/payoff/payoffDecisionStats.js';
 
 const fmt = (n) => `₹${n}`;
@@ -158,12 +158,26 @@ describe('decisionWithOffset', () => {
   it('shifts and recomputes POP on the shifted curve', () => {
     const seen = [];
     const r = decisionWithOffset(base, 30, curve, 1, 73, 0.2, (c, S, T, sg) => { seen.push([c[0].expiry_value, T]); return 0.7; });
-    expect(r).toEqual({ maxProfit: 130, maxLoss: -20, pop: 0.7, ev: 40 });
+    expect(r).toEqual({ maxProfit: 130, maxLoss: -20, pop: 0.7, ev: 40, breakevens: [] });
     expect(seen[0][0]).toBe(10);
     expect(seen[0][1]).toBeCloseTo(0.2, 9);
   });
   it('keeps base pop when prereqs missing; base untouched at zero offset', () => {
     expect(decisionWithOffset(base, 30, curve, 0, 73, 0.2, () => 0.7).pop).toBe(0.4);
     expect(decisionWithOffset(base, 0, curve, 1, 73, 0.2, () => 0.7)).toBe(base);
+  });
+  it('recomputes breakevens from the shifted curve (zero crossings), not offset-translated x values', () => {
+    const c = [{ spot: 100, expiry_value: -80 }, { spot: 200, expiry_value: 120 }, { spot: 300, expiry_value: -40 }];
+    const r = decisionWithOffset({ ...base, breakevens: [140, 270] }, 20, c, 0, 0, 0, () => 0.7);
+    // shifted: -60, 140, -20 -> crossings at 100+100*60/200=130 and 200+100*140/160=287.5
+    expect(r.breakevens[0]).toBeCloseTo(130, 6);
+    expect(r.breakevens[1]).toBeCloseTo(287.5, 6);
+  });
+});
+
+describe('curveBreakevens', () => {
+  it('linear zero crossings of expiry_value + offset', () => {
+    expect(curveBreakevens([{ spot: 1, expiry_value: -10 }, { spot: 3, expiry_value: 10 }], 0)).toEqual([2]);
+    expect(curveBreakevens([{ spot: 1, expiry_value: 5 }], 0)).toEqual([]);
   });
 });

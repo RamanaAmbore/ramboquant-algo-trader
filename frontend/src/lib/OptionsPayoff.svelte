@@ -294,20 +294,7 @@
     const expiryOff = expiryPnlOffset || 0;
     if (!todayOff && !expiryOff) return null;
     if (!adjustedPayoff || adjustedPayoff.length < 2) return null;
-    /** @type {number[]} */
-    const bes = [];
-    for (let i = 1; i < adjustedPayoff.length; i++) {
-      const a = adjustedPayoff[i - 1];
-      const b = adjustedPayoff[i];
-      if ((a.expiry_value <= 0 && b.expiry_value >= 0)
-       || (a.expiry_value >= 0 && b.expiry_value <= 0)) {
-        const dy = b.expiry_value - a.expiry_value;
-        if (dy === 0) continue;
-        const t = -a.expiry_value / dy;
-        bes.push(a.spot + t * (b.spot - a.spot));
-      }
-    }
-    return bes;
+    return curveBreakevens(adjustedPayoff, 0);
   });
 
   // Linearly interpolated curve value at the EXACT current spot (C4 fix)
@@ -769,6 +756,7 @@
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import { curveBreakevens } from '$lib/payoff/payoffDecisionStats.js';
   import {
     defaultDteSliderValue, dteSliderMax, hasDteSliderRange,
     resolveAsOfDaysForChange, resolveSliderDisplayValue,

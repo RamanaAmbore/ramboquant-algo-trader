@@ -3952,7 +3952,7 @@
   const _offsetDecision = $derived(decisionWithOffset({
     maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _mergedPopRaw, ev: _mergedEvRaw,
   }, _expiryPnlOffset, _mergedPayoff, Number(strategy?.spot || 0), Number(strategy?.days_to_expiry || 0), Number(strategy?.iv_proxy || 0), _multilegPopOnCurve));
-  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetDecision.maxProfit, max_loss: _offsetDecision.maxLoss } : _mergedRiskRaw);
+  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetDecision.maxProfit, max_loss: _offsetDecision.maxLoss, breakevens: _offsetDecision.breakevens ?? _mergedRiskRaw.breakevens } : _mergedRiskRaw);
   const _mergedEv = $derived(_offsetDecision.ev);
   const _mergedPop = $derived(_offsetDecision.pop);
   /** EV-as-pct-of-cost when eq legs are layered. Back-derives the

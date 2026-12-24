@@ -41,11 +41,38 @@ export function decisionWithOffset(base, offset, curve, S, dte, sigma, popFn) {
   const off = fin(offset);
   if (!off) return base;
   const shifted = shiftDecisionByOffset(base, off);
-  if (S > 0 && dte > 0 && sigma > 0 && Array.isArray(curve) && curve.length > 1) {
+  const ok = Array.isArray(curve) && curve.length > 1;
+  // Breakevens are the zero crossings of the shifted curve (same fn the chart uses).
+  const out = ok ? { ...shifted, breakevens: curveBreakevens(curve, off) } : shifted;
+  if (S > 0 && dte > 0 && sigma > 0 && ok) {
     const pop = popFn(curve.map((p) => ({ ...p, expiry_value: p.expiry_value + off })), S, dte / 365, sigma);
-    if (fin(pop) != null) return { ...shifted, pop };
+    if (fin(pop) != null) return { ...out, pop };
   }
-  return shifted;
+  return out;
+}
+
+/**
+ * Zero crossings of `expiry_value + offset` along the curve (linear
+ * interpolation). SSOT for the chart's breakeven markers and the Risk & EV
+ * card (#53): the offset moves the curve vertically, so breakevens are
+ * recomputed, never translated.
+ * @param {{spot:number, expiry_value:number}[]} curve @param {number} [offset]
+ * @returns {number[]}
+ */
+export function curveBreakevens(curve, offset = 0) {
+  /** @type {number[]} */
+  const bes = [];
+  if (!Array.isArray(curve)) return bes;
+  for (let i = 1; i < curve.length; i++) {
+    const a = curve[i - 1], b = curve[i];
+    const ay = a.expiry_value + offset, by = b.expiry_value + offset;
+    if ((ay <= 0 && by >= 0) || (ay >= 0 && by <= 0)) {
+      const dy = by - ay;
+      if (dy === 0) continue;
+      bes.push(a.spot + (-ay / dy) * (b.spot - a.spot));
+    }
+  }
+  return bes;
 }
 
 /** Capture fractions: 90% mirrors the auto-close agent's "90% of premium captured" rule. */
