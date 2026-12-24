@@ -94,17 +94,23 @@ def test_builder_has_no_portfolio_parameter_and_real_config_is_clean():
 @pytest.mark.asyncio
 async def test_outlook_refresh_passes_portfolio_free_backup_context():
     from unittest.mock import AsyncMock, MagicMock
-    from backend.api.background_tasks import market_content as mc
+    import sys
+    from backend.api.background_tasks import market_content as _mc
+    mc = sys.modules[_mc._perform_outlook_refresh_once.__module__]  # robust to module reloads in other tests
     seen = {}
 
     def _gen(market_content, headlines, backup_context=None):
         seen["ctx"] = backup_context
         return None
 
+    async def _inline(fn, *a, **k):  # avoid the shared executor (shut down by other tests)
+        return fn(*a, **k)
+
     news = MagicMock(items=[MagicMock(title="Rupee steady")])
-    with patch.object(mc, "_todays_market_report_content", new=AsyncMock(return_value="m")), \
+    with patch.object(mc, "_run", _inline), \
+         patch.object(mc, "_todays_market_report_content", new=AsyncMock(return_value="m")), \
          patch("backend.api.routes.news._build_news_response_from_db", new=AsyncMock(return_value=news)), \
          patch.object(mc, "_market_backup_context", new=AsyncMock(return_value="- NIFTY 50: 1")), \
          patch.object(genai_api, "get_market_outlook", side_effect=_gen):
-        assert await mc._perform_outlook_refresh_once() is False
+        assert await _mc._perform_outlook_refresh_once() is False
     assert seen["ctx"] == "- NIFTY 50: 1"

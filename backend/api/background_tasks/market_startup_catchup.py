@@ -14,8 +14,6 @@ retried). `spawn_startup_catchup` runs ONE attempt per process start:
   (>= 08:00 IST or quota blocked; never before 05:30), and the alert is
   already marker-deduped to once per IST day.
 """
-import asyncio
-
 from backend.api.background_tasks._common import logger
 from backend.shared.helpers.date_time_utils import timestamp_indian
 
@@ -78,4 +76,5 @@ def spawn_startup_catchup() -> None:
         except Exception as e:
             logger.error(f"[DAILY-CONTENT] startup catch-up crashed: {e}")
 
-    mc._DAILY_CONTENT_TASK = asyncio.create_task(_guarded())
+    from backend.shared.helpers.tasks import spawn_retained
+    mc._DAILY_CONTENT_TASK = spawn_retained(_guarded(), name="market-startup-catchup")
