@@ -114,6 +114,8 @@ _V2_LAST_RESET_DATE = None
 # status naturally elapses post-restart. Set True on the FIRST attempt
 # (success or failure) so a DB hiccup never retries every tick.
 _V2_LATCH_HYDRATED = False
+_V2_HYDRATE_FAILS = 0   # GAP-38: failed hydration attempts; retried each cycle up to _V2_HYDRATE_MAX_TRIES
+_V2_HYDRATE_MAX_TRIES = 5
 
 
 def _maybe_reset_v2_state(today, *, live: bool = True):
@@ -302,29 +304,20 @@ async def _v2_hydrate_latch() -> None:
     everything the latch needs, per-row — is the lower-duplication
     choice. Runs once per process; guarded so a DB hiccup never retries
     every tick (worst case: this process starts cold, same as before
-    this fix existed)."""
-    global _V2_LATCH_HYDRATED
+    this fix existed). GAP-38: a failed attempt is retried on the next cycle
+    (up to `_V2_HYDRATE_MAX_TRIES`), so a DB hiccup no longer leaves the latch
+    cold for the whole process."""
+    global _V2_LATCH_HYDRATED, _V2_HYDRATE_FAILS, _V2_LAST_RESET_DATE
     if _V2_LATCH_HYDRATED:
         return
-    _V2_LATCH_HYDRATED = True
-    global _V2_LAST_RESET_DATE
     try:
         from backend.api.models import AgentEvent
         from backend.shared.helpers.date_time_utils import timestamp_indian
         _now_ist = timestamp_indian()
         today = _now_ist.date()
-        # 2026-09-28 audit fix — this query had no date bound at all, so
-        # every process restart did an unbounded scan of the ENTIRE
-        # agent_events history (filtered only by event_type/sim_mode),
-        # just to have _hydrate_latch_from_rows discard everything but
-        # today's rows in Python. Behaviorally correct (that Python-side
-        # filter already prevents stale prior-day entries from surviving
-        # into the latch) but wasteful and unbounded-growing as the table
-        # accumulates months of history. Adding the SQL-level >= bound
-        # lets Postgres seek the indexed timestamp column directly
-        # instead of fetching and discarding irrelevant rows; the Python
-        # filter stays as the authoritative correctness backstop (it also
-        # excludes replay_mode rows, which this SQL bound can't).
+        # 2026-09-28: SQL-level date bound (was an unbounded scan of all
+        # agent_events); the Python filter in _hydrate_latch_from_rows stays
+        # the correctness backstop (it also excludes replay_mode rows).
         _ist_midnight = _now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
         async with async_session() as session:
             result = await session.execute(
@@ -352,9 +345,13 @@ async def _v2_hydrate_latch() -> None:
         # normal _maybe_reset_v2_state day-boundary check still fires
         # tomorrow off this same tracker.
         _V2_LAST_RESET_DATE = today
+        _V2_LATCH_HYDRATED = True
         logger.info(f"Agent engine: v2 latch hydrated from agent_events — {len(_V2_LATCH)} keys")
     except Exception as e:
-        logger.warning(f"Agent engine: v2 latch hydration failed (starting cold): {e}")
+        _V2_HYDRATE_FAILS += 1
+        _V2_LATCH_HYDRATED = _V2_HYDRATE_FAILS >= _V2_HYDRATE_MAX_TRIES
+        logger.warning(f"Agent engine: v2 latch hydration failed (attempt {_V2_HYDRATE_FAILS}; "
+                       f"{'starting cold' if _V2_LATCH_HYDRATED else 'retrying next cycle'}): {e}")
 
 # P&L-history / theoretical-baseline helpers live in agent_engine_pnl_history
 from backend.api.algo.agent_engine_pnl_history import (  # noqa: F401
