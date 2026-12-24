@@ -254,18 +254,13 @@ async def _task_broker_issue_daily() -> None:
     """Daily aggregation of broker_connection_events into broker_issue_daily."""
     import json as _json
     from sqlalchemy import text as _text
+    from backend.api.helpers.broker_issue_query import AGGREGATE_SQL
 
     _IST = timedelta(hours=5, minutes=30)
 
     async def _aggregate(target_date) -> None:
         async with async_session() as session:
-            rows = (await session.execute(_text("""
-                SELECT broker_id, account, event_type, COUNT(*) AS cnt
-                FROM broker_connection_events
-                WHERE event_type IN ('auth_fail','fetch_fail','circuit_open','rotation_detected')
-                  AND event_ts::date = :target_date
-                GROUP BY broker_id, account, event_type
-            """), {"target_date": target_date})).fetchall()
+            rows = (await session.execute(_text(AGGREGATE_SQL), {"target_date": target_date})).fetchall()
             # pivot into {(broker_id, account): {event_type: count}}
             pivot: dict[tuple, dict] = {}
             for broker_id, account, event_type, cnt in rows:
@@ -309,6 +304,7 @@ async def _task_broker_issue_daily() -> None:
         await asyncio.sleep((target - now_ist).total_seconds())
         try:
             await _aggregate(today)
+            await _aggregate(today - timedelta(days=1))   # GAP-50: stragglers after the last fire
         except Exception as _nightly_err:
             logger.warning("[BROKER-DAILY] Nightly aggregation failed: %s", _nightly_err)
 

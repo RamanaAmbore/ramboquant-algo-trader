@@ -33,6 +33,7 @@ from collections import OrderedDict
 from datetime import date, datetime, timedelta, timezone
 from typing import TypedDict
 
+from backend.api.persistence.intraday_forming import drop_forming_bars
 from backend.api.persistence.store_base import PersistentStoreBase
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -108,7 +109,6 @@ class IntradayStore(PersistentStoreBase):
     _name     = "intraday_store"
     _max_keys = 500
     _lru      = True
-
 
     # ── Tier 1 freshness: 5-min TTL on today's bars ───────────────────────────
 
@@ -217,7 +217,7 @@ class IntradayStore(PersistentStoreBase):
             "exchange": exch,
             "date":     date_iso,
             "interval": interval,
-            "bars":     list(bars),
+            "bars":     drop_forming_bars(bars, interval),   # GAP-41
         }
         write_queue.enqueue_disk(payload)
         write_queue.enqueue_db(payload)
