@@ -11,7 +11,8 @@ macro reference values.
 """
 from __future__ import annotations
 
-from datetime import date
+import re
+from datetime import date, datetime, timedelta
 from typing import Any, Iterable, Optional
 
 DIGEST_FIRST_LINE = "Auto-generated snapshot — AI summary temporarily unavailable"
@@ -43,6 +44,58 @@ def _fmt_level(v: float) -> str:
 
 def _fmt_pct(v: float) -> str:
     return f"{v:+.2f}%"
+
+
+_AS_OF_RE = re.compile(r"as of (\d{4}-\d{2}-\d{2}) close")
+
+
+def _as_date(v: Any) -> Optional[date]:
+    if isinstance(v, datetime):
+        return v.date()
+    if isinstance(v, date):
+        return v
+    try:
+        return date.fromisoformat(str(v)[:10])
+    except ValueError:
+        return None
+
+
+def sessions_missed(as_of: date, today: date) -> int:
+    """Weekdays strictly between the figures' close date and today: each is a
+    session that closed with no figure in the digest (#49). Monday morning on
+    Friday's close is 0. Holidays are not modelled (a holiday counts once, a
+    harmless extra warning, never a missing one)."""
+    n, d = 0, as_of + timedelta(days=1)
+    while d < today:
+        n += d.weekday() < 5
+        d += timedelta(days=1)
+    return n
+
+
+def _oldest_index_as_of(indices: Optional[list[dict]]) -> Optional[date]:
+    ds = [d for d in (_as_date(i.get("as_of")) for i in (indices or []) if _index_line(i)) if d]
+    return min(ds) if ds else None
+
+
+def _stale_banner(indices: Optional[list[dict]], today: date) -> list[str]:
+    oldest = _oldest_index_as_of(indices)
+    if oldest is None or sessions_missed(oldest, today) <= 0:
+        return []
+    n = sessions_missed(oldest, today)
+    return [f"**STALE DATA: index figures below are from the {oldest.isoformat()} close, "
+            f"{n} session{'s' if n != 1 else ''} old. Current figures are unavailable.**", ""]
+
+
+def digest_figures_status(content: str, generated_by: Optional[str], today: date) -> Optional[tuple[str, int]]:
+    """('stale', age_days) when a stored DIGEST's index figures are at least one
+    session old at `today`, else None. Recomputed per request from the stored
+    text, so a digest keeps ageing after it was written."""
+    if generated_by != "digest":
+        return None
+    dates = [d for d in (_as_date(m) for m in _AS_OF_RE.findall(content or "")) if d]
+    if not dates or sessions_missed(min(dates), today) <= 0:
+        return None
+    return "stale", (today - min(dates)).days
 
 
 def _index_line(item: dict) -> Optional[str]:
@@ -132,6 +185,7 @@ def render_market_digest(
     omitted, so one missing source never fails the whole digest. The first
     line is always the unavailable-AI notice."""
     lines: list[str] = [DIGEST_FIRST_LINE, ""]
+    lines += _stale_banner(indices, today)
 
     idx = [ln for ln in (_index_line(i) for i in (indices or [])) if ln]
     if idx:

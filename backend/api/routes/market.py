@@ -17,6 +17,7 @@ from backend.api.auth_guard import admin_guard
 from backend.api.cache import get_or_fetch
 from backend.api.schemas import MarketOutlookResponse, MarketResponse
 from backend.shared.helpers import genai_api
+from backend.shared.helpers.market_digest import digest_figures_status
 from backend.shared.helpers.date_time_utils import (
     _segment_is_open,
     timestamp_display,
@@ -92,13 +93,10 @@ def _content_window_open(now) -> bool:
 
 
 def compute_market_status(resp: MarketResponse, now=None) -> MarketResponse:
-    """Return `resp` with `status`/`age_days` set from its `cycle_date` vs
-    today's IST date (`generated_by` is left as stored). Pure, never cached
-    (the 24h response cache would otherwise freeze the status). Mirrors
-    `compute_outlook_status`: "ok" = today's cycle, "pending" = before
-    08:00 IST and today's cycle may still run, "stale" = older than today's
-    cycle after the window. The unavailable placeholder counts as never
-    generated (age_days None)."""
+    """Set `status`/`age_days` from `cycle_date` vs today's IST date. Pure, never
+    cached. "ok" = today's cycle (but "stale" for a digest whose index figures
+    are a session or more old, #49), "pending" = before 08:00 IST, "stale" =
+    older than today's cycle. The unavailable placeholder = never generated."""
     from datetime import date as _date
 
     now = now or timestamp_indian()
@@ -115,7 +113,8 @@ def compute_market_status(resp: MarketResponse, now=None) -> MarketResponse:
             resp, status="pending" if window_open else "stale", age_days=None)
     behind = (today - last).days
     if behind <= 0:
-        return msgspec.structs.replace(resp, status="ok", age_days=0)
+        st, age = digest_figures_status(resp.content, resp.generated_by, today) or ("ok", 0)
+        return msgspec.structs.replace(resp, status=st, age_days=age)
     if behind - (1 if window_open else 0) <= 0:
         return msgspec.structs.replace(resp, status="pending", age_days=behind)
     return msgspec.structs.replace(resp, status="stale", age_days=behind)
