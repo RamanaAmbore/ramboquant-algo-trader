@@ -8,6 +8,7 @@
   import { onDestroy, onMount } from 'svelte';
   import { fetchChartPriceHistory } from '$lib/api';
   import { priceFmt } from '$lib/format';
+  import CardHeader from '$lib/CardHeader.svelte';
   import { visibleInterval, withGuard } from '$lib/stores';
   import LegLabel from '$lib/LegLabel.svelte';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
@@ -422,33 +423,36 @@
 </script>
 
 <div class="price-chart algo-chart-frame {_pulse.classOf('chart')}" style="--chart-h: {height}px">
-  <div class="chart-header">
-    <span class="chart-symbol">{symbol || '—'}</span>
-    {#if kind === 'underlying'}
-      <span class="chart-tag chart-tag-underlying">SPOT</span>
-    {:else if kind === 'derivative'}
-      <span class="chart-tag chart-tag-deriv">F&O</span>
-    {/if}
-    <span class="chart-mode chart-mode-{mode}">{mode?.toUpperCase()}</span>
-    {#if underlyingTicks.length}
-      <span class="chart-legend" title="Spot price of {underlying}, normalized to this chart's range">
-        <span class="legend-dash" aria-hidden="true"></span>
-        {underlying}
-      </span>
-    {/if}
-    {#if loading}
-      <span class="chart-status">loading…</span>
-    {:else if error}
-      <span class="chart-status chart-error" title={error}>error</span>
-    {:else}
-      <span class="chart-status">{ticks.length} ticks · {events.length} events</span>
-    {/if}
-    {#if isZoomed}
-      <button type="button" class="chart-reset"
-              title="Reset zoom — show the full tick history"
-              onclick={resetZoom}>reset</button>
-    {/if}
-  </div>
+  <CardHeader title={symbol || '—'} showControls={false} detectOverflow={false}>
+    {#snippet left()}
+      {#if kind === 'underlying'}
+        <span class="chart-tag chart-tag-underlying">SPOT</span>
+      {:else if kind === 'derivative'}
+        <span class="chart-tag chart-tag-deriv">F&O</span>
+      {/if}
+      <span class="chart-mode chart-mode-{mode}">{mode?.toUpperCase()}</span>
+      {#if underlyingTicks.length}
+        <span class="chart-legend" title="Spot price of {underlying}, normalized to this chart's range">
+          <span class="legend-dash" aria-hidden="true"></span>
+          {underlying}
+        </span>
+      {/if}
+    {/snippet}
+    {#snippet right()}
+      {#if loading}
+        <span class="chart-status">loading…</span>
+      {:else if error}
+        <span class="chart-status chart-error" title={error}>error</span>
+      {:else}
+        <span class="chart-status">{ticks.length} ticks · {events.length} events</span>
+      {/if}
+      {#if isZoomed}
+        <button type="button" class="chart-reset"
+                title="Reset zoom — show the full tick history"
+                onclick={resetZoom}>reset</button>
+      {/if}
+    {/snippet}
+  </CardHeader>
 
   {#if !loading && !ticks.length}
     <div class="chart-empty">
@@ -629,6 +633,10 @@
        rule's own `border` shorthand. */
     border-left: 3px solid var(--c-action);
     padding: 8px 12px 6px;
+    /* Symbol title via CardHeader's title prop: sky, as typed (symbols are not re-cased). */
+    --ch-title-color: var(--c-sky);
+    --ch-title-transform: none;
+    --ch-title-font-family: monospace;
     width: 100%;
     /* Cap chart width on desktop so the viewBox (720×height) doesn't
        get horizontally stretched by preserveAspectRatio="none" into a
@@ -637,18 +645,6 @@
        1920+ widths and matches the natural aspect of a 720-unit
        viewBox at ~180px tall. */
     max-width: 960px;
-  }
-  .chart-header {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    margin-bottom: 4px;
-    font-size: var(--fs-sm);
-  }
-  .chart-symbol {
-    font-family: monospace;
-    color: var(--c-sky);
-    font-weight: 700;
   }
   .chart-mode {
     font-family: monospace;
@@ -704,7 +700,6 @@
   }
   .chart-status {
     color: var(--algo-muted);
-    margin-left: auto;
     font-family: monospace;
   }
   .chart-error { color: var(--c-short); }

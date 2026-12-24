@@ -9,6 +9,8 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import EquityCurve from '$lib/EquityCurve.svelte';
   import MultiPriceChart from '$lib/MultiPriceChart.svelte';
+  import PriceChart from '$lib/PriceChart.svelte';
+  const _pcDemo = { ticks: [{ ts: '2026-12-24T09:15:00', ltp: 100 }, { ts: '2026-12-24T09:16:00', ltp: 101 }], events: [], kind: 'underlying' }; // stable ref: an inline literal re-fires PriceChart's data effect
   import Pill from '$lib/Pill.svelte';
   import Switch from '$lib/Switch.svelte';
   import Notice from '$lib/Notice.svelte';
@@ -88,6 +90,9 @@
     <div class="up-col" data-testid="chart-headers">
       <EquityCurve title="Equity demo" points={[[0, 0], [1, 120], [2, 80]]} height={90} />
       <MultiPriceChart title="Legs demo" height={90} series={[]} />
+      <div data-testid="price-chart-demo">
+        <PriceChart mode="sim" symbol="NIFTY 50" height={90} data={_pcDemo} />
+      </div>
     </div>
     <div class="up-row" data-testid="modal-triggers">
       {#each MODAL_SIZES as s (s)}
