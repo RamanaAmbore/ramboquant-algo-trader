@@ -30,4 +30,5 @@ def test_read_path_files_have_no_bare_time_calls():
 def test_session_reset_is_the_named_constant():
     assert mt.SESSION_RESET == time(8, 0)
     src = (ROOT / "api/routes/positions_model_pnl.py").read_text()
-    assert src.count("SESSION_RESET as _RESET") == 2
+    # one direct import plus the shared session_anchor helper (#39, DRV-06): no literal 08:00
+    assert src.count("SESSION_RESET as _RESET") + src.count("session_anchor") >= 2
