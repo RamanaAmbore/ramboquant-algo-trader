@@ -61,6 +61,7 @@ actually manifests on prod.
 
 from __future__ import annotations
 
+from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import math
 import os
@@ -1357,10 +1358,7 @@ def get_ticker():
         conn_service over UDS. Same external API; routes/quote.py
         etc. don't need to know which flavour they got.
     """
-    import os
-    if os.environ.get("RAMBOQ_USE_CONN_SERVICE", "").strip().lower() in (
-        "1", "true", "yes", "on",
-    ):
+    if conn_service_enabled():
         from backend.brokers.mmap_ticker import get_mmap_reader
         return get_mmap_reader()
     return _ticker

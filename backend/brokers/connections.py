@@ -1,3 +1,4 @@
+from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import contextlib
 import fcntl
@@ -2088,10 +2089,7 @@ class Connections(SingletonBase):
         from the /internal/accounts response so registry.get_broker
         can resolve broker_id without a per-call hop.
         """
-        import os
-        if os.environ.get("RAMBOQ_USE_CONN_SERVICE", "").strip().lower() in (
-            "1", "true", "yes", "on",
-        ):
+        if conn_service_enabled():
             self._rebuild_via_conn_service()
             return
 

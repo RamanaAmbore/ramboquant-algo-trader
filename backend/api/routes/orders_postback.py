@@ -19,6 +19,7 @@ of orders.py here while orders.py imports from this module.
 
 from __future__ import annotations
 
+from backend.shared.env_flags import conn_service_enabled
 import asyncio
 from datetime import datetime, timezone
 
@@ -987,10 +988,7 @@ async def _pb_verify_signature(
     candidate account produces a matching signature, ``False``
     otherwise. Never raises.
     """
-    import os as _os
-    _use_conn_svc = _os.environ.get(
-        "RAMBOQ_USE_CONN_SERVICE", "",
-    ).strip().lower() in ("1", "true", "yes", "on")
+    _use_conn_svc = conn_service_enabled()
 
     if _use_conn_svc:
         return _pb_verify_via_conn_svc(order_id, order_timestamp, checksum, account)

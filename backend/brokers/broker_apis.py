@@ -1,3 +1,4 @@
+from backend.shared.env_flags import conn_service_enabled
 import json as _json
 import os
 import random
@@ -103,9 +104,7 @@ from backend.brokers.broker_enrich import (  # noqa: F401  re-export
 # invocation, ~5/sec under polling). Module constant gives the same
 # semantics at zero cost. The flag never changes at runtime within a
 # process; service restart is the only way to flip it.
-_USE_CONN_SERVICE: bool = os.environ.get(
-    "RAMBOQ_USE_CONN_SERVICE", "",
-).strip().lower() in ("1", "true", "yes", "on")
+_USE_CONN_SERVICE: bool = conn_service_enabled()
 
 
 def _use_conn_service() -> bool:

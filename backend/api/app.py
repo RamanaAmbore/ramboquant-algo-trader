@@ -9,6 +9,7 @@ Background refresh (holdings/positions/funds, market warm, alerts, open/close
 summaries) runs as asyncio tasks within this same process — no Redis, no ARQ.
 """
 
+from backend.shared.env_flags import conn_service_enabled
 import mimetypes
 from pathlib import Path
 
@@ -377,7 +378,6 @@ async def _start_kite_ticker() -> None:
         `background._ticker_calendar_verdict()`'s own docstring.
     """
     try:
-        import os as _os
         from backend.brokers.kite_ticker import get_ticker
         from backend.shared.helpers.utils import is_engine_idle
 
@@ -418,18 +418,14 @@ async def _start_kite_ticker() -> None:
         # watchdog runs real checks in the interim) without blocking it.
         _cal_seed_sentinel = _cal_now.time() >= _mt.SESSION_RESET
 
-        if _os.environ.get("RAMBOQ_USE_CONN_SERVICE", "").strip().lower() in (
-            "1", "true", "yes", "on",
-        ):
+        if conn_service_enabled():
             _start_mmap_reader()
             _ticker_calendar_mark(_cal_today, connected=True, idle=False,
                                    reason="connected (mmap reader)",
                                    seed_restart_sentinel=_cal_seed_sentinel)
             return
 
-        _use_conn_svc = _os.environ.get(
-            "RAMBOQ_USE_CONN_SERVICE", "",
-        ).strip().lower() in ("1", "true", "yes", "on")
+        _use_conn_svc = conn_service_enabled()
 
         if _use_conn_svc:
             api_key, access_token, _ticker_account = _resolve_creds_conn_service()

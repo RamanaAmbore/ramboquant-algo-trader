@@ -2,6 +2,7 @@
 
 See backend/api/background.py for the facade that re-exports every name."""
 
+from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import time as _time
 from backend.api.cache import peek as _cache_peek_chain
@@ -477,8 +478,7 @@ async def _task_holiday_refresh() -> None:
         # Best-effort proactive token refresh — all broker types.
         # @retry_kite_conn auto-recovers on every subsequent API call if this
         # fails; do NOT raise so a login hiccup doesn't abort the loop.
-        import os as _os
-        if not _os.environ.get("RAMBOQ_USE_CONN_SERVICE"):
+        if not conn_service_enabled():
             from backend.brokers.connections import (
                 Connections, KiteConnection, DhanConnection, GrowwConnection,
             )

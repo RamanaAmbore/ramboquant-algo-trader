@@ -9,6 +9,7 @@ import line and nothing else.
 See `backend/conn_service/README.md` for the architecture.
 """
 
+from backend.shared.env_flags import conn_service_enabled
 import os
 
 from backend.brokers.client.api import (  # noqa: F401
@@ -24,9 +25,7 @@ from backend.brokers.client.api import (  # noqa: F401
 # process, and is_cutover_on() is called per-account in tight loops
 # (registry.get_broker, _loaded_accounts). Avoids the os.environ +
 # .strip + .lower + tuple-in on every call.
-_CUTOVER_ON: bool = os.environ.get(
-    "RAMBOQ_USE_CONN_SERVICE", "",
-).strip().lower() in ("1", "true", "yes", "on")
+_CUTOVER_ON: bool = conn_service_enabled()
 
 
 def is_cutover_on() -> bool:

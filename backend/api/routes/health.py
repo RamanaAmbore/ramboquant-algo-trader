@@ -8,6 +8,7 @@ GET /api/admin/health — single round-trip snapshot of the platform state:
 Admin-only. No demo access.
 """
 
+from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import subprocess
 import time as _time
@@ -169,10 +170,7 @@ def _hlth_account_status(row, loaded_accounts: set) -> str:
 
 def _hlth_merge_conn_svc_accounts(loaded_accounts: set) -> None:
     """Merge conn_service loaded accounts into *loaded_accounts* in-place."""
-    import os as _os
-    if _os.environ.get("RAMBOQ_USE_CONN_SERVICE", "").strip().lower() not in (
-        "1", "true", "yes", "on",
-    ):
+    if not conn_service_enabled():
         return
     try:
         from backend.brokers.client.remote_broker import list_remote_accounts
