@@ -327,7 +327,7 @@ export function recomputeDayChange(ltp, close) {
  * @param {Record<string, any> | null | undefined} prev - current stored snapshot, or null/undefined for a brand-new symbol
  * @param {Record<string, any> | null | undefined} fields - fields to merge; null/undefined values are skipped
  * @param {{ ltp_ts?: number, snapshot_ts?: number, closeSource?: string } | null | undefined} ts
- * @param {{ now: number, boundaryMs?: number }} ctx
+ * @param {{ now: number, boundaryMs?: number, exchangeOpen?: boolean }} ctx
  * @returns {{ next: Record<string, any>, changed: boolean }}
  */
 export function computeSymbolMerge(prev, fields, ts, ctx) {

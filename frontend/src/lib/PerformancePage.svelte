@@ -2698,7 +2698,6 @@
      openActivityModal() so PerformancePage doesn't mount a second
      instance that races the layout's. -->
 
-
 </div><!-- /perf-root, /perf-dark -->
 
 <style>

@@ -23,7 +23,7 @@
   import { fetchNavHistory } from '$lib/api';
   import { marketAwareInterval } from '$lib/stores';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
-  import { fmtPctFraction } from '$lib/format';
+  import { fmtPctFraction, fmtChipInr } from '$lib/format';
   import { withEstMark, estTip, navSessionEstimated } from '$lib/data/priceEstimate.js';
   import { tradingSessionDateIST } from '$lib/dateFormat.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
@@ -174,14 +174,6 @@
   // an estimated price (`NavRow.price_estimated`, GET /api/nav/). The live
   // firm-nav route does not carry the flag, so the history row is the source.
   const _chipEst = $derived(!!chipLatest && navSessionEstimated(history, tradingSessionDateIST()));
-
-  function _fmtChipInr(/** @type {number|null|undefined} */ v) {
-    if (v == null || !isFinite(v)) return '—';
-    if (Math.abs(v) >= 10000000) return `${(v/10000000).toFixed(2)}Cr`;
-    if (Math.abs(v) >= 100000)   return `${(v/100000).toFixed(2)}L`;
-    if (Math.abs(v) >= 1000)     return `${(v/1000).toFixed(1)}k`;
-    return `${Math.round(Number(v))}`;
-  }
 </script>
 
 <div class="nav-tab-wrap {_pulse.classOf('nav')}">
@@ -196,10 +188,10 @@
          class:nav-chip-pos={(chipDelta ?? 0) > 0}
          class:nav-chip-neg={(chipDelta ?? 0) < 0}
          title={chipStale
-           ? `NAV ${_fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date} — degraded (last-known-good)`
-           : estTip(_chipEst, `NAV ${_fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date}`)}>
+           ? `NAV ${fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date} — degraded (last-known-good)`
+           : estTip(_chipEst, `NAV ${fmtChipInr(chipLatest.nav)} as of ${chipLatest.as_of_date}`)}>
       <span class="nav-chip-lbl">NAV</span>
-      <span class="nav-chip-val">{withEstMark(_fmtChipInr(chipLatest.nav), _chipEst)}</span>
+      <span class="nav-chip-val">{withEstMark(fmtChipInr(chipLatest.nav), _chipEst)}</span>
       {#if chipDeltaPct != null}
         <span class="nav-chip-delta">
           {fmtPctFraction(chipDeltaPct, 2, true)}
@@ -249,7 +241,7 @@
         <line class="chart-grid-line" x1={_pad.l} y1={y} x2={_pad.l + innerW} y2={y} />
         <text class="chart-axis-label nav-yaxis-label" x={_pad.l - 8} y={y + 3} text-anchor="end"
               transform="rotate(-45 {_pad.l - 8} {y + 3})"
-              style="font-family: var(--font-numeric)">{_fmtChipInr(v)}</text>
+              style="font-family: var(--font-numeric)">{fmtChipInr(v)}</text>
       {/each}
       <path d={path} fill="none" stroke="var(--algo-amber)" stroke-width="2" class="data-path"/>
       <circle cx={xOf(history.length - 1)} cy={yOf(_navs[_navs.length - 1])}

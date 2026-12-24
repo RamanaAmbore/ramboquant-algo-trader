@@ -183,3 +183,12 @@ export function ltpDayClass(changePct) {
   if (changePct == null || !isFinite(changePct) || changePct === 0) return 'ltp-day-flat';
   return changePct > 0 ? 'ltp-day-pos' : 'ltp-day-neg';
 }
+
+/** Compact INR for the NAV chip overlay: Cr / L / k suffixes, "—" for a missing value. */
+export function fmtChipInr(/** @type {number|null|undefined} */ v) {
+  if (v == null || !isFinite(v)) return '—';
+  if (Math.abs(v) >= 10000000) return `${(v/10000000).toFixed(2)}Cr`;
+  if (Math.abs(v) >= 100000)   return `${(v/100000).toFixed(2)}L`;
+  if (Math.abs(v) >= 1000)     return `${(v/1000).toFixed(1)}k`;
+  return `${Math.round(Number(v))}`;
+}

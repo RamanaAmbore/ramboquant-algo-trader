@@ -322,3 +322,15 @@ describe('ltpDayClass', () => {
     expect(ltpDayClass(-50.0)).toBe('ltp-day-neg');
   });
 });
+
+describe('fmtChipInr (NAV chip compact INR)', () => {
+  it('formats Cr / L / k and the plain range, dash for missing', async () => {
+    const { fmtChipInr } = await import('$lib/format');
+    expect(fmtChipInr(25000000)).toBe('2.50Cr');
+    expect(fmtChipInr(150000)).toBe('1.50L');
+    expect(fmtChipInr(2500)).toBe('2.5k');
+    expect(fmtChipInr(950)).toBe('950');
+    expect(fmtChipInr(null)).toBe('—');
+    expect(fmtChipInr(NaN)).toBe('—');
+  });
+});

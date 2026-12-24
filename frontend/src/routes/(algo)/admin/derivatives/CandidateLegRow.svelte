@@ -636,9 +636,7 @@
   <span class="font-mono cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider">{c.account}</span>
   <!-- Cells follow header order (size, price, performance, time & risk): one cell per grid track. -->
   <span class="num tf-cell leg-ltp {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}" title={estTip(_estLtp)}>{ltp != null ? withEstMark(priceFmt(ltp), _estLtp) : '—'}</span>
-  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}" title={estTip(_estLtp)}>
-    {_chgPct != null ? withEstMark(pctFmt(_chgPct) + '%', _estLtp) : '—'}
-  </span>
+  <span class="num tf-cell cand-chg-sep {ltpDayClass(_chgPct)} {flash.classOf(`${_legFlashKey}:ltp`)}" title={estTip(_estLtp)}>{_chgPct != null ? withEstMark(pctFmt(_chgPct) + '%', _estLtp) : '—'}</span>
   {#if pendingQty > 0}
     <!-- ONE subgrid cell: both chips are children of a single span (two direct children would shift later cells). -->
     <span class="num cand-qty-split">
