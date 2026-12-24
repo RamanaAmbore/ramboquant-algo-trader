@@ -16,6 +16,7 @@ from backend.api.background_tasks.broker_fetch import (
     _rebuild_positions_summary,
 )
 from backend.api.background_tasks._common import _run, logger
+from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.api.helpers.post_market_markers import CLOSE_KEY, NAV_KEY, close_window, mark_done, marker_is
 from backend.shared.helpers import market_times as _mt
 
@@ -950,25 +951,10 @@ async def _strategy_snapshot_algo_pnl_fallback_by_id(
     unavailable) across ALL active strategies at once — same N+1
     consolidation as `_strategy_snapshot_notional_by_id`.
 
-    Defensive try/except (2026-10 audit finding, out of this fix's
-    scope to resolve fully): `AlgoOrder` has NO `pnl` column on the
-    current model (verified via introspection — `hasattr(AlgoOrder,
-    'pnl')` is False). The ORIGINAL per-strategy query this replaces
-    referenced the same nonexistent attribute and relied on each
-    strategy's own try/except in the caller's loop to swallow the
-    resulting AttributeError — silently skipping the INSERT entirely
-    for every strategy that hit this branch (open_lots_count == 0, or
-    the LTP mark-to-market returned None), for as long as this task has
-    run. Hoisting the query to ONE call before the per-strategy loop
-    (this fix's whole point) would otherwise turn that into a single
-    failure that aborts the ENTIRE snapshot cycle for every strategy —
-    a regression. Catching here degrades to the same "fallback
-    unavailable, treat as 0.0" outcome per strategy, but — unlike the
-    original — still lets the rest of the snapshot (realised_pnl,
-    open_lots_count, notional) get written instead of silently writing
-    nothing. The underlying gap (AlgoOrder has no live P&L field;
-    `routes/strategies.py` references the same nonexistent column) is a
-    separate, pre-existing defect flagged for its own fix.
+    Defensive try/except: `AlgoOrder` has NO `pnl` column on the current
+    model, so this degrades to {} (the caller treats a missing key as "no
+    fallback") instead of aborting the whole snapshot cycle. The underlying
+    gap is a separate, pre-existing defect.
     """
     from backend.api.models import AlgoOrder
     from sqlalchemy import select as _select, func as _func
@@ -991,26 +977,34 @@ async def _strategy_snapshot_algo_pnl_fallback_by_id(
         return {}
 
 
+async def _strategy_snapshot_existing_ids(s, strategy_ids: list[int], day: date) -> set[int]:
+    """Strategy ids that already hold a snapshot row for *day* (the restart marker)."""
+    if not strategy_ids:
+        return set()
+    from sqlalchemy import select as _select
+    from backend.api.models import StrategySnapshot as _SS
+    rows = await s.execute(_select(_SS.strategy_id).where(
+        _SS.as_of_date == day, _SS.strategy_id.in_(strategy_ids)))
+    return {r[0] for r in rows.all()}
+
+
 async def _run_strategy_snapshot_once(state: dict) -> None:
     """Write per-strategy snapshots at 15:45 IST if not already done today.
 
-    2026-10 audit fix: this was duplicated near-verbatim in
-    `_task_strategy_snapshot` (an unscheduled, dead standalone-loop
-    task superseded by `_task_post_market_cron` calling this function —
-    removed in the same fix). The per-strategy notional and
-    AlgoOrder.pnl-fallback SELECTs (2 extra DB round-trips × N active
-    strategies) are now each ONE grouped query evaluated before the
-    loop. `compute_strategy_pnl` / `compute_unrealised_marked_to_ltp`
-    stay per-strategy calls — they're shared with the single-strategy
-    detail view (`routes/strategies.py`) and the latter does a
-    ticker/broker LTP lookup that doesn't reduce to a single SQL
-    aggregate — so this is a partial, not full, N+1 elimination.
+    One grouped notional query and one grouped AlgoOrder.pnl-fallback query
+    run before the loop (2026-10 N+1 fix); compute_strategy_pnl and
+    compute_unrealised_marked_to_ltp stay per-strategy calls.
+
+    GAP-13 (#25): trading days only; the written (strategy_id, today) row IS
+    the restart marker, so a restart never rewrites a stored row; a strategy
+    with open lots and no usable mark (cold LTP, no fallback) is skipped and
+    retried next poll, never written as 0.0.
     """
     now   = timestamp_indian()
     today = now.date()
     if state.get("strategy_done") == today:
         return
-    if now.time() < _mt.nse_snapshot_time():
+    if now.time() < _mt.nse_snapshot_time() or not is_trading_day_today(today):
         return
     state["strategy_done"] = today
     try:
@@ -1034,7 +1028,10 @@ async def _run_strategy_snapshot_once(state: dict) -> None:
             _algo_pnl_fallback_by_id = await _strategy_snapshot_algo_pnl_fallback_by_id(
                 s, _strategy_ids, _open_states,
             )
+            _have_row = await _strategy_snapshot_existing_ids(s, _strategy_ids, today_ist)
             for strat in strategies:
+                if strat.id in _have_row:
+                    continue
                 try:
                     pnl = await compute_strategy_pnl(s, strat.id)
                     notional = _notional_by_id.get(strat.id, 0.0)
@@ -1042,8 +1039,11 @@ async def _run_strategy_snapshot_once(state: dict) -> None:
                         mtm = await compute_unrealised_marked_to_ltp(s, strat.id)
                         unrealised = (
                             mtm if mtm is not None
-                            else _algo_pnl_fallback_by_id.get(strat.id, 0.0)
+                            else _algo_pnl_fallback_by_id.get(strat.id)
                         )
+                        if unrealised is None:  # cold LTP, no fallback: retry later
+                            state.pop("strategy_done", None)
+                            continue
                     else:
                         unrealised = _algo_pnl_fallback_by_id.get(strat.id, 0.0)
                     stmt = pg_insert(StrategySnapshot).values(

@@ -140,8 +140,11 @@ class TestRunStrategySnapshotOnceConsolidation:
         session = AsyncMock()
         session.__aenter__ = AsyncMock(return_value=session)
         session.__aexit__ = AsyncMock(return_value=False)
+        existing_result = MagicMock()
+        existing_result.all.return_value = []  # no row yet today (GAP-13 marker query)
         session.execute = AsyncMock(side_effect=[
             strategies_result,  # SELECT Strategy
+            existing_result,    # SELECT existing StrategySnapshot ids
         ])
         session.commit = AsyncMock()
 
@@ -171,7 +174,9 @@ class TestRunStrategySnapshotOnceConsolidation:
             from datetime import datetime, time as dtime
             from zoneinfo import ZoneInfo
             fake_now = datetime(2026, 10, 2, 16, 0, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
-            with patch("backend.api.background.timestamp_indian", return_value=fake_now):
+            with patch("backend.api.background.timestamp_indian", return_value=fake_now), \
+                 patch("backend.api.background_tasks.post_market.is_trading_day_today",
+                       return_value=True):
                 await _run_strategy_snapshot_once(state)
 
         assert len(notional_calls) == 1, (
