@@ -926,7 +926,7 @@ def _replace_row_price(r, live_ltp: float, exchange_open: bool, snap_ltp: "float
     }
     if has_snapshot and price is not None:
         replace_kwargs["last_price"] = float(price)
-    if source == "snapshot_unsettled":
+    if source == "snapshot_unsettled" and hasattr(r, "price_estimated"):
         # GAP-18: no stored close yet, the price is the broker's last value
         # (a proxy for the exchange close) -> flag as an estimate.
         replace_kwargs["price_estimated"] = True

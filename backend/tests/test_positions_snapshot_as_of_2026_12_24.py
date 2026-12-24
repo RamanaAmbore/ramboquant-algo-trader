@@ -28,7 +28,7 @@ async def test_as_of_is_newest_captured_at_not_first_row():
     sess.execute = AsyncMock(return_value=res)
     with patch("backend.api.database.async_session", return_value=sess), patch(
         "backend.api.routes.positions._union_and_filter_expiry_frozen_rows",
-        AsyncMock(side_effect=lambda r, n: r),
+        AsyncMock(side_effect=lambda r, n, *a: r),
     ):
         from backend.api.routes.positions import _positions_snapshot
         resp = await _positions_snapshot()

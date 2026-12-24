@@ -34,6 +34,7 @@ def is_segment_preopen_estimate_window(exchange: str, now=None) -> bool:
     """
     try:
         from datetime import time as _dtime
+        from backend.shared.helpers.market_times import NSE_PREOPEN
         from backend.api.helpers.snapshot_gate import (
             is_segment_pending_open, _segment_today_open_time,
         )
@@ -45,7 +46,7 @@ def is_segment_preopen_estimate_window(exchange: str, now=None) -> bool:
         exch_upper = (exchange or "").upper()
         if segment_for_exchange(exch_upper) != "equity":
             return False
-        if now.time() < _dtime(9, 0):
+        if now.time() < NSE_PREOPEN:
             return False
         if not is_segment_pending_open(exch_upper, now):
             return False

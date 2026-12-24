@@ -622,7 +622,7 @@ def _hold_tag_closed_row(r, snap_data, _msc) -> object:
         "current_price": price if price is not None else broker_ltp,
         "is_animating": animating,
     }
-    if source == "snapshot_unsettled":
+    if source == "snapshot_unsettled" and hasattr(r, "price_estimated"):
         replace_kwargs["price_estimated"] = True  # GAP-18: proxy for the exchange close
     # On settled path — overlay last_price + recompute cur_val + day_change_val.
     if has_snapshot and price is not None:

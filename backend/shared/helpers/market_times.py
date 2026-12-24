@@ -10,6 +10,7 @@ key), or for fixed non-schedule boundaries named below.
 from datetime import datetime as _dt, time as _t, timedelta as _td
 
 # Equity (NSE/BSE/NFO/BFO) continuous session; fallback only.
+NSE_PREOPEN = _t(9, 0)  # NSE pre-open order collection starts
 NSE_OPEN = _t(9, 15)
 NSE_CLOSE = _t(15, 30)
 # MCX morning open; the evening close is date_time_utils.mcx_close_time().

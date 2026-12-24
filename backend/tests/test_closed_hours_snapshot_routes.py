@@ -1484,7 +1484,7 @@ async def _run_qty_date_filter_case(restart_now, eod_batch_date, eod_captured_at
          patch("backend.brokers.broker_apis.fetch_holidays",
                return_value=_NSE_HOLIDAYS_2026), \
          patch("backend.api.routes.positions._union_and_filter_expiry_frozen_rows",
-               new=AsyncMock(side_effect=lambda rows, now: rows)):
+               new=AsyncMock(side_effect=lambda rows, now, *a: rows)):
         from backend.api.routes.positions import _positions_snapshot
         result = await _positions_snapshot()
     return result, fake_session
