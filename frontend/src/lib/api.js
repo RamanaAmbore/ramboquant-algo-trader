@@ -13,6 +13,7 @@ const BASE = '/api';
 
 import { authStore, kickChasePoll } from '$lib/stores';
 import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
+import { beginIntent, settleIntent, IDEMPOTENCY_HEADER } from '$lib/data/idempotencyKey.js';
 
 /** Return auth headers if a token is present, empty object otherwise. */
 function _authHeaders() {
@@ -197,10 +198,10 @@ function _friendlyError(/** @type {number|null} */ status,
  *  fetch doesn't surface an error banner. */
 async function _requestCore(/** @type {string} */ method,
                         /** @type {string} */ path,
-                        /** @type {{auth?: boolean, body?: unknown, signal?: AbortSignal, throwOnTimeout?: boolean}} */ opts = {}) {
+                        /** @type {{auth?: boolean, body?: unknown, signal?: AbortSignal, throwOnTimeout?: boolean, headers?: Record<string, string>}} */ opts = {}) {
   const { auth = false, body, signal, throwOnTimeout = false } = opts;
   /** @type {Record<string, string>} */
-  const headers = auth ? { ..._authHeaders() } : {};
+  const headers = { ...(auth ? _authHeaders() : {}), ...(opts.headers || {}) };
   /** @type {RequestInit} */
   const init = { method, headers };
   if (body !== undefined) {
@@ -896,7 +897,14 @@ export const reconcileSingleOrder = (brokerOrderId, account) =>
 /** GET /api/orders/drafts — every draft row, newest first. */
 export const fetchDrafts = () => _get('/orders/drafts', { auth: true });
 /** POST /api/orders/drafts — create a draft. Returns { id }. */
-export const createDraft = (payload) => _post('/orders/drafts', payload, { auth: true });
+export async function createDraft(payload) {
+  const { fp, key } = beginIntent(payload);  // GAP-68: a double click makes one draft
+  try {
+    return await _post('/orders/drafts', payload, { auth: true, headers: { [IDEMPOTENCY_HEADER]: key } });
+  } finally {
+    settleIntent(fp);
+  }
+}
 /** PATCH /api/orders/drafts/{id} — update fields on an existing draft;
  *  omitted fields are left unchanged. Returns the updated AlgoOrderInfo. */
 export const updateDraft = (id, payload) => _patch(`/orders/drafts/${id}`, payload, { auth: true });
@@ -1108,7 +1116,15 @@ export async function fetchQuote(exchange, tradingsymbol) {
  *  which OrderTicket used to render as a false "order placed" success
  *  with the order id shown as `#?`. */
 export async function placeTicketOrder(payload) {
-  const resp = await _post('/orders/ticket', payload, { auth: true, throwOnTimeout: true });
+  // GAP-23/75: one key per intent so a double click places once server-side.
+  const { fp, key } = beginIntent(payload);
+  let resp;
+  try {
+    resp = await _post('/orders/ticket', payload,
+      { auth: true, throwOnTimeout: true, headers: { [IDEMPOTENCY_HEADER]: key } });
+  } finally {
+    settleIntent(fp);
+  }
   // 2026-11-06 live fix (operator: "chase info display gets delayed
   // after placing the order") — the 2026-11-05 kickChasePoll fix only
   // covered OrderTicket.svelte's own submit() and SymbolPanel's
