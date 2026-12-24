@@ -29,31 +29,17 @@
 import { browser } from '$app/environment';
 import { mcxNonAgriCloseMinuteOfDay } from './data/mcxCloseTime.js';
 import { segmentForExchange } from './data/exchangeSegment.js';
+import { windowFor, setSessions, dateKey, SESSION_RESET_MIN } from './data/marketSessions.js';
 import exchangeRegistry from '$lib/generated/exchanges.json';
 
 const _CURRENCY_HOURS = new Set(exchangeRegistry.currency_hours_exchanges || ['CDS', 'BCD']);
 
-// Minute-of-day boundaries (IST).
-const NSE_OPEN_MIN  = 9 * 60 + 15;   // 09:15
-const NSE_CLOSE_MIN = 15 * 60 + 30;  // 15:30
-const MCX_OPEN_MIN  = 9 * 60 + 0;    // 09:00 (reverted 2026-10-22 — matches
-                                      // backend_config.yaml::market_segments.
-                                      // commodity.sessions; MCX's own official
-                                      // circular, MCX/TRD/068/2026, confirms
-                                      // non-agri commodities trade from 09:00
-                                      // IST. A same-day 09:30 change earlier
-                                      // was wrong and has been reverted.)
-// MCX's evening close is DST-aware (23:30 while US DST is active, 23:55
-// during US winter/standard time) — NOT a flat 23:30. Resolved per-date
-// via mcxNonAgriCloseMinuteOfDay() (./data/mcxCloseTime.js), the frontend
-// mirror of the backend's mcx_non_agri_close_time() (derivatives.py). Do
-// NOT reintroduce a flat `23 * 60 + 30` constant here — that was the
-// exact bug this module is fixed to avoid (see CLAUDE.md "MCX DST-aware
-// non-agri close time").
-// MCX opens first (09:00), NSE second (09:15) — ANY_OPEN_MIN is the earlier
-// of the two rather than a hardcoded alias to either, so a future change to
-// either segment's open time can't silently desync this derived constant.
-const ANY_OPEN_MIN  = Math.min(NSE_OPEN_MIN, MCX_OPEN_MIN);
+// Minute-of-day windows come from `./data/marketSessions.js`: the backend's
+// resolved window for today (special sessions included) once /api/market/status
+// has landed, else its single cold-start FALLBACK. MCX's evening close is
+// DST-aware (23:30 in US DST, 23:55 otherwise), resolved per date via
+// mcxNonAgriCloseMinuteOfDay() — never a flat 23:30 (see CLAUDE.md "MCX
+// DST-aware non-agri close time").
 
 const _WD_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 
@@ -103,7 +89,8 @@ export function sessionBoundaryCrossedSince(sinceMs, nowMs = Date.now()) {
     const midnight = d * dayMs - _IST_OFFSET_MS;
     const parts = _istNow(new Date(midnight + 12 * 3600000));
     if (parts.weekday === 0 || parts.weekday === 6) continue;
-    const mins = [MCX_OPEN_MIN, NSE_OPEN_MIN, NSE_CLOSE_MIN, 17 * 60, _mcxCloseMinFor(parts) + 1];
+    const nse = _win('nse', parts), cds = _win('cds', parts);
+    const mins = [_win('mcx', parts).open, nse.open, nse.close, cds.close, _mcxCloseMinFor(parts) + 1];
     for (const m of mins) {
       const t = midnight + m * 60000;
       if (t > sinceMs && t <= nowMs) return true;
@@ -159,7 +146,19 @@ function _istNow(/** @type {Date} */ now) {
 /** MCX's DST-aware IST close minute-of-day for the IST calendar date
  *  carried by an `_istNow()` result. */
 function _mcxCloseMinFor(/** @type {{year: number, month: number, day: number}} */ parts) {
-  return mcxNonAgriCloseMinuteOfDay(parts.year, parts.month, parts.day);
+  const w = windowFor('mcx', dateKey(parts));
+  return w.fromServer ? w.close : mcxNonAgriCloseMinuteOfDay(parts.year, parts.month, parts.day);
+}
+
+/** Window (minute-of-day) of `seg` for the IST date in `parts`. */
+/** Earlier of the NSE and MCX opens (not an alias of either, so a changed open cannot desync). */
+function _anyOpenMin(/** @type {{year: number, month: number, day: number}} */ parts) {
+  return Math.min(_win('nse', parts).open, _win('mcx', parts).open);
+}
+
+function _win(/** @type {'nse'|'mcx'|'cds'} */ seg, /** @type {{year: number, month: number, day: number}} */ parts) {
+  const w = windowFor(seg, dateKey(parts));
+  return { open: w.open, close: seg === 'mcx' ? _mcxCloseMinFor(parts) : w.close };
 }
 
 /**
@@ -172,6 +171,7 @@ function _mcxCloseMinFor(/** @type {{year: number, month: number, day: number}} 
 export function setServerMarketStatus(status) {
   if (!status || typeof status !== 'object') return;
   _serverStatus = { ...status, _at: Date.now() };
+  setSessions(/** @type {any} */ (status).sessions, dateKey(_istNow(new Date())));
   for (const cb of _statusListeners) {
     try { cb(); } catch { /* one bad listener must not break the others */ }
   }
@@ -205,15 +205,17 @@ export function isMarketOpen(/** @type {Date} */ now = new Date()) {
   if (weekday === 0 || weekday === 6) return false;
   // MCX closes last of the two segments, so its (DST-aware) close is
   // the "any segment open" upper bound.
-  return minute >= ANY_OPEN_MIN && minute <= _mcxCloseMinFor(parts);
+  return minute >= _anyOpenMin(parts) && minute <= _mcxCloseMinFor(parts);
 }
 
 /** NSE equity window. Holiday-aware when the server poll has landed. */
 export function isNseOpen(/** @type {Date} */ now = new Date()) {
   { const st = _liveStatus(); if (st) return st.nse_open; }
-  const { weekday, minute } = _istNow(now);
+  const parts = _istNow(now);
+  const { weekday, minute } = parts;
   if (weekday === 0 || weekday === 6) return false;
-  return minute >= NSE_OPEN_MIN && minute <= NSE_CLOSE_MIN;
+  const w = _win('nse', parts);
+  return minute >= w.open && minute <= w.close;
 }
 
 /** MCX commodity window. Holiday-aware when the server poll has landed.
@@ -224,7 +226,7 @@ export function isMcxOpen(/** @type {Date} */ now = new Date()) {
   const parts = _istNow(now);
   const { weekday, minute } = parts;
   if (weekday === 0 || weekday === 6) return false;
-  return minute >= MCX_OPEN_MIN && minute <= _mcxCloseMinFor(parts);
+  return minute >= _win('mcx', parts).open && minute <= _mcxCloseMinFor(parts);
 }
 
 /** True iff the server flagged today as an NSE-or-MCX holiday. False until
@@ -258,7 +260,7 @@ export function isMarketHoliday() {
 // holiday clusters) is genuinely static — `daily_book` cannot change
 // again until the next of these two writes — so there is nothing worth
 // fetching.
-const _BOOK_PREMARKET_GRACE_START_MIN = 8 * 60;  // 08:00
+const _BOOK_PREMARKET_GRACE_START_MIN = SESSION_RESET_MIN;  // 08:00 IST backend session reset
 const _BOOK_POSTCLOSE_GRACE_BUFFER_MIN = 20;     // close+15min write + 5min buffer
 
 /**
@@ -304,7 +306,7 @@ export function isBookSnapshotGraceWindow(/** @type {Date} */ now = new Date()) 
   const parts = _istNow(now);
   const { weekday, minute } = parts;
   if (weekday !== 0 && weekday !== 6) {
-    if (minute >= _BOOK_PREMARKET_GRACE_START_MIN && minute < ANY_OPEN_MIN) return true;
+    if (minute >= _BOOK_PREMARKET_GRACE_START_MIN && minute < _anyOpenMin(parts)) return true;
     if (_postCloseGraceSameDay(minute, _mcxCloseMinFor(parts))) return true;
   }
   // Winter-window wrap check: yesterday's own close+20 can spill past
@@ -330,8 +332,10 @@ function _currencyHoursOpen(exch) {
   if (!_CURRENCY_HOURS.has(exch)) return null;
   const st = _liveStatus();
   if (st) return typeof st.cds_open === 'boolean' ? st.cds_open : null;
-  const { weekday, minute } = _istNow(new Date());
-  return weekday !== 0 && weekday !== 6 && minute >= MCX_OPEN_MIN && minute <= 17 * 60;
+  const parts = _istNow(new Date());
+  const { weekday, minute } = parts;
+  const w = _win('cds', parts);
+  return weekday !== 0 && weekday !== 6 && minute >= w.open && minute <= w.close;
 }
 
 /**
