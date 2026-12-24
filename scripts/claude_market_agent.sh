@@ -12,6 +12,11 @@ PROMPT=$(awk '/^## Agent prompt/{f=1;next} f&&/^```/{c++;next} f&&c==1{print} c=
 # Unattended auth: `claude setup-token` once, then store the token (chmod 600) in this file.
 TOKEN_FILE="$HOME/.config/ramboq/claude_oauth_token"
 [ -r "$TOKEN_FILE" ] && export CLAUDE_CODE_OAUTH_TOKEN="$(cat "$TOKEN_FILE")"
+# GAP-56: due check on the IST clock (launchd's own calendar follows the Mac's local zone).
+IST_DATE=$(TZ=Asia/Kolkata date +%F); IST_HM=$(TZ=Asia/Kolkata date +%H%M)
+DONE="/tmp/claude_market_done_$IST_DATE"
+[ -e "$DONE" ] && exit 0
+[ "$IST_HM" -ge 0545 ] || exit 0
 echo "$(date -Iseconds) start" >> "$LOG"
 /opt/homebrew/bin/claude -p "$PROMPT" \
   --model claude-sonnet-5-5 \
@@ -20,4 +25,5 @@ echo "$(date -Iseconds) start" >> "$LOG"
   >> "$LOG" 2>&1
 rc=$?
 echo "$(date -Iseconds) exit=$rc" >> "$LOG"
+[ "$rc" -eq 0 ] && touch "$DONE"
 exit $rc

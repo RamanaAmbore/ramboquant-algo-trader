@@ -172,10 +172,10 @@ Overall: FAIL (1 P1 finding)
 
 ## Daily Cron Integration
 
-Add to crontab (runs at 08:45 IST = 03:15 UTC, after market cache warm):
+Add to crontab (runs at 16:03 IST = 10:33 UTC on weekdays, after the equity close snapshot; the same single schedule as docs/guides/TLM_GUIDE.md section 5):
 
 ```cron
-15 3 * * 1-5 cd /opt/ramboq && python tools/tlm/run_all.py \
+33 10 * * 1-5 cd /opt/ramboq && python tools/tlm/run_all.py \
   --output docs/audits/AUDIT_TLM_$(date +\%Y-\%m-\%d).md \
   --json \
   >> .log/tlm_cron.log 2>&1

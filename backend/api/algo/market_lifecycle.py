@@ -82,8 +82,8 @@ class MarketLifecycle:
         # Lazily populated by the first poll() call.
         self._open_state: dict[str, bool] = {}
 
-        # Per-exchange last-close timestamp (IST). Drives the 45-min
-        # `close_settled` window — None means "no close seen yet this
+        # Per-exchange last-close timestamp (IST). Drives the close + settled_offset_min
+        # (default 15) `close_settled` window — None means "no close seen yet this
         # process lifetime" so the settled event will not fire spuriously
         # on a fresh boot after the close time has already elapsed.
         self._last_close_at: dict[str, Optional[datetime]] = {}

@@ -564,7 +564,8 @@ async def fix_daily_book_prev_close(
     # Gate: do not run on non-trading days (weekends / holidays).
     # _is_market_day_today() reads from the DB-backed exchange_schedule cache,
     # which returns False on weekends (weekday filter) and holidays (open_time=None).
-    # Fail-open when cache is empty so a cold-boot doesn't skip the transition.
+    # NOT fail-open: a cold (empty) cache makes _is_market_day_today() return False, so this
+    # returns 0 (GAP-60; marker handling is GAP-59).
     if not _exchange_clock._is_market_day_today():
         logger.info("[PREV-CLOSE-FIX] skipped — not a trading day today")
         return 0

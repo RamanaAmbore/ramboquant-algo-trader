@@ -3,7 +3,7 @@
 #
 # Schedule: launchd calls this every 15 min (scripts/com.ramboq.hygiene.plist, StartInterval 900). DUE semantics, not a
 # window: it runs when IST time >= 01:30 and there is no done-marker for the IST date, so a sleeping Mac catches up on
-# wake. A crashed/interrupted run resumes at the unfinished stage (max 3 attempts, 6h wall cap from the day's FIRST
+# wake. A crashed/interrupted run resumes at the unfinished stage (max 3 attempts, 9h wall cap from the day's FIRST
 # start). Running twice the same day is a no-op unless --force. Dead-man check (no success in 36h) runs on every tick.
 #
 # Flags:  --dry-run     print the plan (due decision, per-stage run/skip, timeouts); create/run nothing

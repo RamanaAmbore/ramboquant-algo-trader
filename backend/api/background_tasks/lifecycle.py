@@ -10,8 +10,8 @@ from backend.api.background_tasks._common import logger
 async def _task_market_lifecycle() -> None:
     """Poll the MarketLifecycle singleton every 30s.
 
-    Detects per-exchange open/close transitions (and the 45-min
-    `close_settled` follow-up window) and fires registered handlers.
+    Detects per-exchange open/close transitions (and the `close_settled`
+    follow-up at close + `settled_offset_min`, default 15 min) and fires registered handlers.
     The handlers themselves live in
     `backend/api/algo/market_lifecycle_handlers.py`; this task is just
     the heartbeat that drives `market_lifecycle.poll()`.
@@ -64,7 +64,7 @@ async def _task_closed_hours_refresh() -> None:
     collapsed NavStrip P1 to zero.  Settlement writes belong exclusively to
     _task_daily_snapshot.
 
-    Complements ``_task_daily_snapshot`` (settlement pass at 16:15 / 00:15).
+    Complements ``_task_daily_snapshot`` (settlement pass at each close + 15 min, exchange_schedule snapshot time).
     When any segment opens the iteration is skipped; the live
     ``_task_performance`` poller resumes its 5-min cadence.
     """

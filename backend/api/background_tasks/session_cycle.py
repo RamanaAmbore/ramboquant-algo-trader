@@ -49,8 +49,8 @@ async def trigger_settlement_capture(gate: str) -> bool:
     """Fire the BHAV/settlement snapshot pass for *gate*.
 
     Called by ``_snapshot_probe_nse_mcx`` when the matched session's
-    ``session_name`` equals ``"settlement"`` — e.g. NSE at 16:15 IST or
-    MCX at 00:15 IST.  The ``market_open=False`` flag ensures ``snapshot_daily_book``
+    ``session_name`` equals ``"settlement"`` — (legacy named session;
+    the former fixed 16:15 / 00:15 passes no longer exist).  The ``market_open=False`` flag ensures ``snapshot_daily_book``
     captures settlement prices even if the time-of-day check would otherwise
     classify the exchange as still active.
 
@@ -78,7 +78,7 @@ async def _snapshot_probe_nse_mcx() -> None:
     Settlement snapshot sessions (session_name == "settlement") are intentionally
     skipped — previous_close is now set at 08:00 IST via fix_daily_book_prev_close
     using broker close_price, which provides the same settlement reference without
-    a separate 16:15 / 00:15 snapshot pass.
+    a separate fixed-time snapshot pass.
     """
     from datetime import date as _date
     global _snapshot_fired_today

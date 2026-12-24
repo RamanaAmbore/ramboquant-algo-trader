@@ -18,7 +18,7 @@ REPO = Path(__file__).resolve().parents[3]
 HYG_DIR = REPO / ".claude" / ".hygiene"
 
 DEFAULTS = {
-    "schedule": {"start_ist": "01:30", "courtesy_cutoff_ist": "10:00", "wall_cap_hours": 6, "max_attempts": 3,
+    "schedule": {"start_ist": "01:30", "courtesy_cutoff_ist": "10:00", "wall_cap_hours": 9, "max_attempts": 3,
                  "min_free_gb": 5, "retention_days": 30, "report_retention_days": 90, "deadman_hours": 36,
                  "degraded_nights_alert": 3},
     "weekly": {"weekday": 6, "enable_file": ".claude/.hygiene/weekly.enabled"},

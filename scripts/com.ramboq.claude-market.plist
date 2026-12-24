@@ -5,8 +5,10 @@
     <key>Label</key><string>com.ramboq.claude-market</string>
     <key>ProgramArguments</key>
     <array><string>/bin/zsh</string><string>-lc</string><string>/Users/ramanambore/projects/ramboq/scripts/claude_market_agent.sh</string></array>
-    <!-- 05:45 local (IST). A Mac asleep at that time runs the job on wake; Gemini backs up at 06:45. -->
-    <key>StartCalendarInterval</key><dict><key>Hour</key><integer>5</integer><key>Minute</key><integer>45</integer></dict>
+    <!-- GAP-56: launchd calendar times follow the Mac's local zone (and its DST), so the wrapper script
+         decides "due" from the IST clock (>= 05:45 IST, once per IST date); launchd only ticks it every 5 min.
+         A Mac asleep at 05:45 IST catches up on wake; Gemini backs up at 06:45. -->
+    <key>StartInterval</key><integer>300</integer>
     <key>StandardOutPath</key><string>/tmp/com.ramboq.claude-market.out.log</string>
     <key>StandardErrorPath</key><string>/tmp/com.ramboq.claude-market.err.log</string>
 </dict>

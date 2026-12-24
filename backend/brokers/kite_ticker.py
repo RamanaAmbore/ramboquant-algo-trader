@@ -743,8 +743,9 @@ class TickerManager:
     async def unsubscribe_non_mcx(self) -> None:
         """Drop all non-MCX tokens from the live subscription.
 
-        Called at 16:15 IST when NSE/BSE close.  MCX tokens continue
-        streaming until the 00:30 IST full stop.
+        Called at NON-MCX close + 1 min (session_cycle `_snapshot_unsub_nonmcx`).
+        MCX tokens continue streaming until the MCX close (DST-aware, see
+        `mcx_close_time()`).
 
         Strategy:
           - Fetch the MCX instrument map from the instruments store (cached,
