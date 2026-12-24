@@ -1334,3 +1334,9 @@ It is distinct from `price_source == "pending_open"`.
   simply read the live price for flagged rows. The same raw-frame pins feed positions, holdings, firm-nav and the
   performance refresh, so all of them carry the flag/numbers. The source is the raw broker/ticker `last_price`
   (ticker is MODE_LTP; no depth or indicative-equilibrium feed was added).
+- **GAP-18, partly done (flag only, no new data source).** A closed-exchange row with no stored settled close
+  (`price_source == "snapshot_unsettled"`: the price is the broker's last value) now carries
+  `price_estimated=True`. A settled row is NOT flagged: every stored close is the broker `last_price` at close + 15
+  and no exchange BHAV/DSP is fetched, so flagging all of them would put a `*` on every closed-hours price; that
+  blanket choice is left to the operator (one-line change at `_replace_row_price` / `_hold_tag_closed_row`).
+
