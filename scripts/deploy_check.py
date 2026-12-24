@@ -53,7 +53,7 @@ class Runner:
             print("[dry-run] GET " + url)
             return 200
         try:
-            with urllib.request.urlopen(url, timeout=timeout) as r:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "deploy-check/1.0"}), timeout=timeout) as r:  # the edge refuses urllib's default agent
                 return r.status
         except urllib.error.HTTPError as e:
             return e.code

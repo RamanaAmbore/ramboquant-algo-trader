@@ -155,3 +155,21 @@ def test_main_usage_and_dry_run(capsys):
     assert dc.main(["verify", "dev", "abc1234"], FakeRunner(ssh=_good_ssh())) == 0
     r = dc.Runner(dry_run=True)
     assert r.run(["echo", "x"]) == (0, "") and r.http("https://a.com/health") == 200
+
+
+def test_http_sends_a_named_user_agent(monkeypatch):
+    """The public edge answers 403 to urllib's default agent; verify must send its own."""
+    import urllib.request
+    seen = {}
+
+    class _R:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *a): return False
+
+    def fake(req, timeout=0):
+        seen["ua"] = req.get_header("User-agent")
+        return _R()
+    monkeypatch.setattr(urllib.request, "urlopen", fake)
+    assert dc.Runner().http("https://example.invalid/health") == 200
+    assert seen["ua"] == "deploy-check/1.0"
