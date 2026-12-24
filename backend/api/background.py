@@ -143,7 +143,7 @@ from backend.api.background_tasks.post_market import (  # noqa: F401
 from backend.api.background_tasks.session_cycle import (  # noqa: F401
     trigger_close_snapshot, trigger_settlement_capture, _snapshot_probe_nse_mcx,
     _snapshot_fire, _snapshot_unsub_nonmcx, _snapshot_stop_ticker, _snapshot_restart_ticker,
-    _build_settlement_map, _pcf_marker_date, _pcf_mark_done, _pcf_eod_already_fired_today,
+    _build_settlement_map, _pcf_transition, _pcf_marker_date, _pcf_mark_done, _pcf_eod_already_fired_today,
     _sg_recover_close_reset, _sg_recover_nonmcx_close, _sg_recover_nonmcx_snapshot,
     _sg_recover_mcx_close, _sg_recover_mcx_snapshot, _sg_recover_ticker_connect,
     _session_guard, _mcx_eod_close_boundary_ist, _preload_snapshot_sentinels,

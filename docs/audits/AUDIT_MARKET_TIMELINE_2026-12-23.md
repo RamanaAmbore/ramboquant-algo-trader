@@ -1294,5 +1294,31 @@ Committed on `workshop`, not pushed. prev_close semantics untouched (GAP-05, GAP
   unsettled or earlier write, `total_pnl` follows `ltp`, every positions/holdings row of an account shares the
   newest `captured_at`.
 - **GAP-13, fixed.** Strategy snapshot: trading days only, the stored row is the restart marker, no cold 0.0.
-- **GAP-21, GAP-42, not done** in this round (time cap).
+- **GAP-21, GAP-42, not done** in this round (time cap). Superseded by the Sprint 2 section below.
+
+### Sprint 2 of #25, group Closing price and lifecycle (2026-12-24)
+
+Committed on `workshop`, not pushed. The close_price/ltp invariant, GAP-05, GAP-10 and OBS-03 are untouched.
+
+- **GAP-02, GAP-59, fixed by removal (decision for the operator below).** The 08:00 transition no longer
+  fetches broker closes or rewrites `daily_book`; `_pcf_transition` only writes the restart marker. The old
+  UPDATE could only reach prior-session rows, whose `ltp` is the canonical prev_close, so "fixing its date
+  logic" would have overwritten it with Kite's lagging `close_price`. With no job there is no failure path
+  and no retry to bound. Open question (with GAP-18): should an exchange-published close ever replace the
+  last traded price at close + 15?
+- **GAP-74, fixed.** `snapshot_mid_session()` (`helpers/segment_cfg.py`) decides gate-less exchanges (BCD,
+  NCO) from their own session config, so they get an EOD `ltp`. No `exchange_schedule` rows added (GAP-29 stays open).
+- **GAP-66, fixed.** CDS/BCD pre-open pin follows `currency_hours` (09:00), via the same helper.
+- **GAP-49, fixed (hardened).** A reopen probe inside the settle window no longer marks the close as settled;
+  the normal reopen path already re-armed the cycle at the reopened session's close.
+- **GAP-21, fixed for the two reachable tables.** Sparkline rows and the NAV default target use `session_date_of`.
+  Movers (15:30), the order-book snapshot, the strategy snapshot (15:45) and `broker_issue_daily` (a calendar-day
+  rollup of events by design) run at fixed daytime clocks and cannot land on D+1; left unchanged.
+- **GAP-31, open question.** Showing an indicative open needs a data source the ticker does not carry
+  (MODE_LTP only) and a rule for how to tag it; no code.
+- **GAP-47, no action.** Row says none unless a 15:45 `ltp` is seen to differ from the close; needs that observation.
+- **GAP-42, stopped.** The key is the DB unique constraint `uq_daily_book_day_acct_kind_sym`
+  (`models_ops.py`); a trade id needs a migration and a decision on existing prod rows. The `trade_fills` table
+  (key broker, account, trade id) already stores per-trade detail, so the operator may prefer to point
+  `_exchange_order_map` readers there instead.
 

@@ -42,6 +42,7 @@ matches zero rows, because snapshots written 00:00–07:59 belong to the prior s
 ([`expiry_freeze.py:180`](../../backend/api/algo/expiry_freeze.py#L180)). Its live role is catch-up, gated by
 `_pcf_marker_date()` ([`background.py:3133`](../../backend/api/background.py#L3133)) and
 `_sg_recover_close_reset()` ([`background.py:3177`](../../backend/api/background.py#L3177)).
+Since 2026-12-24 (#25 GAP-02/GAP-59) the 08:00 transition (`_pcf_transition`) is a deliberate no-op: no broker settlement fetch, no `daily_book` UPDATE, only the marker is written; the prior session's `daily_book.ltp` stays the canonical prev_close. `fix_daily_book_prev_close()` is no longer called by the loop or SessionGuard.
 Invariant: a late 08:00 catch-up must never overwrite that day's EOD `ltp`; `_pcf_eod_already_fired_today(today)` enforces this, with a DB-existence fallback on `kind IN ('holdings','positions')`.
 Full incident history: CLAUDE_HISTORY.md.
 
@@ -216,6 +217,7 @@ Its per-file allow-list (`market_hour_literals_allowlist.json`) may only shrink.
 - **Config.** New top-level `currency_hours` in `backend_config.yaml` (09:00-17:00, holidays via NSE, weekends closed). It is deliberately not inside `market_segments`, which `_build_context` maps by name to `nse`/`mcx` prefixes.
 - **Gate.** `_build_context` adds `cds_open`/`cds_closed`/`minutes_*_cds_*` through `_ae_segment_flags(..., prefix="cds")`. `_symbol_exchange_open` reads `cds_open` for currency-group exchanges and falls back to `nse_open` when the key is absent (hand-built contexts), never to a quiet False.
 - **`GET /api/market/status`** gains `cds_open: bool` (default False in the struct; falls back to `nse_open` when `currency_hours` is missing). `any_open` now includes it.
+- **CDS/BCD pin (2026-12-24, GAP-66).** `is_segment_pending_open()` resolves CDS/BCD through `currency_hours` (09:00) via `segment_cfg_for_exchange()` ([segment_cfg.py](../../backend/api/helpers/segment_cfg.py)); equity stays 09:15.
 - **Not changed.** `exchange_clock`/`exchange_schedule` (snapshots, ticker window), the `market_lifecycle` synthesized `cds` entry and the quote closed-hours batch gate still treat CDS as 09:15-15:30. Open follow-up.
 - Invariant: which exchanges follow the currency session is decided only by `exchanges.py`; the hours gate never moves a margin wallet.
   Tests: `backend/tests/test_order_ticket_backend_fixes_2026_12_16.py`.

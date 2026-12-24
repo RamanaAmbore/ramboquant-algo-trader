@@ -39,7 +39,13 @@ def snapshot_mid_session(exchange: str, market_open: bool, now=None) -> bool:
     if not _ec._CACHE or _ec._exchange_to_gate(exchange) is not None:  # cold cache: schedule answer
         return _ec.is_exchange_open(exchange)
     cfg = segment_cfg_for_exchange(exchange)
-    if cfg is None:
+    # Gate-less only when the schedule is loaded for the exchange's own segment
+    # (a sibling has a gate) - otherwise the cache is partial, keep its answer.
+    from backend.shared.helpers.utils import config as _cfg
+    peers = [e for seg in (_cfg.get("market_segments", {}) or {}).values()
+             if exchange.upper() in {x.upper() for x in (seg.get("exchanges") or [])}
+             for e in seg["exchanges"] if e.upper() != exchange.upper()]
+    if cfg is None or not any(_ec._exchange_to_gate(e) is not None for e in peers):
         return _ec.is_exchange_open(exchange)
     from backend.shared.helpers.date_time_utils import _segment_is_open, timestamp_indian
     return bool(_segment_is_open(cfg, now or timestamp_indian()))

@@ -18,6 +18,10 @@ CFG = {
 }
 
 
+def _gate(ex):
+    return None if ex.upper() in ("BCD", "NCO") else "NON-MCX"  # siblings are gated
+
+
 def test_segment_cfg_currency_vs_equity():
     from backend.api.helpers.segment_cfg import segment_cfg_for_exchange
     with patch("backend.shared.helpers.utils.config", CFG):
@@ -43,14 +47,14 @@ def test_gateless_exchange_gets_final_ltp_after_session():
     from backend.api.helpers import segment_cfg as sc
     with patch("backend.shared.helpers.utils.config", CFG), \
          patch("backend.api.helpers.exchange_clock._CACHE", [object()]), \
-         patch("backend.api.helpers.exchange_clock._exchange_to_gate", return_value=None), \
+         patch("backend.api.helpers.exchange_clock._exchange_to_gate", side_effect=_gate), \
          patch("backend.api.helpers.exchange_clock.is_exchange_open", return_value=True), \
          patch("backend.shared.helpers.date_time_utils._segment_is_open", return_value=False):
         assert sc.snapshot_mid_session("BCD", True) is False   # was True -> NULL ltp
         assert sc.snapshot_mid_session("NCO", False) is False
     with patch("backend.shared.helpers.utils.config", CFG), \
          patch("backend.api.helpers.exchange_clock._CACHE", [object()]), \
-         patch("backend.api.helpers.exchange_clock._exchange_to_gate", return_value=None), \
+         patch("backend.api.helpers.exchange_clock._exchange_to_gate", side_effect=_gate), \
          patch("backend.shared.helpers.date_time_utils._segment_is_open", return_value=True):
         assert sc.snapshot_mid_session("BCD", True) is True
 
@@ -61,3 +65,13 @@ def test_gated_exchange_keeps_schedule_answer():
          patch("backend.api.helpers.exchange_clock._exchange_to_gate", return_value="NON-MCX"), \
          patch("backend.api.helpers.exchange_clock.is_exchange_open", return_value=True):
         assert sc.snapshot_mid_session("NFO", True) is True
+
+
+def test_partial_cache_keeps_schedule_answer():
+    from backend.api.helpers import segment_cfg as sc
+    with patch("backend.shared.helpers.utils.config", CFG), \
+         patch("backend.api.helpers.exchange_clock._CACHE", [object()]), \
+         patch("backend.api.helpers.exchange_clock._exchange_to_gate", return_value=None), \
+         patch("backend.api.helpers.exchange_clock.is_exchange_open", return_value=True), \
+         patch("backend.shared.helpers.date_time_utils._segment_is_open", return_value=False):
+        assert sc.snapshot_mid_session("BCD", True) is True   # no gated sibling: cache untrusted
