@@ -266,3 +266,11 @@ Full incident history: CLAUDE_HISTORY.md.
 ## Realized history vs current-session Day P&L (2026-12-20)
 
 `broker_pnl_history` rows are aggregated per symbol-month (no trade date), so NAV cannot drop "current-session" rows individually. The overlap with positions Day P&L is prevented upstream: the Console sync only imports after the 08:00 IST session roll (see pnl-sync-kite-dhan.md), and `_rpp_resolve_account_total` uses history OR history plus today's `realised` leg, never both for the same coverage. Tests: `test_nav_realized_no_session_overlap.py`.
+
+## NAV write policy and restart sentinels (Sprint 4 of #25, 2026-12-24)
+
+- **Writers.** `write_nav_snapshot(target_date, force, kind)`: `kind="final"` is only `_run_nav_compute_once`; everything else is `interim` and stamps `[INTERIM]` into `nav_daily.note` (no migration). Policy lives in `algo/nav_write_policy.py`: an interim write never overwrites a clean final row (marker `task_markers.nav_compute_done_date` set and note not interim/estimated/understated/carry-forward); a forced understated write replaces an interim row but never a non-interim one.
+- **Estimated rows.** A closed-hours holdings/positions snapshot older than the last trading session (`stale_baseline_error`) adds `ESTIMATED: ...` to `errors`; the row is written and flagged (`NavRow.price_estimated`, shared flag in `helpers/price_estimate.py`). Never refused, never blank, replaceable by any later writer.
+- **Schedule.** `algo/nav_schedule.py`: trigger is an absolute datetime on the session date (`08:00` to `08:00`), so the winter MCX 00:10 trigger runs after midnight under the session date; no 23:59 clamp. The once-per-day latch and the `NAV_KEY` marker use the session date.
+- **Restart sentinels.** `background_tasks/snapshot_sentinels.py`: NON-MCX needs a close-or-later row; MCX is also seeded by any post-MCX-close holdings/positions row; the probe stamps the session date.
+- **Tests.** `test_nav_write_policy_2026_12_24.py`, `test_nav_compute_trigger_time.py`, `test_sentinels_2026_12_24.py`.
