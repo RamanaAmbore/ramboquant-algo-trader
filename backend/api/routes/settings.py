@@ -20,6 +20,7 @@ from sqlalchemy import select
 
 from backend.api.auth_guard import should_mask_accounts
 from backend.api.rbac import cap_guard
+from backend.api.routes.settings_key_validators import check_setting_value
 from backend.api.database import async_session
 from backend.api.models import Setting
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -185,8 +186,7 @@ def _validate(value_type: str, raw: str, schema: dict | None) -> str:
     if value_type == "int":   return _validate_int(raw, schema)
     if value_type == "float": return _validate_float(raw, schema)
     if value_type == "enum":  return _validate_enum(raw, schema)
-    # string — free-form
-    return raw
+    return raw  # string — free-form
 
 
 # ---------------------------------------------------------------------------
@@ -272,7 +272,7 @@ class SettingsController(Controller):
             )).scalar_one_or_none()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
-            row.value = _validate(row.value_type, data.value, row.schema)
+            row.value = check_setting_value(key, _validate(row.value_type, data.value, row.schema))
             await s.commit()
             await s.refresh(row)
         invalidate_cache()
