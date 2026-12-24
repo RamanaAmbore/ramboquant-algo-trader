@@ -54,8 +54,9 @@ async def mark_sent(day: date) -> None:
         from backend.shared.helpers.settings import set_string
         await set_string(MARKER_KEY, day.isoformat(), category="task_markers",
                          description="Report day (Sunday) of the last weekly visitor Telegram sent.")
-    except Exception:
-        pass  # a marker failure never fails the report
+    except Exception as e:  # a marker failure never fails the report
+        import logging
+        logging.getLogger(__name__).warning("visitor weekly marker not written: %s", e)
 
 
 async def startup_due_day(now: datetime, clock_fn) -> "date | None":

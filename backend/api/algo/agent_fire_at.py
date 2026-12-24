@@ -28,8 +28,9 @@ def effective_fire_at(agent, now) -> str:
         if rows:
             start = min(s["start"] for s in rows)
             return f"{start.hour:02d}:{start.minute:02d}"
-    except Exception:
-        pass  # a calendar read failure keeps the seeded time
+    except Exception as e:  # a calendar read failure keeps the seeded time
+        import logging
+        logging.getLogger(__name__).debug("special-session lookup failed: %s", e)
     return fire_at
 
 
