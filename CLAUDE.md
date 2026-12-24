@@ -187,6 +187,14 @@ Write this file during plan mode before calling ExitPlanMode:
 
 Keep agent tasks self-contained — each agent gets its section text as its full brief.
 
+## Issue handling (standing, operator 2026-12-24)
+
+- **File every finding automatically** as a GitHub issue and add it to project board 3 (Todo); never put account ids, patent wording or contributor usernames in issue text. An existing issue that covers the symptom is updated, not duplicated.
+- **Layer labels**: every issue carries `layer:frontend`, `layer:backend`, `layer:broker` and/or `layer:scripts`; checklist lines in tracking issues carry [FE]/[BE]/[BR]/[SC]. Implement same-layer issues together: backend, broker and scripts bundles skip the browser gate; frontend issues are batched into one frontend release.
+- **Skip issues assigned to somebody else.** Only unassigned issues and issues assigned to the operator's own GitHub login are candidates; an issue assigned to anyone else is never worked on and never listed at deploy time (filter on assignees).
+- **At a manual deploy** (`/ddev`, `/dprod`, `/depl`), list the eligible open issues and open PRs and ask which to include; ship only the ones named. Not in batch cycles (hygiene, nightly, `/e2efix`, scheduled jobs).
+- **Deploy checks**: `venv/bin/python scripts/deploy_check.py preflight <dev|prod>` before a push and `... verify <dev|prod> <short-sha>` after it (server HEAD, services, `/health`, `/api/auth/firm-nav`, journal); see `docs/deployment.md`. A `core.hooksPath` pointing at `scripts/hygiene/hooks` in the shared git config is a defect (#46), never a workaround to keep.
+
 ## Project Overview
 
 **RamboQuant** — production web app at ramboq.com. Portfolio tracking, Gemini AI 
