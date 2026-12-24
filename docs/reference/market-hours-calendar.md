@@ -221,3 +221,9 @@ Its per-file allow-list (`market_hour_literals_allowlist.json`) may only shrink.
 - **Not changed.** `exchange_clock`/`exchange_schedule` (snapshots, ticker window), the `market_lifecycle` synthesized `cds` entry and the quote closed-hours batch gate still treat CDS as 09:15-15:30. Open follow-up.
 - Invariant: which exchanges follow the currency session is decided only by `exchanges.py`; the hours gate never moves a margin wallet.
   Tests: `backend/tests/test_order_ticket_backend_fixes_2026_12_16.py`.
+
+**Estimate flag `price_estimated` (2026-12-24, GAP-31/18/30)** —
+- Additive bool on `PositionRow`/`HoldingRow` (default False): the displayed price is a best estimate or proxy, never a confirmed exchange price. The frontend renders a `*` suffix (same convention as the currency selector's missing-rate `*`). Distinct from `price_source == "pending_open"`.
+- **NSE pre-open (GAP-31).** 09:00 until the equity segment opens, on a trading day: a live `last_price` differing from `prev_close` is kept and flagged (`snapshot_gate.is_segment_preopen_estimate_window`, `positions_pending_open._preopen_estimate_mask`); otherwise the pending-open pin is unchanged (MCX 08:00-09:00, holidays, no live ltp). `prev_close` is never touched.
+- Invariant: an estimate is always flagged, and a flag never changes `prev_close` or the close_price/ltp invariant. Tests: `backend/tests/test_price_estimated_gap31.py`.
+

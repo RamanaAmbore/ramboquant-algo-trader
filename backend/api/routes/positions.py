@@ -868,6 +868,8 @@ _ROW_COLS = [
     # Entry lot count for a closed (quantity == 0) F&O row — see
     # PositionRow.lots / _restore_closed_position_lots.
     'lots',
+    # GAP-31/18/30: True when last_price is a best-estimate or proxy (render with a "*" suffix).
+    'price_estimated',
 ]
 
 _TTL = 30
@@ -1669,6 +1671,8 @@ def _resolve_pending_open_exchanges(raw: pd.DataFrame) -> set:
 from backend.api.routes.positions_pending_open import (  # noqa: F401,E402  (no-behaviour extraction; re-exported)
     _apply_pending_open_tag,
     _pending_open_mask,
+    _preopen_estimate_mask,
+    _mark_price_estimated,
     tag_position_rows_price_source,
 )
 
@@ -1697,6 +1701,12 @@ def _pin_pending_open_rows(raw: pd.DataFrame, pending_exchanges: set) -> None:
     if 'prev_close' not in raw.columns:
         return
     mask = _pending_open_mask(raw, pending_exchanges)
+    # GAP-31: NSE pre-open rows with a live ltp != prev_close keep that
+    # ltp as a flagged best estimate (`price_estimated`) instead of the pin.
+    est = _preopen_estimate_mask(raw, mask)
+    if est.any():
+        _mark_price_estimated(raw, est)
+        mask = mask & ~est
     if not mask.any():
         return
     sel = raw.index[mask]

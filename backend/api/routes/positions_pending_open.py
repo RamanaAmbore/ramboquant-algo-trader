@@ -19,6 +19,33 @@ def _pending_open_mask(raw: pd.DataFrame, pending_exchanges: set) -> "pd.Series"
     return raw['exchange'].astype(str).str.upper().isin(pending_exchanges) & (pc > 0)
 
 
+def _preopen_estimate_mask(raw: pd.DataFrame, base_mask: "pd.Series", now=None) -> "pd.Series":
+    """GAP-31: subset of *base_mask* (pending-open rows with a resolved
+    prev_close) that sit in the NSE pre-open estimate window AND carry a
+    live ``last_price`` that differs from ``prev_close``. These rows keep
+    the live price as a best estimate (``price_estimated=True``) instead
+    of being pinned. Never raises; all-False when nothing qualifies."""
+    none = pd.Series(False, index=raw.index, dtype=bool)
+    if raw.empty or not base_mask.any() or 'last_price' not in raw.columns:
+        return none
+    from backend.api.helpers.snapshot_gate import is_segment_preopen_estimate_window
+    if now is None:
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+        now = timestamp_indian()
+    ltp = pd.to_numeric(raw['last_price'], errors='coerce').fillna(0)
+    pc = pd.to_numeric(raw['prev_close'], errors='coerce').fillna(0)
+    in_window = raw['exchange'].astype(str).str.upper().map(
+        lambda e: is_segment_preopen_estimate_window(e, now)).astype(bool)
+    return base_mask & in_window & (ltp > 0) & ((ltp - pc).abs() > 1e-9)
+
+
+def _mark_price_estimated(raw: pd.DataFrame, est: "pd.Series") -> None:
+    """Stamp the additive ``price_estimated`` bool column (False default)."""
+    if 'price_estimated' not in raw.columns:
+        raw['price_estimated'] = False
+    raw.loc[est, 'price_estimated'] = True
+
+
 def _apply_pending_open_tag(rows: list) -> list:
     """Final post-overlay pass (Item 1, 2026-10-22): re-tag any row whose
     exchange segment has not genuinely opened yet as
@@ -47,6 +74,13 @@ def _apply_pending_open_tag(rows: list) -> list:
     for r in rows:
         pc = getattr(r, "prev_close", 0.0) or 0.0
         if pc > 0 and _pending(getattr(r, "exchange", "")):
+            if getattr(r, "price_estimated", False):
+                # GAP-31: estimate row keeps its live price (flagged).
+                out.append(_msc.structs.replace(
+                    r, price_source="pending_open", is_animating=False,
+                    current_price=float(getattr(r, "last_price", 0.0) or pc),
+                ))
+                continue
             out.append(_msc.structs.replace(
                 r, price_source="pending_open", is_animating=False,
                 current_price=float(pc),

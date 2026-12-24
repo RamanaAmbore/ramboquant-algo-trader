@@ -342,6 +342,7 @@ _ROW_COLS = [
     # Staleness flag — True when last_price came from the last-known-good
     # cache rather than a live broker or ticker source.
     'last_price_stale',
+    'price_estimated',  # GAP-31/18/30: best-estimate price, render "*"
     # Account-level staleness — True when the entire row was substituted
     # from broker_apis' LKG frame cache because the account's circuit
     # breaker was OPEN. Preserves DH6847 rows across breaker-open cycles.
@@ -561,6 +562,14 @@ def _pin_pending_open_holdings(raw: pd.DataFrame) -> None:
         return
     pc = pd.to_numeric(raw['prev_close'], errors='coerce').fillna(0)
     mask = raw['exchange'].astype(str).str.upper().isin(pending) & (pc > 0)
+    # GAP-31: NSE pre-open live ltp != prev_close stays as a flagged estimate.
+    from backend.api.routes.positions_pending_open import (
+        _preopen_estimate_mask, _mark_price_estimated,
+    )
+    est = _preopen_estimate_mask(raw, mask, now)
+    if est.any():
+        _mark_price_estimated(raw, est)
+        mask = mask & ~est
     if not mask.any():
         return
     sel = raw.index[mask]
@@ -696,6 +705,12 @@ def _apply_pending_open_tag_holdings(rows: list) -> list:
     for r in rows:
         pc = getattr(r, "prev_close", 0.0) or 0.0
         if pc > 0 and _pending(getattr(r, "exchange", "")):
+            if getattr(r, "price_estimated", False):
+                out.append(_msc.structs.replace(
+                    r, price_source="pending_open", is_animating=False,
+                    current_price=float(getattr(r, "last_price", 0.0) or pc),
+                ))
+                continue
             out.append(_msc.structs.replace(
                 r, price_source="pending_open", is_animating=False,
                 current_price=float(pc),

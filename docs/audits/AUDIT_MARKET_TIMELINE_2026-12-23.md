@@ -1314,11 +1314,23 @@ Committed on `workshop`, not pushed. The close_price/ltp invariant, GAP-05, GAP-
 - **GAP-21, fixed for the two reachable tables.** Sparkline rows and the NAV default target use `session_date_of`.
   Movers (15:30), the order-book snapshot, the strategy snapshot (15:45) and `broker_issue_daily` (a calendar-day
   rollup of events by design) run at fixed daytime clocks and cannot land on D+1; left unchanged.
-- **GAP-31, open question.** Showing an indicative open needs a data source the ticker does not carry
-  (MODE_LTP only) and a rule for how to tag it; no code.
+- **GAP-31, open question (superseded by the estimate-flag section below).**
 - **GAP-47, no action.** Row says none unless a 15:45 `ltp` is seen to differ from the close; needs that observation.
 - **GAP-42, stopped.** The key is the DB unique constraint `uq_daily_book_day_acct_kind_sym`
   (`models_ops.py`); a trade id needs a migration and a decision on existing prod rows. The `trade_fills` table
   (key broker, account, trade id) already stores per-trade detail, so the operator may prefer to point
   `_exchange_order_map` readers there instead.
 
+### Estimate-flag round (operator 2026-12-24: "best estimate or proxy with * as suffix")
+
+One additive field, `price_estimated: bool = False`, on `PositionRow` and `HoldingRow`. True means the
+displayed price is a best estimate or proxy, never a confirmed exchange price; the frontend renders a `*` suffix.
+It is distinct from `price_source == "pending_open"`.
+
+- **GAP-31, fixed.** In the equity-segment pre-open window (09:00 until the session opens, on a day the segment
+  trades) a live `last_price` that differs from `prev_close` is kept and flagged instead of pinned
+  (`_preopen_estimate_mask`, `snapshot_gate.is_segment_preopen_estimate_window`). No live ltp, no divergence, the
+  MCX 08:00-09:00 gap and holidays keep the pin. `prev_close` is untouched; Day P&L formulas are unchanged and now
+  simply read the live price for flagged rows. The same raw-frame pins feed positions, holdings, firm-nav and the
+  performance refresh, so all of them carry the flag/numbers. The source is the raw broker/ticker `last_price`
+  (ticker is MODE_LTP; no depth or indicative-equilibrium feed was added).

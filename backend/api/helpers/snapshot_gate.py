@@ -324,6 +324,40 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
         return False
 
 
+def is_segment_preopen_estimate_window(exchange: str, now=None) -> bool:
+    """True when *exchange* is in its equity-segment NSE pre-open window
+    (09:00 until the session opens) on a day the segment really trades.
+
+    GAP-31 (operator 2026-12-24, "best estimate or proxy with * as
+    suffix"): inside this window a live ticker ltp that differs from
+    prev_close is shown as a best-estimate price (flagged
+    ``price_estimated``) instead of being pinned to prev_close. Narrower
+    than `is_segment_pending_open` on purpose: the 08:00-09:00 MCX gap
+    that caused the 2026-10-22 phantom-P&L incident stays pinned, and a
+    holiday (segment never opens today) stays pinned. Fail-closed (False
+    -> keep the pin) on any error.
+    """
+    try:
+        from datetime import time as _dtime
+        from backend.shared.exchanges import segment_for_exchange
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+        if now is None:
+            now = timestamp_indian()
+        exch_upper = (exchange or "").upper()
+        if segment_for_exchange(exch_upper) != "equity":
+            return False
+        if now.time() < _dtime(9, 0):
+            return False
+        if not is_segment_pending_open(exch_upper, now):
+            return False
+        seg_cfg = segment_cfg_for_exchange(exch_upper)
+        open_t = _segment_today_open_time(seg_cfg, now) if seg_cfg is not None else None
+        return open_t is not None and open_t != _dtime.max
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"is_segment_preopen_estimate_window({exchange!r}) failed: {exc}")
+        return False
+
+
 async def prewarm_pending_open_segments(exchanges: "set[str] | None" = None) -> None:
     """Await the special-sessions cache warm for every `market_segments`
     entry (or only those whose exchange membership matches *exchanges*,
