@@ -372,7 +372,6 @@ class TestGetSegmentsFallback:
         """Fallback MCX segment: hours_start=08:00, hours_end=the DST-resolved close."""
         from datetime import time
         from backend.shared.helpers.date_time_utils import mcx_close_time
-
         with patch("backend.api.background.exchange_clock") as mock_ec:
             mock_ec._CACHE = []  # empty cache → triggers fallback
 

@@ -5,9 +5,8 @@ See backend/api/background.py for the facade that re-exports every name."""
 import asyncio
 from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
-from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day
+from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
 from backend.api.background_tasks._common import logger
-from backend.shared.helpers import market_times as _mt
 
 
 # ---------------------------------------------------------------------------
@@ -43,9 +42,7 @@ def _get_segments() -> list[dict]:
                 return sessions
     except Exception:
         pass
-    # Fallback when the exchange_schedule cache is cold. The MCX close is
-    # the DST-resolved one (23:30 or 23:55), never a bare 23:30.
-    from backend.shared.helpers.date_time_utils import mcx_close_time
+    # Cold-cache fallback; MCX close is DST-resolved, never a bare 23:30.
     return [
         {
             'name':             'NON-MCX',

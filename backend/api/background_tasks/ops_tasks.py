@@ -5,7 +5,7 @@ See backend/api/background.py for the facade that re-exports every name."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from backend.api.database import async_session
-from backend.shared.helpers.date_time_utils import timestamp_indian
+from backend.shared.helpers.date_time_utils import timestamp_indian, mcx_report_clock
 from backend.shared.helpers.utils import config
 from backend.api.background_tasks.retention import _apply_retention
 from backend.api.background_tasks._common import logger
@@ -219,16 +219,12 @@ async def _task_visitor_log_daily() -> None:
     await _run_once(send_telegram=False)
 
     while True:
-        # Daily at visitors.report_time_ist (default "auto" = MCX close
-        # + 5 min, 23:35 or 00:00 IST, so the day's commodity-session
-        # traffic is fully captured). Re-read the setting on every
-        # iteration so live edits via /admin/settings take effect on the
-        # next scheduling cycle.
+        # Daily at visitors.report_time_ist (default "auto" = MCX close + 5 min);
+        # re-read each iteration so /admin/settings edits apply next cycle.
         from backend.shared.helpers.settings import get_string
         time_str = get_string("visitors.report_time_ist", "auto")
         now = timestamp_indian()
         try:
-            from backend.shared.helpers.date_time_utils import mcx_report_clock
             hh, mm = mcx_report_clock(time_str, now.date())
         except (ValueError, AttributeError) as parse_err:
             logger.warning(
@@ -254,8 +250,7 @@ async def _task_visitor_log_daily() -> None:
         # `_visitor_report_send_telegram_today`. `next_run` (the real
         # fire instant, not a fresh `.now()` re-read that could have
         # drifted past midnight during the sleep above) decides the day.
-        # A winter fire (MCX close 23:55 + 5 min = 00:00) lands on the next
-        # calendar day; the report is for the session that just closed.
+        # A 00:00 winter fire reports the session that just closed.
         _report_day = next_run.date() - timedelta(days=1) if next_run.hour == 0 else None
         await _run_once(
             send_telegram=_visitor_report_send_telegram_today((_report_day or next_run.date()).weekday()),
@@ -314,20 +309,12 @@ async def _task_broker_issue_daily() -> None:
     except Exception as _startup_err:
         logger.warning("[BROKER-DAILY] Startup catch-up failed: %s", _startup_err)
 
-    # Then schedule daily at MCX close + 15 min (23:45 or 00:10 IST), for
-    # the session date that just closed.
-    from backend.shared.helpers.date_time_utils import mcx_close_time
+    # Then daily at MCX close + 15 min (23:45 or 00:10 IST) for the session just closed.
+    from backend.shared.helpers.mcx_hours import next_mcx_close_fire
     while True:
         now_ist = (datetime.now(timezone.utc) + _IST).replace(tzinfo=None)
-        base = now_ist.date()
-        target = session_day = None
-        for day in (base - timedelta(days=1), base, base + timedelta(days=1)):
-            cand = datetime.combine(day, mcx_close_time(day)) + timedelta(minutes=15)
-            if cand > now_ist:
-                target, session_day = cand, day
-                break
+        target, today = next_mcx_close_fire(now_ist, 15)
         await asyncio.sleep((target - now_ist).total_seconds())
-        today = session_day
         try:
             await _aggregate(today)
         except Exception as _nightly_err:

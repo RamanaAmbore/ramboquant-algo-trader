@@ -462,13 +462,11 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
     `today` defaults to the real IST date — tests/callers may pass an
     explicit date to pin the DST-season resolution.
     """
-    from backend.shared.helpers.date_time_utils import resolve_dst_aware_sessions
+    from backend.shared.helpers.date_time_utils import resolve_dst_aware_sessions, mcx_close_time
     if today is None:
         today = timestamp_indian().date()
     segments = config.get("market_segments", {})
-    equity_close = _mt.NSE_CLOSE
-    from backend.shared.helpers.date_time_utils import mcx_close_time
-    mcx_close    = mcx_close_time(today)
+    equity_close, mcx_close = _mt.NSE_CLOSE, mcx_close_time(today)
     for name, seg in segments.items():
         resolved_sessions = resolve_dst_aware_sessions(seg, today)
         end_str = (

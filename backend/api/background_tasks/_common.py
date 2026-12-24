@@ -23,3 +23,16 @@ _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ramboq-bg")
 async def _run(fn, *args):
     loop = asyncio.get_running_loop()
     return await loop.run_in_executor(_executor, fn, *args)
+
+
+async def _cancel_and_wait(tasks: "list[asyncio.Task]", timeout: float) -> "list[asyncio.Task]":
+    """Cancel every unfinished task at once and wait up to ``timeout``
+    seconds in total (not per task). Returns the tasks that were still
+    running afterwards; never raises."""
+    pending = [t for t in tasks if t is not None and not t.done()]
+    for t in pending:
+        t.cancel()
+    if not pending:
+        return []
+    _done, still = await asyncio.wait(pending, timeout=timeout)
+    return list(still)

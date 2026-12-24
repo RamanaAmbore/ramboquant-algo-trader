@@ -262,9 +262,8 @@ SEEDS: list[tuple] = [
     # ── Visitor log — daily batch report ───────────────────────────────
     ("visitors", "visitors.report_time_ist", "string", "auto",
      "Time of day (HH:MM, 24h, IST) when the daily visitor-log batch "
-     "task fires. Default auto — five minutes after the MCX close "
-     "(23:35 in US daylight saving, 00:00 otherwise; the legacy value "
-     "23:35 is treated as auto) so the day's commodity-session traffic is fully captured. Change "
+     "task fires. Default auto: MCX close + 5 min (23:35 in US daylight "
+     "saving, 00:00 otherwise; legacy 23:35 means auto). Change "
      "to e.g. '17:00' for an evening report or '03:30' for an overnight "
      "run. Takes effect on the next scheduling cycle (within 24 hours).",
      "HH:MM IST", None),

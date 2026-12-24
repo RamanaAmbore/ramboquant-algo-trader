@@ -796,10 +796,7 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     if not raw_rows:
         return None
 
-    # Newest captured_at over the served rows (index 9), not raw_rows[0]: rows
-    # are in (account, symbol) order and may include an older expiry-frozen
-    # row, which would stamp as_of (and the Model P&L anchor) with a stale day.
-    snap_captured_at_dt = max((r[9] for r in raw_rows if r[9] is not None), default=None)
+    snap_captured_at_dt = max((r[9] for r in raw_rows if r[9] is not None), default=None)  # newest, not [0]
     snap_captured_at: str = snap_captured_at_dt.isoformat() if snap_captured_at_dt else ""
 
     # Log when the snapshot predates the most recent real trading-day floor
@@ -2115,15 +2112,8 @@ async def _enrich_model_day_pnl(rows: list, *, anchor_ts=None) -> None:
     Friday's REAL spot move silently discarded. Passing `anchor_ts=
     captured_at` fixes `S_base`/`baseline_ts` resolution to Friday's OWN
     session (i.e. the close BEFORE Friday — Thursday), matching
-    `ltp_base` exactly.
-
-    UPDATE 2026-12-24 (#25 OBS-04): when `anchor_ts` is given (closed-hours
-    snapshot path) T_now is `anchor_ts` too, so Model P&L is frozen at the
-    snapshot time and no longer decays by wall-clock theta; the paragraph
-    below describes the superseded behaviour and still holds for the live
-    path (`anchor_ts=None`).
-
-    SUPERSEDED for the snapshot path: `S_now`/T_now (the repricing-"now" side) stayed anchored
+    `ltp_base` exactly. 2026-12-24 (#25 OBS-04): T_now is `anchor_ts` too (frozen); below = live path.
+    `S_now`/T_now (the repricing-"now" side) deliberately stay anchored
     to REAL wall-clock `now` regardless of `anchor_ts` — same convention
     the derivatives Payoff chart's own `days_to_expiry()` calls use
     (never pass `ref=`), the operator's own named precedent for this
@@ -2226,11 +2216,7 @@ async def _enrich_model_day_pnl(rows: list, *, anchor_ts=None) -> None:
             return
 
         baseline_ts = _dt.combine(prior_day, _time(15, 30), tzinfo=ref.tzinfo)
-        # 2026-12-24 (#25 OBS-04): on the closed-hours snapshot path
-        # (`anchor_ts` given) T_now is the snapshot's own time, so the model
-        # price freezes with the displayed prices instead of decaying by
-        # wall-clock theta overnight / over a weekend. Live path: wall-clock.
-        reprice_now = ref if anchor_ts is not None else now
+        reprice_now = ref if anchor_ts is not None else now  # #25 OBS-04: snapshot freezes T_now
 
         for i, (p, anchor_exch, anchor_sym) in opt_candidates.items():
             if rows[i].model_day_pnl_basis == "settled":

@@ -114,6 +114,7 @@ from __future__ import annotations
 from datetime import date, time as _time
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.mcx_hours import mcx_gate_default_close as _mcx_gate_default_close
 
 logger = get_logger(__name__)
 
@@ -130,14 +131,6 @@ CAL_UNKNOWN = "unknown"
 # day (same "never cache a failure" discipline as `_SPECIAL_SESSION_CACHE`
 # elsewhere in this codebase).
 _MCX_GATE_DEFAULT_OPEN = _time(8, 0)
-
-
-def _mcx_gate_default_close(today: "date | None" = None) -> "_time":
-    """Fallback MCX close when the schedule read fails: the DST rule
-    (23:30 in US daylight saving, 23:55 otherwise), never a bare 23:30."""
-    from backend.shared.helpers.date_time_utils import mcx_dst_rule_close_time, timestamp_indian
-    return mcx_dst_rule_close_time(today or timestamp_indian().date())
-
 
 # Per-IST-calendar-day cache for the resolved MCX gate bounds — keeps the
 # `exchange_schedule` read to at most once per day rather than once per
@@ -216,8 +209,8 @@ async def resolve_mcx_gate_bounds(today: date) -> "tuple[_time, _time]":
     exists, never invents a shorter/no-connectivity day on its own.
 
     DB failures and "no usable row" both fall back to
-    ``(_MCX_GATE_DEFAULT_OPEN, _mcx_gate_default_close(today))`` — the
-    DST rule, never a bare 23:30 — and are never cached, so
+    ``(_MCX_GATE_DEFAULT_OPEN, _mcx_gate_default_close(today))`` (the DST
+    rule, never a bare 23:30) and are never cached, so
     a transient failure doesn't poison the rest of the day (same
     discipline as ``_SPECIAL_SESSION_CACHE`` elsewhere in this codebase).
     A successful resolution IS cached, keyed on ``today``, so this reads

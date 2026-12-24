@@ -53,7 +53,6 @@ from __future__ import annotations
 
 import asyncio
 import time as _time
-from datetime import time as _dtime_reset
 from typing import Any, Awaitable, Callable, TypeVar
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -247,11 +246,6 @@ def _warn_once_no_segment_match(exch_upper: str) -> None:
     )
 
 
-# Trading-session reset (08:00 IST): same boundary as
-# `exchange_clock.settlement_cutoff_for` / `expiry_freeze.session_date_of`.
-_SESSION_RESET_TIME = _dtime_reset(8, 0)
-
-
 def is_segment_pending_open(exchange: str, now=None) -> bool:
     """Return True when *exchange*'s configured `market_segments` session
     has not genuinely opened yet TODAY, even though the broader broker-
@@ -311,17 +305,9 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
     """
     try:
         from backend.shared.helpers.utils import config as _cfg
-        from backend.shared.helpers.date_time_utils import _segment_is_open, timestamp_indian
+        from backend.shared.helpers.date_time_utils import _segment_is_open, timestamp_indian, _mt
         if now is None:
             now = timestamp_indian()
-        # 2026-12-24 (#25 OBS-01): the pre-open gap this pin covers starts at
-        # the 08:00 IST session reset. Between midnight and 08:00 the
-        # previous session's close is still the display value, but
-        # `now.time() < open_t` below is True there (00:10 < 09:00) and
-        # pinned every MCX row to the 08:00-cutoff baseline (an OLDER
-        # batch) right after the close: LTP == previous close, Day P&L 0.
-        if now.time() < _SESSION_RESET_TIME:
-            return False
         exch_upper = (exchange or "").upper()
         segments = _cfg.get("market_segments", {}) or {}
         for seg_cfg in segments.values():
@@ -333,7 +319,7 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
                 open_t = _segment_today_open_time(seg_cfg, now)
                 if open_t is None:
                     return False
-                return now.time() < open_t
+                return _mt.SESSION_RESET <= now.time() < open_t  # midnight-08:00 is not pre-open (#25 OBS-01)
         _warn_once_no_segment_match(exch_upper)
         return False
     except Exception as exc:  # noqa: BLE001

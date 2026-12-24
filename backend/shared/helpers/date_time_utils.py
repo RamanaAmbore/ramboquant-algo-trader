@@ -1,10 +1,11 @@
-from datetime import date as _date_cls, datetime, time as dtime, timedelta
+from datetime import date as _date_cls, datetime, time as dtime
 from zoneinfo import ZoneInfo
 
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import segment_for_exchange as _registry_segment_for_exchange
 from backend.shared.helpers import market_times as _mt
+from backend.shared.helpers.mcx_hours import mcx_dst_rule_close_time, mcx_close_time, mcx_close_hm, mcx_report_clock  # noqa: F401
 
 logger = get_logger(__name__)
 
@@ -123,63 +124,7 @@ def _parse_extra_trading_days() -> set:
     return out
 
 
-_US_EASTERN_TZ = ZoneInfo("America/New_York")
-
-
-def mcx_dst_rule_close_time(d) -> dtime:
-    """The DST rule for MCX non-agri close: 23:30 IST while US daylight
-    saving is on, 23:55 IST otherwise. Pure (no DB, no cache); the single
-    place the rule is written. `derivatives.mcx_non_agri_close_time()`
-    delegates here."""
-    anchor = datetime(d.year, d.month, d.day, 12, 0, tzinfo=_US_EASTERN_TZ)
-    return dtime(23, 30) if anchor.dst() else dtime(23, 55)
-
-
-def mcx_close_time(d=None) -> dtime:
-    """MCX evening close for date `d` (default: today IST). Follows the
-    `exchange_schedule` MCX row when the in-process cache holds a row with
-    a close time governing `d` (an operator edit or a special-session
-    override wins), else the DST rule. Never a bare 23:30."""
-    if d is None:
-        d = timestamp_indian().date()
-    try:
-        from backend.api.helpers import exchange_clock
-        if exchange_clock._CACHE:
-            for row in exchange_clock._effective_gate_rows_for_date("MCX", d):
-                if row.close_time is not None:
-                    return row.close_time
-    except Exception as e:
-        logger.debug("mcx_close_time: schedule row unavailable, using the rule: %s", e)
-    try:
-        from backend.api.algo.derivatives import mcx_non_agri_close_time
-        return mcx_non_agri_close_time(d)
-    except Exception:
-        return mcx_dst_rule_close_time(d)
-
-
-def mcx_report_clock(time_str: str, today) -> "tuple[int, int]":
-    """Resolve the visitor report fire time (hour, minute) for `today`.
-    "auto", empty, or the legacy default "23:35" mean MCX close + 5
-    minutes (23:35 in US daylight saving, 00:00 in winter); anything else
-    must be a valid HH:MM and is used as typed. Raises ValueError on a
-    malformed explicit value."""
-    raw = (time_str or "").strip().lower()
-    if raw in ("", "auto", "23:35"):
-        close = mcx_close_time(today)
-        fire = (datetime.combine(today, close) + timedelta(minutes=5)).time()
-        return fire.hour, fire.minute
-    hh_s, mm_s = raw.split(":", 1)
-    hh, mm = int(hh_s), int(mm_s)
-    if not (0 <= hh <= 23 and 0 <= mm <= 59):
-        raise ValueError(f"out-of-range: {time_str}")
-    return hh, mm
-
-
-def _widest_market_window(d=None) -> tuple:
-    """Widest plausible Indian-market window for date `d`: NSE opens
-    09:15 and MCX opens 09:00, and MCX closes at its DST-resolved close
-    (`mcx_close_time`). Outside it NO exchange can be trading, so probes
-    are skipped. Used as a probe-suppression guard in is_trading_day."""
+def _widest_market_window(d=None) -> tuple:  # (MCX open, MCX close): no exchange trades outside
     return (_mt.MCX_OPEN, mcx_close_time(d))
 
 

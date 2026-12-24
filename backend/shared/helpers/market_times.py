@@ -14,6 +14,11 @@ NSE_OPEN = _t(9, 15)
 NSE_CLOSE = _t(15, 30)
 # MCX morning open; the evening close is date_time_utils.mcx_close_time().
 MCX_OPEN = _t(9, 0)
+# MCX non-agri evening close by US DST: summer / winter (rule in mcx_hours).
+MCX_CLOSE_DST = _t(23, 30)
+MCX_CLOSE_STD = _t(23, 55)
+# Pre-DST-aware default of visitors.report_time_ist; now treated as "auto".
+LEGACY_VISITOR_REPORT_TIME = "23:35"
 # MCX evening session start on equity holidays.
 MCX_EVENING_OPEN = _t(17, 0)
 # exchange_schedule seed gate open and the session-day boundary

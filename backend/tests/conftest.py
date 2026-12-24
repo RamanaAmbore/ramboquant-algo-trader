@@ -544,3 +544,24 @@ def _reset_quote_gateway_state():
     quote_gateway.reset_for_tests()
     yield
     quote_gateway.reset_for_tests()
+
+
+_CONTENT_WINDOW_MODULES = {
+    "test_market_news_shared_generation", "test_market_outlook", "test_news_daily_reset",
+}
+
+
+@pytest.fixture(autouse=True)
+def freeze_clock_inside_content_window(request):
+    """The daily content cycle only runs 05:30-08:00 IST; for the content
+    test modules pin the clock inside that window (real date) so they pass
+    at any hour."""
+    if request.module.__name__.rsplit(".", 1)[-1] not in _CONTENT_WINDOW_MODULES:
+        yield
+        return
+    from unittest.mock import patch as _p
+    from backend.api.background_tasks import market_content as _mc
+    from backend.shared.helpers.date_time_utils import timestamp_indian as _real
+    _now = _real().replace(hour=6, minute=0, second=0, microsecond=0)
+    with _p.object(_mc, "timestamp_indian", return_value=_now):
+        yield

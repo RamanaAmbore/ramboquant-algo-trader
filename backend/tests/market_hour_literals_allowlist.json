@@ -16,6 +16,5 @@
   "backend/api/routes/positions_model_pnl.py": 2,
   "backend/brokers/service/calendar_gate.py": 5,
   "backend/shared/helpers/claude_market_seeds.py": 1,
-  "backend/shared/helpers/date_time_utils.py": 4,
   "backend/shared/helpers/settings.py": 4
 }

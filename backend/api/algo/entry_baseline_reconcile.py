@@ -149,7 +149,6 @@ from typing import Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers import market_times as _mt
-
 logger = get_logger(__name__)
 
 # See module docstring's "Pacing" section for why 25 days can never
