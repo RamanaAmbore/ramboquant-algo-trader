@@ -57,6 +57,20 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _release_gate_open_by_default(request, monkeypatch):
+    """`release_held_order` refuses while the row's exchange is closed (GAP-15), which
+    would make every release test depend on the wall clock. Pin it open; the gate's
+    own tests (test_order_release_gate_2026_12_24.py) exercise the real function."""
+    if request.module.__name__.endswith("test_order_release_gate_2026_12_24"):
+        yield
+        return
+    from unittest.mock import AsyncMock
+    monkeypatch.setattr("backend.api.algo.order_release.closed_exchange_reason",
+                        AsyncMock(return_value=None))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _isolate_funds_persist(tmp_path, monkeypatch):
     """The last-good funds file (helpers/funds_persist.py) must never leak between
     tests: a cold-cache test would otherwise be primed by an earlier test's fetch."""

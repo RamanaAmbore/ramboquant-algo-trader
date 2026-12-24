@@ -51,6 +51,7 @@ from typing import Callable
 from backend.shared.helpers.ramboq_logger import get_logger
 
 from backend.api.algo.order_hold import HoldCategory, parse_hold_record, release_price
+from backend.api.algo.order_release_gate import closed_exchange_reason
 
 logger = get_logger(__name__)
 
@@ -689,13 +690,12 @@ async def release_held_order(order_id: int, actor: str) -> dict:
             return {"ok": False, "reason": "order not found", "status": ""}
         if row.status != "HELD":
             return {"ok": False, "reason": f"order is {row.status}, not HELD", "status": row.status}
+        _closed = await closed_exchange_reason(row.exchange)  # GAP-15
+        if _closed:
+            return {"ok": False, "reason": _closed, "status": "HELD"}
         rec = parse_hold_record(row.hold_json) or {}
-        # R3 audit fix (2026-11-29): only an EXPIRY_CLOSE-shaped hold's
-        # resumed chase gets a bounded auto-release deadline for its own
-        # SECONDARY repeated-rejection hold — AGENT_CLOSE (the other
-        # category that falls through to this default handler) is a
-        # different agent's own `require_release` mechanism with its own,
-        # unrelated release-timeout semantics and must not inherit this.
+        # R3 audit fix (2026-11-29): only EXPIRY_CLOSE holds get a bounded
+        # auto-release deadline; AGENT_CLOSE has its own timeout semantics.
         is_expiry_close_release = rec.get("category") == HoldCategory.EXPIRY_CLOSE.value
 
         try:
