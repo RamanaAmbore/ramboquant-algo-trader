@@ -3886,7 +3886,7 @@
               <!-- Left-bar accent (2026-10-12, operator: "in pinned panel
                    pulse add left vertical bar like other panels") — the
                    other 4 bucket panels get this via their own
-                   .mp-bucket-label span's border-left; Pinned has no such
+                   CardHeader title's border-left; Pinned has no such
                    span (AlgoTabs replaces it), so the bar is applied to a
                    thin wrapper around the tabs instead, same 3px/amber
                    treatment (amber already being this panel's own
@@ -3962,14 +3962,11 @@
             <CardHeader
               bind:isFullscreen={_fsWinners}
               bind:filter={_filterWinners}
-              label="Gainers" timestamp={_moversAsOf}
+              title="Gainers" label="Gainers" timestamp={_moversAsOf}
               onRefresh={refreshAllNow}
               refreshLoading={_refreshing}
               onDownload={() => gridWin?.exportDataAsCsv({ fileName: 'winners.csv' })}
             >
-              {#snippet left()}
-                <span class="mp-bucket-label algo-label-decor mp-bucket-label-winners">Gainers</span>
-              {/snippet}
               {#snippet middle()}
                 <div class="mp-head-tabs scroll-x">
                   <AlgoTabs
@@ -3992,14 +3989,11 @@
             <CardHeader
               bind:isFullscreen={_fsLosers}
               bind:filter={_filterLosers}
-              label="Losers" timestamp={_moversAsOf}
+              title="Losers" label="Losers" timestamp={_moversAsOf}
               onRefresh={refreshAllNow}
               refreshLoading={_refreshing}
               onDownload={() => gridLose?.exportDataAsCsv({ fileName: 'losers.csv' })}
             >
-              {#snippet left()}
-                <span class="mp-bucket-label algo-label-decor mp-bucket-label-losers">Losers</span>
-              {/snippet}
               {#snippet middle()}
                 <div class="mp-head-tabs scroll-x">
                   <AlgoTabs
@@ -4034,7 +4028,7 @@
           <CardHeader
             bind:isFullscreen={_fsPositions}
             bind:filter={_filterPositions}
-            label="Positions"
+            title="Positions" label="Positions"
             onRefresh={refreshAllNow}
             refreshLoading={_refreshing}
             onDownload={() => gridPositions?.exportDataAsCsv({
@@ -4055,7 +4049,6 @@
             detectOverflow={false}
           >
             {#snippet left()}
-              <span class="mp-bucket-label algo-label-decor mp-bucket-label-positions">Positions</span>
               {#if accountPicker && availableAccounts.length > 0}
                 <span class="mp-head-sep" aria-hidden="true"></span>
                 <div class="mp-head-acct">
@@ -4091,13 +4084,12 @@
           <CardHeader
             bind:isFullscreen={_fsHoldings}
             bind:filter={_filterHoldings}
-            label="Holdings"
+            title="Holdings" label="Holdings"
             onRefresh={refreshAllNow}
             refreshLoading={_refreshing}
             onDownload={() => gridHoldings?.exportDataAsCsv({ fileName: 'holdings.csv' })}
           >
             {#snippet left()}
-              <span class="mp-bucket-label algo-label-decor mp-bucket-label-holdings">Holdings</span>
               {#if accountPicker && availableAccounts.length > 0}
                 <span class="mp-head-sep" aria-hidden="true"></span>
                 <div class="mp-head-acct">
@@ -4445,29 +4437,15 @@
      six grids feel like the same family seen from the top. Typography
      tokens locked to canonical .algo-card-title; only COLOR varies
      per bucket (semantic — positions/holdings/winners/losers/watch). */
-  .mp-bucket-label {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    /* padding-left + border-left moved to the shared `.algo-label-decor`
-       class (app.css, 2026-10-13 reusability sweep Part A); top/right/
-       bottom padding stay local since the shared class only supplies
-       padding-left — NOT a full `padding` shorthand. */
-    padding-top: 0.15rem;
-    padding-right: 0.35rem;
-    padding-bottom: 0.15rem;
-    margin-bottom: 0.2rem;
-    color: var(--algo-slate);
-  }
-  .mp-bucket-label-positions { color: rgba(125, 211, 252, 0.85); }
-  .mp-bucket-label-holdings  { color: rgba(134, 239, 172, 0.85); }
-  .mp-bucket-label-winners   { color: rgba(74, 222, 128, 0.85); }
-  .mp-bucket-label-losers    { color: rgba(248, 113, 113, 0.85); }
+  /* Bucket title: passed through CardHeader's `title` prop; only the colour
+     varies per bucket, via the shared --ch-title-color token (#30). */
+  .mp-bucket-winners   { --ch-title-color: color-mix(in srgb, var(--c-long) 85%, transparent); }
+  .mp-bucket-losers    { --ch-title-color: color-mix(in srgb, var(--c-short) 85%, transparent); }
+  .mp-bucket-positions { --ch-title-color: color-mix(in srgb, var(--algo-sky) 85%, transparent); }
+  .mp-bucket-holdings  { --ch-title-color: color-mix(in srgb, var(--algo-green-text-bright) 85%, transparent); }
   /* Pinned/Watchlist's own left-bar (2026-10-12) — see the `left`
      snippet's own comment for why this is a separate rule from
-     .mp-bucket-label rather than reusing it directly (AlgoTabs is an
+     the shared title prop (AlgoTabs is an
      interactive child, not a plain text span). */
   .mp-pinwatch-leftbar {
     display: flex;
@@ -4476,9 +4454,6 @@
     padding-left: 0.35rem;
   }
 
-  /* Label lives inside CardHeader's .ch-left flex row —
-     neutralise the base margin-bottom so it centres correctly. */
-  .mp-bucket-label { margin-bottom: 0; }
   /* Hidden grid container (inactive tab) — display:none keeps it
      in the DOM so bind:this lands at mount, but ag-Grid won't
      render anything until the operator flips back. ag-Grid's

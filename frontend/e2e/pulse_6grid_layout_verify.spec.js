@@ -62,7 +62,7 @@ test.describe('/pulse — two-column bucket layout', () => {
 
     // (pinwatch's header is the Pinned/Watchlist tab strip, not a label)
     for (const name of BUCKETS.filter((n) => n !== 'pinwatch')) {
-      await expect(page.locator(`.mp-bucket-${name} .mp-bucket-label`).first(),
+      await expect(page.locator(`.mp-bucket-${name} .ch-title`).first(),
         `${name} should have a header label`).toBeAttached();
     }
   });

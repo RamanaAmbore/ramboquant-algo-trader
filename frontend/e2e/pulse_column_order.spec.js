@@ -55,7 +55,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
     const result = await page.evaluate(() => {
       function readGrid(grid) {
         const section   = grid.closest('.mp-bucket-wrap');
-        const labelEl   = section?.querySelector('.mp-bucket-label');
+        const labelEl   = section?.querySelector('.ch-title');
         const label     = labelEl
           ? labelEl.textContent.trim()
           : (Array.from(section?.classList ?? []).find(c => c.startsWith('mp-bucket-') && c !== 'mp-bucket-wrap') ?? 'unknown').replace('mp-bucket-', '');
@@ -125,7 +125,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
     const wrongOrderBuckets = await page.evaluate(() => {
       function readGrid(grid) {
         const section   = grid.closest('.mp-bucket-wrap');
-        const labelEl   = section?.querySelector('.mp-bucket-label');
+        const labelEl   = section?.querySelector('.ch-title');
         const label     = labelEl
           ? labelEl.textContent.trim()
           : (Array.from(section?.classList ?? []).find(c => c.startsWith('mp-bucket-') && c !== 'mp-bucket-wrap') ?? 'unknown').replace('mp-bucket-', '');
@@ -160,7 +160,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
       const results = [];
       for (const grid of document.querySelectorAll('.ag-theme-algo.bucket-grid')) {
         const section = grid.closest('.mp-bucket-wrap');
-        const labelEl = section?.querySelector('.mp-bucket-label');
+        const labelEl = section?.querySelector('.ch-title');
         const label   = labelEl
           ? labelEl.textContent.trim()
           : (Array.from(section?.classList ?? []).find(c => c.startsWith('mp-bucket-') && c !== 'mp-bucket-wrap') ?? 'unknown').replace('mp-bucket-', '');

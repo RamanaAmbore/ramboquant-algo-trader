@@ -273,43 +273,33 @@ test.describe('Part A.2 — .algo-label-decor shared base (structural)', () => {
     expect(ORDERS_SRC).not.toMatch(/\.oc-entry-label\s*\{/);
   });
 
-  test('MarketPulse .mp-bucket-label: class applied at all 4 sites, padding split (top/right/bottom only), border-left removed', () => {
-    const sites = [
-      /<span class="mp-bucket-label algo-label-decor mp-bucket-label-winners">/,
-      /<span class="mp-bucket-label algo-label-decor mp-bucket-label-losers">/,
-      /<span class="mp-bucket-label algo-label-decor mp-bucket-label-positions">/,
-      /<span class="mp-bucket-label algo-label-decor mp-bucket-label-holdings">/,
-    ];
-    for (const re of sites) expect(MARKETPULSE_SRC).toMatch(re);
-
-    const m = /\.mp-bucket-label\s*\{([^}]*)\}/.exec(MARKETPULSE_SRC);
-    expect(m).not.toBeNull();
-    const body = m[1];
-    expect(body).not.toMatch(/border-left:\s*3px solid currentColor/);
-    expect(body).not.toMatch(/padding:\s*0\.15rem 0\.35rem/); // old shorthand gone
-    expect(body).toMatch(/padding-top:\s*0\.15rem/);
-    expect(body).toMatch(/padding-right:\s*0\.35rem/);
-    expect(body).toMatch(/padding-bottom:\s*0\.15rem/);
-    expect(body).toMatch(/color:\s*var\(--algo-slate\)/);
+  test('MarketPulse bucket titles go through CardHeader title prop; tint is a --ch-title-color token (#30)', () => {
+    for (const t of ['Gainers', 'Losers', 'Positions', 'Holdings']) {
+      expect(MARKETPULSE_SRC).toMatch(new RegExp(`title="${t}"`));
+    }
+    expect(MARKETPULSE_SRC).not.toMatch(/mp-bucket-label/);
+    for (const k of ['winners', 'losers', 'positions', 'holdings']) {
+      expect(MARKETPULSE_SRC).toMatch(new RegExp(`\\.mp-bucket-${k}\\s*\\{\\s*--ch-title-color:\\s*color-mix\\(in srgb, var\\(--`));
+    }
   });
 });
 
 test.describe('Part A.2 — .algo-label-decor live regression (pixel-identical to pre-change)', () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test('MarketPulse Positions label: border-left + full padding box unchanged', async ({ page }) => {
+  test('MarketPulse Positions title: shared decor bar tracks the bucket tint, padding-left unchanged', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    const label = page.locator('.mp-bucket-label-positions').first();
+    const label = page.locator('.mp-bucket-positions .ch-title').first();
     await expect(label).toBeVisible({ timeout: 20000 });
     const s = await label.evaluate((el) => {
       const cs = getComputedStyle(el);
-      return { borderLeft: cs.borderLeftWidth + ' ' + cs.borderLeftStyle + ' ' + cs.borderLeftColor,
-        padding: cs.padding, color: cs.color };
+      return { w: cs.borderLeftWidth, st: cs.borderLeftStyle, bar: cs.borderLeftColor, color: cs.color, pl: cs.paddingLeft };
     });
-    expect(s.borderLeft).toBe('3px solid rgba(125, 211, 252, 0.85)');
-    expect(s.padding).toBe('2.4px 5.6px'); // 0.15rem/0.35rem resolved
-    expect(s.color).toBe('rgba(125, 211, 252, 0.85)');
+    expect(s.w).toBe('3px');
+    expect(s.st).toBe('solid');
+    expect(s.bar).toBe(s.color);
+    expect(s.pl).toBe('5.6px');
   });
 
   test('CardHeader .ch-title (Dashboard Trend card): border-left + padding-left unchanged', async ({ page }) => {
@@ -531,7 +521,7 @@ test.describe('Part A.5 — .algo-label-decor rounded bar ends', () => {
   test('live: MarketPulse bucket label (shared consumer) also picks up the rounded corners', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    const label = page.locator('.mp-bucket-label').first();
+    const label = page.locator('.mp-bucket-positions .ch-title').first();
     await expect(label).toBeVisible({ timeout: 10000 });
     const s = await label.evaluate((el) => {
       const cs = getComputedStyle(el);

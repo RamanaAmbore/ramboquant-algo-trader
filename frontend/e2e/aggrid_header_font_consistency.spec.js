@@ -249,7 +249,7 @@ test('cross-family parity: ag-Grid header, card-title and tab share a monospace 
   await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 60_000 });
 
   await expect(page.locator('.ag-theme-algo .ag-header-cell').first()).toBeAttached({ timeout: 20_000 });
-  await expect(page.locator('.mp-bucket-label').first()).toBeAttached({ timeout: 20_000 });
+  await expect(page.locator('.mp-bucket-positions .ch-title').first()).toBeAttached({ timeout: 20_000 });
   await expect(page.locator('.algo-tab').first()).toBeAttached({ timeout: 20_000 });
 
   const families = await page.evaluate(() => {
@@ -260,7 +260,7 @@ test('cross-family parity: ag-Grid header, card-title and tab share a monospace 
     };
     return {
       gridCell:  collect(document.querySelector('.ag-theme-algo .ag-header-cell')),
-      cardTitle: collect(document.querySelector('.mp-bucket-label')),
+      cardTitle: collect(document.querySelector('.mp-bucket-positions .ch-title')),
       tab:       collect(document.querySelector('.algo-tab')),
     };
   });

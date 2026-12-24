@@ -106,7 +106,7 @@ test.describe('/pulse Winners + Losers grids', () => {
       .toContain('NIFTY IT');
 
     // 6. Bucket labels read Gainers and Losers (the Show dropdown that listed them is gone).
-    await expect(page.locator('.mp-bucket-label-winners').first(), 'the Gainers bucket label').toContainText(/gainers/i);
-    await expect(page.locator('.mp-bucket-label-losers').first(), 'the Losers bucket label').toContainText(/losers/i);
+    await expect(page.locator('.mp-bucket-winners .ch-title').first(), 'the Gainers bucket label').toContainText(/gainers/i);
+    await expect(page.locator('.mp-bucket-losers .ch-title').first(), 'the Losers bucket label').toContainText(/losers/i);
   });
 });

@@ -367,7 +367,7 @@ test.describe('Part D: Label color regression guard', () => {
 
     const labelInfo = await page.evaluate(() => {
       // Find bucket label elements
-      const labels = document.querySelectorAll('.mp-bucket-label');
+      const labels = document.querySelectorAll('.mp-bucket-wrap .ch-title');
       if (labels.length === 0) {
         // Fallback: look for any visible labels near CardHeaders in MarketPulse
         return {
