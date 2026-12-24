@@ -40,8 +40,8 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 _TTL_SECONDS = 86400  # 24 h — background task re-warms daily at 08:00 IST
-# 2026-12-09: widened from the old 5-exchange literal `("NSE", "NFO", "BSE",
-# "MCX", "CDS")` to the full canonical registry (adds BFO, NCO, BCD) —
+# 2026-12-09: widened from the old 5-exchange literal (NSE, NFO, BSE,
+# MCX, CDS) to the full canonical registry (adds BFO, NCO, BCD) —
 # confirmed STALE DRIFT, not an intentional restriction (see
 # `backend/shared/exchanges.py`'s own docstring). This drives one real
 # `broker.instruments(exch)` Kite API call per exchange in `_fetch_instruments()`

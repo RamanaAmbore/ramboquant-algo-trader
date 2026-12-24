@@ -54,6 +54,7 @@ from backend.api.algo.derivatives import (
     underlying_ltp_key,
 )
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import INSTRUMENT_SEARCH_EXCHANGES
 
 if TYPE_CHECKING:
     from backend.api.routes.options import (
@@ -743,7 +744,7 @@ async def _historical_broker_loop(
     )
 
     exchange_arms: tuple[str, ...] = (
-        (exchange,) if exchange else ("NFO", "BFO", "NSE", "BSE", "MCX", "CDS")
+        (exchange,) if exchange else INSTRUMENT_SEARCH_EXCHANGES
     )
 
     brokers = get_historical_brokers()
@@ -775,7 +776,7 @@ async def _historical_broker_loop(
             return result
 
     # All brokers tried and none succeeded.
-    _tried = exchange if exchange else "NFO/BFO/NSE/BSE/MCX/CDS"
+    _tried = exchange if exchange else "/".join(INSTRUMENT_SEARCH_EXCHANGES)
     logger.info(
         "options historical: '%s' not found or all brokers failed "
         "(exchanges=%s, brokers tried=%s)",

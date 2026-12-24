@@ -4,6 +4,7 @@ Moved verbatim out of broker_apis.py (facade split, no behaviour change).
 """
 from backend.brokers.broker_last_good import is_dead_quote
 import pandas as pd
+from backend.shared.exchanges import FO_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger('backend.brokers.broker_apis')
@@ -30,7 +31,7 @@ def _bmd_build_key_index(df):
     # (WS tick not yet received; day_change_val collapses to 0 when ltp = cls).
     # Extend the backfill batch so PriceBroker.quote() delivers a fresh LTP and
     # _bmd_recompute_derived can fix day_change_val = (fresh_ltp - cls) × qty.
-    _FO_EXCH = {'NFO', 'MCX', 'CDS', 'BFO'}
+    _FO_EXCH = set(FO_EXCHANGES)  # registry: also NCO, BCD (#44)
     if ('overnight_quantity' in df.columns and 'exchange' in df.columns
             and 'last_price' in df.columns and 'prev_close' in df.columns):
         _oq_s   = pd.to_numeric(df['overnight_quantity'], errors='coerce').fillna(0)

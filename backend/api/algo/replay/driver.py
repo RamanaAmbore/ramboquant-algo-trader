@@ -22,6 +22,7 @@ from collections import deque
 from datetime import date, datetime, timedelta
 from typing import Any, Optional
 
+from backend.shared.exchanges import token_lookup_order
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -502,8 +503,7 @@ class ReplayDriver:
     def _resolve_instruments(self, symbols: list[str], broker) -> None:
         """Look up instrument tokens from Kite's instruments dump."""
         try:
-            # Try NFO first (most F&O symbols), then NSE
-            for exchange in ["NFO", "NSE", "MCX", "BSE"]:
+            for exchange in token_lookup_order("NFO"):  # NFO first (most F&O symbols), then the rest
                 remaining = [s for s in symbols if s not in self._instrument_tokens]
                 if not remaining:
                     break

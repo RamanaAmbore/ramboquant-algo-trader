@@ -65,6 +65,7 @@ from zoneinfo import ZoneInfo
 from backend.api.helpers import exchange_clock_holidays as _ech
 from backend.api.helpers import exchange_clock_ungated as _ecu
 from backend.api.helpers import exchange_schedule_gates as _egg
+from backend.shared.exchanges import exchanges_for_segment
 from backend.shared.helpers.ramboq_logger import get_logger
 
 if TYPE_CHECKING:
@@ -628,7 +629,7 @@ async def settlement_cutoff_for(gate: str) -> datetime:
 _SEED_ROWS: list[dict] = [
     {
         "gate": "NON-MCX",
-        "exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS"],
+        "exchanges": list(exchanges_for_segment("equity")),
         "session_name": "regular",
         "is_open": True,
         "open_time": time(8, 0),
@@ -640,7 +641,7 @@ _SEED_ROWS: list[dict] = [
     },
     {
         "gate": "MCX",
-        "exchanges": ["MCX"],
+        "exchanges": list(exchanges_for_segment("commodity")),
         "session_name": "regular",
         "is_open": True,
         "open_time": time(8, 0),

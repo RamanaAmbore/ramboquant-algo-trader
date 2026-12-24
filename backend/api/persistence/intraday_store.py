@@ -35,6 +35,7 @@ from typing import TypedDict
 
 from backend.api.persistence.intraday_forming import drop_forming_bars
 from backend.api.persistence.store_base import PersistentStoreBase
+from backend.shared.exchanges import hours_group_for_exchange, segment_for_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -78,9 +79,8 @@ def _is_complete_historical(bars: list[IntradayBar], exchange: str) -> bool:
     exch = exchange.upper()
     if exch in ("MCX",):
         # IST 23:00 = UTC 17:30
-        cutoff_hour_utc = 17
-        cutoff_min_utc  = 30
-    elif exch in ("NSE", "NFO", "BSE", "BFO"):
+        cutoff_hour_utc, cutoff_min_utc = 17, 30
+    elif segment_for_exchange(exch) == "equity" and hours_group_for_exchange(exch) == "equity":
         # IST 15:00 = UTC 09:30
         cutoff_hour_utc = 9
         cutoff_min_utc  = 30

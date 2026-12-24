@@ -123,7 +123,7 @@ def _dhan_to_kite_symbol(raw: str) -> str:
 
 
 # Dhan exchange-segment constants. The SDK uses opaque integer codes;
-# we accept the Kite-style string ("NSE", "NFO", "MCX", ...) at the
+# we accept the Kite-style exchange string (e.g. NSE, NFO, MCX) at the
 # Broker boundary and translate here. Kite's "BSE" and "BFO" map to
 # Dhan's BSE_EQ / BSE_FNO. CDS / BCD don't have direct Dhan counterparts
 # (currency derivatives) — left out until needed.

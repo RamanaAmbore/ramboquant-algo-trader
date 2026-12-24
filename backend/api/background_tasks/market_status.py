@@ -8,6 +8,7 @@ from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
 from backend.api.background_tasks._common import logger
+from backend.shared.exchanges import exchanges_for_segment
 
 
 # ---------------------------------------------------------------------------
@@ -50,14 +51,14 @@ def _get_segments() -> list[dict]:
             'hours_start':      _mt.SESSION_RESET,
             'hours_end':        _mt.NSE_CLOSE,
             'holiday_exchange': 'NSE',
-            'exchanges':        {'NSE', 'BSE', 'NFO', 'BFO', 'CDS'},
+            'exchanges':        set(exchanges_for_segment('equity')),
         },
         {
             'name':             'MCX',
             'hours_start':      _mt.SESSION_RESET,
             'hours_end':        mcx_close_time(),
             'holiday_exchange': 'MCX',
-            'exchanges':        {'MCX'},
+            'exchanges':        set(exchanges_for_segment('commodity')),
         },
     ]
 
