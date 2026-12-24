@@ -963,8 +963,7 @@ async def _ds_tick_prev_close_fix(now: datetime, today: date, done_ref: list) ->
     this tick (every 30s, all day) both gate on the SAME marker so whichever
     runs first on a given IST day blocks the other for the rest of that day.
     """
-    # Window is dynamic: [nse_open_time, ∞). Falls back to the hardcoded
-    # 08:00 window when exchange_clock has no open time cached.
+    # Window is dynamic: [nse_open_time, inf); 08:00 default when uncached.
     open_t = exchange_clock.get_nse_open_time()
     if open_t is None or now.time() < open_t or done_ref[0] == today:
         return
@@ -1065,13 +1064,14 @@ def _ds_tick_mcx_stop(now: datetime, today: date) -> None:
     the date-rollover case where now_t < MCX close_t but the event is past.
     """
     global _ticker_stop_done_global
-    rows = exchange_clock._effective_gate_rows("MCX")
+    is_post_midnight = now.time() < dtime(2, 0)
+    stop_date = today - timedelta(days=1) if is_post_midnight else today
+    # GAP-52: post-midnight belongs to the previous day's session
+    rows = (exchange_clock._effective_gate_rows_for_date("MCX", stop_date) if is_post_midnight else exchange_clock._effective_gate_rows("MCX"))
     close_t = rows[0].close_time if rows else None
     if close_t is None:
         return
     thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
-    is_post_midnight = now.time() < dtime(2, 0)
-    stop_date = today - timedelta(days=1) if is_post_midnight else today
     if _ticker_stop_done_global == stop_date or not (is_post_midnight or now.time() >= thresh):
         return
     logger.info(

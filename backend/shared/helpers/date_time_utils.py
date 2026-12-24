@@ -548,9 +548,9 @@ def _segment_is_open(seg_cfg: dict, now) -> bool:
 def is_any_segment_open(now) -> bool:
     """Return True if ANY configured market segment is currently open.
 
-    Reads `market_segments` from the app config at call time so live YAML
-    edits (e.g. adding a new exchange segment) land on the next call without a
-    service restart.
+    Reads `market_segments` from `utils.config`, which is loaded ONCE at
+    import: a YAML edit needs a restart of BOTH ramboq_api and ramboq_conn
+    (GAP-54; only DB-backed settings and schedule rows apply live).
 
     Handles the common MCX-open / NSE-closed window (09:00-09:15 IST, and
     again 15:30-23:30 IST) by checking each segment independently with its
