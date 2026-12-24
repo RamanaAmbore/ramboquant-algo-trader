@@ -41,3 +41,11 @@ def test_claude_market_due_check_uses_ist_clock_not_local_calendar():
     assert "StartCalendarInterval" not in re.sub(r"<!--.*?-->", "", plist, flags=re.S)
     sh = _read("scripts/claude_market_agent.sh")
     assert "TZ=Asia/Kolkata" in sh and "0545" in sh
+
+
+def test_claude_market_wrapper_is_bounded_and_durable():
+    sh = _read("scripts/claude_market_agent.sh")
+    assert "-lt 0645" in sh and "MAX_TRIES" in sh          # window ends at the Gemini deadline, capped tries
+    assert "/tmp/claude_market_done" not in sh and ".local/state/ramboq" in sh
+    import subprocess
+    assert subprocess.run(["zsh", "-n", str(ROOT / "scripts/claude_market_agent.sh")]).returncode == 0
