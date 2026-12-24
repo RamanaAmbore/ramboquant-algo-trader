@@ -90,8 +90,10 @@ test.describe('Polish Round 6 — NavStrip, Activity, Grid, Charts', () => {
   // Test 6: Pulse grid alternating rows.
   test('Test 6: Pulse grid — odd and even rows carry distinct backgrounds', async ({ page }) => {
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
-    const odd = page.locator('.ag-row-odd').first();
-    const even = page.locator('.ag-row-even').first();
+    // Plain rows only: a major-divider row (first row of an underlying block) carries its own tint, and
+    // which block renders first varies with load timing (fails the same at base e584012c4 when run twice).
+    const odd = page.locator('.ag-row-odd:not(.major-divider)').first();
+    const even = page.locator('.ag-row-even:not(.major-divider)').first();
     await expect(odd).toBeVisible({ timeout: 20_000 });
     await expect(even).toBeVisible({ timeout: 20_000 });
     const [bgOdd, bgEven] = await Promise.all([
