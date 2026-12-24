@@ -1281,13 +1281,25 @@ _INFO_AGENT_DEFAULTS = dict(
     ],
 )
 
+from backend.shared.helpers import market_times as _mt  # noqa: E402
+
 _INFO_AGENTS = [
     {
         "slug": "market-open-nse",
         "name": "NSE market open",
         "long_name": "when:fire_at=09:15   alert:info/tg+ntfy(default)+log   do:notify-only",
-        "description": "Fires once at NSE open (09:15 IST) on trading days.",
+        "description": "Fires once at NSE open (09:15 IST) on NSE trading days only (not on an NSE holiday while MCX trades).",
         "fire_at_time": _mt.NSE_OPEN_STR,
+        "conditions": {"op": ">=", "scope": "funds.any_acct", "metric": "avail_margin", "value": -999999999},
+    },
+    {
+        # GAP-34 (#25): the MCX counterpart; fires on MCX trading days including an
+        # NSE holiday (see agent_fire_at.py). Brand-new slug, no migration hazard.
+        "slug": "market-open-mcx",
+        "name": "MCX market open",
+        "long_name": "when:fire_at=09:00   alert:info/tg+ntfy(default)+log   do:notify-only",
+        "description": "Fires once at MCX open (09:00 IST, 17:00 on an MCX holiday with an evening session) on MCX trading days, including NSE holidays.",
+        "fire_at_time": _mt.hhmm(_mt.MCX_OPEN),
         "conditions": {"op": ">=", "scope": "funds.any_acct", "metric": "avail_margin", "value": -999999999},
     },
     {

@@ -1401,7 +1401,7 @@ Committed on `workshop`, not pushed. Detail: `docs/reference/alerts.md` "Alert d
 
 - **GAP-19, fixed.** The close-summary window runs a full hour past midnight under the trading day; a raise mid-send is not retried (no double send).
 - **GAP-33, fixed.** The 05:35 marker is written after a successful send; failures retry up to 3 times.
-- **GAP-34, fixed (timing).** Late first cycle caught (900 s window); special-session start replaces 09:15. Open question: whether the alert should fire on an NSE holiday while MCX is open (not changed).
+- **GAP-34, fixed.** Late first cycle caught (900 s window); special-session start replaces the seeded time. Operator rule (2026-12-24): the open alert fires per exchange. `market-open-nse` fires only on NSE trading days; a new `market-open-mcx` fires on MCX trading days including NSE holidays (17:00 on an MCX holiday with an evening session). Neither is duplicated or lost on a day both trade.
 - **GAP-35, already fixed** by the #48 startup catch-up (no new change).
 - **GAP-38, fixed.** Hydration retried each cycle (max 5).
 - **GAP-45, verified, no defect.** Dispatch has no replay path; pinned by tests. A dedup key was not added because nothing can replay.

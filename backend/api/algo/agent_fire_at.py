@@ -1,40 +1,78 @@
-"""fire_at helpers for the `market-open-nse` info agent (GAP-34, #25).
+"""fire_at helpers for the per-exchange market-open info agents (GAP-34, #25).
 
-The generic `fire_at_time` gate is a fixed HH:MM plus a short window. For the
-NSE open alert that has two failure modes: a restart near 09:15 delays the
-first perf cycle by a full interval so the 6 minute window is missed, and a
-special session that opens at another time never matches 09:15. Both are fixed
-here without touching any other agent:
+Two seeded agents, one per exchange, never "any segment":
 
-* the fire time follows today's NSE special session (earliest start) when one
-  exists, else the seeded `fire_at_time`;
-* the window is widened to `OPEN_ALERT_CATCHUP_SEC` so a late first cycle still
-  reports the open. The agent's own 22h cooldown keeps it to one fire per day.
+* `market-open-nse`  - the NSE (equity) open, 09:15; fires only on NSE trading days.
+* `market-open-mcx`  - the MCX open, 09:00; fires on MCX trading days, including
+  an NSE holiday (on an MCX holiday with an evening session it fires at 17:00).
+
+The generic `fire_at_time` gate is a fixed HH:MM plus a short window, which has
+three failure modes fixed here without touching any other agent:
+
+* a restart near the open delays the first perf cycle a full interval, so the
+  6 minute window is missed -> the window is widened to `OPEN_ALERT_CATCHUP_SEC`
+  (the agent's own 22 h cooldown keeps it to one fire per day);
+* a special session that opens at another time never matches the seeded time ->
+  the fire time follows today's special session start;
+* the agent fired whenever ANY segment was open, so the NSE alert fired on an NSE
+  holiday while MCX traded -> each agent checks its own exchange's trading day
+  (special session > weekend > holiday list > exchange gate row; fails open).
 """
 from __future__ import annotations
 
-OPEN_ALERT_SLUG = "market-open-nse"
+from backend.shared.helpers import market_times as _mt
+
 OPEN_ALERT_CATCHUP_SEC = 900
+# slug -> (config market_segments key, special-session exchange)
+OPEN_ALERTS = {"market-open-nse": ("equity", "NSE"), "market-open-mcx": ("commodity", "MCX")}
 
 
-def effective_fire_at(agent, now) -> str:
-    fire_at = agent.fire_at_time
-    if getattr(agent, "slug", None) != OPEN_ALERT_SLUG:
-        return fire_at
+def _hhmm(t) -> str:
+    return f"{t.hour:02d}:{t.minute:02d}"
+
+
+def _gate_row_open(exch: str, day) -> bool:
+    """False only when the exchange's gate has a row for `day` with no open time."""
     try:
-        from backend.brokers.broker_apis import fetch_special_sessions
-        rows = [s for s in (fetch_special_sessions("NSE") or [])
-                if s.get("date") == now.date() and s.get("start")]
-        if rows:
-            start = min(s["start"] for s in rows)
-            return f"{start.hour:02d}:{start.minute:02d}"
-    except Exception as e:  # a calendar read failure keeps the seeded time
-        import logging
-        logging.getLogger(__name__).debug("special-session lookup failed: %s", e)
-    return fire_at
+        from backend.api.helpers import exchange_clock as ec
+        gate = ec._exchange_to_gate(exch)
+        if gate is None or not ec._CACHE:
+            return True
+        rows = ec._effective_gate_rows_for_date(gate, day)
+        return not rows or any(r.open_time is not None for r in rows)
+    except Exception:
+        return True
+
+
+def open_plan(agent, now) -> "tuple[bool, str]":
+    """(trades_today, fire_at HH:MM) for an open-alert agent; other agents
+    return (True, their own fire_at_time)."""
+    fire_at = agent.fire_at_time
+    spec = OPEN_ALERTS.get(getattr(agent, "slug", None))
+    if spec is None:
+        return True, fire_at
+    seg_key, exch = spec
+    try:
+        from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
+        from backend.shared.helpers.utils import config
+        today = now.date()
+        special = [s for s in (fetch_special_sessions(exch) or [])
+                   if s.get("date") == today and s.get("start")]
+        if special:
+            return True, _hhmm(min(s["start"] for s in special))
+        seg = (config.get("market_segments", {}) or {}).get(seg_key, {}) or {}
+        if today.weekday() >= 5:
+            return False, fire_at
+        if today in (fetch_holidays(seg.get("holiday_exchange") or exch) or set()):
+            if seg.get("evening_open_on_holidays"):
+                return _gate_row_open(exch, today), _hhmm(_mt.MCX_EVENING_OPEN)
+            return False, fire_at
+        return _gate_row_open(exch, today), fire_at
+    except Exception:
+        return True, fire_at  # a calendar read failure keeps the seeded time
 
 
 def effective_window_sec(agent, base_sec: int) -> int:
-    if getattr(agent, "slug", None) == OPEN_ALERT_SLUG:
+    if getattr(agent, "slug", None) in OPEN_ALERTS:
         return max(base_sec, OPEN_ALERT_CATCHUP_SEC)
     return base_sec

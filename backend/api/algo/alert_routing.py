@@ -176,6 +176,7 @@ _PER_SLUG_OVERRIDES: dict[str, list[dict]] = {
         {"channel": "telegram", "enabled": True, "gate": False},
         {"channel": "ntfy", "enabled": True, "gate": False},
     ],
+    "market-open-mcx": [{"channel": "telegram", "enabled": True, "gate": False}, {"channel": "ntfy", "enabled": True, "gate": False}],  # GAP-34
     "market-preclose-mcx-v2": [
         {"channel": "telegram", "enabled": True, "gate": False},
         {"channel": "ntfy", "enabled": True, "gate": False},
@@ -474,7 +475,6 @@ def override_for_slug(slug: "str | None") -> "list[dict] | None":
 # ever needs an eviction policy, that's a sign the real fix is adding
 # the missing per-slug override, not tuning this cache.
 _WARNED_COMBOS: set[tuple] = set()
-
 
 def _warn_catch_all_once(name, priority, level, tags) -> None:
     key = (name, priority)

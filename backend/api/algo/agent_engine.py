@@ -1446,9 +1446,10 @@ def _cycle_outside_fire_at(agent, now, *, bypass_schedule: bool) -> bool:
     if bypass_schedule or not getattr(agent, "fire_at_time", None):
         return False
     from backend.shared.helpers.settings import get_int
-    from backend.api.algo.agent_fire_at import effective_fire_at, effective_window_sec
+    from backend.api.algo.agent_fire_at import open_plan, effective_window_sec
+    trades, fire_at = open_plan(agent, now)
     window_sec = effective_window_sec(agent, int(get_int('alerts.fire_at_window_sec', 360)))
-    return not _fire_at_window_active(effective_fire_at(agent, now), now, window_sec=window_sec)
+    return not (trades and _fire_at_window_active(fire_at, now, window_sec=window_sec))
 
 
 def _cycle_in_blackout(agent, now, *, bypass_schedule: bool) -> bool:
