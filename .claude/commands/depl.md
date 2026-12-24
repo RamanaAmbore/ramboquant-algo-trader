@@ -81,3 +81,5 @@ to plan mode.
 - If ddev tests fail, stop at Phase 2 — do not merge to main.
 - If CC gate fails, stop at Phase 3 — do not merge.
 - Each phase must fully complete before the next begins.
+
+**Deploy checks (#46):** before any merge or push run `venv/bin/python scripts/deploy_check.py preflight <dev|prod>` and stop on any FAIL line (never fix `core.hooksPath` silently; print the repair command). After the push, run `venv/bin/python scripts/deploy_check.py verify <dev|prod> <short-sha>` and report its PASS/FAIL line.

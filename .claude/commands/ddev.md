@@ -139,3 +139,5 @@ After the foreground report (success or block), call `EnterPlanMode` to return t
 - Do not push to main. Dev only.
 - Do not commit anything — only push what is already committed.
 - If no commits ahead of origin/dev, report "nothing to push" and stop.
+
+**Deploy checks (#46):** before any merge or push run `venv/bin/python scripts/deploy_check.py preflight <dev|prod>` and stop on any FAIL line (never fix `core.hooksPath` silently; print the repair command). After the push, run `venv/bin/python scripts/deploy_check.py verify <dev|prod> <short-sha>` and report its PASS/FAIL line.

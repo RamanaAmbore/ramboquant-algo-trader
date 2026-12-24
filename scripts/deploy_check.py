@@ -1,0 +1,297 @@
+#!/usr/bin/env python3
+"""Deploy robustness checks (#46).
+
+  deploy_check.py preflight <dev|prod> [--dry-run]
+  deploy_check.py verify <dev|prod> <short-sha> [--dry-run]
+
+Stdlib only. All external effects (git, gh, ssh, http, sleep) go through an injected
+`Runner`, so the logic is unit-testable with no network or ssh. --dry-run prints the
+commands that would run without executing them. Never prints secrets or account ids.
+"""
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+from pathlib import Path
+
+REPO = Path(__file__).resolve().parent.parent
+HYG = REPO / ".claude" / ".hygiene"
+HOST = "ramboq"
+ENV = {
+    "dev": dict(dir="/opt/ramboq_dev", api="ramboq_dev_api", conn=None, base="https://dev.ramboq.com",
+                target="dev", src="workshop", wait=360),
+    "prod": dict(dir="/opt/ramboq", api="ramboq_api", conn="ramboq_conn", base="https://ramboq.com",
+                 target="main", src="dev", wait=480),
+}
+NOISE = ("DAILY-CONTENT", "PNL-SYNC")
+UNITS = {"ramboq_api": "ramboq_api.service", "ramboq_dev_api": "ramboq_dev_api.service",
+         "ramboq_conn": "ramboq_conn.service"}
+
+
+class Runner:
+    """Real effects. Tests subclass/replace this."""
+    def __init__(self, dry_run=False):
+        self.dry_run = dry_run
+
+    def run(self, cmd, timeout=60):
+        """-> (returncode, stdout). Never raises."""
+        if self.dry_run:
+            print("[dry-run] " + " ".join(cmd))
+            return 0, ""
+        try:
+            p = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, cwd=str(REPO))
+            return p.returncode, p.stdout
+        except Exception as e:  # missing binary / timeout
+            return 127, str(e)
+
+    def ssh(self, remote_cmd, timeout=40):
+        return self.run(["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", HOST, remote_cmd], timeout)
+
+    def http(self, url, timeout=15):
+        if self.dry_run:
+            print("[dry-run] GET " + url)
+            return 200
+        try:
+            with urllib.request.urlopen(url, timeout=timeout) as r:
+                return r.status
+        except urllib.error.HTTPError as e:
+            return e.code
+        except Exception:
+            return 0
+
+    def sleep(self, s):
+        if not self.dry_run:
+            time.sleep(s)
+
+    def hygiene_pid_alive(self, pid):
+        rc, out = self.run(["ps", "-p", str(pid), "-o", "command="])
+        return "hygiene" in out
+
+
+def git(r, *a):
+    return r.run(["git", "-C", str(REPO), *a])
+
+
+# ------------------------------------------------------------------ preflight checks
+def check_hooks_path(r):
+    rc, out = git(r, "config", "--local", "core.hooksPath")
+    val = out.strip()
+    if rc != 0 or not val:
+        return []
+    if val.rstrip("/").endswith(".git/hooks") or val == str(REPO / ".git" / "hooks"):
+        return []
+    return [f"core.hooksPath is '{val}' (leaked sandbox path?). Repair: git config --local --unset core.hooksPath"]
+
+
+def check_hygiene_lock(r, hyg=None):
+    pidf = (hyg or HYG) / "lock" / "pid"
+    if not pidf.is_file():
+        return []
+    try:
+        pid = int(pidf.read_text().strip())
+    except Exception:
+        return []
+    if r.hygiene_pid_alive(pid):
+        return [f"hygiene run in progress (pid {pid}) holds the repo; wait for it or stop it, then retry"]
+    return []
+
+
+def _count(r, rng):
+    rc, out = git(r, "rev-list", "--left-right", "--count", rng)
+    if rc != 0:
+        return None
+    try:
+        a, b = out.split()
+        return int(a), int(b)
+    except ValueError:
+        return None
+
+
+def check_branches(r, env, info):
+    probs = []
+    for br in ("workshop", "dev", "main"):
+        c = _count(r, f"{br}...origin/{br}")
+        if c is None:
+            probs.append(f"cannot compare {br} with origin/{br} (git fetch origin first)")
+            continue
+        info.append(f"{br}: ahead {c[0]} behind {c[1]} vs origin")
+        if c[1]:
+            probs.append(f"local {br} is behind origin/{br} by {c[1]}; pull it first")
+    tgt, src = ENV[env]["target"], ENV[env]["src"]
+    rc, _ = git(r, "merge-base", "--is-ancestor", tgt, src)
+    if rc != 0:
+        probs.append(f"{tgt} is not fast-forwardable to {src} (diverged); sync before deploying")
+    return probs
+
+
+def changed_paths(r, env):
+    rc, out = git(r, "diff", "--name-only", f"origin/{ENV[env]['target']}..HEAD")
+    return [p for p in out.split("\n") if p.strip()] if rc == 0 else []
+
+
+def check_ratchets(r, paths):
+    if not paths:
+        return []
+    rc, out = r.run([str(REPO / "venv/bin/python"), str(REPO / "scripts/hygiene/ratchets.py"), "check", *paths], 300)
+    if rc == 0:
+        return []
+    tail = [ln for ln in out.strip().splitlines() if ln.strip()][-3:]
+    return ["hygiene ratchets failed: " + " | ".join(tail)]
+
+
+def check_e2e(r, paths, record=None):
+    if not any(p.startswith("frontend/") for p in paths):
+        return [], "no frontend change: e2e record check skipped"
+    import json
+    f = record or (REPO / ".claude" / "last_e2e_run.json")
+    try:
+        rec = json.loads(Path(f).read_text())
+    except Exception:
+        return ["frontend changed but .claude/last_e2e_run.json is missing/unreadable; run npm run test:e2e:affected"], ""
+    _, tree = git(r, "rev-parse", "HEAD:frontend")
+    probs = []
+    if rec.get("status") != "pass":
+        probs.append(f"last e2e run status is '{rec.get('status')}', not pass")
+    if rec.get("frontend_tree") != tree.strip():
+        probs.append("last e2e run frontend_tree does not match HEAD:frontend (stale record)")
+    return probs, ""
+
+
+def pr_count(r):
+    rc, out = r.run(["gh", "pr", "list", "--state", "open", "--json", "number"])
+    if rc != 0:
+        return "open PRs: unknown (gh failed)"
+    return f"open PRs: {out.count('number')}"
+
+
+def _norm(text):
+    return sorted({ln.strip() for ln in text.splitlines() if ln.strip() and not ln.strip().startswith(("#", ";"))})
+
+
+def _is_key_line(x):
+    return x.startswith(("TimeoutStopSec", "ExecStart")) or "timeout-graceful" in x
+
+
+def _drift_msg(n, local, rem):
+    missing = [x for x in local if x not in rem]
+    extra = [x for x in rem if x not in local]
+    if not missing and not extra:
+        return None
+    hint = [x for x in missing if _is_key_line(x)]
+    eg = f"; e.g. {hint[0][:70]}" if hint else ""
+    return (f"{n}: installed unit differs from webhook/{UNITS[n]} "
+            f"(repo-only {len(missing)}, server-only {len(extra)}{eg})")
+
+
+def _drift_one(r, n):
+    """-> (warning|None, ssh_failed)"""
+    rc, remote = r.ssh(f"cat /etc/systemd/system/{UNITS[n]}")
+    if rc != 0:
+        return None, True
+    try:
+        local = _norm((REPO / "webhook" / UNITS[n]).read_text())
+    except Exception:
+        return f"{n}: repo unit file missing", False
+    return _drift_msg(n, local, _norm(remote)), False
+
+
+def check_unit_drift(r, env):
+    warns = []
+    for n in ("ramboq_dev_api", "ramboq_api", "ramboq_conn"):
+        w, failed = _drift_one(r, n)
+        if failed:
+            return ["unit drift check skipped: ssh failed"]
+        if w:
+            warns.append(w)
+    return warns
+
+
+def preflight(env, r, out=print):
+    info, probs, warns = [], [], []
+    probs += check_hooks_path(r)
+    probs += check_hygiene_lock(r)
+    probs += check_branches(r, env, info)
+    paths = changed_paths(r, env)
+    info.append(f"changed files vs origin/{ENV[env]['target']}: {len(paths)}")
+    probs += check_ratchets(r, paths)
+    p, note = check_e2e(r, paths)
+    probs += p
+    if note:
+        info.append(note)
+    info.append(pr_count(r))
+    warns += check_unit_drift(r, env)
+    for i in info:
+        out("INFO " + i)
+    for w in warns:
+        out("WARN " + w)
+    for p in probs:
+        out("FAIL " + p)
+    out(f"preflight {env}: {'FAIL' if probs else 'PASS'} ({len(probs)} problem(s), {len(warns)} warning(s))")
+    return 1 if probs else 0
+
+
+# ------------------------------------------------------------------ verify
+def _journal_bad(text):
+    bad = []
+    for ln in text.splitlines():
+        if ("Traceback" in ln or "CRITICAL" in ln) and not any(n in ln for n in NOISE):
+            bad.append(ln)
+    return bad
+
+
+def _head_ok(head, sha):
+    h = head.strip()
+    return bool(h) and (h.startswith(sha[:7]) or sha.startswith(h))
+
+
+def verify_once(env, sha, r):
+    e = ENV[env]
+    probs = []
+    rc, head = r.ssh(f"cd {e['dir']} && git rev-parse --short HEAD")
+    if rc != 0 or not _head_ok(head, sha):
+        probs.append(f"server HEAD '{head.strip()[:12]}' != {sha}")
+    for u in filter(None, [e["api"], e["conn"]]):
+        _, st = r.ssh(f"systemctl is-active {u}")
+        if st.strip() != "active":
+            probs.append(f"{u} is '{st.strip() or 'unknown'}'")
+    for path in ("/health", "/api/auth/firm-nav"):
+        code = r.http(e["base"] + path)
+        if code != 200:
+            probs.append(f"{path} -> {code}")
+    _, jr = r.ssh(f"journalctl -u {e['api']} --since '6 minutes ago' --no-pager 2>/dev/null", 60)
+    bad = _journal_bad(jr)
+    if bad:
+        probs.append(f"{len(bad)} Traceback/CRITICAL line(s) in {e['api']} journal (last 6 min)")
+    return probs
+
+
+def verify(env, sha, r, interval=20, out=print):
+    deadline_n = max(1, ENV[env]["wait"] // interval)
+    probs = []
+    for i in range(deadline_n):
+        probs = verify_once(env, sha, r)
+        if not probs:
+            out(f"verify {env} {sha}: PASS")
+            return 0
+        if r.dry_run:
+            break
+        if i < deadline_n - 1:
+            r.sleep(interval)
+    out(f"verify {env} {sha}: FAIL - " + "; ".join(probs))
+    return 1
+
+
+def main(argv, runner=None):
+    a = [x for x in argv if x != "--dry-run"]
+    r = runner or Runner(dry_run="--dry-run" in argv)
+    if len(a) >= 2 and a[0] == "preflight" and a[1] in ENV:
+        return preflight(a[1], r)
+    if len(a) >= 3 and a[0] == "verify" and a[1] in ENV:
+        return verify(a[1], a[2], r)
+    print(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

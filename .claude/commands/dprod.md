@@ -136,3 +136,5 @@ Call `EnterPlanMode` to return to plan mode after the foreground report.
 - Never skip the CC gate.
 - If PDF regen fails, fix DESIGN_GUIDE.md and retry before merging.
 - Commit any doc changes to dev before merging to main.
+
+**Deploy checks (#46):** before any merge or push run `venv/bin/python scripts/deploy_check.py preflight <dev|prod>` and stop on any FAIL line (never fix `core.hooksPath` silently; print the repair command). After the push, run `venv/bin/python scripts/deploy_check.py verify <dev|prod> <short-sha>` and report its PASS/FAIL line.

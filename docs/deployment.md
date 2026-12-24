@@ -444,3 +444,14 @@ sudo systemctl daemon-reload
 sudo systemctl restart ramboq_api.service ramboq_dev_api.service ramboq_hook.service
 sudo nginx -t && sudo systemctl reload nginx
 ```
+
+## Deploy checks (`scripts/deploy_check.py`, #46)
+
+Stdlib-only helper used by `/ddev`, `/dprod`, `/depl`.
+
+```bash
+venv/bin/python scripts/deploy_check.py preflight <dev|prod>        # read-only; non-zero on any FAIL line
+venv/bin/python scripts/deploy_check.py verify <dev|prod> <short-sha>   # polls ~6 min (dev) / ~8 min (prod)
+```
+
+Preflight checks: `core.hooksPath` not leaked to `scripts/hygiene/hooks` (prints the repair command, never fixes it); no live hygiene run holding `.claude/.hygiene/lock`; workshop/dev/main vs origin and fast-forwardability; hygiene ratchets on the changed paths; the e2e record for frontend changes; open PR count; and installed-vs-repo systemd unit drift (warning only, skipped if ssh fails). Verify checks server HEAD, `systemctl is-active`, `/health` and `/api/auth/firm-nav` on the public domain, and the last 6 minutes of the api journal for Traceback/CRITICAL (DAILY-CONTENT and PNL-SYNC noise excluded). `--dry-run` prints the commands without running them.
