@@ -1209,9 +1209,9 @@ class AdminController(Controller):
 
         Body: {"date": "YYYY-MM-DD"} or {"date": "today"}.
 
-        NOTE: trades are only available for today's IST date. Passing a past
-        date captures holdings + positions only; trades rows will be zero.
+        Only today's IST trading day is accepted (GAP-08).
         """
+        from backend.api.routes.admin_snapshot_guard import check_snapshot_target
         from datetime import date as dt_date
         from backend.api.algo.daily_snapshot import snapshot_daily_book
         from backend.shared.helpers.date_time_utils import timestamp_indian
@@ -1224,6 +1224,7 @@ class AdminController(Controller):
                 target = dt_date.fromisoformat(date_str)
             except ValueError:
                 raise HTTPException(status_code=422, detail=f"Invalid date: {date_str!r} — use YYYY-MM-DD")
+        check_snapshot_target(target, timestamp_indian().date())
 
         if data.market_open is not None:
             _market_open = data.market_open
