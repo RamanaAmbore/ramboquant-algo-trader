@@ -646,15 +646,13 @@ async def test_ds_startup_snapshot_fires_when_sentinels_not_set():
     """_ds_startup_snapshot must call snapshot_fire when sentinels are clear (fresh start)."""
     from backend.api.background import _ds_startup_snapshot, _snapshot_fired_today
 
-    _snapshot_fired_today["NON-MCX"] = None
-    _snapshot_fired_today["MCX"] = None
+    _snapshot_fired_today["NON-MCX"] = _snapshot_fired_today["MCX"] = None
     try:
         now_ist = datetime.now().replace(hour=2, minute=0)
 
         with patch("backend.api.background.exchange_clock") as mock_clock, \
              patch("backend.api.background.is_trading_day_today", return_value=True), \
-             patch("backend.api.background_tasks.startup_snapshot_guard.schedule_cold",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.background_tasks.startup_snapshot_guard.schedule_cold", new=AsyncMock(return_value=False)), \
              patch("backend.api.background._snapshot_fire", new_callable=AsyncMock) as mock_fire:
             mock_clock.is_exchange_open.return_value = False
 
