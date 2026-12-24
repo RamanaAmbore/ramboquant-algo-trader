@@ -198,6 +198,8 @@ def _startup(settled, sentinels=None):
     try:
         with patch.object(sc, "is_trading_day_today", return_value=True), \
              patch.object(sc.exchange_clock, "is_exchange_open", return_value=False), \
+             patch("backend.api.background_tasks.startup_snapshot_guard.schedule_cold",
+                   AsyncMock(return_value=False)), \
              patch.object(sc, "_snapshot_fire", fire), \
              patch("backend.api.algo.snapshot_replay_guard.settled_gates",
                    AsyncMock(return_value=settled)):
