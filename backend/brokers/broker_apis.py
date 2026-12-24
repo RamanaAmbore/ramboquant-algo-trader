@@ -2894,9 +2894,10 @@ def fetch_holidays(exchange="NSE"):
     """
     from datetime import datetime as dt_datetime
     from backend.shared.helpers.date_time_utils import timestamp_indian
+    from backend.brokers.holiday_feed_key import holiday_feed_key
 
+    exchange = holiday_feed_key(exchange)   # GAP-78: a gate name is never a feed key
     exch = exchange.upper().strip()
-
     # ── Tier 1: check holidays_store memory cache (sync read) ─────────────────
     try:
         from backend.api.persistence.holidays_store import (
