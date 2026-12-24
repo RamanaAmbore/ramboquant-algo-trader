@@ -3,6 +3,7 @@
 See backend/api/background.py for the facade that re-exports every name."""
 
 import asyncio
+from backend.brokers import special_session_ttl as _ss_ttl  # GAP-26
 from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
@@ -254,22 +255,15 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
     by the 05:30 holiday-refresh pre-warm hook so a stale pre-restart
     cache from yesterday is never served into today).
 
-    Known limitation — same-day edits (mirrors the equivalent limitation
-    already documented for `fetch_special_sessions()` itself): an
-    operator who adds/edits a `market_special_sessions` row AFTER this
-    cache has already resolved today will not see it reflected until the
-    next IST calendar day's resolution (or a process restart, which
-    resets the in-process cache). This only governs the four closed-
-    hours-skip background loops (trailing-stop reprice, OCO sibling-
-    cancel, the chase-independent order-poll sweep, and the retired
-    funds-offhours fetch) — it does NOT affect order placement, chase,
-    template-attach, or any other real-money gate, all of which still
-    call `_segment_is_open()` / `is_market_open()` fresh on every check.
+    Same-day special-session edits (GAP-26): the cache also expires after
+    ``special_session_ttl.TTL_S`` and ``special_session_ttl.invalidate()``
+    clears it. Only the closed-hours-skip loops read this; order placement
+    still calls `_segment_is_open()` fresh.
     """
     global _MARKET_STATUS_CACHE, _MARKET_STATUS_CACHE_DATE
 
     today = timestamp_indian().date()
-    if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE:
+    if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _ss_ttl.status_fresh():
         return _MARKET_STATUS_CACHE
 
     async with _market_status_resolve_lock:
@@ -277,7 +271,7 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
         # already resolved today while we were waiting on it.
         now = timestamp_indian()
         today = now.date()
-        if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE:
+        if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _ss_ttl.status_fresh():
             return _MARKET_STATUS_CACHE
 
         resolved: dict[str, dict] = {}
@@ -287,6 +281,7 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
 
         _MARKET_STATUS_CACHE = resolved
         _MARKET_STATUS_CACHE_DATE = today
+        _ss_ttl.status_stamp()
 
         try:
             if await _msc_marker_date() != today:

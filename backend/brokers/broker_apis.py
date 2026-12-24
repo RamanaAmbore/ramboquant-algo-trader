@@ -2561,6 +2561,7 @@ async def _upsert_mcx_evening_closed_sessions_coro(dates: set) -> int:
 # Each dict has keys: date (datetime.date), start (datetime.time),
 # end (datetime.time).  Empty lists are cached to avoid retry-storm.
 _SPECIAL_SESSION_CACHE: dict[str, tuple] = {}
+from backend.brokers import special_session_ttl as _ss_ttl  # GAP-26
 
 
 def fetch_special_sessions(exchange: str = "NSE") -> list[dict]:
@@ -2635,7 +2636,7 @@ def fetch_special_sessions(exchange: str = "NSE") -> list[dict]:
     today = timestamp_indian().date()
 
     cached = _SPECIAL_SESSION_CACHE.get(exch)
-    if cached and cached[0] == today:
+    if _ss_ttl.fresh(exch, cached, today):
         return cached[1]
 
     try:
@@ -2652,10 +2653,10 @@ def fetch_special_sessions(exchange: str = "NSE") -> list[dict]:
         # fail open for this call only; deliberately do NOT cache, so a
         # later call (post-warm, or from a genuinely sync context) gets
         # a real chance to populate the cache instead of being poisoned
-        # by this call's inability to query.
-        return []
+        # by this call's inability to query. An expired entry still beats [].
+        return cached[1] if cached and cached[0] == today else []
 
-    _SPECIAL_SESSION_CACHE[exch] = (today, rows)
+    _ss_ttl.put(_SPECIAL_SESSION_CACHE, exch, today, rows)
     return rows
 
 
@@ -2807,7 +2808,7 @@ async def warm_special_sessions_cache() -> None:
             # visible at default log level, not opt-in debug.
             logger.warning(f"warm_special_sessions_cache: {exch} failed: {e}")
             continue
-        _SPECIAL_SESSION_CACHE[exch] = (today, rows)
+        _ss_ttl.put(_SPECIAL_SESSION_CACHE, exch, today, rows)
 
 
 async def fetch_special_sessions_async(exchange: str = "NSE") -> list[dict]:
@@ -2843,7 +2844,7 @@ async def fetch_special_sessions_async(exchange: str = "NSE") -> list[dict]:
     today = timestamp_indian().date()
 
     cached = _SPECIAL_SESSION_CACHE.get(exch)
-    if cached and cached[0] == today:
+    if _ss_ttl.fresh(exch, cached, today):
         return cached[1]
 
     try:
@@ -2857,7 +2858,7 @@ async def fetch_special_sessions_async(exchange: str = "NSE") -> list[dict]:
         logger.warning(f"fetch_special_sessions_async: {exch} failed: {e}")
         return []
 
-    _SPECIAL_SESSION_CACHE[exch] = (today, rows)
+    _ss_ttl.put(_SPECIAL_SESSION_CACHE, exch, today, rows)
     return rows
 
 

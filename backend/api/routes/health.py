@@ -35,9 +35,7 @@ from backend.api.models import (
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config
 
-
 logger = get_logger(__name__)
-
 
 # ---------------------------------------------------------------------------
 # Schemas
@@ -686,6 +684,9 @@ class PersistenceAdminController(Controller):
             n = await runtime_state.invalidate_holidays(exchange)
         elif store == "intraday_bars":
             n = await runtime_state.invalidate_intraday(symbol, exchange)
+        elif store == "special_sessions":  # GAP-26
+            from backend.brokers import special_session_ttl
+            n = special_session_ttl.invalidate(exchange)
         elif store == "all":
             n = (
                 await runtime_state.invalidate_ohlcv(symbol, exchange)
@@ -698,7 +699,7 @@ class PersistenceAdminController(Controller):
                 status_code=400,
                 detail=(
                     f"unknown store '{store}' — use ohlcv_daily, "
-                    "instruments_snapshot, holidays_snapshot, intraday_bars, or all"
+                    "instruments_snapshot, holidays_snapshot, intraday_bars, special_sessions, or all"
                 ),
             )
         return _InvalidateResponse(store=store, rows_deleted=n)
