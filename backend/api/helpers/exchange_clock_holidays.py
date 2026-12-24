@@ -8,8 +8,11 @@ gate on those dates. A real date-override row in ``exchange_schedule`` (for
 example a Muhurat session on a listed holiday) still wins, because the overlay
 is consulted only when no override exists.
 
-MCX is deliberately excluded: it keeps an evening session on many NSE
-holidays and its own closed days arrive as ``market_special_sessions`` rows.
+MCX is NOT overlaid with the NSE list: it keeps an evening session on many NSE
+holidays. It is overlaid only with the dates MCX itself lists as FULL-DAY
+holidays (morning and evening closed, ``mcx_full_holidays``), so an NSE-only
+holiday leaves its evening session untouched. (The legacy ``is_market_open``
+path still treats any evening-closed special-session date as closed all day.)
 """
 from __future__ import annotations
 
@@ -17,7 +20,7 @@ import types
 from datetime import date
 
 # gate -> holiday exchange whose market_holidays rows close the whole gate
-GATE_HOLIDAY_EXCHANGE: dict[str, str] = {"NON-MCX": "NSE"}
+GATE_HOLIDAY_EXCHANGE: dict[str, str] = {"NON-MCX": "NSE", "MCX": "MCX_FULL"}
 
 _HOLIDAYS: dict[str, frozenset] = {}
 

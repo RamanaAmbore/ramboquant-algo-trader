@@ -295,9 +295,9 @@ async def _task_holiday_refresh() -> None:
         # each evening-closed date from the NSE feed's own per-segment
         # `evening_session` field, letting `is_market_open`'s existing
         # special-session precedence rule correctly read "closed all day"
-        # for those specific dates instead. MCX-only by design — the NSE
-        # feed's other segments don't carry an evening-session concept.
+        # for those specific dates instead. MCX-only by design (the other segments have no evening session).
         if exch == "MCX":
+            from backend.api.helpers.mcx_full_holidays import refresh as _mcx_full; await _mcx_full()  # GAP-14
             try:
                 from backend.brokers.broker_apis import (
                     _fetch_mcx_evening_closed_dates,
