@@ -641,62 +641,7 @@ def _enumerate_exchanges(today=None) -> dict[str, dict]:
     return out
 
 
-def _hydrate_lifecycle_from_rows(
-    rows: "list[tuple[str, str, datetime]]",
-) -> "tuple[dict[str, datetime], dict[str, bool], set[str]]":
-    """Pure helper — replay ``(exchange, event_type, fired_at)`` rows in
-    ASCENDING ``fired_at`` order and reconstruct ``(last_close_at,
-    settled_fired, open_pending)``. Split out from ``_hydrate_from_audit``
-    (the DB-querying wrapper) so this can be unit-tested with plain
-    tuples — no DB session needed, mirroring ``agent_engine.py``'s
-    ``_hydrate_latch_from_rows`` convention.
-
-    Replay semantics per exchange:
-      - ``"open"``          — clears ``last_close_at``/``settled_fired``
-                               (a fresh cycle begins; the close episode
-                               before it is over) and marks the exchange
-                               ``open_pending`` (its last-known transition
-                               in this window is "open", with no close
-                               seen yet).
-      - ``"close"``         — sets ``last_close_at``, clears
-                               ``settled_fired`` (a new close episode),
-                               and clears ``open_pending`` (a close WAS
-                               recorded for this open).
-      - ``"close_settled"`` — sets ``settled_fired = True`` for the
-                               CURRENT close episode and clears
-                               ``open_pending`` defensively (implies a
-                               close already happened).
-
-    ``open_pending`` (P1-A companion fix, 2026-11-29 audit) — the set of
-    exchanges whose LAST recorded event in the window is "open" with no
-    subsequent "close"/"close_settled". The caller uses this to seed
-    in-memory state so the real close transition — missed across a
-    restart where the process crashed mid-close-handler, or never
-    observed the transition at all — fires for real on the next poll,
-    instead of being silently swallowed by the cold-start seeding path.
-    See `_hydrate_from_audit`'s own comment for the full rationale.
-
-    Rows must already be filtered to a bounded lookback window by the
-    caller (no date/time logic here — purely the state-machine replay).
-    """
-    last_close: dict[str, datetime] = {}
-    settled: dict[str, bool] = {}
-    open_pending: set[str] = set()
-    for exch, event_type, fired_at in rows:
-        if not exch or fired_at is None:
-            continue
-        if event_type == "open":
-            last_close.pop(exch, None)
-            settled[exch] = False
-            open_pending.add(exch)
-        elif event_type == "close":
-            last_close[exch] = fired_at
-            settled[exch] = False
-            open_pending.discard(exch)
-        elif event_type == "close_settled":
-            settled[exch] = True
-            open_pending.discard(exch)
-    return last_close, settled, open_pending
+from backend.api.algo.market_lifecycle_hydrate import _hydrate_lifecycle_from_rows  # noqa: E402,F401
 
 
 def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:
