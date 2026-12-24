@@ -171,21 +171,8 @@ async def _task_visitor_log_daily() -> None:
 
             if send_telegram:
                 try:
-                    # 2026-10 audit fix: `_alert_route()` (the old config-driven
-                    # alert dispatcher) was deleted (commit 83dfd346) and
-                    # this call site was missed. Routed through the
-                    # log-record + event-agent pipeline
-                    # (VISITOR_REPORT_AGENT, "telegram_info" channel —
-                    # same dedicated RamboQuant-alerts channel the old
-                    # `telegram: info` routing config used).
-                    # 2026-10 plain-text reversal: `summary_for_telegram()`
-                    # builds real HTML (<b> labels, &amp;/&lt;/&gt;
-                    # entity-escaped values) — that was fine while
-                    # Telegram used parse_mode=HTML, but with no parse
-                    # mode it would show the literal tags/entities.
-                    # `_summary_text()` is the pre-existing plain-text
-                    # sibling (previously only "telegram fallback when
-                    # the HTML build fails" — now the primary path here).
+                    # Routed through the log-record + event-agent pipeline
+                    # (VISITOR_REPORT_AGENT); plain text, never the HTML build.
                     from backend.scripts.visitor_report import _summary_text
                     tg_body = _summary_text(report_path)
                     msg = f"Visitors{branch_tag}\n{tg_body}"
@@ -201,6 +188,8 @@ async def _task_visitor_log_daily() -> None:
                                "title": "Visitor report", "body": msg,
                                "source_type": "process", "source_name": "Visitor report"},
                     )
+                    from backend.api.background_tasks.visitor_weekly import mark_sent
+                    await mark_sent(target_date or timestamp_indian().date())  # GAP-51
                 except Exception as tg_err:
                     logger.warning(f"Background: visitor log alert failed: {tg_err}")
             # Operator request (Jun 2026): visitor reports ship to the
@@ -216,7 +205,10 @@ async def _task_visitor_log_daily() -> None:
     # visitor alert (operator: "why every deployment is creating
     # visitor alert"). The Telegram dispatch happens only on the
     # scheduled run below.
-    await _run_once(send_telegram=False)
+    # GAP-51: a restart that swallowed the Sunday send gets it once here.
+    from backend.api.background_tasks.visitor_weekly import startup_due_day
+    _due = await startup_due_day(timestamp_indian(), mcx_report_clock)
+    await _run_once(send_telegram=_due is not None, target_date=_due)
 
     while True:
         # Daily at visitors.report_time_ist (default "auto" = MCX close + 5 min);
