@@ -160,6 +160,8 @@ from backend.shared.helpers.genai_errors import (  # noqa: E402,F401
     _FALLBACK_FAILURE, _LAST_FAILURE, classify_fallback_failure,
     classify_genai_error, last_genai_failure, last_genai_fallback_failure,
 )
+from backend.shared.helpers import genai_backup_diag as _d  # noqa: E402
+from backend.shared.helpers.genai_backup_diag import last_backup_failure  # noqa: E402,F401
 
 _FALLBACK_ON = ("quota_exhausted", "server_overloaded")
 _DEFAULT_FALLBACK_MODEL = "gemini-3.5-flash-lite"
@@ -320,15 +322,11 @@ def _call_backup_provider(system_msg: str, prompt: str) -> "str | None":
     cfg = backup_provider_config()
     if cfg is None:
         return None
-    payload = {
-        "model": cfg["model"],
-        "messages": [
-            {"role": "system", "content": system_msg},
-            {"role": "user", "content": prompt},
-        ],
+    payload = {"model": cfg["model"], "messages": [
+        {"role": "system", "content": system_msg}, {"role": "user", "content": prompt}],
         "temperature": float(ramboq_config['genai_temperature']),
-        "max_tokens": int(ramboq_config['genai_max_tokens']),
-    }
+        "max_tokens": int(ramboq_config['genai_max_tokens'])}
+    _d.begin_attempt()
     try:
         with _backup_http_client(cfg["timeout_s"]) as client:
             r = client.post(
@@ -337,12 +335,14 @@ def _call_backup_provider(system_msg: str, prompt: str) -> "str | None":
                 json=payload,
             )
         if r.status_code != 200:
-            logger.warning(f"[GENAI-BACKUP] provider returned HTTP {r.status_code}")
+            _d.note_backup_outcome(_d.classify_backup_failure(status=r.status_code, body=(r.text or "")[:400]), r.status_code)
             return None
         text = r.json()["choices"][0]["message"]["content"]
-        return text if isinstance(text, str) and text.strip() else None
+        ok = isinstance(text, str) and bool(text.strip())
+        _d.note_backup_outcome(None if ok else "empty_response", 200)
+        return text if ok else None
     except Exception as e:  # never log str(e): may embed URL/headers
-        logger.warning(f"[GENAI-BACKUP] provider call failed: {type(e).__name__}")
+        _d.note_backup_outcome(_d.classify_backup_failure(exc=e))
         return None
 
 

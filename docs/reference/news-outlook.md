@@ -202,3 +202,9 @@ Amends the 2026-12-16 section ("the OUTLOOK deliberately does not use the backup
 - Invariants unchanged: the backup never receives portfolio/account text; digest only at the give-up point and never over a same-day AI
   report; quota block honoured; prod is the sole generator.
   Tests: `test_backup_outlook_2026_12_24.py`, `test_market_startup_catchup_2026_12_24.py`, `test_dev_content_persist_2026_12_24.py`.
+
+## 2026-12-24 — backup provider failures are named, logged and alerted (#51)
+
+- Every backup attempt logs ONE line `[GENAI-BACKUP] attempt outcome=ok|failed class=<c> http=<n>` (`genai_backup_diag.py`); classes: `billing`, `auth`, `rate_limit`, `timeout`, `bad_model`, `server_error`, `empty_response`, `other`. Only status, exception class and a billing-keyword check on a 400-char slice of the error body are used; the key, URL, prompt and body are never logged.
+- The give-up alert appends `Backup provider: <class>. <fix hint>.`; `POST /api/admin/market/refresh` returns `backup_failure`. A `billing`/`auth` failure also raises its own CRITICAL `alert_event=genai_backup_failed` once per IST day (marker `task_markers.genai_backup_alert_date`, `background_tasks/market_backup_alert.py`), fired from `_daily_content_note_quota_failure`.
+- `/api/market` (public) deliberately does not carry the backup class. Tests: `test_backup_provider_diag_2026_12_24.py`.

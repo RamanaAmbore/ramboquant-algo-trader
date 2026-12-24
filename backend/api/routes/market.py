@@ -443,6 +443,7 @@ class AdminMarketRefreshResponse(msgspec.Struct):
     status: str
     age_days: int | None = None
     generated_by: str | None = None
+    backup_failure: str | None = None   # #51: class of the last backup-provider failure
 
 
 async def run_admin_market_refresh() -> AdminMarketRefreshResponse:
@@ -481,9 +482,8 @@ async def run_admin_market_refresh() -> AdminMarketRefreshResponse:
     if cached is None:
         return AdminMarketRefreshResponse(outcome=outcome, status="stale")
     st = compute_market_status(cached)
-    return AdminMarketRefreshResponse(
-        outcome=outcome, status=st.status, age_days=st.age_days,
-        generated_by=st.generated_by)
+    return AdminMarketRefreshResponse(outcome=outcome, status=st.status, age_days=st.age_days,
+        generated_by=st.generated_by, backup_failure=genai_api.last_backup_failure())
 
 
 class MarketAdminController(Controller):

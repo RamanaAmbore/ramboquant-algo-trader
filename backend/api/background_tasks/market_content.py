@@ -646,16 +646,15 @@ async def _daily_content_note_quota_failure() -> bool:
     today's block marker. Returns True when blocked."""
     from backend.shared.helpers import genai_api
     from backend.shared.helpers.settings import set_string
+    from backend.api.background_tasks.market_backup_alert import maybe_alert_backup_failure
+    await maybe_alert_backup_failure()
     if genai_api.last_genai_failure() != "quota_exhausted":
         return False
     try:
         await set_string(
             _QUOTA_BLOCK_MARKER_KEY, timestamp_indian().date().isoformat(),
             category="task_markers",
-            description=(
-                "IST date Gemini returned quota-exhausted (429) for the daily "
-                "content cycle. No further Gemini attempts that IST day."
-            ),
+            description="IST date Gemini returned quota-exhausted (429) for the daily content cycle. No further Gemini attempts that IST day.",
         )
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] quota-block marker write failed: {e}")
@@ -746,13 +745,11 @@ async def _daily_content_giveup_alert(
         market_done, news_done, outlook_done, today, market_last, outlook_last, cause,
         market_digest=market_digest,
         fallback_cause=genai_api.last_genai_fallback_failure())
+    msg = f"{msg} {genai_api._d.backup_cause_sentence()}".strip()
     try:
         await set_string(
             _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
-            description=(
-                "IST date the daily content-refresh give-up alert last fired. "
-                "Restart-safety marker: at most one alert per IST day."
-            ),
+            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker: at most one alert per IST day.",
         )
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] give-up marker write failed (alerting anyway): {e}")
