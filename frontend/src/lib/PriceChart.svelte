@@ -5,7 +5,7 @@
   // chart panel is small enough that hand-rolled SVG is simpler and ships
   // zero JS bytes beyond what's already on the page.
 
-  import { onDestroy, onMount } from 'svelte';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import { fetchChartPriceHistory } from '$lib/api';
   import { priceFmt } from '$lib/format';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -145,10 +145,13 @@
   // chip can render above the stale chart if a parent wants it.
   $effect(() => {
     void mode; void symbol; void data;
-    if (!externalData) {
-      loading = true; error = '';
-    }
-    load();
+    // load() reads and writes ticks/events (applyData); untracked so only mode/symbol/data re-run it.
+    untrack(() => {
+      if (!externalData) {
+        loading = true; error = '';
+      }
+      load();
+    });
   });
 
   // Kill the self-poll timer the moment a parent starts feeding `data`,
