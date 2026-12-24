@@ -300,9 +300,8 @@ async def _task_market(state: dict) -> None:
     is missing (`_spawn_daily_content_refresh` — a no-op if that cycle
     is already running, e.g. this startup races the 05:30 wake-up).
 
-    2026-12-20 startup gate: spawn only inside the 05:30-08:00 IST window. An
-    out-of-window restart hydrates the cache, calls NO Gemini and publishes NO
-    digest (the 05:30 wake-up in data_refresh still spawns the cycle).
+    Startup: inside 05:30-08:00 IST spawn the cycle; outside it (#48) run ONE
+    catch-up attempt when today has no AI market/outlook row (prod only).
 
     IMPORTANT — this coroutine returns almost immediately (hydrate +
     spawn, no loop). It MUST be scheduled as a plain one-shot
@@ -323,7 +322,8 @@ async def _task_market(state: dict) -> None:
         if _startup_spawn_window_open(timestamp_indian()):
             _spawn_daily_content_refresh()
         else:
-            logger.info("[DAILY-CONTENT] startup outside 05:30-08:00 IST window — no spawn")
+            from backend.api.background_tasks.market_startup_catchup import spawn_startup_catchup
+            spawn_startup_catchup()  # #48: one AI attempt if today has none (prod only)
     except asyncio.CancelledError:
         raise
     except Exception as e:
