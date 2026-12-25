@@ -472,7 +472,6 @@ async def _verify_close_intent(
 # backend/api/algo/template_attach.py.
 
 
-
 # ── Take-profit arming ────────────────────────────────────────────────────────
 
 async def _opp_arm_tp_persist_row(
