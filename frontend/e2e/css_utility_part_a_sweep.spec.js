@@ -255,14 +255,13 @@ test.describe('Part A.2 — .algo-label-decor shared base (structural)', () => {
     expect(body).toMatch(/color:\s*var\(--ch-title-color/);
   });
 
-  test('SymbolPanel .oes-modal-name: class applied, border-left/padding-left removed, color kept', () => {
-    expect(SYMBOLPANEL_SRC).toMatch(/<span class="oes-modal-name algo-label-decor">/);
-    const m = /\.oes-modal-name\s*\{([^}]*)\}/.exec(SYMBOLPANEL_SRC);
+  test('SymbolPanel Orders title: CardHeader title prop, amber via --ch-title-color, no left bar (#30)', () => {
+    expect(SYMBOLPANEL_SRC).toMatch(/<CardHeader title="Orders"/);
+    expect(SYMBOLPANEL_SRC).not.toMatch(/<span class="oes-modal-name/);
+    const m = /\.oes-hdr\s*\{([^}]*)\}/.exec(SYMBOLPANEL_SRC);
     expect(m).not.toBeNull();
-    const body = m[1];
-    expect(body).not.toMatch(/border-left:\s*3px solid currentColor/);
-    expect(body).not.toMatch(/padding-left:\s*0\.35rem/);
-    expect(body).toMatch(/color:\s*var\(--c-action\)/);
+    expect(m[1]).toMatch(/--ch-title-color:\s*var\(--c-action\)/);
+    expect(SYMBOLPANEL_SRC).toMatch(/\.oes-hdr :global\(\.ch-title\)\s*\{[^}]*border-left:\s*none/);
   });
 
   test('orders/+page.svelte .oc-entry-label: header label removed entirely (2026-10), no element or rule left', () => {
@@ -333,7 +332,7 @@ test.describe('Part A.2 — .algo-label-decor live regression (pixel-identical t
     const orderBtn = page.locator('.pha-order');
     await expect(orderBtn).toBeVisible({ timeout: 15000 });
     await orderBtn.click();
-    const name = page.locator('.oes-modal-name').first();
+    const name = page.locator('.oes-hdr .ch-title').first();
     await expect(name).toBeVisible({ timeout: 10000 });
     const s = await name.evaluate((el) => {
       const cs = getComputedStyle(el);
@@ -343,7 +342,7 @@ test.describe('Part A.2 — .algo-label-decor live regression (pixel-identical t
     // 2026-11-03 operator decision: the order modal's label has NO left bar
     // (`.oes-modal-name.algo-label-decor` overrides border-left/padding-left away);
     // the amber colour is kept.
-    expect(s.borderLeft).toBe('0px none rgb(251, 191, 36)');
+    expect(s.borderLeft).toBe('0px none rgb(251, 191, 36)'); // --c-action via --ch-title-color
     expect(s.paddingLeft).toBe('0px');
     await page.keyboard.press('Escape');
   });

@@ -424,7 +424,7 @@ test.describe('Part D: Label color regression guard', () => {
     }
 
     const labelColor = await page.evaluate(() => {
-      const label = document.querySelector('.oes-modal-name');
+      const label = document.querySelector('.oes-hdr .ch-title');
       if (!label) return null;
       const computed = window.getComputedStyle(label);
       return computed.color;

@@ -46,13 +46,13 @@ test.describe('Orders page title + SymbolPanel modal label cleanup', () => {
     const modal = page.locator('.canonical-modal-overlay').first();
     await expect(modal, 'order ticket modal should open').toBeVisible({ timeout: 10_000 });
 
-    const label = modal.locator('.oes-modal-name').first();
+    const label = modal.locator('.oes-hdr .ch-title').first();
     await expect(label).toBeVisible({ timeout: 5_000 });
     await expect(label).toHaveText('Orders');
 
     // Icon restored (2026-10-13, same day) — matches the page's own
     // .oc-entry-icon, which was never removed.
-    await expect(label.locator('svg.oes-modal-name-icon')).toHaveCount(1);
+    await expect(modal.locator('.oes-hdr svg.oes-modal-name-icon')).toHaveCount(1);
     await expect(modal.locator('.oes-modal-name-icon')).toHaveCount(1);
 
     // 2026-11-03 (operator: "in orders modal, the left vertical bar to order label should not be

@@ -25,7 +25,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 test.describe('Order ticket modal — "ORDERS" label has no left border bar', () => {
-  test('computed border-left/padding-left are both zero on .oes-modal-name', async ({ page }) => {
+  test('computed border-left/padding-left are both zero on the Orders title', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
@@ -33,7 +33,7 @@ test.describe('Order ticket modal — "ORDERS" label has no left border bar', ()
     await expect(orderBtn).toBeVisible({ timeout: 15_000 });
     await orderBtn.click();
 
-    const label = page.locator('.oes-modal-name');
+    const label = page.locator('.oes-hdr .ch-title');
     await expect(label).toBeVisible({ timeout: 10_000 });
 
     const cs = await label.evaluate((el) => {
@@ -51,6 +51,6 @@ test.describe('Order ticket modal — "ORDERS" label has no left border bar', ()
     // The icon + "ORDERS" text must still render side by side — this
     // fix must not have broken the shared class's layout properties.
     await expect(label).toContainText('Orders');
-    await expect(label.locator('.oes-modal-name-icon')).toBeVisible();
+    await expect(page.locator('.oes-hdr .oes-modal-name-icon')).toBeVisible();
   });
 });
