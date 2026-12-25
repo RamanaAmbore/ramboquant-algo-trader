@@ -67,3 +67,18 @@ def load_today(today_iso: Optional[str] = None):
     if result.cycle_date != day or not result.count or result.count != len(result.items):
         return None
     return result
+
+
+def install_chain(store, result, chain_exch, logger) -> None:
+    """Rebuild the chain expiries index from a dump (free filter, no broker call)."""
+    import time as _time
+    from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
+    items = [i for i in result.items if i.e in chain_exch]
+    if not items:
+        return
+    store["instruments_chain"] = (_time.monotonic() + 86400,
+        _IR(cycle_date=result.cycle_date, count=len(items), items=items))
+    exp_idx = _build_expiries_index(items)
+    store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
+    logger.info("Background: instruments_chain_expiries rebuilt - %d NFO+MCX rows, %d underlyings",
+                len(items), len(exp_idx))

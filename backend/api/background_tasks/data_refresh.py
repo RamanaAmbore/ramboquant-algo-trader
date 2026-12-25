@@ -24,37 +24,19 @@ async def _task_instruments() -> None:
     from backend.api.cache import _store
     import time as _time
 
-    def _save_instruments_file(result) -> bool:
-        from backend.api.persistence import instruments_file_cache
-        return instruments_file_cache.save(result)
-
-    def _load_instruments_file():
-        from backend.api.persistence import instruments_file_cache
-        return instruments_file_cache.load_today()
+    from backend.api.persistence import instruments_file_cache as _ifc
 
     def _install(result):
         _store["instruments"] = (_time.monotonic() + 86400, result)
 
     def _install_chain(result):
-        # Rebuild the chain expiries index from the dump (free filter, no broker call).
-        from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
-        _chain_items = [i for i in result.items if i.e in _CHAIN_EXCH]
-        if _chain_items:
-            _store["instruments_chain"] = (_time.monotonic() + 86400,
-                _IR(cycle_date=result.cycle_date, count=len(_chain_items), items=_chain_items))
-            exp_idx = _build_expiries_index(_chain_items)
-            _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
-            logger.info(
-                "Background: instruments_chain_expiries rebuilt - %d NFO+MCX rows, %d underlyings - %s",
-                len(_chain_items), len(exp_idx),
-                {k: v for k, v in list(exp_idx.items())[:8]},
-            )
+        _ifc.install_chain(_store, result, _CHAIN_EXCH, logger)
 
     async def _warm():
         try:
             result = await _run(_fetch_instruments)
             _install(result)
-            await _run(_save_instruments_file, result)  # GAP-53: survive a restart
+            await _run(_ifc.save, result)  # GAP-53: survive a restart
             logger.info(f"Background: instruments cache warmed ({result.count} rows)")
             _install_chain(result)
         except Exception as e:
@@ -65,7 +47,7 @@ async def _task_instruments() -> None:
     # (2026-07-25, expiry day, 300K+ NFO rows).
     # GAP-53: a dump persisted for today's session is reused on restart, so the
     # +120 s re-download below is skipped (no DB; see instruments_file_cache).
-    _persisted = await _run(_load_instruments_file)
+    _persisted = await _run(_ifc.load_today)
     if _persisted is not None:
         _install(_persisted)
         _install_chain(_persisted)
