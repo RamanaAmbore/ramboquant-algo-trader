@@ -144,6 +144,9 @@ class TestReconcileNoIdRow:
         with patch(
             "backend.api.routes.orders_postback._pb_should_withhold_status",
             return_value=False,
+        ), patch(
+            "backend.api.routes.orders_no_id_guard.find_order_id_by_tag",
+            AsyncMock(return_value=(True, None)),
         ), patch("backend.api.database.async_session", return_value=mock_session):
             dropped = await _rco_reconcile_no_id_row(r)
         assert dropped is True
