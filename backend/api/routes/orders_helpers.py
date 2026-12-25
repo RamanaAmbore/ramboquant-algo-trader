@@ -884,6 +884,7 @@ class OrderTruth:
     algo_status: "str | None" = None
     average_price: "float | None" = None
     raw_broker_status: "str | None" = None
+    filled_quantity: int = 0
 
 
 async def _broker_order_snapshot() -> dict[str, dict]:
@@ -911,6 +912,7 @@ async def _broker_order_snapshot() -> dict[str, dict]:
                 out[_bid] = {
                     "status": str(getattr(_o, "status", "") or "").upper(),
                     "average_price": float(getattr(_o, "average_price", 0) or 0),
+                    "filled_quantity": int(getattr(_o, "filled_quantity", 0) or 0),
                 }
     except Exception as _e:
         logger.debug(f"_broker_order_snapshot failed (treated as unavailable): {_e}")
@@ -946,7 +948,30 @@ async def get_broker_order_truth(
         algo_status=_ORDER_TRUTH_KITE_TO_ALGO[raw],
         average_price=float(avg) if avg else None,
         raw_broker_status=raw,
+        filled_quantity=int(bo.get("filled_quantity") or 0),
     )
+
+
+async def _book_partial_fill(_s, row, truth) -> None:
+    """#56 G6: a part-filled order that ended CANCELLED/UNFILLED/REJECTED still
+    moved the position. Write the broker's filled quantity (never lowering a
+    recorded one) and book only the not-yet-recorded delta in the lot ledger."""
+    delta = int(truth.filled_quantity or 0) - int(row.filled_quantity or 0)
+    if delta <= 0:
+        return
+    row.filled_quantity = int(truth.filled_quantity)
+    if truth.average_price and not row.fill_price:
+        row.fill_price = float(truth.average_price)
+    await _s.commit()
+    if not (row.strategy_id and row.fill_price):
+        return
+    from backend.api.algo.lot_ledger import record_fill
+    from backend.api.routes.orders_postback import _pb_ledger_fill_args
+    try:
+        await record_fill(_s, **{**_pb_ledger_fill_args(row), "qty": delta})
+        await _s.commit()
+    except Exception as e:
+        logger.warning(f"[ORDER-TRUTH] partial-fill ledger write failed for #{row.id}: {e}")
 
 
 async def apply_order_truth(
@@ -1033,6 +1058,8 @@ async def apply_order_truth(
             from backend.api.routes.orders_postback import _pb_write_ledger_fills
             await _pb_write_ledger_fills(_s, [row], source="order_truth_reconcile")
             await _s.commit()
+        elif truth.filled_quantity:
+            await _book_partial_fill(_s, row, truth)
     return True
 
 
