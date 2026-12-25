@@ -397,9 +397,14 @@ async def _ch_handle_attempt_error(
         # non-recoverable exception on attempt 1 (before any order was
         # ever placed) used to leave the row at OPEN with no trace.
         if current_order_id or algo_order_id is not None:
+            # A failed cancel leaves broker fate unknown (#56 G2): never a
+            # final REJECTED then, CANCEL_FAILED plus the backstop marker.
+            _outcome = "chase_cancel_failed" if _cancel_failed else "chase_failed"
+            if _cancel_failed:
+                _c._ch_mark_ambiguous_abort(algo_order_id)
             try:
                 await _c._emit_chase_terminal(
-                    current_order_id or "", "chase_failed",
+                    current_order_id or "", _outcome,
                     symbol, transaction_type, quantity,
                     attempts=attempt, error=abort_msg, algo_order_id=algo_order_id,
                 )
@@ -564,9 +569,14 @@ async def _ch_exhaust_max_attempts(
     # left such a row at OPEN forever, silently resurrectable by
     # `recover_live_chases()` on the next service restart.
     if result.order_id or algo_order_id is not None:
+        # An unconfirmed final cancel is not UNFILLED (#56 G2): the order may
+        # still be resting or filling, so CANCEL_FAILED plus the backstop.
+        _outcome = "chase_cancel_failed" if _cancel_failed else "chase_unfilled"
+        if _cancel_failed:
+            _c._ch_mark_ambiguous_abort(algo_order_id)
         try:
             await _c._emit_chase_terminal(
-                result.order_id or "", "chase_unfilled",
+                result.order_id or "", _outcome,
                 symbol, transaction_type, quantity,
                 attempts=cfg.max_attempts, algo_order_id=algo_order_id,
             )
