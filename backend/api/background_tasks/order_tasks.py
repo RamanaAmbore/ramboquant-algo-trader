@@ -701,6 +701,7 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
     for the identical ambiguous-cancel scenario mid-chase."""
     from backend.api.algo.chase import (
         _order_status, _cancel_order, _run, _CH_CONFIRMED_GONE_STATUSES,
+        _CH_CANCEL_CONFIRM_READS, _CH_CANCEL_CONFIRM_WAIT_S,
     )
 
     try:
@@ -723,12 +724,16 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
                 )
             status = await _run(_order_status, row.account, broker_order_id) or status
             order_state = str((status or {}).get("status", "") or "").upper()
-            # Only the cancel-call-raised branch needs the stricter
-            # confirmed-gone re-verification below — a cancel call that
-            # returned normally is already covered by the existing
-            # post-cancel re-read (the caller derives already_filled
-            # from whatever this returns, same as before this fix).
-            if _cancel_raised and order_state not in _CH_CONFIRMED_GONE_STATUSES:
+            # Same multi-read confirm the chase uses (#56 G3): a cancel that
+            # returned normally can still leave the order resting, so every
+            # non-gone state is re-read before recovery trusts it.
+            for _ in range(_CH_CANCEL_CONFIRM_READS - 1):
+                if order_state in _CH_CONFIRMED_GONE_STATUSES:
+                    break
+                await asyncio.sleep(_CH_CANCEL_CONFIRM_WAIT_S)
+                status = await _run(_order_status, row.account, broker_order_id) or status
+                order_state = str((status or {}).get("status", "") or "").upper()
+            if order_state not in _CH_CONFIRMED_GONE_STATUSES:
                 logger.critical(
                     "[CHASE-RECOVERY] order %s (#%s) could not be confirmed "
                     "cancelled on restart — still %s at the broker. "
