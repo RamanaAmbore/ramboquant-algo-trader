@@ -341,16 +341,10 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
     a holiday-shortened session window baked into a segment's own
     STATIC YAML `sessions` list.
 
-    Docstring correction (P3-3, 2026-11-27): this function does NOT
-    consult the DB-backed `market_special_sessions` / `exchange_schedule`
-    tables at all — an operator-editable override in either of those
-    tables is resolved elsewhere (`exchange_clock.py` / `snapshot_gate.
-    py`), never here. A same-day operator edit to either table has zero
-    effect on this function's result; only a YAML config change (and a
-    process restart/reload) does. An earlier revision of this docstring
-    said "special-session override", which reads as if it meant the
-    DB-backed mechanism — it did not; it meant the YAML's own static
-    `sessions` entries, which this rewording makes explicit.
+    NON-MCX (equity) segments read the `exchange_schedule` default row's close
+    (`exchange_default_close`, GAP-80); the YAML `sessions` end is the cold-cache
+    fallback and the MCX path (date-dependent DST rule). Special-session and
+    holiday override rows never change the answer here.
 
     Raises `TypeError` when `today` is not a `date` (or a parseable ISO
     date string, coerced with a WARNING) — see `_coerce_close_time_
@@ -376,6 +370,11 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
     if cached is not None:
         return cached
 
+    if seg_name == "equity":  # GAP-80: the schedule cache's default row; YAML below is the cold-cache fallback
+        from backend.api.helpers.exchange_default_close import default_close_time
+        _dc = default_close_time(exch_upper)
+        if _dc is not None:
+            return (_dc.hour, _dc.minute)
     try:
         from backend.shared.helpers.utils import config as app_config
         seg_cfg = (app_config.get("market_segments", {}) or {}).get(seg_name, {}) or {}

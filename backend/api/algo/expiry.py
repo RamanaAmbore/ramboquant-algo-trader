@@ -480,7 +480,8 @@ def _resolve_segment_close_times(today: "date | None" = None) -> "tuple[dtime, d
             equity_close = dtime(h, m)
         elif name == "commodity":
             mcx_close = dtime(h, m)
-    return equity_close, mcx_close
+    from backend.api.helpers.exchange_default_close import default_close_time
+    return default_close_time("NSE") or equity_close, mcx_close  # GAP-80: YAML is the cold-cache fallback
 
 
 # R6 audit fix (2026-11-29): the generic NFO-vs-MCX exchange routing in
