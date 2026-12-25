@@ -1059,7 +1059,10 @@ def _pb_verify_shared_token(request: Request, broker_id: str) -> bool:
                 "URL configured in %s's partner dashboard to close this gap.",
                 broker_id, key, key, broker_id,
             )
-        return True
+        # #56 G15: once the tokens are configured, the operator sets
+        # `orders.postback_require_token` and an unconfigured broker fails closed.
+        from backend.shared.helpers.settings import get_bool
+        return not get_bool("orders.postback_require_token", False)
     supplied = request.query_params.get("token", "")
     return _hmac.compare_digest(expected, str(supplied))
 

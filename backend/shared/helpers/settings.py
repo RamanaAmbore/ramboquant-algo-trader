@@ -624,6 +624,10 @@ SEEDS: list[tuple] = [
      "auto-pick when exactly one account is loaded; otherwise the "
      "operator chooses from the Account dropdown each time.",
      None, None),
+    ("orders",      "orders.postback_require_token", "bool", False,
+     "Fail closed on Dhan/Groww postbacks when the broker's shared token is not configured in secrets (default off "
+     "so existing webhooks keep working until the tokens are set and the broker dashboards carry ?token=). Turn on once configured.",
+     None, None),
     ("orders",      "orders.open_order_watchdog_seconds", "int", 60,
      "Open-order watchdog poll cadence (seconds). Safety-net backstop, not "
      "the primary fill-detection path (that's event-driven via postback) — "
