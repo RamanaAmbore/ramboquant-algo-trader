@@ -273,9 +273,7 @@ async def test_cancel_failed_resolved_via_broker_truth_as_filled_is_not_ok():
                 new=AsyncMock(return_value=truth)), \
          patch("backend.api.routes.orders_helpers.apply_order_truth", new=AsyncMock()):
         result = await _run_kill_chase(row.id, session_ctx)
-
-    assert result["ok"] is False
-    assert result["status"] == "FILLED"
+    assert result["ok"] is False and result["status"] == "FILLED"
 
 
 async def test_stale_cancel_failed_force_resolves_when_retry_also_fails():
