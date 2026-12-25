@@ -312,10 +312,8 @@ class ChaseConfig:
     # waiting before the next place_order avoids hammering Kite's
     # 1-order/sec rate limit and gives the operator time to react.
     intent: str | None = None
-    # forwarded to broker.place_order so the adapter ceiling in kite.py
-    # treats close orders correctly (intent="close" bypasses the 50-lot cap).
-    tag: str | None = None
-    # order tag forwarded to broker.place_order (`rq-<AlgoOrder id>`, #56 G2).
+    # forwarded to broker.place_order (intent="close" bypasses the 50-lot cap).
+    tag: str | None = None  # `rq-<AlgoOrder id>`, forwarded to place_order (#56 G2)
     level: str | None = None
     # P1 fix (2026-10): the operator-facing L/M/H aggressiveness tag this
     # cfg was built from (set by `orders_helpers._live_chase_config`). Pure
@@ -326,9 +324,7 @@ class ChaseConfig:
     # chase at the SAME tier the order was originally placed with instead
     # of a hardcoded MED tuple. None on any cfg built without going through
     # `_live_chase_config` (e.g. expiry-close's own fixed engine cfg) —
-    # `order_release.py` treats a missing/unrecognised tag as MED, matching
-    # the hardcoded behaviour that existed before this fix.
-    #
+    # `order_release.py` treats a missing/unrecognised tag as MED.
     # R3 audit fix (2026-11-29) — optional, DSL-expressible auto-release
     # policy for the SECONDARY repeated-rejection hold
     # (`HoldCategory.AGENT_ORDER`) this chase may fall into
@@ -1128,9 +1124,7 @@ from backend.api.algo.chase_state import (  # noqa: E402,F401
     _ch_mark_ambiguous_abort,
     _ch_pop_ambiguous_abort,
     _ch_backstop_reconcile_one,
-    _ch_append_superseded_id,
-    _ch_clear_row_broker_id,
-    _ch_cfg_with_tag,
+    _ch_append_superseded_id, _ch_clear_row_broker_id, _ch_cfg_with_tag,
 )
 from backend.api.algo.chase_broker import (  # noqa: E402,F401
     _get_broker,
