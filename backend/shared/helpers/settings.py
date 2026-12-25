@@ -619,16 +619,16 @@ SEEDS: list[tuple] = [
     # falls through to "auto-pick when exactly one account is loaded";
     # otherwise the operator picks manually.
     ("orders",      "orders.default_account",    "string", "",
-     "Broker account code the order modal pre-selects when no host context overrides it. "
-     "Blank auto-picks when exactly one account is loaded; else the operator chooses.", None, None),
+     "Broker account code (e.g. an account code) the order modal pre-selects "
+     "when no host-supplied context overrides it. Leave blank to "
+     "auto-pick when exactly one account is loaded; otherwise the "
+     "operator chooses from the Account dropdown each time.",
+     None, None),
     ("orders",      "orders.postback_require_token", "bool", False,
-     "Fail closed on Dhan/Groww postbacks when the broker token is not set in secrets "
-     "(off until tokens and dashboard ?token= URLs are configured).", None, None),
+     "Fail closed on Dhan/Groww postbacks when the broker token is unset (off until configured).", None, None),
     ("orders",      "orders.open_order_watchdog_seconds", "int", 60,
-     "Open-order watchdog poll cadence (seconds). Safety-net backstop, not "
-     "the primary fill-detection path (that's event-driven via postback) — "
-     "defaults to the canonical SLOW cadence (polling.slow_ms); override "
-     "here only if this task specifically needs a different cadence.",
+     "Open-order watchdog cadence (s): a backstop behind the event-driven postback path; "
+     "defaults to polling.slow_ms.",
      "s", {"min": 0, "max": 3600, "step": 30}),
     # Default symbol the order modal / chart modal pre-selects when the
     # host page doesn't supply a contextual symbol. Operator-friendly
