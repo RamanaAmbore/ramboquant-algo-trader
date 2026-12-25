@@ -330,15 +330,10 @@ async def test_c3_groww_mcx_partial_fill_via_poll_status_not_inflated():
 class TestC4RecoveryAlreadyFilled:
     @pytest.mark.asyncio
     async def test_orphaned_resting_order_derives_correct_already_filled_and_cancels(self):
-        """Advisor-corrected C4 scenario: DB shows 75 filled (from order
-        A, before the restart). The resting order B was placed for the
-        remaining 150 and (unknown to the DB) filled another 75 of its
-        OWN size before the crash. The naive `max(db_filled, live_filled)`
-        would give max(75, 75) = 75 (WRONG — reproduces the C2 bug).
-        The correct derivation uses B's own unfilled remainder:
-        already_filled = row.quantity - (live_order_qty - live_filled)
-                        = 225 - (150 - 75) = 150.
-        """
+        """C4: DB shows 75 filled (order A). Resting order B (150) filled 75 of
+        its own before the crash. max(db, live) = 75 would repeat the C2 bug;
+        correct: already_filled = 225 - (150 - 75) = 150. The cancel takes
+        effect on later reads (#56 G3)."""
         from backend.api.background import _recover_chase_already_filled
         from backend.api.algo.chase import ChaseConfig
 
@@ -352,7 +347,6 @@ class TestC4RecoveryAlreadyFilled:
 
         def _fake_order_status(account, order_id):
             assert order_id == "B2"
-            # the cancel takes effect: later reads show it gone (#56 G3)
             return {"status": "CANCELLED" if mock_cancel.called else "OPEN",
                     "quantity": 150, "filled_quantity": 75, "average_price": 100.0}
 
