@@ -337,6 +337,8 @@ async def _task_order_poll() -> None:
                 continue
             await _resolve_market_status_today()
             if not is_any_segment_open_cached():
+                from backend.api.algo.order_tail_sweep import tail_sweep_once
+                await tail_sweep_once()  # #56 G8: settle past-session rows while closed
                 continue
             tp_resumed = await _opp_retry_halt_deferred_tp_arms_once()
             if tp_resumed:
