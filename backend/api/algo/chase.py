@@ -314,6 +314,8 @@ class ChaseConfig:
     intent: str | None = None
     # forwarded to broker.place_order so the adapter ceiling in kite.py
     # treats close orders correctly (intent="close" bypasses the 50-lot cap).
+    tag: str | None = None
+    # order tag forwarded to broker.place_order (`rq-<AlgoOrder id>`, #56 G2).
     level: str | None = None
     # P1 fix (2026-10): the operator-facing L/M/H aggressiveness tag this
     # cfg was built from (set by `orders_helpers._live_chase_config`). Pure
@@ -685,6 +687,7 @@ async def chase_order(
             _position_lock.release()
 
     _ch_mark_chase_active(algo_order_id)
+    cfg = _ch_cfg_with_tag(cfg, algo_order_id)
     try:
         return await _chase_order_impl(
             account, symbol, transaction_type, quantity,
@@ -1126,6 +1129,8 @@ from backend.api.algo.chase_state import (  # noqa: E402,F401
     _ch_pop_ambiguous_abort,
     _ch_backstop_reconcile_one,
     _ch_append_superseded_id,
+    _ch_clear_row_broker_id,
+    _ch_cfg_with_tag,
 )
 from backend.api.algo.chase_broker import (  # noqa: E402,F401
     _get_broker,

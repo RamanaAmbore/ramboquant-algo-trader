@@ -202,6 +202,7 @@ def _place_order(account: str, symbol: str, transaction_type: str,
     # (Kite needs lots for MCX/NCO, qty for everything else). Default
     # is a no-op for brokers that always accept contracts.
     broker_qty = broker.normalise_qty(cfg.exchange, quantity, lot_size)
+    _tag = {"tag": cfg.tag} if getattr(cfg, "tag", None) else {}
     order_id = broker.place_order(
         variety=cfg.variety,
         exchange=cfg.exchange,
@@ -214,6 +215,7 @@ def _place_order(account: str, symbol: str, transaction_type: str,
         validity=cfg.validity,
         intent=cfg.intent,
         lot_size=lot_size,
+        **_tag,
     )
     return str(order_id)
 

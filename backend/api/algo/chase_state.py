@@ -198,6 +198,38 @@ async def _ch_backstop_reconcile_one(algo_order_id: int) -> None:
         )
 
 
+async def _ch_clear_row_broker_id(algo_order_id: "int | None") -> None:
+    """After a timed-out place the row's `broker_order_id` still names the
+    cancelled superseded order; a reconcile reading it would resolve the row
+    CANCELLED while the new order may be live. Null it so the no-id path (tag
+    lookup, #56 G1/G2) judges the row instead. Best-effort, only on a
+    non-final row."""
+    if algo_order_id is None:
+        return
+    try:
+        async with _c._async_session() as _s:
+            row = (await _s.execute(
+                _c._sql_select(_c._AlgoOrder).where(_c._AlgoOrder.id == int(algo_order_id))
+                .with_for_update()
+            )).scalar_one_or_none()
+            if row is None or row.status in ("FILLED", "REJECTED", "CANCELLED", "UNFILLED"):
+                return
+            row.broker_order_id = None
+            await _s.commit()
+    except Exception as _e:
+        _c.logger.warning(f"chase: clear stale broker id on row #{algo_order_id} failed: {_e}")
+
+
+def _ch_cfg_with_tag(cfg, algo_order_id: "int | None"):
+    """Copy of `cfg` whose orders carry the row's tag `rq-<id>` (#56 G2), so an
+    order whose id never came back can be found in the broker book."""
+    import dataclasses
+    if (algo_order_id is None or getattr(cfg, "tag", None)
+            or not dataclasses.is_dataclass(cfg) or isinstance(cfg, type)):
+        return cfg
+    return dataclasses.replace(cfg, tag=f"rq-{int(algo_order_id)}")
+
+
 async def _ch_append_superseded_id(
     algo_order_id: "int | None", old_broker_order_id: "str | None",
 ) -> None:

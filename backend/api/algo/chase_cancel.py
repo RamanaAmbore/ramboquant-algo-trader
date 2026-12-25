@@ -771,6 +771,7 @@ async def _ch_abort_ambiguous_place_timeout(
         pass
     if algo_order_id is not None:
         _c._ch_mark_ambiguous_abort(algo_order_id)
+        await _c._ch_clear_row_broker_id(algo_order_id)
         try:
             await _c._emit_chase_terminal(
                 "", "chase_cancel_failed",
