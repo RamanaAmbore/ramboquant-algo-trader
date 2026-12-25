@@ -33,6 +33,7 @@ import {
   fetchOrders, fetchAlgoOrdersRecent,
 } from '$lib/api';
 import { isCurrentTradingSession, parseBrokerTs } from '$lib/dateFormat.js';
+import { ordersStaleAccounts } from '$lib/data/ordersNotice.js';
 import { noteOrderPollFills } from './orderFillDetector.js';
 import {
   FO_QUOTE_KEYS, MIDCAP_QUOTE_KEYS, SMLCAP_QUOTE_KEYS,
@@ -577,6 +578,7 @@ async function _fetchOrdersMerged() {
       : new Error('Failed to fetch orders'));
   }
   const brokerRows = Array.isArray(brokerResp.value?.rows) ? brokerResp.value.rows : [];
+  ordersStaleAccounts.set(Array.isArray(brokerResp.value?.stale_accounts) ? brokerResp.value.stale_accounts : []);
   const algoRows = (algoResp.status === 'fulfilled' && Array.isArray(algoResp.value))
     ? algoResp.value
     : [];

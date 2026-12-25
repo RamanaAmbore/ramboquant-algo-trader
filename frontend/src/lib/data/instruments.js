@@ -396,8 +396,8 @@ export function listUnderlyingsByType(type, prefix = '', limit = 20) {
 
 /** Look up a single tradingsymbol (exact match, case-insensitive). */
 export function getInstrument(tradingsymbol) {
-  if (!_byTradingsymbol) return null;
-  return _byTradingsymbol.get(tradingsymbol.toUpperCase()) || null;
+  if (!_byTradingsymbol || !tradingsymbol) return null;  // blank = not found (#54)
+  return _byTradingsymbol.get(String(tradingsymbol).toUpperCase()) || null;
 }
 
 

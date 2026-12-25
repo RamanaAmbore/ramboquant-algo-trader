@@ -40,6 +40,7 @@
   import { priceFmt } from '$lib/format';
   import { acctColor } from '$lib/account';
   import OrderCard from '$lib/order/OrderCard.svelte';
+  import OrderBookNotice from '$lib/order/OrderBookNotice.svelte';
   import OrderTimelineDrawer from '$lib/order/OrderTimelineDrawer.svelte';
   import { resolveOrderId, buildOrderContextEntry, buildLinkedOrders } from '$lib/order/orderTimelineLogic.js';
   import ChartModal from '$lib/ChartModal.svelte';
@@ -579,6 +580,7 @@
     <span class="ob-count">{filteredOrderRows.length} order{filteredOrderRows.length !== 1 ? 's' : ''}</span>
   {/snippet}
 </CardHeader>
+<OrderBookNotice rows={orderRows} />
 
 <!-- Order card grid -->
   <div class="ob-status-bar scroll-x">
