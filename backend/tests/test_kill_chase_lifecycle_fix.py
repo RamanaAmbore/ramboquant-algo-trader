@@ -270,7 +270,8 @@ async def test_cancel_failed_resolved_via_broker_truth_as_filled_is_not_ok():
 
     truth = MagicMock(available=True, algo_status="FILLED")
     with patch("backend.api.routes.orders_helpers.get_broker_order_truth",
-                new=AsyncMock(return_value=truth)):
+                new=AsyncMock(return_value=truth)), \
+         patch("backend.api.routes.orders_helpers.apply_order_truth", new=AsyncMock()):
         result = await _run_kill_chase(row.id, session_ctx)
 
     assert result["ok"] is False

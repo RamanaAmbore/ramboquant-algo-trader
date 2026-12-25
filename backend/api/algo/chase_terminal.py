@@ -112,6 +112,8 @@ def _chase_apply_terminal_mutation(
             except (TypeError, ValueError):
                 pass
         row.filled_at = _c.datetime.now(_c.timezone.utc)
+        if not row.filled_quantity:
+            row.filled_quantity = int(row.quantity or 0)  # #56 G5
     if error:
         row.detail = (row.detail or "")[:200] + f" · {error[:120]}"
 

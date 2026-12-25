@@ -1573,11 +1573,18 @@ class OrdersController(Controller):
 
             if was_cancel_failed:
                 _resolved = await _rco_kill_resolve_cancel_failed(row)
-                if _resolved is not None:
+                if _resolved == "FILLED":
+                    # #56 G5: shared truth writer (price, time, quantity, ledger)
+                    from backend.api.routes.orders_helpers import (
+                        apply_order_truth, get_broker_order_truth)
+                    await apply_order_truth(
+                        row.id, await get_broker_order_truth(str(row.broker_order_id)))
+                elif _resolved is not None:
                     row.status = _resolved
                     row.detail = ((row.detail or "")[:200]
                                   + f" · resolved via broker truth: {_resolved}")
                     await s.commit()
+                if _resolved is not None:
                     _row_id = row.id
                     _ok = _resolved != "FILLED"
                     invalidate("orders")
