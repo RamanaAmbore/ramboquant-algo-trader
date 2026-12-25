@@ -501,7 +501,7 @@
   /* Section headers (Lot ledger, Risk-adjusted metrics, P&L curve) render via <CardHeader>. */
   .strat-detail-metrics :global(.card-header),
   .strat-detail-snapshot :global(.card-header),
-  .strat-detail-lots :global(.card-header) { margin-bottom: 0.5rem; }
+  .strat-detail-lots :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
   .show-closed {
     font-size: var(--fs-md); color: var(--text-muted);
     display: inline-flex; align-items: center; gap: 0.3rem;

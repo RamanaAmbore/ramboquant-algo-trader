@@ -1305,7 +1305,7 @@
     min-height: 50vh;
   }
   /* Replaces the retired .thr-head's own margin-bottom: 0.7rem. */
-  .lab-main :global(.card-header) { margin-bottom: 0.7rem; }
+  .lab-main :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
   .lab-empty {
     display: flex;
     flex-direction: column;

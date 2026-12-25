@@ -193,7 +193,7 @@
     border-radius: 4px;
     padding: 0.65rem 0.75rem;
   }
-  .card :global(.card-header) { margin-bottom: 0.45rem; }
+  .card :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
   .kv {
     width: 100%;
     border-collapse: collapse;

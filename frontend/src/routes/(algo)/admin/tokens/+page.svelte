@@ -488,5 +488,5 @@
      round 2) — the create/edit form's title now renders via
      <CardHeader>, which owns its own bottom divider. This scoped margin
      replaces the old h3's mb-2 Tailwind spacing before the form grid. */
-  .token-form-card :global(.card-header) { margin-bottom: 0.5rem; }
+  .token-form-card :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
 </style>

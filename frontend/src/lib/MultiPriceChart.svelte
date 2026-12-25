@@ -366,7 +366,7 @@
     width: 100%;
     max-width: 960px;
   }
-  .mpc-shell :global(.card-header) { margin-bottom: 0.35rem; }
+  .mpc-shell :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
   .mpc-yscale {
     display: inline-flex;
     border: 1px solid rgba(255,255,255,0.18);

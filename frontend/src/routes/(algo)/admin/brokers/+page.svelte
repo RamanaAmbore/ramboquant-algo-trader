@@ -983,7 +983,7 @@
      <CardHeader>, which owns the row layout + bottom divider itself. */
   .brokers-count { font-size: var(--fs-md); color: var(--c-muted); white-space: nowrap; }
   /* Card titles render via <CardHeader> (#30); keep the form heading off the fields. */
-  .brokers-form-card :global(.card-header) { margin-bottom: 0.5rem; }
+  .brokers-form-card :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
 
   /* Horizontal scroll wrapper — narrow viewports otherwise push the
      status pill (and the action buttons) out past the card edge.
