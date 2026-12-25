@@ -214,14 +214,10 @@ class InvestorHistoryResponse(msgspec.Struct):
 
 
 async def _resolve_live_firm_nav(rows: list) -> float:
-    """Compute live intraday firm NAV; fall back to the latest EOD snapshot
-    on broker outage so the investor slice never returns zero."""
-    try:
-        from backend.api.algo.nav import compute_firm_nav
-        snap = await compute_firm_nav()
-        return float(snap.get("nav") or 0.0)
-    except Exception:
-        return float(rows[0].nav) if rows else 0.0
+    """Live intraday firm NAV for unit pricing; held at the last final row when
+    the live figure is estimated or the compute fails (GAP-06)."""
+    from backend.api.algo.nav_unit_pricing import resolve_unit_firm_nav
+    return await resolve_unit_firm_nav(rows)
 
 
 async def _compute_day_delta_share(

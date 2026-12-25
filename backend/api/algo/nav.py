@@ -1445,7 +1445,9 @@ async def write_nav_snapshot(
             f"(replacing interim: {_existing_id is not None}): "
             f"{' | '.join(snap['understated'])[:400]}"
         )
-        note = (note or "") + " [FORCED after retry grace — value UNDERSTATED]"
+        # GAP-62: a forced row replacing an interim one keeps the ESTIMATED: tag
+        # so it surfaces as price_estimated (and unit pricing holds off it).
+        note = (note or "") + " ESTIMATED: [FORCED after retry grace — value UNDERSTATED]"
 
     note = tag_note(note, kind)
     async with async_session() as s:
