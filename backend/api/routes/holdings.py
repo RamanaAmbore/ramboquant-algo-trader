@@ -96,7 +96,6 @@ async def _query_holdings_snapshot_rows():
     from backend.shared.helpers.date_time_utils import timestamp_indian as _ts_indian
 
     _now_ist = _ts_indian()
-    _today_ist_midnight = _now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
     # Weekday-aware snapshot cutoff so Friday's EOD snapshot is not excluded
     # on weekdays.  The old `today 08:00` cutoff worked on weekends (Fri 15:45
     # < Sat 08:00) but excluded Friday's snapshot when queried on a Friday
@@ -104,13 +103,8 @@ async def _query_holdings_snapshot_rows():
     #   Mon–Fri : tomorrow midnight (includes any EOD snapshot written today)
     #   Saturday: today 02:00 IST  (includes MCX 00:15 settlement; Sat sessions start 09:00+)
     #   Sunday  : Saturday 02:00   (same boundary as Saturday path)
-    _weekday = _now_ist.weekday()  # Mon=0 … Sun=6
-    if _weekday == 5:   # Saturday: +2 h to capture MCX 00:15 settlement
-        snapshot_cutoff = _today_ist_midnight + timedelta(hours=2)
-    elif _weekday == 6:  # Sunday: Saturday 02:00 IST
-        snapshot_cutoff = _today_ist_midnight - timedelta(hours=22)
-    else:               # Mon–Fri
-        snapshot_cutoff = _today_ist_midnight + timedelta(days=1)  # tomorrow midnight
+    from backend.shared.helpers.session_anchor import eod_snapshot_cutoff
+    snapshot_cutoff = eod_snapshot_cutoff(_now_ist)
 
     try:
         async with async_session() as session:

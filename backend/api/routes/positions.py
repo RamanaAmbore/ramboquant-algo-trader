@@ -655,12 +655,11 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
         if _is_trading_day(_floor_date, _nse_holidays):
             break
         _floor_date -= timedelta(days=1)
-    _today_ist_midnight = _now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
-    _today_ist_8am = _today_ist_midnight + timedelta(hours=8)
+    from backend.shared.helpers.session_anchor import eod_snapshot_cutoff, session_anchor
     # prev_batch_cutoff: used by prev_batch CTE to exclude same-session rows.
     # 08:00 IST boundary is correct here — it prevents today's intraday rows
     # from appearing in the "prior session" reference batch.
-    _prev_batch_cutoff = _today_ist_8am if _now_ist >= _today_ist_8am else _today_ist_8am - timedelta(days=1)
+    _prev_batch_cutoff = session_anchor(_now_ist)  # [SESSION_RESET] boundary, one definition (#39)
     # snapshot_cutoff: used by latest_batch CTE to select the most-recent EOD
     # snapshot.  Weekday-aware so Friday's 15:45 EOD snapshot is included when
     # the query runs on a Friday afternoon (old today-08:00 cutoff would exclude
@@ -668,13 +667,7 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     #   Mon–Fri : tomorrow midnight — includes any EOD snapshot written today
     #   Saturday: today 02:00 IST  — includes MCX 00:15 settlement, excludes Sat sessions (09:00+)
     #   Sunday  : Saturday 02:00   — same boundary as Saturday path
-    _weekday = _now_ist.weekday()  # Mon=0 … Sun=6
-    if _weekday == 5:   # Saturday: +2 h to capture MCX 00:15 settlement
-        _snapshot_cutoff = _today_ist_midnight + timedelta(hours=2)
-    elif _weekday == 6:  # Sunday: same boundary = Saturday 02:00 IST
-        _snapshot_cutoff = _today_ist_midnight - timedelta(hours=22)
-    else:               # Mon–Fri
-        _snapshot_cutoff = _today_ist_midnight + timedelta(days=1)
+    _snapshot_cutoff = eod_snapshot_cutoff(_now_ist)
 
     try:
         async with async_session() as session:
