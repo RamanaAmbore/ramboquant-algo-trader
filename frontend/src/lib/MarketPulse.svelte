@@ -4604,7 +4604,8 @@
   .mp-head-sep {
     width: 1px;
     align-self: stretch;
-    background: var(--sep-color);
+    /* Same colour as CardHeader's .ch-sep (#30 group H). */
+    background: var(--card-divider, var(--sep-color));
     flex-shrink: 0;
     margin: var(--sep-margin);
   }

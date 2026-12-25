@@ -82,7 +82,7 @@ test.describe('Payoff fullscreen chrome — ChartModal parity', () => {
     expect(
       src,
       'derivatives page must contain .opt-payoff.fs-card-on > .card-header cyan bg',
-    ).toContain('rgba(34, 211, 238, 0.18)');
+    ).toContain('var(--ch-wash-cyan-soft)'); // = rgba(34, 211, 238, 0.18) wash, app.css token (#30 group J)
     expect(
       src,
       'header color must be #67e8f9',

@@ -340,8 +340,8 @@
      for the dark/algo modal family — override its tokens for the cream variant,
      scoped to this component only. */
   .ncb-cream :global(.card-header.canonical-modal-header) {
-    --ch-bg: linear-gradient(180deg, rgba(143, 96, 0, 0.12) 0%, rgba(143, 96, 0, 0.04) 100%);
-    --ch-border-bottom: 1px solid rgba(143, 96, 0, 0.18);
+    --ch-bg: var(--ch-wash-gold);
+    --ch-border-bottom: var(--ch-line-gold);
     --ch-title-color: var(--cream-label);
   }
   .ncb-cream .ncb-icon-btn {
