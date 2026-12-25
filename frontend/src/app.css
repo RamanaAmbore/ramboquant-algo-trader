@@ -3322,14 +3322,14 @@
 }
 
 /* In FULLSCREEN mode the card controls (Refresh, Search, Download,
-   DefaultSize) stay inside their CardHeader / bucket-header bar and
+   DefaultSize) stay inside their CardHeader bar and
    remain visible via sticky positioning. (Collapse button removed
    app-wide 2026-10-13 header button-group standardization sweep —
    this comment used to also explain why it was hidden in fullscreen;
    no longer applicable.)
 
    Header stickiness:
-     .card-header and .bucket-header (both direct children of the
+     .card-header (a direct child of the
      scrolling .fs-card-on container) are pinned to the top of the
      scroll viewport so the control cluster never scrolls out of view.
      z-index: 1 keeps the sticky header above grid rows that would
@@ -3348,15 +3348,10 @@
 
    Header classes that carry a CardControls bar:
      .card-header      — CardHeader component (most algo cards)
-     .bucket-header    — hand-rolled bucket headers (dashboard Nav/Cap/Eq,
-                         derivatives Snapshot)
-     .legs-header-row  — derivatives Legs card header row
 
    (The retired .opt-section-h-grid Payoff header rule is removed;
    the Payoff card header is a CardHeader.) */
-.fs-card-on .card-header,
-.fs-card-on .bucket-header,
-.fs-card-on .legs-header-row {
+.fs-card-on .card-header {
   position: sticky !important;
   top: 0 !important;
   z-index: 1 !important;
@@ -3368,27 +3363,9 @@
    position: fixed at var(--z-command) = 10500, so it surfaces above
    any fullscreen card (z-index 9999) without additional CSS here. */
 
-/* ── Canonical card header layout ────────────────────────────────
-   Single global rule that enforces the same header treatment on
-   every algo terminal card: TITLE left → optional META/PICKER
-   middle → ICON CLUSTER right.
-
-   Headers opt in via one of the recognised class names below.
-   Once `display: flex; align-items: center` is applied, the title
-   span sits flush-left naturally; .ams (AccountMultiSelect) and
-   .fs-btn each carry their own `margin-left: auto` which pushes the
-   icon cluster to the right edge.
-
-   Adding a new header class? Either add it here or compose with one
-   of these names. Keeps every algo page visually aligned without
-   per-page CSS duplication. */
-.bucket-header,
-.legs-header-row,
-.dash-agent-summary {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
+/* ── Card header layout ──────────────────────────────────────────
+   Every card title bar is CardHeader (flex: title left, optional middle, controls right);
+   the old hand-rolled .bucket-header / .legs-header-row / .row3-header classes are gone. */
 /* `.page-header` keeps its own baseline-aligned H1 + timestamp
    treatment (defined in (algo)/+layout.svelte) — that's a different
    role from card headers (text-on-text vs text-with-icons). */
@@ -3412,9 +3389,6 @@
 .is-collapsed {
   padding-bottom: 0 !important;
   align-self: start !important;
-}
-.is-collapsed > .bucket-header {
-  margin-bottom: 0 !important;
 }
 .is-collapsed .ag-root-wrapper { height: 0 !important; overflow: hidden !important; min-height: 0 !important; padding: 0 !important; }
 
