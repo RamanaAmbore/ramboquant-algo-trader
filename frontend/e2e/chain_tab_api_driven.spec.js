@@ -24,7 +24,7 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
-import { mockChainInstruments } from './fixtures/chainInstruments.js';
+import { mockChainInstruments, fixtureOption } from './fixtures/chainInstruments.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const STRIKES = Array.from({ length: 161 }, (_, i) => 20000 + i * 50); // 20000..28000 = the fixture's NIFTY ladder
@@ -58,13 +58,13 @@ async function mockChainQuotes(page, opts = {}) {
   return calls;
 }
 
-/** Open NIFTY's Chain tab through the real order-entry shell. */
-async function openNiftyChain(page) {
+/** Open a root's Chain tab (NIFTY by default) through the real order-entry shell. */
+async function openNiftyChain(page, root = 'NIFTY') {
   await mockChainInstruments(page);
   await page.goto('/orders', { waitUntil: 'domcontentloaded', timeout: 30000 });
   const symInput = page.locator('.ssi-input').first();
   await expect(symInput).toBeVisible({ timeout: 15_000 });
-  await symInput.fill('NIFTY');
+  await symInput.fill(root);
   const sugg = page.locator('.ssi-drop .ssi-row').first();
   await expect(sugg).toBeVisible({ timeout: 10_000 });
   await sugg.click({ force: true });
@@ -142,6 +142,31 @@ test.describe('OptionChainTab — instruments-driven grid + prices overlay', () 
       () => calls.filter((c) => isPrices(c.url) && !c.url.includes(`expiry=${firstExpiry}`)).length,
       { timeout: 10_000 },
     ).toBeGreaterThan(0);
+  });
+
+  test('5b: MCX expiry whose underlying future is not the front month still shows its prices (#54)', async ({ page }) => {
+    // The header chip is deliberately blank for such an expiry; that null symbol
+    // used to crash the panel and freeze it on "Fetching live prices…".
+    /** @type {string[]} */
+    const pageErrors = [];
+    page.on('pageerror', (e) => pageErrors.push(e.message));
+    await page.route('**/api/options/chain-quotes**', (route) => {
+      const second = !route.request().url().includes(`expiry=${fixtureOption('GOLD', 0, 125000, 'CE').x}`);
+      const rows = Array.from({ length: 31 }, (_, i) => ({
+        k: String(120000 + i * 500),
+        ce_bid: second ? 777 : 111, ce_ask: second ? 778 : 112, ce_depth_available: true,
+        pe_bid: second ? 777 : 111, pe_ask: second ? 778 : 112, pe_depth_available: true,
+      }));
+      return route.fulfill({ json: { underlying: 'GOLD', expiry: '', exchange: 'MCX', rows } });
+    });
+    await openNiftyChain(page, 'GOLD');
+    const firstBid = page.locator('.chain-cell-bid').first();
+    await expect(firstBid).toContainText('111', { timeout: 10_000 });
+    await page.locator('.oct-expiry-pick .rbq-select-trigger').first().click();
+    await page.locator('.oct-expiry-pick .rbq-select-panel .rbq-select-option').nth(1).click();
+    await expect(firstBid).toContainText('777', { timeout: 10_000 });
+    await expect(page.locator('.chain-fetching-overlay')).toHaveCount(0);
+    expect(pageErrors.filter((m) => /toUpperCase/.test(m))).toEqual([]);
   });
 
   test('6: chain grid appears quickly — no instruments download wait', async ({ page }) => {
