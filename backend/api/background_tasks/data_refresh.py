@@ -18,36 +18,60 @@ from backend.api.background_tasks.market_status import _resolve_market_status_to
 from backend.api.background_tasks._common import _run, logger
 from backend.api.background_tasks.market_content import _spawn_daily_content_refresh, _startup_spawn_window_open
 
+def _save_instruments_file(result) -> bool:
+    from backend.api.persistence import instruments_file_cache
+    return instruments_file_cache.save(result)
+
+
+def _load_instruments_file():
+    from backend.api.persistence import instruments_file_cache
+    return instruments_file_cache.load_today()
+
+
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
     from backend.api.routes.instruments import _fetch_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH
     from backend.api.cache import _store
     import time as _time
 
+    def _install(result):
+        _store["instruments"] = (_time.monotonic() + 86400, result)
+
+    def _install_chain(result):
+        # Rebuild the chain expiries index from the dump (free filter, no broker call).
+        from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
+        _chain_items = [i for i in result.items if i.e in _CHAIN_EXCH]
+        if _chain_items:
+            _store["instruments_chain"] = (_time.monotonic() + 86400,
+                _IR(cycle_date=result.cycle_date, count=len(_chain_items), items=_chain_items))
+            exp_idx = _build_expiries_index(_chain_items)
+            _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
+            logger.info(
+                "Background: instruments_chain_expiries rebuilt - %d NFO+MCX rows, %d underlyings - %s",
+                len(_chain_items), len(exp_idx),
+                {k: v for k, v in list(exp_idx.items())[:8]},
+            )
+
     async def _warm():
         try:
             result = await _run(_fetch_instruments)
-            _store["instruments"] = (_time.monotonic() + 86400, result)
+            _install(result)
+            await _run(_save_instruments_file, result)  # GAP-53: survive a restart
             logger.info(f"Background: instruments cache warmed ({result.count} rows)")
-            # Rebuild chain expiries index from the fresh dump (free filter — no broker call).
-            from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
-            _chain_items = [i for i in result.items if i.e in _CHAIN_EXCH]
-            if _chain_items:
-                _store["instruments_chain"] = (_time.monotonic() + 86400,
-                    _IR(cycle_date=result.cycle_date, count=len(_chain_items), items=_chain_items))
-                exp_idx = _build_expiries_index(_chain_items)
-                _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
-                logger.info(
-                    "Background: instruments_chain_expiries rebuilt — %d NFO+MCX rows, %d underlyings — %s",
-                    len(_chain_items), len(exp_idx),
-                    {k: v for k, v in list(exp_idx.items())[:8]},
-                )
+            _install_chain(result)
         except Exception as e:
             logger.error(f"Background: instruments warm failed: {e}")
 
     # 120 s delay: _task_sparkline_warm's _qt_broker_token_map download (6 exchanges)
     # must finish first; overlapping the two downloads is a double-NFO-peak OOM
     # (2026-07-25, expiry day, 300K+ NFO rows).
+    # GAP-53: a dump persisted for today's session is reused on restart, so the
+    # +120 s re-download below is skipped (no DB; see instruments_file_cache).
+    _persisted = await _run(_load_instruments_file)
+    if _persisted is not None:
+        _install(_persisted)
+        _install_chain(_persisted)
+        logger.info(f"Background: instruments restored from file cache ({_persisted.count} rows)")
     await asyncio.sleep(120)
     if not _instruments_warm_fresh(_store.get("instruments")):  # GAP-53
         await _warm()
