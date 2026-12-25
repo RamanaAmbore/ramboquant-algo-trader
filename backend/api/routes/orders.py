@@ -1147,6 +1147,32 @@ async def _rco_kill_resolve_cancel_failed(row) -> "str | None":
 
 
 
+async def _rco_kill_finish_resolved(s, row, resolved) -> "dict | None":
+    """Apply a CANCEL_FAILED retry's broker-truth answer and build the kill
+    response; None when truth did not resolve it. FILLED goes through the shared
+    truth writer (#56 G5), the rest write status + detail directly."""
+    if resolved is None:
+        return None
+    from datetime import datetime, timezone
+    from backend.api.algo.order_events import write_event as _write_event
+    if resolved == "FILLED":
+        from backend.api.routes.orders_helpers import apply_order_truth, get_broker_order_truth
+        await apply_order_truth(row.id, await get_broker_order_truth(str(row.broker_order_id)))
+    else:
+        row.status = resolved
+        row.detail = (row.detail or "")[:200] + f" · resolved via broker truth: {resolved}"
+        await s.commit()
+    ok = resolved != "FILLED"
+    invalidate("orders")
+    await _write_event(
+        row.id, "killed", f"Chase kill resolved via broker truth: {resolved}",
+        payload={"err": None if ok else f"order {resolved} at broker",
+                 "ts": datetime.now(timezone.utc).isoformat()},
+    )
+    return {"ok": ok, "status": resolved,
+            "err": None if ok else f"order already {resolved.lower()} at broker"}
+
+
 async def _rco_kill_resolve_dispatch_race(s, row, row_id: int) -> "tuple[str, object, bool]":
     """Dispatch the broker-level cancel for *row*; if it fails WHILE
     chase is still actively running this exact row, re-resolve the
@@ -1566,34 +1592,9 @@ class OrdersController(Controller):
                 mark_killed(str(row.broker_order_id))
 
             if was_cancel_failed:
-                _resolved = await _rco_kill_resolve_cancel_failed(row)
-                if _resolved == "FILLED":
-                    # #56 G5: shared truth writer (price, time, quantity, ledger)
-                    from backend.api.routes.orders_helpers import (
-                        apply_order_truth, get_broker_order_truth)
-                    await apply_order_truth(
-                        row.id, await get_broker_order_truth(str(row.broker_order_id)))
-                elif _resolved is not None:
-                    row.status = _resolved
-                    row.detail = ((row.detail or "")[:200]
-                                  + f" · resolved via broker truth: {_resolved}")
-                    await s.commit()
-                if _resolved is not None:
-                    _row_id = row.id
-                    _ok = _resolved != "FILLED"
-                    invalidate("orders")
-                    await _write_event(
-                        _row_id, "killed",
-                        f"Chase kill resolved via broker truth: {_resolved}",
-                        payload={
-                            "err": None if _ok else f"order {_resolved} at broker",
-                            "ts": datetime.now(timezone.utc).isoformat(),
-                        },
-                    )
-                    return {
-                        "ok": _ok, "status": _resolved,
-                        "err": None if _ok else f"order already {_resolved.lower()} at broker",
-                    }
+                _done = await _rco_kill_finish_resolved(s, row, await _rco_kill_resolve_cancel_failed(row))
+                if _done is not None:
+                    return _done
 
             _row_id = row.id
 
