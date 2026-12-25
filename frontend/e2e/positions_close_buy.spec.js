@@ -184,7 +184,7 @@ test.describe('close-buy: modal opens with correct payload (desktop)', () => {
     const oesModal = page.locator('.oes-modal');
     await expect(oesModal).toBeVisible();
     // SymbolPanel renders an "Orders" heading
-    await expect(page.locator('.oes-modal-name')).toContainText('Orders');
+    await expect(page.locator('.oes-hdr .ch-title')).toContainText('Orders');
   });
 });
 

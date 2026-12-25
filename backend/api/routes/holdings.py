@@ -96,7 +96,6 @@ async def _query_holdings_snapshot_rows():
     from backend.shared.helpers.date_time_utils import timestamp_indian as _ts_indian
 
     _now_ist = _ts_indian()
-    _today_ist_midnight = _now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
     # Weekday-aware snapshot cutoff so Friday's EOD snapshot is not excluded
     # on weekdays.  The old `today 08:00` cutoff worked on weekends (Fri 15:45
     # < Sat 08:00) but excluded Friday's snapshot when queried on a Friday
@@ -104,13 +103,8 @@ async def _query_holdings_snapshot_rows():
     #   Mon–Fri : tomorrow midnight (includes any EOD snapshot written today)
     #   Saturday: today 02:00 IST  (includes MCX 00:15 settlement; Sat sessions start 09:00+)
     #   Sunday  : Saturday 02:00   (same boundary as Saturday path)
-    _weekday = _now_ist.weekday()  # Mon=0 … Sun=6
-    if _weekday == 5:   # Saturday: +2 h to capture MCX 00:15 settlement
-        snapshot_cutoff = _today_ist_midnight + timedelta(hours=2)
-    elif _weekday == 6:  # Sunday: Saturday 02:00 IST
-        snapshot_cutoff = _today_ist_midnight - timedelta(hours=22)
-    else:               # Mon–Fri
-        snapshot_cutoff = _today_ist_midnight + timedelta(days=1)  # tomorrow midnight
+    from backend.shared.helpers.session_anchor import eod_snapshot_cutoff
+    snapshot_cutoff = eod_snapshot_cutoff(_now_ist)
 
     try:
         async with async_session() as session:
@@ -196,7 +190,7 @@ def _build_holding_row_from_snapshot(raw_row) -> tuple[HoldingRow, float, float,
     day_change_percentage = (
         (day_change_val / (prev_close_f * abs(qty_i)) * 100)
         if prev_close_f > 0 and qty_i != 0
-        else 0.0
+        else None  # #38: no opening value -> null, never 0
     )
     row = HoldingRow(
         account=str(account),
@@ -244,7 +238,7 @@ def _build_holdings_summary(
             pnl=pnl,
             pnl_percentage=pnl / inv * 100.0 if inv else 0.0,
             day_change_val=dcv,
-            day_change_percentage=dcv / prev * 100.0 if prev else 0.0,
+            day_change_percentage=dcv / prev * 100.0 if prev else None,
         ))
         total_inv += inv; total_cur += cur
         total_pnl_s += pnl; total_dcv += dcv
@@ -256,7 +250,7 @@ def _build_holdings_summary(
         pnl=total_pnl_s,
         pnl_percentage=total_pnl_s / total_inv * 100.0 if total_inv else 0.0,
         day_change_val=total_dcv,
-        day_change_percentage=total_dcv / total_prev * 100.0 if total_prev else 0.0,
+        day_change_percentage=total_dcv / total_prev * 100.0 if total_prev else None,
     ))
     return summary
 
@@ -467,17 +461,21 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
             result = await session.execute(_sql_text("""
                     SELECT DISTINCT ON (account, symbol)
                            account, symbol,
-                           ltp AS ref_close
+                           ltp AS ref_close, captured_at
                     FROM daily_book
                     WHERE kind = 'holdings'
                       AND ltp IS NOT NULL AND ltp > 0
                       AND captured_at < :today_08
                     ORDER BY account, symbol, captured_at DESC
                 """), {"today_08": today_08})
-            for account, symbol, ref_close in result.all():
+            ref_at_map: dict = {}
+            for _r in result.all():
+                account, symbol, ref_close = _r[:3]
                 v = float(ref_close) if ref_close is not None else 0.0
                 if v > 0:
                     snapshot_map[(str(account), str(symbol))] = v
+                    if len(_r) > 3 and _r[3] is not None:
+                        ref_at_map[(str(account), str(symbol))] = _r[3]
     except Exception as e:
         logger.warning(f"holdings daily_book close-override query failed: {e}")
         return
@@ -502,6 +500,11 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
             continue
         raw.at[idx, 'prev_close'] = ref_close
         patched_indices.append(idx)
+
+    # GAP-05: a close batch older than the last completed session is still
+    # used but flagged price_estimated ("*"), never silently.
+    from backend.api.helpers.session_bound import flag_stale_close
+    flag_stale_close(raw, ref_at_map, only=patched_indices)
 
     if patched_indices:
         logger.info(
@@ -635,7 +638,7 @@ def _hold_tag_closed_row(r, snap_data, _msc) -> object:
         replace_kwargs["day_change_val"] = dcv
         replace_kwargs["day_change"] = dcv / qty if qty != 0 else 0.0
         denom = abs(close_px * qty)
-        replace_kwargs["day_change_percentage"] = (dcv / denom * 100) if denom else 0.0
+        replace_kwargs["day_change_percentage"] = (dcv / denom * 100) if denom else None
     return _msc.structs.replace(r, **replace_kwargs)
 
 
@@ -742,14 +745,20 @@ def _compute_summary_df(df: pl.DataFrame) -> pl.DataFrame:
     grouped = df.group_by("account").agg([pl.col(c).sum() for c in sum_cols])
     derived = [
         (pl.col("pnl") / pl.col("inv_val") * 100).alias("pnl_percentage"),
-        (pl.col("day_change_val") / (pl.col("cur_val") - pl.col("day_change_val")) * 100)
+        pl.when((pl.col("cur_val") - pl.col("day_change_val")) != 0)
+            .then(pl.col("day_change_val") / (pl.col("cur_val") - pl.col("day_change_val")) * 100)
+            .otherwise(None)
             .alias("day_change_percentage"),
     ]
     grouped = grouped.with_columns(derived)
     totals = grouped.select(sum_cols).sum().with_columns([
         pl.lit("TOTAL").alias("account"), *derived
     ])
-    return pl.concat([grouped, totals], how="diagonal").fill_nan(0).fill_null(0)
+    out = pl.concat([grouped, totals], how="diagonal")
+    # #38: a zero opening value gives a null Day %, never 0 (other columns still 0-filled).
+    pct = pl.col("day_change_percentage").fill_nan(None)
+    return out.with_columns(pct).fill_nan(0).with_columns(
+        [pl.col(c).fill_null(0) for c in out.columns if c != "day_change_percentage"])
 
 
 def _apply_stale_since_map(
@@ -770,7 +779,7 @@ def _apply_stale_since_map(
 def _build_holding_rows(df_rows, stale_since_by_acct: dict) -> list:
     """Convert a polars row-select DataFrame to HoldingRow list with stale threading."""
     rows = [
-        HoldingRow(**{k: (v if v is not None else 0) for k, v in r.items()})
+        HoldingRow(**{k: (v if v is not None or k == "day_change_percentage" else 0) for k, v in r.items()})
         for r in df_rows.to_dicts()
     ]
     return _apply_stale_since_map(rows, stale_since_by_acct)
@@ -779,7 +788,7 @@ def _build_holding_rows(df_rows, stale_since_by_acct: dict) -> list:
 def _build_summary_rows(summary_df) -> list:
     """Convert a polars summary DataFrame to HoldingsSummaryRow list."""
     return [
-        HoldingsSummaryRow(**{k: (v if v is not None else 0) for k, v in r.items()})
+        HoldingsSummaryRow(**{k: (v if v is not None or k == "day_change_percentage" else 0) for k, v in r.items()})
         for r in summary_df.to_dicts()
     ]
 

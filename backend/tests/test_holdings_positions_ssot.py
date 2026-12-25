@@ -237,9 +237,9 @@ def test_bg_holdings_add_pct_zero_open_val_no_crash():
     }])
     _bg_holdings_add_pct(df)
 
-    # Should not raise; should be 0.0 (guarded zero-denominator)
-    assert df.loc[0, "day_change_percentage"] == pytest.approx(0.0, abs=1e-9), (
-        f"Expected 0.0 for zero opening_val, "
+    # Should not raise; null (NaN), never 0, on a zero opening value (#38)
+    assert pd.isna(df.loc[0, "day_change_percentage"]), (
+        f"Expected null for zero opening_val, "
         f"got {df.loc[0, 'day_change_percentage']}"
     )
 

@@ -296,17 +296,10 @@ async def _resolve_token(token: str) -> tuple[InvestorToken, User]:
 
 
 async def _live_firm_nav_with_fallback(rows) -> float:
-    """Compute live firm NAV via compute_firm_nav, falling back to the latest snapshot.
-
-    Used by the portal /slice endpoint so the LP sees real-time intraday NAV
-    rather than the prior-day EOD snapshot.
-    """
-    try:
-        from backend.api.algo.nav import compute_firm_nav
-        snap = await compute_firm_nav()
-        return float(snap.get("nav") or 0.0)
-    except Exception:
-        return float(rows[0].nav) if rows else 0.0
+    """Live firm NAV for the portal /slice endpoint; held at the last final
+    nav_daily row when the live figure is estimated or unavailable (GAP-06)."""
+    from backend.api.algo.nav_unit_pricing import resolve_unit_firm_nav
+    return await resolve_unit_firm_nav(rows)
 
 
 async def _compute_portal_day_delta(

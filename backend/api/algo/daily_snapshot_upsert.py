@@ -10,7 +10,10 @@ the facade re-exports `_UPSERT_SQL`).
   GAP-63  every positions/holdings row of an (account, date) shares the newest
           captured_at (`stamp_batch_rows`), so a row a later write skipped does
           not drop out of the latest batch.
-prev_close semantics are untouched (never overwritten, as before).
+  GAP-10  prev_close is still never overwritten once it holds a value, but a
+          NULL / zero first write is filled by a later write that carries one
+          (operator 2026-12-25). Replacing a non-settlement-sourced value is
+          not done here: no source tag exists without a schema change.
 """
 from __future__ import annotations
 
@@ -55,7 +58,11 @@ _UPSERT_SQL = text(f"""
                            WHEN EXCLUDED.ltp IS NULL AND daily_book.ltp IS NOT NULL THEN daily_book.total_pnl
                            ELSE EXCLUDED.total_pnl
                          END,
-        prev_close     = daily_book.prev_close,
+        prev_close     = CASE
+                           WHEN daily_book.prev_close IS NULL OR daily_book.prev_close <= 0
+                               THEN COALESCE(NULLIF(EXCLUDED.prev_close, 0), daily_book.prev_close)
+                           ELSE daily_book.prev_close
+                         END,
         prev_close_backup = COALESCE(daily_book.prev_close_backup, daily_book.prev_close),
         payload_json   = CASE WHEN {_PROTECT} THEN daily_book.payload_json ELSE
                          CASE WHEN EXCLUDED.ltp IS NOT NULL THEN EXCLUDED.payload_json ELSE daily_book.payload_json END

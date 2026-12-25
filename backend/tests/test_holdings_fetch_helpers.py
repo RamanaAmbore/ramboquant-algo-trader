@@ -339,9 +339,9 @@ def test_snapshot_day_change_percentage_fallback_to_avg_cost():
     # When previous_close=0, day_change_val falls back to stored day_pnl (500)
     assert row.day_change_val == pytest.approx(500.0), \
         f"Expected stored day_pnl 500.0, got {row.day_change_val}"
-    # day_change_percentage = 0.0 when no valid previous_close denominator
-    assert row.day_change_percentage == pytest.approx(0.0), \
-        f"Expected 0.0% (no prior close), got {row.day_change_percentage}"
+    # #38: day_change_percentage is null (not 0) when there is no opening value
+    assert row.day_change_percentage is None, \
+        f"Expected null (no prior close), got {row.day_change_percentage}"
 
 
 def test_snapshot_day_change_percentage_zero_qty():
@@ -364,8 +364,8 @@ def test_snapshot_day_change_percentage_zero_qty():
 
     row, inv_val, cur_val, total_pnl_f, day_pnl_f = _build_holding_row_from_snapshot(raw_row)
 
-    assert row.day_change_percentage == 0.0, \
-        f"Expected 0.0 for zero qty, got {row.day_change_percentage}"
+    assert row.day_change_percentage is None, \
+        f"Expected null for zero qty (#38), got {row.day_change_percentage}"
     assert row.quantity == 0
 
 

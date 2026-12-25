@@ -21,6 +21,7 @@
   import { goto } from '$app/navigation';
   import { chipsAsTextFromJson } from '$lib/logChips';
   import ModalShell from '$lib/ModalShell.svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
 
   /** @type {{
@@ -74,31 +75,21 @@
 <ModalShell open={true} {onClose} zIndex="var(--z-agent-alert)" clickOutside={true} ariaLabel="Agent fire details">
   <div class="afm-modal algo-modal" role="document"
        style="border-color: {palette.border}">
-    <div class="afm-header canonical-modal-header">
-      <div>
-        <div class="afm-tier-row">
-          <span class="afm-tier"
-                style="color: {palette.color}; background: {palette.bg}; border-color: {palette.border}">
-            {(tier || 'info').toUpperCase()}
-          </span>
-          {#if fire?.sim_mode}
-            <span class="afm-sim">SIMULATOR</span>
-          {/if}
-          {#if fire?.branch && fire.branch !== 'main'}
-            <span class="afm-branch">[{fire.branch}]</span>
-          {/if}
-          {#if fire?.topic}
-            <span class="afm-topic">{fire.topic}</span>
-          {/if}
-        </div>
-        <div class="afm-name">{fire?.name || fire?.slug || 'Agent fired'}</div>
-        {#if fire?.when}
-          <div class="afm-when">{fire.when}</div>
-        {/if}
-      </div>
-      <button type="button" class="afm-close" title="Close" aria-label="Close"
-              onclick={onClose}>×</button>
-    </div>
+    <CardHeader modal title={fire?.name || fire?.slug || 'Agent fired'}>
+      {#snippet left()}
+        <span class="afm-tier"
+              style="color: {palette.color}; background: {palette.bg}; border-color: {palette.border}">
+          {(tier || 'info').toUpperCase()}
+        </span>
+        {#if fire?.sim_mode}<span class="afm-sim">SIMULATOR</span>{/if}
+        {#if fire?.branch && fire.branch !== 'main'}<span class="afm-branch">[{fire.branch}]</span>{/if}
+        {#if fire?.topic}<span class="afm-topic">{fire.topic}</span>{/if}
+      {/snippet}
+      {#snippet right()}
+        <button type="button" class="afm-close" title="Close" aria-label="Close" onclick={onClose}>×</button>
+      {/snippet}
+    </CardHeader>
+    {#if fire?.when}<div class="afm-when">{fire.when}</div>{/if}
 
     {#if fire?.condition}
       <div class="afm-section">
@@ -146,22 +137,6 @@
     color: var(--algo-slate);
     font-family: var(--font-numeric);
   }
-  /* afm-header adopts canonical-modal-header gradient via class in markup.
-     Local overrides: align-items (flex-start for multi-line content),
-     justify-content (title-block + close button at opposite ends),
-     margin-bottom (gap before body sections). */
-  .afm-header {
-    align-items: flex-start;
-    justify-content: space-between;
-    margin-bottom: 0.6rem;
-  }
-  .afm-tier-row {
-    display: flex;
-    align-items: center;
-    gap: 0.35rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.3rem;
-  }
   .afm-tier {
     padding: 0.05rem 0.4rem;
     border-radius: 3px;
@@ -192,17 +167,11 @@
     padding: 0.05rem 0.35rem;
     border-radius: 3px;
   }
-  .afm-name {
-    font-size: var(--fs-xl);
-    font-weight: 700;
-    color: var(--algo-slate);
-    line-height: 1.2;
-  }
   .afm-when {
     font-size: var(--fs-sm);
     /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
     color: color-mix(in srgb, var(--algo-slate) 65%, transparent);
-    margin-top: 0.2rem;
+    margin: 0.2rem 0 0.4rem;
   }
   .afm-close {
     display: inline-flex;

@@ -74,7 +74,7 @@ async function getHeadingEls(page) {
     '.algo-content .section-heading, ' +
     '.algo-content .brokers-h, ' +
     '.algo-content .opt-block-h, ' +
-    '.algo-content .oes-modal-name, ' +
+    '.algo-content .oes-hdr .ch-title, ' +
     '.algo-content .mp-add-section-label'
   ).filter({ visible: true });
 }
@@ -138,7 +138,7 @@ test('SSOT stale-code: bespoke heading classes in algo routes/lib use canonical 
     ['src/routes/(algo)/admin/derivatives/+page.svelte', 'opt-block-h'],
     ['src/routes/(algo)/admin/derivatives/+page.svelte', 'opt-section-h'],
     ['src/routes/(algo)/admin/derivatives/+page.svelte', 'opt-section-title'],
-    ['src/lib/SymbolPanel.svelte', 'oes-modal-name'],
+    ['src/lib/SymbolPanel.svelte', 'oes-hdr'],
     // .mp-bucket-label is INTENTIONALLY tinted per-bucket (semantic
     // — positions / holdings / winners / losers / watch). Its
     // TYPOGRAPHY is locked to canonical; color is variant-driven.

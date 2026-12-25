@@ -38,3 +38,35 @@ def resolved_source(old, data) -> str:
     if getattr(old, "source", None) == "system" and data.close_time == old.close_time:
         return "system"
     return data.source
+
+
+def needs_today_pin(old, data, now: datetime) -> bool:
+    """True when an edit of a DEFAULT (weekday) row shortens a once-per-day
+    trigger to a clock time that has already passed today (GAP-25).
+
+    Applying it as-is would fire the ticker unsubscribe / MCX stop / NAV at once
+    and latch. Operator decision 2026-12-25: the shortened time takes effect
+    from the next session, so today keeps the old values via a pinned
+    date-override row (see `today_pin_fields`)."""
+    if old is None or old.date is not None or data.date is not None:
+        return False
+    if old.weekdays and now.weekday() not in old.weekdays:
+        return False
+    for name in _ONCE_PER_DAY:
+        new, prev = getattr(data, name), getattr(old, name)
+        if new is not None and prev is not None and new < prev and new < now.time():
+            return True
+    return False
+
+
+def today_pin_fields(old, now: datetime) -> dict:
+    """Constructor kwargs for today's pinned override: a copy of the row as it
+    was before the edit, dated today, so today's jobs see unchanged times."""
+    return dict(
+        gate=old.gate, exchanges=list(old.exchanges or []), date=now.date(),
+        weekdays=None, session_name=old.session_name, is_open=old.is_open,
+        open_time=old.open_time, close_time=old.close_time,
+        snapshot_time=old.snapshot_time, snapshot_reset_time=old.snapshot_reset_time,
+        reason="pinned: a shortened close/snapshot time takes effect next session",
+        source="system",
+    )

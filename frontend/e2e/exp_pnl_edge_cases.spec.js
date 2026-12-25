@@ -750,22 +750,20 @@ test.describe('Order ticket + chase UX stale-checks (TC10.x)', () => {
   test('TC10.5 CANCELLED/REJECTED triggers loadPositions in WS handler', async () => {
     const src = readFileSync(
       path.join(__dirname, '../src/routes/(algo)/admin/derivatives/+page.svelte'), 'utf8');
-    // The terminal branch must check s === 'CANCELLED' and call loadPositions
+    // #45/CFG-07: the handler reads the shared terminal-status helper (SSOT), which must
+    // classify CANCELLED and REJECTED as needing a positions refresh and COMPLETE as not.
+    const reg = JSON.parse(readFileSync(path.join(__dirname, '../src/lib/generated/exchanges.json'), 'utf8'));
+    const terminal = reg.order_status.terminal;
+    assert(terminal.includes('CANCELLED'), 'CANCELLED must be a terminal status');
+    assert(terminal.includes('REJECTED'), 'REJECTED must be a terminal status');
+    const helper = readFileSync(path.join(__dirname, '../src/lib/data/orderLimits.js'), 'utf8');
+    assert(/terminalNeedsPositionRefresh[\s\S]{0,160}!_FILLED\.has\(s\)/.test(helper),
+      'non-fill terminals (everything but COMPLETE/FILLED) must refresh positions');
+    const callIdx = src.indexOf('terminalNeedsPositionRefresh(msg.status)');
+    const loadAfterIdx = src.indexOf('loadPositions', callIdx);
     assert(
-      src.includes("s === 'CANCELLED'") || src.includes('s === "CANCELLED"'),
-      'WS handler must check for CANCELLED status in terminal branch'
-    );
-    assert(
-      src.includes("s === 'REJECTED'") || src.includes('s === "REJECTED"'),
-      'WS handler must check for REJECTED status in terminal branch'
-    );
-    // Verify loadPositions is called in the terminal block
-    // Find the terminal branch and check loadPositions appears after the CANCELLED check
-    const cancelCheckIdx = src.indexOf("s === 'CANCELLED'");
-    const loadAfterIdx = src.indexOf('loadPositions', cancelCheckIdx);
-    assert(
-      loadAfterIdx !== -1 && loadAfterIdx - cancelCheckIdx < 200,
-      'loadPositions must be called within the CANCELLED/REJECTED terminal branch'
+      callIdx !== -1 && loadAfterIdx !== -1 && loadAfterIdx - callIdx < 200,
+      'loadPositions must be called within the non-fill terminal branch'
     );
   });
 

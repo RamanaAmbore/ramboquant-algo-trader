@@ -50,6 +50,13 @@ import pytest
 import backend.api.background as bg
 
 
+def _session_today():
+    """Session date as the cycle computes it (before 08:00 IST it is yesterday)."""
+    from backend.api.algo.expiry_freeze import session_date_of
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    return session_date_of(timestamp_indian())
+
+
 # ── _snapshot_fire itself: the three outcomes ──────────────────────────
 
 class TestSnapshotFireReturnValue:
@@ -149,7 +156,7 @@ class TestProbeSentinelOnlyMarkedOnCleanFire:
             mock_ec.sessions_with_snapshot_time_now.return_value = sessions
             await bg._snapshot_probe_nse_mcx()
 
-        assert bg._snapshot_fired_today.get("MCX") == date.today()
+        assert bg._snapshot_fired_today.get("MCX") == _session_today()
 
     @pytest.mark.asyncio
     async def test_next_tick_retries_a_gate_that_previously_errored(self):
@@ -172,7 +179,7 @@ class TestProbeSentinelOnlyMarkedOnCleanFire:
             await bg._snapshot_probe_nse_mcx()
             assert bg._snapshot_fired_today.get("MCX") is None
             await bg._snapshot_probe_nse_mcx()
-            assert bg._snapshot_fired_today.get("MCX") == date.today()
+            assert bg._snapshot_fired_today.get("MCX") == _session_today()
 
     @pytest.mark.asyncio
     async def test_settlement_skip_branch_still_marks_sentinel(self):
@@ -184,7 +191,7 @@ class TestProbeSentinelOnlyMarkedOnCleanFire:
             mock_ec.sessions_with_snapshot_time_now.return_value = sessions
             await bg._snapshot_probe_nse_mcx()
 
-        assert bg._snapshot_fired_today.get("NSE") == date.today()
+        assert bg._snapshot_fired_today.get("NSE") == _session_today()
 
 
 # ── _sg_recover_mcx_snapshot: same policy on the restart catch-up path ──

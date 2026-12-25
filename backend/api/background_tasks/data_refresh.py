@@ -24,30 +24,30 @@ async def _task_instruments() -> None:
     from backend.api.cache import _store
     import time as _time
 
+    from backend.api.persistence import instruments_file_cache as _ifc
+
+    def _install(result):
+        _store["instruments"] = (_time.monotonic() + 86400, result)
+
     async def _warm():
         try:
             result = await _run(_fetch_instruments)
-            _store["instruments"] = (_time.monotonic() + 86400, result)
+            _install(result)
+            await _run(_ifc.save, result)  # GAP-53: survive a restart
             logger.info(f"Background: instruments cache warmed ({result.count} rows)")
-            # Rebuild chain expiries index from the fresh dump (free filter — no broker call).
-            from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
-            _chain_items = [i for i in result.items if i.e in _CHAIN_EXCH]
-            if _chain_items:
-                _store["instruments_chain"] = (_time.monotonic() + 86400,
-                    _IR(cycle_date=result.cycle_date, count=len(_chain_items), items=_chain_items))
-                exp_idx = _build_expiries_index(_chain_items)
-                _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
-                logger.info(
-                    "Background: instruments_chain_expiries rebuilt — %d NFO+MCX rows, %d underlyings — %s",
-                    len(_chain_items), len(exp_idx),
-                    {k: v for k, v in list(exp_idx.items())[:8]},
-                )
+            _ifc.install_chain(_store, result, _CHAIN_EXCH, logger)
         except Exception as e:
             logger.error(f"Background: instruments warm failed: {e}")
 
     # 120 s delay: _task_sparkline_warm's _qt_broker_token_map download (6 exchanges)
     # must finish first; overlapping the two downloads is a double-NFO-peak OOM
     # (2026-07-25, expiry day, 300K+ NFO rows).
+    # GAP-53: a dump persisted for today is reused on restart (instruments_file_cache).
+    _persisted = await _run(_ifc.load_today)
+    if _persisted is not None:
+        _install(_persisted)
+        _ifc.install_chain(_store, _persisted, _CHAIN_EXCH, logger)
+        logger.info(f"Background: instruments restored from file cache ({_persisted.count} rows)")
     await asyncio.sleep(120)
     if not _instruments_warm_fresh(_store.get("instruments")):  # GAP-53
         await _warm()

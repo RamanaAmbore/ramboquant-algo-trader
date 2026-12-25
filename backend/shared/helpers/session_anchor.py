@@ -43,3 +43,19 @@ def session_anchor_sql(col: str = "captured_at") -> str:
         f"(date_trunc('day', ({col} AT TIME ZONE 'Asia/Kolkata') - INTERVAL '{iv}')"
         f" + INTERVAL '{iv}') AT TIME ZONE 'Asia/Kolkata'"
     )
+
+
+def eod_snapshot_cutoff(now: datetime) -> datetime:
+    """Upper bound for "latest EOD snapshot" reads (shared by holdings and
+    positions, #39): Mon-Fri tomorrow 00:00 IST (includes any EOD snapshot
+    written today); Saturday 02:00 (includes the MCX post-midnight settlement,
+    excludes Saturday sessions); Sunday the Saturday 02:00 boundary again.
+    *now* is IST-aware."""
+    midnight = now.replace(hour=0, minute=0, second=0, microsecond=0)
+    guard = timedelta(hours=_mt.POST_MIDNIGHT_GUARD.hour, minutes=_mt.POST_MIDNIGHT_GUARD.minute)
+    wd = now.weekday()
+    if wd == 5:
+        return midnight + guard
+    if wd == 6:
+        return midnight - timedelta(days=1) + guard
+    return midnight + timedelta(days=1)

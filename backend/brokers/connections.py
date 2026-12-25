@@ -331,10 +331,15 @@ def _load_cached_token(account: str) -> tuple[str | None, datetime | None]:
             if not _TOKEN_CACHE_PATH.exists():
                 return None, None
             data = json.loads(_TOKEN_CACHE_PATH.read_text())
-        entry = data.get(account)
-        if not entry:
+        entry = data.get(account) if isinstance(data, dict) else None
+        # GAP-37: validate on load (the deploy no longer deletes this file on a
+        # conn restart); a malformed or empty entry is treated as absent.
+        if (not isinstance(entry, dict) or not isinstance(entry.get('access_token'), str)
+                or not entry['access_token'].strip()):
             return None, None
         created = datetime.fromisoformat(entry['created_at'])
+        if created.tzinfo is None:
+            created = created.replace(tzinfo=timezone.utc)
         age = datetime.now(timezone.utc) - created
         if age > timedelta(hours=CONN_RESET_HOURS):
             return None, None  # expired
@@ -1422,8 +1427,8 @@ class DhanConnection:
                     except Exception:
                         _cooloff_data = {}
                 _cooloff_data[self.account] = self._login_blocked_until
-                with open(_DHAN_LOGIN_COOLOFF_PATH, "w") as _cf:
-                    json.dump(_cooloff_data, _cf)
+                from backend.brokers import cooloff_store
+                cooloff_store.write_json_atomic(_DHAN_LOGIN_COOLOFF_PATH, _cooloff_data)
             except Exception as _persist_err:
                 logger.warning(
                     "[DHAN-COOLOFF] %r: failed to persist login cooloff: %s",
@@ -1447,8 +1452,8 @@ class DhanConnection:
                 with open(_DHAN_LOGIN_COOLOFF_PATH) as _cf:
                     _cd = json.load(_cf)
                 _cd.pop(self.account, None)
-                with open(_DHAN_LOGIN_COOLOFF_PATH, "w") as _cf:
-                    json.dump(_cd, _cf)
+                from backend.brokers import cooloff_store
+                cooloff_store.write_json_atomic(_DHAN_LOGIN_COOLOFF_PATH, _cd)
         except Exception:
             pass
         self._access_token = access_token

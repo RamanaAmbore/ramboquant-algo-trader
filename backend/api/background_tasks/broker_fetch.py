@@ -45,9 +45,8 @@ def _bg_holdings_add_pct(frame: "pd.DataFrame") -> None:
     if 'day_change_val' in frame.columns and 'cur_val' in frame.columns:
         open_val = frame['cur_val'] - frame['day_change_val']
         # Guard against zero denominator (all-zero or new position row).
-        frame['day_change_percentage'] = frame['day_change_val'].where(
-            open_val == 0, frame['day_change_val'] / open_val.where(open_val != 0, 1) * 100
-        ).where(open_val != 0, 0)
+        # #38: null (NaN) rather than 0 when there is no opening value.
+        frame['day_change_percentage'] = frame['day_change_val'] / open_val.where(open_val != 0) * 100
 
 
 def _fetch_holdings_direct() -> tuple[pd.DataFrame, pd.DataFrame]:

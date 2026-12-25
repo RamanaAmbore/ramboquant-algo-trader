@@ -32,6 +32,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config
 
 from backend.api.algo.chase import chase_order, ChaseConfig, ChaseResult, ChaseStatus
+from backend.api.algo.chase_tiers import build_chase_config
 from backend.api.algo.derivatives import _OPT_MONTHLY
 from backend.api.algo.grammar import _parsed_or_none
 from backend.api.algo.order_hold import (
@@ -568,7 +569,7 @@ class ExpiryEngine:
         # boot-time fallback. Re-read on every engine construction so a
         # tweak via /admin/settings takes effect on the next chase run
         # without a service restart.
-        from backend.shared.helpers.settings import get_int, get_float
+        from backend.shared.helpers.settings import get_float
         self._algo_cfg = config.get("algo", {})
         self._ntm_buffer = get_float(
             "algo.expiry_ntm_buffer_pct",
@@ -579,17 +580,7 @@ class ExpiryEngine:
         # `_run_mcx_close()`, deleted below as fully dead code once Part C
         # retired their only production caller. See the removed settings'
         # own SEEDS entries (settings.py) for the matching cleanup.
-        self._chase_cfg = ChaseConfig(
-            interval_seconds=get_int(
-                "algo.chase_interval_seconds",
-                int(self._algo_cfg.get("chase_interval_seconds", 20))),
-            aggression_step=get_float(
-                "algo.aggression_step",
-                float(self._algo_cfg.get("aggression_step", 0.10))),
-            max_attempts=get_int(
-                "algo.max_attempts",
-                int(self._algo_cfg.get("max_attempts", 20))),
-        )
+        self._chase_cfg = build_chase_config("med")   # #43: same accessor as every other chase path
         self._instruments_cache: dict = {}  # exchange → list of instruments
 
     def _emit(self, event_type: str, detail: dict = None):

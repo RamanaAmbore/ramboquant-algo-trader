@@ -391,8 +391,8 @@ def _update_dhan_next_poll(account: str, broker) -> None:
         snapshot = dict(_dhan_next_poll)   # copy under lock
     # Write outside the lock — disk I/O doesn't need the dict guard.
     try:
-        with open(_COOLOFF_PATH, 'w') as _f:
-            _f.write(_json.dumps(snapshot))
+        from backend.brokers import cooloff_store
+        cooloff_store.write_json_atomic(_COOLOFF_PATH, snapshot)
     except Exception:
         pass
 

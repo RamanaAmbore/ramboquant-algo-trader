@@ -31,7 +31,9 @@ from backend.api.database import async_session
 from backend.api.helpers import exchange_clock
 from backend.api.models import ExchangeSchedule
 from backend.api.rbac import cap_guard
-from backend.api.routes.exchange_schedule_guards import check_edit_vs_clock, resolved_source
+from backend.api.routes.exchange_schedule_guards import (
+    check_edit_vs_clock, needs_today_pin, resolved_source, today_pin_fields,
+)
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -200,6 +202,19 @@ class ExchangeScheduleController(Controller):
                 )
             check_edit_vs_clock(row, data, timestamp_indian())
             new_source = resolved_source(row, data)  # before close_time is overwritten
+            now_ist = timestamp_indian()
+            if needs_today_pin(row, data, now_ist):
+                # GAP-25: shortened past-time edit applies from the next session.
+                dup = await session.scalar(select(ExchangeSchedule.id).where(
+                    ExchangeSchedule.gate == row.gate,
+                    ExchangeSchedule.date == now_ist.date(),
+                    ExchangeSchedule.session_name == row.session_name))
+                if dup is None:
+                    session.add(ExchangeSchedule(**today_pin_fields(row, now_ist)))
+                logger.warning(
+                    "exchange_schedule: id=%d gate=%s close/snapshot shortened below the "
+                    "current time; today keeps the old times, new times apply from the "
+                    "next session", schedule_id, row.gate)
             row.gate = data.gate.upper()
             row.exchanges = [e.upper() for e in data.exchanges]
             row.date = data.date

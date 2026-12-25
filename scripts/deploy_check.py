@@ -266,6 +266,18 @@ def _head_ok(head, sha):
     return bool(h) and (h.startswith(sha[:7]) or sha.startswith(h))
 
 
+def _frontend_only_since(r, e, start_ts):
+    """True when every file changed since the commit that was HEAD at the service start is
+    under frontend/, docs/ or .claude/ (deploy.sh restarts nothing for those)."""
+    rc, out = r.ssh(
+        f"cd {e['dir']} && base=$(git reflog --date=unix --format='%H %gd' | "
+        f"awk -v t={int(start_ts)} '{{ts=$2; gsub(/[^0-9]/, \"\", ts); if (ts+0 <= t) {{print $1; exit}}}}') && "
+        f"[ -n \"$base\" ] && "
+        f"{{ git diff --name-only $base HEAD | grep -v -E '^(frontend/|docs/|[.]claude/)' | head -1 | grep -q . "
+        f"&& echo NOT_FE_ONLY || echo FE_ONLY; }}  # fe_only_since")
+    return rc == 0 and out.strip() == "FE_ONLY"
+
+
 def check_restarted(r, env):
     """The API service must have (re)started AFTER the deploy moved the checked-out
     commit; otherwise /health is still answered by the OLD process (#52). Compares
@@ -278,6 +290,8 @@ def check_restarted(r, env):
         head_ts, start_ts = (int(x) for x in out.split()[:2])
     except ValueError:
         return [f"cannot tell whether {e['api']} restarted since the deploy (HEAD/start time unreadable)"]
+    if start_ts < head_ts and _frontend_only_since(r, e, start_ts):
+        return []   # FE-only pushes rebuild static files and never restart the API
     if start_ts < head_ts:
         return [f"{e['api']} has not restarted since the deploy moved HEAD (started {head_ts - start_ts}s before it); old process may still be answering"]
     return []

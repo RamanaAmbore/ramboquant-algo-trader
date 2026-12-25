@@ -334,3 +334,17 @@ describe('fmtChipInr (NAV chip compact INR)', () => {
     expect(fmtChipInr(NaN)).toBe('—');
   });
 });
+
+describe('pctFmtGrid (Day % / P&L % grid cells, #38)', () => {
+  it('renders a dash for null / non-finite, never 0.00%', async () => {
+    const { pctFmtGrid } = await import('$lib/format');
+    expect(pctFmtGrid({ value: null })).toBe('—');
+    expect(pctFmtGrid({ value: undefined })).toBe('—');
+    expect(pctFmtGrid({ value: NaN })).toBe('—');
+  });
+  it('keeps a real zero as 0.00% and formats a real value', async () => {
+    const { pctFmtGrid } = await import('$lib/format');
+    expect(pctFmtGrid({ value: 0 })).toBe('0.00%');
+    expect(pctFmtGrid({ value: 1.234 })).toBe('1.23%');
+  });
+});

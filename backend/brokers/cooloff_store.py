@@ -78,3 +78,12 @@ def update(path: str, account: str, blocked_until: Optional[float], streak: int 
         with open(tmp, "w") as fp:
             json.dump(data, fp)
         os.replace(tmp, path)
+
+
+def write_json_atomic(path: str, data: dict) -> None:
+    """Write `data` as JSON via tmp + os.replace so a crash or concurrent reader
+    never sees a half-written file (GAP-16)."""
+    tmp = f"{path}.tmp.{os.getpid()}"
+    with open(tmp, "w") as fp:
+        json.dump(data, fp)
+    os.replace(tmp, path)

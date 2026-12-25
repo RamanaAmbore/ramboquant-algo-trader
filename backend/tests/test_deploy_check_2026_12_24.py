@@ -233,3 +233,15 @@ def test_held_option_parsing():
     held, _, n = dc._held_args(["preflight", "dev", "--held", "zz"])
     assert held == [] and n == 1
     assert dc.main(["preflight", "dev", "--held", "zz"], FakeRunner()) == 2
+
+
+def test_verify_accepts_no_restart_for_a_frontend_only_deploy():
+    """deploy.sh rebuilds static files and restarts nothing for frontend/docs-only pushes (#52 follow-up)."""
+    ssh = _good_ssh()
+    ssh["ActiveEnterTimestamp"] = (0, "2000 1500\n")
+    ssh["fe_only_since"] = (0, "FE_ONLY\n")
+    assert dc.verify_once("dev", "abc1234", FakeRunner(ssh=ssh)) == []
+    ssh["fe_only_since"] = (0, "NOT_FE_ONLY\n")
+    assert "has not restarted" in dc.verify_once("dev", "abc1234", FakeRunner(ssh=ssh))[0]
+    ssh["fe_only_since"] = (1, "")
+    assert "has not restarted" in dc.verify_once("dev", "abc1234", FakeRunner(ssh=ssh))[0]

@@ -2338,7 +2338,7 @@
          after this change: `.oes-close` lands at the same ~14.6px/~5.6px
          inset as the other two. Known, accepted tradeoff: the header's
          own height grows from ~23.4px to ~34.6px (same growth ChartModal's
-         sibling fix already accepted) and `.oes-modal-name`'s
+         sibling fix already accepted) and the Orders title's
          `algo-label-decor` left-border bar (sized via `.ch-left`'s
          `align-self: stretch`, which stretches to the CONTENT box, not
          the padding box) now stops short of the header's visual top/
@@ -2346,26 +2346,20 @@
          decor-bar inset ChartModal and NavBreakdown never show because
          neither of their titles carries that decor class. Not fixed here;
          flagged for a future pass if the inset becomes visually
-         objectionable. `.oes-modal-name`'s amber color/letter-spacing is
+         objectionable. the Orders title's amber color/letter-spacing is
          unchanged (confirmed intentional, preserved below). -->
-    <div class:oes-modal-hdr-canonical={!inline}>
-      <CardHeader showControls={false} onRefresh={_refreshAll}>
+    <div class="oes-hdr" class:oes-modal-hdr-canonical={!inline}>
+      <CardHeader title="Orders" showControls={false} onRefresh={_refreshAll}>
+        {#snippet prefix()}
+          <!-- Order-slip glyph, same as the page-header Order button. -->
+          <svg class="oes-modal-name-icon" width="13" height="13" viewBox="0 0 16 16"
+               fill="none" stroke="currentColor" stroke-width="1.5"
+               stroke-linecap="round" aria-hidden="true">
+            <rect x="3.2" y="2" width="9.6" height="12" rx="1.2" />
+            <path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke-width="1.4" />
+          </svg>
+        {/snippet}
         {#snippet left()}
-          <span class="oes-modal-name algo-label-decor">
-            <!-- Order-slip / receipt glyph — matches the page-header Order
-                 button (PageHeaderActions) and orders/+page.svelte's own
-                 .oc-entry-icon. Restored 2026-10-13 (operator: "keep the
-                 icon back to orders modal and page") after a same-day
-                 earlier removal — the page's own icon was never removed,
-                 so the modal was the odd one out, not vice versa. -->
-            <svg class="oes-modal-name-icon" width="13" height="13" viewBox="0 0 16 16"
-                 fill="none" stroke="currentColor" stroke-width="1.5"
-                 stroke-linecap="round" aria-hidden="true">
-              <rect x="3.2" y="2" width="9.6" height="12" rx="1.2" />
-              <path d="M5.5 6h5M5.5 8.5h5M5.5 11h3" stroke-width="1.4" />
-            </svg>
-            Orders
-          </span>
           {#if _wlToast}
             <span class="oes-wl-toast" class:ok={_wlToast?.ok} class:err={!_wlToast?.ok}>
               {_wlToast?.msg}
@@ -3085,48 +3079,16 @@
      "Order entry" reads at the same intensity as "Greeks" / "Snapshot"
      — operator (2026-07-01): "Order entry vs Greeks — many examples
      like that. GREEKS is good. Make them consistent and uniform." */
-  .oes-modal-name {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-sm);
-    color: var(--c-action);
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    text-transform: uppercase;
-    flex-shrink: 0;
-    gap: 0.35rem;
-    /* 2026-10-13 — border-left + left padding, matching every other
-       header label's decoration (.ch-title, .mp-bucket-label). Kept
-       the deliberate amber color — "writing surface / operator
-       action" surface, not the generic neutral default. Icon was
-       briefly removed earlier the same day, then restored — operator:
-       "keep the icon back to orders modal and page". (orders/
-       +page.svelte's own matching .oc-entry-label/.oc-entry-icon were
-       removed entirely in a later pass, along with that page's whole
-       Order Entry header — no longer a live sibling to compare
-       against.)
-       Reusability sweep Part A (same day): border-left/padding-left,
-       plus (2026-10, later pass) display/align-items/align-self for
-       the full-header-height stretch, all moved to the shared
-       `.algo-label-decor` class (app.css); this rule still owns
-       `color` and everything else above.
-
-       2026-11-03, operator: "in orders modal, the left vertical bar
-       to order label should not be present" — overrides OUT just the
-       bar/inset half of `.algo-label-decor` (border-left, padding-
-       left, border-radius) right below, scoped to this one label.
-       The shared class is otherwise untouched (still used by
-       `.ch-title`/`.mp-bucket-label` elsewhere) and this rule keeps
-       its `display: inline-flex; align-items: center; align-self:
-       stretch` — the icon+text layout and the full-header-height
-       stretch still need those, only the visible bar is gone. */
-  }
-  .oes-modal-name.algo-label-decor {
+  /* "Orders" is CardHeader's own title: amber (the writing-surface / operator-action colour) via the
+     shared token; operator 2026-11-03: no left bar on this label, so the decor bar is overridden here. */
+  .oes-hdr { --ch-title-color: var(--c-action); }
+  .oes-hdr :global(.ch-title) {
     border-left: none;
     padding-left: 0;
     border-top-left-radius: 0;
     border-bottom-left-radius: 0;
   }
-  .oes-modal-name-icon { color: currentColor; flex-shrink: 0; }
+  .oes-modal-name-icon { color: var(--c-action); flex-shrink: 0; }
   /* Shared Symbol picker — replaces the static `.oes-title` placeholder
      ("Symbol") with a live search input. Operator can pick a new
      symbol; every tab (Ticket / Chain / Command) re-renders against

@@ -237,7 +237,8 @@ async def _fetch_snapshot_close_map(
                     {_BASELINE_PNL_CTE_SQL},
                     snapshot_close AS (
                         SELECT DISTINCT ON (account, symbol)
-                               account, symbol, ltp AS ref_close
+                               account, symbol, ltp AS ref_close,
+                               captured_at AS ref_at
                         FROM daily_book
                         WHERE kind = 'positions'
                           AND ltp IS NOT NULL AND ltp > 0
@@ -250,15 +251,20 @@ async def _fetch_snapshot_close_map(
                         sc.ref_close,
                         pf.total_pnl,
                         pf.kind,
-                        pf.qty
+                        pf.qty,
+                        sc.ref_at
                     FROM snapshot_close sc
                     FULL OUTER JOIN pnl_final pf
                       ON pf.account = sc.account AND pf.symbol = sc.symbol
                 """).bindparams(today_08=today_08))
-            for account, symbol, ref_close, total_pnl, pnl_kind, pnl_qty in result.all():
+            ref_at_map: dict = {}
+            for _row in result.all():
+                account, symbol, ref_close, total_pnl, pnl_kind, pnl_qty = _row[:6]
                 key = (str(account), str(symbol))
                 if ref_close is not None:
                     snapshot_map[key] = float(ref_close)
+                    if len(_row) > 6 and _row[6] is not None:
+                        ref_at_map[key] = _row[6]
                 if total_pnl is not None:
                     prev_pnl_map[key] = float(total_pnl)
                 if pnl_kind is not None:
@@ -269,6 +275,8 @@ async def _fetch_snapshot_close_map(
         logger.warning(f"daily_book close-override query failed: {e}")
         return {}, {}, {}, {}
 
+    # GAP-05: batch timestamps ride on the frame (caller flags stale ones).
+    raw.attrs["_snapshot_ref_at"] = ref_at_map
     return snapshot_map, prev_pnl_map, prev_pnl_kind_map, prev_pnl_qty_map
 
 

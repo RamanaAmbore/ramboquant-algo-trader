@@ -926,12 +926,9 @@ async def _action_place_order(agent, context: dict, params: dict):
     knob at all. Falls back to the pre-Phase-2 undocumented
     `params.chase_aggressiveness` ('low'|'med'|'high') for any agent action
     JSON authored before `chase_level` existed, then to 'med' when neither
-    is set. `ChaseConfig`'s own dataclass defaults (interval_seconds=20,
-    aggression_step=0.10, max_attempts=20) are byte-identical to the 'med'
-    tier, so an existing agent with neither key keeps its exact prior chase
-    cadence. ('low' is NOT byte-identical here — it's the slower/patient
-    tier, interval=30/step=0.05/attempts=30 — so it is intentionally not
-    used as the silent default.)
+    is set. 'med' equals the /admin/settings chase numbers (#43: every path
+    reads them via `chase_tiers.build_chase_config`); 'low' is the slower
+    patient tier, so it is intentionally not the silent default.
 
     `params.hedge_pct` (Part A, 2026-11; reordered P2 #3, 2026-11-27;
     re-sequenced for correctness, 2026-11-28): when set and `symbol`
@@ -1401,7 +1398,8 @@ async def _action_live_close_position(agent, context: dict, params: dict):
     The chase engine drives the actual Kite calls; any placement or fill
     event is logged by chase.py itself.
     """
-    from backend.api.algo.chase import chase_order, ChaseConfig, ChaseStatus
+    from backend.api.algo.chase import chase_order, ChaseStatus
+    from backend.api.algo.chase_tiers import build_chase_config
     from backend.api.algo.actions import _write_live_order
 
     account, symbol, exchange, qty_param, side_param, product_param = (
@@ -1467,7 +1465,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
             f"untracked live order"
         )
 
-    cfg = ChaseConfig(exchange=exchange, product=product, intent="close")
+    cfg = build_chase_config("med", exchange=exchange, product=product, intent="close")
     try:
         _result = await chase_order(
             account=account, symbol=symbol,
@@ -2152,7 +2150,8 @@ async def _chase_build_tasks(
     other positions in this same loop.
     """
     import asyncio
-    from backend.api.algo.chase import chase_order, ChaseConfig
+    from backend.api.algo.chase import chase_order
+    from backend.api.algo.chase_tiers import build_chase_config
     from backend.api.algo.actions import _write_live_order
 
     chase_tasks:  list = []
@@ -2221,7 +2220,7 @@ async def _chase_build_tasks(
             refused_rows.append(p)
             continue  # skip this position; other positions in the loop proceed
 
-        cfg = ChaseConfig(exchange=exchange, product=product, intent="close")
+        cfg = build_chase_config("med", exchange=exchange, product=product, intent="close")
         chase_tasks.append(
             asyncio.create_task(
                 chase_order(account=acct, symbol=symbol,

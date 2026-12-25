@@ -74,6 +74,7 @@
   import { resolveScopedHeaderChip, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
+  import { lotCapMessage } from '$lib/data/orderLimits.js';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { resolveDraftPrice, draftPriceNote } from '$lib/data/draftPricing.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
@@ -1895,10 +1896,9 @@
     // prop — a close placed from a non-position-row opener (watchlist,
     // chart, header "Order" button, Chain→Ticket handoff) must still be
     // recognised as a close, not spuriously capped at 5 lots.
-    if (lotSize > 1 && lots > 5 && classifyIntent(_effCurrentQty, _side) !== 'close') {
-      return `Refusing ${lots} lots — the 5-lot safety cap prevents fat-finger errors. Reduce lots to ≤5.`;
-    }
-    return null;
+    // Caps come from the backend export (lib/data/orderLimits.js): F&O 5, MCX/NCO 20.
+    if (classifyIntent(_effCurrentQty, _side) === 'close') return null;
+    return lotCapMessage(lots, lotSize, segmentForExchange(_effExchange) === 'commodity');
   }
 
   // Lot size from the instruments ROW of the symbol actually being ordered —

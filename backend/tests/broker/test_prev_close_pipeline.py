@@ -310,7 +310,7 @@ class TestPreviousCloseBackupPersistence:
         from backend.api.algo.daily_snapshot import _UPSERT_SQL
 
         sql_text = str(_UPSERT_SQL)
-        assert "prev_close     = daily_book.prev_close" in sql_text, (
+        assert "ELSE daily_book.prev_close" in sql_text, (
             "UPSERT must preserve prev_close immutable (no rolling-shift)"
         )
 
@@ -339,7 +339,7 @@ class TestPreviousCloseNoRollingShiftCorruption:
         # The immutable pattern: COALESCE(EXCLUDED.prev_close, daily_book.prev_close)
         # which means: use EXCLUDED's value if provided, else keep the existing value.
         # This prevents the rolling-shift bug where ltp would overwrite it.
-        assert "prev_close     = daily_book.prev_close" in sql_text or "prev_close = COALESCE(" in sql_text, (
+        assert "ELSE daily_book.prev_close" in sql_text, (
             "prev_close must be preserved immutable (not overwritten by ltp)"
         )
 

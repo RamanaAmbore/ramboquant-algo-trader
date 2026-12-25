@@ -6,6 +6,7 @@
   import { fetchAgentPnL } from '$lib/api';
   import { priceFmt, pctFmt, aggFmt, qtyFmt } from '$lib/format';
   import InfoHint from '$lib/InfoHint.svelte';
+  import CardHeader from '$lib/CardHeader.svelte';
 
   // ── Props ─────────────────────────────────────────────────────────
   /** When false (tab not visible) the panel skips polling. */
@@ -109,12 +110,11 @@
   }
 </script>
 
-<div class="pnl-header">
-  <InfoHint popup panel title="By agent — P&amp;L attribution" text="Rough P&L attribution — sum of <b>(fill_price − initial_price) × qty × side</b> across all FILLED orders. Chase-slippage proxy, not realised P&L from position pairing. <br><br><b>v1 limitation:</b> rows are grouped by execution engine (<code>sim</code> / <code>paper</code> / <code>live</code> / <code>expiry</code>) — true per-agent grouping requires an <code>agent_id</code> column on <code>algo_orders</code> which doesn't exist yet." />
-  {#if refreshedAt}
-    <span class="algo-ts">{refreshedAt}</span>
-  {/if}
-</div>
+<CardHeader timestamp={refreshedAt} showControls={false} detectOverflow={false}>
+  {#snippet left()}
+    <InfoHint popup panel title="By agent — P&amp;L attribution" text="Rough P&L attribution — sum of <b>(fill_price − initial_price) × qty × side</b> across all FILLED orders. Chase-slippage proxy, not realised P&L from position pairing. <br><br><b>v1 limitation:</b> rows are grouped by execution engine (<code>sim</code> / <code>paper</code> / <code>live</code> / <code>expiry</code>) — true per-agent grouping requires an <code>agent_id</code> column on <code>algo_orders</code> which doesn't exist yet." />
+  {/snippet}
+</CardHeader>
 
 {#if error}
   <div class="err-banner">{error}</div>
@@ -209,13 +209,6 @@
 {/if}
 
 <style>
-  .pnl-header {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-    margin-bottom: 0.55rem;
-  }
   .err-banner {
     margin-bottom: 0.5rem;
     padding: 0.25rem 0.65rem;

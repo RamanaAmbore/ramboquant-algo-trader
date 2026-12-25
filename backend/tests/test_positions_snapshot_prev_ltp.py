@@ -660,18 +660,15 @@ def test_positions_snapshot_bindparams_includes_prev_batch_cutoff():
     )
 
 
-def test_positions_snapshot_today_ist_midnight_computed_from_ts_indian():
-    """The 8am cutoff is derived from _now_ist.replace(hour=0, ...) + timedelta(hours=8).
-    Verify the midnight pattern is present — it's the base for the 8am cutoff.
-    """
+def test_positions_snapshot_cutoff_derived_from_now_ist_via_session_anchor():
+    """The prev-batch cutoff is session_anchor(_now_ist) (one definition, #39),
+    computed from the single _now_ist, not a second _ts_indian() call."""
     import inspect
     from backend.api.routes import positions as _pos_module
 
     src = inspect.getsource(_pos_module._positions_snapshot)
-    assert "_now_ist.replace(hour=0, minute=0, second=0, microsecond=0)" in src, (
-        "The 8am cutoff must be derived from _now_ist.replace(hour=0, ...) "
-        "(midnight base) not from _ts_indian() called again separately"
-    )
+    assert "session_anchor(_now_ist)" in src
+    assert "eod_snapshot_cutoff(_now_ist)" in src
 
 
 @pytest.mark.asyncio

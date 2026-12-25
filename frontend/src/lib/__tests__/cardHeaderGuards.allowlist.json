@@ -4,10 +4,6 @@
   },
   "literalTitleColor": {},
   "handRolledHeader": {
-    "lib/AgentFireModal.svelte": {
-      "n": 1,
-      "reason": "Modal chrome with a three-row header (tier chips, name, when line); does not fit a single CardHeader title, needs a design decision"
-    },
     "lib/PnlAnalysis.svelte": {
       "n": 1,
       "reason": "Inline section label inside the P&L analysis surface, not a standalone card header"

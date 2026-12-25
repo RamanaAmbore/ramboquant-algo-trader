@@ -42,7 +42,7 @@ class TestUpsertImmutability:
         sql_text = str(_UPSERT_SQL)
 
         # Immutable preserve pattern must be present (column renamed to prev_close).
-        assert "prev_close     = daily_book.prev_close" in sql_text, (
+        assert "ELSE daily_book.prev_close" in sql_text, (
             "UPSERT SQL must preserve prev_close unchanged on update"
         )
 

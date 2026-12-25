@@ -15,6 +15,7 @@
   import Switch from '$lib/Switch.svelte';
   import Notice from '$lib/Notice.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
+  import AgentFireModal from '$lib/AgentFireModal.svelte';
   import TrendIcon from '$lib/icons/TrendIcon.svelte';
   import CloseIcon from '$lib/icons/CloseIcon.svelte';
   import ExpandIcon from '$lib/icons/ExpandIcon.svelte';
@@ -25,6 +26,8 @@
   /** @type {string} */
   let modalSize = $state('');
   let chMiddleOn = $state(false);
+  let fireOpen = $state(false);
+  const _fireDemo = { slug: 'demo-agent', name: 'Demo agent fired', tier: 'high', topic: 'risk', when: 'LTP above 100', condition: 'ltp > 100', sim_mode: true, branch: 'dev' };
 </script>
 
 {#snippet demo()}
@@ -94,6 +97,9 @@
         <PriceChart mode="sim" symbol="NIFTY 50" height={90} data={_pcDemo} />
       </div>
     </div>
+    <div class="up-row" data-testid="fire-trigger">
+      <button type="button" class="algo-btn" data-testid="open-agentfire" onclick={() => (fireOpen = true)}>agent fire</button>
+    </div>
     <div class="up-row" data-testid="modal-triggers">
       {#each MODAL_SIZES as s (s)}
         <button type="button" class="algo-btn" data-testid={`open-${s}`} onclick={() => (modalSize = s)}>{s}</button>
@@ -106,6 +112,8 @@
     {@render demo()}
   </section>
 </main>
+
+{#if fireOpen}<AgentFireModal fire={_fireDemo} onClose={() => (fireOpen = false)} />{/if}
 
 <ModalShell open={!!modalSize} size={modalSize} onClose={() => (modalSize = '')} ariaLabel="Size demo">
   <div class="up-panel algo-modal" data-testid="modal-panel">
