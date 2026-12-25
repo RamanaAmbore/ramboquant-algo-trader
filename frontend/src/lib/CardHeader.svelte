@@ -21,6 +21,8 @@
   Theming tokens (all optional — algo and public layouts each define a full set):
     --ch-bg                  background of the header bar        (default: transparent)
     --ch-border-bottom       bottom separator line               (default: none)
+    --ch-min-height          height floor (title-only parity) (default: 0)
+    --ch-margin-bottom       space below the bar; hosts set var(--ch-stack-gap)   (default: 0)
     --ch-padding             padding shorthand                   (default: 0)
     --ch-gap                 gap between left-zone items         (default: 0.4rem)
     --ch-title-font-family   font family for the title span      (default: inherit)
@@ -193,6 +195,7 @@
        shorter than one with controls; a host sets --ch-min-height to match
        the controls-row height instead of patching .card-header from outside. */
     min-height: var(--ch-min-height, 0);
+    margin-bottom: var(--ch-margin-bottom, 0);
     flex-shrink: 0;
   }
   .ch-left {

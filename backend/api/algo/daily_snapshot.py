@@ -263,7 +263,7 @@ def _positions_rows(
 # Upsert helper
 # ---------------------------------------------------------------------------
 
-from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL, stamp_batch_rows  # noqa: E402,F401
+from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL, stamp_batch_rows, tag_prev_close_source  # noqa: E402,F401
 
 
 async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = None) -> int:
@@ -304,6 +304,7 @@ async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = Non
         # the INSERT column names are now prev_close / prev_close_backup (post-rename).
         if "previous_close_backup" not in r:
             r["previous_close_backup"] = r.get("previous_close")
+    tag_prev_close_source(rows)
     async with async_session() as session:
         await session.execute(_UPSERT_SQL, rows)
         if not explicit_stamp:  # GAP-63 (the devolve backfill joins an existing batch)
@@ -581,12 +582,14 @@ async def fix_daily_book_prev_close(
     today_open = midnight.replace(hour=_open.hour, minute=_open.minute, second=0, microsecond=0)
 
     if now_ist < today_open:
+        src_tag = "broker"   # overnight: copies a stored prev_close, not a settlement ltp
         ref_col = "prev_close"
         ref_cond = "prev_close IS NOT NULL AND prev_close > 0"
         epsilon = 0.005   # only fix rows where prev_close ≈ ltp (wrong)
         mode = "overnight"
         ltp_set_clause = ""  # overnight: ltp is still live-ticking, must not be touched
     else:
+        src_tag = "settlement"   # prior session's daily_book.ltp, when that batch is the last completed session
         ref_col = "ltp"
         ref_cond = "ltp IS NOT NULL AND ltp > 0"
         epsilon = 999999.0  # unconditional — transition all today's rows
@@ -610,6 +613,7 @@ async def fix_daily_book_prev_close(
                     result = await session.execute(text("""
                         UPDATE daily_book d
                         SET prev_close        = :close_price,
+                            prev_close_source = 'broker',
                             ltp               = :close_price,
                             prev_close_backup = COALESCE(d.prev_close_backup, d.prev_close)
                         WHERE d.date = :today
@@ -646,12 +650,20 @@ async def fix_daily_book_prev_close(
             logger.warning("[PREV-CLOSE-FIX] settlement_map path failed: %s — falling back to daily_book", e)
             # Fall through to the standard daily_book-based path below
 
+    src_expr = f"'{src_tag}'"
+    sparams: dict = {}
+    if src_tag == "settlement":  # same-session check: an older ltp batch is only a 'broker'-grade value
+        from backend.api.helpers.session_bound import last_completed_session
+        sparams = {"lcs_c": last_completed_session("MCX", now_ist),
+                   "lcs_e": last_completed_session("NSE", now_ist)}
+        src_expr = ("CASE WHEN r.ref_date >= (CASE WHEN d.exchange IN ('MCX', 'NCO') "
+                    "THEN :lcs_c ELSE :lcs_e END) THEN 'settlement' ELSE 'broker' END")
     try:
         async with async_session() as session:
             result = await session.execute(text(f"""
                 WITH prev_ref AS (
                     SELECT DISTINCT ON (kind, account, symbol)
-                           kind, account, symbol, {ref_col} AS ref_close
+                           kind, account, symbol, {ref_col} AS ref_close, date AS ref_date
                     FROM daily_book
                     WHERE date < :today
                       AND {ref_cond}
@@ -660,6 +672,7 @@ async def fix_daily_book_prev_close(
                 )
                 UPDATE daily_book d
                 SET prev_close        = r.ref_close{ltp_set_clause},
+                    prev_close_source = {src_expr},
                     prev_close_backup = COALESCE(d.prev_close_backup, d.prev_close)
                 FROM prev_ref r
                 WHERE d.kind = r.kind
@@ -668,7 +681,7 @@ async def fix_daily_book_prev_close(
                   AND d.date = :today
                   AND d.ltp IS NOT NULL AND d.ltp > 0
                   AND ABS(COALESCE(d.prev_close, 0) - d.ltp) < :epsilon
-            """), {"today": today, "epsilon": epsilon})
+            """), {"today": today, "epsilon": epsilon, **sparams})
             await session.commit()
             updated = result.rowcount
         # Recompute day_pnl for rows where prev_close was 0 at snapshot time

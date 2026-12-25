@@ -1084,7 +1084,7 @@
   /* .card-head-row retired (2026-10 CardHeader adoption sweep) — the
      chart card's own title bar now renders via <CardHeader>. Spacing
      before the chart below is preserved via this scoped margin. */
-  .chart-card :global(.card-header) { margin-bottom: 0.35rem; }
+  .chart-card :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
   .bm-toggles {
     display: flex;
     flex-wrap: wrap;

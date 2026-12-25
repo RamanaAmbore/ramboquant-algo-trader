@@ -398,7 +398,7 @@
     max-width: 960px;
     box-sizing: border-box;
   }
-  .eq-shell :global(.card-header) { margin-bottom: 0.35rem; }
+  .eq-shell :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
   .eq-final {
     font-family: var(--font-numeric);
     font-size: var(--fs-lg);

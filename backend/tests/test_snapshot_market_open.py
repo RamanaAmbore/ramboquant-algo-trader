@@ -50,7 +50,7 @@ async def db_session():
         Column("day_pnl", Numeric, nullable=True),
         Column("total_pnl", Numeric, nullable=True),
         Column("prev_close", Numeric, nullable=True),
-        Column("prev_close_backup", Numeric, nullable=True),
+        Column("prev_close_backup", Numeric, nullable=True), Column("prev_close_source", String(16), nullable=True),
         Column("payload_json", Text, nullable=True),
         Column("captured_at", DateTime(timezone=True), nullable=False),
         UniqueConstraint("date", "account", "kind", "symbol",

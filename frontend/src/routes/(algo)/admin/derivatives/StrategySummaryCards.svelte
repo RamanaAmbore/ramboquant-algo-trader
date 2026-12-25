@@ -267,14 +267,8 @@
      height — `.ch-left`'s `align-self: stretch` then only has that
      shorter box to stretch the border-left bar into, making it ~64% as
      tall and visually read as "thinner/absent" at a glance even though
-     it is the same color and width. Fixed with an explicit min-height
-     matching Snapshot's own measured value, scoped to just these two
-     CardHeaders (not a global CardHeader change) via `:global()` to
-     reach the child component's internal `.card-header` class.
-     (#30) Now expressed through CardHeader's own --ch-min-height hook. */
-  .opt-block {
-    --ch-min-height: 1.4625rem;
-  }
+     it is the same color and width. Fixed app-wide by the algo shell's
+     --ch-min-height floor (algoShell.css), read by CardHeader. */
   /* kv-pairs flow TWO per row, with label and value SIDE BY SIDE
      within each pair: "Underlying  CRUDE OIL", "Spot  ₹9000". Two
      pairs per row keeps the cards compact; labels and values

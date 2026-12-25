@@ -456,8 +456,8 @@ async def _execute_pnl_upsert(
     account_val: str,
 ) -> "tuple[int, int]":
     """UPSERT *rows* into daily_book; return (inserted, updated)."""
-    from backend.api.algo.daily_snapshot import _UPSERT_SQL
-
+    from backend.api.algo.daily_snapshot import _UPSERT_SQL, tag_prev_close_source
+    tag_prev_close_source(rows)
     async with async_session() as session:
         pre_count_res = await session.execute(
             text(

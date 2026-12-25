@@ -433,6 +433,13 @@
      (admin/derivatives/CandidateLegRow.svelte). Grids that intentionally
      use a DIFFERENT divider alpha (Chain's 0.025, PnlPanel's 0.06, etc.)
      are deliberate deviations — do not repoint those to this token. */
+  /* Header surface chrome (#30 group J): the cyan modal/fullscreen header wash and the cream gold wash. */
+  --ch-wash-cyan:        linear-gradient(180deg, rgba(34, 211, 238, 0.28) 0%, rgba(34, 211, 238, 0.10) 100%);
+  --ch-wash-cyan-soft:   linear-gradient(180deg, rgba(34, 211, 238, 0.18) 0%, rgba(34, 211, 238, 0.06) 100%);
+  --ch-line-cyan:        1px solid rgba(34, 211, 238, 0.18);
+  --ch-line-cyan-strong: 1px solid rgba(34, 211, 238, 0.40);
+  --ch-wash-gold:        linear-gradient(180deg, rgba(143, 96, 0, 0.12) 0%, rgba(143, 96, 0, 0.04) 100%);
+  --ch-line-gold:        1px solid rgba(143, 96, 0, 0.18);
   --sep-color:  rgba(126, 151, 184, 0.10);
   --sep-margin: 0.15rem 0.4rem;
   /* --grid-cell-divider (2026-11 token-drift audit) — an alias of
@@ -1125,8 +1132,8 @@
 .card-header.canonical-modal-header {
   --ch-padding: 0.35rem 0.85rem;
   --ch-gap: 0.5rem;
-  --ch-bg: linear-gradient(180deg, rgba(34, 211, 238, 0.28) 0%, rgba(34, 211, 238, 0.10) 100%);
-  --ch-border-bottom: 1px solid rgba(34, 211, 238, 0.18);
+  --ch-bg: var(--ch-wash-cyan);
+  --ch-border-bottom: var(--ch-line-cyan);
   --ch-title-font-family: var(--font-numeric);
   --ch-title-size: var(--fs-lg);
   --ch-title-weight: 800;
@@ -3315,14 +3322,14 @@
 }
 
 /* In FULLSCREEN mode the card controls (Refresh, Search, Download,
-   DefaultSize) stay inside their CardHeader / bucket-header bar and
+   DefaultSize) stay inside their CardHeader bar and
    remain visible via sticky positioning. (Collapse button removed
    app-wide 2026-10-13 header button-group standardization sweep —
    this comment used to also explain why it was hidden in fullscreen;
    no longer applicable.)
 
    Header stickiness:
-     .card-header and .bucket-header (both direct children of the
+     .card-header (a direct child of the
      scrolling .fs-card-on container) are pinned to the top of the
      scroll viewport so the control cluster never scrolls out of view.
      z-index: 1 keeps the sticky header above grid rows that would
@@ -3341,25 +3348,14 @@
 
    Header classes that carry a CardControls bar:
      .card-header      — CardHeader component (most algo cards)
-     .bucket-header    — hand-rolled bucket headers (dashboard Nav/Cap/Eq,
-                         derivatives Snapshot)
-     .legs-header-row  — derivatives Legs card header row
 
-   The derivatives Payoff card (.opt-section-h-grid) has its own
-   fullscreen background set in the page-scoped rule, so it is made
-   sticky separately without a background override. */
-.fs-card-on .card-header,
-.fs-card-on .bucket-header,
-.fs-card-on .legs-header-row {
+   (The retired .opt-section-h-grid Payoff header rule is removed;
+   the Payoff card header is a CardHeader.) */
+.fs-card-on .card-header {
   position: sticky !important;
   top: 0 !important;
   z-index: 1 !important;
   background: var(--card-bg-elevated) !important;
-}
-.fs-card-on .opt-section-h-grid {
-  position: sticky !important;
-  top: 0 !important;
-  z-index: 1 !important;
 }
 
 /* PageHeaderActions (.pha-wrap) open modals — they don't need
@@ -3367,31 +3363,9 @@
    position: fixed at var(--z-command) = 10500, so it surfaces above
    any fullscreen card (z-index 9999) without additional CSS here. */
 
-/* ── Canonical card header layout ────────────────────────────────
-   Single global rule that enforces the same header treatment on
-   every algo terminal card: TITLE left → optional META/PICKER
-   middle → ICON CLUSTER right.
-
-   Headers opt in via one of the recognised class names below.
-   Once `display: flex; align-items: center` is applied, the title
-   span sits flush-left naturally; .ams (AccountMultiSelect) and
-   .fs-btn each carry their own `margin-left: auto` which pushes the
-   icon cluster to the right edge.
-
-   Adding a new header class? Either add it here or compose with one
-   of these names. Keeps every algo page visually aligned without
-   per-page CSS duplication. */
-.card-header-row,
-.bucket-header,
-.row3-header,
-.opt-section-h:not(.opt-section-h-grid),
-.legs-header-row,
-.dash-pnl-summary,
-.dash-agent-summary {
-  display: flex;
-  align-items: center;
-  gap: 0.4rem;
-}
+/* ── Card header layout ──────────────────────────────────────────
+   Every card title bar is CardHeader (flex: title left, optional middle, controls right);
+   the old hand-rolled .bucket-header / .legs-header-row / .row3-header classes are gone. */
 /* `.page-header` keeps its own baseline-aligned H1 + timestamp
    treatment (defined in (algo)/+layout.svelte) — that's a different
    role from card headers (text-on-text vs text-with-icons). */
@@ -3415,9 +3389,6 @@
 .is-collapsed {
   padding-bottom: 0 !important;
   align-self: start !important;
-}
-.is-collapsed > :is(.bucket-header, .card-header-row, .row3-header) {
-  margin-bottom: 0 !important;
 }
 .is-collapsed .ag-root-wrapper { height: 0 !important; overflow: hidden !important; min-height: 0 !important; padding: 0 !important; }
 
@@ -3475,8 +3446,8 @@
      is the row-separator variant of the same amber family; every
      token except display+gap matches .algo-card-title exactly so
      the two read as the same intensity. */
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-numeric);
+  font-size: var(--fs-sm);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -3700,8 +3671,8 @@
    sharp against the dark navy card surface. Cream public routes are
    unaffected (they override .algo-card-title via card-theme-cream vars). */
 .algo-card-title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-numeric);
+  font-size: var(--fs-sm);
   font-weight: 700;
   color: var(--c-action);
   letter-spacing: 0.04em;

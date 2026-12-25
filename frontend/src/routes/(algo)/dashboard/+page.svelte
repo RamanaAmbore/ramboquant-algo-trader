@@ -2100,7 +2100,7 @@
 <!-- Agent activity card. -->
 <section class="bucket-card dash-agent">
   <CardHeader
-    title="AGENT ACTIVITY"
+    title="Agent activity"
     hideFullscreen={true}
     label="Agent activity"
     onRefresh={_refreshAll}

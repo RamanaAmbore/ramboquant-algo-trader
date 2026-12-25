@@ -9547,10 +9547,8 @@
   /* 2. Header accent on CardHeader (.opt-section-h is retired); !important
         beats app.css's `.fs-card-on .card-header` background. */
   :global(.opt-payoff.fs-card-on > .card-header) {
-    background: linear-gradient(180deg,
-                  rgba(34, 211, 238, 0.18) 0%,
-                  rgba(34, 211, 238, 0.06) 100%) !important;
-    --ch-border-bottom: 1px solid rgba(34, 211, 238, 0.40);
+    background: var(--ch-wash-cyan-soft) !important;
+    --ch-border-bottom: var(--ch-line-cyan-strong);
     --ch-title-color: var(--algo-cyan-text);
     color: var(--algo-cyan-text);
   }

@@ -113,8 +113,8 @@ test('SSOT stale-code: heading selectors in app.css resolve to canonical amber +
       if (fsMatch) {
         const val = fsMatch[1].trim().toLowerCase();
         expect(
-          val === '0.6rem',
-          `.${sel} font-size="${val}" — must be 0.6rem (canonical, unified 2026-07-01)`
+          val === '0.6rem' || val === 'var(--fs-sm)', // --fs-sm is 0.6rem (#30 group C)
+          `.${sel} font-size="${val}" — must be 0.6rem or var(--fs-sm) (canonical, unified 2026-07-01)`
         ).toBe(true);
       }
     }

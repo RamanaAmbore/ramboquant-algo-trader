@@ -468,9 +468,7 @@
     .health-grid { grid-template-columns: 1fr; }
   }
   /* Card titles use the shared CardHeader (#30); spacing below it only. */
-  .health-grid :global(.card-header) {
-    margin-bottom: 0.45rem;
-  }
+  .health-grid :global(.card-header) { --ch-margin-bottom: var(--ch-stack-gap); }
 
   /* KV rows */
   .kv-row {
