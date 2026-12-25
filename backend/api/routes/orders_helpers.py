@@ -779,7 +779,7 @@ def _fetch_orders() -> OrdersResponse:
     if not brokers:
         return OrdersResponse(rows=[], refreshed_at=timestamp_display())
 
-    def _one_account(broker) -> list[OrderRow]:  # type: ignore[no-untyped-def]
+    def _one_account(broker) -> "list[OrderRow] | None":  # type: ignore[no-untyped-def]
         account = broker.account
         broker_id = getattr(broker, "broker_id", "")
         try:
@@ -796,9 +796,9 @@ def _fetch_orders() -> OrdersResponse:
                     logger, f"orders_list:{account}:{type(e).__name__}",
                     f"Orders list failed for {account}: {e}",
                 )
-            return []
+            return None  # failed, not empty (#56 G17)
 
-    results: list[list[OrderRow]] = []
+    results: list = []
     pool = ThreadPoolExecutor(max_workers=min(len(brokers), 4))
     futs = [(pool.submit(_one_account, b), b.account) for b in brokers]
     for fut, account in futs:
@@ -808,19 +808,21 @@ def _fetch_orders() -> OrdersResponse:
             logger.warning(
                 f"orders list timed out for {account} after {_BROKER_ORDERS_TIMEOUT}s"
             )
-            results.append([])
+            results.append(None)
         except Exception as exc:
             logger.error(f"orders list failed for {account}: {exc}")
-            results.append([])
+            results.append(None)
     pool.shutdown(wait=False, cancel_futures=True)
 
-    rows: list[OrderRow] = [row for chunk in results for row in chunk]
+    from backend.api.routes.orders_book_merge import carry_failed_accounts, masked
+    failed = [a for (_, a), c in zip(futs, results) if c is None]
+    rows: list[OrderRow] = carry_failed_accounts([r for c in results if c for r in c], failed)
     if rows:
         # Never overwrite a good snapshot with an all-accounts-failed
         # empty result — same "don't poison the LKG cache" rule the
         # staleness-freeze convention uses elsewhere.
         _save_order_book_snapshot_sync("orders", msgspec.json.encode(rows).decode())
-    return OrdersResponse(rows=rows, refreshed_at=timestamp_display())
+    return OrdersResponse(rows=rows, refreshed_at=timestamp_display(), stale_accounts=masked(failed))
 
 
 # ── Canonical single-order-view accessor (2026-10-23) ──────────────────
