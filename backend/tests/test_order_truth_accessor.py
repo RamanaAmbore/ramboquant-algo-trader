@@ -152,10 +152,12 @@ async def test_apply_order_truth_writes_filled_and_records_ledger():
     mock_ledger = AsyncMock()
 
     with patch("backend.api.database.async_session", return_value=mock_session), \
-         patch("backend.api.routes.orders_postback._pb_write_ledger_fills", mock_ledger):
+         patch("backend.api.routes.orders_postback._pb_write_ledger_fills", mock_ledger), \
+         patch("backend.api.routes.orders_postback.on_row_filled") as hook:
         mutated = await oh.apply_order_truth(
             99, OrderTruth(available=True, algo_status="FILLED", average_price=102.5),
         )
+    hook.assert_called_once_with([mock_row])  # #56 G10
 
     assert mutated is True
     assert mock_row.status == "FILLED"
