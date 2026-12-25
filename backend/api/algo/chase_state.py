@@ -198,6 +198,28 @@ async def _ch_backstop_reconcile_one(algo_order_id: int) -> None:
         )
 
 
+# algo_order_id -> {broker order id: (filled qty, average price)}; #56 G7.
+_CH_FILL_BOOK: dict = {}
+
+
+def _ch_vwap_note(algo_order_id, order_id, filled_qty, avg_price) -> float:
+    """Record one order's own fill and return the chase-wide volume-weighted
+    average price. A chase that fills across several orders must not record
+    the last order's average for the whole quantity. Unusable inputs pass the
+    average through unchanged."""
+    if algo_order_id is None or not order_id or not filled_qty or not avg_price:
+        return avg_price
+    book = _CH_FILL_BOOK.setdefault(int(algo_order_id), {})
+    book[str(order_id)] = (int(filled_qty), float(avg_price))
+    qty = sum(q for q, _ in book.values())
+    return sum(q * p for q, p in book.values()) / qty if qty else avg_price
+
+
+def _ch_vwap_pop(algo_order_id) -> None:
+    if algo_order_id is not None:
+        _CH_FILL_BOOK.pop(int(algo_order_id), None)
+
+
 async def _ch_clear_row_broker_id(algo_order_id: "int | None") -> None:
     """After a timed-out place the row's `broker_order_id` still names the
     cancelled superseded order; a reconcile reading it would resolve the row

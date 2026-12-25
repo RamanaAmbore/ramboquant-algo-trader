@@ -67,6 +67,7 @@ def _ch_apply_pre_fill_net_qty_to_snap(
     """
     if algo_order_id is None:
         return
+    _c._ch_vwap_pop(algo_order_id)
     pre_fill_net_qty = _c._CH_PRE_FILL_NET_QTY.pop(algo_order_id, _c._SENTINEL_NO_CAPTURE)
     if pre_fill_net_qty is _c._SENTINEL_NO_CAPTURE or row_snap is None:
         return

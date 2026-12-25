@@ -61,7 +61,9 @@ async def _ch_capture_late_fill(
         status = await _c._run(_c._order_status, account, order_id)
         _raw = int((status or {}).get("filled_quantity", 0) or 0)
         filled_qty = _c._ch_reverse_translate_mcx_filled(cfg, symbol, account, _raw)
-        avg_price = float((status or {}).get("average_price", 0) or 0)
+        avg_price = _c._ch_vwap_note(
+            algo_order_id, order_id, filled_qty,
+            float((status or {}).get("average_price", 0) or 0))
         order_status_str = str((status or {}).get("status", "")).upper()
         cancel_confirmed = order_status_str in _c._CH_CONFIRMED_GONE_STATUSES
         if not cancel_confirmed:

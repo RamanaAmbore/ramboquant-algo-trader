@@ -507,7 +507,8 @@ async def _chase_poll_status(
     # reverse-translate (broker-gated via `_ch_mcx_lots_broker`).
     _raw_filled = int(status.get("filled_quantity", 0) or 0)
     filled_qty = _c._ch_reverse_translate_mcx_filled(cfg, symbol, account, _raw_filled)
-    avg_price = status.get("average_price", 0)
+    avg_price = _c._ch_vwap_note(
+        algo_order_id, current_order_id, filled_qty, status.get("average_price", 0))
 
     if order_status == "COMPLETE":
         signal, remaining_qty = await _c._ch_poll_handle_complete(

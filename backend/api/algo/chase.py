@@ -1125,6 +1125,7 @@ from backend.api.algo.chase_state import (  # noqa: E402,F401
     _ch_pop_ambiguous_abort,
     _ch_backstop_reconcile_one,
     _ch_append_superseded_id, _ch_clear_row_broker_id, _ch_cfg_with_tag,
+    _CH_FILL_BOOK, _ch_vwap_note, _ch_vwap_pop,
 )
 from backend.api.algo.chase_broker import (  # noqa: E402,F401
     _get_broker,
