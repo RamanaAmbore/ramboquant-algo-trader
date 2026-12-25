@@ -741,16 +741,6 @@ def _pb_dispatch_take_profit_arm(_r) -> None:
     ))
 
 
-def on_row_filled(filled_rows: list) -> None:
-    """The one post-FILLED hook (#56 G10): take-profit arm and the fill_event
-    WS push, so every FILLED writer (postback, truth reconcile, kill-resolve)
-    ends the same way. Best-effort, never raises."""
-    try:
-        _pb_dispatch_take_profit_and_template(filled_rows)
-    except Exception as e:
-        logger.warning(f"on_row_filled failed: {e}")
-
-
 def _pb_dispatch_take_profit_and_template(filled_rows: list) -> None:
     """Arm the legacy TP shim on parent fills without a template.
 

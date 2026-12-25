@@ -1037,7 +1037,7 @@ async def apply_order_truth(
             from backend.api.routes.orders_postback import _pb_write_ledger_fills
             await _pb_write_ledger_fills(_s, [row], source="order_truth_reconcile")
             await _s.commit()
-            from backend.api.routes.orders_postback import on_row_filled
+            from backend.api.routes.orders_fill_hook import on_row_filled
             on_row_filled([row])
         elif truth.filled_quantity:
             from backend.api.routes.orders_partial_fill import book_partial_fill
