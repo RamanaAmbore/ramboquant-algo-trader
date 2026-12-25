@@ -348,11 +348,13 @@ class TestC4RecoveryAlreadyFilled:
         )
         cfg = ChaseConfig(exchange="NFO", variety="regular")
 
+        mock_cancel = MagicMock()
+
         def _fake_order_status(account, order_id):
             assert order_id == "B2"
-            return {"status": "OPEN", "quantity": 150, "filled_quantity": 75, "average_price": 100.0}
-
-        mock_cancel = MagicMock()
+            # the cancel takes effect: later reads show it gone (#56 G3)
+            return {"status": "CANCELLED" if mock_cancel.called else "OPEN",
+                    "quantity": 150, "filled_quantity": 75, "average_price": 100.0}
 
         with (
             patch("backend.api.algo.chase._order_status", side_effect=_fake_order_status),
@@ -402,7 +404,8 @@ class TestC4RecoveryAlreadyFilled:
 
         def _fake_order_status(account, order_id):
             assert order_id == "B6"
-            return {"status": "OPEN", "quantity": 1, "filled_quantity": 0, "average_price": 5000.0}
+            return {"status": "CANCELLED" if mock_cancel.called else "OPEN",
+                    "quantity": 1, "filled_quantity": 0, "average_price": 5000.0}
 
         mock_cancel = MagicMock()
 
@@ -439,12 +442,15 @@ class TestC4RecoveryAlreadyFilled:
         )
         cfg = ChaseConfig(exchange="MCX", variety="regular")
 
+        mock_cancel = MagicMock()
+
         def _fake_order_status(account, order_id):
-            return {"status": "OPEN", "quantity": 2, "filled_quantity": 1, "average_price": 5000.0}
+            return {"status": "CANCELLED" if mock_cancel.called else "OPEN",
+                    "quantity": 2, "filled_quantity": 1, "average_price": 5000.0}
 
         with (
             patch("backend.api.algo.chase._order_status", side_effect=_fake_order_status),
-            patch("backend.api.algo.chase._cancel_order", MagicMock()),
+            patch("backend.api.algo.chase._cancel_order", mock_cancel),
             patch("backend.brokers.registry._broker_id_for", return_value="zerodha_kite"),
             patch("backend.api.algo.chase._lot_size_sync", return_value=100),
         ):

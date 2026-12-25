@@ -620,7 +620,7 @@ SEEDS: list[tuple] = [
     # otherwise the operator picks manually.
     ("orders",      "orders.default_account",    "string", "",
      "Broker account code the order modal pre-selects when no host context overrides it. "
-     "Blank auto-picks when exactly one account is loaded; otherwise the operator chooses.",
+     "Blank auto-picks when exactly one account is loaded; else the operator chooses.",
      None, None),
     ("orders",      "orders.postback_require_token", "bool", False,
      "Fail closed on Dhan/Groww postbacks when the broker token is not set in secrets. Off until the tokens "
