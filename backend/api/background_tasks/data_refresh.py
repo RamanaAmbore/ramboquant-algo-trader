@@ -29,28 +29,24 @@ async def _task_instruments() -> None:
     def _install(result):
         _store["instruments"] = (_time.monotonic() + 86400, result)
 
-    def _install_chain(result):
-        _ifc.install_chain(_store, result, _CHAIN_EXCH, logger)
-
     async def _warm():
         try:
             result = await _run(_fetch_instruments)
             _install(result)
             await _run(_ifc.save, result)  # GAP-53: survive a restart
             logger.info(f"Background: instruments cache warmed ({result.count} rows)")
-            _install_chain(result)
+            _ifc.install_chain(_store, result, _CHAIN_EXCH, logger)
         except Exception as e:
             logger.error(f"Background: instruments warm failed: {e}")
 
     # 120 s delay: _task_sparkline_warm's _qt_broker_token_map download (6 exchanges)
     # must finish first; overlapping the two downloads is a double-NFO-peak OOM
     # (2026-07-25, expiry day, 300K+ NFO rows).
-    # GAP-53: a dump persisted for today's session is reused on restart, so the
-    # +120 s re-download below is skipped (no DB; see instruments_file_cache).
+    # GAP-53: a dump persisted for today is reused on restart (instruments_file_cache).
     _persisted = await _run(_ifc.load_today)
     if _persisted is not None:
         _install(_persisted)
-        _install_chain(_persisted)
+        _ifc.install_chain(_store, _persisted, _CHAIN_EXCH, logger)
         logger.info(f"Background: instruments restored from file cache ({_persisted.count} rows)")
     await asyncio.sleep(120)
     if not _instruments_warm_fresh(_store.get("instruments")):  # GAP-53
