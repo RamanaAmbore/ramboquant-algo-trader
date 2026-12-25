@@ -292,6 +292,12 @@ async def _sync_algo_order_rows(
             .with_for_update()
         )).scalars().all()
 
+        # #56 G9: the chase's own superseded order, not an orphan or a fuzzy bind.
+        if not _rows:
+            from backend.api.routes.orders_postback_superseded import is_superseded_order_id
+            if await is_superseded_order_id(_s, str(order_id)):
+                return _filled_rows
+
         # M2(a): fallback lookup when no direct broker_order_id match.
         if not _rows and symbol and txn:
             _fallback = await _pb_fallback_lookup_row(
@@ -808,6 +814,9 @@ async def _pb_event_kite(
             )).scalars().all()
 
             if not _rows:
+                from backend.api.routes.orders_postback_superseded import is_superseded_order_id
+                if await is_superseded_order_id(_s, str(order_id)):
+                    return
                 _fallback = await _pb_fallback_lookup_row(
                     _s,
                     order_id=order_id, tradingsymbol=tradingsymbol,
