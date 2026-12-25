@@ -38,7 +38,7 @@ def test_young_row_is_skipped():
 
 
 def test_naive_created_at_is_treated_as_utc():
-    r = _row(created_at=datetime.utcnow())
+    r = _row(created_at=datetime.now(timezone.utc).replace(tzinfo=None))
     assert g.no_id_row_must_wait(r) is True
 
 
