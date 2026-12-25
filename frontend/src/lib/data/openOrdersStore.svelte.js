@@ -1,4 +1,4 @@
-import { fetchOrderEvents } from '$lib/api';
+import { fetchOrderEvents, fetchActiveChases } from '$lib/api';
 import { writable } from 'svelte/store';
 
 /** symbol → total pending qty across all OPEN orders */
@@ -25,19 +25,30 @@ export function pollOpenOrders() {
   return _inflight;
 }
 
+/** Per-symbol pending qty from the open order rows (quantity - filled_quantity).
+ *  The events feed carries only {order_id, kind, message}, so the quantities
+ *  come from /orders/chases/active (the rows the backend serves with them). */
+export function pendingQtyBySymbol(rows) {
+  /** @type {Record<string,number>} */
+  const map = {};
+  for (const r of rows || []) {
+    if (String(r.status || 'OPEN').toUpperCase() !== 'OPEN') continue;
+    const sym = r.symbol ?? r.tradingsymbol;
+    if (!sym) continue;
+    const qty = Number(r.quantity || 0) - Number(r.filled_quantity || 0);
+    if (qty > 0) map[sym] = (map[sym] || 0) + qty;
+  }
+  return map;
+}
+
 async function _fetchOpenOrders() {
   try {
-    const res = await fetchOrderEvents(OPEN_ORDERS_FEED_LIMIT, 'open');
+    const [res, active] = await Promise.all([
+      fetchOrderEvents(OPEN_ORDERS_FEED_LIMIT, 'open'),
+      fetchActiveChases().catch(() => null),
+    ]);
     const raw = Array.isArray(res) ? res : (res?.events ?? res?.orders ?? []);
-    /** @type {Record<string,number>} */
-    const map = {};
-    for (const ev of raw) {
-      const sym = ev.symbol ?? ev.tradingsymbol;
-      if (!sym) continue;
-      const qty = Number(ev.quantity || 0);
-      if (qty > 0) map[sym] = (map[sym] || 0) + qty;
-    }
-    openOrderQtyBySymbol.set(map);
+    if (Array.isArray(active)) openOrderQtyBySymbol.set(pendingQtyBySymbol(active));
     return raw;
   } catch (_) { /* keep stale on error */
     return null;

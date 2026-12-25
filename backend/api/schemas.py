@@ -1059,7 +1059,7 @@ class OrderRow(msgspec.Struct):
 class OrdersResponse(msgspec.Struct):
     rows: list[OrderRow]
     refreshed_at: str
-    stale_accounts: list[str] = []  # masked accounts whose broker fetch failed (#56 G17)
+    stale_accounts: list[str] = []  # masked; fetch failed (#56 G17)
 
 
 class PlaceOrderResponse(msgspec.Struct):
