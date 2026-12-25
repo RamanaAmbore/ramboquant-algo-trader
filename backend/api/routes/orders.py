@@ -174,12 +174,8 @@ def _refuse_broker_mutation_on_dev(what: str) -> None:
 # outside the canonical accessor's scope; its own pre-existing tests in
 # test_orders_chase_helpers.py keep passing unmodified.
 #
-# The "no broker_order_id at all" cleanup (`_rco_reconcile_no_id_row`
-# below) is likewise NOT broker truth — it's a distinct, pre-existing
-# business rule (placement itself never returned an id, so there's
-# nothing a canonical accessor could ever resolve) kept local to
-# `list_active_chases` only, not extended to the sweep/watchdog/admin
-# routes, none of which had an equivalent concept before this change.
+# The "no broker_order_id at all" cleanup (`_rco_reconcile_no_id_row`) is not
+# broker truth: a local rule kept to `list_active_chases` only (#56 G1 guards it).
 
 
 from backend.api.routes.orders_paper_row import _chase_process_paper_row
