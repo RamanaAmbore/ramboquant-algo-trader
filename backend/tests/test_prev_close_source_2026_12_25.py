@@ -149,5 +149,62 @@ def test_model_column_nullable_and_migration_idempotent():
 def test_fix_prev_close_sql_tags_source():
     import backend.api.algo.daily_snapshot as ds
     src = inspect.getsource(ds.fix_daily_book_prev_close)
-    assert "prev_close_source = 'broker'" in src and "prev_close_source = '{src_tag}'" in src
-    assert 'src_tag = "settlement"' in src
+    assert "prev_close_source = 'broker'" in src and "prev_close_source = {src_expr}" in src
+    assert 'src_tag = "settlement"' in src and "last_completed_session" in src
+
+
+class _FakeSession:
+    calls: list = []
+
+    async def __aenter__(self):
+        return self
+
+    async def __aexit__(self, *a):
+        return False
+
+    async def execute(self, stmt, params=None):
+        _FakeSession.calls.append((str(stmt), params or {}))
+
+        class R:
+            rowcount = 0
+        return R()
+
+    async def commit(self):
+        pass
+
+
+def test_fallback_tags_settlement_only_for_last_completed_session_batch():
+    import backend.api.algo.daily_snapshot as ds
+    from datetime import time
+    from unittest.mock import patch
+    from zoneinfo import ZoneInfo
+    _FakeSession.calls = []
+    now = datetime(2026, 12, 22, 9, 0, tzinfo=ZoneInfo("Asia/Kolkata"))  # Tuesday, new session
+    with patch.object(ds, "async_session", lambda: _FakeSession()), \
+         patch.object(ds._exchange_clock, "get_nse_open_time", lambda: time(8, 0)), \
+         patch.object(ds._exchange_clock, "_is_market_day_today", lambda: True):
+        asyncio.run(ds.fix_daily_book_prev_close(now_ist=now))
+    sql, params = next((s, p) for s, p in _FakeSession.calls if "WITH prev_ref" in s)
+    assert "date AS ref_date" in sql and "THEN 'settlement' ELSE 'broker'" in sql
+    # Tuesday 22 Dec: the last completed session is Monday 21 Dec for both gates
+    assert params["lcs_e"] == date(2026, 12, 21) and params["lcs_c"] == date(2026, 12, 21)
+
+
+def test_overnight_mode_never_claims_settlement():
+    import backend.api.algo.daily_snapshot as ds
+    from datetime import time
+    from unittest.mock import patch
+    from zoneinfo import ZoneInfo
+    _FakeSession.calls = []
+    now = datetime(2026, 12, 22, 6, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    with patch.object(ds, "async_session", lambda: _FakeSession()), \
+         patch.object(ds._exchange_clock, "get_nse_open_time", lambda: time(8, 0)), \
+         patch.object(ds._exchange_clock, "_is_market_day_today", lambda: True):
+        asyncio.run(ds.fix_daily_book_prev_close(now_ist=now))
+    sql, params = next((s, p) for s, p in _FakeSession.calls if "WITH prev_ref" in s)
+    assert "prev_close_source = 'broker'" in sql and "lcs_e" not in params
+
+
+def test_upsert_bind_is_typed_for_postgres():
+    from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL
+    assert str(_UPSERT_SQL._bindparams["prev_close_source"].type).startswith("VARCHAR")

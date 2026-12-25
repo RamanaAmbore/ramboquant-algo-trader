@@ -23,7 +23,7 @@ the facade re-exports `_UPSERT_SQL`).
 """
 from __future__ import annotations
 
-from sqlalchemy import bindparam, text
+from sqlalchemy import String, bindparam, text
 
 # json.dumps default separators produce this exact token (daily_snapshot_rows.py).
 _OLD_SETTLED = "(daily_book.payload_json LIKE '%\"settled\": true%')"
@@ -102,7 +102,7 @@ _UPSERT_SQL = text(f"""
                                THEN daily_book.captured_at
                            ELSE EXCLUDED.captured_at
                          END
-""").bindparams(bindparam("prev_close_source", value=None))
+""").bindparams(bindparam("prev_close_source", value=None, type_=String(16)))
 
 _STAMP_SQL = text("""
     UPDATE daily_book SET captured_at = :stamp
