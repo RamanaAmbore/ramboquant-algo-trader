@@ -2233,6 +2233,8 @@ class OrdersController(Controller):
                     broker, int(kwargs["quantity"]), row_exchange, row_symbol,
                 )
             broker.modify_order(order_id, variety=data.variety, **kwargs)
+            from backend.api.routes.orders_modify_sync import sync_row_after_modify
+            await sync_row_after_modify(order_id, quantity=data.quantity, price=data.price)
             invalidate("orders")
             logger.info(f"Order modified: {order_id} [{masked}]")
             return ModifyOrderResponse(order_id=order_id)
