@@ -1617,11 +1617,8 @@ class OrdersController(Controller):
 
             err_msg, row, pending = await _rco_kill_resolve_dispatch_race(s, row, _row_id)
             if pending:
-                # Chase is still actively cancelling its own replacement
-                # order for this row right now — do not write a terminal
-                # status; chase's loop (aware of the kill intent marked
-                # above) owns finalizing it. Writing here could stomp a
-                # correct terminal write chase is about to make.
+                # Chase is mid-replace: no terminal write here (its loop owns it);
+                # the kill intent is persisted so a restart never resumes it (G4).
                 invalidate("orders")
                 from backend.api.algo.kill_intent import persist_kill_intent
                 await persist_kill_intent(_row_id)
