@@ -225,7 +225,8 @@ async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
     return out
 
 
-async def _single_row_locked_update(row_id: int, allowed_statuses: set, mutator) -> bool:
+async def _single_row_locked_update(row_id: int, allowed_statuses: set, mutator,
+                                    guard=None) -> bool:
     """Lock exactly one AlgoOrder row by id (`.with_for_update()`,
     scoped to that single row — never the full unlocked batch) and
     apply `mutator(row)` + commit ONLY if the row's CURRENT status
@@ -250,6 +251,8 @@ async def _single_row_locked_update(row_id: int, allowed_statuses: set, mutator)
         row = _rows[0] if _rows else None
         if row is None or row.status not in allowed_statuses:
             return False
+        if guard is not None and not guard(row):
+            return False  # re-checked under the lock (#56 G1)
         mutator(row)
         await s.commit()
         return True
@@ -268,22 +271,29 @@ from backend.api.routes.orders_rows import (  # noqa: E402,F401
 
 
 async def _rco_reconcile_no_id_row(r) -> bool:
-    """A live-mode row with NO broker_order_id at all — placement
-    itself never succeeded. Deliberately NOT broker truth (the
-    canonical accessor treats a falsy id as 'unavailable, don't guess'
-    and leaves the row alone) — this is a distinct, pre-existing
-    business rule kept local to `list_active_chases` (see the
-    module-level note above this block). Reuses
-    `orders_postback._pb_should_withhold_status`'s HELD/active-chase
-    check for consistency with every other writer instead of a
-    standalone `is_chase_active` call. Returns True iff REJECTED was
-    actually written (row dropped from `kept`).
-    """
+    """A live-mode row with NO broker_order_id: REJECTED (final) only when
+    placement can no longer be in flight (#56 G1): past the grace window, not a
+    HALT-deferred TP row, the broker book readable and holding no order under
+    the row's tag, and the id still empty under the row lock. An order found by
+    tag is adopted (id written) and left to the normal reconcile. Returns True
+    iff REJECTED was written (row dropped from `kept`)."""
     from backend.api.routes.orders_postback import _pb_should_withhold_status
-    if _pb_should_withhold_status(r, "REJECTED"):
+    from backend.api.routes import orders_no_id_guard as _g
+    if _pb_should_withhold_status(r, "REJECTED") or _g.no_id_row_must_wait(r):
+        return False
+    available, found = await _g.find_order_id_by_tag(r)
+    if not available:
+        return False
+    if found:
+        def _adopt(row):
+            row.broker_order_id = found
+        await _single_row_locked_update(
+            r.id, {"OPEN", "CANCEL_FAILED"}, _adopt,
+            guard=lambda row: not (row.broker_order_id or "").strip())
         return False
     return await _single_row_locked_update(
         r.id, {"OPEN", "CANCEL_FAILED"}, _rco_mark_no_id_rejected,
+        guard=lambda row: not (row.broker_order_id or "").strip(),
     )
 
 
