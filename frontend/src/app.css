@@ -3475,8 +3475,8 @@
      is the row-separator variant of the same amber family; every
      token except display+gap matches .algo-card-title exactly so
      the two read as the same intensity. */
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-numeric);
+  font-size: var(--fs-sm);
   font-weight: 700;
   letter-spacing: 0.04em;
   text-transform: uppercase;
@@ -3700,8 +3700,8 @@
    sharp against the dark navy card surface. Cream public routes are
    unaffected (they override .algo-card-title via card-theme-cream vars). */
 .algo-card-title {
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 0.6rem;
+  font-family: var(--font-numeric);
+  font-size: var(--fs-sm);
   font-weight: 700;
   color: var(--c-action);
   letter-spacing: 0.04em;
