@@ -302,8 +302,7 @@ def test_record_fill_has_exactly_two_call_sites_in_the_repo():
     }
     assert hits == {
         "backend/api/algo/paper.py",
-        "backend/api/routes/orders_partial_fill.py",  # live truth reconcile only (#56 G6)
-        "backend/api/routes/orders_postback.py",
+        "backend/api/routes/orders_partial_fill.py", "backend/api/routes/orders_postback.py",
     }, f"unexpected/missing record_fill call sites: {hits}"
 
 
