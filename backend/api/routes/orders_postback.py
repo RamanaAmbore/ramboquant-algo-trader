@@ -850,6 +850,7 @@ async def _pb_event_kite(
         # failed write. Raised to WARNING, matching the file's own
         # convention for a real write failure.
         logger.warning(f"postback event write failed: {_pe}")
+        _pb_schedule_followup_verify(order_id)
 
 
 # ── Non-blocking follow-up verification (2026-10-23 order-poll plan,
@@ -867,10 +868,7 @@ async def _pb_event_kite(
 # "Postback gets a lightweight, non-blocking follow-up verification"
 # plan rationale.
 #
-# `_PB_FOLLOWUP_TASKS` keeps a strong reference (same pattern as
-# `orders_helpers._LIVE_CHASE_TASKS`) so a scheduled task isn't
-# garbage-collected mid-sleep before it runs.
-_PB_FOLLOWUP_TASKS: set = set()
+_PB_FOLLOWUP_TASKS: set = set()  # kept for importers; tasks are retained by spawn_retained
 
 # Module constant so tests can shrink the delay via monkeypatch instead
 # of sleeping the full window.
@@ -878,19 +876,11 @@ _PB_FOLLOWUP_VERIFY_DELAY_S = 5.0
 
 
 def _pb_schedule_followup_verify(broker_order_id: str) -> None:
-    """Fire-and-forget: schedule `_pb_followup_verify` on the event
-    loop and return immediately. Called from BOTH `_pb_event_kite`
-    (already running inside its own `asyncio.create_task`, so this is
-    non-blocking by construction) and `_process_broker_postback`
-    (awaited inline by the Dhan/Groww webhook handlers — `create_task`
-    here, not `await`, is what keeps THIS call non-blocking for them).
-    No-op on a falsy id.
-    """
+    """Fire-and-forget `_pb_followup_verify` (non-blocking for every caller).
+    No-op on a falsy id."""
     if not broker_order_id:
         return
-    task = spawn_retained(_pb_followup_verify(str(broker_order_id)))
-    _PB_FOLLOWUP_TASKS.add(task)
-    task.add_done_callback(_PB_FOLLOWUP_TASKS.discard)
+    spawn_retained(_pb_followup_verify(str(broker_order_id)))
 
 
 async def _pb_followup_verify(broker_order_id: str) -> None:
@@ -1060,7 +1050,12 @@ async def kite_postback_handler(request) -> dict:
         instrument_token = body.get("instrument_token")
         masked           = mask_account(account)
 
-        sig_valid = await _pb_verify_signature(order_id, order_timestamp, checksum, account)
+        try:
+            sig_valid = await _pb_verify_signature(order_id, order_timestamp, checksum, account)
+        except Exception as ve:  # transport failure: unverified, so check broker truth (G13)
+            logger.warning(f"postback verification unavailable: {ve}")
+            _pb_schedule_followup_verify(order_id)
+            return {"status": "error", "detail": "verification unavailable"}
         if not sig_valid:
             logger.warning(
                 "postback signature mismatch",
@@ -1087,8 +1082,9 @@ async def kite_postback_handler(request) -> dict:
             except Exception:
                 pass
 
+        _write_task = None
         try:
-            spawn_retained(_pb_event_kite(
+            _write_task = spawn_retained(_pb_event_kite(
                 order_id=order_id,
                 tradingsymbol=tradingsymbol,
                 txn=txn,
@@ -1100,6 +1096,9 @@ async def kite_postback_handler(request) -> dict:
             ))
         except Exception:
             pass
+        if _write_task is not None:  # push after the DB write commits, bounded (G14)
+            from asyncio import wait as _aio_wait
+            await _aio_wait({_write_task}, timeout=3.0)
 
         from backend.api.routes.orders import _postback_broadcast_fanout  # noqa: PLC0415
         _postback_broadcast_fanout(
