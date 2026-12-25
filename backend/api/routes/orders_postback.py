@@ -280,13 +280,8 @@ async def _sync_algo_order_rows(
     _filled_rows: list = []
 
     async with _async_s() as _s:
-        # 2026-09-27 audit fix: FOR UPDATE so two concurrent deliveries of
-        # the SAME postback event (or a postback racing chase's terminal
-        # update / admin reconcile for the same order) serialize on this
-        # row instead of both reading the pre-mutation status and both
-        # believing they "won" the transition — see
-        # _sync_apply_row_status's terminal-status guard, which depends
-        # on this lock to be effective.
+        # FOR UPDATE: concurrent deliveries / chase terminal / reconcile on the
+        # same order serialize here (_sync_apply_row_status's guard relies on it).
         _rows = (await _s.execute(
             _sql_select(_AO).where(_AO.broker_order_id == str(order_id))
             .with_for_update()
@@ -803,10 +798,7 @@ async def _pb_event_kite(
     try:
         _filled_rows: list = []
         async with _async_session() as _s:
-            # 2026-09-27 audit fix: FOR UPDATE — see _sync_algo_order_rows'
-            # identical fix for the full rationale (serializes concurrent/
-            # duplicate postback deliveries and races against chase's
-            # terminal update / admin reconcile on the same row).
+            # FOR UPDATE: see _sync_algo_order_rows.
             _rows = (await _s.execute(
                 _sql_select(_AlgoOrder).where(
                     _AlgoOrder.broker_order_id == str(order_id)
