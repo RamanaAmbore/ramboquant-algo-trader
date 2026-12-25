@@ -25,6 +25,7 @@ from typing import Optional
 import msgspec
 from litestar import Controller, Request, delete, get, patch, post, put
 from litestar.exceptions import HTTPException
+from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.api.helpers.http_errors import internal_http_error
 from litestar.params import Parameter
 from litestar.status_codes import HTTP_200_OK
@@ -812,7 +813,7 @@ def _postback_broadcast_fanout(
             if broker != "paper":
                 try:
                     _side_sign = 1 if (txn or "").upper() == "BUY" else -1
-                    asyncio.create_task(
+                    spawn_retained(
                         _positions_refresh_after_fill(account, symbol, _qty_contracts * _side_sign)
                     )
                 except Exception:
@@ -827,7 +828,7 @@ def _postback_broadcast_fanout(
             }))
 
         if str(status).upper() == "CANCELLED":
-            asyncio.create_task(
+            spawn_retained(
                 _opp_send_cancel_alert(account, symbol, txn, qty, status_message or "", order_id)
             )
     except Exception as _be:

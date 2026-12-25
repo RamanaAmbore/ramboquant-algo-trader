@@ -7,6 +7,7 @@ every name. This module never imports from orders_place or orders.
 
 from __future__ import annotations
 
+from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.helpers.ramboq_logger import get_logger
 from litestar.exceptions import HTTPException
 import asyncio
@@ -117,7 +118,7 @@ def _opl_record_manual_failure(account: str, sym: str, data, side: str,
         from backend.api.algo.agent_engine import record_manual_event
         from backend.shared.helpers.utils import mask_account_in_text
         masked_kite_msg = mask_account_in_text(kite_msg) or kite_msg
-        asyncio.create_task(record_manual_event(
+        spawn_retained(record_manual_event(
             outcome="action_failure", source=data.source or "ticket",
             account=account, symbol=sym,
             exchange=(data.exchange or "NFO"), side=side,

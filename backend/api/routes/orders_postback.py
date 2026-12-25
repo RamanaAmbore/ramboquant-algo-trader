@@ -19,6 +19,7 @@ of orders.py here while orders.py imports from this module.
 
 from __future__ import annotations
 
+from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.env_flags import conn_service_enabled
 import asyncio
 from datetime import datetime, timezone
@@ -725,7 +726,7 @@ def _pb_dispatch_take_profit_arm(_r) -> None:
     # product (was silently defaulting to NRML) and the actual filled
     # quantity (was arming TP for the full original order size even on a
     # partial fill).
-    asyncio.create_task(_arm_take_profit(
+    spawn_retained(_arm_take_profit(
         parent_row_id=_r.id,
         parent_account=str(_r.account or ""),
         parent_symbol=str(_r.symbol or ""),
@@ -887,7 +888,7 @@ def _pb_schedule_followup_verify(broker_order_id: str) -> None:
     """
     if not broker_order_id:
         return
-    task = asyncio.create_task(_pb_followup_verify(str(broker_order_id)))
+    task = spawn_retained(_pb_followup_verify(str(broker_order_id)))
     _PB_FOLLOWUP_TASKS.add(task)
     task.add_done_callback(_PB_FOLLOWUP_TASKS.discard)
 
@@ -1087,7 +1088,7 @@ async def kite_postback_handler(request) -> dict:
                 pass
 
         try:
-            asyncio.create_task(_pb_event_kite(
+            spawn_retained(_pb_event_kite(
                 order_id=order_id,
                 tradingsymbol=tradingsymbol,
                 txn=txn,

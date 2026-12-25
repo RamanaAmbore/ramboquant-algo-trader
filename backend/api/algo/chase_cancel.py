@@ -380,7 +380,7 @@ def _ch_zero_remaining_fill(
         f"Chase {symbol}: FILLED @ {avg_price} (attempt {attempt}, "
         f"detected via post-cancel/recovery reconciliation — no new order placed)"
     )
-    _c.asyncio.create_task(_c._emit_chase_terminal(
+    _c.spawn_retained(_c._emit_chase_terminal(
         current_order_id or "", "chase_fill",
         symbol, transaction_type, quantity,
         final_price=avg_price, attempts=attempt,
@@ -474,7 +474,7 @@ async def _ch_post_replace_kill_check(
         "reason": "operator-kill-post-replace",
     })
     import asyncio as _asyncio
-    _asyncio.create_task(_c._emit_chase_terminal(
+    _c.spawn_retained(_c._emit_chase_terminal(
         current_order_id or "", "chase_cancelled",
         symbol, transaction_type, quantity,
         attempts=attempt, algo_order_id=algo_order_id,

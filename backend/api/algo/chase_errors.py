@@ -650,7 +650,7 @@ async def _ch_abort_on_sync_race(
     )
     if current_order_id:
         import asyncio as _asyncio
-        _asyncio.create_task(_c._emit_chase_terminal(
+        _c.spawn_retained(_c._emit_chase_terminal(
             current_order_id, "chase_failed",
             symbol, transaction_type, quantity,
             attempts=result.attempts, error=result.detail,

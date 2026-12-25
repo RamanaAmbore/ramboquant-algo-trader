@@ -81,6 +81,7 @@ class TestSyncAlgoOrderRowsAccountMasking:
         mock_session = _empty_rows_session()
 
         with patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.routes.orders_postback_superseded.is_superseded_order_id", new=AsyncMock(return_value=False)), \
              patch.object(m, "_pb_fallback_lookup_row", new=AsyncMock(return_value=fallback_row)), \
              patch.object(m, "_pb_write_ledger_fills", new=AsyncMock()), \
              patch.object(m, "logger") as mock_logger:
@@ -106,6 +107,7 @@ class TestSyncAlgoOrderRowsAccountMasking:
         mock_session = _empty_rows_session()
 
         with patch("backend.api.database.async_session", return_value=mock_session), \
+             patch("backend.api.routes.orders_postback_superseded.is_superseded_order_id", new=AsyncMock(return_value=False)), \
              patch.object(m, "_pb_fallback_lookup_row", new=AsyncMock(return_value=None)), \
              patch.object(m, "_create_postback_orphan_row", new=AsyncMock()), \
              patch.object(m, "logger") as mock_logger:

@@ -8,6 +8,7 @@ This module never imports from orders_place or orders.
 
 from __future__ import annotations
 
+from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS
 from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -229,7 +230,7 @@ def _opp_paper_write_placed_event(
     """Fire-and-forget: write the 'placed' AlgoOrderEvent."""
     try:
         from backend.api.algo.order_events import write_event as _write_evt
-        asyncio.create_task(_write_evt(
+        spawn_retained(_write_evt(
             algo_order_id, "placed",
             f"[PAPER-TICKET] manual {side} {qty} {sym} "
             f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
@@ -249,7 +250,7 @@ def _opp_paper_record_manual_event(
     """Fire-and-forget: record the manual_event for the paper ticket."""
     try:
         from backend.api.algo.agent_engine import record_manual_event
-        asyncio.create_task(record_manual_event(
+        spawn_retained(record_manual_event(
             outcome="action_success", source=data.source or "ticket",
             account=account, symbol=sym,
             exchange=(data.exchange or "NFO"), side=side,
@@ -268,7 +269,7 @@ def _opp_shadow_write_placed_event(
     distinguishable in the order event log."""
     try:
         from backend.api.algo.order_events import write_event as _write_evt
-        asyncio.create_task(_write_evt(
+        spawn_retained(_write_evt(
             algo_order_id, "placed",
             f"[SHADOW-TICKET] manual {side} {qty} {sym} "
             f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",

@@ -19,6 +19,7 @@ from typing import Optional
 
 from litestar.exceptions import HTTPException
 
+from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
@@ -1852,7 +1853,7 @@ async def _opp_live_handle_success(
     # AlgoOrder DB PK (algo_order_id), not the broker order ID.
     if algo_order_id is not None:
         try:
-            asyncio.create_task(write_event(
+            spawn_retained(write_event(
                 algo_order_id, "placed",
                 f"live ticket {side} {qty} {sym}",
             ))
@@ -1861,7 +1862,7 @@ async def _opp_live_handle_success(
 
     try:
         from backend.api.algo.agent_engine import record_manual_event
-        asyncio.create_task(record_manual_event(
+        spawn_retained(record_manual_event(
             outcome="action_success", source=data.source or "ticket",
             account=account, symbol=sym,
             exchange=(data.exchange or "NFO"), side=side,
@@ -1896,7 +1897,7 @@ async def _opp_live_handle_success(
                 _positions_refresh_after_fill, _subscribe_filled_pairs,
             )
             _qty_delta = qty * (1 if (side or "").upper() == "BUY" else -1)
-            asyncio.create_task(
+            spawn_retained(
                 _positions_refresh_after_fill(account, sym, _qty_delta)
             )
             # Gap fix (2026-10): for Dhan/Groww, this ticket-success path
@@ -1908,7 +1909,7 @@ async def _opp_live_handle_success(
             # up to 5 minutes. Fired speculatively right after placement
             # (same as the sibling call above) — subscribing is idempotent
             # and harmless even if the order never fills.
-            asyncio.create_task(
+            spawn_retained(
                 _subscribe_filled_pairs([(sym, data.exchange or "NFO")])
             )
     except Exception:
@@ -2078,7 +2079,7 @@ async def _ticket_place_shadow(data, request, account: str, sym: str, side: str,
 
     try:
         from backend.api.algo.agent_engine import record_manual_event
-        asyncio.create_task(record_manual_event(
+        spawn_retained(record_manual_event(
             outcome="action_success", source=data.source or "ticket",
             account=account, symbol=sym,
             exchange=(data.exchange or "NFO"), side=side,

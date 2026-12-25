@@ -443,7 +443,7 @@ def _ch_poll_handle_cancelled(
         result.detail = "Chase cancelled by operator"
         emit("chase_cancelled", {"attempts": attempt})
         import asyncio as _asyncio
-        _asyncio.create_task(_c._emit_chase_terminal(
+        _c.spawn_retained(_c._emit_chase_terminal(
             current_order_id, "chase_cancelled",
             symbol, transaction_type, quantity,
             attempts=attempt, algo_order_id=algo_order_id,
