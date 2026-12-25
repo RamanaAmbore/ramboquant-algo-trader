@@ -384,9 +384,9 @@ PYEOF
                   echo "[$TS] WARN: failed to copy ramboq_conn.service unit"
               sudo systemctl daemon-reload
           fi
-          # Conn-layer code changed — clear stale Kite tokens BEFORE
-          # restart so the fresh process re-auths cleanly.
-          rm -f "$APP_ROOT/.log/kite_tokens.json" 2>/dev/null || true
+          # Conn-layer code changed. kite_tokens.json is kept (GAP-37): the
+          # fresh process validates each token on load (age + shape) and
+          # re-auths only the entries that fail, avoiding a login storm.
           echo "[$TS] Restarting ramboq_conn.service (conn-layer change)..."
           sudo systemctl restart ramboq_conn.service 2>&1 || echo "[$TS] WARN: ramboq_conn restart failed (might not be installed yet)"
       else
