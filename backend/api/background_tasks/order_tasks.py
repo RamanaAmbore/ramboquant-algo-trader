@@ -683,22 +683,12 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
     stale/unverifiable read, which could be hiding a still-resting
     orphaned order at the broker.
 
-    2026-10-23 fix (audit O3) — a `cancel_order` exception was
-    previously swallowed at WARNING and the function proceeded to
-    return whatever the post-cancel re-read showed, even when that
-    re-read confirmed the order was STILL resting live (not actually
-    cancelled). The caller (`_recover_chase_already_filled`) would then
-    derive an `already_filled` figure from that still-open order, and
-    `recover_live_chases()` would restart `chase_order()` fresh
-    (`current_order_id=None`) — placing a BRAND-NEW order for the full
-    remaining quantity on top of the still-resting original. Fix:
-    re-verify the order's status is CONFIRMED gone
-    (`_CH_CONFIRMED_GONE_STATUSES`, the same set chase.py's own
-    cancel-and-replace path uses to decide this) before returning a
-    status the caller will trust; otherwise fail closed (return None,
-    same as the unverifiable-read case) and alert for manual review —
-    mirrors chase.py's own `_ch_build_cancel_unconfirmed_abort` pattern
-    for the identical ambiguous-cancel scenario mid-chase."""
+    2026-10-23 fix (audit O3) + #56 G3 — whatever the cancel call did (raised
+    or returned normally), the order is re-read with the chase's multi-read
+    confirm (`_CH_CANCEL_CONFIRM_READS`) until it is in
+    `_CH_CONFIRMED_GONE_STATUSES`; otherwise fail closed (return None, alert),
+    so a restart never places a duplicate on top of a still-resting original,
+    mirroring chase.py's `_ch_build_cancel_unconfirmed_abort`."""
     from backend.api.algo.chase import (
         _order_status, _cancel_order, _run, _CH_CONFIRMED_GONE_STATUSES,
         _CH_CANCEL_CONFIRM_READS, _CH_CANCEL_CONFIRM_WAIT_S,
