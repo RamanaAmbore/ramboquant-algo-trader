@@ -362,6 +362,8 @@ class DailyBook(Base):
     # a correct prev_close during closed-hours reads instead of LTP.
     prev_close: Mapped[Optional[float]] = mapped_column(Numeric(16, 4), nullable=True)
     prev_close_backup: Mapped[Optional[float]] = mapped_column(Numeric(16, 4), nullable=True)
+    # GAP-10: provenance of prev_close ('settlement' | 'broker'); NULL on legacy rows.
+    prev_close_source: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     payload_json: Mapped[Optional[str]] = mapped_column(Text, nullable=True)  # raw row for forensics
     captured_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True),

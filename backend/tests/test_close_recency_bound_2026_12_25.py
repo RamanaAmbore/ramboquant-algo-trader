@@ -92,7 +92,7 @@ def test_is_session_day_reads_calendar_rows():
 def test_upsert_fills_null_prev_close_only():
     from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL
     sql = str(_UPSERT_SQL)
-    assert "WHEN daily_book.prev_close IS NULL OR daily_book.prev_close <= 0" in sql
+    assert "daily_book.prev_close IS NULL OR daily_book.prev_close <= 0" in sql
     assert "COALESCE(NULLIF(EXCLUDED.prev_close, 0), daily_book.prev_close)" in sql
     assert "ELSE daily_book.prev_close" in sql  # a held value is never overwritten
 

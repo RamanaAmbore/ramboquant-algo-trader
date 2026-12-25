@@ -263,7 +263,7 @@ def _positions_rows(
 # Upsert helper
 # ---------------------------------------------------------------------------
 
-from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL, stamp_batch_rows  # noqa: E402,F401
+from backend.api.algo.daily_snapshot_upsert import _UPSERT_SQL, stamp_batch_rows, tag_prev_close_source  # noqa: E402,F401
 
 
 async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = None) -> int:
@@ -304,6 +304,7 @@ async def _upsert_rows(rows: list[dict], *, captured_at: "datetime | None" = Non
         # the INSERT column names are now prev_close / prev_close_backup (post-rename).
         if "previous_close_backup" not in r:
             r["previous_close_backup"] = r.get("previous_close")
+    tag_prev_close_source(rows)
     async with async_session() as session:
         await session.execute(_UPSERT_SQL, rows)
         if not explicit_stamp:  # GAP-63 (the devolve backfill joins an existing batch)
@@ -581,12 +582,14 @@ async def fix_daily_book_prev_close(
     today_open = midnight.replace(hour=_open.hour, minute=_open.minute, second=0, microsecond=0)
 
     if now_ist < today_open:
+        src_tag = "broker"   # overnight: copies a stored prev_close, not a settlement ltp
         ref_col = "prev_close"
         ref_cond = "prev_close IS NOT NULL AND prev_close > 0"
         epsilon = 0.005   # only fix rows where prev_close ≈ ltp (wrong)
         mode = "overnight"
         ltp_set_clause = ""  # overnight: ltp is still live-ticking, must not be touched
     else:
+        src_tag = "settlement"   # prior session's daily_book.ltp
         ref_col = "ltp"
         ref_cond = "ltp IS NOT NULL AND ltp > 0"
         epsilon = 999999.0  # unconditional — transition all today's rows
@@ -610,6 +613,7 @@ async def fix_daily_book_prev_close(
                     result = await session.execute(text("""
                         UPDATE daily_book d
                         SET prev_close        = :close_price,
+                            prev_close_source = 'broker',
                             ltp               = :close_price,
                             prev_close_backup = COALESCE(d.prev_close_backup, d.prev_close)
                         WHERE d.date = :today
@@ -660,6 +664,7 @@ async def fix_daily_book_prev_close(
                 )
                 UPDATE daily_book d
                 SET prev_close        = r.ref_close{ltp_set_clause},
+                    prev_close_source = '{src_tag}',
                     prev_close_backup = COALESCE(d.prev_close_backup, d.prev_close)
                 FROM prev_ref r
                 WHERE d.kind = r.kind
