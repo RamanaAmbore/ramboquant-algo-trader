@@ -1042,7 +1042,11 @@ async def recover_live_chases() -> None:
 
     halt = is_prod_branch() and await get_bool_fresh("execution.halt_live_trading", False)
 
+    from backend.api.algo.kill_intent import has_kill_intent
     for row in rows:
+        if has_kill_intent(row):
+            logger.warning("[CHASE-RECOVERY] #%s carries a persisted kill intent — not resumed", row.id)
+            continue
         if halt:
             _HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
             logger.info(

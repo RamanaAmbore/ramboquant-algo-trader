@@ -1623,6 +1623,8 @@ class OrdersController(Controller):
                 # above) owns finalizing it. Writing here could stomp a
                 # correct terminal write chase is about to make.
                 invalidate("orders")
+                from backend.api.algo.kill_intent import persist_kill_intent
+                await persist_kill_intent(_row_id)
                 return {
                     "ok": False, "pending": True, "status": "OPEN",
                     "err": "chase is still cancelling the replacement "
