@@ -467,17 +467,21 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
             result = await session.execute(_sql_text("""
                     SELECT DISTINCT ON (account, symbol)
                            account, symbol,
-                           ltp AS ref_close
+                           ltp AS ref_close, captured_at
                     FROM daily_book
                     WHERE kind = 'holdings'
                       AND ltp IS NOT NULL AND ltp > 0
                       AND captured_at < :today_08
                     ORDER BY account, symbol, captured_at DESC
                 """), {"today_08": today_08})
-            for account, symbol, ref_close in result.all():
+            ref_at_map: dict = {}
+            for _r in result.all():
+                account, symbol, ref_close = _r[:3]
                 v = float(ref_close) if ref_close is not None else 0.0
                 if v > 0:
                     snapshot_map[(str(account), str(symbol))] = v
+                    if len(_r) > 3 and _r[3] is not None:
+                        ref_at_map[(str(account), str(symbol))] = _r[3]
     except Exception as e:
         logger.warning(f"holdings daily_book close-override query failed: {e}")
         return
@@ -502,6 +506,11 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
             continue
         raw.at[idx, 'prev_close'] = ref_close
         patched_indices.append(idx)
+
+    # GAP-05: a close batch older than the last completed session is still
+    # used but flagged price_estimated ("*"), never silently.
+    from backend.api.helpers.session_bound import flag_stale_close
+    flag_stale_close(raw, ref_at_map, only=patched_indices)
 
     if patched_indices:
         logger.info(

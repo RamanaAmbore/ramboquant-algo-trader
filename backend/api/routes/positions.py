@@ -1517,7 +1517,8 @@ async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
             cutoff = await settlement_cutoff_for("NON-MCX")
         async with async_session() as session:
             result2 = await session.execute(_sql_text("""
-                SELECT DISTINCT ON (account, symbol) account, symbol, ltp AS prev_close
+                SELECT DISTINCT ON (account, symbol) account, symbol, ltp AS prev_close,
+                       captured_at
                 FROM daily_book
                 WHERE kind = 'positions'
                   AND ltp IS NOT NULL AND ltp > 0
@@ -1525,10 +1526,13 @@ async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
                   AND captured_at < :cutoff
                 ORDER BY account, symbol, captured_at DESC
             """), {"syms": syms_needing_fallback, "cutoff": cutoff})
-            fallback_map: dict[tuple[str, str], float] = {
-                (str(acc), str(sym)): float(pc)
-                for acc, sym, pc in result2.all()
-            }
+            fallback_map: dict[tuple[str, str], float] = {}
+            fb_at: dict = {}
+            for _r in result2.all():
+                fallback_map[(str(_r[0]), str(_r[1]))] = float(_r[2])
+                if len(_r) > 3 and _r[3] is not None:
+                    fb_at[(str(_r[0]), str(_r[1]))] = _r[3]
+            raw.attrs.setdefault("_snapshot_ref_at", {}).update(fb_at)
         for idx in zero_indices:
             key2 = (str(raw.at[idx, 'account']), str(raw.at[idx, 'tradingsymbol']))
             fallback_close = fallback_map.get(key2)
@@ -1589,6 +1593,14 @@ async def _override_stale_close_from_snapshot(raw: pd.DataFrame) -> None:
     all_patched = patched_idx + patched_idx2
     if not all_patched:
         return
+
+    # GAP-05 / OBS-03: a close batch older than the exchange's last completed
+    # session is still used, but flagged price_estimated ("*"), never silent.
+    from backend.api.helpers.session_bound import flag_stale_close
+    _stale = flag_stale_close(raw, raw.attrs.get("_snapshot_ref_at") or {}, only=all_patched)
+    if _stale:
+        logger.warning(f"positions: {len(_stale)} row(s) priced off a close batch older "
+                       f"than the last completed session (price_estimated)")
 
     # Recompute day_change_val on patched rows only — same decomposed
     # formula broker_apis uses, kept in sync. Non-patched rows keep

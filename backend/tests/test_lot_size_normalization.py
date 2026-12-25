@@ -631,7 +631,7 @@ class TestUpsertSQLFixes:
         )
         # New immutable pattern: preserve the existing DB value on conflict
         # Column renamed from previous_close to prev_close in rename refactor
-        assert 'prev_close     = daily_book.prev_close' in sql_str, (
+        assert "ELSE daily_book.prev_close" in sql_str, (
             "UPSERT must preserve prev_close from the existing row (immutable)"
         )
 
