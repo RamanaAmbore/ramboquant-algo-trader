@@ -103,10 +103,8 @@ class HoldingsResponse(msgspec.Struct):
     # frontend can show a staleness hint ("as of <time>") instead of a
     # live label.  Null during market hours (live broker data).
     as_of: Optional[str] = None
-    # Accounts whose rows were substituted from the broker_apis last-known-
-    # good frame cache because their circuit breaker was OPEN at fetch
-    # time. Frontend NavStrip / TOTAL rollups tag aggregates as "stale @
-    # HH:MM" when any account in this list contributes to the sum.
+    # Accounts substituted from the broker_apis last-known-good frame cache
+    # (circuit breaker OPEN at fetch time); rollups tag "stale @ HH:MM".
     stale_accounts: list[str] = []
 
 # ---------------------------------------------------------------------------
