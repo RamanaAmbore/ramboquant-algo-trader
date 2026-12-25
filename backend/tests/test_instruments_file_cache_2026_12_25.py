@@ -53,15 +53,6 @@ def test_missing_file_is_none():
     assert ifc.load_today("2026-12-25") is None
 
 
-def test_wrappers_delegate(_tmp_dir):
-    from backend.api.background_tasks import data_refresh as dr
-    assert dr._save_instruments_file(_resp()) is True
-    assert dr._load_instruments_file is not None
-    with pytest.MonkeyPatch.context() as m:
-        m.setattr(ifc, "_today_iso", lambda: "2026-12-25")
-        assert dr._load_instruments_file().count == 2
-
-
 @pytest.mark.asyncio
 async def test_restart_reuses_persisted_dump_and_skips_download(monkeypatch):
     import asyncio

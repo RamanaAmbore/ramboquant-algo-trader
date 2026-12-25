@@ -18,21 +18,19 @@ from backend.api.background_tasks.market_status import _resolve_market_status_to
 from backend.api.background_tasks._common import _run, logger
 from backend.api.background_tasks.market_content import _spawn_daily_content_refresh, _startup_spawn_window_open
 
-def _save_instruments_file(result) -> bool:
-    from backend.api.persistence import instruments_file_cache
-    return instruments_file_cache.save(result)
-
-
-def _load_instruments_file():
-    from backend.api.persistence import instruments_file_cache
-    return instruments_file_cache.load_today()
-
-
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
     from backend.api.routes.instruments import _fetch_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH
     from backend.api.cache import _store
     import time as _time
+
+    def _save_instruments_file(result) -> bool:
+        from backend.api.persistence import instruments_file_cache
+        return instruments_file_cache.save(result)
+
+    def _load_instruments_file():
+        from backend.api.persistence import instruments_file_cache
+        return instruments_file_cache.load_today()
 
     def _install(result):
         _store["instruments"] = (_time.monotonic() + 86400, result)

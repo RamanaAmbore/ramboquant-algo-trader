@@ -59,6 +59,6 @@ async def resolve_unit_firm_nav(rows: Sequence) -> float:
         if not any_estimated(snap.get("errors")):
             return float(snap.get("nav") or 0.0)
         logger.warning("nav_unit_pricing: live NAV is ESTIMATED; holding last final NAV")
-    except Exception:
-        pass
+    except Exception as e:
+        logger.warning(f"nav_unit_pricing: live NAV unavailable ({e}); holding last final NAV")
     return await _last_final_nav(rows)
