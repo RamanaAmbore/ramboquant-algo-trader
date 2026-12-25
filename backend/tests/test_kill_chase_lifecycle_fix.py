@@ -392,6 +392,7 @@ async def test_dispatch_race_pending_when_retry_also_fails_and_chase_still_activ
     mock_s.refresh = AsyncMock(side_effect=_refresh_side_effect)
 
     with patch("backend.api.algo.chase.is_chase_active", return_value=True), \
+         patch("backend.api.algo.kill_intent.persist_kill_intent", AsyncMock()), \
          patch("backend.brokers.get_broker") as mock_get_broker:
         mock_broker = MagicMock()
         mock_broker.cancel_order = MagicMock(

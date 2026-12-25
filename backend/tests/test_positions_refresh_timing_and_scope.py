@@ -166,7 +166,7 @@ class TestFanoutSkipsRefreshForPaperBroker:
 
         with patch("backend.api.routes.orders.invalidate"), \
              patch("backend.api.routes.orders.broadcast"), \
-             patch("asyncio.create_task", side_effect=_fake_create_task):
+             patch("backend.api.routes.orders.spawn_retained", side_effect=_fake_create_task):
             _postback_broadcast_fanout(
                 status="COMPLETE", order_id="O1", account="SIMACC",
                 masked="S1####", symbol="NIFTY25JUL24000CE", txn="BUY",
@@ -194,7 +194,7 @@ class TestFanoutSkipsRefreshForPaperBroker:
 
         with patch("backend.api.routes.orders.invalidate"), \
              patch("backend.api.routes.orders.broadcast"), \
-             patch("asyncio.create_task", side_effect=_fake_create_task):
+             patch("backend.api.routes.orders.spawn_retained", side_effect=_fake_create_task):
             _postback_broadcast_fanout(
                 status="COMPLETE", order_id="O2", account="ZG0790",
                 masked="ZG####", symbol="NIFTY25JUL24000CE", txn="BUY",
