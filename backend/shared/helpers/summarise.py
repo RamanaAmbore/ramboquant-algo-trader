@@ -9,6 +9,12 @@ re-derive per-account + TOTAL rollups from segment-filtered broker DataFrames
 import pandas as pd
 
 
+def _day_pct(dcv, open_val):
+    """Day % over the OPENING value (cur_val - day_change_val, i.e. prev_close x qty);
+    NaN (null on the wire), never 0, when the opening value is zero (#38)."""
+    return dcv / open_val.where(open_val != 0) * 100
+
+
 def summarise_holdings(seg_holdings, full_sum_holdings, seg_exchanges=None):
     """Re-derive per-account + TOTAL summary from segment-filtered holdings rows."""
     if seg_holdings.empty:
@@ -18,7 +24,7 @@ def summarise_holdings(seg_holdings, full_sum_holdings, seg_exchanges=None):
     grouped = seg_holdings.groupby("account")[sum_columns].sum().reset_index()
 
     grouped['pnl_percentage']        = grouped['pnl'] / grouped['inv_val'] * 100
-    grouped['day_change_percentage'] = grouped['day_change_val'] / grouped['cur_val'] * 100
+    grouped['day_change_percentage'] = _day_pct(grouped['day_change_val'], grouped['cur_val'] - grouped['day_change_val'])
 
     if 'cash' in full_sum_holdings.columns:
         cash_df = full_sum_holdings[full_sum_holdings['account'] != 'TOTAL'][['account', 'cash', 'net']]
@@ -29,7 +35,7 @@ def summarise_holdings(seg_holdings, full_sum_holdings, seg_exchanges=None):
     if 'pnl_percentage' in grouped.columns:
         total['pnl_percentage'] = total['pnl'] / total['inv_val'] * 100
     if 'day_change_percentage' in grouped.columns:
-        total['day_change_percentage'] = total['day_change_val'] / total['cur_val'] * 100
+        total['day_change_percentage'] = _day_pct(total['day_change_val'], total['cur_val'] - total['day_change_val'])
 
     return pd.concat([grouped, total], ignore_index=True)
 

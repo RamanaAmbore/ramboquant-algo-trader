@@ -190,7 +190,7 @@ def _build_holding_row_from_snapshot(raw_row) -> tuple[HoldingRow, float, float,
     day_change_percentage = (
         (day_change_val / (prev_close_f * abs(qty_i)) * 100)
         if prev_close_f > 0 and qty_i != 0
-        else 0.0
+        else None  # #38: no opening value -> null, never 0
     )
     row = HoldingRow(
         account=str(account),
@@ -238,7 +238,7 @@ def _build_holdings_summary(
             pnl=pnl,
             pnl_percentage=pnl / inv * 100.0 if inv else 0.0,
             day_change_val=dcv,
-            day_change_percentage=dcv / prev * 100.0 if prev else 0.0,
+            day_change_percentage=dcv / prev * 100.0 if prev else None,
         ))
         total_inv += inv; total_cur += cur
         total_pnl_s += pnl; total_dcv += dcv
@@ -250,7 +250,7 @@ def _build_holdings_summary(
         pnl=total_pnl_s,
         pnl_percentage=total_pnl_s / total_inv * 100.0 if total_inv else 0.0,
         day_change_val=total_dcv,
-        day_change_percentage=total_dcv / total_prev * 100.0 if total_prev else 0.0,
+        day_change_percentage=total_dcv / total_prev * 100.0 if total_prev else None,
     ))
     return summary
 
@@ -638,7 +638,7 @@ def _hold_tag_closed_row(r, snap_data, _msc) -> object:
         replace_kwargs["day_change_val"] = dcv
         replace_kwargs["day_change"] = dcv / qty if qty != 0 else 0.0
         denom = abs(close_px * qty)
-        replace_kwargs["day_change_percentage"] = (dcv / denom * 100) if denom else 0.0
+        replace_kwargs["day_change_percentage"] = (dcv / denom * 100) if denom else None
     return _msc.structs.replace(r, **replace_kwargs)
 
 
@@ -745,14 +745,20 @@ def _compute_summary_df(df: pl.DataFrame) -> pl.DataFrame:
     grouped = df.group_by("account").agg([pl.col(c).sum() for c in sum_cols])
     derived = [
         (pl.col("pnl") / pl.col("inv_val") * 100).alias("pnl_percentage"),
-        (pl.col("day_change_val") / (pl.col("cur_val") - pl.col("day_change_val")) * 100)
+        pl.when((pl.col("cur_val") - pl.col("day_change_val")) != 0)
+            .then(pl.col("day_change_val") / (pl.col("cur_val") - pl.col("day_change_val")) * 100)
+            .otherwise(None)
             .alias("day_change_percentage"),
     ]
     grouped = grouped.with_columns(derived)
     totals = grouped.select(sum_cols).sum().with_columns([
         pl.lit("TOTAL").alias("account"), *derived
     ])
-    return pl.concat([grouped, totals], how="diagonal").fill_nan(0).fill_null(0)
+    out = pl.concat([grouped, totals], how="diagonal")
+    # #38: a zero opening value gives a null Day %, never 0 (other columns still 0-filled).
+    pct = pl.col("day_change_percentage").fill_nan(None)
+    return out.with_columns(pct).fill_nan(0).with_columns(
+        [pl.col(c).fill_null(0) for c in out.columns if c != "day_change_percentage"])
 
 
 def _apply_stale_since_map(
@@ -773,7 +779,7 @@ def _apply_stale_since_map(
 def _build_holding_rows(df_rows, stale_since_by_acct: dict) -> list:
     """Convert a polars row-select DataFrame to HoldingRow list with stale threading."""
     rows = [
-        HoldingRow(**{k: (v if v is not None else 0) for k, v in r.items()})
+        HoldingRow(**{k: (v if v is not None or k == "day_change_percentage" else 0) for k, v in r.items()})
         for r in df_rows.to_dicts()
     ]
     return _apply_stale_since_map(rows, stale_since_by_acct)
@@ -782,7 +788,7 @@ def _build_holding_rows(df_rows, stale_since_by_acct: dict) -> list:
 def _build_summary_rows(summary_df) -> list:
     """Convert a polars summary DataFrame to HoldingsSummaryRow list."""
     return [
-        HoldingsSummaryRow(**{k: (v if v is not None else 0) for k, v in r.items()})
+        HoldingsSummaryRow(**{k: (v if v is not None or k == "day_change_percentage" else 0) for k, v in r.items()})
         for r in summary_df.to_dicts()
     ]
 

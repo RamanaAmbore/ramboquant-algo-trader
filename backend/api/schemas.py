@@ -24,7 +24,7 @@ class HoldingRow(msgspec.Struct):
     last_price: float = 0.0
     day_change: float = 0.0
     day_change_val: float = 0.0
-    day_change_percentage: float = 0.0
+    day_change_percentage: Optional[float] = None  # null when there is no opening value (#38)
     # opening_quantity is what we had at start of day — stays stable
     # through intraday sells while `quantity` drops to 0 after a full
     # sell. Day-P&L and inv_val are computed against opening_quantity
@@ -89,7 +89,7 @@ class HoldingsSummaryRow(msgspec.Struct):
     pnl: float
     pnl_percentage: float
     day_change_val: float
-    day_change_percentage: float
+    day_change_percentage: Optional[float]  # null when there is no opening value (#38)
     cash: Optional[float] = None
     net: Optional[float] = None
 
