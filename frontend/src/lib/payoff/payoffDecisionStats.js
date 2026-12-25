@@ -153,7 +153,8 @@ export function fmtMaxPl(maxProfit, maxLoss, fmt) {
   // signature so callers and the Risk & EV card keep one shared decision object.
   void maxLoss;
   const v = fin(maxProfit);
-  return v == null ? '—' : `+${fmt(Math.abs(v))}`;
+  // Sign follows the value: a book whose best case is a loss reads "−₹3.11L", never "+".
+  return v == null ? '—' : `${v < 0 ? '−' : '+'}${fmt(Math.abs(v))}`;
 }
 
 /** One number, e.g. "62%"; '—' for null. @param {number|null|undefined} pop (fraction 0..1) */
@@ -173,7 +174,7 @@ export function fmtPop(pop) {
 export function maxPlRow(decision, fmt) {
   if (!decision || fin(decision.maxProfit) == null) return null;
   return { key: 'maxpl', label: 'Max P&L', value: fmtMaxPl(decision.maxProfit, decision.maxLoss, fmt),
-    hint: 'Best P&L at expiry across the whole price range (profit side). Hidden when unbounded or unavailable. Max loss is in the Risk & EV card.' };
+    hint: 'Best P&L at expiry across the whole price range (negative when even the best case is a loss). Hidden when unbounded or unavailable. Max loss is in the Risk & EV card.' };
 }
 
 /**

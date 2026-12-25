@@ -76,6 +76,7 @@ describe('captureLevels', () => {
 describe('formatters', () => {
   it('fmtMaxPl shows only the max-profit side; unavailable is — never 0', () => {
     expect(fmtMaxPl(8000, -3000, fmt)).toBe('+₹8000');
+    expect(fmtMaxPl(-311000, -400000, fmt)).toBe('−₹311000');  // best case is a loss: never "+"
     expect(fmtMaxPl(null, -3000, fmt)).toBe('—');
     expect(fmtMaxPl(8000, undefined, fmt)).toBe('+₹8000');
     expect(fmtMaxPl(NaN, null, fmt)).toBe('—');
