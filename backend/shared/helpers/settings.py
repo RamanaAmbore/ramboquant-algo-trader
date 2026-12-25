@@ -619,15 +619,12 @@ SEEDS: list[tuple] = [
     # falls through to "auto-pick when exactly one account is loaded";
     # otherwise the operator picks manually.
     ("orders",      "orders.default_account",    "string", "",
-     "Broker account code (e.g. an account code) the order modal pre-selects "
-     "when no host-supplied context overrides it. Leave blank to "
-     "auto-pick when exactly one account is loaded; otherwise the "
-     "operator chooses from the Account dropdown each time.",
+     "Broker account code the order modal pre-selects when no host context overrides it. "
+     "Blank auto-picks when exactly one account is loaded; otherwise the operator chooses.",
      None, None),
     ("orders",      "orders.postback_require_token", "bool", False,
-     "Fail closed on Dhan/Groww postbacks when the broker's shared token is not configured in secrets (default off "
-     "so existing webhooks keep working until the tokens are set and the broker dashboards carry ?token=). Turn on once configured.",
-     None, None),
+     "Fail closed on Dhan/Groww postbacks when the broker token is not set in secrets. Off until the tokens "
+     "and the dashboard ?token= URLs are configured.", None, None),
     ("orders",      "orders.open_order_watchdog_seconds", "int", 60,
      "Open-order watchdog poll cadence (seconds). Safety-net backstop, not "
      "the primary fill-detection path (that's event-driven via postback) — "
