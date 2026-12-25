@@ -13,6 +13,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.orm import DeclarativeBase
 
 from backend.shared.helpers.utils import config, is_prod_branch, secrets
+from backend.shared.helpers.db_guard import guard_test_db_name
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,7 +35,7 @@ def _build_url() -> str:
     host     = secrets.get("db_host", "localhost")
     port     = secrets.get("db_port", 5432)
 
-    db_name = "ramboq" if is_prod_branch() else "ramboq_dev"
+    db_name = guard_test_db_name("ramboq" if is_prod_branch() else "ramboq_dev")
 
     url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{db_name}"
     logger.info(f"Database: PostgreSQL → {db_name} on {host}:{port}")
@@ -79,8 +80,7 @@ def _build_shared_url() -> str:
     password = secrets.get("db_password", "")
     host     = secrets.get("db_host", "localhost")
     port     = secrets.get("db_port", 5432)
-    # Always `ramboq` — the shared broker-credentials database.
-    url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/ramboq"
+    url = f"postgresql+asyncpg://{user}:{password}@{host}:{port}/{guard_test_db_name('ramboq')}"  # always the shared prod DB
     logger.info("Shared broker DB: PostgreSQL -> ramboq on %s:%s", host, port)
     return url
 

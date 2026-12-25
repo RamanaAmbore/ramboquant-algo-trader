@@ -219,6 +219,7 @@ if str(_REPO_ROOT) not in sys.path:
 
 from backend.shared.helpers.ramboq_logger import get_logger  # noqa: E402
 from backend.shared.helpers.backoff import exponential_backoff_seconds  # noqa: E402
+from scripts.kite_console_login_helpers import attempt_login, reports_after_reload  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -621,6 +622,7 @@ class KiteConsoleReportsPage:
             # PLACEHOLDER — Kite's TOTP/2FA numeric input.
             self.page.wait_for_selector("input[type='number']", timeout=15000)
         except PlaywrightTimeoutError as e:
+            if reports_after_reload(self.page, self._looks_like_captcha_or_unexpected_challenge): return  # noqa: E701
             if self._looks_like_captcha_or_unexpected_challenge():
                 raise ConsoleUnexpectedChallengeError(
                     "Kite Console presented an unexpected challenge "
@@ -742,6 +744,7 @@ class KiteConsoleReportsPage:
                     pass
             self.page.get_by_role("link", name="Reports", exact=True).wait_for(timeout=20000)
         except PlaywrightTimeoutError as e:
+            if reports_after_reload(self.page, self._looks_like_captcha_or_unexpected_challenge): return  # noqa: E701
             if self._looks_like_captcha_or_unexpected_challenge():
                 raise ConsoleUnexpectedChallengeError(
                     "Kite Console presented an unexpected challenge after TOTP submit"
@@ -2662,9 +2665,7 @@ def _console_login_and_scrape_sync(
         if conn.is_login_cooling_off():
             return {"login_ok": False, "login_failed": False, "chunks": []}
 
-        with conn._login_lock:
-            with _cross_process_login_lock(conn.account):
-                conn._attempt_login_with_cooloff()
+        if not attempt_login(conn, _cross_process_login_lock, masked): return {"login_ok": False, "login_failed": True, "chunks": []}  # noqa: E701
 
         if conn.is_login_cooling_off():
             return {"login_ok": False, "login_failed": True, "chunks": []}

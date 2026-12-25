@@ -80,11 +80,11 @@ if str(ROOT) not in sys.path:
 
 
 def _run(cmd: list[str], *, cwd: Optional[Path] = None, timeout: int = 600) -> tuple[int, str, str]:
-    """Run a command capturing stdout/stderr. Returns (rc, stdout, stderr).
-    Never raises — caller decides whether a non-zero rc is fatal."""
+    """Run a command, capturing stdout/stderr -> (rc, stdout, stderr). Never raises."""
+    env = {**os.environ, "RAMBOQ_TEST_DB_NAME": "ramboq_metrics_unused"} if "pytest" in cmd else None  # #47
     try:
         proc = subprocess.run(
-            cmd, cwd=str(cwd) if cwd else None,
+            cmd, cwd=str(cwd) if cwd else None, env=env,
             capture_output=True, text=True, timeout=timeout,
         )
         return proc.returncode, proc.stdout, proc.stderr
