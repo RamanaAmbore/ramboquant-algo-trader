@@ -246,3 +246,30 @@ class TestFallbackLookupBrokerNarrowing:
                 txn="SELL", qty=50, account="", broker_id="groww",
             )
         assert result is None
+
+
+class TestRequireTokenSwitch:
+    """#56 G15: the unconfigured-token fail-open turns into fail-closed once
+    `orders.postback_require_token` is on."""
+
+    def setup_method(self):
+        from backend.api.routes import orders as orders_mod
+        orders_mod._PB_TOKEN_WARNED.clear()
+
+    def test_unconfigured_token_fails_open_by_default(self):
+        from backend.api.routes.orders import _pb_verify_shared_token
+        with patch("backend.shared.helpers.utils.secrets", {}), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=False):
+            assert _pb_verify_shared_token(_mock_request({}), "dhan") is True
+
+    def test_unconfigured_token_fails_closed_when_required(self):
+        from backend.api.routes.orders import _pb_verify_shared_token
+        with patch("backend.shared.helpers.utils.secrets", {}), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=True):
+            assert _pb_verify_shared_token(_mock_request({}), "groww") is False
+
+    def test_configured_token_unaffected_by_the_switch(self):
+        from backend.api.routes.orders import _pb_verify_shared_token
+        with patch("backend.shared.helpers.utils.secrets", {"dhan_postback_token": "s"}), \
+             patch("backend.shared.helpers.settings.get_bool", return_value=True):
+            assert _pb_verify_shared_token(_mock_request({"token": "s"}), "dhan") is True
