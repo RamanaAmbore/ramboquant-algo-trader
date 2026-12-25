@@ -39,8 +39,7 @@
   import { ordersStore } from '$lib/data/marketDataStores.svelte.js';
   import { priceFmt } from '$lib/format';
   import { acctColor } from '$lib/account';
-  import OrderCard from '$lib/order/OrderCard.svelte';
-  import OrderBookNotice from '$lib/order/OrderBookNotice.svelte';
+  import OrderCard from '$lib/order/OrderCard.svelte'; import OrderBookNotice from '$lib/order/OrderBookNotice.svelte';
   import OrderTimelineDrawer from '$lib/order/OrderTimelineDrawer.svelte';
   import { resolveOrderId, buildOrderContextEntry, buildLinkedOrders } from '$lib/order/orderTimelineLogic.js';
   import ChartModal from '$lib/ChartModal.svelte';
