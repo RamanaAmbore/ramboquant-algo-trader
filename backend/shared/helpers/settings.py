@@ -24,7 +24,9 @@ from __future__ import annotations
 import asyncio
 from typing import Any
 from backend.shared.helpers import market_times as _mt
-from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.ramboq_logger import (
+    get_logger, FILE_LOG_LEVEL, ERROR_LOG_LEVEL, CONSOLE_LOG_LEVEL)
+import logging as _logging
 from backend.shared.helpers.utils import config as yaml_config
 
 logger = get_logger(__name__)
@@ -639,17 +641,18 @@ SEEDS: list[tuple] = [
     # Values must be a Python logging level name (DEBUG, INFO, WARNING,
     # ERROR, CRITICAL) or an integer. Applied live via _apply_log_level
     # in settings.py — no restart required to change verbosity.
-    ("logging", "logging.file_log_level",    "enum", "INFO",
+    # Seed defaults come from backend_config.yaml (boot levels): one source.
+    ("logging", "logging.file_log_level",    "enum", _logging.getLevelName(FILE_LOG_LEVEL),
      "Log level for the main rotating app log file "
      "(api_log_file). Change to DEBUG for verbose tracing "
      "or WARNING/ERROR to reduce noise on busy prod boxes.",
      None, {"enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]}),
-    ("logging", "logging.console_log_level", "enum", "INFO",
+    ("logging", "logging.console_log_level", "enum", _logging.getLevelName(CONSOLE_LOG_LEVEL),
      "Log level written to stdout / the service journal "
      "(api_error_file tee). Raise to WARNING on prod to keep "
      "systemctl status output readable.",
      None, {"enum": ["DEBUG", "INFO", "WARNING", "ERROR", "CRITICAL"]}),
-    ("logging", "logging.error_log_level",   "enum", "ERROR",
+    ("logging", "logging.error_log_level",   "enum", _logging.getLevelName(ERROR_LOG_LEVEL),
      "Log level for the dedicated error log file "
      "(api_error_file). Lowering to WARNING surfaces non-fatal "
      "issues without touching the main log verbosity.",
