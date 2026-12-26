@@ -126,7 +126,11 @@ async def _fetch_agent_rows(agent_id, since_utc: datetime) -> list:
 
 
 def _leg_key(pos) -> tuple:
-    return (pos.account, pos.tradingsymbol, "SELL" if pos.residual_qty > 0 else "BUY")
+    try:
+        side = "SELL" if pos.residual_qty > 0 else "BUY"
+    except TypeError:  # no usable residual: never matches a staged row, so it is staged
+        side = None
+    return (pos.account, pos.tradingsymbol, side)
 
 
 async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_agent_rows,

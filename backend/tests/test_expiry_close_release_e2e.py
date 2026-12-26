@@ -333,7 +333,7 @@ async def _e2e_assert_held_row(factory, _AlgoOrder, real_agent_id, frozen_now):
     rec = parse_hold_record(held_row.hold_json)
     assert rec is not None
     assert rec["category"] == "expiry_close"
-    assert rec["price_policy"] == "CHASE_HIGH"
+    assert rec["price_policy"] == "CHASE_MED"  # #112: cycle 1 of the two close cycles is the MED tier
     assert rec.get("auto_release_at"), (
         "no HELD expiry-close row may ever lack auto_release_at — this is "
         "the exact unreleasable-hold bug Part C exists to close"
@@ -418,7 +418,7 @@ async def _e2e_drain_pending_tasks(before_tasks):
 
 def _e2e_assert_chase_call(chase_order_mock, held_row, real_agent_id):
     """Step 8: the real chase placement, at the correct tier/side/qty/
-    identity — CHASE_HIGH resolves to the 'high' tier."""
+    identity — cycle 1's CHASE_MED resolves to the 'med' tier (#112)."""
     chase_order_mock.assert_awaited_once()
     call_kwargs = chase_order_mock.await_args.kwargs
     assert call_kwargs["account"] == "ZG0790"
@@ -428,8 +428,8 @@ def _e2e_assert_chase_call(chase_order_mock, held_row, real_agent_id):
     assert call_kwargs["algo_order_id"] == held_row.id
     assert call_kwargs["agent_id"] == real_agent_id
     cfg = call_kwargs["cfg"]
-    assert cfg.level == "high"
-    assert (cfg.interval_seconds, cfg.aggression_step, cfg.max_attempts) == (10, 0.25, 10)
+    assert cfg.level == "med"
+    assert (cfg.interval_seconds, cfg.aggression_step, cfg.max_attempts) == (20, 0.10, 20)
 
 
 @pytest.mark.asyncio
