@@ -38,3 +38,6 @@ When a decision is delegated and an issue is decided without the admin, the issu
 
 ## Every change maps to an issue
 Before a requested change is made, find the related issue (open or closed, `gh issue list --state all --search`). The fix, commit and tests go on that issue as a comment (reopen it if the behaviour changed or regressed); a new issue is created only when nothing relates. Sub-issues of a tracking issue (#25, #36, #41, #56) are updated the same way, and the parent closes when all its sub-issues are closed.
+
+## Close when nothing is pending
+After each deploy, list the open issues and close every one with no action left (resolution record, labels, board Done). An issue that waits on the admin, an outside condition (quota, market open) or a scheduled check (the nightly run) stays open and its last comment names what it waits for.
