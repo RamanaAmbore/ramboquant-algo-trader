@@ -36,3 +36,11 @@ async def test_chase_order_market_closed_early_return_finalises_the_row():
         r = await _c.chase_order("A1", "GOLDM", "BUY", 1, algo_order_id=9)
     assert r.status == _c.ChaseStatus.FAILED and "chase not started" in r.detail
     assert emit.await_args.kwargs["algo_order_id"] == 9
+
+
+def test_bulk_reconcile_also_scans_cancel_failed_rows():
+    """#56: a CANCEL_FAILED row is non-final and must be read against the broker by the admin sweep."""
+    import inspect
+    from backend.api.routes.orders import OrdersController
+    src = inspect.getsource(OrdersController.reconcile_algo_orders)
+    assert '"OPEN", "CANCEL_FAILED"' in src

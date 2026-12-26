@@ -1690,7 +1690,7 @@ class OrdersController(Controller):
             rows = (await s.execute(
                 _sql_select(AlgoOrder).where(
                     AlgoOrder.mode == "live",
-                    AlgoOrder.status == "OPEN",
+                    AlgoOrder.status.in_(("OPEN", "CANCEL_FAILED")),
                 )
             )).scalars().all()
 
