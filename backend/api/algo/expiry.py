@@ -297,6 +297,7 @@ def _exp_opt_same_contract(A: "OptionPosition", B: "OptionPosition") -> bool:
 
 from backend.api.algo.expiry_net_priority import net_priority  # noqa: E402
 from backend.api.algo.expiry_cycle_offsets import resolved_close_utc, special_session_close_utc  # noqa: E402
+from backend.api.algo.expiry_net_pairs import note_pair  # noqa: E402
 from backend.api.algo.expiry_itm_buffer import (  # noqa: E402
     CLOSE_MONEYNESS, UNCERTAIN_MONEYNESS, buffer_pct_for, classify_diff_pct)
 
@@ -802,10 +803,8 @@ class ExpiryEngine:
                 best_fut, _ = _best_fut_partner(A, futures, remaining_opt, remaining_fut)
                 if not best_opt and not best_fut:
                     break
-                aq = _exp_net_one_pair(
-                    A, aq, best_opt, best_fut,
-                    remaining_opt, remaining_fut,
-                )
+                note_pair(A, best_opt or best_fut, remaining_opt, remaining_fut)  # #126: plan pairs
+                aq = _exp_net_one_pair(A, aq, best_opt, best_fut, remaining_opt, remaining_fut)
 
         for o in options:
             o.residual_qty = remaining_opt.get(id(o), 0)
