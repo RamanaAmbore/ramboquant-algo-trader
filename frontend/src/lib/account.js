@@ -134,3 +134,29 @@ export function leadAccount(row) {
 export function isRealAcct(a) {
   return !!(a && !String(a).includes('#'));
 }
+
+/**
+ * Masked-account shape SSOT (#78 DRV-21): a broker letter or two, an optional ordinal digit, then four hashes
+ * (`ZG####`, `D1####`). One definition for every "is this masked" test and every mask substitution; the
+ * simulator account placeholder, the cache purge and the demo console mask all read it from here.
+ */
+export const MASKED_ACCOUNT_SHAPE = '[A-Z]{1,2}\\d?#{4,}';
+
+/**
+ * True when an account identifier is the masked form (contains a hash). Inverse of isRealAcct for non-empty input.
+ * @param {string|null|undefined} a
+ * @returns {boolean}
+ */
+export function isMaskedAcct(a) {
+  return !!a && String(a).includes('#');
+}
+
+/**
+ * Replace raw Kite account ids in free text with the canonical masked shape (`ZG0790` -> `ZG####`).
+ * Defence-in-depth for demo-session console output (the backend already masks row data).
+ * @param {string} text
+ * @returns {string}
+ */
+export function maskAccountIdsInText(text) {
+  return String(text).replace(/\bZ[A-Z]\d{4,8}\b/g, (m) => `${m.slice(0, 2)}####`);
+}

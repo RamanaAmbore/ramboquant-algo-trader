@@ -1513,7 +1513,7 @@
             step="0.05"
             bind:value={customRows[i].last_price} />
           <input type="text" class="field-input"
-            placeholder="ZG####"
+            placeholder="ZG0790"
             bind:value={customRows[i].account} />
           <button type="button" class="custom-pos-del"
                   title="Remove this row"

@@ -12,6 +12,7 @@
 const BASE = '/api';
 
 import { authStore, kickChasePoll } from '$lib/stores';
+import { maskAccountIdsInText } from '$lib/account';
 import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
 import { surfaceWarnings } from '$lib/data/saveWarnings.js';
 import { beginIntent, settleIntent, IDEMPOTENCY_HEADER } from '$lib/data/idempotencyKey.js';
@@ -50,7 +51,6 @@ function _isAnonymous() { return !authStore.getToken(); }
 // data; this is a defence-in-depth net for stack traces or error
 // detail strings that might still carry the raw values.
 const _SECRET_PATTERNS = [
-  { re: /\bZ[A-Z]\d{4,8}\b/g, sub: 'Z#####' },                            // account IDs (ZG0790, ZJ6294, …)
   { re: /\b[A-Z0-9]{32,}\b/g, sub: '<key>' },                             // long uppercase tokens / keys
   { re: /\bbearer\s+[a-zA-Z0-9._-]{20,}\b/gi, sub: 'bearer <token>' },    // JWT-shaped strings
   { re: /\b[A-Za-z0-9._-]+@[A-Za-z0-9.-]+\.[A-Z]{2,}\b/gi, sub: '<email>' }, // email addresses
@@ -59,6 +59,7 @@ const _SECRET_PATTERNS = [
 function _maskForDemoLog(/** @type {unknown} */ value) {
   if (typeof value === 'string') {
     let out = value;
+    out = maskAccountIdsInText(out);   // account IDs -> canonical ZG#### shape (account.js SSOT)
     for (const { re, sub } of _SECRET_PATTERNS) out = out.replace(re, sub);
     return out;
   }

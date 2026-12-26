@@ -5,7 +5,9 @@
 // twice. Drop every cache entry carrying a masked account code (e.g. the
 // broker letter, an ordinal or letters, then four hashes) once per session.
 
-const MASKED_ACCOUNT_RE = /"[A-Z]{1,2}\d?#{4,}"/;
+import { MASKED_ACCOUNT_SHAPE } from '$lib/account';
+
+const MASKED_ACCOUNT_RE = new RegExp(`"${MASKED_ACCOUNT_SHAPE}"`);
 const CACHE_PREFIX = 'rbq.cache.';
 
 /**
