@@ -142,16 +142,26 @@ async def test_preflight_never_raises_and_is_absent_when_nothing_closes():
     assert "preflight could not run (down)" in text
 
 
+def _ctx(mins):
+    return {"position_rows": [], "segment_flags": {"nse_open": True, "minutes_until_nse_close": mins}}
+
+
 @pytest.mark.asyncio
-async def test_the_preclose_alert_carries_the_preflight():
+@pytest.mark.parametrize("ctx,expect", [
+    (_ctx(75), "Close:\n  leg\nPreflight: OK"),     # cycle 1 alert (T-75)
+    (_ctx(30), "Close:\n  leg"),                    # cycle 2 alert (T-30): no block
+    ({"position_rows": []}, "Close:\n  leg"),       # no countdown: no block, no broker call
+])
+async def test_only_the_cycle_1_preclose_alert_carries_the_preflight(ctx, expect):
     from backend.api.algo import agent_engine_rich_alert as ra
 
     async def _scan(exchange):
         return "Close:\n  leg", [_pos(75)]
+    section = AsyncMock(return_value="Preflight: OK")
     with patch.object(ra, "_v2_expiry_scan_and_render", _scan), \
-            patch.object(fs, "preflight_section", AsyncMock(return_value="Preflight: OK")):
-        text = await ra._v2_expiry_preclose_alert_section({"position_rows": []}, "NFO")
-    assert text == "Close:\n  leg\nPreflight: OK"
+            patch.object(fs, "preflight_section", section):
+        assert await ra._v2_expiry_preclose_alert_section(ctx, "NFO") == expect
+    assert section.await_count == (1 if "Preflight" in expect else 0)
 
 
 def test_the_setting_is_seeded_empty():

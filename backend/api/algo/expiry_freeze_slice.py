@@ -14,8 +14,8 @@ carries `freeze_qty` (Kite's does not) and otherwise from the setting
 With neither, nothing is capped (as before).
 
 Preflight. `preflight_section` runs the order preflight (segment, freeze,
-margin) for every leg that needs closing and renders the result for the
-cycle 1 alert, so a margin shortfall on a buyback is known at T-75.
+margin) for every leg that needs closing; `cycle1_preflight` adds it to the
+cycle 1 alert only, so a margin shortfall on a buyback is known at T-75.
 """
 
 from __future__ import annotations
@@ -86,6 +86,27 @@ def cap_to_freeze(engine, legs) -> list:
             pos = _with_residual(pos, freeze if residual > 0 else -freeze)
         out.append(pos)
     return out
+
+
+async def cycle1_preflight(context, exchange: str, positions) -> str | None:
+    """The preflight block for the CYCLE 1 pre-close alert only (T-75): the
+    alert that fires while the exchange is still nearer cycle 1's start than
+    cycle 2's. Any other fire of the shared alert section (cycle 2 alert, the
+    auto-close agents' own lines, a context with no countdown) gets None."""
+    try:
+        from backend.api.algo.expiry_context_shim import expiry_context_shim
+        from backend.api.algo.expiry_cycles import cycle_starts
+        from backend.api.algo.grammar_tokens.metric_is_expiry_preclose_alert_window import (
+            _MINUTES_UNTIL_CLOSE_RESOLVERS)
+        resolver = _MINUTES_UNTIL_CLOSE_RESOLVERS.get((exchange or "").upper())
+        mins = resolver(expiry_context_shim(context), None) if resolver else None
+        starts = cycle_starts()
+        if mins is None or float(mins) <= (starts[1] + starts[2]) / 2.0:
+            return None
+    except Exception as e:
+        logger.warning(f"[EXPIRY-PREFLIGHT] {exchange}: cycle check failed, no preflight block: {e}")
+        return None
+    return await preflight_section(positions)
 
 
 async def preflight_section(positions, *, run=None) -> str | None:
