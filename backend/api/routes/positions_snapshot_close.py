@@ -295,21 +295,5 @@ def _patch_close_from_snapshot_map(
 
     Returns the list of indices where ``prev_close`` was actually patched.
     """
-    patched_idx: list = []
-    for idx in raw.index:
-        key = (str(raw.at[idx, 'account']), str(raw.at[idx, 'tradingsymbol']))
-        snap_ltp = snapshot_map.get(key)
-        if snap_ltp is None:
-            continue
-        # Set prev_close for ALL matched rows regardless of epsilon check —
-        # this is the frozen prior-session settlement price consumed by the
-        # frontend's (ltp − prev_close) × qty formula.
-        try:
-            current_close = float(raw.at[idx, 'prev_close']) if pd.notna(raw.at[idx, 'prev_close']) else 0.0
-        except (TypeError, ValueError):
-            current_close = 0.0
-        raw.at[idx, 'prev_close'] = snap_ltp
-        if abs(snap_ltp - current_close) <= 0.005:
-            continue
-        patched_idx.append(idx)
-    return patched_idx
+    from backend.api.helpers.settlement_close import apply_settlement_close
+    return apply_settlement_close(raw, snapshot_map)[1]

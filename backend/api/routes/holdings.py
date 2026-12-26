@@ -492,14 +492,8 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
 
     # Write prev_close for ALL rows that have a snapshot entry.
     # Rows with no snapshot entry keep 0.0.
-    patched_indices: list = []
-    for idx in raw.index:
-        key = (str(raw.at[idx, 'account']), str(raw.at[idx, 'tradingsymbol']))
-        ref_close = snapshot_map.get(key)
-        if ref_close is None:
-            continue
-        raw.at[idx, 'prev_close'] = ref_close
-        patched_indices.append(idx)
+    from backend.api.helpers.settlement_close import apply_settlement_close
+    patched_indices = apply_settlement_close(raw, snapshot_map)[0]
 
     # GAP-05: a close batch older than the last completed session is still
     # used but flagged price_estimated ("*"), never silently.
