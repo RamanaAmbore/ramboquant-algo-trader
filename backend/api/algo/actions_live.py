@@ -2537,32 +2537,19 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
         by_exch[p.exchange] = by_exch.get(p.exchange, 0) + 1
     logger.info(f"[LIVE] expiry_auto_close: agent {agent.slug} closing "
                 f"{len(to_close)} positions ({by_exch})")
-    await engine.close_positions(to_close, release_policy=_EXPIRY_HOLD_RELEASE_POLICY)
+    await engine.close_positions(to_close, release_policy=expiry_hold_release_policy())
     logger.info(f"[LIVE] expiry_auto_close: agent {agent.slug} done — "
                 f"closed={len(engine.state.closed)} failed={len(engine.state.failed)} "
                 f"slippage=₹{engine.state.total_slippage:.2f}")
 
 
-# Generic, DSL-expressible hold auto-release policy (see
-# `order_hold._resolve_hold_auto_release_at`'s own docstring for the
-# two recognised shapes) — originally the operator's own explicit
-# instruction for expiry-close holds: "release it 30 mins if user does
-# not respond, whatever it takes". Lowered to 15 (R2 audit fix,
-# 2026-11-29): paired with the matching 30->15 cooldown migration on
-# `expiry-day-{mcx,nse}-itm-auto-close` (`_ae_sync_expiry_auto_close_
-# cooldown`, agent_engine.py) — at the old 30/30 pairing, a leg whose
-# first ~100-second HIGH-tier chase attempt failed got essentially no
-# further automatic retry until the agent's next scheduled fire, which
-# could already be too close to the real close (chase refuses once the
-# exchange is shut). Halving both gives roughly double the number of
-# automatic retry attempts inside the SAME 60-minute pre-close scan
-# window — the window's own start/end is unchanged by this fix. The
-# rolling deadline is still clamped so it never runs later than
-# close_time minus the high-tier chase's own worst-case duration (plus a
-# fixed scan-latency margin — see `_floor_minutes_for_tier`), so a
-# late-staged hold still gets a real deadline comfortably before close
-# rather than one that leaves no time for the resumed chase to run.
-_EXPIRY_HOLD_RELEASE_POLICY: dict = {"after_min": 15, "floor_tier": "high"}
+# Hold auto-release policy for expiry closes: a short hold (#112; setting
+# `expiry.close_hold_minutes`, default 3, was 15 in phase with the 15 minute
+# agent cooldown), clamped before the close by the "high" tier's worst-case
+# chase duration (`order_hold._floor_minutes_for_tier`). See expiry_hold_policy.py.
+from backend.api.algo.expiry_hold_policy import (  # noqa: E402,F401
+    EXPIRY_HOLD_RELEASE_POLICY as _EXPIRY_HOLD_RELEASE_POLICY, expiry_hold_release_policy,
+)
 
 
 # ═══════════════════════════════════════════════════════════════════════

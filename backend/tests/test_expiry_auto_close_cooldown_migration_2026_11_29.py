@@ -121,8 +121,9 @@ class TestExpiryHoldReleasePolicyAfterMin:
     (actions_live.py) is a plain module-level dict (no DB row, no
     migration needed), so this just pins the new value directly."""
 
-    def test_after_min_is_15_not_30(self):
-        assert _EXPIRY_HOLD_RELEASE_POLICY["after_min"] == 15
+    def test_after_min_is_short_not_the_cooldown(self):
+        # #112: the hold is 3 minutes, no longer paired 15/15 with the cooldown
+        assert _EXPIRY_HOLD_RELEASE_POLICY["after_min"] == 3
 
     def test_floor_tier_is_unchanged(self):
         """Only `after_min` changed — `floor_tier` (which governs the
