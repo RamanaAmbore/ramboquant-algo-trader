@@ -1159,19 +1159,11 @@ class BrokerHealthController(Controller):
         # ThreadPoolExecutor+asyncio.run() path in get_account_order_map()
         # which corrupts the asyncpg pool and causes intermittent 500s on
         # /api/admin/brokers.
-        try:
-            from backend.api.database import shared_async_session as _sas
-            from backend.api.models import BrokerAccount as _BA2
-            from sqlalchemy import select as _sel2
-            async with _sas() as _sess:
-                _ord_rows = (await _sess.execute(
-                    _sel2(_BA2.account, _BA2.display_order)
-                )).all()
-                _display_order_map = {str(r.account): int(r.display_order) for r in _ord_rows}
-        except Exception:
-            _display_order_map = {}
-        accounts.sort(
-            key=lambda a: (_display_order_map.get(a.account, 999), a.account)
+        from backend.api.helpers.account_order import (
+            load_account_order_map, sort_by_account_order,
+        )
+        accounts = sort_by_account_order(
+            accounts, await load_account_order_map(), key=lambda a: a.account,
         )
 
         _ticker_idle, _ticker_idle_reason = _resolve_ticker_calendar_status()

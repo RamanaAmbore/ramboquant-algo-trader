@@ -309,6 +309,7 @@ async def _nav_scoped_accounts(request: Request, by_acct: dict) -> dict:
 
 def _nav_build_account_rows(
     by_acct: dict, admin: bool, estimated: bool = False,
+    order_map: "dict[str, int] | None" = None,
 ) -> list["NavByAccountRow"]:
     """Build one `NavByAccountRow` per account (sorted by account code),
     masking the account code for non-admin callers.
@@ -321,7 +322,8 @@ def _nav_build_account_rows(
     """
     from backend.shared.helpers.utils import mask_account
     rows: list[NavByAccountRow] = []
-    for acct in sorted(by_acct.keys()):
+    from backend.api.helpers.account_order import sort_by_account_order
+    for acct in sort_by_account_order(by_acct.keys(), order_map):
         v = by_acct[acct]
         code = acct if admin else mask_account(acct)
         rows.append(NavByAccountRow(
@@ -526,8 +528,10 @@ class NavController(Controller):
 
         mask = should_mask_accounts(request)
         raw_errors = list(snap.get("errors") or [])
+        from backend.api.helpers.account_order import load_account_order_map
         rows = _nav_build_account_rows(
             by_acct, not mask, any_estimated(raw_errors),
+            await load_account_order_map(),
         )
         total = _nav_build_total_row(rows)
 

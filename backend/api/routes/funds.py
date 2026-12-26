@@ -310,6 +310,15 @@ def _funds_scope_trader(resp: FundsResponse, allowed_set: set[str]) -> FundsResp
     )
 
 
+def _funds_order_rows(resp: FundsResponse, order_map: "dict[str, int] | None") -> FundsResponse:
+    """Per-account rows in display order, TOTAL last (copy, never mutates the cache)."""
+    from backend.api.helpers.account_order import sort_by_account_order
+    accts = [r for r in resp.rows if r.account != "TOTAL"]
+    totals = [r for r in resp.rows if r.account == "TOTAL"]
+    ordered = sort_by_account_order(accts, order_map, key=lambda r: r.account)
+    return msgspec.structs.replace(resp, rows=[*ordered, *totals])
+
+
 def _funds_mask_accounts(resp: FundsResponse) -> FundsResponse:
     """Mask account identifiers for non-admin callers — rows AND
     stale_accounts (copy-not-mutate so the shared cache doesn't end up
@@ -510,6 +519,8 @@ class FundsController(Controller):
                 allowed, _ = await user_scope_for_connection(request)
                 allowed_set = {str(a).upper() for a in (allowed or [])}
                 resp = _funds_scope_trader(resp, allowed_set)
+            from backend.api.helpers.account_order import load_account_order_map
+            resp = _funds_order_rows(resp, await load_account_order_map())
             # Account-ID masking — admin/designated only see raw codes.
             if should_mask_accounts(request):
                 return _funds_mask_accounts(resp)
