@@ -1,0 +1,47 @@
+"""Seeds for the expiry close cycle settings (#110, #111, #112, #114, #116).
+
+These keys were read with in-code defaults only. A row an operator added by
+hand was dropped at boot by `_prune_retired_keys`, because the key was in no
+seed list. Tuple shape matches SEEDS in settings.py. Defaults here must
+equal the in-code defaults (pinned by test_expiry_settings_seeded_2026_12_26).
+"""
+
+_MIN = "min"
+
+EXPIRY_SEEDS: list[tuple] = [
+    ("expiry", "expiry.close_marketable_attempts", "int", 4,
+     "Expiry close chase: how many of the last attempts price through the "
+     "touch so the order can fill on a wide book.",
+     None, {"min": 1, "max": 10, "step": 1}),
+    ("expiry", "expiry.close_max_through_pct", "float", 1.0,
+     "Expiry close chase: furthest the final attempts may price beyond the "
+     "touch, as % of the price.",
+     "%", {"min": 0.0, "max": 10.0, "step": 0.1}),
+    ("expiry", "expiry.close_one_sided_max_pct", "float", 5.0,
+     "Expiry close chase: furthest the final attempts may price from the "
+     "last price when one side of the book is empty, as %.",
+     "%", {"min": 0.0, "max": 25.0, "step": 0.5}),
+    ("expiry", "expiry.close_hold_minutes", "float", 3.0,
+     "Minutes an automatic expiry close is held for review before it is "
+     "released to the broker (0 to 15).",
+     _MIN, {"min": 0, "max": 15, "step": 1}),
+    ("expiry", "expiry.urgent_alert_before_close_min", "float", 10.0,
+     "Minutes before the market close at which the urgent 'close legs still "
+     "open' alert is sent on an expiry day.",
+     _MIN, {"min": 1, "max": 60, "step": 1}),
+    ("expiry", "expiry.post_close_report_after_min", "float", 5.0,
+     "Minutes after the market close at which the 'legs left open' report "
+     "is sent on an expiry day.",
+     _MIN, {"min": 0, "max": 120, "step": 1}),
+    ("expiry", "expiry.post_close_report_window_min", "float", 60.0,
+     "How long after its start the post-close report may still be sent "
+     "(covers a restart or a missed check).",
+     _MIN, {"min": 5, "max": 240, "step": 5}),
+    ("expiry", "expiry.readiness_check_after_open_min", "float", 5.0,
+     "Minutes after the MCX open at which the expiry-day readiness check "
+     "runs (agents active and live, HALT off, no simulator).",
+     _MIN, {"min": 0, "max": 240, "step": 1}),
+    ("expiry", "expiry.readiness_check_window_min", "float", 30.0,
+     "How long after its start the readiness check may still run.",
+     _MIN, {"min": 5, "max": 240, "step": 5}),
+]

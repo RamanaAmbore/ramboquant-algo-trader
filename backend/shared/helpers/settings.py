@@ -720,7 +720,7 @@ SEEDS: list[tuple] = [
      None, {}),
 ]
 from backend.shared.helpers.claude_market_seeds import CLAUDE_MARKET_SEEDS; SEEDS.extend(CLAUDE_MARKET_SEEDS)  # noqa: E402,E702
-from backend.shared.helpers.perf_seeds import PERF_SEEDS; SEEDS.extend(PERF_SEEDS); from backend.shared.helpers.settings_seeds_extra import EXTRA_SEEDS; SEEDS.extend(EXTRA_SEEDS)  # noqa: E402,E702
+from backend.shared.helpers.perf_seeds import PERF_SEEDS; SEEDS.extend(PERF_SEEDS); from backend.shared.helpers.settings_seeds_extra import EXTRA_SEEDS; SEEDS.extend(EXTRA_SEEDS); from backend.shared.helpers.expiry_seeds import EXPIRY_SEEDS; SEEDS.extend(EXPIRY_SEEDS)  # noqa: E402,E702
 # ═════════════════════════════════════════════════════════════════════════
 #  Seeder + cache refresh
 # ═════════════════════════════════════════════════════════════════════════
