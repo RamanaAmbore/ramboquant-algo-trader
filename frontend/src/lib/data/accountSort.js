@@ -23,7 +23,7 @@
  */
 
 import { fetchBrokerOrder } from '$lib/api';
-import { setAccountColorRank } from '$lib/account';
+import { setAccountColorRank, compareAccountsBy } from '$lib/account';
 
 /** @type {Record<string, number>} */
 let _orderMap = {};
@@ -45,13 +45,7 @@ export function getAccountOrderMap() {
  * @returns {string[]}
  */
 export function sortAccountsBy(accounts, orderMap) {
-  const map = orderMap || _orderMap;
-  return [...accounts].sort((a, b) => {
-    const oa = map[a] ?? 999;
-    const ob = map[b] ?? 999;
-    if (oa !== ob) return oa - ob;
-    return a.localeCompare(b);
-  });
+  return [...accounts].sort(compareAccountsBy(orderMap || _orderMap));
 }
 
 /**
@@ -115,4 +109,4 @@ export async function loadAccountOrder() {
 
 // isRealAcct lives in the pure `$lib/account.js` (Vitest-loadable); re-exported
 // here so callers that already import accountSort get it from one place.
-export { isRealAcct } from '$lib/account';
+export { isRealAcct, compareAccountsBy } from '$lib/account';

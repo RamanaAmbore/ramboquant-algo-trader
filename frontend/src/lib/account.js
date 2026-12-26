@@ -160,3 +160,21 @@ export function isMaskedAcct(a) {
 export function maskAccountIdsInText(text) {
   return String(text).replace(/\bZ[A-Z]\d{4,8}\b/g, (m) => `${m.slice(0, 2)}####`);
 }
+
+/**
+ * Canonical account comparator (#79 DRV-22): display_order ascending (unknown = 999), then account id.
+ * The ONE ordering used by `sortAccountsBy`, the Performance grids and the NAV card breakdown.
+ * Order depends only on the order map and the ids, never on per-account stale / health flags,
+ * so a grid cannot reorder when a stale flag flips.
+ * @param {Record<string, number>|null|undefined} orderMap
+ * @returns {(a: string, b: string) => number}
+ */
+export function compareAccountsBy(orderMap) {
+  const map = orderMap || {};
+  return (a, b) => {
+    const oa = map[a] ?? 999;
+    const ob = map[b] ?? 999;
+    if (oa !== ob) return oa - ob;
+    return String(a).localeCompare(String(b));
+  };
+}

@@ -42,3 +42,42 @@ describe('masked-account shape SSOT (#78)', () => {
     expect(simSrc).not.toContain('placeholder="ZG####"');
   });
 });
+
+import { compareAccountsBy } from '$lib/account.js';
+// @ts-ignore
+import sortSrc from '../../data/accountSort.js?raw';
+import { buildBreakdownRows } from '$lib/data/navCardBreakdown.js';
+// @ts-ignore
+import perfSrc from '../../PerformancePage.svelte?raw';
+// @ts-ignore
+import navCardSrc from '../../NavCard.svelte?raw';
+
+describe('one account comparator (#79)', () => {
+  const map = { ZJ6294: 20, ZG0790: 10, DH3747: 100 };
+  it('order map first (unknown = 999), then account id', () => {
+    expect(['DH6847', 'DH3747', 'ZJ6294', 'AB1', 'ZG0790'].sort(compareAccountsBy(map)))
+      .toEqual(['ZG0790', 'ZJ6294', 'DH3747', 'AB1', 'DH6847']);
+  });
+  it('sortAccountsBy is that comparator (no inline order logic left)', () => {
+    expect(sortSrc).toContain('.sort(compareAccountsBy(orderMap || _orderMap))');
+    expect(sortSrc).not.toMatch(/\?\? 999/);
+  });
+  it('is independent of any stale flag: only the id and the map decide', () => {
+    const cmp = compareAccountsBy(map);
+    expect(cmp('ZG0790', 'ZJ6294')).toBeLessThan(0);
+    expect(cmp('ZJ6294', 'ZG0790')).toBeGreaterThan(0);
+    expect(cmp('ZG0790', 'ZG0790')).toBe(0);
+  });
+  it('NAV card breakdown rows follow the canonical order when given the comparator, alpha otherwise', () => {
+    const a = { ZJ6294: 1, ZG0790: 2, DH3747: 3 };
+    const canon = buildBreakdownRows(a, {}, null, { compare: compareAccountsBy(map) }).rows.map((r) => r.account);
+    expect(canon).toEqual(['ZG0790', 'ZJ6294', 'DH3747']);
+    const alpha = buildBreakdownRows(a, {}, null).rows.map((r) => r.account);
+    expect(alpha).toEqual(['DH3747', 'ZG0790', 'ZJ6294']);
+  });
+  it('PerformancePage and NavCard use the shared comparator, no private order-map sort', () => {
+    expect(perfSrc).toContain('compareAccountsBy(_perfOrderMap)');
+    expect(perfSrc).not.toMatch(/_perfOrderMap\[a\?\.account\] \?\? 999/);
+    expect(navCardSrc).toContain('compareAccountsBy(');
+  });
+});

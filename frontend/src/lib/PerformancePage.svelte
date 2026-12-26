@@ -97,7 +97,7 @@
   import { currencyStore } from '$lib/data/currencyStore.svelte.js';
   import NavCard from '$lib/NavCard.svelte';
   import AlgoTabs from '$lib/AlgoTabs.svelte';
-  import { accountDisplayOrder, sortAccountsBy, loadAccountOrder } from '$lib/data/accountSort.js';
+  import { accountDisplayOrder, sortAccountsBy, loadAccountOrder, compareAccountsBy } from '$lib/data/accountSort.js';
   import { mkWeightPctCol, mkDeltaCol, mkThetaCol, mkNavBreakdownCols, _tcFlashClass, ltpHeatClasses, ltpHeatVs } from '$lib/data/pulseColumns.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { postSortGroups2Level } from '$lib/data/pulseGridSetup.js';
@@ -1473,11 +1473,8 @@
    *  (accountSort.js), never the server's alphabetical order. Stable: ties
    *  keep input order. */
   function _byAcctOrder(/** @type {any[]} */ rows) {
-    return rows.slice().sort((a, b) => {
-      const oa = _perfOrderMap[a?.account] ?? 999;
-      const ob = _perfOrderMap[b?.account] ?? 999;
-      return oa - ob;
-    });
+    const cmp = compareAccountsBy(_perfOrderMap);
+    return rows.slice().sort((a, b) => cmp(String(a?.account ?? ''), String(b?.account ?? '')));
   }
 
   function applyAccountFilter() {

@@ -76,7 +76,7 @@ export function uppercaseKeys(map) {
  *
  * @param {Record<string, number>|null|undefined} legA
  * @param {Record<string, number>|null|undefined} legB
- * @param {{ legAKey?: string, legBKey?: string, exclude?: string[] }} [opts]
+ * @param {{ legAKey?: string, legBKey?: string, exclude?: string[], compare?: (a: string, b: string) => number }} [opts]
  * @returns {{ rows: Array<Record<string, any>>, combinedSum: number }}
  */
 export function buildTwoLegAccountRows(legA, legB, opts = {}) {
@@ -102,7 +102,9 @@ export function buildTwoLegAccountRows(legA, legB, opts = {}) {
     rows.push({ account, [legAKey]: av, [legBKey]: bv, combined });
   }
 
-  rows.sort((x, y) => (x.account < y.account ? -1 : x.account > y.account ? 1 : 0));
+  // Canonical account order when the caller supplies the comparator (#79); plain alpha otherwise.
+  const cmp = opts.compare ?? ((x, y) => (x < y ? -1 : x > y ? 1 : 0));
+  rows.sort((x, y) => cmp(x.account, y.account));
   return { rows, combinedSum };
 }
 
@@ -116,7 +118,7 @@ export function buildTwoLegAccountRows(legA, legB, opts = {}) {
  * @param {Record<string, number>|null|undefined} legA
  * @param {Record<string, number>|null|undefined} legB
  * @param {number|null|undefined} cardTotal
- * @param {{ legAKey?: string, legBKey?: string, exclude?: string[], epsilon?: number }} [opts]
+ * @param {{ legAKey?: string, legBKey?: string, exclude?: string[], epsilon?: number, compare?: (a: string, b: string) => number }} [opts]
  * @returns {{ rows: Array<Record<string, any>>, total: number|null }}
  */
 export function buildBreakdownRows(legA, legB, cardTotal, opts = {}) {
