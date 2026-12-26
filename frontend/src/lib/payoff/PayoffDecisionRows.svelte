@@ -49,4 +49,5 @@
     white-space: nowrap;
   }
   .ps-v.ps-pos { color: var(--c-long); }
+  .ps-v.ps-neg { color: var(--c-short); }
 </style>

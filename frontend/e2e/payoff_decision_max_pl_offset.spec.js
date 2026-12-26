@@ -151,6 +151,21 @@ const parseMoney = (t) => {
 const OFFSET = 4000;
 
 test.describe('Payoff Max P&L follows the expiry offset (#53)', () => {
+  test('a negative Max P&L is red, the same --c-short token as every other negative P&L', async ({ page }) => {
+    const tokenColor = (name) => page.evaluate((n) => {
+      const el = document.createElement('span'); el.style.color = `var(${n})`; document.body.appendChild(el);
+      const c = getComputedStyle(el).color; el.remove(); return c;
+    }, name);
+    const overlay = await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL, realised: -20000 });
+    const row = overlay.locator('[data-testid="ps-row-maxpl"] .ps-v');
+    await expect(row).toHaveCount(1, { timeout: 15_000 });
+    expect(parseMoney(await row.textContent())).toBeGreaterThan(0);  // magnitude; the sign is shown by the text and colour
+    await expect(row).toContainText('−');
+    await expect(row).toHaveClass(/ps-neg/);
+    expect(await row.evaluate((el) => getComputedStyle(el).color)).toBe(await tokenColor('--c-short'));
+  });
+
+
   test('Max P&L row = backend expiry peak + realised offset (partly closed leg), Capture follows', async ({ page }) => {
     const overlay = await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL, realised: OFFSET });
     const row = overlay.locator('[data-testid="ps-row-maxpl"] .ps-v');
