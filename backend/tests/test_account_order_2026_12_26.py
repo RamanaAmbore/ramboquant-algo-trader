@@ -2,9 +2,8 @@
 import asyncio
 
 from backend.api.helpers.account_order import (
-    account_sort_key, load_account_order_map, sort_by_account_order,
+    account_sort_key, load_account_order_map, order_account_rows, sort_by_account_order,
 )
-from backend.api.routes.funds import _funds_order_rows
 from backend.api.routes.nav import _nav_build_account_rows
 from backend.api.schemas import FundsResponse, FundsRow
 
@@ -41,7 +40,7 @@ def test_funds_rows_ordered_total_last_without_mutating_input():
     rows = [FundsRow(account=a, cash=1.0, avail_margin=1.0, used_margin=1.0, collateral=0.0)
             for a in ("DH6847", "TOTAL", "ZG0790")]
     resp = FundsResponse(rows=rows, refreshed_at="x")
-    out = _funds_order_rows(resp, ORDER)
+    out = order_account_rows(resp, ORDER)
     assert [r.account for r in out.rows] == ["ZG0790", "DH6847", "TOTAL"]
     assert [r.account for r in resp.rows] == ["DH6847", "TOTAL", "ZG0790"]
     assert out.rows[0].util_pct == 50.0

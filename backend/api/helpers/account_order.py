@@ -43,3 +43,13 @@ async def load_account_order_map() -> dict[str, int]:
         return {str(r.account): int(r.display_order) for r in rows}
     except Exception:
         return {}
+
+
+def order_account_rows(resp: Any, order_map: Mapping[str, int] | None) -> Any:
+    """Copy of a rows-bearing response (funds) with per-account rows in display
+    order and TOTAL last; never mutates the (possibly cached) input."""
+    import msgspec
+    accts = [r for r in resp.rows if r.account != "TOTAL"]
+    totals = [r for r in resp.rows if r.account == "TOTAL"]
+    ordered = sort_by_account_order(accts, order_map, key=lambda r: r.account)
+    return msgspec.structs.replace(resp, rows=[*ordered, *totals])
