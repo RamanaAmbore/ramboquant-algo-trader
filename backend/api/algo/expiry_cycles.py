@@ -82,8 +82,10 @@ def chase_worst_case_minutes(tier: str) -> float:
 
 
 def fits_before_close(cycle: int, minutes_to_close: float) -> bool:
-    """The cycle's chase, started at once, would end before the close."""
-    return chase_worst_case_minutes(cycle_tier(cycle)) <= minutes_to_close
+    """The cycle's hold (cut to what is left), the release sweep and the chase
+    all end before the close (R6; rules in `expiry_cycle_rules`)."""
+    from backend.api.algo.expiry_cycle_rules import decide
+    return decide(cycle, minutes_to_close)[0] != "late"
 
 
 WINDOW_SLACK = timedelta(minutes=1)  # D1: the minutes-to-close value is whole minutes
@@ -144,16 +146,16 @@ def cycle_of_instant(when: datetime | None, close_utc: datetime) -> int | None:
 
 
 def cycle_release_policy(cycle: int, close_utc: datetime,
-                         now_utc: datetime | None = None) -> dict:
+                         now_utc: datetime | None = None, hold: float | None = None) -> dict:
     """Policy handed to `ExpiryEngine.close_positions` for this cycle. With
-    `now_utc`, a cycle 1 hold is cut so hold + chase end before cycle 2's
-    fresh scan: a leg staged late (missed fire) must not sit HELD through
-    cycle 2 and then get only the passive chase. On time the hold is whole."""
-    hold = cycle_hold_minutes(cycle)
-    if cycle == 1 and now_utc is not None:
-        room = ((close_utc - now_utc).total_seconds() / 60.0 - cycle_starts()[2]
-                - chase_worst_case_minutes(cycle_tier(1)))
-        hold = max(0.0, min(hold, room))
+    `now_utc` the hold is cut to what is left (`expiry_cycle_rules`): cycle 1
+    so hold + chase end before cycle 2's fresh scan, cycle 2 so the release is
+    no later than T-8. `hold` overrides it (the zero-hold cycle 2 re-stage)."""
+    if hold is None:
+        hold = cycle_hold_minutes(cycle)
+        if now_utc is not None:
+            from backend.api.algo.expiry_cycle_rules import effective_hold
+            hold = effective_hold(cycle, (close_utc - now_utc).total_seconds() / 60.0)
     return {"after_min": hold, "floor_tier": cycle_tier(cycle),
             "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc, slack=True)[0]}
 
@@ -204,13 +206,34 @@ def _leg_key(pos) -> tuple:
     return (pos.account, pos.tradingsymbol, side)
 
 
+_STAGE_LOCK = None  # one staging pass at a time: the 1-minute trigger and the agent action
+
+
+def _stage_lock():
+    global _STAGE_LOCK
+    import asyncio
+    if _STAGE_LOCK is None or getattr(_STAGE_LOCK, "_loop", None) not in (
+            None, asyncio.get_running_loop()):
+        _STAGE_LOCK = asyncio.Lock()
+    return _STAGE_LOCK
+
+
 async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_agent_rows,
                            minutes_resolvers=None, close_resolver=None) -> dict[str, int | None]:
-    """Stage this fire's legs under the cycle each exchange is in. Returns
-    {exchange: cycle or None} for what was run."""
+    """Stage this fire's legs under the cycle each exchange is in; returns
+    {exchange: cycle or None}. Idempotent from the order rows and serialised:
+    the 1-minute trigger and the agent action both call it."""
+    async with _stage_lock():
+        return await _run_close_cycles(agent, engine, to_close, shim, fetch_rows,
+                                       minutes_resolvers, close_resolver)
+
+
+async def _run_close_cycles(agent, engine, to_close, shim, fetch_rows, minutes_resolvers,
+                            close_resolver) -> dict[str, int | None]:
     if minutes_resolvers is None:
         from backend.api.algo.grammar_tokens.metric_is_expiry_preclose_alert_window import (
             _MINUTES_UNTIL_CLOSE_RESOLVERS as minutes_resolvers)
+    from backend.api.algo.expiry_cycle_rules import decide, restage_keys, zero_hold_fits
     from backend.api.algo.expiry_escalation import send_expiry_action_alert
     now = getattr(shim, "now", None) or datetime.now(timezone.utc)
     now_utc = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
@@ -222,10 +245,9 @@ async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_a
         cycle = current_cycle(mins)
         ran[exchange] = None
         if mins is None:
-            # The caller's own window gate already put this exchange inside the
-            # close window. With no minutes value, fail toward staging: cycle 1
-            # policy (passive tier), no cycle bookkeeping; the in-flight guard
-            # in close_positions still prevents a double order.
+            # The caller's window gate put this exchange inside the close window. No
+            # minutes value: fail toward staging under the cycle 1 policy (passive
+            # tier); the in-flight guard in close_positions prevents a double order.
             logger.warning(f"[EXPIRY-CYCLE] {exchange}: minutes to close unknown, "
                            f"staging under the cycle 1 policy")
             ran[exchange] = 1
@@ -235,7 +257,12 @@ async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_a
         if cycle is None:
             logger.info(f"[EXPIRY-CYCLE] {exchange}: no close cycle at {mins} min to close")
             continue
-        if not fits_before_close(cycle, mins):
+        verdict, _hold = decide(cycle, float(mins))
+        if verdict == "skip":
+            logger.info(f"[EXPIRY-CYCLE] {exchange}: cycle 1 skipped at {mins:.0f} min to close, "
+                        f"its chase would run into cycle 2 (which stages these legs)")
+            continue
+        if verdict == "late":
             body = (f"{exchange}: {len(legs)} expiry leg(s) still need closing but only "
                     f"{mins:.0f} min are left, less than the {cycle_tier(cycle)} chase needs. "
                     f"Nothing was staged. Close by hand now.")
@@ -252,13 +279,19 @@ async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_a
             logger.warning(f"[EXPIRY-CYCLE] {exchange}: cycle lookup failed, staging: {e}")
             rows, done = [], set()
         fresh = [p for p in legs if _leg_key(p) not in done]
+        retry = restage_keys(rows, cycle, close_utc) if zero_hold_fits(cycle, float(mins)) else set()
+        again = [p for p in legs if _leg_key(p) in done and _leg_key(p) in retry]
         logger.info(f"[EXPIRY-CYCLE] {exchange}: cycle {cycle} at {mins:.0f} min to close, "
-                    f"{len(fresh)} leg(s) to stage, {len(legs) - len(fresh)} already staged "
-                    f"this cycle (agent={getattr(agent, 'slug', '?')})")
+                    f"{len(fresh)} leg(s) to stage, {len(again)} to stage again (no fill), "
+                    f"{len(legs) - len(fresh) - len(again)} already staged this cycle "
+                    f"(agent={getattr(agent, 'slug', '?')})")
         ran[exchange] = cycle
         if fresh:
             from backend.api.algo.expiry_stale_hold import supersede_stale_rows
             await supersede_stale_rows(rows, fresh, cycle, close_utc)  # D5
             await engine.close_positions(
                 fresh, release_policy=cycle_release_policy(cycle, close_utc, now_utc))
+        if again:  # R6: zero hold, straight into the chase on the next sweep
+            await engine.close_positions(
+                again, release_policy=cycle_release_policy(cycle, close_utc, now_utc, hold=0.0))
     return ran

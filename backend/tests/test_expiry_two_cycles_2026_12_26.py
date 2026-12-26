@@ -102,7 +102,7 @@ async def test_refires_inside_a_cycle_are_no_ops_for_a_staged_leg(exchange, h, m
         assert (await _fire(exchange, close, mins, staged_c1))[1].await_count == 0
     cycle, call = await _fire(exchange, close, 25, staged_c1)                     # cycle 2 re-stages
     assert cycle == 2 and call.await_count == 1
-    staged_c2 = staged_c1 + [_row(close - timedelta(minutes=25), i=2)]
+    staged_c2 = staged_c1 + [_row(close - timedelta(minutes=25), status="OPEN", i=2)]  # R6: being worked
     assert (await _fire(exchange, close, 10, staged_c2))[1].await_count == 0      # T-10
 
 
@@ -111,8 +111,8 @@ async def test_missed_fire_is_made_up_inside_the_same_cycle():
     close = _close(23, 55)
     cycle, call = await _fire("MCX", close, 55)          # T-70 fire never happened
     assert cycle == 1 and call.await_count == 1
-    # staged 15 min late: the hold is cut so hold + MED chase end by cycle 2's scan (T-25)
-    assert call.call_args.kwargs["release_policy"]["after_min"] == pytest.approx(55 - 25 - 400 / 60)
+    # staged 15 min late: the hold is cut so hold + sweep + MED chase end by cycle 2's scan (T-25)
+    assert call.call_args.kwargs["release_policy"]["after_min"] == pytest.approx(55 - 25 - 400 / 60 - 1)
     late_c1 = [_row(close - timedelta(minutes=28), status="OPEN")]
     assert (await _fire("MCX", close, 25, late_c1))[1].await_count == 1   # guard in close_positions skips OPEN
     cycle, call = await _fire("MCX", close, 10, late_c1)                  # still gets its high cycle
@@ -120,10 +120,10 @@ async def test_missed_fire_is_made_up_inside_the_same_cycle():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("mins,expect", [(70, 30.0), (60, 60 - 25 - 400 / 60), (30, 0.0)])
+@pytest.mark.parametrize("mins,expect", [(70, 30.0), (60, 60 - 25 - 400 / 60 - 1), (33, 0.33333)])
 async def test_late_cycle_1_hold_never_runs_into_cycle_2(mins, expect):
-    _c, call = await _fire("MCX", _close(23, 55), mins)
-    assert call.call_args.kwargs["release_policy"]["after_min"] == pytest.approx(expect)
+    _c, call = await _fire("MCX", _close(23, 55), mins)   # R6: the cut includes 1 min of sweep latency
+    assert call.call_args.kwargs["release_policy"]["after_min"] == pytest.approx(expect, abs=1e-3)
 
 
 def test_schedule_fits_and_bad_settings_are_named():
@@ -165,7 +165,8 @@ async def test_cycle_does_not_start_when_its_chase_cannot_finish():
         assert cycle is None and call.await_count == 0
         await _fire("MCX", close, 1)
     assert len(out) == 1 and "too late" in out[0]["title"]
-    assert (await _fire("MCX", close, 2))[0] == 2
+    assert (await _fire("MCX", close, 2))[0] is None       # R6: sweep latency + chase need 2.67 min
+    assert (await _fire("MCX", close, 3))[0] == 2
     assert (await _fire("MCX", close, 71))[0] is None      # before the window: nothing
 
 
