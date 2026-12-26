@@ -66,6 +66,7 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname, join } from 'path';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockClosePlanFromRows } from './fixtures/closePlanMock.js';
 
 test.setTimeout(60_000);
 // Same rationale as derivatives_legs_scrollbar_overlap_regression.spec.js —
@@ -104,6 +105,7 @@ function _ceRow(sym, qty, strike, account) {
 }
 
 async function _mockCommonEndpoints(page, rows, instruments) {
+  await mockClosePlanFromRows(page, rows);
   await page.route('**/api/positions**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(_positionsBody(rows)) });
   });
