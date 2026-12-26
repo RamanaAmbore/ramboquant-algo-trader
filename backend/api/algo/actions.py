@@ -405,10 +405,10 @@ async def _al_dispatch_halt_action(agent, action_type: str, params: dict, contex
     """
     halt_flag  = bool(context.get("halt_live_trading"))
     trade_mode = getattr(agent, "trade_mode", "paper")
-    logger.info(
-        f"[HALT] Agent [{agent.slug}]: action '{action_type}' not executed "
-        f"— halt_live_trading={halt_flag} trade_mode={trade_mode}"
-    )
+    logger.info(f"[HALT] Agent [{agent.slug}]: action '{action_type}' not executed "
+                f"— halt_live_trading={halt_flag} trade_mode={trade_mode}")
+    from backend.api.algo.expiry_readiness import alert_if_expiry_blocked  # #116
+    alert_if_expiry_blocked(agent, action_type, context)
     from backend.api.algo.events import log_event
     detail = {
         **params,

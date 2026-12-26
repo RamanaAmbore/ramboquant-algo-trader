@@ -1,0 +1,176 @@
+"""#116 (G6): a blocked expiry close alerts; a morning readiness check runs
+at an offset from the resolved MCX open."""
+from datetime import datetime, time
+from types import SimpleNamespace
+from unittest.mock import patch
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from backend.api.algo import expiry_escalation
+from backend.api.algo import expiry_readiness as er
+
+IST = ZoneInfo("Asia/Kolkata")
+NOW = datetime(2026, 12, 31, 22, 56, tzinfo=IST)
+AGENT = SimpleNamespace(id=9, slug=er.CLOSE_AGENT_SLUG, name="MCX close", trade_mode="live", kind="cycle")
+OK = {er.ALERT_AGENT_SLUG: ("active", "paper"), er.CLOSE_AGENT_SLUG: ("cooldown", "live")}
+
+
+@pytest.fixture(autouse=True)
+def _fresh():
+    expiry_escalation.reset_episodes()
+    er.reset_readiness()
+    yield
+    expiry_escalation.reset_episodes()
+    er.reset_readiness()
+
+
+@pytest.fixture
+def records():
+    out = []
+    with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as lg:
+        lg.critical.side_effect = lambda msg, extra=None: out.append(extra)
+        yield out
+
+
+# ---- blocked close ----------------------------------------------------------
+
+def test_halt_blocking_an_expiry_close_alerts_once(records):
+    ctx = {"halt_live_trading": True, "now": NOW}
+    assert er.alert_if_expiry_blocked(AGENT, "expiry_auto_close", ctx) is True
+    assert er.alert_if_expiry_blocked(AGENT, "expiry_auto_close", ctx) is False
+    assert len(records) == 1 and "HALT is on" in records[0]["body"]
+    assert records[0]["action_required"] is True and records[0]["agent_id"] == 9
+
+
+def test_non_live_agent_mode_alerts_with_its_own_reason(records):
+    paper = SimpleNamespace(id=9, slug=er.CLOSE_AGENT_SLUG, name="x", trade_mode="paper")
+    assert er.alert_if_expiry_blocked(paper, "expiry_auto_close", {"now": NOW}) is True
+    assert "trade mode is 'paper'" in records[0]["body"]
+
+
+def test_other_actions_and_test_fire_stay_quiet(records):
+    assert er.alert_if_expiry_blocked(AGENT, "close_position", {"halt_live_trading": True}) is False
+    assert er.alert_if_expiry_blocked(
+        AGENT, "expiry_auto_close", {"halt_live_trading": True, "force_paper": True}) is False
+    assert records == []
+
+
+@pytest.mark.asyncio
+async def test_halt_dispatch_branch_calls_the_alert(records):
+    from backend.api.algo import actions
+
+    async def _noop(*a, **k):
+        return None
+    with patch("backend.api.algo.events.log_event", _noop):
+        await actions._al_dispatch_halt_action(
+            AGENT, "expiry_auto_close", {"exchange": "MCX"}, {"halt_live_trading": True, "now": NOW})
+        await actions._al_dispatch_halt_action(
+            AGENT, "place_order", {}, {"halt_live_trading": True, "now": NOW})
+    assert len(records) == 1 and records[0]["title"] == "Expiry close blocked"
+
+
+@pytest.mark.asyncio
+async def test_release_refused_by_halt_alerts_for_an_expiry_hold_only(records):
+    def _row(category):
+        return SimpleNamespace(hold_json='{"category": "%s"}' % category, account="ZG0790",
+                               transaction_type="SELL", quantity=2, symbol="GOLD26DEC130000CE")
+
+    async def _exp(_id):
+        return _row("expiry_close")
+
+    async def _other(_id):
+        return _row("agent_close")
+    assert await er.alert_if_expiry_release_halted(5, load_row=_other) is False
+    assert await er.alert_if_expiry_release_halted(5, load_row=_exp) is True
+    assert await er.alert_if_expiry_release_halted(5, load_row=_exp) is False
+    assert len(records) == 1 and "ZG0790" not in records[0]["body"]
+    assert "#5" in records[0]["body"]
+
+
+def test_release_gate_source_calls_the_halt_alert():
+    import inspect
+    from backend.api.algo import order_release
+    assert "alert_if_expiry_release_halted(order_id)" in inspect.getsource(order_release)
+
+
+# ---- readiness ----------------------------------------------------------------
+
+def test_readiness_problems_pure():
+    assert er.readiness_problems(OK, False, False) == []
+    bad = {er.ALERT_AGENT_SLUG: ("inactive", "paper"), er.CLOSE_AGENT_SLUG: ("active", "paper")}
+    p = er.readiness_problems(bad, True, True)
+    assert len(p) == 4
+    assert any("inactive" in x for x in p) and any("not 'live'" in x for x in p)
+    assert any("HALT" in x for x in p) and any("simulator" in x for x in p)
+    assert er.readiness_problems({}, False, False) == [
+        f"agent {er.ALERT_AGENT_SLUG} is missing", f"agent {er.CLOSE_AGENT_SLUG} is missing"]
+
+
+@pytest.mark.parametrize("open_t", [time(9, 0), time(10, 0), time(17, 0)])
+def test_window_is_an_offset_from_the_open(open_t):
+    def at(mins):
+        base = datetime(2026, 12, 31, open_t.hour, open_t.minute, tzinfo=IST)
+        return base.replace(minute=0) + __import__("datetime").timedelta(minutes=open_t.minute + mins)
+    assert er.in_readiness_window(at(4), open_t) is False
+    assert er.in_readiness_window(at(5), open_t) is True
+    assert er.in_readiness_window(at(34), open_t) is True
+    assert er.in_readiness_window(at(35), open_t) is False
+
+
+async def _run(now, *, legs=(1,), state=(OK, False, False), prod=True, open_t=time(9, 0)):
+    async def _legs(day):
+        return list(legs)
+
+    async def _state():
+        return state
+    return await er.expiry_readiness_check_once(
+        now, is_prod=lambda: prod, open_time=lambda d: open_t, fetch_legs=_legs, fetch_state=_state)
+
+
+@pytest.mark.asyncio
+async def test_readiness_alerts_once_when_not_ready(records):
+    now = datetime(2026, 12, 31, 9, 6, tzinfo=IST)
+    problems = await _run(now, state=(OK, True, False))
+    assert problems == ["HALT is on (execution.halt_live_trading)"]
+    assert await _run(now, state=(OK, True, False)) is None       # done for today
+    assert len(records) == 1 and "not ready" in records[0]["title"]
+
+
+@pytest.mark.asyncio
+async def test_readiness_quiet_when_ready_or_not_applicable(records):
+    now = datetime(2026, 12, 31, 9, 6, tzinfo=IST)
+    assert await _run(now) == []
+    er.reset_readiness()
+    assert await _run(now, legs=()) is None                        # no leg expiring today
+    er.reset_readiness()
+    assert await _run(now, prod=False, state=(OK, True, True)) is None
+    assert await _run(datetime(2026, 12, 31, 8, 59, tzinfo=IST), state=(OK, True, True)) is None
+    assert records == []
+
+
+@pytest.mark.asyncio
+async def test_readiness_moves_with_the_open(records):
+    now = datetime(2026, 12, 31, 9, 6, tzinfo=IST)
+    assert await _run(now, open_t=time(17, 0), state=(OK, True, False)) is None
+    assert await _run(datetime(2026, 12, 31, 17, 6, tzinfo=IST), open_t=time(17, 0),
+                      state=(OK, True, False)) is not None
+    assert len(records) == 1
+
+
+@pytest.mark.asyncio
+async def test_failed_position_fetch_is_retried_next_pass():
+    async def _boom(day):
+        raise RuntimeError("broker down")
+    now = datetime(2026, 12, 31, 9, 6, tzinfo=IST)
+    with pytest.raises(RuntimeError):
+        await er.expiry_readiness_check_once(now, is_prod=lambda: True, open_time=lambda d: time(9, 0),
+                                             fetch_legs=_boom)
+    assert await _run(now, state=(OK, True, False)) is not None
+
+
+def test_watch_loop_runs_the_readiness_check_and_open_is_resolved():
+    import inspect
+    from backend.api.background_tasks import expiry_watch
+    assert "expiry_readiness_check_once" in inspect.getsource(expiry_watch.expiry_watch_once)
+    assert "_widest_market_window" in inspect.getsource(er._mcx_open_time)
