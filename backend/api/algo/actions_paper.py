@@ -6,7 +6,6 @@ Extracted from actions.py. Imports `_basket_margin_validate` and
 cycle).
 """
 
-from backend.shared.exchanges import exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import (
     _basket_margin_validate,
@@ -230,7 +229,7 @@ async def _paper_chase_close(
             "side":     side,
             "qty":      abs(qty_held),
             "price":    price,
-            "exchange": exch_or_default(p.get("exchange")),
+            "exchange": str(p.get("exchange") or "NFO"),
         }, context)
 
 
@@ -315,7 +314,7 @@ async def _paper_place_or_close(
         "side":     side,
         "qty":      qty,
         "price":    price,
-        "exchange": exch_or_default(params.get("exchange")),
+        "exchange": str(params.get("exchange") or "NFO"),
     }, context)
 
 
