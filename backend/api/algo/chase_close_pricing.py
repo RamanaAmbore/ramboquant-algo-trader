@@ -20,7 +20,10 @@ carries one:
   - one-sided book, every attempt: priced off the side that exists and walked
     toward the empty side (SELL below the ask, BUY above the bid), never more
     than `one_sided_max_pct` away in total.
-  - empty book: no price (the loop waits one interval, as before).
+  - empty book: no price (the loop waits one interval, as before), unless the
+    depth carries the option's intrinsic value (R7, `chase_intrinsic_bound`):
+    then every price is held inside the intrinsic bound and a book missing a
+    side is anchored on intrinsic.
 
 `close_price_for_attempt` is pure; `price_for_attempt` is the thin wrapper
 the chase loop calls.
@@ -131,6 +134,7 @@ def price_for_attempt(depth: dict, transaction_type: str, attempt: int, cfg, sym
             side=transaction_type, best_bid=bid, best_ask=ask,
             tick=_c._tick_size_sync(cfg.exchange, symbol), attempt=attempt,
             max_attempts=cfg.max_attempts, band=depth.get(BAND_KEY), **_params())
+        px = _intrinsic_bounded(px, legacy, depth, transaction_type, bid, ask, attempt, cfg, symbol)
     except Exception as e:  # pricing must never abort a live close
         _c.logger.warning(f"[CHASE] {symbol}: deadline-close pricing failed, legacy price used: {e}")
         return legacy
@@ -142,6 +146,30 @@ def price_for_attempt(depth: dict, transaction_type: str, attempt: int, cfg, sym
     return px
 
 
+def _intrinsic_bounded(px, legacy, depth, side, bid, ask, attempt, cfg, symbol):
+    """R7: hold the price inside the intrinsic bound when the depth carries
+    the option's intrinsic value; alert when the leg has no price at all."""
+    from backend.api.algo.chase_intrinsic_bound import (
+        INTRINSIC_KEY, alert_unpriced, bound_price, slack_params)
+    carried = depth.get(INTRINSIC_KEY)
+    base = px if px is not None else (legacy if legacy and legacy > 0 else None)
+    if not carried:
+        if base is None:
+            alert_unpriced(symbol)
+        return px
+    slack, min_slack = slack_params()
+    bounded = bound_price(base, side=side, best_bid=bid, best_ask=ask, intrinsic=carried[0],
+                          underlying=carried[1], tick=_c._tick_size_sync(cfg.exchange, symbol),
+                          attempt=attempt, max_attempts=cfg.max_attempts,
+                          slack_pct=slack, min_slack_pct=min_slack)
+    bounded = _clamp_band(bounded, _c._tick_size_sync(cfg.exchange, symbol) or 0.05,
+                          depth.get(BAND_KEY))
+    if base is None or bounded != base:
+        _c.logger.info(f"[CHASE] {symbol} attempt {attempt}: intrinsic bound {side} {bounded} "
+                       f"(was {base}, intrinsic {carried[0]:.2f}, underlying {carried[1]})")
+    return bounded
+
+
 def skips_tick_progression(cfg, attempt: int, depth: dict) -> bool:
     """The 1-tick progression guard clamps back to the touch, which would undo
     a through-the-touch or one-sided close price; skip it where this module priced."""
@@ -149,5 +177,6 @@ def skips_tick_progression(cfg, attempt: int, depth: dict) -> bool:
         return False
     bid, ask = _c._ch_extract_best_bid_ask(depth)
     if not (bid > 0 and ask > 0):
-        return bid > 0 or ask > 0
+        from backend.api.algo.chase_intrinsic_bound import INTRINSIC_KEY
+        return bid > 0 or ask > 0 or bool(depth.get(INTRINSIC_KEY))  # R7: priced off intrinsic
     return attempt > cfg.max_attempts - _params().get("final_attempts", _FINAL_ATTEMPTS)
