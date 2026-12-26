@@ -814,7 +814,7 @@ class ExpiryEngine:
         """Fetch all option positions across all accounts with instrument metadata."""
         import pandas as pd
 
-        raw_dfs = broker_apis.fetch_positions()
+        raw_dfs = self._position_frames = broker_apis.fetch_positions()  # R9: flags read later
         all_positions = []
 
         for df in raw_dfs:

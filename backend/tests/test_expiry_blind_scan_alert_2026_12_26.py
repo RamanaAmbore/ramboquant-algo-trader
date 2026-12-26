@@ -91,7 +91,7 @@ def test_instruments_loaded_but_scan_found_none_is_still_blind(records):
 
 
 def test_scan_that_found_the_leg_is_not_blind(records):
-    pos = SimpleNamespace(exchange="MCX", tradingsymbol=SYM)
+    pos = SimpleNamespace(exchange="MCX", tradingsymbol=SYM, account="ZG0790")  # R9: per leg
     assert expiry_scan_guard.report_blind_scan(
         None, _engine([pos], {"MCX": [1]}), _shim([_row()]), {"MCX"}, source="t") is None
     assert records == []
@@ -111,7 +111,7 @@ def test_no_open_gate_leg_expiring_today_means_no_alert(records, rows):
 
 
 def test_only_the_blind_exchange_is_reported(records):
-    nfo = SimpleNamespace(exchange="NFO", tradingsymbol="NIFTY")
+    nfo = SimpleNamespace(exchange="NFO", tradingsymbol="NIFTY26DEC25000CE", account="ZG0790")
     with patch("backend.api.algo.grammar._real_expiry_date_for_symbol", return_value=TODAY):
         f = expiry_scan_guard.blind_scan_findings(
             _engine([nfo], {"NFO": [1]}),
