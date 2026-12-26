@@ -5,7 +5,7 @@ Verifies that _perf_subscribe_book_symbols() subscribes:
   - The front-month MCX future when MCX options positions (CE/PE) are present
     (e.g. CRUDEOIL25AUGCE → CRUDEOIL25AUGFUT on MCX).
   - The underlying equity/index on NSE when NFO/BFO options are present
-    (e.g. NIFTY24500CE → NIFTY on NSE, RELIANCE24AUG3000CE → RELIANCE on NSE).
+    (e.g. NIFTY26DEC24500CE → NIFTY on NSE, RELIANCE24AUG3000CE → RELIANCE on NSE).
 
 In both cases the goal is: liveSpot for the derivatives payoff chart runs from
 the real-time tick stream instead of the 30s batchQuote cadence.
@@ -125,9 +125,9 @@ async def test_nse_option_does_not_trigger_mcx_future():
 
 @pytest.mark.asyncio
 async def test_nfo_option_triggers_nse_underlying_subscription():
-    """NIFTY24500CE (NFO) must cause ('NIFTY', 'NSE') to be subscribed."""
+    """NIFTY26DEC24500CE (NFO) must cause ('NIFTY', 'NSE') to be subscribed."""
     ticker = await _run_subscribe(
-        book_pairs_override=[("NIFTY24500CE", "NFO")],
+        book_pairs_override=[("NIFTY26DEC24500CE", "NFO")],
         active_futures_return=[],  # MCX path returns nothing (irrelevant here)
     )
 
@@ -140,9 +140,9 @@ async def test_nfo_option_triggers_nse_underlying_subscription():
         for _tok, sym in call.args[0]
     }
     # underlying_ltp_key("NIFTY") returns "NSE:NIFTY 50" so "NIFTY 50" is the subscribed sym
-    nifty_spots = {s for s in all_subscribed_syms if "NIFTY" in s and s != "NIFTY24500CE"}
+    nifty_spots = {s for s in all_subscribed_syms if "NIFTY" in s and s != "NIFTY26DEC24500CE"}
     assert len(nifty_spots) > 0, (
-        f"A NIFTY spot (e.g. 'NIFTY 50') must be subscribed when NIFTY24500CE (NFO) is held; "
+        f"A NIFTY spot (e.g. 'NIFTY 50') must be subscribed when NIFTY26DEC24500CE (NFO) is held; "
         f"subscribed: {all_subscribed_syms}"
     )
 
@@ -174,7 +174,7 @@ async def test_nfo_underlying_not_duplicated_if_already_in_book():
     appended a second time (dedup via already_subscribed set)."""
     ticker = await _run_subscribe(
         book_pairs_override=[
-            ("NIFTY24500CE", "NFO"),
+            ("NIFTY26DEC24500CE", "NFO"),
             ("NIFTY", "NSE"),  # already held directly
         ],
         active_futures_return=[],
