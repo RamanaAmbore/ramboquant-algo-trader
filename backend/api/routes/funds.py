@@ -501,10 +501,7 @@ class FundsController(Controller):
                     fallback_to_snapshot_on_broker_error=True,
                     route_key="funds",
                 )
-            # Horizontal scoping (slice 5) — trader sees only their
-            # assigned_accounts. Firm-wide roles untouched. TOTAL row
-            # is always preserved so the page-level rollup remains
-            # meaningful even after a scoped filter.
+            # Horizontal scoping (slice 5): a trader sees only their accounts; TOTAL is kept.
             role = normalise_role(resolve_role_from_connection(request))
             if role == "trader":
                 allowed, _ = await user_scope_for_connection(request)
