@@ -1193,6 +1193,7 @@ def _edb_mcx_expiring_accounts(
     matching `_opt_from_row`'s own contract.
     """
     from backend.api.algo.expiry import _opt_from_row
+    from backend.api.algo.grammar import _real_expiry_date_for_symbol
 
     out: "dict[str, list[str]]" = {}
     for account, symbol, qty in rows:
@@ -1205,7 +1206,9 @@ def _edb_mcx_expiring_accounts(
             "account": account,
             "product": "NRML",
         })
-        if opt is None or opt.expiry != target_date:
+        # #115: real listed expiry first; the parser's date is a guess
+        # (GOLD Dec 2026: real 31 Dec, guess 25 Dec) kept for a cache miss.
+        if opt is None or (_real_expiry_date_for_symbol(symbol) or opt.expiry) != target_date:
             continue
         out.setdefault(account, []).append(symbol)
     return out
