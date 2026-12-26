@@ -32,4 +32,6 @@ An issue's history alone must answer what happened, why, who, and where it is li
 Other labels: priority `priority:p0` (money path or blocks the operator), `p1`, `p2`; intake `needs-triage`, `needs-info`, `blocked`, `needs-operator-decision`; release `deployed:dev`, `deployed:prod`; origin `source:contributor`, `source:audit`, `source:hygiene`; process-only `process`, `claude`.
 
 ## Calls taken on the admin's behalf
+Standing rule: a question to the admin that stays unanswered is not a reason to wait. The call is taken, implemented and documented as below. It never overrides a blocked action (a prod push needs the admin's "deploy", server and secret edits stay manual).
+
 When a decision is delegated and an issue is decided without the admin, the issue gets a comment titled "Assumptions behind the call taken on the admin's behalf" that lists each assumption, what was not verified, and what would change the call. It carries the labels `decision-by-claude` and `needs-admin-review`, even if the issue is closed. The admin reviews them later with `gh issue list --state all --label needs-admin-review` and removes `needs-admin-review` once reviewed (and amends the call if needed).
