@@ -605,7 +605,7 @@
     "scripts/capture_metrics.py": 893,
     "scripts/check_stale_snapshots.py": 354,
     "scripts/dhan_pnl_sync.py": 1265,
-    "scripts/kite_console_pnl_sync.py": 4546,
+    "scripts/kite_console_pnl_sync.py": 4547,
     "scripts/perf_baseline.py": 608,
     "tools/perf_regression.py": 303
   }
