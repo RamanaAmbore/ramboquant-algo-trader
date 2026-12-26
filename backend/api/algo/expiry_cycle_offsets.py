@@ -56,33 +56,58 @@ def close_lead_minutes() -> float:
     return offset_minutes("expiry.auto_close_before_close_min")
 
 
-def special_session_close_utc(exchange: str, day):
-    """Close of a special session row for `exchange` on `day` in
-    `exchange_schedule` (a date override wins over the regular session), as
-    a UTC instant; None when that date has no open override row."""
-    from datetime import datetime, timezone
-    from zoneinfo import ZoneInfo
+def _special_session_rows(exchange: str, day) -> list:
+    """Open `exchange_schedule` override rows of `exchange` for `day`: the ONE
+    special-session source of the expiry close (#98, #110 R12)."""
     try:
         from backend.api.helpers import exchange_clock
         gate = exchange_clock._exchange_to_gate(exchange)
         rows = exchange_clock._effective_gate_rows_for_date(gate, day) if gate else []
-        closes = [r.close_time for r in rows
-                  if r.date == day and r.is_open and r.close_time is not None]
+        return [r for r in rows if r.date == day and r.is_open]
     except Exception:
-        return None
-    if not closes:
-        return None
-    return datetime.combine(day, max(closes),
-                            tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc)
+        return []
 
 
-def resolved_close_utc(exchange: str, day):
-    """Session close of `exchange` on `day` as a UTC instant: a special
-    session row for that date wins, otherwise the DST-aware regular close
-    (MCX 23:55 in the US winter, 23:30 in US DST; NFO its schedule close).
-    `expiry._resolve_exchange_close_utc` is the one implementation."""
+def _ist_instant(day, t):
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    return datetime.combine(day, t, tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc)
+
+
+def special_session_close_utc(exchange: str, day):
+    """Close of a special session row for `exchange` on `day` in
+    `exchange_schedule` (a date override wins over the regular session), as
+    a UTC instant; None when that date has no open override row."""
+    closes = [r.close_time for r in _special_session_rows(exchange, day)
+              if r.close_time is not None]
+    return _ist_instant(day, max(closes)) if closes else None
+
+
+def resolved_close_utc(exchange: str, day, regular=None):
+    """THE session close of `exchange` on `day` as a UTC instant, read by the
+    hold deadline, the cycle trigger, the dead-man check, the terminal check
+    and the rejection-hold deadline (R12): a special session row for that
+    date wins, otherwise the DST-aware regular close (MCX 23:55 in the US
+    winter, 23:30 in US DST; NFO its schedule close). `regular` is a caller's
+    own already-resolved regular close (the engine's per-pass value)."""
+    special = special_session_close_utc(exchange, day)
+    if special is not None:
+        return special
+    if regular is not None:
+        return regular()
     from backend.api.algo.expiry import _resolve_exchange_close_utc
     return _resolve_exchange_close_utc(exchange, day)
+
+
+def resolved_open_time(exchange: str, day):
+    """Session open of `exchange` on `day` (IST time of day) for checks that
+    count from the open (readiness): a special session row wins, otherwise
+    the widest regular market window's open."""
+    opens = [r.open_time for r in _special_session_rows(exchange, day) if r.open_time is not None]
+    if opens:
+        return min(opens)
+    from backend.shared.helpers.date_time_utils import _widest_market_window
+    return _widest_market_window(day)[0]
 
 
 def close_hm(exchange: str, day) -> tuple:

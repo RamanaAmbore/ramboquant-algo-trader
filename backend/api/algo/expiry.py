@@ -296,7 +296,7 @@ def _exp_opt_same_contract(A: "OptionPosition", B: "OptionPosition") -> bool:
     return A.instrument_type == B.instrument_type and A.strike == B.strike
 
 from backend.api.algo.expiry_net_priority import net_priority  # noqa: E402
-from backend.api.algo.expiry_cycle_offsets import special_session_close_utc  # noqa: E402
+from backend.api.algo.expiry_cycle_offsets import resolved_close_utc, special_session_close_utc  # noqa: E402
 from backend.api.algo.expiry_itm_buffer import (  # noqa: E402
     CLOSE_MONEYNESS, UNCERTAIN_MONEYNESS, buffer_pct_for, classify_diff_pct)
 
@@ -1469,9 +1469,9 @@ class ExpiryEngine:
                     price_policy = "CHASE_MED"
                     if release_policy is not None:
                         held_at = datetime.now(timezone.utc)
-                        close_time = special_session_close_utc(pos.exchange, today) or \
-                            self._close_time_utc_for_exchange(
-                                pos.exchange, equity_close_utc, mcx_close_utc)  # #125
+                        close_time = resolved_close_utc(  # R12: the one close helper
+                            pos.exchange, today, regular=lambda p=pos: self._close_time_utc_for_exchange(
+                                p.exchange, equity_close_utc, mcx_close_utc))
                         auto_release_at = _resolve_hold_auto_release_at(
                             release_policy, held_at, close_time, held_at,
                             default_chase_tier="high",
