@@ -898,6 +898,8 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
             p_rows = _positions_rows(account, target_date, raw["positions"] or [], now_ist, settled=settled, market_open=market_open)
             t_rows = _trades_rows(account,    target_date, raw["trades"])
             f_rows = _funds_rows(account,     target_date, raw["funds"])
+            from backend.api.algo.daily_snapshot_alerts import alert_zero_row_snapshot
+            await alert_zero_row_snapshot(account, target_date, raw, p_rows, market_open)
 
             if _snap_all_filtered(account, target_date, raw, h_rows, p_rows):
                 processed.append(account)
