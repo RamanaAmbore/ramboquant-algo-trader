@@ -135,7 +135,9 @@ async def retire_old_agents(session) -> list[str]:
     Returns the slugs changed. Rows, edits and history are kept."""
     from sqlalchemy import select
     from backend.api.models import Agent
+    await session.flush()                      # a single agent inserted in this pass counts
     rows = (await session.execute(select(Agent))).scalars().all()
+    register([_view(a) for a in rows if is_close_agent(_view(a))])   # boot validation
     if not any((a.status or "").lower() != "inactive" and cc.has_cycle_action(a.actions)
                for a in rows):
         return []

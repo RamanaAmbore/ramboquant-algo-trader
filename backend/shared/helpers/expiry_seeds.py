@@ -34,6 +34,21 @@ def sync_followed_default(row, new_default: str) -> bool:
     return True
 
 
+# #127: the close-cycle timing now lives in the expiry close agent's own
+# `expiry_close_cycle` params. These keys stay seeded for ONE release so a
+# stored value is not pruned and is still read when no single agent is active
+# (rollback to the four old agents). Remove them in the release after.
+RETIRED_CYCLE_KEYS: frozenset = frozenset({
+    "expiry.preclose_alert_before_close_min",
+    "expiry.auto_close_before_close_min",
+    "expiry.cycle2_place_before_close_min",
+    "expiry.cycle2_hold_minutes",
+    "expiry.cycle1_chase_tier",
+    "expiry.cycle2_chase_tier",
+})
+RETIRED_NOTE = ("RETIRED (#127): superseded by the expiry close agent's expiry_close_cycle "
+                "params; read only when that agent is not active. ")
+
 _MIN = "min"
 
 EXPIRY_SEEDS: list[tuple] = [
@@ -131,3 +146,6 @@ EXPIRY_SEEDS: list[tuple] = [
      "How long after its start the readiness check may still run.",
      _MIN, {"min": 5, "max": 240, "step": 5}),
 ]
+
+EXPIRY_SEEDS = [(row[0], row[1], row[2], row[3], RETIRED_NOTE + row[4], *row[5:])
+                if row[1] in RETIRED_CYCLE_KEYS else row for row in EXPIRY_SEEDS]
