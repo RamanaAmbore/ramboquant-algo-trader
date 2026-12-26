@@ -270,3 +270,28 @@ describe('fundsRowUtilPct', () => {
     expect(fundsRowUtilPct(undefined)).toBe(0);
   });
 });
+
+import { fundsRowUtilPctOrNull } from '$lib/data/fundsAggregate.js';
+// @ts-ignore
+import perfPageSrc from '../../PerformancePage.svelte?raw';
+
+describe('Util % single formula (#76)', () => {
+  it('matches the old PerformancePage inline getter on every shape', () => {
+    const old = (/** @type {any} */ d) => { const u = Number(d?.used_margin) || 0, a = Number(d?.avail_margin) || 0, t = u + a; return t > 0 ? (u / t) * 100 : null; };
+    for (const d of /** @type {any[]} */ ([{ used_margin: 25, avail_margin: 75 }, { used_margin: 0, avail_margin: 0 }, { used_margin: null, avail_margin: 10 },
+      { used_margin: 10, avail_margin: undefined }, {}, null, { used_margin: -5, avail_margin: 3 }, { used_margin: '12', avail_margin: '88' }])) {
+      expect(fundsRowUtilPctOrNull(d)).toBe(old(d));
+    }
+  });
+  it('shares fundsRowUtilPct for positive capacity; null (not 0) when capacity is empty', () => {
+    const d = { used_margin: 40, avail_margin: 60 };
+    expect(fundsRowUtilPctOrNull(d)).toBe(fundsRowUtilPct(d));
+    expect(fundsRowUtilPctOrNull(d)).toBe(40);
+    expect(fundsRowUtilPctOrNull({ used_margin: 0, avail_margin: 0 })).toBeNull();
+    expect(fundsRowUtilPct({ used_margin: 0, avail_margin: 0 })).toBe(0);
+  });
+  it('PerformancePage funds grid no longer divides used by used+avail itself', () => {
+    expect(perfPageSrc).toContain('fundsRowUtilPctOrNull(p.data)');
+    expect(perfPageSrc).not.toMatch(/used \/ denom/);
+  });
+});

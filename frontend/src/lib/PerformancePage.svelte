@@ -85,6 +85,7 @@
   import { lotsForRow, fmtLots, positionDisplayQty, positionDisplayAvg } from '$lib/data/lotsForRow';
   import { page } from '$app/state';
   import { priceFmt, pctFmt, pctFmtGrid } from '$lib/format';
+  import { fundsRowUtilPctOrNull } from '$lib/data/fundsAggregate.js';
   // Currency selector (navbar) — every usage of `aggFmtGrid` in this
   // file is on a genuinely money-valued column (Day P&L/P&L/Value/
   // Invested/margins/cash/NAV breakdown/etc.); percentage columns use
@@ -1092,12 +1093,7 @@
     { field: 'account',      headerName: 'Account',      width: 65, minWidth: 56, cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
     { field: 'avail_margin', headerName: 'Net',          flex: 1, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr },
     { headerName: 'Util %', flex: 1, valueFormatter: pctFmtGrid, type: 'numericColumn', headerClass: numericHdr,
-      valueGetter: (p) => {
-        const used  = Number(p.data?.used_margin) || 0;
-        const avail = Number(p.data?.avail_margin) || 0;
-        const denom = used + avail;
-        return denom > 0 ? (used / denom) * 100 : null;
-      } },
+      valueGetter: (p) => fundsRowUtilPctOrNull(p.data) },
     { field: 'used_margin',  headerName: 'Used Margin',  flex: 1, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
     { field: 'cash',             headerName: 'Cash',            flex: 1, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
     { field: 'available_funds',  headerName: 'Avl.Margin', flex: 1, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr,

@@ -155,3 +155,15 @@ export function fundsRowUtilPct(f) {
   const total = used + avail;
   return total > 0 ? (used / total) * 100 : 0;
 }
+
+/**
+ * Same ×100 utilisation as `fundsRowUtilPct`, but `null` (grid renders "—") when the row has no positive
+ * margin capacity, for grids that show an unknown rather than a confirmed 0% (PerformancePage funds grid).
+ * One formula, two empty-capacity conventions; no caller re-derives used / (used + avail).
+ * @param {{avail_margin?: number|null, used_margin?: number|null}} f
+ * @returns {number|null}
+ */
+export function fundsRowUtilPctOrNull(f) {
+  const total = Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
+  return total > 0 ? fundsRowUtilPct(f) : null;
+}
