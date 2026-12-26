@@ -182,3 +182,12 @@ describe('curveBreakevens', () => {
     expect(curveBreakevens([{ spot: 1, expiry_value: 5 }], 0)).toEqual([]);
   });
 });
+
+describe('maxPlRow tone', () => {
+  const f = (n) => `₹${n}`;
+  it('colours by sign: positive, negative, zero', () => {
+    expect(maxPlRow({ maxProfit: 5 }, f).tone).toBe('ps-pos');
+    expect(maxPlRow({ maxProfit: -5 }, f).tone).toBe('ps-neg');
+    expect(maxPlRow({ maxProfit: 0 }, f).tone).toBe('ps-flat');
+  });
+});

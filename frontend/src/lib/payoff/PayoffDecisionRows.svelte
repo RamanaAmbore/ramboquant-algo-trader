@@ -26,7 +26,7 @@
       <InfoHint popup hideButton id={'pd-hint-' + r.key} anchor={anchors[r.key]} bind:open={open[r.key]}
         panel title={r.label} text={r.hint} />
     </span>
-    <span class={'ps-v' + (r.key === 'maxpl' ? ' ps-pos' : '')}>{r.value}</span>
+    <span class={'ps-v' + (r.key === 'maxpl' ? ' ' + /** @type {any} */ (r).tone : '')}>{r.value}</span>
   </div>
 {/each}
 

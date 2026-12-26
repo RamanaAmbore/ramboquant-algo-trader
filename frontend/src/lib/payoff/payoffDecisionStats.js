@@ -169,11 +169,13 @@ export function fmtPop(pop) {
  * (never a fabricated 0). Same decision object the Risk & EV card reads.
  * @param {{maxProfit?: number|null, maxLoss?: number|null}|null|undefined} decision
  * @param {(n:number)=>string} fmt
- * @returns {{ key: 'maxpl', label: string, value: string, hint: string } | null}
+ * @returns {{ key: 'maxpl', label: string, value: string, tone: string, hint: string } | null}
  */
 export function maxPlRow(decision, fmt) {
   if (!decision || fin(decision.maxProfit) == null) return null;
+  const mp = fin(decision.maxProfit);
   return { key: 'maxpl', label: 'Max P&L', value: fmtMaxPl(decision.maxProfit, decision.maxLoss, fmt),
+    tone: mp > 0 ? 'ps-pos' : mp < 0 ? 'ps-neg' : 'ps-flat',
     hint: 'Best P&L at expiry across the whole price range (negative when even the best case is a loss). Hidden when unbounded or unavailable. Max loss is in the Risk & EV card.' };
 }
 
