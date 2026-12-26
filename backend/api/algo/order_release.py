@@ -669,9 +669,10 @@ async def release_held_order(order_id: int, actor: str) -> dict:
     if is_prod_branch():
         from backend.shared.helpers.settings import get_bool_fresh
         if await get_bool_fresh("execution.halt_live_trading", False):
-            logger.info(f"[HALT] order {order_id}: release refused, HALT is on (row stays HELD)")
-            from backend.api.algo.expiry_readiness import alert_if_expiry_release_halted
-            await alert_if_expiry_release_halted(order_id)  # #116
+            logger.info(
+                f"[HALT] order {order_id}: release refused — "
+                f"halt_live_trading is on (row stays HELD)"
+            )
             return {
                 "ok": False, "reason": "halt_live_trading is on",
                 "status": "HELD",

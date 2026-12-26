@@ -18,11 +18,13 @@ async def expiry_watch_once() -> None:
         await expiry_terminal_check_once()
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
-    from backend.api.algo.expiry_readiness import expiry_readiness_check_once
-    try:
-        await expiry_readiness_check_once()
-    except Exception as exc:
-        logger.warning(f"[EXPIRY-WATCH] readiness check failed (retried next pass): {exc}")
+    from backend.api.algo.expiry_readiness import (
+        expiry_readiness_check_once, expiry_release_halted_check_once)
+    for check in (expiry_readiness_check_once, expiry_release_halted_check_once):
+        try:
+            await check()
+        except Exception as exc:
+            logger.warning(f"[EXPIRY-WATCH] {check.__name__} failed (retried next pass): {exc}")
 
 
 async def _task_expiry_watch() -> None:

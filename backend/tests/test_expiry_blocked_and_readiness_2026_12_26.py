@@ -1,6 +1,6 @@
 """#116 (G6): a blocked expiry close alerts; a morning readiness check runs
 at an offset from the resolved MCX open."""
-from datetime import datetime, time
+from datetime import datetime, time, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import patch
 from zoneinfo import ZoneInfo
@@ -11,6 +11,7 @@ from backend.api.algo import expiry_escalation
 from backend.api.algo import expiry_readiness as er
 
 IST = ZoneInfo("Asia/Kolkata")
+UTC = timezone.utc
 NOW = datetime(2026, 12, 31, 22, 56, tzinfo=IST)
 AGENT = SimpleNamespace(id=9, slug=er.CLOSE_AGENT_SLUG, name="MCX close", trade_mode="live", kind="cycle")
 OK = {er.ALERT_AGENT_SLUG: ("active", "paper"), er.CLOSE_AGENT_SLUG: ("cooldown", "live")}
@@ -70,28 +71,57 @@ async def test_halt_dispatch_branch_calls_the_alert(records):
     assert len(records) == 1 and records[0]["title"] == "Expiry close blocked"
 
 
+def _held(i=5):
+    return SimpleNamespace(id=i, account="ZG0790", transaction_type="SELL", quantity=2,
+                           symbol="GOLD26DEC130000CE")
+
+
+def _mcx_close(hm):
+    def _r(exchange, day):
+        h, m = hm if exchange == "MCX" else (15, 30)
+        return datetime(day.year, day.month, day.day, h, m, tzinfo=IST).astimezone(UTC)
+    return _r
+
+
+async def _halted(now, *, halt=True, rows=None, prod=True, hm=(23, 55)):
+    async def _h():
+        return halt
+
+    async def _rows():
+        return [_held()] if rows is None else rows
+    return await er.expiry_release_halted_check_once(
+        now.astimezone(UTC), is_prod=lambda: prod, close_resolver=_mcx_close(hm),
+        halt_on=_h, fetch_held=_rows)
+
+
 @pytest.mark.asyncio
-async def test_release_refused_by_halt_alerts_for_an_expiry_hold_only(records):
-    def _row(category):
-        return SimpleNamespace(hold_json='{"category": "%s"}' % category, account="ZG0790",
-                               transaction_type="SELL", quantity=2, symbol="GOLD26DEC130000CE")
-
-    async def _exp(_id):
-        return _row("expiry_close")
-
-    async def _other(_id):
-        return _row("agent_close")
-    assert await er.alert_if_expiry_release_halted(5, load_row=_other) is False
-    assert await er.alert_if_expiry_release_halted(5, load_row=_exp) is True
-    assert await er.alert_if_expiry_release_halted(5, load_row=_exp) is False
-    assert len(records) == 1 and "ZG0790" not in records[0]["body"]
-    assert "#5" in records[0]["body"]
+@pytest.mark.parametrize("hm", [(23, 55), (23, 30)])
+async def test_halt_holding_back_expiry_closes_alerts_once_near_the_close(records, hm):
+    now = datetime(2026, 12, 31, hm[0], hm[1], tzinfo=IST) - timedelta(minutes=60)
+    assert await _halted(now, hm=hm) is True
+    assert await _halted(now + timedelta(minutes=1), hm=hm) is False
+    assert len(records) == 1
+    assert "order #5" in records[0]["body"] and "ZG0790" not in records[0]["body"]
 
 
-def test_release_gate_source_calls_the_halt_alert():
+@pytest.mark.asyncio
+async def test_halt_release_check_is_quiet_when_not_applicable(records):
+    near = datetime(2026, 12, 31, 23, 0, tzinfo=IST)
+    assert await _halted(near, halt=False) is False
+    assert await _halted(near, rows=[]) is False
+    assert await _halted(near, prod=False) is False
+    assert await _halted(datetime(2026, 12, 31, 22, 49, tzinfo=IST)) is False   # T-66
+    assert await _halted(datetime(2026, 12, 31, 23, 56, tzinfo=IST)) is False   # after close
+    # 22:40 is inside the window for a 23:30 close, outside it for a 23:55 close
+    assert await _halted(datetime(2026, 12, 31, 22, 40, tzinfo=IST)) is False
+    assert records == []
+    assert await _halted(datetime(2026, 12, 31, 22, 40, tzinfo=IST), hm=(23, 30)) is True
+
+
+def test_release_gate_keeps_its_no_db_work_under_halt_rule():
     import inspect
     from backend.api.algo import order_release
-    assert "alert_if_expiry_release_halted(order_id)" in inspect.getsource(order_release)
+    assert "expiry_readiness" not in inspect.getsource(order_release)
 
 
 # ---- readiness ----------------------------------------------------------------
@@ -172,5 +202,6 @@ async def test_failed_position_fetch_is_retried_next_pass():
 def test_watch_loop_runs_the_readiness_check_and_open_is_resolved():
     import inspect
     from backend.api.background_tasks import expiry_watch
-    assert "expiry_readiness_check_once" in inspect.getsource(expiry_watch.expiry_watch_once)
+    src = inspect.getsource(expiry_watch.expiry_watch_once)
+    assert "expiry_readiness_check_once" in src and "expiry_release_halted_check_once" in src
     assert "_widest_market_window" in inspect.getsource(er._mcx_open_time)

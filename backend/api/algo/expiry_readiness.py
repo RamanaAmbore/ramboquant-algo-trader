@@ -5,7 +5,9 @@ Two cases used to leave only a log line:
 1. HALT (`execution.halt_live_trading`) or an agent that is not
    `trade_mode='live'` turns an `expiry_auto_close` into a no-op, and HALT
    refuses the release of an already staged expiry close. Both now send one
-   action-required alert per episode (per agent or per day).
+   action-required alert per episode (per agent or per day). The release
+   case is watched from the expiry watch loop, because `release_held_order`
+   must refuse under HALT before any DB work.
 2. Nobody checked in the morning that the close can run at all. A readiness
    check runs `expiry.readiness_check_after_open_min` minutes after the
    resolved MCX open (offset, not a clock time) on a day an open MCX option
@@ -59,32 +61,57 @@ def alert_if_expiry_blocked(agent, action_type: str, context: dict | None) -> bo
         return False
 
 
-async def alert_if_expiry_release_halted(order_id: int, *, load_row=None) -> bool:
-    """Called when HALT refuses a release. Alerts when the held row is an
-    expiry close. Never raises."""
-    try:
-        row = await (load_row or _load_row)(order_id)
-        from backend.api.algo.order_hold import parse_hold_record
-        rec = parse_hold_record(getattr(row, "hold_json", None)) or {}
-        if rec.get("category") != "expiry_close":
-            return False
-        from backend.shared.helpers.utils import mask_account
-        body = (f"HALT is on, so the held expiry close #{order_id} "
-                f"({mask_account(row.account)} {row.transaction_type} {row.quantity} "
-                f"{row.symbol}) was NOT released. It stays held and is retried while HALT "
-                f"is on. Turn HALT off or close the leg by hand before the market closes.")
-        return send_expiry_action_alert("Expiry close release blocked by HALT", body,
-                                        episode=f"release_halted:{row.account}:{row.symbol}")
-    except Exception as e:
-        logger.error(f"[EXPIRY-BLOCKED] release alert failed for order {order_id}: {e}")
-        return False
-
-
-async def _load_row(order_id: int):
+async def _fetch_held_expiry_rows() -> list:
+    from sqlalchemy import select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
     async with async_session() as s:
-        return await s.get(AlgoOrder, order_id)
+        return list((await s.execute(select(AlgoOrder).where(
+            AlgoOrder.status == "HELD",
+            AlgoOrder.hold_json.like('%"category": "expiry_close"%'),
+        ).limit(200))).scalars().all())
+
+
+async def _halt_on() -> bool:
+    from backend.shared.helpers.settings import get_bool_fresh
+    return bool(await get_bool_fresh("execution.halt_live_trading", False))
+
+
+async def expiry_release_halted_check_once(now_utc=None, *, is_prod=None, close_resolver=None,
+                                           halt_on=_halt_on,
+                                           fetch_held=_fetch_held_expiry_rows) -> bool:
+    """HALT refuses the release of a held expiry close (`release_held_order`
+    returns before any DB work, by design, so the alert cannot live there).
+    This pass runs from the watch loop inside the last
+    `expiry.release_halt_check_before_close_min` minutes before a resolved
+    close, on prod only, and alerts once a day when HALT is on while expiry
+    closes sit HELD. Returns True when an alert was sent."""
+    from datetime import timezone
+    if is_prod is None:
+        from backend.shared.helpers.utils import is_prod_branch as is_prod
+    if not is_prod():
+        return False
+    now_utc = now_utc or datetime.now(timezone.utc)
+    if close_resolver is None:
+        from backend.api.algo.expiry import _resolve_exchange_close_utc as close_resolver
+    from zoneinfo import ZoneInfo
+    ist_now = now_utc.astimezone(ZoneInfo("Asia/Kolkata"))
+    lead = timedelta(minutes=offset_minutes("expiry.release_halt_check_before_close_min"))
+    closes = [close_resolver(x, ist_now.date()) for x in ("MCX", "NFO")]
+    if not any(c - lead <= now_utc < c for c in closes) or not await halt_on():
+        return False
+    rows = await fetch_held()
+    if not rows:
+        return False
+    from backend.shared.helpers.utils import mask_account
+    lines = [f"  {mask_account(r.account)} {r.transaction_type} {r.quantity} {r.symbol} "
+             f"order #{r.id}" for r in rows]
+    body = (f"HALT is on, so {len(rows)} held expiry close(s) will NOT be released:\n"
+            + "\n".join(lines)
+            + "\nTurn HALT off or close these legs by hand before the market closes.")
+    logger.error(f"[EXPIRY-BLOCKED] {body}")
+    return send_expiry_action_alert("Expiry close release blocked by HALT", body,
+                                    episode="release_halted", now=ist_now)
 
 
 # ---- 2. morning readiness ---------------------------------------------------

@@ -45,6 +45,10 @@ EXPIRY_SEEDS: list[tuple] = [
      "How long after its start the post-close report may still be sent "
      "(covers a restart or a missed check).",
      _MIN, {"min": 5, "max": 240, "step": 5}),
+    ("expiry", "expiry.release_halt_check_before_close_min", "float", 65.0,
+     "From this many minutes before the market close, alert when HALT is "
+     "on while expiry closes are waiting held.",
+     _MIN, {"min": 5, "max": 240, "step": 5}),
     ("expiry", "expiry.readiness_check_after_open_min", "float", 5.0,
      "Minutes after the MCX open at which the expiry-day readiness check "
      "runs (agents active and live, HALT off, no simulator).",
