@@ -1214,16 +1214,16 @@ def _add_nfo_spot_anchors(book_pairs: list) -> dict[str, str]:
     """Subscribe NSE equity/index underlyings as spot anchors for NFO/BFO options.
     Returns {tradingsymbol.upper(): root} for pairs where tradingsymbol != root
     (e.g. {"NIFTY 50": "NIFTY"}) so the caller can register virtual root aliases."""
-    from backend.api.algo.derivatives import underlying_ltp_key as _ult_key
+    from backend.api.algo.derivatives import underlying_ltp_key as _ult_key, fo_root as _fo_root
     aliases: dict[str, str] = {}
     try:
         already = {s.upper() for s, _ in book_pairs}
         nfo_roots = {
-            m.group(1)
+            r
             for sym, exch in book_pairs
             if exch in ('NFO', 'BFO') and sym and _re_module.search(r'(CE|PE)$', sym)
-            for m in [_re_module.match(r'^([A-Z]+)', sym)]
-            if m
+            for r in [_fo_root(sym)]
+            if r
         }
         for root in nfo_roots:
             ltp_key = _ult_key(root)

@@ -74,6 +74,7 @@ from backend.api.algo.derivatives_symbols import (  # noqa: F401
     is_bse_underlying,
     is_mcx_underlying,
     parse_tradingsymbol,
+    fo_root,
     underlying_ltp_key,
 )
 from backend.api.algo.derivatives_payoff import (  # noqa: F401

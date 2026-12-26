@@ -12,16 +12,16 @@ import re
 
 
 # Monthly options:  NIFTY25APR22000CE, BANKNIFTY25APR48000PE, RELIANCE25APR2800CE
-_OPT_MONTHLY = re.compile(r"^([A-Z]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$")
+_OPT_MONTHLY = re.compile(r"^([A-Z&]+?)(\d{2})([A-Z]{3})(\d+(?:\.\d+)?)(CE|PE)$")
 
 # Weekly options (Kite uses single-digit month + 2-digit day): NIFTY25424CE = 24-Apr-25
 # Format: NIFTY YY M DD STRIKE CE/PE  where M is 1-9 / O / N / D
 _OPT_WEEKLY = re.compile(
-    r"^([A-Z]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$"
+    r"^([A-Z&]+?)(\d{2})([1-9OND])(\d{2})(\d+(?:\.\d+)?)(CE|PE)$"
 )
 
 # Monthly futures: NIFTY25APRFUT
-_FUT_MONTHLY = re.compile(r"^([A-Z]+?)(\d{2})([A-Z]{3})FUT$")
+_FUT_MONTHLY = re.compile(r"^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$")
 
 _MONTH_BY_CODE_LONG = {
     "JAN": 1, "FEB": 2, "MAR": 3, "APR": 4, "MAY": 5, "JUN": 6,
@@ -32,6 +32,18 @@ _MONTH_BY_CODE_SHORT = {
     "1": 1, "2": 2, "3": 3, "4": 4, "5": 5, "6": 6, "7": 7, "8": 8, "9": 9,
     "O": 10, "N": 11, "D": 12,
 }
+
+def fo_root(symbol: str) -> Optional[str]:
+    """Underlying root of an F&O tradingsymbol (``M&M26DECFUT`` -> ``M&M``),
+    or None for cash equity / unparseable symbols.
+
+    The ONE backend root parser (#66): agent/alert per-underlying P&L,
+    NFO spot-anchor subscription and the genai summary all call this so
+    they agree with the UI's ``decomposeSymbol`` (which also accepts ``&``).
+    """
+    parsed = parse_tradingsymbol(symbol or "")
+    return (parsed.get("root") or None) if parsed else None
+
 
 def parse_tradingsymbol(symbol: str) -> Optional[dict]:
     """
