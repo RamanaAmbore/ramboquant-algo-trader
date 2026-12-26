@@ -25,6 +25,14 @@ EXPIRY_SEEDS: list[tuple] = [
      "Minutes an automatic expiry close is held for review before it is "
      "released to the broker (0 to 15).",
      _MIN, {"min": 0, "max": 15, "step": 1}),
+    ("expiry", "expiry.itm_buffer_pct", "float", 0.5,
+     "Expiry close: an option this far OUT of the money (% of strike) is "
+     "still treated as in the money and closed ('ITM+buffer'). 0 = off.",
+     "%", {"min": 0.0, "max": 5.0, "step": 0.05}),
+    ("expiry", "expiry.itm_buffer_pct_overrides", "string", "",
+     "Per-underlying ITM buffer overrides as JSON, e.g. "
+     "{\"GOLD\": 0.3, \"NIFTY\": 0.25}. Blank = use expiry.itm_buffer_pct.",
+     None, None),
     ("expiry", "expiry.urgent_alert_before_close_min", "float", 10.0,
      "Minutes before the market close at which the urgent 'close legs still "
      "open' alert is sent on an expiry day.",

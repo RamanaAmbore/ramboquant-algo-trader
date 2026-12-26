@@ -296,6 +296,8 @@ def _exp_opt_same_contract(A: "OptionPosition", B: "OptionPosition") -> bool:
     return A.instrument_type == B.instrument_type and A.strike == B.strike
 
 from backend.api.algo.expiry_net_priority import net_priority  # noqa: E402
+from backend.api.algo.expiry_itm_buffer import (  # noqa: E402
+    CLOSE_MONEYNESS, UNCERTAIN_MONEYNESS, buffer_pct_for, classify_diff_pct)
 
 def _best_opt_partner(
     A: "OptionPosition",
@@ -335,7 +337,8 @@ def _best_opt_partner(
             continue
         if not _exp_opt_pair_valid(A.instrument_type == B.instrument_type, aq, bq):
             continue
-        if (A.moneyness == "NTM" or B.moneyness == "NTM") and not _exp_opt_same_contract(A, B):
+        if ((A.moneyness in UNCERTAIN_MONEYNESS or B.moneyness in UNCERTAIN_MONEYNESS)
+                and not _exp_opt_same_contract(A, B)):
             continue
         key = net_priority(B, bq)  # #124: deepest ITM partner first
         if key > best_key:
@@ -375,7 +378,7 @@ def _best_fut_partner(
     docstring.
     """
     oq = remaining_opt.get(id(A), 0)
-    if A.moneyness == "NTM":
+    if A.moneyness in UNCERTAIN_MONEYNESS:
         return None, 0
     opt_long_delta = _exp_opt_long_delta(A.instrument_type, oq)
     best: "Optional[FuturePosition]" = None
@@ -868,14 +871,8 @@ class ExpiryEngine:
         else:  # PE
             diff_pct = (pos.strike - pos.underlying_ltp) / pos.strike * 100
 
-        if diff_pct > self._ntm_buffer:
-            return "ITM"
-        elif diff_pct > 0:
-            return "NTM"  # near the money — within buffer
-        elif abs(diff_pct) < 0.5:
-            return "ATM"
-        else:
-            return "OTM"
+        # #117: a leg just out of the money reads "ITM+buffer" and closes.
+        return classify_diff_pct(diff_pct, self._ntm_buffer, buffer_pct_for(pos.underlying))
 
     def _mcx_front_month_symbol(self, root: str) -> str | None:
         """Resolve a bare MCX commodity root (e.g. 'GOLD') to its current
@@ -991,7 +988,7 @@ class ExpiryEngine:
     def _classify_nfo_positions(self, expiring: "list[OptionPosition]") -> None:
         """Flag NFO ITM/NTM positions for closing (no netting exception)."""
         for p in expiring:
-            if p.exchange == "NFO" and p.moneyness in ("ITM", "NTM"):
+            if p.exchange == "NFO" and p.moneyness in CLOSE_MONEYNESS:
                 p.needs_close = True
                 p.close_reason = f"Equity {p.moneyness} — must close before expiry"
 
@@ -1057,7 +1054,7 @@ class ExpiryEngine:
         # Commodity (MCX) — 4-rule + futures greedy theta netting per group.
         mcx_in_money = [
             p for p in expiring
-            if p.exchange == "MCX" and p.moneyness in ("ITM", "NTM")
+            if p.exchange == "MCX" and p.moneyness in CLOSE_MONEYNESS
         ]
         groups: dict[tuple[str, str, date], list[OptionPosition]] = {}
         for p in mcx_in_money:

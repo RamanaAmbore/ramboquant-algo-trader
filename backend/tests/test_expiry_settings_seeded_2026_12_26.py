@@ -33,7 +33,7 @@ def test_seed_keys_are_unique_and_well_formed():
         assert all_keys.count(key) == 1
     for cat, key, vtype, default, desc, _units, _schema in EXPIRY_SEEDS:
         assert cat == "expiry" and key.startswith("expiry.") and desc
-        assert vtype in ("int", "float") and isinstance(default, (int, float))
+        assert vtype in ("int", "float", "string") and isinstance(default, (int, float, str))
 
 
 def test_seed_defaults_match_the_in_code_defaults():

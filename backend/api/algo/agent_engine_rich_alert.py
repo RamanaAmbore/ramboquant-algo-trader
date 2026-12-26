@@ -330,7 +330,9 @@ def _v2_expiry_account_lines(exch_positions: list) -> list[str]:
             continue
         acct = mask_account(p.account or "")
         bucket = by_acct.setdefault(acct, {"close": set(), "unknown": set()})
-        bucket[bucket_key].add(p.tradingsymbol)
+        # #117: a leg closed only because of the ITM buffer says so.
+        tag = " (ITM+buffer)" if bucket_key == "close" and p.moneyness == "ITM+buffer" else ""
+        bucket[bucket_key].add(p.tradingsymbol + tag)
 
     lines: list[str] = []
     for acct in sorted(by_acct):
