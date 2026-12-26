@@ -556,9 +556,11 @@ JSONEOF
       else
           METRICS_TAG="dev-$(git rev-parse --short HEAD)"
       fi
+      # #47/#32: no --with-test-times here. It ran the whole pytest suite ON THE SERVER after every deploy, and the
+      # tests' mocked failures landed in the live log and alert pipeline (the phantom "Kite Console sync" errors).
       echo "[$TS] Capturing code metrics under tag $METRICS_TAG (lock released)..."
       "$APP_ROOT/venv/bin/python" "$APP_ROOT/scripts/capture_metrics.py" \
-          --release-tag "$METRICS_TAG" --force --with-test-times \
+          --release-tag "$METRICS_TAG" --force \
           && echo "[$TS] Code metrics captured" \
           || echo "[$TS] WARNING: code-metrics capture failed (deploy itself unaffected)"
   fi
