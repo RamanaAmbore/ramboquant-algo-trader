@@ -2425,12 +2425,12 @@ class OrdersController(Controller):
         broker = _broker_for(account)
         masked = mask_account(account)
         try:
-            # Slice Q — look up exchange from the persisted AlgoOrder row
-            # so Groww's segment resolver gets the right segment instead
-            # of silently routing MCX/NFO cancels to the CASH segment.
+            # Exchange from the AlgoOrder row (Groww segment resolver).
             _exchange = ""
+            _algo_id = None
             try:
                 from sqlalchemy import select as _sel
+                from backend.api.database import async_session  # was an unbound name: lookup always failed silently
                 from backend.api.models import AlgoOrder as _AO
                 async with async_session() as _s:
                     _row = (await _s.execute(
@@ -2438,24 +2438,18 @@ class OrdersController(Controller):
                     )).scalar_one_or_none()
                 if _row and _row.exchange:
                     _exchange = _row.exchange
+                _algo_id = _row.id if _row else None
             except Exception:
                 pass
             if _exchange:
                 broker.cancel_order(order_id, variety=variety, exchange=_exchange)
             else:
                 broker.cancel_order(order_id, variety=variety)
-            # 2026-10 fix (chase mark_killed gap): on a successful broker
-            # cancel, tell chase's poll loop this id was an
-            # operator-initiated kill — without this, chase sees the
-            # resulting CANCELLED status, is_killed() reports False, and
-            # it silently re-places the order at a fresh price. Marking
-            # AFTER (not before, unlike the actions_live.py paths) is
-            # safe here specifically because broker.cancel_order() above
-            # is a plain synchronous call with no `await` between it and
-            # this line — no event-loop yield for a chase poll to land in.
+            # Successful broker cancel only: tell chase this was an operator kill (else it re-places).
             try:
-                from backend.api.algo.chase import mark_killed
+                from backend.api.algo.chase import mark_killed, mark_order_killed
                 mark_killed(order_id)
+                mark_order_killed(_algo_id)   # survives a chase replace (#56)
             except Exception:
                 pass
             invalidate("orders")
