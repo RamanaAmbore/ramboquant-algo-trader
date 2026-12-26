@@ -16,7 +16,6 @@ Module layout (split from the original 2580-line file):
   actions_live.py      — live broker handlers (mode-3)
 """
 
-from backend.shared.exchanges import exch_or_default
 import asyncio
 from backend.shared.helpers.tasks import spawn_retained
 import importlib
@@ -1284,7 +1283,7 @@ async def _write_live_order(agent, action_type: str, resolved: dict,
     side     = str(resolved.get("side", "SELL"))
     qty      = int(resolved.get("qty") or 0)
     price    = resolved.get("price")
-    exchange = exch_or_default(resolved.get("exchange"))
+    exchange = str(resolved.get("exchange") or "NFO")
 
     price_str = f"@₹{price:,.2f}" if price is not None else "@MARKET"
     detail = (f"{agent.slug} → {action_type}: {side} {qty} "
