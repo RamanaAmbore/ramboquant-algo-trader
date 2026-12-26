@@ -34,6 +34,7 @@ EXPECTED_REGISTRY = [
     ("bg-open-order-watchdog", "bg-open-order-watchdog", "_task_open_order_watchdog"),
     ("bg-order-poll", "bg-order-poll", "_task_order_poll"),
     ("bg-agent-close-auto-release", "bg-agent-close-auto-release", "_task_agent_close_auto_release"),
+    ("bg-expiry-watch", "bg-expiry-watch", "_task_expiry_watch"),
     ("bg-post-market-cron", "bg-post-market-cron", "_task_post_market_cron"),
     ("bg-purge-persistence", "bg-purge-persistence", "_task_purge_persistence_caches"),
     ("bg-purge-audit-log", "bg-purge-audit-log", "_task_purge_audit_log"),
