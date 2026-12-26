@@ -640,11 +640,13 @@ async def _release_verify_price(broker, row) -> "tuple[bool, float | None, str]"
     ask = (depth.get("sell") or [{}])[0].get("price")
     await _ensure_tick_index()
     tick = _TICK_INDEX.get((row.exchange.upper(), row.symbol.upper()), 0.0)
-    return release_price(
+    res = release_price(
         bid, ask, q.get("last_price"), tick,
         float(q.get("lower_circuit_limit") or 0),
         float(q.get("upper_circuit_limit") or 0) or 1e12,
     )
+    from backend.api.algo.chase_intrinsic_bound import release_on_intrinsic  # #111: empty book
+    return await asyncio.get_running_loop().run_in_executor(None, release_on_intrinsic, row, broker, tick, res)
 
 
 async def release_held_order(order_id: int, actor: str) -> dict:

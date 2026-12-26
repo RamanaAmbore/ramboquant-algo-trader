@@ -20,7 +20,13 @@ An empty or one-sided book is anchored on intrinsic: the price starts at
 intrinsic and walks to the bound over the attempts. With no underlying price
 the bound is not applied (prices are as before) and a leg that then has no
 price at all raises an action-required alert instead of waiting silently.
-All functions are pure except `attach_intrinsic` and `alert_unpriced`.
+All functions are pure except `attach_intrinsic`, `alert_unpriced` and
+`release_on_intrinsic`.
+
+#111: the hold release runs before the chase and refused a quote with no bid,
+no ask and no last price, so the chase above never started on an empty book.
+`release_on_intrinsic` lets an expiry close through when its intrinsic is
+known (the chase then prices it inside the bound) and alerts otherwise.
 """
 
 from __future__ import annotations
@@ -116,6 +122,27 @@ def attach_intrinsic(depth: dict, symbol: str, quote_fn) -> dict:
     except Exception as e:
         logger.warning(f"[CHASE] {symbol}: intrinsic lookup failed, bound not applied: {e}")
         return depth
+
+
+def release_on_intrinsic(row, broker, tick: float, refused: tuple) -> tuple:
+    """Release-price result for an expiry close whose quote has no price at
+    all (`refused` = the release-price result; only "no live price" is acted on). Intrinsic known: released,
+    with the bound price the chase will end on. Not known: one alert, stays
+    HELD. Any other row keeps `refused`. Blocking (one quote): run threaded."""
+    from backend.api.algo.chase_quote_source import market_quote
+    from backend.api.algo.expiry_close_resume import is_expiry_close_row
+    if refused[2] != "no live price" or not is_expiry_close_row(row):
+        return refused
+    carried = attach_intrinsic({}, row.symbol,
+                               lambda keys: market_quote(keys, broker)).get(INTRINSIC_KEY)
+    if not carried:
+        alert_unpriced(row.symbol)
+        return False, None, "no live price and no intrinsic value"
+    floor, cap = bounds(carried[0], carried[1], tick if tick and tick > 0 else 0.05, *slack_params())
+    sell = (row.transaction_type or "").upper() == "SELL"
+    logger.warning(f"[RELEASE] order {row.id} {row.symbol}: empty book, released on intrinsic "
+                   f"{carried[0]:.2f} (bound {floor} to {cap})")
+    return True, (floor if sell else cap), "ok (empty book: priced on intrinsic)"
 
 
 def alert_unpriced(symbol: str, account: str = "") -> None:
