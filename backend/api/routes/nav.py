@@ -229,17 +229,10 @@ async def _compute_day_delta_share(
     """Compute the per-investor day-delta and day-delta-pct using the prior
     NAV snapshot.  Returns (day_delta_share, day_delta_share_pct) — both
     None when there is no prior snapshot row."""
-    from backend.api.algo.investor_units import slice_value
+    from backend.api.algo.investor_day_delta import day_delta_vs_prior
     if len(rows) < 2:
         return None, None
-    user_events = [e for e in all_events if e.user_id == user.id]
-    prior_val, _ = slice_value(
-        user_events, all_events, float(rows[1].nav),
-        as_of=rows[1].as_of_date,
-    )
-    day_delta_share = slice_now["nav_share"] - prior_val
-    day_delta_share_pct = (day_delta_share / prior_val) if prior_val else None
-    return day_delta_share, day_delta_share_pct
+    return day_delta_vs_prior(user.id, all_events, slice_now["nav_share"], rows[1])
 
 
 def _to_row(r: NavDaily) -> NavRow:

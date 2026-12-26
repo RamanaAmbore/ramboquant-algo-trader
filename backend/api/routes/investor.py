@@ -309,15 +309,8 @@ async def _compute_portal_day_delta(
 
     Returns (None, None) when the prior row is unavailable.
     """
-    from backend.api.algo.investor_units import slice_value as _slice_value
-    user_events = [e for e in all_events if e.user_id == user.id]
-    prior_val, _ = _slice_value(
-        user_events, all_events, float(prior_row.nav),
-        as_of=prior_row.as_of_date,
-    )
-    day_delta = slice_now["nav_share"] - prior_val
-    day_delta_pct = (day_delta / prior_val) if prior_val else None
-    return day_delta, day_delta_pct
+    from backend.api.algo.investor_day_delta import day_delta_vs_prior
+    return day_delta_vs_prior(user.id, all_events, slice_now["nav_share"], prior_row)
 
 
 def _portal_url(token: str) -> str:
