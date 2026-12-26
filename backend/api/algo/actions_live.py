@@ -2505,7 +2505,7 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
     # `needs_close`, so an empty `to_close` is not a clean scan by itself. R8:
     # reported with an action-required alert, also when other legs do close.
     # Nothing is closed on unresolved data.
-    unresolved = report_unknown_moneyness(agent, engine, shim, exchanges_in_window)
+    unresolved = report_unknown_moneyness(agent, engine, shim, exchanges_in_window, log=logger)
     if not to_close:
         if not unresolved:
             logger.info(f"[LIVE] expiry_auto_close: no positions need closing in "
