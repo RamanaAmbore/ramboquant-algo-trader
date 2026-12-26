@@ -817,7 +817,8 @@ async def _chase_order_impl(
     from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
         logger.warning("[CHASE] chase_order called on non-prod branch — aborting")
-        return ChaseResult(status=ChaseStatus.CANCELLED, detail="non-prod branch")
+        return await _ch_not_started(account, symbol, transaction_type, quantity, algo_order_id,
+                                     ChaseStatus.CANCELLED, "non-prod branch")
 
     if cfg is None:
         cfg = _chase_default_cfg()
@@ -841,12 +842,8 @@ async def _chase_order_impl(
                 "[CHASE] %s closed — chase not started for %s on %s",
                 cfg.exchange, symbol, account,
             )
-            return ChaseResult(
-                account=account, symbol=symbol,
-                transaction_type=transaction_type, quantity=quantity,
-                status=ChaseStatus.FAILED,
-                detail=f"{cfg.exchange} closed — chase not started",
-            )
+            return await _ch_not_started(account, symbol, transaction_type, quantity, algo_order_id,
+                                         ChaseStatus.FAILED, f"{cfg.exchange} closed — chase not started")
     except Exception as _mh_e:
         logger.warning("[CHASE] market-hours check failed (proceeding): %s", _mh_e)
 
@@ -1106,6 +1103,7 @@ from backend.api.algo.chase_terminal import (  # noqa: E402,F401
     _ch_seed_pre_fill_net_qty,
     _ch_apply_pre_fill_net_qty_to_snap,
     _ch_is_offsetting_sign,
+    _ch_not_started,
     _chase_apply_terminal_mutation,
     _chase_snapshot_algo_row,
     _chase_terminal_update_db,

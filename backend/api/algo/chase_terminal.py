@@ -356,3 +356,14 @@ async def _emit_chase_terminal(
             f"_emit_chase_terminal failed — template attach or DB update may not have fired: {_e}",
             exc_info=True,
         )
+
+
+async def _ch_not_started(account, symbol, side, qty, algo_order_id, status, detail):
+    """Result for a chase that stopped before placing anything (market closed, non-prod branch).
+    A row that was already created never stays pending: it is finalised REJECTED with the reason (#56)."""
+    if algo_order_id is not None:
+        try:
+            await _emit_chase_terminal("", "chase_failed", symbol, side, qty, error=detail, algo_order_id=algo_order_id)
+        except Exception as e:
+            _c.logger.warning(f"[CHASE] not-started finalise failed for row {algo_order_id}: {e}")
+    return _c.ChaseResult(account=account, symbol=symbol, transaction_type=side, quantity=qty, status=status, detail=detail)
