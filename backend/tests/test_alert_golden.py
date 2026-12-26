@@ -772,7 +772,7 @@ async def test_deploy_sync_reaches_only_the_dedicated_telegram_deploy_channel(mo
     ("sim", True, "", "SIMULATOR Agent — 10:15:30 IST", "SIMULATOR RamboQuant Agent:  [SIM]ZG0790 summary",
      "125ac042d71b72bd714c16dda8388ac658d7301924216908325a0fef8685479e", "SIMULATOR Agent [SIM] — 10:15:30 IST"),
 ])
-async def test_rich_alert_matches_the_pre_migration_dispatch(monkeypatch, name, sim, mode_tag,
+async def test_rich_alert_matches_the_pre_migration_dispatch(stub_deploy_branch, monkeypatch, name, sim, mode_tag,
                                                               expected_title, expected_subject,
                                                               expected_sha, expected_tg_head):
     import hashlib
@@ -781,8 +781,7 @@ async def test_rich_alert_matches_the_pre_migration_dispatch(monkeypatch, name, 
     import backend.shared.helpers.alert_utils as au
     sent = {"tg": [], "ntfy": [], "mail": []}
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(au, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, au, "main")
     monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
     import backend.shared.helpers.mail_utils as mu
     monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
@@ -876,15 +875,14 @@ async def test_rich_alert_priority_resolved_from_tracked_tier(monkeypatch, tier,
     ("open", "Open Summary — 10:15:30 IST"),
     ("close", "Close Summary — 10:15:30 IST"),
 ])
-async def test_summary_matches_the_pre_migration_dispatch(monkeypatch, msg_type, title):
+async def test_summary_matches_the_pre_migration_dispatch(stub_deploy_branch, monkeypatch, msg_type, title):
     from backend.api.algo import event_agents
     import backend.shared.helpers.utils as u
     import backend.shared.helpers.alert_utils as au
     import backend.shared.helpers.mail_utils as mu
     sent = {"info": [], "mail": []}
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(au, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, au, "main")
     monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
     monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
     monkeypatch.setitem(event_agents.CHANNELS, "telegram_info",
@@ -1248,14 +1246,13 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
     readability — not a reversion to the original duplicated
     "Agent: X" / "Agent — ts" shape (which repeated the word "Agent"
     on both lines)."""
-    def test_known_agent_splits_identity_and_timestamp_onto_two_lines(self):
+    def test_known_agent_splits_identity_and_timestamp_onto_two_lines(self, stub_deploy_branch):
         """Confirmed target shape (reproduced by actually running the
         real fixed dispatch_payload() — not hand-computed): line 1 is
         'Agent: {name} (#{id})', line 2 is the bare dual-tz
         `ist_display` with no repeated label word."""
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
-            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+            stub_deploy_branch(mp, alert_utils, "main")
             p = alert_utils.dispatch_payload(
                 "alert",
                 "Mon 02 Nov 22:59 IST | Mon 02 Nov 12:29 EST",
@@ -1283,15 +1280,14 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
             "Agent: MCX pre-close (#93) | Mon 02 Nov 22:59 IST | Mon 02 Nov 12:29 EST"
         )
 
-    def test_known_agent_sim_mode_keeps_bracket_tag_and_banner_on_two_lines(self):
+    def test_known_agent_sim_mode_keeps_bracket_tag_and_banner_on_two_lines(self, stub_deploy_branch):
         """The SIMULATOR/REPLAY *word* prefix is dropped from the header
         (pure redundancy once a real agent name is shown — see the
         comment in dispatch_payload), but the fact itself is not lost:
         the [SIM] bracket tag moves to the timestamp line, and the
         warning banner still renders right after it."""
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
-            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+            stub_deploy_branch(mp, alert_utils, "main")
             p = alert_utils.dispatch_payload(
                 "alert", "10:15:30 IST", "tg_table", "<p>x</p>", "subject",
                 sim_mode=True, agent_name="loss-margin-low", agent_id=42,
@@ -1311,7 +1307,7 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         # regression test below for why this is asserted explicitly.
         assert p["email_subject"] == "Agent: subject [SIM] | 10:15:30 IST"
 
-    def test_known_agent_paper_mode_subject_still_carries_mode_tag(self):
+    def test_known_agent_paper_mode_subject_still_carries_mode_tag(self, stub_deploy_branch):
         """Regression guard: the known-agent email subject reshape must
         thread `mode_tag`/`branch_tag` through, exactly like the
         Telegram/ntfy merged line does. PAPER mode is the case that
@@ -1323,35 +1319,32 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         this fix — initial subject reshape dropped `mode_tag` outright,
         silently losing [PAPER] from the email."""
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
-            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+            stub_deploy_branch(mp, alert_utils, "main")
             p = alert_utils.dispatch_payload(
                 "alert", "10:15:30 IST", "tg_table", "<p>x</p>", "loss-margin-low (#42)",
                 mode_tag="[PAPER]", agent_name="loss-margin-low", agent_id=42,
             )
         assert p["email_subject"] == "Agent: loss-margin-low (#42) [PAPER] | 10:15:30 IST"
 
-    def test_known_agent_non_main_branch_subject_carries_branch_tag(self):
+    def test_known_agent_non_main_branch_subject_carries_branch_tag(self, stub_deploy_branch):
         """Same regression class as the PAPER-mode test above, for the
         non-main-branch `branch_tag` instead of `mode_tag`."""
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(alert_utils, "config", {"deploy_branch": "workshop"})
-            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "workshop")
+            stub_deploy_branch(mp, alert_utils, "workshop")
             p = alert_utils.dispatch_payload(
                 "alert", "10:15:30 IST", "tg_table", "<p>x</p>", "loss-margin-low (#42)",
                 agent_name="loss-margin-low", agent_id=42,
             )
         assert p["email_subject"] == "Agent: loss-margin-low (#42) [workshop] | 10:15:30 IST"
 
-    def test_agentless_summary_branch_is_byte_identical_to_before(self):
+    def test_agentless_summary_branch_is_byte_identical_to_before(self, stub_deploy_branch):
         """No agent identity known (open/close summaries and any other
         agent-less dispatch) -> `telegram_msg` AND `email_subject` are
         completely unchanged by this fix: still the single
         generic-prefix shapes they always were, with no merge/relabel
         logic applied."""
         with pytest.MonkeyPatch.context() as mp:
-            mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
-            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+            stub_deploy_branch(mp, alert_utils, "main")
             p = alert_utils.dispatch_payload(
                 "open", "09:14:22 IST", "tg_table", "<html></html>", "Summary — 09:14:22 IST",
             )

@@ -54,9 +54,7 @@ def _reset_pnl_ro_module_state(monkeypatch):
 
 
 def _stub_config(monkeypatch, *, deploy_branch: str, cap_in_dev: dict | None = None):
-    cfg = {"deploy_branch": deploy_branch}
-    if cap_in_dev is not None:
-        cfg["cap_in_dev"] = cap_in_dev
+    cfg = {"deploy_branch": deploy_branch, **({"cap_in_dev": cap_in_dev} if cap_in_dev is not None else {})}
     monkeypatch.setattr(db, "config", cfg)
     monkeypatch.setattr(db, "resolved_deploy_branch", lambda: deploy_branch)
 

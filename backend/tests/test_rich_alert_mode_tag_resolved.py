@@ -327,7 +327,7 @@ class TestGoldenTextReachesRenderedAlert:
     the bare `_agent_execution_mode_tag()` return value."""
 
     @pytest.mark.asyncio
-    async def test_dev_shadow_tag_reaches_the_rendered_telegram_and_email_text(self, monkeypatch):
+    async def test_dev_shadow_tag_reaches_the_rendered_telegram_and_email_text(self, stub_deploy_branch, monkeypatch):
         monkeypatch.setattr("backend.shared.helpers.utils.is_prod_branch", lambda: False)
         monkeypatch.setattr(
             "backend.shared.helpers.settings.get_bool",
@@ -349,8 +349,7 @@ class TestGoldenTextReachesRenderedAlert:
         from backend.api.algo import event_agents
 
         sent = {"tg": [], "ntfy": [], "mail": []}
-        monkeypatch.setattr(au, "config", {"deploy_branch": "dev"})
-        monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
+        stub_deploy_branch(monkeypatch, au, "dev")
         monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
         monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
         monkeypatch.setitem(

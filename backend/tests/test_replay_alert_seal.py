@@ -63,7 +63,6 @@ def _wire_live_env(monkeypatch):
 
     monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(events, "is_enabled", lambda cap: True)
 
@@ -293,15 +292,14 @@ async def test_live_mode_unaffected_full_round_trip(monkeypatch):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @pytest.mark.asyncio
-async def test_dispatch_rows_forces_log_only_for_replay_regardless_of_sim_setting(monkeypatch):
+async def test_dispatch_rows_forces_log_only_for_replay_regardless_of_sim_setting(stub_deploy_branch, monkeypatch):
     """Direct row-level test of dispatch_rows()'s own gating logic,
     mirroring the existing test_simulated_records_are_skipped_unless_
     switch_on pattern (test_event_agents.py) for sim — but replay has NO
     equivalent escape hatch: _log_only is forced True even when
     simulator.notify_during_run is True."""
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     seen = []
 
     async def load():
@@ -334,13 +332,12 @@ async def test_dispatch_rows_forces_log_only_for_replay_regardless_of_sim_settin
 
 
 @pytest.mark.asyncio
-async def test_dispatch_rows_sim_only_record_unaffected_by_replay_gate(monkeypatch):
+async def test_dispatch_rows_sim_only_record_unaffected_by_replay_gate(stub_deploy_branch, monkeypatch):
     """A pure sim record (replay_mode absent/False) must still follow
     ONLY the pre-existing sim gate — confirms the new replay check is
     additive, not a behaviour change for sim's own records."""
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     seen = []
 
     async def load():

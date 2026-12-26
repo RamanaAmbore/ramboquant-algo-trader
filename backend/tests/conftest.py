@@ -590,3 +590,13 @@ def freeze_clock_inside_content_window(request):
     _now = _real().replace(hour=6, minute=0, second=0, microsecond=0)
     with _p.object(_mc, "timestamp_indian", return_value=_now):
         yield
+
+
+@pytest.fixture
+def stub_deploy_branch():
+    """Pin both deploy_branch signals (`<target>.config` and the resolver's
+    `_RESOLVED_DEPLOY_BRANCH`, #107) with one call: `stub_deploy_branch(mp, mod, "main")`."""
+    def _stub(mp, target, branch):
+        mp.setattr(target, "config", {"deploy_branch": branch})
+        mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", branch)
+    return _stub

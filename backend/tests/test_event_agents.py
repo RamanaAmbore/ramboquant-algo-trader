@@ -171,14 +171,13 @@ async def test_one_failing_agent_does_not_block_other_agents_in_the_same_batch(m
 
 
 @pytest.mark.asyncio
-async def test_unrouted_catch_all_still_fires_after_an_earlier_agent_raises(monkeypatch):
+async def test_unrouted_catch_all_still_fires_after_an_earlier_agent_raises(stub_deploy_branch, monkeypatch):
     """The unrouted-alert catch-all must still run for a record matching
     zero agents, even when a DIFFERENT agent's render blew up on an
     earlier record in the same batch."""
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    stub_deploy_branch(monkeypatch, u, "main")
 
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     def boom(_rec):
         raise RuntimeError("render exploded")
 
@@ -302,7 +301,7 @@ async def test_unknown_renderer_sends_nothing_and_reports_once(monkeypatch, send
 
 
 @pytest.mark.asyncio
-async def test_dev_process_never_dispatches(monkeypatch, senders):
+async def test_dev_process_never_dispatches(stub_deploy_branch, monkeypatch, senders):
     """On a non-main branch, real notification channels (telegram/ntfy/
     email) never fire for an ordinary (non-'log') event-agent record.
 
@@ -314,9 +313,8 @@ async def test_dev_process_never_dispatches(monkeypatch, senders):
     below). This test now asserts the actual guarantee that matters:
     telegram/ntfy stay dark, not that load_agents is skipped."""
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "dev"})
+    stub_deploy_branch(monkeypatch, u, "dev")
 
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
     async def load():
         return [_agent()]
 
@@ -326,10 +324,9 @@ async def test_dev_process_never_dispatches(monkeypatch, senders):
 
 
 @pytest.mark.asyncio
-async def test_main_process_dispatches(monkeypatch):
+async def test_main_process_dispatches(stub_deploy_branch, monkeypatch):
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     called = []
 
     async def load():
@@ -342,10 +339,9 @@ async def test_main_process_dispatches(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_dev_origin_records_are_not_dispatched_on_prod(monkeypatch, senders):
+async def test_dev_origin_records_are_not_dispatched_on_prod(stub_deploy_branch, monkeypatch, senders):
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     seen = []
 
     async def load():
@@ -577,7 +573,7 @@ def test_validation_reports_unknown_priority():
 
 
 @pytest.mark.asyncio
-async def test_simulated_records_are_skipped_unless_switch_on(monkeypatch):
+async def test_simulated_records_are_skipped_unless_switch_on(stub_deploy_branch, monkeypatch):
     """A sim-mode record is now stamped `_log_only` (real channels
     suppressed, 'log' still eligible) rather than dropped outright, when
     `simulator.notify_during_run` is off. Behaviour change (fix for the
@@ -586,8 +582,7 @@ async def test_simulated_records_are_skipped_unless_switch_on(monkeypatch):
     sim run regardless of this setting (see the dedicated sim/log tests
     below)."""
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     seen = []
 
     async def load():
@@ -642,13 +637,12 @@ def _log_ch(sim_mode=False):
 # ═══════════════════════════════════════════════════════════════════════════
 
 @pytest.mark.asyncio
-async def test_log_only_record_fires_on_non_main_branch(monkeypatch):
+async def test_log_only_record_fires_on_non_main_branch(stub_deploy_branch, monkeypatch):
     import backend.shared.helpers.utils as u
     from backend.shared.helpers import utils as cfg_u
     captured = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(cfg_u, "config", {"deploy_branch": "dev"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
+    stub_deploy_branch(monkeypatch, cfg_u, "dev")
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
     # Part B — channels); it reads its OWN module-level `_EVENTS_LOGGER`
@@ -668,15 +662,14 @@ async def test_log_only_record_fires_on_non_main_branch(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_real_channels_do_not_fire_on_non_main_branch_regression_guard(monkeypatch):
+async def test_real_channels_do_not_fire_on_non_main_branch_regression_guard(stub_deploy_branch, monkeypatch):
     """Regression guard — the existing branch gate must still correctly
     block real notification channels; only 'log' is exempt."""
     import backend.shared.helpers.utils as u
     import backend.shared.helpers.alert_utils as au
     sent = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(u, "config", {"deploy_branch": "dev"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
+    stub_deploy_branch(monkeypatch, u, "dev")
     monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent.append(msg))
 
     async def load():
@@ -689,7 +682,7 @@ async def test_real_channels_do_not_fire_on_non_main_branch_regression_guard(mon
 
 
 @pytest.mark.asyncio
-async def test_mixed_log_and_telegram_record_on_non_main_branch_only_logs(monkeypatch):
+async def test_mixed_log_and_telegram_record_on_non_main_branch_only_logs(stub_deploy_branch, monkeypatch):
     """The actual bug scenario: a single shared record carrying BOTH 'log'
     and 'telegram' (e.g. an agent with events: [{"channel": "telegram"},
     {"channel": "log"}] and no custom per-channel message, which group
@@ -700,8 +693,7 @@ async def test_mixed_log_and_telegram_record_on_non_main_branch_only_logs(monkey
     import backend.shared.helpers.alert_utils as au
     captured, sent = [], []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(u, "config", {"deploy_branch": "dev"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
+    stub_deploy_branch(monkeypatch, u, "dev")
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
     # Part B — channels); it reads its OWN module-level `_EVENTS_LOGGER`
@@ -724,12 +716,11 @@ async def test_mixed_log_and_telegram_record_on_non_main_branch_only_logs(monkey
 
 
 @pytest.mark.asyncio
-async def test_log_only_record_fires_during_sim_regardless_of_notify_setting(monkeypatch):
+async def test_log_only_record_fires_during_sim_regardless_of_notify_setting(stub_deploy_branch, monkeypatch):
     import backend.shared.helpers.utils as u
     captured = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     monkeypatch.setattr(event_agents, "_sim_notify_allowed", lambda: False)
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
@@ -750,7 +741,7 @@ async def test_log_only_record_fires_during_sim_regardless_of_notify_setting(mon
 
 
 @pytest.mark.asyncio
-async def test_real_channels_respect_sim_notify_setting_regression_guard(monkeypatch):
+async def test_real_channels_respect_sim_notify_setting_regression_guard(stub_deploy_branch, monkeypatch):
     """Regression guard — the existing sim-notify gate must still
     correctly block real notification channels during an un-switched-on
     simulator run; only 'log' is exempt."""
@@ -758,8 +749,7 @@ async def test_real_channels_respect_sim_notify_setting_regression_guard(monkeyp
     import backend.shared.helpers.alert_utils as au
     sent = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     monkeypatch.setattr(event_agents, "_sim_notify_allowed", lambda: False)
     monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent.append(msg))
 
@@ -773,7 +763,7 @@ async def test_real_channels_respect_sim_notify_setting_regression_guard(monkeyp
 
 
 @pytest.mark.asyncio
-async def test_mixed_log_and_telegram_record_during_sim_only_logs(monkeypatch):
+async def test_mixed_log_and_telegram_record_during_sim_only_logs(stub_deploy_branch, monkeypatch):
     """Sim-mode sibling of the branch-gate mixed-record bug fix: 'log' and
     'telegram' sharing one record during an un-switched-on simulator run —
     'log' fires, 'telegram' doesn't, in the same dispatch call."""
@@ -781,8 +771,7 @@ async def test_mixed_log_and_telegram_record_during_sim_only_logs(monkeypatch):
     import backend.shared.helpers.alert_utils as au
     captured, sent = [], []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     monkeypatch.setattr(event_agents, "_sim_notify_allowed", lambda: False)
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
@@ -975,10 +964,9 @@ async def test_log_channel_echo_is_never_flagged_as_unrouted_end_to_end(monkeypa
 
 
 @pytest.mark.asyncio
-async def test_dispatch_rows_restores_bulk_bodies_for_sending(monkeypatch):
+async def test_dispatch_rows_restores_bulk_bodies_for_sending(stub_deploy_branch, monkeypatch):
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     seen = []
 
     async def load():
@@ -1615,7 +1603,7 @@ def _capture_real_channels(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_unrouted_alert_shaped_record_reaches_a_real_channel(monkeypatch):
+async def test_unrouted_alert_shaped_record_reaches_a_real_channel(stub_deploy_branch, monkeypatch):
     """Two-stage, faithful to the real pipeline: (1) an unrouted record
     makes `_emit_unrouted_self_alert()` call the REAL `_EVENTS_LOGGER`,
     captured here via a real `logging.Handler` (not a monkeypatched
@@ -1632,9 +1620,8 @@ async def test_unrouted_alert_shaped_record_reaches_a_real_channel(monkeypatch):
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
     from backend.shared.helpers.log_store import row_for
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    stub_deploy_branch(monkeypatch, u, "main")
 
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     captured_records: list[logging.LogRecord] = []
 
     class _Capture(logging.Handler):
@@ -1676,7 +1663,7 @@ async def test_unrouted_alert_shaped_record_reaches_a_real_channel(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_unrouted_catch_all_self_alert_record_cannot_trigger_a_second_self_alert(monkeypatch):
+async def test_unrouted_catch_all_self_alert_record_cannot_trigger_a_second_self_alert(stub_deploy_branch, monkeypatch):
     """The actual recursion-safety property, tested directly: feeding
     the self-alert's OWN record shape (tag=agent, alert_event=
     unrouted_alert) back through `dispatch_rows()` — simulating it
@@ -1685,8 +1672,7 @@ async def test_unrouted_catch_all_self_alert_record_cannot_trigger_a_second_self
     any agent happens to match it."""
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     sent = _capture_real_channels(monkeypatch)
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
@@ -1705,14 +1691,13 @@ async def test_unrouted_catch_all_self_alert_record_cannot_trigger_a_second_self
 
 
 @pytest.mark.asyncio
-async def test_matched_alert_shaped_record_does_not_trigger_the_catch_all(monkeypatch):
+async def test_matched_alert_shaped_record_does_not_trigger_the_catch_all(stub_deploy_branch, monkeypatch):
     """A record matching at least one agent's conditions is routed, not
     unrouted — no self-alert, even if its channels end up suppressed
     downstream (that's a delivery decision, not a routing failure)."""
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
 
@@ -1728,14 +1713,13 @@ async def test_matched_alert_shaped_record_does_not_trigger_the_catch_all(monkey
 
 
 @pytest.mark.asyncio
-async def test_info_level_record_never_triggers_the_catch_all(monkeypatch):
+async def test_info_level_record_never_triggers_the_catch_all(stub_deploy_branch, monkeypatch):
     """Below WARNING is never "alert-shaped" at all, matched or not —
     the catch-all only concerns records that LOOK like they should have
     alerted."""
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
     monkeypatch.setattr(ea, "load_agents", lambda: _async_empty_agents())
@@ -1782,7 +1766,7 @@ def test_log_channel_delivery_echo_never_triggers_the_catch_all():
 
 
 @pytest.mark.asyncio
-async def test_log_channel_delivery_echo_does_not_self_alert_through_dispatch_rows(monkeypatch):
+async def test_log_channel_delivery_echo_does_not_self_alert_through_dispatch_rows(stub_deploy_branch, monkeypatch):
     """End-to-end, through the real `dispatch_rows()` entry point: a
     record shaped exactly like `_send_log_channel`'s own write — tagged
     "agent" at WARNING, carrying `agent_slug` with no `alert_event` —
@@ -1790,8 +1774,7 @@ async def test_log_channel_delivery_echo_does_not_self_alert_through_dispatch_ro
     loaded (the condition under which it would otherwise always fire)."""
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
-    monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
-    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
+    stub_deploy_branch(monkeypatch, u, "main")
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
     monkeypatch.setattr(ea, "load_agents", lambda: _async_empty_agents())
