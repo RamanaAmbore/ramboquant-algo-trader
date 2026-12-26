@@ -11,6 +11,12 @@ Three cases left a leg with a row that could not release and, being
              got a broker order id (nothing rests at the broker). Cycle 2
              system-cancels it and stages the leg again under its own policy.
 
+  second     (#112 a) the same shrink in the row's SECOND hold: a close that
+             was released, rejected twice on price and held again is released
+             by `release_repeated_rejection_hold`, whose own position check
+             refused a smaller position the same way. Cycle 2 cannot supersede
+             that row (it carries a broker order id), so the release cuts it.
+
 A system cancel here never carries the operator's cancel mark, so it does not
 suppress re-staging (`expiry_operator_cancel`).
 """
@@ -55,6 +61,33 @@ async def shrink_or_refuse(row, net, why: str) -> dict | None:
     except Exception as e:
         logger.warning(f"[EXPIRY-HOLD] order {row.id}: shrink event not written: {e}")
     return None
+
+
+async def shrink_rejection_hold(row, remaining: int, verify) -> bool:
+    """True when a repeated-rejection hold of an expiry close was cut to the
+    live net and may be released: the position still needs the same closing
+    side but is smaller than what the row has left to fill. `verify` is
+    `order_release._verify_close_still_valid_with_net` (fresh, fail-closed
+    read: stale data, a flat or a flipped position never cut the row)."""
+    if not is_expiry_close_row(row):
+        return False
+    _ok, _why, net = await verify(row.account, row.symbol, row.exchange,
+                                  row.transaction_type, remaining)
+    left = shrunk_quantity(row.transaction_type, remaining, int(net or 0))
+    if left is None:
+        return False
+    old, new_qty = int(row.quantity), int(row.quantity) - remaining + left
+    row.quantity = new_qty
+    row.detail = f"{row.detail or ''} · quantity cut {old} to {new_qty} (position shrank)"
+    logger.warning(f"[EXPIRY-HOLD] order {row.id} {row.symbol}: position shrank in the rejection "
+                   f"hold, resuming {left} of the {remaining} left")
+    try:
+        from backend.api.algo.order_events import write_event
+        await write_event(row.id, "held", f"Held quantity cut {old} to {new_qty}: position shrank",
+                          {"old_qty": old, "new_qty": new_qty})
+    except Exception as e:
+        logger.warning(f"[EXPIRY-HOLD] order {row.id}: shrink event not written: {e}")
+    return True
 
 
 def stale_rows(rows, legs, cycle: int, close_utc: datetime) -> list:

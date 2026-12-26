@@ -955,17 +955,17 @@ async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
             ok, why = await _verify_close_still_valid(
                 row.account, row.symbol, row.exchange, row.transaction_type, remaining,
             )
+            if not ok:  # #112 (a): a partly reduced expiry close is cut to the net, not refused
+                from backend.api.algo.expiry_stale_hold import shrink_rejection_hold
+                ok = await shrink_rejection_hold(row, remaining, _verify_close_still_valid_with_net)
             if not ok:
-                logger.warning(
-                    "[RELEASE] refusing to resume close-intent chase for "
-                    "order %s: %s", order_id, why,
-                )
+                logger.warning("[RELEASE] refusing to resume close-intent chase for "
+                               "order %s: %s", order_id, why)
                 try:
                     from backend.shared.helpers.alert_utils import send_order_failure_alert
                     send_order_failure_alert(
                         account=row.account, symbol=row.symbol, exchange=row.exchange,
-                        side=row.transaction_type, qty=remaining, mode="live",
-                        source="release",
+                        side=row.transaction_type, qty=remaining, mode="live", source="release",
                         error=f"refused to resume close-intent chase on release: {why}",
                     )
                 except Exception:
