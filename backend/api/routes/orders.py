@@ -2226,7 +2226,7 @@ class OrdersController(Controller):
                 kwargs["quantity"] = await _al_modify_resolve_qty(
                     broker, int(kwargs["quantity"]), row_exchange, row_symbol,
                 )
-            broker.modify_order(order_id, variety=data.variety, **kwargs)
+            await asyncio.to_thread(broker.modify_order, order_id, variety=data.variety, **kwargs)
             from backend.api.routes.orders_modify_sync import sync_row_after_modify
             await sync_row_after_modify(order_id, quantity=data.quantity, price=data.price)
             invalidate("orders")
@@ -2442,9 +2442,9 @@ class OrdersController(Controller):
             except Exception:
                 pass
             if _exchange:
-                broker.cancel_order(order_id, variety=variety, exchange=_exchange)
+                await asyncio.to_thread(broker.cancel_order, order_id, variety=variety, exchange=_exchange)
             else:
-                broker.cancel_order(order_id, variety=variety)
+                await asyncio.to_thread(broker.cancel_order, order_id, variety=variety)
             # Successful broker cancel only: tell chase this was an operator kill (else it re-places).
             try:
                 from backend.api.algo.chase import mark_killed, mark_order_killed

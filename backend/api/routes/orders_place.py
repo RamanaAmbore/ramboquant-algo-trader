@@ -790,7 +790,7 @@ async def _opp_arm_tp_live_place(
             )
             return "blocked"
         _kq = broker.translate_qty(parent_exchange, qty, _ls)
-        kite_order_id = broker.place_order(
+        kite_order_id = await asyncio.to_thread(broker.place_order,
             variety="regular",
             exchange=parent_exchange,
             tradingsymbol=parent_symbol,
@@ -1604,7 +1604,7 @@ async def _ticket_place_or_chase_live(
         broker = _broker_for(account)
         _kq_ticket = broker.translate_qty(
             data.exchange or "NFO", qty, ls_for_translate)
-        order_id = broker.place_order(
+        order_id = await asyncio.to_thread(broker.place_order,
             intent=getattr(data, "intent", None),
             variety=(data.variety or "regular"),
             exchange=(data.exchange or "NFO"),
