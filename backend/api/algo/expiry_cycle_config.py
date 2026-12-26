@@ -21,10 +21,9 @@ one owner and one set of numbers.
   chase_min   the chase length the operator expects. It is CHECKED against
               the tier (within one chase interval), not a second control.
 
-This module parses and validates the calls and keeps the per-exchange result
-the cycle code reads (`agent_cycle`). With no valid agent registered for an
-exchange the old `expiry.*` settings are still read (one release), then the
-defaults below. An invalid spec is never used: defaults plus a critical alert.
+Parsed, validated and kept per exchange here (`agent_cycle`). No agent for
+an exchange: the old `expiry.*` settings are read (one release). An invalid
+spec is never used: the defaults below plus a critical alert.
 """
 
 from __future__ import annotations
@@ -46,7 +45,6 @@ DEFAULTS: dict[int, dict] = {
     2: {"start": 25.0, "alert": True, "alert_lead": 5.0, "hold": True, "hold_min": 10.0,
         "chase_min": 1.7, "tier": "high"},
 }
-# param -> (min, max)
 BOUNDS = {"start": (2.0, 240.0), "alert_lead": (0.0, 60.0), "hold_min": (0.0, 60.0),
           "chase_min": (0.1, 60.0)}
 # old setting key -> (cycle, value of that cycle's parameters)
@@ -215,8 +213,7 @@ def validate_actions(actions) -> list[str]:
     return parse_actions(actions)[1] if has_cycle_action(actions) else []
 
 
-# ---- registry read by the cycle code ---------------------------------------
-
+# ---- registry read by the cycle code ----
 _CONFIGS: dict[str, CycleConfig] = {}
 _SCOPE: ContextVar[str | None] = ContextVar("expiry_cycle_exchange", default=None)
 
@@ -224,10 +221,6 @@ _SCOPE: ContextVar[str | None] = ContextVar("expiry_cycle_exchange", default=Non
 def set_configs(configs: dict[str, CycleConfig]) -> None:
     _CONFIGS.clear()
     _CONFIGS.update(configs)
-
-
-def configs() -> dict[str, CycleConfig]:
-    return dict(_CONFIGS)
 
 
 def each_exchange(exchanges):
@@ -269,25 +262,35 @@ def agent_setting(key: str) -> float | None:
     return None if cycle is None else float(view[1](cycle))
 
 
+def _claims(agent) -> tuple[dict[str, tuple[int, dict]], list[str]]:
+    """({exchange: (0 named | 1 via ALL, cycles)}, problems) of one agent.
+    With problems the agent keeps its exchanges on the default cycles."""
+    parsed, errors = parse_actions(agent.actions)
+    named = {str((a.get("params") or {}).get("exchange") or "ALL").upper()
+             for a in agent.actions if isinstance(a, dict) and a.get("type") == ACTION}
+    covered = set(parsed)
+    if errors:
+        covered |= {e for e in EXCHANGES if e in named or "ALL" in named}
+    return {x: (0 if x in named else 1, default_cycles() if errors else parsed[x])
+            for x in sorted(covered)}, errors
+
+
+def _is_cycle_agent(agent) -> bool:
+    return (getattr(agent, "status", "") or "").lower() != "inactive" and \
+        has_cycle_action(agent.actions)
+
+
 def from_agents(agents) -> tuple[dict[str, CycleConfig], dict[str, list[str]]]:
     """({exchange: config}, {agent slug: problems}) from active agents.
     An agent with problems keeps its exchanges but runs on the defaults."""
     owners: dict[str, tuple[tuple, CycleConfig]] = {}
     problems: dict[str, list[str]] = {}
-    for agent in sorted(agents or [], key=lambda a: a.id or 0):
-        if (getattr(agent, "status", "") or "").lower() == "inactive" or \
-                not has_cycle_action(agent.actions):
-            continue
-        parsed, errors = parse_actions(agent.actions)
+    for agent in sorted(filter(_is_cycle_agent, agents or []), key=lambda a: a.id or 0):
+        claims, errors = _claims(agent)
         if errors:
             problems[agent.slug] = errors
-        named = {str((a.get("params") or {}).get("exchange") or "ALL").upper()
-                 for a in agent.actions if isinstance(a, dict) and a.get("type") == ACTION}
-        covered = set(parsed) | ({e for e in EXCHANGES if e in named or "ALL" in named}
-                                 if errors else set())
-        for exchange in sorted(covered):
-            rank = (0 if exchange in named else 1, agent.id or 0)
-            cycles = default_cycles() if errors else parsed[exchange]
+        for exchange, (named_rank, cycles) in claims.items():
+            rank = (named_rank, agent.id or 0)
             if exchange not in owners or rank < owners[exchange][0]:
                 owners[exchange] = (rank, CycleConfig(cycles=cycles, agent_id=agent.id,
                                                       agent_slug=agent.slug, valid=not errors))
