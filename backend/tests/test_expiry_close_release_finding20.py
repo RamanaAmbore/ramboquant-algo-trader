@@ -141,14 +141,15 @@ class TestThreePlusLegThetaPriorityPartialResidual:
             engine.classify_prepared(legs, all_futs=[])
 
         by_sym = {p.tradingsymbol: p for p in legs}
-        # LEG_HIGH_THETA (theta .09) must be consumed first (round 1,
-        # min(3,1)=1 -> Leg1 residual 2), THEN LEG_LOW_THETA absorbs the
-        # rest (round 2, min(2,3)=2 -> Leg1 residual 0, LOW_THETA residual -1).
-        assert by_sym["LEG_HIGH_THETA"].residual_qty == 0, "consumed first, by priority"
+        # #124 (2026-12-26): priority is ITM depth, not |theta|. The two CE
+        # 7000 legs (depth 4.3%) are deeper than the PE 7500 (depth 2.7%),
+        # so they net each other fully first; the shallower, higher-theta
+        # PE is the leg left to close (under the old |theta| order it was
+        # consumed first and the deep short CE was left with -1).
         assert by_sym["LEG1"].residual_qty == 0
-        assert by_sym["LEG_LOW_THETA"].residual_qty == -1, (
-            "the lower-theta leg absorbs whatever Leg1 has left over AFTER "
-            "the higher-theta leg already took its share first"
+        assert by_sym["LEG_LOW_THETA"].residual_qty == 0, "deep mirror pair nets first"
+        assert by_sym["LEG_HIGH_THETA"].residual_qty == 1, (
+            "the shallower leg is the residual, whatever its theta"
         )
 
 
