@@ -249,6 +249,9 @@ _V2_REMINDER_METRIC_LABELS = {
     # docstring for why a shared metric is unsafe here).
     "is_mcx_expiry_morning_preview_window": "a held MCX position expires today",
     "is_nse_expiry_morning_preview_window": "a held NSE/NFO position expires today",
+    # #127: must be listed, or the single agent's fire takes the generic breach path
+    # (an alert on every tick) instead of the reminder path that suppresses it.
+    "is_expiry_close_active": "a held MCX or NFO position expires today",
 }
 
 # Metrics whose firing means "today is an expiry day" — drives the
@@ -260,6 +263,7 @@ _V2_EXPIRY_DAY_METRICS = {
     "is_expiry_preclose_alert_window", "is_expiry_preclose_close_window",
     "is_mcx_expiry_preclose_alert_window", "is_nse_expiry_preclose_alert_window",
     "is_mcx_expiry_preclose_close_window", "is_nse_expiry_preclose_close_window",
+    "is_expiry_close_active",
 }
 
 

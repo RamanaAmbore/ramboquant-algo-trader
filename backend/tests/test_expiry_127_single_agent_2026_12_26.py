@@ -312,8 +312,17 @@ async def test_cycle_alert_is_quiet_when_nothing_closes_and_loud_when_the_scan_f
 
 @pytest.mark.asyncio
 async def test_the_agent_fire_itself_sends_no_generic_alert():
-    from backend.api.algo import agent_engine_rich_alert as ra
-    assert await ra._v2_reminder_line_with_expiry_breakdown(SINGLE, "line", {}) is None
+    from backend.api.algo import agent_engine, agent_engine_rich_alert as ra
+    # the gate metric is a reminder metric, so the fire takes the reminder branch ...
+    line = ra._v2_reminder_only_line(SINGLE, [{"metric": "is_expiry_close_active"}])
+    assert line and line.startswith("Expiry pre-close")
+    # ... whose breakdown is None for a cycle agent: the engine then sends nothing at all
+    assert await ra._v2_reminder_line_with_expiry_breakdown(SINGLE, line, {}) is None
+    src = inspect.getsource(agent_engine)
+    branch = src[src.index("reminder_line := _v2_reminder_only_line(agent, matches)"):]
+    assert "if _reminder_rb is None:" in branch[:900]
+    # characterisation: a metric outside the table would take the generic breach path
+    assert ra._v2_reminder_only_line(SINGLE, [{"metric": "pnl"}]) is None
 
 
 # ---- the action -------------------------------------------------------------
