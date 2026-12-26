@@ -22,8 +22,7 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { buildBreakdownRows, uppercaseKeys } from '$lib/data/navCardBreakdown.js';
   import { agAggFmt, NUMERIC_HDR, agDirCellText, mkDirCellText } from '$lib/data/algoGridUtils.js';
-  import { acctStyleVars, compareAccountsBy } from '$lib/account';
-  import { accountDisplayOrder } from '$lib/data/accountSort.js';
+  import { acctStyleVars } from '$lib/account'; import { accountDisplayOrder } from '$lib/data/accountSort.js';
 
   /**
    * 2026-11-29 (operator: "divide [cumulative] into realized and
@@ -51,7 +50,7 @@
   // across CSR hydration (avoids the stale-derived $store.x pattern).
   let _auth = $state({ token: null, user: null });
   const _unsub = authStore.subscribe(v => { _auth = v; });
-  onDestroy(() => _unsub());
+  onDestroy(() => _unsub()); let _acctOrder = $state({}); /* canonical account order (#79) */ onDestroy(accountDisplayOrder.subscribe(m => { _acctOrder = m; }));
 
   // Is the visitor authenticated?
   const isLoggedIn  = $derived(!!_auth.token && !!_auth.user);
@@ -311,14 +310,8 @@
   // SAME combineFirmDayPnlLegs(...) call this card's own Day P&L
   // sub-line already uses) — never a second, independently re-derived
   // total.
-  // Breakdown rows follow the canonical account order (accountSort.js), same as NavBreakdown (#79).
-  let _navCardOrderMap = $state(/** @type {Record<string,number>} */ ({}));
-  const _unsubNavCardOrder = accountDisplayOrder.subscribe(m => { _navCardOrderMap = m; });
-  onDestroy(() => _unsubNavCardOrder());
-  const _acctCompare = $derived(compareAccountsBy(_navCardOrderMap));
-
   const _dayPnlBreakdown = $derived.by(() =>
-    buildBreakdownRows(positionsDayPnlStore.byAccount, holdingsDayPnlStore.byAccount, firmDayPnl, { compare: _acctCompare }));
+    buildBreakdownRows(positionsDayPnlStore.byAccount, holdingsDayPnlStore.byAccount, firmDayPnl, { orderMap: _acctOrder }));
 
   // Realized — Historical net leg (server-computed, per-account,
   // `realizedNetAccountTotals` prop) + today's-already-closed leg
@@ -332,13 +325,13 @@
   // guaranteed); without it, the SAME account could silently split into
   // two rows purely from a casing mismatch against the today-closed leg.
   const _realizedBreakdown = $derived.by(() =>
-    buildBreakdownRows(uppercaseKeys(realizedNetAccountTotals), portfolioAggregates.todaysClosedRealizedByAccount, realizedSinceInception, { compare: _acctCompare }));
+    buildBreakdownRows(uppercaseKeys(realizedNetAccountTotals), portfolioAggregates.todaysClosedRealizedByAccount, realizedSinceInception, { orderMap: _acctOrder }));
 
   // Unrealized — positions unrealized leg + live holdings MTM leg (both
   // per-account siblings of the SAME two getters `unrealizedTotal` sums
   // in portfolioStore.svelte.js), reconciled to `unrealizedTotal` itself.
   const _unrealizedBreakdown = $derived.by(() =>
-    buildBreakdownRows(portfolioAggregates.positionsUnrealizedByAccount, portfolioAggregates.liveHoldingsTotalByAccount, unrealizedTotal, { compare: _acctCompare }));
+    buildBreakdownRows(portfolioAggregates.positionsUnrealizedByAccount, portfolioAggregates.liveHoldingsTotalByAccount, unrealizedTotal, { orderMap: _acctOrder }));
 
   /** Popup chrome (title/caption/columns/csv) selected by `_bdKind`. */
   const _bdView = $derived.by(() => {

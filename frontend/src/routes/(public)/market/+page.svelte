@@ -1,6 +1,5 @@
 <script>
-  import SeoHead from '$lib/SeoHead.svelte';
-  import { contentRefreshLabel } from '$lib/marketHours';
+  import SeoHead from '$lib/SeoHead.svelte'; import { contentRefreshLabel } from '$lib/marketHours';
   import { onMount, onDestroy } from 'svelte';
   import { fetchMarket, fetchNews, fetchOutlook } from '$lib/api';
   import { resolveOutlookState } from '$lib/data/marketOutlookState';

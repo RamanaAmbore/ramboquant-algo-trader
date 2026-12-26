@@ -70,7 +70,7 @@ describe('one account comparator (#79)', () => {
   });
   it('NAV card breakdown rows follow the canonical order when given the comparator, alpha otherwise', () => {
     const a = { ZJ6294: 1, ZG0790: 2, DH3747: 3 };
-    const canon = buildBreakdownRows(a, {}, null, { compare: compareAccountsBy(map) }).rows.map((r) => r.account);
+    const canon = buildBreakdownRows(a, {}, null, { orderMap: map }).rows.map((r) => r.account);
     expect(canon).toEqual(['ZG0790', 'ZJ6294', 'DH3747']);
     const alpha = buildBreakdownRows(a, {}, null).rows.map((r) => r.account);
     expect(alpha).toEqual(['DH3747', 'ZG0790', 'ZJ6294']);
@@ -78,6 +78,6 @@ describe('one account comparator (#79)', () => {
   it('PerformancePage and NavCard use the shared comparator, no private order-map sort', () => {
     expect(perfSrc).toContain('compareAccountsBy(_perfOrderMap)');
     expect(perfSrc).not.toMatch(/_perfOrderMap\[a\?\.account\] \?\? 999/);
-    expect(navCardSrc).toContain('compareAccountsBy(');
+    expect(navCardSrc).toContain('orderMap: _acctOrder');
   });
 });

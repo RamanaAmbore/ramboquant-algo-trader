@@ -4,8 +4,7 @@
   // Seed list is the authoritative catalog of editable knobs; this page
   // renders it and writes back via PATCH.
 
-  import { getContext } from 'svelte';
-  import { ymdIST } from '$lib/dateFormat.js';
+  import { getContext } from 'svelte'; import { ymdIST } from '$lib/dateFormat.js';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';

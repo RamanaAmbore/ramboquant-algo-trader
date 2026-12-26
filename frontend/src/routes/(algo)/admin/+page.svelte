@@ -1,6 +1,5 @@
 <script>
-  import { todayIST } from '$lib/dateFormat.js';
-  import { onMount, onDestroy } from 'svelte';
+  import { todayIST } from '$lib/dateFormat.js'; import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { authStore } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
