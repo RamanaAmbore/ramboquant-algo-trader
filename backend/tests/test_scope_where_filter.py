@@ -189,11 +189,9 @@ class TestParityWithBespokeMcxUnhedgedToken:
     crude signed-quantity-sum heuristic — see
     `scope_positions_expiring_today_mcx_unhedged.py`'s own module
     docstring for why. The two can now genuinely disagree. This class's
-    first test demonstrates a scenario where they still happen to
-    agree (both the old heuristic AND the real engine confirm the GOLD
-    pair is safely excluded, once given a resolvable spot); the second
-    test pins the now-DOCUMENTED disagreement explicitly, so it's
-    never mistaken for an accidental regression."""
+    first test shows where they still agree (given a resolvable spot);
+    the second pins the DOCUMENTED disagreement, so it is never mistaken
+    for an accidental regression."""
 
     def test_where_filter_reproduces_bespoke_token_row_set(self, monkeypatch):
         """With a resolvable GOLD spot at the strike (ATM — confirmed,
@@ -205,9 +203,7 @@ class TestParityWithBespokeMcxUnhedgedToken:
         ctx_general = Context(position_rows=rows, now=_NOW_EXPIRY_DAY)
         ctx_bespoke = Context(position_rows=rows, spot_prices={"GOLD": 75000.0},
                                now=_NOW_EXPIRY_DAY)
-        # #117: a spot AT the strike now reads ITM+buffer (that pair no longer nets).
-        # This parity test pins the old ladder, so the buffer is switched off here.
-        monkeypatch.setattr("backend.api.algo.expiry.buffer_pct_for", lambda _u: 0.0)
+        monkeypatch.setattr("backend.api.algo.expiry.buffer_pct_for", lambda _u: 0.0)  # #117: old ladder
 
         general_leaf = {
             "metric": "pnl", "scope": "positions.expiring_today",
