@@ -86,11 +86,48 @@ def fits_before_close(cycle: int, minutes_to_close: float) -> bool:
     return chase_worst_case_minutes(cycle_tier(cycle)) <= minutes_to_close
 
 
-def cycle_window_utc(cycle: int, close_utc: datetime) -> tuple[datetime, datetime]:
+WINDOW_SLACK = timedelta(minutes=1)  # D1: the minutes-to-close value is whole minutes
+
+
+def cycle_window_utc(cycle: int, close_utc: datetime,
+                     slack: bool = False) -> tuple[datetime, datetime]:
+    """[start, end) of a cycle. `slack=True` (row attribution, D1) moves each
+    start one minute early: a fire is admitted on whole minutes to the close,
+    so a row can be staged up to a minute before the nominal start and must
+    still belong to its cycle. The schedule instants (dead-man, docs) are the
+    nominal ones."""
     starts = cycle_starts()
-    start = close_utc - timedelta(minutes=starts[cycle])
-    end = close_utc - timedelta(minutes=starts[2]) if cycle == 1 else close_utc
+    pad = WINDOW_SLACK if slack else timedelta(0)
+    start = close_utc - timedelta(minutes=starts[cycle]) - pad
+    end = (close_utc - timedelta(minutes=starts[2]) - pad) if cycle == 1 else close_utc
     return start, end
+
+
+def resolve_cycle_close_utc(exchange: str, now_utc: datetime, mins: float,
+                            close_resolver=None) -> datetime:
+    """The close the cycle windows hang off (D1): the RESOLVED close of
+    `exchange` for now's IST date, not `now + whole minutes` (that moved the
+    windows by up to a minute between fires, so a leg staged in one fire
+    could fall outside the cycle the next fire computed). `now + mins` is
+    used only when the resolver fails or disagrees by more than a minute."""
+    approx = now_utc + timedelta(minutes=float(mins))
+    try:
+        if close_resolver is None:
+            from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
+        from zoneinfo import ZoneInfo
+        close = close_resolver(exchange, now_utc.astimezone(ZoneInfo("Asia/Kolkata")).date())
+        if close.tzinfo is None:
+            close = close.replace(tzinfo=timezone.utc)
+    except Exception as e:
+        logger.warning(f"[EXPIRY-CYCLE] {exchange}: resolved close failed, using now + "
+                       f"{mins} min: {e}")
+        return approx
+    # mins is floored, so the resolved close is at most a minute later.
+    if abs((close - approx).total_seconds()) > 90:
+        logger.warning(f"[EXPIRY-CYCLE] {exchange}: resolved close {close.isoformat()} "
+                       f"disagrees with the {mins} min countdown; using the countdown")
+        return approx
+    return close.astimezone(timezone.utc)
 
 
 def cycle_of_instant(when: datetime | None, close_utc: datetime) -> int | None:
@@ -100,7 +137,7 @@ def cycle_of_instant(when: datetime | None, close_utc: datetime) -> int | None:
     if when.tzinfo is None:
         when = when.replace(tzinfo=timezone.utc)
     for cycle in (1, 2):
-        start, end = cycle_window_utc(cycle, close_utc)
+        start, end = cycle_window_utc(cycle, close_utc, slack=True)
         if start <= when < end:
             return cycle
     return None
@@ -118,7 +155,7 @@ def cycle_release_policy(cycle: int, close_utc: datetime,
                 - chase_worst_case_minutes(cycle_tier(1)))
         hold = max(0.0, min(hold, room))
     return {"after_min": hold, "floor_tier": cycle_tier(cycle),
-            "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc)[0]}
+            "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc, slack=True)[0]}
 
 
 def schedule_problems() -> list[str]:
@@ -168,7 +205,7 @@ def _leg_key(pos) -> tuple:
 
 
 async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_agent_rows,
-                           minutes_resolvers=None) -> dict[str, int | None]:
+                           minutes_resolvers=None, close_resolver=None) -> dict[str, int | None]:
     """Stage this fire's legs under the cycle each exchange is in. Returns
     {exchange: cycle or None} for what was run."""
     if minutes_resolvers is None:
@@ -206,10 +243,10 @@ async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_a
             send_expiry_action_alert("Expiry close: too late for the automatic cycle", body,
                                      episode=f"too_late:{exchange}", agent=agent, now=now)
             continue
-        close_utc = now_utc + timedelta(minutes=float(mins))
+        close_utc = resolve_cycle_close_utc(exchange, now_utc, mins, close_resolver)
         try:
             rows = await fetch_rows(getattr(agent, "id", None),
-                                    cycle_window_utc(1, close_utc)[0])
+                                    cycle_window_utc(1, close_utc, slack=True)[0])
             done = legs_staged_in_cycle(rows, cycle, close_utc)
         except Exception as e:  # fail toward staging: the in-flight guard still protects
             logger.warning(f"[EXPIRY-CYCLE] {exchange}: cycle lookup failed, staging: {e}")
