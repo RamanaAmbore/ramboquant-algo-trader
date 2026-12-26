@@ -64,3 +64,12 @@ Operator checks before 29 Dec: both MCX expiry agents active and `trade_mode=liv
 
 ## 8. Open items
 None blocking. Assumptions to review are on the issues with `needs-admin-review`.
+
+## 9. Timing-agent findings and calls (2026-12-26, after commits 2eabe82d1..9868c23f9)
+- **One alert per cycle [call]**: today the four agents alert on every fire (T-70/-55/-40/-25/-10) on top of the T-75/T-30 pre-close alerts. The single agent alerts once per cycle (`alert=true`), staging fires are quiet when nothing new is staged.
+- **Cooldown 45 is a derived constant [call]**: the single agent has cooldown 0 and fires from the 1-minute trigger at resolved instants, so no alert cooldown can drift when an offset changes; `schedule_problems()` also validates alert lead vs cycle starts.
+- **Cycle 2 timing is tight (chase ends ~T-13, urgent alert T-10)**: accepted; release no later than ~T-8 is enforced and a late fire never shortens the hold below the clamp without an alert.
+- **Stale classification at release [call]**: release re-checks quantity and side, not moneyness. A leg that went out of the money after staging is still closed (fails toward closing; cost is one cheap order). A leg that turns ITM after T-70 is caught by the cycle 2 fresh scan at T-25.
+- **Unknown minutes-to-close**: stages as cycle 1 with the order_hold close clamp as the bound, and sends an action-required alert (R8 family).
+- **Hand-added settings row equal to the old default** follows the new default: accepted, documented in the seed-sync docstring.
+- **Risk-alert behaviour change**: the evening before expiry the risk alert now stays on (it used to go quiet with no other alert covering); intended.
