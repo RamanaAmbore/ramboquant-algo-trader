@@ -186,6 +186,8 @@ class TestFallbackLookupBrokerNarrowing:
                 class _S:
                     def first(self_inner):
                         return None
+                    def all(self_inner):
+                        return []
                 return _S()
 
         async def _fake_execute(stmt):
@@ -230,6 +232,8 @@ class TestFallbackLookupBrokerNarrowing:
                 class _S:
                     def first(self_inner):
                         return None
+                    def all(self_inner):
+                        return []
                 return _S()
 
         fake_session = MagicMock()

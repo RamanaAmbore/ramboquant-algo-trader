@@ -155,6 +155,7 @@ class TestOrphanFallbackBinding:
     def _session_returning(row):
         res = MagicMock()
         res.scalars.return_value.first.return_value = row
+        res.scalars.return_value.all.return_value = [row] if row else []
         sess = MagicMock()
         sess.execute = AsyncMock(return_value=res)
         return sess
@@ -168,6 +169,7 @@ class TestOrphanFallbackBinding:
         row.id = 7
         row.broker_order_id = None
         row.detail = "chase placed"
+        row.exchange, row.quantity = "NFO", 50
         sess = self._session_returning(row)
 
         got = await _pb_fallback_lookup_row(

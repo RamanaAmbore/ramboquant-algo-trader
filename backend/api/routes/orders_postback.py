@@ -495,7 +495,6 @@ async def _pb_fallback_lookup_row(
     request from the CORRECT broker, since that broker's own payload
     may still omit account (Groww) or misreport it.
     """
-    from sqlalchemy import select as _sql_select
     from datetime import datetime, timezone, timedelta
     from backend.api.models import AlgoOrder as _AlgoOrder
 
@@ -524,16 +523,8 @@ async def _pb_fallback_lookup_row(
                 "[%s-POSTBACK] broker-account narrowing failed, falling back "
                 "to unnarrowed match: %s", broker_id.upper(), _reg_exc,
             )
-    try:
-        _pb_qty = int(qty or 0)
-    except (TypeError, ValueError):
-        _pb_qty = 0
-    if _pb_qty > 0:
-        _fallback_where.append(_AlgoOrder.quantity == _pb_qty)
-    _fallback = (await _s.execute(
-        _sql_select(_AlgoOrder).where(*_fallback_where)
-        .order_by(_AlgoOrder.id.desc()).limit(1)
-    )).scalars().first()
+    from backend.api.routes.orders_fallback_qty import pick_fallback_row
+    _fallback = await pick_fallback_row(_s, _fallback_where, qty, broker_id)
     if _fallback is not None:
         from backend.api.algo.trade_fills import FUZZY_BIND_MARKER
         _fallback.broker_order_id = str(order_id)
