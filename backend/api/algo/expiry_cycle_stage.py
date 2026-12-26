@@ -59,7 +59,9 @@ async def stage_exchange(agent, engine, exchange: str, legs, mins: float, cycle:
         return None
     close_utc = resolve_cycle_close_utc(exchange, now_utc, mins, close_resolver)
     rows, done = await _rows_and_done(agent, exchange, cycle, close_utc, fetch_rows)
-    retry = restage_keys(rows, cycle, close_utc) if zero_hold_fits(cycle, mins) else set()
+    retry = restage_keys(rows, cycle, close_utc, now_utc) if zero_hold_fits(cycle, mins) else set()
+    from backend.api.algo.expiry_freeze_slice import cap_to_freeze  # R11: first slice only
+    legs = cap_to_freeze(engine, legs)
     fresh = [p for p in legs if _leg_key(p) not in done]
     again = [p for p in legs if _leg_key(p) in done and _leg_key(p) in retry]
     logger.info(f"[EXPIRY-CYCLE] {exchange}: cycle {cycle} at {mins:.0f} min to close, "

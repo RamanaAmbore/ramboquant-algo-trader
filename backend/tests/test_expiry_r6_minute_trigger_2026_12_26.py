@@ -175,10 +175,10 @@ async def test_cycle_2_restages_a_terminal_non_fill_with_zero_hold(status):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("rows", [
-    [_row(25, "FILLED")], [_row(25, "OPEN")], [_row(25, "HELD")],
+    [_row(25, "OPEN")], [_row(25, "HELD")],   # FILLED with a residual left: R11 slice test
     [_row(25, "CANCELLED", detail=f"x · {OPERATOR_CANCEL_MARK}")],
     [_row(25, "UNFILLED", detail="chase #1 · killed by operator")],
-    [_row(25, "UNFILLED", i=1), _row(20, "FILLED", i=2)],                       # newest decides
+    [_row(25, "UNFILLED", i=1), _row(20, "OPEN", i=2)],                         # newest decides
     [_row(25 - i, "UNFILLED", i=i + 1) for i in range(rules.MAX_RESTAGES + 1)],  # bounded
 ])
 async def test_cycle_2_does_not_restage(rows):

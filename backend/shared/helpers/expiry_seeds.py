@@ -89,6 +89,10 @@ EXPIRY_SEEDS: list[tuple] = [
      "A cycle 2 expiry close held for review is released no later than "
      "this many minutes before the market close (T-8).",
      _MIN, {"min": 2, "max": 30, "step": 1}),
+    ("expiry", "expiry.freeze_qty_by_underlying", "string", "{}",
+     "Freeze quantity per underlying as a JSON object, e.g. {\"NIFTY\": 1800}. "
+     "An expiry close above it is staged in slices of this size. Empty = no slicing.",
+     None, None),
     ("expiry", "expiry.cycle1_chase_tier", "string", "med",
      "Chase tier of expiry close cycle 1: low, med or high. Only 'high' "
      "prices through the touch.",
