@@ -1114,6 +1114,8 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
 ]
 
 BUILTIN_AGENTS.extend(_EXPIRY_DAY_AWARENESS_AGENTS)
+from backend.api.algo.expiry_close_agent_spec import EXPIRY_CLOSE_CYCLES_AGENT  # noqa: E402  #127
+BUILTIN_AGENTS.append(EXPIRY_CLOSE_CYCLES_AGENT)  # replaces the four agents above (kept, set inactive)
 
 
 # ── Exit-rule agent: auto-close a short option at 90% of premium

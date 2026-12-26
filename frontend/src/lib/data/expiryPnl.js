@@ -254,6 +254,8 @@ export function buildPositionRowFromBroker(p, source) {
   return {
     symbol:   sym,
     account:  String(p?.account || ''),
+    // Backend plan join key (#126): `<masked account>|<EXCH>|<SYMBOL>|<PRODUCT>`.
+    leg_key:  p?.leg_key != null ? String(p.leg_key) : null,
     // Preserved as-is (2026-09 fix) — previously dropped, so any downstream
     // consumer that needs to distinguish e.g. NFO vs MCX vs BFO vs CDS per
     // row (F&O predicate, GTT routing, exchange-specific lot handling) had

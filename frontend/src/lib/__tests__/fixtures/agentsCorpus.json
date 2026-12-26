@@ -374,6 +374,7 @@
   "WHEN days_until_expiry@positions.expiring_today <= 1.5 DO alert(telegram, email, log, ntfy)",
   "WHEN pnl@positions.total <= -50000 DO alert(telegram, log, ntfy(priority=urgent)), chase_close_positions(scope=total, timeout_minutes=10, adjust_pct=0.1)",
   "WHEN is_itm@positions.expiring_today.nfo == 1 DO alert(telegram, email, log, ntfy), expiry_auto_close(exchange=NFO)",
+  "WHEN is_expiry_close_active@funds.total == 1 DO expiry_close_cycle(exchange=ALL, cycle=1, start=70, alert=true, alert_lead=5, hold=true, hold_min=30, chase_min=6.7, tier=med), expiry_close_cycle(exchange=ALL, cycle=2, start=25, alert=true, alert_lead=5, hold=true, hold_min=10, chase_min=1.7, tier=high)",
   "WHEN (is_itm@positions.expiring_today.nfo == 1) | (is_future@positions.expiring_today.nfo == 1) DO alert(telegram, email, log, ntfy(priority=high))",
   "WHEN pnl@positions.expiring_today.mcx_unhedged >= -999999999 DO alert(telegram, email, log, ntfy(priority=high))",
   "WHEN mean_pnl_30m@positions.total <= -5000 DO alert(telegram)",

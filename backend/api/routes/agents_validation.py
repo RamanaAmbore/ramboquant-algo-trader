@@ -392,6 +392,9 @@ def _age_validate_action_entries(actions: list) -> None:
         for key, spec in schema.items():
             if isinstance(spec, dict) and spec.get("required") and key not in params:
                 errors.append(f"{action_type}: missing required param '{key}'")
+    if not errors:  # #127: cross-param rules of the expiry close cycles
+        from backend.api.algo.expiry_cycle_config import validate_actions
+        errors.extend(f"expiry_close_cycle: {e}" for e in validate_actions(actions))
     if errors:
         raise HTTPException(status_code=422,
             detail="; ".join(errors), extra={"errors": errors})

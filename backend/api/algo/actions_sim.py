@@ -1,9 +1,9 @@
 """
 Simulator (mode-1) and replay (mode-4) paper-trade writers for agent actions.
-
 Extracted from actions.py.
 """
 
+from backend.api.algo.expiry_close_cycle_action import paper_call_due as _cycle_due  # #127
 from backend.shared.exchanges import COMMODITY_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -401,7 +401,7 @@ async def _sim_paper_trade(agent, action_type: str, params: dict, context: dict)
         await _sim_chase_close(agent, action_type, params)
         return
 
-    if action_type == "expiry_auto_close":
+    if action_type == "expiry_auto_close" or (action_type == "expiry_close_cycle" and _cycle_due(agent, params, None)):
         await _sim_expiry_close(agent, action_type, params)
         return
 

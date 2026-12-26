@@ -27,7 +27,6 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
-EXPIRY_CLOSE_AGENT_SLUGS = ("expiry-day-mcx-itm-auto-close", "expiry-day-nse-itm-auto-close")
 EXCHANGES = ("MCX", "NFO")
 
 
@@ -88,13 +87,13 @@ def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, s
 async def _fetch_session_rows(now_utc: datetime) -> list:
     from sqlalchemy import select
     from backend.api.database import async_session
-    from backend.api.models import Agent, AlgoOrder
+    from backend.api.models import AlgoOrder
+    from backend.api.algo.expiry_close_agents import close_agent_ids
     from backend.api.algo.expiry_freeze import session_date_of
+    ids = await close_agent_ids()   # #127: every expiry close agent, no slug list
+    if not ids:
+        return []
     async with async_session() as s:
-        ids = (await s.execute(
-            select(Agent.id).where(Agent.slug.in_(EXPIRY_CLOSE_AGENT_SLUGS)))).scalars().all()
-        if not ids:
-            return []
         rows = (await s.execute(
             select(AlgoOrder).where(
                 AlgoOrder.agent_id.in_(ids), AlgoOrder.mode == "live",

@@ -145,6 +145,22 @@ const FIXTURE_ROWS = [
     grammar_kind: 'action', token_kind: 'action_type', token: 'expiry_auto_close',
     params_schema: { exchange: { type: 'enum', enum: ['NFO', 'MCX'], required: true } },
   },
+  // #127 — the single expiry close agent's tokens (mirrors agent_grammar.yaml)
+  { grammar_kind: 'condition', token_kind: 'metric', token: 'is_expiry_close_active', value_type: 'number', params_schema: null },
+  {
+    grammar_kind: 'action', token_kind: 'action_type', token: 'expiry_close_cycle',
+    params_schema: {
+      exchange: { type: 'enum', enum: ['ALL', 'MCX', 'NFO'], default: 'ALL', required: false },
+      cycle: { type: 'number', required: true },
+      start: { type: 'number', required: false },
+      alert: { type: 'boolean', default: true, required: false },
+      alert_lead: { type: 'number', default: 5, required: false },
+      hold: { type: 'boolean', default: true, required: false },
+      hold_min: { type: 'number', required: false },
+      chase_min: { type: 'number', required: false },
+      tier: { type: 'enum', enum: ['low', 'med', 'high'], required: false },
+    },
+  },
   // Sprint 10 — merged-in AgentTemplate ("Token") rows, hyphenated names
   // (the real seeding convention). See agents.js's `_buildCatalogEntry`
   // for the `isFragmentRef` flag these set.
@@ -538,6 +554,27 @@ describe('real builtin agents — never authored via the CLI', () => {
     // grammar has no distinct syntax for "AND of exactly one condition".
     expect(recompiled.agent.conditions).toEqual({ metric: 'is_itm', scope: 'positions.expiring_today.nfo', op: '==', value: 1.0 });
     expect(recompiled.agent.actions).toEqual(agentJson.actions);
+  });
+
+  it('expiry-close-cycles (#127): one agent, two expiry_close_cycle calls with flat cycle params round-trip', () => {
+    const text = 'WHEN is_expiry_close_active@funds.total == 1 DO expiry_close_cycle(exchange=ALL, cycle=1, start=70, alert=true, alert_lead=5, hold=true, hold_min=30, chase_min=6.7, tier=med), expiry_close_cycle(exchange=ALL, cycle=2, start=25, alert=true, alert_lead=5, hold=true, hold_min=10, chase_min=1.7, tier=high)';
+    const compiled = compile(text);
+    expect(compiled.errors || []).toEqual([]);
+    expect(compiled.ok).toBe(true);
+    expect(compiled.agent.conditions).toEqual({ metric: 'is_expiry_close_active', scope: 'funds.total', op: '==', value: 1 });
+    expect(compiled.agent.actions).toEqual([
+      { type: 'expiry_close_cycle', params: { exchange: 'ALL', cycle: 1, start: 70, alert: true, alert_lead: 5, hold: true, hold_min: 30, chase_min: 6.7, tier: 'med' } },
+      { type: 'expiry_close_cycle', params: { exchange: 'ALL', cycle: 2, start: 25, alert: true, alert_lead: 5, hold: true, hold_min: 10, chase_min: 1.7, tier: 'high' } },
+    ]);
+    const dec = decompile(compiled.agent);
+    expect(dec.errors).toEqual([]);
+    const again = compile(dec.text);
+    expect(again.ok).toBe(true);
+    expect(again.agent.actions).toEqual(compiled.agent.actions);
+    expect(again.agent.conditions).toEqual(compiled.agent.conditions);
+    // a missing required param and an unknown exchange are rejected by the catalog
+    expect(compile('WHEN is_expiry_close_active@funds.total == 1 DO expiry_close_cycle(exchange=ALL)').ok).toBe(false);
+    expect(compile('WHEN is_expiry_close_active@funds.total == 1 DO expiry_close_cycle(exchange=CDS, cycle=1)').ok).toBe(false);
   });
 
   it('expiry-nfo-risk-alert: {any:[is_itm==1, is_future==1]} on the SAME scope but different metrics — generic OR, not between', () => {

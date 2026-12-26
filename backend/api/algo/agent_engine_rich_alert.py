@@ -249,6 +249,9 @@ _V2_REMINDER_METRIC_LABELS = {
     # docstring for why a shared metric is unsafe here).
     "is_mcx_expiry_morning_preview_window": "a held MCX position expires today",
     "is_nse_expiry_morning_preview_window": "a held NSE/NFO position expires today",
+    # #127: must be listed, or the single agent's fire takes the generic breach path
+    # (an alert on every tick) instead of the reminder path that suppresses it.
+    "is_expiry_close_active": "a held MCX or NFO position expires today",
 }
 
 # Metrics whose firing means "today is an expiry day" — drives the
@@ -260,6 +263,7 @@ _V2_EXPIRY_DAY_METRICS = {
     "is_expiry_preclose_alert_window", "is_expiry_preclose_close_window",
     "is_mcx_expiry_preclose_alert_window", "is_nse_expiry_preclose_alert_window",
     "is_mcx_expiry_preclose_close_window", "is_nse_expiry_preclose_close_window",
+    "is_expiry_close_active",
 }
 
 
@@ -1239,6 +1243,9 @@ async def _v2_reminder_line_with_expiry_breakdown(
     agent's whole purpose is the once-a-day "today is an expiry day"
     mention regardless of whether anything needs closing."""
     slug = getattr(agent, 'slug', None)
+    from backend.api.algo.expiry_cycle_config import has_cycle_action
+    if has_cycle_action(getattr(agent, 'actions', None)):
+        return None  # #127: the cycle sends its own alert (alert=true, alert_lead)
     if slug in _V2_PRECLOSE_EXCHANGE_BY_SLUG:
         breakdown = await _v2_expiry_preclose_alert_section(
             context, _V2_PRECLOSE_EXCHANGE_BY_SLUG[slug],

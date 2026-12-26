@@ -27,8 +27,8 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
-ALERT_AGENT_SLUG = "expiry-day-mcx-preclose-alert"
-CLOSE_AGENT_SLUG = "expiry-day-mcx-itm-auto-close"
+from backend.api.algo.expiry_close_agents import OLD_ALERT_SLUGS, OLD_CLOSE_SLUGS, OLD_SLUGS
+
 _CHECKED: dict[str, str] = {}  # exchange -> IST date the readiness check completed
 
 
@@ -40,10 +40,19 @@ def reset_readiness() -> None:
 
 def alert_if_expiry_blocked(agent, action_type: str, context: dict | None) -> bool:
     """Called from the HALT branch of the action dispatcher. Alerts when the
-    blocked action is an expiry auto-close. A Test Fire (`force_paper`) is
-    not a blocked close and stays quiet. Never raises."""
+    blocked action is an expiry auto-close, or an `expiry_close_cycle` call
+    while one of its agent's exchanges is inside a close cycle (#127: that
+    agent fires all session, so a block hours before the cycle is the
+    readiness check's to report, not this one's). A Test Fire (`force_paper`)
+    is not a blocked close and stays quiet. Never raises."""
     try:
-        if action_type != "expiry_auto_close" or (context or {}).get("force_paper"):
+        if action_type == "expiry_close_cycle":
+            from backend.api.algo.expiry_close_cycle_action import agent_in_a_cycle
+            if not agent_in_a_cycle(agent, context):
+                return False
+        elif action_type != "expiry_auto_close":
+            return False
+        if (context or {}).get("force_paper"):
             return False
         slug = getattr(agent, "slug", "?")
         if (context or {}).get("halt_live_trading"):
@@ -120,7 +129,10 @@ def readiness_problems(agents: dict, halt: bool, sim_active: bool) -> list[str]:
     """`agents` maps slug -> (status, trade_mode) or None when the row is
     missing. Returns the reasons the automatic MCX expiry close will not run."""
     problems: list[str] = []
-    for slug, need_live in ((ALERT_AGENT_SLUG, False), (CLOSE_AGENT_SLUG, True)):
+    # #127: a single agent (any slug that is not one of the old four) alerts and
+    # closes; without one the old alert + auto-close pair is required.
+    single = [(slug, True) for slug in agents if slug not in OLD_SLUGS]
+    for slug, need_live in single or ((OLD_ALERT_SLUGS["MCX"], False), (OLD_CLOSE_SLUGS["MCX"], True)):
         row = agents.get(slug)
         if row is None:
             problems.append(f"agent {slug} is missing")
@@ -162,14 +174,9 @@ def _fetch_mcx_legs_expiring(day) -> list:
 
 
 async def _fetch_state() -> tuple[dict, bool, bool]:
-    from sqlalchemy import select
-    from backend.api.database import async_session
-    from backend.api.models import Agent
+    from backend.api.algo.expiry_close_agents import readiness_rows, refresh
     from backend.shared.helpers.settings import get_bool_fresh
-    async with async_session() as s:
-        rows = (await s.execute(select(Agent.slug, Agent.status, Agent.trade_mode).where(
-            Agent.slug.in_((ALERT_AGENT_SLUG, CLOSE_AGENT_SLUG))))).all()
-    agents = {slug: (status, mode) for slug, status, mode in rows}
+    agents = readiness_rows(await refresh(force=True), "MCX")
     halt = bool(await get_bool_fresh("execution.halt_live_trading", False))
     from backend.api.background_tasks.perf_refresh import _bg_is_sim_active
     return agents, halt, bool(_bg_is_sim_active())

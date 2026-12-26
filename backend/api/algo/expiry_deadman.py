@@ -70,7 +70,8 @@ async def expiry_deadman_check_once(now_utc: datetime | None = None, *, is_prod=
     ist_now = now_utc.astimezone(ZoneInfo("Asia/Kolkata"))
     grace = timedelta(minutes=offset_minutes("expiry.deadman_after_cycle_start_min"))
     sent: list[str] = []
-    for exchange in EXCHANGES:
+    from backend.api.algo.expiry_cycle_config import each_exchange  # #127: per-exchange params
+    for exchange in each_exchange(EXCHANGES):
         close_utc = close_resolver(exchange, ist_now.date())
         for cycle in (1, 2):
             start, end = cycle_window_utc(cycle, close_utc)

@@ -31,6 +31,7 @@
   //   onOpenChartTicket(c)  — fired for non-actionable rows (opens Chart tab)
   //   onContextMenu(c, ev)  — parent sets _ctxMenu from right-click / long-press
 
+  import { ORDER_STATUS_LABEL } from '$lib/data/expiryClosePlan.js';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { withEstMark, estTip, resolveEstimated } from '$lib/data/priceEstimate.js';
   import { formatSymbol }           from '$lib/data/decomposeSymbol';
@@ -45,7 +46,7 @@
   import InfoHint                   from '$lib/InfoHint.svelte';
   import { legDecisionMetrics, fmtSigma, fmtYield } from '$lib/data/legsDecisionColumns.js';
 
-  const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'OUT OF THE MONEY' };
+  const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'NO CLOSE NEEDED' };
 
   /**
    * @type {{
@@ -239,8 +240,7 @@
   // per band, but 'close'/'otm' explanations differ for MCX (commodity)
   // vs non-MCX (equity) since the underlying risk is different
   // (physical delivery vs unhedged-residual settlement). 'netted' is
-  // MCX-only in practice (equity never nets — computeExpiryBands'
-  // "Equity: ITM -> close, OTM -> otm. No netting on NFO").
+  // MCX-only in practice (the backend plan never nets NFO).
   let _bandInfoAnchor = $state(/** @type {HTMLElement | null} */ (null));
   let _bandInfoOpen = $state(false);
   const _bandInfoText = $derived.by(() => {
@@ -255,15 +255,15 @@
     }
     if (c._band === 'otm') {
       return isMcx
-        ? 'Commodity option is out-of-the-money — expires worthless at settlement. No action needed.'
-        : 'Equity option is out-of-the-money — expires worthless. No action needed.';
+        ? 'Commodity option outside the close rules (OTM, ATM or NTM) — no close needed. The backend close plan decides.'
+        : 'Equity option outside the close rules (OTM, ATM or NTM) — no close needed. The backend close plan decides.';
     }
     return '';
   });
 
   // Id chip (C1/C2 close-sequence, N1/N2 netted-pair) — content leads
   // with what the id itself means, then the row's own `_reason` (already
-  // MCX/non-MCX-aware from derivativesMath.js's computeExpiryBands).
+  // MCX/non-MCX-aware from the backend close plan).
   let _closeIdInfoAnchor = $state(/** @type {HTMLElement | null} */ (null));
   let _closeIdInfoOpen = $state(false);
   const _closeIdInfoText = $derived.by(() => {
@@ -288,17 +288,7 @@
 {#if _showBandHeader}
   <div class="expiry-band-header expiry-band-header-{c._band}"
        aria-label="{BAND_LABELS[c._band] ?? c._band} — {c._segment}">
-    <!-- Pinned (2026-11-29 audit fix #9) — this header spans the full
-         scrollable width (`grid-column: 1 / -1`), so a sticky `.expiry-
-         band-header` itself would be inert (its own box is already as
-         wide as the scrolled content, nothing to "stick"). The PILL
-         is the thing that actually needs to stay visible alongside
-         the pinned Symbol/Account columns while CLOSE/NETTED/OTM rows
-         scroll horizontally — `grid-pin-sticky` (app.css) gives it the
-         same `position: sticky; left: var(--pin-left, 0px); z-index:
-         1;` every other pinned cell in this file uses, defaulting to
-         0px (flush with the checkbox column, like the row's own
-         always-first pinned cell). -->
+    <!-- Pinned pill (grid-pin-sticky) stays visible beside the pinned Symbol/Account cells while the row scrolls. -->
     <span class="expiry-band-pill grid-pin-sticky">
       <span class="expiry-band-dot" aria-hidden="true">
         {#if c._band === 'close'}●{:else if c._band === 'netted'}⊗{:else}○{/if}
@@ -316,7 +306,7 @@
     </span>
     {#if c._band === 'close'}<span class="expiry-band-hint">action required before expiry</span>
     {:else if c._band === 'netted'}<span class="expiry-band-hint">broker nets at settlement — no action needed</span>
-    {:else if c._band === 'otm'}<span class="expiry-band-hint">expires worthless — monitor only</span>
+    {:else if c._band === 'otm'}<span class="expiry-band-hint">no close needed — monitor only</span>
     {/if}
   </div>
 {/if}
@@ -349,6 +339,9 @@
      class:expiry-band-netted={legsTab === 'expiry' && c._band === 'netted'}
      class:expiry-band-otm={legsTab === 'expiry' && c._band === 'otm'}
      data-pair-tint={legsTab === 'expiry' && c._band === 'netted' ? (c._pairTint ?? 0) : null}
+     data-expiry-reason={legsTab === 'expiry' ? (c._reason ?? null) : null}
+     data-moneyness={legsTab === 'expiry' ? (c._moneyness ?? null) : null}
+     data-symbol={legsTab === 'expiry' ? (c.symbol ?? null) : null}
      data-lot-piece={c.lot_piece_label || null}
      data-draft-id={isDraft ? (c.draftId ?? null) : null}
      class:cand-row-equity-close={c._expiryStatus === 'equity-close'}
@@ -624,6 +617,7 @@
       <InfoHint popup hideButton id={`expiry-id-info-${c.key ?? c.symbol ?? ''}`}
         anchor={_closeIdInfoAnchor} bind:open={_closeIdInfoOpen}
         panel title={c._closeId ?? c._pairId ?? ''} text={_closeIdInfoText} />
+      {#if c._orderStatus}<span class="expiry-ord expiry-ord-{c._orderStatus.toLowerCase()}" data-order-status={c._orderStatus} title="Close order {c._orderStatus}">{ORDER_STATUS_LABEL[c._orderStatus] ?? c._orderStatus.toLowerCase().replace('_', '-')}</span>{/if}
     {/if}
   </span>
   <!-- Account — relocated here (2026-11-28, operator: "add account column
@@ -1621,6 +1615,11 @@
     color: var(--algo-dim);
     border: 1px solid var(--slate-30);
   }
+  .expiry-ord { margin-left: 0.25rem; padding: 0.05rem 0.3rem; font-size: var(--fs-xs); border: 1px solid var(--slate-30); color: var(--algo-dim); }
+  .expiry-ord-filled { color: var(--algo-green); }
+  .expiry-ord-rejected, .expiry-ord-cancelled, .expiry-ord-operator_cancelled { color: var(--algo-red); }
+  .expiry-ord-unfilled { color: var(--algo-amber); }
+  .expiry-ord-open, .expiry-ord-held { color: var(--algo-amber); }
   .cand-chg-sep {
     box-shadow: inset -1px 0 0 0 var(--slate-40);
   }

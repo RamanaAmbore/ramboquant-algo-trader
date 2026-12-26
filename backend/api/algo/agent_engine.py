@@ -1091,7 +1091,7 @@ from backend.api.algo.agent_engine_seed_sync import (  # noqa: F401  re-export
     _ae_sync_loss_positions_underlying_divergence_identity,
     _ae_sync_existing_builtin,
     _ae_sync_expiry_risk_alert_cooldown,
-    _ae_sync_expiry_auto_close_cooldown,
+    _ae_sync_expiry_auto_close_cooldown, retire_old_expiry_agents,
     _ae_sync_expiry_morning_preview_topic,
     _ae_sync_divergence_cooldown,
     _AE_EXPIRY_NFO_RISK_ALERT_PRE_SPLIT_NAME,
@@ -1249,6 +1249,7 @@ async def seed_agents():
             session.add(_ae_build_agent_row(agent_def))
 
         await _ae_prune_retired_builtins(session, builtin_slugs)
+        await retire_old_expiry_agents(session)  # #127: single agent active -> old four inactive
         await session.commit()
     logger.info(f"Agent engine: {len(BUILTIN_AGENTS)} built-in agents verified")
 

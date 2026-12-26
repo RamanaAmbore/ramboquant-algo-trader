@@ -432,6 +432,23 @@ Prose rules (all shipped, Wave 2):
   the Console tab only. Rejected on order-scoped CLI mounts (`allowedKinds`). Resolved by
   `help_lookup` in [actions.py](../../backend/api/algo/actions.py).
 - **`alert(…)`** — see the call-shape note above. Compiles to `{type:'alert', events:[…]}`.
+- **`expiry_close_cycle(exchange=…, cycle=…, start=…, alert=…, alert_lead=…, hold=…, hold_min=…,
+  chase_min=…, tier=…)`** — one close cycle of the single expiry close agent (#127). An ordinary
+  catalog action call with flat named params, no new syntax; an agent carries two calls
+  (`cycle=1`, `cycle=2`) after `WHEN is_expiry_close_active@funds.total == 1 DO`. Params per
+  [agent_grammar.yaml](../../backend/config/grammars/agent_grammar.yaml):
+  - `exchange` — enum `ALL|MCX|NFO`, default `ALL`. A call naming an exchange wins over `ALL`.
+  - `cycle` — required number, `1` or `2`. Both cycles are required for an exchange.
+  - `start` — minutes before the resolved close at which the cycle stages (defaults 70 / 25).
+  - `alert` — boolean, default `true`; `alert_lead` — minutes before `start` (default 5).
+  - `hold` — boolean, default `true`; `hold_min` — minutes held for review (defaults 30 / 10).
+    `hold=false` releases on the next sweep.
+  - `tier` — enum `low|med|high` (defaults `med` / `high`); `chase_min` — expected chase minutes,
+    checked against the tier, not a second control.
+  The catalog checks types and enums. The cross-param rules (both cycles present, cycle 2 later
+  than cycle 1, hold + chase fit, `chase_min` matches the tier) are checked on save by
+  `expiry_cycle_config.validate_actions` (HTTP 422) and again when the agents are loaded: an
+  invalid spec runs on the default cycles and raises a critical alert.
 - **`hedge_pct`** — optional number param on the `place_order` and `order` action tokens. Both
   are catalogued in [agent_grammar.yaml](../../backend/config/grammars/agent_grammar.yaml): the
   `place_order` declaration is at line 1193 and the `order` declaration at line 1293. It is a

@@ -25,6 +25,7 @@
     fetchAccounts,
     fetchWatchlists, fetchWatchlist, addWatchlistItem,
     fetchPayoffClip,
+    fetchExpiryClosePlan,
   } from '$lib/api';
   import { has } from '$lib/rbac';
   import { positionsStore, pulsePositionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
@@ -97,10 +98,10 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
+  import { planToBandRows, planNotices } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
-    annotateOptionCandidates, computeExpiryBands,
     rollupByUnderlying, perRootReduce, interpAt, legPnlTotal,
     equityLinearLeg, isDraftLegIncluded,
   } from '$lib/data/derivativesMath.js';
@@ -212,6 +213,7 @@
     }
   }
   let teardown;
+  let planTeardown;
   let wsTeardown;
   let quotesTeardown;
   let simTeardown;
@@ -840,53 +842,20 @@
   const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'OUT OF THE MONEY' };
 
   // Band sort order — shared by both equity + commodity sort comparators.
-  const expiryCloseAnalysis = $derived.by(() => {
-    // Track candidatePositions + selectedExpiries reactively (this is
-    // the heavy O(N²) work — we want it to re-run when positions
-    // actually change, but NOT on every 5 s `strategy` repoll just
-    // because spot drifted a paisa or analytics returned fresh refs).
-    // Spot + leg analytics are read via `untrack` so the derive
-    // captures them as of the moment of re-evaluation without
-    // re-firing on every poll. Trade-off: bands won't immediately
-    // re-classify on a sub-strike spot drift; the next position poll
-    // (30 s) re-runs the analysis cleanly. Operator never sees stale
-    // since the only way bands flip is positions adding/closing.
-    const cps = candidatePositions;
-    const expFilter = selectedExpiries;
-    const legA = untrack(() => legAnalyticsBySymbol);
-    void expFilter;
-    const empty = /** @type {{equity:any[], commodity:any[]}} */ ({ equity: [], commodity: [] });
-    if (!cps.length) return empty;
-
-    // Per-underlying spot resolver (2026-09 Commit 4, single spot resolver)
-    // — delegates to getUnderlyingSpot (underlyingSpotStore.svelte.js), the
-    // SAME shared resolution chain NavStrip/portfolioStore's root-spot
-    // cache use, instead of an independently-maintained bare-key chain.
-    // Fixes a real bug the old inline resolver had: `getSnapshot(key)`
-    // looked up the BARE uppercased underlying name directly (e.g.
-    // "NIFTY"), which never matches Kite's actual index tick key
-    // ("NIFTY 50") — every index root silently skipped straight to the
-    // (correctly-keyed) batchQuote-cache tier, never getting true live-tick
-    // freshness. getUnderlyingSpot resolves NIFTY→"NIFTY 50" (via
-    // resolveUnderlyingTradingsymbol) before checking the tick map.
-    // Wrapped in untrack() so this derived re-fires only when
-    // candidatePositions changes, not on every SSE tick.
-    const spotResolver = (/** @type {string} */ underlying) =>
-      untrack(() => getUnderlyingSpot(underlying));
-
-    // annotateOptionCandidates + computeExpiryBands are pure helpers in
-    // derivativesMath.js. The spotResolver function is called per-row so
-    // each underlying resolves its own spot independently.
-    const annotated = annotateOptionCandidates({
-      candidates: cps,
-      spot: spotResolver,
-      expFilter,
-      mcxUnderlyings: _MCX_UNDERLYINGS,
-      legAnalytics: legA,
-      getInstrument,
-    });
-    return computeExpiryBands({ annotated });
-  });
+  // Expiry-close plan (issue 126): the BACKEND decides netting, moneyness and
+  // which legs need a close (GET /api/expiry/close-plan). The browser only
+  // joins each plan leg to its live candidate row (LTP / P&L / real account)
+  // and presents it; no netting or ITM classification happens here.
+  /** @type {any} */
+  let _closePlan = $state(null);
+  async function loadClosePlan() {
+    try {
+      const r = await fetchExpiryClosePlan('ALL');
+      if (r && Array.isArray(r.exchanges)) _closePlan = r;
+    } catch (_) { /* plan endpoint unavailable: keep the last plan (or none) */ }
+  }
+  const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions));
+  const expiryPlanNotices = $derived(planNotices(_closePlan));
   // expiryCloseTotal counts only the 'close' band rows — those
   // are the ones that need operator action before expiry.
   const expiryCloseTotal = $derived(
@@ -5480,6 +5449,8 @@
     // critical data — throttle to 30 s on hidden so the operator
     // returns to current P&L without waiting for a cold-start cycle.
     teardown    = marketAwareInterval(loadStrategy, 5000);
+    loadClosePlan();
+    planTeardown = marketAwareInterval(loadClosePlan, 30000, 60_000);
     // Fix 7: timed positions poll removed — book poller (5 s) keeps
     // positionsStore fresh. Event-driven loadPositions({ fresh: true })
     // calls (fills, order updates, manual refresh) still fire as before.
@@ -5557,7 +5528,7 @@
     });
   });
   onDestroy(() => {
-    teardown?.(); wsTeardown?.(); quotesTeardown?.(); simTeardown?.();
+    teardown?.(); planTeardown?.(); wsTeardown?.(); quotesTeardown?.(); simTeardown?.();
     flash.dispose(); _unsubBook?.(); _unsubDerivsOrder?.(); _unsubBrokerHealth?.();
     if (_orderUpdateTimer) { clearTimeout(_orderUpdateTimer); _orderUpdateTimer = null; }
     if (_urlSyncTimer) { clearTimeout(_urlSyncTimer); _urlSyncTimer = null; }
@@ -6733,6 +6704,11 @@
               <span class="num"></span><!-- ev -->
             </div>
           {/if}
+          {#if legsTab === 'expiry' && expiryPlanNotices.length}
+            {#each expiryPlanNotices as n (n.exchange)}
+              <div class="cand-plan-notice cand-plan-notice-{n.status}" role="status" data-plan-status={n.status}>{n.text}</div>
+            {/each}
+          {/if}
           {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairId ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
             <CandidateLegRow
               {c}
@@ -7852,6 +7828,12 @@
      `position: sticky; left: 0` then keeps it pinned to the visible
      left edge even on the rare narrow viewport where the header row
      ITSELF still forces horizontal scroll while empty. */
+  .cand-plan-notice {
+    grid-column: 1 / -1; position: sticky; left: 0; width: var(--cand-vw, 100%);
+    box-sizing: border-box; padding: 0.3rem 0.7rem; font-size: var(--fs-sm);
+    color: var(--algo-amber); background: color-mix(in srgb, var(--algo-amber) 10%, transparent);
+  }
+  .cand-plan-notice-unavailable { color: var(--algo-red); background: color-mix(in srgb, var(--algo-red) 10%, transparent); }
   .cand-empty {
     grid-column: 1 / -1;
     padding: 0.85rem 0.7rem;

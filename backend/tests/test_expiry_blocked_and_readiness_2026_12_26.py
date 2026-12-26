@@ -13,8 +13,8 @@ from backend.api.algo import expiry_readiness as er
 IST = ZoneInfo("Asia/Kolkata")
 UTC = timezone.utc
 NOW = datetime(2026, 12, 31, 22, 56, tzinfo=IST)
-AGENT = SimpleNamespace(id=9, slug=er.CLOSE_AGENT_SLUG, name="MCX close", trade_mode="live", kind="cycle")
-OK = {er.ALERT_AGENT_SLUG: ("active", "paper"), er.CLOSE_AGENT_SLUG: ("cooldown", "live")}
+AGENT = SimpleNamespace(id=9, slug=er.OLD_CLOSE_SLUGS["MCX"], name="MCX close", trade_mode="live", kind="cycle")
+OK = {er.OLD_ALERT_SLUGS["MCX"]: ("active", "paper"), er.OLD_CLOSE_SLUGS["MCX"]: ("cooldown", "live")}
 
 
 @pytest.fixture(autouse=True)
@@ -45,7 +45,7 @@ def test_halt_blocking_an_expiry_close_alerts_once(records):
 
 
 def test_non_live_agent_mode_alerts_with_its_own_reason(records):
-    paper = SimpleNamespace(id=9, slug=er.CLOSE_AGENT_SLUG, name="x", trade_mode="paper")
+    paper = SimpleNamespace(id=9, slug=er.OLD_CLOSE_SLUGS["MCX"], name="x", trade_mode="paper")
     assert er.alert_if_expiry_blocked(paper, "expiry_auto_close", {"now": NOW}) is True
     assert "trade mode is 'paper'" in records[0]["body"]
 
@@ -128,13 +128,13 @@ def test_release_gate_keeps_its_no_db_work_under_halt_rule():
 
 def test_readiness_problems_pure():
     assert er.readiness_problems(OK, False, False) == []
-    bad = {er.ALERT_AGENT_SLUG: ("inactive", "paper"), er.CLOSE_AGENT_SLUG: ("active", "paper")}
+    bad = {er.OLD_ALERT_SLUGS["MCX"]: ("inactive", "paper"), er.OLD_CLOSE_SLUGS["MCX"]: ("active", "paper")}
     p = er.readiness_problems(bad, True, True)
     assert len(p) == 4
     assert any("inactive" in x for x in p) and any("not 'live'" in x for x in p)
     assert any("HALT" in x for x in p) and any("simulator" in x for x in p)
     assert er.readiness_problems({}, False, False) == [
-        f"agent {er.ALERT_AGENT_SLUG} is missing", f"agent {er.CLOSE_AGENT_SLUG} is missing"]
+        f"agent {er.OLD_ALERT_SLUGS["MCX"]} is missing", f"agent {er.OLD_CLOSE_SLUGS["MCX"]} is missing"]
 
 
 @pytest.mark.parametrize("open_t", [time(9, 0), time(10, 0), time(17, 0)])

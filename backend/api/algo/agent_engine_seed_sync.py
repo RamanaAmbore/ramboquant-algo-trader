@@ -879,3 +879,17 @@ def _ae_sync_expiry_risk_alert_preclose_ref(existing, agent_def: dict) -> None:
             and existing.description
             and _AE_EXPIRY_RISK_ALERT_STALE_PRECLOSE_REF in existing.description):
         existing.description = agent_def.get("description", existing.description)
+
+
+async def retire_old_expiry_agents(session) -> list[str]:
+    """Boot step (#127): while a single expiry close agent is active the four
+    old per-exchange agents are set inactive (rows, edits and history kept),
+    and the cycle parameters are validated (an invalid spec raises a critical
+    alert and runs on the defaults). Never raises: a failure here must not
+    stop the agent seed."""
+    try:
+        from backend.api.algo.expiry_close_agents import retire_old_agents
+        return await retire_old_agents(session)
+    except Exception as e:
+        logger.error(f"Agent engine: expiry agent retirement step failed: {e}")
+        return []

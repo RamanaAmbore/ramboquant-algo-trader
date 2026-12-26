@@ -8,10 +8,12 @@ close, and calls the same `run_close_cycles` the agent action calls.
 
 Idempotent from the order rows (exchange + cycle + leg) and serialised with
 the agent action by `run_close_cycles`' staging lock, so both may run and a
-restart loses nothing. It stages under the exchange's own close agent (same
-`agent_id`, so its rows are the agent's rows) and only when that agent could
-have run live: prod, agent not inactive, trade mode live, HALT off, no
-simulator. The readiness and dead-man checks alert on those conditions.
+restart loses nothing. It stages under the agent that owns the exchange
+(`expiry_close_agents.owner`, #127: the agent whose `expiry_close_cycle`
+calls cover it) and only when that agent could have run live: prod, agent
+not inactive, trade mode live, HALT off, no simulator. The readiness and
+dead-man checks alert on those conditions. The cycle's own alert
+(`alert=true`, `alert_lead` minutes before the start) is sent from here too.
 """
 
 from __future__ import annotations
@@ -23,8 +25,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
-CLOSE_AGENT_SLUGS = {"MCX": "expiry-day-mcx-itm-auto-close",
-                     "NFO": "expiry-day-nse-itm-auto-close"}
+EXCHANGES = ("MCX", "NFO")
 MIN_INTERVAL = timedelta(seconds=55)        # one pass a minute on the 30 s loop
 IDLE_INTERVAL = timedelta(minutes=5)        # nothing expiring on the exchange: look again later
 _LAST_RUN: dict[str, datetime] = {}
@@ -37,20 +38,13 @@ def reset_trigger() -> None:
 
 
 async def _load_state() -> SimpleNamespace:
-    """Close agent per exchange plus the switches that stop a live fire."""
-    from sqlalchemy import select
-    from backend.api.database import async_session
-    from backend.api.models import Agent
+    """Owning agent per exchange plus the switches that stop a live fire."""
+    from backend.api.algo.expiry_close_agents import owner, refresh
     from backend.shared.helpers.settings import get_bool_fresh
     from backend.api.background_tasks.perf_refresh import _bg_is_sim_active
-    async with async_session() as s:
-        rows = (await s.execute(select(Agent.id, Agent.slug, Agent.name, Agent.status,
-                                       Agent.trade_mode).where(
-            Agent.slug.in_(tuple(CLOSE_AGENT_SLUGS.values()))))).all()
-    by_slug = {r.slug: SimpleNamespace(id=r.id, slug=r.slug, name=r.name, status=r.status,
-                                       trade_mode=r.trade_mode) for r in rows}
+    agents = await refresh(force=True)
     return SimpleNamespace(
-        agents={x: by_slug.get(slug) for x, slug in CLOSE_AGENT_SLUGS.items()},
+        agents={x: owner(agents, x) for x in EXCHANGES},
         halt=bool(await get_bool_fresh("execution.halt_live_trading", False)),
         sim_active=bool(_bg_is_sim_active()))
 
@@ -58,7 +52,7 @@ async def _load_state() -> SimpleNamespace:
 def blocked_reason(state, exchange: str) -> str | None:
     agent = state.agents.get(exchange)
     if agent is None:
-        return f"agent {CLOSE_AGENT_SLUGS[exchange]} is missing"
+        return f"no expiry close agent covers {exchange}"
     if (agent.status or "").lower() == "inactive":
         return f"agent {agent.slug} is inactive"
     if (agent.trade_mode or "").lower() != "live":
@@ -94,7 +88,7 @@ async def _scan(engine, agent, shim, exchange: str) -> tuple[list | None, bool]:
 async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=None,
                                     close_resolver=None, load_state=_load_state,
                                     make_engine=_make_engine, scan=_scan,
-                                    run=None) -> dict[str, int | None]:
+                                    run=None, alert=None) -> dict[str, int | None]:
     """One pass. Returns {exchange: cycle staged under, or None} for the
     exchanges it scanned this pass."""
     if is_prod is None:
@@ -107,11 +101,17 @@ async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
     now_utc = now_utc or datetime.now(timezone.utc)
     ist_now = now_utc.astimezone(ZoneInfo("Asia/Kolkata"))
+    from backend.api.algo.expiry_cycle_config import each_exchange
+    from backend.api.algo.expiry_close_cycle_action import alert_due, send_cycle_alert
     out: dict[str, int | None] = {}
     state = None
-    for exchange in CLOSE_AGENT_SLUGS:
+    for exchange in each_exchange(EXCHANGES):
         close_utc = close_resolver(exchange, ist_now.date())
         mins = (close_utc - now_utc).total_seconds() / 60.0
+        if alert_due(mins) is not None:      # #127: the cycle's own alert, once per cycle
+            state = state or await load_state()
+            await (alert or send_cycle_alert)(state.agents.get(exchange), exchange,
+                                              alert_due(mins), mins, ist_now)
         if current_cycle(mins) is None:
             continue
         last = _LAST_RUN.get(exchange)

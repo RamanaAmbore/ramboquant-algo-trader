@@ -14,6 +14,11 @@ POLL_SECONDS = 30
 
 async def expiry_watch_once() -> None:
     from backend.api.algo.expiry_terminal_check import expiry_terminal_check_once
+    try:  # #127: agents and their cycle parameters, re-read at most once a minute
+        from backend.api.algo.expiry_close_agents import refresh
+        await refresh()
+    except Exception as exc:
+        logger.error(f"[EXPIRY-WATCH] close agents not refreshed: {exc}")
     try:
         from backend.api.algo.expiry_terminal_legs import prod_scan
         await expiry_terminal_check_once(scan=prod_scan)  # D4: rows unioned with a fresh scan

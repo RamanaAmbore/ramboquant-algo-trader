@@ -655,6 +655,15 @@
     {
       "grammar_kind": "condition",
       "token_kind": "metric",
+      "token": "is_expiry_close_active",
+      "value_type": "number",
+      "units": "binary",
+      "description": "1.0 when at least one exchange (MCX or NFO) is open and an open F&O position on it expires exactly today, else 0.0. Never None. The wide gate of the single expiry close agent - each expiry_close_cycle call decides from its own start whether it is inside its cycle.",
+      "resolver": "backend.api.algo.grammar_tokens.metric_is_expiry_close_active._metric_is_expiry_close_active"
+    },
+    {
+      "grammar_kind": "condition",
+      "token_kind": "metric",
       "token": "underlying_market_loss",
       "value_type": "number",
       "units": "₹",
@@ -1620,6 +1629,75 @@
           ],
           "required": false,
           "description": "Optional - after the scan (which always covers both exchanges), keep only this one exchange's closes. Omit to keep both."
+        }
+      }
+    },
+    {
+      "grammar_kind": "action",
+      "token_kind": "action_type",
+      "token": "expiry_close_cycle",
+      "value_type": "void",
+      "description": "One expiry close cycle - alert, stage the close (HELD for review or released at once), then chase. NFO closes all ITM/NTM/ITM+buffer legs; MCX closes only what is left after netting. Two calls per agent (cycle=1 and cycle=2); timing is minutes before the resolved close. A no-op outside its own cycle and for an exchange another agent owns.",
+      "resolver": "backend.api.algo.expiry_close_cycle_action.action_live_expiry_close_cycle",
+      "params_schema": {
+        "exchange": {
+          "type": "enum",
+          "enum": [
+            "ALL",
+            "MCX",
+            "NFO"
+          ],
+          "default": "ALL",
+          "required": false,
+          "description": "ALL, MCX or NFO. A call naming an exchange wins over an ALL call."
+        },
+        "cycle": {
+          "type": "number",
+          "required": true,
+          "description": "1 or 2. Both cycles are required for an exchange."
+        },
+        "start": {
+          "type": "number",
+          "required": false,
+          "description": "Minutes before the close at which the cycle stages (cycle 1 default 70, cycle 2 default 25)."
+        },
+        "alert": {
+          "type": "boolean",
+          "default": true,
+          "required": false,
+          "description": "Send the cycle's alert alert_lead minutes before start."
+        },
+        "alert_lead": {
+          "type": "number",
+          "default": 5,
+          "required": false,
+          "description": "Minutes before start at which the cycle's alert goes out."
+        },
+        "hold": {
+          "type": "boolean",
+          "default": true,
+          "required": false,
+          "description": "true stages the close HELD for hold_min minutes for review, then releases it. false releases it on the next sweep."
+        },
+        "hold_min": {
+          "type": "number",
+          "required": false,
+          "description": "Minutes a held close waits before it is released (cycle 1 default 30, cycle 2 default 10)."
+        },
+        "chase_min": {
+          "type": "number",
+          "required": false,
+          "description": "Expected chase length in minutes. Checked against the tier (within one chase interval); it is not a second control."
+        },
+        "tier": {
+          "type": "enum",
+          "enum": [
+            "low",
+            "med",
+            "high"
+          ],
+          "required": false,
+          "description": "Chase tier - interval and aggression (cycle 1 default med, cycle 2 default high)."
         }
       }
     },

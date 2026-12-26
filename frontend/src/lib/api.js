@@ -1759,3 +1759,7 @@ export const releaseHeldOrder = (orderId) =>
 /** POST /api/orders/held/{id}/cancel — cancel one held order outright (DB state change only). */
 export const cancelHeldOrder = (orderId) =>
   _post(`/orders/held/${Number(orderId)}/cancel`, {}, { auth: true });
+
+/** GET /api/expiry/close-plan?exchange=ALL|MCX|NFO — backend expiry close plan (issue 126). */
+export const fetchExpiryClosePlan = (exchange = 'ALL') =>
+  _get(`/expiry/close-plan?exchange=${encodeURIComponent(exchange)}`, { auth: true });
