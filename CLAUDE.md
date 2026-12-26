@@ -196,6 +196,15 @@ Keep agent tasks self-contained — each agent gets its section text as its full
 - **At a manual deploy** (`/ddev`, `/dprod`, `/depl`), list the eligible open issues and open PRs and ask which to include; ship only the ones named. Not in batch cycles (hygiene, nightly, `/e2efix`, scheduled jobs).
 - **Deploy checks**: `venv/bin/python scripts/deploy_check.py preflight <dev|prod>` before a push and `... verify <dev|prod> <short-sha>` after it (server HEAD, services, `/health`, `/api/auth/firm-nav`, journal); see `docs/deployment.md`. A `core.hooksPath` pointing at `scripts/hygiene/hooks` in the shared git config is a defect (#46), never a workaround to keep.
 
+## Issue, PR and board lifecycle (standing, operator 2026-12-26; applies to every user)
+
+Full text, fields and labels: [docs/guides/ISSUE_WORKFLOW.md](docs/guides/ISSUE_WORKFLOW.md). Commands: `/issue-take <n>` (any user), `/issue-close <n>` (admin only). The admin is the repo owner (`gh api user -q .login` tells who is acting); everyone else is a contributor.
+
+- **Keep it current automatically**: every step below updates the issue (assignee, labels, comment) and its card on board 3 in the same step, without asking. An issue is always on the board.
+- **Contributor**: take an unassigned Todo issue (assign self, card In Progress), implement with a test, open a PR from the template (`Fixes #N`, cause, change, tests, traceability), add `review:pending`. Never close an issue or move a card to Done; never touch an issue assigned to someone else.
+- **Admin**: at each deploy list open issues and PRs first; fix assignee, status and labels a contributor missed; validate the claim on current code with a failing test; port by hand (never merge or run PR code); ship; after the prod verify post ONE resolution record comment (cause, fix and files, commits, tests with pass counts, PR and contributor credit, reviewer, dev and prod commit and date), set `reviewed`, `review:*`, `resolution:*`, `deployed:*`, thank and close the PR unmerged, move the card to Done, close the issue. Only the admin closes issues, after review and deployment.
+- **New issues** use the issue template and carry type, layer, priority (`priority:p0/p1/p2`), `source:*` and `needs-triage`; waiting states use `needs-info`, `blocked`, `needs-operator-decision`.
+
 ## Project Overview
 
 **RamboQuant** — production web app at ramboq.com. Portfolio tracking, Gemini AI 
