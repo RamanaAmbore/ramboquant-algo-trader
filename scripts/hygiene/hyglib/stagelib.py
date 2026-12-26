@@ -182,27 +182,35 @@ def stage_scan(s):
 
 
 # ============================================================ gates shared by cleanup / verify / tighten
-def run_gates(s, wt, lite=False):
-    """Returns (ok, details dict). Full: pytest + radon + svelte-check + vitest. Lite: vitest ratchets only."""
+def run_gates(s, wt, lite=False, scope="all"):
+    """Returns (ok, details dict). Full: pytest + radon + svelte-check + vitest. Lite: vitest ratchets only.
+    scope "py" runs only the Python gates (pytest, radon), "fe" only the frontend gates (svelte-check, vitest)."""
     d = {}
     fe = wt / "frontend"
-    if not lite:
+    if not lite and scope != "fe":
         rc, so, se = s.sh([str(APP_VENV / "pytest"), "backend/tests/", "-q", "--tb=line", "-p", "no:cacheprovider"], 3600, wt, retries=0)
         m = re.findall(r"(\d+) (passed|failed|error)", so.splitlines()[-1] if so.splitlines() else "")
         d["pytest"] = {"rc": rc, **{k: int(v) for v, k in m}}
         rc, so, _ = s.sh([str(scan.PYBIN / "radon"), "cc", "backend/", "-s", "-n", "D"], 300, wt, retries=0)
         d["radon_D_plus"] = len([l for l in so.splitlines() if re.search(r" - [DEF] \(", l)])
+    if not lite and scope != "py":
         s.sh(["npx", "svelte-kit", "sync"], 300, fe, retries=1)
         rc, so, se = s.sh(["npx", "svelte-check", "--output", "machine"], 900, fe, retries=0)
         d["svelte_check_errors"] = len(re.findall(r"^\d+ ERROR ", so, re.M))
-    rc, so, se = s.sh(["npx", "vitest", "run"], 1800, fe, retries=0)
-    m = re.search(r"Tests\s+(?:(\d+) failed \| )?(\d+) passed", so)
-    d["vitest"] = {"rc": rc, "failed": int(m[1] or 0) if m else None, "passed": int(m[2]) if m else None}
+    if scope != "py":
+        rc, so, se = s.sh(["npx", "vitest", "run"], 1800, fe, retries=0)
+        so = re.sub(r"\x1b\[[0-9;]*m", "", so)  # colour codes broke the count parse (passed/failed were null)
+        m = re.search(r"Tests\s+(?:(\d+) failed \| )?(\d+) passed", so)
+        d["vitest"] = {"rc": rc, "failed": int(m[1] or 0) if m else None, "passed": int(m[2]) if m else None}
     _bl = core.read_json(s.hyg / "baseline.json", None)
     base_radon = None if _bl is None else _bl.get("totals", {}).get("complexity", 0)
-    ok = d["vitest"]["rc"] == 0
-    if not lite:
-        ok = ok and d["pytest"]["rc"] == 0 and d["svelte_check_errors"] == 0 and (base_radon is None or d["radon_D_plus"] <= base_radon)
+    ok = True
+    if "vitest" in d:
+        ok = d["vitest"]["rc"] == 0
+    if not lite and "pytest" in d:
+        ok = ok and d["pytest"]["rc"] == 0 and (base_radon is None or d["radon_D_plus"] <= base_radon)
+    if not lite and "svelte_check_errors" in d:
+        ok = ok and d["svelte_check_errors"] == 0
     return ok, d
 
 
@@ -215,15 +223,49 @@ def _commit(wt, s, msg, paths=None):
     r = subprocess.run(["git", "-C", str(wt), "diff", "--cached", "--quiet"])
     if r.returncode == 0:
         return None
-    s.sh(["git", "-C", str(wt), "commit", "-q", "-m", msg + "\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"], 60)
+    s.sh(["git", "-C", str(wt), "commit", "-q", "-m", msg], 60)
     return subprocess.run(["git", "-C", str(wt), "rev-parse", "--short", "HEAD"], capture_output=True, text=True).stdout.strip()
+
+
+def _reexport_findings(s, wt, ex):
+    """F401 findings whose name another file reaches through this module (facade re-export, patch target): (file, row, name)."""
+    import json as _json
+    cmd = [str(scan.PYBIN / "ruff"), "check", "--select", "F401", "--output-format", "json", "--no-cache", "--isolated",
+           "--extend-exclude", ex, "backend/api", "backend/shared", "backend/brokers", "scripts"]
+    rc, so, _ = s.sh(cmd, 300, wt, retries=0)
+    try:
+        found = _json.loads(so or "[]")
+    except ValueError:
+        return []
+    texts = {p: p.read_text(errors="ignore") for d in ("backend", "scripts") for p in (wt / d).rglob("*.py")}
+    out = []
+    for f in found:
+        path = Path(f["filename"])
+        name = (f.get("message") or "").split("`")[1].split(".")[-1] if "`" in (f.get("message") or "") else ""
+        rel = path.relative_to(wt).with_suffix("")
+        base = re.compile(rf"\b{re.escape(rel.parts[-1])}\b")
+        pat = re.compile(rf"\b{re.escape(name)}\b") if name else None
+        if pat and any(p != path and base.search(t) and pat.search(t) for p, t in texts.items()):
+            out.append((path, f["location"]["row"]))
+    return out
 
 
 def cleanup_ruff(s, wt):
     ex = ",".join(RUFF_EXCLUDES + s.cfg.get("cleanup", {}).get("ruff_exclude", []))
+    # A re-exported or patched name is intentional: mark it `# noqa: F401` (stays, stops being a finding) instead of deleting it.
+    for path, row in _reexport_findings(s, wt, ex):
+        lines = path.read_text().splitlines(keepends=True)
+        cur = lines[row - 1].rstrip("\n")
+        m = re.search(r"#\s*noqa(?::\s*([A-Z0-9, ]+))?\s*$", cur)
+        if m and not m[1]:
+            continue  # bare noqa already suppresses everything
+        if m and "F401" in m[1]:
+            continue
+        lines[row - 1] = (cur[:m.end(1)].rstrip() + ",F401" if m else cur + "  # noqa: F401") + "\n"
+        path.write_text("".join(lines))
     s.sh([str(scan.PYBIN / "ruff"), "check", "--select", "F401,F841", "--fix", "--unsafe-fixes", "--no-cache", "--isolated",
           "--extend-exclude", ex, "backend/api", "backend/shared", "backend/brokers", "scripts"], 300, wt, retries=0)
-    return _commit(wt, s, "chore(hygiene): remove unused imports/variables (ruff F401,F841)")
+    return _commit(wt, s, "chore(hygiene): remove unused imports/variables (ruff F401,F841); re-exports marked noqa")
 
 
 def swap_tokens_in(text, vals):
@@ -305,21 +347,19 @@ def stage_cleanup(s):
     if s.dry:
         return s.result("ok", dry_run=True, plan="ruff F401/F841 | dead CSS (svelte-check unused) | identical-colour token swaps; one commit per kind; revert a kind that turns gates red")
     wt = s.wt()
-    commits = {}
-    for kind, fn in (("ruff", cleanup_ruff), ("dead_css", cleanup_dead_css), ("tokens", cleanup_tokens)):
+    commits, reverted, gates = {}, [], {}
+    # One kind at a time, gated by the checks its files can affect, so a red kind never drags a good one down with it.
+    for kind, fn, scope in (("ruff", cleanup_ruff, "py"), ("dead_css", cleanup_dead_css, "fe"), ("tokens", cleanup_tokens, "fe")):
         h = fn(s, wt)
-        if h:
-            commits[kind] = h
-    reverted = []
-    if commits:
-        ok, d = run_gates(s, wt)
-        for kind in reversed(list(commits)):
-            if ok:
-                break
-            s.sh(["git", "-C", str(wt), "revert", "--no-edit", commits[kind]], 60)
+        if not h:
+            continue
+        commits[kind] = h
+        ok, gates[kind] = run_gates(s, wt, scope=scope)
+        if not ok:
+            s.sh(["git", "-C", str(wt), "revert", "--no-edit", h], 60)
             reverted.append(kind)
-            ok, d = run_gates(s, wt)
-        core.write_json(s.dir / "cleanup.json", {"commits": commits, "reverted": reverted, "gates": d})
+    if commits:
+        core.write_json(s.dir / "cleanup.json", {"commits": commits, "reverted": reverted, "gates": gates})
     return s.result("degraded" if reverted else "ok", {"commits": len(commits), "reverted": len(reverted)},
                     reason=f"reverted kinds (gates red): {reverted}" if reverted else None, commit_kinds=list(commits))
 
@@ -542,6 +582,12 @@ def stage_weekly(s):
 
 
 # ============================================================ 8 publish
+def _status_so_far(st):
+    """Final status from the stages recorded before publish (the report is written by a stage, before finish())."""
+    rows = [x.get("status") for x in st.get("stages", {}).values()]
+    return st.get("status") or ("failed" if "failed" in rows else "degraded" if "degraded" in rows else "ok")
+
+
 def stage_publish(s):
     st = s.state
     fj = core.read_json(s.dir / "findings.json", {}) or {}
@@ -554,7 +600,7 @@ def stage_publish(s):
     core.update_trend(trend, s.date, entry)
     core.write_json(s.hyg / "trend.json", trend)
     regress = core.regressions_vs_median(trend, s.date)
-    lines = [f"# Hygiene report {s.date}", "", f"Pipeline status: **{st.get('status', 'running')}**  |  branch: `{st.get('branch') or '-'}`", "",
+    lines = [f"# Hygiene report {s.date}", "", f"Pipeline status: **{_status_so_far(st)}**  |  branch: `{st.get('branch') or '-'}`", "",
              "## Stages", "", "| stage | status | duration s | note |", "|---|---|---|---|"]
     for n, x in stages.items():
         lines.append(f"| {n} | {x.get('status')} | {x.get('duration', 0)} | {core.mask_text(str(x.get('reason') or ''))[:120]} |")
@@ -587,7 +633,7 @@ def stage_publish(s):
     if (s.root / ".git").exists():
         subprocess.run(["git", "-C", str(s.root), "add", str(rpt)], capture_output=True)
         r = subprocess.run(["git", "-C", str(s.root), "commit", "-q", "-o", str(rpt), "-m",
-                            f"chore(hygiene): report {s.date}\n\nCo-Authored-By: Claude Sonnet 5.5 <noreply@anthropic.com>"], capture_output=True)
+                            f"chore(hygiene): report {s.date}"], capture_output=True)
         committed = r.returncode == 0
     return s.result("ok" if committed else "degraded", {"report_lines": len(lines)}, reason=None if committed else "report written but not committed (index busy?)")
 
