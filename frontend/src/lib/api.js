@@ -399,6 +399,13 @@ function _bookQs(fresh, skipLtp) {
 // so the next poll always hits the network; `fresh=1` is never shared.
 /** @type {Map<string, Promise<any>>} */
 const _bookInflight = new Map();
+// Cold load: several independent stores (book poller, NavStrip, Pulse) each
+// ask for the same book within one burst. A response that settled less than
+// this long ago is reused (cloned) instead of re-fetched; poll cadence is
+// seconds, so a poll never sees data older than one tick.
+const BOOK_REUSE_MS = 1000;
+/** @type {Map<string, {p: Promise<any>, t: number}>} */
+const _bookSettled = new Map();
 /** @param {string} path @param {boolean} fresh */
 function _getBookShared(path, fresh) {
   // throwOnTimeout: a swallowed 15s abort must reject (store keeps last-good
@@ -408,10 +415,16 @@ function _getBookShared(path, fresh) {
   const key = `${path}|${opts.auth}`;
   let p = _bookInflight.get(key);
   if (!p) {
-    p = _get(path, opts);
-    _bookInflight.set(key, p);
-    const drop = () => { if (_bookInflight.get(key) === p) _bookInflight.delete(key); };
-    p.then(drop, drop);
+    const recent = _bookSettled.get(key);
+    if (recent && Date.now() - recent.t < BOOK_REUSE_MS) {
+      p = recent.p;
+    } else {
+      const mine = _get(path, opts);
+      p = mine;
+      _bookInflight.set(key, mine);
+      const drop = () => { if (_bookInflight.get(key) === mine) _bookInflight.delete(key); };
+      mine.then((r) => { drop(); if (r != null) _bookSettled.set(key, { p: Promise.resolve(r), t: Date.now() }); }, drop);
+    }
   }
   return p.then((r) => (r && typeof r === 'object' && typeof structuredClone === 'function' ? structuredClone(r) : r));
 }
@@ -868,8 +881,18 @@ export const fetchAlgoOrdersRecent = (n = 100, mode = 'all') =>
  *  OPEN state across paper / live / shadow modes. Used by the Chase
  *  card on /orders to surface in-flight chases the operator can kill.
  */
-export const fetchActiveChases = () =>
-  _get('/orders/chases/active', { auth: true });
+let _chasesInflight = null;
+export const fetchActiveChases = () => {
+  // ChaseCard's poll and the shared open-orders feed ask in the same burst:
+  // concurrent callers share one request (each gets its own copy).
+  if (!_chasesInflight) {
+    const p = _get('/orders/chases/active', { auth: true });
+    _chasesInflight = p;
+    const drop = () => { if (_chasesInflight === p) _chasesInflight = null; };
+    p.then(drop, drop);
+  }
+  return _chasesInflight.then((r) => (r && typeof r === 'object' && typeof structuredClone === 'function' ? structuredClone(r) : r));
+};
 
 /** POST /api/orders/chases/{id}/kill — best-effort cancel of an
  *  in-flight chase (paper: engine flip; live: broker.cancel_order).
@@ -1008,6 +1031,11 @@ export const fetchMovers          = ()      => _get('/watchlist/movers', { auth:
  *  PositionStrip's cold-start underlying-spot load fired from three effects)
  *  share one POST and one response, instead of each hitting /quote/batch. */
 const _batchQuoteInflight = new Map();
+/** Same-key batch that settled under this long ago is reused: NavStrip's
+ *  post-load and book-tick spot loads land back to back on cold start. */
+const BATCH_REUSE_MS = 1000;
+/** @type {Map<string, {res: any, t: number}>} */
+const _batchQuoteSettled = new Map();
 
 /** POST /api/quote/batch — fetch LTP/bid/ask/day-change for arbitrary keys.
  *  Concurrent calls with an identical key set share one in-flight request. */
@@ -1015,7 +1043,10 @@ export const batchQuote = (keys) => {
   const sig = [...keys].sort().join(',');
   const pending = _batchQuoteInflight.get(sig);
   if (pending) return pending;
+  const recent = _batchQuoteSettled.get(sig);
+  if (recent && Date.now() - recent.t < BATCH_REUSE_MS) return Promise.resolve(recent.res);
   const req = _post('/quote/batch', { keys }, { auth: _hasToken() })
+    .then((res) => { if (res != null) _batchQuoteSettled.set(sig, { res, t: Date.now() }); return res; })
     .finally(() => _batchQuoteInflight.delete(sig));
   _batchQuoteInflight.set(sig, req);
   return req;
