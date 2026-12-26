@@ -67,11 +67,11 @@ class TestSSOT:
         assert row.available_funds == 0.0
 
     def test_single_definition_in_schemas(self):
-        """FundsRow is only defined in schemas.py — no duplicates."""
-        import inspect, backend.api.schemas as s
-        src = inspect.getsource(s)
-        # Count class definitions named FundsRow
-        assert src.count('class FundsRow') == 1
+        """FundsRow is defined once (schemas_funds.py, re-exported by schemas.py)."""
+        import inspect, backend.api.schemas as s, backend.api.schemas_funds as sf
+        assert inspect.getsource(s).count('class FundsRow') == 0
+        assert inspect.getsource(sf).count('class FundsRow') == 1
+        assert s.FundsRow is sf.FundsRow
 
     def test_derivation_in_fetch_not_frontend(self):
         """routes/funds.py computes derived columns; no inline JS computation expected."""
