@@ -24,3 +24,19 @@ def is_operator_cancelled_hold(row) -> bool:
     return ((getattr(row, "status", "") or "").upper() == "CANCELLED"
             and not (getattr(row, "broker_order_id", "") or "")
             and OPERATOR_CANCEL_MARK in (getattr(row, "detail", "") or ""))
+
+
+def _aware(dt):
+    from datetime import timezone
+    return dt.replace(tzinfo=timezone.utc) if dt is not None and dt.tzinfo is None else dt
+
+
+def cancelled_in_window(row, since) -> bool:
+    """An operator cancel suppresses re-staging only inside the close cycle
+    the cancelled row was staged in: `since` is that cycle's start. The next
+    cycle stages the leg again if it is still open. `since=None` keeps the
+    whole-session scope."""
+    if since is None:
+        return True
+    created = _aware(getattr(row, "created_at", None))
+    return created is not None and created >= _aware(since)

@@ -1451,7 +1451,8 @@ class ExpiryEngine:
                     )
                     if await _al_agent_close_recently_cancelled_this_session(
                         self._agent_id, pos.account, pos.tradingsymbol, pos.exchange, txn,
-                        operator_only=True,  # #112
+                        operator_only=True,  # #112: only inside the same close cycle
+                        since=(release_policy or {}).get("cycle_start"),
                     ):
                         logger.info(
                             f"Expiry: {pos.tradingsymbol} ({pos.account}) {txn} was "

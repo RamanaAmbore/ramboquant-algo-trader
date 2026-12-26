@@ -42,7 +42,10 @@ _ONE_SIDED_MAX_PCT = 5.0     # setting expiry.close_one_sided_max_pct
 
 def is_deadline_close(cfg) -> bool:
     """True only for an expiry-day close chase (see module docstring)."""
+    # #112: only the HIGH tier prices through the touch; a chase told to be
+    # low/med (expiry cycle 1) stays passive. No level = as before.
     return (getattr(cfg, "intent", None) == "close"
+            and (getattr(cfg, "level", None) or "high") == "high"
             and (getattr(cfg, "rejection_hold_policy", None) is not None
                  or getattr(cfg, "rejection_hold_close_time_utc", None) is not None))
 

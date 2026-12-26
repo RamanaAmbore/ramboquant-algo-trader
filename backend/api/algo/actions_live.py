@@ -2539,7 +2539,8 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
         by_exch[p.exchange] = by_exch.get(p.exchange, 0) + 1
     logger.info(f"[LIVE] expiry_auto_close: agent {agent.slug} closing "
                 f"{len(to_close)} positions ({by_exch})")
-    await engine.close_positions(to_close, release_policy=expiry_hold_release_policy())
+    from backend.api.algo.expiry_cycles import run_close_cycles  # #112: two cycles
+    await run_close_cycles(agent, engine, to_close, shim)
     logger.info(f"[LIVE] expiry_auto_close: agent {agent.slug} done — "
                 f"closed={len(engine.state.closed)} failed={len(engine.state.failed)} "
                 f"slippage=₹{engine.state.total_slippage:.2f}")
@@ -2597,7 +2598,7 @@ async def _al_find_held_agent_close(
 
 async def _al_agent_close_recently_cancelled_this_session(
     agent_id: "int | None", account: str, symbol: str, exchange: str, side: str,
-    *, operator_only: bool = False,
+    *, operator_only: bool = False, since=None,
 ) -> bool:
     """True when the most recent `AGENT_CLOSE` hold for this exact
     identity was explicitly cancelled by the operator earlier in the
@@ -2645,8 +2646,9 @@ async def _al_agent_close_recently_cancelled_this_session(
         if row is None:
             return False
         if operator_only:  # #112: a system cancel of the same shape does not suppress
-            from backend.api.algo.expiry_operator_cancel import is_operator_cancelled_hold
-            if not is_operator_cancelled_hold(row):
+            from backend.api.algo.expiry_operator_cancel import (
+                cancelled_in_window, is_operator_cancelled_hold)
+            if not is_operator_cancelled_hold(row) or not cancelled_in_window(row, since):
                 return False
         now = datetime.now(timezone.utc)
         return session_date_of(row.created_at) == session_date_of(now)

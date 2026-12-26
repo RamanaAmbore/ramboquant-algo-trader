@@ -252,7 +252,9 @@ async def test_expiry_auto_close_no_exchange_param_keeps_every_in_window_exchang
          ):
         await _action_live_expiry_auto_close(agent, {}, {})
 
-    closed_positions = mock_engine.close_positions.await_args.args[0]
+    # #112: one close_positions call per exchange (each exchange is in its
+    # own close cycle), so collect the legs over every call.
+    closed_positions = [p for c in mock_engine.close_positions.await_args_list for p in c.args[0]]
     assert {p.exchange for p in closed_positions} == {"MCX", "NFO"}
 
 

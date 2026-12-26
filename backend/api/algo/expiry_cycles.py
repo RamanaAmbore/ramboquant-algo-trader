@@ -1,0 +1,187 @@
+"""Two close cycles on an expiry day (#112, admin design 2026-12-26).
+
+Each cycle is: alert, stage a HELD close, wait for the operator to release
+or cancel, auto-release when nothing was done, then an independent chase.
+
+  cycle 1  place at close - `expiry.auto_close_before_close_min`   (T-60)
+           hold `expiry.close_hold_minutes` (3), chase tier
+           `expiry.cycle1_chase_tier` (med: passive, never through the touch)
+  cycle 2  place at close - `expiry.cycle2_place_before_close_min` (T-30)
+           hold `expiry.cycle2_hold_minutes` (1), chase tier
+           `expiry.cycle2_chase_tier` (high: the final marketable attempts)
+
+The cycle is decided by the minutes left to the RESOLVED close, not by the
+agent cooldown. The auto-close agent still fires every 15 minutes; a fire
+inside a cycle that already staged a leg is a no-op for that leg (so the
+T-45 and T-15 fires do nothing new), and a fire that was missed is made up
+by the next one in the same cycle window. Cycle 2 plans from a fresh scan,
+so it sees what is still open after partial fills. An operator cancel stops
+re-staging inside the cycle it was made in only; the next cycle stages the
+leg again if it is still open. A cycle does not start when its chase could
+not finish before the close; that sends an action-required alert instead.
+
+The tier travels in the hold's release policy (`floor_tier`): it sets the
+hold deadline floor and the `CHASE_<TIER>` price policy the release turns
+back into the chase config.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+
+from backend.api.algo.expiry_cycle_offsets import close_lead_minutes, offset_minutes
+from backend.shared.helpers.ramboq_logger import get_logger
+
+logger = get_logger(__name__)
+
+_TIERS = ("low", "med", "high")
+_DEFAULT_TIER = {1: "med", 2: "high"}
+
+
+def cycle_starts() -> dict[int, float]:
+    """Minutes before the close at which each cycle starts. Cycle 2 never
+    starts before cycle 1."""
+    c1 = close_lead_minutes()
+    return {1: c1, 2: min(c1, offset_minutes("expiry.cycle2_place_before_close_min"))}
+
+
+def current_cycle(minutes_to_close: float | None) -> int | None:
+    """1 or 2 from the minutes left to the resolved close, None outside."""
+    if minutes_to_close is None or minutes_to_close <= 0:
+        return None
+    starts = cycle_starts()
+    if minutes_to_close <= starts[2]:
+        return 2
+    return 1 if minutes_to_close <= starts[1] else None
+
+
+def cycle_tier(cycle: int) -> str:
+    try:
+        from backend.shared.helpers.settings import get_string
+        tier = (get_string(f"expiry.cycle{cycle}_chase_tier", "") or "").strip().lower()
+    except Exception:
+        tier = ""
+    return tier if tier in _TIERS else _DEFAULT_TIER[cycle]
+
+
+def cycle_hold_minutes(cycle: int) -> float:
+    if cycle == 1:
+        from backend.api.algo.expiry_hold_policy import expiry_hold_release_policy
+        return float(expiry_hold_release_policy()["after_min"])
+    return offset_minutes("expiry.cycle2_hold_minutes")
+
+
+def chase_worst_case_minutes(tier: str) -> float:
+    from backend.api.algo.chase_tiers import tier_numbers
+    n = tier_numbers(tier)
+    return float(n["interval_seconds"]) * float(n["max_attempts"]) / 60.0
+
+
+def fits_before_close(cycle: int, minutes_to_close: float) -> bool:
+    """The cycle's chase, started at once, would end before the close."""
+    return chase_worst_case_minutes(cycle_tier(cycle)) <= minutes_to_close
+
+
+def cycle_window_utc(cycle: int, close_utc: datetime) -> tuple[datetime, datetime]:
+    starts = cycle_starts()
+    start = close_utc - timedelta(minutes=starts[cycle])
+    end = close_utc - timedelta(minutes=starts[2]) if cycle == 1 else close_utc
+    return start, end
+
+
+def cycle_of_instant(when: datetime | None, close_utc: datetime) -> int | None:
+    """Which cycle a row staged at `when` belongs to."""
+    if when is None:
+        return None
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    for cycle in (1, 2):
+        start, end = cycle_window_utc(cycle, close_utc)
+        if start <= when < end:
+            return cycle
+    return None
+
+
+def cycle_release_policy(cycle: int, close_utc: datetime) -> dict:
+    """Policy handed to `ExpiryEngine.close_positions` for this cycle."""
+    return {"after_min": cycle_hold_minutes(cycle), "floor_tier": cycle_tier(cycle),
+            "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc)[0]}
+
+
+def legs_staged_in_cycle(rows, cycle: int, close_utc: datetime) -> set[tuple]:
+    """(account, symbol, side) of every leg that already has a row staged in
+    this cycle, whatever became of it (filled, unfilled, cancelled)."""
+    return {(r.account, r.symbol, r.transaction_type) for r in rows
+            if cycle_of_instant(r.created_at, close_utc) == cycle}
+
+
+async def _fetch_agent_rows(agent_id, since_utc: datetime) -> list:
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    async with async_session() as s:
+        return list((await s.execute(select(AlgoOrder).where(
+            AlgoOrder.agent_id == agent_id, AlgoOrder.mode == "live",
+            AlgoOrder.created_at >= since_utc))).scalars().all())
+
+
+def _leg_key(pos) -> tuple:
+    return (pos.account, pos.tradingsymbol, "SELL" if pos.residual_qty > 0 else "BUY")
+
+
+async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_agent_rows,
+                           minutes_resolvers=None) -> dict[str, int | None]:
+    """Stage this fire's legs under the cycle each exchange is in. Returns
+    {exchange: cycle or None} for what was run."""
+    if minutes_resolvers is None:
+        from backend.api.algo.grammar_tokens.metric_is_expiry_preclose_alert_window import (
+            _MINUTES_UNTIL_CLOSE_RESOLVERS as minutes_resolvers)
+    from backend.api.algo.expiry_escalation import send_expiry_action_alert
+    now = getattr(shim, "now", None) or datetime.now(timezone.utc)
+    now_utc = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
+    ran: dict[str, int | None] = {}
+    for exchange in sorted({(p.exchange or "").upper() for p in to_close}):
+        legs = [p for p in to_close if (p.exchange or "").upper() == exchange]
+        resolver = minutes_resolvers.get(exchange)
+        mins = resolver(shim, None) if resolver else None
+        cycle = current_cycle(mins)
+        ran[exchange] = None
+        if mins is None:
+            # The caller's own window gate already put this exchange inside the
+            # close window. With no minutes value, fail toward staging: cycle 1
+            # policy (passive tier), no cycle bookkeeping; the in-flight guard
+            # in close_positions still prevents a double order.
+            logger.warning(f"[EXPIRY-CYCLE] {exchange}: minutes to close unknown, "
+                           f"staging under the cycle 1 policy")
+            ran[exchange] = 1
+            await engine.close_positions(legs, release_policy={
+                "after_min": cycle_hold_minutes(1), "floor_tier": cycle_tier(1), "cycle": 1})
+            continue
+        if cycle is None:
+            logger.info(f"[EXPIRY-CYCLE] {exchange}: no close cycle at {mins} min to close")
+            continue
+        if not fits_before_close(cycle, mins):
+            body = (f"{exchange}: {len(legs)} expiry leg(s) still need closing but only "
+                    f"{mins:.0f} min are left, less than the {cycle_tier(cycle)} chase needs. "
+                    f"Nothing was staged. Close by hand now.")
+            logger.error(f"[EXPIRY-CYCLE] {body}")
+            send_expiry_action_alert("Expiry close: too late for the automatic cycle", body,
+                                     episode=f"too_late:{exchange}", agent=agent, now=now)
+            continue
+        close_utc = now_utc + timedelta(minutes=float(mins))
+        try:
+            rows = await fetch_rows(getattr(agent, "id", None),
+                                    cycle_window_utc(1, close_utc)[0])
+            done = legs_staged_in_cycle(rows, cycle, close_utc)
+        except Exception as e:  # fail toward staging: the in-flight guard still protects
+            logger.warning(f"[EXPIRY-CYCLE] {exchange}: cycle lookup failed, staging: {e}")
+            done = set()
+        fresh = [p for p in legs if _leg_key(p) not in done]
+        logger.info(f"[EXPIRY-CYCLE] {exchange}: cycle {cycle} at {mins:.0f} min to close, "
+                    f"{len(fresh)} leg(s) to stage, {len(legs) - len(fresh)} already staged "
+                    f"this cycle (agent={getattr(agent, 'slug', '?')})")
+        ran[exchange] = cycle
+        if fresh:
+            await engine.close_positions(
+                fresh, release_policy=cycle_release_policy(cycle, close_utc))
+    return ran

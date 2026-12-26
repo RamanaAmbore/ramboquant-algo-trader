@@ -33,6 +33,32 @@ EXPIRY_SEEDS: list[tuple] = [
      "Per-underlying ITM buffer overrides as JSON, e.g. "
      "{\"GOLD\": 0.3, \"NIFTY\": 0.25}. Blank = use expiry.itm_buffer_pct.",
      None, None),
+    ("expiry", "expiry.preclose_alert_before_close_min", "float", 65.0,
+     "Minutes before the market close at which the expiry pre-close alert "
+     "agents start (T-65).",
+     _MIN, {"min": 5, "max": 240, "step": 5}),
+    ("expiry", "expiry.auto_close_before_close_min", "float", 60.0,
+     "Minutes before the market close at which the expiry auto-close agents "
+     "start scanning and staging closes (T-60).",
+     _MIN, {"min": 5, "max": 240, "step": 5}),
+    ("expiry", "expiry.cycle2_place_before_close_min", "float", 30.0,
+     "Minutes before the market close at which the second expiry close "
+     "cycle re-scans and stages what is still open (T-30).",
+     _MIN, {"min": 2, "max": 240, "step": 1}),
+    ("expiry", "expiry.cycle2_hold_minutes", "float", 1.0,
+     "Minutes a cycle 2 expiry close is held for review before it is "
+     "released (cycle 1 uses expiry.close_hold_minutes).",
+     _MIN, {"min": 0, "max": 15, "step": 1}),
+    ("expiry", "expiry.cycle1_chase_tier", "string", "med",
+     "Chase tier of expiry close cycle 1: low, med or high. Only 'high' "
+     "prices through the touch.",
+     None, None),
+    ("expiry", "expiry.cycle2_chase_tier", "string", "high",
+     "Chase tier of expiry close cycle 2: low, med or high.",
+     None, None),
+    ("expiry", "expiry.devolve_backfill_after_close_min", "float", 30.0,
+     "Minutes after the MCX close at which the devolvement backfill runs.",
+     _MIN, {"min": 1, "max": 240, "step": 1}),
     ("expiry", "expiry.urgent_alert_before_close_min", "float", 10.0,
      "Minutes before the market close at which the urgent 'close legs still "
      "open' alert is sent on an expiry day.",

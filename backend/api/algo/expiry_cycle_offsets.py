@@ -10,6 +10,16 @@ from __future__ import annotations
 
 # setting key -> (default minutes, min, max)
 OFFSETS: dict[str, tuple[float, float, float]] = {
+    # pre-close alert agents open this many minutes BEFORE the close (T-65)
+    "expiry.preclose_alert_before_close_min": (65.0, 5.0, 240.0),
+    # auto-close agents open this many minutes BEFORE the close (T-60)
+    "expiry.auto_close_before_close_min": (60.0, 5.0, 240.0),
+    # cycle 2 (re-scan of what is still open) places this many minutes BEFORE the close (T-30)
+    "expiry.cycle2_place_before_close_min": (30.0, 2.0, 240.0),
+    # cycle 2 hold before auto-release, minutes (cycle 1 uses expiry.close_hold_minutes)
+    "expiry.cycle2_hold_minutes": (1.0, 0.0, 15.0),
+    # devolvement backfill runs this many minutes AFTER the MCX close (T+30)
+    "expiry.devolve_backfill_after_close_min": (30.0, 1.0, 240.0),
     # urgent "legs still open" alert: this many minutes BEFORE the close
     "expiry.urgent_alert_before_close_min": (10.0, 1.0, 60.0),
     # "legs left open" report: this many minutes AFTER the close
@@ -32,3 +42,53 @@ def offset_minutes(key: str) -> float:
     except Exception:
         value = default
     return max(lo, min(hi, value))
+
+
+def alert_lead_minutes() -> float:
+    return offset_minutes("expiry.preclose_alert_before_close_min")
+
+
+def close_lead_minutes() -> float:
+    return offset_minutes("expiry.auto_close_before_close_min")
+
+
+def resolved_close_utc(exchange: str, day):
+    """Session close of `exchange` on `day` as a UTC instant. A special
+    session row for that date in `exchange_schedule` wins; otherwise the
+    DST-aware regular close (`expiry._resolve_exchange_close_utc`: MCX
+    23:55 in the US winter, 23:30 in US DST; NFO its schedule close)."""
+    from datetime import datetime, timezone
+    from zoneinfo import ZoneInfo
+    try:
+        from backend.api.helpers import exchange_clock
+        gate = exchange_clock._exchange_to_gate(exchange)
+        rows = exchange_clock._effective_gate_rows_for_date(gate, day) if gate else []
+        special = [r.close_time for r in rows
+                   if r.date == day and r.is_open and r.close_time is not None]
+        if special:
+            return datetime.combine(day, max(special),
+                                    tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc)
+    except Exception:
+        pass
+    from backend.api.algo.expiry import _resolve_exchange_close_utc
+    return _resolve_exchange_close_utc(exchange, day)
+
+
+# step -> (setting key, sign): minus = before the close, plus = after it.
+CYCLE_STEPS: dict[str, tuple[str, int]] = {
+    "preclose_alert":     ("expiry.preclose_alert_before_close_min", -1),
+    "release_halt_check": ("expiry.release_halt_check_before_close_min", -1),
+    "auto_close":         ("expiry.auto_close_before_close_min", -1),
+    "cycle2_place":       ("expiry.cycle2_place_before_close_min", -1),
+    "urgent_alert":       ("expiry.urgent_alert_before_close_min", -1),
+    "post_close_report":  ("expiry.post_close_report_after_min", +1),
+    "devolve_backfill":   ("expiry.devolve_backfill_after_close_min", +1),
+}
+
+
+def cycle_schedule(close_dt) -> dict:
+    """Every close-cycle step as an instant derived from `close_dt` (the
+    resolved close). The one table the cycle test and the docs read."""
+    from datetime import timedelta
+    return {step: close_dt + sign * timedelta(minutes=offset_minutes(key))
+            for step, (key, sign) in CYCLE_STEPS.items()}

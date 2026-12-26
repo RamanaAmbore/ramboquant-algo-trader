@@ -64,11 +64,16 @@ def open_legs(rows, exchange: str) -> list:
                   key=lambda r: (r.account, r.symbol))
 
 
-def status_label(row) -> str:
-    return "operator-cancelled, still open" if is_operator_cancelled_hold(row) else row.status
+def status_label(row, close_utc=None) -> str:
+    if not is_operator_cancelled_hold(row):
+        return row.status
+    from backend.api.algo.expiry_cycles import cycle_of_instant
+    cycle = cycle_of_instant(getattr(row, "created_at", None), close_utc) if close_utc else None
+    return f"operator-cancelled in cycle {cycle}, still open" if cycle else \
+        "operator-cancelled, still open"
 
 
-def render_legs(legs, phase: str, exchange: str) -> tuple[str, str]:
+def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, str]:
     from backend.shared.helpers.utils import mask_account
     if phase == "urgent":
         mins = int(offset_minutes("expiry.urgent_alert_before_close_min"))
@@ -82,7 +87,7 @@ def render_legs(legs, phase: str, exchange: str) -> tuple[str, str]:
     for r in legs:
         left = int(r.quantity or 0) - int(r.filled_quantity or 0)
         lines.append(f"  {mask_account(r.account)} {r.transaction_type} {left} of "
-                     f"{int(r.quantity or 0)} {r.symbol} [{status_label(r)}] order #{r.id}")
+                     f"{int(r.quantity or 0)} {r.symbol} [{status_label(r, close_utc)}] order #{r.id}")
     return title, "\n".join(lines)
 
 
@@ -134,7 +139,7 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         legs = open_legs(rows, exchange)
         if not legs:
             continue
-        title, body = render_legs(legs, phase, exchange)
+        title, body = render_legs(legs, phase, exchange, close_utc)
         logger.error(f"[EXPIRY-TERMINAL] {title}\n{body}")
         if send_expiry_action_alert(title, body, episode=episode, now=close_ist):
             sent.append(episode)

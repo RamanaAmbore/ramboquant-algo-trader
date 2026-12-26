@@ -77,5 +77,9 @@ def test_settings_failure_falls_back_to_default():
 
 def test_auto_close_action_uses_the_setting_backed_policy():
     src = inspect.getsource(actions_live._action_live_expiry_auto_close)
-    assert "release_policy=expiry_hold_release_policy()" in src
+    # #112 two cycles: the action hands the legs to run_close_cycles, whose
+    # cycle 1 hold is this same setting-backed value.
+    from backend.api.algo import expiry_cycles
+    assert "run_close_cycles(agent, engine, to_close, shim)" in src
     assert "release_policy=_EXPIRY_HOLD_RELEASE_POLICY" not in src
+    assert expiry_cycles.cycle_hold_minutes(1) == ehp.expiry_hold_release_policy()["after_min"]
