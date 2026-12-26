@@ -37,8 +37,11 @@ async def _scan_legs(exchange: str) -> list:
     import asyncio
     from backend.api.algo.derivatives import _load_instruments_items
     from backend.api.algo.expiry import ExpiryEngine
+    from backend.api.algo.expiry_check_inputs import assert_instruments_loaded
     await _load_instruments_items()
-    to_close = await asyncio.to_thread(ExpiryEngine().scan_positions)
+    engine = ExpiryEngine()
+    to_close = await asyncio.to_thread(engine.scan_positions)
+    assert_instruments_loaded(engine, exchange)  # R10: an empty list is not "no legs"
     return [p for p in to_close if (p.exchange or "").upper() == exchange]
 
 
@@ -74,12 +77,18 @@ async def expiry_deadman_check_once(now_utc: datetime | None = None, *, is_prod=
             key = f"{exchange}:{cycle}"
             if not (start + grace <= now_utc < end) or _CHECKED.get(key) == str(ist_now.date()):
                 continue
-            legs = await scan(exchange)          # a failure raises: retried next pass
-            _CHECKED[key] = str(ist_now.date())
-            if not legs:
+            from backend.api.algo.expiry_check_inputs import InstrumentsNotLoaded, alert_check_blind
+            try:
+                legs = await scan(exchange)      # any other failure raises: retried next pass
+            except InstrumentsNotLoaded as e:
+                alert_check_blind("dead-man check", exchange, e, ist_now)
                 continue
-            missing = unhandled_legs(legs, await fetch_rows(now_utc), cycle, close_utc)
+            # R10: the done marker is set after the alert decision, so a failed
+            # row read below is retried on the next pass instead of lost.
+            missing = unhandled_legs(legs, await fetch_rows(now_utc), cycle, close_utc) \
+                if legs else []
             if not missing:
+                _CHECKED[key] = str(ist_now.date())
                 continue
             from backend.shared.helpers.utils import mask_account
             mins = (close_utc - now_utc).total_seconds() / 60.0
@@ -93,4 +102,5 @@ async def expiry_deadman_check_once(now_utc: datetime | None = None, *, is_prod=
             if send_expiry_action_alert(f"{exchange} expiry: close cycle {cycle} did not run",
                                         body, episode=episode, now=ist_now):
                 sent.append(episode)
+            _CHECKED[key] = str(ist_now.date())
     return sent

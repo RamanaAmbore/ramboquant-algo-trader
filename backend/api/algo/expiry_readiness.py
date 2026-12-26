@@ -151,7 +151,11 @@ def _mcx_open_time(day):
 
 def _fetch_mcx_legs_expiring(day) -> list:
     from backend.api.algo.expiry import ExpiryEngine
-    return [p for p in ExpiryEngine()._fetch_option_positions()
+    from backend.api.algo.expiry_check_inputs import assert_instruments_loaded
+    engine = ExpiryEngine()
+    positions = engine._fetch_option_positions()
+    assert_instruments_loaded(engine, "MCX")  # R10: an empty list is not "no legs"
+    return [p for p in positions
             if (p.exchange or "").upper() == "MCX" and p.expiry == day and p.quantity]
 
 
@@ -185,13 +189,18 @@ async def expiry_readiness_check_once(now_ist: datetime | None = None, *, is_pro
     day = now_ist.date()
     if _CHECKED.get("MCX") == day.isoformat() or not in_readiness_window(now_ist, open_time(day)):
         return None
-    if fetch_legs is None:
-        import asyncio
-        legs = await asyncio.to_thread(_fetch_mcx_legs_expiring, day)
-    else:
-        legs = await fetch_legs(day)
-    _CHECKED["MCX"] = day.isoformat()  # a failed fetch above raises and retries next pass
+    from backend.api.algo.expiry_check_inputs import InstrumentsNotLoaded, alert_check_blind
+    try:
+        if fetch_legs is None:
+            import asyncio
+            legs = await asyncio.to_thread(_fetch_mcx_legs_expiring, day)
+        else:
+            legs = await fetch_legs(day)   # any other failure raises and retries next pass
+    except InstrumentsNotLoaded as e:
+        alert_check_blind("readiness check", "MCX", e, now_ist)
+        return None
     if not legs:
+        _CHECKED["MCX"] = day.isoformat()
         return None
     agents, halt, sim_active = await fetch_state()
     from backend.api.algo.expiry_cycles import schedule_problems
@@ -205,4 +214,5 @@ async def expiry_readiness_check_once(now_ist: datetime | None = None, *, is_pro
                                  episode="readiness:MCX", now=now_ist)
     else:
         logger.info(f"[EXPIRY-READINESS] MCX ready: {len(legs)} leg(s) expire today")
+    _CHECKED["MCX"] = day.isoformat()  # R10: only after the alert decision
     return problems
