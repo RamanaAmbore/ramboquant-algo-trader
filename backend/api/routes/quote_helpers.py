@@ -10,6 +10,7 @@ from typing import Optional
 from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPARKLINE_EXCHANGES
 import asyncio
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.api.helpers.day_change import close_or_none, day_change
 from backend.api.routes.quote_schemas import BatchQuoteRow, DepthLevel
 
 logger = get_logger("backend.api.routes.quote")
@@ -35,7 +36,7 @@ def _qt_parse_quote_scalars(q: dict) -> "tuple[float, float | None, float | None
     """Extract (ltp, close, open_, vol, oi) scalars from a raw broker quote dict."""
     ohlc = q.get("ohlc") or {}
     ltp   = float(q.get("last_price") or 0.0)
-    close = float(ohlc.get("close") or 0.0) or None
+    close = close_or_none(ohlc)
     open_ = float(ohlc.get("open")  or 0.0) or None
     vol   = int(q.get("volume") or 0)
     oi    = int(q.get("oi") or 0)
@@ -46,8 +47,7 @@ def _build_lkg_payload_from_quote(q: dict) -> dict:
     Pure — no cache writes. Callers handle both LTP + quote persistence.
     """
     _ltp, _close, _open, _vol, _oi = _qt_parse_quote_scalars(q)
-    _change = (_ltp - _close) if (_close and _ltp) else 0.0
-    _chg_pct = (_change / _close * 100.0) if _close else 0.0
+    _change, _chg_pct = day_change(_ltp, _close)
     depth = q.get("depth") or {}
     return {
         "last_price": _ltp,
@@ -260,9 +260,7 @@ def _extract_bid_ask(q: dict) -> tuple["Optional[float]", "Optional[float]"]:
 
 def _qt_live_change(ltp: float, close: "float | None") -> "tuple[float, float]":
     """Compute absolute change and change-pct from ltp and previous close."""
-    change  = (ltp - close) if (close and ltp) else 0.0
-    chg_pct = (change / close * 100.0) if close else 0.0
-    return change, chg_pct
+    return day_change(ltp, close)
 
 def _qt_is_dead_live_quote(ltp, close, vol, bid, ask) -> bool:
     """Dead-quote rule for the LIVE batch path (only reached when at least

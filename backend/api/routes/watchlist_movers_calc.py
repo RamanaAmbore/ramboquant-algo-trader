@@ -4,6 +4,7 @@ re-exports every name and keeps all stateful / patched movers code."""
 
 from typing import Optional
 
+from backend.api.helpers.day_change import close_or_zero, day_change
 from backend.api.routes.watchlist_schemas import MoverRow
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -94,10 +95,10 @@ def _force_movers_build_rows(
         q = quote_data.get(kite_key) or {}
         ltp = float(q.get("last_price") or 0.0)
         ohlc = q.get("ohlc") or {}
-        prev_close = float(ohlc.get("close") or 0.0)
+        prev_close = close_or_zero(ohlc)
         if ltp == 0.0 or prev_close == 0.0:
             continue
-        change_pct = (ltp - prev_close) / prev_close * 100.0
+        change_pct = day_change(ltp, prev_close)[1]
         rows.append(MoverRow(
             tradingsymbol=underlying,
             exchange="NSE",
@@ -205,7 +206,7 @@ def _movers_parse_broker_quote(
     NSE rows return ``None`` — the bare underlying IS the SSE key."""
     broker_ltp = float(q.get("last_price") or 0.0)
     ohlc = q.get("ohlc") or {}
-    prev_close = float(ohlc.get("close") or 0.0)
+    prev_close = close_or_zero(ohlc)
     row_quote_symbol: Optional[str] = None
     if exchange == "MCX" and kite_key.startswith("MCX:"):
         row_quote_symbol = kite_key[4:]

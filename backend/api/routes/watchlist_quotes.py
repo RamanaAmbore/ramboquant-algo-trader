@@ -5,6 +5,7 @@ facade re-exports every name and keeps `_fetch_quotes`."""
 from typing import Optional
 
 from backend.api.database import async_session
+from backend.api.helpers.day_change import close_or_none, day_change
 from backend.api.models import WatchlistItem
 from backend.api.routes.watchlist_schemas import WatchlistQuote
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -151,7 +152,7 @@ def _resolve_watchlist_quote_prices(
     nothing. Returns ``(ltp, close, ohlc, bid, ask, is_stale)``."""
     ltp   = float(q.get("last_price") or 0.0)
     ohlc  = q.get("ohlc") or {}
-    close = float(ohlc.get("close") or 0.0) or None
+    close = close_or_none(ohlc)
     bid, ask = _extract_depth_bid_ask(q.get("depth") or {})
     is_stale = not q or not ltp
     eod = eod_map.get((quote_sym.upper().strip(), it_exchange.upper().strip())) if is_stale else None
@@ -171,8 +172,7 @@ def _build_watchlist_quote_row(
     ltp, close, ohlc, bid, ask, is_stale = _resolve_watchlist_quote_prices(
         quote_sym, it.exchange, q, eod_map,
     )
-    change = (ltp - close) if (close and ltp) else 0.0
-    chg_pct = (change / close * 100.0) if close else 0.0
+    change, chg_pct = day_change(ltp, close)
     open_, high, low = _watchlist_quote_ohlc(ohlc)
     return WatchlistQuote(
         item_id=it.id,
