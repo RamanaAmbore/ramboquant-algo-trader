@@ -600,9 +600,9 @@ def _visitor_ignored(ip: str, company: str) -> bool:
     /admin/settings. Operators add their laptop IP + hosting providers
     so those visitors don't spam the System log."""
     try:
-        from backend.shared.helpers.settings import get_string as _get_string
-        ips_raw = _get_string("visitors.ignore_ips", "")
-        companies_raw = _get_string("visitors.ignore_companies", "")
+        from backend.shared.helpers.settings import get_string as _get_string, seed_default
+        ips_raw = _get_string("visitors.ignore_ips", seed_default("visitors.ignore_ips"))
+        companies_raw = _get_string("visitors.ignore_companies", seed_default("visitors.ignore_companies"))
     except Exception:
         return False
     return _ip_in_ignore_list(ip, ips_raw) or _company_in_ignore_list(company, companies_raw)

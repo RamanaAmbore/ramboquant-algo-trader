@@ -1124,6 +1124,15 @@ def _lookup_raw(key: str) -> str | None:
     return None
 
 
+def seed_default(key: str) -> Any:
+    """The seeded default for `key` (SSOT for a call site that needs a
+    fallback literal; raises KeyError for an unseeded key, #101)."""
+    for row in SEEDS:
+        if row[1] == key:
+            return row[3]
+    raise KeyError(key)
+
+
 def get_int(key: str, default: int = 0) -> int:
     raw = _lookup_raw(key)
     if raw is None:

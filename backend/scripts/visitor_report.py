@@ -64,8 +64,8 @@ _STATIC_RE = re.compile(
 #                              the shortened company name (post _shorten_company)
 def _parse_ignore_ips_setting() -> list[str]:
     try:
-        from backend.shared.helpers.settings import get_string as _get_string
-        raw = _get_string("visitors.ignore_ips", "")
+        from backend.shared.helpers.settings import get_string as _get_string, seed_default
+        raw = _get_string("visitors.ignore_ips", seed_default("visitors.ignore_ips"))
     except Exception:
         return []
     return [p.strip() for p in raw.split(",") if p.strip()]
@@ -73,8 +73,8 @@ def _parse_ignore_ips_setting() -> list[str]:
 
 def _parse_ignore_companies_setting() -> list[str]:
     try:
-        from backend.shared.helpers.settings import get_string as _get_string
-        raw = _get_string("visitors.ignore_companies", "")
+        from backend.shared.helpers.settings import get_string as _get_string, seed_default
+        raw = _get_string("visitors.ignore_companies", seed_default("visitors.ignore_companies"))
     except Exception:
         return []
     return [p.strip().lower() for p in raw.split(",") if p.strip()]
