@@ -144,4 +144,4 @@ def test_watch_task_is_registered_and_uses_the_real_close_resolver():
     assert "_task_expiry_watch" in inspect.getsource(background.start_background_tasks) \
         if hasattr(background, "start_background_tasks") else "bg-expiry-watch" in inspect.getsource(background)
     assert "expiry_terminal_check_once" in inspect.getsource(expiry_watch.expiry_watch_once)
-    assert "_resolve_exchange_close_utc" in inspect.getsource(tc.expiry_terminal_check_once)
+    assert "resolved_close_utc" in inspect.getsource(tc.expiry_terminal_check_once)  # #125

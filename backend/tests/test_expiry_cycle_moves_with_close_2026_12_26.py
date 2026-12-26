@@ -187,30 +187,44 @@ def _int(node, lo, hi):
     return (isinstance(node, ast.Constant) and type(node.value) is int and lo <= node.value <= hi)
 
 
+def _is_hm_tuple(node) -> bool:                              # (15, 30)
+    return (isinstance(node, ast.Tuple) and len(node.elts) == 2
+            and _int(node.elts[0], 9, 23) and _int(node.elts[1], 0, 59))
+
+
+def _call_hits(node) -> int:                                 # dtime(15, 30), hour=16
+    if not isinstance(node, ast.Call):
+        return 0
+    name = getattr(node.func, "id", getattr(node.func, "attr", ""))
+    timed = (name in ("time", "dtime", "_dtime", "_time", "_t") and len(node.args) >= 2
+             and _int(node.args[0], 0, 23) and _int(node.args[1], 0, 59))
+    return int(timed) + sum(1 for k in node.keywords if k.arg == "hour" and _int(k.value, 0, 23))
+
+
+def _is_hhmm_string(node, docstrings) -> bool:               # "23:30"
+    return (isinstance(node, ast.Constant) and isinstance(node.value, str)
+            and id(node) not in docstrings and bool(_HHMM.match(node.value)))
+
+
+def _minute_constant_hits(node) -> int:                      # ALERT_LEAD_MINUTES = 65
+    if not (isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
+            and type(node.value.value) in (int, float)):
+        return 0
+    return sum(1 for t in node.targets
+               if isinstance(t, ast.Name) and t.id.isupper() and _MIN_NAME.search(t.id))
+
+
+def _docstring_ids(tree) -> set:
+    owners = (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    return {id(n.body[0].value) for n in ast.walk(tree)
+            if isinstance(n, owners) and n.body and isinstance(n.body[0], ast.Expr)}
+
+
 def count_clock_literals(src: str) -> int:
     tree = ast.parse(src)
-    docstrings = {id(n.body[0].value) for n in ast.walk(tree)
-                  if isinstance(n, (ast.Module, ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef))
-                  and n.body and isinstance(n.body[0], ast.Expr)}
-    n = 0
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Tuple) and len(node.elts) == 2 \
-                and _int(node.elts[0], 9, 23) and _int(node.elts[1], 0, 59):
-            n += 1                                           # (15, 30)
-        elif isinstance(node, ast.Call):
-            name = getattr(node.func, "id", getattr(node.func, "attr", ""))
-            if name in ("time", "dtime", "_dtime", "_time", "_t") and len(node.args) >= 2 \
-                    and _int(node.args[0], 0, 23) and _int(node.args[1], 0, 59):
-                n += 1                                       # dtime(15, 30)
-            n += sum(1 for k in node.keywords if k.arg == "hour" and _int(k.value, 0, 23))
-        elif isinstance(node, ast.Constant) and isinstance(node.value, str) \
-                and id(node) not in docstrings and _HHMM.match(node.value):
-            n += 1                                           # "23:30"
-        elif isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant) \
-                and type(node.value.value) in (int, float) and not isinstance(node.value.value, bool):
-            n += sum(1 for t in node.targets
-                     if isinstance(t, ast.Name) and t.id.isupper() and _MIN_NAME.search(t.id))
-    return n
+    docs = _docstring_ids(tree)
+    return sum(int(_is_hm_tuple(n)) + _call_hits(n) + int(_is_hhmm_string(n, docs))
+               + _minute_constant_hits(n) for n in ast.walk(tree))
 
 
 def current_counts() -> dict:
