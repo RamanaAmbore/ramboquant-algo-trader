@@ -150,7 +150,7 @@ def test_consumers_use_the_special_session_aware_resolver():
     assert "resolved_close_utc as close_resolver" in inspect.getsource(tc.expiry_terminal_check_once)
     assert "resolved_close_utc as close_resolver" in inspect.getsource(
         expiry_readiness.expiry_release_halted_check_once)
-    assert "special_session_close_utc(pos.exchange, today)" in inspect.getsource(
+    assert "close_time = resolved_close_utc(" in inspect.getsource(   # R12: the one helper
         expiry.ExpiryEngine.close_positions)
 
 
