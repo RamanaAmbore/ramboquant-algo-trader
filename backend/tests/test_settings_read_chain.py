@@ -155,7 +155,7 @@ class TestFallbackChain:
             result = settings.get_int("algo.chase_interval_seconds")
             assert result == 20, "Nested dotted YAML lookup should resolve"
 
-    def test_yaml_legacy_flat_alias_alert(self):
+    def test_yaml_legacy_flat_alias_alert_removed(self):
         """Legacy alias fallback: alert_* prefix (alerts.cooldown_minutes → alert_cooldown_minutes)."""
         settings._CACHE.clear()
 
@@ -165,9 +165,9 @@ class TestFallbackChain:
             result = settings.get_int("alerts.cooldown_minutes")
             # _lookup_raw tries: cache (miss) → yaml_config.get(key) (miss) →
             # nested traversal (miss) → legacy alias "alert_" + flat (hit)
-            assert result == 45, "Legacy alert_* alias should be found"
+            assert result == 0, "Legacy alert_* alias tier is removed (#101)"
 
-    def test_yaml_legacy_flat_alias_performance(self):
+    def test_yaml_legacy_flat_alias_performance_removed(self):
         """Legacy alias fallback: performance_* prefix."""
         settings._CACHE.clear()
 
@@ -176,7 +176,7 @@ class TestFallbackChain:
             result = settings.get_int("performance.refresh_interval")
             # _lookup_raw will try: cache (miss) → yaml_config.get(key) (miss) →
             # nested traversal (miss) → legacy aliases including "performance_" (hit)
-            assert result == 10, "Legacy performance_* alias should be found"
+            assert result == 0, "Legacy performance_* alias tier is removed (#101)"
 
     def test_in_code_default_when_all_miss(self):
         """Key not in cache, YAML, or nested → return in-code default."""
@@ -333,7 +333,7 @@ class TestLegacyAliases:
 
         with patch.object(settings, "yaml_config", yaml_cfg):
             result = settings.get_int("alerts.cooldown_minutes")
-            assert result == 30, "Legacy alert_* alias should be found"
+            assert result == 0, "alias tier removed (#101): falls to default"
 
     def test_legacy_alert_rate_window(self):
         """alerts.rate_window_min falls back to YAML's alert_rate_window_min."""
@@ -342,7 +342,7 @@ class TestLegacyAliases:
 
         with patch.object(settings, "yaml_config", yaml_cfg):
             result = settings.get_int("alerts.rate_window_min")
-            assert result == 10, "Legacy alert_* alias should resolve"
+            assert result == 0, "alias tier removed (#101): falls to default"
 
     def test_legacy_performance_refresh_interval(self):
         """performance.refresh_interval falls back to YAML's performance_refresh_interval."""
@@ -351,7 +351,7 @@ class TestLegacyAliases:
 
         with patch.object(settings, "yaml_config", yaml_cfg):
             result = settings.get_int("performance.refresh_interval")
-            assert result == 5, "Legacy performance_* alias should resolve"
+            assert result == 0, "alias tier removed (#101): falls to default"
 
     def test_cache_takes_precedence_over_legacy_alias(self):
         """If DB cache has the key, it wins over legacy YAML aliases."""
@@ -536,7 +536,7 @@ class TestRealWorldExamples:
         settings._CACHE.clear()
         yaml_cfg = {"alert_cooldown_minutes": 60}
         with patch.object(settings, "yaml_config", yaml_cfg):
-            assert settings.get_int("alerts.cooldown_minutes") == 60
+            assert settings.get_int("alerts.cooldown_minutes", default=30) == 30  # alias tier removed (#101)
 
         # Test 3: Both miss, use in-code default
         settings._CACHE.clear()

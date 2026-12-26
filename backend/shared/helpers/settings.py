@@ -1094,40 +1094,24 @@ def _serialise(val: Any, value_type: str) -> str:
     return str(val)
 
 
-def _legacy_alias_lookup(key: str) -> "str | None":
-    """Try legacy flat aliases for a dotted key (alert_*, performance_*)."""
-    _, flat = key.split(".", 1)
-    for candidate in (flat, "alert_" + flat, "performance_" + flat):
-        v = yaml_config.get(candidate)
-        if v is not None:
-            return str(v)
-    return None
-
-
 def _nested_yaml_lookup(key: str) -> "str | None":
-    """Walk yaml_config by dotted segments; fall back to legacy flat aliases."""
+    """Walk yaml_config by dotted segments; None when missing / not a scalar."""
     cursor: Any = yaml_config
     for seg in key.split("."):
-        if isinstance(cursor, dict) and seg in cursor:
-            cursor = cursor[seg]
-        else:
-            # Segment missing — fall through to legacy aliases.
-            return _legacy_alias_lookup(key)
-    # Traversal succeeded but landed on dict or None — try aliases.
-    if cursor is None or isinstance(cursor, dict):
-        return _legacy_alias_lookup(key)
-    return str(cursor)
+        if not (isinstance(cursor, dict) and seg in cursor):
+            return None
+        cursor = cursor[seg]
+    return None if cursor is None or isinstance(cursor, dict) else str(cursor)
 
 
 def _lookup_raw(key: str) -> str | None:
     """
-    DB cache first, then YAML. YAML fallback tries three shapes:
+    DB cache first, then YAML. YAML fallback tries two shapes:
       1. Top-level flat key matching `<key>` exactly.
       2. Nested dotted lookup — `algo.chase_interval_seconds` →
          yaml_config["algo"]["chase_interval_seconds"].
-      3. Legacy flat aliases — `alerts.cooldown_minutes` → YAML's
-         `alert_cooldown_minutes`, etc. — kept so downgrades to a
-         pre-DB-seeding state still resolve.
+    (The legacy flat alias tier, `alert_*` / `performance_*`, was removed:
+    none of those YAML keys exist any more, #101.)
     """
     if key in _CACHE:
         return _CACHE[key]
