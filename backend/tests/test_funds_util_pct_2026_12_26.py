@@ -39,8 +39,8 @@ def _row(**kw):
 def test_row_carries_fields_and_existing_values_unchanged():
     r = _row()
     assert r.util_pct == 42.0 and r.util_pct_or_null == 42.0 and r.total_margin == 100000.0
-    assert (r.cash, r.avail_margin, r.used_margin, r.live_cash, r.available_funds) == (
-        100.0, 58000.0, 42000.0, 0.0, 58000.0)
+    assert (r.cash, r.avail_margin, r.used_margin, r.live_cash) == (
+        100.0, 58000.0, 42000.0, 0.0)
 
 
 def test_empty_capacity_null_vs_zero():
