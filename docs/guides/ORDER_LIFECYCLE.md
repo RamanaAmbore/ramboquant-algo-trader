@@ -188,6 +188,14 @@ _postback_broadcast_fanout (orders.py:529)
     └─ FILLED:          broadcast position_filled + _positions_refresh_after_fill (5s poll)
 ```
 
+**Hardening (#56, 2026-12-25):** a superseded broker order id never writes status to the
+row (`orders_postback_superseded.is_superseded_order_id`); a failed Kite postback verification
+or a handler exception schedules a follow-up broker read instead of dropping the event; the
+fan-out waits up to 3 s for the DB-write task; background tasks on the order path are held with
+`spawn_retained` so they are not garbage-collected mid-flight. Dhan and Groww postbacks fail
+closed on a missing token only when `orders.postback_require_token` is on (default off until
+tokens are configured). Every FILLED transition goes through `orders_fill_hook.on_row_filled`.
+
 **Broker status maps:**
 
 | Broker | Fill status | Maps to |
@@ -208,9 +216,17 @@ _postback_broadcast_fanout (orders.py:529)
 | Single-order reconcile | `POST /api/orders/{id}/reconcile` | Manual | `orders.py:1350` |
 | Bulk account reconcile | `POST /api/orders/algo/reconcile` | Manual | `orders.py:1289` |
 
-**No scheduled background reconciliation** for OPEN orders without an active chase. If a
-postback is lost and no chase is running, the row stays OPEN indefinitely until the operator
-hits the reconcile endpoint.
+Scheduled paths (see GAP-1): the 5-minute open-order watchdog reconciles stale OPEN rows;
+`order_poll` runs a past-session **tail sweep** (`order_tail_sweep`) when every segment is
+closed, reading each still-open row's broker order by id, reconciling it and alerting once if it
+stays unresolved after an hour (#56 G8). All paths write through `apply_order_truth`: FILLED
+books price, time and `filled_quantity` once; a cancelled or rejected order with a partial fill
+books that partial (`orders_partial_fill`); a row with no broker id is looked up by its tag
+(`rq-<id>`) and adopted, and is rejected only when the book is readable and the tag is absent
+after a 180 s grace (`orders_no_id_guard`). An unconfirmed cancel is never recorded as final:
+the chase marks `chase_cancel_failed` and restart recovery re-reads the broker several times
+before trusting a cancel. A kill that cannot be confirmed persists a kill intent
+(`kill_intent`) so a restart does not resume the chase.
 
 ---
 
@@ -236,6 +252,8 @@ unfill.
 | Order status changes | Poll `GET /api/orders/` | 15s cache |
 | Order fill (position delta) | WS `position_filled` message | Push on postback |
 
+The order book shows an account's last snapshot (flagged in `stale_accounts`) when its broker
+fetch fails, and a notice for rows from a previous session that still read OPEN (#56 G8, G17).
 Frontend does **not** receive per-order status in real-time. After a fill, `position_filled`
 WS event triggers `invalidateAll()` on the orders page; actual order status (fill_price, etc.)
 requires the 15s cache to expire or a forced refresh.
@@ -243,6 +261,8 @@ requires the 15s cache to expire or a forced refresh.
 ---
 
 ## 12. Gap Analysis
+
+See #56 for the order-status drift audit (G1 to G17); fixes are listed in sections 8 and 9.
 
 ### GAP-1 ✅ Fixed — Scheduled reconciliation for non-chased OPEN orders
 
