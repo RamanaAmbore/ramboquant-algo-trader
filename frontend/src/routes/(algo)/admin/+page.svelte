@@ -1,4 +1,5 @@
 <script>
+  import { todayIST } from '$lib/dateFormat.js';
   import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { authStore } from '$lib/stores';
@@ -161,7 +162,7 @@
   let evBusy = $state(false);
   let evForm = $state({
     event_type: 'subscription',
-    event_date: new Date().toISOString().slice(0, 10),
+    event_date: todayIST(),
     amount: 0,
     nav_per_unit: 1,
     note: '',

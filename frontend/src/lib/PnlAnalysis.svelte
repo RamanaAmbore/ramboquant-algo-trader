@@ -1,6 +1,6 @@
 <script>
   import { onMount } from 'svelte';
-  import { todayIST } from '$lib/dateFormat.js';
+  import { todayIST, shiftYmd } from '$lib/dateFormat.js';
   import { aggCompact, fmtPctScaled } from '$lib/format.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
   import { fetchPnlBenchmarks } from '$lib/api.js';
@@ -184,12 +184,9 @@
     const today = todayIST();
     if (p === 'today') return { from: today, to: today };
     if (p === 'ytd')   return { from: today.slice(0, 4) + '-01-01', to: today };
-    const t = new Date(today + 'T00:00:00');
-    if (p === '5d') t.setDate(t.getDate() - 5);
-    if (p === '1m') t.setMonth(t.getMonth() - 1);
-    if (p === '3m') t.setMonth(t.getMonth() - 3);
-    if (p === '1y') t.setFullYear(t.getFullYear() - 1);
-    return { from: t.toISOString().slice(0, 10), to: today };
+    const back = /** @type {Record<string, {days?:number,months?:number,years?:number}>} */ (
+      { '5d': { days: -5 }, '1m': { months: -1 }, '3m': { months: -3 }, '1y': { years: -1 } })[p] || {};
+    return { from: shiftYmd(today, back), to: today };
   }
 
   /** Apply a range preset. 'custom' leaves dates alone so the operator

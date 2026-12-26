@@ -1997,7 +1997,7 @@
   const _csvEscape = csvEscape;
   /** Build and trigger a CSV download for the current visible rows. */
   function _downloadCsv() {
-    const date = new Date().toISOString().slice(0, 10);
+    const date = todayIST();
     let rows = /** @type {string[][]} */ ([]);
     let header = /** @type {string[]} */ ([]);
     let filename = `activity-${logTab}-${date}.csv`;

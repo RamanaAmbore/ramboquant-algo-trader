@@ -36,6 +36,27 @@ export function ymdIST(d) {
 }
 
 /**
+ * Shift a YYYY-MM-DD calendar date by whole days/months/years, in pure
+ * calendar arithmetic (UTC-anchored, so neither the browser zone nor DST
+ * can move the result by a day). Month overflow clamps like `Date`.
+ * @param {string} ymd
+ * @param {{ days?: number, months?: number, years?: number }} [d]
+ * @returns {string}
+ */
+export function shiftYmd(ymd, { days = 0, months = 0, years = 0 } = {}) {
+  const t = new Date(`${ymd}T00:00:00Z`);
+  if (years) t.setUTCFullYear(t.getUTCFullYear() + years);
+  if (months) t.setUTCMonth(t.getUTCMonth() + months);
+  if (days) t.setUTCDate(t.getUTCDate() + days);
+  return t.toISOString().slice(0, 10);
+}
+
+/** The IST calendar date `n` days before today, as YYYY-MM-DD. */
+export function daysAgoIST(n) {
+  return shiftYmd(todayIST(), { days: -n });
+}
+
+/**
  * Parse a broker/log timestamp into a Date, or `null` when unparseable.
  * One SSOT for the repo's mixed formats: a `Date` passes through; an
  * ISO-ish string carrying `Z` / `±hh:mm` is parsed as-is; a NAIVE string

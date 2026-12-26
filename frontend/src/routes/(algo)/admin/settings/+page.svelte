@@ -5,6 +5,7 @@
   // renders it and writes back via PATCH.
 
   import { getContext } from 'svelte';
+  import { ymdIST } from '$lib/dateFormat.js';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
@@ -259,7 +260,7 @@
   }
   function _shortDate(s) {
     if (!s) return '—';
-    try { return new Date(s).toISOString().slice(0, 10); } catch { return s.slice(0, 10); }
+    try { return ymdIST(new Date(s)); } catch { return s.slice(0, 10); }
   }
 
   const _WD = ['Mo', 'Tu', 'We', 'Th', 'Fr', 'Sa', 'Su'];

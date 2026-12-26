@@ -1,4 +1,5 @@
 <script>
+  import { daysAgoIST } from '$lib/dateFormat.js';
   // Broker accounts admin page (/admin/brokers).
   //
   // CRUD over the `broker_accounts` DB table. Operators add/edit/delete
@@ -502,9 +503,7 @@
 
   // Default "since" = 7 days ago as YYYY-MM-DD
   function _sevenDaysAgo() {
-    const d = new Date();
-    d.setDate(d.getDate() - 7);
-    return d.toISOString().slice(0, 10);
+    return daysAgoIST(7);
   }
   let connFilterSince = $state(_sevenDaysAgo());
 

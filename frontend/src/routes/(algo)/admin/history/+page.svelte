@@ -26,7 +26,7 @@
 <script>
   import { onMount } from 'svelte';
   import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
-  import { formatDateIST } from '$lib/dateFormat.js';
+  import { formatDateIST, todayIST, daysAgoIST } from '$lib/dateFormat.js';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import {
@@ -98,12 +98,8 @@
   );
 
   // Filters — shared across all three tabs.
-  function _today() { return new Date().toISOString().slice(0, 10); }
-  function _daysAgo(/** @type {number} */ d) {
-    const x = new Date();
-    x.setDate(x.getDate() - d);
-    return x.toISOString().slice(0, 10);
-  }
+  const _today = todayIST;
+  const _daysAgo = daysAgoIST;
   let fFromDate = $state(_daysAgo(30));
   let fToDate   = $state(_today());
   let fAccounts = $state('');
