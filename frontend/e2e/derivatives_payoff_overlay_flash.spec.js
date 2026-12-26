@@ -283,13 +283,17 @@ test.describe('Derivatives — Payoff overlay: live-tick flash (pre-existing, un
     // strategy-analytics response) changes. Arm a tick and poll for the
     // transient class; the flash window is only 300ms so a single
     // point-in-time read can miss it.
-    const flashLocator = page.locator('.payoff-stats .ps-v.tf-up, .payoff-stats .ps-v.tf-down');
+    // A MutationObserver records the class the moment it is added, so the 300ms
+    // window cannot be missed between two polls.
+    await page.evaluate(() => {
+      window.__flashSeen = false;
+      const mark = (el) => { if (el.classList && (el.classList.contains('tf-up') || el.classList.contains('tf-down'))) window.__flashSeen = true; };
+      new MutationObserver((muts) => muts.forEach((m) => mark(m.target))).observe(
+        document.querySelector('.payoff-stats'), { subtree: true, attributes: true, attributeFilter: ['class'] });
+    });
     state.tickLtp = 25600;
-    let sawFlash = false;
-    for (let i = 0; i < 160 && !sawFlash; i++) {
-      if (await flashLocator.count() > 0) { sawFlash = true; break; }
-      await page.waitForTimeout(50);
-    }
+    await expect.poll(() => page.evaluate(() => window.__flashSeen), { timeout: 15_000 }).toBe(true);
+    const sawFlash = await page.evaluate(() => window.__flashSeen);
     expect(sawFlash, 'LTP/CHG% stat-row values should flash (tf-up/tf-down) on a live spot tick').toBe(true);
   });
 });
