@@ -633,8 +633,8 @@ async def _release_verify_price(broker, row) -> "tuple[bool, float | None, str]"
     from backend.api.routes.orders_helpers import _ensure_tick_index, _TICK_INDEX
 
     key = f"{row.exchange}:{row.symbol}"
-    quote = (await asyncio.get_running_loop().run_in_executor(
-        None, broker.quote, [key])) or {}
+    from backend.api.algo.chase_quote_source import market_quote  # D2
+    quote = await asyncio.get_running_loop().run_in_executor(None, market_quote, [key], broker)
     q = quote.get(key) or {}
     depth = q.get("depth") or {}
     bid = (depth.get("buy") or [{}])[0].get("price")
