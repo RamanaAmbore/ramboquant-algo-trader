@@ -49,3 +49,50 @@ def test_no_alert_when_rows_written(_reset):
     assert asyncio.run(al.alert_zero_row_snapshot("ZG0790", date(2026, 12, 26),
                                                   {"positions": HELD}, [{"r": 1}], False)) is False
     assert _reset == []
+
+
+# ---- #109 item 3: settlement ltp gap check (read-only) ----
+
+def test_gap_alert_once_per_session_and_masked(_reset, monkeypatch):
+    al._GAP_ALERTED.clear()
+    d = date(2026, 12, 26)
+
+    async def fake(_d):
+        return [("ZG0790", "positions", "GOLDM26DECFUT"), ("ZG0790", "holdings", "ABC")]
+    monkeypatch.setattr(al, "settlement_ltp_gaps", fake)
+    assert asyncio.run(al.alert_settlement_ltp_gaps(d)) == 2
+    assert asyncio.run(al.alert_settlement_ltp_gaps(d)) == 2
+    assert len(_reset) == 1 and "ZG0790" not in _reset[0][1]
+
+
+def test_gap_clean_and_error_paths(_reset, monkeypatch):
+    al._GAP_ALERTED.clear()
+
+    async def none(_d):
+        return []
+
+    async def boom(_d):
+        raise RuntimeError("db down")
+    monkeypatch.setattr(al, "settlement_ltp_gaps", none)
+    assert asyncio.run(al.alert_settlement_ltp_gaps(date(2026, 12, 26))) == 0
+    monkeypatch.setattr(al, "settlement_ltp_gaps", boom)
+    assert asyncio.run(al.alert_settlement_ltp_gaps(date(2026, 12, 26))) == 0
+    assert _reset == []
+
+
+def test_gap_query_is_read_only_and_filters_open_exchanges(monkeypatch):
+    assert al._GAP_SQL.lstrip().upper().startswith("SELECT")
+    assert "INSERT" not in al._GAP_SQL.upper() and "UPDATE" not in al._GAP_SQL.upper()
+
+    class _Res:
+        def fetchall(self):
+            return [("A", "positions", "X1", "NFO"), ("A", "positions", "X2", "MCX")]
+
+    class _S:
+        async def __aenter__(self): return self
+        async def __aexit__(self, *a): return False
+        async def execute(self, *a, **k): return _Res()
+    monkeypatch.setattr("backend.api.database.async_session", lambda: _S())
+    monkeypatch.setattr("backend.api.helpers.segment_cfg.snapshot_mid_session",
+                        lambda e, m: e == "MCX")
+    assert asyncio.run(al.settlement_ltp_gaps(date(2026, 12, 26))) == [("A", "positions", "X1")]
