@@ -323,8 +323,9 @@ def _call_backup_provider(system_msg: str, prompt: str) -> "str | None":
         return None
     payload = {"model": cfg["model"], "messages": [
         {"role": "system", "content": system_msg}, {"role": "user", "content": prompt}],
-        "temperature": float(ramboq_config['genai_temperature']),
         "max_tokens": int(ramboq_config['genai_max_tokens'])}
+    if not cfg["model"].startswith("claude-"):  # Claude 5.x rejects `temperature` with a 400
+        payload["temperature"] = float(ramboq_config['genai_temperature'])
     _d.begin_attempt()
     try:
         with _backup_http_client(cfg["timeout_s"]) as client:
