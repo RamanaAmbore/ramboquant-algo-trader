@@ -3,6 +3,9 @@ import {
   layerLinearLegsOnCurve, riskFromMergedCurve, buildClientPayoffGrid,
   greeksWithLinearDelta, riskOfRuinRatio, rrRatioFromRisk,
 } from '$lib/data/derivativesPayoffCurve.js';
+import { curveBreakevens } from '$lib/payoff/payoffDecisionStats.js';
+// @ts-ignore
+import curveSrc from '../../data/derivativesPayoffCurve.js?raw';
 
 const curve = [
   { spot: 90, today_value: -10, expiry_value: -20 },
@@ -36,6 +39,28 @@ describe('riskFromMergedCurve', () => {
   it('skips flat zero segments (av === bv)', () => {
     const r = riskFromMergedCurve({}, [{ spot: 1, expiry_value: 0 }, { spot: 2, expiry_value: 0 }]);
     expect(r.breakevens).toEqual([]);
+  });
+});
+
+describe('breakevens single implementation (#70)', () => {
+  const c = [
+    { spot: 80, expiry_value: -50 }, { spot: 90, expiry_value: 25 }, { spot: 100, expiry_value: 25 },
+    { spot: 110, expiry_value: -5 }, { spot: 120, expiry_value: 0 }, { spot: 130, expiry_value: 40 },
+  ];
+  it('riskFromMergedCurve breakevens are exactly curveBreakevens(curve)', () => {
+    expect(riskFromMergedCurve({}, c).breakevens).toEqual(curveBreakevens(c));
+  });
+  it('pinned values (characterised before the delegation)', () => {
+    const be = riskFromMergedCurve({}, c).breakevens;
+    expect(be).toHaveLength(4);
+    expect(be[0]).toBeCloseTo(86.6667, 3);
+    expect(be[1]).toBeCloseTo(108.3333, 3);
+    expect(be[2]).toBe(120);
+    expect(be[3]).toBe(120);
+  });
+  it('derivativesPayoffCurve holds no private zero-crossing loop', () => {
+    expect(curveSrc).not.toMatch(/-av \/ \(bv - av\)/);
+    expect(curveSrc).toContain('curveBreakevens(curve)');
   });
 });
 
