@@ -42,5 +42,5 @@ def test_bulk_reconcile_also_scans_cancel_failed_rows():
     """#56: a CANCEL_FAILED row is non-final and must be read against the broker by the admin sweep."""
     import inspect
     from backend.api.routes.orders import OrdersController
-    src = inspect.getsource(OrdersController.reconcile_algo_orders)
+    src = inspect.getsource(getattr(OrdersController.reconcile_algo_orders, "fn", OrdersController.reconcile_algo_orders))
     assert '"OPEN", "CANCEL_FAILED"' in src
