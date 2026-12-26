@@ -21,7 +21,8 @@ def _get_depth(account: str, exchange: str, symbol: str) -> dict:
     """Fetch market depth for a symbol. Returns {buy: [...], sell: [...]}."""
     from backend.api.algo.chase_quote_source import market_quote
     key = f"{exchange}:{symbol}"
-    data = market_quote([key], _c._get_broker(account))  # D2: market-data broker first
+    broker = _c._get_broker(account)
+    data = market_quote([key], broker)  # D2: market-data broker first
     if key not in data:
         raise ValueError(f"No quote data for {key}")
     depth = data[key].get("depth", {})
@@ -29,7 +30,8 @@ def _get_depth(account: str, exchange: str, symbol: str) -> dict:
     if isinstance(depth, dict) and (lo or hi):  # #111: price band for deadline-close pricing
         from backend.api.algo.chase_close_pricing import BAND_KEY
         depth = {**depth, BAND_KEY: (float(lo or 0), float(hi or 0))}
-    return depth
+    from backend.api.algo.chase_intrinsic_bound import attach_intrinsic  # R7: expiring options only
+    return attach_intrinsic(depth, symbol, lambda keys: market_quote(keys, broker))
 
 
 def _ch_snap_sell_price(mid: float, spread: float, aggression: float,

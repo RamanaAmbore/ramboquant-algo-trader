@@ -45,6 +45,14 @@ EXPIRY_SEEDS: list[tuple] = [
      "Expiry close chase: furthest the final attempts may price beyond the "
      "touch, as % of the price.",
      "%", {"min": 0.0, "max": 10.0, "step": 0.1}),
+    ("expiry", "expiry.close_intrinsic_slack_pct", "float", 2.0,
+     "Expiry close chase: a SELL is never priced below, and a BUY never "
+     "above, intrinsic value by more than this % of intrinsic.",
+     "%", {"min": 0.0, "max": 50.0, "step": 0.5}),
+    ("expiry", "expiry.close_intrinsic_min_slack_pct", "float", 0.1,
+     "Expiry close chase: smallest allowance around intrinsic value, as % "
+     "of the underlying price (covers the time value of a near-the-money leg).",
+     "%", {"min": 0.0, "max": 5.0, "step": 0.05}),
     ("expiry", "expiry.close_one_sided_max_pct", "float", 5.0,
      "Expiry close chase: furthest the final attempts may price from the "
      "last price when one side of the book is empty, as %.",
