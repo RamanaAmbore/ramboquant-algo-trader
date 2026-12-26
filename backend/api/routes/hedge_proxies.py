@@ -61,14 +61,6 @@ _TARGET_HINTS: dict[str, tuple[str, str]] = {
 # expiraiton. the root and underlying reference needs to be rolled over
 # which is not present in equites" — option (b) per the design doc:
 # roll-aware shorter window, no continuous-stitch yet.
-_MCX_COMMODITY_ROOTS: set[str] = {
-    "GOLD", "GOLDM", "GOLDPETAL", "GOLDGUINEA",
-    "SILVER", "SILVERM", "SILVERMIC",
-    "CRUDEOIL", "CRUDEOILM",
-    "NATURALGAS", "NATGASMINI",
-    "COPPER", "ZINC", "ALUMINIUM", "ALUMINI", "NICKEL", "LEAD", "LEADMINI",
-    "ZINCMINI", "MENTHAOIL", "COTTON",
-}
 
 
 # Sprint E (audit) — in-process instruments cache. `_compute_regression`
@@ -151,7 +143,8 @@ def _regression_window_config(target_root: str,
     regression runs even on fresh contracts with only ~30 days of bars.
     Equity/index targets keep the full window.
     """
-    if target_root.upper() in _MCX_COMMODITY_ROOTS:
+    from backend.api.algo.derivatives_symbols import is_mcx_underlying
+    if is_mcx_underlying(target_root):
         return min(days, 30), 12, 8
     return days, 20, 15
 
