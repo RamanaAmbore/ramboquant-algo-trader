@@ -53,7 +53,8 @@ async def _fire(exchange, close, mins, rows=(), legs=None):
         SimpleNamespace(id=7, slug="x", name="x"), engine,
         legs if legs is not None else [_pos(exchange=exchange)],
         SimpleNamespace(now=now), fetch_rows=AsyncMock(return_value=list(rows)),
-        minutes_resolvers={exchange: lambda ctx, row: float(mins)})
+        minutes_resolvers={exchange: lambda ctx, row: float(mins)},
+        close_resolver=lambda e, d: close)
     return ran[exchange], engine.close_positions
 
 
@@ -78,11 +79,11 @@ async def test_both_cycles_stage_with_their_own_hold_and_tier(exchange, h, m):
     c1, call1 = await _fire(exchange, close, 70)
     p1 = call1.call_args.kwargs["release_policy"]
     assert c1 == 1 and (p1["after_min"], p1["floor_tier"], p1["cycle"]) == (30.0, "med", 1)
-    assert p1["cycle_start"] == (close - timedelta(minutes=70)).astimezone(timezone.utc)
+    assert p1["cycle_start"] == (close - timedelta(minutes=71)).astimezone(timezone.utc)  # D1 slack
     c2, call2 = await _fire(exchange, close, 25)
     p2 = call2.call_args.kwargs["release_policy"]
     assert c2 == 2 and (p2["after_min"], p2["floor_tier"], p2["cycle"]) == (10.0, "high", 2)
-    assert p2["cycle_start"] == (close - timedelta(minutes=25)).astimezone(timezone.utc)
+    assert p2["cycle_start"] == (close - timedelta(minutes=26)).astimezone(timezone.utc)
     # release instants: T-40 and T-15, from the real hold deadline resolver
     # (the before-close clamp does not shorten either hold)
     close_utc = close.astimezone(timezone.utc)
