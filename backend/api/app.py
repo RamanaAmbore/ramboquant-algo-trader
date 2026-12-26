@@ -58,6 +58,7 @@ from backend.api.routes.orders_held import HeldOrdersController
 from backend.api.routes.quote import QuoteController, SparklineController
 from backend.api.routes.positions import PositionsController
 from backend.api.routes.settings import SettingsController
+from backend.api.routes.settings_polling import PollingSettingsController
 from backend.api.routes.brokers import BrokersController
 from backend.api.routes.hedge_proxies import HedgeProxiesController, seed_hedge_proxies
 from backend.api.routes.exchange_schedule import ExchangeScheduleController
@@ -225,6 +226,7 @@ _route_handlers = [
     MetaController,
     ConfigController,
     SettingsController,
+    PollingSettingsController,
     AlertsController,
     HealthController,
     PersistenceAdminController,
