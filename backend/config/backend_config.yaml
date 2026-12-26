@@ -19,6 +19,14 @@ file_log_level: 20
 error_log_level: 40
 console_log_level: 40
 
+# Account-specific broker_accounts seeds (read once by database.py, #92).
+# Pinned display_order (others: kite 10n, groww 200+, else 500) and accounts
+# whose circuit_breaker_enabled is switched on at schema ensure.
+broker_account_display_order:
+  DH6847: 999
+  DH3747: 100
+circuit_breaker_seed_accounts: [DH6847]
+
 # `enforce_password_standard` moved to DB (`auth.enforce_password_standard`).
 
 # Per-capability toggles. The section consulted at runtime depends on

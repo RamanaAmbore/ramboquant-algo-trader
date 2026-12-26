@@ -810,10 +810,9 @@ async def seed_special_sessions() -> None:
 def _display_order_for_account(acct: str, broker_id: str, kite_n: int, groww_n: int) -> int:
     """Return the canonical display_order for an account."""
     bid = (broker_id or "").lower()
-    if acct == "DH6847":
-        return 999
-    if acct == "DH3747":
-        return 100
+    pinned = config.get("broker_account_display_order") or {}
+    if acct in pinned:
+        return int(pinned[acct])
     if "kite" in bid or "zerodha" in bid:
         return kite_n * 10
     if "groww" in bid:
@@ -821,27 +820,20 @@ def _display_order_for_account(acct: str, broker_id: str, kite_n: int, groww_n: 
     return 500
 
 
-async def _seed_circuit_breaker_for_dh6847() -> None:
-    """One-shot migration: set circuit_breaker_enabled=TRUE for DH6847."""
+async def _seed_circuit_breaker_accounts() -> None:
+    """One-shot migration: set circuit_breaker_enabled=TRUE for the accounts
+    listed in backend_config.yaml `circuit_breaker_seed_accounts`."""
     from sqlalchemy import text
     async with _shared_engine.begin() as conn:
-        already_enabled = await conn.scalar(
-            text(
-                "SELECT circuit_breaker_enabled FROM broker_accounts "
-                "WHERE account = 'DH6847' LIMIT 1"
-            )
-        )
-        if already_enabled is False:
-            await conn.execute(
-                text(
-                    "UPDATE broker_accounts "
-                    "SET circuit_breaker_enabled = TRUE "
-                    "WHERE account = 'DH6847'"
-                )
-            )
-            logger.info(
-                "_ensure_shared_broker_schema: circuit_breaker_enabled seeded for DH6847"
-            )
+        for acct in config.get("circuit_breaker_seed_accounts") or []:
+            already_enabled = await conn.scalar(
+                text("SELECT circuit_breaker_enabled FROM broker_accounts "
+                     "WHERE account = :a LIMIT 1"), {"a": acct})
+            if already_enabled is False:
+                await conn.execute(
+                    text("UPDATE broker_accounts SET circuit_breaker_enabled = TRUE "
+                         "WHERE account = :a"), {"a": acct})
+                logger.info("_ensure_shared_broker_schema: circuit_breaker_enabled seeded")
 
 
 def _build_display_order_map(rows: list) -> list[tuple[str, int]]:
@@ -960,7 +952,7 @@ async def _ensure_shared_broker_schema() -> None:
     except Exception as _bid_err:
         logger.warning("shared schema: broker_issue_daily migration skipped — %s", _bid_err)
 
-    await _seed_circuit_breaker_for_dh6847()
+    await _seed_circuit_breaker_accounts()
     await _seed_display_order()
     logger.info("Shared broker schema verified on ramboq")
 
