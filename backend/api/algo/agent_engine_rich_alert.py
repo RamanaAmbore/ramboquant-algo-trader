@@ -541,8 +541,8 @@ async def _v2_expiry_preclose_alert_section(context: dict | None, exchange: str)
         from backend.api.algo.expiry_scan_guard import report_blind_scan
         return report_blind_scan(None, None, expiry_context_shim(context), {exchange},
                                  source="preclose_alert", scanned=[])
-    from backend.api.algo.expiry_freeze_slice import preflight_section  # R11: margin known at T-75
-    extra = await preflight_section(exch_positions) if result else None
+    from backend.api.algo.expiry_freeze_slice import cycle1_preflight  # R11: margin known at T-75
+    extra = await cycle1_preflight(context, exchange, exch_positions) if result else None
     return f"{result}\n{extra}" if extra else result
 
 
