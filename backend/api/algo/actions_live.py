@@ -2597,6 +2597,7 @@ async def _al_find_held_agent_close(
 
 async def _al_agent_close_recently_cancelled_this_session(
     agent_id: "int | None", account: str, symbol: str, exchange: str, side: str,
+    *, operator_only: bool = False,
 ) -> bool:
     """True when the most recent `AGENT_CLOSE` hold for this exact
     identity was explicitly cancelled by the operator earlier in the
@@ -2643,6 +2644,10 @@ async def _al_agent_close_recently_cancelled_this_session(
             )).scalars().first()
         if row is None:
             return False
+        if operator_only:  # #112: a system cancel of the same shape does not suppress
+            from backend.api.algo.expiry_operator_cancel import is_operator_cancelled_hold
+            if not is_operator_cancelled_hold(row):
+                return False
         now = datetime.now(timezone.utc)
         return session_date_of(row.created_at) == session_date_of(now)
     except Exception as e:

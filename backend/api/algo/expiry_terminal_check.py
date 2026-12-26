@@ -20,6 +20,7 @@ from datetime import datetime, timedelta, timezone
 
 from backend.api.algo.expiry_cycle_offsets import offset_minutes
 from backend.api.algo.expiry_escalation import episode_already_sent, send_expiry_action_alert
+from backend.api.algo.expiry_operator_cancel import is_operator_cancelled_hold
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -56,8 +57,15 @@ def open_legs(rows, exchange: str) -> list:
         key = (r.account, r.symbol, r.transaction_type)
         if key not in latest or r.id > latest[key].id:
             latest[key] = r
-    return sorted((r for r in latest.values() if (r.status or "").upper() in OPEN_STATUSES),
+    # #112: a hold the operator cancelled is not re-staged, so it is listed
+    # too: the leg is still open unless it was closed by hand.
+    return sorted((r for r in latest.values()
+                   if (r.status or "").upper() in OPEN_STATUSES or is_operator_cancelled_hold(r)),
                   key=lambda r: (r.account, r.symbol))
+
+
+def status_label(row) -> str:
+    return "operator-cancelled, still open" if is_operator_cancelled_hold(row) else row.status
 
 
 def render_legs(legs, phase: str, exchange: str) -> tuple[str, str]:
@@ -74,7 +82,7 @@ def render_legs(legs, phase: str, exchange: str) -> tuple[str, str]:
     for r in legs:
         left = int(r.quantity or 0) - int(r.filled_quantity or 0)
         lines.append(f"  {mask_account(r.account)} {r.transaction_type} {left} of "
-                     f"{int(r.quantity or 0)} {r.symbol} [{r.status}] order #{r.id}")
+                     f"{int(r.quantity or 0)} {r.symbol} [{status_label(r)}] order #{r.id}")
     return title, "\n".join(lines)
 
 
