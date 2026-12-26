@@ -9,6 +9,7 @@
 // (`StrategyRisk.pop` is strategy-level only) and return-on-margin (no
 // per-leg margin field on the position row).
 
+import { fixedFmt } from '$lib/format';
 import { getInstrument } from './instruments.js';
 import { guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
 import { legIsClosed, legDisplayQty } from './derivativesMath.js';
@@ -131,9 +132,9 @@ export function legDecisionMetrics({ c, lg, ltp, nowMs = Date.now() }) {
 }
 
 /** '1.25σ' / '—'. */
-export const fmtSigma = (v) => (v == null || !Number.isFinite(v) ? '—' : `${v.toFixed(2)}σ`);
+export const fmtSigma = (v) => (v == null || !Number.isFinite(v) ? '—' : `${fixedFmt(v, 2)}σ`);
 /** '-2.10%' / '—'. */
-export const fmtYield = (v) => (v == null || !Number.isFinite(v) ? '—' : `${v.toFixed(2)}%`);
+export const fmtYield = (v) => (v == null || !Number.isFinite(v) ? '—' : `${fixedFmt(v, 2)}%`);
 
 /**
  * Sort specs for the three columns, in the `{type, accessor}` shape

@@ -28,7 +28,7 @@
    *                     Repeat on /orders; suppressed in LogPanel context)
    */
 
-  import { priceFmt, qtyFmt } from '$lib/format';
+  import { priceFmt, qtyFmt, fixedFmt } from '$lib/format';
   import { orderQtyView } from '$lib/order/orderQty.js';
   import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
   import { isDraftOrderRow } from '$lib/data/draftOrderRow.js';
@@ -336,7 +336,7 @@
     {#if order.source}<span class="log-chip"><span class="log-chip-key">origin:</span>{order.source}</span>{/if}
     {#if _ts}<span class="log-chip"><span class="log-chip-key">time:</span>{formatDualTz(new Date(_ts))}</span>{/if}
     {#if order.tag}<span class="log-chip {_tagClass(order.tag)}"><span class="log-chip-key">tag:</span>{order.tag}</span>{/if}
-    {#if order.target_pct != null}<span class="log-chip log-chip-tp"><span class="log-chip-key">tp:</span>+{(Number(order.target_pct) * 100).toFixed(1)}%</span>{/if}
+    {#if order.target_pct != null}<span class="log-chip log-chip-tp"><span class="log-chip-key">tp:</span>+{fixedFmt(Number(order.target_pct) * 100, 1)}%</span>{/if}
     {#if order.parent_order_id != null}<span class="log-chip log-chip-parent" title="This row is an auto-attached leg of the listed parent order (typically a take-profit child)."><span class="log-chip-key">parent:</span>#{String(order.parent_order_id).slice(-6)}</span>{/if}
     {#if order.child_order_ids && order.child_order_ids.length}
       <span class="log-chip log-chip-child"

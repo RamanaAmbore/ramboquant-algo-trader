@@ -8,6 +8,8 @@
  * never 0, and never a fabricated band or level.
  */
 
+import { fixedFmt } from '$lib/format';
+
 /**
  * SSOT (#53): the plotted expiry curve is shifted by the realised / frozen
  * expiry offset (OptionsPayoff `expiryPnlOffset`), so every curve-derived
@@ -131,8 +133,8 @@ export function beDistance({ breakevens, spot, iv, dte }) {
 /** "-2.1% · 0.8σ" (sign on %, σ unsigned: direction already shown by the %). */
 export function fmtBeDist(d) {
   if (!d) return '—';
-  const pct = `${d.pct >= 0 ? '+' : '−'}${Math.abs(d.pct).toFixed(1)}%`;
-  return d.sigmas == null ? pct : `${pct} · ${Math.abs(d.sigmas).toFixed(1)}σ`;
+  const pct = `${d.pct >= 0 ? '+' : '−'}${fixedFmt(Math.abs(d.pct), 1)}%`;
+  return d.sigmas == null ? pct : `${pct} · ${fixedFmt(Math.abs(d.sigmas), 1)}σ`;
 }
 
 /**
@@ -160,7 +162,7 @@ export function fmtMaxPl(maxProfit, maxLoss, fmt) {
 /** One number, e.g. "62%"; '—' for null. @param {number|null|undefined} pop (fraction 0..1) */
 export function fmtPop(pop) {
   const p = fin(pop);
-  return p == null ? '—' : `${(p * 100).toFixed(0)}%`;
+  return p == null ? '—' : `${fixedFmt(p * 100, 0)}%`;
 }
 
 /**

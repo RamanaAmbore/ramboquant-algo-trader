@@ -1,6 +1,6 @@
 <script>
   /** A1: underlying spot LTP strip shown in the ticket header when a derivative contract is open. */
-  import { priceFmt } from '$lib/format';
+  import { priceFmt, fixedFmt } from '$lib/format';
 
   let { rootSym: _rootSym, ltp: _underlyingLtp, change: _underlyingChange } = $props();
 </script>
@@ -10,7 +10,7 @@
   <span class="ot-underlying-ltp">{priceFmt(_underlyingLtp)}</span>
   {#if _underlyingChange != null}
     <span class="ot-underlying-chg" class:pos={_underlyingChange >= 0} class:neg={_underlyingChange < 0}>
-      {_underlyingChange >= 0 ? '+' : ''}{_underlyingChange.toFixed(2)}%
+      {_underlyingChange >= 0 ? '+' : ''}{fixedFmt(_underlyingChange, 2)}%
     </span>
   {/if}
 </span>

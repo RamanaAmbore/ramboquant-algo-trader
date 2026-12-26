@@ -87,6 +87,17 @@ export function aggCompact(v) {
   return `${(n / 10_000_000).toFixed(2)}C`;
 }
 
+/**
+ * Fixed-decimal text for a number — the shared home for the bare `.toFixed(n)` call (#88 DRV-31).
+ * Null / NaN / ±Infinity render '—'. Output for finite input is byte-identical to `Number(v).toFixed(d)`.
+ * @param {number|string|null|undefined} v
+ * @param {number} d decimals
+ */
+export function fixedFmt(v, d) {
+  if (v == null || !isFinite(/** @type {number} */ (v))) return '—';
+  return Number(v).toFixed(d);
+}
+
 export function qtyFmt(v) {
   if (v == null || !isFinite(v)) return '—';
   return _IN0.format(Math.round(Number(v)));
