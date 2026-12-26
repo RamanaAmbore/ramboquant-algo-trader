@@ -17,3 +17,16 @@ One lifecycle for the admin (repo owner) and for contributors. Every issue is on
 5. **Deployed**: the issue gets a comment with the commit and the dev or prod state. After the prod check the admin thanks the contributor on the PR and closes it without merging, sets `resolution:fixed`, moves the card to Done and closes the issue.
 
 Only the admin closes issues, after review and deployment. A contributor does not close an issue or move a card to Done.
+
+## Traceability record (every issue keeps it)
+An issue's history alone must answer what happened, why, who, and where it is live.
+
+- **New issue** (template `.github/ISSUE_TEMPLATE/bug_or_change.md`): what happens, expected, steps, evidence, scope. Labels: type, layer, priority, `source:*`, `needs-triage`.
+- **Taken**: a comment "Taken by <assignee>" is not needed; the assignee and the In Progress card are the record. A change of plan is a comment.
+- **PR** (template `.github/pull_request_template.md`): `Fixes #N`, cause, change, tests with pass counts, traceability.
+- **Review**: a comment with the verdict (approved, changes requested, not reproducible, duplicate), what was validated on current code, and any difference from the PR.
+- **Resolution record** (one comment, posted at close, never edited away): commits (short hashes), files or modules changed, tests added with their names and pass counts, PR number if any, contributor credit, reviewer, deploy state per environment (dev and prod with the deployed commit and date), and the resolution label. Follow-ups are new issues linked here, not silent extra work.
+- **Labels at close**: `reviewed`, `review:approved`, `resolution:*`, `deployed:prod` (or `deployed:dev` if only on dev).
+- **Tracking issues** carry a checklist; each ticked line names the commit and the environment.
+
+Other labels: priority `priority:p0` (money path or blocks the operator), `p1`, `p2`; intake `needs-triage`, `needs-info`, `blocked`, `needs-operator-decision`; release `deployed:dev`, `deployed:prod`; origin `source:contributor`, `source:audit`, `source:hygiene`; process-only `process`, `claude`.
