@@ -18,6 +18,8 @@ OFFSETS: dict[str, tuple[float, float, float]] = {
     "expiry.cycle2_place_before_close_min": (25.0, 2.0, 240.0),
     # cycle 2 hold before auto-release, minutes (cycle 1 uses expiry.close_hold_minutes)
     "expiry.cycle2_hold_minutes": (10.0, 0.0, 30.0),
+    # R6: a cycle 2 hold auto-releases no later than this many minutes BEFORE the close (T-8)
+    "expiry.latest_release_before_close_min": (8.0, 2.0, 30.0),
     # devolvement backfill runs this many minutes AFTER the MCX close (T+30)
     "expiry.devolve_backfill_after_close_min": (30.0, 1.0, 240.0),
     # urgent "legs still open" alert: this many minutes BEFORE the close

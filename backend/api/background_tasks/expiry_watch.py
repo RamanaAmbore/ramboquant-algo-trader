@@ -19,6 +19,11 @@ async def expiry_watch_once() -> None:
         await expiry_terminal_check_once(scan=prod_scan)  # D4: rows unioned with a fresh scan
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
+    from backend.api.algo.expiry_cycle_trigger import expiry_cycle_trigger_once
+    try:  # R6: the close cycles stage from here, not from the 5-minute agent tick
+        await expiry_cycle_trigger_once()
+    except Exception as exc:
+        logger.error(f"[EXPIRY-WATCH] close-cycle trigger failed (retried next pass): {exc}")
     from backend.api.algo.expiry_deadman import expiry_deadman_check_once
     from backend.api.algo.expiry_readiness import (
         expiry_readiness_check_once, expiry_release_halted_check_once)
