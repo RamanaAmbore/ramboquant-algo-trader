@@ -299,8 +299,7 @@ def build_backup_market_prompt(now_ist: str, data_context: str) -> "tuple[str, s
         "index level, price or headline; for anything not listed, describe "
         "direction in words or omit it - never invent a number.\n\n"
     )
-    # Guard the template only; the public data block is appended after it (a headline may
-    # legitimately say "portfolio" or "holdings", as the outlook builder already allows).
+    # Guard the template only; the public data block follows it (a headline may say "portfolio").
     if _BACKUP_FORBIDDEN.search(system) or _BACKUP_FORBIDDEN.search(tmpl):
         raise ValueError("backup prompt still contains portfolio-related text")
     return system, f"{tmpl}{data_context}"
