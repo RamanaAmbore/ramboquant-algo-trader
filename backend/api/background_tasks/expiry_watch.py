@@ -15,7 +15,8 @@ POLL_SECONDS = 30
 async def expiry_watch_once() -> None:
     from backend.api.algo.expiry_terminal_check import expiry_terminal_check_once
     try:
-        await expiry_terminal_check_once()
+        from backend.api.algo.expiry_terminal_legs import prod_scan
+        await expiry_terminal_check_once(scan=prod_scan)  # D4: rows unioned with a fresh scan
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
     from backend.api.algo.expiry_deadman import expiry_deadman_check_once

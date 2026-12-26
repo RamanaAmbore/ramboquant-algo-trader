@@ -4,8 +4,9 @@ Nothing used to look, near the close or after it, for expiry legs that
 never got filled. Two steps, both offsets from the resolved close of the
 leg's exchange (`expiry_cycle_offsets`):
 
-  urgent  close - N min .. close   "legs still open" (HELD / OPEN /
-                                   UNFILLED / CANCEL_FAILED), action required
+  urgent  close - N min .. close   "legs still open": every leg whose newest row is
+                                   not FILLED or settled flat, plus scanned
+                                   legs with no close order; action required
   post    close + M min ..         "legs left open at the close": these can
                                    devolve into the future or be assigned
 
@@ -27,7 +28,6 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 EXPIRY_CLOSE_AGENT_SLUGS = ("expiry-day-mcx-itm-auto-close", "expiry-day-nse-itm-auto-close")
-OPEN_STATUSES = ("HELD", "OPEN", "UNFILLED", "CANCEL_FAILED")
 EXCHANGES = ("MCX", "NFO")
 
 
@@ -51,18 +51,10 @@ def open_legs(rows, exchange: str) -> list:
     """Newest row per (account, symbol, side) on `exchange`'s bucket whose
     status is still open. `rows` need `.id .account .symbol .exchange
     .transaction_type .quantity .filled_quantity .status`."""
-    latest: dict[tuple, object] = {}
-    for r in rows:
-        if _bucket(r.exchange) != exchange:
-            continue
-        key = (r.account, r.symbol, r.transaction_type)
-        if key not in latest or r.id > latest[key].id:
-            latest[key] = r
-    # #112: a hold the operator cancelled is not re-staged, so it is listed
-    # too: the leg is still open unless it was closed by hand.
-    return sorted((r for r in latest.values()
-                   if (r.status or "").upper() in OPEN_STATUSES or is_operator_cancelled_hold(r)),
-                  key=lambda r: (r.account, r.symbol))
+    # D4: every newest row that is not FILLED or system-resolved flat is open
+    # (REJECTED, killed, superseded, operator-cancelled: the leg is not closed).
+    from backend.api.algo.expiry_terminal_legs import newest_open_rows
+    return newest_open_rows(rows, lambda r: _bucket(r.exchange) == exchange)
 
 
 def status_label(row, close_utc=None) -> str:
@@ -87,8 +79,9 @@ def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, s
     lines = [head]
     for r in legs:
         left = int(r.quantity or 0) - int(r.filled_quantity or 0)
+        ref = f"order #{r.id}" if r.id is not None else "nothing staged"
         lines.append(f"  {mask_account(r.account)} {r.transaction_type} {left} of "
-                     f"{int(r.quantity or 0)} {r.symbol} [{status_label(r, close_utc)}] order #{r.id}")
+                     f"{int(r.quantity or 0)} {r.symbol} [{status_label(r, close_utc)}] {ref}")
     return title, "\n".join(lines)
 
 
@@ -113,9 +106,10 @@ async def _fetch_session_rows(now_utc: datetime) -> list:
 
 async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
                                      fetch_rows=_fetch_session_rows,
-                                     close_resolver=None) -> list[str]:
+                                     close_resolver=None, scan=None) -> list[str]:
     """One pass. Returns the episode keys alerted this pass. No DB read
-    outside a phase window, so it is cheap on the 30 s loop."""
+    and no scan outside a phase window, so it is cheap on the 30 s loop.
+    `scan(exchange)` gives the legs that still need closing (None = rows only)."""
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
@@ -138,9 +132,13 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         if rows is None:
             rows = await fetch_rows(now_utc)
         legs = open_legs(rows, exchange)
+        from backend.api.algo.expiry_terminal_legs import scan_or_note, unstaged_scan_legs
+        scanned, note = await scan_or_note(scan, exchange)  # D4: union with a fresh scan
+        legs = legs + unstaged_scan_legs(scanned, legs)
         if not legs:
             continue
         title, body = render_legs(legs, phase, exchange, close_utc)
+        body = f"{body}\n{note}" if note else body
         logger.error(f"[EXPIRY-TERMINAL] {title}\n{body}")
         if send_expiry_action_alert(title, body, episode=episode, now=close_ist):
             sent.append(episode)
