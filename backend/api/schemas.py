@@ -508,6 +508,18 @@ class FundsRow(msgspec.Struct):
     # HH:MM IST string of the last successful broker fetch for this
     # account. Non-empty only when account_stale=True.
     account_stale_since: str = ""
+    # Derived once in the backend (#76 DRV-19); same formula as the frontend
+    # fundsRowUtilPct / fundsRowUtilPctOrNull. util_pct is 0 when capacity is
+    # empty, util_pct_or_null is None there; total_margin = used + avail.
+    util_pct: float = 0.0
+    util_pct_or_null: float | None = None
+    total_margin: float = 0.0
+
+    def __post_init__(self) -> None:
+        from backend.api.helpers.funds_util import margin_capacity, util_pct, util_pct_or_null
+        self.total_margin = margin_capacity(self.used_margin, self.avail_margin)
+        self.util_pct = util_pct(self.used_margin, self.avail_margin)
+        self.util_pct_or_null = util_pct_or_null(self.used_margin, self.avail_margin)
 
 
 class FundsResponse(msgspec.Struct):
