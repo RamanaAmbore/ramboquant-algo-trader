@@ -152,7 +152,6 @@ class TestThreePlusLegThetaPriorityPartialResidual:
             "the shallower leg is the residual, whatever its theta"
         )
 
-
 # ═══════════════════════════════════════════════════════════════════════
 # Gap 2 — multi-account isolation at classify_prepared() level
 # ═══════════════════════════════════════════════════════════════════════
