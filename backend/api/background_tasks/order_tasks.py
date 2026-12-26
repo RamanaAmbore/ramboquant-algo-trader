@@ -388,6 +388,7 @@ async def _stuck_open_retry_chase(
     fix.
     """
     from backend.api.algo.order_release import _chase_released, _verify_stuck_open_resume
+    from backend.api.algo.expiry_close_resume import resume_kwargs  # D3: row's own tier
     try:
         verdict = await _verify_stuck_open_resume(row_id, actor="auto-release")
     except Exception as e:
@@ -408,7 +409,7 @@ async def _stuck_open_retry_chase(
     try:
         result = await _chase_released(
             row_id, account, symbol, exchange, side, qty, product,
-            "med", agent_id=agent_id,
+            agent_id=agent_id, **await resume_kwargs(row_id),
         )
     except Exception as e:
         logger.error(

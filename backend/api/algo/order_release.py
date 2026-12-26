@@ -1036,12 +1036,12 @@ async def _resume_chase_after_hold(
     """
     from backend.api.algo.chase import chase_order, _ch_mark_chase_inactive
     from backend.api.routes.orders_helpers import _live_chase_config
-    # P1 fix (2026-10): was a hardcoded MED tuple regardless of `level` —
-    # now goes through the SAME single source of truth every other
-    # chase-starting path uses (`orders_helpers._live_chase_config`),
-    # collapsing a third independent copy of the L/M/H tier table.
+    # P1 fix (2026-10): tier from `_live_chase_config` (one L/M/H table), not a MED tuple.
+    # D3: an expiry close keeps its close intent and rejection-hold fields through this hold.
+    from backend.api.algo.expiry_close_resume import restore_after_hold
     cfg = _live_chase_config(level, intent=intent, product=product)
     cfg.exchange = exchange
+    await restore_after_hold(cfg, row_id, exchange)
     try:
         await chase_order(account=account, symbol=symbol, transaction_type=side,
                           quantity=qty, cfg=cfg, algo_order_id=row_id,

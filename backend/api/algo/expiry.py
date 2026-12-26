@@ -1495,7 +1495,7 @@ class ExpiryEngine:
                         exchange=pos.exchange, side=txn, qty=qty,
                         product=pos.product, reason="expiry close (held by default)",
                         agent_id=self._agent_id,
-                        price_policy=price_policy,
+                        price_policy=price_policy, intent="close",
                         auto_release_at=auto_release_at,
                     )
                     # 2026-11-28 fix: accumulate instead of alerting

@@ -44,7 +44,8 @@ async def record_held_order(category: HoldCategory, *, account: str, symbol: str
                             exchange: str, side: str, qty: int, product: str,
                             reason: str, price_policy: str = "CHASE_MED",
                             agent_id: "int | None" = None,
-                            auto_release_at: "datetime | None" = None) -> int | None:
+                            auto_release_at: "datetime | None" = None,
+                            intent: "str | None" = None) -> int | None:
     """Persist one HELD AlgoOrder for any hold category. Returns the row id.
 
     `auto_release_at` (Sprint 3, generic auto-release infra, reused by
@@ -99,6 +100,7 @@ async def record_held_order(category: HoldCategory, *, account: str, symbol: str
     from sqlalchemy import select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.algo.expiry_close_resume import staging_detail
 
     held_at = datetime.now(timezone.utc)
     try:
@@ -171,7 +173,8 @@ async def record_held_order(category: HoldCategory, *, account: str, symbol: str
                 account=account, symbol=symbol, exchange=exchange,
                 transaction_type=side, quantity=qty, product=product,
                 initial_price=None, status="HELD", engine="live", mode="live",
-                broker_order_id="", detail=f"Pending: {reason}", agent_id=agent_id,
+                broker_order_id="", detail=staging_detail(reason, price_policy),
+                agent_id=agent_id, intent=intent,  # D3: the row says it is a close, and its tier
                 hold_json=hold_record(category, reason, price_policy, None, held_at,
                                       auto_release_at=auto_release_at),
             )
