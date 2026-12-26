@@ -557,8 +557,8 @@ class StrategyLot(Base):
 
 
 class NavDaily(Base):
-    """Daily firm-level NAV snapshot. Written by `_task_nav_compute`
-    at 16:00 IST (15 min after the per-strategy snapshot task) so the
+    """Daily firm-level NAV snapshot. Written by `_run_nav_compute_once`
+    (polled by `_task_post_market_cron`, after the MCX close settles) so the
     day's broker positions + funds are settled.
 
     NAV calculation (v1, firm-aggregate):

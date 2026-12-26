@@ -138,75 +138,6 @@ async def _task_expiry_check() -> None:
             logger.error(f"Background: expiry check failed: {e}")
 
 
-async def _task_nav_compute() -> None:
-    """
-    Firm-level NAV snapshot daily at 16:00 IST (15 min after the
-    per-strategy snapshot task; 30 min after NSE equity close so the
-    day's MTM is settled). Writes one row per day into `nav_daily`
-    via the idempotent upsert in `nav.write_nav_snapshot()`.
-
-    On boot, if today's NAV row is missing AND it's already past
-    16:00 IST AND markets are closed, fire one immediately so the
-    /nav page doesn't show a stale curve. Otherwise sleep to the
-    next 16:00 IST and tick from there.
-
-    Per-day failures log + drop; the next day's run picks up the
-    cadence on its own.
-    """
-    from backend.api.algo.nav import write_nav_snapshot
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    import asyncio as _asyncio
-
-    while True:
-        now_ist = timestamp_indian()
-        target = now_ist.replace(hour=16, minute=0, second=0, microsecond=0)
-        if now_ist >= target:
-            target = target + timedelta(days=1)
-        sleep_s = max(0, (target - now_ist).total_seconds())
-        logger.info(
-            f"_task_nav_compute: sleeping {sleep_s/3600:.2f}h "
-            f"until {target.isoformat()}"
-        )
-        await _asyncio.sleep(sleep_s)
-        try:
-            snap = await write_nav_snapshot()
-            logger.info(
-                f"_task_nav_compute: wrote NAV ₹{snap['nav']:,.0f} for "
-                f"{timestamp_indian().date().isoformat()}"
-            )
-            try:
-                from backend.api.audit import write_audit_event
-                write_audit_event(
-                    category="system.nav",
-                    action="NAV_SNAPSHOT",
-                    actor_username="system",
-                    actor_role="system",
-                    target_type="nav_daily",
-                    target_id=timestamp_indian().date().isoformat(),
-                    summary=(f"₹{snap['nav']:,.0f} · cash=₹{snap.get('cash_total',0):,.0f}"
-                             f" · pos=₹{snap.get('positions_mtm',0):,.0f}"
-                             f" · hold=₹{snap.get('holdings_mtm',0):,.0f}")[:1000],
-                )
-            except Exception:
-                pass
-        except Exception as exc:
-            logger.warning(f"_task_nav_compute: cycle failed: {exc}")
-            try:
-                from backend.api.audit import write_audit_event
-                write_audit_event(
-                    category="system.nav",
-                    action="NAV_SNAPSHOT_FAILED",
-                    actor_username="system",
-                    actor_role="system",
-                    target_type="nav_daily",
-                    target_id=timestamp_indian().date().isoformat(),
-                    summary=f"compute failed: {exc}"[:1000],
-                    status_code=500,
-                )
-            except Exception:
-                pass
-
-
 async def _task_monthly_statement() -> None:
     """
     Auto-email LP monthly statements. Wakes daily at 02:00 IST and
@@ -215,7 +146,7 @@ async def _task_monthly_statement() -> None:
 
     Cadence rationale:
     - 02:00 IST is well outside the broker-quota window and gives
-      `_task_nav_compute` (16:00 IST the prior day) ten hours to
+      `_run_nav_compute_once` (the prior evening's NAV write) hours to
       settle the period's closing NAV.
     - "Prior month" is derived from today's IST date, so the first
       wake on or after the 1st of any month fires. If the server is
@@ -1120,7 +1051,7 @@ async def _run_late_night_once(state: dict) -> None:
 async def _task_post_market_cron(state: dict) -> None:
     """Single post-market orchestrator replacing four individual nightly tasks.
 
-    Replaces: _task_close, _task_nav_compute, _task_strategy_snapshot,
+    Replaces: _task_close, the old 16:00 NAV loop, _task_strategy_snapshot,
               _task_monthly_statement.  Also adds late-night app_messages
               pruning (_run_late_night_once).
 

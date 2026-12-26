@@ -137,7 +137,7 @@ async def _agent_close_auto_release_sweep_once(now: "datetime | None" = None) ->
     """One iteration of the agent-close/expiry-close auto-release scan,
     extracted from `_task_agent_close_auto_release`'s infinite loop body
     so it is independently callable/testable with an injected `now`
-    (same `_run_nav_compute_once`/`_task_nav_compute` convention used
+    (same `_run_nav_compute_once` convention used
     elsewhere in this file). Returns the number of rows released.
 
     See `_task_agent_close_auto_release`'s own docstring for the full

@@ -298,7 +298,7 @@ def _patch_all_bg_tasks():
         "_task_holiday_refresh",
         "_task_hedge_proxy_regression",
         "_task_monthly_statement",
-        "_task_nav_compute",
+        "_task_post_market_cron",  # the real NAV schedule (calls _run_nav_compute_once)
         "_task_purge_persistence_caches",
         "_task_purge_audit_log",
         "_task_purge_visitor_log",

@@ -132,7 +132,7 @@ from backend.api.background_tasks.perf_refresh import (  # noqa: F401
     _preload_db_lkg_cache, _task_performance,
 )
 from backend.api.background_tasks.post_market import (  # noqa: F401
-    _bg_parse_expiry_check_time, _task_expiry_check, _task_nav_compute,
+    _bg_parse_expiry_check_time, _task_expiry_check,
     _task_monthly_statement, _bg_compute_and_send_statement, _bg_statement_audit,
     _send_one_monthly_statement, _monthly_statement_html, _html_inr, _run_close_once,
     _NAV_FORCE_GRACE, _run_nav_compute_once,

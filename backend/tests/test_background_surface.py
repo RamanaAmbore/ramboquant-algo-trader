@@ -258,7 +258,6 @@ ORIGINAL_NAMES = [
     '_task_market_lifecycle',
     '_task_mcp_audit_cleanup',
     '_task_monthly_statement',
-    '_task_nav_compute',
     '_task_news_keepwarm',
     '_task_open_order_watchdog',
     '_task_order_poll',
@@ -533,7 +532,6 @@ ORIGINAL_FUNCS = {
     '_task_market_lifecycle': ('async', '() -> None'),
     '_task_mcp_audit_cleanup': ('async', '() -> None'),
     '_task_monthly_statement': ('async', '() -> None'),
-    '_task_nav_compute': ('async', '() -> None'),
     '_task_news_keepwarm': ('async', '() -> None'),
     '_task_open_order_watchdog': ('async', '() -> None'),
     '_task_order_poll': ('async', '() -> None'),
@@ -607,3 +605,27 @@ def test_functions_still_use_the_original_logger():
         fn = getattr(bg, name)
         mod = sys.modules[fn.__module__]
         assert getattr(mod, "logger", bg.logger) is bg.logger, (name, fn.__module__)
+
+
+def test_nav_schedule_is_the_post_market_cron_2026_12_26():
+    """The dead 16:00 `_task_nav_compute` loop is gone; the scheduled NAV
+    writer is `_run_nav_compute_once`, polled by `_task_post_market_cron`,
+    which is the task `on_startup` actually launches."""
+    import inspect
+    from backend.api import background
+    from backend.api.background_tasks import post_market
+    assert not hasattr(post_market, "_task_nav_compute")
+    assert not hasattr(background, "_task_nav_compute")
+    assert background._task_post_market_cron is post_market._task_post_market_cron
+    assert background._run_nav_compute_once is post_market._run_nav_compute_once
+    cron = inspect.getsource(post_market._task_post_market_cron)
+    assert "await _run_nav_compute_once(state)" in cron
+    # NAV runs first in the cron body, ahead of the close summary
+    assert cron.index("_run_nav_compute_once(state)") < cron.index("_run_close_once(state)")
+    startup = inspect.getsource(background)
+    assert '_supervised(lambda: _task_post_market_cron(state), name="bg-post-market-cron")' in startup
+    # no stale reference to the removed loop anywhere in the API layer
+    from pathlib import Path
+    api = Path(background.__file__).parent
+    stale = [str(f.relative_to(api)) for f in api.rglob("*.py") if "_task_nav_compute" in f.read_text()]
+    assert stale == []
