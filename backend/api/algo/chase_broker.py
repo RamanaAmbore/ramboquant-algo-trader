@@ -19,9 +19,9 @@ def _get_broker(account: str):
 
 def _get_depth(account: str, exchange: str, symbol: str) -> dict:
     """Fetch market depth for a symbol. Returns {buy: [...], sell: [...]}."""
-    broker = _c._get_broker(account)
+    from backend.api.algo.chase_quote_source import market_quote
     key = f"{exchange}:{symbol}"
-    data = broker.quote([key])
+    data = market_quote([key], _c._get_broker(account))  # D2: market-data broker first
     if key not in data:
         raise ValueError(f"No quote data for {key}")
     depth = data[key].get("depth", {})
