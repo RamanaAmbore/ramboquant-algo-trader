@@ -12,7 +12,11 @@ what hold, and which legs cycle 2 stages again:
   again    a leg whose newest row was staged in cycle 2 and ended without a
            fill (UNFILLED / REJECTED) is staged again with a zero hold while
            a chase still fits, at most `MAX_RESTAGES` times. An operator
-           cancel or kill is never staged again.
+           cancel or kill is never staged again. In either cycle a leg whose
+           newest row FILLED but which the fresh scan still shows open (a
+           freeze-quantity slice, R11) is staged again the same way, at most
+           `MAX_SLICES` times. Never before the newest row has been quiet
+           for `RESTAGE_SETTLE_SECONDS`.
 """
 
 from __future__ import annotations
@@ -23,7 +27,12 @@ from backend.api.algo.expiry_cycle_offsets import offset_minutes
 
 SWEEP_LATENCY_MIN = 1.0   # auto-release sweep period plus placement, worst case
 MAX_RESTAGES = 3
+MAX_SLICES = 10           # R11: FILLED rows of one leg in one cycle (freeze-quantity slices)
 RESTAGE_STATUSES = ("UNFILLED", "REJECTED")
+# A leg is staged again only when its newest row has been quiet this long, so
+# the fresh scan has seen the position after that row's fills (positions are
+# cached for 30 s; a stale residual would be closed twice).
+RESTAGE_SETTLE_SECONDS = 90.0
 LATEST_RELEASE_KEY = "expiry.latest_release_before_close_min"
 
 
@@ -58,21 +67,51 @@ def zero_hold_fits(cycle: int, mins: float) -> bool:
     return SWEEP_LATENCY_MIN + _numbers(cycle)[1] <= mins
 
 
-def restage_keys(rows, cycle: int, close_utc: datetime) -> set[tuple]:
-    """(account, symbol, side) of legs to stage again in cycle 2."""
-    if cycle != 2:
-        return set()
+def _last_activity(row) -> datetime | None:
+    from datetime import timezone
+    stamps = []
+    for name in ("created_at", "filled_at"):
+        t = getattr(row, name, None)
+        if t is not None:
+            stamps.append(t if t.tzinfo else t.replace(tzinfo=timezone.utc))
+    epoch = getattr(row, "last_attempt_at", None)
+    if epoch:
+        stamps.append(datetime.fromtimestamp(float(epoch), tz=timezone.utc))
+    return max(stamps) if stamps else None
+
+
+def _settled(row, now_utc: datetime | None) -> bool:
+    if now_utc is None:
+        return True
+    last = _last_activity(row)
+    return last is None or (now_utc - last).total_seconds() >= RESTAGE_SETTLE_SECONDS
+
+
+def _may_restage(row, cycle: int, non_fills: int, fills: int) -> bool:
+    status = (row.status or "").upper()
+    if "operator" in (getattr(row, "detail", "") or "").lower():
+        return False
+    if status == "FILLED":
+        return fills <= MAX_SLICES
+    return cycle == 2 and status in RESTAGE_STATUSES and non_fills <= MAX_RESTAGES
+
+
+def restage_keys(rows, cycle: int, close_utc: datetime,
+                 now_utc: datetime | None = None) -> set[tuple]:
+    """(account, symbol, side) of legs already staged in `cycle` that are
+    staged again if the fresh scan still lists them."""
     from backend.api.algo.expiry_cycles import cycle_of_instant
     newest: dict[tuple, object] = {}
-    count: dict[tuple, int] = {}
+    fills: dict[tuple, int] = {}
+    non_fills: dict[tuple, int] = {}
     for r in rows:
-        if cycle_of_instant(r.created_at, close_utc) != 2:
+        if cycle_of_instant(r.created_at, close_utc) != cycle:
             continue
         key = (r.account, r.symbol, r.transaction_type)
-        count[key] = count.get(key, 0) + 1
+        bucket = fills if (r.status or "").upper() == "FILLED" else non_fills
+        bucket[key] = bucket.get(key, 0) + 1
         if key not in newest or r.id > newest[key].id:
             newest[key] = r
     return {k for k, r in newest.items()
-            if (r.status or "").upper() in RESTAGE_STATUSES
-            and "operator" not in (r.detail or "").lower()
-            and count[k] <= MAX_RESTAGES}
+            if _may_restage(r, cycle, non_fills.get(k, 0), fills.get(k, 0))
+            and _settled(r, now_utc)}
