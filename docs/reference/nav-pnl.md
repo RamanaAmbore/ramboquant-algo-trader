@@ -275,3 +275,7 @@ Full incident history: CLAUDE_HISTORY.md.
 - **Schedule.** `algo/nav_schedule.py`: trigger is an absolute datetime on the session date (`08:00` to `08:00`), so the winter MCX 00:10 trigger runs after midnight under the session date; no 23:59 clamp. The once-per-day latch and the `NAV_KEY` marker use the session date.
 - **Restart sentinels.** `background_tasks/snapshot_sentinels.py`: NON-MCX needs a close-or-later row; MCX is also seeded by any post-MCX-close holdings/positions row; the probe stamps the session date.
 - **Tests.** `test_nav_write_policy_2026_12_24.py`, `test_nav_compute_trigger_time.py`, `test_sentinels_2026_12_24.py`.
+
+## Known property: per-row Day P&L vs summary TOTAL (#37, decided 2026-12-26)
+
+A positions row's `day_change_val` is the ledger value; NavStrip and the summary TOTALs use the baseline-diff formula. They can differ (documented case: a partially closed commodity option, about 20,285). Agent loss guards, alert text and Performance body rows read the ledger value on purpose; the migration to one field was declined because it changes which number triggers guards. Revisit only if a guard misfires.
