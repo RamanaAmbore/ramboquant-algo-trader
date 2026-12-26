@@ -63,6 +63,7 @@ def _wire_live_env(monkeypatch):
 
     monkeypatch.setattr(u, "_RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(events, "is_enabled", lambda cap: True)
 
@@ -300,6 +301,7 @@ async def test_dispatch_rows_forces_log_only_for_replay_regardless_of_sim_settin
     simulator.notify_during_run is True."""
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     seen = []
 
     async def load():
@@ -338,6 +340,7 @@ async def test_dispatch_rows_sim_only_record_unaffected_by_replay_gate(monkeypat
     additive, not a behaviour change for sim's own records."""
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     seen = []
 
     async def load():

@@ -42,7 +42,7 @@ from typing import TYPE_CHECKING
 import requests
 
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.shared.helpers.utils import secrets, config, is_enabled, pytest_alert_transport_blocked
+from backend.shared.helpers.utils import secrets, config, is_enabled, resolved_deploy_branch, pytest_alert_transport_blocked
 from backend.shared.helpers import settings as _settings
 
 if TYPE_CHECKING:
@@ -1041,7 +1041,7 @@ def dispatch_payload(msg_type: str, ist_display: str, tg_table: str, email_table
     )
     title_base_full = f"{_mode_word} {title_base}" if _mode_word else title_base
 
-    branch = config.get('deploy_branch', 'main')
+    branch = (resolved_deploy_branch() or 'main')
     branch_tag = f" [{branch}]" if branch != 'main' else ''
     # Bracket tag uses the short [SIM]/[REPLAY] form (matching
     # _agent_execution_mode_tag's own convention, agent_engine.py) —
@@ -1574,7 +1574,7 @@ def order_failure_messages(
     function's docstring."""
     from backend.api.algo.grammar_tokens.format_html_table import _html_table
     origin_label = _classify_order_origin_label(source, agent_id)
-    branch      = config.get("deploy_branch", "main")
+    branch      = (resolved_deploy_branch() or "main")
     # 2026-11-08 audit fix (item 2) — a live-mode alert must show NO
     # pill at all, matching the system-wide "live stays silent" rule
     # (`dispatch_payload()`'s own `_mode_bracket`/`mode_tag` derivation:
@@ -1734,7 +1734,7 @@ def _send_order_failure_messages(
             "agent_id": agent_id, "agent_name": agent_name,
             "source_type": _ORDER_FAILURE_SOURCE_TYPE,
             "source_name": _ORDER_FAILURE_SOURCE_NAME,
-            "branch": config.get("deploy_branch", "main"),
+            "branch": (resolved_deploy_branch() or "main"),
             # 2026-10-23 chase robustness (fix #4) — every order-failure
             # alert is, by definition, action-required: the operator
             # needs to look at something (a rejection, an abandoned

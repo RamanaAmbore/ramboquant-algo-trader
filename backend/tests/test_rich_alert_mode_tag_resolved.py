@@ -350,6 +350,7 @@ class TestGoldenTextReachesRenderedAlert:
 
         sent = {"tg": [], "ntfy": [], "mail": []}
         monkeypatch.setattr(au, "config", {"deploy_branch": "dev"})
+        monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
         monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
         monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
         monkeypatch.setitem(

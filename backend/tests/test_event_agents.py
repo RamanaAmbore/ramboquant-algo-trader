@@ -178,6 +178,7 @@ async def test_unrouted_catch_all_still_fires_after_an_earlier_agent_raises(monk
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
 
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     def boom(_rec):
         raise RuntimeError("render exploded")
 
@@ -315,6 +316,7 @@ async def test_dev_process_never_dispatches(monkeypatch, senders):
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "dev"})
 
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
     async def load():
         return [_agent()]
 
@@ -327,6 +329,7 @@ async def test_dev_process_never_dispatches(monkeypatch, senders):
 async def test_main_process_dispatches(monkeypatch):
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     called = []
 
     async def load():
@@ -342,6 +345,7 @@ async def test_main_process_dispatches(monkeypatch):
 async def test_dev_origin_records_are_not_dispatched_on_prod(monkeypatch, senders):
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     seen = []
 
     async def load():
@@ -583,6 +587,7 @@ async def test_simulated_records_are_skipped_unless_switch_on(monkeypatch):
     below)."""
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     seen = []
 
     async def load():
@@ -643,6 +648,7 @@ async def test_log_only_record_fires_on_non_main_branch(monkeypatch):
     captured = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(cfg_u, "config", {"deploy_branch": "dev"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
     # Part B — channels); it reads its OWN module-level `_EVENTS_LOGGER`
@@ -670,6 +676,7 @@ async def test_real_channels_do_not_fire_on_non_main_branch_regression_guard(mon
     sent = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(u, "config", {"deploy_branch": "dev"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
     monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent.append(msg))
 
     async def load():
@@ -694,6 +701,7 @@ async def test_mixed_log_and_telegram_record_on_non_main_branch_only_logs(monkey
     captured, sent = [], []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(u, "config", {"deploy_branch": "dev"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "dev")
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
     # Part B — channels); it reads its OWN module-level `_EVENTS_LOGGER`
@@ -721,6 +729,7 @@ async def test_log_only_record_fires_during_sim_regardless_of_notify_setting(mon
     captured = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(event_agents, "_sim_notify_allowed", lambda: False)
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
@@ -750,6 +759,7 @@ async def test_real_channels_respect_sim_notify_setting_regression_guard(monkeyp
     sent = []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(event_agents, "_sim_notify_allowed", lambda: False)
     monkeypatch.setattr(au, "_send_telegram", lambda msg, **k: sent.append(msg))
 
@@ -772,6 +782,7 @@ async def test_mixed_log_and_telegram_record_during_sim_only_logs(monkeypatch):
     captured, sent = [], []
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(event_agents, "_sim_notify_allowed", lambda: False)
     # `_send_log_channel` (the 'log' channel sender) was relocated to
     # grammar_tokens/channel_log.py (Wave 1, DSL-token-unification plan,
@@ -967,6 +978,7 @@ async def test_log_channel_echo_is_never_flagged_as_unrouted_end_to_end(monkeypa
 async def test_dispatch_rows_restores_bulk_bodies_for_sending(monkeypatch):
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     seen = []
 
     async def load():
@@ -1622,6 +1634,7 @@ async def test_unrouted_alert_shaped_record_reaches_a_real_channel(monkeypatch):
     from backend.shared.helpers.log_store import row_for
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
 
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     captured_records: list[logging.LogRecord] = []
 
     class _Capture(logging.Handler):
@@ -1673,6 +1686,7 @@ async def test_unrouted_catch_all_self_alert_record_cannot_trigger_a_second_self
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     sent = _capture_real_channels(monkeypatch)
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
@@ -1698,6 +1712,7 @@ async def test_matched_alert_shaped_record_does_not_trigger_the_catch_all(monkey
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
 
@@ -1720,6 +1735,7 @@ async def test_info_level_record_never_triggers_the_catch_all(monkeypatch):
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
     monkeypatch.setattr(ea, "load_agents", lambda: _async_empty_agents())
@@ -1775,6 +1791,7 @@ async def test_log_channel_delivery_echo_does_not_self_alert_through_dispatch_ro
     from backend.api.algo import event_agents as ea
     from backend.shared.helpers import utils as u
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     self_alert_calls = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
     monkeypatch.setattr(ea, "load_agents", lambda: _async_empty_agents())

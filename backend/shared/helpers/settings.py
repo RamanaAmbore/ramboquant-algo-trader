@@ -21,6 +21,7 @@ preserved.
 
 from __future__ import annotations
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 import asyncio
 from typing import Any
 from backend.shared.helpers import market_times as _mt
@@ -949,7 +950,7 @@ async def seed_settings() -> None:
     from backend.api.database import async_session
     from backend.api.models import Setting
 
-    _branch = yaml_config.get("deploy_branch", "main")
+    _branch = (resolved_deploy_branch() or "main")
     _is_dev = _branch != "main"
 
     seed_keys = {s[1] for s in SEEDS}

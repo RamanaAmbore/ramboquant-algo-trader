@@ -66,8 +66,8 @@ _TRADE_HISTORY_TIMEOUT = httpx.Timeout(300.0, connect=5.0)
 
 
 def _deploy_branch() -> str:
-    from backend.shared.helpers.utils import config
-    return str(config.get("deploy_branch", "main"))
+    from backend.shared.helpers.utils import resolved_deploy_branch
+    return str(resolved_deploy_branch() or "main")
 _client = httpx.Client(
     base_url="http://conn",
     transport=httpx.HTTPTransport(uds=CONN_SOCK),

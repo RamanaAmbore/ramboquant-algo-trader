@@ -19,6 +19,7 @@ from __future__ import annotations
 from datetime import date
 from typing import Optional
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
@@ -91,7 +92,7 @@ class ReplayController(Controller):
         drv = get_replay_driver()
         snap = drv.snapshot()
         snap["enabled"] = is_enabled("replay")
-        snap["branch"] = config.get("deploy_branch", "dev") or "dev"
+        snap["branch"] = resolved_deploy_branch() or "dev"
         return snap
 
     @post("/start")

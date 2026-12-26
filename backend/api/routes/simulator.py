@@ -29,6 +29,7 @@ from __future__ import annotations
 
 from typing import Optional
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 import msgspec
 from litestar import Controller, Request, delete, get, post
 from litestar.exceptions import HTTPException
@@ -409,7 +410,7 @@ class SimulatorController(Controller):
         from backend.shared.helpers.utils import config, is_enabled
         snap = get_driver().snapshot()
         snap["enabled"] = is_enabled("simulator")
-        snap["branch"]  = config.get("deploy_branch", "dev")
+        snap["branch"]  = (resolved_deploy_branch() or "dev")
         return snap
 
     @post("/start-for-agent/{agent_id:int}")

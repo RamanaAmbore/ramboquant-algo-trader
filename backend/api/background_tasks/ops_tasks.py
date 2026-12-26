@@ -2,6 +2,7 @@
 
 See backend/api/background.py for the facade that re-exports every name."""
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 import asyncio
 from datetime import datetime, timedelta, timezone
 from backend.api.database import async_session
@@ -166,7 +167,7 @@ async def _task_visitor_log_daily() -> None:
             report_path = await arun_daily(target_date)
             logger.info(f"Background: visitor log report → {report_path}")
 
-            branch = config.get("deploy_branch", "main")
+            branch = (resolved_deploy_branch() or "main")
             branch_tag = f" [{branch}]" if branch != "main" else ""
 
             if send_telegram:
@@ -472,7 +473,7 @@ async def _task_deploy_sync_check() -> None:
 
     while True:
         try:
-            branch = str(config.get("deploy_branch", "main") or "main")
+            branch = str(resolved_deploy_branch() or "main")
             repo_root = _deploy_sync_repo_root()
             loop = asyncio.get_running_loop()
 

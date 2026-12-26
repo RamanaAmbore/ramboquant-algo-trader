@@ -12,6 +12,7 @@ The deploy_branch in backend_config.yaml determines which DB to use.
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 from backend.shared.helpers.utils import config, is_prod_branch, secrets
 from backend.shared.helpers.db_guard import guard_test_db_name
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -26,7 +27,7 @@ def _build_url() -> str:
     Uses `is_prod_branch()` (resolved once at `backend.shared.helpers.utils`
     import time from the committed YAML scalar cross-checked against the
     real on-disk install path / an explicit env override) rather than a raw
-    `config.get("deploy_branch")` read — this is the exact scenario Sprint 1
+    raw YAML `deploy_branch` read — this is the exact scenario Sprint 1
     (D4) exists to protect: a lost server-side branch patch must never
     silently point dev at the prod database.
     """
@@ -235,7 +236,7 @@ def _pnl_history_cross_db_enabled() -> bool:
     if _PNL_CROSS_DB_ENABLED is not None:
         return _PNL_CROSS_DB_ENABLED
 
-    if config.get("deploy_branch") == "main":
+    if resolved_deploy_branch() == "main":
         _PNL_CROSS_DB_ENABLED = False
         return False
 

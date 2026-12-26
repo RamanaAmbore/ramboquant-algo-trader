@@ -782,6 +782,7 @@ async def test_rich_alert_matches_the_pre_migration_dispatch(monkeypatch, name, 
     sent = {"tg": [], "ntfy": [], "mail": []}
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(au, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
     import backend.shared.helpers.mail_utils as mu
     monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
@@ -883,6 +884,7 @@ async def test_summary_matches_the_pre_migration_dispatch(monkeypatch, msg_type,
     sent = {"info": [], "mail": []}
     monkeypatch.setattr(u, "is_enabled", lambda cap: True)
     monkeypatch.setattr(au, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     monkeypatch.setattr(au, "get_alert_recipients", lambda: ["a@x.com"])
     monkeypatch.setattr(mu, "send_email", lambda *a, **k: sent["mail"].append(a))
     monkeypatch.setitem(event_agents.CHANNELS, "telegram_info",
@@ -1253,6 +1255,7 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         `ist_display` with no repeated label word."""
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
+            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
             p = alert_utils.dispatch_payload(
                 "alert",
                 "Mon 02 Nov 22:59 IST | Mon 02 Nov 12:29 EST",
@@ -1288,6 +1291,7 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         warning banner still renders right after it."""
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
+            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
             p = alert_utils.dispatch_payload(
                 "alert", "10:15:30 IST", "tg_table", "<p>x</p>", "subject",
                 sim_mode=True, agent_name="loss-margin-low", agent_id=42,
@@ -1320,6 +1324,7 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         silently losing [PAPER] from the email."""
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
+            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
             p = alert_utils.dispatch_payload(
                 "alert", "10:15:30 IST", "tg_table", "<p>x</p>", "loss-margin-low (#42)",
                 mode_tag="[PAPER]", agent_name="loss-margin-low", agent_id=42,
@@ -1331,6 +1336,7 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         non-main-branch `branch_tag` instead of `mode_tag`."""
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(alert_utils, "config", {"deploy_branch": "workshop"})
+            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "workshop")
             p = alert_utils.dispatch_payload(
                 "alert", "10:15:30 IST", "tg_table", "<p>x</p>", "loss-margin-low (#42)",
                 agent_name="loss-margin-low", agent_id=42,
@@ -1345,6 +1351,7 @@ class TestDispatchPayloadAgentHeaderOneLineMerge:
         logic applied."""
         with pytest.MonkeyPatch.context() as mp:
             mp.setattr(alert_utils, "config", {"deploy_branch": "main"})
+            mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
             p = alert_utils.dispatch_payload(
                 "open", "09:14:22 IST", "tg_table", "<html></html>", "Summary — 09:14:22 IST",
             )

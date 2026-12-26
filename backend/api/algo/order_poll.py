@@ -48,6 +48,7 @@ since `background.py` (no HTTP/route context) needs to import it too.
 
 from __future__ import annotations
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 import asyncio
 from datetime import datetime, timedelta, timezone
 
@@ -231,7 +232,7 @@ async def _opo_postprocess(
                 "masked": masked, "symbol": static_symbol,
                 "exchange": static_exchange,
                 "agent_id": static_agent_id,
-                "branch": config.get("deploy_branch", "main"),
+                "branch": (resolved_deploy_branch() or "main"),
                 # 2026-11-06 (operator SSOT instruction) — "Source:
                 # {corrector} triggered manually/by {agent}"
                 # (event_agents.py:_render_order_correction). The real

@@ -2118,7 +2118,7 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     an `AlgoOrder` row or touches the lot/fat-finger/capacity/market-
     hours checks below.
     """
-    from backend.shared.helpers.utils import config
+    from backend.shared.helpers.utils import resolved_deploy_branch
     from backend.shared.helpers.settings import get_bool
 
     from backend.api.routes.orders_helpers import log_order_request as _log_req
@@ -2168,7 +2168,7 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     logger.info(
         f"[ticket-mode] requested={data.mode!r} "
         f"paper_trading_mode={_ptm_now} shadow_mode={_shadow_now} "
-        f"branch={config.get('deploy_branch','?')!r}"
+        f"branch={(resolved_deploy_branch() or '?')!r}"
     )
 
     # audit-1/F5 fix — a dev shadow session must resolve to SHADOW for a

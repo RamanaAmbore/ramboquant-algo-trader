@@ -8,6 +8,7 @@ GET /api/admin/health — single round-trip snapshot of the platform state:
 Admin-only. No demo access.
 """
 
+from backend.shared.helpers.utils import resolved_deploy_branch
 from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import subprocess
@@ -313,7 +314,7 @@ def _ticker_status() -> TickerStatus:
 
 
 def _paper_status() -> PaperStatus:
-    branch = config.get("deploy_branch", "")
+    branch = (resolved_deploy_branch() or "")
     enabled = branch == "main"
     try:
         from backend.api.algo.paper import get_prod_paper_engine
@@ -380,7 +381,7 @@ class HealthController(Controller):
             ticker = await asyncio.to_thread(_ticker_status)
             git_hash = await asyncio.to_thread(_git_hash)
             git_subject = await asyncio.to_thread(_git_subject)
-            branch = str(config.get("deploy_branch") or "?")
+            branch = str(resolved_deploy_branch() or "?")
 
             from backend.api.persistence import write_queue
             persistence = write_queue.get_health()

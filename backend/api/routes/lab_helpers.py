@@ -6,6 +6,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 from litestar.exceptions import HTTPException
+from backend.shared.helpers.utils import resolved_deploy_branch
 from backend.api.models import Agent, ResearchThread
 from backend.api.routes.lab_schemas import ThreadInfo, ThreadSummary
 
@@ -58,7 +59,7 @@ def _public_base_url() -> str:
         override = (_cfg or {}).get("public_base_url")
         if override:
             return str(override).rstrip("/")
-        branch = (_cfg or {}).get("deploy_branch") or ""
+        branch = resolved_deploy_branch() or ""
         if branch == "main":
             return "https://ramboq.com"
     except Exception:

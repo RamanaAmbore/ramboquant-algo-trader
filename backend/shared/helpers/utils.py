@@ -300,7 +300,7 @@ def is_enabled(cap: str) -> bool:
         # Settings module not ready at import time; fall through to YAML.
         pass
 
-    branch = config.get('deploy_branch')
+    branch = resolved_deploy_branch()
     section = 'cap_in_prod' if branch == 'main' else 'cap_in_dev'
     caps = config.get(section) or {}
     default = branch == 'main'  # prod defaults on, dev defaults off

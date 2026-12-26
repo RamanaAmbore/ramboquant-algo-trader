@@ -58,6 +58,7 @@ def _stub_config(monkeypatch, *, deploy_branch: str, cap_in_dev: dict | None = N
     if cap_in_dev is not None:
         cfg["cap_in_dev"] = cap_in_dev
     monkeypatch.setattr(db, "config", cfg)
+    monkeypatch.setattr(db, "resolved_deploy_branch", lambda: deploy_branch)
 
 
 def _stub_secrets(monkeypatch, values: dict):

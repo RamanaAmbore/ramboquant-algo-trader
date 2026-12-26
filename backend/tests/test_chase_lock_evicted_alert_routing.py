@@ -170,6 +170,7 @@ def _real_chase_lock_evicted_rec() -> dict:
 @pytest.mark.asyncio
 async def test_chase_lock_evicted_record_reaches_zero_channels(monkeypatch):
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     sent = _capture_channels(monkeypatch)
 
     async def load():
@@ -193,6 +194,7 @@ async def test_chase_lock_evicted_record_never_triggers_unrouted_catch_all(monke
     direct regression test for the confirmed root cause: before the fix,
     every one of these records reached this exact call."""
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     sent = _capture_channels(monkeypatch)
     self_alert_calls: list[dict] = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
@@ -252,6 +254,7 @@ async def test_genuinely_unmapped_alert_event_still_reaches_the_catch_all(monkey
     catch-all's `_emit_unrouted_self_alert()` must still fire exactly
     once for a record this fix does not, and should not, cover."""
     monkeypatch.setattr(u, "config", {"deploy_branch": "main"})
+    monkeypatch.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", "main")
     self_alert_calls: list[dict] = []
     monkeypatch.setattr(ea, "_emit_unrouted_self_alert", lambda rec: self_alert_calls.append(rec))
 

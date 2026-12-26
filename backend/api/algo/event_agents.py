@@ -1333,8 +1333,8 @@ async def load_agents() -> list:
 
 
 def _alerts_enabled_here() -> bool:
-    from backend.shared.helpers.utils import config
-    return config.get("deploy_branch", "main") == "main"
+    from backend.shared.helpers.utils import resolved_deploy_branch
+    return (resolved_deploy_branch() or "main") == "main"
 
 
 def _sim_notify_allowed() -> bool:

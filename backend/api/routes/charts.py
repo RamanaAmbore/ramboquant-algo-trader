@@ -258,9 +258,9 @@ class ChartsController(Controller):
         render the status banner + open-order pills + chart grid. The
         engine itself is a singleton constructed lazily; reading its state
         is cheap (no broker round-trip)."""
-        from backend.shared.helpers.utils import config
+        from backend.shared.helpers.utils import resolved_deploy_branch
         eng    = get_prod_paper_engine()
-        branch = config.get("deploy_branch", "dev") or "dev"
+        branch = resolved_deploy_branch() or "dev"
         # Paper engine is prod-only — on dev branches it exists in memory
         # but background tick_loop never starts, so no orders register.
         # Show enabled=false on dev so the UI banner explains the gate.
