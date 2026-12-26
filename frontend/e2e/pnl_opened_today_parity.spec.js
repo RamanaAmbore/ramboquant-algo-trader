@@ -101,6 +101,9 @@ async function open(page, rows, path, liveBump = 0) {
   await polled;
   await expect(slot(page, 0)).toBeVisible({ timeout: TIMEOUT });
   await expect(slot(page, 0)).not.toHaveText('—', { timeout: TIMEOUT });
+  // The pill first paints 0 until the underlying spots / instruments land;
+  // wait for the computed value instead of racing that first paint.
+  await expect.poll(async () => parseMoney(await slot(page, 0).textContent()), { timeout: TIMEOUT }).not.toBe(0);
 }
 
 test.describe('opened today: lifetime P&L == Day P&L', () => {
