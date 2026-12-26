@@ -268,12 +268,14 @@ def _head_ok(head, sha):
 
 def _frontend_only_since(r, e, start_ts):
     """True when every file changed since the commit that was HEAD at the service start is
-    under frontend/, docs/ or .claude/ (deploy.sh restarts nothing for those)."""
+    outside the paths that make deploy.sh restart the API (the same pattern it uses:
+    backend/, webhook/notify_, etc/systemd/); frontend, docs, .claude, .github and root
+    markdown never restart it."""
     rc, out = r.ssh(
         f"cd {e['dir']} && base=$(git reflog --date=unix --format='%H %gd' | "
         f"awk -v t={int(start_ts)} '{{ts=$2; gsub(/[^0-9]/, \"\", ts); if (ts+0 <= t) {{print $1; exit}}}}') && "
         f"[ -n \"$base\" ] && "
-        f"{{ git diff --name-only $base HEAD | grep -v -E '^(frontend/|docs/|[.]claude/)' | head -1 | grep -q . "
+        f"{{ git diff --name-only $base HEAD | grep -E '^(backend/|webhook/notify_|etc/systemd/)' | head -1 | grep -q . "
         f"&& echo NOT_FE_ONLY || echo FE_ONLY; }}  # fe_only_since")
     return rc == 0 and out.strip() == "FE_ONLY"
 

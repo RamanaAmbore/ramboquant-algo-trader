@@ -245,3 +245,15 @@ def test_verify_accepts_no_restart_for_a_frontend_only_deploy():
     assert "has not restarted" in dc.verify_once("dev", "abc1234", FakeRunner(ssh=ssh))[0]
     ssh["fe_only_since"] = (1, "")
     assert "has not restarted" in dc.verify_once("dev", "abc1234", FakeRunner(ssh=ssh))[0]
+
+
+def test_fe_only_check_uses_the_restart_pattern_of_deploy_sh():
+    """#52: root markdown and .github never restart the API, backend/ does (same regex as webhook/deploy.sh)."""
+    import re
+    src = open("scripts/deploy_check.py").read()
+    pat = re.search(r"grep -E '\^\(([^']+)\)'", src[src.index("def _frontend_only_since"):]).group(1)
+    sh = open("webhook/deploy.sh").read()
+    assert pat in sh  # identical alternation lives in deploy.sh's selective-restart test
+    rx = re.compile("^(" + pat + ")")
+    assert not rx.match("CLAUDE.md") and not rx.match(".github/pull_request_template.md")
+    assert not rx.match("frontend/src/lib/x.js") and rx.match("backend/brokers/connections.py")
