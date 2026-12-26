@@ -378,6 +378,8 @@ async def _ch_handle_attempt_error(
             f"Chase {symbol}: non-recoverable {type(exc).__name__} — "
             f"terminating immediately. {exc}"
         )
+        from backend.api.algo.expiry_funds_rejection import escalate_funds_rejection  # #120
+        escalate_funds_rejection(cfg, account, symbol, transaction_type, quantity, str(exc))
         result.status = _c.ChaseStatus.FAILED
         result.detail = abort_msg
         emit("chase_failed", {"attempts": attempt, "error": str(exc), "reason": _reason})
