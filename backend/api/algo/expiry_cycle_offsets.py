@@ -28,6 +28,8 @@ OFFSETS: dict[str, tuple[float, float, float]] = {
     "expiry.post_close_report_window_min": (60.0, 5.0, 240.0),
     # "HALT is holding back expiry closes" check: from this many minutes BEFORE the close
     "expiry.release_halt_check_before_close_min": (65.0, 5.0, 240.0),
+    # dead-man check: this many minutes AFTER a close cycle's start
+    "expiry.deadman_after_cycle_start_min": (5.0, 1.0, 30.0),
     # expiry-day readiness self-check: this many minutes AFTER the open
     "expiry.readiness_check_after_open_min": (5.0, 0.0, 240.0),
     "expiry.readiness_check_window_min": (30.0, 5.0, 240.0),

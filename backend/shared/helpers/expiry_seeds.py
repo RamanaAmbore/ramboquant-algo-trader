@@ -75,6 +75,10 @@ EXPIRY_SEEDS: list[tuple] = [
      "From this many minutes before the market close, alert when HALT is "
      "on while expiry closes are waiting held.",
      _MIN, {"min": 5, "max": 240, "step": 5}),
+    ("expiry", "expiry.deadman_after_cycle_start_min", "float", 5.0,
+     "Minutes after a close cycle's start at which the independent check "
+     "alerts if the agent staged nothing for legs that still need closing.",
+     _MIN, {"min": 1, "max": 30, "step": 1}),
     ("expiry", "expiry.readiness_check_after_open_min", "float", 5.0,
      "Minutes after the MCX open at which the expiry-day readiness check "
      "runs (agents active and live, HALT off, no simulator).",

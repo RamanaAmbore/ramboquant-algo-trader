@@ -18,9 +18,11 @@ async def expiry_watch_once() -> None:
         await expiry_terminal_check_once()
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
+    from backend.api.algo.expiry_deadman import expiry_deadman_check_once
     from backend.api.algo.expiry_readiness import (
         expiry_readiness_check_once, expiry_release_halted_check_once)
-    for check in (expiry_readiness_check_once, expiry_release_halted_check_once):
+    for check in (expiry_readiness_check_once, expiry_release_halted_check_once,
+                  expiry_deadman_check_once):
         try:
             await check()
         except Exception as exc:
