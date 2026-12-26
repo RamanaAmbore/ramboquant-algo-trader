@@ -1166,59 +1166,9 @@ def _paper_update_row_fields(row, kind: str, order: dict, tag: str) -> None:
 # ═════════════════════════════════════════════════════════════════════════
 
 
-def _paper_accumulate_one_row(g: dict, r, cutoff_ts=None) -> None:
-    """Accumulate one FILLED AlgoOrder `r` into group dict `g`.
-
-    When `cutoff_ts` is given, also accumulates a PARALLEL "as-of-cutoff"
-    net_qty/notional (`prev_net_qty`/`prev_notional`) using only fills
-    whose `filled_at` is strictly before `cutoff_ts` — the overnight Day
-    P&L baseline `synthesize_paper_positions()` needs (see that
-    function's docstring). `r.filled_at < cutoff_ts` is a tz-aware
-    comparison (both sides carry tzinfo); a row with no `filled_at`
-    (shouldn't happen for a genuinely FILLED row, but tolerated
-    defensively) is treated as NOT before cutoff — i.e. as today's fill
-    — rather than silently crediting an unknown-timestamp fill as
-    overnight.
-    """
-    qty_filled = int(r.filled_quantity or r.quantity or 0)
-    fill_px = float(r.fill_price or r.initial_price or 0.0)
-    sign = 1 if str(r.transaction_type or "BUY").upper() == "BUY" else -1
-    g["net_qty"]  += sign * qty_filled
-    g["notional"] += sign * qty_filled * fill_px
-    if not g["exchange"]:
-        g["exchange"] = str(r.exchange or "NFO")
-    if r.product:
-        g["product"] = str(r.product)
-    try:
-        is_before_cutoff = (
-            cutoff_ts is not None and r.filled_at is not None and r.filled_at < cutoff_ts
-        )
-    except TypeError:
-        # filled_at isn't a comparable datetime (defensive — shouldn't
-        # happen for a real FILLED row). Treat as NOT before cutoff
-        # rather than raising, same fail-safe stance as a None filled_at.
-        is_before_cutoff = False
-    if is_before_cutoff:
-        g["prev_net_qty"]  += sign * qty_filled
-        g["prev_notional"] += sign * qty_filled * fill_px
-
-
-def _paper_accumulate_groups(rows, cutoff_ts=None) -> dict:
-    """Group FILLED AlgoOrder rows by (account, symbol), accumulating net qty + notional.
-
-    BUY = +qty, SELL = -qty. Used by synthesize_paper_positions to compute
-    the weighted-average fill price per net position. `cutoff_ts` (when
-    given) also accumulates the as-of-cutoff `prev_net_qty`/`prev_notional`
-    pair — see `_paper_accumulate_one_row()`'s docstring.
-    """
-    from collections import defaultdict
-    groups: dict[tuple[str, str], dict] = defaultdict(lambda: {
-        "net_qty": 0, "notional": 0.0, "exchange": "", "product": "NRML",
-        "prev_net_qty": 0, "prev_notional": 0.0,
-    })
-    for r in rows:
-        _paper_accumulate_one_row(groups[(str(r.account), str(r.symbol))], r, cutoff_ts)
-    return groups
+from backend.api.algo.paper_positions import (  # noqa: E402,F401  (re-exported)
+    _paper_accumulate_groups, _paper_accumulate_one_row, paper_avg_and_realised,
+)
 
 
 async def synthesize_paper_positions() -> list[dict]:
@@ -1286,8 +1236,7 @@ async def synthesize_paper_positions() -> list[dict]:
         net_qty = g["net_qty"]
         if net_qty == 0:
             continue  # position is flat — don't surface as a row
-        abs_qty = abs(net_qty)
-        avg_cost = abs(g["notional"]) / abs_qty if abs_qty else 0.0
+        avg_cost, realised = paper_avg_and_realised(g)
         result.append({
             "account": account,
             "tradingsymbol": symbol,
@@ -1298,6 +1247,7 @@ async def synthesize_paper_positions() -> list[dict]:
             "close_price": 0.0,   # patched by caller from daily_book
             "last_price": 0.0,    # patched by caller from KiteTicker
             "pnl": 0.0,
+            "realised": realised,  # from the paper fills (#83); 0.0 for a leg never reduced
             "pnl_percentage": 0.0,
             "day_change_val": 0.0,
             "day_change_percentage": 0.0,

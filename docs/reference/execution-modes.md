@@ -36,6 +36,7 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Prod is LIVE or HALT; every non-live mode is dev-only (Sprin*: prod never writes an order for a non-live fire. Every surface shows one mode per fire, derived from `_resolve_mode()`. A branch disagreement refuses to boot, never runs in the wrong mode. …
 - *Execution-mode audit-2*: HALT is read fresh at every path that can place or resume a broker order, including a sibling retry path that bypasses a higher-level gate (G1, G2) and each row of a fan-out (G4). A sim or …
 - *Execution-mode iteration 3*: the designated-only gate is enforced server-side in `set_mode()`. `can_toggle_live_lock` only mirrors it, and the frontend gates on it with `=== true`. A non-designated caller never sees a …
+- *Paper-position P&L (#83, 2026-12-26)*: a paper row with no resolved ltp is unmarked (estimated price, `price_estimated` "*", Day P&L 0), never priced at 0; a partly closed paper leg carries its realised P&L from the paper fills. Paper rows only.
 
 ## Execution modes — dev/prod split, HALT, owned sessions, backtest analytics (2026-12)
 
@@ -244,3 +245,17 @@ invariant the audit-1 F-items assumed but did not enforce on every path.
   - The `algo-halt-toggle` class named in the "LOCK label" bullet above no longer appears in markup. The CSS comment at [+layout.svelte:3003](<../../frontend/src/routes/(algo)/+layout.svelte#L3003>) records the removal, and the e2e specs assert its absence. Don't hunt for it.
   - Tests (the e2e specs were not run for this addendum): `frontend/e2e/mode_pill_color_consistency.spec.js` (markup regex for the `data-pill-action` expression, and no `algo-halt-toggle` markup), `frontend/e2e/halt_kill_switch.spec.js` and `frontend/e2e/execution_mode_lock_gating.spec.js` (`toggle`/`none` assertions).
 
+
+
+**Paper-position P&L: realised from the fills, unmarked rows flagged (#83 DRV-26, 2026-12-26)** —
+Calls taken on the admin's behalf. [`paper_positions.py`](../../backend/api/algo/paper_positions.py) holds the paper
+fill accumulation (moved from `paper.py`, re-exported) and `apply_paper_pnl()`, called by
+`positions._build_paper_positions_response`.
+- A partly closed paper leg follows the live convention: `average_price` is the open side's average,
+  `realised = (sell_avg - buy_avg) x min(buy_qty, sell_qty)`, `pnl = realised + (ltp - average_price) x qty`.
+  Before, the row carried a break-even average `abs(net notional) / abs(net qty)` with realised 0, which gave a
+  wrong total once realised profit exceeded the remaining cost. A leg never reduced is unchanged.
+- A paper row whose ltp is missing or <= 0 after the ticker patch is priced at `prev_close` (else its own average),
+  flagged `price_estimated` and `last_price_stale`, with Day P&L 0. Before, it showed `(0 - avg) x qty`.
+- Invariant: paper mode only; no live row is read or written by this path.
+- Tests: `backend/tests/test_paper_position_pnl_2026_12_26.py`.

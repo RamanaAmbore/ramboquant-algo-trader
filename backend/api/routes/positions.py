@@ -1749,31 +1749,10 @@ async def _build_paper_positions_response() -> PositionsResponse:
         _prev_pnl_calc = _cls_p * _prev_qty - _prev_notional
         raw['prev_settlement_pnl'] = _prev_pnl_calc.where(_had_overnight, other=float('nan'))
 
-    # Recompute pnl = (last_price - average_price) × quantity.
-    # Paper rows don't have broker-side unrealised; we compute from scratch.
-    if 'last_price' in raw.columns and 'average_price' in raw.columns:
-        _ltp = pd.to_numeric(raw['last_price'],    errors='coerce').fillna(0)
-        _avg = pd.to_numeric(raw['average_price'], errors='coerce').fillna(0)
-        _qty = pd.to_numeric(raw['quantity'],       errors='coerce').fillna(0)
-        raw['pnl'] = (_ltp - _avg) * _qty
-        raw['pnl_percentage'] = (
-            raw['pnl'] / ((_avg * _qty).abs().replace(0, float('nan'))) * 100
-        ).fillna(0)
-
-    # Compute day_change_val using naive (LTP - close) × qty.
-    # Paper positions don't carry overnight/buy/sell decomposition so
-    # we always use the naive formula here — this is correct for paper
-    # because every fill happened during the current session.
-    if 'last_price' in raw.columns and 'prev_close' in raw.columns:
-        _ltp_s  = pd.to_numeric(raw['last_price'],  errors='coerce').fillna(0)
-        _cls_s  = pd.to_numeric(raw['prev_close'], errors='coerce').fillna(0)
-        _qty_s  = pd.to_numeric(raw['quantity'],     errors='coerce').fillna(0)
-        raw['day_change_val'] = naive_day_pnl(_ltp_s, _cls_s, _qty_s)
-        raw['day_change'] = _ltp_s - _cls_s
-        _prev_val = (_cls_s * _qty_s).abs()
-        raw['day_change_percentage'] = (
-            raw['day_change_val'] / _prev_val.replace(0, float('nan')) * 100
-        ).fillna(0)
+    # Lifetime + day P&L from the paper ledger (#83): realised from the
+    # fills, an unresolved ltp unmarked and flagged, never priced at 0.
+    from backend.api.algo.paper_positions import apply_paper_pnl
+    apply_paper_pnl(raw)
 
     # Item 1 (2026-10-22) pending-open pin — paper positions are
     # mark-to-market against the SAME live broker/ticker LTP as live
