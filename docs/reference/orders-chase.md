@@ -329,3 +329,6 @@ Invariants (tests named `*_g<N>_2026_12_25.py`, plus `test_order_book_stale_g17`
 - A superseded broker order id never drives a status write from a postback; postback verification errors schedule a follow-up read; order-path tasks use `spawn_retained`.
 - Closed hours: a past-session OPEN row is read by id and reconciled (`order_tail_sweep`); the UI shows a notice for any still-OPEN past-session row and for accounts whose fetch failed (last snapshot kept, `stale_accounts`).
 - Setting `orders.postback_require_token` (default off) makes Dhan and Groww postbacks fail closed without a configured token.
+
+Smaller items of #56 (one commit each, tests `*_2026_12_26.py`):
+- [x] Kite COMPLETE with no price: fill price estimated from broker truth, else `trade_fills` VWAP (marked `[est-fill-price]` in `detail`), then ledger and `on_row_filled` run; 0 is never booked (`orders_fill_price.py`).

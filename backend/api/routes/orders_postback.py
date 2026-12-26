@@ -818,10 +818,13 @@ async def _pb_event_kite(
                 if _fallback is not None:
                     _rows = [_fallback]
 
-            for _r in _rows:
-                if _pb_apply_status_to_row(_r, new_status=_new_status, price=price):
-                    _filled_rows.append(_r)
+            _was = {id(_r): _r.status for _r in _rows}
+            _filled_rows = [_r for _r in _rows if _pb_apply_status_to_row(_r, new_status=_new_status, price=price)]
             await _s.commit()
+            from backend.api.routes.orders_fill_price import estimate_priceless_fills
+            _filled_rows += await estimate_priceless_fills(_s, [
+                _r for _r in _rows if _new_status == "FILLED" and _was[id(_r)] != "FILLED"
+                and _r.status == "FILLED" and not _r.fill_price])
 
             await _pb_write_ledger_fills(_s, _filled_rows, source="kite_postback")
             await _s.commit()
