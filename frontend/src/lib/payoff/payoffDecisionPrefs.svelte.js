@@ -1,11 +1,11 @@
-// Payoff decision chips (1σ/2σ band, Capture levels): default OFF, persisted.
-const KEY = 'rbq.payoff.decision.v1';
+// Payoff decision chips: 1σ/2σ band default ON, Capture levels default OFF; persisted (v2 resets the old all-off default).
+const KEY = 'rbq.payoff.decision.v2';
 
 function load() {
   try {
     const o = JSON.parse(globalThis.localStorage?.getItem(KEY) ?? '{}');
-    return { sigma: o?.sigma === true, capture: o?.capture === true };
-  } catch { return { sigma: false, capture: false }; }
+    return { sigma: o?.sigma !== false, capture: o?.capture === true };
+  } catch { return { sigma: true, capture: false }; }
 }
 
 export const decisionPrefs = $state(load());

@@ -1,5 +1,5 @@
 <script>
-  // Legend chips (default OFF, persisted): 1σ/2σ band and Capture levels.
+  // Legend chips (1σ/2σ default ON, Capture default OFF, persisted): 1σ/2σ band and Capture levels.
   import { decisionPrefs, toggleDecisionPref } from '$lib/payoff/payoffDecisionPrefs.svelte.js';
 </script>
 

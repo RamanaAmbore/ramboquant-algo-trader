@@ -154,7 +154,7 @@ async function gotoNiftyStrategy(page, { expPnl, todayPnl, spot = 20000, modelDa
 
 
 
-const KEY = 'rbq.payoff.decision.v1';
+const KEY = 'rbq.payoff.decision.v2';
 const rect = async (loc) => { const b = await loc.first().boundingBox(); if (!b) throw new Error('no box'); return b; };
 const hit = (a, b) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
@@ -219,18 +219,17 @@ test.describe('Payoff decision overlays (2026-12-20)', () => {
     await expect(overlay.locator('[data-testid="ps-row-maxpl"]')).toHaveCount(1);
   });
 
-  test('chips default OFF with no extra SVG; each chip on draws its element without overlapping pills / zoom / legend', async ({ page }) => {
+  test('1σ/2σ chip defaults ON and Capture OFF; each chip draws its element without overlapping pills / zoom / legend', async ({ page }) => {
     await page.addInitScript((k) => { try { localStorage.removeItem(k); } catch { /* */ } }, KEY);
     await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL });
     const sigma = page.locator('[data-testid="pd-chip-sigma"]');
     const cap = page.locator('[data-testid="pd-chip-capture"]');
     await expect(sigma).toBeVisible({ timeout: 15_000 });
-    await expect(sigma).toHaveAttribute('aria-pressed', 'false');
+    await expect(sigma).toHaveAttribute('aria-pressed', 'true');
     await expect(cap).toHaveAttribute('aria-pressed', 'false');
-    await expect(page.locator('[data-testid="pd-band"], [data-testid="pd-capture"]')).toHaveCount(0);
+    await expect(page.locator('[data-testid="pd-capture"]')).toHaveCount(0);
 
-    // 1σ/2σ band
-    await sigma.click();
+    // 1σ/2σ band (on by default)
     await expect(page.locator('[data-testid="pd-band-1s"]')).toHaveCount(1);
     await expect(page.locator('[data-testid="pd-band-2s"]')).toHaveCount(1);
     const b1 = await rect(page.locator('[data-testid="pd-band-1s"]'));
@@ -274,6 +273,7 @@ test.describe('Payoff decision overlays (2026-12-20)', () => {
   test('no horizontal overflow with all chips on; chips off leaves the chart DOM identical to before', async ({ page }) => {
     await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL });
     const chart = page.locator('.payoff-chart').first();
+    await page.locator('[data-testid="pd-chip-sigma"]').click();   // sigma starts ON: switch it off for the baseline
     const offSig = await chart.evaluate((el) => el.querySelectorAll('svg *').length);
     await page.locator('[data-testid="pd-chip-sigma"]').click();
     await page.locator('[data-testid="pd-chip-capture"]').click();
