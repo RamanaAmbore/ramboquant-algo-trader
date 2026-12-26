@@ -41,6 +41,9 @@ from backend.shared.helpers.utils import generate_totp, secrets, config
 # Directory for cross-process state files (circuit breaker, login cool-offs, locks).
 # Production leaves it at /tmp; the test suite points it at a per-session temp dir
 # so test runs never read or pollute the real files.
+# #57: every Kite login request is bounded (connect and read) so a lost reply cannot hold the login lock forever;
+# a timeout fails the attempt and counts toward the login cool-off like any other failure. Matches Dhan's 30 s.
+_KITE_LOGIN_HTTP_TIMEOUT_S = 30
 _STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
 _DHAN_LOGIN_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_dhan_login_cooloff.json")
 
@@ -549,7 +552,7 @@ class KiteConnection:
         Using a port that IS running (e.g. 8000/8001) causes SSL hangs.
         """
         try:
-            self.session.get(kite_url)
+            self.session.get(kite_url, timeout=_KITE_LOGIN_HTTP_TIMEOUT_S)
         except Exception as e:
             err = str(e)
             if 'request_token=' in err:
@@ -842,7 +845,8 @@ class KiteConnection:
     @retry_kite_conn(_retry_count)
     def login(self):
         try:
-            response = self.session.post(self.login_url, data={"user_id": self.account, "password": self._password})
+            response = self.session.post(self.login_url, data={"user_id": self.account, "password": self._password},
+                                         timeout=_KITE_LOGIN_HTTP_TIMEOUT_S)
             response.raise_for_status()
             request_id = response.json()["data"]["request_id"]
             logger.info(f"Login successful, Request ID: {request_id}")
@@ -869,7 +873,8 @@ class KiteConnection:
         try:
             totp = generate_totp(self.totp_token)
             response = self.session.post(self.twofa_url,
-                                         data={"user_id": self.account, "request_id": request_id, "twofa_value": totp})
+                                         data={"user_id": self.account, "request_id": request_id, "twofa_value": totp},
+                                         timeout=_KITE_LOGIN_HTTP_TIMEOUT_S)
             response.raise_for_status()
             logger.info("2FA authentication successful")
         except Exception as e:
