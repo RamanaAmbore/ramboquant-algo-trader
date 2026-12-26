@@ -3,18 +3,22 @@
 Each cycle is: alert, stage a HELD close, wait for the operator to release
 or cancel, auto-release when nothing was done, then an independent chase.
 
-  cycle 1  place at close - `expiry.auto_close_before_close_min`   (T-60)
-           hold `expiry.close_hold_minutes` (3), chase tier
-           `expiry.cycle1_chase_tier` (med: passive, never through the touch)
-  cycle 2  place at close - `expiry.cycle2_place_before_close_min` (T-30)
-           hold `expiry.cycle2_hold_minutes` (1), chase tier
-           `expiry.cycle2_chase_tier` (high: the final marketable attempts)
+  cycle 1  alert T-75, place at close - `expiry.auto_close_before_close_min`
+           (T-70), hold `expiry.close_hold_minutes` (30, auto-release T-40),
+           chase tier `expiry.cycle1_chase_tier` (med: passive, never through
+           the touch; ends about T-33)
+  cycle 2  alert T-30, place at close - `expiry.cycle2_place_before_close_min`
+           (T-25), hold `expiry.cycle2_hold_minutes` (10, auto-release T-15),
+           chase tier `expiry.cycle2_chase_tier` (high: the final marketable
+           attempts; ends about T-13)
 
 The cycle is decided by the minutes left to the RESOLVED close, not by the
 agent cooldown. The auto-close agent still fires every 15 minutes; a fire
 inside a cycle that already staged a leg is a no-op for that leg (so the
-T-45 and T-15 fires do nothing new), and a fire that was missed is made up
-by the next one in the same cycle window. Cycle 2 plans from a fresh scan,
+T-55, T-40 and T-10 fires do nothing new), and a fire that was missed is
+made up by the next one in the same cycle window. A cycle 1 hold staged late
+is cut so its chase still ends before cycle 2's fresh scan
+(`cycle_release_policy`); `schedule_problems` checks the configured numbers. Cycle 2 plans from a fresh scan,
 so it sees what is still open after partial fills. An operator cancel stops
 re-staging inside the cycle it was made in only; the next cycle stages the
 leg again if it is still open. A cycle does not start when its chase could
@@ -102,10 +106,40 @@ def cycle_of_instant(when: datetime | None, close_utc: datetime) -> int | None:
     return None
 
 
-def cycle_release_policy(cycle: int, close_utc: datetime) -> dict:
-    """Policy handed to `ExpiryEngine.close_positions` for this cycle."""
-    return {"after_min": cycle_hold_minutes(cycle), "floor_tier": cycle_tier(cycle),
+def cycle_release_policy(cycle: int, close_utc: datetime,
+                         now_utc: datetime | None = None) -> dict:
+    """Policy handed to `ExpiryEngine.close_positions` for this cycle. With
+    `now_utc`, a cycle 1 hold is cut so hold + chase end before cycle 2's
+    fresh scan: a leg staged late (missed fire) must not sit HELD through
+    cycle 2 and then get only the passive chase. On time the hold is whole."""
+    hold = cycle_hold_minutes(cycle)
+    if cycle == 1 and now_utc is not None:
+        room = ((close_utc - now_utc).total_seconds() / 60.0 - cycle_starts()[2]
+                - chase_worst_case_minutes(cycle_tier(1)))
+        hold = max(0.0, min(hold, room))
+    return {"after_min": hold, "floor_tier": cycle_tier(cycle),
             "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc)[0]}
+
+
+def schedule_problems() -> list[str]:
+    """Why the configured two-cycle schedule cannot run as designed (empty =
+    fine): the alert leads the staging, cycle 1's hold + chase end before
+    cycle 2 starts, and cycle 2's hold + chase end before the close."""
+    from backend.api.algo.expiry_cycle_offsets import alert_lead_minutes
+    starts, out = cycle_starts(), []
+    if alert_lead_minutes() < starts[1]:
+        out.append(f"the pre-close alert (T-{alert_lead_minutes():g}) starts after the "
+                   f"cycle 1 staging (T-{starts[1]:g})")
+    end1 = starts[1] - cycle_hold_minutes(1) - chase_worst_case_minutes(cycle_tier(1))
+    if end1 < starts[2]:
+        out.append(f"cycle 1 (place T-{starts[1]:g}, hold {cycle_hold_minutes(1):g} min, "
+                   f"{cycle_tier(1)} chase) ends at T-{end1:.0f}, after cycle 2 starts "
+                   f"at T-{starts[2]:g}")
+    end2 = starts[2] - cycle_hold_minutes(2) - chase_worst_case_minutes(cycle_tier(2))
+    if end2 <= 0:
+        out.append(f"cycle 2 (place T-{starts[2]:g}, hold {cycle_hold_minutes(2):g} min, "
+                   f"{cycle_tier(2)} chase) does not end before the close")
+    return out
 
 
 def legs_staged_in_cycle(rows, cycle: int, close_utc: datetime) -> set[tuple]:
@@ -187,5 +221,5 @@ async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_a
         ran[exchange] = cycle
         if fresh:
             await engine.close_positions(
-                fresh, release_policy=cycle_release_policy(cycle, close_utc))
+                fresh, release_policy=cycle_release_policy(cycle, close_utc, now_utc))
     return ran

@@ -10,14 +10,14 @@ from __future__ import annotations
 
 # setting key -> (default minutes, min, max)
 OFFSETS: dict[str, tuple[float, float, float]] = {
-    # pre-close alert agents open this many minutes BEFORE the close (T-65)
-    "expiry.preclose_alert_before_close_min": (65.0, 5.0, 240.0),
-    # auto-close agents open this many minutes BEFORE the close (T-60)
-    "expiry.auto_close_before_close_min": (60.0, 5.0, 240.0),
-    # cycle 2 (re-scan of what is still open) places this many minutes BEFORE the close (T-30)
-    "expiry.cycle2_place_before_close_min": (30.0, 2.0, 240.0),
+    # pre-close alert agents open this many minutes BEFORE the close (T-75)
+    "expiry.preclose_alert_before_close_min": (75.0, 5.0, 240.0),
+    # auto-close agents open this many minutes BEFORE the close (T-70)
+    "expiry.auto_close_before_close_min": (70.0, 5.0, 240.0),
+    # cycle 2 (re-scan of what is still open) places this many minutes BEFORE the close (T-25)
+    "expiry.cycle2_place_before_close_min": (25.0, 2.0, 240.0),
     # cycle 2 hold before auto-release, minutes (cycle 1 uses expiry.close_hold_minutes)
-    "expiry.cycle2_hold_minutes": (1.0, 0.0, 15.0),
+    "expiry.cycle2_hold_minutes": (10.0, 0.0, 30.0),
     # devolvement backfill runs this many minutes AFTER the MCX close (T+30)
     "expiry.devolve_backfill_after_close_min": (30.0, 1.0, 240.0),
     # urgent "legs still open" alert: this many minutes BEFORE the close
@@ -27,7 +27,7 @@ OFFSETS: dict[str, tuple[float, float, float]] = {
     # how long after its start a step may still fire (missed-tick tolerance)
     "expiry.post_close_report_window_min": (60.0, 5.0, 240.0),
     # "HALT is holding back expiry closes" check: from this many minutes BEFORE the close
-    "expiry.release_halt_check_before_close_min": (65.0, 5.0, 240.0),
+    "expiry.release_halt_check_before_close_min": (75.0, 5.0, 240.0),
     # dead-man check: this many minutes AFTER a close cycle's start
     "expiry.deadman_after_cycle_start_min": (5.0, 1.0, 30.0),
     # expiry-day readiness self-check: this many minutes AFTER the open

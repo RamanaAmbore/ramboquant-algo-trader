@@ -4,7 +4,35 @@ These keys were read with in-code defaults only. A row an operator added by
 hand was dropped at boot by `_prune_retired_keys`, because the key was in no
 seed list. Tuple shape matches SEEDS in settings.py. Defaults here must
 equal the in-code defaults (pinned by test_expiry_settings_seeded_2026_12_26).
+
+FOLLOW_DEFAULT_KEYS: the close-schedule keys whose stored value follows a
+changed code default while it is still exactly the previous default (the
+30 / 10 minute hold schedule, admin 2026-12-26). A value an operator set to
+anything else is never touched (`sync_followed_default`).
 """
+
+FOLLOW_DEFAULT_KEYS: frozenset = frozenset({
+    "expiry.preclose_alert_before_close_min",
+    "expiry.auto_close_before_close_min",
+    "expiry.close_hold_minutes",
+    "expiry.cycle2_place_before_close_min",
+    "expiry.cycle2_hold_minutes",
+    "expiry.release_halt_check_before_close_min",
+})
+
+
+def sync_followed_default(row, new_default: str) -> bool:
+    """Move `row.value` to `new_default` when the row is one of
+    FOLLOW_DEFAULT_KEYS, the code default changed, and the stored value is
+    still exactly the previous default. Call BEFORE `default_value` is
+    refreshed. Returns True when the value moved."""
+    if row.key not in FOLLOW_DEFAULT_KEYS or row.default_value == new_default:
+        return False
+    if row.value != row.default_value:
+        return False  # operator-set: leave alone
+    row.value = new_default
+    return True
+
 
 _MIN = "min"
 
@@ -21,10 +49,10 @@ EXPIRY_SEEDS: list[tuple] = [
      "Expiry close chase: furthest the final attempts may price from the "
      "last price when one side of the book is empty, as %.",
      "%", {"min": 0.0, "max": 25.0, "step": 0.5}),
-    ("expiry", "expiry.close_hold_minutes", "float", 3.0,
-     "Minutes an automatic expiry close is held for review before it is "
-     "released to the broker (0 to 15).",
-     _MIN, {"min": 0, "max": 15, "step": 1}),
+    ("expiry", "expiry.close_hold_minutes", "float", 30.0,
+     "Minutes a cycle 1 automatic expiry close is held for review before "
+     "it is released to the broker (0 to 60).",
+     _MIN, {"min": 0, "max": 60, "step": 1}),
     ("expiry", "expiry.itm_buffer_pct", "float", 0.5,
      "Expiry close: an option this far OUT of the money (% of strike) is "
      "still treated as in the money and closed ('ITM+buffer'). 0 = off.",
@@ -33,22 +61,22 @@ EXPIRY_SEEDS: list[tuple] = [
      "Per-underlying ITM buffer overrides as JSON, e.g. "
      "{\"GOLD\": 0.3, \"NIFTY\": 0.25}. Blank = use expiry.itm_buffer_pct.",
      None, None),
-    ("expiry", "expiry.preclose_alert_before_close_min", "float", 65.0,
+    ("expiry", "expiry.preclose_alert_before_close_min", "float", 75.0,
      "Minutes before the market close at which the expiry pre-close alert "
-     "agents start (T-65).",
+     "agents start (T-75).",
      _MIN, {"min": 5, "max": 240, "step": 5}),
-    ("expiry", "expiry.auto_close_before_close_min", "float", 60.0,
+    ("expiry", "expiry.auto_close_before_close_min", "float", 70.0,
      "Minutes before the market close at which the expiry auto-close agents "
-     "start scanning and staging closes (T-60).",
+     "start scanning and staging closes (T-70).",
      _MIN, {"min": 5, "max": 240, "step": 5}),
-    ("expiry", "expiry.cycle2_place_before_close_min", "float", 30.0,
+    ("expiry", "expiry.cycle2_place_before_close_min", "float", 25.0,
      "Minutes before the market close at which the second expiry close "
-     "cycle re-scans and stages what is still open (T-30).",
+     "cycle re-scans and stages what is still open (T-25).",
      _MIN, {"min": 2, "max": 240, "step": 1}),
-    ("expiry", "expiry.cycle2_hold_minutes", "float", 1.0,
+    ("expiry", "expiry.cycle2_hold_minutes", "float", 10.0,
      "Minutes a cycle 2 expiry close is held for review before it is "
      "released (cycle 1 uses expiry.close_hold_minutes).",
-     _MIN, {"min": 0, "max": 15, "step": 1}),
+     _MIN, {"min": 0, "max": 30, "step": 1}),
     ("expiry", "expiry.cycle1_chase_tier", "string", "med",
      "Chase tier of expiry close cycle 1: low, med or high. Only 'high' "
      "prices through the touch.",
@@ -71,7 +99,7 @@ EXPIRY_SEEDS: list[tuple] = [
      "How long after its start the post-close report may still be sent "
      "(covers a restart or a missed check).",
      _MIN, {"min": 5, "max": 240, "step": 5}),
-    ("expiry", "expiry.release_halt_check_before_close_min", "float", 65.0,
+    ("expiry", "expiry.release_halt_check_before_close_min", "float", 75.0,
      "From this many minutes before the market close, alert when HALT is "
      "on while expiry closes are waiting held.",
      _MIN, {"min": 5, "max": 240, "step": 5}),

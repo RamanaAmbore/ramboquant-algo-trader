@@ -30,8 +30,8 @@ ROOT = Path(__file__).resolve().parents[2]
 DAY = date(2026, 12, 31)
 CLOSES = {"mcx_dst": ("MCX", time(23, 30)), "mcx_winter": ("MCX", time(23, 55)),
           "nfo": ("NFO", time(15, 30)), "special": ("MCX", time(19, 0))}
-EXPECTED_MIN = {"preclose_alert": -65, "release_halt_check": -65, "auto_close": -60,
-                "cycle2_place": -30, "urgent_alert": -10, "post_close_report": 5,
+EXPECTED_MIN = {"preclose_alert": -75, "release_halt_check": -75, "auto_close": -70,
+                "cycle2_place": -25, "urgent_alert": -10, "post_close_report": 5,
                 "devolve_backfill": 30}
 
 
@@ -105,7 +105,7 @@ def test_window_tokens_are_bound_to_the_setting_not_a_constant():
              patch.object(aw, "_is_exchange_expiring_exactly_today", return_value=True):
             assert aw._metric_is_mcx_expiry_preclose_alert_window(SimpleNamespace(), None) == 1.0
             assert cw._metric_is_mcx_expiry_preclose_close_window(SimpleNamespace(), None) == 1.0
-    assert aw.ALERT_LEAD_MINUTES == 65 and cw.CLOSE_LEAD_MINUTES == 60     # defaults only
+    assert aw.ALERT_LEAD_MINUTES == 75 and cw.CLOSE_LEAD_MINUTES == 70     # defaults only
 
 
 def test_auto_close_action_and_devolve_backfill_read_the_offsets():
@@ -134,7 +134,9 @@ def test_special_session_close_wins_in_the_one_resolver():
         assert expiry._resolve_exchange_close_utc("MCX", DAY) == special
         sched = off.cycle_schedule(off.resolved_close_utc("MCX", DAY))
         assert sched["urgent_alert"].astimezone(IST).time() == time(18, 50)
-        assert sched["auto_close"].astimezone(IST).time() == time(18, 0)
+        assert sched["auto_close"].astimezone(IST).time() == time(17, 50)
+        assert sched["preclose_alert"].astimezone(IST).time() == time(17, 45)
+        assert sched["cycle2_place"].astimezone(IST).time() == time(18, 35)
     # a default (dateless) row, a closed override or no row leaves the regular close
     for rows in (_special_rows(time(19, 0), on=None), _special_rows(time(19, 0), is_open=False), []):
         with patch("backend.api.helpers.exchange_clock._exchange_to_gate", return_value="MCX"), \

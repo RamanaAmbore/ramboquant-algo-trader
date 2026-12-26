@@ -110,12 +110,12 @@ async def test_halt_release_check_is_quiet_when_not_applicable(records):
     assert await _halted(near, halt=False) is False
     assert await _halted(near, rows=[]) is False
     assert await _halted(near, prod=False) is False
-    assert await _halted(datetime(2026, 12, 31, 22, 49, tzinfo=IST)) is False   # T-66
+    assert await _halted(datetime(2026, 12, 31, 22, 39, tzinfo=IST)) is False   # T-76
     assert await _halted(datetime(2026, 12, 31, 23, 56, tzinfo=IST)) is False   # after close
-    # 22:40 is inside the window for a 23:30 close, outside it for a 23:55 close
-    assert await _halted(datetime(2026, 12, 31, 22, 40, tzinfo=IST)) is False
+    # 22:30 is inside the window for a 23:30 close, outside it for a 23:55 close
+    assert await _halted(datetime(2026, 12, 31, 22, 30, tzinfo=IST)) is False
     assert records == []
-    assert await _halted(datetime(2026, 12, 31, 22, 40, tzinfo=IST), hm=(23, 30)) is True
+    assert await _halted(datetime(2026, 12, 31, 22, 30, tzinfo=IST), hm=(23, 30)) is True
 
 
 def test_release_gate_keeps_its_no_db_work_under_halt_rule():

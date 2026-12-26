@@ -1,5 +1,6 @@
-"""#112 (MCX expiry audit G2): the expiry-close hold is short, so every agent
-fire in the 60 minute pre-close window gets its own chase.
+"""#112 (MCX expiry audit G2): the expiry-close hold policy. First a short
+hold (3 min), now the admin schedule of 2026-12-26: cycle 1 holds 30 minutes
+(setting clamp 0..60) so the operator has time to release or cancel.
 
 The clock is injected: the window is replayed against the real deadline
 resolver (`order_hold._resolve_hold_auto_release_at`) with the old and the new
@@ -40,11 +41,14 @@ def test_old_15_minute_hold_gave_two_chases():
     assert len(_chases_in_window({"after_min": 15, "floor_tier": "high"})) == 2
 
 
-def test_short_hold_gives_a_chase_per_agent_fire():
-    starts = _chases_in_window(ehp.EXPIRY_HOLD_RELEASE_POLICY)
-    assert len(starts) == 4
-    assert starts[0] == CLOSE - timedelta(minutes=57)       # T-60 fire + 3 min hold
-    # every chase can run to its last attempt before the close
+def test_30_minute_hold_releases_at_t_minus_40_unclamped():
+    held = CLOSE - timedelta(minutes=70)                    # cycle 1 staging
+    for tier in ("med", "high"):
+        policy = {**ehp.EXPIRY_HOLD_RELEASE_POLICY, "floor_tier": tier}
+        release = _resolve_hold_auto_release_at(policy, held, CLOSE, held)
+        assert release == CLOSE - timedelta(minutes=40)     # the close clamp does not shorten it
+    starts = _chases_in_window(ehp.EXPIRY_HOLD_RELEASE_POLICY, window_min=70)
+    assert starts[0] == CLOSE - timedelta(minutes=40)
     assert all(s + CHASE <= CLOSE for s in starts)
 
 
@@ -56,23 +60,24 @@ def test_late_stage_is_still_clamped_before_the_close():
 
 
 def test_default_policy_shape():
-    assert ehp.EXPIRY_HOLD_RELEASE_POLICY == {"after_min": 3, "floor_tier": "high"}
+    assert ehp.EXPIRY_HOLD_RELEASE_POLICY == {"after_min": 30, "floor_tier": "high"}
+    assert (ehp.DEFAULT_HOLD_MINUTES, ehp.MAX_HOLD_MINUTES) == (30, 60)
     assert actions_live._EXPIRY_HOLD_RELEASE_POLICY is ehp.EXPIRY_HOLD_RELEASE_POLICY
 
 
-@pytest.mark.parametrize("raw,expected", [(3.0, 3.0), (1.0, 1.0), (0.0, 0.0), (15.0, 15.0),
-                                           (16.0, 3), (-1.0, 3), (float("nan"), 3)])
+@pytest.mark.parametrize("raw,expected", [(30.0, 30.0), (3.0, 3.0), (0.0, 0.0), (60.0, 60.0),
+                                           (61.0, 30), (-1.0, 30), (float("nan"), 30)])
 def test_setting_is_read_and_clamped(raw, expected):
     with patch("backend.shared.helpers.settings.get_float", return_value=raw) as gf:
         policy = ehp.expiry_hold_release_policy()
     assert gf.call_args[0][0] == "expiry.close_hold_minutes"
     assert policy == {"after_min": expected, "floor_tier": "high"}
-    assert ehp.EXPIRY_HOLD_RELEASE_POLICY["after_min"] == 3   # the default is never mutated
+    assert ehp.EXPIRY_HOLD_RELEASE_POLICY["after_min"] == 30   # the default is never mutated
 
 
 def test_settings_failure_falls_back_to_default():
     with patch("backend.shared.helpers.settings.get_float", side_effect=RuntimeError("db")):
-        assert ehp.expiry_hold_release_policy() == {"after_min": 3, "floor_tier": "high"}
+        assert ehp.expiry_hold_release_policy() == {"after_min": 30, "floor_tier": "high"}
 
 
 def test_auto_close_action_uses_the_setting_backed_policy():

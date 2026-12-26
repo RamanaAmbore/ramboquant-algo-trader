@@ -760,7 +760,8 @@ def _upsert_seeds(
             ))
             inserted += 1
         else:
-            changed = False
+            from backend.shared.helpers.expiry_seeds import sync_followed_default
+            changed = sync_followed_default(row, default_str)  # before default_value moves
             for field, new_val in (
                 ("category", category), ("description", desc),
                 ("units", units), ("schema", schema),

@@ -194,7 +194,8 @@ async def expiry_readiness_check_once(now_ist: datetime | None = None, *, is_pro
     if not legs:
         return None
     agents, halt, sim_active = await fetch_state()
-    problems = readiness_problems(agents, halt, sim_active)
+    from backend.api.algo.expiry_cycles import schedule_problems
+    problems = readiness_problems(agents, halt, sim_active) + schedule_problems()
     if problems:
         body = (f"{len(legs)} open MCX option leg(s) expire today and the automatic close "
                 f"is NOT ready:\n" + "\n".join(f"  - {p}" for p in problems)
