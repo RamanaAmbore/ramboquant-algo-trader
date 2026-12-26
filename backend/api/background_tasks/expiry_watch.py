@@ -1,0 +1,26 @@
+"""Expiry watch loop (#114): runs the close-cycle checks that must not
+depend on the 5 minute performance tick or on an agent firing."""
+
+from __future__ import annotations
+
+import asyncio
+
+from backend.shared.helpers.ramboq_logger import get_logger
+
+logger = get_logger(__name__)
+
+POLL_SECONDS = 30
+
+
+async def expiry_watch_once() -> None:
+    from backend.api.algo.expiry_terminal_check import expiry_terminal_check_once
+    try:
+        await expiry_terminal_check_once()
+    except Exception as exc:
+        logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
+
+
+async def _task_expiry_watch() -> None:
+    while True:
+        await asyncio.sleep(POLL_SECONDS)
+        await expiry_watch_once()
