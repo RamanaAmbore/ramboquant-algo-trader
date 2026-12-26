@@ -122,6 +122,9 @@ def _pb_should_withhold_status(_r, new_status: "str | None") -> bool:
         return False
 
 
+from backend.api.routes.orders_orphan_account import resolve_orphan_account  # noqa: E402
+
+
 async def _create_postback_orphan_row(
     s,
     *,
@@ -142,7 +145,7 @@ async def _create_postback_orphan_row(
     """
     try:
         _orphan = AlgoOrder_cls(
-            account=account or broker_id,
+            account=resolve_orphan_account(broker_id, account),
             symbol=symbol or "UNKNOWN",
             exchange="",
             transaction_type=(txn or "BUY").upper(),
