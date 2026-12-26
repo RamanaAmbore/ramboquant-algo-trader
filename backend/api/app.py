@@ -71,6 +71,7 @@ from backend.api.routes.lab import (
 from backend.api.routes.economic import EconomicController
 from backend.api.routes.charts import ChartsController
 from backend.api.routes.options import OptionsController
+from backend.api.routes.expiry import ExpiryController
 from backend.api.routes.derivatives import DerivativesController
 from backend.api.routes.alerts import AlertsController
 from backend.api.routes.health import HealthController, PersistenceAdminController, BrokerHealthController, BrokerConnectionEventsController
@@ -240,6 +241,7 @@ _route_handlers = [
     PerfController,
     ChartsController,
     OptionsController,
+    ExpiryController,
     DerivativesController,
     BrokersController,
     HedgeProxiesController,

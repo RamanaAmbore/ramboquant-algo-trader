@@ -250,10 +250,10 @@ async def apply_scope_and_mask(
     role = normalise_role(resolve_role_from_connection(request))
     if role == "trader":
         resp = await _apply_trader_scope(resp, request)
-
+    from backend.api.helpers.leg_key import stamp_leg_keys
+    resp = stamp_leg_keys(resp)  # #126: plan join key, set before the account is masked
     if should_mask_accounts(request):
         resp = _apply_account_mask(resp)
-
     return resp
 
 

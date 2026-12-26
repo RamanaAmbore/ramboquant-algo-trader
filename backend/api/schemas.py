@@ -222,6 +222,7 @@ class PositionRow(msgspec.Struct):
     # "live" for broker-fetched rows; "paper" for synthesized paper rows.
     # Default "live" preserves backward compatibility with all existing callers.
     mode: str = "live"
+    leg_key: str = ""  # #126: join key to the expiry close plan (helpers/leg_key.py)
     # Per-row price source tag:
     #   • "live"                 — exchange open, broker/ticker LTP
     #   • "snapshot_settled"     — exchange closed and settled window passed
