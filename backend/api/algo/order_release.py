@@ -619,13 +619,12 @@ async def _release_verify_position(s, row, order_id: int, actor: str) -> "dict |
     ok, why = position_matches(row.transaction_type, int(row.quantity), net or 0)
     if ok:
         return None
-    # `_positions_data_unreliable` already ran above and returned before
-    # this point on a degraded/stale fetch — this branch only runs on a
-    # CONFIRMED-fresh read, so a genuinely-stale "0" can never masquerade
-    # as settled.
+    # `_positions_data_unreliable` already returned above on a degraded/stale
+    # fetch: this runs on a CONFIRMED-fresh read, so a stale "0" never reads as settled.
     if (net or 0) == 0:
         return await _release_settle_flat(s, row, order_id, actor)
-    return {"ok": False, "reason": why, "status": "HELD"}
+    from backend.api.algo.expiry_stale_hold import shrink_or_refuse  # D5
+    return await shrink_or_refuse(row, net, why)
 
 
 async def _release_verify_price(broker, row) -> "tuple[bool, float | None, str]":
