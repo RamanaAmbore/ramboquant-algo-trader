@@ -21,6 +21,7 @@ from datetime import datetime, timedelta, timezone
 from backend.api.algo.expiry_cycle_offsets import offset_minutes
 from backend.api.algo.expiry_escalation import episode_already_sent, send_expiry_action_alert
 from backend.api.algo.expiry_operator_cancel import is_operator_cancelled_hold
+from backend.shared.exchanges import hours_group_for_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -43,7 +44,7 @@ def phase_for(now_utc: datetime, close_utc: datetime) -> str | None:
 
 
 def _bucket(exchange: str) -> str:
-    return "NFO" if (exchange or "").upper() in ("NSE", "NFO", "BFO", "BSE") else "MCX"
+    return "NFO" if hours_group_for_exchange(exchange) == "equity" else "MCX"
 
 
 def open_legs(rows, exchange: str) -> list:

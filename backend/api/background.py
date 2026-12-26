@@ -167,7 +167,7 @@ from backend.api.background_tasks.ops_tasks import (  # noqa: F401
     _DEPLOY_SYNC_GRACE_SECONDS, _deploy_sync_repo_root, _deploy_sync_local_branch,
     _deploy_sync_git_heads, _deploy_sync_decision, _task_deploy_sync_check,
 )
-from backend.api.background_tasks.expiry_watch import _task_expiry_watch  # noqa: F401
+from backend.api.background_tasks.expiry_watch import _task_expiry_watch, start_tasks as _start_expiry_watch_tasks  # noqa: F401
 from backend.api.background_tasks.order_tasks import (  # noqa: F401
     _task_open_order_watchdog, _task_order_poll, _AUTO_RELEASE_CATEGORIES,
     _AUTO_RELEASE_FAILED_ALERTED, _agent_close_auto_release_sweep_once, _STUCK_OPEN_RETRIED,
@@ -302,7 +302,7 @@ async def on_startup(app) -> None:
         # hold auto-release scan. See _task_agent_close_auto_release's
         # own docstring for the kill-switch semantics.
         asyncio.create_task(_supervised(_task_agent_close_auto_release,       name="bg-agent-close-auto-release"), name="bg-agent-close-auto-release"),
-        asyncio.create_task(_supervised(_task_expiry_watch, name="bg-expiry-watch"), name="bg-expiry-watch"),
+        *_start_expiry_watch_tasks(_supervised),  # bg-expiry-watch (#114), retained via spawn_retained
         # _task_post_market_cron consolidates: close summary, NAV snapshot,
         # strategy snapshot, monthly statement, and late-night app_messages
         # cleanup — all in one poll-and-debounce loop (30 s cadence).

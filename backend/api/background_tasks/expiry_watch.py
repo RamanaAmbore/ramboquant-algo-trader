@@ -33,3 +33,9 @@ async def _task_expiry_watch() -> None:
     while True:
         await asyncio.sleep(POLL_SECONDS)
         await expiry_watch_once()
+
+
+def start_tasks(supervised) -> list:
+    """Spawn the watch task (retained). `supervised` is background.py's `_supervised`."""
+    from backend.shared.helpers.tasks import spawn_retained
+    return [spawn_retained(supervised(_task_expiry_watch, name="bg-expiry-watch"), name="bg-expiry-watch")]

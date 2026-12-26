@@ -141,7 +141,15 @@ def test_watch_task_is_registered_and_uses_the_real_close_resolver():
     import inspect
     from backend.api import background
     from backend.api.background_tasks import expiry_watch
-    assert "_task_expiry_watch" in inspect.getsource(background.start_background_tasks) \
-        if hasattr(background, "start_background_tasks") else "bg-expiry-watch" in inspect.getsource(background)
+    # registered through the retained-task helper, not a bare asyncio.create_task
+    assert "*_start_expiry_watch_tasks(_supervised)" in inspect.getsource(background.on_startup)
+    assert 'spawn_retained(supervised(_task_expiry_watch, name="bg-expiry-watch")' in inspect.getsource(expiry_watch.start_tasks)
     assert "expiry_terminal_check_once" in inspect.getsource(expiry_watch.expiry_watch_once)
     assert "resolved_close_utc" in inspect.getsource(tc.expiry_terminal_check_once)  # #125
+
+
+@pytest.mark.parametrize("exchange,bucket", [
+    ("NSE", "NFO"), ("BSE", "NFO"), ("NFO", "NFO"), ("bfo", "NFO"),
+    ("MCX", "MCX"), ("NCO", "MCX"), ("CDS", "MCX"), ("", "MCX"), (None, "MCX")])
+def test_bucket_reads_the_exchange_registry(exchange, bucket):
+    assert tc._bucket(exchange) == bucket
