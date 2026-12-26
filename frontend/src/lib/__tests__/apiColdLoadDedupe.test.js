@@ -19,7 +19,7 @@ let fetchSpy;
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ['Date'] });
   fetchSpy = vi.fn(async () => ok({ rows: [1] }));
-  globalThis.fetch = fetchSpy;
+  globalThis.fetch = /** @type {any} */ (fetchSpy);
 });
 afterEach(() => { vi.useRealTimers(); delete globalThis.fetch; });
 
