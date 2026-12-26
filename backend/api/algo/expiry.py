@@ -298,6 +298,7 @@ def _exp_opt_same_contract(A: "OptionPosition", B: "OptionPosition") -> bool:
 from backend.api.algo.expiry_net_priority import net_priority  # noqa: E402
 from backend.api.algo.expiry_cycle_offsets import resolved_close_utc, special_session_close_utc  # noqa: E402
 from backend.api.algo.expiry_net_pairs import note_pair  # noqa: E402
+from backend.api.algo.expiry_dropped_legs import note_dropped_leg  # noqa: E402  (#123)
 from backend.api.algo.expiry_itm_buffer import (  # noqa: E402
     CLOSE_MONEYNESS, UNCERTAIN_MONEYNESS, buffer_pct_for, classify_diff_pct)
 
@@ -814,7 +815,7 @@ class ExpiryEngine:
         import pandas as pd
 
         raw_dfs = self._position_frames = broker_apis.fetch_positions()  # R9: flags read later
-        all_positions = []
+        all_positions, self._dropped_legs = [], []
 
         for df in raw_dfs:
             if df.empty:
@@ -845,6 +846,7 @@ class ExpiryEngine:
                 inst_exchange = "NFO" if exchange in ("NSE", "NFO") else "MCX"
                 inst = self._get_instrument_info(inst_exchange, symbol)
                 if not inst:
+                    note_dropped_leg(self, row, inst_exchange)
                     continue
 
                 inst_type = inst.get("instrument_type", "")
