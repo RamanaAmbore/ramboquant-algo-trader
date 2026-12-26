@@ -124,6 +124,26 @@ def attach_intrinsic(depth: dict, symbol: str, quote_fn) -> dict:
         return depth
 
 
+def release_tick(row, tick: float | None) -> float:
+    """Tick for the release price check (#119). A symbol missing from the
+    route tick index read as 0 and refused an expiry close with "invalid tick
+    size" on every sweep. An expiry close uses the chase's own tick instead
+    (0.05 on a miss), the tick its orders are snapped to anyway. Any other
+    hold keeps the tick as read."""
+    from backend.api.algo.expiry_close_resume import is_expiry_close_row
+    if (tick and tick > 0) or not is_expiry_close_row(row):
+        return tick or 0.0
+    try:
+        from backend.api.algo import chase as _c
+        fallback = float(_c._tick_size_sync(row.exchange, row.symbol) or 0)
+    except Exception:
+        fallback = 0.0
+    fallback = fallback if fallback > 0 else 0.05
+    logger.warning(f"[RELEASE] order {row.id} {row.symbol}: no tick size in the index, "
+                   f"release check uses {fallback}")
+    return fallback
+
+
 def release_on_intrinsic(row, broker, tick: float, refused: tuple) -> tuple:
     """Release-price result for an expiry close whose quote has no price at
     all (`refused` = the release-price result; only "no live price" is acted on). Intrinsic known: released,
