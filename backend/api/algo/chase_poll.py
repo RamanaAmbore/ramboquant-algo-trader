@@ -438,9 +438,11 @@ def _ch_poll_handle_cancelled(
         f"(operator_kill={killed_by_op}) — "
         f"{status.get('status_message', '')}"
     )
-    if killed_by_op:
+    external = (not killed_by_op) and str(status.get("status", "")).upper() == "CANCELLED"
+    if killed_by_op or external:
         result.status = _c.ChaseStatus.CANCELLED
-        result.detail = "Chase cancelled by operator"
+        result.detail = ("Chase cancelled by operator" if killed_by_op
+                         else "Order cancelled outside the platform; chase stopped (#56)")
         emit("chase_cancelled", {"attempts": attempt})
         import asyncio as _asyncio
         _c.spawn_retained(_c._emit_chase_terminal(
@@ -449,7 +451,7 @@ def _ch_poll_handle_cancelled(
             attempts=attempt, algo_order_id=algo_order_id,
         ))
         return "killed", remaining_qty
-    # Non-operator cancel (broker auto-cancel, circuit, session-end, Kite-app).
+    # EXPIRED (validity lapse) is the only non-operator case that still re-places.
     return "cancelled_continue", remaining_qty
 
 

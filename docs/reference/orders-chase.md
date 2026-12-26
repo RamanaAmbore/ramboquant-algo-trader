@@ -332,3 +332,4 @@ Invariants (tests named `*_g<N>_2026_12_25.py`, plus `test_order_book_stale_g17`
 
 Smaller items of #56 (one commit each, tests `*_2026_12_26.py`):
 - [x] Kite COMPLETE with no price: fill price estimated from broker truth, else `trade_fills` VWAP (marked `[est-fill-price]` in `detail`), then ledger and `on_row_filled` run; 0 is never booked (`orders_fill_price.py`).
+- [x] External cancel: a broker-side CANCELLED the chase did not request ends the chase as CANCELLED (no replacement); EXPIRED still re-places (`chase_poll._ch_poll_handle_cancelled`).
