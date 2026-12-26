@@ -42,9 +42,6 @@ logger = get_logger(__name__)
 # SILVER / etc. land on MCX via the front-month future. Anything not in
 # this map falls back to NSE-equity (Stage 3 stock proxies).
 _TARGET_HINTS: dict[str, tuple[str, str]] = {
-    "NIFTY":     ("NSE", "NIFTY 50"),
-    "BANKNIFTY": ("NSE", "NIFTY BANK"),
-    "FINNIFTY":  ("NSE", "NIFTY FIN SERVICE"),
     "GOLD":      ("MCX", "GOLD"),     # resolves to front-month FUT via instruments search
     "GOLDM":     ("MCX", "GOLDM"),
     "SILVER":    ("MCX", "SILVER"),
@@ -209,7 +206,9 @@ def _compute_regression(broker, proxy_symbol: str, target_root: str,
     p_token = _resolve_token(broker, proxy_symbol, "NSE")
     if not p_token:
         return None, None, 0, None, None
-    hint_exchange, hint_symbol = _TARGET_HINTS.get(target_root.upper(), ("NSE", target_root))
+    from backend.api.algo.derivatives_symbols import index_spot
+    hint_exchange, hint_symbol = (index_spot(target_root)
+                                  or _TARGET_HINTS.get(target_root.upper(), ("NSE", target_root)))
     t_token = _resolve_token(broker, hint_symbol, hint_exchange)
     if not t_token:
         return None, None, 0, None, None

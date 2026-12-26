@@ -226,6 +226,14 @@ _INDEX_LTP_KEY = {
     "BANKEX":     "BSE:BANKEX",
 }
 
+def index_spot(root: str):
+    """(exchange, tradingsymbol) of an index root's spot ticker, e.g.
+    ``NIFTY`` -> ``("NSE", "NIFTY 50")``; None for non-index roots. Derived
+    from ``_INDEX_LTP_KEY`` so no other module keeps its own index map (#95)."""
+    key = _INDEX_LTP_KEY.get((root or "").upper())
+    return tuple(key.split(":", 1)) if key else None
+
+
 # MCX-traded commodity underlyings — these have NO NSE/BSE spot ticker.
 # `underlying_ltp_key("CRUDEOIL")` would return "NSE:CRUDEOIL" which is
 # bogus, so the spot resolver falls through to the median-strike fallback

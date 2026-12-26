@@ -50,9 +50,6 @@ _POSITIONS_TTL_S = 30           # positions route cache TTL (positions._TTL)
 _INDICES = (("NIFTY", "NIFTY 50", "NSE"), ("BANKNIFTY", "NIFTY BANK", "NSE"),
             ("SENSEX", "SENSEX", "BSE"))
 _VIX = ("INDIA VIX", "NSE")
-# option/future root -> (ticker symbol, exchange) of its index spot
-_ROOT_SPOT = {"NIFTY": ("NIFTY 50", "NSE"), "BANKNIFTY": ("NIFTY BANK", "NSE"),
-              "FINNIFTY": ("NIFTY FIN SERVICE", "NSE"), "SENSEX": ("SENSEX", "BSE")}
 
 
 def cache_age_s(key: str, ttl_seconds: int) -> Optional[float]:
@@ -241,9 +238,10 @@ async def _underlying_block(f: dict, snap: dict, session_date: date) -> Optional
     if not parsed:
         return None
     root = str(parsed.get("root") or "")
-    spot = _ROOT_SPOT.get(root)
+    from backend.api.algo.derivatives_symbols import index_spot
+    spot = index_spot(root)  # (exchange, symbol)
     if spot:
-        q = await _quote_block(spot[0], spot[1], session_date)
+        q = await _quote_block(spot[1], spot[0], session_date)
         return {"root": root, **q, "source": "index_tick"}
     ul = (snap.get(_pkey(f)) or {}).get("underlying_ltp")
     return {"root": root, "ltp": ul, "day_change_pct": None, "source": "positions_cache"} if ul else None
