@@ -101,7 +101,12 @@ async function load(page, rows, { expectModel = true } = {}) {
   await polled;
   await expect(modelPill(page)).toBeVisible({ timeout: TIMEOUT });
   // let the store ingest the poll; a pill that must stay '—' is then checked by the caller
-  if (expectModel) await expect(modelPill(page)).not.toHaveText('—', { timeout: TIMEOUT });
+  if (expectModel) {
+    await expect(modelPill(page)).not.toHaveText('—', { timeout: TIMEOUT });
+    // Market pill first paints 0 until the spot quotes land; wait for the computed value.
+    await expect.poll(async () => parseMoney(await marketPill(page).textContent()), { timeout: TIMEOUT }).not.toBe(0);
+    await expect.poll(async () => parseMoney(await modelPill(page).textContent()), { timeout: TIMEOUT }).not.toBe(0);
+  }
   else await page.waitForTimeout(1_500);
 }
 
