@@ -45,9 +45,9 @@ import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
-
 from backend.shared.helpers.utils import secrets, ramboq_config, is_enabled
 from backend.shared.helpers.settings import get_int
+from backend.shared.helpers.genai_helpers import primary_model
 
 logger = logging.getLogger(__name__)
 
@@ -397,7 +397,7 @@ def draft_agent_from_prompt(prompt: str) -> AgentDraft:
     try:
         client = genai.Client(api_key=secrets["gemini_api_key"])
         response = client.models.generate_content(
-            model=ramboq_config.get("genai_model", "gemini-3.5-flash"),
+            model=primary_model(),
             contents=user_msg,
             config=types.GenerateContentConfig(
                 system_instruction=_SYSTEM_PROMPT,
@@ -679,7 +679,7 @@ def _td_call_gemini(user_msg: str) -> tuple[str, str | None]:
     try:
         client = genai.Client(api_key=secrets["gemini_api_key"])
         response = client.models.generate_content(
-            model=ramboq_config.get("genai_model", "gemini-3.5-flash"),
+            model=primary_model(),
             contents=user_msg,
             config=types.GenerateContentConfig(
                 system_instruction=_TOKEN_DRAFT_SYSTEM_PROMPT,

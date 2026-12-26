@@ -39,9 +39,18 @@ def _client_and_types():
         return None, None
 
 
+DEFAULT_PRIMARY_MODEL = "gemini-3.5-flash"
+
+
+def primary_model(cfg: Any = None) -> str:
+    """SSOT for the primary Gemini model name (YAML `genai_model`, else the
+    in-code default). Flash-only: Pro burns through the free quota faster."""
+    return ((ramboq_config if cfg is None else cfg) or {}).get(
+        "genai_model", DEFAULT_PRIMARY_MODEL)
+
+
 def _model() -> str:
-    # Flash-only — Pro burns through the free quota much faster.
-    return (ramboq_config or {}).get("genai_model", "gemini-3.5-flash")
+    return primary_model()
 
 
 def _generate(prompt: str, system: str, *, max_tokens: int = 64) -> str | None:

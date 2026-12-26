@@ -188,7 +188,7 @@ def _generate_with_fallback(client, *, prompt, system_msg):
     The fallback call omits `thinking_config`: flash-lite does not think by
     default, and sending only what every model accepts avoids a parameter
     rejection on the very path that exists to survive a failure."""
-    primary = ramboq_config.get('genai_model', 'gemini-3.5-flash')
+    from backend.shared.helpers.genai_helpers import primary_model; primary = primary_model(ramboq_config)
     _FALLBACK_FAILURE["kind"] = None
     common = dict(
         system_instruction=system_msg,
