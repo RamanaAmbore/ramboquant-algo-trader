@@ -220,6 +220,7 @@ if str(_REPO_ROOT) not in sys.path:
 from backend.shared.helpers.ramboq_logger import get_logger  # noqa: E402
 from backend.shared.helpers.backoff import exponential_backoff_seconds  # noqa: E402
 from scripts.kite_console_login_helpers import attempt_login, reports_after_reload  # noqa: E402
+from scripts.kite_console_sync_alerts import failure_entry, note_cooloff_skip, safe_ingest, send_sync_summary  # noqa: E402
 
 logger = get_logger(__name__)
 
@@ -2585,6 +2586,7 @@ class SyncOutcome:
     # all-or-nothing semantics; only `sync_account()`'s own real
     # segment-loop return sets it explicitly to the finer-grained value.
     ok_tradebook_ledger: "bool | None" = None
+    failures: "list[dict]" = field(default_factory=list)  # per-report failures for the end-of-run summary (#109)
 
     def __post_init__(self) -> None:
         if self.ok_tradebook_ledger is None:
@@ -2663,7 +2665,7 @@ def _console_login_and_scrape_sync(
     masked = mask_account(conn.account)
     try:
         if conn.is_login_cooling_off():
-            return {"login_ok": False, "login_failed": False, "chunks": []}
+            return {"login_ok": False, "login_failed": False, "chunks": [], "cooloff_until": conn.cooloff_blocked_until()}
 
         if not attempt_login(conn, _cross_process_login_lock, masked): return {"login_ok": False, "login_failed": True, "chunks": []}  # noqa: E701
 
@@ -3702,9 +3704,7 @@ async def sync_account(
                 detail="browser login did not succeed; see [KITE-LOGIN-COOLOFF] logs",
             )
             return SyncOutcome(account=masked, ok=False, reason="login_failed")
-        logger.warning(
-            "[KITE-CONSOLE-SYNC] %s: login cooling off, skipping this run", masked,
-        )
+        await note_cooloff_skip(masked, result.get("cooloff_until"), alert_critical)
         return SyncOutcome(account=masked, ok=False, reason="login_cooling_off")
 
     total_rows = 0
@@ -3716,6 +3716,7 @@ async def sync_account(
     # from the loop variable; string-matching a rendered label would be
     # fragile and duplicate information already in hand).
     non_pnl_segment_errors: "list[str]" = []
+    failures: "list[dict]" = []
     # (segment, start, end) -> True once THIS run's own tradebook chunk for
     # that exact window has scraped, validated and ingested cleanly with
     # zero real rows — the one condition the confirmed-empty pnl fallback
@@ -3723,9 +3724,7 @@ async def sync_account(
     tradebook_confirmed_empty: "dict[tuple, bool]" = {}
     for c in result["chunks"]:
         segment, report_type = c["segment"], c["report_type"]
-        label = {"tradebook": "tradebook", "pnl": "pnl", "ledger": "ledger"}.get(
-            report_type, report_type,
-        )
+        label = report_type
         if c.get("confirmed_empty"):
             # `trigger_download()` confirmed, via `#date_fetched_label`,
             # that this chunk's own render is the genuinely-empty state
@@ -3755,14 +3754,14 @@ async def sync_account(
                 detail=c["scrape_error"], diagnostics=c["diagnostics"],
             )
             segment_errors.append(f"{segment}/{label}: scrape failed: {c['scrape_error']}")
+            failures.append(failure_entry(segment, report_type, c["start"], c["end"], f"scrape failed: {c['scrape_error']}"))
             if report_type != "pnl":
                 non_pnl_segment_errors.append(
                     f"{segment}/{label}: scrape failed: {c['scrape_error']}",
                 )
             continue
-        n, errs = await _ingest_one_report(
-            masked, segment, report_type, c["start"], c["end"], c["raw_bytes"],
-        )
+        n, errs = await safe_ingest(_ingest_one_report, alert_critical, masked, segment, report_type, c["start"], c["end"], c["raw_bytes"])
+        failures.extend(failure_entry(segment, report_type, c["start"], c["end"], e) for e in errs)
         total_rows += n
         segment_errors.extend(errs)
         if report_type != "pnl":
@@ -3773,7 +3772,7 @@ async def sync_account(
         account=masked, ok=not segment_errors, rows_ingested=total_rows,
         reason="" if not segment_errors else "segment_errors",
         segment_errors=segment_errors,
-        ok_tradebook_ledger=not non_pnl_segment_errors,
+        ok_tradebook_ledger=not non_pnl_segment_errors, failures=failures,
     )
 
 
@@ -4410,6 +4409,12 @@ async def _advance_sync_mode_markers(
         await mark_mtd_synced_through(combined["mtd_end"])
 
 
+def _dry_run_json(mode, rows, plan, ledger_range) -> str:
+    return json.dumps({  # extracted from main() for the CC gate
+        "mode": mode, "accounts": [r.account for r in rows], "plan": {k: [str(v[0]), str(v[1])] for k, v in plan.items()}, "ledger_range": [str(ledger_range[0]), str(ledger_range[1])] if ledger_range else None,
+    }, indent=2)
+
+
 async def main(argv: "list[str] | None" = None) -> int:
     from backend.shared.helpers.date_time_utils import timestamp_indian
     from backend.shared.helpers.utils import register_accounts
@@ -4447,14 +4452,7 @@ async def main(argv: "list[str] | None" = None) -> int:
 
     plan, ledger_range = _resolve_plan_and_ledger_range(plan, args)
     if args.dry_run:
-        print(json.dumps({
-            "mode": args.mode,
-            "accounts": [r.account for r in rows],
-            "plan": {k: [str(v[0]), str(v[1])] for k, v in plan.items()},
-            "ledger_range": (
-                [str(ledger_range[0]), str(ledger_range[1])] if ledger_range else None
-            ),
-        }, indent=2))
+        print(_dry_run_json(args.mode, rows, plan, ledger_range))
         return 0
     from backend.api.background_tasks.pnl_sync_guard import cli_session_roll_refusal  # GAP-22
     if (_r := await cli_session_roll_refusal()):
@@ -4472,11 +4470,9 @@ async def main(argv: "list[str] | None" = None) -> int:
 
     partial = _run_is_partial(args)
     exit_code = 0
-    # 2026-12-05 fix — tracks whether EVERY account's tradebook+ledger
-    # chunks came in clean, independent of `exit_code` (which also trips
-    # on a pnl-only chunk failure). A crashed/unexpected-exception account
-    # is conservatively treated as blocking here too, same as `exit_code`.
+    # 2026-12-05: True unless every account's tradebook+ledger came in clean (a crash blocks too).
     mtd_marker_blocked = False
+    outcomes: "list[SyncOutcome]" = []
     for row in rows:
         try:
             outcome = await sync_account(row, plan=plan, ledger_range=ledger_range)
@@ -4484,14 +4480,17 @@ async def main(argv: "list[str] | None" = None) -> int:
             from backend.shared.helpers.utils import mask_account
             logger.exception("[KITE-CONSOLE-SYNC] unexpected failure for %s", mask_account(row.account))
             await alert_critical("Kite Console sync crashed", mask_account(row.account), detail=str(e))
+            outcomes.append(SyncOutcome(account=mask_account(row.account), ok=False, reason=f"crashed: {e}"))
             exit_code = 1
             mtd_marker_blocked = True
             continue
+        outcomes.append(outcome)
         if not outcome.ok:
             exit_code = 1
         if not outcome.ok_tradebook_ledger:
             mtd_marker_blocked = True
 
+    await send_sync_summary(outcomes, alert_critical, partial=partial)  # #109: one alert, only when something failed
     if partial:
         logger.info(
             "[KITE-CONSOLE-SYNC] narrowed run (--account/--segment/--ledger-only/"

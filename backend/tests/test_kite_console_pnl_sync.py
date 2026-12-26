@@ -1289,6 +1289,7 @@ class TestLoginCooloffReuse:
             side_effect=AssertionError("must not attempt login while cooling off")
         )
         monkeypatch.setattr(mod, "build_console_connection", lambda *a, **k: conn)
+        monkeypatch.setattr(mod, "note_cooloff_skip", AsyncMock())  # #109: no real alert or /tmp marker
         row = _fake_broker_account_row("ZCONSOLE_COOL4")
 
         outcome = await mod.sync_account(row, plan={"derivatives": (date(2026, 11, 1), date(2026, 11, 30))})
