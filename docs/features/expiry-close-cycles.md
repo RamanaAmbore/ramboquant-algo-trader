@@ -1,0 +1,66 @@
+# Feature brief: expiry close cycles (MCX and NFO)
+
+Branch `feature/expiry-close-cycles` (cut from `workshop` 2026-12-26). Tracking issue #110, sub-issues #111-#127.
+Process: ISSUE_WORKFLOW.md "Major features". This brief is the first commit; every decision below was settled before implementation. Calls taken on the admin's behalf are marked **[call]** and carry `decision-by-claude` + `needs-admin-review` on their issues.
+
+## 1. Goal
+Close every in-the-money (and buffer) option position on expiry day, with no failure, in two operator-reviewable cycles before the exchange close. First live proof: GOLDM options expire Tuesday 29 Dec 2026, GOLD options Thursday 31 Dec 2026 (verified on the prod instruments dump of 2026-12-26; they are different days). NFO has the same cycle with no netting.
+
+## 2. Scope
+In: one close agent in the agent DSL, two cycles, hold and chase per cycle, per-exchange rules (MCX nets, NFO does not), ITM+buffer, one close plan (SSOT) consumed by the agents, alerts, reports, held staging, devolve backfill and the Expiry-close grid (grid stops netting in the browser), independent monitor (T-10, T+5, dead-man, readiness), all audit findings below.
+Out: other exchanges (BFO, CDS), Dhan/Groww postback tokens (operator side, #56 G15), Gemini issues.
+
+## 3. Behaviour (T = resolved market close; every time is an offset, never a clock literal)
+| Step | Cycle 1 (medium, passive) | Cycle 2 (high, crosses the book) |
+|---|---|---|
+| Alert | T-75 | T-30 |
+| Place HELD order (fresh scan) | T-70 | T-25 |
+| Hold (operator release or cancel) | 30 min | 10 min |
+| Auto-release if no action | T-40 | T-15 |
+| Chase (independent once released) | 20 x 20 s, ends about T-33 | 10 x 10 s, ends about T-13 |
+Then T-10 urgent alert (legs still open), T-0 close, T+5 report, T+15 settlement snapshot, T+30 devolve backfill.
+
+| Event | MCX winter (23:55) | MCX US-DST (23:30) | NFO (15:30) |
+|---|---|---|---|
+| Cycle 1 alert / place / release | 22:40 / 22:45 / 23:15 | 22:15 / 22:20 / 22:50 | 14:15 / 14:20 / 14:50 |
+| Cycle 1 chase ends | 23:22 | 22:57 | 14:57 |
+| Cycle 2 alert / place / release | 23:25 / 23:30 / 23:40 | 23:00 / 23:05 / 23:15 | 15:00 / 15:05 / 15:15 |
+| Cycle 2 chase ends | 23:42 | 23:17 | 15:17 |
+| T-10 / close / T+5 | 23:45 / 23:55 / 00:00 | 23:20 / 23:30 / 23:35 | 15:20 / 15:30 / 15:35 |
+
+Operator rules: release or cancel any time in a hold; a cancel applies to its own cycle only; cycle 2 re-stages a still-open leg; system cancels never count as an operator cancel. hold=false releases straight into the chase (prod keeps hold=true for both cycles until one expiry has been watched).
+
+## 4. Design
+- **One agent** (DSL, flat params, one call per cycle): `WHEN is_expiry_close_active@funds.total == 1 DO expiry_close_cycle(exchange=ALL, cycle=1, start=70, alert=true, alert_lead=5, hold=true, hold_min=30, chase_min=6.7, tier=med), expiry_close_cycle(exchange=ALL, cycle=2, start=25, alert=true, alert_lead=5, hold=true, hold_min=10, chase_min=1.7, tier=high)`; agent fields schedule=always, cooldown=0, tier=critical, trade_mode=live. `exchange` = ALL | MCX | NFO. Replaces the four `expiry-day-{mcx,nse}-{preclose-alert,itm-auto-close}` agents (deactivated, not deleted; operator-edited rows kept). Timing lives only in the agent params; duplicate seeded `expiry.*` cycle settings are retired. The buffer, T-10/T+5, readiness and dead-man offsets stay settings.
+- **Trigger**: a dedicated 1-minute loop at resolved instants (not the 5-minute performance tick, not the agent cooldown); idempotent per exchange + cycle + leg from order rows; survives restarts.
+- **Close plan (SSOT)**: one module builds the plan per exchange: resolved close, ITM+buffer (setting, default 0.5% of strike, per-underlying override), MCX depth-first netting with futures offset rules, NFO no netting. Consumers: agent, alerts/reports, held staging, devolve backfill, risk-alert conditions, grid API. The browser netting (`netMcxGroup`) and the separate alert-condition classifier are removed; a grep guard test fails on a new moneyness/netting copy.
+- **Grid**: Expiry-close tab renders the backend plan (pairs, residual to close, reason `ITM`, `ITM+buffer`, `NTM`, `netted`); no frontend netting; spec opens the tab with a mocked plan.
+- **Reuse** what is built: expiry_cycles, hold policy, close pricing, operator cancel, escalation, T-10/T+5 watch, dead-man, readiness, seeds, literal ratchet.
+
+## 5. Audit findings (Fable audit of `2eabe82d1`..`78e88ad59`) and resolutions
+Must-fix:
+- **D1 cycle attribution drifts up to 1 min** (expiry_cycles.py:209): derive cycle starts from `resolved_close_utc`, not `now + floored minutes`; 1 minute slack in `cycle_window_utc`; test with non-minute-aligned fires.
+- **D2 Dhan close can never release or chase** (quote/depth read the account adapter, Dhan returns `{}`): read quote and depth through `get_market_data_broker()`; placement stays on the account broker.
+- **D3 HELD expiry rows lack `intent=close`** so restart recovery and the second rejection hold lose close behaviour: persist intent and tier at staging; recovery and `_resume_chase_after_hold` rebuild the expiry config including rejection-hold fields.
+- **D4 T-10/T+5 omit REJECTED legs**: drive both from a fresh plan scan unioned with the order rows; any newest row that is not FILLED or system-resolved flat counts open.
+- **D5 a HELD row whose position shrank is stuck and blocks cycle 2**: same-sign smaller net shrinks the row to |net| and releases; a failed price check or CANCEL_FAILED-without-id row is system-cancelled so the next cycle re-stages; cycle 2 supersedes a stale cycle 1 HELD row.
+Should-fix:
+- **R6 cycle staging depends on cooldown and 5-minute tick**: solved by the 1-minute trigger; cap release no later than about T-8; skip cycle 1 when no room; zero-hold cycle 2 re-stage after a terminal non-fill while time remains; fits-before-close includes hold and sweep latency.
+- **R7 no intrinsic bound on deadline prices** **[call]**: SELL never below intrinsic x (1 - `expiry.close_intrinsic_slack_pct`, default 2%), BUY never above intrinsic x (1 + slack); empty or one-sided book anchors on intrinsic from the underlying; assumption: intrinsic from the resolved front future; an unpriced leg alerts instead of aborting silently.
+- **R8 failed or partial scan is quiet**: action-required alert for a scan exception and for UNKNOWN moneyness legs; retry the scan up to 3 times inside the fire.
+- **R9 blind-scan guard is per exchange**: diff gate legs against scanned legs by (account, symbol); honour stale / fetch_failed / circuit_open frame flags with an alert.
+- **R10 checks marked done before the work**: set the done marker after the alert decision; instruments-load failure is not "no legs".
+- **R11 no freeze-quantity split or margin preflight**: slice by freeze quantity at staging; run the preflight at T-75 and print the result in the cycle 1 alert.
+- **R12 two special-session sources** (#98): one source, `exchange_schedule` override, used by the agent window, hold deadline, dead-man and terminal checks.
+- **R13 false blind alert for a lone expiring future**: gate legs restricted to CE/PE.
+Drift: mcx-expiry.md rewritten to this brief (stale 65/60/30/3/1 text); frontend theta netting removed by the grid SSOT; hold policy clamps instead of resetting; T-10 title prints actual minutes left; escalation purge keyed on one IST date.
+
+## 6. Test plan
+Characterise-first pins for every changed order/chase behaviour; per-finding tests D1-D5, R6-R13; cycle test over 23:30, 23:55, 15:30 and a special-session close with hold true/false and alert true/false; mixed book (MCX pairs + NFO legs) per-exchange staging; restart idempotence; two agents with different timings; grammar/catalog/golden-baseline and frontend corpus tests; clock-literal ratchet; SSOT guard; Playwright spec for the Expiry-close grid; scoped gates per CLAUDE.md (affected pytest, radon, ratchets, svelte-check, related Vitest, text-selected e2e + smoke).
+
+## 7. Rollout and rollback
+Merge to `workshop` (--no-ff), dev push + verify (dev never places orders; behaviour proven by tests and a dev dry replay of the alert/plan), prod push + verify, readiness check at the next MCX open. Rollback: old four agents are deactivated, not deleted; reactivating them and deactivating the new agent restores the previous behaviour; settings revert by value. Safety release first: the backend subset already on `workshop` ships by Mon 28 Dec so Tue 29 Dec (GOLDM) is covered; this feature follows.
+Operator checks before 29 Dec: both MCX expiry agents active and `trade_mode=live`, `halt_live_trading` off, no simulator on prod, funds for buybacks of short legs.
+
+## 8. Open items
+None blocking. Assumptions to review are on the issues with `needs-admin-review`.
