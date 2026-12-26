@@ -106,15 +106,14 @@ def _mcx_frontmonth_token(insts: list, root: str) -> Optional[int]:
     We parse the alpha prefix before the first digit and compare it to
     *root* so GOLD vs GOLDM vs GOLDPETAL stay distinct.
     """
-    import re
+    from backend.api.algo.derivatives_symbols import fut_root
     target = root.upper()
     candidates = []
     for inst in insts:
         ts = str(inst.get("tradingsymbol") or "").upper()
         if not ts.endswith("FUT"):
             continue
-        m = re.match(r"^([A-Z]+)\d", ts)
-        if m and m.group(1) == target:
+        if fut_root(ts) == target:
             candidates.append(inst)
     candidates.sort(key=lambda i: str(i.get("expiry") or ""))
     if candidates:

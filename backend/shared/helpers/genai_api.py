@@ -26,9 +26,8 @@ _socket.getaddrinfo = _getaddrinfo_v4_for_google
 
 
 def _extract_underlying(tradingsymbol):
-    from backend.api.algo.derivatives import fo_root  # #66 shared parser
-    m = re.match(r'^[A-Z&]+', tradingsymbol or '')
-    return fo_root(tradingsymbol) or (m.group(0) if m else tradingsymbol)
+    from backend.api.algo.derivatives_symbols import symbol_root  # #66/#81 shared parser
+    return symbol_root(tradingsymbol) or tradingsymbol
 
 
 def _holding_row_line(row) -> "tuple[str, str] | None":

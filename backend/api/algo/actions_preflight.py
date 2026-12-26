@@ -118,9 +118,8 @@ def _lot_size_unknown_is_exempt(exchange: str, symbol: str) -> bool:
     """True when an unresolved lot size is expected (allowlisted lot-1 MCX/NCO root)."""
     if not is_commodity_exchange(exchange):
         return False
-    import re
-    m = re.match(r"[A-Z]+", (symbol or "").upper())
-    return bool(m and m.group(0) in _LOT1_COMMODITY_ROOTS)
+    from backend.api.algo.derivatives_symbols import symbol_root
+    return symbol_root(symbol) in _LOT1_COMMODITY_ROOTS
 
 
 async def _preflight_validate_lots(

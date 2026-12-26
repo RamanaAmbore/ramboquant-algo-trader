@@ -1150,11 +1150,8 @@ async def _add_mcx_spot_anchors(
             sym for sym, exch in book_pairs
             if exch == 'MCX' and sym and _re_module.search(r'(CE|PE)$', sym)
         ]
-        mcx_roots = {
-            _re_module.match(r'^([A-Z]+)', sym).group(1)
-            for sym in mcx_opt_syms
-            if _re_module.match(r'^([A-Z]+)', sym)
-        }
+        from backend.api.algo.derivatives_symbols import fut_root as _fut_root, symbol_root as _symbol_root
+        mcx_roots = {r for r in (_symbol_root(sym) for sym in mcx_opt_syms) if r}
         for root in mcx_roots:
             futs = await _laf(root, 'MCX', limit=1)
             if futs:
@@ -1188,13 +1185,11 @@ async def _add_mcx_spot_anchors(
         # instead of aliasing whichever expiry happens to be held —
         # exactly one token per root, deterministically, matching Pass
         # 1's semantics.
-        _re_fut_inner = _re_module.compile(r'^([A-Z]+)\d+[A-Z]+FUT$')
         _pass2_roots: set = set()
         for _sym, _exch in list(book_pairs):
             if _exch == 'MCX':
-                _m = _re_fut_inner.match(str(_sym).upper())
-                if _m:
-                    _root = _m.group(1)
+                _root = _fut_root(str(_sym))
+                if _root:
                     if _root not in mcx_roots:
                         _pass2_roots.add(_root)
         for _root in _pass2_roots:

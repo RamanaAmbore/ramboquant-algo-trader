@@ -45,6 +45,29 @@ def fo_root(symbol: str) -> Optional[str]:
     return (parsed.get("root") or None) if parsed else None
 
 
+def fut_root(symbol: str) -> Optional[str]:
+    """Root of a MONTHLY futures tradingsymbol (``CRUDEOIL26JUNFUT`` ->
+    ``CRUDEOIL``), else None. Options, weeklies (``USDINR26710FUT``) and
+    cash symbols return None. Same grammar as ``_FUT_MONTHLY`` (#81/#93)."""
+    m = _FUT_MONTHLY.match((symbol or "").upper())
+    return m.group(1) if m else None
+
+
+_LEADING_ROOT = re.compile(r"^[A-Z&]+")
+
+
+def symbol_root(symbol: str) -> str:
+    """Root for any symbol: the F&O root when it parses, else the leading
+    alpha('&' allowed) prefix, else ''. Shared by MCX lot exemptions, spot
+    anchors and hedge-proxy lookups so none keep their own regex (#81/#93)."""
+    sym = (symbol or "").upper()
+    root = fo_root(sym)
+    if root:
+        return root
+    m = _LEADING_ROOT.match(sym)
+    return m.group(0) if m else ""
+
+
 def parse_tradingsymbol(symbol: str) -> Optional[dict]:
     """
     Parse a Kite-style F&O tradingsymbol. Returns a dict with:

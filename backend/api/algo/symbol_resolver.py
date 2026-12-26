@@ -54,7 +54,6 @@ thin enough that the overhead is acceptable.
 
 from __future__ import annotations
 
-import re
 from typing import Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -90,10 +89,9 @@ _VIRTUAL_EXCHANGES: frozenset[str] = frozenset({"MCX", "CDS"})
 #     resolve_symbol("USDINR")      → USDINR26JULFUT (not USDINR26710FUT)
 #     resolve_symbol("USDINR_NEXT") → USDINR26AUGFUT
 # and the reverse resolver in ``root_of`` (which also uses this pattern via
-# ``_FUT_RE`` below) can round-trip cleanly.  MCX rows are all monthly so
+# ``fut_root``) can round-trip cleanly.  MCX rows are all monthly so
 # the filter is a no-op there.
-import re as _re
-_MONTHLY_FUT_RE = _re.compile(r"^[A-Z]+\d{2}[A-Z]{3}FUT$")
+from backend.api.algo.derivatives_symbols import fut_root
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -177,7 +175,7 @@ async def _active_future_candidates(items: list, root: str, exchange: str) -> li
             and inst.t == "FUT"
             and (inst.u or "").upper() == target_u
             and inst.x
-            and _MONTHLY_FUT_RE.match((inst.s or "").upper()))
+            and fut_root(inst.s or ""))
     ]
     if exch_upper != "MCX":
         today_iso = _ist_today_iso()
@@ -277,7 +275,7 @@ async def _list_all_futures_fallback(
             and inst.t == "FUT"
             and (inst.u or "").upper() == target_u
             and inst.x
-            and _MONTHLY_FUT_RE.match((inst.s or "").upper()))
+            and fut_root(inst.s or ""))
     ]
     if not candidates:
         return []
@@ -383,14 +381,6 @@ async def resolve_exchange_for_symbol(symbol: str) -> "str | None":
 # Reverse resolver: root_of
 # ---------------------------------------------------------------------------
 
-# Kite tradingsymbol pattern for MCX/CDS futures:
-#   ROOT + YY + MON + "FUT"   e.g. CRUDEOIL26JUNFUT, USDINR25MAYFUT
-_FUT_RE = re.compile(
-    r"^(?P<root>[A-Z]+)\d{2}[A-Z]{3}FUT$",
-    re.IGNORECASE,
-)
-
-
 async def root_of(contract: str, exchange: str) -> str:
     """Reverse resolver: map a real futures tradingsymbol to its virtual root.
 
@@ -414,11 +404,10 @@ async def root_of(contract: str, exchange: str) -> str:
     if exch_upper not in _VIRTUAL_EXCHANGES:
         return contract
 
-    m = _FUT_RE.match(contract.upper())
-    if not m:
+    root = fut_root(contract)
+    if not root:
         return contract
 
-    root = m.group("root")
     futures = await list_active_futures(root, exch_upper, limit=2)
 
     if not futures:
