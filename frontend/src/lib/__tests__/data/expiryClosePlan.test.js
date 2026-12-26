@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  planToBandRows, planBand, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL,
+  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL,
 } from '$lib/data/expiryClosePlan.js';
 
 const leg = (o) => ({
@@ -30,7 +30,8 @@ const PLAN = {
     { exchange: 'NFO', netting: false, close_utc: '2026-12-29T10:00:00Z', cycle: null,
       legs: [
         leg({ id: 'd', symbol: 'NIFTY26DEC25000PE', underlying: 'NIFTY', option_type: 'PE', qty: -50, lots: -1,
-          needs_close: true, reason: 'ITM equity — physical settlement risk', order_status: 'OPEN' }),
+          needs_close: true, reason: 'ITM equity — physical settlement risk', order_status: 'OPEN',
+          leg_key: 'Z1####|NFO|NIFTY26DEC25000PE|NRML' }),
         leg({ id: 'e', symbol: 'NIFTY26DEC24000PE', underlying: 'NIFTY', option_type: 'PE', qty: -50, lots: -1,
           moneyness: 'OTM', reason: 'OTM by ₹500' }),
       ], pairs: [] },
@@ -72,8 +73,10 @@ describe('planToBandRows — characterises the legacy netting output', () => {
 });
 
 describe('planToBandRows — join, tints, ids', () => {
-  it('joins a candidate by masked account and keeps its live fields and real account', () => {
-    const cand = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', qty: -50, ltp: 12.5, avg_cost: 80, source: 'live', kind: 'opt' };
+  const KEY1 = 'Z1####|NFO|NIFTY26DEC25000PE|NRML';
+  const KEY2 = 'Z2####|NFO|NIFTY26DEC25000PE|NRML';
+  it('joins a candidate by leg_key equality, keeps its live fields and REAL account', () => {
+    const cand = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', leg_key: KEY1, qty: -50, ltp: 12.5, avg_cost: 80, source: 'live', kind: 'opt' };
     const out = planToBandRows(PLAN, [cand]);
     const r = out.equity.find(x => x.symbol === 'NIFTY26DEC25000PE');
     expect(r.ltp).toBe(12.5);
@@ -81,12 +84,29 @@ describe('planToBandRows — join, tints, ids', () => {
     expect(r._planUnjoined).toBe(false);
     expect(out.equity.find(x => x.symbol === 'NIFTY26DEC24000PE')._planUnjoined).toBe(true);
   });
-  it('an ambiguous join (two accounts share the masked key) is left unjoined, never guessed', () => {
-    const c1 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', qty: -50, ltp: 1, source: 'live' };
-    const c2 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG1234', qty: -50, ltp: 2, source: 'live' };
-    const r = planToBandRows(PLAN, [c1, c2]).equity.find(x => x.symbol === 'NIFTY26DEC25000PE');
+  it('two accounts holding the same symbol each join their own row (no masked-account guess)', () => {
+    const plan = { exchanges: [{ exchange: 'NFO', legs: [
+      leg({ id: KEY1, leg_key: KEY1, account: 'Z1####', symbol: 'NIFTY26DEC25000PE', option_type: 'PE', qty: -50, lots: -1, needs_close: true }),
+      leg({ id: KEY2, leg_key: KEY2, account: 'Z2####', symbol: 'NIFTY26DEC25000PE', option_type: 'PE', qty: -100, lots: -2, needs_close: true }),
+    ] }] };
+    const c1 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', leg_key: KEY1, qty: -50, ltp: 1, source: 'live' };
+    const c2 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG1234', leg_key: KEY2, qty: -100, ltp: 2, source: 'live' };
+    const rows = planToBandRows(plan, [c2, c1]).equity;
+    expect(rows.map(r => [r.account, r.ltp, r._planUnjoined])).toEqual([['ZG0790', 1, false], ['ZG1234', 2, false]]);
+  });
+  it('a leg whose leg_key matches nothing stays unjoined even if the masked symbol matches', () => {
+    const c = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', leg_key: 'Z9####|NFO|NIFTY26DEC25000PE|NRML', qty: -50, ltp: 9, source: 'live' };
+    const r = planToBandRows(PLAN, [c]).equity.find(x => x.symbol === 'NIFTY26DEC25000PE');
     expect(r._planUnjoined).toBe(true);
     expect(r.ltp).toBeNull();
+  });
+  it('legacy fallback (masked account + symbol, unique) applies only to a leg with no leg_key', () => {
+    const noKey = { exchanges: [{ exchange: 'NFO', legs: [
+      leg({ id: 'q', account: 'ZG####', symbol: 'NIFTY26DEC25000PE', qty: -50, needs_close: true })] }] };
+    const c1 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', qty: -50, ltp: 1, source: 'live' };
+    expect(planToBandRows(noKey, [c1]).equity[0]._planUnjoined).toBe(false);
+    const c2 = { ...c1, account: 'ZG1234', ltp: 2 };
+    expect(planToBandRows(noKey, [c1, c2]).equity[0]._planUnjoined).toBe(true);
   });
   it('never drops a plan leg that has no candidate row', () => {
     const out = planToBandRows(PLAN, []);
@@ -134,5 +154,45 @@ describe('helpers', () => {
     const o = planToBandRows(PLAN, []);
     expect(o.equity.some(r => r._band === 'netted')).toBe(false);
     expect(o.commodity.some(r => r._band === 'netted')).toBe(true);
+  });
+});
+
+describe('as-built plan fields', () => {
+  it('planNotices: degraded / unavailable per exchange, ok is silent, account ids masked', () => {
+    const plan = { exchanges: [
+      { exchange: 'MCX', status: 'ok', note: '', legs: [] },
+      { exchange: 'NFO', status: 'degraded', note: 'frame from ZG0790 substituted', legs: [] },
+      { exchange: 'BFO', status: 'unavailable', note: '', legs: [] },
+    ] };
+    const n = planNotices(plan);
+    expect(n.map(x => [x.exchange, x.status])).toEqual([['NFO', 'degraded'], ['BFO', 'unavailable']]);
+    expect(n[0].text).toContain('ZG####');
+    expect(n[0].text).not.toContain('ZG0790');
+    expect(planNotices(null)).toEqual([]);
+  });
+  it('FUT offsetting leg: netted, residual 0, unjoined row shows the whole position qty and null lots', () => {
+    const plan = { exchanges: [{ exchange: 'MCX', status: 'ok', legs: [
+      leg({ id: 'f', leg_key: 'Z1####|MCX|CRUDEOIL26DECFUT|NRML', symbol: 'CRUDEOIL26DECFUT', option_type: 'FUT',
+        qty: 100, position_qty: 300, lots: null, moneyness: 'UNKNOWN', pair_id: 'p', residual_qty: 0 }),
+    ] }] };
+    const r = planToBandRows(plan, []).commodity[0];
+    expect(r._band).toBe('netted');
+    expect(r._optType).toBe('FUT');
+    expect(r.kind).toBe('fut');
+    expect(r.qty).toBe(300);
+    expect(r.lots).toBeNull();
+    expect(r._positionQty).toBe(300);
+    expect(r._moneyness).toBe('UNKNOWN');
+  });
+  it('UNKNOWN moneyness without reason falls back to the moneyness text; chip labels incl. OPERATOR_CANCELLED', () => {
+    expect(planReason({ moneyness: 'UNKNOWN' }, 'otm', 1)).toBe('UNKNOWN');
+    expect(ORDER_STATUS_LABEL.OPERATOR_CANCELLED).toBe('op-cancelled');
+    expect(ORDER_STATUS_LABEL.UNFILLED).toBe('unfilled');
+  });
+  it('a joined row with unknown plan lots keeps the candidate lots', () => {
+    const plan = { exchanges: [{ exchange: 'NFO', legs: [
+      leg({ id: 'k', leg_key: 'K', symbol: 'S', qty: -50, lots: null, needs_close: true })] }] };
+    const c = { symbol: 'S', account: 'ZG0790', leg_key: 'K', qty: -50, lots: -1, source: 'live' };
+    expect(planToBandRows(plan, [c]).equity[0].lots).toBe(-1);
   });
 });

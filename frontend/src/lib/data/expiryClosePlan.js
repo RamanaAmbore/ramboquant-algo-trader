@@ -22,7 +22,7 @@ export const PLAN_BAND_LABEL = { close: 'to-close', netted: 'netted', otm: 'ok' 
 /** Order-status chip text. null/undefined status = no chip. */
 export const ORDER_STATUS_LABEL = {
   HELD: 'held', OPEN: 'open', FILLED: 'filled', REJECTED: 'rejected',
-  CANCELLED: 'cancelled', OPERATOR_CANCELLED: 'op-cancelled',
+  CANCELLED: 'cancelled', UNFILLED: 'unfilled', OPERATOR_CANCELLED: 'op-cancelled',
 };
 
 /**
@@ -66,37 +66,54 @@ export function planReason(leg, band, shownQty) {
 }
 
 /**
- * Join key candidates: real account or its masked form + symbol.
- * Ambiguous keys (two candidates share the masked account + symbol) are NOT
- * joined — never guess which real account a masked leg belongs to.
+ * Index live candidate rows by `leg_key` (the backend join key, carried on
+ * every positions row). Rows without a leg_key (drafts, holdings, sim rows)
+ * are indexed only by the legacy masked account + symbol key, used solely for
+ * a plan leg that itself has no leg_key.
  * @param {any[]} candidates
  */
 function _indexCandidates(candidates) {
   /** @type {Map<string, any[]>} */
-  const idx = new Map();
+  const byKey = new Map();
+  /** @type {Map<string, any[]>} */
+  const legacy = new Map();
+  const add = (m, k, c) => { const a = m.get(k); if (a) a.push(c); else m.set(k, [c]); };
   for (const c of candidates || []) {
     if (!c || c.source === 'draft') continue;
+    if (c.leg_key) add(byKey, String(c.leg_key), c);
     const sym = String(c.symbol || '').toUpperCase();
     for (const acct of new Set([String(c.account || ''), maskAcct(c.account)])) {
-      const k = `${acct}|${sym}`;
-      const arr = idx.get(k);
-      if (arr) arr.push(c); else idx.set(k, [c]);
+      add(legacy, `${acct}|${sym}`, c);
     }
   }
-  return idx;
+  return { byKey, legacy };
 }
 
-/** @param {Map<string, any[]>} idx @param {any} leg */
+/**
+ * Join a plan leg to its candidate row by `leg_key` equality. One leg_key can
+ * map to several display pieces (closed/reopened or lot split): the first
+ * open piece wins. Legacy fallback (masked account + symbol, unique only)
+ * applies ONLY to a leg that carries no leg_key.
+ * @param {{byKey: Map<string, any[]>, legacy: Map<string, any[]>}} idx
+ * @param {any} leg
+ */
 function _join(idx, leg) {
-  const hit = idx.get(`${leg.account}|${String(leg.symbol || '').toUpperCase()}`);
+  if (leg.leg_key) {
+    const hit = idx.byKey.get(String(leg.leg_key));
+    if (!hit || !hit.length) return null;
+    return hit.find(c => Number(c.qty) !== 0) || hit[0];
+  }
+  const hit = idx.legacy.get(`${leg.account}|${String(leg.symbol || '').toUpperCase()}`);
   return hit && hit.length === 1 ? hit[0] : null;
 }
 
-/** Contract size of a plan leg (contracts per lot), 1 when unknown. */
-function _lotSize(leg) {
+/** Contract size of a plan leg (contracts per lot); null when lots is unknown. */
+function _lotSize(leg, base) {
   const lots = Math.abs(Number(leg.lots) || 0);
   const q = Math.abs(Number(leg.qty) || 0);
-  return lots > 0 && q > 0 ? q / lots : 1;
+  if (lots > 0 && q > 0) return q / lots;
+  const ls = Number(base?.lot_size) || 0;
+  return ls > 0 ? ls : null;
 }
 
 /**
@@ -115,6 +132,8 @@ function _legRows(leg, base, seg) {
     _depthPct: leg.depth_pct,
     _orderStatus: leg.order_status || null,
     _optType: leg.option_type,
+    _legKey: leg.leg_key || null,
+    _positionQty: leg.position_qty ?? null,
     _strike: leg.strike,
     _underlying: leg.underlying,
     _expiry: leg.expiry,
@@ -122,14 +141,15 @@ function _legRows(leg, base, seg) {
   };
   delete common.__joined;
   const out = [];
-  const lotSize = _lotSize(leg);
+  const lotSize = _lotSize(leg, base);
   const piece = (band, shown, extra) => out.push({
     ...common,
     _band: band,
     _reason: planReason(leg, band, shown),
     _residualQty: shown,
-    ...(shown !== qty || common._planUnjoined
-      ? { lots: Math.round(Math.abs(shown) / lotSize) * (shown < 0 ? -1 : 1) } : {}),
+    ...(lotSize && (shown !== qty || common._planUnjoined)
+      ? { lots: Math.round(Math.abs(shown) / lotSize) * (shown < 0 ? -1 : 1) }
+      : (!lotSize && common._planUnjoined ? { lots: null } : {})),
     ...extra,
   });
   if (leg.pair_id) {
@@ -182,7 +202,8 @@ export function planToBandRows(plan, candidates) {
       const cand = _join(idx, leg);
       const base = cand
         ? { ...cand, __joined: true }
-        : { symbol: leg.symbol, account: leg.account, qty: leg.qty, kind: 'opt',
+        : { symbol: leg.symbol, account: leg.account, qty: leg.position_qty ?? leg.qty,
+          kind: leg.option_type === 'FUT' ? 'fut' : 'opt', leg_key: leg.leg_key || null,
             exchange: ex.exchange, source: 'live', avg_cost: null, ltp: null };
       for (const r of _legRows(leg, base, seg)) {
         if (leg.pair_id) {
@@ -206,6 +227,26 @@ export function planToBandRows(plan, candidates) {
     target.push(...rows);
   }
   return result;
+}
+
+/**
+ * Per-exchange notices for a plan that is not fully known: `degraded` (a
+ * position frame was a substitute) or `unavailable` (the scan failed, the
+ * plan is NOT known, so an empty grid must not read as "nothing to close").
+ * @param {{exchanges?: any[]}|null|undefined} plan
+ * @returns {{exchange: string, status: 'degraded'|'unavailable', text: string}[]}
+ */
+export function planNotices(plan) {
+  const out = [];
+  for (const ex of plan?.exchanges || []) {
+    if (ex.status !== 'degraded' && ex.status !== 'unavailable') continue;
+    const head = ex.status === 'unavailable'
+      ? `${ex.exchange}: close plan unavailable`
+      : `${ex.exchange}: close plan degraded`;
+    out.push({ exchange: ex.exchange, status: ex.status,
+      text: ex.note ? `${head} - ${maskAccountIdsInText(String(ex.note))}` : head });
+  }
+  return out;
 }
 
 /** Count of rows that still need a manual close (dropdown label). */

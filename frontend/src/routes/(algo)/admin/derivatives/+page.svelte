@@ -98,7 +98,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { planToBandRows } from '$lib/data/expiryClosePlan.js';
+  import { planToBandRows, planNotices } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
@@ -855,6 +855,7 @@
     } catch (_) { /* plan endpoint unavailable: keep the last plan (or none) */ }
   }
   const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions));
+  const expiryPlanNotices = $derived(planNotices(_closePlan));
   // expiryCloseTotal counts only the 'close' band rows — those
   // are the ones that need operator action before expiry.
   const expiryCloseTotal = $derived(
@@ -6703,6 +6704,11 @@
               <span class="num"></span><!-- ev -->
             </div>
           {/if}
+          {#if legsTab === 'expiry' && expiryPlanNotices.length}
+            {#each expiryPlanNotices as n (n.exchange)}
+              <div class="cand-plan-notice cand-plan-notice-{n.status}" role="status" data-plan-status={n.status}>{n.text}</div>
+            {/each}
+          {/if}
           {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairId ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
             <CandidateLegRow
               {c}
@@ -7822,6 +7828,12 @@
      `position: sticky; left: 0` then keeps it pinned to the visible
      left edge even on the rare narrow viewport where the header row
      ITSELF still forces horizontal scroll while empty. */
+  .cand-plan-notice {
+    grid-column: 1 / -1; position: sticky; left: 0; width: var(--cand-vw, 100%);
+    box-sizing: border-box; padding: 0.3rem 0.7rem; font-size: var(--fs-sm);
+    color: var(--algo-amber); background: color-mix(in srgb, var(--algo-amber) 10%, transparent);
+  }
+  .cand-plan-notice-unavailable { color: var(--algo-red); background: color-mix(in srgb, var(--algo-red) 10%, transparent); }
   .cand-empty {
     grid-column: 1 / -1;
     padding: 0.85rem 0.7rem;

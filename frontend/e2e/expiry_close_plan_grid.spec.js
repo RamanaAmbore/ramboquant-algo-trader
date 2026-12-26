@@ -15,10 +15,13 @@ import { mockMarketStatus } from './fixtures/marketStatus.js';
 test.setTimeout(60_000);
 
 const ACCOUNT = 'ZG0790';
+const ACCOUNT2 = 'ZG1234';
+const KEY1 = `Z1####|NFO|NIFTY26DEC25000PE|NRML`;
+const KEY2 = `Z2####|NFO|NIFTY26DEC25000PE|NRML`;
 const NFO_SYM = 'NIFTY26DEC25000PE';
 
 const leg = (o) => ({
-  id: 'L', account: 'ZG####', symbol: 'X', underlying: 'CRUDEOIL', option_type: 'CE', strike: 1,
+  id: 'L', account: 'Z1####', symbol: 'X', underlying: 'CRUDEOIL', option_type: 'CE', strike: 1,
   expiry: '2026-12-28', qty: 0, lots: 0, moneyness: 'ITM', depth_pct: 1, pair_id: null,
   residual_qty: 0, needs_close: false, reason: '', order_status: null, ...o,
 });
@@ -26,7 +29,7 @@ const leg = (o) => ({
 const PLAN = {
   generated_at: '2026-12-26T10:00:00Z',
   exchanges: [
-    { exchange: 'MCX', netting: true, close_utc: '2026-12-28T18:00:00Z', cycle: 1, pairs: [
+    { exchange: 'MCX', status: 'ok', note: '', netting: true, close_utc: '2026-12-28T18:00:00Z', cycle: 1, pairs: [
       { pair_id: 'pair-a', legs: ['m1', 'm2'], kind: 'opt_opt' }],
       legs: [
         leg({ id: 'm1', symbol: 'CRUDEOIL26DEC5800CE', qty: -300, lots: -3, pair_id: 'pair-a', residual_qty: -100,
@@ -36,24 +39,28 @@ const PLAN = {
         leg({ id: 'm3', symbol: 'CRUDEOIL26DEC6500PE', option_type: 'PE', qty: -100, lots: -1, moneyness: 'OTM',
           reason: 'OTM by 400' }),
       ] },
-    { exchange: 'NFO', netting: false, close_utc: '2026-12-29T10:00:00Z', cycle: null, pairs: [],
+    { exchange: 'NFO', status: 'ok', note: '', netting: false, close_utc: '2026-12-29T10:00:00Z', cycle: null, pairs: [],
       legs: [
-        leg({ id: 'n1', symbol: NFO_SYM, underlying: 'NIFTY', option_type: 'PE', qty: -50, lots: -1,
-          needs_close: true, reason: 'ITM - physical settlement risk', order_status: 'OPEN' }),
+        leg({ id: KEY1, leg_key: KEY1, account: 'Z1####', symbol: NFO_SYM, underlying: 'NIFTY', option_type: 'PE',
+          qty: -50, lots: -1, needs_close: true, reason: 'ITM - physical settlement risk', order_status: 'OPEN' }),
+        leg({ id: KEY2, leg_key: KEY2, account: 'Z2####', symbol: NFO_SYM, underlying: 'NIFTY', option_type: 'PE',
+          qty: -100, lots: -2, needs_close: true, reason: 'ITM - physical settlement risk',
+          order_status: 'OPERATOR_CANCELLED' }),
         leg({ id: 'n2', symbol: 'NIFTY26DEC25500PE', underlying: 'NIFTY', option_type: 'PE', qty: 50, lots: 1,
           moneyness: 'ITM+buffer', needs_close: true, reason: 'ITM+buffer - close before expiry' }),
         leg({ id: 'n3', symbol: 'NIFTY26DEC24000PE', underlying: 'NIFTY', option_type: 'PE', qty: -50, lots: -1,
           moneyness: 'NTM', reason: 'NTM - no close needed' }),
       ] },
+    { exchange: 'BFO', status: 'unavailable', note: 'position scan failed', close_utc: null, pairs: [], legs: [] },
   ],
 };
 
-function _row() {
+function _row(account = ACCOUNT, key = KEY1, qty = -50, ltp = 210.0) {
   return {
-    tradingsymbol: NFO_SYM, symbol: NFO_SYM, exchange: 'NFO', quantity: -50, opening_quantity: -50,
-    overnight_quantity: -50, day_buy_quantity: 0, day_sell_quantity: 0, day_sell_value: 0,
-    average_price: 200.0, last_price: 210.0, close_price: 195.0, pnl: -500.0, day_change_val: -50.0,
-    unrealised_pnl: -500.0, realised_pnl: 0, account: ACCOUNT, source: 'live',
+    tradingsymbol: NFO_SYM, symbol: NFO_SYM, exchange: 'NFO', quantity: qty, opening_quantity: qty,
+    overnight_quantity: qty, day_buy_quantity: 0, day_sell_quantity: 0, day_sell_value: 0,
+    average_price: 200.0, last_price: ltp, close_price: 195.0, pnl: -500.0, day_change_val: -50.0,
+    unrealised_pnl: -500.0, realised_pnl: 0, account, source: 'live', leg_key: key,
   };
 }
 
@@ -61,7 +68,7 @@ async function _mock(page, counters) {
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/expiry/close-plan**', (r) => { counters.plan++; r.fulfill(json(PLAN)); });
   await page.route('**/api/positions**', (r) => r.fulfill(json({
-    rows: [_row()], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null })));
+    rows: [_row(), _row(ACCOUNT2, KEY2, -100, 215.0)], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null })));
   await page.route('**/api/instruments**', (r) => r.fulfill(json({
     cycle_date: '2026-12-26', count: 1,
     items: [{ s: NFO_SYM, e: 'NFO', t: 'PE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-12-29', k: 25000 }] })));
@@ -90,8 +97,8 @@ test.describe('Expiry-close grid renders the backend plan', () => {
     await _openExpClose(page);
 
     const rows = page.locator('.cand-grid .cand-row:not(.cand-row-total)');
-    // 4 commodity rows (split leg = netted piece + close piece) + 3 equity rows.
-    await expect(page.locator('.cand-row[data-expiry-reason]')).toHaveCount(7, { timeout: 10_000 });
+    // 4 commodity rows (split leg = netted piece + close piece) + 4 equity rows (two accounts share NFO_SYM).
+    await expect(page.locator('.cand-row[data-expiry-reason]')).toHaveCount(8, { timeout: 10_000 });
 
     // MCX: both netted legs share one pair tint, the residual piece is a close row.
     const mcxNetted = page.locator('.cand-row.expiry-band-netted[data-pair-tint]');
@@ -105,9 +112,18 @@ test.describe('Expiry-close grid renders the backend plan', () => {
     await expect(resid).toHaveAttribute('data-expiry-reason', /residual qty -100/);
 
     // NFO: no netted rows at all; ITM and ITM+buffer both need a close; NTM does not.
-    const nfoItm = page.locator('.cand-row.expiry-band-close').and(page.locator(`[data-symbol="${NFO_SYM}"]`));
+    const both = page.locator('.cand-row.expiry-band-close').and(page.locator(`[data-symbol="${NFO_SYM}"]`));
+    await expect(both).toHaveCount(2);
+    // Two accounts, same symbol: each plan leg joins ITS OWN position row by leg_key
+    // (masked Z1/Z2 vs real ZG ids can never join on account); a joined row shows the REAL account.
+    const nfoItm = both.filter({ hasText: ACCOUNT });
+    const nfoItm2 = both.filter({ hasText: ACCOUNT2 });
     await expect(nfoItm).toHaveCount(1);
+    await expect(nfoItm2).toHaveCount(1);
     await expect(nfoItm.locator('.expiry-ord-open')).toHaveText('open');
+    await expect(nfoItm2.locator('.expiry-ord-operator_cancelled')).toHaveText('op-cancelled');
+    // A non-ok exchange renders a notice, not a silent empty grid.
+    await expect(page.locator('.cand-plan-notice[data-plan-status="unavailable"]')).toContainText('BFO');
     const buf = page.locator('.cand-row.expiry-band-close').and(page.locator('[data-symbol=NIFTY26DEC25500PE]'));
     await expect(buf).toHaveAttribute('data-moneyness', 'ITM+buffer');
     await expect(buf).toHaveAttribute('data-expiry-reason', /ITM\+buffer/);
@@ -117,7 +133,7 @@ test.describe('Expiry-close grid renders the backend plan', () => {
 
     // An unjoined plan leg (no position row) still renders; the joined one keeps its live LTP.
     await expect(page.locator('.cand-row').and(page.locator('[data-symbol=CRUDEOIL26DEC6500PE]'))).toHaveCount(1);
-    await expect(nfoItm).toContainText('210.00');
+    await expect(nfoItm).toContainText('215.00');
 
     // Stale: no browser-classifier wording, no horizontal page overflow, one plan fetch on load.
     await expect(page.locator('.cand-grid')).not.toContainText('Spot unavailable');

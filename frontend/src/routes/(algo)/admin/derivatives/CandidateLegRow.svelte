@@ -31,6 +31,7 @@
   //   onOpenChartTicket(c)  — fired for non-actionable rows (opens Chart tab)
   //   onContextMenu(c, ev)  — parent sets _ctxMenu from right-click / long-press
 
+  import { ORDER_STATUS_LABEL } from '$lib/data/expiryClosePlan.js';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { withEstMark, estTip, resolveEstimated } from '$lib/data/priceEstimate.js';
   import { formatSymbol }           from '$lib/data/decomposeSymbol';
@@ -616,7 +617,7 @@
       <InfoHint popup hideButton id={`expiry-id-info-${c.key ?? c.symbol ?? ''}`}
         anchor={_closeIdInfoAnchor} bind:open={_closeIdInfoOpen}
         panel title={c._closeId ?? c._pairId ?? ''} text={_closeIdInfoText} />
-      {#if c._orderStatus}<span class="expiry-ord expiry-ord-{c._orderStatus.toLowerCase()}" data-order-status={c._orderStatus} title="Close order {c._orderStatus}">{c._orderStatus.toLowerCase().replace('_', '-')}</span>{/if}
+      {#if c._orderStatus}<span class="expiry-ord expiry-ord-{c._orderStatus.toLowerCase()}" data-order-status={c._orderStatus} title="Close order {c._orderStatus}">{ORDER_STATUS_LABEL[c._orderStatus] ?? c._orderStatus.toLowerCase().replace('_', '-')}</span>{/if}
     {/if}
   </span>
   <!-- Account — relocated here (2026-11-28, operator: "add account column
@@ -1617,6 +1618,7 @@
   .expiry-ord { margin-left: 0.25rem; padding: 0.05rem 0.3rem; font-size: var(--fs-xs); border: 1px solid var(--slate-30); color: var(--algo-dim); }
   .expiry-ord-filled { color: var(--algo-green); }
   .expiry-ord-rejected, .expiry-ord-cancelled, .expiry-ord-operator_cancelled { color: var(--algo-red); }
+  .expiry-ord-unfilled { color: var(--algo-amber); }
   .expiry-ord-open, .expiry-ord-held { color: var(--algo-amber); }
   .cand-chg-sep {
     box-shadow: inset -1px 0 0 0 var(--slate-40);
