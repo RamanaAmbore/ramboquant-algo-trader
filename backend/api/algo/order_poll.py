@@ -47,6 +47,7 @@ since `background.py` (no HTTP/route context) needs to import it too.
 """
 
 from __future__ import annotations
+from backend.shared.exchanges import exch_or_default
 
 from backend.shared.helpers.utils import resolved_deploy_branch
 import asyncio
@@ -153,7 +154,7 @@ async def reconcile_row_and_followup(
         fire_alert=fire_alert,
         static_account=str(getattr(row, "account", "") or ""),
         static_symbol=str(getattr(row, "symbol", "") or ""),
-        static_exchange=str(getattr(row, "exchange", "") or "NFO"),
+        static_exchange=exch_or_default(getattr(row, "exchange", "")),
         static_agent_id=getattr(row, "agent_id", None),
     )
     return truth

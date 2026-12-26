@@ -9,6 +9,7 @@ returned depth when present, otherwise from `last_price` ± half of
 """
 
 from __future__ import annotations
+from backend.shared.exchanges import exch_or_default
 
 from backend.api.algo.quote.base import QuoteSource
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -36,7 +37,7 @@ class LiveQuoteSource(QuoteSource):
         for o in orders:
             acct = str(o.get("account") or "")
             sym  = str(o.get("symbol")  or "")
-            exch = str(o.get("exchange") or "NFO")
+            exch = exch_or_default(o.get("exchange"))
             if not (acct and sym):
                 continue
             by_account.setdefault(acct, set()).add(f"{exch}:{sym}")
@@ -58,7 +59,7 @@ class LiveQuoteSource(QuoteSource):
 
         account  = str(order.get("account") or "")
         symbol   = str(order.get("symbol") or "")
-        exchange = str(order.get("exchange") or "NFO")
+        exchange = exch_or_default(order.get("exchange"))
         if not (account and symbol):
             return None, None
 

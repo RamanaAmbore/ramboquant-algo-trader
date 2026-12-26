@@ -288,3 +288,13 @@ def token_lookup_order(exchange: "str | None") -> list[str]:
     exchange first, then every other `SPARKLINE_EXCHANGES` entry in order."""
     first = (exchange or "").upper().strip()
     return ([first] if first else []) + [e for e in SPARKLINE_EXCHANGES if e != first]
+
+
+#: Exchange assumed for an F&O row whose payload carries none (#82). One name
+#: so the many ``str(x or "NFO")`` defaults agree and can be retuned together.
+DEFAULT_FO_EXCHANGE = "NFO"
+
+
+def exch_or_default(value) -> str:
+    """``str(value or DEFAULT_FO_EXCHANGE)``: the exchange, or the F&O default."""
+    return str(value or DEFAULT_FO_EXCHANGE)

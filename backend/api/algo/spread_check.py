@@ -31,6 +31,7 @@ Public API:
 """
 
 from __future__ import annotations
+from backend.shared.exchanges import exch_or_default
 
 import asyncio
 from dataclasses import dataclass, asdict
@@ -198,7 +199,7 @@ async def check_spreads(
     results: list[SpreadCheckResult] = []
     for leg, key in zip(legs, keys):
         sym   = str(leg.get("tradingsymbol") or "")
-        exch  = str(leg.get("exchange") or "NFO")
+        exch  = exch_or_default(leg.get("exchange"))
         role  = leg.get("role")
         if fetch_err is not None:
             results.append(SpreadCheckResult(

@@ -18,6 +18,7 @@ of orders.py here while orders.py imports from this module.
 """
 
 from __future__ import annotations
+from backend.shared.exchanges import exch_or_default
 
 from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.env_flags import conn_service_enabled
@@ -623,7 +624,7 @@ def _pb_entry_baseline_spec(_r, source: str) -> dict:
         "algo_order_id": int(_r.id),
         "account": str(_r.account or ""),
         "symbol": str(_r.symbol or ""),
-        "exchange": str(_r.exchange or "NFO"),
+        "exchange": exch_or_default(_r.exchange),
         "side": str(_r.transaction_type or "BUY"),
         "quantity": int(_r.filled_quantity or _r.quantity or 0),
         "fill_price": float(_r.fill_price) if _r.fill_price else 0.0,
@@ -715,7 +716,7 @@ def _pb_dispatch_take_profit_arm(_r) -> None:
         parent_row_id=_r.id,
         parent_account=str(_r.account or ""),
         parent_symbol=str(_r.symbol or ""),
-        parent_exchange=str(_r.exchange or "NFO"),
+        parent_exchange=exch_or_default(_r.exchange),
         parent_side=str(_r.transaction_type or "BUY"),
         fill_price=float(_r.fill_price),
         target_pct=float(_r.target_pct or 0.0),

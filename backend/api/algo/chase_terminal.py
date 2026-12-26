@@ -6,6 +6,7 @@ resolved through the chase module (`_c`) at call time so tests that patch
 `backend.api.algo.chase.<name>` keep working. Re-exported from chase.py.
 """
 
+from backend.shared.exchanges import exch_or_default
 import backend.api.algo.chase as _c
 
 
@@ -133,7 +134,7 @@ def _chase_snapshot_algo_row(row, broker_order_id: str) -> dict:
         "parent_order_id":   row.parent_order_id,
         "account":           str(row.account or ""),
         "symbol":            str(row.symbol or broker_order_id),
-        "exchange":          str(row.exchange or "NFO"),
+        "exchange":          exch_or_default(row.exchange),
         "transaction_type":  str(row.transaction_type or ""),
         "product":           str(row.product or "NRML"),
         "mode":              str(row.mode or "live"),

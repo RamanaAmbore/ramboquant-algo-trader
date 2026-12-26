@@ -6,6 +6,7 @@ every name. Route handlers, patched names and stateful pieces stay in orders.
 This module never imports from orders.
 """
 
+from backend.shared.exchanges import exch_or_default
 from backend.api.routes.orders_helpers import _EXCHANGES
 from backend.api.routes.orders_helpers import _TXN_TYPES
 from backend.shared.exchanges import is_commodity_exchange
@@ -163,7 +164,7 @@ def _rco_parse_groww_postback_body(body: dict) -> "tuple[str, str, str, str, obj
 def _rco_parse_preflight_identity(body: dict) -> tuple:
     """Extract account / exchange / symbol / qty / order classification fields."""
     account       = str(body.get("account") or "").strip()
-    exchange      = str(body.get("exchange") or "NFO").strip().upper()
+    exchange      = exch_or_default(body.get("exchange")).strip().upper()
     tradingsymbol = str(body.get("tradingsymbol") or "").strip().upper()
     quantity      = int(body.get("quantity") or 0)
     order_type    = str(body.get("order_type") or "LIMIT").strip().upper()

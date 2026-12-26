@@ -5,6 +5,7 @@ Moved verbatim from actions_live.py (no behaviour change); actions_live re-expor
 every name. This module never imports from actions_live.
 """
 
+from backend.shared.exchanges import exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger("backend.api.algo.actions_live")
@@ -94,7 +95,7 @@ def _al_parse_failure_row(
     """
     acct     = str(p.get("account", ""))
     symbol   = str(p.get("tradingsymbol", ""))
-    exchange = str(p.get("exchange") or "NFO")
+    exchange = exch_or_default(p.get("exchange"))
     qty_raw  = int(p.get("quantity") or 0)
     qty      = abs(qty_raw)
     side     = "SELL" if qty_raw > 0 else "BUY"
