@@ -2,8 +2,6 @@
 import sys
 from pathlib import Path
 
-import pytest
-
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "hygiene"))
 from hyglib import stagelib  # noqa: E402
@@ -11,7 +9,6 @@ from hyglib import stagelib  # noqa: E402
 RUFF = stagelib.scan.PYBIN / "ruff"
 
 
-@pytest.mark.skipif(not RUFF.exists(), reason="ruff not installed")
 def test_reexported_name_is_marked_not_deleted(tmp_path):
     api = tmp_path / "backend" / "api"
     api.mkdir(parents=True)
