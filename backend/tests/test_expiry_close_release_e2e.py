@@ -159,20 +159,20 @@ class TestRealConditionTokenEvaluatesTrue:
             _metric_is_expiry_preclose_close_window, CLOSE_LEAD_MINUTES,
         )
 
-        assert CLOSE_LEAD_MINUTES == 60
+        assert CLOSE_LEAD_MINUTES == 70
 
         symbol = "CRUDEOIL26NOV5500CE"
         ctx = MagicMock()
         ctx.segment_flags = {
             "mcx_open": True,
-            "minutes_until_mcx_close": 45,  # inside the 60-min window
+            "minutes_until_mcx_close": 45,  # inside the 70-min window
             "nse_open": False,
         }
         ctx.position_rows = [{"tradingsymbol": symbol, "exchange": "MCX", "quantity": 1}]
         ctx.now = self._ctx_now_matching_symbol_expiry(symbol)
 
         result = _metric_is_expiry_preclose_close_window(ctx, None)
-        assert result == 1.0, "the real condition token must fire within its own 60-min window"
+        assert result == 1.0, "the real condition token must fire within its own 70-min window"
 
     def test_close_window_token_does_not_fire_outside_the_window(self):
         from backend.api.algo.grammar_tokens.metric_is_expiry_preclose_close_window import (

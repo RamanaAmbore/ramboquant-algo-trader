@@ -675,7 +675,7 @@ _EXPIRY_RISK_AGENTS = [
         "slug": "expiry-nfo-risk-alert",
         "name": "NFO expiry risk — ITM options or open futures",
         "long_name": "when:positions.expiring_today.nfo.pnl>=-inf AND NOT(nse_preclose_window)   alert:high/tg+email+ntfy(high)+log   do:notify-only",
-        "description": "Fires on expiry day when any NFO position is ITM (option) or is an open future — both require active management before the exchange settles the contract. Suppressed during NSE's own 65-min pre-close window (retimed 2026-11-22, was 30), where expiry-day-nse-preclose-alert already reports the same thing (split exchange-pure from expiry-day-preclose-alert, 2026-11-26). Exchange-pure: never fires on an MCX-only match — see `expiry-mcx-risk-alert` for that (split 2026-11-26, was briefly merged into this one row 2026-11-19 to 2026-11-26).",
+        "description": "Fires on expiry day when any NFO position is ITM (option) or is an open future — both require active management before the exchange settles the contract. Suppressed during NSE's own pre-close alert window (expiry.preclose_alert_before_close_min, default 75 minutes before the close), where expiry-day-nse-preclose-alert already reports the same thing (split exchange-pure from expiry-day-preclose-alert, 2026-11-26). Exchange-pure: never fires on an MCX-only match — see `expiry-mcx-risk-alert` for that (split 2026-11-26, was briefly merged into this one row 2026-11-19 to 2026-11-26).",
         "topic": "expiry_warning_nfo",
         "conditions": {"all": [
             # 2026-11-24 fix (audit finding #14): the NFO leaf used to
@@ -690,24 +690,24 @@ _EXPIRY_RISK_AGENTS = [
             # `pnl >= -999999999` pattern: the scope's own
             # classification fully decides membership.
             {"op": ">=", "scope": "positions.expiring_today.nfo", "metric": "pnl", "value": -999999999},
-            {"not": {"all": [
-                {"op": "==", "scope": "funds.total", "metric": "is_nse_expiry_today",        "value": 1.0},
-                {"op": "<=", "scope": "funds.total", "metric": "minutes_until_nse_close",     "value": 65},
-            ]}},
+            # Follows the pre-close alert window setting (default T-75): the
+            # same token the pre-close alert agent fires on, never a literal.
+            {"not": {"op": "==", "scope": "funds.total",
+                     "metric": "is_nse_expiry_preclose_alert_window", "value": 1.0}},
         ]},
     },
     {
         "slug": "expiry-mcx-risk-alert",
         "name": "MCX expiry risk — unhedged options",
         "long_name": "when:positions.expiring_today.mcx_unhedged.pnl>=-inf AND NOT(mcx_preclose_window)   alert:high/tg+email+ntfy(high)+log   do:notify-only",
-        "description": "Fires on expiry day when any MCX option position is unhedged after the real engine's 4-rule netting (or UNKNOWN-moneyness) — this additionally risks an unfavourable broker auto-settlement. A lone expiring MCX future with no option leg is never itself flagged (futures are netting partners only, never a needs_close candidate in their own right). Suppressed during MCX's own 65-min pre-close window (retimed 2026-11-22, was 30), where expiry-day-mcx-preclose-alert already reports the same thing (split exchange-pure from expiry-day-preclose-alert, 2026-11-26). Exchange-pure: never fires on an NFO-only match — see `expiry-nfo-risk-alert` for that (split 2026-11-26, was briefly merged into that one row 2026-11-19 to 2026-11-26).",
+        "description": "Fires on expiry day when any MCX option position is unhedged after the real engine's 4-rule netting (or UNKNOWN-moneyness) — this additionally risks an unfavourable broker auto-settlement. A lone expiring MCX future with no option leg is never itself flagged (futures are netting partners only, never a needs_close candidate in their own right). Suppressed during MCX's own pre-close alert window (expiry.preclose_alert_before_close_min, default 75 minutes before the close), where expiry-day-mcx-preclose-alert already reports the same thing (split exchange-pure from expiry-day-preclose-alert, 2026-11-26). Exchange-pure: never fires on an NFO-only match — see `expiry-nfo-risk-alert` for that (split 2026-11-26, was briefly merged into that one row 2026-11-19 to 2026-11-26).",
         "topic": "expiry_warning_mcx",
         "conditions": {"all": [
             {"op": ">=", "scope": "positions.expiring_today.mcx_unhedged", "metric": "pnl", "value": -999999999},
-            {"not": {"all": [
-                {"op": "==", "scope": "funds.total", "metric": "is_mcx_expiry_today",        "value": 1.0},
-                {"op": "<=", "scope": "funds.total", "metric": "minutes_until_mcx_close",     "value": 65},
-            ]}},
+            # Follows the pre-close alert window setting (default T-75): the
+            # same token the pre-close alert agent fires on, never a literal.
+            {"not": {"op": "==", "scope": "funds.total",
+                     "metric": "is_mcx_expiry_preclose_alert_window", "value": 1.0}},
         ]},
     },
 ]
@@ -816,10 +816,10 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
     {
         "slug": "expiry-day-mcx-preclose-alert",
         "name": "MCX expiry pre-close",
-        "long_name": "when:is_mcx_expiry_preclose_alert_window==1   schedule:always/cooldown:30   alert:high/tg+email+ntfy(high)+log   do:notify-only",
+        "long_name": "when:is_mcx_expiry_preclose_alert_window==1   schedule:always/cooldown:45   alert:high/tg+email+ntfy(high)+log   do:notify-only",
         "description": (
-            "Fires starting 65 minutes before MCX's own close, then "
-            "re-fires every 30 minutes while still in that window, when "
+            "Fires 75 minutes before MCX's own close (cycle 1 alert) and "
+            "again 45 minutes later, at T-30 (cycle 2 alert), when "
             "a held MCX F&O position expires exactly today. Lists the "
             "affected underlying roots and which positions are genuinely "
             "unnetted after the real 4-rule netting pass and need closing "
@@ -831,7 +831,9 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
             "2026-10-29 to 2026-11-26)."
         ),
         "schedule": "always",
-        "cooldown_minutes": 30,
+        # 45 = alert lead (75) minus the cycle 2 alert (T-30): exactly two
+        # alerts, T-75 and T-30; the next would fall after the close.
+        "cooldown_minutes": 45,
         "tier": "high",
         "topic": "expiry_warning_mcx_preclose",
         "status": "active",
@@ -848,10 +850,10 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
     {
         "slug": "expiry-day-nse-preclose-alert",
         "name": "NSE expiry pre-close",
-        "long_name": "when:is_nse_expiry_preclose_alert_window==1   schedule:always/cooldown:30   alert:high/tg+email+ntfy(high)+log   do:notify-only",
+        "long_name": "when:is_nse_expiry_preclose_alert_window==1   schedule:always/cooldown:45   alert:high/tg+email+ntfy(high)+log   do:notify-only",
         "description": (
-            "Fires starting 65 minutes before NSE's own close, then "
-            "re-fires every 30 minutes while still in that window, when "
+            "Fires 75 minutes before NSE's own close (cycle 1 alert) and "
+            "again 45 minutes later, at T-30 (cycle 2 alert), when "
             "a held NSE/NFO F&O position expires exactly today. Lists "
             "the affected underlying roots and which positions are "
             "ITM/NTM (no netting exception) and need closing — via "
@@ -863,7 +865,9 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
             "2026-10-29 to 2026-11-26)."
         ),
         "schedule": "always",
-        "cooldown_minutes": 30,
+        # 45 = alert lead (75) minus the cycle 2 alert (T-30): exactly two
+        # alerts, T-75 and T-30; the next would fall after the close.
+        "cooldown_minutes": 45,
         "tier": "high",
         "topic": "expiry_warning_nse_preclose",
         "status": "active",
@@ -882,8 +886,8 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
         "name": "MCX expiry unnetted auto-close",
         "long_name": "when:is_mcx_expiry_preclose_close_window==1   schedule:always/cooldown:15   alert:critical/tg+email+ntfy(high)+log   do:expiry-auto-close",
         "description": (
-            "Fires starting 60 minutes before MCX's own close (5 min "
-            "after the sibling alert's 65-min window), then re-scans and "
+            "Fires starting 70 minutes before MCX's own close (5 min "
+            "after the sibling alert's 75-min window), then re-scans and "
             "re-fires every 15 minutes while still in that window (lowered "
             "from 30, R2 audit fix 2026-11-29 — a leg whose first HIGH-"
             "tier chase attempt fails otherwise got essentially no "
@@ -951,8 +955,8 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
         "name": "NSE expiry ITM auto-close",
         "long_name": "when:is_nse_expiry_preclose_close_window==1   schedule:always/cooldown:15   alert:critical/tg+email+ntfy(high)+log   do:expiry-auto-close",
         "description": (
-            "Fires starting 60 minutes before NSE's own close (5 min "
-            "after the sibling alert's 65-min window), then re-scans and "
+            "Fires starting 70 minutes before NSE's own close (5 min "
+            "after the sibling alert's 75-min window), then re-scans and "
             "re-fires every 15 minutes while still in that window (lowered "
             "from 30, R2 audit fix 2026-11-29 — a leg whose first HIGH-"
             "tier chase attempt fails otherwise got essentially no "

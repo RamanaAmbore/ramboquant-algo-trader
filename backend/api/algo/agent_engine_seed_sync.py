@@ -591,6 +591,7 @@ def _ae_sync_existing_builtin(existing, agent_def: dict) -> None:
     _ae_sync_expiry_risk_alert_cooldown(existing, agent_def)
     _ae_sync_divergence_cooldown(existing, agent_def)
     _ae_sync_expiry_auto_close_cooldown(existing, agent_def)
+    _ae_sync_expiry_30_10_schedule(existing, agent_def)
     _ae_sync_expiry_morning_preview_topic(existing, agent_def)
     # NOTE: `_ae_sync_expiry_awareness_cooldown()` (the 2026-11-22
     # 180->30 cooldown migration for the OLD combined `expiry-day-
@@ -691,6 +692,49 @@ def _ae_sync_expiry_auto_close_cooldown(existing, agent_def: dict) -> None:
             and existing.cooldown_minutes == 30):
         existing.cooldown_minutes = agent_def.get(
             "cooldown_minutes", existing.cooldown_minutes)
+
+
+def _expiry_risk_literal_65_cond(scope: str, exch: str) -> dict:
+    """The exact stock condition the expiry risk alerts carried before the
+    30 / 10 minute hold schedule: suppression by a literal 65 minutes."""
+    return {"all": [
+        {"op": ">=", "scope": scope, "metric": "pnl", "value": -999999999},
+        {"not": {"all": [
+            {"op": "==", "scope": "funds.total", "metric": f"is_{exch}_expiry_today", "value": 1.0},
+            {"op": "<=", "scope": "funds.total", "metric": f"minutes_until_{exch}_close", "value": 65},
+        ]}},
+    ]}
+
+
+_EXPIRY_RISK_LITERAL_65_CONDS: dict[str, dict] = {
+    "expiry-nfo-risk-alert": _expiry_risk_literal_65_cond("positions.expiring_today.nfo", "nse"),
+    "expiry-mcx-risk-alert": _expiry_risk_literal_65_cond(
+        "positions.expiring_today.mcx_unhedged", "mcx"),
+}
+_EXPIRY_PRECLOSE_ALERT_SLUGS = ("expiry-day-mcx-preclose-alert", "expiry-day-nse-preclose-alert")
+
+
+def _ae_sync_expiry_30_10_schedule(existing, agent_def: dict) -> None:
+    """One-time sync for the 30 / 10 minute hold schedule (admin 2026-12-26).
+
+    Pre-close alert agents: the stock 30 minute cooldown gave alerts at
+    T-65 and T-35; with the alert window at T-75 the cooldown is 45, so the
+    two alerts land at T-75 (cycle 1) and T-30 (cycle 2). Risk alerts: the
+    suppression leaf was the literal `minutes_until_close <= 65`; it is now
+    the pre-close alert window token, which follows the setting, so the two
+    never overlap between T-75 and T-65.
+
+    Value-gated like every migration here: only the exact stock cooldown
+    (30) and the exact stock condition tree move; an operator-edited row is
+    left alone."""
+    slug = agent_def.get("slug", "")
+    if slug in _EXPIRY_PRECLOSE_ALERT_SLUGS and existing.cooldown_minutes == 30:
+        existing.cooldown_minutes = agent_def.get("cooldown_minutes", existing.cooldown_minutes)
+        return
+    old_cond = _EXPIRY_RISK_LITERAL_65_CONDS.get(slug)
+    if old_cond is not None and existing.conditions == old_cond:
+        existing.conditions = agent_def["conditions"]
+        existing.description = agent_def.get("description", existing.description)
 
 
 def _ae_sync_expiry_morning_preview_topic(existing, agent_def: dict) -> None:

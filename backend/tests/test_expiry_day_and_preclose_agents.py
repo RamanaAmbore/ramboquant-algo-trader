@@ -147,15 +147,14 @@ class TestExpiryDayPrecloseAlertAgents:
     @pytest.mark.parametrize("slug", [
         "expiry-day-mcx-preclose-alert", "expiry-day-nse-preclose-alert",
     ])
-    def test_cooldown_is_30_minutes(self, slug):
-        """30 min, unchanged from the combined shape's own 2026-11-22
-        retime — short enough that the operator is re-notified of a
-        newly-staged leg within the 65-min window (matching the sibling
-        close-action agent's own periodic re-scan cadence)."""
+    def test_cooldown_is_45_minutes(self, slug):
+        """45 min (admin schedule 2026-12-26): the window opens at T-75,
+        so the two alerts land at T-75 (cycle 1) and T-30 (cycle 2); a
+        third would fall after the close."""
         agent = _by_slug(slug)
         assert agent is not None
-        assert agent.get('cooldown_minutes') == 30, \
-            f"expected cooldown_minutes=30, got {agent.get('cooldown_minutes')}"
+        assert agent.get('cooldown_minutes') == 45, \
+            f"expected cooldown_minutes=45, got {agent.get('cooldown_minutes')}"
 
     @pytest.mark.parametrize("slug", [
         "expiry-day-mcx-preclose-alert", "expiry-day-nse-preclose-alert",

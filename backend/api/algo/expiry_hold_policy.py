@@ -23,12 +23,11 @@ def expiry_hold_release_policy() -> dict:
     """The policy passed to `ExpiryEngine.close_positions`: the default with
     `after_min` read from `expiry.close_hold_minutes` (clamped 0..60; 0 means
     release on the next sweep). Falls back to the default when settings fail."""
-    minutes: float = DEFAULT_HOLD_MINUTES
     try:
         from backend.shared.helpers.settings import get_float
         minutes = get_float("expiry.close_hold_minutes", float(DEFAULT_HOLD_MINUTES))
     except Exception:
-        pass
+        minutes = DEFAULT_HOLD_MINUTES
     if not (0 <= minutes <= MAX_HOLD_MINUTES):
         minutes = DEFAULT_HOLD_MINUTES
     return {**EXPIRY_HOLD_RELEASE_POLICY, "after_min": minutes}

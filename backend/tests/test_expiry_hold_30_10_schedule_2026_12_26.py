@@ -90,3 +90,99 @@ def test_only_the_listed_keys_follow_a_changed_default():
     assert sync_followed_default(_stored(key, "9.0", "9.0"), "10.0") is False
     same = _stored("expiry.close_hold_minutes", "30.0", "30.0")
     assert sync_followed_default(same, "30.0") is False and same.value == "30.0"
+
+
+# ---- agents: one alert per cycle, risk alerts follow the window setting --------
+
+def _spec(slug):
+    from backend.api.algo.agent_engine import BUILTIN_AGENTS
+    return next(a for a in BUILTIN_AGENTS if a["slug"] == slug)
+
+
+def _fires(lead, cooldown, tick=1.0):
+    """Minutes-before-close at which a window agent fires: the first tick in
+    the window, then the first tick at or after each cooldown expiry."""
+    out, t, last = [], lead, None
+    while t > 0:
+        if last is None or last - t >= cooldown:
+            out.append(t)
+            last = t
+        t -= tick
+    return out
+
+
+@pytest.mark.parametrize("slug", ["expiry-day-mcx-preclose-alert", "expiry-day-nse-preclose-alert"])
+def test_alert_agent_fires_at_t75_and_t30_only(slug):
+    cooldown = _spec(slug)["cooldown_minutes"]
+    assert cooldown == 45
+    assert _fires(offset_minutes("expiry.preclose_alert_before_close_min"), cooldown) == [75.0, 30.0]
+    assert _fires(75.0, 30) == [75.0, 45.0, 15.0]          # the old cooldown: three alerts, off cycle
+    # the cycle 2 alert leads the cycle 2 staging
+    assert 30.0 > ec.cycle_starts()[2]
+
+
+@pytest.mark.parametrize("slug", ["expiry-day-mcx-itm-auto-close", "expiry-day-nse-itm-auto-close"])
+def test_close_agent_fires_reach_both_cycles_once(slug):
+    fires = _fires(offset_minutes("expiry.auto_close_before_close_min"), _spec(slug)["cooldown_minutes"])
+    assert fires == [70.0, 55.0, 40.0, 25.0, 10.0]
+    assert [ec.current_cycle(m) for m in fires] == [1, 1, 1, 2, 2]
+
+
+@pytest.mark.parametrize("slug,exch", [("expiry-nfo-risk-alert", "nse"), ("expiry-mcx-risk-alert", "mcx")])
+def test_risk_alert_suppression_is_the_window_token_not_a_literal(slug, exch):
+    import json
+    cond = _spec(slug)["conditions"]
+    text = json.dumps(cond)
+    assert "65" not in text and f"minutes_until_{exch}_close" not in text
+    assert cond["all"][1] == {"not": {"op": "==", "scope": "funds.total",
+                                      "metric": f"is_{exch}_expiry_preclose_alert_window",
+                                      "value": 1.0}}
+    assert _spec(f"expiry-day-{exch}-preclose-alert")["conditions"]["metric"] == \
+        f"is_{exch}_expiry_preclose_alert_window"            # the same token the alert fires on
+
+
+def _agent_row(slug, **over):
+    spec = _spec(slug)
+    row = SimpleNamespace(slug=slug, conditions=spec["conditions"], description="d",
+                          cooldown_minutes=spec.get("cooldown_minutes"))
+    for k, v in over.items():
+        setattr(row, k, v)
+    return row
+
+
+@pytest.mark.parametrize("slug", ["expiry-day-mcx-preclose-alert", "expiry-day-nse-preclose-alert"])
+def test_seed_sync_moves_the_stock_alert_cooldown_only(slug):
+    from backend.api.algo.agent_engine_seed_sync import _ae_sync_expiry_30_10_schedule as sync
+    stock = _agent_row(slug, cooldown_minutes=30)
+    sync(stock, _spec(slug))
+    assert stock.cooldown_minutes == 45
+    edited = _agent_row(slug, cooldown_minutes=20)
+    sync(edited, _spec(slug))
+    assert edited.cooldown_minutes == 20
+    other = _agent_row("expiry-day-mcx-itm-auto-close", cooldown_minutes=30)
+    sync(other, _spec("expiry-day-mcx-itm-auto-close"))
+    assert other.cooldown_minutes == 30
+
+
+@pytest.mark.parametrize("slug", ["expiry-nfo-risk-alert", "expiry-mcx-risk-alert"])
+def test_seed_sync_moves_the_stock_risk_condition_only(slug):
+    import copy
+    from backend.api.algo import agent_engine_seed_sync as ss
+    old = copy.deepcopy(ss._EXPIRY_RISK_LITERAL_65_CONDS[slug])
+    assert old["all"][1]["not"]["all"][1]["value"] == 65
+    stock = _agent_row(slug, conditions=old, cooldown_minutes=240)
+    ss._ae_sync_expiry_30_10_schedule(stock, _spec(slug))
+    assert stock.conditions == _spec(slug)["conditions"] and stock.cooldown_minutes == 240
+    assert stock.description == _spec(slug)["description"]
+    edited_cond = copy.deepcopy(old)
+    edited_cond["all"][1]["not"]["all"][1]["value"] = 50          # operator's own number
+    edited = _agent_row(slug, conditions=edited_cond)
+    ss._ae_sync_expiry_30_10_schedule(edited, _spec(slug))
+    assert edited.conditions == edited_cond and edited.description == "d"
+
+
+def test_seed_sync_is_wired_into_the_builtin_sync():
+    import inspect
+    from backend.api.algo import agent_engine_seed_sync as ss
+    assert "_ae_sync_expiry_30_10_schedule(existing, agent_def)" in inspect.getsource(
+        ss._ae_sync_existing_builtin)

@@ -291,17 +291,33 @@ class TestExpiryRiskAlertsSplit:
     # ── MCX agent ─────────────────────────────────────────────────────
 
     def test_suppressed_inside_mcx_preclose_window(self):
-        """A lone unhedged GOLDM leg, within 65 min of MCX close on an
-        MCX expiry day — must go quiet (expiry-day-preclose-alert
-        already covers it)."""
-        today_dt = datetime(2025, 5, 29, 17, 30, tzinfo=timezone.utc)  # ~23:00 IST, 65 min to 23:30 close (approx)
-        ctx = _ctx(now=today_dt, position_rows=[
+        """A lone unhedged GOLDM leg, inside the pre-close alert window
+        (setting, default 75 min) on the leg's own expiry day — must go
+        quiet (expiry-day-mcx-preclose-alert already covers it). The
+        suppression is the alert agent's own window token (2026-12-26),
+        no longer a literal 65."""
+        expiry_day = datetime(2025, 5, 30, 16, 45, tzinfo=timezone.utc)  # 22:15 IST on the parsed expiry
+        rows = [{"tradingsymbol": "GOLDM25MAY75000CE", "exchange": "MCX", "account": "A1",
+                 "quantity": 1, "last_price": 500.0}]
+        for mins in (75, 66, 65, 10):
+            ctx = _ctx(now=expiry_day, position_rows=rows, spot_prices={"GOLDM": 76000.0},
+                       segment_flags={"mcx_open": True, "minutes_until_mcx_close": mins})
+            assert evaluate(_agent_cond("expiry-mcx-risk-alert"), ctx) == [], mins
+        ctx = _ctx(now=expiry_day, position_rows=rows, spot_prices={"GOLDM": 76000.0},
+                   segment_flags={"mcx_open": True, "minutes_until_mcx_close": 76})
+        assert evaluate(_agent_cond("expiry-mcx-risk-alert"), ctx) != []       # T-76: still on
+
+    def test_day_before_expiry_is_not_suppressed_by_the_window(self):
+        """The pre-close alert only fires on the exact expiry day, so the
+        risk alert must stay on the evening before (it used to go quiet
+        there with nobody covering)."""
+        day_before = datetime(2025, 5, 29, 17, 30, tzinfo=timezone.utc)
+        ctx = _ctx(now=day_before, position_rows=[
             {"tradingsymbol": "GOLDM25MAY75000CE", "exchange": "MCX", "account": "A1",
              "quantity": 1, "last_price": 500.0},
         ], spot_prices={"GOLDM": 76000.0},
-                   segment_flags={"mcx_open": True, "minutes_until_mcx_close": 65})
-        matches = evaluate(_agent_cond("expiry-mcx-risk-alert"), ctx)
-        assert matches == [], "must be suppressed inside MCX's own pre-close window"
+                   segment_flags={"mcx_open": True, "minutes_until_mcx_close": 60})
+        assert evaluate(_agent_cond("expiry-mcx-risk-alert"), ctx) != []
 
     def test_fires_outside_mcx_preclose_window_same_expiry_day(self):
         # GOLDM25MAY's parsed expiry is 2025-05-30 — ref must stay

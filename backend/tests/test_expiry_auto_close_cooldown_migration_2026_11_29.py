@@ -122,8 +122,8 @@ class TestExpiryHoldReleasePolicyAfterMin:
     migration needed), so this just pins the new value directly."""
 
     def test_after_min_is_short_not_the_cooldown(self):
-        # #112: the hold is 3 minutes, no longer paired 15/15 with the cooldown
-        assert _EXPIRY_HOLD_RELEASE_POLICY["after_min"] == 3
+        # #112, admin 2026-12-26: the cycle 1 hold is 30 minutes (was 3, before that 15)
+        assert _EXPIRY_HOLD_RELEASE_POLICY["after_min"] == 30
 
     def test_floor_tier_is_unchanged(self):
         """Only `after_min` changed — `floor_tier` (which governs the
