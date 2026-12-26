@@ -127,10 +127,11 @@ Or use **`/depl`** to run all three phases in one command.
 | Branch | Purpose | Deploy target |
 |---|---|---|
 | `workshop` | All active implementation work — commits land here first | none (local only) |
+| `feature/<slug>` | One major feature (see ISSUE_WORKFLOW "Major features"): brief first, then implementation; merges into `workshop` | none (local only) |
 | `dev` | Testing / staging — workshop merges here after passing tests | dev.ramboq.com |
 | `main` | Production — only merges from dev on explicit operator request | ramboq.com |
 
-**Never commit directly to `dev` or `main`.** ALL commits — implementation and docs — go to `workshop` first.
+**Never commit directly to `dev` or `main`.** ALL commits — implementation and docs — go to `workshop` first. A major feature is built on `feature/<slug>` cut from `workshop`, starting with its brief `docs/features/<slug>.md`, and merged back to `workshop` before `/ddev`; details in [docs/guides/ISSUE_WORKFLOW.md](docs/guides/ISSUE_WORKFLOW.md).
 
 **Branch sync invariant**: when any phase completes, all three branches must be at the same commit.  
 After `/dprod` finishes: `git checkout workshop && git merge main --ff-only && git push origin workshop` — always.

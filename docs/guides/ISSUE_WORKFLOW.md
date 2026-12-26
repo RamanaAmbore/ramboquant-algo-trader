@@ -41,3 +41,14 @@ Before a requested change is made, find the related issue (open or closed, `gh i
 
 ## Close when nothing is pending
 After each deploy, list the open issues and close every one with no action left (resolution record, labels, board Done). An issue that waits on the admin, an outside condition (quota, market open) or a scheduled check (the nightly run) stays open and its last comment names what it waits for.
+
+## Major features (standing, admin 2026-12-26)
+A change is a **major feature** when it spans several modules or steps, touches live orders or another strict-mode area (order, chase, P&L, NAV, position, margin), changes an agent, or the admin names it one. Small fixes stay on `workshop`.
+
+1. **Issue**: the tracking issue (existing one, else new) gets the label `feature`; sub-issues carry the gaps.
+2. **Branch**: cut `feature/<slug>` from `workshop` before any code. Its FIRST commit is the feature brief `docs/features/<slug>.md`: goal, scope and out of scope, behaviour (timeline or flow tables), design (modules reused, new tokens, DSL, settings), risks and audit findings each with its resolution, test plan, rollout and rollback, and the calls taken on the admin's behalf.
+3. **Resolve first**: every open design question and audit finding is settled in the brief (call taken and documented if unanswered) before implementation starts. The audit runs against the brief, not only the code.
+4. **Implement on the branch**: one commit per step, each with its own test; scoped gates per the Scoped test policy.
+5. **Ship**: merge the branch into `workshop` (`--no-ff`), then the normal workshop, dev, main flow with its verifies. After the prod verify: update the brief to the as-built state, post the resolution record on the issue, delete the branch (local and remote), keep the brief.
+6. **Never** push a feature branch to dev or main directly; the three-branch sync invariant is unchanged.
+First feature run through this process: expiry close cycles (#110).
