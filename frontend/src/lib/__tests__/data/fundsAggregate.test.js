@@ -295,3 +295,32 @@ describe('Util % single formula (#76)', () => {
     expect(perfPageSrc).not.toMatch(/used \/ denom/);
   });
 });
+
+import { fundsRowTotalMargin } from '$lib/data/fundsAggregate.js';
+
+describe('payload util_pct / total_margin preferred, derived when absent (#76)', () => {
+  const shapes = /** @type {any[]} */ ([{ used_margin: 25, avail_margin: 75 }, { used_margin: 0, avail_margin: 0 }, { used_margin: null, avail_margin: 10 },
+    { used_margin: 10, avail_margin: undefined }, {}, null, { used_margin: -5, avail_margin: 3 }, { used_margin: '12', avail_margin: '88' }]);
+  it('payload values built as the backend does yield identical output to derivation on all eight shapes', () => {
+    for (const d of shapes) {
+      const withPayload = d && { ...d, util_pct: fundsRowUtilPct(d), util_pct_or_null: fundsRowUtilPctOrNull(d), total_margin: fundsRowTotalMargin(d) };
+      expect(fundsRowUtilPct(withPayload)).toBe(fundsRowUtilPct(d));
+      expect(fundsRowUtilPctOrNull(withPayload)).toBe(fundsRowUtilPctOrNull(d));
+      expect(fundsRowTotalMargin(withPayload)).toBe(Number(d?.used_margin || 0) + Number(d?.avail_margin || 0));
+    }
+  });
+  it('reads the payload field when present (not re-derived)', () => {
+    const r = { used_margin: 1, avail_margin: 1, util_pct: 42, util_pct_or_null: 42, total_margin: 99 };
+    expect(fundsRowUtilPct(r)).toBe(42);
+    expect(fundsRowUtilPctOrNull(r)).toBe(42);
+    expect(fundsRowTotalMargin(r)).toBe(99);
+  });
+  it('payload null util_pct_or_null stays null (empty capacity), not re-derived', () => {
+    expect(fundsRowUtilPctOrNull({ util_pct: 0, util_pct_or_null: null, used_margin: 0, avail_margin: 0 })).toBeNull();
+  });
+  it('falls back to derivation when the payload keys are absent or non-numeric', () => {
+    expect(fundsRowUtilPct({ used_margin: 40, avail_margin: 60, util_pct: null })).toBe(40);
+    expect(fundsRowUtilPctOrNull({ used_margin: 40, avail_margin: 60 })).toBe(40);
+    expect(fundsRowTotalMargin({ used_margin: 40, avail_margin: 60 })).toBe(100);
+  });
+});

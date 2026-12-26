@@ -2096,7 +2096,7 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
     // its live_cash/utilPct computation to, so NavBreakdown.svelte and
     // this file can never diverge on either formula again.
     expect(portfolioStoreSrc).toMatch(
-      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal,\s*liveCashOf,\s*fundsRowUtilPct\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
+      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal,\s*liveCashOf,\s*fundsRowUtilPct,\s*fundsRowTotalMargin\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
     );
   });
 

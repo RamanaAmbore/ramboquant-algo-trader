@@ -52,7 +52,7 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
-  import { liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
+  import { liveCashOf, fundsRowUtilPct, fundsRowTotalMargin } from '$lib/data/fundsAggregate.js';
 
   /** @type {{
    *   accountFilter?: string[],
@@ -328,7 +328,7 @@
       const f = _funds.find(x => String(x.account) === acct);
       const availMargin = Number(f?.avail_margin ?? 0);
       const usedMargin  = Number(f?.used_margin  ?? 0);
-      const totalMargin = availMargin + usedMargin;
+      const totalMargin = fundsRowTotalMargin(f);
       const utilPct     = fundsRowUtilPct(f);
       const liveCash    = liveCashOf(f);
       return { account: acct, availMargin, usedMargin, totalMargin, utilPct, liveCash };

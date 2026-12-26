@@ -28,7 +28,7 @@ import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
 import { targetsForProxy, getProxyRow } from '$lib/data/hedgeProxies.js';
 import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
 import { isFOSymbol, isOptionSymbol } from '$lib/data/derivativesMath.js';
-import { sumMarginAvail, sumMarginTotal, sumLiveCashTotal, liveCashOf, fundsRowUtilPct } from '$lib/data/fundsAggregate.js';
+import { sumMarginAvail, sumMarginTotal, sumLiveCashTotal, liveCashOf, fundsRowUtilPct, fundsRowTotalMargin } from '$lib/data/fundsAggregate.js';
 
 // ── 4 Hz throttle (250ms debounce on symbolTickCount) ───────────────────────
 // Same pattern as positionsDerivedStore / holdingsDayPnlStore.
@@ -555,7 +555,7 @@ const _fundsAgg = $derived.by(() => {
     const avail_margin = Number(f?.avail_margin ?? 0);
     const used_margin  = Number(f?.used_margin  ?? 0);
     const collateral   = Number(f?.collateral   ?? 0);
-    const totalMargin  = used_margin + avail_margin;
+    const totalMargin  = fundsRowTotalMargin(f);
     const utilPct      = fundsRowUtilPct(f);
     fundsResult.byAccount[acct] = { live_cash, avail_margin, used_margin, collateral, totalMargin, utilPct };
     fundsResult.total.live_cash    += live_cash;

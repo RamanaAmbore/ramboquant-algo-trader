@@ -44,6 +44,11 @@
  * `fmtMoney`'s explicit null guard in PositionStrip.svelte.
  */
 
+/** @param {any} v */
+function _isNum(v) {
+  return typeof v === 'number' && Number.isFinite(v);
+}
+
 /** @param {any} f */
 function _isTotalRow(f) {
   return String(f?.account || '').toUpperCase() === 'TOTAL';
@@ -146,10 +151,12 @@ export function sumLiveCashTotal(fundRows) {
  * screen. Switching every caller to this one ×100 helper fixes that
  * display bug as a side effect of the consolidation.
  *
- * @param {{avail_margin?: number|null, used_margin?: number|null}} f
+ * @param {{avail_margin?: number|null, used_margin?: number|null, util_pct?: number|null, util_pct_or_null?: number|null}} f
  * @returns {number}
  */
 export function fundsRowUtilPct(f) {
+  // #76: the backend /funds payload carries util_pct; derive only when absent (older/cached payload, synthetic aggregate).
+  if (_isNum(f?.util_pct)) return f.util_pct;
   const avail = Number(f?.avail_margin || 0);
   const used  = Number(f?.used_margin  || 0);
   const total = used + avail;
@@ -160,10 +167,22 @@ export function fundsRowUtilPct(f) {
  * Same ×100 utilisation as `fundsRowUtilPct`, but `null` (grid renders "—") when the row has no positive
  * margin capacity, for grids that show an unknown rather than a confirmed 0% (PerformancePage funds grid).
  * One formula, two empty-capacity conventions; no caller re-derives used / (used + avail).
- * @param {{avail_margin?: number|null, used_margin?: number|null}} f
+ * @param {{avail_margin?: number|null, used_margin?: number|null, util_pct?: number|null, util_pct_or_null?: number|null}} f
  * @returns {number|null}
  */
 export function fundsRowUtilPctOrNull(f) {
+  // #76: payload util_pct_or_null (null is a real value: empty capacity); derive only when the key is absent.
+  if (f && 'util_pct_or_null' in f && (f.util_pct_or_null === null || _isNum(f.util_pct_or_null))) return f.util_pct_or_null;
   const total = Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
   return total > 0 ? fundsRowUtilPct(f) : null;
+}
+
+/**
+ * used_margin + avail_margin for one row: the payload `total_margin` (#76) when present, else derived.
+ * @param {{avail_margin?: number|null, used_margin?: number|null, total_margin?: number|null}} f
+ * @returns {number}
+ */
+export function fundsRowTotalMargin(f) {
+  if (_isNum(f?.total_margin)) return f.total_margin;
+  return Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
 }
