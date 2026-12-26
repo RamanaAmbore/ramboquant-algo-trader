@@ -5,6 +5,15 @@ import { isCurrentTradingSession, parseBrokerTs } from '$lib/dateFormat.js';
  *  are the last snapshot, not live (#56 G17). */
 export const ordersStaleAccounts = writable(/** @type {string[]} */ ([]));
 
+/** Rows requested from the algo order feed (backend caps at 500). When the feed
+ *  returns that many, older rows exist that are not listed (#56). */
+export const ALGO_FEED_LIMIT = 300;
+/** ALGO_FEED_LIMIT when the last algo feed came back full, else 0. */
+export const algoFeedCapped = writable(0);
+
+/** @param {any[]} rows @returns {number} */
+export const algoFeedCapOf = (rows) => ((rows || []).length >= ALGO_FEED_LIMIT ? ALGO_FEED_LIMIT : 0);
+
 const OPEN_LIKE = new Set(['OPEN', 'TRIGGER PENDING', 'TRIGGER_PENDING', 'CANCEL_FAILED']);
 
 /** Rows still showing a working state from a PRIOR trading session. A day order

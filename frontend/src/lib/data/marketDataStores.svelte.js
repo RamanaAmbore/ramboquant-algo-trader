@@ -33,7 +33,7 @@ import {
   fetchOrders, fetchAlgoOrdersRecent,
 } from '$lib/api';
 import { isCurrentTradingSession, parseBrokerTs } from '$lib/dateFormat.js';
-import { ordersStaleAccounts } from '$lib/data/ordersNotice.js';
+import { ordersStaleAccounts, algoFeedCapped, algoFeedCapOf, ALGO_FEED_LIMIT } from '$lib/data/ordersNotice.js';
 import { noteOrderPollFills } from './orderFillDetector.js';
 import {
   FO_QUOTE_KEYS, MIDCAP_QUOTE_KEYS, SMLCAP_QUOTE_KEYS,
@@ -570,7 +570,7 @@ export function isOrderSuperseded(bid) {
 async function _fetchOrdersMerged() {
   const [brokerResp, algoResp] = await Promise.allSettled([
     fetchOrders(),
-    fetchAlgoOrdersRecent(100, 'all'),
+    fetchAlgoOrdersRecent(ALGO_FEED_LIMIT, 'all'),
   ]);
   if (brokerResp.status !== 'fulfilled') {
     throw (brokerResp.reason instanceof Error
@@ -582,6 +582,7 @@ async function _fetchOrdersMerged() {
   const algoRows = (algoResp.status === 'fulfilled' && Array.isArray(algoResp.value))
     ? algoResp.value
     : [];
+  algoFeedCapped.set(algoFeedCapOf(algoResp.status === 'fulfilled' ? algoResp.value : []));
 
   // Chase-field passthrough — a broker-fetched row never carries chase
   // bookkeeping (attempts/current_limit/next_attempt_at/hold_json/
