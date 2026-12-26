@@ -1,6 +1,6 @@
 /**
  * expiryClosePlan.test.js — the backend close plan renders the SAME grid rows
- * the browser netting used to produce (#126). The EXPECTED rows below are
+ * the browser netting used to produce (issue 126). The EXPECTED rows below are
  * literal captures of the legacy computeExpiryBands output on the same book
  * (CRUDEOIL CE-300 / CE+200 / PE-100 spot 6100; NIFTY PE-50 x2 spot 24500).
  */

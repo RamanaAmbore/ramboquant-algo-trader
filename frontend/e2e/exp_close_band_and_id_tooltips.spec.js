@@ -71,8 +71,8 @@ test('_bandInfoText branches on c._segment === "commodity" for close and otm ban
   expect(block).toMatch(/Unhedged ITM commodity/);
   expect(block).toMatch(/physical settlement risk/i);
   // otm band: distinct commodity vs equity copy
-  expect(block).toMatch(/Commodity option is out-of-the-money/);
-  expect(block).toMatch(/Equity option is out-of-the-money/);
+  expect(block).toMatch(/Commodity option outside the close rules/);
+  expect(block).toMatch(/Equity option outside the close rules/);
   // netted is MCX-only (equity never nets) — single generic MCX copy, no equity branch needed
   expect(block).toMatch(/MCX ITM positions/);
 });
@@ -95,7 +95,7 @@ test('expiry-id-chip (C1/C2/N1/N2) is a clickable button wired to an InfoHint po
   const infoTextEnd = src.indexOf('});', infoTextStart);
   const infoTextBlock = src.slice(infoTextStart, infoTextEnd);
   // Reuses c._reason — already segment-aware (equity vs commodity wording)
-  // from derivativesMath.js's computeExpiryBands, no duplicated logic here.
+  // from the backend close plan (expiryClosePlan.js), no duplicated logic here.
   expect(infoTextBlock.includes('c._reason')).toBe(true);
 
   const mountIdx = src.indexOf('<InfoHint', nettedBtnStart);
@@ -106,9 +106,9 @@ test('expiry-id-chip (C1/C2/N1/N2) is a clickable button wired to an InfoHint po
   expect(mount.includes('text={_closeIdInfoText}')).toBe(true);
 });
 
-test('derivativesMath.js: the id chip\'s underlying _reason text already differs for equity vs commodity close-band rows', () => {
-  const mathPath = path.resolve(process.cwd(), 'src/lib/data/derivativesMath.js');
+test('expiryClosePlan.js: the id chip reason comes from the backend plan, with an ITM+buffer fallback', () => {
+  const mathPath = path.resolve(process.cwd(), 'src/lib/data/expiryClosePlan.js');
   const src = fs.readFileSync(mathPath, 'utf8');
-  expect(src).toMatch(/ITM equity — physical settlement risk/);
-  expect(src).toMatch(/Unhedged ITM commodity \(residual qty/);
+  expect(src).toMatch(/leg\.reason/);
+  expect(src).toMatch(/ITM\+buffer/);
 });

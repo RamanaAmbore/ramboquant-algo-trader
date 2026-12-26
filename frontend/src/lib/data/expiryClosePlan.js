@@ -1,6 +1,6 @@
 /**
  * expiryClosePlan.js — pure mapping of the BACKEND expiry close plan
- * (GET /api/expiry/close-plan) to the Expiry-close grid rows (#126).
+ * (GET /api/expiry/close-plan) to the Expiry-close grid rows (issue 126).
  *
  * The browser no longer nets legs or classifies moneyness: the backend plan
  * is the SSOT. This module only PRESENTS it: band, pair tint, short display

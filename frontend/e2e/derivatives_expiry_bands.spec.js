@@ -90,178 +90,23 @@ async function _selectExpCloseView(page) {
 }
 
 // ── SSOT / stale-code checks (static source scan) ──────────────────────────
+// Netting, moneyness and the ITM/OTM classifier moved to the backend close
+// plan (#126); the spot-resolution and ITM-matrix checks that lived here
+// moved with them (backend tests own them). The page must now render the plan.
 
-test('SSOT: expiryCloseAnalysis reads spot via three-tier lookup, not strategy?.spot directly', () => {
+test('SSOT: expiryCloseAnalysis renders the backend plan, no browser classifier', () => {
   const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Find the expiryCloseAnalysis block.
   const blockStart = src.indexOf('const expiryCloseAnalysis = $derived.by');
   expect(blockStart, 'expiryCloseAnalysis must be defined').toBeGreaterThan(0);
-
-  // The block ends at the first top-level `});` after its start.
-  const blockEnd = src.indexOf('\n  });\n', blockStart);
-  expect(blockEnd, 'expiryCloseAnalysis block must have a closing });').toBeGreaterThan(blockStart);
-
-  const block = src.slice(blockStart, blockEnd + 10);
-
-  // The old one-liner must be gone.
-  expect(
-    block.includes("untrack(() => Number(strategy?.spot || 0))"),
-    'Old direct strategy?.spot read should be removed from expiryCloseAnalysis'
-  ).toBe(false);
-
-  // 2026-09 Commit 4 (single spot resolver): the bespoke three-tier lookup
-  // was replaced by the shared per-underlying resolver, so a stale strategy
-  // can never leak across underlyings (and the key lookup NIFTY -> "NIFTY 50"
-  // is handled in one place).
-  expect(
-    block.includes('getUnderlyingSpot('),
-    'expiryCloseAnalysis spot must come from the shared getUnderlyingSpot resolver'
-  ).toBe(true);
-  expect(
-    block.includes('untrack(() => getUnderlyingSpot(underlying))'),
-    'resolver must be wrapped in untrack so SSE ticks do not re-fire the derived'
-  ).toBe(true);
-  expect(
-    block.includes('annotateOptionCandidates({') && block.includes('spot: spotResolver'),
-    'annotateOptionCandidates must receive the per-underlying spotResolver'
-  ).toBe(true);
-  expect(
-    block.includes('strategy?.spot'),
-    'expiryCloseAnalysis must not read strategy?.spot directly (cross-underlying leak)'
-  ).toBe(false);
-});
-
-test('SSOT: expiryCloseAnalysis guards against stale cross-underlying strategy read', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  const blockStart = src.indexOf('const expiryCloseAnalysis = $derived.by');
-  expect(blockStart).toBeGreaterThan(0);
-  const blockEnd = src.indexOf('\n  });\n', blockStart);
-  expect(blockEnd).toBeGreaterThan(blockStart);
-  const block = src.slice(blockStart, blockEnd + 10);
-
-  // The BHEL-gets-NIFTY's-LTP bug class is now structurally impossible: spot is
-  // resolved per ROW underlying via the shared resolver, never from the
-  // currently-loaded `strategy` object (which may belong to another underlying).
-  expect(block.includes('strategy?.'), 'no strategy.* read may feed the spot').toBe(false);
-  expect(block.includes('spotResolver(underlying)') || block.includes('getUnderlyingSpot(underlying)'),
-    'spot must be resolved per row underlying').toBe(true);
-
-  // And the pure math must refuse to classify without a real spot.
+  const block = src.slice(blockStart, blockStart + 200);
+  expect(block.includes('planToBandRows(_closePlan'), 'must map the backend plan').toBe(true);
+  expect(src.match(/const expiryCloseAnalysis\s*=/g) || []).toHaveLength(1);
+  expect(src.includes('annotateOptionCandidates'), 'browser ITM classifier must be gone').toBe(false);
+  expect(src.includes('computeExpiryBands'), 'browser netting must be gone').toBe(false);
   const mathSrc = fs.readFileSync(MATH_PATH, 'utf8');
-  expect(mathSrc.includes('const hasSpot = Number.isFinite(candSpot) && candSpot > 0;')).toBe(true);
-});
-
-test('SSOT: liveSpot and expiryCloseAnalysis share the same three-tier spot resolution structure', () => {
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  // Both liveSpot and expiryCloseAnalysis must use getSnapshot for spot
-  // resolution — not two separate ad-hoc approaches.
-  const liveSpotCount = (src.match(/const liveSpot\s*=/g) || []).length;
-  expect(liveSpotCount, 'liveSpot must be defined exactly once').toBe(1);
-
-  const expiryAnalysisCount = (src.match(/const expiryCloseAnalysis\s*=/g) || []).length;
-  expect(expiryAnalysisCount, 'expiryCloseAnalysis must be defined exactly once').toBe(1);
-
-  // Both must reference getSnapshot (the SSE-tick read path).
-  const getSnapshotCount = (src.match(/getSnapshot\(/g) || []).length;
-  expect(
-    getSnapshotCount,
-    'getSnapshot must be called at least twice (liveSpot + expiryCloseAnalysis)'
-  ).toBeGreaterThanOrEqual(2);
-});
-
-test('SSOT: isITM comparison uses instrument-parsed strike and opt_type, not regex', () => {
-  // After Phase 1 decomposition, the ITM comparison lives in
-  // derivativesMath.js:annotateOptionCandidates — scan the module as SSOT.
-  const mathSrc = fs.readFileSync(MATH_PATH, 'utf8');
-
-  // The ITM comparison should use inst.t (opt_type) and inst.k (strike)
-  // sourced from getInstrument(), not an ad-hoc regex over the symbol string.
-  expect(
-    mathSrc.includes("optType === 'CE' ? candSpot > strike : candSpot < strike"),
-    'ITM comparison must use canonical CE/PE vs spot/strike form (in derivativesMath.js)'
-  ).toBe(true);
-
-  // The strike must come from inst.k (instrument cache), not a regex parse.
-  expect(
-    mathSrc.includes('Number((inst ? inst.k : decomp?.strike) || 0)'),
-    'strike must be sourced from inst.k (instrument cache field, in derivativesMath.js)'
-  ).toBe(true);
-
-  expect(
-    mathSrc.includes("inst.t"),
-    'opt_type must be sourced from inst.t (instrument cache field, in derivativesMath.js)'
-  ).toBe(true);
-});
-
-// ── ITM/OTM direction matrix (static logic check) ─────────────────────────
-//
-// Parametrized matrix: all four canonical (opt_type, spot vs strike) cases.
-// Tests the exact JS expression used in expiryCloseAnalysis so any future
-// refactor that inverts the PE sign will fail immediately.
-//
-//  CE, spot > strike → ITM  (spot=450, strike=420 → 450 > 420 → true)
-//  CE, spot < strike → OTM  (spot=414, strike=420 → 414 > 420 → false)
-//  PE, spot < strike → ITM  (spot=414, strike=420 → 414 < 420 → true)  ← BHEL 420 PE
-//  PE, spot > strike → OTM  (spot=460, strike=420 → 460 < 420 → false)
-//
-// Canonical expression: optType === 'CE' ? spot > strike : spot < strike
-
-const ITM_MATRIX = [
-  { optType: 'CE', spot: 450,   strike: 420, expectedITM: true,  label: 'CE ITM  (spot 450 > strike 420)' },
-  { optType: 'CE', spot: 414.55,strike: 420, expectedITM: false, label: 'CE OTM  (spot 414.55 < strike 420)' },
-  { optType: 'PE', spot: 414.55,strike: 420, expectedITM: true,  label: 'PE ITM  (spot 414.55 < strike 420) — BHEL 420 PE scenario' },
-  { optType: 'PE', spot: 414.55,strike: 450, expectedITM: true,  label: 'PE ITM  (spot 414.55 < strike 450) — BHEL 450 PE scenario' },
-  { optType: 'PE', spot: 460,   strike: 420, expectedITM: false, label: 'PE OTM  (spot 460 > strike 420)' },
-  { optType: 'CE', spot: 55,    strike: 60,  expectedITM: false, label: 'CE OTM  (spot 55 < strike 60)  — SUZLON 60 CE scenario' },
-  { optType: 'CE', spot: 65,    strike: 60,  expectedITM: true,  label: 'CE ITM  (spot 65 > strike 60)' },
-];
-
-for (const { optType, spot, strike, expectedITM, label } of ITM_MATRIX) {
-  test(`ITM matrix: ${label}`, () => {
-    // Replicate the exact classifier expression from expiryCloseAnalysis.
-    // If this expression ever changes in the source, the SSOT test above
-    // catches it; this test catches sign-flip bugs in the expression itself.
-    const isITM = optType === 'CE' ? spot > strike : spot < strike;
-    expect(isITM, `isITM for ${label}`).toBe(expectedITM);
-  });
-}
-
-test('SSOT: OTM distance is non-negative for both CE and PE OTM cases', () => {
-  // otmDist = isITM ? 0 : (CE ? strike - spot : spot - strike)
-  // Both cases must yield a positive distance when OTM.
-  const cases = [
-    { optType: 'CE', spot: 414.55, strike: 420 },  // CE OTM: 420 - 414.55 = 5.45 > 0
-    { optType: 'PE', spot: 460,    strike: 420 },  // PE OTM: 460 - 420 = 40 > 0
-  ];
-  for (const { optType, spot, strike } of cases) {
-    const isITM = optType === 'CE' ? spot > strike : spot < strike;
-    const otmDist = isITM ? 0 : (optType === 'CE' ? strike - spot : spot - strike);
-    expect(
-      otmDist,
-      `otmDist for ${optType} spot=${spot} strike=${strike} must be >= 0`
-    ).toBeGreaterThanOrEqual(0);
+  for (const name of ['netMcxGroup', '_findBestPartner', '_consumeNettingPair', 'annotateOptionCandidates']) {
+    expect(mathSrc.includes(name), `${name} must be gone from derivativesMath.js`).toBe(false);
   }
-});
-
-test('SSOT: expiryCloseAnalysis spot block validates underlying before using strategy keys', () => {
-  // Regression guard for the BHEL PE bug. The fix ensures that if strategy
-  // belongs to a different underlying (e.g. NIFTY after switching to BHEL),
-  // the spot block does NOT call getSnapshot(NIFTY26JUNFUT) and return ~24 500
-  // as BHEL's spot. Verify the source contains both the validation variable
-  // name and the guarded-then-else structure.
-  const src = fs.readFileSync(SRC_PATH, 'utf8');
-
-  const blockStart = src.indexOf('const expiryCloseAnalysis = $derived.by');
-  const blockEnd   = src.indexOf('\n  });\n', blockStart);
-  const block      = src.slice(blockStart, blockEnd + 10);
-
-  // Per-underlying resolver, no strategy coupling (see test above).
-  expect(block.includes('const spotResolver ='), 'spotResolver must be present').toBe(true);
-  expect(block.includes('stratUnd'), 'legacy stratUnd guard must be gone (resolver is per underlying)').toBe(false);
-  expect(block.includes('strategy?.'), 'no strategy read in the spot path').toBe(false);
 });
 
 // ── Live UI checks ────────────────────────────────────────────────────────────
@@ -366,7 +211,7 @@ for (const vp of VIEWPORTS) {
           const text = (await bandLabels.nth(i).textContent() || '').trim().toUpperCase();
           // Must be one of the three canonical labels.
           expect(
-            ['ITM ON EXPIRY', 'NETTED', 'OUT OF THE MONEY'].includes(text),
+            ['ITM ON EXPIRY', 'NETTED', 'NO CLOSE NEEDED'].includes(text),
             `Band label "${text}" must be a canonical BAND_LABELS value`
           ).toBe(true);
           // Must NOT be a raw internal key.
