@@ -2453,7 +2453,7 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
         _expiry_preclose_exchanges,
     )
     from backend.api.algo.grammar_tokens.metric_is_expiry_preclose_close_window import (
-        CLOSE_LEAD_MINUTES,
+        close_lead_minutes as CLOSE_LEAD_MINUTES,  # #125: setting-backed offset
     )
 
     shim = _al_expiry_context_shim(context)

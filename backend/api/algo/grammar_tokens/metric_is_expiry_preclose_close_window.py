@@ -22,10 +22,12 @@ from backend.api.algo.grammar_tokens.metric_is_expiry_preclose_alert_window impo
     _metric_factory_is_expiry_preclose_window_for_exchange,
 )
 
-CLOSE_LEAD_MINUTES = 60
+from backend.api.algo.expiry_cycle_offsets import OFFSETS, close_lead_minutes  # #125
+
+CLOSE_LEAD_MINUTES = OFFSETS["expiry.auto_close_before_close_min"][0]  # default only
 
 _metric_is_expiry_preclose_close_window = _metric_factory_is_expiry_preclose_window(
-    CLOSE_LEAD_MINUTES
+    close_lead_minutes
 )
 
 # Per-exchange split (2026-11-26) — powers the exchange-pure
@@ -34,8 +36,8 @@ _metric_is_expiry_preclose_close_window = _metric_factory_is_expiry_preclose_win
 # time — see `metric_is_expiry_preclose_alert_window.py`'s module
 # docstring for the live incident this fixes.
 _metric_is_mcx_expiry_preclose_close_window = _metric_factory_is_expiry_preclose_window_for_exchange(
-    "MCX", CLOSE_LEAD_MINUTES
+    "MCX", close_lead_minutes
 )
 _metric_is_nse_expiry_preclose_close_window = _metric_factory_is_expiry_preclose_window_for_exchange(
-    "NFO", CLOSE_LEAD_MINUTES
+    "NFO", close_lead_minutes
 )

@@ -93,7 +93,7 @@ async def expiry_release_halted_check_once(now_utc=None, *, is_prod=None, close_
         return False
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
-        from backend.api.algo.expiry import _resolve_exchange_close_utc as close_resolver
+        from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
     from zoneinfo import ZoneInfo
     ist_now = now_utc.astimezone(ZoneInfo("Asia/Kolkata"))
     lead = timedelta(minutes=offset_minutes("expiry.release_halt_check_before_close_min"))

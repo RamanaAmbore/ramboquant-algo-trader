@@ -15,7 +15,7 @@ def _metric_days_until_expiry(ctx, row):
         return None
     try:
         from backend.api.algo.derivatives import days_to_expiry
-        from backend.shared.helpers.date_time_utils import close_time_for_exchange
+        from backend.api.algo.expiry_cycle_offsets import close_hm
         # Market-calendar SSOT, not a flat (23, 30)/(15, 30) literal —
         # resolves MCX's real DST-aware close (23:30 in-DST, 23:55 in
         # the US-winter window) instead of a year-round-flat assumption
@@ -23,7 +23,7 @@ def _metric_days_until_expiry(ctx, row):
         # metric, so a miscalibrated close time here can make a custom
         # agent's own days_until_expiry condition fire up to ~25
         # minutes early during the winter window).
-        close_time = close_time_for_exchange(row.get('exchange'), parsed['expiry']) or (15, 30)
+        close_time = close_hm(row.get('exchange'), parsed['expiry'])  # #125: no clock literal
         return float(days_to_expiry(parsed['expiry'], ref=ctx.now, close_time=close_time))
     except Exception:
         return None

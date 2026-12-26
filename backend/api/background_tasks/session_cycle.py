@@ -1171,7 +1171,9 @@ async def _ds_tick_expiry_devolve_backfill(now: datetime, today: date, done_ref:
     close_t = rows[0].close_time if rows else None
     if close_t is None:
         return
-    thresh_dt = datetime.combine(session_day, close_t, tzinfo=now.tzinfo) + timedelta(minutes=30)
+    from backend.api.algo.expiry_cycle_offsets import offset_minutes  # #125
+    thresh_dt = datetime.combine(session_day, close_t, tzinfo=now.tzinfo) + timedelta(
+        minutes=offset_minutes("expiry.devolve_backfill_after_close_min"))
     if now < thresh_dt:
         return
     if await _edb_marker_date() == fire_date:

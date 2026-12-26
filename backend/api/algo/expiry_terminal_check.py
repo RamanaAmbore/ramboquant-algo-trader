@@ -117,7 +117,7 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
     outside a phase window, so it is cheap on the 30 s loop."""
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
-        from backend.api.algo.expiry import _resolve_exchange_close_utc as close_resolver
+        from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
     from zoneinfo import ZoneInfo
     ist = ZoneInfo("Asia/Kolkata")
     ist_now = now_utc.astimezone(ist)

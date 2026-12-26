@@ -129,9 +129,9 @@ from backend.api.algo.grammar_tokens.metric_minutes_until_nse_close import (
     _metric_minutes_until_nse_close,
 )
 
-# Shared by this token and its close-window sibling — kept here as the one
-# place the lead time belongs, imported rather than re-typed.
-ALERT_LEAD_MINUTES = 65
+# #125: the lead is the setting-backed offset; the constant is its default only.
+from backend.api.algo.expiry_cycle_offsets import OFFSETS, alert_lead_minutes, close_hm
+ALERT_LEAD_MINUTES = OFFSETS["expiry.preclose_alert_before_close_min"][0]
 
 _MINUTES_UNTIL_CLOSE_RESOLVERS = {
     "MCX": _metric_minutes_until_mcx_close,
@@ -194,7 +194,6 @@ def _is_exchange_expiring_exactly_today(ctx, exchange: str) -> bool:
     rows_src = getattr(ctx, 'position_rows', None) or []
     from backend.api.algo.grammar import _parsed_or_none, _real_expiry_date_for_symbol
     from backend.api.algo.derivatives import days_to_expiry
-    from backend.shared.helpers.date_time_utils import close_time_for_exchange
 
     result = False
     for r in rows_src:
@@ -206,9 +205,7 @@ def _is_exchange_expiring_exactly_today(ctx, exchange: str) -> bool:
             continue
         expiry_date = _real_expiry_date_for_symbol(sym) or parsed['expiry']
         try:
-            close_time = close_time_for_exchange(r.get('exchange'), expiry_date)
-            if close_time is None:
-                close_time = (15, 30)
+            close_time = close_hm(r.get('exchange'), expiry_date)
             d = float(days_to_expiry(expiry_date, ref=ctx.now, close_time=close_time))
         except Exception:
             continue
@@ -251,6 +248,7 @@ def _expiry_preclose_exchanges(ctx, row, lead_minutes: float) -> set[str]:
     `lead_minutes` window (nearly the entire trading day) this means
     the row-walk never runs at all."""
     exchanges: set[str] = set()
+    lead_minutes = float(lead_minutes() if callable(lead_minutes) else lead_minutes)  # #125
     for exchange, minutes_until_close in _MINUTES_UNTIL_CLOSE_RESOLVERS.items():
         mins = minutes_until_close(ctx, row)
         if mins is None or mins > lead_minutes:
@@ -283,7 +281,7 @@ def _metric_factory_is_expiry_preclose_window(lead_minutes: float):
 
 
 _metric_is_expiry_preclose_alert_window = _metric_factory_is_expiry_preclose_window(
-    ALERT_LEAD_MINUTES
+    alert_lead_minutes
 )
 
 
@@ -307,8 +305,8 @@ def _metric_factory_is_expiry_preclose_window_for_exchange(exchange: str, lead_m
 
 
 _metric_is_mcx_expiry_preclose_alert_window = _metric_factory_is_expiry_preclose_window_for_exchange(
-    "MCX", ALERT_LEAD_MINUTES
+    "MCX", alert_lead_minutes
 )
 _metric_is_nse_expiry_preclose_alert_window = _metric_factory_is_expiry_preclose_window_for_exchange(
-    "NFO", ALERT_LEAD_MINUTES
+    "NFO", alert_lead_minutes
 )

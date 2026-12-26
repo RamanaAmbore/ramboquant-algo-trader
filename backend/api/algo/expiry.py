@@ -296,6 +296,7 @@ def _exp_opt_same_contract(A: "OptionPosition", B: "OptionPosition") -> bool:
     return A.instrument_type == B.instrument_type and A.strike == B.strike
 
 from backend.api.algo.expiry_net_priority import net_priority  # noqa: E402
+from backend.api.algo.expiry_cycle_offsets import special_session_close_utc  # noqa: E402
 from backend.api.algo.expiry_itm_buffer import (  # noqa: E402
     CLOSE_MONEYNESS, UNCERTAIN_MONEYNESS, buffer_pct_for, classify_diff_pct)
 
@@ -542,6 +543,9 @@ def _resolve_exchange_close_utc(exchange: str, today: "date | None" = None) -> d
     from zoneinfo import ZoneInfo
     if today is None:
         today = timestamp_indian().date()
+    special = special_session_close_utc(exchange, today)  # #125: a special session wins
+    if special is not None:
+        return special
     equity_close_t, mcx_close_t = _resolve_segment_close_times(today)
     _ist = ZoneInfo("Asia/Kolkata")
     equity_close_utc = datetime.combine(today, equity_close_t, tzinfo=_ist).astimezone(timezone.utc)
@@ -742,7 +746,8 @@ class ExpiryEngine:
                 _close_t = mcx_non_agri_close_time(pos.expiry)
                 close_time = (_close_t.hour, _close_t.minute)
             else:
-                close_time = (15, 30)
+                from backend.api.algo.expiry_cycle_offsets import close_hm  # #125
+                close_time = close_hm(pos.exchange, pos.expiry)
             d = float(days_to_expiry(pos.expiry, ref=ref, close_time=close_time))
             T_years = d / 365.25
             if T_years <= 0:
@@ -1464,8 +1469,9 @@ class ExpiryEngine:
                     price_policy = "CHASE_MED"
                     if release_policy is not None:
                         held_at = datetime.now(timezone.utc)
-                        close_time = self._close_time_utc_for_exchange(
-                            pos.exchange, equity_close_utc, mcx_close_utc)
+                        close_time = special_session_close_utc(pos.exchange, today) or \
+                            self._close_time_utc_for_exchange(
+                                pos.exchange, equity_close_utc, mcx_close_utc)  # #125
                         auto_release_at = _resolve_hold_auto_release_at(
                             release_policy, held_at, close_time, held_at,
                             default_chase_tier="high",

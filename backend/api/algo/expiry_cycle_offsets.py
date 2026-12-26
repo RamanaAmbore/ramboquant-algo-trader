@@ -52,26 +52,50 @@ def close_lead_minutes() -> float:
     return offset_minutes("expiry.auto_close_before_close_min")
 
 
-def resolved_close_utc(exchange: str, day):
-    """Session close of `exchange` on `day` as a UTC instant. A special
-    session row for that date in `exchange_schedule` wins; otherwise the
-    DST-aware regular close (`expiry._resolve_exchange_close_utc`: MCX
-    23:55 in the US winter, 23:30 in US DST; NFO its schedule close)."""
+def special_session_close_utc(exchange: str, day):
+    """Close of a special session row for `exchange` on `day` in
+    `exchange_schedule` (a date override wins over the regular session), as
+    a UTC instant; None when that date has no open override row."""
     from datetime import datetime, timezone
     from zoneinfo import ZoneInfo
     try:
         from backend.api.helpers import exchange_clock
         gate = exchange_clock._exchange_to_gate(exchange)
         rows = exchange_clock._effective_gate_rows_for_date(gate, day) if gate else []
-        special = [r.close_time for r in rows
-                   if r.date == day and r.is_open and r.close_time is not None]
-        if special:
-            return datetime.combine(day, max(special),
-                                    tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc)
+        closes = [r.close_time for r in rows
+                  if r.date == day and r.is_open and r.close_time is not None]
     except Exception:
-        pass
+        return None
+    if not closes:
+        return None
+    return datetime.combine(day, max(closes),
+                            tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc)
+
+
+def resolved_close_utc(exchange: str, day):
+    """Session close of `exchange` on `day` as a UTC instant: a special
+    session row for that date wins, otherwise the DST-aware regular close
+    (MCX 23:55 in the US winter, 23:30 in US DST; NFO its schedule close).
+    `expiry._resolve_exchange_close_utc` is the one implementation."""
     from backend.api.algo.expiry import _resolve_exchange_close_utc
     return _resolve_exchange_close_utc(exchange, day)
+
+
+def close_hm(exchange: str, day) -> tuple:
+    """(hour, minute) of the regular close of `exchange` on `day` from the
+    schedule helper. When the schedule cannot answer (unknown exchange,
+    unconfigured segment) this logs ERROR and uses the documented last-resort
+    constant in `market_times`; it never invents a clock time here."""
+    from backend.shared.helpers.date_time_utils import close_time_for_exchange
+    hm = close_time_for_exchange(exchange, day)
+    if hm is None:
+        from backend.shared.helpers import market_times as _mt
+        from backend.shared.helpers.ramboq_logger import get_logger
+        get_logger(__name__).error(
+            f"[EXPIRY-CLOSE-TIME] no schedule close for exchange {exchange!r} on {day}; "
+            f"using the market_times last-resort equity close")
+        hm = (_mt.NSE_CLOSE.hour, _mt.NSE_CLOSE.minute)
+    return hm
 
 
 # step -> (setting key, sign): minus = before the close, plus = after it.
