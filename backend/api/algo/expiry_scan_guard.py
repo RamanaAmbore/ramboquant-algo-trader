@@ -27,7 +27,7 @@ def _inst_exchange(exchange: str) -> str:
 
 
 def gate_open_legs_expiring_today(shim, exchange: str) -> list[dict]:
-    """Open (non-zero quantity) F&O rows on `exchange` whose contract
+    """Open (non-zero quantity) option (CE/PE) rows on `exchange` whose contract
     expires today, from the cycle's own position rows. Real instrument
     expiry first, parser guess only on a cache miss: the same order the
     condition gate uses."""
@@ -47,6 +47,10 @@ def gate_open_legs_expiring_today(shim, exchange: str) -> list[dict]:
         sym = r.get("tradingsymbol") or ""
         parsed = _parsed_or_none(sym)
         if not parsed or not parsed.get("expiry"):
+            continue
+        # R13: the scan lists expiring OPTIONS only. A lone expiring future is
+        # not something it could have found, so it is not evidence of a blind scan.
+        if parsed.get("kind") != "opt" or parsed.get("opt_type") not in ("CE", "PE"):
             continue
         expiry = _real_expiry_date_for_symbol(sym) or parsed["expiry"]
         if today is not None and expiry == today:
