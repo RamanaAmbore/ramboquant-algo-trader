@@ -498,3 +498,11 @@ The daily Kite/Dhan sync no longer starts at the 05:30 wake-up unconditionally. 
 - Known gap: on a trading day whose marker never lands (snapshot task down), the sync is released at 12:00 IST with a CRITICAL log, accepting a possible temporary overlap over a deadlock. A marker read error fails open.
 - Retries inside the cycle (30 min apart) happen after the gate, so they inherit it; a retry never crosses the IST day.
 - Tests: `test_pnl_sync_session_roll_gate.py`.
+
+## Known gap: Groww has no P&L / tradebook / ledger sync (#109, 2026-12-26)
+
+Only `scripts/kite_console_pnl_sync.py` and the Dhan sync write `broker_pnl_history`; there is no Groww equivalent. Groww fills reach `trade_fills` through the order-book derived path only (`quality`/`source` mark them derived), and Groww realized P&L is not backfilled into NAV realized. No safe sync exists today: Groww exposes no tradebook or ledger endpoint with a stable `trade_id` the way the Kite Console does, so a guessed key would break the `(broker, account_key, trade_id)` idempotency. Revisit if Groww publishes one. Until then a Groww fill gap is not repaired by the daily reconcile.
+
+## Same-evening fills check (#109)
+
+`trade_fill_evening_check.alert_fill_drift` runs on each settled close (from `_snapshot_close`): read-only compare of the `daily_book` trades snapshot (broker `trades()` rows, with `trade_id`) against `trade_fills` for the session; one alert per session date, masked accounts, never writes fills. The next-morning Console reconcile still does the repair. Rows without a `trade_id` are skipped.

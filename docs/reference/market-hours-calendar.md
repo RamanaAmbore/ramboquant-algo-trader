@@ -268,3 +268,13 @@ Read these before touching this area; the sections below hold the full mechanism
 - **Monitoring (no scheduler):** `snapshot_health` on `close_settled` (an account with no snapshot rows at all, prev_close ~ ltp), `mcx_schedule_assert` after the daily DST sync, `special_session_reminder` (Muhurat) in the same daily refresh. All three emit through `helpers/calendar_alert.py` (CRITICAL, alert-tagged, accounts masked; no routing rows added, so they reach the catch-all).
 - **DB:** `database_migrations_unique.py` adds a missing unique index only when no duplicate rows exist (CRITICAL log otherwise).
 - **Holiday feed key:** `holiday_feed_key()` maps gate names (`NON-MCX`) to `NSE` before any holiday read or write.
+
+## Known gap: ad-hoc same-day exchange closure (#109, 2026-12-26)
+
+The holiday refresh is one 05:30 job (retried every 30 min until 08:00). An exchange that closes unannounced after that (circuit halt for the day, outage) is only represented through manual `market_special_sessions` rows. There is no safe automatic signal today: an absent broker tick or an empty quote is also what a thin instrument or a broker outage looks like, and acting on it would flip open/closed for every consumer. Operator procedure: add a `market_special_sessions` row for the date (highest precedence). Candidate future signal (not built): N consecutive fresh ticks stale on index tokens of both brokers during an open window raises an operator alert (never changes the gate).
+
+## Post-close checks (#109)
+
+On every settled close: `snapshot_health` (account with no rows at all, prev_close ~ ltp), `daily_snapshot_alerts.alert_settlement_ltp_gaps` (held rows on a closed exchange with NULL/zero settlement ltp; read-only), and per snapshot `alert_zero_row_snapshot` (positions held at the broker but zero rows written). Each alerts once per session date with masked accounts; none touches the close_price/ltp invariant or the prev_close roll.
+
+NAV timing: the 16:00 `_task_nav_compute` is legacy and never started; the NAV row is written by `_run_nav_compute_once` inside `_task_post_market_cron` (30 s poll) at the MCX settle moment (about 23:45 winter 00:10), falling back to the NSE settle (about 15:45) on an MCX holiday, plus an interim write on NSE close from `_snapshot_nav`.
