@@ -2499,6 +2499,8 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
         logger.error(f"[LIVE] expiry_auto_close: scan failed for agent {agent.slug}: {e}")
         return
 
+    from backend.api.algo.expiry_scan_guard import report_blind_scan  # #113
+    report_blind_scan(agent, engine, shim, exchanges_in_window, source="expiry_auto_close")
     to_close = [p for p in to_close if (p.exchange or "").upper() in exchanges_in_window]
     if not to_close:
         # 2026-11-24 fix (audit finding #11): an UNKNOWN-moneyness leg

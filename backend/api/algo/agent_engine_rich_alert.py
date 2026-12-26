@@ -531,7 +531,14 @@ async def _v2_expiry_preclose_alert_section(context: dict | None, exchange: str)
     close()` call (and its own `scan_positions()` re-run), dispatched
     from `_ae_dispatch_survivor_entry` outside the alert-suppression
     block, so an empty alert-side scan never skips a real close."""
-    result, _ = await _v2_expiry_scan_and_render(exchange)
+    result, exch_positions = await _v2_expiry_scan_and_render(exchange)
+    if result is None and not exch_positions:
+        # #113: the gate saw an open leg expiring today, the scan found none
+        # on this exchange. That is a blind scan, never "nothing to close".
+        from backend.api.algo.expiry_context_shim import expiry_context_shim
+        from backend.api.algo.expiry_scan_guard import report_blind_scan
+        return report_blind_scan(None, None, expiry_context_shim(context), {exchange},
+                                 source="preclose_alert", scanned=[])
     return result
 
 
