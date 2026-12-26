@@ -340,6 +340,7 @@
      data-pair-tint={legsTab === 'expiry' && c._band === 'netted' ? (c._pairTint ?? 0) : null}
      data-expiry-reason={legsTab === 'expiry' ? (c._reason ?? null) : null}
      data-moneyness={legsTab === 'expiry' ? (c._moneyness ?? null) : null}
+     data-symbol={legsTab === 'expiry' ? (c.symbol ?? null) : null}
      data-lot-piece={c.lot_piece_label || null}
      data-draft-id={isDraft ? (c.draftId ?? null) : null}
      class:cand-row-equity-close={c._expiryStatus === 'equity-close'}
