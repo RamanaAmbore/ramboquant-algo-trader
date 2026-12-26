@@ -50,9 +50,10 @@ def unknown_moneyness_legs(engine, exchanges) -> list:
             if (p.exchange or "").upper() in wanted and p.moneyness == "UNKNOWN"]
 
 
-def report_unknown_moneyness(agent, engine, shim, exchanges) -> list:
+def report_unknown_moneyness(agent, engine, shim, exchanges, *, log=None) -> list:
     """Alert for expiring legs the scan could not classify. Runs whether or
-    not other legs are being closed. Returns the legs. Never raises."""
+    not other legs are being closed. Returns the legs. Never raises. `log` is
+    the calling action's logger (its CRITICAL line is what the log agents tag)."""
     try:
         legs = unknown_moneyness_legs(engine, exchanges)
         if not legs:
@@ -64,7 +65,7 @@ def report_unknown_moneyness(agent, engine, shim, exchanges) -> list:
                 f"scan. Check and close by hand if in the money:\n"
                 + "\n".join(f"  {mask_account(p.account)} {p.tradingsymbol} "
                             f"qty {getattr(p, 'quantity', '?')}" for p in legs))
-        logger.critical(f"[LIVE] expiry_auto_close: agent {getattr(agent, 'slug', '?')}: {body}")
+        (log or logger).critical(f"[LIVE] expiry_auto_close: agent {getattr(agent, 'slug', '?')}: {body}")
         send_expiry_action_alert(
             "Expiry scan partial: legs with unknown moneyness", body,
             episode="unknown_moneyness:" + ",".join(

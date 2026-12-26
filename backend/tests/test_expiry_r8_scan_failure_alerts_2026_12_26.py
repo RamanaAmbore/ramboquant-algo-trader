@@ -101,5 +101,5 @@ def test_the_close_action_uses_both_and_reports_before_the_empty_return():
     src = inspect.getsource(actions_live._action_live_expiry_auto_close)
     assert "await scan_with_retry(engine, agent, shim, exchanges_in_window)" in src
     assert "asyncio.to_thread(engine.scan_positions)" not in src
-    report = src.index("report_unknown_moneyness(agent, engine, shim, exchanges_in_window)")
+    report = src.index("report_unknown_moneyness(agent, engine, shim, exchanges_in_window, log=logger)")
     assert report < src.index("    if not to_close:")
