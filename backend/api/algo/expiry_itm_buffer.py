@@ -30,6 +30,10 @@ from __future__ import annotations
 
 import json
 
+from backend.shared.helpers.ramboq_logger import get_logger
+
+logger = get_logger(__name__)
+
 ITM_BUFFER = "ITM+buffer"
 DEFAULT_BUFFER_PCT = 0.5
 MAX_BUFFER_PCT = 5.0
@@ -53,7 +57,11 @@ def _clamp(value) -> float | None:
 
 def buffer_pct_for(underlying: str | None) -> float:
     """Buffer (% of strike) for `underlying`: the override when one is set
-    and valid, else the global setting, else the default. Never raises."""
+    and valid, else the global setting, else the default. Never raises.
+
+    A failed read is logged and fails toward closing: an unreadable global
+    setting leaves the default band ON (never 0 = off), and an unreadable
+    override map keeps the global band already read."""
     base = DEFAULT_BUFFER_PCT
     try:
         from backend.shared.helpers.settings import get_float, get_string
@@ -68,8 +76,10 @@ def buffer_pct_for(underlying: str | None) -> float:
                         got = _clamp(value)
                         if got is not None:
                             return got
-    except Exception:
-        pass
+    except Exception as exc:
+        logger.warning(
+            "[EXPIRY-ITM-BUFFER] buffer setting unreadable for %s (%s: %s); "
+            "closing with the %.2f%% band", underlying, type(exc).__name__, exc, base)
     return base
 
 

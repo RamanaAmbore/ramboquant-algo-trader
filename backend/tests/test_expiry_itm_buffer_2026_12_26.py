@@ -111,8 +111,17 @@ def test_per_underlying_override():
 
 
 def test_broken_override_json_falls_back_to_the_global_value():
-    with _settings(pct=0.3, overrides="{not json"):
+    with _settings(pct=0.3, overrides="{not json"), patch.object(ib.logger, "warning") as warn:
         assert ib.buffer_pct_for("GOLD") == 0.3
+    assert warn.call_count == 1 and "EXPIRY-ITM-BUFFER" in warn.call_args.args[0]
+
+
+def test_unreadable_setting_is_logged_and_keeps_the_buffer_on():
+    with patch("backend.shared.helpers.settings.get_float", side_effect=RuntimeError("db")), \
+         patch.object(ib.logger, "warning") as warn:
+        assert ib.buffer_pct_for("GOLD") == ib.DEFAULT_BUFFER_PCT > 0
+        assert _label("CE", 99700.0) == "ITM+buffer"      # still closed
+    assert warn.call_count == 2
 
 
 # ---- close decision: long and short, MCX and NFO ----------------------------

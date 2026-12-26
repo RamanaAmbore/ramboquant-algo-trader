@@ -214,18 +214,18 @@ class TestComposesWithVariants:
         assert result[0]["row"]["tradingsymbol"] == "GOLDM25APR75000CE"
 
     def test_mcx_unhedged_hedged_leg_still_excluded_even_if_underlying_matches(self):
-        """2026-11 classifier re-base: `.mcx_unhedged` now classifies via
-        the real `ExpiryEngine`, which needs a resolvable spot to confirm
-        a leg is NOT ITM/NTM (an unconfirmed leg is surfaced, never
-        silently excluded — see `scope_positions_expiring_today_mcx_
-        unhedged.py`'s own docstring). `spot_prices` is set to the SAME
-        value as the strike so both legs classify ATM (neither ITM nor
-        NTM) — confirmed-safe, still genuinely excluded."""
+        """`.mcx_unhedged` classifies via the real `ExpiryEngine`; a
+        netted pair stays excluded when the underlying filter matches.
+
+        #117: the pair is a real netted hedge (long CE 70000 + long PE
+        80000, spot 75000: both deep ITM, netted by the engine). The old
+        fixture (long CE + short PE at the strike, spot at the strike)
+        was excluded only as ATM; the ITM buffer now surfaces it."""
         rows = [
-            {"account": "ACCT_X", "tradingsymbol": "GOLD25APR75000CE",
+            {"account": "ACCT_X", "tradingsymbol": "GOLD25APR70000CE",
              "exchange": "MCX", "quantity": 1, "pnl": -9000.0, "underlying": "GOLD"},
-            {"account": "ACCT_X", "tradingsymbol": "GOLD25APR75000PE",
-             "exchange": "MCX", "quantity": -1, "pnl": -9000.0, "underlying": "GOLD"},
+            {"account": "ACCT_X", "tradingsymbol": "GOLD25APR80000PE",
+             "exchange": "MCX", "quantity": 1, "pnl": -9000.0, "underlying": "GOLD"},
         ]
         ctx = Context(position_rows=rows, spot_prices={"GOLD": 75000.0}, now=_NOW_EXPIRY_DAY)
         leaf = {
@@ -234,6 +234,11 @@ class TestComposesWithVariants:
             "scope_filter": {"underlying": "GOLD"},
         }
         assert evaluate(leaf, ctx) == []
+        # #117: the at-the-strike synthetic (long CE + short PE) is not a hedge; both legs are surfaced.
+        synth = [dict(rows[0], tradingsymbol="GOLD25APR75000CE"),
+                 dict(rows[1], tradingsymbol="GOLD25APR75000PE", quantity=-1)]
+        hit = evaluate(leaf, Context(position_rows=synth, spot_prices={"GOLD": 75000.0}, now=_NOW_EXPIRY_DAY))
+        assert sorted(h["row"]["tradingsymbol"] for h in hit) == ["GOLD25APR75000CE", "GOLD25APR75000PE"]
 
 
 # ═══════════════════════════════════════════════════════════════════════
