@@ -60,6 +60,10 @@ def current_cycle(minutes_to_close: float | None) -> int | None:
 
 
 def cycle_tier(cycle: int) -> str:
+    from backend.api.algo.expiry_cycle_config import agent_cycle  # #127: agent params first
+    own = agent_cycle(cycle)
+    if own is not None:
+        return own.tier
     try:
         from backend.shared.helpers.settings import get_string
         tier = (get_string(f"expiry.cycle{cycle}_chase_tier", "") or "").strip().lower()
@@ -69,6 +73,10 @@ def cycle_tier(cycle: int) -> str:
 
 
 def cycle_hold_minutes(cycle: int) -> float:
+    from backend.api.algo.expiry_cycle_config import agent_cycle
+    own = agent_cycle(cycle)
+    if own is not None:
+        return own.hold_minutes        # hold=false is a zero hold
     if cycle == 1:
         from backend.api.algo.expiry_hold_policy import expiry_hold_release_policy
         return float(expiry_hold_release_policy()["after_min"])
@@ -236,7 +244,8 @@ async def _run_close_cycles(agent, engine, to_close, shim, fetch_rows, minutes_r
     now = getattr(shim, "now", None) or datetime.now(timezone.utc)
     now_utc = (now if now.tzinfo else now.replace(tzinfo=timezone.utc)).astimezone(timezone.utc)
     ran: dict[str, int | None] = {}
-    for exchange in sorted({(p.exchange or "").upper() for p in to_close}):
+    from backend.api.algo.expiry_cycle_config import each_exchange  # #127: per-exchange params
+    for exchange in each_exchange(sorted({(p.exchange or "").upper() for p in to_close})):
         legs = [p for p in to_close if (p.exchange or "").upper() == exchange]
         resolver = minutes_resolvers.get(exchange)
         mins = resolver(shim, None) if resolver else None

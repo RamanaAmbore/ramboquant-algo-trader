@@ -39,7 +39,14 @@ OFFSETS: dict[str, tuple[float, float, float]] = {
 
 
 def offset_minutes(key: str) -> float:
+    """Minutes for `key`. The cycle timing keys come from the expiry close
+    agent's own parameters (#127); the setting is read only when no agent is
+    registered for the exchange (kept for one release)."""
     default, lo, hi = OFFSETS[key]
+    from backend.api.algo.expiry_cycle_config import agent_setting
+    from_agent = agent_setting(key)
+    if from_agent is not None:
+        return max(0.0, from_agent)
     try:
         from backend.shared.helpers.settings import get_float
         value = float(get_float(key, default))
