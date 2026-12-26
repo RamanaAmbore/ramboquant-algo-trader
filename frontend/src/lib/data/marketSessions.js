@@ -20,6 +20,14 @@ export const FALLBACK = Object.freeze({
   mcx: Object.freeze({ open: hm(9, 0), close: null }),   // close: DST-aware, mcxCloseTime.js
   cds: Object.freeze({ open: hm(9, 0), close: hm(17, 0) }),
 });
+/**
+ * Public content-refresh window (IST). Backend wakes the daily content cycle at
+ * 05:30 and finishes before the 08:00 session reset; the public Market page
+ * reads this one value for every "next refresh" hint.
+ */
+export const CONTENT_REFRESH = Object.freeze({ start: hm(5, 30), end: hm(8, 0) });
+/** NSE close snapshot lands this many minutes after the NSE close. */
+export const CLOSE_SNAPSHOT_LAG_MIN = 5;
 /** 08:00 IST: backend session reset (prev_close rewrite); book-poller grace start. */
 export const SESSION_RESET_MIN = hm(8, 0);
 
@@ -32,6 +40,11 @@ export function parseHm(s) {
   if (!m) return null;
   const h = +m[1], mi = +m[2];
   return h < 24 && mi < 60 ? h * 60 + mi : null;
+}
+
+/** minute-of-day -> "HH:MM". */
+export function fmtHm(/** @type {number} */ min) {
+  return `${String(Math.floor(min / 60) % 24).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
 }
 
 /** IST calendar-date key `YYYY-MM-DD` for a parts object ({year, month, day}). */

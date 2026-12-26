@@ -29,7 +29,7 @@
 import { browser } from '$app/environment';
 import { mcxNonAgriCloseMinuteOfDay } from './data/mcxCloseTime.js';
 import { segmentForExchange } from './data/exchangeSegment.js';
-import { windowFor, setSessions, dateKey, SESSION_RESET_MIN } from './data/marketSessions.js';
+import { windowFor, setSessions, dateKey, fmtHm, SESSION_RESET_MIN, CONTENT_REFRESH, CLOSE_SNAPSHOT_LAG_MIN } from './data/marketSessions.js';
 import exchangeRegistry from '$lib/generated/exchanges.json';
 
 const _CURRENCY_HOURS = new Set(exchangeRegistry.currency_hours_exchanges || ['CDS', 'BCD']);
@@ -90,7 +90,7 @@ export function sessionBoundaryCrossedSince(sinceMs, nowMs = Date.now()) {
     const parts = _istNow(new Date(midnight + 12 * 3600000));
     if (parts.weekday === 0 || parts.weekday === 6) continue;
     const nse = _win('nse', parts), cds = _win('cds', parts);
-    const mins = [_win('mcx', parts).open, nse.open, nse.close, cds.close, _mcxCloseMinFor(parts) + 1];
+    const mins = [_win('mcx', parts).open, nse.open, nse.close, cds.open, cds.close, _mcxCloseMinFor(parts) + 1];
     for (const m of mins) {
       const t = midnight + m * 60000;
       if (t > sinceMs && t <= nowMs) return true;
@@ -159,6 +159,40 @@ function _anyOpenMin(/** @type {{year: number, month: number, day: number}} */ p
 function _win(/** @type {'nse'|'mcx'|'cds'} */ seg, /** @type {{year: number, month: number, day: number}} */ parts) {
   const w = windowFor(seg, dateKey(parts));
   return { open: w.open, close: seg === 'mcx' ? _mcxCloseMinFor(parts) : w.close };
+}
+
+// ── Display labels (single source for hour hints in the UI) ──────────────
+// Every "opens at / closes at / snapshot at" hint reads the same window the
+// gates use (server `sessions` for today, else the one FALLBACK), never a
+// hand-typed literal in a component.
+
+/** @param {Date} [now] */
+function _todayParts(now = new Date()) { return _istNow(now); }
+
+/** "09:00 IST" — when `seg` opens today. */
+export function sessionOpenLabel(/** @type {'nse'|'mcx'|'cds'} */ seg, now = new Date()) {
+  return `${fmtHm(_win(seg, _todayParts(now)).open)} IST`;
+}
+
+/** "09:00-17:00 IST" — today's full window for `seg`. */
+export function sessionWindowLabel(/** @type {'nse'|'mcx'|'cds'} */ seg, now = new Date()) {
+  const w = _win(seg, _todayParts(now));
+  return `${fmtHm(w.open)}-${fmtHm(w.close)} IST`;
+}
+
+/** Earliest open across NSE and MCX, e.g. "09:00 IST" (next-open hint). */
+export function nextOpenLabel(now = new Date()) {
+  return `${fmtHm(_anyOpenMin(_todayParts(now)))} IST`;
+}
+
+/** "15:35 IST" — when the NSE close snapshot is written (NSE close + lag). */
+export function closeSnapshotLabel(now = new Date()) {
+  return `${fmtHm(_win('nse', _todayParts(now)).close + CLOSE_SNAPSHOT_LAG_MIN)} IST`;
+}
+
+/** "05:30-08:00 IST" — public content-refresh window. */
+export function contentRefreshLabel() {
+  return `${fmtHm(CONTENT_REFRESH.start)}-${fmtHm(CONTENT_REFRESH.end)} IST`;
 }
 
 /**

@@ -32,7 +32,7 @@
 <script>
   import { onMount, onDestroy, untrack } from 'svelte';
   import { connStatus, startConnStatusPoller, lastRefreshAt, postHibernationRefiring, marketOpenStore } from '$lib/stores';
-  import { isNseOpen, isMcxOpen } from '$lib/marketHours';
+  import { isNseOpen, isMcxOpen, nextOpenLabel } from '$lib/marketHours';
   import { symbolTickCount } from '$lib/data/symbolStore.svelte.js';
   import { bookPollerTick } from '$lib/data/marketDataStores.svelte.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -337,7 +337,7 @@
     // day. We don't compute the holiday-aware next-trading-day here —
     // the server-side market status poller already gates polls; this
     // toast just gives a quick human cue.
-    return '09:00 IST';
+    return nextOpenLabel();
   }
   function _handleClick() {
     if (_showSpinning) return;

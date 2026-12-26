@@ -16,7 +16,7 @@
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
   import { clientTimestamp, visibleInterval, lastRefreshAt, connStatus, selectedStrategyId, strategyOpenSymbols, formatDualTz } from '$lib/stores';
-  import { isNseOpen, isMcxOpen } from '$lib/marketHours';
+  import { isNseOpen, isMcxOpen, sessionOpenLabel } from '$lib/marketHours';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { bookChanged } from '$lib/data/bookChanged';
   import StrategyPicker from '$lib/StrategyPicker.svelte';
@@ -1768,7 +1768,7 @@
     <div class="card-body" hidden={_chartTab !== 'intraday'}>
     {#if !_equityPointsDisplay.length}
       <div class="eq-empty">
-        No data yet — markets open at 09:15 IST
+        No data yet — markets open at {sessionOpenLabel('nse')}
       </div>
     {:else}
       <!-- Series legend / toggle strip — sits ABOVE the chart so it

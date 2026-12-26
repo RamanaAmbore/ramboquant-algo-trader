@@ -1,5 +1,6 @@
 <script>
   import SeoHead from '$lib/SeoHead.svelte';
+  import { contentRefreshLabel } from '$lib/marketHours';
   import { onMount, onDestroy } from 'svelte';
   import { fetchMarket, fetchNews, fetchOutlook } from '$lib/api';
   import { resolveOutlookState } from '$lib/data/marketOutlookState';
@@ -268,7 +269,7 @@
       <div class="market-empty">
         <div class="market-empty-icon">⏳</div>
         <p class="market-empty-title">Today's market report isn't ready yet.</p>
-        <p class="market-empty-sub">The next scheduled refresh runs at <b>08:30 IST</b>. You can also retry now — the AI summary takes ~15 seconds to generate.</p>
+        <p class="market-empty-sub">The daily content refresh runs between <b>{contentRefreshLabel()}</b>. You can also retry now — the AI summary takes ~15 seconds to generate.</p>
         <button type="button" class="market-empty-retry" onclick={load} disabled={loading}>
           {loading ? 'Retrying…' : 'Retry now'}
         </button>
@@ -336,7 +337,7 @@
       <div class="market-empty">
         <div class="market-empty-icon">⏳</div>
         <p class="market-empty-title">Today's market outlook isn't ready yet.</p>
-        <p class="market-empty-sub">The daily content-refresh cycle generates it between <b>05:30–08:00 IST</b>. Check back shortly.</p>
+        <p class="market-empty-sub">The daily content-refresh cycle generates it between <b>{contentRefreshLabel()}</b>. Check back shortly.</p>
       </div>
     {:else if outlookContent}
       <div class="market-report w-full">

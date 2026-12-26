@@ -1,7 +1,7 @@
 <script>
   import { browser } from '$app/environment';
   import { formatDualTz } from '$lib/stores';
-  import { isNseOpen, isMcxOpen, onMarketStatusChange } from '$lib/marketHours';
+  import { isNseOpen, isMcxOpen, onMarketStatusChange, sessionWindowLabel } from '$lib/marketHours';
   import InfoHint from '$lib/InfoHint.svelte';
   import PageRecorder from '$lib/PageRecorder.svelte';
 
@@ -55,12 +55,21 @@
     : _mktBucket === 'eq' ? 'EQ'
     :                       'M'
   );
-  const _mktTitle = $derived(
+  // Today's window per segment, from the shared market-hours data (server
+  // `sessions` when landed). Reading _mktBucket re-runs it on every status
+  // change; CDS/BCD trade their own window, not the equity or MCX one.
+  const _mktHours = $derived(
+    _mktBucket
+      ? `NSE ${sessionWindowLabel('nse')}; MCX ${sessionWindowLabel('mcx')}; CDS ${sessionWindowLabel('cds')}.`
+      : ''
+  );
+  const _mktBase = $derived(
     _mktBucket === 'both'   ? 'Both MCX and non-MCX (NSE/NFO/BSE/CDS) sessions are open'
     : _mktBucket === 'mcx'  ? 'MCX commodity session is open; non-MCX is closed'
     : _mktBucket === 'eq'   ? 'Non-MCX (NSE/NFO/BSE/CDS) session is open; MCX is closed'
     :                         'Both MCX and non-MCX sessions are closed'
   );
+  const _mktTitle = $derived(`${_mktBase}. ${_mktHours}`);
   // Tooltip (2026-10-23) — same hover-preview / click-to-pin InfoHint
   // convention PositionStrip.svelte's own single-letter P/M/C/H pills
   // already use (`InfoHint popup panel label=...`), not a native `title`

@@ -27,6 +27,7 @@
   import { onMount } from 'svelte';
   import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { formatDateIST, todayIST, daysAgoIST } from '$lib/dateFormat.js';
+  import { closeSnapshotLabel } from '$lib/marketHours';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import {
@@ -735,7 +736,7 @@
       </span>
     {:else}
       <span class="hist-pill hist-pill-warn">
-        No funds snapshots yet — the daily 15:35 IST capture writes the
+        No funds snapshots yet — the daily {closeSnapshotLabel()} capture writes the
         first row tonight.
       </span>
     {/if}

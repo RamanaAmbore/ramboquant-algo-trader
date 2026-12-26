@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import { closeSnapshotLabel } from '$lib/marketHours';
   import { todayIST, shiftYmd } from '$lib/dateFormat.js';
   import { aggCompact, fmtPctScaled } from '$lib/format.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
@@ -532,7 +533,7 @@
 {#if data && hasNoData}
   <div class="no-data-banner">
     <strong>No P&L snapshots in this date range.</strong>
-    Snapshots run automatically at 15:35 IST every trading day. Try a wider
+    Snapshots run automatically at {closeSnapshotLabel()} every trading day. Try a wider
     range, or use <button type="button" class="link-btn" onclick={() => csvOpen = true}>↑ Backfill CSV</button>
     to import historical Kite Console data.
   </div>
