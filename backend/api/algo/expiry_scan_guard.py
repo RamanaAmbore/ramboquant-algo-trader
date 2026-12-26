@@ -7,8 +7,8 @@ today", which reads exactly like a clean book.
 
 The condition gate that fired the agent already saw a held leg expiring
 today on that exchange (from the position rows in the cycle context). So
-"the gate rows show an open leg expiring today, the scan found none on
-that exchange" is a contradiction, and so is an empty instrument list.
+"the gate rows show an open leg expiring today, the scan did not find that
+leg (same account and symbol)" is a contradiction, and so is an empty instrument list.
 Both are reported as a critical action-required alert, once per episode.
 """
 
@@ -71,15 +71,21 @@ def blind_scan_findings(engine, shim, exchanges, scanned=None) -> dict[str, dict
         gate_legs = gate_open_legs_expiring_today(shim, exchange)
         if not gate_legs:
             continue
-        found = [p for p in scanned if (p.exchange or "").upper() == exchange]
-        if found:
+        # R9: per leg, not per exchange. One scanned leg on the exchange used
+        # to clear every other gate leg there (another account, another symbol).
+        found = {(getattr(p, "account", None), p.tradingsymbol) for p in scanned
+                 if (p.exchange or "").upper() == exchange}
+        missing = [g for g in gate_legs if (g["account"], g["symbol"]) not in found]
+        if not missing:
             continue
         no_inst = cache is not None and not cache.get(_inst_exchange(exchange))
-        findings[exchange] = {
-            "reason": ("instruments list failed to load or is empty" if no_inst
-                       else "scan found no expiring leg"),
-            "legs": gate_legs,
-        }
+        if no_inst:
+            reason = "instruments list failed to load or is empty"
+        elif not found:
+            reason = "scan found no expiring leg"
+        else:
+            reason = f"scan missed {len(missing)} of {len(gate_legs)} expiring leg(s)"
+        findings[exchange] = {"reason": reason, "legs": missing}
     return findings
 
 

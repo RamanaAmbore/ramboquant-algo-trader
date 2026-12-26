@@ -2500,6 +2500,8 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
 
     from backend.api.algo.expiry_scan_guard import report_blind_scan  # #113
     report_blind_scan(agent, engine, shim, exchanges_in_window, source="expiry_auto_close")
+    from backend.api.algo.expiry_frame_flags import report_degraded_position_frames  # R9
+    report_degraded_position_frames(agent, engine, shim, exchanges_in_window)
     to_close = [p for p in to_close if (p.exchange or "").upper() in exchanges_in_window]
     # An UNKNOWN-moneyness leg (underlying price unresolved) is never flagged
     # `needs_close`, so an empty `to_close` is not a clean scan by itself. R8:
