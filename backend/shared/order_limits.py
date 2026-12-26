@@ -25,6 +25,12 @@ BROKER_TERMINAL_STATUSES: frozenset[str] = frozenset({
     "COMPLETE", "CANCELLED", "REJECTED", "EXPIRED",
 })
 
+# Broker order-book status -> AlgoOrder status for a finished order (#73).
+BROKER_TO_ALGO_STATUS: dict[str, str] = {
+    "COMPLETE": "FILLED", "CANCELLED": "CANCELLED",
+    "REJECTED": "REJECTED", "EXPIRED": "UNFILLED",
+}
+
 # What a display surface treats as "this order is finished": the union.
 ORDER_TERMINAL_STATUSES: frozenset[str] = (
     ALGO_ORDER_TERMINAL_STATUSES | BROKER_TERMINAL_STATUSES

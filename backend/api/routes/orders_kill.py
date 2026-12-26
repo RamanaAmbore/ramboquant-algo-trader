@@ -34,7 +34,8 @@ def _rco_kill_already_terminal_response(status: str) -> dict:
     non-retryable status (already CANCELLED, UNFILLED, HELD, ...) is
     the desired end-state already reached — `ok: true`.
     """
-    ok = status not in ("FILLED", "REJECTED")
+    from backend.shared.order_limits import ALGO_ORDER_FINAL_STATUSES
+    ok = status not in ALGO_ORDER_FINAL_STATUSES
     return {
         "ok": ok, "already_terminal": True, "status": status,
         "err": None if ok else f"order already {status.lower()} — nothing to kill",

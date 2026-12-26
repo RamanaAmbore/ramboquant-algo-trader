@@ -778,9 +778,8 @@ def _postback_broadcast_fanout(
     will retry on a non-2xx response, so swallowing fan-out errors
     here is safer than propagating.
     """
-    _terminal = str(status or "").upper() in (
-        "COMPLETE", "CANCELLED", "REJECTED", "EXPIRED",
-    )
+    from backend.shared.order_limits import BROKER_TERMINAL_STATUSES
+    _terminal = str(status or "").upper() in BROKER_TERMINAL_STATUSES
 
     try:
         invalidate("orders")

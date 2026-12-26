@@ -397,7 +397,8 @@ _CH_BROKER_CALL_TIMEOUT_S = 30
 # either case the order is equally gone — the only status that means
 # "may still be resting" is anything NOT in this set (most commonly
 # OPEN/TRIGGER PENDING, or an empty/unreadable status dict).
-_CH_CONFIRMED_GONE_STATUSES = frozenset({"CANCELLED", "EXPIRED", "COMPLETE", "REJECTED"})
+from backend.shared.order_limits import BROKER_TERMINAL_STATUSES as _BTS  # noqa: E402  (#73)
+_CH_CONFIRMED_GONE_STATUSES = frozenset(_BTS)
 _CH_CANCEL_CONFIRM_READS = 3
 _CH_CANCEL_CONFIRM_WAIT_S = 1.0
 

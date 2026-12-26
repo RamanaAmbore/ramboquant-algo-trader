@@ -30,12 +30,8 @@ from backend.shared.helpers.utils import mask_account
 logger = get_logger(__name__)
 
 
-_BROKER_STATUS_MAP = {
-    "COMPLETE":  "FILLED",
-    "CANCELLED": "CANCELLED",
-    "REJECTED":  "REJECTED",
-    "EXPIRED":   "UNFILLED",
-}
+from backend.shared.order_limits import BROKER_TERMINAL_STATUSES, BROKER_TO_ALGO_STATUS  # noqa: E402  (#73)
+_BROKER_STATUS_MAP = dict(BROKER_TO_ALGO_STATUS)
 
 # (#13) Per-broker fill-status sets. Kite uses "COMPLETE"; Dhan uses "TRADED".
 # Gate template attach on these broker-specific statuses to avoid attaching on
@@ -403,7 +399,7 @@ async def _process_broker_postback(
         f"{qty} {symbol} price={price} msg={status_message}"
     )
 
-    _terminal = status in ("COMPLETE", "CANCELLED", "REJECTED", "EXPIRED")
+    _terminal = status in BROKER_TERMINAL_STATUSES
 
     # Sync AlgoOrder row + record event.
     try:
@@ -466,12 +462,7 @@ async def _process_broker_postback(
 
 # ── Kite postback handler ─────────────────────────────────────────────────────
 
-_KITE_STATUS_MAP = {
-    "COMPLETE":  "FILLED",
-    "CANCELLED": "CANCELLED",
-    "REJECTED":  "REJECTED",
-    "EXPIRED":   "UNFILLED",
-}
+_KITE_STATUS_MAP = dict(BROKER_TO_ALGO_STATUS)
 
 
 async def _pb_fallback_lookup_row(

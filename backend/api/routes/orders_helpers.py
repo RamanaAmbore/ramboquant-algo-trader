@@ -857,13 +857,9 @@ def _fetch_orders() -> OrdersResponse:
 
 import dataclasses as _dc
 
-_ORDER_TRUTH_LIVE_TERMINAL = frozenset({"COMPLETE", "CANCELLED", "REJECTED", "EXPIRED"})
-_ORDER_TRUTH_KITE_TO_ALGO = {
-    "COMPLETE":  "FILLED",
-    "CANCELLED": "CANCELLED",
-    "REJECTED":  "REJECTED",
-    "EXPIRED":   "UNFILLED",
-}
+from backend.shared.order_limits import BROKER_TERMINAL_STATUSES, BROKER_TO_ALGO_STATUS
+_ORDER_TRUTH_LIVE_TERMINAL = BROKER_TERMINAL_STATUSES  # #73 one vocabulary
+_ORDER_TRUTH_KITE_TO_ALGO = dict(BROKER_TO_ALGO_STATUS)
 
 
 @_dc.dataclass(frozen=True)
