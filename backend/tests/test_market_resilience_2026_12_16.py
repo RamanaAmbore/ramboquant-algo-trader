@@ -162,8 +162,8 @@ class TestBackupPrompt:
 
     def test_builder_with_portfolio_text_keeps_the_portfolio_section(self):
         system, prompt = genai_api.build_backup_market_prompt("now", "- NIFTY 50: 1", PORTFOLIO_SENTINEL, ["ZZTESTSYM"])
-        assert "Portfolio Highlights" in prompt and PORTFOLIO_SENTINEL in prompt
-        assert "ZZTESTSYM" in prompt and "{{" not in prompt and "Gemini" not in prompt
+        assert all(x in prompt for x in ("Portfolio Highlights", PORTFOLIO_SENTINEL, "ZZTESTSYM"))
+        assert "{{" not in prompt and "Gemini" not in prompt
 
     def test_request_body_carries_the_portfolio_and_key_only_in_header(self, backup_on, monkeypatch):
         reqs = _mock_backup_http(monkeypatch, _ok_response)
@@ -173,8 +173,7 @@ class TestBackupPrompt:
         # key only in the Authorization header, never URL/body
         assert SECRET not in str(reqs[0].url) and SECRET not in body
         assert reqs[0].headers["Authorization"] == f"Bearer {SECRET}"
-        assert str(reqs[0].url) == "https://api.backup.example/v1/chat/completions"
-        assert json.loads(body)["model"] == "backup-model-1"
+        assert str(reqs[0].url) == "https://api.backup.example/v1/chat/completions" and json.loads(body)["model"] == "backup-model-1"
 
     def test_config_drift_fails_closed(self, backup_on, monkeypatch):
         cfg = dict(genai_api.ramboq_config)
