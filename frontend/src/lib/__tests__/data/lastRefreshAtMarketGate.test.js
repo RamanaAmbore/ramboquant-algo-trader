@@ -52,7 +52,7 @@ import dashboardSrc from '../../../routes/(algo)/dashboard/+page.svelte?raw';
 describe('RefreshButton.svelte — lastRefreshAt gated on market-open', () => {
   it('imports isNseOpen/isMcxOpen from $lib/marketHours', () => {
     expect(refreshButtonSrc).toMatch(
-      /import\s*\{\s*isNseOpen,\s*isMcxOpen\s*\}\s*from\s*'\$lib\/marketHours'/
+      /import\s*\{[^}]*\bisNseOpen\b[^}]*\bisMcxOpen\b[^}]*\}\s*from\s*'\$lib\/marketHours'/
     );
   });
 
@@ -77,7 +77,7 @@ describe('derivatives +page.svelte — loadPositions() lastRefreshAt gate', () =
     // return;`, which was removed in the same commit. The lastRefreshAt
     // gate below has only ever used isNseOpen()/isMcxOpen().
     expect(derivativesSrc).toMatch(
-      /import\s*\{\s*isNseOpen,\s*isMcxOpen\s*\}\s*from\s*'\$lib\/marketHours'/
+      /import\s*\{[^}]*\bisNseOpen\b[^}]*\bisMcxOpen\b[^}]*\}\s*from\s*'\$lib\/marketHours'/
     );
   });
 
@@ -108,7 +108,7 @@ describe('derivatives +page.svelte — loadPositions() lastRefreshAt gate', () =
 describe('dashboard +page.svelte — hero-batch lastRefreshAt gate', () => {
   it('imports isNseOpen/isMcxOpen from $lib/marketHours', () => {
     expect(dashboardSrc).toMatch(
-      /import\s*\{\s*isNseOpen,\s*isMcxOpen\s*\}\s*from\s*'\$lib\/marketHours'/
+      /import\s*\{[^}]*\bisNseOpen\b[^}]*\bisMcxOpen\b[^}]*\}\s*from\s*'\$lib\/marketHours'/
     );
   });
 
