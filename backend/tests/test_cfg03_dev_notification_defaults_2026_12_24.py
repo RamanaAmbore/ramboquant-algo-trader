@@ -2,8 +2,7 @@
 import pytest
 from backend.shared.helpers.settings import SEEDS
 
-KEYS = ["notifications.telegram_enabled", "notifications.notify_on_deploy",
-        "notifications.email_enabled"]
+KEYS = ["notifications.telegram_enabled", "notifications.email_enabled"]
 
 
 @pytest.mark.parametrize("key", KEYS)

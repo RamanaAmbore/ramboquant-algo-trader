@@ -154,10 +154,6 @@ SEEDS: list[tuple] = [
      "are frozen during closed hours; a 30-minute refresh is sufficient and eliminates "
      "720+/hr backend hits. Auto-restores to book_live_ms on market open.",
      "ms", {"min": 60000, "max": 7200000, "step": 60000}),
-    ("polling", "polling.fast_ms", "int", 5000,
-     "Canonical FAST cadence (ms) for event-adjacent polling — order book, fill backstops, merged Derivatives poll. "
-     "Read via get_int(); backend callers that poll in seconds divide by 1000.",
-     "ms", {"min": 1000, "max": 30000, "step": 500}),
     ("polling", "polling.slow_ms", "int", 60000,
      "Canonical SLOW cadence (ms) for safety-net / backstop polling — open-order watchdog and other non-primary refresh paths "
      "that are a backstop behind an event-driven primary path. Read via get_int(); backend callers that poll in seconds divide by 1000.",
@@ -388,48 +384,14 @@ SEEDS: list[tuple] = [
      "(weekly cadence).",
      "days", {"min": 1, "max": 90, "step": 1}),
 
-    # ── Order templates — wing pick by premium % ──────────────────────
-    # Knobs for the chain-scan that picks a wing strike when a SELL
-    # option template has wing_premium_pct set (instead of an explicit
-    # wing_strike_offset). See backend/api/algo/template_attach.py::
-    # _pick_wing_by_premium.
-    ("templates", "templates.wing_min_oi", "int", 1000,
-     "Minimum open interest a candidate wing strike must have to be "
-     "picked. Filters out illiquid strikes that would land a bad fill. "
-     "Set 0 to disable the OI filter.",
-     "lots", {"min": 0, "max": 1000000, "step": 100}),
+    # ── Order templates ────────────────────────────────────────────────
+    # Only keys with a live reader are seeded (#90): wing_max_spread_pct is
+    # read by backend/api/algo/spread_check.py.
     ("templates", "templates.wing_max_spread_pct", "float", 0.5,
      "Maximum bid-ask spread as % of LTP that a candidate wing is "
      "allowed to have. Wide spreads = expensive entry. Set 100 to "
      "disable.",
      "%", {"min": 0, "max": 100, "step": 0.5}),
-    ("templates", "templates.wing_chain_radius", "int", 20,
-     "How many strikes ABOVE and BELOW the implied target the scanner "
-     "considers when picking the wing. Larger = more candidates + more "
-     "broker.quote() load.",
-     "strikes", {"min": 5, "max": 100, "step": 1}),
-    ("templates", "templates.trail_poll_interval_seconds", "int", 30,
-     "How often the trailing-stop background poller checks LTP + bumps "
-     "the SL trigger on attached GTTs. Lower = tighter trail but more "
-     "broker.modify_gtt round-trips. Defaults to 30s (industry "
-     "convention — IBKR Trail polls at this cadence on retail tier).",
-     "s", {"min": 5, "max": 600, "step": 5}),
-    ("templates", "templates.oco_pair_poll_seconds", "int", 5,
-     "How often the OCO pair-watcher checks broker GTT state to cancel "
-     "the surviving sibling after one leg fires. Tighter than the trail "
-     "poller because a fired-but-not-cancelled sibling can produce a "
-     "second unwanted fill. Only applies to brokers without native OCO "
-     "(Groww today).",
-     "s", {"min": 5, "max": 300, "step": 5}),
-    ("templates", "templates.tp_limit_tick_offset_nfo", "float", 0.05,
-     "Limit order offset in ticks for NFO take-profit legs.",
-     None, None),
-    ("templates", "templates.tp_limit_tick_offset_default", "float", 0.5,
-     "Limit order offset in ticks for non-NFO take-profit legs.",
-     None, None),
-    ("templates", "templates.wing_min_oi_hard_reject", "int", 0,
-     "Hard reject wing strikes with OI below this threshold (0=disabled).",
-     None, {"min": 0, "max": 1000000, "step": 100}),
 
     # ── Notifications (per-branch capability toggles) ───────────────────
     # `is_enabled()` in utils.py reads notifications.<cap>_enabled from
@@ -440,8 +402,6 @@ SEEDS: list[tuple] = [
      "Send alerts to Telegram (overrides cap_in_<branch>.telegram).", None, None, False),
     ("notifications", "notifications.email_enabled",       "bool",  True,
      "Send alerts via SMTP email (overrides cap_in_<branch>.mail).", None, None, False),
-    ("notifications", "notifications.notify_on_deploy",    "bool",  True,
-     "Send a Telegram/email ping on every deploy.", None, None, False),
     ("notifications", "notifications.monthly_statement_email", "bool", False,
      "Auto-email monthly investor statements at 02:00 IST. Off by "
      "default — operator must opt in after validating the first "
@@ -452,9 +412,6 @@ SEEDS: list[tuple] = [
      None, None, False),
     ("notifications", "notifications.market_summary_enabled", "bool", True,
      "Send open + close performance summary to Telegram.",
-     None, None, False),
-    ("notifications", "notifications.ntfy_enabled",           "bool", True,
-     "Push alerts via ntfy.sh.",
      None, None, False),
     ("notifications", "notifications.visitor_report_enabled", "bool", True,
      "Daily nginx visitor digest sent to Telegram.",

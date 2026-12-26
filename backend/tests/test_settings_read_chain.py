@@ -669,12 +669,6 @@ class TestNewSeedsPresence:
         assert len(row) == 8
         assert row[7] is False
 
-    def test_notifications_ntfy_enabled_seeded(self):
-        row = self._find("notifications.ntfy_enabled")
-        assert row is not None
-        assert row[3] is True
-        assert len(row) == 8 and row[7] is False
-
     def test_notifications_visitor_report_enabled_seeded(self):
         row = self._find("notifications.visitor_report_enabled")
         assert row is not None
@@ -695,36 +689,7 @@ class TestNewSeedsPresence:
 
     # ── templates ─────────────────────────────────────────────────────────
 
-    def test_templates_tp_limit_tick_offset_nfo_seeded(self):
-        row = self._find("templates.tp_limit_tick_offset_nfo")
-        assert row is not None
-        assert row[0] == "templates"
-        assert row[2] == "float"
-        assert row[3] == 0.05
-        assert len(row) == 7   # no dev_default
-
-    def test_templates_tp_limit_tick_offset_default_seeded(self):
-        row = self._find("templates.tp_limit_tick_offset_default")
-        assert row is not None
-        assert row[2] == "float"
-        assert row[3] == 0.5
-
-    def test_templates_wing_min_oi_hard_reject_seeded(self):
-        row = self._find("templates.wing_min_oi_hard_reject")
-        assert row is not None
-        assert row[2] == "int"
-        assert row[3] == 0
-
     # ── polling (FAST/SLOW cadence unification) ─────────────────────────────
-
-    def test_polling_fast_ms_seeded(self):
-        row = self._find("polling.fast_ms")
-        assert row is not None
-        assert row[0] == "polling"
-        assert row[2] == "int"
-        assert row[3] == 5000
-        assert row[5] == "ms"
-        assert row[6] == {"min": 1000, "max": 30000, "step": 500}
 
     def test_polling_slow_ms_seeded(self):
         row = self._find("polling.slow_ms")
@@ -835,7 +800,7 @@ class TestUpsertSeedsDevDefault:
         _settings_backup = _settings.SEEDS
         try:
             _settings.SEEDS = [
-                ("templates", "templates.tp_limit_tick_offset_nfo",
+                ("templates", "templates.wing_max_spread_pct",
                  "float", 0.05, "Test seed", None, None),  # 7-tuple
             ]
             _settings._upsert_seeds(mock_session, existing_by_key={}, is_dev=True)
@@ -884,24 +849,6 @@ class TestUpsertSeedsDevDefault:
 class TestTemplateAttachKeyRename:
     """Verify that template_attach.py now uses 'templates.' prefix for settings keys."""
 
-    def test_tp_limit_tick_offset_nfo_uses_templates_prefix(self):
-        """get_float('templates.tp_limit_tick_offset_nfo') is resolved from _CACHE."""
-        settings._CACHE.clear()
-        settings._CACHE["templates.tp_limit_tick_offset_nfo"] = "0.1"
-        assert settings.get_float("templates.tp_limit_tick_offset_nfo", 0.05) == 0.1
-
-    def test_tp_limit_tick_offset_default_uses_templates_prefix(self):
-        """get_float('templates.tp_limit_tick_offset_default') is resolved from _CACHE."""
-        settings._CACHE.clear()
-        settings._CACHE["templates.tp_limit_tick_offset_default"] = "1.0"
-        assert settings.get_float("templates.tp_limit_tick_offset_default", 0.5) == 1.0
-
-    def test_wing_min_oi_hard_reject_uses_templates_prefix(self):
-        """get_int('templates.wing_min_oi_hard_reject') is resolved from _CACHE."""
-        settings._CACHE.clear()
-        settings._CACHE["templates.wing_min_oi_hard_reject"] = "500"
-        assert settings.get_int("templates.wing_min_oi_hard_reject", 0) == 500
-
     def test_old_singular_template_key_not_in_seeds(self):
         """Confirm old 'template.' (singular) keys are not present in SEEDS."""
         from backend.shared.helpers.settings import SEEDS
@@ -911,12 +858,6 @@ class TestTemplateAttachKeyRename:
         )
 
     def test_new_templates_keys_in_seeds(self):
-        """Confirm all three renamed keys are present in SEEDS under 'templates.' prefix."""
+        """The one live templates.* key stays seeded."""
         from backend.shared.helpers.settings import SEEDS
-        seed_keys = {s[1] for s in SEEDS}
-        for key in (
-            "templates.tp_limit_tick_offset_nfo",
-            "templates.tp_limit_tick_offset_default",
-            "templates.wing_min_oi_hard_reject",
-        ):
-            assert key in seed_keys, f"Expected '{key}' in SEEDS but it is missing"
+        assert "templates.wing_max_spread_pct" in {s[1] for s in SEEDS}
