@@ -66,8 +66,9 @@ def test_get_nearest_time_default_window_end_follows_close():
 @pytest.mark.parametrize("raw", ["auto", "", "23:35"])
 def test_visitor_report_clock_auto(raw):
     from backend.shared.helpers.date_time_utils import mcx_report_clock as _visitor_report_clock
-    assert _visitor_report_clock(raw, WINTER) == (0, 0)
-    assert _visitor_report_clock(raw, SUMMER) == (23, 35)
+    with patch("backend.api.helpers.exchange_clock._CACHE", []):   # hermetic: no schedule row from an earlier test
+        assert _visitor_report_clock(raw, WINTER) == (0, 0)
+        assert _visitor_report_clock(raw, SUMMER) == (23, 35)
 
 
 def test_visitor_report_clock_explicit_and_invalid():
