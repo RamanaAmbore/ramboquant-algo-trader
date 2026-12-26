@@ -73,3 +73,12 @@ removed Bracket wing and from MCX netting; do not unify ([hedge_strike.py:12-20]
 
 Full incident history: CLAUDE_HISTORY.md.
 
+
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Unified agent DSL*: there is one vocabulary. Position decides whether a call is gated by a condition (preamble vs `DO`). Call type decides how often a saved agent's preamble call runs.
+- *Saved cycle-agent preamble*: a side-effecting preamble call never fires on a poll cycle. Only a real activation re-arms it. Notification-shaped preamble entries are rate-limited by the agent's own cooldown. `help` and …
+- *`has_explicit_alert`*: a saved agent's breach-alert channel changes only through an explicit `alert(...)` in its `DO`. Re-saving a row through Console must never flip `has_explicit_alert` by accident.
+- *`hedge_pct`*: a hedge is never staged for a close, never blocks its parent, and never merges into a manually staged leg.

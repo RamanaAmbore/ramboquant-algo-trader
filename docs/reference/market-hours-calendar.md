@@ -231,6 +231,23 @@ Its per-file allow-list (`market_hour_literals_allowlist.json`) may only shrink.
 - **SSOT and standing rule (operator 2026-12-24).** Wherever a value cannot be found, use the best estimate or proxy and flag it; never show an estimate as confirmed. The single field is `price_estimated` (constant `PRICE_ESTIMATED_FIELD`), set only through [price_estimate.py](../../backend/api/helpers/price_estimate.py): `mark_estimated_frame(raw, mask)` for DataFrames, `mark_estimated_row(row)` for msgspec rows. New producers add the field to their row struct (default False) and call these helpers; do not add a second name. The frontend renders `*` when it is True.
 
 
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Closed-hours route gate*: `broker_fn` NEVER called when closed. Returns source tags: `'live'` / `'snapshot'` / `'snapshot-fallback'`. Every new data route MUST use. Tests patch `_any_segment_open()`.
+- *Firm NAV (`/api/auth/firm-nav`, PUBLIC unauthenticated) has*: no leg of the public firm-NAV call chain may call the live broker while every segment is closed and a real snapshot exists; a broker call there is reached only as a genuine last resort, …
+- *Snapshot freshness checker*: a freshness check must never classify a config-parse or DSN-construction defect as the expected "DB unreachable" exit.
+- *Market daily window*: a late 08:00 catch-up must never overwrite that day's EOD `ltp`; `_pcf_eod_already_fired_today(today)` enforces this, with a DB-existence fallback on `kind IN ('holdings','positions')`.
+- *`close_settled` double-fire on midnight rollover*: settlement is re-armed only by the open and close transitions, never by a calendar-date rollover. Downstream: `positions.py:_positions_snapshot`'s closed-hours qty=0 keep-filter uses a …
+- *Market open/close determination*: every async caller awaits the special-sessions prewarm before the sync open check, and the caches key on `timestamp_indian()`, never `date.today()`.
+- *MCX evening-closed holidays*: a failed or malformed NSE fetch never deletes existing closed-evening rows. Open: a COM-listed date is treated as a full MCX holiday, so a morning trade on such a date is closed too; …
+- *Expiry-day position freeze*: both DB-snapshot and live-fetch paths now check expiry status; no path can leak an expired contract with stale pricing into live account totals. Open: `expiry_if_closed_on_own_expiry_day()` …
+- *MCX DST-aware non-agri close time*: within `options.py`'s `/analytics`, `/strategy-analytics` and `/chain-snapshot`, within the `exchange_schedule` DB row (now self-maintaining and confirmed live on both dev and prod), within …
+- *MCX DST-aware non-agri close time*: every reader of `market_segments` that decides MCX's close time — including a transition/event-dispatch module, not only a pure "is it open" gate — must resolve through …
+- *Pre-open LTP pinning*: ** last_price never diverges from prev_close until the row's own exchange segment has genuinely opened. The 08:00 system window is NOT the trigger.
+- *Market-cycle event tokens*: ** a state-change trigger must treat a missing flag as unknown, never as closed or zero. An empty `segment_flags` (event-feed or hand-built `Context`) yields `None` for every token.
+
 ## Calendar sprint (#25 Sprint 3, 2026-12-24)
 
 - **Feed holidays reach the schedule calendar (GAP-14).** `exchange_clock_holidays` keeps `market_holidays` dates (NSE) in memory, reloaded with the schedule cache, and `_effective_gate_rows_for_date` returns a synthetic closed row (`open_time=None`) for the NON-MCX gate on those dates unless a real date-override row exists (Muhurat wins). MCX is excluded on purpose: it trades an evening session on NSE holidays and its closed days arrive as special-session rows.

@@ -263,6 +263,24 @@ Full incident history: CLAUDE_HISTORY.md.
   `TestComputeFirmNavUnderstatedField`).
 
 
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Session-anchor bug*: session boundary is always derived from the batch's own `captured_at`, never the wall-clock `date` column.
+- *NavStrip Expiry P&L (PE) pill is `—` before first load, not*: a pre-load placeholder that renders through a visible money pill is `null`, never `0`.
+- *NavStrip "Day Model P&L" (P:2, formerly "Theoretical Day P&L*: a NavStrip/display value must never depend on a process-memory-only cache or a live-tick-only baseline for its CORRECTNESS during closed hours — every display value is computed fresh per …
+- *NavStrip "Day Model P&L" (P:2, formerly "Theoretical Day P&L*: a row with no resolved model baseline contributes its own actual Day P&L to P:2 (if it is an F&O leg) rather than being silently excluded; an equity row never gets this fallback; and …
+- *NavStrip P:1/P:2 relabelled "Market P&L" / "Model P&L"; Posi*: NavStrip, the NavBreakdown grid, caption and CSV, and the MarketPulse Positions header read the same labels in the same order, all from `pSlotLabels.js` (short on NavStrip/Pulse, "Day" prefix in NavBreakdown). The Positions Model P&L cell shows that row's own …
+- *NavCard/PerformancePage accurate timestamp*: a timestamp shown next to frozen snapshot data must reflect when that data was actually captured, never a live-fetch moment that happens to be ticking forward against unchanging numbers.
+- *NavCard/PerformancePage accurate timestamp*: an understated write can only fill a genuine gap, never regress an existing good/interim snapshot.
+- *Option premium cash flow is NAV-neutral; only M2M gain/loss*: a premium cash flow (received or paid) at entry never changes NAV by itself. NAV changes only with a position's real M2M move or a holding's real price move — never with the mere act of a …
+- *Kite real-cash NAV fix*: a Kite account's `nav` never substitutes a Console-synced historical figure for real cash, and a same-day-closed Kite row (option or future) is never silently dropped. A non-Kite account's …
+- *NAV closed-hours funds read paired live margins with frozen*: a closed-hours funds read never calls the live broker when that call would pair a new trading session's margins with a previous session's frozen positions. An understated leg is marked as …
+- *Performance page NAV grid and positions TOTAL (2026-12-15)*: the page's positions and summary TOTALs read the same store totals as NavStrip/Pulse for the same account scope, row identity includes `product`, and a TOTAL percent is `null` rather than 0 when it has no basis.
+- *Payoff overlay "Day Mdl P&L" (2026-12-15)*: it is never derived from the actual Day P&L (`modelDayPnlStrict`); with no model value it is hidden, not shown equal to Day P&L.
+- *Closed-hours funds gate (2026-12-15)*: while closed in a different trading session, neither the funds route (including `?fresh=1`) nor NAV makes a live margins call; the leg is served from cache or marked understated.
+
 ## Realized history vs current-session Day P&L (2026-12-20)
 
 `broker_pnl_history` rows are aggregated per symbol-month (no trade date), so NAV cannot drop "current-session" rows individually. The overlap with positions Day P&L is prevented upstream: the Console sync only imports after the 08:00 IST session roll (see pnl-sync-kite-dhan.md), and `_rpp_resolve_account_total` uses history OR history plus today's `realised` leg, never both for the same coverage. Tests: `test_nav_realized_no_session_overlap.py`.

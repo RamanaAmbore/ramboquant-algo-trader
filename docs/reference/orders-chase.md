@@ -288,6 +288,34 @@ Invariant: post-fill position refresh must invalidate both raw broker-cache and 
 - *Held release (GAP-15):* [order_release_gate.py](../../backend/api/algo/order_release_gate.py); invariant: a release never flips a row to OPEN while its exchange is closed. Test: `test_order_release_gate_2026_12_24.py` (conftest pins the gate open for every other release test).
 - *Operator surfaces (GAP-08/22/25/43/55/70/71):* admin snapshot target guard (`admin_snapshot_guard.py`), CLI session-roll gate (`pnl_sync_guard.cli_session_roll_refusal`), schedule edit guards (`exchange_schedule_guards.py`), `market.extra_trading_days` validator (`settings_key_validators.py`), `fire_at_time` save warning (`agents_fire_at.py`). Tests: `test_admin_snapshot_guard_`, `test_pnl_cli_session_roll_`, `test_exchange_schedule_edit_`, `test_extra_trading_days_validation_`, `test_agent_fire_at_warning_` (all `_2026_12_24.py`).
 
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Account pre-selector freeze*: never call a function that reads `localStorage`/a non-store singleton from inside `$derived`/`$effect` — bridge through a real Svelte store (or `$state`) so the dependency is tracked.
+- *Basket leg tagged to a stale account after switching account*: an effect inside a mounted-but-hidden component never writes shared account state, and a basket leg is matched and tagged by the account it was staged under.
+- *ChaseCard header-drawer column floors on mobile*: a grid track may not squeeze its content past legibility. Overflow scrolls instead.
+- *Chase, Draft and Hedge are disabled, never hidden, while the*: while Draft is on, Chase is displayed inert and never unmounted. Draft and Hedge are never both on, and neither control is hidden by the other, only disabled.
+- *Order pill never showed or updated its limit price*: a zero or missing average price is never a fill price. An OPEN order displays its live limit.
+- *Order price tick-rounding*: tick-snap results are always rounded to the tick's own precision before transmission to broker.
+- *Order-lifecycle races*: admin reconcile (`orders.py:list_active_chases`) is exempt from the final-status guard, because it is the repair path that corrects stuck rows from broker truth.
+- *Cancel paths must call chase's `mark_killed()`*: any operator-initiated cancel — UI, agent DO-action, or CLI — must call `mark_killed()` so chase never re-places a genuinely cancelled order.
+- *Chase live attempts, broker cancel throttling, superseded-ro*: a chase's `attempts` reflects the in-flight cancel-and-replace, and a superseded broker order must never render as an independent open order while its own cancel is pending. Any operator …
+- *Chase robustness round 2*: a chase never finalizes an order whose broker fate it cannot confirm. A bound value written by several component instances must be written only once its writer holds real data.
+- *Chase Kill lifecycle*: a Kill response never reports success for an unconfirmed cancel. A Kill never writes a terminal status while a chase still owns the row. Deploy coupling: `fa70a893` requires `6ba6936e`; …
+- *Order reconcile consolidated onto one accessor; periodic ord*: a reconcile never resolves an order to `UNFILLED` on a missing or empty broker response.
+- *Chase correctness*: restart and abort paths never guess broker fate. The circuit breaker counts only real rejections.
+- *Multi-leg basket submit must not close the SymbolPanel modal*: a `SymbolPanel` host's `onSubmit` must never assume "called once" — basket submits call it N times, and closing on the first call truncates the UI mid-placement even when every leg succeeds.
+- *Qty +/- stepper on a staged basket pill removes the leg at z*: a route that reduces a staged leg to zero removes it. No staged leg sits at qty 0 with its minus disabled.
+- *Order submission gated on market depth; chase classifies rec*: margin, RMS, risk and permission rejections are never recoverable, even when the message also mentions price; `_CH_NON_RECOVERABLE_REJECTION_HINTS` is checked first.
+- *Fan-out actions (`cancel_all_orders`, `chase_close_positions*: omitting role/user entirely is a complete no-op — every already-saved agent using `scope='total'`/`'account'` behaves identically to before this change.
+- *Verified-intent propagation*: a claimed `intent="close"` must be verified ONCE and propagated, never re-read raw downstream.
+- *Dhan/Groww margin-shortfall gate was structurally inert; clo*: an absent margin field is `None`, never `0`. A margin gate that reads `0` for missing data is not a gate. Dhan/Groww stay log-only until the operator flips the setting after confirming real …
+- *Lot/contract oversize guards*: a broker payload carries a clean lot multiple in the broker's wire unit, and any adapter that does not convert must still validate. Full history, including the removed `modify_gtt` ceiling: …
+- *Fill bookkeeping completeness*: filled_quantity must be written whenever a row transitions to FILLED, copied from the row's own contracts quantity, and status-display predicates must recognize both broker (COMPLETE) and …
+- *Post-fill position freshness*: post-fill position refresh must invalidate both raw broker-cache and route-level cache, and must thread an explicit force-refresh flag through the conn-service to bust its own TTL; …
+- *Lot-size guards (2026-12-15)*: a close is never hard-blocked by an unresolved lot size (warning only); an open is never sized from a client-supplied `lot_size_hint`.
+
 ## 2026-12-24 - chase numbers have one authority (#43)
 
 `chase_tiers.build_chase_config()` is the single accessor every chase path uses: manual ticket (`_live_chase_config`), agent place_order and close actions (`actions_live`), the order sweep (`_chase_default_cfg`) and the expiry engine. The three admin settings (`algo.chase_interval_seconds`, `algo.aggression_step`, `algo.max_attempts`, plus `algo.chase_rejection_backoff_seconds`) define the 'med' tier; 'low' and 'high' are the settings scaled by their fixed ratios to 'med' (interval x1.5 / x0.5, step x0.5 / x2.5, attempts x1.5 / x0.5). With default settings this reproduces the old table exactly (30/0.05/30, 20/0.10/20, 10/0.25/10), so nothing changes until the operator edits a setting; an edit then moves every path and the hold auto-release floor (`order_hold._floor_minutes_for_tier`). A MALFORMED aggressiveness is 'low' for every caller; an ABSENT one stays the caller's own default (ticket 'low', agent action 'med'). `ChaseConfig`'s dataclass defaults are only a last-resort copy, pinned equal to the 'med' row by test. Only the ticket path stamps `cfg.level`. Tests: `test_chase_settings_single_accessor_2026_12_24.py`.

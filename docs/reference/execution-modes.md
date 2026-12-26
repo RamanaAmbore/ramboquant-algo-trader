@@ -26,6 +26,17 @@ Invariant: stopping a sim run — explicitly, or via a mode-pill switch — neve
 order dangling at `OPEN`.
 
 
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Execution mode resets to LIVE on admin/designated prod login*: a privileged prod login always lands in LIVE, and the login itself never fails on this reset.
+- *Simulator market-hours guard (default `false` since 2026-10-*: the sim start gate never blocks by default; the sim engine's own clock, not real exchange hours, is authoritative.
+- *Abandoned `mode='sim'` orders get a terminal status when a s*: stopping a sim run — explicitly, or via a mode-pill switch — never leaves a `mode='sim'` order dangling at `OPEN`.
+- *Prod is LIVE or HALT; every non-live mode is dev-only (Sprin*: prod never writes an order for a non-live fire. Every surface shows one mode per fire, derived from `_resolve_mode()`. A branch disagreement refuses to boot, never runs in the wrong mode. …
+- *Execution-mode audit-2*: HALT is read fresh at every path that can place or resume a broker order, including a sibling retry path that bypasses a higher-level gate (G1, G2) and each row of a fan-out (G4). A sim or …
+- *Execution-mode iteration 3*: the designated-only gate is enforced server-side in `set_mode()`. `can_toggle_live_lock` only mirrors it, and the frontend gates on it with `=== true`. A non-designated caller never sees a …
+
 ## Execution modes — dev/prod split, HALT, owned sessions, backtest analytics (2026-12)
 
 Full behavioural contract: [docs/specs/EXECUTION_MODES_SPEC.md](../../docs/specs/EXECUTION_MODES_SPEC.md).

@@ -478,6 +478,36 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
   Tests: `exchangeRankSsot.test.js`, `instrumentsExchangePriority.test.js`, `closedQty`/`lotsForRow.test.js`, `countryMath.test.js`, `resolveUnderlying.test.js`; the wrong-symbol e2e `order_ticket_symbol_change_submits_new_symbol.spec.js`.
 
 
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Cross-account aggregates must not freeze on single-account d*: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
+- *Module-level fetch caches must never cache a failure as a tr*: a module-level "fetch once, cache forever" pattern must distinguish "fetch failed" from "fetch succeeded with nothing" — only the latter is a valid, cacheable answer.
+- *Single arbitrated value per field, enforced in `symbolStore`*: a `symbolStore` consumer never reads a `day_change`/`day_change_pct` that was not derived from the `ltp`/`close` pair the store currently holds. A REST `ltp` is never permanently locked out …
+- *Mobile page header never wraps; footer top-aligns; status pi*: header overflow is absorbed by a shrinking child (AlgoTimestamp's scroll), never by wrapping the row. Button groups are always pinned and visible.
+- *Frontend SWR extension*: a store read from inside a `$derived` stays a pure read. Tier-2 hydration, or any other `$state` write, belongs in the effect or onMount that calls it, never inside the read function.
+- *Position state badge system*: it does not consult `pair_group_key` for any execution decision. `AlgoOrder.parent_order_id` remains the only order-level pairing signal execution paths read.
+- *Draft positions*: a draft row is never counted in an order-status chip. The payoff toggle narrows only `source === 'draft'` legs, and only through `_isLegEnabled`. It never hides the Legs or Positions grid …
+- *Draft sweep at market open, and the unified draft gesture (2*: a draft row's gesture opens the one unified menu, like every other row. Selection for clear is reached only through that menu's item, never through a bare gesture.
+- *Underlying-block-order preservation in grid sort composition*: never let an account/pair sort run before a block-anchor computation reads the result — composition order is critical to preserve cross-option grouping.
+- *Hand-rolled-grid column sort SSOT*: an account/pair-group sort composition's "no explicit sort" path must stay byte-identical to its pre-column-sort behaviour; a new explicit sort mode only ever REPLACES the default …
+- *Derivatives Legs view is a three-mode dropdown*: each mode's no-explicit-sort path is a pure grouping choice. An active column sort still overrides it at the same structural point.
+- *Derivatives Legs grid*: a `.cand-grid` row-type template must emit exactly one DOM child per grid track. Adding or removing a column, such as St, requires updating every row type's markup and its matching …
+- *Derivatives Legs dropdown narrowed; Greeks header decoration*: the Risk & EV header's visible cell count and the grid's actual track count are driven by the identical `@media (min-width: 1180px)` query, so they can never disagree.
+- *6D-audit fix batch*: a masked account string is only safe as a filter key when it is provably unique — i.e., the account is registered via `register_accounts()`. An unregistered account's mask must never be …
+- *Payoff-clip chart parity with the live Payoff chart*: the payoff-clip's position overlay shows exactly the leg(s) that caused a given frame's transition, never the full currently-held book; the payoff curve itself always reflects the full …
+- *Payoff chart Holdings and Draft toggles relocated to the can*: the two toggles render only in the canvas corner. The bottom legend keeps its Today, Day, Exp P&L, Breakeven and Spot chips, and no toggle overlaps the zoom pill.
+- *Exp P&L session-boundary fix*: Exp P&L session boundary is always derived from the trading-session-date convention, matching `_SESSION_ANCHOR_CUTOFF_TS_SQL` and the Day P&L / nav rules elsewhere in CLAUDE.md.
+- *Derivatives frontend parity*: the derivatives views agree on one session boundary, one F&O classifier, and one anchor contract.
+- *Navbar currency selector*: a currency switch never changes a non-money value (Volume, OI, percentage) or a backend-generated string. A missing rate shows ₹ with a `*` marker, never a fabricated converted number. A …
+- *Payoff chart spot*: the Payoff chart never shows a blank for an unresolved spot without saying whether it is loading, in error, or unavailable. A price is never shown under a label that names a different …
+- *Frontend money-value SSOT consolidation; currency-switch ref*: every money figure reads one shared store value per concept. A currency switch refreshes grid cells on the currency change only, never on a live tick.
+- *NavStrip Exp P&L silent-partial-sum flicker: freeze to the l*: a partial Expiry P&L sum is never shown as a whole-book total. On a gap, the last complete total is frozen and marked stale. The anchor contract for a root never depends on row order.
+- *Frontend showed months-old futures prices on a closed weeken*: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an entry cached before the stamp existed is judged by its own `ltp_ts` against the session …
+- *Payoff what-if DTE slider*: a what-if (`as_of_days`) response is never cached on either side (backend leg-curve cache bypass, frontend `_saveCache` guard) and never carries over to another underlying or a reload.
+- *Exchange rank, header chips, ticket exchange, closed lots (2026-12-15)*: exchange precedence is one function (`exchangeRank`), a header chip never shows a front-month price under a different real underlying contract, a ticket never submits with an unresolved exchange, and a closed position displays the size that was actually closed.
+
 ## UI primitives (Sprint 2 phase A, 2026-12-17)
 
 Shared tokens and components every new surface must use instead of raw literals. Defined in

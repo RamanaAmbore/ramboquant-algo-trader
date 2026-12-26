@@ -60,3 +60,12 @@ Same-day live incidents, all rooted in one pattern: NCO (added to `/api/instrume
 - Invariant: an exchange-class test (commodity, F&O, segment) is answered by the registry in `backend/shared/exchanges.py`, never by a local literal; a `daily_book.segment` value is derived from the same registry.
   Tests: `backend/tests/test_exchanges_registry.py`, `backend/tests/test_exchange_artifacts_drift.py`, `backend/tests/broker/test_dhan_expiry_over_wire.py`.
 
+
+## Hard rules (summary, moved from CLAUDE.md 2026-12-26)
+
+Read these before touching this area; the sections below hold the full mechanism and tests.
+
+- *Chain-quotes off-market gate scoped to the chain's own excha*: a closed-hours chain gate asks about the chain's own exchange(s), never "any segment". An exchange the schedule does not model falls back to the prior unscoped check, never to "always …
+- *Symbol/exchange integrity campaign*: the symbol, exchange, lots and quote key that reach an order are the ones the operator selected and the depth shows, derived once; an NCO/BSE/other-exchange write never replaces an MCX/NSE …
+- *Order-ticket backend (2026-12-16)*: `GET /api/quote/` never presents a failed/empty broker read as data (`error`+`stale` flags, never cached, 2s coalescing cache, ticker `subscribe_with_sym` once per contract with MCX preferred over NCO); only a typed `BrokerInputError` may confirm a MARGIN_SHORTFALL, any untyped exception is `margin_check_inconclusive`; CDS/BCD order-hours (`hours_group="currency"`, 09:00-17:00) come from `exchanges.py`, never `market_segments`, and never change the margin wallet.
+- *Backend exchange predicates consolidated (2026-12-15)*: an exchange-class test (commodity, F&O, segment) is answered by the registry in `backend/shared/exchanges.py` (`is_commodity_exchange()`, `segment_for_exchange()`), never a local literal; `daily_book.segment` is derived from the same registry.
