@@ -295,13 +295,15 @@ def _exp_opt_same_contract(A: "OptionPosition", B: "OptionPosition") -> bool:
     read NTM."""
     return A.instrument_type == B.instrument_type and A.strike == B.strike
 
+from backend.api.algo.expiry_net_priority import net_priority  # noqa: E402
 
 def _best_opt_partner(
     A: "OptionPosition",
     opts_sorted: "list[OptionPosition]",
     remaining_opt: "dict[int, int]",
 ) -> "tuple[Optional[OptionPosition], float]":
-    """Return the best option-option netting partner for A (highest |theta|).
+    """Return the best option-option netting partner for A (deepest ITM first,
+    then |theta|, then |qty|; see expiry_net_priority.py, #124).
 
     Valid pairs:
       - Same type, opposite sign (rules 1 & 2: long CE + short CE, long PE + short PE).
@@ -324,6 +326,7 @@ def _best_opt_partner(
     aq = remaining_opt.get(id(A), 0)
     best: "Optional[OptionPosition]" = None
     best_t = -1.0
+    best_key: tuple = (float("-inf"),)
     for B in opts_sorted:
         if B is A:
             continue
@@ -334,10 +337,9 @@ def _best_opt_partner(
             continue
         if (A.moneyness == "NTM" or B.moneyness == "NTM") and not _exp_opt_same_contract(A, B):
             continue
-        t = abs(B.theta or 0.0)
-        if t > best_t:
-            best = B
-            best_t = t
+        key = net_priority(B, bq)  # #124: deepest ITM partner first
+        if key > best_key:
+            best, best_key, best_t = B, key, abs(B.theta or 0.0)
     return best, best_t
 
 
@@ -757,7 +759,7 @@ class ExpiryEngine:
         options: list[OptionPosition],
         futures: list[FuturePosition],
     ) -> None:
-        """4-rule greedy theta-priority netting + futures offset.
+        """4-rule greedy depth-priority netting + futures offset (#124).
 
         Mutates each option's `residual_qty` field in place. Rules:
           1. Long CE  + Short CE  (same opt type, opposite sign)
@@ -771,9 +773,9 @@ class ExpiryEngine:
           7. Short CE + Long FUT
           8. Short PE + Short FUT
 
-        Greedy: at each step, walk options by |theta| DESC, find the
-        valid partner (option or future) with highest |theta| for
-        options or largest |qty| for futures, net by min(|qty|).
+        Greedy: walk options by ITM depth DESC (ties |theta|, |qty|), find
+        the valid partner (deepest ITM option, or largest |qty| future),
+        net by min(|qty|), so the residual left to close is the shallow set.
         Mirrors the frontend Close-tab algorithm so the agent and the
         operator UI agree on what stays in the close list.
         """
@@ -783,7 +785,7 @@ class ExpiryEngine:
         # remaining_opt / remaining_fut tracks unmatched signed qty.
         remaining_opt: dict[int, int] = {id(o): o.quantity for o in options}
         remaining_fut: dict[int, int] = {id(f): f.quantity for f in futures}
-        opts_sorted = sorted(options, key=lambda o: abs(o.theta or 0.0), reverse=True)
+        opts_sorted = sorted(options, key=net_priority, reverse=True)  # #124: depth DESC
 
         for A in opts_sorted:
             aq = remaining_opt.get(id(A), 0)
