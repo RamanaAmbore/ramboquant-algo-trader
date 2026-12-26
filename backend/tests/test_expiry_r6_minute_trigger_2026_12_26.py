@@ -214,3 +214,16 @@ async def test_trigger_and_agent_action_cannot_stage_the_same_leg_twice():
             close_resolver=lambda e, d: CLOSE)
     assert await asyncio.gather(call(), call()) == [{"MCX": 1}, {"MCX": 1}]
     assert staged == [1]
+
+
+@pytest.mark.asyncio
+async def test_unknown_minutes_to_close_stages_cycle_1_and_alerts():
+    from unittest.mock import patch
+    out = []
+    engine = SimpleNamespace(close_positions=AsyncMock())
+    with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as lg:
+        lg.critical.side_effect = lambda msg, extra=None: out.append(extra)
+        ran = await ec.run_close_cycles(AGENT, engine, [_pos()], SimpleNamespace(now=CLOSE),
+                                        minutes_resolvers={"MCX": lambda c, r: None})
+    assert ran == {"MCX": 1} and engine.close_positions.await_count == 1
+    assert len(out) == 1 and "minutes to close unknown" in out[0]["title"]
