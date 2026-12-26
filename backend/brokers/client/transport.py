@@ -26,7 +26,8 @@ import httpx
 # Override via env for local dev or for the dev instance pointing
 # at the same prod UDS — operator asked: "can dev domain use the
 # same broker connection". Default matches the systemd unit.
-CONN_SOCK = os.environ.get("RAMBOQ_CONN_SOCK", "/tmp/ramboq_conn.sock")
+from backend.shared.helpers.state_paths import conn_sock as _conn_sock
+CONN_SOCK = _conn_sock()
 
 # Generous timeout — fetch_holdings/positions/margins each round-
 # trip to 3-5 broker APIs in parallel inside conn_service via

@@ -65,7 +65,8 @@ def _capture_stamp() -> "tuple[str, bool]":
     return (session_date_of(timestamp_indian()).isoformat(),
             bool(exchange_clock.is_any_segment_open()))
 
-_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR") or str(Path(__file__).resolve().parents[3] / ".log")
+from backend.shared.helpers.state_paths import state_dir as _state_dir
+_STATE_DIR = _state_dir(str(Path(__file__).resolve().parents[3] / ".log"))
 FUNDS_STATE_PATH = os.path.join(_STATE_DIR, "ramboq_funds_last_good.json")
 
 

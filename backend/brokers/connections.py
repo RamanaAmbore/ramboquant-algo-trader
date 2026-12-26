@@ -44,7 +44,8 @@ from backend.shared.helpers.utils import generate_totp, secrets, config
 # #57: every Kite login request is bounded (connect and read) so a lost reply cannot hold the login lock forever;
 # a timeout fails the attempt and counts toward the login cool-off like any other failure. Matches Dhan's 30 s.
 _KITE_LOGIN_HTTP_TIMEOUT_S = 30
-_STATE_DIR = os.environ.get("RAMBOQ_STATE_DIR", "/tmp")
+from backend.shared.helpers.state_paths import state_dir as _state_dir
+_STATE_DIR = _state_dir()
 _DHAN_LOGIN_COOLOFF_PATH = os.path.join(_STATE_DIR, "ramboq_dhan_login_cooloff.json")
 
 # Kite's own cross-call login cool-off (mirrors _DHAN_LOGIN_COOLOFF_PATH).
