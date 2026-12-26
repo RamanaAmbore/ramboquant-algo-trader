@@ -357,20 +357,19 @@ async def _fill_ltp_from_broker(
         )
 
 
-def _sum_lot_mtm(open_lots, ltp_map: dict[str, float]) -> float:
-    """Compute Σ per-lot mark-to-market unrealised P&L using ltp_map."""
+def sum_lot_mtm(open_lots, ltp_map: dict[str, float]) -> float:
+    """SSOT: sum of per-lot mark-to-market P&L. Lots are ORM rows or dicts;
+    NULL open_price/remaining_qty count as 0, lots without LTP are skipped (#71)."""
+    g = lambda l, n: l.get(n) if isinstance(l, dict) else getattr(l, n, None)  # noqa: E731
     total = 0.0
     for lot in open_lots:
-        sym = (lot.symbol or "").upper()
-        ltp = ltp_map.get(sym)
+        sym = g(lot, "symbol") or ""
+        ltp = ltp_map.get(sym) or ltp_map.get(sym.upper())
         if ltp is None or ltp <= 0:
             continue
-        open_px = float(lot.open_price or 0.0)
-        qty = int(lot.remaining_qty or 0)
-        if lot.side == "B":
-            total += (ltp - open_px) * qty
-        else:
-            total += (open_px - ltp) * qty
+        d = float(g(lot, "open_price") or 0.0)
+        q = int(g(lot, "remaining_qty") or 0)
+        total += (ltp - d) * q if g(lot, "side") == "B" else (d - ltp) * q
     return total
 
 
@@ -414,7 +413,7 @@ async def compute_unrealised_marked_to_ltp(
     missing = [s for s in symbol_exchange if s not in ltp_map]
     await _fill_ltp_from_broker(missing, symbol_exchange, ltp_map, strategy_id)
 
-    return _sum_lot_mtm(open_lots, ltp_map)
+    return sum_lot_mtm(open_lots, ltp_map)
 
 
 async def compute_strategy_pnl(session, strategy_id: int) -> dict:

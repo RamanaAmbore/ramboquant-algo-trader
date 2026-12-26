@@ -369,21 +369,10 @@ async def _fetch_open_lots_by_strategy(
 def _compute_unrealised_from_lots(
     lots: list[dict], ltp_map: dict[str, float]
 ) -> float:
-    """Mark-to-market on open lots when LTP available; 0.0 if none."""
-    if not lots:
-        return 0.0
-    mtm = 0.0
-    any_ltp = False
-    for lot in lots:
-        ltp = ltp_map.get(lot["symbol"])
-        if ltp is None or ltp <= 0:
-            continue
-        any_ltp = True
-        if lot["side"] == "B":
-            mtm += (ltp - lot["open_price"]) * lot["remaining_qty"]
-        else:
-            mtm += (lot["open_price"] - ltp) * lot["remaining_qty"]
-    return mtm if any_ltp else 0.0
+    """Mark-to-market on open lots when LTP available; 0.0 if none (shared
+    `lot_ledger.sum_lot_mtm`, #71)."""
+    from backend.api.algo.lot_ledger import sum_lot_mtm
+    return sum_lot_mtm(lots, ltp_map)
 
 
 def _build_strategy_info(
