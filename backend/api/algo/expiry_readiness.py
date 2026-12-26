@@ -40,10 +40,19 @@ def reset_readiness() -> None:
 
 def alert_if_expiry_blocked(agent, action_type: str, context: dict | None) -> bool:
     """Called from the HALT branch of the action dispatcher. Alerts when the
-    blocked action is an expiry auto-close. A Test Fire (`force_paper`) is
-    not a blocked close and stays quiet. Never raises."""
+    blocked action is an expiry auto-close, or an `expiry_close_cycle` call
+    while one of its agent's exchanges is inside a close cycle (#127: that
+    agent fires all session, so a block hours before the cycle is the
+    readiness check's to report, not this one's). A Test Fire (`force_paper`)
+    is not a blocked close and stays quiet. Never raises."""
     try:
-        if action_type != "expiry_auto_close" or (context or {}).get("force_paper"):
+        if action_type == "expiry_close_cycle":
+            from backend.api.algo.expiry_close_cycle_action import agent_in_a_cycle
+            if not agent_in_a_cycle(agent, context):
+                return False
+        elif action_type != "expiry_auto_close":
+            return False
+        if (context or {}).get("force_paper"):
             return False
         slug = getattr(agent, "slug", "?")
         if (context or {}).get("halt_live_trading"):

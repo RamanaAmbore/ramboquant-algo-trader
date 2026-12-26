@@ -367,3 +367,25 @@ def test_paper_and_simulator_dry_run_once_per_call_and_only_inside_the_cycle():
     from backend.api.algo import actions_paper, actions_sim
     for mod in (actions_paper, actions_sim):
         assert 'action_type == "expiry_close_cycle" and _cycle_due(' in inspect.getsource(mod)
+
+
+# ---- a blocked cycle call (HALT / not live) ---------------------------------
+
+@pytest.mark.parametrize("mins,alerts", [(300, 0), (60, 1), (20, 1)])
+def test_a_blocked_cycle_call_alerts_only_inside_a_cycle_and_once(mins, alerts):
+    ca.register([SINGLE])
+    ctx = {**_context(mcx=mins), "halt_live_trading": True}
+    with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as dispatch:
+        sent = [er.alert_if_expiry_blocked(SINGLE, "expiry_close_cycle", ctx) for _ in range(2)]
+        assert er.alert_if_expiry_blocked(SINGLE, "expiry_close_cycle", {**ctx, "force_paper": True}) is False
+        assert er.alert_if_expiry_blocked(SINGLE, "order", ctx) is False
+    assert sent == [bool(alerts), False] and dispatch.critical.call_count == alerts
+    if alerts:
+        assert "HALT is on" in dispatch.critical.call_args.kwargs["extra"]["body"]
+
+
+def test_a_blocked_old_auto_close_still_alerts():
+    with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as dispatch:
+        assert er.alert_if_expiry_blocked(OLD_FOUR[2], "expiry_auto_close",
+                                          {"halt_live_trading": True}) is True
+    assert dispatch.critical.call_count == 1

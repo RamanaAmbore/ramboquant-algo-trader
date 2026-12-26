@@ -61,6 +61,13 @@ def exchanges_in_cycle(agent, params, shim, *, owned_only: bool = True) -> list[
     return out
 
 
+def agent_in_a_cycle(agent, context) -> bool:
+    """True when an exchange `agent` owns is inside cycle 1 or 2 right now."""
+    from backend.api.algo.expiry_context_shim import expiry_context_shim
+    shim = expiry_context_shim(context)
+    return any(exchanges_in_cycle(agent, {"exchange": "ALL", "cycle": n}, shim) for n in (1, 2))
+
+
 async def action_live_expiry_close_cycle(agent, context: dict, params: dict):
     """Live handler. Stages the call's cycle for the exchanges this agent owns."""
     from backend.api.algo.expiry_close_agents import refresh
