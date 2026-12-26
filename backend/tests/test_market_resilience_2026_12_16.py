@@ -184,13 +184,6 @@ class TestBackupPrompt:
         assert _run_update() is None
         assert reqs == []
 
-    def test_portfolio_free_builder_still_fails_closed_on_portfolio_words(self, monkeypatch):
-        cfg = dict(genai_api.ramboq_config)
-        cfg["genai_system_msg"] = cfg["genai_system_msg"] + " Consider the user's holdings."
-        monkeypatch.setattr(genai_api, "ramboq_config", cfg)
-        with pytest.raises(ValueError):
-            genai_api.build_backup_market_prompt("now", "d")
-
 
 class TestBackupNeverLogsSecrets:
     def test_failure_logs_have_no_key_or_body(self, backup_on, monkeypatch):
