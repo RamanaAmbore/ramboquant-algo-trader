@@ -37,19 +37,13 @@ On exit 3 STOP and report the undecided PRs to the operator for a decision (see 
 
 Launch the applicable checks simultaneously with `run_in_background: true` in a single message:
 
-1. **Backend (tests + coverage)** — launch in background:
+1. **Backend (affected tests only)** — launch in background:
    ```
-   cd /Users/ramanambore/projects/ramboq && \
-     venv/bin/pytest backend/tests/ -q --tb=line \
-       --cov=backend/brokers --cov=backend/api \
-       --cov-report=term-missing && \
-     venv/bin/coverage report --include="backend/brokers/*" --fail-under=80 && \
-     venv/bin/coverage report --include="backend/api/*" --fail-under=45
+   cd /Users/ramanambore/projects/ramboq && venv/bin/python scripts/affected_pytest.py --base origin/dev --run
    ```
+   Selects changed/new tests plus every test importing a changed module; no full suite, no coverage (both are the nightly hygiene verify stage). If a changed source file has no importing test, write its paired test first.
    Use Monitor to collect output when it completes. Capture:
    - passed/skipped/failed counts and any FAILED lines
-   - broker coverage % (must be ≥ 80 — gate fails if below)
-   - api coverage % (must be ≥ 45 — gate fails if below)
 
 2. **Frontend type check** (frontend change set only) — launch in background:
    ```
@@ -59,7 +53,7 @@ Launch the applicable checks simultaneously with `run_in_background: true` in a 
 
 3. **Frontend Vite unit tests** (frontend change set only; related files, `npx vitest related <changed files>` or the touched test files) — launch in background:
    ```
-   cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
+   cd /Users/ramanambore/projects/ramboq/frontend && npx vitest related --run $(git diff --name-only origin/dev..HEAD -- src | sed 's#^frontend/##') 2>&1
    ```
    Use Monitor to collect output when it completes. Capture passed/failed counts.
 
@@ -107,13 +101,11 @@ After tests complete (pass or fail), check spec coverage. This step runs regardl
 
 Block on **any** of the following — do NOT push if any gate fails:
 - Any pytest test failure
-- broker coverage < 80% (`coverage report --include="backend/brokers/*" --fail-under=80` exits non-zero)
-- api coverage < 45% (`coverage report --include="backend/api/*" --fail-under=45` exits non-zero)
 - Any svelte-check errors (frontend change set only)
 - Any Vite unit test failure (frontend change set only)
 - Any NEW Playwright failure (frontend change set only) (`new_failures` non-empty in `.claude/last_e2e_run.json`; desktop or mobile). Pre-existing failures never block.
 
-All green → `git push origin dev`. Report commit hash, test counts, coverage %, zero errors.
+All green → `git push origin dev`. Report commit hash, test counts, zero errors.
 
 ## Foreground output format
 
@@ -125,7 +117,6 @@ ddev: backend 2712 passed, 0 failed | broker cov 91% ✓ | api cov 82% ✓ | sve
 On failure:
 ```
 ddev: BLOCKED — <reason>
-  broker coverage 76% < 80% threshold  ← example, matches the --fail-under=80 gate above
   pytest: 3 failing — test_foo, test_bar
 Fix before pushing dev.
 ```

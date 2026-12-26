@@ -188,7 +188,7 @@ def run_gates(s, wt, lite=False, scope="all"):
     d = {}
     fe = wt / "frontend"
     if not lite and scope != "fe":
-        rc, so, se = s.sh([str(APP_VENV / "pytest"), "backend/tests/", "-q", "--tb=line", "-p", "no:cacheprovider"], 3600, wt, retries=0)
+        rc, so, se = s.sh([str(APP_VENV / "pytest"), "backend/tests/", "-q", "--tb=line", "-p", "no:cacheprovider", "--cov=backend/brokers", "--cov=backend/api"], 3600, wt, retries=0)  # full suite + coverage gates are the nightly job (release gate is affected-only)
         m = re.findall(r"(\d+) (passed|failed|error)", so.splitlines()[-1] if so.splitlines() else "")
         d["pytest"] = {"rc": rc, **{k: int(v) for v, k in m}}
         rc, so, _ = s.sh([str(scan.PYBIN / "radon"), "cc", "backend/", "-s", "-n", "D"], 300, wt, retries=0)

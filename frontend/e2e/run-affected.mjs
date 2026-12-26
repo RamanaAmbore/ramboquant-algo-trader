@@ -69,7 +69,7 @@ const specChanged = [...changed].filter((f) => /^frontend\/e2e\/.*\.spec\.js$/.t
 const backendChanged = [...changed].filter((f) => f.startsWith('backend/'));
 
 // ---- spec selection: E2E_SELECT=graph (default) | text | both. Every selected spec carries reason lines.
-const SELECT = process.env.E2E_SELECT || 'graph';
+const SELECT = process.env.E2E_SELECT || 'text';
 if (!['graph', 'graph-full', 'text', 'both'].includes(SELECT)) { console.error(`e2e-affected: E2E_SELECT must be text|graph|graph-full|both, got ${SELECT}`); process.exit(2); }
 const listOnly = process.argv.includes('--list');
 const { specTexts, fixtureTexts } = loadE2e(FE);

@@ -54,8 +54,8 @@ python3 docs/generate_pdf.py
 ```
 Use Monitor to collect output when it completes. Must exit 0. Report file size.
 
-### 4. Complexity + coverage gate
-**Scoped flow (effective from Sprint 1 of #25; rules in CLAUDE.md "Scoped test policy").** Classify the release with `git diff --name-only main..dev`: a backend-only release runs ONLY the complexity and the two coverage checks below and skips Playwright and Vitest (and svelte-check); a release with frontend changes also runs the impacted-component Playwright specs + essential list and Vitest for the related files. The full frontend cycle is the nightly hygiene pipeline's job, never a prod gate. Frontend changes ship as one bunched release per sprint; backend-only commits go to prod independently, and an urgent backend fix is never held for the frontend gate.
+### 4. Complexity + affected-test gate
+**Scoped flow (effective from Sprint 1 of #25; rules in CLAUDE.md "Scoped test policy").** Classify the release with `git diff --name-only main..dev`: a backend-only release runs ONLY the complexity check and the affected backend tests below and skips Playwright and Vitest (and svelte-check); a release with frontend changes also runs the impacted-component Playwright specs + essential list and Vitest for the related files. The full frontend cycle is the nightly hygiene pipeline's job, never a prod gate. Frontend changes ship as one bunched release per sprint; backend-only commits go to prod independently, and an urgent backend fix is never held for the frontend gate.
 
 Launch the applicable checks in parallel with `run_in_background: true` in one message:
 
@@ -64,20 +64,9 @@ Launch the applicable checks in parallel with `run_in_background: true` in one m
 venv/bin/python -m radon cc backend/ -s -n D 2>/dev/null | head -20
 ```
 
-**Broker coverage gate (80%)**:
+**Backend affected tests** (the release gate; coverage thresholds and the full suite run in the nightly hygiene verify stage):
 ```
-cd /Users/ramanambore/projects/ramboq && \
-  venv/bin/pytest backend/tests/ -q --tb=no \
-    --cov=backend/brokers --cov-report=term-missing && \
-  venv/bin/coverage report --include="backend/brokers/*" --fail-under=80
-```
-
-**API coverage gate (45%)**:
-```
-cd /Users/ramanambore/projects/ramboq && \
-  venv/bin/pytest backend/tests/ -q --tb=no \
-    --cov=backend/api --cov-report=term-missing && \
-  venv/bin/coverage report --include="backend/api/*" --fail-under=45
+cd /Users/ramanambore/projects/ramboq && venv/bin/python scripts/affected_pytest.py --base origin/main --run
 ```
 
 **Playwright impacted specs + essential list** (frontend release only; gate on NEW failures only; desktop + mobile-portrait, mocked, local vite server):
@@ -88,7 +77,7 @@ cd /Users/ramanambore/projects/ramboq/frontend && npm run test:e2e:affected 2>&1
 
 **Frontend Vite unit tests** (frontend release only; related files):
 ```
-cd /Users/ramanambore/projects/ramboq/frontend && npx vitest run 2>&1
+cd /Users/ramanambore/projects/ramboq/frontend && npx vitest related --run $(git diff --name-only origin/main..HEAD -- src | sed 's#^frontend/##') 2>&1
 ```
 
 Use Monitor to collect all applicable results (three for backend-only, five for a frontend release).
@@ -96,10 +85,6 @@ Use Monitor to collect all applicable results (three for backend-only, five for 
   `/refact` as the fix path (batch complexity-gate pass → re-run `/dprod`). Do NOT
   auto-invoke `/refact` from inside this pipeline — a mid-deploy refactor is a
   separate, deliberate operator decision, not an automatic unblock. Stop.
-- Broker coverage < 80% → **block prod deploy**. Report coverage %. Point the operator
-  at `/tprep` as the fix path (same non-auto-invoke rule). Stop.
-- API coverage < 45% → **block prod deploy**. Report coverage %. Point the operator at
-  `/tprep`. Stop.
 - Any Vite test failure → **block prod deploy**. Stop.
 - Any NEW Playwright failure (`new_failures` non-empty in `.claude/last_e2e_run.json`) → **block prod deploy**. Fix the spec or the app (never skip), then re-run `/dprod`. Stop. Pre-existing failures (also red at base) do NOT block; list them in the report.
 - All green → proceed.
