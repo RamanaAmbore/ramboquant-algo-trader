@@ -1273,9 +1273,7 @@ class TestLoginCooloffReuse:
         failure's cooloff window is still active."""
         conn = _console_conn_bare("ZCONSOLE_COOL3")
         conn._login_blocked_until = time.time() + 999
-        conn.init_kite_conn = MagicMock(
-            side_effect=AssertionError("init_kite_conn must never be called while cooling off")
-        )
+        conn.init_kite_conn = MagicMock(side_effect=AssertionError("init_kite_conn must never be called while cooling off"))
         assert conn.is_login_cooling_off() is True
         conn.init_kite_conn.assert_not_called()
 

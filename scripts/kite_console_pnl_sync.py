@@ -4409,12 +4409,10 @@ async def _advance_sync_mode_markers(
         await mark_mtd_synced_through(combined["mtd_end"])
 
 
-def _dry_run_json(mode, rows, plan, ledger_range) -> str:
-    return json.dumps({  # extracted from main() for the CC gate
-        "mode": mode, "accounts": [r.account for r in rows],
-        "plan": {k: [str(v[0]), str(v[1])] for k, v in plan.items()},
-        "ledger_range": [str(ledger_range[0]), str(ledger_range[1])] if ledger_range else None,
-    }, indent=2)
+def _dry_run_json(mode, rows, plan, ledger_range) -> str:  # extracted from main() for the CC gate
+    lr = [str(ledger_range[0]), str(ledger_range[1])] if ledger_range else None
+    return json.dumps({"mode": mode, "accounts": [r.account for r in rows],
+                       "plan": {k: [str(v[0]), str(v[1])] for k, v in plan.items()}, "ledger_range": lr}, indent=2)
 
 
 async def main(argv: "list[str] | None" = None) -> int:
