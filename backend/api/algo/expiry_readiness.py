@@ -145,8 +145,10 @@ def in_readiness_window(now_ist: datetime, open_time) -> bool:
 
 
 def _mcx_open_time(day):
-    from backend.shared.helpers.date_time_utils import _widest_market_window
-    return _widest_market_window(day)[0]
+    """R12: the same special-session source as the close (`_widest_market_window`
+    when the date has no override)."""
+    from backend.api.algo.expiry_cycle_offsets import resolved_open_time
+    return resolved_open_time("MCX", day)
 
 
 def _fetch_mcx_legs_expiring(day) -> list:
