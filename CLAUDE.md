@@ -368,3 +368,5 @@ Workflow shortcuts in `/.claude/commands/`:
 ## Keeping this file lean (standing, 2026-12-26)
 
 CLAUDE.md is loaded into every session, so it holds only rules that apply to most work: commands, workflow, gates, hard guards. Do NOT add sprint diaries, incident write-ups, per-fix history or per-feature detail here. Put them in the matching `docs/reference/<topic>.md` (rules go in its "Hard rules" section), in `CLAUDE_HISTORY.md` (history), or in the issue itself. One authoritative statement per rule; other files link to it.
+
+**Adding a standing instruction:** place it by scope (global `~/.claude/CLAUDE.md`, this file, a topic "Hard rules" section, `docs/guides/`, agent or command files, or memory), state it once, update the entry it supersedes, and keep all files consistent.
