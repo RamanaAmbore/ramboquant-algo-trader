@@ -250,13 +250,15 @@ async def run_close_cycles(agent, engine, to_close, shim, *, fetch_rows=_fetch_a
             done = legs_staged_in_cycle(rows, cycle, close_utc)
         except Exception as e:  # fail toward staging: the in-flight guard still protects
             logger.warning(f"[EXPIRY-CYCLE] {exchange}: cycle lookup failed, staging: {e}")
-            done = set()
+            rows, done = [], set()
         fresh = [p for p in legs if _leg_key(p) not in done]
         logger.info(f"[EXPIRY-CYCLE] {exchange}: cycle {cycle} at {mins:.0f} min to close, "
                     f"{len(fresh)} leg(s) to stage, {len(legs) - len(fresh)} already staged "
                     f"this cycle (agent={getattr(agent, 'slug', '?')})")
         ran[exchange] = cycle
         if fresh:
+            from backend.api.algo.expiry_stale_hold import supersede_stale_rows
+            await supersede_stale_rows(rows, fresh, cycle, close_utc)  # D5
             await engine.close_positions(
                 fresh, release_policy=cycle_release_policy(cycle, close_utc, now_utc))
     return ran
