@@ -2,11 +2,11 @@
 Mode-2 paper-trade writer and dispatcher for agent actions.
 
 Extracted from actions.py. Imports `_basket_margin_validate` and
-`_live_positions_in_scope` from actions_preflight.py at module top (no
-cycle).
+`_live_positions_in_scope` from actions_preflight.py at module top (no cycle).
 """
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.api.algo.expiry_close_cycle_action import paper_call_due as _cycle_due  # #127
 from backend.api.algo.actions_preflight import (
     _basket_margin_validate,
     _live_positions_in_scope,
@@ -329,7 +329,7 @@ async def _paper_trade(agent, action_type: str, params: dict, context: dict):
         await _paper_chase_close(agent, action_type, params, context)
         return
 
-    if action_type == "expiry_auto_close":
+    if action_type == "expiry_auto_close" or (action_type == "expiry_close_cycle" and _cycle_due(agent, params, context)):
         await _paper_expiry_close(agent, action_type, params, context)
         return
 

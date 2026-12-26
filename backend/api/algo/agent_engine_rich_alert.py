@@ -1239,6 +1239,9 @@ async def _v2_reminder_line_with_expiry_breakdown(
     agent's whole purpose is the once-a-day "today is an expiry day"
     mention regardless of whether anything needs closing."""
     slug = getattr(agent, 'slug', None)
+    from backend.api.algo.expiry_cycle_config import has_cycle_action
+    if has_cycle_action(getattr(agent, 'actions', None)):
+        return None  # #127: the cycle sends its own alert (alert=true, alert_lead)
     if slug in _V2_PRECLOSE_EXCHANGE_BY_SLUG:
         breakdown = await _v2_expiry_preclose_alert_section(
             context, _V2_PRECLOSE_EXCHANGE_BY_SLUG[slug],

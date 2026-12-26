@@ -43,7 +43,7 @@ BROKER_ACTIONS = {
     "cancel_order", "cancel_all_orders",
     "close_position",
     "chase_close", "chase_close_positions",
-    "expiry_auto_close",
+    "expiry_auto_close", "expiry_close_cycle",
 }
 
 
@@ -188,12 +188,11 @@ def _action_target_exchanges(action_type: str, params: dict, context: dict) -> l
             # Default mirrors TicketOrderRequest's default: NFO.
             ex = "NFO"
         return [ex]
-    if at == "expiry_auto_close":
-        # Single-exchange action — gate it so a misconfigured agent
-        # (e.g. NFO agent retimed to fire after 15:30) gets a clean
-        # "exchange closed" skip rather than a Kite reject.
+    if at in ("expiry_auto_close", "expiry_close_cycle"):
+        # Single-exchange action: a misconfigured agent (e.g. NFO retimed after 15:30)
+        # gets a clean "exchange closed" skip, not a Kite reject. ALL is not gated here.
         ex = (params.get("exchange") or "").upper().strip()
-        return [ex] if ex else []
+        return [ex] if ex and ex != "ALL" else []
     # chase_close / chase_close_positions: skip gate. Handler iterates
     # positions; each broker call gets per-symbol exchange validation
     # from Kite itself. Partial close falls out naturally.
@@ -316,6 +315,7 @@ _LIVE_ACTION_HANDLERS: dict[str, _HandlerRef] = {
     "chase_close":           _HandlerRef("backend.api.algo.actions_live", "_action_live_chase_close_positions"),
     "chase_close_positions": _HandlerRef("backend.api.algo.actions_live", "_action_live_chase_close_positions"),
     "expiry_auto_close":     _HandlerRef("backend.api.algo.actions_live", "_action_live_expiry_auto_close"),
+    "expiry_close_cycle":    _HandlerRef("backend.api.algo.expiry_close_cycle_action", "action_live_expiry_close_cycle"),
 }
 
 

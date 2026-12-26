@@ -200,9 +200,11 @@ async def _fetch_agent_rows(agent_id, since_utc: datetime) -> list:
     from sqlalchemy import select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.algo.expiry_close_agents import close_agent_ids
+    ids = await close_agent_ids(extra=agent_id)  # #127: exchange + cycle + leg across agents
     async with async_session() as s:
         return list((await s.execute(select(AlgoOrder).where(
-            AlgoOrder.agent_id == agent_id, AlgoOrder.mode == "live",
+            AlgoOrder.agent_id.in_(ids), AlgoOrder.mode == "live",
             AlgoOrder.created_at >= since_utc))).scalars().all())
 
 
