@@ -6,8 +6,9 @@ or outlook for today generated nothing (and a digest-only day was never
 retried). `spawn_startup_catchup` runs ONE attempt per process start:
 
 - prod only (`_daily_content_generation_enabled`), single flight (shares the
-  cycle's `_DAILY_CONTENT_TASK` slot), skipped on a quota-blocked IST day and
-  while the Claude-publish gate is active;
+  cycle's `_DAILY_CONTENT_TASK` slot), skipped while the Claude-publish gate is
+  active. A quota-blocked day does NOT skip it: a restart is treated as the server
+  having been down for the window, so Gemini then the backup provider are tried again;
 - needs work when today has no AI (non-digest) market row or no outlook row;
 - no loop: one market attempt, news, then one outlook attempt;
 - the digest and the give-up alert keep their rules: only at the give-up point
@@ -29,7 +30,7 @@ async def startup_catchup_once() -> None:
     from backend.api.background_tasks import market_content as mc
     from backend.api.background_tasks.claude_market import claude_gate_active
 
-    if not mc._daily_content_generation_enabled() or mc._daily_content_quota_blocked_today():
+    if not mc._daily_content_generation_enabled():
         return
     market_needs, outlook_needs = await _needs_work()
     if not (market_needs or outlook_needs):

@@ -97,11 +97,13 @@ async def test_only_outlook_missing_skips_market_call():
 
 
 @pytest.mark.asyncio
-async def test_quota_blocked_day_makes_no_attempt_and_no_alert():
-    with Env(14, row=(False, None), outlook_needed=True, quota_blocked=True) as m:
+async def test_quota_blocked_day_still_retries_on_restart():
+    """A restart on a quota-blocked day with no AI row retries the chain (Gemini, then the
+    backup provider inside the same call), as if the server had been down for the window."""
+    with Env(14, row=(True, "digest"), outlook_needed=True, quota_blocked=True) as m:
         await cu.startup_catchup_once()
-    for k in ("market", "outlook", "digest", "giveup"):
-        m[k].assert_not_awaited()
+    m["market"].assert_awaited_once()
+    m["outlook"].assert_awaited_once()
 
 
 @pytest.mark.asyncio

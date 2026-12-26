@@ -221,3 +221,7 @@ Amends the 2026-12-16 section ("the OUTLOOK deliberately does not use the backup
 ## 2026-12-24 — digest index figures carry their age (#49)
 
 A digest whose oldest index figure is one or more sessions old (weekdays strictly between its close date and today) renders a bold `STALE DATA: ... from the <date> close, N sessions old` banner above the Market Summary, and `compute_market_status` reports `status="stale"` with `age_days` = calendar days since that close, even when the cycle date is today. Recomputed per request from the stored text (`market_digest.digest_figures_status`), so a stored digest keeps ageing. Generation order and the digest-only-at-give-up rule are unchanged; holidays are not modelled (a holiday adds one extra warning, never a missing one). Tests: `test_digest_stale_figures_2026_12_24.py`.
+
+## 2026-12-26 — restart retries on a quota-blocked day (#48)
+
+A prod restart is treated as if the server had been down during the content window: `startup_catchup_once` no longer returns early when `task_markers.daily_content_quota_block_date` is today. With no AI market row (a digest does not count) or no outlook row it runs the chain again: Gemini, the flash-lite fallback, then the backup provider (Claude, `claude-*` models are sent without `temperature`), then the outlook. Cost: one extra Gemini attempt per restart on a blocked day (a 429 fails fast). The 05:30 cycle itself still honours the marker. Tests: `test_market_startup_catchup_2026_12_24.py::test_quota_blocked_day_still_retries_on_restart`.
