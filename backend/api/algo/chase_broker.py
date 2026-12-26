@@ -24,7 +24,12 @@ def _get_depth(account: str, exchange: str, symbol: str) -> dict:
     data = broker.quote([key])
     if key not in data:
         raise ValueError(f"No quote data for {key}")
-    return data[key].get("depth", {})
+    depth = data[key].get("depth", {})
+    lo, hi = data[key].get("lower_circuit_limit"), data[key].get("upper_circuit_limit")
+    if isinstance(depth, dict) and (lo or hi):  # #111: price band for deadline-close pricing
+        from backend.api.algo.chase_close_pricing import BAND_KEY
+        depth = {**depth, BAND_KEY: (float(lo or 0), float(hi or 0))}
+    return depth
 
 
 def _ch_snap_sell_price(mid: float, spread: float, aggression: float,
@@ -167,6 +172,9 @@ def _ch_apply_min_tick_progression(
     within the project's radon gate — no behavior change.
     """
     if not (attempt > 1 and price == last_placed_price):
+        return price
+    from backend.api.algo.chase_close_pricing import skips_tick_progression
+    if skips_tick_progression(cfg, attempt, depth):  # #111: never clamp a close back to the touch
         return price
     tick = _c._tick_size_sync(cfg.exchange, symbol)
     best_bid, best_ask = _c._ch_extract_best_bid_ask(depth)

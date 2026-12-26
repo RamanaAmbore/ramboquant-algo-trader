@@ -927,9 +927,7 @@ async def _chase_order_impl(
         try:
             # Get market depth
             depth = await _run(_get_depth, account, cfg.exchange, symbol)
-            price = _calc_limit_price(depth, transaction_type, attempt,
-                                       cfg.aggression_step,
-                                       exchange=cfg.exchange, symbol=symbol)
+            price = _ch_price_for_attempt(depth, transaction_type, attempt, cfg, symbol)  # #111
 
             if price <= 0:
                 logger.warning(f"Chase {symbol}: no valid price from depth at attempt {attempt}")
@@ -1142,6 +1140,7 @@ from backend.api.algo.chase_broker import (  # noqa: E402,F401
     _order_status,
     _run,
 )
+from backend.api.algo.chase_close_pricing import price_for_attempt as _ch_price_for_attempt  # noqa: E402,F401
 from backend.api.algo.chase_poll import (  # noqa: E402,F401
     _sync_algo_order_id,
     _ch_apply_broker_sync_fields,
