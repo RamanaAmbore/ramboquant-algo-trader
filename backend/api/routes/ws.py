@@ -69,13 +69,22 @@ def _auth_frame_valid(data: str) -> bool:
         return False
 
 
+# Queues that dropped an event since their last send: one WARNING per episode,
+# and the next send is preceded by a resync marker so the UI refetches (#56).
+# `performance_updated` is the event every page already refetches on.
+_overflowed_queues: set[asyncio.Queue] = set()
+RESYNC_FRAME = json.dumps({"event": "performance_updated", "resync": True})
+
+
 def broadcast(message: str) -> None:
     """Fan out a message to every connected WebSocket client (non-blocking)."""
     for q in list(_connection_queues):
         try:
             q.put_nowait(message)
         except asyncio.QueueFull:
-            pass  # slow client — drop rather than block the broadcaster
+            if q not in _overflowed_queues:   # never block the producer
+                _overflowed_queues.add(q)
+                logger.warning("WS client queue full: events dropped; resync marker queued for it")
 
 
 @ws_handler("/ws/performance")
@@ -92,6 +101,9 @@ async def performance_ws_handler(socket: WebSocket) -> None:
         """Wait for queued messages and push them to the client."""
         while True:
             msg = await queue.get()
+            if queue in _overflowed_queues:
+                _overflowed_queues.discard(queue)
+                await socket.send_data(RESYNC_FRAME)
             await socket.send_data(_frame_for(queue, msg))
 
     async def _recv_loop() -> None:
@@ -122,6 +134,7 @@ async def performance_ws_handler(socket: WebSocket) -> None:
     finally:
         _connection_queues.discard(queue)
         _signed_in_queues.discard(queue)
+        _overflowed_queues.discard(queue)
         logger.info(
             f"WS client disconnected: {socket.client}  total={len(_connection_queues)}"
         )
