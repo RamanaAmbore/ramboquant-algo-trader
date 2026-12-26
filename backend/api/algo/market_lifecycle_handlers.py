@@ -117,7 +117,10 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
         from backend.api.algo.daily_snapshot_alerts import alert_settlement_ltp_gaps
         from backend.api.algo.expiry_freeze import session_date_of
         from backend.shared.helpers.date_time_utils import timestamp_indian
-        await alert_settlement_ltp_gaps(session_date_of(timestamp_indian()))
+        _sd = session_date_of(timestamp_indian())
+        await alert_settlement_ltp_gaps(_sd)
+        from backend.api.algo.trade_fill_evening_check import alert_fill_drift
+        await alert_fill_drift(_sd)  # #109: read-only fills vs broker trades snapshot
 
     # Sparkline snapshot — persist per-symbol closing-bar series for
     # frontend cell renderer's non-animating path. Idempotent.
