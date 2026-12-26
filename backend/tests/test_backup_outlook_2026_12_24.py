@@ -40,16 +40,16 @@ def test_quota_then_backup_produces_outlook(backup_on, monkeypatch):
     assert genai_api.last_genai_failure() is None
 
 
-def test_request_body_is_portfolio_free(backup_on, monkeypatch):
+def test_request_body_uses_the_gemini_template_with_portfolio(backup_on, monkeypatch):
+    """2026-12-26: the in-process backup gets the SAME template Gemini gets, filled the same way."""
     reqs = _mock_backup_http(monkeypatch, _ok)
     _run()
     body = reqs[0].content.decode()
-    assert PORTFOLIO_SENTINEL not in body and "ZZTESTSYM" not in body
-    assert "Portfolio Highlights" not in body
-    assert not re.search(r"portfolio|holding", body, re.I)
-    assert "Rupee steady" in body
-    assert "backup model" in json.loads(body)["messages"][1]["content"]
-    assert "Gemini" not in json.loads(body)["messages"][1]["content"]
+    user = json.loads(body)["messages"][1]["content"]
+    assert PORTFOLIO_SENTINEL in user and "ZZTESTSYM" in user
+    assert "Portfolio Impact" in user and MARKET_WITH_PORTFOLIO in user
+    assert "Rupee steady" in user and "{{" not in user
+    assert "backup model" in user and "Gemini" not in user
 
 
 def test_failure_keeps_gemini_quota_class(backup_on, monkeypatch):
@@ -73,18 +73,15 @@ def test_disabled_backup_makes_no_call(backup_on, monkeypatch):
 
 def test_config_drift_fails_closed(backup_on, monkeypatch):
     cfg = dict(genai_api.ramboq_config)
-    cfg["genai_outlook_system_msg"] += " Consider the user's holdings."
+    cfg["genai_outlook_user_msg"] += " {{UNKNOWN_PLACEHOLDER}}"
     monkeypatch.setattr(genai_api, "ramboq_config", cfg)
     reqs = _mock_backup_http(monkeypatch, _ok)
     assert _run() is None
     assert reqs == []
 
 
-def test_builder_has_no_portfolio_parameter_and_real_config_is_clean():
-    import inspect
+def test_builder_without_portfolio_text_stays_portfolio_free():
     from backend.shared.helpers import genai_backup_outlook as m
-    params = inspect.signature(m.build_backup_outlook_prompt).parameters
-    assert not [p for p in params if "portfolio" in p.lower() or "market_report" in p.lower()]
     system, prompt = m.build_backup_outlook_prompt("now", "- NIFTY 50: 1", ["h1"])
     for t in (system, prompt):
         assert not re.search(r"portfolio|\{\{|holding", t, re.I)

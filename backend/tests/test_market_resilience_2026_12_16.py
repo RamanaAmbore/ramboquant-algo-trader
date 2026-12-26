@@ -148,13 +148,11 @@ class TestProviderChain:
         assert _run_update() is None
 
 
-class TestBackupPromptIsPortfolioFree:
-    def test_builder_has_no_portfolio_parameter(self):
-        import inspect
-        params = inspect.signature(genai_api.build_backup_market_prompt).parameters
-        assert not [p for p in params if "portfolio" in p.lower() or "holding" in p.lower()]
+class TestBackupPrompt:
+    """2026-12-26: the in-process backup gets the same template as Gemini, portfolio included;
+    the external-agent publish route still builds the portfolio-free form (no portfolio_text)."""
 
-    def test_real_config_prompt_has_no_portfolio_text(self):
+    def test_builder_without_portfolio_text_is_portfolio_free(self):
         system, prompt = genai_api.build_backup_market_prompt("now", "- NIFTY 50: 1")
         for text in (system, prompt):
             assert not re.search(r"portfolio|\{\{|holding", text, re.I)
@@ -162,13 +160,16 @@ class TestBackupPromptIsPortfolioFree:
         assert "backup model" in prompt          # honest disclaimer
         assert "Gemini" not in prompt            # no false provenance claim
 
-    def test_request_body_never_carries_portfolio_or_account_text(self, backup_on, monkeypatch):
+    def test_builder_with_portfolio_text_keeps_the_portfolio_section(self):
+        system, prompt = genai_api.build_backup_market_prompt("now", "- NIFTY 50: 1", PORTFOLIO_SENTINEL, ["ZZTESTSYM"])
+        assert "Portfolio Highlights" in prompt and PORTFOLIO_SENTINEL in prompt
+        assert "ZZTESTSYM" in prompt and "{{" not in prompt and "Gemini" not in prompt
+
+    def test_request_body_carries_the_portfolio_and_key_only_in_header(self, backup_on, monkeypatch):
         reqs = _mock_backup_http(monkeypatch, _ok_response)
         _run_update()
         body = reqs[0].content.decode()
-        assert PORTFOLIO_SENTINEL not in body and "ZG0790" not in body
-        assert "ZZTESTSYM" not in body
-        assert not re.search(r"portfolio", body, re.I)
+        assert PORTFOLIO_SENTINEL in body and "ZZTESTSYM" in body and "Portfolio Highlights" in body
         # key only in the Authorization header, never URL/body
         assert SECRET not in str(reqs[0].url) and SECRET not in body
         assert reqs[0].headers["Authorization"] == f"Bearer {SECRET}"
@@ -177,11 +178,18 @@ class TestBackupPromptIsPortfolioFree:
 
     def test_config_drift_fails_closed(self, backup_on, monkeypatch):
         cfg = dict(genai_api.ramboq_config)
-        cfg["genai_system_msg"] = cfg["genai_system_msg"] + " Consider the user's holdings."
+        cfg["genai_system_msg"] = cfg["genai_system_msg"] + " {{UNKNOWN_PLACEHOLDER}}"
         monkeypatch.setattr(genai_api, "ramboq_config", cfg)
         reqs = _mock_backup_http(monkeypatch, _ok_response)
         assert _run_update() is None
         assert reqs == []
+
+    def test_portfolio_free_builder_still_fails_closed_on_portfolio_words(self, monkeypatch):
+        cfg = dict(genai_api.ramboq_config)
+        cfg["genai_system_msg"] = cfg["genai_system_msg"] + " Consider the user's holdings."
+        monkeypatch.setattr(genai_api, "ramboq_config", cfg)
+        with pytest.raises(ValueError):
+            genai_api.build_backup_market_prompt("now", "d")
 
 
 class TestBackupNeverLogsSecrets:

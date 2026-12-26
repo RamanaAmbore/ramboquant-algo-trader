@@ -281,18 +281,28 @@ def backup_provider_config() -> "dict | None":
             "timeout_s": max(5, get_int("genai.backup_timeout_s", 40))}
 
 
-def build_backup_market_prompt(now_ist: str, data_context: str) -> "tuple[str, str]":
-    """(system_msg, user_prompt) for the backup provider. Deliberately takes
-    NO portfolio argument. Raises ValueError if the result still contains
-    portfolio-related text (config drift) so the caller skips the backup."""
-    user = ramboq_config['genai_user_msg']
-    user = re.sub(r'(?m)^[ \t]*4\.\s*\*Portfolio Highlights\*.*\n?', '', user)
-    user = re.sub(r'(?m)^([ \t]*)5\.(\s*\*Insights)', r'\g<1>4.\2', user)
-    user = user.replace("Derivatives and Portfolio Highlights", "Derivatives")
-    user = user.replace(_BACKUP_DISCLAIMER_OLD, _BACKUP_DISCLAIMER_NEW)
-    user = re.sub(r'(?mi)^portfolio:[ \t]*\n?\{\{PORTFOLIO_SYMBOLS\}\}[ \t]*\n?', '', user)
-    user = user.replace('{{PORTFOLIO_SYMBOLS}}', '')
+def build_backup_market_prompt(now_ist: str, data_context: str,
+                               portfolio_text: "str | None" = None,
+                               underlyings: "list[str] | None" = None) -> "tuple[str, str]":
+    """(system_msg, user_prompt) for the backup provider. With `portfolio_text` None
+    (the external-agent publish route) the prompt is portfolio-free: the portfolio items
+    are stripped and a fail-closed guard raises ValueError if portfolio text remains.
+    With `portfolio_text` (the in-process hop) the SAME template Gemini gets is used and
+    the placeholder is filled exactly as `get_market_update` does."""
+    user = ramboq_config['genai_user_msg'].replace(_BACKUP_DISCLAIMER_OLD, _BACKUP_DISCLAIMER_NEW)
     system = ramboq_config['genai_system_msg']
+    if portfolio_text is None:
+        user = re.sub(r'(?m)^[ \t]*4\.\s*\*Portfolio Highlights\*.*\n?', '', user)
+        user = re.sub(r'(?m)^([ \t]*)5\.(\s*\*Insights)', r'\g<1>4.\2', user)
+        user = user.replace("Derivatives and Portfolio Highlights", "Derivatives")
+        user = re.sub(r'(?mi)^portfolio:[ \t]*\n?\{\{PORTFOLIO_SYMBOLS\}\}[ \t]*\n?', '', user)
+        user = user.replace('{{PORTFOLIO_SYMBOLS}}', '')
+        forbidden = _BACKUP_FORBIDDEN
+    else:
+        user = user.replace('{{PORTFOLIO_SYMBOLS}}', portfolio_text)
+        user += "\n\nKey underlyings to cover (include any major price movements, news, or corporate actions): " \
+                + (', '.join((underlyings or [])[:50]) or 'none')
+        forbidden = re.compile(r"\{\{")
     tmpl = (
         f"Current date and time: {now_ist}\n\n{user}\n\n"
         "You have no web access. Use ONLY the verified data below for any "
@@ -300,8 +310,8 @@ def build_backup_market_prompt(now_ist: str, data_context: str) -> "tuple[str, s
         "direction in words or omit it - never invent a number.\n\n"
     )
     # Guard the template only; the public data block follows it (a headline may say "portfolio").
-    if _BACKUP_FORBIDDEN.search(system) or _BACKUP_FORBIDDEN.search(tmpl):
-        raise ValueError("backup prompt still contains portfolio-related text")
+    if forbidden.search(system) or forbidden.search(tmpl):
+        raise ValueError("backup prompt still contains unresolved or portfolio-related text")
     return system, f"{tmpl}{data_context}"
 
 
@@ -352,7 +362,8 @@ def _market_update_via_backup(now_ist: str, backup_context: "str | None") -> "st
     if not backup_context or backup_provider_config() is None:
         return None
     try:
-        system, prompt = build_backup_market_prompt(now_ist, backup_context)
+        portfolio_text, underlyings = _get_portfolio_details()
+        system, prompt = build_backup_market_prompt(now_ist, backup_context, portfolio_text, underlyings)
     except ValueError as e:
         logger.warning(f"[GENAI-BACKUP] skipped: {e}")
         return None
@@ -513,7 +524,8 @@ def get_market_outlook(market_content: "str | None", recent_headlines: "list[str
         if not already_logged(e):
             logger.error(f"Gemini market outlook failed: {e}")
         from backend.shared.helpers.genai_backup_outlook import outlook_via_backup
-        backup = outlook_via_backup(formatted_ist + " IST | " + formatted_est + " EST", backup_context, recent_headlines)
+        backup = outlook_via_backup(formatted_ist + " IST | " + formatted_est + " EST", backup_context,
+                                    recent_headlines, market_content)
         if backup:
             _LAST_FAILURE["kind"] = None
         return backup
