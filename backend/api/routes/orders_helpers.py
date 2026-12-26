@@ -533,7 +533,7 @@ async def _start_live_chase(account: str, symbol: str, exchange: str,
 # `backend/api/routes/orders.py:_mcx_postback_qty_to_contracts`. Groww
 # reports MCX quantity in contracts already and must NOT appear here —
 # double-converting it would silently under-report Groww MCX order qty.
-_MCX_LOTS_CONVENTION_BROKER_IDS = frozenset({"zerodha_kite", "kite", "dhan"})
+_MCX_LOTS_CONVENTION_BROKERS = frozenset({"zerodha_kite", "kite", "dhan"})  # #97: the one set
 
 
 def _mcx_row_qty_to_contracts(exchange: str, symbol: str, broker_id: str, qty) -> int:
@@ -557,7 +557,7 @@ def _mcx_row_qty_to_contracts(exchange: str, symbol: str, broker_id: str, qty) -
         return 0
     if not is_commodity_exchange((exchange or "").upper()):
         return _qty_int
-    if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKER_IDS:
+    if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKERS:
         return _qty_int
     try:
         from backend.brokers.adapters.kite import _LOT_INDEX
@@ -582,7 +582,7 @@ def _mcx_qty_unverified(exchange: str, symbol: str, broker_id: str, qty) -> bool
         return False
     if not is_commodity_exchange((exchange or "").upper()):
         return False
-    if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKER_IDS:
+    if str(broker_id or "").lower() not in _MCX_LOTS_CONVENTION_BROKERS:
         return False
     try:
         from backend.brokers.adapters.kite import _LOT_INDEX

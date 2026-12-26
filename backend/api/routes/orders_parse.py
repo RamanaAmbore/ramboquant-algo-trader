@@ -16,7 +16,7 @@ from litestar.exceptions import HTTPException
 logger = get_logger("backend.api.routes.orders")
 
 
-_MCX_LOTS_CONVENTION_BROKERS = frozenset({"kite", "dhan"})
+from backend.api.routes.orders_helpers import _MCX_LOTS_CONVENTION_BROKERS  # noqa: E402  (#97 one set)
 
 
 def _mcx_postback_qty_to_contracts(exchange: str, symbol: str, qty, broker: str) -> int:
