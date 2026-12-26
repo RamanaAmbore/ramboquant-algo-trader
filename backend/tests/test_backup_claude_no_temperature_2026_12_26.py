@@ -39,3 +39,19 @@ def test_other_model_keeps_temperature(backup):
     seen = backup("gpt-x")
     assert genai_api._call_backup_provider("s", "u") == "ok"
     assert "temperature" in seen["body"]
+
+
+def test_public_headline_with_portfolio_word_does_not_block_market_backup():
+    """A public headline mentioning 'portfolio'/'holdings' must not trip the fail-closed guard
+    (the guard covers the template; the data block is appended after it)."""
+    ctx = "Recent headlines:\n- Ace investor portfolio: adds 4 stocks; holdings revealed"
+    system, prompt = genai_api.build_backup_market_prompt("2026-12-26 20:00 IST", ctx)
+    assert prompt.endswith(ctx)
+
+
+def test_template_with_portfolio_text_still_blocks_market_backup(monkeypatch):
+    cfg = dict(genai_api.ramboq_config)
+    cfg["genai_user_msg"] = cfg["genai_user_msg"] + "\nList the user's holdings."
+    monkeypatch.setattr(genai_api, "ramboq_config", cfg)
+    with pytest.raises(ValueError):
+        genai_api.build_backup_market_prompt("x", "data")

@@ -293,16 +293,17 @@ def build_backup_market_prompt(now_ist: str, data_context: str) -> "tuple[str, s
     user = re.sub(r'(?mi)^portfolio:[ \t]*\n?\{\{PORTFOLIO_SYMBOLS\}\}[ \t]*\n?', '', user)
     user = user.replace('{{PORTFOLIO_SYMBOLS}}', '')
     system = ramboq_config['genai_system_msg']
-    prompt = (
+    tmpl = (
         f"Current date and time: {now_ist}\n\n{user}\n\n"
         "You have no web access. Use ONLY the verified data below for any "
         "index level, price or headline; for anything not listed, describe "
         "direction in words or omit it - never invent a number.\n\n"
-        f"{data_context}"
     )
-    if _BACKUP_FORBIDDEN.search(system) or _BACKUP_FORBIDDEN.search(prompt):
+    # Guard the template only; the public data block is appended after it (a headline may
+    # legitimately say "portfolio" or "holdings", as the outlook builder already allows).
+    if _BACKUP_FORBIDDEN.search(system) or _BACKUP_FORBIDDEN.search(tmpl):
         raise ValueError("backup prompt still contains portfolio-related text")
-    return system, prompt
+    return system, f"{tmpl}{data_context}"
 
 
 def _backup_http_client(timeout_s: int):
