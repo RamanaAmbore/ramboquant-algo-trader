@@ -35,6 +35,7 @@ os.environ.setdefault("PYTEST_RUNNING", "1")
 
 from datetime import datetime, timezone
 
+from unittest.mock import patch
 import pytest
 
 from backend.api.algo import grammar
@@ -194,7 +195,7 @@ class TestParityWithBespokeMcxUnhedgedToken:
     test pins the now-DOCUMENTED disagreement explicitly, so it's
     never mistaken for an accidental regression."""
 
-    def test_where_filter_reproduces_bespoke_token_row_set(self):
+    def test_where_filter_reproduces_bespoke_token_row_set(self, monkeypatch):
         """With a resolvable GOLD spot at the strike (ATM — confirmed,
         not UNKNOWN), both mechanisms agree: the GOLD pair is excluded
         and the lone GOLDM leg (no spot given, UNKNOWN under the real
@@ -204,6 +205,9 @@ class TestParityWithBespokeMcxUnhedgedToken:
         ctx_general = Context(position_rows=rows, now=_NOW_EXPIRY_DAY)
         ctx_bespoke = Context(position_rows=rows, spot_prices={"GOLD": 75000.0},
                                now=_NOW_EXPIRY_DAY)
+        # #117: a spot AT the strike now reads ITM+buffer (that pair no longer nets).
+        # This parity test pins the old ladder, so the buffer is switched off here.
+        monkeypatch.setattr("backend.api.algo.expiry.buffer_pct_for", lambda _u: 0.0)
 
         general_leaf = {
             "metric": "pnl", "scope": "positions.expiring_today",
