@@ -7,8 +7,6 @@ market-status prime and the best-effort token refresh. The done marker is writte
 only when every exchange refreshed; the framework retries a failed pass (re-fetching
 every exchange, idempotent upsert) every 30 min until `SESSION_RESET`.
 
-Owns the day only when `market_cycle.day_start_mode` is `on`; otherwise the legacy
-`data_refresh._task_holiday_refresh` does (it is deleted after three clean prod cycles).
 """
 import asyncio
 from datetime import date

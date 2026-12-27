@@ -31,11 +31,10 @@ def cycle_with(window=lambda: dtime(8, 0)):
     return c
 
 
-def make_engine(cycle, clock=None, store=None, since=DAY):
+def make_engine(cycle, clock=None, store=None):
     clock = clock or Clock()
     eng = mc.Engine(cycle, store or MemoryStore(clock), spacing_s=0)
     eng.clock = clock
-    eng.modes = {b: ("on", since) for b in cycle.buckets}
     return eng
 
 

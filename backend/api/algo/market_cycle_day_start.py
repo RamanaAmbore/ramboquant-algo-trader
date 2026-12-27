@@ -12,13 +12,30 @@ attempts left: a terminally failed row stays failed until the operator resets it
 from datetime import date, datetime
 
 from backend.api.algo.market_cycle_buckets import day_start
-from backend.api.algo.market_cycle_mode import marker_date
-from backend.api.algo.market_cycle_types import Ctx, NotApplicableNow, Retry, at, end_of_day
+from backend.api.algo.market_cycle_types import Ctx, NotApplicableNow, Retry, at, end_of_day, offset
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 _CONTENT_RETRY = Retry(interval_s=1800, max_attempts=20)
 _QUOTA = "Gemini quota blocked today"
+
+
+async def marker_fresh(key: str) -> "str | None":
+    """One setting read straight from the DB (never the per-process cache). Raises on
+    a DB error: an unreadable marker must block, not look unset."""
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import Setting
+    async with async_session() as s:
+        return (await s.execute(select(Setting.value).where(Setting.key == key))).scalar_one_or_none()
+
+
+async def marker_date(key: str) -> "date | None":
+    raw = await marker_fresh(key)
+    try:
+        return date.fromisoformat(raw) if raw else None
+    except ValueError:
+        return None
 
 
 def _mc():
@@ -85,6 +102,12 @@ def _session_reset(d: date) -> datetime:
     return datetime.combine(d, _mt.SESSION_RESET, tzinfo=INDIAN_TIMEZONE)
 
 
+async def _claude_gate_open(ctx: Ctx) -> bool:
+    """Closed while the Claude publisher still owns today's market report."""
+    from backend.api.background_tasks.claude_market import claude_gate_active
+    return not await claude_gate_active()
+
+
 async def _digest_gate(ctx: Ctx) -> bool:
     return _mc()._daily_content_quota_blocked_today() or ctx.now >= _session_reset(ctx.cycle_date)
 
@@ -102,14 +125,11 @@ async def calendar_refresh(ctx: Ctx) -> None:
 
 @day_start.activity("content_market", done=_market_done, prod_only=True, timeout_s=900,
                     retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
-                    retry_on_boot=True)
+                    retry_on_boot=True, gate=_claude_gate_open)
 async def content_market(ctx: Ctx):
-    from backend.api.background_tasks.claude_market import claude_gate_active
     mc = _mc()
     if _quota_blocked(ctx):
         return NotApplicableNow(_QUOTA)
-    if await claude_gate_active():
-        return NotApplicableNow("the Claude publisher owns the market report")
     if not await mc._perform_market_refresh_once() and await mc._daily_content_note_quota_failure():
         return NotApplicableNow(_QUOTA)
 
@@ -161,7 +181,7 @@ async def content_digest(ctx: Ctx) -> None:
 
 @day_start.activity("market_status_report", done=_status_report_done,
                     starts_at=at(lambda: _mt.market_status_report_start()),
-                    window=at(lambda: _msr()._market_status_window_end()),
+                    window=offset(at(lambda: _msr()._market_status_window_end()), lambda: -1 / 60),  # never AT the open
                     retry=Retry(interval_s=300, max_attempts=3), on_interrupt="fail",
                     idle_gate=True)
 async def market_status_report(ctx: Ctx) -> None:

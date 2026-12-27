@@ -12,7 +12,7 @@ and routes rebindable state to its single owner. These tests pin that contract:
 * ``mock.patch("backend.api.background.X", ...)`` reaches every module holding
   X and is fully undone on exit -- the canary for "the patch silently stopped
   affecting the moved code";
-* rebound state (``_DAILY_CONTENT_TASK``, ``_snapshot_fired_today`` ...) is read
+* rebound state (``_snapshot_fired_today`` ...) is read
   from / written to its owner only, never copied into the facade.
 """
 from __future__ import annotations
@@ -165,35 +165,15 @@ def test_rebindable_state_is_owned_by_one_module_and_not_copied(name):
 
 
 def test_state_write_through_and_read_back_after_owner_rebinds():
-    owner = bg._STATE_OWNER["_DAILY_CONTENT_TASK"]
-    prev = owner._DAILY_CONTENT_TASK
+    owner = bg._STATE_OWNER["_PNL_SYNC_TASK"]
+    prev = owner._PNL_SYNC_TASK
     try:
-        bg._DAILY_CONTENT_TASK = "A"
-        assert owner._DAILY_CONTENT_TASK == "A"
-        owner._DAILY_CONTENT_TASK = "B"          # the owner rebinds (as a spawner would)
-        assert bg._DAILY_CONTENT_TASK == "B"     # the facade never goes stale
+        bg._PNL_SYNC_TASK = "A"
+        assert owner._PNL_SYNC_TASK == "A"
+        owner._PNL_SYNC_TASK = "B"          # the owner rebinds (as a spawner would)
+        assert bg._PNL_SYNC_TASK == "B"     # the facade never goes stale
     finally:
-        owner._DAILY_CONTENT_TASK = prev
-
-
-@pytest.mark.asyncio
-async def test_on_shutdown_cancels_the_owner_held_daily_content_task():
-    import asyncio
-
-    started = asyncio.Event()
-
-    async def _forever():
-        started.set()
-        await asyncio.sleep(3600)
-
-    task = asyncio.create_task(_forever())
-    await started.wait()
-    app = mock.MagicMock()
-    app.state.bg_tasks = []
-    with mock.patch("backend.api.background._DAILY_CONTENT_TASK", task), \
-            mock.patch("backend.api.background._executor"):
-        await bg.on_shutdown(app)
-    assert task.cancelled()
+        owner._PNL_SYNC_TASK = prev
 
 
 def test_all_modules_share_the_original_logger_name():

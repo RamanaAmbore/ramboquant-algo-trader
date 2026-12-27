@@ -43,7 +43,7 @@ async def _bucket_view(engine, bucket, rows: dict, d: date) -> dict:
     verdicts = [await cal.market_day(d, x) for x in bucket.exchanges]
     return {"key": bucket.key, "trigger_at": trigger, "window_end_at": window,
             "day_rule": bucket.day_rule, "exchanges": list(bucket.exchanges),
-            "day_verdict": verdicts[0], "mode": engine.modes.get(bucket.key, ("off",))[0],
+            "day_verdict": verdicts[0],
             "counts": counts, "activities": acts}
 
 

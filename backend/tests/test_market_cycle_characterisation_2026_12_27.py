@@ -1,17 +1,23 @@
 """Legacy day_start behaviour that must survive the cut-over to the market cycle.
-Written and green against the legacy schedulers; the `drive_*` adapters are the only
-part that changes when the framework takes over."""
+Written and first run against the legacy schedulers (commit before the cut-over); only
+the `drive_*` adapters changed when the market cycle took over."""
 import asyncio
+from dataclasses import replace
 from datetime import date
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
+from backend.api.algo import market_cycle
+from backend.api.algo import market_cycle_calendar as cal
+from backend.api.algo import market_cycle_day_start as ds
+from backend.api.algo import market_cycle_eval as ev
+from backend.api.algo.market_cycle_types import Cycle
 from backend.api.background_tasks import data_refresh as dr
+from backend.api.background_tasks import market_cycle_task as task
 from backend.api.background_tasks import market_content as mc
 from backend.api.background_tasks import session_cycle as sc
-from backend.tests.market_cycle_helpers import DAY, when
-from backend.tests.market_cycle_world import World
+from backend.tests.market_cycle_helpers import DAY, Clock, make_engine, tick, when
 
 pytestmark = pytest.mark.asyncio
 
@@ -31,24 +37,15 @@ async def drive_holiday_loop(now, marker, *, wakes=0):
             raise _Stop
         left[0] -= 1
 
-    extra = [patch.object(dr, n, v, create=True) for n, v in (
-        ("cycle_owns", AsyncMock(return_value=False)), ("_spawn_daily_content_refresh", MagicMock()),
-        ("_resolve_market_status_today", AsyncMock()), ("conn_service_enabled", lambda: True))]
-    with World(), patch.object(dr, "timestamp_indian", return_value=now), \
+    with patch.object(dr, "timestamp_indian", return_value=now), \
          patch.object(dr, "_hr_marker_date", AsyncMock(return_value=marker)), \
-         patch.object(dr, "_hr_mark_done", AsyncMock()), \
          patch.object(dr, "_spawn_daily_pnl_sync", spawn), \
          patch.object(dr, "_pnl_sync_resume_after_restart", resume), \
          patch.object(dr.asyncio, "sleep", sleep):
-        for p in extra:
-            p.start()
         try:
             await dr._task_holiday_refresh()
         except _Stop:
             pass
-        finally:
-            for p in extra:
-                p.stop()
     return spawn.call_count, resume.await_count
 
 
@@ -78,39 +75,38 @@ async def test_resume_predicate_needs_the_calendar_marker_and_an_unfinished_cycl
 async def test_market_cache_is_hydrated_at_startup():
     from backend.api import cache
     row = MagicMock(cycle_date="2026-12-28")
-    extra = [patch.object(mc, n, v, create=True) for n, v in (
-        ("cycle_owns", AsyncMock(return_value=False)), ("_spawn_daily_content_refresh", MagicMock()))]
-    for p in extra:
-        p.start()
-    try:
-        with patch.object(mc, "_load_market_from_db", AsyncMock(return_value=row)), \
-             patch.dict(cache._store, {}, clear=True):
-            await mc._task_market({})
-            assert cache._store["market"][1] is row
-    finally:
-        for p in extra:
-            p.stop()
+    with patch.object(mc, "_load_market_from_db", AsyncMock(return_value=row)), \
+         patch.dict(cache._store, {}, clear=True):
+        await mc._task_market({})
+        assert cache._store["market"][1] is row
 
 
 # -- Claude publish gate, admin refresh, retention purge -----------------------
+def _engine_of(keys, clock=None, store=None):
+    """The real registry cut down to `keys`, over a memory store."""
+    full = market_cycle.engine().cycle
+    only = Cycle("cut")
+    only.bucket("day_start", trigger=ds.day_start.trigger, window=ds.day_start.window)
+    for k in keys:
+        only.activities[k] = replace(full.activities[k], needs=(), after=())
+    return make_engine(only, clock=clock, store=store)
+
+
 async def drive_content_pass(*, gate=False, news_fresh=True, market_fresh=False):
     """One content attempt at 06:00: (market fetches, purges)."""
     fetch, purge = AsyncMock(return_value=True), AsyncMock()
-    with patch.object(mc, "_daily_content_generation_enabled", return_value=True), \
-         patch.object(mc, "timestamp_indian", return_value=when(6)), \
-         patch.object(mc, "_market_needs_refresh_today", AsyncMock(return_value=not market_fresh)), \
-         patch.object(mc, "_dc_market_digest_only", AsyncMock(return_value=False)), \
+    with patch.object(ev, "_is_prod", return_value=True), \
+         patch.object(cal, "refresh_schedule", AsyncMock()), \
+         patch.object(ds, "_row_date", AsyncMock(return_value=(DAY, "ai") if market_fresh else (None, None))), \
+         patch.object(ds, "marker_date", AsyncMock(return_value=DAY if news_fresh else None)), \
          patch.object(mc, "_perform_market_refresh_once", fetch), \
-         patch.object(mc, "_attempt_outlook_refresh_if_ready", AsyncMock(return_value=True)), \
+         patch.object(mc, "_daily_content_note_quota_failure", AsyncMock(return_value=False)), \
          patch.object(mc, "_dc_news_step", AsyncMock(return_value=True)), \
          patch.object(mc, "_dc_retention_purge_step", purge), \
          patch.object(mc, "_daily_content_quota_blocked_today", return_value=False), \
-         patch.object(mc, "claude_gate_active", AsyncMock(return_value=gate)), \
-         patch.object(mc, "gate_sleep", AsyncMock(side_effect=_Stop)):
-        try:
-            await mc._daily_content_refresh_cycle()
-        except _Stop:
-            pass
+         patch("backend.api.background_tasks.claude_market.claude_gate_active",
+               AsyncMock(return_value=gate)):
+        await tick(_engine_of(["content_market", "content_news", "news_purge"]), when(6), passes=2)
     return fetch.await_count, purge.await_count
 
 
@@ -137,21 +133,23 @@ async def test_admin_refresh_ignores_the_quota_marker(ai, expected):
 # -- market status report ------------------------------------------------------
 async def drive_status(ticks, *, paused=False, idle=False):
     """`ticks` = [(hour, minute, new_process)]; returns the number of sends."""
-    sent, marker, box = AsyncMock(), {}, [None]
+    sent, marker = AsyncMock(), {}
 
     async def mark(d):
         marker["d"] = d
 
-    with patch.object(sc, "cycle_owns", AsyncMock(return_value=False), create=True), \
-         patch.object(sc, "_msr_marker_date", AsyncMock(side_effect=lambda: marker.get("d"))), \
+    with patch.object(cal, "refresh_schedule", AsyncMock()), \
+         patch.object(ds, "marker_date", AsyncMock(side_effect=lambda _k: marker.get("d"))), \
          patch.object(sc, "_msr_mark_done", mark), \
          patch.object(sc, "_market_status_agent_is_active", AsyncMock(return_value=not paused)), \
          patch("backend.api.algo.actions_live._action_live_send_market_status", sent), \
          patch("backend.shared.helpers.utils.is_engine_idle", return_value=idle):
+        eng = _engine_of(["market_status_report"])
         for hour, minute, restart in ticks:
+            boot = restart
             if restart:
-                box = [None]
-            await sc._ds_tick_market_status_report(when(hour, minute), DAY, box)
+                eng = _engine_of(["market_status_report"], clock=eng.clock, store=eng.store)
+            await tick(eng, when(hour, minute), boot=boot)
     return sent.await_count
 
 
@@ -177,7 +175,7 @@ async def drive_shutdown():
     """A hung content call must be cancelled by shutdown; returns True if it was."""
     started, cancelled = asyncio.Event(), []
 
-    async def hang():
+    async def hang(*a, **k):
         started.set()
         try:
             await asyncio.sleep(30)
@@ -185,12 +183,17 @@ async def drive_shutdown():
             cancelled.append(True)
             raise
 
-    with patch.object(mc, "_daily_content_refresh_cycle", hang):
-        mc._spawn_daily_content_refresh()
-        await started.wait()
-        mc._DAILY_CONTENT_TASK.cancel()
-        await asyncio.gather(mc._DAILY_CONTENT_TASK, return_exceptions=True)
-        mc._DAILY_CONTENT_TASK = None
+    with patch.object(ev, "_is_prod", return_value=True), \
+         patch.object(cal, "refresh_schedule", AsyncMock()), \
+         patch.object(ds, "marker_date", AsyncMock(return_value=None)), \
+         patch.object(mc, "_dc_news_step", hang):
+        eng = _engine_of(["content_news"], clock=Clock(when(6)))
+        with patch.object(market_cycle, "engine", return_value=eng), \
+             patch.object(eng, "self_heal", lambda: eng.reconcile(when(6))):
+            run = asyncio.create_task(task.run_market_cycle())
+            await started.wait()
+            run.cancel()
+            await asyncio.gather(run, return_exceptions=True)
     return bool(cancelled)
 
 

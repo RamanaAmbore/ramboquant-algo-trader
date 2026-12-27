@@ -357,21 +357,14 @@ class TestSpawnDailyPnlSync:
 
 
 class TestSourceWiring:
-    def test_spawn_daily_pnl_sync_called_inside_hr_run_once_before_do_all(self):
-        """Source-level: `_spawn_daily_pnl_sync()` fires from the SAME
-        05:30 wake-up body as `_spawn_daily_content_refresh()`, and both
-        are called BEFORE `_do_all()` (whose own retry-until-08:00 loop
-        can take hours to return) -- so a slow holiday-calendar retry can
-        never delay either spawn, matching the existing content-refresh
-        call site's own documented ordering guarantee."""
+    def test_the_daily_loop_spawns_the_pnl_sync_at_boot_and_on_each_wake_up(self):
+        """The 05:30 loop keeps both P&L spawn sites (behaviour: see
+        test_market_cycle_characterisation_2026_12_27.py)."""
         src = _BG_PATH.read_text(encoding="utf-8")
-        hr_start = src.index("async def _hr_run_once(")
-        do_all_idx = src.index("await _do_all()", hr_start)
-        content_spawn_idx = src.index("_spawn_daily_content_refresh()", hr_start)
-        pnl_spawn_idx = src.index("_spawn_daily_pnl_sync()", hr_start)
-
-        assert hr_start < content_spawn_idx < do_all_idx
-        assert hr_start < pnl_spawn_idx < do_all_idx
+        body = src[src.index("async def _task_holiday_refresh"):]
+        body = body[:body.index("\nasync def ", 10)]
+        assert body.count("_spawn_daily_pnl_sync()") == 2
+        assert "_pnl_sync_resume_after_restart(" in body
 
     def test_pnl_sync_steps_use_an_ordered_list_not_hardcoded_calls(self):
         """Operator: 'in future for Groww too' -- pin that the Dhan step

@@ -349,23 +349,6 @@ async def test_post_midnight_bucket_of_yesterday_is_reached():
     assert job.calls == 1 and row(eng, "a").status == "done"
 
 
-async def test_since_date_is_never_materialised_earlier_and_off_is_ignored():
-    c = cycle_with()
-    job = declare(c, "a", Job())
-    eng = make_engine(c, since=DAY)
-    await tick(eng, when(6))
-    assert all(d >= DAY for d, _ in eng.store.rows)
-    off = make_engine(c, since=None)
-    off.modes = {"b1": ("off", None)}
-    await tick(off, when(6))
-    assert off.store.rows == {} and job.calls == 1
-    shadow = make_engine(c)
-    shadow.modes = {"b1": ("shadow", None)}
-    job.marked = False
-    await tick(shadow, when(6))
-    assert job.calls == 1 and row(shadow, "a").detail == "shadow: would start"
-
-
 @pytest.mark.parametrize("verdict,status,reason", [
     ("open", "done", None), ("closed", "skipped", None), ("unknown", "waiting", "calendar")])
 async def test_market_day_rule_is_tri_state(verdict, status, reason):

@@ -16,7 +16,7 @@ MODULES = sorted(
     [str(p.relative_to(ROOT)) for p in (ROOT / "backend/api/algo").glob("market_cycle*.py")]
     + ["backend/api/background_tasks/" + n for n in
        ("holiday_calendar.py", "market_cycle_task.py", "data_refresh.py", "market_content.py",
-        "session_cycle.py", "market_startup_catchup.py")]
+        "session_cycle.py", "claude_market.py")]
     + ["backend/api/routes/market_cycle.py", "backend/api/database.py",
        "backend/api/database_migrations_market_cycle.py", "backend/api/models_market_cycle.py",
        "backend/api/background.py", "backend/api/app.py", "backend/shared/helpers/settings.py"])

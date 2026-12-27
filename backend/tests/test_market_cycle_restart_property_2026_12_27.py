@@ -78,7 +78,7 @@ def real(world):
 
     for key, a in src.activities.items():
         run, done = world.body(key, fail_first=key in ("content_market", "calendar_refresh"))
-        c.activities[key] = replace(a, run=run, done=done, gate=gate if a.gate else None)
+        c.activities[key] = replace(a, run=run, done=done, gate=gate if key == "content_digest" else None)
     c.finalize()
     return c
 

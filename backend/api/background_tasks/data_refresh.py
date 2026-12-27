@@ -2,22 +2,17 @@
 
 See backend/api/background.py for the facade that re-exports every name."""
 
-from backend.shared.env_flags import conn_service_enabled
 import asyncio
 import time as _time
 from backend.api.cache import peek as _cache_peek_chain
 from backend.api.persistence.instruments_warm_policy import warm_fresh as _instruments_warm_fresh
 from datetime import date, datetime, timedelta, time as dtime, timezone
-from backend.api.helpers import exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks.pnl_sync import (
     _pnl_sync_resume_after_restart,
     _spawn_daily_pnl_sync,
 )
-from backend.api.background_tasks.market_status import _resolve_market_status_today
 from backend.api.background_tasks._common import _run, logger
-from backend.api.background_tasks.market_content import _spawn_daily_content_refresh, _startup_spawn_window_open
-from backend.api.algo.market_cycle_mode import cycle_owns
 
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
@@ -193,355 +188,35 @@ def _hr_needs_catchup(now_ist: datetime, marker_date: "date | None",
 
 
 async def _task_holiday_refresh() -> None:
-    """Daily early-morning cron — 05:30 IST (configurable via ``holiday_refresh_time``).
+    """05:30 IST wake-up (``holiday_refresh_time``) for the daily P&L sync only; the
+    calendar, content and status report of that hour belong to the market cycle's
+    ``day_start`` bucket, which writes the marker read here.
 
-    Two responsibilities in a single wake-up:
-
-    1. **NSE holiday calendar** — Fetches trading holidays from the NSE public
-       API for every distinct ``holiday_exchange`` in ``market_segments``
-       (NSE + MCX today) and UPSERTs them into the ``market_holidays`` DB
-       table with ``source='nse_auto'``.
-
-    2. **Best-effort token refresh** — Calls the broker connection's login
-       helper for every account so that short-lived access tokens are renewed
-       ahead of the 06:00 AM expiry window. No-op under
-       ``RAMBOQ_USE_CONN_SERVICE=1`` (the conn service owns its own pre-warm).
-       The ``@retry_kite_conn`` decorator auto-recovers on the next API call if
-       this fails, so the block never raises.
-
-    Retry cadence (holiday calendar only):
-      • First attempt at ``holiday_refresh_time`` (default 05:30 IST) each day.
-      • On failure (network error / empty response), retry every 30 min
-        until 08:00 IST, then give up for the day. The prior day's rows
-        remain in the table; `fetch_holidays` Tier 3 still serves them.
-
-    Idempotent — the ON CONFLICT UPDATE path just refreshes `captured_at`.
-    Zero-op when the NSE API is reachable and nothing changed.
-
-    Ships as its own asyncio task so a stuck HTTP call (10 s timeout in
-    `_fetch_holidays_from_nse`) does not block any other cron.
+    At boot: the day's marker missing after 05:30 -> spawn the sync; otherwise
+    re-spawn it only when today's cycle never finished.
     """
-    from backend.brokers.broker_apis import (
-        _fetch_holidays_from_nse, _upsert_market_holidays_coro,
-        _mirror_to_holidays_store,
-    )
-    from backend.shared.helpers.utils import config as _cfg
+    from backend.shared.helpers.market_times import holiday_refresh_time
 
-    def _next_run_at(now_ist: datetime) -> datetime:
-        """Return the next 05:30 IST slot after `now_ist`."""
-        from backend.shared.helpers.market_times import holiday_refresh_time
-        _hr = holiday_refresh_time()
-        hh, mm = _hr.hour, _hr.minute
-        slot = now_ist.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if slot <= now_ist:
-            slot += timedelta(days=1)
-        return slot
-
-    def _exchanges_to_refresh() -> list[str]:
-        """De-dup list of `holiday_exchange` values across configured segments."""
-        segs = _cfg.get("market_segments", {}) or {}
-        seen: list[str] = []
-        for _name, seg in segs.items():
-            exch = (seg or {}).get("holiday_exchange", "NSE").upper().strip()
-            if exch and exch not in seen:
-                seen.append(exch)
-        return seen or ["NSE"]
-
-    async def _refresh_once(exch: str) -> tuple[bool, int]:
-        """Fetch → upsert for one exchange. Returns (success, count).
-
-        A `success=False` return signals the caller to retry on the
-        every-30-min schedule.
-        """
-        # Diff against prior known set for logging.
-        prev: set = set()
-        try:
-            from backend.brokers.broker_apis import (
-                _read_market_holidays_async as _read,
-            )
-            prev = await _read(exch)
-        except Exception:
-            prev = set()
-
-        # Blocking NSE HTTP call — offload to a thread so the event loop
-        # stays responsive (10 s timeout inside _fetch_holidays_from_nse).
-        try:
-            loop = asyncio.get_running_loop()
-            got: set = await loop.run_in_executor(
-                None, _fetch_holidays_from_nse, exch,
-            )
-        except Exception as e:
-            logger.warning(f"[HOLIDAY-REFRESH] exchange={exch} NSE fetch raised: {e}")
-            return False, 0
-        if not got:
-            logger.warning(
-                f"[HOLIDAY-REFRESH] exchange={exch} NSE returned empty — "
-                "will retry"
-            )
-            return False, 0
-
-        try:
-            n = await _upsert_market_holidays_coro(exch, got, "nse_auto")
-        except Exception as e:
-            logger.error(f"[HOLIDAY-REFRESH] exchange={exch} DB upsert failed: {e}")
-            return False, 0
-
-        # MCX evening-closed-holiday granularity (2026-10-20 fix) — the
-        # blanket `evening_open_on_holidays: true` in backend_config.yaml
-        # assumes MCX always reopens 17:00+ on a calendar-closed day, which
-        # is wrong for ~8-9 of MCX's ~21 holidays/year. Auto-insert a
-        # zero-width `market_special_sessions` row (exchange="MCX") for
-        # each evening-closed date from the NSE feed's own per-segment
-        # `evening_session` field, letting `is_market_open`'s existing
-        # special-session precedence rule correctly read "closed all day"
-        # for those specific dates instead. MCX-only by design (the other segments have no evening session).
-        if exch == "MCX":
-            from backend.api.helpers.mcx_full_holidays import refresh as _mcx_full; await _mcx_full()  # GAP-14
-            try:
-                from backend.brokers.broker_apis import (
-                    _fetch_mcx_evening_closed_dates,
-                    _upsert_mcx_evening_closed_sessions_coro,
-                )
-                loop2 = asyncio.get_running_loop()
-                evening_closed = await loop2.run_in_executor(
-                    None, _fetch_mcx_evening_closed_dates,
-                )
-                # `is not None`, NOT a bare truthiness check (2026-10-20
-                # fix) — `_fetch_mcx_evening_closed_dates()` now returns
-                # `None` on a FAILED fetch, distinct from a genuinely
-                # empty set ("nothing is evening-closed this year" per
-                # the feed). A bare `if evening_closed:` would skip the
-                # reconciliation delete on a real empty result too,
-                # leaving stale rows from a prior year's closed dates
-                # never cleared. `None` (fetch failed) still correctly
-                # skips the whole block — we never want to reconcile
-                # against data we don't actually have.
-                if evening_closed is not None:
-                    written = await _upsert_mcx_evening_closed_sessions_coro(evening_closed)
-                    logger.info(
-                        "[HOLIDAY-REFRESH] MCX evening-closed special sessions: "
-                        "%d dates from feed, %d written (weekend dates excluded)",
-                        len(evening_closed), written,
-                    )
-                else:
-                    logger.warning(
-                        "[HOLIDAY-REFRESH] MCX evening-closed special-session "
-                        "fetch failed — skipping this cycle, leaving existing "
-                        "rows untouched (not reconciling against no data)"
-                    )
-            except Exception as e:
-                logger.warning(
-                    f"[HOLIDAY-REFRESH] MCX evening-closed special-session "
-                    f"ingestion failed (non-fatal): {e}"
-                )
-
-            # MCX non-agri DST-tracking close time (2026-11-21, THIRD
-            # pass — re-wired live). MCX revises its bullion/energy/
-            # base-metals evening close twice a year tracking US DST
-            # (23:30 in-DST, 23:55 winter). Keeps exchange_schedule's
-            # default MCX row in sync so every reader (this table
-            # directly, exchange_clock, DTE/Greeks in options.py, the
-            # ticker quiet-window) agrees. Was deliberately left unwired
-            # across two earlier passes:
-            #   1. exchange_clock.py's weekday/midnight-wrap bug in
-            #      sessions_with_snapshot_time_now()/
-            #      is_market_active_for_prev_close() — FIXED via
-            #      _effective_gate_rows_for_date/_anchor_snapshot_datetime/
-            #      _effective_snapshot_day_offset. SessionGuard's own
-            #      copy (_sg_recover_mcx_snapshot) had the identical bug
-            #      and is fixed too, with its catch-up window's upper
-            #      bound restored.
-            #   2. _run_nav_compute_once()'s identical bare-time bug
-            #      (now.time() < target) — FIXED via an operator-chosen
-            #      same-day clamp: when the resolved row's own
-            #      close_time+15min derivation crosses midnight, target
-            #      is pinned to 23:59 the SAME day instead of rolling
-            #      to 00:10 tomorrow. NAV now fires ~4 min after the
-            #      real close instead of ~15, and the force-write grace
-            #      window collapses to near-zero on such a day — both
-            #      accepted tradeoffs, documented in that function's own
-            #      docstring.
-            # See docs/reference/market-hours-calendar.md "MCX DST-aware non-agri close time" for the
-            # full writeup and `test_exchange_clock_mcx_winter_snapshot_gap.py`
-            # / `test_session_guard_mcx_winter_snapshot.py` /
-            # `test_nav_compute_trigger_time.py::TestWinterWrapBugConfirmedNotFixed`
-            # for the regression coverage. Piggybacked on this same
-            # daily/restart-catch-up wake-up — never its own cron.
-            try:
-                from backend.brokers.broker_apis import _sync_mcx_dst_close_time_coro
-                _resolved_close = await _sync_mcx_dst_close_time_coro()
-                logger.debug(
-                    "[HOLIDAY-REFRESH] MCX non-agri DST close_time check: %s IST",
-                    _resolved_close.strftime("%H:%M") if _resolved_close else "unresolved (DB error)",
-                )
-                from backend.api.helpers.mcx_schedule_assert import check_mcx_schedule_row  # GAP-28
-                check_mcx_schedule_row()
-                from backend.api.helpers.special_session_reminder import check_special_session_coverage  # GAP-86
-                await check_special_session_coverage()
-            except Exception as e:
-                logger.warning(
-                    f"[HOLIDAY-REFRESH] MCX non-agri DST close_time sync "
-                    f"failed (non-fatal): {e}"
-                )
-
-        _mirror_to_holidays_store(exch, got | prev)  # GAP-27: keep manual rows
-        added = sorted(d.isoformat() for d in (got - prev))
-        removed = sorted(d.isoformat() for d in (prev - got))
-        logger.info(
-            f"[HOLIDAY-REFRESH] exchange={exch} prev={len(prev)} now={len(got)} "
-            f"added={added} removed={removed}"
-        )
-        return True, n
-
-    async def _do_all() -> dict:
-        """Fire refresh for every exchange; retry pending ones every 30 min
-        until 08:00 IST. Returns dict of outcomes."""
-        exchanges = _exchanges_to_refresh()
-        pending: set[str] = set(exchanges)
-        outcomes: dict[str, tuple[bool, int]] = {}
-        while pending:
-            for exch in list(pending):
-                ok, n = await _refresh_once(exch)
-                outcomes[exch] = (ok, n)
-                if ok:
-                    pending.discard(exch)
-
-            if not pending:
-                break
-
-            # Retry gate — 08:00 IST hard stop.
-            now_ist = timestamp_indian()
-            if now_ist.hour >= 8:
-                logger.warning(
-                    f"[HOLIDAY-REFRESH] give-up after 08:00 IST — still "
-                    f"pending: {sorted(pending)}"
-                )
-                break
-            await asyncio.sleep(30 * 60)
-        return outcomes
-
-    async def _hr_run_once(now_ist: datetime) -> None:
-        """Run the full 05:30 wake-up body — market/news content-refresh
-        spawn, holiday calendar refresh, best-effort token refresh — then
-        mark today's run done. Shared by both the restart catch-up path
-        (below, before the main loop starts) and the loop's own normal
-        05:30 wake-up, so the same marker check protects both.
-        """
-        # Shared-clock spawn: market/news content refresh, fire-and-forget. Deliberately BEFORE `_do_all()` (retry-until-08:00
-        # loop that can take hours) so a slow holiday-calendar retry never delays
-        # spawning market/news, and vice versa — only the wake-up moment is shared.
-        owned = await cycle_owns("day_start", now_ist.date())   # market cycle does content + calendar
-        if not owned and _startup_spawn_window_open(now_ist):  # catch-up after 08:00: no Gemini
-            _spawn_daily_content_refresh()
-
-        # Same shared-clock piggyback (2026-12-01, operator instruction —
-        # see `_spawn_daily_pnl_sync`'s own module comment above) — the
-        # daily Kite/Dhan P&L+tradebook+ledger incremental sync. Also a
-        # fully independent fire-and-forget task, for the identical reason.
+    now = timestamp_indian()
+    at = holiday_refresh_time()
+    target = dtime(at.hour, at.minute)
+    if _hr_needs_catchup(now, await _hr_marker_date(), target):
         _spawn_daily_pnl_sync()
-        if owned: return  # noqa: E701
-
-        outcomes: dict = {}
-        try:
-            await exchange_clock.load_today_open_time()
-            logger.info("Background: 05:30 IST — NSE session open time loaded: %s",
-                        exchange_clock.get_nse_open_time())
-            outcomes = await _do_all()
-            logger.info(f"Background: holiday refresh complete — {outcomes}")
-        except Exception as e:
-            logger.error(f"Background: holiday refresh crashed: {e}")
-
-        # Re-warm the special-sessions cache for the new calendar day
-        # (2026-10-20 fix) — direct await, no run_on_main_loop hop, so
-        # the first sync caller of fetch_special_sessions() today (from
-        # an async context already on the main loop) hits a warm cache
-        # instead of the self-deadlock guard's uncached [] fallback.
-        try:
-            from backend.brokers.broker_apis import warm_special_sessions_cache
-            await warm_special_sessions_cache()
-        except Exception as e:
-            logger.warning(f"Background: warm_special_sessions_cache failed: {e}")
-
-        # Piggyback the daily market-status cache resolution onto this
-        # same 05:30 wake-up (2026-10-28) — holiday + special-session
-        # data for today is already warm at this point, so resolving
-        # `_MARKET_STATUS_CACHE` here is free. `force=True` so a cache
-        # entry left over from yesterday (a restart that skipped the
-        # catch-up branch, or a process that never slept) is never
-        # served into today. This is a pre-warm only, not the sole
-        # resolution path — `_resolve_market_status_today()` also
-        # resolves lazily on first call of the day for any process that
-        # starts after 05:30 (the common case on a redeploy).
-        try:
-            await _resolve_market_status_today(force=True)
-        except Exception as e:
-            logger.warning(f"Background: market-status cache pre-warm failed: {e}")
-
-        # Best-effort proactive token refresh — all broker types.
-        # @retry_kite_conn auto-recovers on every subsequent API call if this
-        # fails; do NOT raise so a login hiccup doesn't abort the loop.
-        if not conn_service_enabled():
-            from backend.brokers.connections import (
-                Connections, KiteConnection, DhanConnection, GrowwConnection,
-            )
-            _conns = Connections()
-            for _acct, _conn in (_conns.conn or {}).items():
-                try:
-                    if isinstance(_conn, KiteConnection):
-                        _conn.get_kite_conn(test_conn=True)
-                        logger.info("[TOKEN-REFRESH] Kite %s refreshed at 05:30", _acct)
-                    elif isinstance(_conn, DhanConnection):
-                        _conn.get_dhan_conn(test_conn=True)
-                        logger.info("[TOKEN-REFRESH] Dhan %s refreshed at 05:30", _acct)
-                    elif isinstance(_conn, GrowwConnection):
-                        _conn.get_groww_conn()
-                        logger.info("[TOKEN-REFRESH] Groww %s refreshed at 05:30", _acct)
-                except Exception as _e:
-                    logger.warning(
-                        "[TOKEN-REFRESH] %s %s: best-effort refresh failed — "
-                        "decorator will recover: %s",
-                        type(_conn).__name__, _acct, _e,
-                    )
-        from backend.api.background_tasks.holiday_refresh_util import refresh_complete
-        if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
-            await _hr_mark_done(now_ist.date())
-
-    # ── Restart catch-up ──────────────────────────────────────────────
-    # If this process starts cold AFTER today's scheduled time has
-    # already passed and today's run hasn't happened yet (per the DB
-    # marker — survives the restart that caused this), run it immediately
-    # instead of silently waiting until tomorrow's 05:30 slot.
-    _now0 = timestamp_indian()
-    from backend.shared.helpers.market_times import holiday_refresh_time as _hrt
-    _hh0, _mm0 = _hrt().hour, _hrt().minute
-    if _hr_needs_catchup(_now0, await _hr_marker_date(), dtime(_hh0, _mm0)):
-        logger.info(
-            "Background: holiday-refresh restart catch-up — running "
-            "immediately (today's scheduled run hasn't happened yet)"
-        )
-        await _hr_run_once(_now0)
     else:
         try:
-            await _pnl_sync_resume_after_restart(
-                _now0, await _hr_marker_date(), dtime(_hh0, _mm0),
-            )
-        except Exception as _e:
-            logger.warning(f"[PNL-SYNC] resume-after-restart check failed: {_e}")
+            await _pnl_sync_resume_after_restart(now, await _hr_marker_date(), target)
+        except Exception as e:
+            logger.warning(f"[PNL-SYNC] resume-after-restart check failed: {e}")
 
     while True:
         now = timestamp_indian()
-        nxt = _next_run_at(now)
-        sleep_s = (nxt - now).total_seconds()
-        logger.info(
-            f"Background: holiday refresh sleeping {sleep_s/3600:.1f}h until "
-            f"{nxt.strftime('%H:%M')} IST"
-        )
-        try:
-            await asyncio.sleep(sleep_s)
-        except asyncio.CancelledError:
-            raise
-
-        await _hr_run_once(timestamp_indian())
+        at = holiday_refresh_time()
+        nxt = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
+        if nxt <= now:
+            nxt += timedelta(days=1)
+        logger.info(f"Background: next P&L sync wake-up {nxt.strftime('%H:%M')} IST")
+        await asyncio.sleep((nxt - now).total_seconds())
+        _spawn_daily_pnl_sync()
 
 
 async def _task_hedge_proxy_regression() -> None:

@@ -91,7 +91,7 @@ async def test_a_failed_boot_pass_is_repeated_on_the_next_beat():
 async def test_first_run_after_midnight_raises_no_missed_for_yesterday():
     c = cycle_with()
     _job(c)
-    eng = make_engine(c, since=DAY - timedelta(days=5))
+    eng = make_engine(c)
     await tick(eng, when(10), boot=True)
     assert (DAY - timedelta(days=1), "a") not in eng.store.rows
     assert row(eng, "a").status == "missed"                # today's own window is closed
@@ -154,8 +154,7 @@ async def test_hydration_wait_is_bounded(monkeypatch):
     monkeypatch.setattr(task, "HYDRATION_WAIT_S", 0.01)
     eng = AsyncMock()
     hydration = asyncio.create_task(asyncio.sleep(30))
-    with patch.object(task.market_cycle, "engine", return_value=eng), \
-         patch.object(task, "load_modes", AsyncMock(return_value={})):
+    with patch.object(task.market_cycle, "engine", return_value=eng):
         await asyncio.wait_for(task.run_market_cycle(hydration), 2)
     eng.self_heal.assert_awaited_once()
     assert not hydration.cancelled()

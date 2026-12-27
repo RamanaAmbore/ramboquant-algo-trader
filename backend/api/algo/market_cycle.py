@@ -32,12 +32,10 @@ _UNKNOWN_REASONS = ("unknown_marker", "calendar")
 
 
 class Engine:
-    """One registry over one store. `modes` maps bucket -> (mode, since_date | None);
-    a bucket that is absent runs; `off` is ignored; `shadow` only records."""
+    """One registry over one store: the only owner of the activities it declares."""
 
     def __init__(self, cycle: Cycle, store: Any, *, spacing_s: float = START_SPACING_S) -> None:
         self.cycle, self.store, self.spacing_s = cycle, store, spacing_s
-        self.modes: dict = {}
         self.tasks: dict = {}                 # (cycle_date, key) -> task started here
         self._lock = asyncio.Lock()
         self._healed = False
@@ -45,10 +43,6 @@ class Engine:
         self._granted: set = set()            # one restart grant per row per process
         self.last_pass_at: "datetime | None" = None
         self._started_in_pass = 0
-
-    def _wanted(self, bucket: str, cycle_date) -> bool:
-        mode, since = self.modes.get(bucket, ("on", None))
-        return mode != "off" and (since is None or cycle_date >= since)
 
     def _live(self) -> set:
         return {k for k, t in self.tasks.items() if not t.done()}
@@ -75,7 +69,7 @@ class Engine:
         order = self.cycle.ordered()
         for d in dates:
             await self.store.ensure(d, [(a.key, a.bucket) for a in order
-                                        if self._wanted(a.bucket, d) and self._opens(a, d, now)])
+                                        if self._opens(a, d, now)])
         self.tasks = {k: t for k, t in self.tasks.items() if not t.done()}
         await self.store.renew(list(self._live()), ex.OWNER)
         rows = await self.store.load(dates)
@@ -88,8 +82,7 @@ class Engine:
         for d in dates:
             for act in order:
                 row = rows.get((d, act.key))
-                if (row is None or not self._wanted(act.bucket, d)
-                        or row.status in HARD_TERMINAL + ("running",)):
+                if row is None or row.status in HARD_TERMINAL + ("running",):
                     continue
                 try:
                     ctx = Ctx(d, now, boot=boot, resumed=row.resume_at is not None)
@@ -115,8 +108,7 @@ class Engine:
     async def _grant_restarts(self, dates: list, rows: dict, now: datetime) -> None:
         for (d, key), row in list(rows.items()):
             act = self.cycle.activities.get(key)
-            if (act is None or (d, key) in self._granted or (d, key) in self._live()
-                    or not self._wanted(act.bucket, d)):
+            if act is None or (d, key) in self._granted or (d, key) in self._live():
                 continue
             values = ev.boot_grant(act, row, now)
             done = values and await self.store.update(d, key, values, expect_status=row.status)
@@ -157,10 +149,6 @@ class Engine:
             await self._record(row, rows, verdict.values, ctx.now)
             return False
         times = {k: verdict.values[k] for k in ("trigger_at", "window_end_at")}
-        if self.modes.get(act.bucket, ("on",))[0] == "shadow":
-            await self._record(row, rows, {"status": "waiting", "wait_reason": "gate",
-                                           "detail": "shadow: would start", **times}, ctx.now)
-            return False
         if not self._has_capacity(act):
             await self._record(row, rows, {"status": "waiting", "wait_reason": "capacity",
                                            **times}, ctx.now)
@@ -193,9 +181,7 @@ class Engine:
         calendar held for 10 minutes. Emit first, stamp second."""
         for row in (await self.store.load(dates)).values():
             act = self.cycle.activities.get(row.activity)
-            if act is None or row.alerted_at is not None or not self._wanted(row.bucket, row.cycle_date):
-                continue
-            if self.modes.get(row.bucket, ("on",))[0] == "shadow":
+            if act is None or row.alerted_at is not None:
                 continue
             stuck = (row.status == "waiting" and row.wait_reason in _UNKNOWN_REASONS
                      and row.updated_at is not None and now - row.updated_at >= UNKNOWN_ALERT_AFTER)

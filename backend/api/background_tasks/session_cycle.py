@@ -8,7 +8,6 @@ from datetime import date, datetime, timedelta, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.brokers.client import is_cutover_on
-from backend.api.algo.market_cycle_mode import cycle_owns
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day
 from backend.shared.helpers.utils import config
 from backend.api.background_tasks.broker_fetch import _fetch_settlement_closes
@@ -1826,85 +1825,6 @@ async def _market_status_agent_is_active() -> bool:
         return True
 
 
-async def _ds_tick_market_status_report(now: datetime, today: date, done_ref: list) -> None:
-    """Fires once per CALENDAR day (deliberately NOT trading-day gated —
-    see below), inside the window `[05:35, _market_status_window_end())`
-    IST: sends the daily NSE/MCX market-status report (Item 3,
-    2026-10-22).
-
-    Architecture note — this does NOT go through `run_cycle()` /
-    BUILTIN_AGENTS evaluation, even though a `market-status-report` Agent
-    row exists (for /agents-page visibility + the `status` pause toggle
-    `_market_status_agent_is_active` reads). `_task_performance`'s loop
-    (the sole caller of `run_cycle`) does `if not open_segments: continue`
-    — it skips agent evaluation ENTIRELY whenever no configured segment
-    is currently open. `_get_segments()`'s own hours are the broad
-    exchange_schedule window (08:00 open), not each segment's real
-    09:00/09:15 session start — `market-open-nse` (fire_at_time=09:15)
-    and `market-preclose-mcx` (23:00) both fire because 09:15/23:00 are
-    already PAST that 08:00 open, not because either literally coincides
-    with MCX/NSE's own session boundary. 05:35 IST is still BEFORE that
-    08:00 gate on every day, open or closed — on a fully-closed day
-    (weekend, or a holiday with no MCX evening session) `run_cycle` is
-    never called AT ALL that day. No `fire_at_time` choice within the
-    existing agent-engine trigger mechanism can satisfy the plan's
-    "fires whether the market is open or closed" requirement, so this
-    dedicated tick (same pattern as `_ds_tick_draft_sweep` above — the
-    existing 30s loop this function runs from is itself unconditional,
-    unlike `_task_performance`) calls the action handler directly
-    instead.
-
-    A side effect of this correction: the Agent row's own `conditions`/
-    `fire_at_time`/`schedule` fields are informational metadata only
-    (`schedule="never"` so `run_cycle` never attempts to evaluate it) —
-    the real trigger is this tick, gated on the clock alone.
-
-    Restart safety: `done_ref` alone is an in-memory `[None]` box that
-    resets on every process restart — without the DB-backed
-    `_msr_marker_date()` check below, a deploy/restart landing inside
-    the firing window would re-send the report (confirmed real risk:
-    this app deploys multiple times a day). The window's own upper bound
-    (`_market_status_window_end()`, ~09:15) additionally guards against a
-    late tick (long restart, clock skew) sending an hours-stale "market
-    status" message well into the trading session.
-
-    Dev-idle gate: mirrors `_task_performance`'s own `is_engine_idle()`
-    check — on a non-main dev branch with no operator-picked execution
-    mode, no alert should fire (this tick is NOT gated by
-    `_task_performance`'s loop at all, so it must apply the same check
-    itself; `send_ntfy_alert` in particular has no idle-suppression of
-    its own, unlike `_send_telegram`).
-    """
-    if now.time() < _mt.market_status_report_start() or now.time() >= _market_status_window_end():
-        return
-    if await cycle_owns("day_start", today):
-        return
-    if done_ref[0] == today:
-        return
-    try:
-        from backend.shared.helpers.utils import is_engine_idle
-        if is_engine_idle():
-            done_ref[0] = today
-            return
-    except Exception:
-        pass
-    if await _msr_marker_date() == today:
-        # Already fired today via an earlier process instance (restart
-        # inside the window) — seed the local sentinel and stop.
-        done_ref[0] = today
-        return
-    done_ref[0] = today
-    try:
-        if await _market_status_agent_is_active():  # a pause is final for the day
-            from backend.api.algo.actions_live import _action_live_send_market_status
-            await _action_live_send_market_status({}, {})
-        await _msr_mark_done(today)  # GAP-33: marker only after a successful send
-    except Exception as e:
-        logger.warning(f"[MARKET-STATUS] send failed: {e}")
-        from backend.api.helpers.post_market_markers import retry_allowed
-        done_ref[0] = None if retry_allowed("market_status_report", today) else today
-
-
 async def _task_daily_snapshot() -> None:
     """
     Daily close snapshot task.
@@ -1942,7 +1862,6 @@ async def _task_daily_snapshot() -> None:
     global _unsub_nonmcx_done_global, _ticker_stop_done_global
     _prev_close_fix_done: list = [None]   # mutable box: Optional[date]
     _draft_sweep_done: list    = [None]   # mutable box: Optional[date] — Item 2, 2026-10-22
-    _market_status_done: list = [None]   # mutable box: Optional[date] — Item 3, 2026-10-22
     _expiry_devolve_backfill_done: list = [None]   # mutable box: Optional[date] — 2026-11-28
 
     _POLL_INTERVAL_S = 30
@@ -1969,5 +1888,4 @@ async def _task_daily_snapshot() -> None:
         _ds_tick_mcx_stop(now, today)
         await _ds_tick_ticker_restart(now, today)
         await _ds_tick_draft_sweep(now, today, _draft_sweep_done)
-        await _ds_tick_market_status_report(now, today, _market_status_done)
         await _ds_tick_expiry_devolve_backfill(now, today, _expiry_devolve_backfill_done)

@@ -42,6 +42,7 @@ IST = ZoneInfo("Asia/Kolkata")
 # __file__ = backend/tests/test_holiday_refresh_cron.py
 # parents[0] = backend/tests/   parents[1] = backend/   parents[2] = ramboq/
 _BG_PATH  = BG_SOURCE
+_CAL_PATH = pathlib.Path(__file__).resolve().parents[1] / "api" / "background_tasks" / "holiday_calendar.py"
 _CFG_PATH = pathlib.Path(__file__).parents[1] / "config" / "backend_config.yaml"
 
 
@@ -256,38 +257,16 @@ async def test_merged_token_refresh_noop_under_conn_service(monkeypatch):
 
 
 def test_merged_token_refresh_in_holiday_cron_source():
-    """Source-level guard: token refresh code is present in _task_holiday_refresh."""
-    src = _BG_PATH.read_text()
-    m = re.search(
-        r"async def _task_holiday_refresh\b.*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert m is not None, "_task_holiday_refresh not found in background.py"
-    body = m.group(0)
-    assert "KiteConnection" in body, (
-        "_task_holiday_refresh should include KiteConnection token refresh"
-    )
-    assert "DhanConnection" in body, (
-        "_task_holiday_refresh should include DhanConnection token refresh"
-    )
-    assert "GrowwConnection" in body, (
-        "_task_holiday_refresh should include GrowwConnection token refresh"
-    )
-    assert "TOKEN-REFRESH" in body, (
-        "_task_holiday_refresh should log [TOKEN-REFRESH] entries"
-    )
+    """Source-level guard: the calendar refresh still refreshes every broker token."""
+    body = _CAL_PATH.read_text()
+    for name in ("KiteConnection", "DhanConnection", "GrowwConnection", "TOKEN-REFRESH"):
+        assert name in body
 
 
 def test_holiday_refresh_wires_mcx_evening_closed_ingestion():
     """D3 (2026-10-20): the MCX refresh pass must call the evening-closed
     special-session ingestion helpers, gated to exch == 'MCX' only."""
-    src = _BG_PATH.read_text()
-    m = re.search(
-        r"async def _task_holiday_refresh\b.*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert m is not None
-    body = m.group(0)
+    body = _CAL_PATH.read_text()
     assert "_fetch_mcx_evening_closed_dates" in body
     assert "_upsert_mcx_evening_closed_sessions_coro" in body
     assert 'if exch == "MCX"' in body

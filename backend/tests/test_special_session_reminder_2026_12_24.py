@@ -28,5 +28,5 @@ def test_check_logs_once_when_missing_and_never_raises():
 
 def test_wired_into_daily_refresh():
     from pathlib import Path
-    src = (Path(__file__).resolve().parents[1] / "api/background_tasks/data_refresh.py").read_text()
+    src = (Path(__file__).resolve().parents[1] / "api/background_tasks/holiday_calendar.py").read_text()
     assert "check_special_session_coverage()" in src

@@ -225,12 +225,12 @@ async def test_exchange_clock_refresh_failure_is_non_fatal():
 def test_sync_function_is_wired_into_holiday_refresh():
     """`_sync_mcx_dst_close_time_coro` must be called from inside the
     same `if exch == "MCX":` block as the MCX evening-holiday
-    special-session upsert in `_task_holiday_refresh` — the same daily
+    special-session upsert in `holiday_calendar._refresh_once` — the same daily
     05:30 IST / restart-catch-up wake-up, never a new independent
     schedule."""
-    import backend.api.background as background
+    from backend.api.background_tasks import holiday_calendar
 
-    src = inspect.getsource(background._task_holiday_refresh)
+    src = inspect.getsource(holiday_calendar._refresh_once)
     mcx_block_start = src.index('if exch == "MCX":')
     evening_idx = src.index("_upsert_mcx_evening_closed_sessions_coro", mcx_block_start)
     dst_idx = src.index("await _sync_mcx_dst_close_time_coro(", mcx_block_start)
@@ -246,9 +246,9 @@ def test_sync_function_is_wired_into_holiday_refresh():
 def test_wiring_never_raises_on_sync_failure():
     """The call site must be wrapped in its own try/except so a sync
     failure can never abort the rest of the holiday-refresh cycle."""
-    import backend.api.background as background
+    from backend.api.background_tasks import holiday_calendar
 
-    src = inspect.getsource(background._task_holiday_refresh)
+    src = inspect.getsource(holiday_calendar._refresh_once)
     dst_idx = src.index("_sync_mcx_dst_close_time_coro")
     tail = src[dst_idx:]
     assert "except Exception as e:" in tail[:1200], (
@@ -262,7 +262,7 @@ def test_wiring_call_has_no_arguments():
     arguments (defaulting `today=None` → resolved via `timestamp_indian()`
     inside the coroutine) — never a hardcoded or pre-computed date, which
     would defeat the point of a DAILY sync."""
-    import backend.api.background as background
+    from backend.api.background_tasks import holiday_calendar
 
-    src = inspect.getsource(background._task_holiday_refresh)
+    src = inspect.getsource(holiday_calendar._refresh_once)
     assert "await _sync_mcx_dst_close_time_coro()" in src

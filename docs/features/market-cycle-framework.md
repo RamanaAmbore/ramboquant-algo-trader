@@ -388,7 +388,10 @@ Overrides A to I where they differ.
 
 ## K. Step 1a (2026-12-27, decision-by-claude)
 
-Overrides A to J where they differ. The one-mode change is NOT in yet: section J's mode rules still apply.
+Overrides A to J where they differ.
+
+- **One mode.** No `off` / `shadow` / `on`, no `since`, no `cycle_owns`: the market cycle owns `day_start`. Removed: the 05:30 loop's calendar and content work, the content retry loop and startup catch-up, the status-report tick, `gate_sleep`. Kept in `_task_holiday_refresh`: the P&L spawn and resume-after-restart, which read the marker `calendar_refresh` writes. Rollback is revert and redeploy. Sections F, G (cutover) and J's mode bullets are history.
+- **Claude publish gate** is the `gate` of `content_market`, re-checked each pass. The status report window ends one second before the earliest open.
 
 - **Interrupted attempt** (shutdown or orphan reap, `on_interrupt="retry"`): the attempt is given back, the row is due at once, even past its window (`resume_at`), and `interruptions` counts it; at 3 the row is `failed`. `on_interrupt="fail"` is unchanged.
 - **Per boot** (`retry_on_boot`: `calendar_refresh` and the four content activities, never sends): an unfinished row, `failed` included, gets one new attempt per process (not past the interruption cap or the late cap); `alerted_at` is kept. A boot pass that fails is repeated on the next beat. Replaces "a terminal failure stays" (I.7).
