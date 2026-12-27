@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 from typing import Any, Callable, Optional
 
 LEASE_S = 120
-CLAIMABLE = ("pending", "waiting", "not_applicable")
+CLAIMABLE = ("pending", "waiting", "not_applicable", "skipped", "blocked")   # soft states re-evaluate (B.3)
 HARD_TERMINAL = ("done", "failed", "missed")
 _UNSET = object()
 CLEAR_LEASE = {"lease_owner": None, "lease_expires_at": None, "heartbeat_at": None, "child_pid": None}
