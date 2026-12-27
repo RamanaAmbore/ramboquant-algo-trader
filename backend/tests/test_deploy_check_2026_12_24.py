@@ -37,6 +37,11 @@ class FakeRunner(dc.Runner):
     def http(self, url, timeout=15):
         return self.httpmap.get(url.split(".com")[1], 200)
 
+    def body(self, url, timeout=15):
+        return self.health
+
+    health = ""
+
     def sleep(self, s):
         self.sleeps += 1
 
@@ -257,3 +262,19 @@ def test_fe_only_check_uses_the_restart_pattern_of_deploy_sh():
     rx = re.compile("^(" + pat + ")")
     assert not rx.match("CLAUDE.md") and not rx.match(".github/pull_request_template.md")
     assert not rx.match("frontend/src/lib/x.js") and rx.match("backend/brokers/connections.py")
+
+
+def test_verify_reports_and_judges_the_market_cycle_heartbeat():
+    out = []
+    r = FakeRunner(ssh=_good_ssh())
+    r.health = '{"ok": true, "market_cycle_heartbeat_age_s": 12.0}'
+    assert dc.verify("prod", "abc1234", r, out=out.append) == 0
+    assert "heartbeat 12s ago" in out[0]
+    r = FakeRunner(ssh=_good_ssh())
+    r.health = '{"ok": true, "market_cycle_heartbeat_age_s": 500}'
+    out.clear()
+    assert dc.verify("prod", "abc1234", r, interval=480, out=out.append) == 1
+    assert any("heartbeat is 500s old" in line for line in out), out
+    for body in ("<!doctype html>", '{"market_cycle_heartbeat_age_s": null}', ""):
+        r.health = body
+        assert dc.heartbeat_age("prod", r) is None

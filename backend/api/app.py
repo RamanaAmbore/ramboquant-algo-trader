@@ -75,7 +75,7 @@ from backend.api.routes.options import OptionsController
 from backend.api.routes.expiry import ExpiryController
 from backend.api.routes.derivatives import DerivativesController
 from backend.api.routes.alerts import AlertsController
-from backend.api.routes.health import HealthController, PersistenceAdminController, BrokerHealthController, BrokerConnectionEventsController
+from backend.api.routes.health import public_health, HealthController, PersistenceAdminController, BrokerHealthController, BrokerConnectionEventsController
 from backend.api.routes.pnl import PnLController
 from backend.api.routes.simulator import SimulatorController
 from backend.api.routes.replay import ReplayController
@@ -228,7 +228,7 @@ _route_handlers = [
     SettingsController,
     PollingSettingsController,
     AlertsController,
-    HealthController,
+    HealthController, public_health,
     PersistenceAdminController,
     BrokerHealthController,
     BrokerConnectionEventsController,

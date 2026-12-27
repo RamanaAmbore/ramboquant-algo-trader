@@ -361,6 +361,11 @@ async def _content_freshness() -> dict:
     return out
 
 
+@get("/health")
+async def public_health() -> dict:  # public, always 200: deploy_check reads it
+    return {"ok": True, "market_cycle_heartbeat_age_s": heartbeat_age()}
+
+
 class HealthController(Controller):
     path = "/api/admin/health"
     guards = [admin_guard]
