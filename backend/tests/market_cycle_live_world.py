@@ -117,6 +117,8 @@ class World:
                 for t in TABLES:
                     await c.run_sync(t.create)
         world = self
+        event.listen(engine.sync_engine, "connect",
+                     lambda c, _: c.cursor().execute("PRAGMA synchronous=OFF"))
 
         class Session(AsyncSession):
             async def __aenter__(self):
@@ -183,6 +185,8 @@ class World:
             P(ev, "_is_prod", return_value=True),
             P(ev, "_engine_idle", return_value=False),
             P(cal, "refresh_schedule", AsyncMock()),
+            # one body at a time: SQLite has a single writer, PostgreSQL does not
+            P(cyc, "MAX_CONCURRENT", 1),
             P(cyc.mlog, "log_transition"), P(ex, "log_transition"),
             P(cyc.mlog, "alert", lambda row, **k: self.alerted.update([row.activity])),
         ]
@@ -213,7 +217,7 @@ class World:
         self.eng = make_engine(cyc.engine().cycle, clock=CLOCK, store=store)
         return self.eng
 
-    async def tick(self, now, *, boot=False, passes=8, arm=None):
+    async def tick(self, now, *, boot=False, passes=12, arm=None):
         """Reconcile at `now` until nothing more starts, or until the armed kill."""
         CLOCK.now = now
         if boot:
@@ -277,14 +281,13 @@ class World:
         await self.eng.cancel_all()
 
     # -- state ------------------------------------------------------------------
-    def fork(self, path):
+    def snapshot(self, path):
+        """A frozen copy of the durable state, to restart from later."""
         shutil.copy(self.path, path)
-        other = copy.copy(self)
-        other.path, other.eng = path, None
+        outside = copy.copy(self.outside)
+        outside.fetches, outside.sends = Counter(outside.fetches), Counter(outside.sends)
+        other = World(path, outside)
         other.rows = {k: copy.copy(r) for k, r in self.rows.items()}
-        other.outside = copy.copy(self.outside)
-        other.outside.fetches, other.outside.sends = (Counter(self.outside.fetches),
-                                                      Counter(self.outside.sends))
         other.alerted = Counter(self.alerted)
         return other
 
@@ -297,6 +300,11 @@ class World:
             marks = {r.key: r.value for r in (await s.execute(select(models.Setting))).scalars()}
         return {"market": m and m.generated_by, "outlook": o and o.content, "news": len(n),
                 "calendar": marks.get(hc._MARKER_KEY) == DAY.isoformat()}
+
+    async def marked(self, name):
+        async with self.factory() as s:
+            return (await s.execute(select(models.Setting.value).where(
+                models.Setting.key == f"task_markers.{name}"))).scalar_one_or_none()
 
     def status(self):
         return {k: r.status for (d, k), r in self.rows.items() if d == DAY}
