@@ -21,7 +21,7 @@ def test_declared_once_in_day_start_bucket():
     assert cyc.MARKET_CYCLE["day_start"] is ds.day_start
     a = cyc.ACTIVITIES
     assert a["content_outlook"].needs == ("content_market", "content_news")
-    assert a["content_digest"].after == ("content_market", "content_news")
+    assert a["content_digest"].after == ("content_market", "content_news", "content_outlook")
     assert all(a[k].prod_only and a[k].bucket == "day_start" for k in
                ("content_market", "content_news", "content_outlook", "content_digest"))
     assert ds.day_start.trigger(DAY) == dtime(5, 30)
