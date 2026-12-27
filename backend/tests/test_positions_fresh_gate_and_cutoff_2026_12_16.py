@@ -109,7 +109,7 @@ class TestClosedHoursSpotsNoRest:
         broker = MagicMock()
         with patch("backend.brokers.kite_ticker.get_ticker", return_value=ticker), \
              patch("backend.brokers.broker_apis.get_last_good_ltp",
-                   side_effect=lambda s, exchange=None: 25000.0 if s == "NIFTY 50" else None), \
+                   side_effect=lambda s, max_age_s=None, exchange=None: 25000.0 if s == "NIFTY 50" else None), \
              patch("backend.brokers.registry.get_market_data_broker", return_value=broker):
             out = pos._batch_fetch_spots({"MCX:GOLD27FEBFUT", "NSE:NIFTY 50", "NSE:UNKNOWN"}, closed_hours=True)
         assert out == {"MCX:GOLD27FEBFUT": 124333.0, "NSE:NIFTY 50": 25000.0}

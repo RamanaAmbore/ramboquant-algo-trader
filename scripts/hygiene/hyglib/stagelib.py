@@ -84,7 +84,7 @@ class Stage:
         w = self.state.get("worktree")
         if w and Path(w).exists():
             return Path(w)
-        d = Path(tempfile.mkdtemp(prefix=f"hygiene_wt_{self.date}_", dir=TMP)) / "wt"
+        d = Path(tempfile.mkdtemp(prefix=f"hygiene_wt_{self.date}_", dir=TMP)).resolve() / "wt"
         g = ["git", "-C", str(self.root)]
         exists = subprocess.run(g + ["rev-parse", "--verify", "-q", self.branch], capture_output=True).returncode == 0
         cmd = g + ["worktree", "add", str(d), self.branch] if exists else g + ["worktree", "add", "-b", self.branch, str(d), "workshop"]
@@ -191,6 +191,9 @@ def run_gates(s, wt, lite=False, scope="all"):
         rc, so, se = s.sh([str(APP_VENV / "pytest"), "backend/tests/", "-q", "--tb=line", "-p", "no:cacheprovider", "--cov=backend/brokers", "--cov=backend/api"], 3600, wt, retries=0)  # full suite + coverage gates are the nightly job (release gate is affected-only)
         m = re.findall(r"(\d+) (passed|failed|error)", so.splitlines()[-1] if so.splitlines() else "")
         d["pytest"] = {"rc": rc, **{k: int(v) for v, k in m}}
+        names = re.findall(r"^(?:FAILED|ERROR) (\S+)", so, re.M)[:20]
+        if names:
+            d["pytest"]["failed_tests"] = names   # #59: a red night names its tests, not only a count
         rc, so, _ = s.sh([str(scan.PYBIN / "radon"), "cc", "backend/", "-s", "-n", "D"], 300, wt, retries=0)
         d["radon_D_plus"] = len([l for l in so.splitlines() if re.search(r" - [DEF] \(", l)])
     if not lite and scope != "py":
@@ -230,6 +233,7 @@ def _commit(wt, s, msg, paths=None):
 def _reexport_findings(s, wt, ex):
     """F401 findings whose name another file reaches through this module (facade re-export, patch target): (file, row, name)."""
     import json as _json
+    wt = Path(wt).resolve()   # ruff prints real paths; macOS TMPDIR is a /var -> /private/var link
     cmd = [str(scan.PYBIN / "ruff"), "check", "--select", "F401", "--output-format", "json", "--no-cache", "--isolated",
            "--extend-exclude", ex, "backend/api", "backend/shared", "backend/brokers", "scripts"]
     rc, so, _ = s.sh(cmd, 300, wt, retries=0)
@@ -240,7 +244,7 @@ def _reexport_findings(s, wt, ex):
     texts = {p: p.read_text(errors="ignore") for d in ("backend", "scripts") for p in (wt / d).rglob("*.py")}
     out = []
     for f in found:
-        path = Path(f["filename"])
+        path = Path(f["filename"]).resolve()
         name = (f.get("message") or "").split("`")[1].split(".")[-1] if "`" in (f.get("message") or "") else ""
         rel = path.relative_to(wt).with_suffix("")
         base = re.compile(rf"\b{re.escape(rel.parts[-1])}\b")

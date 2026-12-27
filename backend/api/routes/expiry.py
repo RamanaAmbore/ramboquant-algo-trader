@@ -36,7 +36,7 @@ class ExpiryController(Controller):
         try:
             exchanges_for(exchange)
         except ValueError as e:
-            raise HTTPException(status_code=400, detail=str(e))
+            raise HTTPException(status_code=400, detail=f"exchange must be ALL, MCX or NFO, not {exchange!r}")
         plan = await get_or_fetch(PLAN_CACHE_KEY, build_plan, PLAN_TTL_SECONDS)
         return present(plan, exchange, await _allowed_accounts(request))
 

@@ -14,11 +14,11 @@ which `expiry_check_inputs` and `expiry_scan_guard` already alert on.
 
 from __future__ import annotations
 
+from backend.api.algo.expiry_cycle_config import EXCHANGES as DERIVATIVE_EXCHANGES  # the expiry agents' exchanges
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
-DERIVATIVE_EXCHANGES = ("NFO", "MCX")
 _LOGGED: dict[tuple, str] = {}
 
 
