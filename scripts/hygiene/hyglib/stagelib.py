@@ -182,6 +182,12 @@ def stage_scan(s):
 
 
 # ============================================================ gates shared by cleanup / verify / tighten
+def _failed_names(out: str) -> dict:
+    """{"failed_tests": [...]} when pytest named failures (#59: a red night names its tests)."""
+    names = re.findall(r"^(?:FAILED|ERROR) (\S+)", out, re.M)[:20]
+    return {"failed_tests": names} if names else {}
+
+
 def run_gates(s, wt, lite=False, scope="all"):
     """Returns (ok, details dict). Full: pytest + radon + svelte-check + vitest. Lite: vitest ratchets only.
     scope "py" runs only the Python gates (pytest, radon), "fe" only the frontend gates (svelte-check, vitest)."""
@@ -191,9 +197,7 @@ def run_gates(s, wt, lite=False, scope="all"):
         rc, so, se = s.sh([str(APP_VENV / "pytest"), "backend/tests/", "-q", "--tb=line", "-p", "no:cacheprovider", "--cov=backend/brokers", "--cov=backend/api"], 3600, wt, retries=0)  # full suite + coverage gates are the nightly job (release gate is affected-only)
         m = re.findall(r"(\d+) (passed|failed|error)", so.splitlines()[-1] if so.splitlines() else "")
         d["pytest"] = {"rc": rc, **{k: int(v) for v, k in m}}
-        names = re.findall(r"^(?:FAILED|ERROR) (\S+)", so, re.M)[:20]
-        if names:
-            d["pytest"]["failed_tests"] = names   # #59: a red night names its tests, not only a count
+        d["pytest"].update(_failed_names(so))
         rc, so, _ = s.sh([str(scan.PYBIN / "radon"), "cc", "backend/", "-s", "-n", "D"], 300, wt, retries=0)
         d["radon_D_plus"] = len([l for l in so.splitlines() if re.search(r" - [DEF] \(", l)])
     if not lite and scope != "py":
