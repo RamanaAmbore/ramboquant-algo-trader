@@ -74,7 +74,7 @@ def test_every_expiry_check_moves_with_the_override():
 
 
 def test_consumers_read_the_one_helper():
-    hold = inspect.getsource(expiry.ExpiryEngine.close_positions)
+    hold = inspect.getsource(expiry.ExpiryEngine._staged_hold_terms)
     assert "close_time = resolved_close_utc(" in hold and "special_session_close_utc(" not in hold
     for fn in (trig.expiry_cycle_trigger_once, expiry_deadman.expiry_deadman_check_once,
                expiry_terminal_check.expiry_terminal_check_once):

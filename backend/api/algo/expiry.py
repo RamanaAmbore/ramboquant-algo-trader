@@ -1182,6 +1182,33 @@ class ExpiryEngine:
         `_fetch_future_positions`'s own two-bucket exchange convention."""
         return mcx_close_utc if is_commodity_exchange((exchange or "").upper()) else equity_close_utc
 
+    def _staged_hold_terms(self, pos, release_policy, equity_close_utc,
+                           mcx_close_utc) -> "tuple | None":
+        """(auto_release_at, price_policy) of the HELD row, or None to refuse the
+        leg. No policy: no deadline, MED (legacy `run()`). `autorelease` False:
+        no deadline on purpose, tier from the policy. Otherwise the deadline
+        must resolve (an unreleasable hold is the bug this guard prevents)."""
+        if release_policy is None:
+            return None, "CHASE_MED"
+        price_policy = f"CHASE_{(release_policy.get('floor_tier') or 'high').upper()}"
+        if release_policy.get("autorelease") is False:
+            return None, price_policy
+        held_at = datetime.now(timezone.utc)
+        close_time = resolved_close_utc(  # R12: the one close helper
+            pos.exchange, timestamp_indian().date(),
+            regular=lambda p=pos: self._close_time_utc_for_exchange(
+                p.exchange, equity_close_utc, mcx_close_utc))
+        deadline = _resolve_hold_auto_release_at(
+            release_policy, held_at, close_time, held_at, default_chase_tier="high")
+        if deadline is None:
+            logger.error(
+                f"Expiry: refusing to stage HELD close for {pos.tradingsymbol} "
+                f"({pos.account}) — release_policy {release_policy!r} could not resolve "
+                f"an auto-release deadline (close_time={close_time!r}). Skipping this "
+                f"leg; it needs manual attention.")
+            return None
+        return deadline, price_policy
+
     async def _flush_staged_hold_alerts(self, staged_holds: "list[dict]") -> None:
         """Send ONE batched action-required alert for every leg
         `close_positions()` staged HELD this pass, instead of one alert
@@ -1459,31 +1486,11 @@ class ExpiryEngine:
                             f"re-stage"
                         )
                         continue
-                    auto_release_at = None
-                    price_policy = "CHASE_MED"
-                    manual = (release_policy or {}).get("autorelease") is False
-                    if release_policy is not None:
-                        held_at = datetime.now(timezone.utc)
-                        close_time = resolved_close_utc(  # R12: the one close helper
-                            pos.exchange, today, regular=lambda p=pos: self._close_time_utc_for_exchange(
-                                p.exchange, equity_close_utc, mcx_close_utc))
-                        auto_release_at = None if manual else _resolve_hold_auto_release_at(
-                            release_policy, held_at, close_time, held_at,
-                            default_chase_tier="high",
-                        )
-                        if auto_release_at is None and not manual:
-                            logger.error(
-                                f"Expiry: refusing to stage HELD close for "
-                                f"{pos.tradingsymbol} ({pos.account}) — release_policy "
-                                f"{release_policy!r} could not resolve an auto-release "
-                                f"deadline (close_time={close_time!r}). Staging an "
-                                f"unreleasable hold is exactly the bug this guard "
-                                f"exists to prevent. Skipping this leg; it needs "
-                                f"manual attention."
-                            )
-                            continue
-                        tier = (release_policy.get("floor_tier") or "high").upper()
-                        price_policy = f"CHASE_{tier}"
+                    terms = self._staged_hold_terms(pos, release_policy, equity_close_utc,
+                                                    mcx_close_utc)
+                    if terms is None:
+                        continue
+                    auto_release_at, price_policy = terms
                     held_row_id = await record_held_order(
                         HoldCategory.EXPIRY_CLOSE,
                         account=pos.account, symbol=pos.tradingsymbol,

@@ -151,7 +151,7 @@ def test_consumers_use_the_special_session_aware_resolver():
     assert "resolved_close_utc as close_resolver" in inspect.getsource(
         expiry_readiness.expiry_release_halted_check_once)
     assert "close_time = resolved_close_utc(" in inspect.getsource(   # R12: the one helper
-        expiry.ExpiryEngine.close_positions)
+        expiry.ExpiryEngine._staged_hold_terms)
 
 
 def test_close_hm_fails_loud_without_a_literal():

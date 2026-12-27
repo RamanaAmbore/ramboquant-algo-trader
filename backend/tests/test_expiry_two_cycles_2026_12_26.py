@@ -198,7 +198,9 @@ def test_close_positions_passes_the_policy_tier_into_the_held_row():
     import inspect
     from backend.api.algo.expiry import ExpiryEngine
     src = inspect.getsource(ExpiryEngine.close_positions)
-    assert 'release_policy.get("floor_tier")' in src and 'price_policy = f"CHASE_{tier}"' in src
+    terms = inspect.getsource(ExpiryEngine._staged_hold_terms)
+    assert "release_policy.get('floor_tier')" in terms and 'f"CHASE_{' in terms
+    assert 'price_policy=price_policy' in src
     assert '(release_policy or {}).get("cycle_start")' in src
 
 
