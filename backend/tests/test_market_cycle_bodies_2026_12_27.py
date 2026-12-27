@@ -88,3 +88,25 @@ async def test_calendar_retry_refetches_only_pending_and_runs_the_rest_once():
     for once_only in (load, warm, prime, mark):
         once_only.assert_awaited_once()
     tokens.assert_called_once()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("bad", ["NSE", "MCX"])     # set order varies: try both
+async def test_calendar_crash_after_one_exchange_never_marks_the_day_done(bad):
+    from backend.api.background_tasks import holiday_calendar as hc
+
+    async def once(exch):
+        if exch == bad:
+            raise RuntimeError("boom")
+        return True, 1
+
+    mark = AsyncMock()
+    with patch.object(hc, "_refresh_once", once), \
+         patch.object(hc.exchange_clock, "load_today_open_time", AsyncMock()), \
+         patch("backend.brokers.broker_apis.warm_special_sessions_cache", AsyncMock()), \
+         patch.object(hc, "_resolve_market_status_today", AsyncMock()), \
+         patch.object(hc, "_hr_mark_done", mark), \
+         patch.object(hc, "_refresh_tokens", MagicMock()), \
+         patch.object(hc, "_RUN", {}):
+        assert await hc.calendar_refresh_pass(DAY) == {}
+    mark.assert_not_awaited()

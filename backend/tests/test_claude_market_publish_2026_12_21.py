@@ -260,3 +260,44 @@ async def test_gate_inactive_when_disabled_or_claude_row_or_after_deadline(monke
 
 async def _noop(acc, s):
     acc.append(s)
+
+
+async def test_market_step_skips_gemini_while_gate_active(monkeypatch):
+    import backend.api.background_tasks.market_content as mc
+    _settings(monkeypatch, True)
+    _row(monkeypatch, lambda: (False, None))
+    monkeypatch.setattr(mc, "_market_needs_refresh_today", AsyncMock(return_value=True))
+    monkeypatch.setattr(mc, "timestamp_indian", lambda: datetime(2026, 12, 21, 5, 40))
+    monkeypatch.setattr("backend.api.background_tasks.claude_market.timestamp_indian",
+                        lambda: datetime(2026, 12, 21, 5, 40))
+    gem, quota, digest = AsyncMock(return_value=True), AsyncMock(), AsyncMock()
+    monkeypatch.setattr(mc, "_perform_market_refresh_once", gem)
+    monkeypatch.setattr(mc, "_daily_content_note_quota_failure", quota)
+    monkeypatch.setattr(mc, "_publish_market_digest", digest)
+    assert await mc._dc_market_step(False) == (False, False)
+    gem.assert_not_called(); quota.assert_not_called(); digest.assert_not_called()   # noqa: E702
+
+
+async def test_market_step_claude_row_today_is_done_without_gemini(monkeypatch):
+    import backend.api.background_tasks.market_content as mc
+    _settings(monkeypatch, True)
+    monkeypatch.setattr(mc, "_market_needs_refresh_today", AsyncMock(return_value=False))
+    gem = AsyncMock(return_value=True)
+    monkeypatch.setattr(mc, "_perform_market_refresh_once", gem)
+    assert await mc._dc_market_step(False) == (True, False)
+    gem.assert_not_called()
+
+
+@pytest.mark.parametrize("enabled,late", [(False, False), (True, True)])
+async def test_market_step_runs_gemini_chain_when_flag_off_or_after_deadline(monkeypatch, enabled, late):
+    import backend.api.background_tasks.market_content as mc
+    _settings(monkeypatch, enabled)
+    _row(monkeypatch, lambda: (False, None))
+    now = datetime(2026, 12, 21, 7 if late else 5, 0)
+    monkeypatch.setattr("backend.api.background_tasks.claude_market.timestamp_indian", lambda: now)
+    monkeypatch.setattr(mc, "timestamp_indian", lambda: now)
+    monkeypatch.setattr(mc, "_market_needs_refresh_today", AsyncMock(return_value=True))
+    gem = AsyncMock(return_value=True)
+    monkeypatch.setattr(mc, "_perform_market_refresh_once", gem)
+    assert await mc._dc_market_step(False) == (True, False)
+    gem.assert_awaited_once()

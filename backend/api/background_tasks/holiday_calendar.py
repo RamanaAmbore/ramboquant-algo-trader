@@ -236,6 +236,7 @@ async def calendar_refresh_pass(day: date) -> dict:
                 pending.discard(exch)
     except Exception as e:
         logger.error(f"Background: holiday refresh crashed: {e}")
+        outcomes = {}   # as legacy: a crash never marks the day done
     else:
         if pending:
             # Retry gate — 08:00 IST hard stop.
