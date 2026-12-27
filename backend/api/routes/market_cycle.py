@@ -6,7 +6,7 @@ from dataclasses import asdict
 from datetime import date, timedelta
 from typing import Optional
 
-from litestar import Controller, get, post
+from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 
 from backend.api.algo import market_cycle
@@ -62,7 +62,7 @@ class MarketCycleController(Controller):
                                       for b in engine.cycle.buckets.values()]} for d in dates]}
 
     @post("/{cycle_date:date}/{activity:str}/reset")
-    async def reset(self, cycle_date: date, activity: str) -> dict:
+    async def reset(self, request: Request, cycle_date: date, activity: str) -> dict:
         engine = market_cycle.engine()
         row = (await engine.store.load([cycle_date])).get((cycle_date, activity))
         if row is None:
@@ -72,6 +72,11 @@ class MarketCycleController(Controller):
             raise HTTPException(status_code=409, detail="only a done, failed or missed run can be reset")
         line = market_cycle_log.fmt_activity(row, "reset by operator")
         market_cycle_log.logger.info("[MARKET-CYCLE] %s", line)
-        write_audit_event(category="system.market_cycle", action="reset", target_type="market_cycle_run",
+        who = getattr(request.state, "token_payload", None) or {}
+        uid = str(who.get("user_id") or "")
+        write_audit_event(actor_user_id=int(uid) if uid.isdigit() else None,
+                          actor_username=str(who.get("sub") or "unknown"),
+                          actor_role=str(who.get("role") or "admin"),
+                          category="system.market_cycle", action="reset", target_type="market_cycle_run",
                           target_id=f"{cycle_date}/{activity}", summary=line)
         return {"ok": True}

@@ -10,7 +10,11 @@ from backend.shared.helpers.tasks import spawn_retained
 market_cycle.engine()
 
 
-async def run_market_cycle() -> None:
+async def run_market_cycle(hydration=None) -> None:
+    """`hydration` is the one-shot `_task_market` task: self-heal waits for it (D.1).
+    `wait` neither cancels it nor raises its error."""
+    if hydration is not None:
+        await asyncio.wait({hydration})
     engine = market_cycle.engine()
     engine.modes = await load_modes(engine.cycle, timestamp_indian())
     try:
@@ -21,6 +25,7 @@ async def run_market_cycle() -> None:
         raise
 
 
-def start_tasks(supervised) -> list:
+def start_tasks(supervised, hydration) -> list:
     """`bg-market-cycle`, supervised, for `on_startup`'s task list."""
-    return [spawn_retained(supervised(run_market_cycle, name="bg-market-cycle"), name="bg-market-cycle")]
+    return [spawn_retained(supervised(lambda: run_market_cycle(hydration), name="bg-market-cycle"),
+                           name="bg-market-cycle")]

@@ -430,7 +430,7 @@ async def _task_holiday_refresh() -> None:
         # Shared-clock spawn: market/news content refresh, fire-and-forget. Deliberately BEFORE `_do_all()` (retry-until-08:00
         # loop that can take hours) so a slow holiday-calendar retry never delays
         # spawning market/news, and vice versa — only the wake-up moment is shared.
-        owned = await cycle_owns("day_start")   # market cycle does content + calendar
+        owned = await cycle_owns("day_start", now_ist.date())   # market cycle does content + calendar
         if not owned and _startup_spawn_window_open(now_ist):  # catch-up after 08:00: no Gemini
             _spawn_daily_content_refresh()
 

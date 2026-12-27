@@ -94,28 +94,152 @@ async def test_status_report_tick_is_gated(owned):
     assert marker.await_count == (0 if owned else 1)
 
 
+class Settings:
+    """The DB settings rows the mode module reads and writes."""
+
+    def __init__(self, **rows):
+        self.rows = {f"market_cycle.day_start_{k}": v for k, v in rows.items()}
+        self.reads = 0
+
+    async def read(self, key):
+        self.reads += 1
+        return self.rows.get(key)
+
+    async def write(self, key, value, **_):
+        self.rows[key] = value
+
+    def __enter__(self):
+        self.ps = [patch.object(mode, "marker_fresh", self.read),
+                   patch("backend.shared.helpers.settings.set_string", self.write)]
+        for p in self.ps:
+            p.start()
+        return self
+
+    def __exit__(self, *a):
+        for p in self.ps:
+            p.stop()
+
+    def boot(self, hour, day=DAY):
+        mode._resolved.clear()
+        return patch.object(mode, "timestamp_indian", return_value=when(hour, day=day))
+
+
 @pytest.mark.parametrize("raw,want", [(None, "off"), ("ON", "on"), ("shadow", "shadow"), ("zz", "off")])
 async def test_mode_is_read_once_and_defaults_off(raw, want):
-    read = AsyncMock(return_value=raw)
-    with patch.object(mode, "marker_fresh", read):
-        assert await mode.mode_of("day_start") == want
+    with Settings(mode=raw) as db, db.boot(4):
+        assert (await mode.resolve("day_start"))[0] == want
+        reads = db.reads
         assert await mode.cycle_owns("day_start") == (want == "on")
-    assert read.await_count == 1
+        assert db.reads == reads
 
 
-async def test_unreadable_mode_stays_with_legacy():
-    with patch.object(mode, "marker_fresh", AsyncMock(side_effect=OSError("db"))):
-        assert not await mode.cycle_owns("day_start")
+@pytest.mark.parametrize("fails_on", ["mode", "since"])
+async def test_a_db_error_leaves_one_owner_for_framework_and_legacy(fails_on):
+    calls = []
+
+    async def read(key):
+        calls.append(key)
+        if key.endswith(fails_on) and len([k for k in calls if k.endswith(fails_on)]) == 1:
+            raise OSError("db")
+        return "on" if key.endswith("mode") else None
+
+    with patch.object(mode, "marker_fresh", read), \
+         patch("backend.shared.helpers.settings.set_string", AsyncMock()):
+        assert not await mode.cycle_owns("day_start", DAY)
+        modes = await mode.load_modes(mc.engine().cycle, when(4))     # the DB is back
+    assert modes == {"day_start": ("off", None)}
 
 
 @pytest.mark.parametrize("hour,shift", [(4, 0), (14, 1)])
 async def test_since_is_the_first_future_trigger_and_persisted(hour, shift):
-    written = AsyncMock()
-    with patch.object(mode, "marker_fresh", AsyncMock(return_value=None)), \
-         patch("backend.shared.helpers.settings.set_string", written):
-        got = await mode.since_of("day_start", lambda d: when(5, 30, d), when(hour))
-    assert got == DAY + timedelta(days=shift)
-    assert written.await_args.args[:2] == ("market_cycle.day_start_since", got.isoformat())
+    with Settings(mode="on") as db, db.boot(hour):
+        assert await mode.resolve("day_start") == ("on", DAY + timedelta(days=shift))
+    assert db.rows["market_cycle.day_start_since"] == (DAY + timedelta(days=shift)).isoformat()
+
+
+async def test_first_on_boot_at_six_leaves_today_with_legacy():
+    spawn = MagicMock()
+    with Settings(mode="on") as db, db.boot(6):
+        with patch.object(market_content, "_load_market_from_db", AsyncMock(return_value=None)), \
+             patch.object(market_content, "timestamp_indian", return_value=when(6)), \
+             patch.object(market_content, "_spawn_daily_content_refresh", spawn):
+            await market_content._task_market({})       # content still pending: legacy takes it
+        spawn.assert_called_once()
+        assert not await mode.cycle_owns("day_start", DAY)
+        assert await mode.cycle_owns("day_start", DAY + timedelta(days=1))
+        cycle = mc.engine().cycle
+        eng = mc.Engine(cycle, MemoryStore(Clock()), spacing_s=0)
+        eng.modes = await mode.load_modes(cycle, when(6))
+        assert not eng._wanted("day_start", DAY)
+        assert eng._wanted("day_start", DAY + timedelta(days=1))
+
+
+async def test_on_off_on_does_not_claim_the_current_day_midway():
+    later = DAY + timedelta(days=5)
+    with Settings(mode="on") as db:
+        with db.boot(4):
+            assert await mode.cycle_owns("day_start", DAY)
+        db.rows["market_cycle.day_start_mode"] = "off"
+        with db.boot(4, DAY + timedelta(days=1)):
+            assert not await mode.cycle_owns("day_start", later)
+        assert db.rows["market_cycle.day_start_since"] == ""
+        db.rows["market_cycle.day_start_mode"] = "on"
+        with db.boot(14, later):
+            assert not await mode.cycle_owns("day_start", later)
+            assert await mode.cycle_owns("day_start", later + timedelta(days=1))
+
+
+async def test_mode_setting_is_seeded_off_and_patchable():
+    from backend.api.routes.settings import _validate
+    from backend.shared.helpers import settings
+    seed = next(s for s in settings.SEEDS if s[1] == "market_cycle.day_start_mode")
+    assert seed[2:4] == ("enum", "off")
+    assert _validate(seed[2], "on", seed[6]) == "on"
+    with pytest.raises(HTTPException):
+        _validate(seed[2], "maybe", seed[6])
+
+
+async def test_self_heal_waits_for_hydration_even_when_it_failed():
+    from backend.api.background_tasks import market_cycle_task as task
+    order = []
+
+    async def hydrate():
+        await asyncio.sleep(0.02)
+        order.append("hydrated")
+        raise RuntimeError("no db")
+
+    async def heal():
+        order.append("healed")
+
+    eng = MagicMock(self_heal=heal, heartbeat=AsyncMock())
+    with patch.object(task.market_cycle, "engine", return_value=eng), \
+         patch.object(task, "load_modes", AsyncMock(return_value={})):
+        hydration = asyncio.create_task(hydrate())
+        await task.run_market_cycle(hydration)
+    assert order == ["hydrated", "healed"]
+
+
+@pytest.mark.parametrize("marker_day,resumed", [(DAY, 1), (None, 1)])
+async def test_mode_on_pnl_sync_starts_once_with_or_without_the_calendar_marker(marker_day, resumed):
+    """Legacy spawned the P&L sync BEFORE its calendar refresh and consulted the
+    calendar marker only to resume after a restart. Both paths are unchanged at mode on."""
+    from backend.api.background_tasks import pnl_sync
+    spawn = MagicMock()
+
+    async def stop(_s):
+        raise asyncio.CancelledError
+
+    with patch.object(data_refresh, "cycle_owns", AsyncMock(return_value=True)), \
+         patch.object(data_refresh, "_spawn_daily_pnl_sync", spawn), \
+         patch.object(pnl_sync, "_spawn_daily_pnl_sync", spawn), \
+         patch("backend.shared.helpers.settings.get_string",
+               return_value=(DAY - timedelta(days=1)).isoformat()), \
+         patch.object(data_refresh, "_hr_marker_date", AsyncMock(return_value=marker_day)), \
+         patch.object(data_refresh, "timestamp_indian", return_value=when(6)), \
+         patch.object(data_refresh.asyncio, "sleep", stop):
+        with pytest.raises(asyncio.CancelledError):
+            await data_refresh._task_holiday_refresh()
+    assert spawn.call_count == resumed
 
 
 async def test_mode_rows_survive_the_retired_key_prune():
@@ -154,14 +278,18 @@ async def test_route_reads_rows_and_resets_only_hard_terminal():
         assert act["key"] == "content_market" and "lease_owner" not in act
         for activity, code in (("nope", 404), ("content_market", 409)):
             with pytest.raises(HTTPException) as e:
-                await ctl.reset.fn(None, cycle_date=DAY, activity=activity)
+                await ctl.reset.fn(None, request=MagicMock(), cycle_date=DAY, activity=activity)
             assert e.value.status_code == code
         row = eng.store.rows[(DAY, "content_market")]
         row.status, row.attempts = "failed", 3
-        assert (await ctl.reset.fn(None, cycle_date=DAY, activity="content_market"))["ok"]
+        admin = MagicMock()
+        admin.state.token_payload = {"sub": "boss", "role": "designated", "user_id": 7}
+        assert (await ctl.reset.fn(None, request=admin, cycle_date=DAY, activity="content_market"))["ok"]
     row = eng.store.rows[(DAY, "content_market")]
     assert row.status == "pending" and row.attempts == 0
     audit.assert_called_once()
+    actor = audit.call_args.kwargs
+    assert (actor["actor_username"], actor["actor_role"], actor["actor_user_id"]) == ("boss", "designated", 7)
 
 
 class _Session:

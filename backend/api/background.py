@@ -272,7 +272,7 @@ async def on_startup(app) -> None:
     logger.info("Background: start_persist_flush done, creating tasks")
     app.state.bg_tasks = [
         # One-shot (hydrate + spawn): NOT _supervised, which would tight-loop it.
-        asyncio.create_task(_task_market(state), name="bg-market"),
+        (_market_task := asyncio.create_task(_task_market(state), name="bg-market")),
         asyncio.create_task(_supervised(_task_news_keepwarm,                   name="bg-news-keepwarm"),   name="bg-news-keepwarm"),
         asyncio.create_task(_supervised(lambda: _task_performance(state),      name="bg-performance"),     name="bg-performance"),
         asyncio.create_task(_supervised(_task_expiry_check,                    name="bg-expiry"),          name="bg-expiry"),
@@ -285,7 +285,7 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
-        *_start_market_cycle_tasks(_supervised),
+        *_start_market_cycle_tasks(_supervised, _market_task),
         asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
         # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT

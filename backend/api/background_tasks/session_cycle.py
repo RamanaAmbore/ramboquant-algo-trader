@@ -1877,7 +1877,7 @@ async def _ds_tick_market_status_report(now: datetime, today: date, done_ref: li
     """
     if now.time() < _mt.market_status_report_start() or now.time() >= _market_status_window_end():
         return
-    if await cycle_owns("day_start"):
+    if await cycle_owns("day_start", today):
         return
     if done_ref[0] == today:
         return

@@ -52,6 +52,10 @@ _CACHE: dict[str, str] = {}
 # grouping in the UI.
 
 SEEDS: list[tuple] = [
+    ("market_cycle", "market_cycle.day_start_mode", "enum", "off",
+     "Who runs the day_start bucket: off (legacy schedulers), shadow, on (market cycle). "
+     "Read once at start: restart the API after changing it.",
+     None, {"enum": ["off", "shadow", "on"]}),
     # ── Alerts ──────────────────────────────────────────────────────────
     ("alerts", "alerts.cooldown_minutes",        "int",    30,
      "Minimum minutes between re-fires of the same rate-of-change agent.",
