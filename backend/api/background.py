@@ -18,8 +18,8 @@ Two tasks are started on Litestar startup:
                          row exists, regardless of age — never blocks a
                          visitor on a live Gemini call). The daily proactive
                          refresh itself no longer runs on its own clock —
-                         see the market-cycle `day_start` activities
-                         (algo/market_cycle_day_start.py).
+                         see _daily_content_refresh_cycle, spawned from the
+                         same 05:30 IST wake-up as _task_holiday_refresh.
 
 All tasks are cancelled cleanly on Litestar shutdown.
 
@@ -30,7 +30,7 @@ define, owns ``_supervised`` / ``on_startup`` / ``on_shutdown``, and installs a
 module class (bottom of file) so ``mock.patch`` / ``monkeypatch`` / plain
 attribute writes on ``backend.api.background`` reach the module whose function
 bodies actually look the name up, and so rebindable module state
-(``_snapshot_fired_today`` ...) is always read from and
+(``_DAILY_CONTENT_TASK``, ``_snapshot_fired_today`` ...) is always read from and
 written to its single owning module.
 """
 
@@ -94,15 +94,16 @@ from backend.api.background_tasks.market_content import (  # noqa: F401
     _market_row_today_info, _DIGEST_INDICES, _digest_one_index, _digest_movers,
     _digest_headlines, _market_digest_inputs, _market_backup_context,
     _publish_market_digest, run_admin_market_refresh_attempt, _task_market,
-    _daily_content_generation_enabled,
+    _daily_content_generation_enabled, _spawn_daily_content_refresh,
+    _startup_spawn_window_open,
     _perform_market_refresh_once, _perform_news_refresh_once, _outlook_needs_refresh_today,
     _load_outlook_from_db, _save_outlook_to_db, _save_outlook_row,
     _todays_market_report_content, _perform_outlook_refresh_once,
-    _GIVEUP_MARKER_KEY, _QUOTA_BLOCK_MARKER_KEY,
+    _attempt_outlook_refresh_if_ready, _GIVEUP_MARKER_KEY, _QUOTA_BLOCK_MARKER_KEY,
     _daily_content_quota_blocked_today, _daily_content_note_quota_failure,
     _GENAI_CAUSE_TEXT, _daily_content_last_success_dates,
     _build_daily_content_giveup_message, _daily_content_giveup_alert,
-    _dc_market_digest_only, _dc_news_step,
+    _daily_content_refresh_cycle, _dc_market_step, _dc_market_digest_only, _dc_news_step,
     _dc_retention_purge_step, _dc_giveup, _task_news_keepwarm, _news_keepwarm_once,
 )
 from backend.api.background_tasks.pnl_sync import (  # noqa: F401
@@ -158,7 +159,7 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
 )
 from backend.api.background_tasks.data_refresh import (  # noqa: F401
     _task_instruments, _task_chain_instruments, _hr_marker_date, _hr_mark_done,
-    _task_hedge_proxy_regression,
+    _hr_needs_catchup, _task_holiday_refresh, _task_hedge_proxy_regression,
 )
 from backend.api.background_tasks.ops_tasks import (  # noqa: F401
     _task_sim_cleanup, _task_mcp_audit_cleanup, _visitor_report_send_telegram_today,
@@ -206,7 +207,6 @@ from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
 )
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
-from backend.api.background_tasks.market_cycle_task import run_market_cycle as _run_market_cycle  # noqa: E402
 
 async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
     """Supervisor wrapper for long-running background tasks.
@@ -269,12 +269,11 @@ async def on_startup(app) -> None:
             _plo_exc,
         )
     logger.info("Background: start_persist_flush done, creating tasks")
-    _market_task = asyncio.create_task(_task_market(state), name="bg-market")
     app.state.bg_tasks = [
         # One-shot task (hydrate + spawn, returns quickly) — NOT wrapped in
         # _supervised (which loops forever on any normal return; see
         # _task_market's docstring for why that would tight-loop).
-        _market_task,
+        asyncio.create_task(_task_market(state), name="bg-market"),
         asyncio.create_task(_supervised(_task_news_keepwarm,                   name="bg-news-keepwarm"),   name="bg-news-keepwarm"),
         asyncio.create_task(_supervised(lambda: _task_performance(state),      name="bg-performance"),     name="bg-performance"),
         asyncio.create_task(_supervised(_task_expiry_check,                    name="bg-expiry"),          name="bg-expiry"),
@@ -286,8 +285,7 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(_task_visitor_log_daily,               name="bg-visitor-log"),     name="bg-visitor-log"),
         asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
-        # Market cycle: self-heal once after cache hydration, then the 30 s heartbeat.
-        asyncio.create_task(_supervised(lambda: _run_market_cycle(_market_task), name="bg-market-cycle"), name="bg-market-cycle"),
+        asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
         asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
         # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT
@@ -366,9 +364,12 @@ async def on_shutdown(app) -> None:
     """Cancel all background tasks under one shared deadline (a task that
     ignores cancellation must not run the stop into a SIGKILL)."""
     tasks: list[asyncio.Task] = list(getattr(app.state, 'bg_tasks', []))
-    # Market-cycle activity tasks are spawned by reconcile, not part of bg_tasks.
-    from backend.api.algo import market_cycle
-    tasks.extend(market_cycle._TASKS.values())
+    # _DAILY_CONTENT_TASK is spawned dynamically (from _task_market's
+    # startup call or _task_holiday_refresh's 05:30 wake-up), not part of
+    # app.state.bg_tasks — cancel it explicitly so shutdown doesn't leave
+    # a dangling market/news refresh mid-flight.
+    # The handle is rebound by the spawner, so read it off its owning module.
+    tasks.append(_bt_market_content._DAILY_CONTENT_TASK)
     stragglers = await _cancel_and_wait(tasks, _SHUTDOWN_CANCEL_TIMEOUT_S)
     if stragglers:
         logger.warning(
@@ -411,6 +412,7 @@ _SUBMODULES = (
 # Names rebound with ``global`` somewhere: they are NOT copied into this module's
 # namespace (a copy would go stale on rebind); reads/writes/deletes go to the owner.
 _STATE_OWNER = {
+    '_DAILY_CONTENT_TASK': _bt_market_content,
     '_MARKET_STATUS_CACHE': _bt_market_status,
     '_MARKET_STATUS_CACHE_DATE': _bt_market_status,
     '_PERF_KICK_EVENT': _bt_perf_refresh,

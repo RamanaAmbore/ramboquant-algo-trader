@@ -474,6 +474,7 @@ from backend.api.database_migrations import (  # noqa: F401 — re-exported faca
 from backend.api.database_migrations_trade_fills import (
     _migrate_trade_fills_exchange_order_id, _migrate_daily_book_prev_close_source,
 )
+from backend.api.database_migrations_market_cycle import _migrate_market_cycle_runs
 
 
 async def _migrate_create_tables(conn) -> None:
@@ -486,6 +487,7 @@ async def _migrate_create_tables(conn) -> None:
         ExchangeSchedule, TickerCalendarVerdict, BrokerPnlHistory, FoEntryBaseline, ModeSession,
     )
     from backend.api.models_trade_fills import TradeFill  # noqa: F401
+    from backend.api.models_market_cycle import MarketCycleRun  # noqa: F401
     from backend.api.models_market_history import MarketReportHistory, MarketOutlookHistory  # noqa: F401
     from sqlalchemy import text
     _branch_local_tables = [
@@ -567,6 +569,7 @@ async def init_db() -> None:
         await _migrate_fo_entry_baselines_columns(conn)
         await _migrate_trade_fills_exchange_order_id(conn)
         await _migrate_daily_book_prev_close_source(conn)
+        await _migrate_market_cycle_runs(conn)
         await _migrate_agent_events_rename(conn)
         await _migrate_agent_events_mode(conn)
         await _migrate_market_report_generated_by(conn)
