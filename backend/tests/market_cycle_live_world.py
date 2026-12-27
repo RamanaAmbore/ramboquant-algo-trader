@@ -137,8 +137,9 @@ class World:
         self.factory = async_sessionmaker(engine, class_=Session, expire_on_commit=False)
         self._start_patches()
         self.patches += [patch.dict(settings._CACHE), patch.dict(cache._store),
-                         patch.dict(genai_api._LAST_FAILURE), patch.object(ex, "OWNER", ex.OWNER)]
-        for p in self.patches[-4:]:
+                         patch.dict(genai_api._LAST_FAILURE), patch.object(ex, "OWNER", ex.OWNER),
+                         patch.dict(market_content._GIVEUP_SENT)]
+        for p in self.patches[-5:]:
             p.start()
         for m, e, f in _HOOKS:
             event.listen(m, e, f)
@@ -217,6 +218,7 @@ class World:
         settings._CACHE.clear()
         cache._store.clear()
         genai_api._LAST_FAILURE["kind"] = None
+        market_content._GIVEUP_SENT.clear()
         async with self.factory() as s:
             for r in (await s.execute(select(models.Setting))).scalars():
                 settings._CACHE[r.key] = r.value

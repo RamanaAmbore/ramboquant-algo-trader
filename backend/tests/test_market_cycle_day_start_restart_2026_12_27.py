@@ -20,6 +20,14 @@ class Env:
                  market_ok=True, gate=False, row_by="ai", today=DAY):
         self.f = {"market": ai, "news": news, "outlook": outlook}
         self.row_by, self.prod, self.quota, self.gate, self.today = row_by, prod, quota, gate, today
+        self.gave_up = False
+
+        async def giveup(*a, **k):
+            self.gave_up = True
+
+        async def digest(*a, **k):
+            self.row_by = "digest"
+            return True
 
         def eff(flag, ok):
             async def _run(*a, **k):
@@ -32,8 +40,8 @@ class Env:
 
         self.m = {"market": eff("market", market_ok), "outlook": eff("outlook", True),
                   "news": eff("news", True), "note": AsyncMock(return_value=False),
-                  "digest": AsyncMock(return_value=True),
-                  "digest_only": AsyncMock(return_value=True), "giveup": AsyncMock(),
+                  "digest": AsyncMock(side_effect=digest),
+                  "digest_only": AsyncMock(return_value=True), "giveup": AsyncMock(side_effect=giveup),
                   "purge": AsyncMock()}
 
     async def _row_date(self, model):
@@ -43,6 +51,8 @@ class Env:
         return (self.today, self.row_by) if self.f[flag] else (None, None)
 
     async def _marker(self, key):
+        if key == mc._GIVEUP_MARKER_KEY:
+            return self.today if self.gave_up else None
         return self.today if key.startswith("news.") and self.f["news"] else None
 
     def __enter__(self):

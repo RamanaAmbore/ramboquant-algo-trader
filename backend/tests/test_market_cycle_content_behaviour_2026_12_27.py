@@ -25,6 +25,7 @@ class Env:
     def __init__(self, *, ai=(True,), quota=False, gate=False, row_by=None):
         self.ai, self.quota_on_fail, self.gate = list(ai), quota, gate
         self.row_by, self.outlook, self.news, self.blocked = row_by, False, False, False
+        self.gave_up = False
 
     async def _market(self):
         ok = self.ai.pop(0) if len(self.ai) > 1 else self.ai[0]
@@ -53,7 +54,12 @@ class Env:
             return (DAY, self.row_by) if self.row_by else (None, None)
         return (DAY, "ai") if self.outlook else (None, None)
 
+    async def _giveup(self, *a, **k):
+        self.gave_up = True
+
     async def _marker(self, _key):
+        if _key == mc._GIVEUP_MARKER_KEY:
+            return DAY if self.gave_up else None
         return DAY if self.news and _key.startswith("news.") else None
 
     async def _gate(self, *a, **k):
@@ -62,7 +68,7 @@ class Env:
     def __enter__(self):
         self.m = {"market": AsyncMock(side_effect=self._market),
                   "outlook": AsyncMock(side_effect=self._outlook),
-                  "digest": AsyncMock(side_effect=self._digest), "giveup": AsyncMock()}
+                  "digest": AsyncMock(side_effect=self._digest), "giveup": AsyncMock(side_effect=self._giveup)}
         self.ps = [
             patch.object(ev, "_is_prod", return_value=True),
             patch.object(cal, "refresh_schedule", AsyncMock()),

@@ -513,6 +513,11 @@ async def _perform_outlook_refresh_once() -> bool:
 _GIVEUP_MARKER_KEY = "task_markers.daily_content_giveup_alert_date"
 
 
+# IST date the give-up record was logged by this process: a failed marker write then
+# retries the write only.
+_GIVEUP_SENT: "dict[str, str]" = {}
+
+
 _QUOTA_BLOCK_MARKER_KEY = "task_markers.daily_content_quota_block_date"
 
 
@@ -609,6 +614,17 @@ def _build_daily_content_giveup_message(
     return " ".join(parts), days
 
 
+async def _write_giveup_marker(day: str) -> None:
+    from backend.shared.helpers.settings import set_string
+    try:
+        await set_string(
+            _GIVEUP_MARKER_KEY, day, category="task_markers",
+            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker: at most one alert per IST day.",
+        )
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] give-up marker write failed: {e}")
+
+
 async def _daily_content_giveup_alert(
     market_done: bool, news_done: bool, outlook_done: bool,
     market_digest: bool = False,
@@ -617,10 +633,13 @@ async def _daily_content_giveup_alert(
     Log-then-dispatch (never a direct sender); deduped across restarts by a
     DB task marker, written after the record (at-least-once). Returns True when an alert was emitted."""
     from backend.shared.helpers import genai_api
-    from backend.shared.helpers.settings import get_string, set_string
+    from backend.shared.helpers.settings import get_string
 
     today = timestamp_indian().date()
     if get_string(_GIVEUP_MARKER_KEY, "") == today.isoformat():
+        return False
+    if _GIVEUP_SENT.get("date") == today.isoformat():
+        await _write_giveup_marker(today.isoformat())
         return False
     market_last, outlook_last = await _daily_content_last_success_dates()
     cause = genai_api.last_genai_failure()
@@ -644,13 +663,8 @@ async def _daily_content_giveup_alert(
         },
     )
     # logged first: a death before the marker repeats the alert, never loses it
-    try:
-        await set_string(
-            _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
-            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker: at most one alert per IST day.",
-        )
-    except Exception as e:
-        logger.error(f"[DAILY-CONTENT] give-up marker write failed: {e}")
+    _GIVEUP_SENT["date"] = today.isoformat()
+    await _write_giveup_marker(today.isoformat())
     return True
 
 

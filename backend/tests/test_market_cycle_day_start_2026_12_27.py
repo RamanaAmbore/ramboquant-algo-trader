@@ -54,7 +54,11 @@ async def test_digest_only_at_giveup_point_and_done_by_marker():
     with patch.object(mc, "_daily_content_quota_blocked_today", return_value=True):
         assert await ds._digest_gate(ctx(6))
     with patch.object(ds, "marker_date", AsyncMock(return_value=DAY)):
-        assert await ds._digest_done(DAY)
+        with patch.object(ds, "_row_date", AsyncMock(return_value=(DAY, "digest"))):
+            assert await ds._digest_done(DAY)
+        with patch.object(ds, "_row_date", AsyncMock(return_value=(None, None))), \
+             patch.object(ds, "_news_done", AsyncMock(return_value=True)):
+            assert not await ds._digest_done(DAY)       # alerted, but nothing published
 
 
 @pytest.mark.asyncio

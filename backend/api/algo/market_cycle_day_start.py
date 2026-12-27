@@ -17,6 +17,7 @@ from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 _CONTENT_RETRY = Retry(interval_s=1800, max_attempts=20)
+_DIGEST_RETRY = Retry(interval_s=1800, max_attempts=40)   # reaches midnight from 05:30
 _QUOTA = "Gemini quota blocked today"
 
 
@@ -77,9 +78,13 @@ async def _outlook_done(d: date) -> bool:
 
 
 async def _digest_done(d: date) -> bool:
+    """Given up AND something of the date is published, or all content is in. A failed
+    digest publish leaves it open: the body retries, the alert is not repeated."""
     got = await marker_date(_mc()._GIVEUP_MARKER_KEY)
     if got is not None and got >= d:
-        return True
+        day, _ = await _row_date("MarketReport")
+        if day is not None and day >= d:
+            return True
     return await _market_done(d) and await _news_done(d) and await _outlook_done(d)
 
 
@@ -162,7 +167,7 @@ async def content_outlook(ctx: Ctx):
 
 @day_start.activity("content_digest", after=["content_market", "content_news", "content_outlook"],
                     done=_digest_done, prod_only=True, gate=_digest_gate, timeout_s=900,
-                    window=end_of_day(0),
+                    window=end_of_day(0), retry=_DIGEST_RETRY,
                     late_until=end_of_day(0), retry_on_boot=True)
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: publish the deterministic digest when the cycle date has no AI
