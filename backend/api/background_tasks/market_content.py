@@ -2,6 +2,7 @@
 
 import asyncio
 from datetime import date
+from backend.api.algo.market_cycle_mode import cycle_owns
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.utils import get_cycle_date
 from backend.api.background_tasks._common import _run, logger
@@ -294,8 +295,7 @@ async def run_admin_market_refresh_attempt() -> str:
 async def _task_market(state: dict) -> None:
     """
     Startup only: hydrate the in-process cache from whatever MarketReport
-    DB row exists (regardless of age — a stale row is still infinitely
-    better than blocking the first visitor on a live Gemini call), then
+    DB row exists (a stale row beats a live Gemini call on first visit), then
     kick the shared daily content-refresh cycle in case today's report
     is missing (`_spawn_daily_content_refresh` — a no-op if that cycle
     is already running, e.g. this startup races the 05:30 wake-up).
@@ -318,7 +318,8 @@ async def _task_market(state: dict) -> None:
             logger.info(f"Background: market cache hydrated from DB (cycle {cached.cycle_date})")
         else:
             logger.info("Background: no market report in DB yet (first-ever boot)")
-
+        if await cycle_owns("day_start"):
+            return
         if _startup_spawn_window_open(timestamp_indian()):
             _spawn_daily_content_refresh()
         else:
@@ -334,7 +335,7 @@ async def _task_market(state: dict) -> None:
 #  Shared daily content-refresh cycle (2026-09) — market + news
 # ═════════════════════════════════════════════════════════════════════════
 #
-# ONE shared wake-up trigger: the 05:30 IST `_task_holiday_refresh` wake-up
+# Legacy owner (mode off). ONE shared trigger: the 05:30 IST `_task_holiday_refresh`
 # (and its restart catch-up), plus `_task_market` startup ONLY inside the
 # 05:30-08:00 window. `_DAILY_CONTENT_TASK` guards against a second
 # concurrent cycle (Gemini quota; news accumulate must never overlap).

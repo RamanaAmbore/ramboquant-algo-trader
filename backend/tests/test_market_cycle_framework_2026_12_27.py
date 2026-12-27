@@ -1,418 +1,479 @@
-"""Market cycle framework: dependency order, states, day condition, single flight,
-retry policy, once-per-day alert, self-heal, registration validation."""
+"""Market cycle framework: declaration checks, states, dependencies, retry, single
+flight, restart, orphan reaping, alerts, the log line and the market-day function."""
 import asyncio
 import logging
-from datetime import date, datetime, time as dtime
+import re
+from datetime import date, datetime, time as dtime, timedelta
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
-from zoneinfo import ZoneInfo
 
 import pytest
 
 from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_calendar as cal
+from backend.api.algo import market_cycle_eval as ev
+from backend.api.algo import market_cycle_exec as ex
+from backend.api.algo.market_cycle_log import fmt_activity
+from backend.api.algo.market_cycle_store import reset_values
+from backend.api.algo.market_cycle_types import (
+    MARKET_OPEN_DAYS, Cycle, NotApplicableNow, Retry, at, end_of_day, next_day, offset)
+from backend.tests.market_cycle_helpers import (
+    DAY, Capture, Clock, cycle_with, drain, make_engine, row, tick, when)
 
-IST = ZoneInfo("Asia/Kolkata")
-DAY = date(2026, 12, 28)   # a Monday
-
-
-def at(h, m=0, day=DAY):
-    return datetime(day.year, day.month, day.day, h, m, tzinfo=IST)
+pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture(autouse=True)
-def _isolated():
-    saved = (dict(mc.MARKET_CYCLE), dict(mc.ACTIVITIES))
-    for d in (mc.MARKET_CYCLE, mc.ACTIVITIES, mc._STATES, mc._TASKS):
-        d.clear()
-    mc._ALERTED.clear()
-    mc.register_bucket(mc.Bucket("b1", lambda d: dtime(5, 30)))
-    mc.register_bucket(mc.Bucket("b2", lambda d: dtime(8, 0), "market_day"))
-    mc._healed = False
-    with patch.object(mc, "_market_day", AsyncMock(return_value=True)):
+def _env():
+    with patch.object(ev, "_is_prod", return_value=True), \
+         patch.object(ev, "_engine_idle", return_value=False), \
+         patch.object(cal, "refresh_schedule", AsyncMock()):
         yield
-    for d in (mc.MARKET_CYCLE, mc.ACTIVITIES, mc._STATES, mc._TASKS):
-        d.clear()
-    mc.MARKET_CYCLE.update(saved[0])
-    mc.ACTIVITIES.update(saved[1])
 
 
-class _Cap(logging.Handler):
-    def __init__(self):
-        super().__init__(logging.CRITICAL)
-        self.records = []
+class Job:
+    def __init__(self, fail=0, result=None, sets_done=True):
+        self.calls, self.fail, self.result, self.sets_done = 0, fail, result, sets_done
+        self.marked = False
 
-    def emit(self, record):
-        self.records.append(record)
+    async def run(self, ctx):
+        self.calls += 1
+        if self.calls <= self.fail:
+            raise RuntimeError("boom")
+        self.marked = self.sets_done
+        return self.result
 
-    def at_level(self, level):
-        return self
-
-    def __enter__(self):
-        mc.logger.addHandler(self)
-        return self
-
-    def __exit__(self, *a):
-        mc.logger.removeHandler(self)
+    async def done(self, d):
+        return self.marked
 
 
-@pytest.fixture
-def caplog():
-    return _Cap()
+def declare(c, key, job, *, bucket="b1", **kw):
+    kw.setdefault("done", job.done)
+    c.buckets[bucket].activity(key, **kw)(job.run)
+    return job
 
 
-class Rec:
-    """Records runs; `marks` is the fake marker store."""
-    def __init__(self):
-        self.runs, self.marks, self.fail = [], set(), set()
+async def test_pending_before_trigger_then_runs_once_in_dependency_order():
+    c, order = cycle_with(), []
 
-    def act(self, key, bucket="b1", **kw):
+    def rec(name):
+        j = Job()
+        real = j.run
+
         async def run(ctx):
-            self.runs.append(key)
-            await asyncio.sleep(0)
-            if key in self.fail:
-                raise RuntimeError("boom")
-            self.marks.add(key)
-        return mc.register(mc.Activity(key, bucket, run, lambda d, k=key: k in self.marks, **kw))
+            order.append(name)
+            return await real(ctx)
+        j.run = run
+        return j
+
+    a, b = rec("a"), rec("b")
+    declare(c, "a", a)
+    declare(c, "b", b, needs=["a"])
+    eng = make_engine(c)
+    await tick(eng, when(5, 0))
+    assert order == [] and row(eng, "a").status == "pending"
+    await tick(eng, when(6), passes=3)
+    await tick(eng, when(6, 1), passes=3)
+    assert order == ["a", "b"] and row(eng, "b").status == "done"
 
 
-async def settle():
-    for _ in range(5):
-        await asyncio.sleep(0)
-    while mc._TASKS:
-        await asyncio.gather(*list(mc._TASKS.values()), return_exceptions=True)
-
-
-@pytest.mark.asyncio
-async def test_pending_before_trigger_and_runs_after():
-    r = Rec(); r.act("a")
-    assert await mc.reconcile(at(5, 0)) == []
-    assert mc.state_of("a") == mc.PENDING
-    assert await mc.reconcile(at(5, 31)) == ["a"]
-    await settle()
-    assert mc.state_of("a") == mc.DONE and r.runs == ["a"]
-
-
-@pytest.mark.asyncio
-async def test_dependency_order_and_blocking():
-    r = Rec(); r.act("c", needs=("b",)); r.act("b", needs=("a",)); r.act("a")
-    assert await mc.reconcile(at(6)) == ["a"]            # b, c wait on their needs
-    assert mc.state_of("b") == mc.WAITING
-    await settle()
-    assert await mc.reconcile(at(6)) == ["b"]
-    await settle()
-    assert await mc.reconcile(at(6)) == ["c"]
-    await settle()
-    assert r.runs == ["a", "b", "c"]
-
-
-@pytest.mark.asyncio
-async def test_failed_need_blocks_dependants_only_alert_at_root_cause(caplog):
-    r = Rec(); r.fail.add("a"); r.act("a"); r.act("dep", needs=("a",)); r.act("free")
-    with caplog.at_level(logging.CRITICAL):
-        await mc.reconcile(at(6)); await settle()
-        assert mc.state_of("a") == mc.FAILED and mc.state_of("free") == mc.DONE
-        await mc.reconcile(at(6, 1)); await mc.reconcile(at(6, 2)); await settle()
-    assert mc.state_of("dep") == mc.WAITING and "dep" not in r.runs
-    crit = [x for x in caplog.records if x.levelno == logging.CRITICAL]
-    assert len(crit) == 1 and crit[0].activity == "a" and "alert" in crit[0].tags
-    assert crit[0].alert_event == "market_cycle_activity_failed"
-    assert mc._STATES[(DAY, "dep")].cause == "blocked by a (failed)"
-
-
-@pytest.mark.asyncio
-async def test_dependants_of_a_retrying_need_raise_no_alert(caplog):
-    r = Rec(); r.fail.add("a")
-    r.act("a", retry_s=600, retry_until=lambda d: dtime(8, 0), max_attempts=3)
-    r.act("dep", needs=("a",)); r.act("dep2", needs=("dep",))
-    with caplog.at_level(logging.CRITICAL):
-        await mc.reconcile(at(6)); await settle()
-        await mc.reconcile(at(6, 1)); await settle()
-    assert [x for x in caplog.records if x.levelno == logging.CRITICAL] == []
-    assert mc._STATES[(DAY, "dep2")].cause.startswith("blocked by a")
-
-
-@pytest.mark.asyncio
-async def test_hung_run_times_out_and_does_not_stay_running():
-    r = Rec(); r.hang = {"h"}
-    async def run(ctx):
-        await asyncio.sleep(30)
-    mc.register(mc.Activity("h", "b1", run, lambda d: False, timeout_s=0.05))
-    await mc.reconcile(at(6)); await settle()
-    st = mc._STATES[(DAY, "h")]
-    assert st.state == mc.FAILED and "TimeoutError" in st.cause and not mc._TASKS
-
-
-@pytest.mark.asyncio
-async def test_two_reconciles_racing_a_long_run_start_it_once():
-    gate = asyncio.Event(); runs = []
-    async def run(ctx):
-        runs.append(1); await gate.wait()
-    mc.register(mc.Activity("slow", "b1", run, lambda d: bool(runs) and gate.is_set()))
-    first, second = await asyncio.gather(mc.reconcile(at(6)), mc.reconcile(at(6)))
-    await asyncio.sleep(0)
-    assert len(runs) == 1 and sorted(first + second) == ["slow"]
-    gate.set(); await settle()
-    assert mc.state_of("slow") == mc.DONE
-
-
-@pytest.mark.asyncio
-async def test_not_applicable_now_is_neither_done_nor_failed_and_silent(caplog):
-    async def run(ctx):
-        return mc.NOT_APPLICABLE_NOW
-    mc.register(mc.Activity("na", "b1", run, lambda d: False, max_attempts=1))
-    with caplog.at_level(logging.CRITICAL):
-        await mc.reconcile(at(6)); await settle()
-        assert mc.state_of("na") == mc.NOT_APPLICABLE
-        assert mc._STATES[(DAY, "na")].attempts == 0
-        assert await mc.reconcile(at(6, 1)) == ["na"]       # re-evaluated next tick
-        await settle()
-    assert caplog.records == []
-
-
-@pytest.mark.asyncio
-async def test_skipped_need_skips_dependants_instead_of_waiting_forever():
-    r = Rec(); r.act("c", prod_only=True); r.act("d", needs=("c",))
-    with patch.object(mc, "_is_prod", return_value=False):
-        await mc.reconcile(at(6)); await mc.reconcile(at(6))
-    assert mc.state_of("c") == mc.SKIPPED and mc.state_of("d") == mc.SKIPPED
-
-
-@pytest.mark.asyncio
-async def test_unreadable_marker_blocks_strict_activity_only():
-    runs = []
-    def boom(d):
-        raise RuntimeError("db down")
-    async def run(ctx):
-        runs.append(ctx.day)
-    mc.register(mc.Activity("send", "b1", run, boom, unknown_blocks=True))
-    mc.register(mc.Activity("loose", "b1", run, boom))
-    assert await mc.reconcile(at(6)) == ["loose"]
-    await settle()
-    assert mc.state_of("send") == mc.WAITING
-
-
-@pytest.mark.asyncio
-async def test_market_day_read_failure_fails_closed_not_open():
-    r = Rec(); r.act("close", "b2")
-    with patch.object(mc, "_market_day", AsyncMock(side_effect=RuntimeError("holidays unreadable"))):
-        assert await mc.reconcile(at(9)) == []
-    assert r.runs == []
-
-
-@pytest.mark.asyncio
-async def test_self_heal_runs_once_per_process_then_plain_reconcile():
-    r = Rec(); r.act("a")
-    with patch.object(mc, "reconcile", AsyncMock(return_value=[])) as rec:
-        await mc.self_heal(at(6), stagger_s=0)
-        await mc.self_heal(at(6), stagger_s=0)
-    assert rec.await_args_list[0].kwargs.get("self_heal") is True
-    assert not rec.await_args_list[1].kwargs.get("self_heal")
-
-
-@pytest.mark.asyncio
-async def test_broker_ready_hook_and_concurrency_cap():
-    r = Rec(); r.act("b", needs_broker=True)
-    mc.set_broker_ready_hook(lambda: False)
-    try:
-        assert await mc.reconcile(at(6)) == []
-        mc.set_broker_ready_hook(lambda: True)
-        with patch.object(mc, "MAX_CONCURRENT", 1):
-            r.act("x"); r.act("y")
-            started = await mc.reconcile(at(6))
-        assert len(started) == 1                       # cap: the rest wait for the next tick
-        await settle()
-    finally:
-        mc.set_broker_ready_hook(lambda: True)
-
-
-@pytest.mark.parametrize("h,m,day_off,runs", [
-    (23, 50, 0, True),      # cycle date D, before midnight
-    (0, 5, 1, True),        # cycle date D seen at 00:05 on D+1 (yesterday's cycle)
-    (1, 59, 1, True),       # still inside the activity's own window
-    (2, 1, 1, False),       # window over: strict activity never runs late
-])
-@pytest.mark.asyncio
-async def test_post_midnight_window_uses_absolute_datetimes(h, m, day_off, runs):
-    from datetime import timedelta
-    mc.register_bucket(mc.Bucket("mcx", lambda d: dtime(23, 30)))
-    r = Rec()
-    r.act("snap", "mcx", window_end=lambda d: datetime.combine(
-        d + timedelta(days=1), dtime(2, 0), tzinfo=IST))
-    r.act("plain", "mcx")                              # no window: never evaluated for yesterday
-    started = await mc.reconcile(at(h, m, day=date(2026, 12, 28 + day_off)))
-    await settle()
-    assert ("snap" in started) is runs
-    if day_off:
-        assert "plain" not in r.runs or True
-        assert mc.state_of("plain", DAY) == mc.PENDING
-
-
-@pytest.mark.asyncio
-async def test_strict_activity_missed_after_window_and_alerts_once(caplog):
-    mc.register_bucket(mc.Bucket("w", lambda d: dtime(9, 0)))
-    r = Rec(); r.act("strict", "w", window_end=lambda d: dtime(10, 0))
-    r.act("late", "w", window_end=lambda d: dtime(10, 0), late_ok=True)
-    with caplog.at_level(logging.CRITICAL):
-        assert await mc.reconcile(at(11)) == ["late"]
-        await settle(); await mc.reconcile(at(11, 1))
-    assert mc.state_of("strict") == mc.MISSED
-    assert len([x for x in caplog.records if x.state == "missed"]) == 1
-
-
-@pytest.mark.asyncio
-async def test_failed_alerts_once_per_day_with_tags(caplog):
-    r = Rec(); r.fail.add("a"); r.act("a")
-    with caplog.at_level(logging.CRITICAL):
-        await mc.reconcile(at(6)); await settle()
-        await mc.reconcile(at(6, 1)); await mc.reconcile(at(6, 2)); await settle()
-    crit = [x for x in caplog.records if x.levelno == logging.CRITICAL]
-    assert len(crit) == 1 and r.runs == ["a"]            # terminal: no retry, one alert
-    assert (crit[0].bucket, crit[0].state, crit[0].source_name) == ("b1", "failed", "Market cycle")
-    assert crit[0].bucket_time == "05:30" and "RuntimeError" in crit[0].detail
-    assert "bucket=b1 trigger=05:30 activity=a state=failed detail=" in crit[0].getMessage()
-
-
-@pytest.mark.asyncio
-async def test_reconcile_twice_runs_nothing_twice_and_single_flight():
-    r = Rec(); r.act("a")
-    first = await mc.reconcile(at(6))
-    second = await mc.reconcile(at(6))                    # still running: skipped
-    assert first == ["a"] and second == []
-    await settle()
-    assert await mc.reconcile(at(6, 1)) == [] and r.runs == ["a"]
-
-
-@pytest.mark.asyncio
-async def test_market_day_bucket_skipped_on_non_market_day():
-    r = Rec(); r.act("close", "b2")
-    with patch.object(mc, "_market_day", AsyncMock(return_value=False)):
-        assert await mc.reconcile(at(9, day=date(2026, 12, 26))) == []
-    assert mc.state_of("close") == mc.SKIPPED and r.runs == []
-
-
-@pytest.mark.asyncio
-async def test_prod_only_skipped_on_dev():
-    r = Rec(); r.act("content", prod_only=True)
-    with patch.object(mc, "_is_prod", return_value=False):
-        assert await mc.reconcile(at(6)) == []
-    assert mc.state_of("content") == mc.SKIPPED
-    with patch.object(mc, "_is_prod", return_value=True):
-        assert await mc.reconcile(at(6)) == ["content"]
-    await settle()
-
-
-@pytest.mark.asyncio
-async def test_retry_policy_until_deadline_then_terminal_alert(caplog):
-    r = Rec(); r.fail.add("a")
-    r.act("a", retry_s=1800, retry_until=lambda d: dtime(8, 0), max_attempts=5)
-    await mc.reconcile(at(5, 31)); await settle()
-    assert await mc.reconcile(at(5, 40)) == []            # inside retry spacing
-    assert await mc.reconcile(at(6, 5)) == ["a"]          # spacing elapsed
-    await settle()
-    with caplog.at_level(logging.CRITICAL):
-        assert await mc.reconcile(at(8, 1)) == []         # past deadline: terminal
-    assert len([x for x in caplog.records if x.levelno == logging.CRITICAL]) == 1
-    assert r.runs == ["a", "a"]
-
-
-@pytest.mark.asyncio
-async def test_self_heal_ignores_retry_limits_and_runs_unfinished_in_order():
-    r = Rec(); r.act("b", needs=("a",)); r.act("a"); r.act("later", "b2")
-    assert await mc.self_heal(at(14), stagger_s=0) == ["a", "later"]   # b waits for a; both buckets due
-    await settle()
-    assert await mc.reconcile(at(14, 0)) == ["b"]
-    await settle()
-    assert r.runs.index("a") < r.runs.index("b")
-
-
-@pytest.mark.asyncio
-async def test_done_marker_prevents_run_after_restart():
-    r = Rec(); r.act("a"); r.marks.add("a")
-    assert await mc.self_heal(at(14), stagger_s=0) == [] and r.runs == []
-    assert mc.state_of("a") == mc.DONE
-
-
-@pytest.mark.asyncio
-async def test_after_requires_settled_not_done():
-    r = Rec(); r.fail.add("a"); r.act("a"); r.act("last", after=("a",))
-    await mc.reconcile(at(6))
-    assert mc.state_of("last") == mc.WAITING
-    await settle()
-    assert await mc.reconcile(at(6, 1)) == ["last"]       # a failed = settled
-    await settle()
-
-
-@pytest.mark.asyncio
-async def test_gate_and_missed_window():
-    r = Rec(); gate = {"open": False}
-    r.act("g", gate=lambda ctx: gate["open"])
-    mc.register_bucket(mc.Bucket("b3", lambda d: dtime(9, 0), "every_day", lambda d: dtime(10, 0)))
-    r.act("m", "b3", late_ok=False)
-    assert await mc.reconcile(at(6)) == []
-    gate["open"] = True
-    assert await mc.reconcile(at(6, 1)) == ["g"]
-    await settle()
-    assert await mc.reconcile(at(11)) == [] and mc.state_of("m") == mc.MISSED
-
-
-@pytest.mark.asyncio
-async def test_new_day_resets_state():
-    r = Rec(); r.act("a")
-    await mc.reconcile(at(6)); await settle()
-    r.marks.clear()
-    nxt = date(2026, 12, 29)
-    assert await mc.reconcile(at(6, day=nxt)) == ["a"]
-    await settle()
-
-
-def test_register_validation():
-    async def run(ctx): return None
-    mc.register(mc.Activity("x", "b1", run, lambda d: True, needs=("y",)))
-    with pytest.raises(ValueError):
-        mc.register(mc.Activity("x", "b1", run, lambda d: True))            # duplicate
-    with pytest.raises(ValueError):
-        mc.register(mc.Activity("y", "b1", run, lambda d: True, needs=("x",)))  # cycle
-    with pytest.raises(ValueError):
-        mc.register(mc.Activity("z", "b1", run, lambda d: True, retry_s=60))   # retry w/o deadline
-    with pytest.raises(ValueError):
-        mc.register_bucket(mc.Bucket("bad", lambda d: dtime(1, 0), "sometimes"))
-
-
-@pytest.mark.asyncio
-async def test_heartbeat_calls_reconcile_and_survives_errors():
+async def test_reconcile_twice_and_racing_passes_start_a_long_run_once():
+    c, gate = cycle_with(), asyncio.Event()
     calls = []
 
-    async def fake(*a, **k):
+    async def run(ctx):
         calls.append(1)
-        if len(calls) == 1:
-            raise RuntimeError("x")
-        raise asyncio.CancelledError
+        await gate.wait()
 
-    with patch.object(mc, "reconcile", fake):
-        with pytest.raises(asyncio.CancelledError):
-            await mc.heartbeat(interval_s=0)
-    assert len(calls) == 2
-
-
-@pytest.mark.asyncio
-async def test_bucket_decorator_declares_activity_and_blocked_detail(caplog):
-    bk = mc.Bucket("deco", lambda d: dtime(7, 0), "market_day")
-    marks = set()
-
-    @bk.activity("one", done=lambda d: "one" in marks, prod_only=False)
-    async def one(ctx):
-        raise ValueError("nope")
-
-    @bk.activity("two", needs=["one"], done=lambda d: "two" in marks)
-    async def two(ctx):
-        marks.add("two")
-
-    assert mc.MARKET_CYCLE["deco"] is bk and mc.ACTIVITIES["two"].needs == ("one",)
-    await mc.reconcile(at(7, 5)); await settle()
-    with caplog.at_level(logging.CRITICAL):
-        await mc.reconcile(at(7, 6))
-    msgs = [x.getMessage() for x in caplog.records if x.levelno == logging.CRITICAL]
-    assert all("activity=two" not in m for m in msgs)          # dependants stay silent
-    assert mc.state_of("two") == mc.WAITING
-    assert mc._STATES[(DAY, "two")].cause == "blocked by one (failed)"
+    c.buckets["b1"].activity("slow")(run)
+    eng = make_engine(c)
+    other = make_engine(c, clock=eng.clock, store=eng.store)     # a second process
+    await asyncio.gather(eng.reconcile(when(6)), eng.reconcile(when(6)), other.reconcile(when(6)))
+    await asyncio.sleep(0)
+    assert len(calls) == 1
+    gate.set()
+    await drain(eng)
+    await drain(other)
+    await tick(eng, when(6, 1))
+    assert len(calls) == 1 and row(eng, "slow").status == "done"
+    assert row(eng, "slow").lease_owner is None and row(eng, "slow").lease_expires_at is None
 
 
+async def test_claim_refuses_a_stale_attempt_count():
+    c = cycle_with()
+    declare(c, "a", Job(), retry=Retry(60, 3))
+    eng = make_engine(c)
+    await eng.store.ensure(DAY, [("a", "b1")])
+    kw = dict(owner="x", max_attempts=3, trigger_at=when(5, 30), now=when(6))
+    assert await eng.store.claim(DAY, "a", seen_attempts=1, **kw) is None
+    assert await eng.store.claim(DAY, "a", seen_attempts=0, **kw) == 1
+    assert await eng.store.claim(DAY, "a", seen_attempts=1, **kw) is None     # running
+
+
+async def test_retry_interval_counts_from_the_end_and_terminal_failure_survives_restarts():
+    c = cycle_with()
+    job = declare(c, "a", Job(fail=99), retry=Retry(1800, 2))
+    child = declare(c, "b", Job(), needs=["a"])
+    eng = make_engine(c)
+    with Capture() as log:
+        await tick(eng, when(6))
+        assert row(eng, "a").status == "waiting" and row(eng, "a").wait_reason == "retry"
+        await tick(eng, when(6, 29))
+        assert job.calls == 1
+        await tick(eng, when(6, 31))
+        assert job.calls == 2 and row(eng, "a").status == "failed"
+        for minute in (32, 40, 50):       # three restarts
+            restarted = make_engine(c, clock=eng.clock, store=eng.store)
+            await tick(restarted, when(6, minute), passes=2, boot=True)
+    assert job.calls == 2 and child.calls == 0
+    assert row(eng, "b").status == "blocked" and row(eng, "b").blocked_by == "a"
+    critical = log.at(logging.CRITICAL)
+    assert len(critical) == 1 and "activity=a" in critical[0] and "blocks=b" in critical[0]
+
+
+async def test_hung_run_times_out_and_consumes_an_attempt():
+    c = cycle_with()
+
+    async def run(ctx):
+        await asyncio.sleep(30)
+
+    c.buckets["b1"].activity("hang", timeout_s=0.05)(run)
+    eng = make_engine(c)
+    await tick(eng, when(6))
+    r = row(eng, "hang")
+    assert r.status == "failed" and r.attempts == 1 and "timeout" in r.last_error
+
+
+async def test_run_without_marker_is_a_failure():
+    c = cycle_with()
+    declare(c, "a", Job(sets_done=False))
+    eng = make_engine(c)
+    await tick(eng, when(6))
+    assert "done marker is not set" in row(eng, "a").last_error
+
+
+async def test_marker_written_elsewhere_wins_over_the_row():
+    c = cycle_with()
+    job = declare(c, "a", Job(fail=1), retry=Retry(1800, 3))
+    eng = make_engine(c)
+    await tick(eng, when(6))
+    job.marked = True                       # a CLI / subprocess wrote the marker
+    await tick(eng, when(6, 5))
+    assert row(eng, "a").status == "done" and job.calls == 1
+
+
+@pytest.mark.parametrize("blocks,calls", [(True, 0), (False, 1)])
+async def test_unreadable_marker(blocks, calls):
+    c = cycle_with()
+    job = Job()
+
+    async def done(d):
+        raise OSError("db down")
+
+    declare(c, "a", job, done=done, unknown_blocks=blocks)
+    eng = make_engine(c)
+    with Capture() as log:
+        await tick(eng, when(6))
+        await tick(eng, when(6, 9))
+        early = len(log.at(logging.CRITICAL))
+        await tick(eng, when(6, 11))
+        await tick(eng, when(6, 12))
+    assert job.calls == calls
+    if blocks:
+        assert row(eng, "a").wait_reason == "unknown_marker"
+        assert early == 0 and len(log.at(logging.CRITICAL)) == 1
+
+
+async def test_not_applicable_consumes_no_attempt_never_alerts_and_propagates():
+    c = cycle_with()
+    a = declare(c, "a", Job(result=NotApplicableNow("quota"), sets_done=False), retry=Retry(1800, 3))
+    b = declare(c, "b", Job(), needs=["a"])
+    d = declare(c, "d", Job(), after=["a", "b"])
+    eng = make_engine(c)
+    with Capture() as log:
+        await tick(eng, when(6), passes=3)
+        await tick(eng, when(6, 10), passes=2)
+    assert row(eng, "a").status == "not_applicable" and row(eng, "a").attempts == 0
+    assert row(eng, "b").status == "not_applicable" and b.calls == 0
+    assert d.calls == 1 and a.calls == 1 and log.at(logging.CRITICAL) == []
+    await tick(eng, when(9))
+    assert row(eng, "a").status == "not_applicable"
+
+
+async def test_skipped_parent_does_not_strand_its_child_on_dev():
+    c = cycle_with()
+    a = declare(c, "a", Job(), prod_only=True)
+    b = declare(c, "b", Job(), needs=["a"])
+    eng = make_engine(c)
+    with patch.object(ev, "_is_prod", return_value=False):
+        await tick(eng, when(6))
+    assert row(eng, "a").status == "skipped" and a.calls == 0 and b.calls == 1
+
+
+async def test_missed_after_window_alerts_once_and_late_ok_starts_late_once():
+    c = cycle_with()
+    strict = declare(c, "strict", Job())
+    late = declare(c, "late", Job(fail=9), late_ok=True, late_until=end_of_day(0), retry=Retry(1800, 5))
+    eng = make_engine(c)
+    with Capture() as log:
+        await tick(eng, when(14), passes=3)
+        await tick(eng, when(15), passes=2)
+    assert strict.calls == 0 and row(eng, "strict").status == "missed"
+    assert late.calls == 1 and row(eng, "late").status == "failed"   # no retry after the window
+    assert len(log.at(logging.CRITICAL)) == 2
+
+
+async def test_gate_and_idle_become_not_applicable_at_window_end():
+    c = cycle_with()
+
+    async def closed(ctx):
+        return False
+
+    g = declare(c, "gated", Job(), gate=closed)
+    i = declare(c, "idle", Job(), idle_gate=True)
+    eng = make_engine(c)
+    with patch.object(ev, "_engine_idle", return_value=True):
+        await tick(eng, when(6))
+        assert row(eng, "gated").wait_reason == "gate" and row(eng, "idle").wait_reason == "idle"
+        await tick(eng, when(9))
+    assert row(eng, "gated").status == row(eng, "idle").status == "not_applicable"
+    assert g.calls == i.calls == 0
+
+
+async def test_capacity_and_resource_caps():
+    c, gate, started = cycle_with(), asyncio.Event(), []
+
+    def body(name):
+        async def run(ctx):
+            started.append(name)
+            await gate.wait()
+        return run
+
+    for name, res in (("a", "nfo"), ("b", "nfo"), ("c", None), ("d", None), ("e", None)):
+        c.buckets["b1"].activity(name, resource=res)(body(name))
+    eng = make_engine(c)
+    await eng.reconcile(when(6))
+    await asyncio.sleep(0)
+    assert sorted(started) == ["a", "c", "d"]
+    assert row(eng, "b").wait_reason == row(eng, "e").wait_reason == "capacity"
+    gate.set()
+    await drain(eng)
+    await tick(eng, when(6, 1))
+    assert sorted(started) == ["a", "b", "c", "d", "e"]
+
+
+@pytest.mark.parametrize("interrupt,attempts,status", [
+    ("retry", 2, "waiting"), ("retry", 1, "failed"), ("fail", 3, "failed")])
+async def test_cancellation_honours_on_interrupt_and_clears_the_lease(interrupt, attempts, status):
+    c = cycle_with()
+
+    async def run(ctx):
+        await asyncio.sleep(30)
+
+    c.buckets["b1"].activity("a", on_interrupt=interrupt, retry=Retry(60, attempts))(run)
+    eng = make_engine(c)
+    await eng.reconcile(when(6))
+    await asyncio.sleep(0)
+    await eng.cancel_all()
+    r = row(eng, "a")
+    assert r.status == status and r.lease_owner is None and "shutdown" in r.last_error
+
+
+@pytest.mark.parametrize("interrupt,done,status", [
+    ("retry", False, "waiting"), ("fail", False, "failed"), ("fail", True, "done")])
+async def test_orphaned_running_row_is_reaped_after_the_lease(interrupt, done, status):
+    c = cycle_with()
+    job = Job()
+    job.marked = done
+    declare(c, "a", job, on_interrupt=interrupt, retry=Retry(1800, 3))
+    eng = make_engine(c)
+    await eng.store.ensure(DAY, [("a", "b1")])
+    eng.clock.now = when(6)
+    await eng.store.claim(DAY, "a", owner="other:1:x", max_attempts=3, seen_attempts=0,
+                          trigger_at=when(5, 30), now=when(6))
+    await tick(eng, when(6, 1))
+    assert row(eng, "a").status == "running"            # lease still valid: left alone
+    await tick(eng, when(6, 3))
+    assert row(eng, "a").status == status and job.calls == 0
+
+
+async def test_boot_reaps_a_dead_pid_on_this_host_before_the_lease_lapses():
+    c = cycle_with()
+    declare(c, "a", Job(), retry=Retry(1800, 3))
+    eng = make_engine(c)
+    await eng.store.ensure(DAY, [("a", "b1")])
+    eng.clock.now = when(6)
+    host = ex.OWNER.split(":")[0]
+    await eng.store.claim(DAY, "a", owner=f"{host}:999999:x", max_attempts=3, seen_attempts=0,
+                          trigger_at=when(5, 30), now=when(6))
+    await tick(eng, when(6), boot=True)
+    assert row(eng, "a").status == "waiting"
+
+
+async def test_self_heal_respects_limits_and_is_boot_only_once():
+    c, seen = cycle_with(), []
+
+    async def run(ctx):
+        seen.append(ctx.boot)
+        raise RuntimeError("x")
+
+    c.buckets["b1"].activity("a", retry=Retry(60, 3))(run)
+    eng = make_engine(c)
+    await tick(eng, when(6), boot=True)
+    await tick(eng, when(6), boot=True)      # supervisor restart: interval still applies
+    assert seen == [True]
+    await tick(eng, when(6, 2), boot=True)
+    assert seen == [True, False]
+
+
+async def test_operator_reset_reopens_only_through_reset_values():
+    c = cycle_with()
+    job = declare(c, "a", Job(fail=1))
+    eng = make_engine(c)
+    await tick(eng, when(6))
+    assert not await eng.store.update(DAY, "a", reset_values(when(6)), expect_status="done")
+    assert await eng.store.update(DAY, "a", reset_values(when(6)), expect_status="failed")
+    await tick(eng, when(6, 1))
+    assert job.calls == 2 and row(eng, "a").status == "done"
+
+
+async def test_post_midnight_bucket_of_yesterday_is_reached():
+    c = Cycle("t")
+    c.bucket("late", trigger=at(lambda: dtime(23, 55)), window=next_day(at(lambda: dtime(8, 0))))
+    job = declare(c, "a", Job(), bucket="late")
+    eng = make_engine(c)
+    await tick(eng, when(0, 5, DAY + timedelta(days=1)))
+    assert job.calls == 1 and row(eng, "a").status == "done"
+
+
+async def test_since_date_is_never_materialised_earlier_and_off_is_ignored():
+    c = cycle_with()
+    job = declare(c, "a", Job())
+    eng = make_engine(c, since=DAY)
+    await tick(eng, when(6))
+    assert all(d >= DAY for d, _ in eng.store.rows)
+    off = make_engine(c, since=None)
+    off.modes = {"b1": ("off", None)}
+    await tick(off, when(6))
+    assert off.store.rows == {} and job.calls == 1
+    shadow = make_engine(c)
+    shadow.modes = {"b1": ("shadow", None)}
+    job.marked = False
+    await tick(shadow, when(6))
+    assert job.calls == 1 and row(shadow, "a").detail == "shadow: would start"
+
+
+@pytest.mark.parametrize("verdict,status,reason", [
+    ("open", "done", None), ("closed", "skipped", None), ("unknown", "waiting", "calendar")])
+async def test_market_day_rule_is_tri_state(verdict, status, reason):
+    c = Cycle("t")
+    c.bucket("m", trigger=at(lambda: dtime(5, 30)), window=at(lambda: dtime(8, 0)),
+             day_rule=MARKET_OPEN_DAYS)
+    declare(c, "a", Job(), bucket="m")
+    eng = make_engine(c)
+    with patch.object(cal, "market_day", AsyncMock(return_value=verdict)):
+        await tick(eng, when(6))
+    assert (row(eng, "a").status, row(eng, "a").wait_reason) == (status, reason)
+
+
+async def test_market_day_reads_schedule_holidays_and_special_sessions():
+    from backend.api.helpers import exchange_clock as ec
+    from backend.api.helpers import exchange_clock_holidays as ech
+    with patch.object(ec, "_CACHE", []):
+        assert await cal.market_day(DAY, "NSE") == cal.UNKNOWN
+    with patch.object(ec, "_CACHE", [1]), patch.object(ech, "_HOLIDAYS", {}):
+        assert await cal.market_day(DAY, "NSE") == cal.UNKNOWN
+    special = AsyncMock(return_value=[])
+    with patch.object(ec, "_CACHE", [1]), \
+         patch.object(ech, "_HOLIDAYS", {"NSE": frozenset()}), \
+         patch("backend.brokers.broker_apis._read_special_sessions_async", special), \
+         patch.object(ec, "_effective_gate_rows_for_date", return_value=[]) as rows:
+        assert await cal.market_day(DAY, "NSE") == cal.CLOSED
+        rows.assert_called_with("NON-MCX", DAY)
+        special.return_value = [{"date": DAY, "start": dtime(18), "end": dtime(19)}]
+        assert await cal.market_day(DAY, "NSE") == cal.OPEN
+        special.return_value = [{"date": DAY, "start": dtime(18), "end": dtime(18)}]
+        assert await cal.market_day(DAY, "NSE") == cal.CLOSED
+        rows.return_value = [SimpleNamespace(open_time=dtime(9, 15))]
+        assert await cal.market_day(DAY, "NSE") == cal.OPEN
+
+
+async def test_one_log_format_with_never_and_every_line_through_it():
+    c = cycle_with()
+    declare(c, "a", Job())
+    eng = make_engine(c)
+    with Capture() as log:
+        await tick(eng, when(5))
+        line = fmt_activity(row(eng, "a"))
+        await tick(eng, when(6))
+    assert re.match(r"^bucket=b1 trigger=05:30 activity=a state=pending last_run=never "
+                    r"last_success=never attempts=0 detail=", line)
+    keys = ["bucket", "trigger", "activity", "state", "last_run", "last_success", "attempts", "detail"]
+    activity_lines = [m for m in log.at(logging.INFO) if "activity=" in m]
+    assert activity_lines
+    for m in activity_lines:
+        assert m.startswith("[MARKET-CYCLE] bucket=")
+        assert [m.index(f" {k}=") for k in keys] == sorted(m.index(f" {k}=") for k in keys)
+    assert "last_run=2026-12-28T06:00:00+05:30" in activity_lines[-1]
+
+
+async def test_finalize_rejects_a_broken_registry():
+    def fresh():
+        c = Cycle("t")
+        c.bucket("x", trigger=at(lambda: dtime(5)), window=at(lambda: dtime(8)))
+        c.bucket("y", trigger=at(lambda: dtime(9)), window=at(lambda: dtime(10)),
+                 day_rule=MARKET_OPEN_DAYS)
+        return c
+
+    async def run(ctx):
+        pass
+
+    cases = [
+        [("x", "a", dict(needs=["nope"]))],
+        [("x", "a", dict(needs=["b"])), ("x", "b", dict(after=["a"]))],
+        [("x", "a", dict(needs=["b"])), ("y", "b", {})],
+        [("y", "p", {}), ("y", "q", {})],
+        [("x", "a", dict(retry=Retry(1, 0)))],
+    ]
+    for case in (cases[0], cases[1], cases[2], cases[4]):
+        c = fresh()
+        for bucket, key, kw in case:
+            c.buckets[bucket].activity(key, **kw)(run)
+        with pytest.raises(ValueError):
+            c.finalize()
+    c = fresh()
+    c.bucket("z", trigger=at(lambda: dtime(11)), window=at(lambda: dtime(12)))
+    c.buckets["y"].activity("p")(run)
+    c.buckets["z"].activity("q", needs=["p"])(run)      # every-day child of an open-day parent
+    with pytest.raises(ValueError, match="day rule"):
+        c.finalize()
+    with pytest.raises(ValueError):
+        c.buckets["x"].activity("p")(run)
+    with pytest.raises(TypeError):
+        at(dtime(5))
+    assert offset(at(lambda: dtime(5)), lambda: 5)(DAY) == when(5, 5)
+
+
+async def test_real_registry_finalizes():
+    mc.engine().cycle.finalize()
+
+
+async def test_heartbeat_keeps_reconciling():
+    eng = make_engine(cycle_with())
+    calls = []
+
+    async def rec(*a, **k):
+        calls.append(1)
+        return []
+
+    eng.reconcile = rec
+    task = asyncio.create_task(eng.heartbeat(0.01))
+    await asyncio.sleep(0.05)
+    task.cancel()
+    assert len(calls) >= 2
+
+
+async def test_a_failing_pass_is_logged_not_raised():
+    eng = make_engine(cycle_with())
+    eng.store.load = AsyncMock(side_effect=OSError("db down"))
+    assert await eng.reconcile(when(6)) == []

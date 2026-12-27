@@ -859,7 +859,7 @@ _OWNED_OUTSIDE_SEEDS_PREFIXES = (
     # is to let a freshly restarted process serve a recent rate table
     # without a live fetch; pruning it on every restart would defeat
     # that.
-    "fx_rates.",
+    "fx_rates.", "market_cycle.",   # market cycle mode / since rows (operator-written)
 )
 
 

@@ -6,6 +6,9 @@ One pass = NSE open-time load, holiday fetch + upsert for every `holiday_exchang
 market-status prime and the best-effort token refresh. The done marker is written
 only when every exchange refreshed; the framework retries a failed pass (re-fetching
 every exchange, idempotent upsert) every 30 min until `SESSION_RESET`.
+
+Owns the day only when `market_cycle.day_start_mode` is `on`; otherwise the legacy
+`data_refresh._task_holiday_refresh` does (it is deleted after three clean prod cycles).
 """
 import asyncio
 from datetime import date
@@ -14,31 +17,10 @@ from backend.shared.env_flags import conn_service_enabled
 from backend.api.helpers import exchange_clock
 from backend.api.background_tasks.market_status import _resolve_market_status_today
 from backend.api.background_tasks._common import logger
+from backend.api.background_tasks.data_refresh import _hr_marker_date, _hr_mark_done  # noqa: F401
 from backend.shared.helpers.utils import config as _cfg
 
 _MARKER_KEY = "task_markers.holiday_refresh_date"
-
-
-async def _hr_marker_date() -> "date | None":
-    """DB-backed 'did today's holiday refresh already complete' marker (the
-    `calendar_refresh` done source; survives the restart that triggers self-heal)."""
-    from backend.shared.helpers.settings import get_string
-    raw = get_string(_MARKER_KEY, "")
-    if not raw:
-        return None
-    try:
-        return date.fromisoformat(raw)
-    except Exception:
-        return None
-
-
-async def _hr_mark_done(d: date) -> None:
-    from backend.shared.helpers.settings import set_string
-    await set_string(
-        _MARKER_KEY, d.isoformat(), category="task_markers",
-        description="Last IST date the daily holiday-calendar refresh completed "
-                    "(done marker of the calendar_refresh market-cycle activity).",
-    )
 
 
 def _exchanges_to_refresh() -> list[str]:
@@ -233,9 +215,6 @@ async def _refresh_tokens() -> None:
 
 async def calendar_refresh_pass(day: date) -> dict:
     """The whole `calendar_refresh` body; returns the per-exchange outcomes."""
-    # P&L sync still starts from this wake-up until sprint S2 moves it to close_reset.
-    from backend.api.background_tasks.pnl_sync import _spawn_daily_pnl_sync
-    _spawn_daily_pnl_sync()
     outcomes: dict = {}
     try:
         await exchange_clock.load_today_open_time()

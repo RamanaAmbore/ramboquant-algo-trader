@@ -17,6 +17,7 @@ from backend.api.background_tasks.pnl_sync import (
 from backend.api.background_tasks.market_status import _resolve_market_status_today
 from backend.api.background_tasks._common import _run, logger
 from backend.api.background_tasks.market_content import _spawn_daily_content_refresh, _startup_spawn_window_open
+from backend.api.algo.market_cycle_mode import cycle_owns
 
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
@@ -426,12 +427,11 @@ async def _task_holiday_refresh() -> None:
         (below, before the main loop starts) and the loop's own normal
         05:30 wake-up, so the same marker check protects both.
         """
-        # Shared-clock spawn (2026-09 scheduling redesign) — fire the market/news
-        # daily content refresh from this SAME wake-up, as its own independent
-        # fire-and-forget task. Deliberately BEFORE `_do_all()` (retry-until-08:00
+        # Shared-clock spawn: market/news content refresh, fire-and-forget. Deliberately BEFORE `_do_all()` (retry-until-08:00
         # loop that can take hours) so a slow holiday-calendar retry never delays
         # spawning market/news, and vice versa — only the wake-up moment is shared.
-        if _startup_spawn_window_open(now_ist):  # catch-up after 08:00: no Gemini
+        owned = await cycle_owns("day_start")   # market cycle does content + calendar
+        if not owned and _startup_spawn_window_open(now_ist):  # catch-up after 08:00: no Gemini
             _spawn_daily_content_refresh()
 
         # Same shared-clock piggyback (2026-12-01, operator instruction —
@@ -439,6 +439,7 @@ async def _task_holiday_refresh() -> None:
         # daily Kite/Dhan P&L+tradebook+ledger incremental sync. Also a
         # fully independent fire-and-forget task, for the identical reason.
         _spawn_daily_pnl_sync()
+        if owned: return  # noqa: E701
 
         outcomes: dict = {}
         try:

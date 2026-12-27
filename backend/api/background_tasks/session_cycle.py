@@ -8,6 +8,7 @@ from datetime import date, datetime, timedelta, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.brokers.client import is_cutover_on
+from backend.api.algo.market_cycle_mode import cycle_owns
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day
 from backend.shared.helpers.utils import config
 from backend.api.background_tasks.broker_fetch import _fetch_settlement_closes
@@ -1875,6 +1876,8 @@ async def _ds_tick_market_status_report(now: datetime, today: date, done_ref: li
     its own, unlike `_send_telegram`).
     """
     if now.time() < _mt.market_status_report_start() or now.time() >= _market_status_window_end():
+        return
+    if await cycle_owns("day_start"):
         return
     if done_ref[0] == today:
         return
