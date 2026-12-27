@@ -18,7 +18,7 @@ Two tasks are started on Litestar startup:
                          row exists, regardless of age — never blocks a
                          visitor on a live Gemini call). The daily proactive
                          refresh itself no longer runs on its own clock —
-                         see spawned from the
+                         see the market cycle stage `0530-all-start`, at the
                          same 05:30 IST wake-up as _task_holiday_refresh.
 
 All tasks are cancelled cleanly on Litestar shutdown.

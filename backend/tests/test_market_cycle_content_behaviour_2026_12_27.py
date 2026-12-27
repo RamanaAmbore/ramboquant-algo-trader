@@ -1,6 +1,6 @@
 """Behaviour carried over from the retired content loop and status tick, asserted on
-the activities: give-up digest, quota, retries, outlook ordering, send failures, the
-Claude gate. Only the calls below the activity bodies are mocked."""
+the tasks: give-up digest, quota, retries, outlook ordering, send failures, the
+Claude gate. Only the calls below the task bodies are mocked."""
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -88,7 +88,7 @@ class Env:
             p.start()
         full = market_cycle.engine().cycle
         only = Cycle("c")
-        only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+        only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
         for k in CONTENT:
             only.tasks[k] = full.tasks[k]
         self.eng = make_engine(only)
@@ -184,7 +184,7 @@ class Report:
 
         full = market_cycle.engine().cycle
         only = Cycle("s")
-        only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+        only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
         only.tasks["market_status_report"] = full.tasks["market_status_report"]
         eng = make_engine(only, clock=Clock(when(6)))
         with patch.object(cal, "refresh_schedule", AsyncMock()), \

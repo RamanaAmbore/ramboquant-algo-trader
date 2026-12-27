@@ -1,4 +1,4 @@
-"""Tasks of stage "0530-start" (every day, at the daily holiday-refresh time):
+"""Tasks of stage "0530-all-start" (every day, at the daily holiday-refresh time):
 `calendar_refresh`, the daily market content tasks and `market_status_report`.
 
 All bodies are the existing functions of `background_tasks.market_content` /

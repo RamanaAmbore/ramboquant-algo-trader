@@ -1,5 +1,5 @@
 """Daily holiday-calendar refresh: the body of the `calendar_refresh` market-cycle
-task (stage `0530-start`, `market_cycle_start.py`).
+task (stage `0530-all-start`, `market_cycle_start.py`).
 
 One pass = NSE open-time load, holiday fetch + upsert for every `holiday_exchange`
 (plus the MCX evening-closed sessions / DST close-time sync), special-sessions warm,

@@ -59,12 +59,6 @@ class MemoryStore:
             setattr(r, k, v)
         return True
 
-    async def prune(self, before):
-        old = [k for k in self.rows if k[0] < before]
-        for k in old:
-            del self.rows[k]
-        return len(old)
-
 
 def kind(base=STRICT, attempts=1, **changes):
     """A declared kind with test numbers: by default one attempt, in its window only."""

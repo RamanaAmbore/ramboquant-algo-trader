@@ -20,7 +20,7 @@ def _iso(v: "datetime | None") -> str:
 def fmt_task(row: Any, detail: "str | None" = None) -> str:
     trig = row.trigger_at.astimezone(INDIAN_TIMEZONE).strftime("%H:%M") if row.trigger_at else "unresolved"
     text = detail if detail is not None else _detail(row)
-    return (f"stage={row.stage} trigger={trig} task={row.task} state={row.status} "
+    return (f"stage={row.stage} at={trig} task={row.task} state={row.status} "
             f"last_run={_iso(row.last_started_at)} last_success={_iso(row.last_success_at)} "
             f"attempts={row.attempts} detail={text}")
 
@@ -60,6 +60,6 @@ def alert(row: Any, *, detail: str, blocks: list, max_attempts: int) -> None:
             "action_required": True,
             "detail": detail, "cause": detail,
             **_extra(row, max_attempts=max_attempts, blocks=blocks,
-                     stage_time=msg.split("trigger=")[1].split(" ")[0]),
+                     stage_time=msg.split(" at=")[1].split(" ")[0]),
         },
     )

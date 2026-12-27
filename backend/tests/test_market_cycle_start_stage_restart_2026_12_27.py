@@ -1,4 +1,4 @@
-"""Restart of the 0530-start content activities through the market cycle (#48 rules as
+"""Restart of the 0530-all-start content tasks through the market cycle (#48 rules as
 amended by section I: run what never started; a terminal failure stays)."""
 from datetime import date
 from unittest.mock import AsyncMock, patch
@@ -78,11 +78,11 @@ class Env:
             p.start()
         full = cyc.engine().cycle
         only = type(full)("content")          # calendar / status report are covered elsewhere
-        b = only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+        b = only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
         for k, a in full.tasks.items():
             if k.startswith("content_") or k == "news_purge":
                 only.tasks[k] = a
-        assert b.key == "0530-start"
+        assert b.key == "0530-all-start"
         self.eng = make_engine(only)
         return self
 

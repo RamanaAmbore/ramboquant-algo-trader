@@ -5,7 +5,7 @@ the report (POST /api/admin/market/publish). The Gemini chain is only HELD BACK
 until `market.claude_wait_until_ist` (default 06:45, clamped before the 08:00 IST
 session reset); it then runs unchanged as the backup. Nothing here calls a broker or
 Gemini: `claude_gate_active()` is the gate of the market cycle's `content_market`
-activity, re-checked on every 30 s pass.
+task, re-checked on every 30 s pass.
 """
 from __future__ import annotations
 

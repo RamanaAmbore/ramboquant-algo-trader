@@ -402,9 +402,11 @@ Overrides A to J where they differ.
 
 ## L. Simplified model (2026-12-27, admin decisions, #132)
 
+Log and alert line: `stage= at=HH:MM task= state= last_run= last_success= attempts= detail=`.
+
 Overrides A to K.
 
-**Words.** cycle > stage > task. Stage names are fixed labels, `<usual time>-<start|open|close>`: `0530-start` (was day_start), `0800-open` (close_reset and session_open merged; order comes from task needs), `1530-close` (equity_close), `2330-close` (mcx_close), `0200-maintenance`. The run time comes from the stage's `at` and the calendar (MCX may run 23:55); never parse a name. Only `0530-start` is declared today.
+**Words.** cycle > stage > task. Stage names are fixed labels, `<usual time>-<market>-<event>`: `0530-all-start` (was day_start), `0800-all-open` (close_reset and session_open merged; order comes from task needs), `1530-nse-close` (equity_close), `2330-mcx-close` (mcx_close), `0200-all-maint`. Stage order is the cycle's declaration order, never the name; log lines carry the run time as `at=HH:MM`. The run time comes from the stage's `at` and the calendar (MCX may run 23:55); never parse a name. Only `0530-all-start` is declared today.
 
 **Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and kinds), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
 
@@ -417,7 +419,7 @@ Overrides A to K.
 | STRICT | 3, 5 min, 300 s | never | no | given back, inside the window only | ignored |
 | SYNC | 1, 5 min, 300 s | until the end of cycle_date | no | given back | ignored |
 
-`0530-start`: calendar_refresh and the four content tasks are FILL, market_status_report is SEND, news_purge is SYNC. SYNC has one attempt because news_purge, its only user, had one; the P&L sprint sets the number it needs.
+`0530-all-start`: calendar_refresh and the four content tasks are FILL, market_status_report is SEND, news_purge is SYNC. SYNC has one attempt because news_purge, its only user, had one; the P&L sprint sets the number it needs.
 
 **No leases.** One uvicorn worker per environment (`webhook/ramboq_api.service`, `ramboq_dev_api.service`: `--workers 1`, `KillMode=control-group` live, restart stops before it starts); `ramboq_conn` never runs the cycle; dev and prod have separate tables. So the start pass treats every `running` row as interrupted, and a later pass does so only for a row whose task here ended without recording its result. The claim stays conditional on status and attempts. Running a second process over the same database (for example a local `run_api.sh` against a server DB) is not supported.
 

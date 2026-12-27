@@ -1,5 +1,6 @@
 """Ratchet: scheduled work belongs to the market cycle. A new self-scheduled timer (a
-loop that sleeps, or `call_later` / `call_at`) under backend/api fails here. The list
+loop that sleeps or waits with a timeout, or `call_later` /
+`call_at`) under backend/api fails here. The list
 only shrinks: a stale entry fails too, so remove it with the loop it named."""
 import ast
 from pathlib import Path
@@ -31,6 +32,7 @@ ALLOWED: set = {
     "background_tasks/ops_tasks.py::_task_visitor_log_daily",
     "background_tasks/order_tasks.py::_task_agent_close_auto_release",
     "background_tasks/order_tasks.py::_task_open_order_watchdog",
+    "background_tasks/perf_refresh.py::_task_performance",
     "background_tasks/perf_snapshot.py::_task_perf_snapshot",
     "background_tasks/perf_snapshot.py::_task_purge_perf_snapshots",
     "background_tasks/pnl_sync_guard.py::wait_for_session_roll",
@@ -48,15 +50,24 @@ ALLOWED: set = {
     "background_tasks/trade_fill_poll.py::_task_trade_fill_poll",
     "background_tasks/warm_tasks.py::_task_sparkline_warm",
     "middleware/perf_stats.py::periodic_flush_loop",
+    "persistence/cache_worker.py::_run_loop",
     "persistence/cache_worker.py::run",
+    "persistence/db_worker.py::_run_loop",
     "persistence/db_worker.py::run",
     "persistence/event_queue.py::_flush_loop",
+    "routes/quote.py::_event_gen",
 }
 
 
 def _name(call: ast.Call) -> str:
     f = call.func
     return f.attr if isinstance(f, ast.Attribute) else getattr(f, "id", "")
+
+
+def _timed_wait(call: ast.Call) -> bool:
+    """`wait_for(<event>.wait(), timeout=...)`: a sleep that can be woken."""
+    return (_name(call) == "wait_for" and bool(call.args) and isinstance(call.args[0], ast.Call)
+            and _name(call.args[0]) in ("wait", "get"))
 
 
 def timers_in(source: str, path: str) -> set:
@@ -70,7 +81,7 @@ def timers_in(source: str, path: str) -> set:
             looping = True
         elif isinstance(node, ast.Call):
             name = _name(node)
-            if name in ("call_later", "call_at") or (looping and "sleep" in name):
+            if name in ("call_later", "call_at") or (looping and ("sleep" in name or _timed_wait(node))):
                 found.add(f"{path}::{owner}")
         for child in ast.iter_child_nodes(node):
             visit(child, owner, looping)
@@ -91,5 +102,6 @@ def test_the_scan_sees_each_timer_shape():
     src = ("async def a():\n    while True:\n        await asyncio.sleep(1)\n"
            "async def b():\n    while go():\n        await gate_sleep(1)\n"
            "def c(loop):\n    loop.call_later(1, c)\n"
-           "async def d():\n    await asyncio.sleep(1)\n")
-    assert timers_in(src, "f.py") == {"f.py::a", "f.py::b", "f.py::c"}
+           "async def d():\n    await asyncio.sleep(1)\n"
+           "async def e(ev):\n    while True:\n        await asyncio.wait_for(ev.wait(), timeout=1)\n")
+    assert timers_in(src, "f.py") == {"f.py::a", "f.py::b", "f.py::c", "f.py::e"}

@@ -122,8 +122,3 @@ class DbStore:
         if expect_status is not None:
             where.append(M.status == expect_status)
         return bool(await self._write(update(M).where(*where).values(**values)))
-
-    async def prune(self, before: date) -> int:
-        from sqlalchemy import delete
-        from backend.api.models_market_cycle import MarketCycleRun as M
-        return await self._write(delete(M).where(M.cycle_date < before))

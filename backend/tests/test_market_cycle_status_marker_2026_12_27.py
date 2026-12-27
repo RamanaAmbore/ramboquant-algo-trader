@@ -19,7 +19,7 @@ async def _run(mark, *, active=True, restarts=False, stored=lambda _k: None):
     send = AsyncMock()
     full = market_cycle.engine().cycle
     only = Cycle("s")
-    only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+    only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
     only.tasks["market_status_report"] = full.tasks["market_status_report"]
     eng = make_engine(only, clock=Clock(when(6)))
     with patch.object(cal, "refresh_schedule", AsyncMock()), \

@@ -1,4 +1,4 @@
-"""Legacy 0530-start behaviour that must survive the cut-over to the market cycle.
+"""Legacy 0530-all-start behaviour that must survive the cut-over to the market cycle.
 Written and first run against the legacy schedulers (commit before the cut-over); only
 the `drive_*` adapters changed when the market cycle took over."""
 import asyncio
@@ -86,7 +86,7 @@ def _engine_of(keys, clock=None, store=None):
     """The real registry cut down to `keys`, over a memory store."""
     full = market_cycle.engine().cycle
     only = Cycle("cut")
-    only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+    only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
     for k in keys:
         only.tasks[k] = replace(full.tasks[k], needs=(), after=())
     return make_engine(only, clock=clock, store=store)

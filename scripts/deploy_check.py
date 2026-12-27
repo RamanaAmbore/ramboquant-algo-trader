@@ -311,14 +311,17 @@ def check_restarted(r, env):
     return []
 
 
+NOT_REPORTED = "not reported"
+
+
 def heartbeat_age(env, r):
-    """Seconds since the market cycle's last pass, from the public /health; None when
-    it is not reported (no pass yet, or an answer without it)."""
+    """Seconds since the market cycle's last pass, from the public /health. None: the
+    cycle reports no pass yet. NOT_REPORTED: an answer without the field."""
     try:
         age = json.loads(r.body(ENV[env]["base"] + "/health"))["market_cycle_heartbeat_age_s"]
         return None if age is None else float(age)
     except (ValueError, KeyError, TypeError):
-        return None
+        return NOT_REPORTED
 
 
 def verify_once(env, sha, r):
@@ -339,7 +342,9 @@ def verify_once(env, sha, r):
         if code != 200:
             probs.append(f"{path} -> {code}")
     age = heartbeat_age(env, r)
-    if age is not None and age > HEARTBEAT_STALE_S:
+    if age is None:
+        probs.append("market cycle reports no reconcile pass yet")
+    elif age != NOT_REPORTED and age > HEARTBEAT_STALE_S:
         probs.append(f"market cycle heartbeat is {age:.0f}s old (limit {HEARTBEAT_STALE_S}s)")
     _, jr = r.ssh(f"journalctl -u {e['api']} --since '6 minutes ago' --no-pager 2>/dev/null", 60)
     bad = _journal_bad(jr)
@@ -366,7 +371,7 @@ def verify(env, sha, r, interval=20, out=print, settle=5):
             if not probs:
                 age = heartbeat_age(env, r)
                 out(f"verify {env} {sha}: PASS (market cycle heartbeat "
-                    f"{'not reported' if age is None else f'{age:.0f}s ago'})")
+                    f"{age if age in (None, NOT_REPORTED) else f'{age:.0f}s ago'})")
                 return 0
             break
         if r.dry_run:

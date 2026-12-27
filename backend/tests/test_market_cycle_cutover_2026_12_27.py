@@ -13,7 +13,7 @@ from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as ds
 from backend.api.algo import market_cycle as ev
 from backend.api.algo.market_cycle_store import DbStore
-from backend.api.background_tasks import market_content, session_cycle
+from backend.api.background_tasks import market_content
 from backend.tests.market_cycle_helpers import DAY, Clock, MemoryStore, drain, make_engine, when
 
 pytestmark = pytest.mark.asyncio
@@ -89,7 +89,7 @@ async def test_route_reads_rows_and_resets_only_hard_terminal():
     from backend.api.routes import market_cycle as route
     cycle = mc.engine().cycle
     eng = mc.Engine(cycle, MemoryStore(Clock()))
-    await eng.store.ensure(DAY, [("content_market", "0530-start")])
+    await eng.store.ensure(DAY, [("content_market", "0530-all-start")])
     audit = MagicMock()
     ctl = route.MarketCycleController
     assert admin_guard in ctl.guards
@@ -99,9 +99,9 @@ async def test_route_reads_rows_and_resets_only_hard_terminal():
         body = await ctl.read.fn(None, cycle_date=DAY, days=1)
         act = body["days"][0]["stages"][0]["tasks"][0]
         assert act["key"] == "content_market"
-        for activity, code in (("nope", 404), ("content_market", 409)):
+        for task, code in (("nope", 404), ("content_market", 409)):
             with pytest.raises(HTTPException) as e:
-                await ctl.reset.fn(None, request=MagicMock(), cycle_date=DAY, task=activity)
+                await ctl.reset.fn(None, request=MagicMock(), cycle_date=DAY, task=task)
             assert e.value.status_code == code
         row = eng.store.rows[(DAY, "content_market")]
         row.status, row.attempts = "failed", 3
@@ -149,8 +149,6 @@ async def test_db_store_statements_are_conditional():
         assert part in claim
     await store.update(DAY, "a", {"status": "done"}, expect_status="running")
     assert "market_cycle_runs.status = " in sql[-1]
-    await store.prune(DAY)
-    assert sql[-1].startswith("DELETE FROM market_cycle_runs")
 
 
 async def test_the_table_is_built_complete_by_create_all():
@@ -169,5 +167,5 @@ async def test_the_table_is_built_complete_by_create_all():
 async def test_declared_stages_and_run_model():
     from backend.api.algo import market_cycle_stages as stages
     from backend.api.models_market_cycle import MarketCycleRun
-    assert list(stages.CYCLE.stages) == ["0530-start"]
+    assert list(stages.CYCLE.stages) == ["0530-all-start"]
     assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_date", "task"]

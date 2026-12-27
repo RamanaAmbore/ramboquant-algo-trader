@@ -275,6 +275,23 @@ def test_verify_reports_and_judges_the_market_cycle_heartbeat():
     out.clear()
     assert dc.verify("prod", "abc1234", r, interval=480, out=out.append) == 1
     assert any("heartbeat is 500s old" in line for line in out), out
-    for body in ("<!doctype html>", '{"market_cycle_heartbeat_age_s": null}', ""):
+    for body in ("<!doctype html>", ""):
         r.health = body
-        assert dc.heartbeat_age("prod", r) is None
+        assert dc.heartbeat_age("prod", r) == dc.NOT_REPORTED
+
+
+def test_verify_waits_for_the_first_market_cycle_pass():
+    class Booting(FakeRunner):
+        polls = 0
+
+        def body(self, url, timeout=15):
+            self.polls += 1
+            return '{"market_cycle_heartbeat_age_s": %s}' % ("null" if self.polls == 1 else "3")
+
+    out = []
+    assert dc.verify("prod", "abc1234", Booting(ssh=_good_ssh()), out=out.append) == 0
+    r = FakeRunner(ssh=_good_ssh())
+    r.health = '{"market_cycle_heartbeat_age_s": null}'
+    out.clear()
+    assert dc.verify("prod", "abc1234", r, interval=240, out=out.append) == 1
+    assert any("no reconcile pass yet" in line for line in out), out

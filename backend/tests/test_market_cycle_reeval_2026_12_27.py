@@ -14,7 +14,7 @@ def _cycle():
     return c, b
 
 
-async def test_day_opened_by_override_runs_the_skipped_activity():
+async def test_day_opened_by_override_runs_the_skipped_task():
     c, b = _cycle()
     ran = []
 

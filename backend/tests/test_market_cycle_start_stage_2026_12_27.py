@@ -1,4 +1,4 @@
-"""day_start activity declarations and body / probe rules."""
+"""day_start task declarations and body / probe rules."""
 from datetime import date, datetime, time as dtime
 from unittest.mock import AsyncMock, patch
 
@@ -19,15 +19,15 @@ def ctx(h, m=0, boot=False):
 def test_declared_once_in_the_start_stage():
     c = cyc.engine().cycle
     a = c.tasks
-    assert c.stages["0530-start"] is ds.start
+    assert c.stages["0530-all-start"] is ds.start
     assert a["content_outlook"].needs == ("content_market", "content_news")
     assert a["content_digest"].after == ("content_market", "content_news", "content_outlook")
-    assert all(a[k].prod_only and a[k].stage == "0530-start" for k in
+    assert all(a[k].prod_only and a[k].stage == "0530-all-start" for k in
                ("content_market", "content_news", "content_outlook", "content_digest"))
     assert ds.start.at(DAY) == when(5, 30)
     assert ds.start.until(DAY) == when(8)
     assert a["content_digest"].until(DAY) > ds.start.until(DAY)          # correction 2
-    assert cyc.late_cap(c, a["content_market"], Row(DAY, "content_market", "0530-start")) == datetime.combine(
+    assert cyc.late_cap(c, a["content_market"], Row(DAY, "content_market", "0530-all-start")) == datetime.combine(
         date(2026, 12, 29), dtime.min, tzinfo=when(0).tzinfo)                  # correction 3
     msr = a["market_status_report"]
     assert msr.kind.on_interrupt == "fail" and msr.kind.max_attempts == 3 and msr.kind.idle

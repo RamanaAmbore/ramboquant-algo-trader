@@ -5,7 +5,7 @@ import copy
 import logging
 from collections import Counter
 from dataclasses import replace
-from datetime import datetime, time as dtime, timedelta
+from datetime import time as dtime, timedelta
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -71,7 +71,7 @@ def synthetic(world):
 def real(world):
     src = mc.engine().cycle
     c = Cycle("r")
-    b = src.stages["0530-start"]
+    b = src.stages["0530-all-start"]
     c.stage(b.key, at=b.at, until=b.until)
 
     async def gate(ctx):

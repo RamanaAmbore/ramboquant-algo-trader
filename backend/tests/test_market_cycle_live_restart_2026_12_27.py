@@ -1,4 +1,4 @@
-"""A whole day of the real `0530-start` bodies with a restart at every minute: a plain
+"""A whole day of the real `0530-all-start` bodies with a restart at every minute: a plain
 restart between passes, and a graceful cancel or a hard kill (row left `running`) at a
 commit boundary of a running body. The test world runs one body at a time (SQLite has
 one writer). The kill test takes one boundary and mode per minute, rotating."""

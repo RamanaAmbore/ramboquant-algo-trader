@@ -1,5 +1,5 @@
-"""The outside world of the `0530-start` activities: network, DB and send calls mocked,
-every activity body and framework step real. Shared by the body and restart tests."""
+"""The outside world of the `0530-all-start` tasks: network, DB and send calls mocked,
+every task body and framework step real. Shared by the body and restart tests."""
 from unittest.mock import AsyncMock, MagicMock, patch
 
 from backend.tests.market_cycle_helpers import DAY

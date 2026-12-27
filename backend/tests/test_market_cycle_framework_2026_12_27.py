@@ -3,7 +3,7 @@ flight, restart, orphan reaping, alerts, the log line and the market-day functio
 import asyncio
 import logging
 import re
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import time as dtime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -17,7 +17,7 @@ from backend.api.algo.market_cycle_types import (
     EVERY_DAY, FILL, KINDS, MCX_OPEN, NSE_OPEN, SEND, STRICT, SYNC, Cycle, NotApplicableNow, at,
     next_day, offset)
 from backend.tests.market_cycle_helpers import (
-    DAY, Capture, Clock, cycle_with, declare_task, drain, kind, make_engine, row, tick, when)
+    DAY, Capture, cycle_with, declare_task, drain, kind, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio
 
@@ -384,9 +384,9 @@ async def test_one_log_format_with_never_and_every_line_through_it():
         await tick(eng, when(5))
         line = fmt_task(row(eng, "a"))
         await tick(eng, when(6))
-    assert re.match(r"^stage=b1 trigger=05:30 task=a state=pending last_run=never "
+    assert re.match(r"^stage=b1 at=05:30 task=a state=pending last_run=never "
                     r"last_success=never attempts=0 detail=", line)
-    keys = ["stage", "trigger", "task", "state", "last_run", "last_success", "attempts", "detail"]
+    keys = ["stage", "at", "task", "state", "last_run", "last_success", "attempts", "detail"]
     task_lines = [m for m in log.at(logging.INFO) if "task=" in m]
     assert task_lines
     for m in task_lines:

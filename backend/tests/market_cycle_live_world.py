@@ -1,7 +1,7 @@
-"""The `0530-start` bodies over a real (SQLite file) database: only network fetches, the
+"""The `0530-all-start` bodies over a real (SQLite file) database: only network fetches, the
 DB engine and the sends are replaced. A `World` is one durable state (the DB file and
 the run table); `boot()` starts a new process over it. `arm()` kills or parks the body
-at its n-th commit boundary (before / after each session commit inside an activity)."""
+at its n-th commit boundary (before / after each session commit inside a task)."""
 import asyncio
 import copy
 import logging
