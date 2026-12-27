@@ -374,3 +374,13 @@ This section overrides sections A to H where they differ.
 6. `starts_at` stays an activity field. A.3(6) is dropped: `on_interrupt` governs interruptions only, so the status report keeps its retry after a raised send error. Engine idle at window end is `not_applicable`.
 7. Restart catch-up runs content that never started in the cycle; a terminally failed row stays failed until the admin reset. This changes the #48 behaviour.
 
+
+## J. S1 as built (2026-12-27, decision-by-claude)
+
+Overrides A to I where they differ.
+
+- **Modules** (`backend/api/algo/market_cycle*`): `_types` (declaration, `finalize`), `_buckets`, `_store` (Memory / DB), `_calendar` (`market_day`), `_eval`, `_exec` (run, orphan reaping), `_log` (the one line), `_mode`, `market_cycle.py` (`Engine`), `_day_start`.
+- **Default mode is `off`** (F names none): no behaviour change until `market_cycle.day_start_mode` is set to `on`; read once per process, so a change needs a restart.
+- **Late start:** `late_ok` allows one start of a never-run activity after its window; no retry after the window (C.5.5). An afternoon failure therefore goes straight to the digest, as legacy did.
+- **P&L sync** stays with `_task_holiday_refresh` in every mode; at mode `on` that loop skips only content, calendar, token refresh and its marker.
+- **Not built in S1:** child-process kill on orphan reap (no S1 activity spawns one), `market_cycle_prune` (maintenance bucket), 90-day retention, `detail="shadow"` beyond the generic engine handling.
