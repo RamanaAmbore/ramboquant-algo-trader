@@ -385,3 +385,14 @@ Overrides A to I where they differ.
 - **Late start:** `late_ok` allows one start of a never-run activity after its window; no retry after the window (C.5.5). An afternoon failure therefore goes straight to the digest, as legacy did.
 - **P&L sync** stays with `_task_holiday_refresh` in every mode; at mode `on` that loop skips only content, calendar, token refresh and its marker.
 - **Not built in S1:** child-process kill on orphan reap (no S1 activity spawns one), `market_cycle_prune` (maintenance bucket), 90-day retention, `detail="shadow"` beyond the generic engine handling.
+
+## K. Step 1a (2026-12-27, decision-by-claude)
+
+Overrides A to J where they differ. The one-mode change is NOT in yet: section J's mode rules still apply.
+
+- **Interrupted attempt** (shutdown or orphan reap, `on_interrupt="retry"`): the attempt is given back, the row is due at once, even past its window (`resume_at`), and `interruptions` counts it; at 3 the row is `failed`. `on_interrupt="fail"` is unchanged.
+- **Per boot** (`retry_on_boot`: `calendar_refresh` and the four content activities, never sends): an unfinished row, `failed` included, gets one new attempt per process (not past the interruption cap or the late cap); `alerted_at` is kept. A boot pass that fails is repeated on the next beat. Replaces "a terminal failure stays" (I.7).
+- **Market day** is 05:30 to 05:30. An earlier calendar date gets new rows only while the activity's window is open. Past `late_until`, an open row is `not_applicable` with no alert.
+- **Bounds:** store calls, done probes, gates and the schedule refresh 20 s; hydration wait 60 s; broker token refresh runs in a thread; `market_cycle_heartbeat_age_s` is in `GET /api/admin/health`.
+- **`news_purge`** is its own prod-only activity, so fresh news no longer skips the retention purge.
+

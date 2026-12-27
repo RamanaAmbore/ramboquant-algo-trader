@@ -141,13 +141,12 @@ async def test_a_hung_store_call_ends_the_pass(monkeypatch):
 
 async def test_health_reports_the_heartbeat_age():
     from backend.api.algo import market_cycle
-    from backend.api.routes import health
     from backend.shared.helpers.date_time_utils import timestamp_indian
     eng = market_cycle.engine()
     with patch.object(eng, "last_pass_at", None):
-        assert health._market_cycle_age() is None
+        assert market_cycle.heartbeat_age() is None
     with patch.object(eng, "last_pass_at", timestamp_indian() - timedelta(seconds=90)):
-        assert 89 < health._market_cycle_age() < 120
+        assert 89 < market_cycle.heartbeat_age() < 120
 
 
 async def test_hydration_wait_is_bounded(monkeypatch):

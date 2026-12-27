@@ -239,3 +239,12 @@ def engine() -> Engine:
         CYCLE.finalize()
         _ENGINE = Engine(CYCLE, DbStore())
     return _ENGINE
+
+
+def heartbeat_age() -> "float | None":
+    """Seconds since the last successful reconcile pass (health surface); never raises."""
+    try:
+        last = engine().last_pass_at
+        return None if last is None else round((timestamp_indian() - last).total_seconds(), 1)
+    except Exception:
+        return None
