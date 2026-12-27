@@ -31,7 +31,7 @@ No closed-days-only activity exists today. Day rules of sparkline_warm, strategy
 Override precedence, first match wins: dated `exchange_schedule` row (either direction, `is_open=false` honoured, must cover the exchange); special session or `market.extra_trading_days`; holiday; weekday default.
 
 ## Gaps found in the S1 code and spec
-1. Reproduced: an activity once `skipped` never runs, because the claim accepts only pending, waiting and not_applicable. By code reading the same holds for `blocked`, so resetting a failed parent does not release its child. Breaks spec B.3.
+1. FIXED 2026-12-27: an activity once `skipped` never ran, because the claim refused that state. `blocked` recovered already in the tested case (parent reset); both states are now claimable.
 2. A force-closed dated row with a special session still reads OPEN.
 3. `market.extra_trading_days` is ignored.
 4. `is_open=false` with times set is read as open.
@@ -44,4 +44,24 @@ Override precedence, first match wins: dated `exchange_schedule` row (either dir
 An override changes only which activities the framework picks. Activity bodies with their own day checks could still disagree; each sprint removes or aligns them.
 
 ## Order
-Claim fix and tests, then the resolver and per-activity day rule, before S2. An S1 deploy with the mode off is unaffected.
+The claim fix is done; then the resolver and per-activity day rule, before S2. An S1 deploy with the mode off is unaffected.
+
+## Catch-up (operator, 2026-12-27)
+- Missed = what should have run (from the calendar and market status) minus what the run record shows.
+- Compared on restart, on a market-status change and on every 30 s pass.
+- Only the current market day (05:30 to 05:30), plus yesterday's activities whose window is still open (closing jobs until 08:00). Older days are ignored.
+
+## Price rules (operator, 2026-12-27; issue #141)
+Per market (NSE, MCX) and for every Pulse symbol, held or watched:
+1. At the close save the price; overwrite it 15 minutes later.
+2. Until 08:00 of the next open day that snapshot is the price. A missing symbol is fetched from the broker and stored, checked symbol by symbol. A late fetch writes price only; a failed or zero price never overwrites a stored one.
+3. At 08:00: previous close = stored price, LTP = previous close, day P&L and day change 0.
+4. Pre-open: NSE uses the indicative price from 09:00, marked as an estimate; MCX stays flat until 09:00.
+5. After the open: live price. Previous close stays the stored snapshot (existing rule, unchanged).
+6. Server down for the whole closed period: the broker's previous close, marked `*`. A symbol still missing at 08:00 keeps its last stored price, marked `*` (proposed).
+7. Once a market is closed, live ticks for its symbols are ignored until 08:00 of its next open day.
+
+In the market cycle this is one activity per market's close bucket, complete only when every symbol has a price, retried until 08:00.
+
+## Open
+- F&O trading hours from 7 December 2026 (#140): close times must be per segment (cash, F&O, MCX).
