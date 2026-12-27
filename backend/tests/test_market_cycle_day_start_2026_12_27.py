@@ -5,7 +5,8 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.api.algo import market_cycle as cyc
-from backend.api.algo import market_cycle_day_start as ds
+from backend.api.algo import market_cycle_start as ds
+from backend.api.algo.market_cycle_store import Row
 from backend.api.algo.market_cycle_types import Ctx, NotApplicableNow
 from backend.api.background_tasks import market_content as mc
 from backend.tests.market_cycle_helpers import DAY, when
@@ -15,22 +16,22 @@ def ctx(h, m=0, boot=False):
     return Ctx(DAY, when(h, m), boot=boot)
 
 
-def test_declared_once_in_day_start_bucket():
+def test_declared_once_in_the_start_stage():
     c = cyc.engine().cycle
-    a = c.activities
-    assert c.buckets["day_start"] is ds.day_start
+    a = c.tasks
+    assert c.stages["0530-start"] is ds.start
     assert a["content_outlook"].needs == ("content_market", "content_news")
     assert a["content_digest"].after == ("content_market", "content_news", "content_outlook")
-    assert all(a[k].prod_only and a[k].bucket == "day_start" for k in
+    assert all(a[k].prod_only and a[k].stage == "0530-start" for k in
                ("content_market", "content_news", "content_outlook", "content_digest"))
-    assert ds.day_start.trigger(DAY) == when(5, 30)
-    assert ds.day_start.window(DAY) == when(8)
-    assert a["content_digest"].window(DAY) > ds.day_start.window(DAY)          # correction 2
-    assert a["content_market"].late_until(DAY) == datetime.combine(
+    assert ds.start.at(DAY) == when(5, 30)
+    assert ds.start.until(DAY) == when(8)
+    assert a["content_digest"].until(DAY) > ds.start.until(DAY)          # correction 2
+    assert cyc.late_cap(c, a["content_market"], Row(DAY, "content_market", "0530-start")) == datetime.combine(
         date(2026, 12, 29), dtime.min, tzinfo=when(0).tzinfo)                  # correction 3
     msr = a["market_status_report"]
-    assert msr.on_interrupt == "fail" and msr.retry.max_attempts == 3 and msr.idle_gate
-    assert not msr.late_ok and not a["calendar_refresh"].prod_only
+    assert msr.kind.on_interrupt == "fail" and msr.kind.max_attempts == 3 and msr.kind.idle
+    assert not msr.kind.late and not a["calendar_refresh"].prod_only
 
 
 @pytest.mark.asyncio

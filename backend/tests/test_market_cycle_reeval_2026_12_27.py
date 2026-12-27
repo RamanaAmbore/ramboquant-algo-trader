@@ -4,22 +4,21 @@ from unittest.mock import AsyncMock, patch
 
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_store import reset_values
-from backend.api.algo.market_cycle_types import MARKET_OPEN_DAYS, Cycle, at
-from backend.tests.market_cycle_helpers import DAY, make_engine, row, tick, when
+from backend.api.algo.market_cycle_types import EVERY_DAY, NSE_OPEN, Cycle, at
+from backend.tests.market_cycle_helpers import DAY, kind, make_engine, row, tick, when
 
 
-def _cycle(day_rule=None):
+def _cycle():
     c = Cycle("t")
-    kw = {"day_rule": day_rule} if day_rule else {}
-    b = c.bucket("b", trigger=at(lambda: dtime(5, 30)), window=at(lambda: dtime(8, 0)), **kw)
+    b = c.stage("b", at=at(lambda: dtime(5, 30)), until=at(lambda: dtime(8, 0)))
     return c, b
 
 
 async def test_day_opened_by_override_runs_the_skipped_activity():
-    c, b = _cycle(MARKET_OPEN_DAYS)
+    c, b = _cycle()
     ran = []
 
-    @b.activity("a")
+    @b.task("a", days=NSE_OPEN, kind=kind())
     async def a(ctx):
         ran.append(1)
 
@@ -36,12 +35,12 @@ async def test_blocked_child_runs_after_its_failed_parent_is_reset():
     c, b = _cycle()
     fail, ran = [True], []
 
-    @b.activity("parent")
+    @b.task("parent", days=EVERY_DAY, kind=kind())
     async def parent(ctx):
         if fail[0]:
             raise RuntimeError("boom")
 
-    @b.activity("child", needs=["parent"])
+    @b.task("child", days=EVERY_DAY, kind=kind(), needs=["parent"])
     async def child(ctx):
         ran.append(1)
 

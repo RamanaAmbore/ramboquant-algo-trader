@@ -1,4 +1,4 @@
-"""The outside world of the `day_start` activities: network, DB and send calls mocked,
+"""The outside world of the `0530-start` activities: network, DB and send calls mocked,
 every activity body and framework step real. Shared by the body and restart tests."""
 from unittest.mock import AsyncMock, MagicMock, patch
 

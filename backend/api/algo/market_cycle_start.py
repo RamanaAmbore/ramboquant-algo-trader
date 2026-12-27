@@ -1,5 +1,5 @@
-"""Market cycle bucket `day_start` (every day, at the daily holiday-refresh time):
-`calendar_refresh`, the daily market content activities and `market_status_report`.
+"""Tasks of stage "0530-start" (every day, at the daily holiday-refresh time):
+`calendar_refresh`, the daily market content tasks and `market_status_report`.
 
 All bodies are the existing functions of `background_tasks.market_content` /
 `holiday_calendar` / `session_cycle`. Content is prod only. `content_digest` runs only
@@ -12,14 +12,12 @@ attempts left: a terminally failed row stays failed until the operator resets it
 import asyncio
 from datetime import date, datetime
 
-from backend.api.algo.market_cycle_buckets import day_start
+from backend.api.algo.market_cycle_stages import start
 from backend.api.algo.market_cycle_types import (
-    Ctx, FinalFailure, NotApplicableNow, Retry, at, end_of_day, offset)
+    EVERY_DAY, FILL, SEND, SYNC, Ctx, FinalFailure, NotApplicableNow, at, end_of_day, offset)
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
-_CONTENT_RETRY = Retry(interval_s=1800, max_attempts=20)
-_DIGEST_RETRY = Retry(interval_s=1800, max_attempts=40)   # reaches midnight from 05:30
 _QUOTA = "Gemini quota blocked today"
 _MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
 
@@ -120,9 +118,7 @@ async def _digest_gate(ctx: Ctx) -> bool:
     return _mc()._daily_content_quota_blocked_today() or ctx.now >= _session_reset(ctx.cycle_date)
 
 
-@day_start.activity("calendar_refresh", done=_calendar_done, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
-                    retry_on_boot=True)
+@start.task("calendar_refresh", days=EVERY_DAY, kind=FILL, done=_calendar_done)
 async def calendar_refresh(ctx: Ctx) -> None:
     """Holiday fetch/upsert per exchange, open-time load, special-sessions warm,
     market-status prime and token refresh; the marker is written only when every
@@ -131,9 +127,8 @@ async def calendar_refresh(ctx: Ctx) -> None:
     await calendar_refresh_pass(ctx.cycle_date)
 
 
-@day_start.activity("content_market", done=_market_done, prod_only=True, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
-                    retry_on_boot=True, gate=_claude_gate_open)
+@start.task("content_market", days=EVERY_DAY, kind=FILL, done=_market_done, prod_only=True,
+            gate=_claude_gate_open)
 async def content_market(ctx: Ctx):
     mc = _mc()
     if _quota_blocked(ctx):
@@ -142,24 +137,19 @@ async def content_market(ctx: Ctx):
         return NotApplicableNow(_QUOTA)
 
 
-@day_start.activity("content_news", done=_news_done, prod_only=True, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
-                    retry_on_boot=True)
+@start.task("content_news", days=EVERY_DAY, kind=FILL, done=_news_done, prod_only=True)
 async def content_news(ctx: Ctx) -> None:
     await _mc()._dc_news_step()
 
 
-# Its own activity: `content_news` is done (body never runs) once today's news is in.
-@day_start.activity("news_purge", after=["content_news"], prod_only=True, late_ok=True,
-                    late_until=end_of_day(0))
+# Its own task: `content_news` is done (body never runs) once today's news is in.
+@start.task("news_purge", days=EVERY_DAY, kind=SYNC, after=["content_news"], prod_only=True)
 async def news_purge(ctx: Ctx) -> None:
     await _mc()._dc_retention_purge_step()
 
 
-@day_start.activity("content_outlook", needs=["content_market", "content_news"],
-                    done=_outlook_done, prod_only=True, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
-                    retry_on_boot=True)
+@start.task("content_outlook", days=EVERY_DAY, kind=FILL,
+            needs=["content_market", "content_news"], done=_outlook_done, prod_only=True)
 async def content_outlook(ctx: Ctx):
     mc = _mc()
     if _quota_blocked(ctx) and not ctx.first_run:
@@ -168,10 +158,9 @@ async def content_outlook(ctx: Ctx):
         return NotApplicableNow(_QUOTA)
 
 
-@day_start.activity("content_digest", after=["content_market", "content_news", "content_outlook"],
-                    done=_digest_done, prod_only=True, gate=_digest_gate, timeout_s=900,
-                    window=end_of_day(0), retry=_DIGEST_RETRY,
-                    late_until=end_of_day(0), retry_on_boot=True)
+@start.task("content_digest", days=EVERY_DAY, kind=FILL, done=_digest_done, prod_only=True,
+            after=["content_market", "content_news", "content_outlook"],
+            gate=_digest_gate, until=end_of_day(0))
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: publish the deterministic digest when the cycle date has no AI
     market report, then the marker-deduped give-up alert."""
@@ -187,11 +176,9 @@ async def content_digest(ctx: Ctx) -> None:
                         outlook_ok, digest_only)
 
 
-@day_start.activity("market_status_report", done=_status_report_done,
-                    starts_at=at(lambda: _mt.market_status_report_start()),
-                    window=offset(at(lambda: _msr()._market_status_window_end()), lambda: -1 / 60),  # never AT the open
-                    retry=Retry(interval_s=300, max_attempts=3), on_interrupt="fail",
-                    idle_gate=True)
+@start.task("market_status_report", days=EVERY_DAY, kind=SEND, done=_status_report_done,
+            at=at(lambda: _mt.market_status_report_start()),
+            until=offset(at(lambda: _msr()._market_status_window_end()), lambda: -1 / 60))  # never AT the open
 async def market_status_report(ctx: Ctx) -> None:
     """Daily NSE/MCX market-status message, once, between its start and the earliest
     segment open; never late. An operator pause of the agent is final for the day."""

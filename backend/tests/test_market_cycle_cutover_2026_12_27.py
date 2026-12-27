@@ -1,5 +1,5 @@
 """One owner (the market cycle): the first boot over legacy markers, the P&L marker it
-writes for the 05:30 loop, the task wrapper, the admin route, DbStore and the migration."""
+writes for the 05:30 loop, the task wrapper, the admin route, DbStore and the table DDL."""
 import asyncio
 from datetime import timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
@@ -10,11 +10,11 @@ from sqlalchemy.dialects import postgresql
 
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_day_start as ds
-from backend.api.algo import market_cycle_eval as ev
-from backend.api.algo.market_cycle_store import DbStore, MemoryStore
+from backend.api.algo import market_cycle_start as ds
+from backend.api.algo import market_cycle as ev
+from backend.api.algo.market_cycle_store import DbStore
 from backend.api.background_tasks import market_content, session_cycle
-from backend.tests.market_cycle_helpers import DAY, Clock, drain, make_engine, when
+from backend.tests.market_cycle_helpers import DAY, Clock, MemoryStore, drain, make_engine, when
 
 pytestmark = pytest.mark.asyncio
 
@@ -73,7 +73,7 @@ async def test_self_heal_waits_for_hydration_even_when_it_failed():
     assert order == ["hydrated", "healed"]
 
 
-async def test_task_cancels_activity_tasks_on_shutdown():
+async def test_task_cancels_running_tasks_on_shutdown():
     from backend.api.background_tasks import market_cycle_task as task
     eng = MagicMock(self_heal=AsyncMock(), cancel_all=AsyncMock(),
                     heartbeat=AsyncMock(side_effect=asyncio.CancelledError))
@@ -89,7 +89,7 @@ async def test_route_reads_rows_and_resets_only_hard_terminal():
     from backend.api.routes import market_cycle as route
     cycle = mc.engine().cycle
     eng = mc.Engine(cycle, MemoryStore(Clock()))
-    await eng.store.ensure(DAY, [("content_market", "day_start")])
+    await eng.store.ensure(DAY, [("content_market", "0530-start")])
     audit = MagicMock()
     ctl = route.MarketCycleController
     assert admin_guard in ctl.guards
@@ -97,17 +97,17 @@ async def test_route_reads_rows_and_resets_only_hard_terminal():
          patch.object(cal, "market_day", AsyncMock(return_value="open")), \
          patch.object(route, "write_audit_event", audit):
         body = await ctl.read.fn(None, cycle_date=DAY, days=1)
-        act = body["days"][0]["buckets"][0]["activities"][0]
-        assert act["key"] == "content_market" and "lease_owner" not in act
+        act = body["days"][0]["stages"][0]["tasks"][0]
+        assert act["key"] == "content_market"
         for activity, code in (("nope", 404), ("content_market", 409)):
             with pytest.raises(HTTPException) as e:
-                await ctl.reset.fn(None, request=MagicMock(), cycle_date=DAY, activity=activity)
+                await ctl.reset.fn(None, request=MagicMock(), cycle_date=DAY, task=activity)
             assert e.value.status_code == code
         row = eng.store.rows[(DAY, "content_market")]
         row.status, row.attempts = "failed", 3
         admin = MagicMock()
         admin.state.token_payload = {"sub": "boss", "role": "designated", "user_id": 7}
-        assert (await ctl.reset.fn(None, request=admin, cycle_date=DAY, activity="content_market"))["ok"]
+        assert (await ctl.reset.fn(None, request=admin, cycle_date=DAY, task="content_market"))["ok"]
     row = eng.store.rows[(DAY, "content_market")]
     assert row.status == "pending" and row.attempts == 0
     audit.assert_called_once()
@@ -129,7 +129,6 @@ class _Session:
         self.log.append(str(stmt.compile(dialect=postgresql.dialect())))
         res = MagicMock(spec=["rowcount", "scalars", "scalar_one", "scalar_one_or_none"], rowcount=1)
         res.scalars.return_value.all.return_value = []
-        res.scalar_one.return_value = when(6)
         return res
 
     async def commit(self):
@@ -142,33 +141,33 @@ async def test_db_store_statements_are_conditional():
     await store.ensure(DAY, [("a", "b")])
     assert "ON CONFLICT DO NOTHING" in sql[-1]
     await store.ensure(DAY, [])
-    assert await store.load([DAY]) == {} and await store.now() == when(6)
-    await store.claim(DAY, "a", owner="o", max_attempts=2, seen_attempts=0,
+    assert await store.load([DAY]) == {}
+    await store.claim(DAY, "a", max_attempts=2, seen_attempts=0,
                       trigger_at=when(5), now=when(6))
     claim = sql[-1]
-    for part in ("status IN", "attempts < ", "attempts = ", "lease_expires_at < now()", "RETURNING"):
+    for part in ("status IN", "attempts < ", "attempts = ", "RETURNING"):
         assert part in claim
-    await store.update(DAY, "a", {"status": "done"}, expect_status="running", expect_owner="o")
-    assert "status IN" in sql[-1] and "lease_owner = " in sql[-1]
-    await store.renew([(DAY, "a")], "o")
-    assert "lease_expires_at" in sql[-1]
+    await store.update(DAY, "a", {"status": "done"}, expect_status="running")
+    assert "market_cycle_runs.status = " in sql[-1]
     await store.prune(DAY)
     assert sql[-1].startswith("DELETE FROM market_cycle_runs")
 
 
-async def test_migration_is_idempotent_ddl_and_wired_into_init_db():
+async def test_the_table_is_built_complete_by_create_all():
     import inspect
+    from sqlalchemy.schema import CreateIndex, CreateTable
     from backend.api import database
-    from backend.api.database_migrations_market_cycle import _migrate_market_cycle_runs
-    conn = MagicMock(execute=AsyncMock())
-    await _migrate_market_cycle_runs(conn)
-    assert all("IF NOT EXISTS" in str(c.args[0]) for c in conn.execute.await_args_list)
-    assert "_migrate_market_cycle_runs(conn)" in inspect.getsource(database.init_db)
+    from backend.api.models_market_cycle import MarketCycleRun
+    table = MarketCycleRun.__table__
+    ddl = str(CreateTable(table).compile(dialect=postgresql.dialect()))
+    assert "resume_at" in ddl and "interruptions" in ddl and "lease" not in ddl
+    indexes = sorted(str(CreateIndex(i).compile(dialect=postgresql.dialect())) for i in table.indexes)
+    assert "WHERE status IN" in indexes[0] and "cycle_date DESC" in indexes[1]
     assert "MarketCycleRun" in inspect.getsource(database._migrate_create_tables)
 
 
-async def test_declared_buckets_and_run_model():
-    from backend.api.algo import market_cycle_buckets as buckets
+async def test_declared_stages_and_run_model():
+    from backend.api.algo import market_cycle_stages as stages
     from backend.api.models_market_cycle import MarketCycleRun
-    assert list(buckets.CYCLE.buckets) == ["day_start"]
-    assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_date", "activity"]
+    assert list(stages.CYCLE.stages) == ["0530-start"]
+    assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_date", "task"]

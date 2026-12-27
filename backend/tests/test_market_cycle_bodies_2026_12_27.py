@@ -1,4 +1,4 @@
-"""The `day_start` bodies run for real (only network, DB and send calls mocked), and no
+"""The `0530-start` bodies run for real (only network, DB and send calls mocked), and no
 file of the market cycle reads an undefined global (F821; no ruff in the venv)."""
 import builtins
 import dis

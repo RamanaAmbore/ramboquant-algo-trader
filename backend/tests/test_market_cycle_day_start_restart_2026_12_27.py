@@ -1,4 +1,4 @@
-"""Restart of the day_start content activities through the market cycle (#48 rules as
+"""Restart of the 0530-start content activities through the market cycle (#48 rules as
 amended by section I: run what never started; a terminal failure stays)."""
 from datetime import date
 from unittest.mock import AsyncMock, patch
@@ -7,8 +7,8 @@ import pytest
 
 from backend.api.algo import market_cycle as cyc
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_day_start as ds
-from backend.api.algo import market_cycle_eval as ev
+from backend.api.algo import market_cycle_start as ds
+from backend.api.algo import market_cycle as ev
 from backend.api.background_tasks import market_content as mc
 from backend.tests.market_cycle_helpers import DAY, make_engine, row, tick, when
 
@@ -78,11 +78,11 @@ class Env:
             p.start()
         full = cyc.engine().cycle
         only = type(full)("content")          # calendar / status report are covered elsewhere
-        b = only.bucket("day_start", trigger=ds.day_start.trigger, window=ds.day_start.window)
-        for k, a in full.activities.items():
+        b = only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+        for k, a in full.tasks.items():
             if k.startswith("content_") or k == "news_purge":
-                only.activities[k] = a
-        assert b.key == "day_start"
+                only.tasks[k] = a
+        assert b.key == "0530-start"
         self.eng = make_engine(only)
         return self
 

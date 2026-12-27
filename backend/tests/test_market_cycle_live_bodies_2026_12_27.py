@@ -1,4 +1,4 @@
-"""The `day_start` content bodies run for real (see market_cycle_live_world)."""
+"""The `0530-start` content bodies run for real (see market_cycle_live_world)."""
 import pytest
 
 from backend.tests.market_cycle_helpers import DAY, when

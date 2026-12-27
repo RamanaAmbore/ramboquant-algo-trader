@@ -190,7 +190,7 @@ def _hr_needs_catchup(now_ist: datetime, marker_date: "date | None",
 async def _task_holiday_refresh() -> None:
     """05:30 IST wake-up (``holiday_refresh_time``) for the daily P&L sync only; the
     calendar, content and status report of that hour belong to the market cycle's
-    ``day_start`` bucket, which writes the marker read here.
+    ``0530-start`` stage, which writes the marker read here.
 
     At boot: the day's marker missing after 05:30 -> spawn the sync; otherwise
     re-spawn it only when today's cycle never finished.

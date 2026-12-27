@@ -11,22 +11,21 @@ import pytest
 
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_eval as ev
-from backend.api.algo import market_cycle_exec as ex
-from backend.api.algo.market_cycle_log import fmt_activity
+from backend.api.algo.market_cycle_log import fmt_task
 from backend.api.algo.market_cycle_store import reset_values
 from backend.api.algo.market_cycle_types import (
-    MARKET_OPEN_DAYS, Cycle, NotApplicableNow, Retry, at, end_of_day, next_day, offset)
+    EVERY_DAY, FILL, KINDS, MCX_OPEN, NSE_OPEN, SEND, STRICT, SYNC, Cycle, NotApplicableNow, at,
+    next_day, offset)
 from backend.tests.market_cycle_helpers import (
-    DAY, Capture, Clock, cycle_with, drain, make_engine, row, tick, when)
+    DAY, Capture, Clock, cycle_with, declare_task, drain, kind, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio
 
 
 @pytest.fixture(autouse=True)
 def _env():
-    with patch.object(ev, "_is_prod", return_value=True), \
-         patch.object(ev, "_engine_idle", return_value=False), \
+    with patch.object(mc, "_is_prod", return_value=True), \
+         patch.object(mc, "_engine_idle", return_value=False), \
          patch.object(cal, "refresh_schedule", AsyncMock()):
         yield
 
@@ -47,9 +46,9 @@ class Job:
         return self.marked
 
 
-def declare(c, key, job, *, bucket="b1", **kw):
+def declare(c, key, job, *, stage="b1", **kw):
     kw.setdefault("done", job.done)
-    c.buckets[bucket].activity(key, **kw)(job.run)
+    declare_task(c, key, stage=stage, **kw)(job.run)
     return job
 
 
@@ -85,7 +84,7 @@ async def test_reconcile_twice_and_racing_passes_start_a_long_run_once():
         calls.append(1)
         await gate.wait()
 
-    c.buckets["b1"].activity("slow")(run)
+    declare_task(c, "slow")(run)
     eng = make_engine(c)
     other = make_engine(c, clock=eng.clock, store=eng.store)     # a second process
     await asyncio.gather(eng.reconcile(when(6)), eng.reconcile(when(6)), other.reconcile(when(6)))
@@ -96,15 +95,14 @@ async def test_reconcile_twice_and_racing_passes_start_a_long_run_once():
     await drain(other)
     await tick(eng, when(6, 1))
     assert len(calls) == 1 and row(eng, "slow").status == "done"
-    assert row(eng, "slow").lease_owner is None and row(eng, "slow").lease_expires_at is None
 
 
 async def test_claim_refuses_a_stale_attempt_count():
     c = cycle_with()
-    declare(c, "a", Job(), retry=Retry(60, 3))
+    declare(c, "a", Job(), of=kind(attempts=3, interval_s=60))
     eng = make_engine(c)
     await eng.store.ensure(DAY, [("a", "b1")])
-    kw = dict(owner="x", max_attempts=3, trigger_at=when(5, 30), now=when(6))
+    kw = dict(max_attempts=3, trigger_at=when(5, 30), now=when(6))
     assert await eng.store.claim(DAY, "a", seen_attempts=1, **kw) is None
     assert await eng.store.claim(DAY, "a", seen_attempts=0, **kw) == 1
     assert await eng.store.claim(DAY, "a", seen_attempts=1, **kw) is None     # running
@@ -112,7 +110,7 @@ async def test_claim_refuses_a_stale_attempt_count():
 
 async def test_retry_interval_counts_from_the_end_and_terminal_failure_survives_restarts():
     c = cycle_with()
-    job = declare(c, "a", Job(fail=99), retry=Retry(1800, 2))
+    job = declare(c, "a", Job(fail=99), of=kind(attempts=2, interval_s=1800))
     child = declare(c, "b", Job(), needs=["a"])
     eng = make_engine(c)
     with Capture() as log:
@@ -128,7 +126,7 @@ async def test_retry_interval_counts_from_the_end_and_terminal_failure_survives_
     assert job.calls == 2 and child.calls == 0
     assert row(eng, "b").status == "blocked" and row(eng, "b").blocked_by == "a"
     critical = log.at(logging.CRITICAL)
-    assert len(critical) == 1 and "activity=a" in critical[0] and "blocks=b" in critical[0]
+    assert len(critical) == 1 and "task=a" in critical[0] and "blocks=b" in critical[0]
 
 
 async def test_hung_run_times_out_and_consumes_an_attempt():
@@ -137,7 +135,7 @@ async def test_hung_run_times_out_and_consumes_an_attempt():
     async def run(ctx):
         await asyncio.sleep(30)
 
-    c.buckets["b1"].activity("hang", timeout_s=0.05)(run)
+    declare_task(c, "hang", of=kind(timeout_s=0.05))(run)
     eng = make_engine(c)
     await tick(eng, when(6))
     r = row(eng, "hang")
@@ -154,7 +152,7 @@ async def test_run_without_marker_is_a_failure():
 
 async def test_marker_written_elsewhere_wins_over_the_row():
     c = cycle_with()
-    job = declare(c, "a", Job(fail=1), retry=Retry(1800, 3))
+    job = declare(c, "a", Job(fail=1), of=kind(attempts=3, interval_s=1800))
     eng = make_engine(c)
     await tick(eng, when(6))
     job.marked = True                       # a CLI / subprocess wrote the marker
@@ -162,15 +160,14 @@ async def test_marker_written_elsewhere_wins_over_the_row():
     assert row(eng, "a").status == "done" and job.calls == 1
 
 
-@pytest.mark.parametrize("blocks,calls", [(True, 0), (False, 1)])
-async def test_unreadable_marker(blocks, calls):
+async def test_unreadable_marker_blocks_the_run_and_alerts_after_ten_minutes():
     c = cycle_with()
     job = Job()
 
     async def done(d):
         raise OSError("db down")
 
-    declare(c, "a", job, done=done, unknown_blocks=blocks)
+    declare(c, "a", job, done=done)
     eng = make_engine(c)
     with Capture() as log:
         await tick(eng, when(6))
@@ -178,15 +175,14 @@ async def test_unreadable_marker(blocks, calls):
         early = len(log.at(logging.CRITICAL))
         await tick(eng, when(6, 11))
         await tick(eng, when(6, 12))
-    assert job.calls == calls
-    if blocks:
-        assert row(eng, "a").wait_reason == "unknown_marker"
-        assert early == 0 and len(log.at(logging.CRITICAL)) == 1
+    assert job.calls == 0 and row(eng, "a").wait_reason == "unknown_marker"
+    assert early == 0 and len(log.at(logging.CRITICAL)) == 1
 
 
 async def test_not_applicable_consumes_no_attempt_never_alerts_and_propagates():
     c = cycle_with()
-    a = declare(c, "a", Job(result=NotApplicableNow("quota"), sets_done=False), retry=Retry(1800, 3))
+    a = declare(c, "a", Job(result=NotApplicableNow("quota"), sets_done=False),
+                of=kind(attempts=3, interval_s=1800))
     b = declare(c, "b", Job(), needs=["a"])
     d = declare(c, "d", Job(), after=["a", "b"])
     eng = make_engine(c)
@@ -205,7 +201,7 @@ async def test_skipped_parent_does_not_strand_its_child_on_dev():
     a = declare(c, "a", Job(), prod_only=True)
     b = declare(c, "b", Job(), needs=["a"])
     eng = make_engine(c)
-    with patch.object(ev, "_is_prod", return_value=False):
+    with patch.object(mc, "_is_prod", return_value=False):
         await tick(eng, when(6))
     assert row(eng, "a").status == "skipped" and a.calls == 0 and b.calls == 1
 
@@ -213,7 +209,7 @@ async def test_skipped_parent_does_not_strand_its_child_on_dev():
 async def test_missed_after_window_alerts_once_and_late_ok_starts_late_once():
     c = cycle_with()
     strict = declare(c, "strict", Job())
-    late = declare(c, "late", Job(fail=9), late_ok=True, late_until=end_of_day(0), retry=Retry(1800, 5))
+    late = declare(c, "late", Job(fail=9), of=kind(SYNC, 5, interval_s=1800))
     eng = make_engine(c)
     with Capture() as log:
         await tick(eng, when(14), passes=3)
@@ -230,9 +226,9 @@ async def test_gate_and_idle_become_not_applicable_at_window_end():
         return False
 
     g = declare(c, "gated", Job(), gate=closed)
-    i = declare(c, "idle", Job(), idle_gate=True)
+    i = declare(c, "idle", Job(), of=kind(idle=True))
     eng = make_engine(c)
-    with patch.object(ev, "_engine_idle", return_value=True):
+    with patch.object(mc, "_engine_idle", return_value=True):
         await tick(eng, when(6))
         assert row(eng, "gated").wait_reason == "gate" and row(eng, "idle").wait_reason == "idle"
         await tick(eng, when(9))
@@ -240,7 +236,7 @@ async def test_gate_and_idle_become_not_applicable_at_window_end():
     assert g.calls == i.calls == 0
 
 
-async def test_capacity_and_resource_caps():
+async def test_capacity_cap():
     c, gate, started = cycle_with(), asyncio.Event(), []
 
     def body(name):
@@ -249,13 +245,13 @@ async def test_capacity_and_resource_caps():
             await gate.wait()
         return run
 
-    for name, res in (("a", "nfo"), ("b", "nfo"), ("c", None), ("d", None), ("e", None)):
-        c.buckets["b1"].activity(name, resource=res)(body(name))
+    for name in "abcde":
+        declare_task(c, name)(body(name))
     eng = make_engine(c)
     await eng.reconcile(when(6))
     await asyncio.sleep(0)
-    assert sorted(started) == ["a", "c", "d"]
-    assert row(eng, "b").wait_reason == row(eng, "e").wait_reason == "capacity"
+    assert sorted(started) == ["a", "b", "c"]
+    assert row(eng, "d").wait_reason == row(eng, "e").wait_reason == "capacity"
     gate.set()
     await drain(eng)
     await tick(eng, when(6, 1))
@@ -264,53 +260,51 @@ async def test_capacity_and_resource_caps():
 
 @pytest.mark.parametrize("interrupt,attempts,status", [
     ("retry", 2, "waiting"), ("retry", 1, "waiting"), ("fail", 3, "failed")])
-async def test_cancellation_honours_on_interrupt_and_clears_the_lease(interrupt, attempts, status):
+async def test_cancellation_honours_on_interrupt(interrupt, attempts, status):
     c = cycle_with()
 
     async def run(ctx):
         await asyncio.sleep(30)
 
-    c.buckets["b1"].activity("a", on_interrupt=interrupt, retry=Retry(60, attempts))(run)
+    declare_task(c, "a", of=kind(attempts=attempts, interval_s=60, on_interrupt=interrupt))(run)
     eng = make_engine(c)
     await eng.reconcile(when(6))
     await asyncio.sleep(0)
     await eng.cancel_all()
     r = row(eng, "a")
-    assert r.status == status and r.lease_owner is None and "shutdown" in r.last_error
+    assert r.status == status and "shutdown" in r.last_error
 
 
 @pytest.mark.parametrize("interrupt,done,status", [
     ("retry", False, "done"), ("fail", False, "failed"), ("fail", True, "done")])
-async def test_orphaned_running_row_is_reaped_after_the_lease(interrupt, done, status):
+async def test_a_running_row_left_behind_is_reaped_at_start(interrupt, done, status):
     c = cycle_with()
     job = Job()
     job.marked = done
-    declare(c, "a", job, on_interrupt=interrupt, retry=Retry(1800, 3))
+    declare(c, "a", job, of=kind(attempts=3, interval_s=1800, on_interrupt=interrupt))
     eng = make_engine(c)
     await eng.store.ensure(DAY, [("a", "b1")])
-    eng.clock.now = when(6)
-    await eng.store.claim(DAY, "a", owner="other:1:x", max_attempts=3, seen_attempts=0,
-                          trigger_at=when(5, 30), now=when(6))
+    await eng.store.claim(DAY, "a", max_attempts=3, seen_attempts=0, trigger_at=when(5, 30),
+                          now=when(6))
     await tick(eng, when(6, 1))
-    assert row(eng, "a").status == "running"            # lease still valid: left alone
-    await tick(eng, when(6, 3))
-    # a retry activity is due at once, in the same pass
-    ran = int(interrupt == "retry" and not done)
-    assert row(eng, "a").status == status and job.calls == ran
+    assert row(eng, "a").status == "running"            # only the start pass takes foreign rows
+    await tick(eng, when(6, 3), boot=True)
+    # a retrying task is due at once, in the same pass
+    assert row(eng, "a").status == status and job.calls == int(interrupt == "retry" and not done)
 
 
-async def test_boot_reaps_a_dead_pid_on_this_host_before_the_lease_lapses():
+async def test_a_lost_final_write_is_reaped_by_the_next_pass(monkeypatch):
     c = cycle_with()
-    declare(c, "a", Job(), retry=Retry(1800, 3))
+    job = declare(c, "a", Job(), of=kind(attempts=3))
     eng = make_engine(c)
-    await eng.store.ensure(DAY, [("a", "b1")])
-    eng.clock.now = when(6)
-    host = ex.OWNER.split(":")[0]
-    await eng.store.claim(DAY, "a", owner=f"{host}:999999:x", max_attempts=3, seen_attempts=0,
-                          trigger_at=when(5, 30), now=when(6))
-    await tick(eng, when(6), boot=True)
-    r = row(eng, "a")
-    assert (r.status, r.interruptions, r.attempts) == ("done", 1, 1)
+    write = AsyncMock()
+    monkeypatch.setattr(mc, "_write_final", write)
+    await tick(eng, when(6))
+    assert write.await_count == 1 and row(eng, "a").status == "running"
+    monkeypatch.undo()
+    with patch.object(cal, "refresh_schedule", AsyncMock()), patch.object(mc, "_is_prod", return_value=True):
+        await tick(eng, when(6, 1))
+    assert row(eng, "a").status == "done" and job.calls == 1      # its marker is set
 
 
 async def test_self_heal_respects_limits_and_is_boot_only_once():
@@ -320,7 +314,7 @@ async def test_self_heal_respects_limits_and_is_boot_only_once():
         seen.append(ctx.boot)
         raise RuntimeError("x")
 
-    c.buckets["b1"].activity("a", retry=Retry(60, 3))(run)
+    declare_task(c, "a", of=kind(attempts=3, interval_s=60))(run)
     eng = make_engine(c)
     await tick(eng, when(6), boot=True)
     await tick(eng, when(6), boot=True)      # supervisor restart: interval still applies
@@ -342,8 +336,8 @@ async def test_operator_reset_reopens_only_through_reset_values():
 
 async def test_post_midnight_bucket_of_yesterday_is_reached():
     c = Cycle("t")
-    c.bucket("late", trigger=at(lambda: dtime(23, 55)), window=next_day(at(lambda: dtime(8, 0))))
-    job = declare(c, "a", Job(), bucket="late")
+    c.stage("late", at=at(lambda: dtime(23, 55)), until=next_day(at(lambda: dtime(8, 0))))
+    job = declare(c, "a", Job(), stage="late")
     eng = make_engine(c)
     await tick(eng, when(0, 5, DAY + timedelta(days=1)))
     assert job.calls == 1 and row(eng, "a").status == "done"
@@ -352,10 +346,8 @@ async def test_post_midnight_bucket_of_yesterday_is_reached():
 @pytest.mark.parametrize("verdict,status,reason", [
     ("open", "done", None), ("closed", "skipped", None), ("unknown", "waiting", "calendar")])
 async def test_market_day_rule_is_tri_state(verdict, status, reason):
-    c = Cycle("t")
-    c.bucket("m", trigger=at(lambda: dtime(5, 30)), window=at(lambda: dtime(8, 0)),
-             day_rule=MARKET_OPEN_DAYS)
-    declare(c, "a", Job(), bucket="m")
+    c = cycle_with()
+    declare(c, "a", Job(), days=NSE_OPEN)
     eng = make_engine(c)
     with patch.object(cal, "market_day", AsyncMock(return_value=verdict)):
         await tick(eng, when(6))
@@ -390,25 +382,24 @@ async def test_one_log_format_with_never_and_every_line_through_it():
     eng = make_engine(c)
     with Capture() as log:
         await tick(eng, when(5))
-        line = fmt_activity(row(eng, "a"))
+        line = fmt_task(row(eng, "a"))
         await tick(eng, when(6))
-    assert re.match(r"^bucket=b1 trigger=05:30 activity=a state=pending last_run=never "
+    assert re.match(r"^stage=b1 trigger=05:30 task=a state=pending last_run=never "
                     r"last_success=never attempts=0 detail=", line)
-    keys = ["bucket", "trigger", "activity", "state", "last_run", "last_success", "attempts", "detail"]
-    activity_lines = [m for m in log.at(logging.INFO) if "activity=" in m]
-    assert activity_lines
-    for m in activity_lines:
-        assert m.startswith("[MARKET-CYCLE] bucket=")
+    keys = ["stage", "trigger", "task", "state", "last_run", "last_success", "attempts", "detail"]
+    task_lines = [m for m in log.at(logging.INFO) if "task=" in m]
+    assert task_lines
+    for m in task_lines:
+        assert m.startswith("[MARKET-CYCLE] stage=")
         assert [m.index(f" {k}=") for k in keys] == sorted(m.index(f" {k}=") for k in keys)
-    assert "last_run=2026-12-28T06:00:00+05:30" in activity_lines[-1]
+    assert "last_run=2026-12-28T06:00:00+05:30" in task_lines[-1]
 
 
 async def test_finalize_rejects_a_broken_registry():
     def fresh():
         c = Cycle("t")
-        c.bucket("x", trigger=at(lambda: dtime(5)), window=at(lambda: dtime(8)))
-        c.bucket("y", trigger=at(lambda: dtime(9)), window=at(lambda: dtime(10)),
-                 day_rule=MARKET_OPEN_DAYS)
+        c.stage("x", at=at(lambda: dtime(5)), until=at(lambda: dtime(8)))
+        c.stage("y", at=at(lambda: dtime(9)), until=at(lambda: dtime(10)))
         return c
 
     async def run(ctx):
@@ -416,27 +407,65 @@ async def test_finalize_rejects_a_broken_registry():
 
     cases = [
         [("x", "a", dict(needs=["nope"]))],
+        [("x", "a", dict(after=["nope"]))],
         [("x", "a", dict(needs=["b"])), ("x", "b", dict(after=["a"]))],
         [("x", "a", dict(needs=["b"])), ("y", "b", {})],
-        [("x", "a", dict(retry=Retry(1, 0)))],
+        [("x", "a", dict(of=kind(attempts=0)))],
+        [("x", "p", dict(days=NSE_OPEN)), ("y", "q", dict(needs=["p"]))],     # every-day child
+        [("x", "p", dict(days=NSE_OPEN)), ("y", "q", dict(needs=["p"], days=MCX_OPEN))],
     ]
     for case in cases:
         c = fresh()
-        for bucket, key, kw in case:
-            c.buckets[bucket].activity(key, **kw)(run)
+        for stage, key, kw in case:
+            declare_task(c, key, stage=stage, **kw)(run)
         with pytest.raises(ValueError):
             c.finalize()
     c = fresh()
-    c.bucket("z", trigger=at(lambda: dtime(11)), window=at(lambda: dtime(12)))
-    c.buckets["y"].activity("p")(run)
-    c.buckets["z"].activity("q", needs=["p"])(run)      # every-day child of an open-day parent
-    with pytest.raises(ValueError, match="day rule"):
-        c.finalize()
+    declare_task(c, "p", stage="x", days=EVERY_DAY)(run)
+    declare_task(c, "q", stage="y", days=NSE_OPEN, needs=["p"])(run)
+    c.finalize()
     with pytest.raises(ValueError):
-        c.buckets["x"].activity("p")(run)
+        declare_task(c, "p", stage="x")(run)
     with pytest.raises(TypeError):
         at(dtime(5))
     assert offset(at(lambda: dtime(5)), lambda: 5)(DAY) == when(5, 5)
+
+
+@pytest.mark.parametrize("kw,error", [
+    ({"kind": FILL}, TypeError), ({"days": EVERY_DAY}, TypeError),
+    ({"days": "tuesdays", "kind": FILL}, ValueError), ({"days": EVERY_DAY, "kind": "fill"}, ValueError),
+    ({"days": EVERY_DAY, "kind": FILL, "retry": 3}, TypeError)])
+async def test_a_task_without_days_or_kind_cannot_be_declared(kw, error):
+    c = cycle_with()
+
+    async def run(ctx):
+        pass
+
+    with pytest.raises(error):
+        c.stages["b1"].task("a", **kw)(run)
+
+
+async def test_kinds_carry_the_retry_boot_interrupt_and_late_rules():
+    got = {k.name: (k.late, k.boot, k.on_interrupt, k.idle) for k in KINDS}
+    assert got == {"fill": (True, True, "retry", False), "send": (False, False, "fail", True),
+                   "strict": (False, False, "retry", False), "sync": (True, False, "retry", False)}
+    assert all(t.kind in (FILL, SEND, STRICT, SYNC) for t in mc.engine().cycle.tasks.values())
+
+
+async def test_a_strict_task_cut_by_a_restart_does_not_resume_after_its_window():
+    c, calls = cycle_with(), []
+
+    async def run(ctx):
+        calls.append(1)
+        await asyncio.sleep(30)
+
+    c.stages["b1"].task("a", days=EVERY_DAY, kind=STRICT)(run)
+    eng = make_engine(c)
+    await eng.reconcile(when(7, 59))
+    await asyncio.sleep(0)
+    await eng.cancel_all()
+    await tick(make_engine(c, clock=eng.clock, store=eng.store), when(8, 30), boot=True)
+    assert len(calls) == 1 and row(eng, "a").status == "failed"
 
 
 async def test_real_registry_finalizes():
@@ -464,6 +493,21 @@ async def test_a_failing_pass_is_logged_not_raised():
     assert await eng.reconcile(when(6)) == []
 
 
+async def test_a_time_moved_before_the_start_is_followed():
+    time = [dtime(23, 30)]
+    c = Cycle("t")
+    c.stage("mcx", at=at(lambda: time[0]), until=next_day(at(lambda: dtime(8, 0))))
+    job = declare(c, "a", Job(), stage="mcx")
+    eng = make_engine(c)
+    await tick(eng, when(12))
+    assert row(eng, "a").trigger_at == when(23, 30)
+    time[0] = dtime(23, 55)
+    await tick(eng, when(23, 40))
+    assert job.calls == 0 and row(eng, "a").trigger_at == when(23, 55)
+    await tick(eng, when(23, 56))
+    assert job.calls == 1
+
+
 def _rows(**by_gate):
     return lambda gate, d: by_gate.get(gate.replace("-", "_"), [])
 
@@ -472,40 +516,12 @@ def _sched(open_t, close_t, snapshot=None):
     return SimpleNamespace(open_time=open_t, close_time=close_t, snapshot_time=snapshot)
 
 
-async def test_gate_close_moved_between_materialise_and_trigger():
-    from backend.api.algo.market_cycle_types import gate_close, gate_open, gate_snapshot
-    from backend.api.helpers import exchange_clock as ec
-    c = Cycle("t")
-    c.bucket("mcx", trigger=gate_close("MCX"), window=next_day(at(lambda: dtime(8, 0))))
-    job = declare(c, "a", Job(), bucket="mcx")
-    eng = make_engine(c)
-    summer = _sched(dtime(9), dtime(23, 30), dtime(23, 45))
-    with patch.object(ec, "_effective_gate_rows_for_date", _rows(MCX=[summer])):
-        await tick(eng, when(12))
-        assert row(eng, "a").trigger_at == when(23, 30)
-        assert gate_open("MCX")(DAY) == when(9)
-        assert gate_snapshot("MCX")(DAY) == when(23, 45)
-    winter = _sched(dtime(9), dtime(23, 55))
-    with patch.object(ec, "_effective_gate_rows_for_date", _rows(MCX=[winter])):
-        await tick(eng, when(23, 40))
-        assert job.calls == 0 and row(eng, "a").trigger_at == when(23, 55)
-        assert gate_snapshot("MCX")(DAY) == when(0, 10, DAY + timedelta(days=1))
-        await tick(eng, when(23, 56))
-    assert job.calls == 1
-    with patch.object(ec, "_effective_gate_rows_for_date", _rows()):
-        with pytest.raises(LookupError):
-            gate_close("MCX")(DAY)
-
-
 async def test_nse_holiday_with_an_mcx_evening_session():
     from backend.api.helpers import exchange_clock as ec
     from backend.api.helpers import exchange_clock_holidays as ech
-    c = Cycle("t")
-    for key, exchange in (("nse", "NSE"), ("mcx", "MCX")):
-        c.bucket(key, trigger=at(lambda: dtime(5, 30)), window=at(lambda: dtime(8, 0)),
-                 day_rule=MARKET_OPEN_DAYS, exchanges=(exchange,))
-    nse = declare(c, "n", Job(), bucket="nse")
-    mcx = declare(c, "m", Job(), bucket="mcx")
+    c = cycle_with()
+    nse = declare(c, "n", Job(), days=NSE_OPEN)
+    mcx = declare(c, "m", Job(), days=MCX_OPEN)
     eng = make_engine(c)
     holiday, evening = _sched(None, None), _sched(dtime(8), dtime(23, 30))
     with patch.object(ec, "_CACHE", [1]), \

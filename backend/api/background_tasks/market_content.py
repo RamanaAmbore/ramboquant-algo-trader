@@ -271,7 +271,7 @@ async def run_admin_market_refresh_attempt() -> str:
 async def _task_market(state: dict) -> None:
     """One-shot at startup: hydrate the in-process market cache from the stored
     MarketReport row, whatever its age (a stale row beats a live Gemini call on the
-    first visit). Generation belongs to the market cycle (`day_start`).
+    first visit). Generation belongs to the market cycle (`0530-start`).
 
     Scheduled as a plain `asyncio.create_task`, never `_supervised` (which would
     re-invoke a returning coroutine in a tight loop).
@@ -726,7 +726,7 @@ async def _task_news_keepwarm() -> None:
     5-minute interval so a slightly-delayed warm cycle never lets the
     primed entry expire before the next one runs.
 
-    Independent of the daily content activities — this is its own
+    Independent of the daily content tasks — this is its own
     supervised interval loop; the "one shared clock" rule applies only
     to the once-daily 05:30 wake-up, not this recurring keep-warm.
 

@@ -1,6 +1,6 @@
 # Market cycle framework: declaration, durable state, reconcile, restart
 
-Status: design for S1 (#132), 2026-12-27. Companion to [market-cycle.md](market-cycle.md) (terms, bucket table, sprints) and [market-cycle-reconcile.md](market-cycle-reconcile.md) (conflicts, decisions). This document is the implementation contract for the framework itself. Anything not read in code is marked UNVERIFIED.
+Status: design for S1 (#132), 2026-12-27. **Section L is the current contract**; sections A to K are the design history and use the older words bucket (now stage) and activity (now task). Companion to [market-cycle.md](market-cycle.md) (terms, bucket table, sprints) and [market-cycle-reconcile.md](market-cycle-reconcile.md) (conflicts, decisions). This document is the implementation contract for the framework itself. Anything not read in code is marked UNVERIFIED.
 
 Sources read: committed `backend/api/algo/market_cycle.py`, `market_cycle_day_start.py` and their tests on `feature/market-cycle`; in the main checkout `background.py`, `background_tasks/{session_cycle,data_refresh,market_content,pnl_sync,pnl_sync_guard,post_market}.py` (outlines plus the scheduling, marker and recovery code; not every function body), `algo/nav_schedule.py`, `algo/market_lifecycle_handlers.py`, `helpers/exchange_clock.py`, `helpers/post_market_markers.py`, `shared/helpers/{market_times,settings,session_anchor}.py`, `database.py`, `database_migrations.py`, `models_ops.py`, `models_sys.py`.
 
@@ -399,3 +399,30 @@ Overrides A to J where they differ.
 - **Bounds:** store calls, done probes, gates and the schedule refresh 20 s; hydration wait 60 s; broker token refresh runs in a thread; `market_cycle_heartbeat_age_s` is in `GET /api/admin/health`.
 - **`news_purge`** is its own prod-only activity, so fresh news no longer skips the retention purge.
 
+
+## L. Simplified model (2026-12-27, admin decisions, #132)
+
+Overrides A to K.
+
+**Words.** cycle > stage > task. Stage names are fixed labels, `<usual time>-<start|open|close>`: `0530-start` (was day_start), `0800-open` (close_reset and session_open merged; order comes from task needs), `1530-close` (equity_close), `2330-close` (mcx_close), `0200-maintenance`. The run time comes from the stage's `at` and the calendar (MCX may run 23:55); never parse a name. Only `0530-start` is declared today.
+
+**Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and kinds), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
+
+**Declaration.** `@start.task(key, days=, kind=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open`. `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only.
+
+| Kind | Attempts, interval, timeout | Late start | New attempt per restart | Cut by a restart | Engine idle |
+|---|---|---|---|---|---|
+| FILL | 40, 30 min, 900 s | until the end of cycle_date | yes | given back | ignored |
+| SEND | 3, 5 min, 300 s | never | no | failed, outcome unknown | waits |
+| STRICT | 3, 5 min, 300 s | never | no | given back, inside the window only | ignored |
+| SYNC | 1, 5 min, 300 s | until the end of cycle_date | no | given back | ignored |
+
+`0530-start`: calendar_refresh and the four content tasks are FILL, market_status_report is SEND, news_purge is SYNC. SYNC has one attempt because news_purge, its only user, had one; the P&L sprint sets the number it needs.
+
+**No leases.** One uvicorn worker per environment (`webhook/ramboq_api.service`, `ramboq_dev_api.service`: `--workers 1`, `KillMode=control-group` live, restart stops before it starts); `ramboq_conn` never runs the cycle; dev and prod have separate tables. So the start pass treats every `running` row as interrupted, and a later pass does so only for a row whose task here ended without recording its result. The claim stays conditional on status and attempts. Running a second process over the same database (for example a local `run_api.sh` against a server DB) is not supported.
+
+**Table.** `market_cycle_runs(cycle_date, task, stage, ...)`, complete from `create_all`; no lease columns, no ALTERs.
+
+**Health.** Public `GET /health` returns `market_cycle_heartbeat_age_s`; `deploy_check.py verify` prints it and fails above 120 s.
+
+**Ratchet.** `test_market_cycle_timer_ratchet_2026_12_27.py`: an allow-list of self-scheduled loops under `backend/api` that only shrinks.

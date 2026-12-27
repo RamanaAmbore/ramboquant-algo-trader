@@ -2,6 +2,8 @@
 
 Status: design agreed with the operator 2026-12-27. Branch `feature/market-cycle`. Tracking issue: see "Issue trail".
 
+Stage and task names, kinds and layout: see [market-cycle-framework.md](market-cycle-framework.md) section L, which replaces the words bucket and activity and the older bucket names below.
+
 ## Standard terminology (use these words in code, logs, alerts, docs and issues)
 
 | Term | Meaning |

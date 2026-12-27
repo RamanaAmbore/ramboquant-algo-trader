@@ -1,26 +1,25 @@
-"""Market cycle declaration API: trigger builders, Cycle / Bucket / Activity and
-`finalize()` (docs/features/market-cycle-framework.md A). Phase 1 only: nothing here
-runs anything. Every trigger / window is `f(cycle_date) -> aware IST datetime`."""
+"""Market cycle declaration: cycle > stage > task, the four task kinds and `finalize()`
+(docs/features/market-cycle-framework.md). Nothing here runs anything. Every trigger and
+window is `f(cycle_date) -> aware IST datetime`. A stage name is a fixed label, never
+parsed: the run time comes from the stage's `at` and the calendar."""
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from datetime import date, datetime, time as dtime, timedelta
 from typing import Any, Awaitable, Callable, Optional
 
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
-EVERY_DAY, MARKET_OPEN_DAYS, MARKET_CLOSED_DAYS = "every_day", "market_open_days", "market_closed_days"
-DAY_RULES = (EVERY_DAY, MARKET_OPEN_DAYS, MARKET_CLOSED_DAYS)
-DEFAULT_TIMEOUT_S = 300
-DEFAULT_RETRY_S = 300
+EVERY_DAY, NSE_OPEN, MCX_OPEN, EITHER_OPEN = "every_day", "nse_open", "mcx_open", "either_open"
+EXCHANGES_OF = {EVERY_DAY: (), NSE_OPEN: ("NSE",), MCX_OPEN: ("MCX",), EITHER_OPEN: ("NSE", "MCX")}
 MAX_INTERRUPTIONS = 3                 # a crash loop stops here
 DAY_STARTS_AT = timedelta(hours=5, minutes=30)   # a market day is 05:30 to 05:30
+
+Resolver = Callable[[date], datetime]
 
 
 def current_cycle_date(now: datetime) -> date:
     return (now.astimezone(INDIAN_TIMEZONE) - DAY_STARTS_AT).date()
-
-Resolver = Callable[[date], datetime]
 
 
 # -- trigger builders ----------------------------------------------------------
@@ -44,29 +43,25 @@ def offset(resolver: Resolver, minutes_fn: Callable[[], float]) -> Resolver:
     return lambda d: resolver(d) + timedelta(minutes=minutes_fn())
 
 
-def _gate_time(gate: str, attr: str, d: date) -> datetime:
-    from backend.api.helpers import exchange_clock as ec
-    if attr == "snapshot_time":
-        for row in ec._effective_gate_rows_for_date(gate, d):
-            if row.open_time is not None and (snap := ec._anchor_snapshot_datetime(d, row)):
-                return snap
-    else:
-        for row in ec._effective_gate_rows_for_date(gate, d):
-            if getattr(row, attr) is not None:
-                return datetime.combine(d, getattr(row, attr), tzinfo=INDIAN_TIMEZONE)
-    raise LookupError(f"no {attr} for gate {gate} on {d}")
+# -- kinds ---------------------------------------------------------------------
+@dataclass(frozen=True)
+class Kind:
+    """Every retry / boot / interrupt / late rule of a task comes from its kind."""
+    name: str
+    max_attempts: int
+    interval_s: int            # from the END of the previous attempt
+    timeout_s: float
+    late: bool = False         # may start after its window, until the end of cycle_date
+    boot: bool = False         # one new attempt per process start
+    on_interrupt: str = "retry"
+    idle: bool = False         # honours the engine-idle switch
 
 
-def gate_open(gate: str) -> Resolver:
-    return lambda d: _gate_time(gate, "open_time", d)
-
-
-def gate_close(gate: str) -> Resolver:
-    return lambda d: _gate_time(gate, "close_time", d)
-
-
-def gate_snapshot(gate: str) -> Resolver:
-    return lambda d: _gate_time(gate, "snapshot_time", d)
+FILL = Kind("fill", 40, 1800, 900, late=True, boot=True)          # run late, retry, again after restart
+SEND = Kind("send", 3, 300, 300, on_interrupt="fail", idle=True)  # at most once, never late
+STRICT = Kind("strict", 3, 300, 300)                              # only in its window, else missed
+SYNC = Kind("sync", 1, 300, 300, late=True)                       # limited attempts, by the day's end
+KINDS = (FILL, SEND, STRICT, SYNC)
 
 
 # -- run contract --------------------------------------------------------------
@@ -80,12 +75,6 @@ class FinalFailure(Exception):
     """Raised by a body whose side effect already happened: no further attempt."""
 
 
-@dataclass(frozen=True)
-class Retry:
-    interval_s: int = DEFAULT_RETRY_S     # from the END of the previous attempt
-    max_attempts: int = 1
-
-
 @dataclass
 class Ctx:
     cycle_date: date
@@ -93,97 +82,86 @@ class Ctx:
     trigger_at: Optional[datetime] = None
     attempt: int = 0
     boot: bool = False                    # first pass after process start
-    first_run: bool = False               # this activity never started in the cycle
+    first_run: bool = False               # this task never started in the cycle
     resumed: bool = False                 # this attempt was granted by a restart
 
 
 @dataclass(frozen=True)
-class Activity:
+class Task:
     key: str
-    bucket: str
+    stage: str
     run: Callable[[Ctx], Awaitable[Any]]
+    days: str
+    kind: Kind
     needs: tuple = ()                     # parents that must be done (or skipped)
+    done: Optional[Callable[[date], Awaitable[bool]]] = None   # the evidence of the work
+    # overrides, the only ones allowed
+    at: Optional[Resolver] = None
+    until: Optional[Resolver] = None
     after: tuple = ()                     # parents that must be settled
-    done: Optional[Callable[[date], Awaitable[bool]]] = None
-    prod_only: bool = False
-    timeout_s: int = DEFAULT_TIMEOUT_S
-    retry: Retry = field(default_factory=Retry)
-    starts_at: Optional[Resolver] = None
-    window: Optional[Resolver] = None
-    late_ok: bool = False                 # may START after the window when it never ran
-    late_until: Optional[Resolver] = None  # hard cap of a late start (default cycle_date + 2 d)
-    unknown_blocks: bool = True
-    on_interrupt: str = "retry"
     gate: Optional[Callable[[Ctx], Awaitable[bool]]] = None
-    resource: Optional[str] = None
-    idle_gate: bool = False
-    retry_on_boot: bool = False           # one new attempt per process boot; never for sends
+    prod_only: bool = False
 
 
 @dataclass(eq=False)
-class Bucket:
+class Stage:
     key: str
-    trigger: Resolver
-    window: Resolver
-    day_rule: str = EVERY_DAY
-    exchanges: tuple = ("NSE",)
-    match: str = "any"
+    at: Resolver
+    until: Resolver
     cycle: "Cycle | None" = None
 
-    def activity(self, key: str, **kw: Any):
+    def task(self, key: str, *, days: str, kind: Kind, needs: tuple = (), after: tuple = (),
+             **overrides: Any):
         def deco(run):
-            for name in ("needs", "after"):
-                if name in kw:
-                    kw[name] = tuple(kw[name])
-            self.cycle.register(Activity(key=key, bucket=self.key, run=run, **kw))
+            self.cycle.register(Task(key, self.key, run, days, kind, tuple(needs),
+                                     after=tuple(after), **overrides))
             return run
         return deco
 
 
 class Cycle:
-    """One registry: buckets in declaration order, activities in registration order."""
+    """One registry: stages in declaration order, tasks in registration order."""
 
     def __init__(self, name: str = "market") -> None:
         self.name = name
-        self.buckets: dict = {}
-        self.activities: dict = {}
+        self.stages: dict = {}
+        self.tasks: dict = {}
 
-    def bucket(self, key: str, *, trigger: Resolver, window: Resolver, day_rule: str = EVERY_DAY,
-               exchanges: tuple = ("NSE",), match: str = "any") -> Bucket:
-        if key in self.buckets:
-            raise ValueError(f"bucket {key!r} already declared")
-        if day_rule not in DAY_RULES or match not in ("any", "all"):
-            raise ValueError(f"bucket {key!r}: bad day_rule/match")
-        if not callable(trigger) or not callable(window):
-            raise TypeError(f"bucket {key!r}: trigger and window are callables")
-        b = self.buckets[key] = Bucket(key, trigger, window, day_rule, tuple(exchanges), match, self)
-        return b
+    def stage(self, key: str, *, at: Resolver, until: Resolver) -> Stage:
+        if key in self.stages:
+            raise ValueError(f"stage {key!r} already declared")
+        if not callable(at) or not callable(until):
+            raise TypeError(f"stage {key!r}: at and until are callables")
+        s = self.stages[key] = Stage(key, at, until, self)
+        return s
 
-    def register(self, act: Activity) -> Activity:
-        if act.key in self.activities:
-            raise ValueError(f"activity {act.key!r} already registered")
-        if act.on_interrupt not in ("retry", "fail"):
-            raise ValueError(f"activity {act.key!r}: on_interrupt is retry or fail")
-        self.activities[act.key] = act
-        return act
+    def register(self, task: Task) -> Task:
+        if task.key in self.tasks:
+            raise ValueError(f"task {task.key!r} already registered")
+        if task.days not in EXCHANGES_OF:
+            raise ValueError(f"task {task.key!r}: days is one of {', '.join(EXCHANGES_OF)}")
+        if not isinstance(task.kind, Kind):
+            raise ValueError(f"task {task.key!r}: kind is a Kind")
+        self.tasks[task.key] = task
+        return task
 
     def ordered(self) -> list:
-        """Buckets in declaration order; inside, topological on needs + after."""
+        """Stages in declaration order; inside, topological on needs + after."""
         out: list = []
         seen: set = set()
 
-        def visit(key: str, bucket: str) -> None:
-            a = self.activities.get(key)
-            if a is None or key in seen or a.bucket != bucket:
+        def visit(key: str, stage: str) -> None:
+            t = self.tasks.get(key)
+            if t is None or key in seen or t.stage != stage:
                 return
             seen.add(key)
-            for dep in a.needs + a.after:
-                visit(dep, bucket)
-            out.append(a)
+            for dep in t.needs + t.after:
+                visit(dep, stage)
+            out.append(t)
 
-        for b in self.buckets:
-            for key in list(self.activities):
-                visit(key, b)
+        for s in self.stages:
+            for key in list(self.tasks):
+                visit(key, s)
         return out
 
     def dependants(self, key: str) -> list:
@@ -192,49 +170,40 @@ class Cycle:
         grew = True
         while grew:
             grew = False
-            for a in self.activities.values():
-                if a.key not in held and held.intersection(a.needs):
-                    held.add(a.key)
+            for t in self.tasks.values():
+                if t.key not in held and held.intersection(t.needs):
+                    held.add(t.key)
                     grew = True
         held.discard(key)
         return sorted(held)
 
     def finalize(self, probe: date = date(2027, 1, 4)) -> None:
-        """Raise on any registry violation (A.3). Called at import of the runtime."""
-        order = list(self.buckets)
-        for b in self.buckets.values():
-            try:
-                t, w = b.trigger(probe), b.window(probe)
-            except LookupError:
-                continue                  # gate schedule not loaded yet
-            if not t < w:
-                raise ValueError(f"bucket {b.key}: trigger is not before window")
-        for a in self.activities.values():
-            if a.bucket not in self.buckets:
-                raise ValueError(f"activity {a.key}: unknown bucket {a.bucket}")
-            if a.retry.max_attempts < 1 or a.timeout_s <= 0:
-                raise ValueError(f"activity {a.key}: bad retry/timeout")
-            win = (a.window or self.buckets[a.bucket].window)
-            try:
-                if win(probe) > end_of_day(1)(probe):
-                    raise ValueError(f"activity {a.key}: window later than cycle_date + 2 days")
-            except LookupError:
-                pass
-            self._check_parents(a, order)
+        """Raise on any registry violation; the runtime calls it before its first pass."""
+        for s in self.stages.values():
+            if not s.at(probe) < s.until(probe):
+                raise ValueError(f"stage {s.key}: at is not before until")
+        order = list(self.stages)
+        for t in self.tasks.values():
+            if t.stage not in self.stages:
+                raise ValueError(f"task {t.key}: unknown stage {t.stage}")
+            if t.kind.max_attempts < 1 or t.kind.timeout_s <= 0:
+                raise ValueError(f"task {t.key}: bad attempts/timeout")
+            if (t.until or self.stages[t.stage].until)(probe) > end_of_day(1)(probe):
+                raise ValueError(f"task {t.key}: window later than cycle_date + 2 days")
+            self._check_parents(t, order)
         self._check_loops()
 
-    def _check_parents(self, a: Activity, order: list) -> None:
-        child = self.buckets[a.bucket]
-        for name in a.needs + a.after:
-            parent = self.activities.get(name)
+    def _check_parents(self, t: Task, order: list) -> None:
+        for name in t.needs + t.after:
+            parent = self.tasks.get(name)
             if parent is None:
-                raise ValueError(f"activity {a.key}: unknown parent {name!r}")
-            pb = self.buckets[parent.bucket]
-            if order.index(pb.key) > order.index(child.key):
-                raise ValueError(f"activity {a.key}: parent {name} is in a later bucket")
-            if (name in a.needs and pb.day_rule != EVERY_DAY
-                    and (pb.day_rule, pb.exchanges) != (child.day_rule, child.exchanges)):
-                raise ValueError(f"activity {a.key}: day rule incompatible with parent {name}")
+                raise ValueError(f"task {t.key}: unknown need {name!r}")
+            if order.index(parent.stage) > order.index(t.stage):
+                raise ValueError(f"task {t.key}: parent {name} is in a later stage")
+            if (name in t.needs and parent.days != EVERY_DAY
+                    and not (t.days != EVERY_DAY
+                             and set(EXCHANGES_OF[t.days]) <= set(EXCHANGES_OF[parent.days]))):
+                raise ValueError(f"task {t.key}: days incompatible with parent {name}")
 
     def _check_loops(self) -> None:
         state: dict = {}
@@ -245,11 +214,10 @@ class Cycle:
             if state.get(key):
                 return
             state[key] = 1
-            a = self.activities[key]
-            for dep in a.needs + a.after:
+            t = self.tasks[key]
+            for dep in t.needs + t.after:
                 visit(dep)
             state[key] = 2
 
-        for key in self.activities:
+        for key in self.tasks:
             visit(key)
-

@@ -7,8 +7,8 @@ import pytest
 
 from backend.api.algo import market_cycle
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_day_start as ds
-from backend.api.algo import market_cycle_eval as ev
+from backend.api.algo import market_cycle_start as ds
+from backend.api.algo import market_cycle as ev
 from backend.api.algo.market_cycle_types import Cycle
 from backend.api.background_tasks import market_content as mc
 from backend.api.background_tasks import session_cycle as sc
@@ -88,9 +88,9 @@ class Env:
             p.start()
         full = market_cycle.engine().cycle
         only = Cycle("c")
-        only.bucket("day_start", trigger=ds.day_start.trigger, window=ds.day_start.window)
+        only.stage("0530-start", at=ds.start.at, until=ds.start.until)
         for k in CONTENT:
-            only.activities[k] = full.activities[k]
+            only.tasks[k] = full.tasks[k]
         self.eng = make_engine(only)
         return self
 
@@ -184,8 +184,8 @@ class Report:
 
         full = market_cycle.engine().cycle
         only = Cycle("s")
-        only.bucket("day_start", trigger=ds.day_start.trigger, window=ds.day_start.window)
-        only.activities["market_status_report"] = full.activities["market_status_report"]
+        only.stage("0530-start", at=ds.start.at, until=ds.start.until)
+        only.tasks["market_status_report"] = full.tasks["market_status_report"]
         eng = make_engine(only, clock=Clock(when(6)))
         with patch.object(cal, "refresh_schedule", AsyncMock()), \
              patch.object(ds, "marker_date", AsyncMock(side_effect=lambda _k: self.marker)), \

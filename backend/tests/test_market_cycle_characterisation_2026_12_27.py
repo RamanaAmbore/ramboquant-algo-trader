@@ -1,4 +1,4 @@
-"""Legacy day_start behaviour that must survive the cut-over to the market cycle.
+"""Legacy 0530-start behaviour that must survive the cut-over to the market cycle.
 Written and first run against the legacy schedulers (commit before the cut-over); only
 the `drive_*` adapters changed when the market cycle took over."""
 import asyncio
@@ -10,8 +10,8 @@ import pytest
 
 from backend.api.algo import market_cycle
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_day_start as ds
-from backend.api.algo import market_cycle_eval as ev
+from backend.api.algo import market_cycle_start as ds
+from backend.api.algo import market_cycle as ev
 from backend.api.algo.market_cycle_types import Cycle
 from backend.api.background_tasks import data_refresh as dr
 from backend.api.background_tasks import market_cycle_task as task
@@ -86,9 +86,9 @@ def _engine_of(keys, clock=None, store=None):
     """The real registry cut down to `keys`, over a memory store."""
     full = market_cycle.engine().cycle
     only = Cycle("cut")
-    only.bucket("day_start", trigger=ds.day_start.trigger, window=ds.day_start.window)
+    only.stage("0530-start", at=ds.start.at, until=ds.start.until)
     for k in keys:
-        only.activities[k] = replace(full.activities[k], needs=(), after=())
+        only.tasks[k] = replace(full.tasks[k], needs=(), after=())
     return make_engine(only, clock=clock, store=store)
 
 

@@ -1,4 +1,4 @@
-"""The `day_start` bodies over a real (SQLite file) database: only network fetches, the
+"""The `0530-start` bodies over a real (SQLite file) database: only network fetches, the
 DB engine and the sends are replaced. A `World` is one durable state (the DB file and
 the run table); `boot()` starts a new process over it. `arm()` kills or parks the body
 at its n-th commit boundary (before / after each session commit inside an activity)."""
@@ -20,9 +20,6 @@ from sqlalchemy.pool import NullPool
 from backend.api import cache, database, models
 from backend.api.algo import market_cycle as cyc
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_eval as ev
-from backend.api.algo import market_cycle_exec as ex
-from backend.api.algo.market_cycle_store import MemoryStore
 from backend.api.background_tasks import holiday_calendar as hc
 from backend.api.background_tasks import market_backup_alert, market_content, session_cycle  # noqa: F401
 # imported before any patching, so no module binds the test clock at first import
@@ -32,7 +29,7 @@ from backend.api.routes import instruments  # noqa: F401
 from backend.api.models_market_history import MarketOutlookHistory, MarketReportHistory
 from backend.api.routes import market, news, watchlist, ws  # noqa: F401
 from backend.shared.helpers import alert_utils, date_time_utils, genai_api, settings
-from backend.tests.market_cycle_helpers import DAY, Clock, make_engine, when
+from backend.tests.market_cycle_helpers import DAY, Clock, MemoryStore, make_engine, when
 
 CLOCK = Clock(when(5))
 TABLES = [m.__table__ for m in (models.Setting, models.Agent, models.MarketReport,
@@ -137,9 +134,9 @@ class World:
         self.factory = async_sessionmaker(engine, class_=Session, expire_on_commit=False)
         self._start_patches()
         self.patches += [patch.dict(settings._CACHE), patch.dict(cache._store),
-                         patch.dict(genai_api._LAST_FAILURE), patch.object(ex, "OWNER", ex.OWNER),
+                         patch.dict(genai_api._LAST_FAILURE),
                          patch.dict(market_content._GIVEUP_SENT)]
-        for p in self.patches[-5:]:
+        for p in self.patches[-4:]:
             p.start()
         for m, e, f in _HOOKS:
             event.listen(m, e, f)
@@ -191,13 +188,13 @@ class World:
             # sends, environment
             P(ws, "broadcast", MagicMock()),
             P(news, "is_enabled", return_value=True),
-            P(ev, "_is_prod", return_value=True),
-            P(ev, "_engine_idle", return_value=False),
+            P(cyc, "_is_prod", return_value=True),
+            P(cyc, "_engine_idle", return_value=False),
             P(cal, "refresh_schedule", AsyncMock()),
             # one body at a time: SQLite has a single writer, PostgreSQL does not
             P(cyc, "MAX_CONCURRENT", 1),
-            P(cyc.mlog, "log_transition"), P(ex, "log_transition"),
-            P(cyc.mlog, "alert", lambda row, **k: self.alerted.update([row.activity])),
+            P(cyc.mlog, "log_transition"),
+            P(cyc.mlog, "alert", lambda row, **k: self.alerted.update([row.task])),
         ]
         self.patches = ps
         for p in ps:
@@ -211,10 +208,8 @@ class World:
 
     # -- process lifecycle ------------------------------------------------------
     async def boot(self):
-        """A new process: empty memory, caches loaded from the DB, a new lease owner."""
+        """A new process: empty memory, caches loaded from the DB."""
         self.mode, self.kill_at, self.boundary = None, None, 0
-        self.generation = getattr(self, "generation", 0) + 1
-        ex.OWNER = f"test-host:1:{self.generation}"
         settings._CACHE.clear()
         cache._store.clear()
         genai_api._LAST_FAILURE["kind"] = None
@@ -242,7 +237,7 @@ class World:
             await self._drain()
 
     async def _drain(self):
-        while live := [self.eng.tasks[k] for k in self.eng._live()]:
+        while live := [self.eng.handles[k] for k in self.eng._live()]:
             stop = asyncio.ensure_future(self.parked.wait()) if self.mode else None
             done, _ = await asyncio.wait(live + ([stop] if stop else []),
                                          return_when=asyncio.FIRST_COMPLETED)

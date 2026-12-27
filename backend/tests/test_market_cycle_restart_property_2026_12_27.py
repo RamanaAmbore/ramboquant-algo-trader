@@ -12,12 +12,12 @@ import pytest
 
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_day_start as ds  # noqa: F401
-from backend.api.algo import market_cycle_eval as ev
-from backend.api.algo import market_cycle_exec as ex
-from backend.api.algo.market_cycle_store import MemoryStore
-from backend.api.algo.market_cycle_types import Cycle, Retry, at, next_day
-from backend.tests.market_cycle_helpers import DAY, Capture, Clock, make_engine, minutes, tick, when
+from backend.api.algo import market_cycle_start as ds  # noqa: F401
+from backend.api.algo import market_cycle as ev
+from backend.api.algo import market_cycle as ex
+from backend.api.algo.market_cycle_types import EVERY_DAY, SEND, SYNC, Cycle, at, next_day
+from backend.tests.market_cycle_helpers import (
+    DAY, Capture, Clock, MemoryStore, kind, make_engine, minutes, tick, when)
 
 pytestmark = pytest.mark.asyncio
 
@@ -45,24 +45,25 @@ class World:
 
 def synthetic(world):
     c = Cycle("p")
-    c.bucket("am", trigger=at(lambda: dtime(5, 30)), window=at(lambda: dtime(8, 0)))
-    c.bucket("night", trigger=at(lambda: dtime(23, 55)), window=next_day(at(lambda: dtime(8, 0))))
-    c.bucket("maint", trigger=next_day(at(lambda: dtime(2, 0))), window=next_day(at(lambda: dtime(5, 30))))
+    c.stage("am", at=at(lambda: dtime(5, 30)), until=at(lambda: dtime(8, 0)))
+    c.stage("night", at=at(lambda: dtime(23, 55)), until=next_day(at(lambda: dtime(8, 0))))
+    c.stage("maint", at=next_day(at(lambda: dtime(2, 0))), until=next_day(at(lambda: dtime(5, 30))))
 
     async def gate(ctx):
         return ctx.now.time() >= dtime(7, 0)
 
-    specs = [("am", "a", dict(fail_first=True), dict(retry=Retry(1800, 3))),
+    specs = [("am", "a", dict(fail_first=True), dict(of=kind(attempts=3, interval_s=1800))),
              ("am", "b", {}, dict(needs=["a"])),
-             ("am", "f", dict(always_fail=True), dict(retry=Retry(600, 2))),
+             ("am", "f", dict(always_fail=True), dict(of=kind(attempts=2, interval_s=600))),
              ("am", "g", {}, dict(needs=["f"])),
              ("am", "h", {}, dict(after=["f", "g"], gate=gate)),
-             ("am", "send", {}, dict(on_interrupt="fail", retry=Retry(300, 3))),
-             ("night", "n", {}, dict(late_ok=True)),
+             ("am", "send", {}, dict(of=kind(SEND, 3))),
+             ("night", "n", {}, dict(of=kind(SYNC))),
              ("maint", "m", {}, dict(after=["n"]))]
     for bucket, key, body_kw, kw in specs:
         run, done = world.body(key, **body_kw)
-        c.buckets[bucket].activity(key, done=done, **kw)(run)
+        of = kw.pop("of", None) or kind()
+        c.stages[bucket].task(key, days=EVERY_DAY, kind=of, done=done, **kw)(run)
     c.finalize()
     return c
 
@@ -70,15 +71,15 @@ def synthetic(world):
 def real(world):
     src = mc.engine().cycle
     c = Cycle("r")
-    b = src.buckets["day_start"]
-    c.bucket(b.key, trigger=b.trigger, window=b.window)
+    b = src.stages["0530-start"]
+    c.stage(b.key, at=b.at, until=b.until)
 
     async def gate(ctx):
         return ctx.now.time() >= dtime(8, 0)
 
-    for key, a in src.activities.items():
+    for key, a in src.tasks.items():
         run, done = world.body(key, fail_first=key in ("content_market", "calendar_refresh"))
-        c.activities[key] = replace(a, run=run, done=done, gate=gate if key == "content_digest" else None)
+        c.tasks[key] = replace(a, run=run, done=done, gate=gate if key == "content_digest" else None)
     c.finalize()
     return c
 
@@ -88,7 +89,7 @@ def _env():
     with patch.object(ev, "_is_prod", return_value=True), \
          patch.object(ev, "_engine_idle", return_value=False), \
          patch.object(cal, "refresh_schedule", AsyncMock()), \
-         patch.object(mc.mlog, "log_transition"), patch.object(ex, "log_transition"):
+         patch.object(mc.mlog, "log_transition"):
         yield
 
 
@@ -108,8 +109,8 @@ def clone(eng, world, factory):
 
 def check(eng, world, log):
     for (d, key), n in world.calls.items():
-        assert n <= eng.cycle.activities[key].retry.max_attempts, (d, key, n)
-    alerts = Counter((r.cycle_date, r.activity) for r in log.records if r.levelno == logging.CRITICAL)
+        assert n <= eng.cycle.tasks[key].kind.max_attempts, (d, key, n)
+    alerts = Counter((r.cycle_date, r.task) for r in log.records if r.levelno == logging.CRITICAL)
     assert all(n == 1 for n in alerts.values()), alerts
 
 
@@ -170,7 +171,7 @@ async def test_kill_in_the_middle_of_every_body(factory):
                     terminal_at = w.calls[(d, key)]
         assert terminal_at is None or w.calls[(d, key)] == terminal_at
         assert eng.store.rows[(d, key)].status != "running"
-        assert eng.store.rows[(d, key)].attempts <= eng.cycle.activities[key].retry.max_attempts
-        if eng.cycle.activities[key].on_interrupt == "fail":
+        assert eng.store.rows[(d, key)].attempts <= eng.cycle.tasks[key].kind.max_attempts
+        if eng.cycle.tasks[key].kind.on_interrupt == "fail":
             assert eng.store.rows[(d, key)].status == "failed" and w.calls[(d, key)] == 0
         check(eng, w, log)

@@ -10,41 +10,36 @@ from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 
 from backend.api.algo import market_cycle
-from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo import market_cycle_exec, market_cycle_log
+from backend.api.algo import market_cycle_log
 from backend.api.algo.market_cycle_store import HARD_TERMINAL, reset_values
 from backend.api.algo.market_cycle_types import current_cycle_date
 from backend.api.audit import write_audit_event
 from backend.api.auth_guard import admin_guard
 from backend.shared.helpers.date_time_utils import timestamp_indian
 
-_HIDDEN = ("lease_owner", "lease_expires_at", "child_pid")
-
 
 def _iso(v):
     return v.isoformat() if hasattr(v, "isoformat") else v
 
 
-async def _bucket_view(engine, bucket, rows: dict, d: date) -> dict:
-    acts, counts = [], {}
-    for a in engine.cycle.ordered():
-        row = rows.get((d, a.key))
-        if a.bucket != bucket.key or row is None:
+async def _stage_view(engine, stage, rows: dict, d: date) -> dict:
+    tasks, counts = [], {}
+    for t in engine.cycle.ordered():
+        row = rows.get((d, t.key))
+        if t.stage != stage.key or row is None:
             continue
         counts[row.status] = counts.get(row.status, 0) + 1
-        item = {k: _iso(v) for k, v in asdict(row).items() if k not in _HIDDEN}
-        item.update(key=a.key, needs=list(a.needs), after=list(a.after),
-                    max_attempts=a.retry.max_attempts, alerted=row.alerted_at is not None)
-        acts.append(item)
+        item = {k: _iso(v) for k, v in asdict(row).items()}
+        item.update(key=t.key, days=t.days, kind=t.kind.name, needs=list(t.needs),
+                    after=list(t.after), day_verdict=await market_cycle.day_verdict(t.days, d),
+                    max_attempts=t.kind.max_attempts, alerted=row.alerted_at is not None)
+        tasks.append(item)
     try:
-        trigger, window = bucket.trigger(d).isoformat(), bucket.window(d).isoformat()
+        trigger, window = stage.at(d).isoformat(), stage.until(d).isoformat()
     except LookupError:
         trigger, window = None, None
-    verdicts = [await cal.market_day(d, x) for x in bucket.exchanges]
-    return {"key": bucket.key, "trigger_at": trigger, "window_end_at": window,
-            "day_rule": bucket.day_rule, "exchanges": list(bucket.exchanges),
-            "day_verdict": verdicts[0],
-            "counts": counts, "activities": acts}
+    return {"key": stage.key, "trigger_at": trigger, "window_end_at": window,
+            "counts": counts, "tasks": tasks}
 
 
 class MarketCycleController(Controller):
@@ -57,21 +52,21 @@ class MarketCycleController(Controller):
         today = cycle_date or current_cycle_date(timestamp_indian())
         dates = [today - timedelta(days=n) for n in range(min(max(days, 1), 7))]
         rows = await engine.store.load(dates)
-        return {"now": timestamp_indian().isoformat(), "process": market_cycle_exec.OWNER,
+        return {"now": timestamp_indian().isoformat(),
                 "days": [{"cycle_date": d.isoformat(),
-                          "buckets": [await _bucket_view(engine, b, rows, d)
-                                      for b in engine.cycle.buckets.values()]} for d in dates]}
+                          "stages": [await _stage_view(engine, s, rows, d)
+                                      for s in engine.cycle.stages.values()]} for d in dates]}
 
-    @post("/{cycle_date:date}/{activity:str}/reset")
-    async def reset(self, request: Request, cycle_date: date, activity: str) -> dict:
+    @post("/{cycle_date:date}/{task:str}/reset")
+    async def reset(self, request: Request, cycle_date: date, task: str) -> dict:
         engine = market_cycle.engine()
-        row = (await engine.store.load([cycle_date])).get((cycle_date, activity))
+        row = (await engine.store.load([cycle_date])).get((cycle_date, task))
         if row is None:
             raise HTTPException(status_code=404, detail="no such run")
         if row.status not in HARD_TERMINAL or not await engine.store.update(
-                cycle_date, activity, reset_values(timestamp_indian()), expect_status=row.status):
+                cycle_date, task, reset_values(timestamp_indian()), expect_status=row.status):
             raise HTTPException(status_code=409, detail="only a done, failed or missed run can be reset")
-        line = market_cycle_log.fmt_activity(row, "reset by operator")
+        line = market_cycle_log.fmt_task(row, "reset by operator")
         market_cycle_log.logger.info("[MARKET-CYCLE] %s", line)
         who = getattr(request.state, "token_payload", None) or {}
         uid = str(who.get("user_id") or "")
@@ -79,5 +74,5 @@ class MarketCycleController(Controller):
                           actor_username=str(who.get("sub") or "unknown"),
                           actor_role=str(who.get("role") or "admin"),
                           category="system.market_cycle", action="reset", target_type="market_cycle_run",
-                          target_id=f"{cycle_date}/{activity}", summary=line)
+                          target_id=f"{cycle_date}/{task}", summary=line)
         return {"ok": True}

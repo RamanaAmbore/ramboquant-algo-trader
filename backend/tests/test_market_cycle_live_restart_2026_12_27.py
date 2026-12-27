@@ -1,12 +1,9 @@
-"""A whole day of the real `day_start` bodies with a restart at every minute: a plain
+"""A whole day of the real `0530-start` bodies with a restart at every minute: a plain
 restart between passes, and a graceful cancel or a hard kill (row left `running`) at a
 commit boundary of a running body. The test world runs one body at a time (SQLite has
 one writer). The kill test takes one boundary and mode per minute, rotating."""
-from unittest.mock import patch
-
 import pytest
 
-from backend.api.algo import market_cycle_exec as ex
 from backend.tests.market_cycle_helpers import DAY, minutes, when
 from backend.tests.market_cycle_live_world import Outside, World
 
@@ -18,9 +15,9 @@ GRID = [when(5, 35), when(6), when(8), when(8, 31), when(8, 59), when(9, 30), wh
 
 
 async def finish(w, t):
-    """Boot at `t`, then +1 and +3 minutes (lease lapse) and the rest of the day."""
+    """Boot at `t`, then +1 and +3 minutes and the rest of the day."""
     await w.tick(t, boot=True)
-    for after in (1, 3):                # may cross midnight: the dead lease has to lapse
+    for after in (1, 3):                # may cross midnight
         await w.tick(t + (when(0, after) - when(0)))
     for later in [g for g in GRID if g > t]:
         await w.tick(later)
@@ -70,36 +67,35 @@ async def test_restart_between_passes_at_every_minute(tmp_path, ai_up):
     report(failures)
 
 
-async def killed_run(path, t, mode, k, dead_pid, ai_up=True, quota=False, wrap=False):
+async def killed_run(path, t, mode, k, ai_up=True, quota=False, wrap=False):
     """First boot at `t`, killed at boundary `k`, restarted a minute later. With `wrap`,
     a `k` past the minute's last boundary is taken modulo that count."""
-    hit, seen, bad = await _killed_once(path, t, mode, k, dead_pid, ai_up, quota)
+    hit, seen, bad = await _killed_once(path, t, mode, k, ai_up, quota)
     if wrap and not hit and seen:
         path.unlink()
-        hit, seen, bad = await _killed_once(path, t, mode, 1 + (k - 1) % seen, dead_pid,
+        hit, seen, bad = await _killed_once(path, t, mode, 1 + (k - 1) % seen,
                                             ai_up, quota)
     return hit, bad
 
 
-async def _killed_once(path, t, mode, k, dead_pid, ai_up, quota):
-    with patch.object(ex, "_dead_on_this_host", return_value=dead_pid):
-        async with World(path, Outside(ai=lambda: ai_up, quota=quota)) as w:
-            await w.tick(t, boot=True, arm=(mode, k))
-            hit, seen = w.hit, w.boundary
-            await w.kill()
-            resend_ok = (w.outside.sends["daily_content_giveup"] == 1
-                         and not await w.marked("daily_content_giveup_alert_date"))
-            if mode == "hard" and hit:
-                assert w.status()[hit] == "running", f"{hit} {w.status()}"
-            await finish(w, t + (when(0, 1) - when(0)))
-            return hit, seen, await verdict(w, t, ai_up=ai_up, resend_ok=resend_ok)
+async def _killed_once(path, t, mode, k, ai_up, quota):
+    async with World(path, Outside(ai=lambda: ai_up, quota=quota)) as w:
+        await w.tick(t, boot=True, arm=(mode, k))
+        hit, seen = w.hit, w.boundary
+        await w.kill()
+        resend_ok = (w.outside.sends["daily_content_giveup"] == 1
+                     and not await w.marked("daily_content_giveup_alert_date"))
+        if mode == "hard" and hit:
+            assert w.status()[hit] == "running", f"{hit} {w.status()}"
+        await finish(w, t + (when(0, 1) - when(0)))
+        return hit, seen, await verdict(w, t, ai_up=ai_up, resend_ok=resend_ok)
 
 
 async def test_kill_inside_a_body_at_every_minute(tmp_path):
     failures, hits = {}, set()
     for n, t in enumerate(minutes(FIRST, when(23, 58))):
         mode, k = ("graceful", "hard")[n % 2], 1 + (n // 2) % 23
-        hit, bad = await killed_run(tmp_path / f"db{n}", t, mode, k, n % 4 < 2, wrap=True)
+        hit, bad = await killed_run(tmp_path / f"db{n}", t, mode, k, wrap=True)
         hits.add(hit)
         (tmp_path / f"db{n}").unlink()
         if bad:
@@ -110,13 +106,13 @@ async def test_kill_inside_a_body_at_every_minute(tmp_path):
 
 
 @pytest.mark.parametrize("ai_up,quota", [(True, False), (False, False), (False, True)])
-@pytest.mark.parametrize("mode,dead_pid", [("graceful", True), ("hard", True), ("hard", False)])
+@pytest.mark.parametrize("mode", ["graceful", "hard"])
 @pytest.mark.parametrize("t", [FIRST, when(5, 35), when(8), when(8, 59)])
-async def test_kill_at_every_commit_boundary(tmp_path, t, mode, dead_pid, ai_up, quota):
+async def test_kill_at_every_commit_boundary(tmp_path, t, mode, ai_up, quota):
     failures, k = {}, 0
     while True:
         k += 1
-        hit, bad = await killed_run(tmp_path / f"db{k}", t, mode, k, dead_pid, ai_up, quota)
+        hit, bad = await killed_run(tmp_path / f"db{k}", t, mode, k, ai_up, quota)
         if not hit:
             break
         if bad:
@@ -131,14 +127,13 @@ async def test_give_up_alert_is_not_lost_by_a_kill(tmp_path):
     lost, k = [], 0
     while True:
         k += 1
-        with patch.object(ex, "_dead_on_this_host", return_value=True):
-            async with World(tmp_path / f"db{k}", Outside(ai=lambda: False)) as w:
-                await w.tick(when(8), boot=True, arm=("hard", k))
-                hit = w.hit
-                await w.kill()
-                await finish(w, when(8, 1))
-                if not w.outside.sends["daily_content_giveup"]:
-                    lost.append(f"boundary {k} in {hit}")
+        async with World(tmp_path / f"db{k}", Outside(ai=lambda: False)) as w:
+            await w.tick(when(8), boot=True, arm=("hard", k))
+            hit = w.hit
+            await w.kill()
+            await finish(w, when(8, 1))
+            if not w.outside.sends["daily_content_giveup"]:
+                lost.append(f"boundary {k} in {hit}")
         if not hit:
             break
     assert not lost, f"give-up alert never sent after a kill at {lost}"
