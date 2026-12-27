@@ -13,7 +13,8 @@ from typing import Any
 from backend.api.algo.market_cycle_eval import probe_done, window_of
 from backend.api.algo.market_cycle_log import log_transition
 from backend.api.algo.market_cycle_store import CLEAR_LEASE
-from backend.api.algo.market_cycle_types import Activity, Ctx, Cycle, NotApplicableNow
+from backend.api.algo.market_cycle_types import (
+    MAX_INTERRUPTIONS, Activity, Ctx, Cycle, NotApplicableNow)
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -53,6 +54,21 @@ def failure_values(cycle: Cycle, act: Activity, row: Any, now, error: str, *,
     return values
 
 
+def interrupted_values(cycle: Cycle, act: Activity, row: Any, now, error: str) -> dict:
+    """Cut by a shutdown / restart. A retry activity waits, due now (even past its
+    window), with the attempt given back; after MAX_INTERRUPTIONS it fails."""
+    count = (row.interruptions or 0) + 1
+    if act.on_interrupt != "retry":
+        return {**failure_values(cycle, act, row, now, error, retry_allowed=False),
+                "interruptions": count}
+    if count >= MAX_INTERRUPTIONS:
+        return {**failure_values(cycle, act, row, now, f"{error} ({count} interruptions)",
+                                 retry_allowed=False), "interruptions": count}
+    return {"status": "waiting", "wait_reason": "retry", "last_error": error, "detail": None,
+            "attempts": max(row.attempts - 1, 0), "interruptions": count, "resume_at": now,
+            "next_attempt_at": now, "last_finished_at": now, "updated_at": now, **CLEAR_LEASE}
+
+
 async def execute(cycle: Cycle, store: Any, act: Activity, row: Any, ctx: Ctx) -> None:
     started = time.monotonic()
 
@@ -66,8 +82,7 @@ async def execute(cycle: Cycle, store: Any, act: Activity, row: Any, ctx: Ctx) -
     try:
         result = await asyncio.wait_for(act.run(ctx), act.timeout_s)
     except asyncio.CancelledError:
-        values = failure_values(cycle, act, row, end_time(), "interrupted by shutdown",
-                                retry_allowed=act.on_interrupt == "retry")
+        values = interrupted_values(cycle, act, row, end_time(), "interrupted by shutdown")
         await _write_final(store, row, {**values, **timing()})
         raise
     except asyncio.TimeoutError:
@@ -122,8 +137,7 @@ async def reap_orphans(cycle: Cycle, store: Any, rows: dict, live: set, ctx: Ctx
         else:
             if act.on_interrupt == "fail":
                 error = f"interrupted, outcome unknown; {error}"
-            values = failure_values(cycle, act, row, ctx.now, error,
-                                    retry_allowed=act.on_interrupt == "retry")
+            values = interrupted_values(cycle, act, row, ctx.now, error)
         if await store.update(row.cycle_date, row.activity, values,
                               expect_status="running", expect_owner=row.lease_owner):
             rows[key] = replace(row, **values)

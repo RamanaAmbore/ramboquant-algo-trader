@@ -7,11 +7,22 @@ overwrites a running or terminal row. Leases use the store clock (the DB's).
 """
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, fields, replace
 from datetime import date, datetime, timedelta
+from functools import wraps
 from typing import Any, Callable, Optional
 
 LEASE_S = 120
+DB_TIMEOUT_S = 20
+
+
+def _bounded(fn):
+    """No store call may hang a reconcile pass."""
+    @wraps(fn)
+    async def call(*a, **k):
+        return await asyncio.wait_for(fn(*a, **k), DB_TIMEOUT_S)
+    return call
 CLAIMABLE = ("pending", "waiting", "not_applicable", "skipped", "blocked")   # soft states re-evaluate (B.3)
 HARD_TERMINAL = ("done", "failed", "missed")
 _UNSET = object()
@@ -42,6 +53,8 @@ class Row:
     lease_expires_at: Optional[datetime] = None
     heartbeat_at: Optional[datetime] = None
     child_pid: Optional[int] = None
+    resume_at: Optional[datetime] = None  # restart grant: may start past the window
+    interruptions: int = 0
     updated_at: Optional[datetime] = None
 
 
@@ -52,6 +65,7 @@ def reset_values(now: datetime) -> dict:
     """Operator reset of a hard-terminal row (the only way out of done/failed/missed)."""
     return {"status": "pending", "attempts": 0, "alerted_at": None, "next_attempt_at": None,
             "wait_reason": None, "blocked_by": None, "last_error": None,
+            "resume_at": None, "interruptions": 0,
             "detail": "reset by operator", "updated_at": now, **CLEAR_LEASE}
 
 
@@ -81,7 +95,7 @@ class MemoryStore:
         r.lease_expires_at = self.clock() + timedelta(seconds=LEASE_S)
         r.heartbeat_at = r.last_started_at = r.updated_at = now
         r.first_started_at = r.first_started_at or now
-        r.trigger_at, r.wait_reason = trigger_at, None
+        r.trigger_at, r.wait_reason, r.resume_at = trigger_at, None, None
         return r.attempts
 
     async def update(self, cycle_date: date, activity: str, values: dict, *,
@@ -125,11 +139,13 @@ class DbStore:
             self._factory = async_session
         return self._factory()
 
+    @_bounded
     async def now(self) -> datetime:
         from sqlalchemy import func, select
         async with self._session() as s:
             return (await s.execute(select(func.clock_timestamp()))).scalar_one()
 
+    @_bounded
     async def ensure(self, cycle_date: date, activities: list) -> None:
         if not activities:
             return
@@ -141,6 +157,7 @@ class DbStore:
             await s.execute(stmt)
             await s.commit()
 
+    @_bounded
     async def load(self, dates: list) -> dict:
         from sqlalchemy import select
         from backend.api.models_market_cycle import MarketCycleRun as M
@@ -149,6 +166,7 @@ class DbStore:
         return {(r.cycle_date, r.activity): Row(**{c: getattr(r, c) for c in _COLUMNS})
                 for r in found}
 
+    @_bounded
     async def _write(self, stmt, *, returning: bool = False) -> Any:
         async with self._session() as s:
             res = await s.execute(stmt.execution_options(synchronize_session=False))
@@ -168,7 +186,7 @@ class DbStore:
             .values(status="running", attempts=M.attempts + 1, lease_owner=owner,
                     lease_expires_at=lease, heartbeat_at=now, last_started_at=now,
                     first_started_at=func.coalesce(M.first_started_at, now),
-                    trigger_at=trigger_at, wait_reason=None, updated_at=now)
+                    trigger_at=trigger_at, wait_reason=None, resume_at=None, updated_at=now)
             .returning(M.attempts))
         return await self._write(stmt, returning=True)
 

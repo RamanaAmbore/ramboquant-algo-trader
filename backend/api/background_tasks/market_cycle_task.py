@@ -8,13 +8,14 @@ from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.tasks import spawn_retained
 
 market_cycle.engine()
+HYDRATION_WAIT_S = 60
 
 
 async def run_market_cycle(hydration=None) -> None:
     """`hydration` is the one-shot `_task_market` task: self-heal waits for it (D.1).
     `wait` neither cancels it nor raises its error."""
     if hydration is not None:
-        await asyncio.wait({hydration})
+        await asyncio.wait({hydration}, timeout=HYDRATION_WAIT_S)
     engine = market_cycle.engine()
     engine.modes = await load_modes(engine.cycle, timestamp_indian())
     try:

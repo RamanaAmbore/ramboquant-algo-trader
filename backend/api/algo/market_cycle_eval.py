@@ -3,6 +3,7 @@ persisted row, the clock, the calendar and the done probe to either a target sta
 "claim and run". Writes nothing."""
 from __future__ import annotations
 
+import asyncio
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any, Optional
@@ -10,7 +11,10 @@ from typing import Any, Optional
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_store import HARD_TERMINAL
 from backend.api.algo.market_cycle_types import (
-    MARKET_CLOSED_DAYS, MARKET_OPEN_DAYS, Activity, Bucket, Ctx, Cycle, end_of_day)
+    MARKET_CLOSED_DAYS, MARKET_OPEN_DAYS, MAX_INTERRUPTIONS, Activity, Bucket, Ctx, Cycle,
+    end_of_day)
+
+PROBE_TIMEOUT_S = 20
 
 RUN = "run"
 _HELD = ("failed", "missed", "blocked")
@@ -74,7 +78,7 @@ async def probe_done(act: Activity, row: Any) -> "bool | None":
     if act.done is None:
         return False
     try:
-        return bool(await act.done(row.cycle_date))
+        return bool(await asyncio.wait_for(act.done(row.cycle_date), PROBE_TIMEOUT_S))
     except Exception as e:
         return None if act.unknown_blocks else bool(not e)
 
@@ -84,11 +88,31 @@ def _past_window(act: Activity, row: Any, now: datetime) -> Verdict:
     that never opened, not_applicable. Soft-terminal rows stay as they are."""
     if row.status in ("not_applicable", "skipped", "blocked"):
         return Verdict("keep")
+    if act.late_until is not None and now >= late_cap(act, row):
+        # its body writes by calendar date: record it quietly, no alert
+        return _to("not_applicable", detail="past the end of the cycle date")
     if row.wait_reason in ("gate", "idle"):
         return _to("not_applicable", detail=f"{row.wait_reason} closed until the window ended")
-    if row.attempts == 0:
+    if row.last_started_at is None:
         return _to("missed", detail="window closed, never started")
     return _to("failed", detail=row.last_error or "window closed with attempts used")
+
+
+def _may_start_late(act: Activity, row: Any, now: datetime) -> bool:
+    """A restart grant, or a first start of a `late_ok` activity, both under the cap."""
+    if row.resume_at is not None and now < late_cap(act, row):
+        return True
+    return _late_allowed(act, row, now)
+
+
+def boot_grant(act: Activity, row: Any, now: datetime) -> "dict | None":
+    """`retry_on_boot`: an unfinished row (failed included) gets one new attempt."""
+    if (not act.retry_on_boot or row.last_started_at is None or now >= late_cap(act, row)
+            or (row.interruptions or 0) >= MAX_INTERRUPTIONS
+            or row.status not in ("waiting", "failed", "not_applicable")):
+        return None
+    return {"status": "waiting", "wait_reason": "retry", "resume_at": now, "next_attempt_at": now,
+            "attempts": min(row.attempts, act.retry.max_attempts - 1), "updated_at": now}
 
 
 def _parents(act: Activity, rows: dict, row: Any) -> Optional[Verdict]:
@@ -138,7 +162,7 @@ async def _runnable(act: Activity, ctx: Ctx, row: Any) -> Verdict:
     due_at_boot = held and ctx.boot      # a restart re-tries a not-applicable row once
     if not due_at_boot and row.next_attempt_at is not None and row.next_attempt_at > ctx.now:
         return Verdict("keep") if held else _wait("retry")
-    if act.gate is not None and not await act.gate(ctx):
+    if act.gate is not None and not await asyncio.wait_for(act.gate(ctx), PROBE_TIMEOUT_S):
         return _wait("gate")
     if row.attempts >= act.retry.max_attempts:
         return _to("failed", detail=row.last_error or "attempts used")
@@ -170,12 +194,12 @@ async def _after_environment(act: Activity, ctx: Ctx, row: Any, rows: dict,
     if done:
         return _on_done(row, ctx)
     if done is None:
-        if ctx.now > window and not _late_allowed(act, row, ctx.now):
+        if ctx.now > window and not _may_start_late(act, row, ctx.now):
             return _past_window(act, row, ctx.now)
         return _wait("unknown_marker")
     parents = _parents(act, rows, row)
     if parents is not None and parents.status == "blocked":
         return parents
-    if ctx.now > window and not _late_allowed(act, row, ctx.now):
+    if ctx.now > window and not _may_start_late(act, row, ctx.now):
         return _past_window(act, row, ctx.now)
     return parents or await _runnable(act, ctx, row)

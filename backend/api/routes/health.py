@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import msgspec
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from litestar import Controller, get, post
 from litestar.params import Parameter as _LP
 from litestar.exceptions import HTTPException
@@ -115,6 +116,17 @@ class HealthResponse(msgspec.Struct):
     # Additive (2026-12-16): freshness of the public Market report / Outlook
     # ({"market": {cycle_date, age_days, generated_by, status}, "outlook": {...}}).
     content: dict = {}
+    market_cycle_heartbeat_age_s: "float | None" = None   # None: no pass yet
+
+
+def _market_cycle_age() -> "float | None":
+    """Seconds since the last successful reconcile pass; never raises."""
+    try:
+        from backend.api.algo import market_cycle
+        last = market_cycle.engine().last_pass_at
+        return None if last is None else round((timestamp_indian() - last).total_seconds(), 1)
+    except Exception:
+        return None
 
 
 class BrokerConnectionEventItem(msgspec.Struct):
@@ -432,6 +444,7 @@ class HealthController(Controller):
                 pass  # stores block is best-effort; never break the health check
 
             return HealthResponse(
+                market_cycle_heartbeat_age_s=_market_cycle_age(),
                 branch=branch,
                 git_hash=git_hash,
                 git_subject=git_subject,

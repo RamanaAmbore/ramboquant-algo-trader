@@ -1,0 +1,163 @@
+"""Restart catch-up: interrupted attempts, the per-boot attempt, the 05:30 market day
+and the store timeouts."""
+import asyncio
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from backend.api.algo import market_cycle_day_start as ds
+from backend.api.algo import market_cycle_store as st
+from backend.api.algo.market_cycle_types import Retry, current_cycle_date, end_of_day
+from backend.tests.market_cycle_helpers import DAY, cycle_with, make_engine, row, tick, when
+
+pytestmark = pytest.mark.asyncio
+
+
+def _job(c, key="a", *, fail=False, hang=False, **kw):
+    calls = []
+
+    async def run(ctx):
+        calls.append(ctx.now)
+        if hang and len(calls) <= hang:
+            await asyncio.sleep(30)
+        if fail:
+            raise RuntimeError("x")
+
+    c.buckets["b1"].activity(key, **kw)(run)
+    return calls
+
+
+def _again(eng):
+    """A new process over the same table."""
+    return make_engine(eng.cycle, clock=eng.clock, store=eng.store)
+
+
+async def _cut(eng, now):
+    eng.clock.now = now
+    await eng.reconcile(now)
+    await asyncio.sleep(0)
+    await eng.cancel_all()
+
+
+async def test_interrupted_last_attempt_runs_again_past_the_window():
+    c = cycle_with()
+    calls = _job(c, hang=1, retry=Retry(1800, 1))
+    eng = make_engine(c)
+    await _cut(eng, when(7, 59))
+    assert (row(eng, "a").status, row(eng, "a").attempts) == ("waiting", 0)
+    await tick(_again(eng), when(8, 30), boot=True)
+    assert len(calls) == 2 and row(eng, "a").status == "done"
+
+
+async def test_repeated_interruptions_are_capped_even_with_a_boot_grant():
+    c = cycle_with()
+    calls = _job(c, hang=99, retry=Retry(60, 5), retry_on_boot=True)
+    eng = make_engine(c)
+    for n in range(6):
+        eng = _again(eng)
+        eng.clock.now = when(6, n)
+        await eng.self_heal(when(6, n))
+        await asyncio.sleep(0)
+        await eng.cancel_all()
+    assert len(calls) == 3 and row(eng, "a").status == "failed"
+
+
+@pytest.mark.parametrize("boot_retry,expected", [(True, 3), (False, 1)])
+async def test_a_failed_row_gets_one_attempt_per_boot_only_when_declared(boot_retry, expected):
+    c = cycle_with()
+    calls = _job(c, fail=True, retry_on_boot=boot_retry)
+    eng = make_engine(c)
+    await tick(eng, when(6), boot=True)
+    for hour in (9, 10):                                   # past the window
+        eng = _again(eng)
+        await tick(eng, when(hour), boot=True, passes=3)
+        await tick(eng, when(hour, 30), passes=2)
+    assert len(calls) == expected and row(eng, "a").status == "failed"
+
+
+async def test_a_failed_boot_pass_is_repeated_on_the_next_beat():
+    c = cycle_with()
+    calls = _job(c, fail=True, retry_on_boot=True)
+    eng = make_engine(c)
+    await tick(eng, when(6), boot=True)
+    eng = _again(eng)
+    with patch.object(eng.store, "load", AsyncMock(side_effect=OSError)):
+        await eng.self_heal(when(9))
+    await tick(eng, when(9, 1))
+    assert len(calls) == 2
+
+
+async def test_first_run_after_midnight_raises_no_missed_for_yesterday():
+    c = cycle_with()
+    _job(c)
+    eng = make_engine(c, since=DAY - timedelta(days=5))
+    await tick(eng, when(10), boot=True)
+    assert (DAY - timedelta(days=1), "a") not in eng.store.rows
+    assert row(eng, "a").status == "missed"                # today's own window is closed
+
+
+async def test_before_0530_the_previous_date_is_the_market_day():
+    assert current_cycle_date(when(5, 29)) == DAY - timedelta(days=1)
+    assert current_cycle_date(when(5, 30)) == DAY
+
+
+async def test_content_past_its_calendar_date_is_recorded_quietly():
+    c = cycle_with()
+    calls = _job(c, fail=True, late_ok=True, late_until=end_of_day(0), retry=Retry(1800, 9),
+                 retry_on_boot=True)
+    eng = make_engine(c)
+    await tick(eng, when(6))
+    eng = _again(eng)
+    await tick(eng, when(1, day=DAY + timedelta(days=1)), boot=True)
+    r = row(eng, "a")
+    assert (r.status, r.alerted_at, len(calls)) == ("not_applicable", None, 1)
+
+
+async def test_only_calendar_and_content_retry_on_boot():
+    acts = ds.day_start.cycle.activities
+    assert {k for k, a in acts.items() if a.retry_on_boot} == {
+        "calendar_refresh", "content_market", "content_news", "content_outlook", "content_digest"}
+
+
+async def test_a_hung_store_call_ends_the_pass(monkeypatch):
+    monkeypatch.setattr(st, "DB_TIMEOUT_S", 0.01)
+
+    async def hang(*a, **k):
+        await asyncio.sleep(30)
+
+    class Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        execute = hang
+
+    with pytest.raises(asyncio.TimeoutError):
+        await st.DbStore(Session).load([DAY])
+
+
+async def test_health_reports_the_heartbeat_age():
+    from backend.api.algo import market_cycle
+    from backend.api.routes import health
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    eng = market_cycle.engine()
+    with patch.object(eng, "last_pass_at", None):
+        assert health._market_cycle_age() is None
+    with patch.object(eng, "last_pass_at", timestamp_indian() - timedelta(seconds=90)):
+        assert 89 < health._market_cycle_age() < 120
+
+
+async def test_hydration_wait_is_bounded(monkeypatch):
+    from backend.api.background_tasks import market_cycle_task as task
+    monkeypatch.setattr(task, "HYDRATION_WAIT_S", 0.01)
+    eng = AsyncMock()
+    hydration = asyncio.create_task(asyncio.sleep(30))
+    with patch.object(task.market_cycle, "engine", return_value=eng), \
+         patch.object(task, "load_modes", AsyncMock(return_value={})):
+        await asyncio.wait_for(task.run_market_cycle(hydration), 2)
+    eng.self_heal.assert_awaited_once()
+    assert not hydration.cancelled()
+    hydration.cancel()

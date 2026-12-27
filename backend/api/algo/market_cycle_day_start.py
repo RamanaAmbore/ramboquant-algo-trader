@@ -78,7 +78,7 @@ async def _status_report_done(d: date) -> bool:
 
 
 def _quota_blocked(ctx: Ctx) -> bool:
-    return _mc()._daily_content_quota_blocked_today() and not ctx.boot
+    return _mc()._daily_content_quota_blocked_today() and not (ctx.boot or ctx.resumed)
 
 
 def _session_reset(d: date) -> datetime:
@@ -90,7 +90,8 @@ async def _digest_gate(ctx: Ctx) -> bool:
 
 
 @day_start.activity("calendar_refresh", done=_calendar_done, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0))
+                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
+                    retry_on_boot=True)
 async def calendar_refresh(ctx: Ctx) -> None:
     """Holiday fetch/upsert per exchange, open-time load, special-sessions warm,
     market-status prime and token refresh; the marker is written only when every
@@ -100,7 +101,8 @@ async def calendar_refresh(ctx: Ctx) -> None:
 
 
 @day_start.activity("content_market", done=_market_done, prod_only=True, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0))
+                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
+                    retry_on_boot=True)
 async def content_market(ctx: Ctx):
     from backend.api.background_tasks.claude_market import claude_gate_active
     mc = _mc()
@@ -113,16 +115,23 @@ async def content_market(ctx: Ctx):
 
 
 @day_start.activity("content_news", done=_news_done, prod_only=True, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0))
+                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
+                    retry_on_boot=True)
 async def content_news(ctx: Ctx) -> None:
-    mc = _mc()
-    await mc._dc_news_step()
-    await mc._dc_retention_purge_step()
+    await _mc()._dc_news_step()
+
+
+# Its own activity: `content_news` is done (body never runs) once today's news is in.
+@day_start.activity("news_purge", after=["content_news"], prod_only=True, late_ok=True,
+                    late_until=end_of_day(0))
+async def news_purge(ctx: Ctx) -> None:
+    await _mc()._dc_retention_purge_step()
 
 
 @day_start.activity("content_outlook", needs=["content_market", "content_news"],
                     done=_outlook_done, prod_only=True, timeout_s=900,
-                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0))
+                    retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0),
+                    retry_on_boot=True)
 async def content_outlook(ctx: Ctx):
     mc = _mc()
     if _quota_blocked(ctx) and not ctx.first_run:
@@ -133,7 +142,8 @@ async def content_outlook(ctx: Ctx):
 
 @day_start.activity("content_digest", after=["content_market", "content_news", "content_outlook"],
                     done=_digest_done, prod_only=True, gate=_digest_gate, timeout_s=900,
-                    window=end_of_day(0))
+                    window=end_of_day(0),
+                    late_until=end_of_day(0), retry_on_boot=True)
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: publish the deterministic digest when the cycle date has no AI
     market report, then the marker-deduped give-up alert."""

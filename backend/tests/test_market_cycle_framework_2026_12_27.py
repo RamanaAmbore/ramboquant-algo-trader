@@ -263,7 +263,7 @@ async def test_capacity_and_resource_caps():
 
 
 @pytest.mark.parametrize("interrupt,attempts,status", [
-    ("retry", 2, "waiting"), ("retry", 1, "failed"), ("fail", 3, "failed")])
+    ("retry", 2, "waiting"), ("retry", 1, "waiting"), ("fail", 3, "failed")])
 async def test_cancellation_honours_on_interrupt_and_clears_the_lease(interrupt, attempts, status):
     c = cycle_with()
 
@@ -280,7 +280,7 @@ async def test_cancellation_honours_on_interrupt_and_clears_the_lease(interrupt,
 
 
 @pytest.mark.parametrize("interrupt,done,status", [
-    ("retry", False, "waiting"), ("fail", False, "failed"), ("fail", True, "done")])
+    ("retry", False, "done"), ("fail", False, "failed"), ("fail", True, "done")])
 async def test_orphaned_running_row_is_reaped_after_the_lease(interrupt, done, status):
     c = cycle_with()
     job = Job()
@@ -294,7 +294,9 @@ async def test_orphaned_running_row_is_reaped_after_the_lease(interrupt, done, s
     await tick(eng, when(6, 1))
     assert row(eng, "a").status == "running"            # lease still valid: left alone
     await tick(eng, when(6, 3))
-    assert row(eng, "a").status == status and job.calls == 0
+    # a retry activity is due at once, in the same pass
+    ran = int(interrupt == "retry" and not done)
+    assert row(eng, "a").status == status and job.calls == ran
 
 
 async def test_boot_reaps_a_dead_pid_on_this_host_before_the_lease_lapses():
@@ -307,7 +309,8 @@ async def test_boot_reaps_a_dead_pid_on_this_host_before_the_lease_lapses():
     await eng.store.claim(DAY, "a", owner=f"{host}:999999:x", max_attempts=3, seen_attempts=0,
                           trigger_at=when(5, 30), now=when(6))
     await tick(eng, when(6), boot=True)
-    assert row(eng, "a").status == "waiting"
+    r = row(eng, "a")
+    assert (r.status, r.interruptions, r.attempts) == ("done", 1, 1)
 
 
 async def test_self_heal_respects_limits_and_is_boot_only_once():

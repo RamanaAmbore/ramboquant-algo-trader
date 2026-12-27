@@ -13,6 +13,7 @@ from backend.api.algo import market_cycle
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_exec, market_cycle_log
 from backend.api.algo.market_cycle_store import HARD_TERMINAL, reset_values
+from backend.api.algo.market_cycle_types import current_cycle_date
 from backend.api.audit import write_audit_event
 from backend.api.auth_guard import admin_guard
 from backend.shared.helpers.date_time_utils import timestamp_indian
@@ -53,7 +54,7 @@ class MarketCycleController(Controller):
     @get("/")
     async def read(self, cycle_date: Optional[date] = None, days: int = 1) -> dict:
         engine = market_cycle.engine()
-        today = cycle_date or timestamp_indian().date()
+        today = cycle_date or current_cycle_date(timestamp_indian())
         dates = [today - timedelta(days=n) for n in range(min(max(days, 1), 7))]
         rows = await engine.store.load(dates)
         return {"now": timestamp_indian().isoformat(), "process": market_cycle_exec.OWNER,

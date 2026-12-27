@@ -17,8 +17,8 @@ from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_eval as ev
 from backend.api.algo import market_cycle_exec as ex
 from backend.api.algo import market_cycle_log as mlog
-from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore
-from backend.api.algo.market_cycle_types import Ctx, Cycle
+from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore, Row
+from backend.api.algo.market_cycle_types import Ctx, Cycle, current_cycle_date
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -41,6 +41,9 @@ class Engine:
         self.tasks: dict = {}                 # (cycle_date, key) -> task started here
         self._lock = asyncio.Lock()
         self._healed = False
+        self._boot_pending = False
+        self._granted: set = set()            # one restart grant per row per process
+        self.last_pass_at: "datetime | None" = None
         self._started_in_pass = 0
 
     def _wanted(self, bucket: str, cycle_date) -> bool:
@@ -55,7 +58,10 @@ class Engine:
         async with self._lock:
             now = now or timestamp_indian()
             try:
-                return await self._pass(now, boot)
+                boot = boot or self._boot_pending
+                started = await self._pass(now, boot)
+                self._boot_pending, self.last_pass_at = False, timestamp_indian()
+                return started
             except asyncio.CancelledError:
                 raise
             except Exception:
@@ -63,17 +69,20 @@ class Engine:
                 return []
 
     async def _pass(self, now: datetime, boot: bool) -> list:
-        dates = [now.date() - timedelta(days=1), now.date()]
-        await cal.refresh_schedule()
+        current = current_cycle_date(now)
+        dates = sorted({current - timedelta(days=1), current, now.date()})
+        await asyncio.wait_for(cal.refresh_schedule(), ev.PROBE_TIMEOUT_S)
         order = self.cycle.ordered()
         for d in dates:
             await self.store.ensure(d, [(a.key, a.bucket) for a in order
-                                        if self._wanted(a.bucket, d)])
+                                        if self._wanted(a.bucket, d) and self._opens(a, d, now)])
         self.tasks = {k: t for k, t in self.tasks.items() if not t.done()}
         await self.store.renew(list(self._live()), ex.OWNER)
         rows = await self.store.load(dates)
         await ex.reap_orphans(self.cycle, self.store, rows, self._live(),
                               Ctx(dates[-1], now, boot=boot))
+        if boot:
+            await self._grant_restarts(dates, rows, now)
         started: list = []
         self._started_in_pass = 0
         for d in dates:
@@ -83,7 +92,8 @@ class Engine:
                         or row.status in HARD_TERMINAL + ("running",)):
                     continue
                 try:
-                    if await self._consider(act, row, rows, Ctx(d, now, boot=boot)):
+                    ctx = Ctx(d, now, boot=boot, resumed=row.resume_at is not None)
+                    if await self._consider(act, row, rows, ctx):
                         started.append(act.key)
                 except asyncio.CancelledError:
                     raise
@@ -91,6 +101,28 @@ class Engine:
                     logger.error("[MARKET-CYCLE] reconcile of %s failed: %s", act.key, e)
         await self._alerts(dates, now)
         return started
+
+    def _opens(self, act, d, now: datetime) -> bool:
+        """An earlier calendar date gets new rows only while its window is still open
+        (no false `missed` for yesterday on a first run)."""
+        if d >= now.date():
+            return True
+        try:
+            return now <= ev.window_of(act, self.cycle.buckets[act.bucket], Row(d, act.key, act.bucket))
+        except LookupError:
+            return False
+
+    async def _grant_restarts(self, dates: list, rows: dict, now: datetime) -> None:
+        for (d, key), row in list(rows.items()):
+            act = self.cycle.activities.get(key)
+            if (act is None or (d, key) in self._granted or (d, key) in self._live()
+                    or not self._wanted(act.bucket, d)):
+                continue
+            values = ev.boot_grant(act, row, now)
+            self._granted.add((d, key))
+            if values and await self.store.update(d, key, values, expect_status=row.status):
+                rows[(d, key)] = replace(row, **values)
+                mlog.log_transition(rows[(d, key)], row.status, "restart: one new attempt")
 
     async def _record(self, row: Any, rows: dict, values: dict, now: datetime) -> None:
         """Persist a non-claim transition, conditional on the status the pass read."""
@@ -177,8 +209,9 @@ class Engine:
     async def self_heal(self, now: "datetime | None" = None) -> list:
         """The boot pass, once per process (a supervisor restart of the heartbeat is a
         plain reconcile). Grants no bypass of attempts, windows or terminal state."""
-        boot, self._healed = not self._healed, True
-        started = await self.reconcile(now, boot=boot)
+        if not self._healed:                  # stays pending until a boot pass succeeds
+            self._healed = self._boot_pending = True
+        started = await self.reconcile(now)
         logger.info("[MARKET-CYCLE] self-heal started: %s", started or "nothing to run")
         return started
 

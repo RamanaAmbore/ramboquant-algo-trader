@@ -13,6 +13,12 @@ EVERY_DAY, MARKET_OPEN_DAYS, MARKET_CLOSED_DAYS = "every_day", "market_open_days
 DAY_RULES = (EVERY_DAY, MARKET_OPEN_DAYS, MARKET_CLOSED_DAYS)
 DEFAULT_TIMEOUT_S = 300
 DEFAULT_RETRY_S = 300
+MAX_INTERRUPTIONS = 3                 # a crash loop stops here
+DAY_STARTS_AT = timedelta(hours=5, minutes=30)   # a market day is 05:30 to 05:30
+
+
+def current_cycle_date(now: datetime) -> date:
+    return (now.astimezone(INDIAN_TIMEZONE) - DAY_STARTS_AT).date()
 
 Resolver = Callable[[date], datetime]
 
@@ -84,6 +90,7 @@ class Ctx:
     attempt: int = 0
     boot: bool = False                    # first pass after process start
     first_run: bool = False               # this activity never started in the cycle
+    resumed: bool = False                 # this attempt was granted by a restart
 
 
 @dataclass(frozen=True)
@@ -106,6 +113,7 @@ class Activity:
     gate: Optional[Callable[[Ctx], Awaitable[bool]]] = None
     resource: Optional[str] = None
     idle_gate: bool = False
+    retry_on_boot: bool = False           # one new attempt per process boot; never for sends
 
 
 @dataclass(eq=False)

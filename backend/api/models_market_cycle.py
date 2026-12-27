@@ -36,5 +36,7 @@ class MarketCycleRun(Base):
     lease_expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     heartbeat_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
     child_pid: Mapped[Optional[int]] = mapped_column(Integer)
+    resume_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True))
+    interruptions: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())

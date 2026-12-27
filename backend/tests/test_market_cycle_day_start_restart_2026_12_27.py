@@ -33,7 +33,8 @@ class Env:
         self.m = {"market": eff("market", market_ok), "outlook": eff("outlook", True),
                   "news": eff("news", True), "note": AsyncMock(return_value=False),
                   "digest": AsyncMock(return_value=True),
-                  "digest_only": AsyncMock(return_value=True), "giveup": AsyncMock()}
+                  "digest_only": AsyncMock(return_value=True), "giveup": AsyncMock(),
+                  "purge": AsyncMock()}
 
     async def _row_date(self, model):
         flag = "market" if model == "MarketReport" else "outlook"
@@ -52,7 +53,7 @@ class Env:
             patch.object(mc, "_perform_market_refresh_once", m["market"]),
             patch.object(mc, "_perform_outlook_refresh_once", m["outlook"]),
             patch.object(mc, "_dc_news_step", m["news"]),
-            patch.object(mc, "_dc_retention_purge_step", AsyncMock()),
+            patch.object(mc, "_dc_retention_purge_step", m["purge"]),
             patch.object(mc, "_daily_content_note_quota_failure", m["note"]),
             patch.object(mc, "_publish_market_digest", m["digest"]),
             patch.object(mc, "_dc_market_digest_only", m["digest_only"]),
@@ -69,7 +70,7 @@ class Env:
         only = type(full)("content")          # calendar / status report are covered elsewhere
         b = only.bucket("day_start", trigger=ds.day_start.trigger, window=ds.day_start.window)
         for k, a in full.activities.items():
-            if k.startswith("content_"):
+            if k.startswith("content_") or k == "news_purge":
                 only.activities[k] = a
         assert b.key == "day_start"
         self.eng = make_engine(only)
@@ -110,6 +111,13 @@ async def test_everything_present_generates_nothing():
         await e.restart(14)
     for k in ("market", "outlook", "news", "digest", "giveup"):
         e.m[k].assert_not_awaited()
+
+
+async def test_news_purge_runs_even_when_news_is_already_fresh():
+    with Env(news=True) as e:
+        await e.restart(14)
+    e.m["news"].assert_not_awaited()
+    e.m["purge"].assert_awaited_once()
 
 
 async def test_only_outlook_missing_skips_market_call():
