@@ -410,7 +410,7 @@ Overrides A to K.
 
 **Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and kinds), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
 
-**Declaration.** `@start.task(key, days=, kind=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open`. `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only.
+**Declaration.** `@start.task(key, days=, kind=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open`. `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered.
 
 | Kind | Attempts, interval, timeout | Late start | New attempt per restart | Cut by a restart | Engine idle |
 |---|---|---|---|---|---|
@@ -440,3 +440,4 @@ Overrides A to L. The cycle owns scheduling, the run record and restart handling
 - **Windows:** calendar, market, news and outlook close at `SESSION_RESET` + 30 min so the last 08:00 pass happens.
 - **FILL** has no attempt timeout (the old loops had none).
 - **Status report:** an idle engine marks the day done, as before. `idle` is no longer a kind property.
+- **One alert for content:** a failed or missed content task raises no engine CRITICAL when the give-up alert covers it (`covered` hook). The engine alert is kept when the give-up could not be raised: `content_digest` finished an attempt without it, or had not run 45 minutes after the content window (or after the failure, if later). `content_digest` itself is silent only once the give-up is out. `calendar_refresh`, `market_status_report` and unreadable-marker alerts are unchanged.

@@ -447,8 +447,10 @@ class Engine:
 
     async def _alerts(self, dates: list, now: datetime) -> None:
         """One CRITICAL per root: failed / missed rows, and an unknown marker or
-        calendar held for 10 minutes. Emit first, stamp second."""
-        for row in (await self.store.load(dates)).values():
+        calendar held for 10 minutes. A failure the task's `covered` hook reports as
+        alerted elsewhere is only stamped. Emit first, stamp second."""
+        rows = await self.store.load(dates)
+        for row in rows.values():
             task = self.cycle.tasks.get(row.task)
             if task is None or row.alerted_at is not None:
                 continue
@@ -456,11 +458,29 @@ class Engine:
                      and row.updated_at is not None and now - row.updated_at >= UNKNOWN_ALERT_AFTER)
             if row.status not in ("failed", "missed") and not stuck:
                 continue
-            detail = row.wait_reason if stuck else (row.last_error or row.detail or row.status)
-            mlog.alert(row, detail=detail, blocks=self.cycle.dependants(row.task),
-                       max_attempts=task.kind.max_attempts)
+            covered = False if stuck else await self._covered(task, row, rows, now)
+            if covered is None:
+                continue
+            if covered:
+                mlog.log_transition(row, row.status, "alerted by the task's own alert")
+            else:
+                self._alert(task, row, stuck)
             await self.store.update(row.cycle_date, row.task, {"alerted_at": now},
                                     expect_status=row.status)
+
+    async def _covered(self, task: Task, row: Any, rows: dict, now: datetime) -> "bool | None":
+        if task.covered is None:
+            return False
+        try:
+            return await asyncio.wait_for(task.covered(row, rows, now), PROBE_TIMEOUT_S)
+        except Exception as e:
+            logger.error("[MARKET-CYCLE] alert cover check of %s failed: %s", task.key, e)
+            return False
+
+    def _alert(self, task: Task, row: Any, stuck: bool) -> None:
+        detail = row.wait_reason if stuck else (row.last_error or row.detail or row.status)
+        mlog.alert(row, detail=detail, blocks=self.cycle.dependants(row.task),
+                   max_attempts=task.kind.max_attempts)
 
     async def self_heal(self, now: "datetime | None" = None) -> list:
         """The start pass, once per process (a supervisor restart of the heartbeat is a

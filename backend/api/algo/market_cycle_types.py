@@ -100,6 +100,9 @@ class Task:
     after: tuple = ()                     # parents that must be settled
     gate: Optional[Callable[[Ctx], Awaitable[bool]]] = None
     prod_only: bool = False
+    # is a failed / missed row already alerted elsewhere? f(row, rows, now): True = yes,
+    # no engine alert; False = no, alert; None = not known yet, ask on the next pass
+    covered: Optional[Callable[[Any, dict, datetime], Awaitable[Optional[bool]]]] = None
 
 
 @dataclass(eq=False)

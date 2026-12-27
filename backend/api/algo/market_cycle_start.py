@@ -8,7 +8,7 @@ at the give-up point (quota-blocked or past the session reset).
 Restart rule (legacy startup catch-up): a restart outside 05:30-08:00 IST ignores the
 day's Gemini quota-block marker; a restart inside it honours the marker."""
 import asyncio
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from backend.api.algo.market_cycle_stages import start
 from backend.api.algo.market_cycle_types import (
@@ -100,6 +100,44 @@ def _session_reset(d: date) -> datetime:
     return datetime.combine(d, _mt.SESSION_RESET, tzinfo=INDIAN_TIMEZONE)
 
 
+# past the content windows: the give-up of a normal day has run by then
+_COVER_GRACE = timedelta(minutes=45)
+_CUT = ("interrupted", "orphaned")       # a cut attempt is not a finished one
+
+
+async def _giveup_sent(d: date) -> bool:
+    """The content give-up alert of `d` is out (marker, or this process logged it)."""
+    sent = _mc()._GIVEUP_SENT.get("date")
+    if sent and date.fromisoformat(sent) >= d:
+        return True
+    got = await marker_date(_mc()._GIVEUP_MARKER_KEY)
+    return got is not None and got >= d
+
+
+async def _digest_covered(row, rows: dict, now: datetime) -> bool:
+    """`content_digest` failed: silent only when the give-up alert is already out."""
+    return await _giveup_sent(row.cycle_date)
+
+
+async def _content_covered(row, rows: dict, now: datetime) -> "bool | None":
+    """A failed content task belongs to the give-up alert of `content_digest`: one alert.
+    None while the digest may still raise it. False (the engine alerts) once the digest
+    finished an attempt without it, or has not run by the grace deadline."""
+    digest = rows.get((row.cycle_date, "content_digest"))
+    try:
+        if await _giveup_sent(row.cycle_date) or (digest is not None and digest.status == "done"):
+            return True              # done: given up and published, or all content is in
+    except Exception:
+        digest = None                # unreadable: never "covered", alert at the deadline
+    failed_at = row.updated_at or now
+    tried = (digest is not None and digest.last_finished_at is not None
+             and digest.last_finished_at > failed_at
+             and not (digest.last_error or "").startswith(_CUT))
+    if tried or (digest is not None and digest.status == "not_applicable"):
+        return False
+    return False if now >= max(failed_at, _LAST_PASS(row.cycle_date)) + _COVER_GRACE else None
+
+
 async def _claude_gate_open(ctx: Ctx) -> bool:
     """Closed while the Claude publisher still owns today's market report."""
     from backend.api.background_tasks.claude_market import claude_gate_active
@@ -118,7 +156,7 @@ async def calendar_refresh(ctx: Ctx) -> None:
 
 
 @start.task("content_market", days=EVERY_DAY, kind=FILL, done=_market_done, prod_only=True,
-            gate=_claude_gate_open, until=_LAST_PASS)
+            gate=_claude_gate_open, until=_LAST_PASS, covered=_content_covered)
 async def content_market(ctx: Ctx):
     mc = _mc()
     if _catchup(ctx):
@@ -132,7 +170,8 @@ async def content_market(ctx: Ctx):
 
 
 # No done probe: `_dc_news_step` checks freshness itself, and the purge runs either way.
-@start.task("content_news", days=EVERY_DAY, kind=FILL, prod_only=True, until=_LAST_PASS)
+@start.task("content_news", days=EVERY_DAY, kind=FILL, prod_only=True, until=_LAST_PASS,
+            covered=_content_covered)
 async def content_news(ctx: Ctx) -> None:
     mc = _mc()
     news_done = await mc._dc_news_step()
@@ -143,7 +182,7 @@ async def content_news(ctx: Ctx) -> None:
 
 @start.task("content_outlook", days=EVERY_DAY, kind=FILL,
             needs=["content_market", "content_news"], done=_outlook_done, prod_only=True,
-            until=_LAST_PASS)
+            until=_LAST_PASS, covered=_content_covered)
 async def content_outlook(ctx: Ctx):
     mc = _mc()
     # a first start outside the window is still the startup catch-up (it waited for market)
@@ -158,7 +197,8 @@ async def content_outlook(ctx: Ctx):
 
 @start.task("content_digest", days=EVERY_DAY, kind=FILL, done=_digest_done, prod_only=True,
             after=["content_market", "content_news", "content_outlook"],
-            gate=_digest_gate, until=end_of_day(0))
+            gate=_digest_gate, until=end_of_day(0),
+            covered=_digest_covered)
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: the legacy market step with no AI call (publishes the digest when
     today has no report), then the marker-deduped give-up alert."""
