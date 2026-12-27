@@ -594,6 +594,8 @@ async def _perform_outlook_refresh_once() -> bool:
         return False
     if content is None:
         logger.warning("[DAILY-CONTENT] outlook: Gemini returned empty — will retry")
+        from backend.api.background_tasks.market_backup_alert import maybe_alert_backup_failure
+        await maybe_alert_backup_failure()
         return False
 
     result = MarketOutlookResponse(

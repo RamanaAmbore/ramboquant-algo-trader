@@ -1,7 +1,7 @@
-"""Routed alert for an actionable backup-AI-provider failure (#51).
+"""Routed alert for a backup-AI-provider failure (#51).
 
-A billing/credit or auth refusal needs an operator action, so it raises its own
-CRITICAL alert-event record once per IST day (restart-safe DB marker). The
+Every failure class (billing, auth, timeout, ...) raises its own
+CRITICAL alert-event record once per class per IST day (restart-safe DB marker). The
 record carries only the class and fixed text: never the key, URL or any
 prompt/response text.
 """
@@ -24,13 +24,13 @@ async def maybe_alert_backup_failure() -> bool:
     kind = diag.last_backup_failure()
     if kind not in diag.ACTIONABLE:
         return False
-    today = timestamp_indian().date().isoformat()
+    today = f"{timestamp_indian().date().isoformat()}:{kind}"   # once per failure class per IST day
     if get_string(BACKUP_ALERT_MARKER_KEY, "") == today:
         return False
     try:
         await set_string(
             BACKUP_ALERT_MARKER_KEY, today, category="task_markers",
-            description="IST date the backup AI provider billing/auth alert last fired (once per IST day).",
+            description="IST date and class of the last backup AI provider failure alert (once per class per IST day).",
         )
     except Exception as e:
         logger.error(f"[GENAI-BACKUP] alert marker write failed (alerting anyway): {type(e).__name__}")

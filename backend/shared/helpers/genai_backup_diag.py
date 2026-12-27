@@ -14,8 +14,9 @@ logger = get_logger(__name__)
 
 _LAST: "dict[str, str | None]" = {"kind": None}
 
-#: Failure classes that need an operator action (own routed alert, once per IST day).
-ACTIONABLE = ("billing", "auth")
+#: Every failure class raises its own routed alert, once per class per IST day
+#: (operator 2026-12-27: every failure needs a Telegram alert). Filled below.
+ACTIONABLE: "tuple[str, ...]" = ()
 
 BACKUP_CAUSE_TEXT = {
     "billing": "Backup provider refused the call: billing/credit balance too low - top up the provider account",
@@ -27,6 +28,8 @@ BACKUP_CAUSE_TEXT = {
     "empty_response": "Backup provider returned an empty or malformed response",
     "other": "Backup provider call failed (see log)",
 }
+
+ACTIONABLE = tuple(BACKUP_CAUSE_TEXT)
 
 _BILLING_WORDS = ("credit", "billing", "balance", "insufficient", "payment", "quota")
 

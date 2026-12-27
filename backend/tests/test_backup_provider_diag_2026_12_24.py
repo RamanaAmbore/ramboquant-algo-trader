@@ -101,14 +101,16 @@ def test_alert_once_per_ist_day_for_actionable_only(monkeypatch):
         store[k] = v
     monkeypatch.setattr("backend.shared.helpers.settings.set_string", _set)
 
-    diag._LAST["kind"] = "rate_limit"
-    assert asyncio.run(mba.maybe_alert_backup_failure()) is False
+    diag._LAST["kind"] = None
+    assert asyncio.run(mba.maybe_alert_backup_failure()) is False   # no failure, no alert
+    diag._LAST["kind"] = "timeout"
+    assert asyncio.run(mba.maybe_alert_backup_failure()) is True    # every class alerts (2026-12-27)
+    assert asyncio.run(mba.maybe_alert_backup_failure()) is False   # same class, same IST day
     diag._LAST["kind"] = "billing"
-    assert asyncio.run(mba.maybe_alert_backup_failure()) is True
-    assert asyncio.run(mba.maybe_alert_backup_failure()) is False  # same IST day
+    assert asyncio.run(mba.maybe_alert_backup_failure()) is True    # a different class still alerts
     crit = lg.critical.call_args_list
-    assert len(crit) == 1
-    ex = crit[0].kwargs["extra"]
+    assert len(crit) == 2
+    ex = crit[1].kwargs["extra"]
     assert ex["alert_event"] == "genai_backup_failed" and ex["backup_error_class"] == "billing" and ex["action_required"]
     diag._LAST["kind"] = None
 
@@ -132,3 +134,29 @@ def test_giveup_message_names_backup(monkeypatch):
     assert asyncio.run(mc._daily_content_giveup_alert(False, True, False)) is True
     assert "Backup provider: billing" in seen[0]
     diag._LAST["kind"] = None
+
+
+def test_backup_timeout_has_a_floor_for_long_reports(monkeypatch):
+    """The live setting was 40 s and the outlook backup timed out at it; no setting may go below 90 s."""
+    from backend.shared.helpers import genai_api as g
+    monkeypatch.setattr(g, "get_bool", lambda k, d=False: True)
+    monkeypatch.setattr(g, "get_string", lambda k, d="": {"genai.backup_base_url": "https://x.example/v1",
+                                                         "genai.backup_model": "m"}.get(k, d))
+    monkeypatch.setattr(g, "secrets", {"genai_backup_api_key": "k"})
+    monkeypatch.setattr(g, "get_int", lambda k, d=0: 40)
+    assert g.backup_provider_config()["timeout_s"] == 90
+    monkeypatch.setattr(g, "get_int", lambda k, d=0: 120)
+    assert g.backup_provider_config()["timeout_s"] == 120
+
+
+def test_a_failed_outlook_backup_raises_the_failure_alert(monkeypatch):
+    import asyncio
+    from unittest.mock import AsyncMock, patch
+    from backend.api.background_tasks import market_content as mc
+    with patch.object(mc, "_todays_market_report_content", AsyncMock(return_value="m")), \
+         patch.object(mc, "_market_backup_context", AsyncMock(return_value="ctx")), \
+         patch.object(mc, "_run", AsyncMock(return_value=None)), \
+         patch("backend.api.routes.news._build_news_response_from_db", AsyncMock(side_effect=RuntimeError("x"))), \
+         patch("backend.api.background_tasks.market_backup_alert.maybe_alert_backup_failure", AsyncMock()) as alert:
+        assert asyncio.run(mc._perform_outlook_refresh_once()) is False
+    alert.assert_awaited_once()

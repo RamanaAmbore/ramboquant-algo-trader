@@ -742,7 +742,7 @@ class TestPersistence:
         assert by_key["genai.backup_provider_enabled"][3] is False
         assert by_key["genai.backup_base_url"][3] == ""
         assert by_key["genai.backup_model"][3] == ""
-        assert by_key["genai.backup_timeout_s"][3] == 40
+        assert by_key["genai.backup_timeout_s"][3] == 120
 
     @pytest.mark.asyncio
     async def test_health_content_freshness(self):

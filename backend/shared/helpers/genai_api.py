@@ -262,6 +262,11 @@ _BACKUP_DISCLAIMER_NEW = "AI (backup model) from exchange data and news headline
 _BACKUP_FORBIDDEN = re.compile(r"portfolio|\{\{|holding|position[s ]", re.I)
 
 
+# A full market report or outlook (8000-token cap, one non-streamed call) takes well over the
+# old 40 s setting: the 2026-12-27 outlook backup timed out at 40 s while a 600-word test took 10 s.
+_BACKUP_MIN_TIMEOUT_S = 90
+
+
 def backup_provider_config() -> "dict | None":
     """{base_url, model, api_key, timeout_s} when the backup provider is
     enabled and fully configured, else None. The base URL must be https
@@ -278,7 +283,7 @@ def backup_provider_config() -> "dict | None":
         logger.warning("[GENAI-BACKUP] base URL must be https - backup provider disabled")
         return None
     return {"base_url": base, "model": model, "api_key": key,
-            "timeout_s": max(5, get_int("genai.backup_timeout_s", 40))}
+            "timeout_s": max(_BACKUP_MIN_TIMEOUT_S, get_int("genai.backup_timeout_s", 120))}
 
 
 def _backup_http_client(timeout_s: int):

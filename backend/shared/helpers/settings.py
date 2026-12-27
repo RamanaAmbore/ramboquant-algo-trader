@@ -463,7 +463,7 @@ SEEDS: list[tuple] = [
      "https://api.openai.com/v1 (must be https). `/chat/completions` is appended.", None, None),
     ("genai",       "genai.backup_model",           "string", "",
      "Model name sent to the backup provider.", None, None),
-    ("genai",       "genai.backup_timeout_s",       "int", 40,
+    ("genai",       "genai.backup_timeout_s",       "int", 120,
      "Total request timeout for one backup-provider call.", "seconds",
      {"min": 5, "max": 120, "step": 5}),
 
