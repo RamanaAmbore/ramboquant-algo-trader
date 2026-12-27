@@ -81,6 +81,11 @@ async def cli_session_roll_refusal(now_fn=None) -> "str | None":
         return None
     if now_fn is None:
         from backend.shared.helpers.date_time_utils import timestamp_indian as now_fn
+    try:  # a fresh CLI process has a cold calendar, which fails open to "trading day" (weekend 00:00 refusals)
+        from backend.api.helpers import exchange_clock
+        await exchange_clock.refresh()
+    except Exception:
+        pass  # unknown calendar keeps the fail-open verdict, as before
     if await session_roll_gate(now_fn()) != "wait":
         return None
     return ("refusing to sync before the session roll (08:00 IST prev-close marker): realized "
