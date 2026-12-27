@@ -207,7 +207,7 @@ from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
 )
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
-from backend.api.background_tasks.market_cycle_task import run_market_cycle as _run_market_cycle  # noqa: E402
+from backend.api.background_tasks.market_cycle_task import start_tasks as _start_market_cycle_tasks  # noqa: E402
 
 async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
     """Supervisor wrapper for long-running background tasks.
@@ -285,7 +285,7 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
-        asyncio.create_task(_supervised(_run_market_cycle,                    name="bg-market-cycle"), name="bg-market-cycle"),
+        *_start_market_cycle_tasks(_supervised),
         asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
         # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT

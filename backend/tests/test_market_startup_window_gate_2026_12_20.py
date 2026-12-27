@@ -65,4 +65,4 @@ def test_holiday_refresh_catchup_spawn_is_window_gated():
     start = src.index("async def _hr_run_once(")
     body = src[start:src.index("_spawn_daily_pnl_sync()", start)]
     assert re.search(
-        r"if _startup_spawn_window_open\(now_ist\):[^\n]*\n\s+_spawn_daily_content_refresh\(\)", body)
+        r"if not owned and _startup_spawn_window_open\(now_ist\):[^\n]*\n\s+_spawn_daily_content_refresh\(\)", body)

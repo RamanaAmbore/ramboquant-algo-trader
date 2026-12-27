@@ -28,6 +28,7 @@ EXPECTED_REGISTRY = [
     ("bg-sparkline-warm", "bg-sparkline-warm", "_task_sparkline_warm"),
     ("bg-ticker-watchdog", "bg-ticker-watchdog", "_task_ticker_watchdog"),
     ("bg-holiday-refresh", "bg-holiday-refresh", "_task_holiday_refresh"),
+    ("bg-market-cycle", "bg-market-cycle", "run_market_cycle"),
     ("bg-hedge-proxy-regression", "bg-hedge-proxy-regression", "_task_hedge_proxy_regression"),
     ("bg-trade-fill-poll", "bg-trade-fill-poll", "_task_trade_fill_poll"),
     ("bg-trade-fill-reconcile", "bg-trade-fill-reconcile", "_task_trade_fill_reconcile"),
