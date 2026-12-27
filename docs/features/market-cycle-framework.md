@@ -89,7 +89,7 @@ async def pnl_kite(ctx: Ctx) -> Outcome | None: ...
 | `resource` | Concurrency class (`broker`, `nfo_dump`, `playwright`, `db`) | none |
 | `idle_gate` | Honour `is_engine_idle()` as the retired task did | `False` |
 
-`run(ctx)` returns `None` (success claimed; verified through `done`), or `NotApplicableNow(reason)` (quota block, Claude gate: neither done nor failed, no attempt consumed, no alert), or raises (failed attempt). `Ctx` carries `cycle_date`, `now`, `trigger_at`, `attempt`, `boot` (first pass after process start).
+`run(ctx)` returns `None` (success claimed; verified through `done`), or `NotApplicableNow(reason)` (quota block, Claude gate: neither done nor failed, no attempt consumed, no alert), or raises `FinalFailure` (side effect already happened: failed, no further attempt), or raises (failed attempt). `Ctx` carries `cycle_date`, `now`, `trigger_at`, `attempt`, `boot` (first pass after process start).
 
 ### A.3 Validation
 

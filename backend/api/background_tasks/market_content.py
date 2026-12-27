@@ -619,7 +619,7 @@ async def _write_giveup_marker(day: str) -> None:
     try:
         await set_string(
             _GIVEUP_MARKER_KEY, day, category="task_markers",
-            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker: at most one alert per IST day.",
+            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker, written after the alert record.",
         )
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] give-up marker write failed: {e}")

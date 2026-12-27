@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.api import background as bg
+from backend.api.background_tasks import market_content
 from backend.shared.helpers import genai_api
 
 
@@ -28,6 +29,7 @@ def store(monkeypatch):
     async def _set(k, v, **kw):
         d[k] = v
     monkeypatch.setattr(st, "set_string", _set)
+    monkeypatch.setattr(market_content, "_GIVEUP_SENT", {})
     genai_api._LAST_FAILURE["kind"] = None
     yield d
     genai_api._LAST_FAILURE["kind"] = None

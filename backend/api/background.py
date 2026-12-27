@@ -102,7 +102,7 @@ from backend.api.background_tasks.market_content import (  # noqa: F401
     _GIVEUP_MARKER_KEY, _QUOTA_BLOCK_MARKER_KEY,
     _daily_content_quota_blocked_today, _daily_content_note_quota_failure,
     _GENAI_CAUSE_TEXT, _daily_content_last_success_dates,
-    _build_daily_content_giveup_message, _daily_content_giveup_alert,
+    _build_daily_content_giveup_message, _daily_content_giveup_alert, _write_giveup_marker,
     _dc_market_digest_only, _dc_news_step,
     _dc_retention_purge_step, _dc_giveup, _task_news_keepwarm, _news_keepwarm_once,
 )

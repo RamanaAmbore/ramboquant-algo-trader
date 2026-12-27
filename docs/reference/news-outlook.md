@@ -68,7 +68,7 @@ purged only by age.
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
 - *News accumulates and never truncates; tighter dedup; 2-year*: `news_headlines` is never truncated by the daily cycle, only topped up. A row older than the retention window is purged at most once per IST year. A display feed is never blank while any …
-- *Daily content give-up alert and quota-aware retries (2026-12-15)*: a content-cycle give-up emits exactly one actionable alert per IST day (marker-deduped across restarts); a Gemini 429 quota failure causes at most one Gemini call per IST day; `GET /api/market/outlook` reports `status`/`unavailable_days` instead of only placeholder text. Tests: `test_daily_content_giveup_alert.py`.
+- *Daily content give-up alert and quota-aware retries (2026-12-15)*: a content-cycle give-up emits one actionable alert per IST day (marker-deduped across restarts; a kill between the log record and the marker can repeat it once after restart); a Gemini 429 quota failure causes at most one Gemini call per IST day; `GET /api/market/outlook` reports `status`/`unavailable_days` instead of only placeholder text. Tests: `test_daily_content_giveup_alert.py`.
 - *Gemini backup model (2026-12-15)*: market update and outlook retry once on `genai.fallback_model` (default `gemini-3.5-flash-lite`, blank = off) only on quota/overload; the quota block and give-up alert fire only if the fallback also fails. Tests: `test_genai_fallback_model.py`.
 - *Claude-published Market summary (2026-12-21)*: a Claude publish never overwrites a same-day 'claude' row without `replace`; Gemini runs only after `market.claude_wait_until_ist` (flag `market.claude_primary_enabled`, default off); the outlook stays Gemini-only; payloads are portfolio-free. Tests: `test_claude_market_publish_2026_12_21.py`; guide `docs/guides/CLAUDE_MARKET_AGENT.md`.
 
@@ -240,8 +240,8 @@ Supersedes the wiring above: there is no `_daily_content_refresh_cycle`, startup
 
 
 - The once-a-day give-up and backup-provider alerts are logged before their marker is written
-  (at-least-once: a kill between the two repeats the alert after restart). Within one process a
-  failed marker write retries the write only.
+  (at-least-once: a kill between the two repeats the alert after restart). For the give-up alert, a
+  failed marker write retries the write only within the same process.
 - `content_digest` is done when everything is in, or when the give-up marker is set and a market
   row (digest or AI) is dated today; otherwise it retries every 30 minutes until midnight.
 - `market_status_report`: once the send returned, only the marker write is retried; if it still

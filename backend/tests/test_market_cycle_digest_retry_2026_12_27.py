@@ -80,7 +80,6 @@ async def test_a_failing_marker_write_never_repeats_the_alert_in_one_process(tmp
     async with World(tmp_path / "db", Outside(ai=lambda: False)) as w:
         with patch.object(settings, "set_string", set_string):
             await w.tick(when(5, 30), boot=True)
-            for minute in (0, 31):
-                await w.tick(when(8, minute))
-                await w.tick(when(9, minute))
+            for hour, minute in ((8, 0), (8, 31), (9, 2), (9, 33)):
+                await w.tick(when(hour, minute))
         assert w.outside.sends["daily_content_giveup"] == 1, w.outside.sends
