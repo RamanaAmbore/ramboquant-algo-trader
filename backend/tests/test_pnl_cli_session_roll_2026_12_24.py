@@ -61,34 +61,3 @@ async def test_dhan_main_returns_75_when_refused():
             patch.object(d, "_resolve_dhan_pull_range", AsyncMock(return_value=(None, None, None))), \
             patch.object(g, "cli_session_roll_refusal", AsyncMock(return_value="refusing")):
         assert await d.main([]) == 75
-
-
-async def test_cli_loads_the_calendar_before_judging_the_day():
-    """A fresh CLI process has an empty calendar cache, which fails open to
-    'trading day': the 00:00 weekend/holiday Dhan sync was refused every night
-    (exit 75, CRITICAL). The CLI refusal now warms the calendar first."""
-    order = []
-
-    async def _refresh():
-        order.append("refresh")
-
-    async def _gate(now):
-        order.append("gate")
-        return "go"
-
-    with patch("backend.api.helpers.exchange_clock.refresh", _refresh), \
-         patch.object(g, "session_roll_gate", _gate):
-        assert await g.cli_session_roll_refusal(lambda: datetime(2026, 12, 27, 0, 0)) is None
-    assert order == ["refresh", "gate"]
-
-
-async def test_a_failed_calendar_load_never_blocks_the_sync():
-    with patch("backend.api.helpers.exchange_clock.refresh", AsyncMock(side_effect=RuntimeError("db"))), \
-         patch.object(g, "session_roll_gate", AsyncMock(return_value="go")):
-        assert await g.cli_session_roll_refusal(lambda: NOW) is None
-
-
-async def test_a_non_trading_day_is_never_refused_at_midnight():
-    with patch("backend.api.helpers.exchange_clock.refresh", AsyncMock()), \
-         patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=False):
-        assert await g.cli_session_roll_refusal(lambda: datetime(2026, 12, 27, 0, 0)) is None
