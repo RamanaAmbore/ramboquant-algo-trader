@@ -29,3 +29,11 @@ All eight take the recommended pick. Implemented in the sprint named in the last
 | 8 | News retention purge becomes its own `maintenance` activity | S5 |
 
 Added by the operator's follow-up: failure alerts are de-duplicated with a stored marker (once per IST day per activity, restart-safe), not in memory only (S1).
+
+## Revisions after the Fable audit (2026-12-27, decision-by-claude, needs operator review)
+
+- Decision 4 CHANGED: `instruments` / `chain_instruments` stay every day (24 h TTL would expire on weekends and a miss downloads in the request path); they move to `session_open`, not `close_reset`.
+- Decision 6 CHANGED: the NSE-only day rule is right for `close_reset` but wrong for `session_open` (MCX opens 09:00, MCX evening on an NSE holiday) and `mcx_close`; those use `market_day(MCX)` per exchange.
+- Decision 1 stands (08:00 only), with the ticker connect moved to `session_open` at the same trigger.
+- Reconcile/CLAUDE.md wording: "quota block honoured" on restart vs the code that ignores it once; docs to state the once-per-start retry rule (S1).
+- Unverified (S1 to check): whether `is_trading_day` honours weekend `market_special_sessions`; sim/replay drivers, agent-engine `fire_at` and conn-service timers were not audited.
