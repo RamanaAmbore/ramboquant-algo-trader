@@ -18,7 +18,6 @@ from typing import Optional
 
 import msgspec
 from backend.api.algo.market_cycle import heartbeat_age
-from backend.shared.helpers.date_time_utils import timestamp_indian
 from litestar import Controller, get, post
 from litestar.params import Parameter as _LP
 from litestar.exceptions import HTTPException
