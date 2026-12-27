@@ -149,10 +149,10 @@ class DbStore:
         return {(r.cycle_date, r.activity): Row(**{c: getattr(r, c) for c in _COLUMNS})
                 for r in found}
 
-    async def _write(self, stmt) -> Any:
+    async def _write(self, stmt, *, returning: bool = False) -> Any:
         async with self._session() as s:
             res = await s.execute(stmt.execution_options(synchronize_session=False))
-            value = res.scalar_one_or_none() if res.returns_rows else res.rowcount
+            value = res.scalar_one_or_none() if returning else res.rowcount
             await s.commit()
         return value
 
@@ -170,7 +170,7 @@ class DbStore:
                     first_started_at=func.coalesce(M.first_started_at, now),
                     trigger_at=trigger_at, wait_reason=None, updated_at=now)
             .returning(M.attempts))
-        return await self._write(stmt)
+        return await self._write(stmt, returning=True)
 
     async def update(self, cycle_date: date, activity: str, values: dict, *,
                      expect_status: Any = None, expect_owner: Any = _UNSET) -> bool:
