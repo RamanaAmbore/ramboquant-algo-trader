@@ -157,6 +157,10 @@ async def _build_sim_positions_response() -> PositionsResponse:
     )
 
 
+# Closed-hours readers keep a spot a full day (the live window is one hour); 2026-12-27.
+_CLOSED_SPOT_MAX_AGE_S = 86400.0
+
+
 def _frozen_spots(underlying_keys: set[str]) -> dict[str, float]:
     """Underlying spots for the CLOSED-hours path with NO broker REST call:
     the ticker's last tick (frozen at the close) then the last-known-good
@@ -184,7 +188,7 @@ def _frozen_spots(underlying_keys: set[str]) -> dict[str, float]:
                 px = None
         if (px is None or px <= 0) and get_last_good_ltp is not None:
             try:
-                px = get_last_good_ltp(sym, exchange=exch)
+                px = get_last_good_ltp(sym, max_age_s=_CLOSED_SPOT_MAX_AGE_S, exchange=exch)
             except Exception:
                 px = None
         if px is not None and float(px) > 0:
