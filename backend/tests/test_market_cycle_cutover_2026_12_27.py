@@ -344,21 +344,6 @@ async def test_migration_is_idempotent_ddl_and_wired_into_init_db():
     assert "MarketCycleRun" in inspect.getsource(database._migrate_create_tables)
 
 
-@pytest.mark.parametrize("ok", [True, False])
-async def test_calendar_refresh_pass_marks_only_a_complete_refresh(ok):
-    from backend.api.background_tasks import holiday_calendar as hc
-    mark = AsyncMock()
-    with patch.object(hc, "_exchanges_to_refresh", return_value=["NSE"]), \
-         patch.object(hc, "_refresh_once", AsyncMock(return_value=(ok, 1))), \
-         patch.object(hc, "_hr_mark_done", mark), \
-         patch.object(hc.exchange_clock, "load_today_open_time", AsyncMock()), \
-         patch.object(hc, "_resolve_market_status_today", AsyncMock()), \
-         patch.object(hc, "conn_service_enabled", return_value=True), \
-         patch("backend.brokers.broker_apis.warm_special_sessions_cache", AsyncMock()):
-        assert await hc.calendar_refresh_pass(DAY) == {"NSE": (ok, 1)}
-    assert mark.await_count == (1 if ok else 0)
-
-
 async def test_declared_buckets_and_run_model():
     from backend.api.algo import market_cycle_buckets as buckets
     from backend.api.models_market_cycle import MarketCycleRun

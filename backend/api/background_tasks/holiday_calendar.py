@@ -41,6 +41,10 @@ async def _refresh_once(exch: str) -> tuple[bool, int]:
     A `success=False` return signals the caller to retry on the
     every-30-min schedule.
     """
+    from backend.brokers.broker_apis import (
+        _fetch_holidays_from_nse, _upsert_market_holidays_coro, _mirror_to_holidays_store,
+    )
+
     # Diff against prior known set for logging.
     prev: set = set()
     try:
@@ -190,8 +194,9 @@ async def refresh_all_once() -> dict:
     return outcomes
 
 
-async def _refresh_tokens() -> None:
-    """Best-effort proactive token refresh, all broker types (no-op under the conn service)."""
+def _refresh_tokens() -> None:
+    """Best-effort proactive token refresh, all broker types (no-op under the conn service).
+    Blocking broker logins: the caller runs it off the event loop."""
     if conn_service_enabled():
         return
     from backend.brokers.connections import (
@@ -232,7 +237,7 @@ async def calendar_refresh_pass(day: date) -> dict:
         await _resolve_market_status_today(force=True)
     except Exception as e:
         logger.warning(f"Background: market-status cache pre-warm failed: {e}")
-    await _refresh_tokens()
+    await asyncio.to_thread(_refresh_tokens)
     from backend.api.background_tasks.holiday_refresh_util import refresh_complete
     if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
         await _hr_mark_done(day)
