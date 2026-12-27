@@ -13,9 +13,11 @@ pnl_sync.py, which is at its file-size cap).
   session's 08:00 IST roll (the prev-close-fix marker `_pcf_marker_date()`
   == today). Before it, the positions Day P&L still carries yesterday's
   realized profit; importing the same profit into realized P&L (NAV) would
-  count it twice. Non-trading days skip the gate (positions are frozen, no
-  double count); a trading day whose marker never lands is released at
-  `PNL_SYNC_GATE_FALLBACK` with a CRITICAL log rather than deadlocking.
+  count it twice. The close reset is the ONLY trigger (2026-12-27): it runs on
+  market-open days only, so weekends and holidays never start the Kite, Dhan or
+  Groww refresh and no separate calendar check exists. A day whose marker never
+  lands runs no refresh (the close reset's own failure is the alert) until the
+  `PNL_SYNC_RESUME_DEADLINE` day-end skip.
 * `kill_and_reap(proc)` — terminate a child subprocess and reap it (no orphan
   Playwright/Chromium when the owning task is cancelled on shutdown).
 """
@@ -25,26 +27,25 @@ from backend.shared.helpers import market_times as _mt
 
 PNL_SYNC_RESUME_DEADLINE = dtime(22, 0)
 PNL_SYNC_GATE_EARLIEST = _mt.SESSION_RESET
-PNL_SYNC_GATE_FALLBACK = dtime(12, 0)
 PNL_SYNC_GATE_POLL_S = 60
 
 
 async def session_roll_gate(now) -> str:
-    """'go' | 'wait' | 'fallback' for the daily sync at IST `now`."""
-    from backend.api.helpers.exchange_clock import is_trading_day_today
-    today = now.date()
+    """'go' | 'wait' | 'fallback' (past the day's deadline) for the daily sync.
+    The close reset (the prev-close-fix marker == today, from 08:00) is the only
+    trigger: it runs on market-open days only, so a weekend or holiday never
+    reaches 'go' and the Kite, Dhan and Groww refreshes stay out of it without a
+    separate calendar check (operator, 2026-12-27). An unreadable marker waits."""
     if now.time() >= PNL_SYNC_RESUME_DEADLINE:
         return "fallback"
-    if not is_trading_day_today(today):
-        return "go"  # frozen session: no Day P&L to double count
     if now.time() >= PNL_SYNC_GATE_EARLIEST:
         from backend.api.background_tasks.session_cycle import _pcf_marker_date
         try:
-            if await _pcf_marker_date() == today:
+            if await _pcf_marker_date() == now.date():
                 return "go"
         except Exception:
-            return "go"  # unknown marker never blocks a sync
-    return "fallback" if now.time() >= PNL_SYNC_GATE_FALLBACK else "wait"
+            return "wait"
+    return "wait"
 
 
 async def wait_for_session_roll(now_fn, sleep=asyncio.sleep) -> bool:
@@ -59,14 +60,7 @@ async def wait_for_session_roll(now_fn, sleep=asyncio.sleep) -> bool:
         if verdict == "go":
             return True
         if verdict == "fallback":
-            if now.time() >= PNL_SYNC_RESUME_DEADLINE:
-                return False
-            import logging
-            logging.getLogger(__name__).critical(
-                "[PNL-SYNC] session-roll marker absent at %s on a trading day -- "
-                "releasing the sync anyway; realized P&L may overlap Day P&L "
-                "until the next snapshot", now.strftime("%H:%M"))
-            return True
+            return False
         await sleep(PNL_SYNC_GATE_POLL_S)
 
 
@@ -86,21 +80,6 @@ async def cli_session_roll_refusal(now_fn=None) -> "str | None":
     return ("refusing to sync before the session roll (08:00 IST prev-close marker): realized "
             "profit would be counted twice in NAV. Re-run after it, or set "
             "PNL_SYNC_SKIP_SESSION_ROLL_GATE=1 to override.")
-
-
-def broker_refresh_due(day: date) -> bool:
-    """The non-Kite brokers' (Dhan, a future Groww) P&L / trade / ledger refresh
-    belongs to the close reset of a market-open day, like Kite's own plan. A
-    weekend or holiday has no reset, so it is not due (a refresh then would
-    overlap the Day P&L still held in positions). The calendar decides; an
-    unreadable calendar fails open to due, as `is_trading_day_today` does."""
-    import logging
-    from backend.api.helpers.exchange_clock import is_trading_day_today
-    due = is_trading_day_today(day)
-    if not due:
-        logging.getLogger(__name__).info(
-            "[PNL-SYNC] %s is not a market-open day: no close reset, broker refresh steps skipped", day)
-    return due
 
 
 def cycle_done_on(day: date) -> bool:
@@ -127,7 +106,7 @@ async def run_after_session_roll(cycle, now_fn) -> None:
     """Run `cycle()` once the session-roll gate opens; skip if the day rolled."""
     if not await wait_for_session_roll(now_fn):
         import logging
-        logging.getLogger(__name__).warning(
-            "[PNL-SYNC] day rolled before the session-roll gate opened -- skipping today")
+        logging.getLogger(__name__).info(
+            "[PNL-SYNC] no close reset today (weekend, holiday or not yet run) -- no refresh today")
         return
     await cycle()

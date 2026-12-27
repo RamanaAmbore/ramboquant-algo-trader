@@ -39,9 +39,13 @@ async def test_real_gate_waits_before_roll_on_a_trading_day():
         assert "refusing" in (await g.cli_session_roll_refusal(lambda: datetime(2026, 12, 24, 5, 0)))
 
 
-async def test_non_trading_day_is_allowed():
-    with patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=False):
-        assert await g.cli_session_roll_refusal(lambda: datetime(2026, 12, 26, 5, 0)) is None
+async def test_a_weekend_is_refused_without_a_close_reset_but_the_override_runs_it(monkeypatch):
+    """2026-12-27: the close reset is the only trigger, so a weekend CLI run has no
+    marker and is refused like any pre-reset run; the explicit override still works."""
+    with patch("backend.api.background_tasks.session_cycle._pcf_marker_date", AsyncMock(return_value=None)):
+        assert "refusing" in (await g.cli_session_roll_refusal(lambda: datetime(2026, 12, 26, 9, 0)))
+        monkeypatch.setenv("PNL_SYNC_SKIP_SESSION_ROLL_GATE", "1")
+        assert await g.cli_session_roll_refusal(lambda: datetime(2026, 12, 26, 9, 0)) is None
 
 
 async def test_both_scripts_call_the_gate_after_their_dry_run():
@@ -62,31 +66,3 @@ async def test_dhan_main_returns_75_when_refused():
             patch.object(g, "cli_session_roll_refusal", AsyncMock(return_value="refusing")):
         assert await d.main([]) == 75
 
-
-async def test_broker_refresh_is_not_due_on_a_non_trading_day():
-    """Operator rule 2026-12-27: Dhan (and a future Groww) refresh with the close
-    reset of a market-open day, like Kite's plan; weekends and holidays are out."""
-    with patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=False):
-        assert g.broker_refresh_due(datetime(2026, 12, 27).date()) is False
-    with patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=True):
-        assert g.broker_refresh_due(datetime(2026, 12, 28).date()) is True
-
-
-@pytest.mark.parametrize("trading,dhan_steps", [(False, 0), (True, 2)])
-async def test_the_cycle_launches_the_dhan_steps_only_on_a_market_open_day(trading, dhan_steps):
-    from backend.api import background as bg
-    launched = []
-
-    async def step(label, argv, *, root, timeout_s=None):
-        launched.append(label)
-        return True
-
-    with patch.object(bg, "_run_pnl_sync_step", step), \
-         patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=trading), \
-         patch("backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation", AsyncMock()), \
-         patch.object(bg, "_check_tradebook_month_coverage_gap", AsyncMock()), \
-         patch.object(bg, "_pnl_sync_finish", AsyncMock()) as fin:
-        await bg._daily_pnl_sync_cycle()
-    assert sum("dhan" in x for x in launched) == dhan_steps
-    assert sum(x.startswith("kite") for x in launched) == 1      # Kite plans its own "nothing to do"
-    fin.assert_awaited_once()
