@@ -130,6 +130,28 @@ async def close_agent_ids(extra=None) -> list[int]:
     return sorted(ids)
 
 
+def migrate_hold_param(rows) -> list[str]:
+    """`hold` was renamed `autorelease` (2026-12-27). A stored cycle call that
+    still carries `hold` is rewritten with autorelease=false (operator
+    decision: release by hand for now); every other parameter is kept.
+    Returns the slugs rewritten."""
+    changed = []
+    for a in rows:
+        if not cc.has_cycle_action(a.actions):
+            continue
+        out, dirty = [], False
+        for e in a.actions:
+            if isinstance(e, dict) and e.get("type") == cc.ACTION and "hold" in (e.get("params") or {}):
+                params = {("autorelease" if k == "hold" else k): (False if k == "hold" else v)
+                          for k, v in e["params"].items()}
+                e, dirty = {**e, "params": params}, True
+            out.append(e)
+        if dirty:
+            a.actions = out
+            changed.append(a.slug)
+    return changed
+
+
 async def retire_old_agents(session) -> list[str]:
     """Set the four old agents inactive while an active single agent exists.
     Returns the slugs changed. Rows, edits and history are kept."""
@@ -137,6 +159,8 @@ async def retire_old_agents(session) -> list[str]:
     from backend.api.models import Agent
     await session.flush()                      # a single agent inserted in this pass counts
     rows = (await session.execute(select(Agent))).scalars().all()
+    for slug in migrate_hold_param(rows):
+        logger.warning(f"[EXPIRY-AGENT] {slug}: parameter hold renamed autorelease (set false)")
     register([_view(a) for a in rows if is_close_agent(_view(a))])   # boot validation
     if not any((a.status or "").lower() != "inactive" and cc.has_cycle_action(a.actions)
                for a in rows):

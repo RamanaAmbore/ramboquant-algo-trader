@@ -1673,16 +1673,16 @@
           "required": false,
           "description": "Minutes before start at which the cycle's alert goes out."
         },
-        "hold": {
+        "autorelease": {
           "type": "boolean",
-          "default": true,
+          "default": false,
           "required": false,
-          "description": "true stages the close HELD for hold_min minutes for review, then releases it. false releases it on the next sweep."
+          "description": "Every close is staged HELD. true releases it by itself after hold_min minutes. false (default) leaves it HELD until the operator releases or cancels it."
         },
         "hold_min": {
           "type": "number",
           "required": false,
-          "description": "Minutes a held close waits before it is released (cycle 1 default 30, cycle 2 default 10)."
+          "description": "Minutes an auto-released hold waits before it is released, and the planning figure of the schedule check (cycle 1 default 30, cycle 2 default 10). Not used when autorelease is false."
         },
         "chase_min": {
           "type": "number",

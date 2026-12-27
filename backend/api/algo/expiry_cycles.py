@@ -76,11 +76,19 @@ def cycle_hold_minutes(cycle: int) -> float:
     from backend.api.algo.expiry_cycle_config import agent_cycle
     own = agent_cycle(cycle)
     if own is not None:
-        return own.hold_minutes        # hold=false is a zero hold
+        return own.hold_minutes
     if cycle == 1:
         from backend.api.algo.expiry_hold_policy import expiry_hold_release_policy
         return float(expiry_hold_release_policy()["after_min"])
     return offset_minutes("expiry.cycle2_hold_minutes")
+
+
+def cycle_autorelease(cycle: int) -> bool:
+    """Whether the cycle's holds release themselves. Without agent parameters
+    (the old settings path) they always did."""
+    from backend.api.algo.expiry_cycle_config import agent_cycle
+    own = agent_cycle(cycle)
+    return True if own is None else own.autorelease
 
 
 def chase_worst_case_minutes(tier: str) -> float:
@@ -165,7 +173,7 @@ def cycle_release_policy(cycle: int, close_utc: datetime,
             from backend.api.algo.expiry_cycle_rules import effective_hold
             hold = effective_hold(cycle, (close_utc - now_utc).total_seconds() / 60.0)
     return {"after_min": hold, "floor_tier": cycle_tier(cycle),
-            "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc, slack=True)[0]}
+            "autorelease": cycle_autorelease(cycle), "cycle": cycle, "cycle_start": cycle_window_utc(cycle, close_utc, slack=True)[0]}
 
 
 def schedule_problems() -> list[str]:
@@ -267,7 +275,8 @@ async def _run_close_cycles(agent, engine, to_close, shim, fetch_rows, minutes_r
                 f"schedule. Watch the held closes and release by hand if needed.",
                 episode=f"mins_unknown:{exchange}", agent=agent, now=now)
             await engine.close_positions(legs, release_policy={
-                "after_min": cycle_hold_minutes(1), "floor_tier": cycle_tier(1), "cycle": 1})
+                "after_min": cycle_hold_minutes(1), "floor_tier": cycle_tier(1),
+                "autorelease": cycle_autorelease(1), "cycle": 1})
             continue
         if cycle is None:
             logger.info(f"[EXPIRY-CYCLE] {exchange}: no close cycle at {mins} min to close")

@@ -3,9 +3,9 @@
 The timing of the two close cycles lives in the agent's own action calls:
 
     expiry_close_cycle(exchange=ALL, cycle=1, start=70, alert=true, alert_lead=5,
-                       hold=true, hold_min=30, chase_min=6.7, tier=med)
+                       autorelease=false, hold_min=30, chase_min=6.7, tier=med)
     expiry_close_cycle(exchange=ALL, cycle=2, start=25, alert=true, alert_lead=5,
-                       hold=true, hold_min=10, chase_min=1.7, tier=high)
+                       autorelease=false, hold_min=10, chase_min=1.7, tier=high)
 
 Every number is minutes; `start` is minutes before the RESOLVED close.
 `exchange` is ALL, MCX or NFO; a call naming an exchange wins over an ALL
@@ -14,9 +14,12 @@ one owner and one set of numbers.
 
   start       the cycle stages this many minutes before the close
   alert       send the cycle's alert `alert_lead` minutes before `start`
-  hold        true: stage HELD for `hold_min`, then auto-release.
-              false: no review time, a zero hold released by the next sweep
-              (the release still re-checks the live position and the price)
+  autorelease every close is staged HELD. true: it is released by itself
+              after `hold_min` minutes (the release re-checks the live
+              position and the price). false (the default): it has no
+              deadline and waits for the operator to release or cancel it.
+  hold_min    the review window of an auto-released hold, minutes (also the
+              planning figure of the schedule check)
   tier        chase tier (low | med | high): interval and aggression
   chase_min   the chase length the operator expects. It is CHECKED against
               the tier (within one chase interval), not a second control.
@@ -40,9 +43,9 @@ EXCHANGES = ("MCX", "NFO")
 TIERS = ("low", "med", "high")
 SWEEP_MIN = 1.0
 DEFAULTS: dict[int, dict] = {
-    1: {"start": 70.0, "alert": True, "alert_lead": 5.0, "hold": True, "hold_min": 30.0,
+    1: {"start": 70.0, "alert": True, "alert_lead": 5.0, "autorelease": False, "hold_min": 30.0,
         "chase_min": 6.7, "tier": "med"},
-    2: {"start": 25.0, "alert": True, "alert_lead": 5.0, "hold": True, "hold_min": 10.0,
+    2: {"start": 25.0, "alert": True, "alert_lead": 5.0, "autorelease": False, "hold_min": 10.0,
         "chase_min": 1.7, "tier": "high"},
 }
 BOUNDS = {"start": (2.0, 240.0), "alert_lead": (0.0, 60.0), "hold_min": (0.0, 60.0),
@@ -61,14 +64,14 @@ class Cycle:
     start: float
     alert: bool
     alert_lead: float
-    hold: bool
+    autorelease: bool
     hold_min: float
     chase_min: float
     tier: str
 
     @property
     def hold_minutes(self) -> float:
-        return self.hold_min if self.hold else 0.0
+        return self.hold_min
 
 
 @dataclass(frozen=True)
@@ -83,7 +86,7 @@ def default_cycles() -> dict[int, Cycle]:
     return {n: Cycle(**DEFAULTS[n]) for n in (1, 2)}
 
 
-def _bool(value, name: str, errors: list[str]) -> bool:
+def _bool(value, name: str, errors: list[str], default: bool = True) -> bool:
     if isinstance(value, bool):
         return value
     text = str(value).strip().lower()
@@ -92,7 +95,7 @@ def _bool(value, name: str, errors: list[str]) -> bool:
     if text in ("false", "0", "no", "off"):
         return False
     errors.append(f"{name} must be true or false, not {value!r}")
-    return True
+    return default
 
 
 def _number(value, name: str, errors: list[str]) -> float:
@@ -132,7 +135,7 @@ def _parse_call(params: dict, errors: list[str]) -> tuple[str, int, Cycle] | Non
     made = Cycle(start=_number(merged["start"], "start", errors),
                  alert=_bool(merged["alert"], "alert", errors),
                  alert_lead=_number(merged["alert_lead"], "alert_lead", errors),
-                 hold=_bool(merged["hold"], "hold", errors),
+                 autorelease=_bool(merged["autorelease"], "autorelease", errors, default=False),
                  hold_min=_number(merged["hold_min"], "hold_min", errors),
                  chase_min=_number(merged["chase_min"], "chase_min", errors), tier=tier)
     errors[pre:] = [f"cycle {cycle}: {e}" for e in errors[pre:]]

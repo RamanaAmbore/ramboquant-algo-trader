@@ -1373,6 +1373,8 @@ class ExpiryEngine:
         `release_policy=None` (the default, and the legacy `run()`
         path's implicit value) preserves the exact prior behaviour:
         `auto_release_at` is omitted and the hold never auto-releases.
+        `release_policy["autorelease"] is False` stages the same HELD row
+        with no deadline on purpose (the operator releases it by hand).
         """
         self.state.status = "closing"
 
@@ -1440,18 +1442,9 @@ class ExpiryEngine:
                             f"Skipping this leg; it needs manual attention."
                         )
                         continue
-                    # 2026-11-24 fix (audit finding #1): without this check, an
-                    # operator-cancelled EXPIRY_CLOSE hold was silently re-staged
-                    # on the next re-fire (this agent's own cooldown) and could
-                    # auto-release into a real chase near close, directly
-                    # overriding the explicit cancel. Reuses the exact same
-                    # generic, category-agnostic check `_al_maybe_stage_agent_
-                    # close_hold` already uses for AGENT_CLOSE — discriminated
-                    # purely by `agent_id` + identity + `status=='CANCELLED'
-                    # AND broker_order_id==''`, with no HoldCategory coupling.
-                    # Deliberately NOT a change to `_EXP_IN_FLIGHT_STATUSES`
-                    # (CANCELLED must stay excluded from that set — see this
-                    # check's own sibling function for why).
+                    # 2026-11-24 fix (audit #1): an operator-cancelled EXPIRY_CLOSE hold
+                    # must not be re-staged on the next fire; same generic check as
+                    # AGENT_CLOSE (agent_id + identity + CANCELLED with no broker id).
                     from backend.api.algo.actions_live import (
                         _al_agent_close_recently_cancelled_this_session,
                     )
@@ -1468,16 +1461,17 @@ class ExpiryEngine:
                         continue
                     auto_release_at = None
                     price_policy = "CHASE_MED"
+                    manual = (release_policy or {}).get("autorelease") is False
                     if release_policy is not None:
                         held_at = datetime.now(timezone.utc)
                         close_time = resolved_close_utc(  # R12: the one close helper
                             pos.exchange, today, regular=lambda p=pos: self._close_time_utc_for_exchange(
                                 p.exchange, equity_close_utc, mcx_close_utc))
-                        auto_release_at = _resolve_hold_auto_release_at(
+                        auto_release_at = None if manual else _resolve_hold_auto_release_at(
                             release_policy, held_at, close_time, held_at,
                             default_chase_tier="high",
                         )
-                        if auto_release_at is None:
+                        if auto_release_at is None and not manual:
                             logger.error(
                                 f"Expiry: refusing to stage HELD close for "
                                 f"{pos.tradingsymbol} ({pos.account}) — release_policy "

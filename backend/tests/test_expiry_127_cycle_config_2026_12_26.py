@@ -34,8 +34,8 @@ def agent(i, actions, status="active", slug=None):
                            name=f"Agent {i}", trade_mode="live")
 
 
-STOCK = [call(1, start=70, alert=True, alert_lead=5, hold=True, hold_min=30, chase_min=6.7, tier="med"),
-         call(2, start=25, alert=True, alert_lead=5, hold=True, hold_min=10, chase_min=1.7, tier="high")]
+STOCK = [call(1, start=70, alert=True, alert_lead=5, autorelease=False, hold_min=30, chase_min=6.7, tier="med"),
+         call(2, start=25, alert=True, alert_lead=5, autorelease=False, hold_min=10, chase_min=1.7, tier="high")]
 
 
 def register(*agents):
@@ -59,16 +59,16 @@ def test_characterise_without_an_agent_the_old_values_are_read():
 def test_the_stock_spec_is_valid_and_covers_both_exchanges():
     parsed, problems = cc.parse_actions(STOCK)
     assert problems == [] and set(parsed) == {"MCX", "NFO"}
-    assert parsed["MCX"][1] == cc.Cycle(70.0, True, 5.0, True, 30.0, 6.7, "med")
-    assert parsed["NFO"][2] == cc.Cycle(25.0, True, 5.0, True, 10.0, 1.7, "high")
+    assert parsed["MCX"][1] == cc.Cycle(70.0, True, 5.0, False, 30.0, 6.7, "med")
+    assert parsed["NFO"][2] == cc.Cycle(25.0, True, 5.0, False, 10.0, 1.7, "high")
 
 
 def test_omitted_params_take_the_cycle_defaults_and_cli_strings_are_coerced():
-    parsed, problems = cc.parse_actions([call(1), call(2, start="20", hold="false", alert="FALSE")])
+    parsed, problems = cc.parse_actions([call(1), call(2, start="20", autorelease="true", alert="FALSE")])
     assert problems == []
     assert parsed["MCX"][1] == cc.Cycle(**cc.DEFAULTS[1])
     two = parsed["NFO"][2]
-    assert (two.start, two.hold, two.alert, two.hold_minutes) == (20.0, False, False, 0.0)
+    assert (two.start, two.autorelease, two.alert, two.hold_minutes) == (20.0, True, False, 10.0)
 
 
 @pytest.mark.parametrize("exchange,covered", [("ALL", {"MCX", "NFO"}), ("MCX", {"MCX"}),
@@ -92,7 +92,7 @@ def test_a_named_exchange_wins_over_all_inside_one_agent():
     ([call(1, tier="turbo"), call(2)], "tier must be low, med or high"),
     ([call(1, start="soon"), call(2)], "start must be a number"),
     ([call(1, start=500), call(2)], "start=500 is outside"),
-    ([call(1, hold="maybe"), call(2)], "hold must be true or false"),
+    ([call(1, autorelease="maybe"), call(2)], "autorelease must be true or false"),
     ([call(1, start=20), call(2)], "cycle 2 start (T-25) must be later than cycle 1"),
     ([call(1, chase_min=20), call(2)], "chase_min=20 does not match the med tier"),
     ([call(1, hold_min=45), call(2)], "after cycle 2 starts"),
@@ -120,11 +120,29 @@ def test_the_agent_params_replace_the_settings_for_its_exchange():
     assert offset_minutes("expiry.urgent_alert_before_close_min") == 10.0     # not a cycle param
 
 
-def test_hold_false_is_a_zero_hold():
-    register(agent(1, [call(1, hold=False), call(2, hold=False)]))
-    assert (ec.cycle_hold_minutes(1), ec.cycle_hold_minutes(2)) == (0.0, 0.0)
+def test_autorelease_defaults_false_and_never_changes_the_review_window():
+    """2026-12-27: `hold` is now `autorelease` (default false). The review window
+    `hold_min` is the same either way; only the release policy differs."""
+    assert all(d["autorelease"] is False for d in cc.DEFAULTS.values())
+    for flag in (False, True):
+        register(agent(1, [call(1, autorelease=flag), call(2, autorelease=flag)]))
+        assert (ec.cycle_hold_minutes(1), ec.cycle_hold_minutes(2)) == (30.0, 10.0)
+        close = datetime(2026, 12, 29, 18, 25, tzinfo=timezone.utc)
+        policy = ec.cycle_release_policy(2, close, close - timedelta(minutes=25))
+        assert policy["after_min"] == 10.0 and policy["autorelease"] is flag
+
+
+def test_a_stored_call_with_the_old_hold_param_means_autorelease_false():
+    """The old key is ignored by the parser (never an error) and the boot step
+    rewrites it; characterised here: no key at all takes the default, false."""
+    parsed, problems = cc.parse_actions([call(1, hold=True), call(2, hold=True)])
+    assert problems == [] and parsed["MCX"][1].autorelease is False
+
+
+def test_without_agent_parameters_the_old_settings_path_still_auto_releases():
     close = datetime(2026, 12, 29, 18, 25, tzinfo=timezone.utc)
-    assert ec.cycle_release_policy(2, close, close - timedelta(minutes=25))["after_min"] == 0.0
+    assert ec.cycle_autorelease(1) is True
+    assert ec.cycle_release_policy(1, close)["autorelease"] is True
 
 
 def test_two_agents_with_different_timings_each_own_their_exchange():
@@ -211,10 +229,12 @@ async def test_two_agents_stage_each_exchange_under_its_own_cycle():
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("hold,expect", [(True, 60 - 25 - 20 * 20 / 60 - 1), (False, 0.0)])
-async def test_hold_true_and_false_reach_the_release_policy(hold, expect):
-    register(agent(1, [call(1, hold=hold), call(2, hold=hold)]))
+@pytest.mark.parametrize("flag", [True, False])
+async def test_autorelease_reaches_the_release_policy(flag):
+    expect = 60 - 25 - 20 * 20 / 60 - 1
+    register(agent(1, [call(1, autorelease=flag), call(2, autorelease=flag)]))
     _ran, staged = await _stage({"MCX": 60.0}, [_leg("MCX", "GOLD26DEC95000CE")], expect)
     policy = staged.call_args.kwargs["release_policy"]
     # cycle 1 staged at T-60: the 30 min hold is cut so hold + sweep + chase end before T-25
     assert policy["after_min"] == pytest.approx(expect, abs=0.01) and policy["cycle"] == 1
+    assert policy["autorelease"] is flag

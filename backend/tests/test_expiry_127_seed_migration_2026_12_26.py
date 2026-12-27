@@ -51,9 +51,9 @@ def test_seed_is_the_agent_in_the_brief():
     assert [a["type"] for a in SEED["actions"]] == ["expiry_close_cycle"] * 2
     one, two = (a["params"] for a in CYCLE_CALLS)
     assert one == {"exchange": "ALL", "cycle": 1, "start": 70, "alert": True, "alert_lead": 5,
-                   "hold": True, "hold_min": 30, "chase_min": 6.7, "tier": "med"}
+                   "autorelease": False, "hold_min": 30, "chase_min": 6.7, "tier": "med"}
     assert two == {"exchange": "ALL", "cycle": 2, "start": 25, "alert": True, "alert_lead": 5,
-                   "hold": True, "hold_min": 10, "chase_min": 1.7, "tier": "high"}
+                   "autorelease": False, "hold_min": 10, "chase_min": 1.7, "tier": "high"}
     assert cc.validate_actions(SEED["actions"]) == []
     assert "Ships INACTIVE" not in SEED["description"]
 

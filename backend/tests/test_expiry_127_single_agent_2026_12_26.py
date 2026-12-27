@@ -290,14 +290,14 @@ async def test_cycle_alert_lists_the_legs_once_and_says_how_it_will_be_staged():
     first, second = (c.kwargs["extra"] for c in dispatch.critical.call_args_list)
     assert first["title"] == "MCX expiry: close cycle 1 starts soon"
     assert "Close: GOLDM26DEC130000CE" in first["body"] and "Preflight: OK" in first["body"]
-    assert "staged HELD for 30 min" in first["body"] and "med chase" in first["body"]
-    assert "Preflight" not in second["body"] and "HELD for 10 min" in second["body"]
+    assert "no auto-release" in first["body"] and "med chase" in first["body"]
+    assert "Preflight" not in second["body"] and "no auto-release" in second["body"]
     assert preflight.await_count == 1 and render.await_count == 2    # no scan once sent
 
 
 @pytest.mark.asyncio
 async def test_cycle_alert_is_quiet_when_nothing_closes_and_loud_when_the_scan_fails():
-    ca.register([agent(10, [call(1, hold=False), call(2)])])
+    ca.register([agent(10, [call(1, autorelease=True), call(2)])])
     now = datetime(2026, 12, 29, 22, 41, tzinfo=IST)
     who = agent(10, [])
     with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as dispatch:
@@ -307,7 +307,7 @@ async def test_cycle_alert_is_quiet_when_nothing_closes_and_loud_when_the_scan_f
         assert await act.send_cycle_alert(who, "MCX", 1, 74.0, now, preflight=AsyncMock(return_value=None),
                                           render=AsyncMock(side_effect=RuntimeError("down"))) is True
     body = dispatch.critical.call_args.kwargs["extra"]["body"]
-    assert "position detail unavailable" in body and "released without a hold" in body
+    assert "position detail unavailable" in body and "released by themselves after 30 min" in body
 
 
 @pytest.mark.asyncio

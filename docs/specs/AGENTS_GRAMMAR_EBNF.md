@@ -432,7 +432,7 @@ Prose rules (all shipped, Wave 2):
   the Console tab only. Rejected on order-scoped CLI mounts (`allowedKinds`). Resolved by
   `help_lookup` in [actions.py](../../backend/api/algo/actions.py).
 - **`alert(…)`** — see the call-shape note above. Compiles to `{type:'alert', events:[…]}`.
-- **`expiry_close_cycle(exchange=…, cycle=…, start=…, alert=…, alert_lead=…, hold=…, hold_min=…,
+- **`expiry_close_cycle(exchange=…, cycle=…, start=…, alert=…, alert_lead=…, autorelease=…, hold_min=…,
   chase_min=…, tier=…)`** — one close cycle of the single expiry close agent (#127). An ordinary
   catalog action call with flat named params, no new syntax; an agent carries two calls
   (`cycle=1`, `cycle=2`) after `WHEN is_expiry_close_active@funds.total == 1 DO`. Params per
@@ -441,8 +441,10 @@ Prose rules (all shipped, Wave 2):
   - `cycle` — required number, `1` or `2`. Both cycles are required for an exchange.
   - `start` — minutes before the resolved close at which the cycle stages (defaults 70 / 25).
   - `alert` — boolean, default `true`; `alert_lead` — minutes before `start` (default 5).
-  - `hold` — boolean, default `true`; `hold_min` — minutes held for review (defaults 30 / 10).
-    `hold=false` releases on the next sweep.
+  - `autorelease` — boolean, default `false` (2026-12-27; replaces `hold`). Every close is staged
+    HELD; `true` releases it by itself after `hold_min` minutes, `false` leaves it HELD until the
+    operator releases or cancels it. `hold_min` — review minutes of an auto-released hold
+    (defaults 30 / 10).
   - `tier` — enum `low|med|high` (defaults `med` / `high`); `chase_min` — expected chase minutes,
     checked against the tier, not a second control.
   The catalog checks types and enums. The cross-param rules (both cycles present, cycle 2 later

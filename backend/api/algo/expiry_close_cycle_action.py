@@ -145,9 +145,10 @@ async def send_cycle_alert(agent, exchange: str, cycle: int, mins: float, now, *
         extra = await preflight(positions)
         if extra:
             lines.append(extra)
-    hold = (f"Closes are staged HELD for {params.hold_minutes:g} min for review, then released "
-            f"into a {params.tier} chase." if params.hold_minutes > 0
-            else f"Closes are released without a hold into a {params.tier} chase.")
+    hold = (f"Closes are staged HELD and released by themselves after {params.hold_minutes:g} min "
+            f"into a {params.tier} chase." if params.autorelease
+            else f"Closes are staged HELD with no auto-release: release or cancel them by hand "
+                 f"(then a {params.tier} chase runs).")
     lines.append(f"Cycle {cycle} stages at T-{params.start:g} ({max(0.0, mins - params.start):.0f} "
                  f"min from now). {hold}")
     return send_expiry_action_alert(

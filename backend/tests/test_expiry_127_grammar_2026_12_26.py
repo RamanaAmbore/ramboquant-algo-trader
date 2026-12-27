@@ -17,8 +17,8 @@ from backend.api.algo.grammar_tokens import metric_is_expiry_preclose_alert_wind
 
 ROOT = Path(grammar.__file__).parents[3]
 STATEMENT = ("WHEN is_expiry_close_active@funds.total == 1 DO expiry_close_cycle(exchange=ALL, cycle=1, "
-             "start=70, alert=true, alert_lead=5, hold=true, hold_min=30, chase_min=6.7, tier=med), "
-             "expiry_close_cycle(exchange=ALL, cycle=2, start=25, alert=true, alert_lead=5, hold=true, "
+             "start=70, alert=true, alert_lead=5, autorelease=false, hold_min=30, chase_min=6.7, tier=med), "
+             "expiry_close_cycle(exchange=ALL, cycle=2, start=25, alert=true, alert_lead=5, autorelease=false, "
              "hold_min=10, chase_min=1.7, tier=high)")
 
 
@@ -36,11 +36,11 @@ def test_metric_row_and_resolver_path():
 def test_action_row_params_schema():
     row = _token("action", "expiry_close_cycle")
     schema = row["params_schema"]
-    assert list(schema) == ["exchange", "cycle", "start", "alert", "alert_lead", "hold", "hold_min",
+    assert list(schema) == ["exchange", "cycle", "start", "alert", "alert_lead", "autorelease", "hold_min",
                             "chase_min", "tier"]
     assert schema["exchange"]["enum"] == ["ALL", "MCX", "NFO"] and schema["exchange"]["default"] == "ALL"
     assert schema["cycle"]["required"] is True
-    assert schema["alert"]["type"] == schema["hold"]["type"] == "boolean"
+    assert schema["alert"]["type"] == schema["autorelease"]["type"] == "boolean"
     assert schema["tier"]["enum"] == ["low", "med", "high"]
     assert row["resolver"] == "backend.api.algo.expiry_close_cycle_action.action_live_expiry_close_cycle"
     assert grammar.is_known_action_type("expiry_close_cycle")
