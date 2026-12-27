@@ -49,10 +49,17 @@ class Env:
         self.row_by = "digest"
         return True
 
-    async def _rows(self, model):
-        if model == "MarketReport":
-            return (DAY, self.row_by) if self.row_by else (None, None)
-        return (DAY, "ai") if self.outlook else (None, None)
+    async def _market_stale(self):
+        return not self.row_by
+
+    async def _digest_only(self, _done):
+        return self.row_by == "digest"
+
+    async def _outlook_stale(self):
+        return not self.outlook
+
+    async def _news_stale(self):
+        return not self.news
 
     async def _giveup(self, *a, **k):
         self.gave_up = True
@@ -72,15 +79,18 @@ class Env:
         self.ps = [
             patch.object(ev, "_is_prod", return_value=True),
             patch.object(cal, "refresh_schedule", AsyncMock()),
-            patch.object(ds, "_row_date", self._rows),
+            patch.object(mc, "timestamp_indian", lambda: self.eng.clock.now),
+            patch.object(mc, "_market_needs_refresh_today", self._market_stale),
+            patch.object(mc, "_outlook_needs_refresh_today", self._outlook_stale),
+            patch("backend.api.routes.news._news_needs_reset_today", self._news_stale),
             patch.object(ds, "marker_date", self._marker),
             patch.object(mc, "_perform_market_refresh_once", self.m["market"]),
             patch.object(mc, "_perform_outlook_refresh_once", self.m["outlook"]),
-            patch.object(mc, "_dc_news_step", self._news),
+            patch.object(mc, "_perform_news_refresh_once", self._news),
             patch.object(mc, "_daily_content_note_quota_failure", self._note),
             patch.object(mc, "_daily_content_quota_blocked_today", lambda: self.blocked),
             patch.object(mc, "_publish_market_digest", self.m["digest"]),
-            patch.object(mc, "_dc_market_digest_only", AsyncMock(return_value=True)),
+            patch.object(mc, "_dc_market_digest_only", self._digest_only),
             patch.object(mc, "_dc_giveup", self.m["giveup"]),
             patch("backend.api.background_tasks.claude_market.claude_gate_active", self._gate),
         ]

@@ -25,7 +25,6 @@ pytestmark = pytest.mark.asyncio
 @pytest.fixture(autouse=True)
 def _env():
     with patch.object(mc, "_is_prod", return_value=True), \
-         patch.object(mc, "_engine_idle", return_value=False), \
          patch.object(cal, "refresh_schedule", AsyncMock()):
         yield
 
@@ -219,21 +218,19 @@ async def test_missed_after_window_alerts_once_and_late_ok_starts_late_once():
     assert len(log.at(logging.CRITICAL)) == 2
 
 
-async def test_gate_and_idle_become_not_applicable_at_window_end():
+async def test_a_closed_gate_becomes_not_applicable_at_window_end():
     c = cycle_with()
 
     async def closed(ctx):
         return False
 
     g = declare(c, "gated", Job(), gate=closed)
-    i = declare(c, "idle", Job(), of=kind(idle=True))
     eng = make_engine(c)
-    with patch.object(mc, "_engine_idle", return_value=True):
-        await tick(eng, when(6))
-        assert row(eng, "gated").wait_reason == "gate" and row(eng, "idle").wait_reason == "idle"
-        await tick(eng, when(9))
-    assert row(eng, "gated").status == row(eng, "idle").status == "not_applicable"
-    assert g.calls == i.calls == 0
+    await tick(eng, when(6))
+    assert row(eng, "gated").wait_reason == "gate"
+    await tick(eng, when(9))
+    assert row(eng, "gated").status == "not_applicable"
+    assert g.calls == 0
 
 
 async def test_capacity_cap():
@@ -446,9 +443,10 @@ async def test_a_task_without_days_or_kind_cannot_be_declared(kw, error):
 
 
 async def test_kinds_carry_the_retry_boot_interrupt_and_late_rules():
-    got = {k.name: (k.late, k.boot, k.on_interrupt, k.idle) for k in KINDS}
-    assert got == {"fill": (True, True, "retry", False), "send": (False, False, "fail", True),
-                   "strict": (False, False, "retry", False), "sync": (True, False, "retry", False)}
+    got = {k.name: (k.late, k.boot, k.on_interrupt) for k in KINDS}
+    assert got == {"fill": (True, True, "retry"), "send": (False, False, "fail"),
+                   "strict": (False, False, "retry"), "sync": (True, False, "retry")}
+    assert FILL.timeout_s is None          # the legacy content and calendar loops had none
     assert all(t.kind in (FILL, SEND, STRICT, SYNC) for t in mc.engine().cycle.tasks.values())
 
 

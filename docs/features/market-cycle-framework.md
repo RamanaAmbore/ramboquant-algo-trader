@@ -428,3 +428,15 @@ Overrides A to K.
 **Health.** Public `GET /health` returns `market_cycle_heartbeat_age_s`; `deploy_check.py verify` prints it and fails above 120 s.
 
 **Ratchet.** `test_market_cycle_timer_ratchet_2026_12_27.py`: an allow-list of self-scheduled loops under `backend/api` that only shrinks.
+
+
+## M. Packaging only (2026-12-27, admin rule, #132)
+
+Overrides A to L. The cycle owns scheduling, the run record and restart handling; tasks call the original business functions.
+
+- **Content** calls `_dc_market_step`, `_attempt_outlook_refresh_if_ready`, the `_needs_refresh_today` checks, `_dc_news_step`, `_dc_retention_purge_step` and `_dc_giveup`. No `news_purge` task: the purge runs inside `content_news` (no done probe).
+- **Quota block** is honoured, except by the startup catch-up (a restart outside 05:30-08:00 IST).
+- **Calendar** retries only the pending exchanges; special-sessions warm, status prime, token refresh and marker run once, after the last round.
+- **Windows:** calendar, market, news and outlook close at `SESSION_RESET` + 30 min so the last 08:00 pass happens.
+- **FILL** has no attempt timeout (the old loops had none).
+- **Status report:** an idle engine marks the day done, as before. `idle` is no longer a kind property.

@@ -1,14 +1,12 @@
 """Tasks of stage "0530-all-start" (every day, at the daily holiday-refresh time):
 `calendar_refresh`, the daily market content tasks and `market_status_report`.
 
-All bodies are the existing functions of `background_tasks.market_content` /
+All bodies call the existing functions of `background_tasks.market_content` /
 `holiday_calendar` / `session_cycle`. Content is prod only. `content_digest` runs only
-at the give-up point (quota-blocked or past the session reset), never earlier and never
-over a same-day AI report. Every done probe honours its `cycle_date` and reads the DB.
+at the give-up point (quota-blocked or past the session reset).
 
-Restart rule: the boot pass ignores the day's Gemini quota-block marker once, so a
-restart retries the AI chain before the digest (only for content never started or with
-attempts left: a terminally failed row stays failed until the operator resets it)."""
+Restart rule (legacy startup catch-up): a restart outside 05:30-08:00 IST ignores the
+day's Gemini quota-block marker; a restart inside it honours the marker."""
 import asyncio
 from datetime import date, datetime
 
@@ -20,6 +18,8 @@ from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 _QUOTA = "Gemini quota blocked today"
 _MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
+# the legacy loops made a last pass at ~08:00, so the window closes after it
+_LAST_PASS = offset(at(lambda: _mt.SESSION_RESET), lambda: 30)
 
 
 async def marker_fresh(key: str) -> "str | None":
@@ -50,43 +50,29 @@ def _msr():
     return session_cycle
 
 
-async def _row_date(model_name: str) -> "tuple[date | None, str | None]":
-    """(IST date, generated_by) of the single content row; raises when unreadable."""
-    from backend.api import models
-    from backend.api.database import async_session
-    async with async_session() as s:
-        row = await s.get(getattr(models, model_name), 1)
-    if row is None:
-        return None, None
-    return (row.generated_at.astimezone(INDIAN_TIMEZONE).date(),
-            getattr(row, "generated_by", None) or "ai")
-
-
 async def _market_done(d: date) -> bool:
-    day, by = await _row_date("MarketReport")
-    return day is not None and day >= d and by != "digest"
+    """A current AI report (a digest row is not done). Unreadable counts as stale."""
+    mc = _mc()
+    return (not await mc._market_needs_refresh_today()
+            and not await mc._dc_market_digest_only(True))
 
 
-async def _news_done(d: date) -> bool:
-    from backend.api.routes.news import _NEWS_RESET_MARKER_KEY
-    got = await marker_date(_NEWS_RESET_MARKER_KEY)
-    return got is not None and got >= d
+async def _news_done() -> bool:
+    from backend.api.routes.news import _news_needs_reset_today
+    return not await _news_needs_reset_today()
 
 
 async def _outlook_done(d: date) -> bool:
-    day, _ = await _row_date("MarketOutlook")
-    return day is not None and day >= d
+    return not await _mc()._outlook_needs_refresh_today()
 
 
 async def _digest_done(d: date) -> bool:
-    """Given up AND something of the date is published, or all content is in. A failed
+    """Given up AND a market row of today is published, or all content is in. A failed
     digest publish leaves it open: the body retries, the alert is not repeated."""
     got = await marker_date(_mc()._GIVEUP_MARKER_KEY)
-    if got is not None and got >= d:
-        day, _ = await _row_date("MarketReport")
-        if day is not None and day >= d:
-            return True
-    return await _market_done(d) and await _news_done(d) and await _outlook_done(d)
+    if got is not None and got >= d and not await _mc()._market_needs_refresh_today():
+        return True
+    return await _market_done(d) and await _news_done() and await _outlook_done(d)
 
 
 async def _calendar_done(d: date) -> bool:
@@ -100,8 +86,14 @@ async def _status_report_done(d: date) -> bool:
     return got is not None and got >= d
 
 
+def _catchup(ctx: Ctx) -> bool:
+    """A restart outside 05:30-08:00 IST: the legacy startup catch-up."""
+    return (ctx.boot or ctx.resumed) and not _mc()._startup_spawn_window_open(ctx.now)
+
+
 def _quota_blocked(ctx: Ctx) -> bool:
-    return _mc()._daily_content_quota_blocked_today() and not (ctx.boot or ctx.resumed)
+    """Today's quota block; only the startup catch-up ignores it."""
+    return _mc()._daily_content_quota_blocked_today() and not _catchup(ctx)
 
 
 def _session_reset(d: date) -> datetime:
@@ -111,50 +103,56 @@ def _session_reset(d: date) -> datetime:
 async def _claude_gate_open(ctx: Ctx) -> bool:
     """Closed while the Claude publisher still owns today's market report."""
     from backend.api.background_tasks.claude_market import claude_gate_active
-    return not await claude_gate_active()
+    return not await claude_gate_active(_quota_blocked(ctx))
 
 
 async def _digest_gate(ctx: Ctx) -> bool:
     return _mc()._daily_content_quota_blocked_today() or ctx.now >= _session_reset(ctx.cycle_date)
 
 
-@start.task("calendar_refresh", days=EVERY_DAY, kind=FILL, done=_calendar_done)
+@start.task("calendar_refresh", days=EVERY_DAY, kind=FILL, done=_calendar_done, until=_LAST_PASS)
 async def calendar_refresh(ctx: Ctx) -> None:
-    """Holiday fetch/upsert per exchange, open-time load, special-sessions warm,
-    market-status prime and token refresh; the marker is written only when every
-    exchange refreshed."""
+    """One round of the legacy 05:30 wake-up body (`holiday_calendar`)."""
     from backend.api.background_tasks.holiday_calendar import calendar_refresh_pass
     await calendar_refresh_pass(ctx.cycle_date)
 
 
 @start.task("content_market", days=EVERY_DAY, kind=FILL, done=_market_done, prod_only=True,
-            gate=_claude_gate_open)
+            gate=_claude_gate_open, until=_LAST_PASS)
 async def content_market(ctx: Ctx):
     mc = _mc()
-    if _quota_blocked(ctx):
-        return NotApplicableNow(_QUOTA)
-    if not await mc._perform_market_refresh_once() and await mc._daily_content_note_quota_failure():
+    if _catchup(ctx):
+        # not `_dc_market_step`: past 08:00 it counts a digest row as done, no AI retry
+        blocked = (not await mc._perform_market_refresh_once()
+                   and await mc._daily_content_note_quota_failure())
+    else:
+        _, blocked = await mc._dc_market_step(_quota_blocked(ctx))
+    if blocked:
         return NotApplicableNow(_QUOTA)
 
 
-@start.task("content_news", days=EVERY_DAY, kind=FILL, done=_news_done, prod_only=True)
+# No done probe: `_dc_news_step` checks freshness itself, and the purge runs either way.
+@start.task("content_news", days=EVERY_DAY, kind=FILL, prod_only=True, until=_LAST_PASS)
 async def content_news(ctx: Ctx) -> None:
-    await _mc()._dc_news_step()
-
-
-# Its own task: `content_news` is done (body never runs) once today's news is in.
-@start.task("news_purge", days=EVERY_DAY, kind=SYNC, after=["content_news"], prod_only=True)
-async def news_purge(ctx: Ctx) -> None:
-    await _mc()._dc_retention_purge_step()
+    mc = _mc()
+    news_done = await mc._dc_news_step()
+    await mc._dc_retention_purge_step()
+    if not news_done:
+        raise RuntimeError("news accumulate did not succeed")
 
 
 @start.task("content_outlook", days=EVERY_DAY, kind=FILL,
-            needs=["content_market", "content_news"], done=_outlook_done, prod_only=True)
+            needs=["content_market", "content_news"], done=_outlook_done, prod_only=True,
+            until=_LAST_PASS)
 async def content_outlook(ctx: Ctx):
     mc = _mc()
-    if _quota_blocked(ctx) and not ctx.first_run:
+    # a first start outside the window is still the startup catch-up (it waited for market)
+    late_first = ctx.first_run and not mc._startup_spawn_window_open(ctx.now)
+    if _quota_blocked(ctx) and not late_first:
         return NotApplicableNow(_QUOTA)
-    if not await mc._perform_outlook_refresh_once() and await mc._daily_content_note_quota_failure():
+    # `needs`: the AI market report and the news are both in
+    if (not await mc._attempt_outlook_refresh_if_ready(True, True)
+            and await mc._daily_content_note_quota_failure()):
         return NotApplicableNow(_QUOTA)
 
 
@@ -162,18 +160,13 @@ async def content_outlook(ctx: Ctx):
             after=["content_market", "content_news", "content_outlook"],
             gate=_digest_gate, until=end_of_day(0))
 async def content_digest(ctx: Ctx) -> None:
-    """Give-up point: publish the deterministic digest when the cycle date has no AI
-    market report, then the marker-deduped give-up alert."""
+    """Give-up point: the legacy market step with no AI call (publishes the digest when
+    today has no report), then the marker-deduped give-up alert."""
     mc = _mc()
-    d = ctx.cycle_date
-    market_ok, news_ok, outlook_ok = (await _market_done(d), await _news_done(d),
-                                      await _outlook_done(d))
-    market_done, digest_only = market_ok, False
-    if not market_ok:
-        market_done = await mc._publish_market_digest()
-        digest_only = market_done and await mc._dc_market_digest_only(True)
-    await mc._dc_giveup(mc._daily_content_quota_blocked_today(), market_done, news_ok,
-                        outlook_ok, digest_only)
+    market_done, _ = await mc._dc_market_step(True)
+    digest_only = await mc._dc_market_digest_only(market_done)
+    await mc._dc_giveup(mc._daily_content_quota_blocked_today(), market_done, await _news_done(),
+                        await _outlook_done(ctx.cycle_date), digest_only)
 
 
 @start.task("market_status_report", days=EVERY_DAY, kind=SEND, done=_status_report_done,
@@ -181,9 +174,10 @@ async def content_digest(ctx: Ctx) -> None:
             until=offset(at(lambda: _msr()._market_status_window_end()), lambda: -1 / 60))  # never AT the open
 async def market_status_report(ctx: Ctx) -> None:
     """Daily NSE/MCX market-status message, once, between its start and the earliest
-    segment open; never late. An operator pause of the agent is final for the day."""
+    segment open; never late. A paused agent or an idle engine is final for the day."""
+    from backend.shared.helpers.utils import is_engine_idle
     sc = _msr()
-    if not await sc._market_status_agent_is_active():
+    if is_engine_idle() or not await sc._market_status_agent_is_active():
         await sc._msr_mark_done(ctx.cycle_date)
         return
     from backend.api.algo.actions_live import _action_live_send_market_status

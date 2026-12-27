@@ -551,3 +551,105 @@ def test_content_window_single_constant_shared_by_both_statuses():
     assert not m._content_window_open(datetime(2026, 12, 17, 8, 0))
     assert "now.hour < 8" not in inspect.getsource(m)
     assert inspect.getsource(m).count("window_open = _content_window_open(now)") == 2
+
+
+class TestOutlookNeedsRefreshToday:
+    @pytest.mark.asyncio
+    async def test_no_row_needs_refresh(self):
+        from backend.api import background as bg
+
+        session_cm = AsyncMock()
+        session_cm.get = AsyncMock(return_value=None)
+        ctx = AsyncMock()
+        ctx.__aenter__ = AsyncMock(return_value=session_cm)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("backend.api.database.async_session", side_effect=lambda: ctx):
+            assert await bg._outlook_needs_refresh_today() is True
+
+    @pytest.mark.asyncio
+    async def test_row_generated_today_does_not_need_refresh(self):
+        from backend.api import background as bg
+        from backend.shared.helpers.date_time_utils import timestamp_indian, INDIAN_TIMEZONE
+
+        now_ist = timestamp_indian()
+        row = MagicMock(generated_at=now_ist.astimezone(timezone.utc))
+
+        session_cm = AsyncMock()
+        session_cm.get = AsyncMock(return_value=row)
+        ctx = AsyncMock()
+        ctx.__aenter__ = AsyncMock(return_value=session_cm)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("backend.api.database.async_session", side_effect=lambda: ctx):
+            assert await bg._outlook_needs_refresh_today() is False
+
+    @pytest.mark.asyncio
+    async def test_row_generated_yesterday_needs_refresh(self):
+        from backend.api import background as bg
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+
+        yesterday = timestamp_indian() - timedelta(days=1)
+        row = MagicMock(generated_at=yesterday.astimezone(timezone.utc))
+
+        session_cm = AsyncMock()
+        session_cm.get = AsyncMock(return_value=row)
+        ctx = AsyncMock()
+        ctx.__aenter__ = AsyncMock(return_value=session_cm)
+        ctx.__aexit__ = AsyncMock(return_value=False)
+
+        with patch("backend.api.database.async_session", side_effect=lambda: ctx):
+            assert await bg._outlook_needs_refresh_today() is True
+
+    @pytest.mark.asyncio
+    async def test_db_error_fails_safe_to_needs_refresh(self):
+        from backend.api import background as bg
+
+        with patch("backend.api.database.async_session", side_effect=RuntimeError("db down")):
+            assert await bg._outlook_needs_refresh_today() is True
+
+
+class TestAttemptOutlookRefreshIfReady:
+    @pytest.mark.asyncio
+    async def test_already_fresh_returns_true_without_attempting(self):
+        from backend.api import background as bg
+
+        with patch.object(bg, "_outlook_needs_refresh_today", new=AsyncMock(return_value=False)), \
+             patch.object(bg, "_perform_outlook_refresh_once", new=AsyncMock()) as mock_perform:
+            result = await bg._attempt_outlook_refresh_if_ready(market_done=False, news_done=False)
+
+        assert result is True
+        mock_perform.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_needs_refresh_but_market_not_done_does_not_attempt(self):
+        from backend.api import background as bg
+
+        with patch.object(bg, "_outlook_needs_refresh_today", new=AsyncMock(return_value=True)), \
+             patch.object(bg, "_perform_outlook_refresh_once", new=AsyncMock()) as mock_perform:
+            result = await bg._attempt_outlook_refresh_if_ready(market_done=False, news_done=True)
+
+        assert result is False
+        mock_perform.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_needs_refresh_but_news_not_done_does_not_attempt(self):
+        from backend.api import background as bg
+
+        with patch.object(bg, "_outlook_needs_refresh_today", new=AsyncMock(return_value=True)), \
+             patch.object(bg, "_perform_outlook_refresh_once", new=AsyncMock()) as mock_perform:
+            result = await bg._attempt_outlook_refresh_if_ready(market_done=True, news_done=False)
+
+        assert result is False
+        mock_perform.assert_not_awaited()
+
+    @pytest.mark.asyncio
+    async def test_needs_refresh_and_both_done_attempts_and_returns_result(self):
+        from backend.api import background as bg
+
+        with patch.object(bg, "_outlook_needs_refresh_today", new=AsyncMock(return_value=True)), \
+             patch.object(bg, "_perform_outlook_refresh_once", new=AsyncMock(return_value=True)) as mock_perform:
+            result = await bg._attempt_outlook_refresh_if_ready(market_done=True, news_done=True)
+
+        assert result is True
+        mock_perform.assert_awaited_once()

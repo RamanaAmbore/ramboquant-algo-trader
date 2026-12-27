@@ -41,14 +41,20 @@ class Env:
         self.m = {"market": eff("market", market_ok), "outlook": eff("outlook", True),
                   "news": eff("news", True), "note": AsyncMock(return_value=False),
                   "digest": AsyncMock(side_effect=digest),
-                  "digest_only": AsyncMock(return_value=True), "giveup": AsyncMock(side_effect=giveup),
+                  "giveup": AsyncMock(side_effect=giveup),
                   "purge": AsyncMock()}
 
-    async def _row_date(self, model):
-        flag = "market" if model == "MarketReport" else "outlook"
-        if flag == "market" and self.row_by == "digest":
-            return self.today, "digest"
-        return (self.today, self.row_by) if self.f[flag] else (None, None)
+    async def _market_stale(self):
+        return not (self.f["market"] or self.row_by == "digest")
+
+    async def _digest_only(self, _done):
+        return self.row_by == "digest"
+
+    async def _outlook_stale(self):
+        return not self.f["outlook"]
+
+    async def _news_stale(self):
+        return not self.f["news"]
 
     async def _marker(self, key):
         if key == mc._GIVEUP_MARKER_KEY:
@@ -58,19 +64,22 @@ class Env:
     def __enter__(self):
         m = self.m
         self.ps = [
-            patch.object(ds, "_row_date", self._row_date),
+            patch.object(mc, "_market_needs_refresh_today", self._market_stale),
+            patch.object(mc, "_outlook_needs_refresh_today", self._outlook_stale),
+            patch("backend.api.routes.news._news_needs_reset_today", self._news_stale),
             patch.object(ds, "marker_date", self._marker),
             patch.object(mc, "_perform_market_refresh_once", m["market"]),
             patch.object(mc, "_perform_outlook_refresh_once", m["outlook"]),
-            patch.object(mc, "_dc_news_step", m["news"]),
+            patch.object(mc, "_perform_news_refresh_once", m["news"]),
             patch.object(mc, "_dc_retention_purge_step", m["purge"]),
             patch.object(mc, "_daily_content_note_quota_failure", m["note"]),
             patch.object(mc, "_publish_market_digest", m["digest"]),
-            patch.object(mc, "_dc_market_digest_only", m["digest_only"]),
+            patch.object(mc, "_dc_market_digest_only", self._digest_only),
             patch.object(mc, "_dc_giveup", m["giveup"]),
             patch.object(mc, "_daily_content_quota_blocked_today", return_value=self.quota),
             patch.object(ev, "_is_prod", return_value=self.prod),
             patch.object(cal, "refresh_schedule", AsyncMock()),
+            patch.object(mc, "timestamp_indian", lambda: self.eng.clock.now),
             patch("backend.api.background_tasks.claude_market.claude_gate_active",
                   new=AsyncMock(return_value=self.gate)),
         ]
@@ -80,7 +89,7 @@ class Env:
         only = type(full)("content")          # calendar / status report are covered elsewhere
         b = only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
         for k, a in full.tasks.items():
-            if k.startswith("content_") or k == "news_purge":
+            if k.startswith("content_"):
                 only.tasks[k] = a
         assert b.key == "0530-all-start"
         self.eng = make_engine(only)
@@ -201,7 +210,8 @@ async def test_outlook_hitting_quota_is_not_called_again_all_day():
     e.m["outlook"].assert_awaited_once()
 
 
-async def test_restart_retries_a_persisted_quota_blocked_row_once():
+@pytest.mark.parametrize("hour,calls", [(6, 1), (14, 2)])   # in the window the block holds
+async def test_only_a_late_restart_retries_a_persisted_quota_blocked_row(hour, calls):
     with Env(market_ok=False) as e:
         blocked = []
         e.m["note"].return_value = True
@@ -215,6 +225,6 @@ async def test_restart_retries_a_persisted_quota_blocked_row_once():
             await tick(e.eng, when(6), passes=3)
             assert row(e.eng, "content_market").status == "not_applicable"
             restarted = make_engine(e.eng.cycle, clock=e.eng.clock, store=e.eng.store)
-            await tick(restarted, when(6, 10), boot=True)
-            await tick(restarted, when(6, 11))
-    assert e.m["market"].await_count == 2
+            await tick(restarted, when(hour, 10), boot=True)
+            await tick(restarted, when(hour, 11))
+    assert e.m["market"].await_count == calls

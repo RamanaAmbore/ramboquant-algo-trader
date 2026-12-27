@@ -97,7 +97,8 @@ async def drive_content_pass(*, gate=False, news_fresh=True, market_fresh=False)
     fetch, purge = AsyncMock(return_value=True), AsyncMock()
     with patch.object(ev, "_is_prod", return_value=True), \
          patch.object(cal, "refresh_schedule", AsyncMock()), \
-         patch.object(ds, "_row_date", AsyncMock(return_value=(DAY, "ai") if market_fresh else (None, None))), \
+         patch.object(mc, "_market_needs_refresh_today", AsyncMock(return_value=not market_fresh)), \
+         patch.object(mc, "_dc_market_digest_only", AsyncMock(return_value=False)), \
          patch.object(ds, "marker_date", AsyncMock(return_value=DAY if news_fresh else None)), \
          patch.object(mc, "_perform_market_refresh_once", fetch), \
          patch.object(mc, "_daily_content_note_quota_failure", AsyncMock(return_value=False)), \
@@ -106,7 +107,7 @@ async def drive_content_pass(*, gate=False, news_fresh=True, market_fresh=False)
          patch.object(mc, "_daily_content_quota_blocked_today", return_value=False), \
          patch("backend.api.background_tasks.claude_market.claude_gate_active",
                AsyncMock(return_value=gate)):
-        await tick(_engine_of(["content_market", "content_news", "news_purge"]), when(6), passes=2)
+        await tick(_engine_of(["content_market", "content_news"]), when(6), passes=2)
     return fetch.await_count, purge.await_count
 
 

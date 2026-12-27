@@ -1,18 +1,17 @@
 """Daily holiday-calendar refresh: the body of the `calendar_refresh` market-cycle
 task (stage `0530-all-start`, `market_cycle_start.py`).
 
-One pass = NSE open-time load, holiday fetch + upsert for every `holiday_exchange`
-(plus the MCX evening-closed sessions / DST close-time sync), special-sessions warm,
-market-status prime and the best-effort token refresh. The done marker is written
-only when every exchange refreshed; the framework retries a failed pass (re-fetching
-every exchange, idempotent upsert) every 30 min until `SESSION_RESET`.
-
+The legacy 05:30 wake-up body. The framework supplies the 30-minute retry: a retry
+re-fetches only the pending exchanges, and the special-sessions warm, market-status
+prime, token refresh and done marker run once, after the last round (all refreshed, or
+the 08:00 IST give-up). The marker is written only when every exchange refreshed.
 """
 import asyncio
 from datetime import date
 
 from backend.shared.env_flags import conn_service_enabled
 from backend.api.helpers import exchange_clock
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks.market_status import _resolve_market_status_today
 from backend.api.background_tasks._common import logger
 from backend.api.background_tasks.data_refresh import _hr_marker_date, _hr_mark_done  # noqa: F401
@@ -30,7 +29,6 @@ def _exchanges_to_refresh() -> list[str]:
         if exch and exch not in seen:
             seen.append(exch)
     return seen or ["NSE"]
-
 
 
 async def _refresh_once(exch: str) -> tuple[bool, int]:
@@ -184,48 +182,69 @@ async def _refresh_once(exch: str) -> tuple[bool, int]:
     return True, n
 
 
-async def refresh_all_once() -> dict:
-    """One fetch + upsert per exchange -> {exchange: (ok, count)}."""
-    outcomes: dict = {}
-    for exch in _exchanges_to_refresh():
-        outcomes[exch] = await _refresh_once(exch)
-    return outcomes
-
-
 def _refresh_tokens() -> None:
     """Best-effort proactive token refresh, all broker types (no-op under the conn service).
     Blocking broker logins: the caller runs it off the event loop."""
-    if conn_service_enabled():
-        return
-    from backend.brokers.connections import (
-        Connections, KiteConnection, DhanConnection, GrowwConnection,
-    )
-    for _acct, _conn in (Connections().conn or {}).items():
-        try:
-            if isinstance(_conn, KiteConnection):
-                _conn.get_kite_conn(test_conn=True)
-            elif isinstance(_conn, DhanConnection):
-                _conn.get_dhan_conn(test_conn=True)
-            elif isinstance(_conn, GrowwConnection):
-                _conn.get_groww_conn()
-            else:
-                continue
-            logger.info("[TOKEN-REFRESH] %s %s refreshed", type(_conn).__name__, _acct)
-        except Exception as _e:
-            logger.warning("[TOKEN-REFRESH] %s %s: best-effort refresh failed -- "
-                           "decorator will recover: %s", type(_conn).__name__, _acct, _e)
+    if not conn_service_enabled():
+        from backend.brokers.connections import (
+            Connections, KiteConnection, DhanConnection, GrowwConnection,
+        )
+        _conns = Connections()
+        for _acct, _conn in (_conns.conn or {}).items():
+            try:
+                if isinstance(_conn, KiteConnection):
+                    _conn.get_kite_conn(test_conn=True)
+                    logger.info("[TOKEN-REFRESH] Kite %s refreshed at 05:30", _acct)
+                elif isinstance(_conn, DhanConnection):
+                    _conn.get_dhan_conn(test_conn=True)
+                    logger.info("[TOKEN-REFRESH] Dhan %s refreshed at 05:30", _acct)
+                elif isinstance(_conn, GrowwConnection):
+                    _conn.get_groww_conn()
+                    logger.info("[TOKEN-REFRESH] Groww %s refreshed at 05:30", _acct)
+            except Exception as _e:
+                logger.warning(
+                    "[TOKEN-REFRESH] %s %s: best-effort refresh failed — "
+                    "decorator will recover: %s",
+                    type(_conn).__name__, _acct, _e,
+                )
+
+
+# This process's refresh of one day: the exchanges still pending and their outcomes.
+_RUN: dict = {}
 
 
 async def calendar_refresh_pass(day: date) -> dict:
-    """The whole `calendar_refresh` body; returns the per-exchange outcomes."""
-    outcomes: dict = {}
+    """One round of the legacy wake-up body; returns the per-exchange outcomes. Before
+    08:00 IST a round that leaves exchanges pending raises, so the framework retries only
+    those; the cache warm, status prime, token refresh and marker run once, after the
+    last round."""
+    if _RUN.get("day") != day:
+        _RUN.clear()
+        _RUN.update(day=day, pending=None, outcomes={})
+    outcomes: dict = _RUN["outcomes"]
     try:
-        await exchange_clock.load_today_open_time()
-        logger.info("Background: NSE session open time loaded: %s", exchange_clock.get_nse_open_time())
-        outcomes = await refresh_all_once()
-        logger.info(f"Background: holiday refresh complete -- {outcomes}")
+        if _RUN["pending"] is None:
+            await exchange_clock.load_today_open_time()
+            logger.info("Background: 05:30 IST — NSE session open time loaded: %s",
+                        exchange_clock.get_nse_open_time())
+            _RUN["pending"] = set(_exchanges_to_refresh())
+        pending = _RUN["pending"]
+        for exch in list(pending):
+            ok, n = await _refresh_once(exch)
+            outcomes[exch] = (ok, n)
+            if ok:
+                pending.discard(exch)
     except Exception as e:
         logger.error(f"Background: holiday refresh crashed: {e}")
+    else:
+        if pending:
+            # Retry gate — 08:00 IST hard stop.
+            if timestamp_indian().hour < 8:
+                raise RuntimeError(f"holiday refresh still pending: {sorted(pending)}")
+            logger.warning(f"[HOLIDAY-REFRESH] give-up after 08:00 IST — still "
+                           f"pending: {sorted(pending)}")
+        logger.info(f"Background: holiday refresh complete — {outcomes}")
+    _RUN.clear()
     try:
         from backend.brokers.broker_apis import warm_special_sessions_cache
         await warm_special_sessions_cache()
@@ -235,8 +254,8 @@ async def calendar_refresh_pass(day: date) -> dict:
         await _resolve_market_status_today(force=True)
     except Exception as e:
         logger.warning(f"Background: market-status cache pre-warm failed: {e}")
+    await asyncio.to_thread(_refresh_tokens)
     from backend.api.background_tasks.holiday_refresh_util import refresh_complete
     if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
         await _hr_mark_done(day)
-    await asyncio.to_thread(_refresh_tokens)
     return outcomes

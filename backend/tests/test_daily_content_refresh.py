@@ -263,3 +263,32 @@ def test_market_py_uses_midnight_cutoff_for_cycle_date():
             f"Expected get_cycle_date(hours=0, mins=0, ...) at every call "
             f"site in market.py, got get_cycle_date({args})"
         )
+
+
+class TestMarketNeedsRefreshToday:
+    @pytest.mark.asyncio
+    async def test_no_row_needs_refresh(self):
+        from backend.api import background as bg
+
+        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(None)):
+            assert await bg._market_needs_refresh_today() is True
+
+    @pytest.mark.asyncio
+    async def test_row_generated_today_ist_does_not_need_refresh(self):
+        from backend.api import background as bg
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+
+        row = MagicMock()
+        row.generated_at = timestamp_indian().astimezone(timezone.utc)
+        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(row)):
+            assert await bg._market_needs_refresh_today() is False
+
+    @pytest.mark.asyncio
+    async def test_row_generated_yesterday_ist_needs_refresh(self):
+        from backend.api import background as bg
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+
+        row = MagicMock()
+        row.generated_at = (timestamp_indian() - timedelta(days=1)).astimezone(timezone.utc)
+        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(row)):
+            assert await bg._market_needs_refresh_today() is True

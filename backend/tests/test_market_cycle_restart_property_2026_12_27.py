@@ -87,7 +87,6 @@ def real(world):
 @pytest.fixture(autouse=True)
 def _env():
     with patch.object(ev, "_is_prod", return_value=True), \
-         patch.object(ev, "_engine_idle", return_value=False), \
          patch.object(cal, "refresh_schedule", AsyncMock()), \
          patch.object(mc.mlog, "log_transition"):
         yield

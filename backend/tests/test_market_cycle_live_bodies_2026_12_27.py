@@ -7,7 +7,7 @@ from backend.tests.market_cycle_live_world import Outside, World
 pytestmark = pytest.mark.asyncio
 
 ALL_DONE = {k: "done" for k in ("calendar_refresh", "content_market", "content_news",
-                                "news_purge", "content_outlook", "content_digest",
+                                "content_outlook", "content_digest",
                                 "market_status_report")}
 
 

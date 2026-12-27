@@ -49,11 +49,6 @@ def _is_prod() -> bool:
     return is_prod_branch()
 
 
-def _engine_idle() -> bool:
-    from backend.shared.helpers.utils import is_engine_idle
-    return is_engine_idle()
-
-
 def _to(status: str, **values: Any) -> Verdict:
     return Verdict(status, {"status": status, "wait_reason": None, "blocked_by": None,
                             "detail": None, **values})
@@ -114,7 +109,7 @@ def _past_window(cycle: Cycle, task: Task, row: Any, now: datetime) -> Verdict:
     if task.kind.late and now >= late_cap(cycle, task, row):
         # its body writes by calendar date: record it quietly, no alert
         return _to("not_applicable", detail="past the end of the cycle date")
-    if row.wait_reason in ("gate", "idle"):
+    if row.wait_reason == "gate":
         return _to("not_applicable", detail=f"{row.wait_reason} closed until the window ended")
     if row.last_started_at is None:
         return _to("missed", detail="window closed, never started")
@@ -152,7 +147,7 @@ def _parents(task: Task, rows: dict, row: Any) -> Optional[Verdict]:
     return None
 
 
-async def _environment(task: Task, row: Any, ctx: Ctx, window: datetime) -> Optional[Verdict]:
+async def _environment(task: Task, row: Any) -> Optional[Verdict]:
     today = await day_verdict(task.days, row.cycle_date)
     if today == cal.UNKNOWN:
         return _wait("calendar")
@@ -160,10 +155,6 @@ async def _environment(task: Task, row: Any, ctx: Ctx, window: datetime) -> Opti
         return _to("skipped", detail="closed day")
     if task.prod_only and not _is_prod():
         return _to("skipped", detail="prod only")
-    if task.kind.idle and _engine_idle():
-        if ctx.now > window:
-            return _to("not_applicable", detail="engine idle until the window ended")
-        return _wait("idle")
     return None
 
 
@@ -209,7 +200,7 @@ async def evaluate(cycle: Cycle, task: Task, row: Any, rows: dict, ctx: Ctx) -> 
     times = {"trigger_at": trigger, "window_end_at": window}
     if ctx.now < trigger:
         return _to("pending", **times)
-    verdict = await _environment(task, row, ctx, window)
+    verdict = await _environment(task, row)
     if verdict is None:
         verdict = await _after_environment(cycle, task, ctx, row, rows, window)
     if verdict.status != "keep":

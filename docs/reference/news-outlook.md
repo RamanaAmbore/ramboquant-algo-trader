@@ -232,12 +232,12 @@ Operator decision: the in-process backup provider receives the SAME `genai_user_
 
 ## 2026-12-27 — market cycle owns the daily content (#132)
 
-Supersedes the wiring above: there is no `_daily_content_refresh_cycle`, startup catch-up or
-`gate_sleep`. Generation runs as `0530-all-start` tasks
-(`backend/api/algo/market_cycle_start.py`); a restart gets one new attempt per boot
-(`retry_on_boot`), and the Claude publish gate is the `gate` of `content_market`. See
-[market-cycle-framework.md](../features/market-cycle-framework.md) section K.
-
+The `_daily_content_refresh_cycle` loop, its spawner and `gate_sleep` are gone; the business
+functions it called are unchanged and run as `0530-all-start` tasks
+(`backend/api/algo/market_cycle_start.py`). A restart gets one new attempt, the startup catch-up
+(restart outside 05:30-08:00 IST) ignores the quota block, and the Claude publish gate is the
+`gate` of `content_market`. See [market-cycle-framework.md](../features/market-cycle-framework.md)
+section M.
 
 - The once-a-day give-up and backup-provider alerts are logged before their marker is written
   (at-least-once: a kill between the two repeats the alert after restart). For the give-up alert, a

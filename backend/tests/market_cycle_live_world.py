@@ -189,7 +189,7 @@ class World:
             P(ws, "broadcast", MagicMock()),
             P(news, "is_enabled", return_value=True),
             P(cyc, "_is_prod", return_value=True),
-            P(cyc, "_engine_idle", return_value=False),
+            patch("backend.shared.helpers.utils.is_engine_idle", return_value=False),
             P(cal, "refresh_schedule", AsyncMock()),
             # one body at a time: SQLite has a single writer, PostgreSQL does not
             P(cyc, "MAX_CONCURRENT", 1),

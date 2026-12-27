@@ -26,13 +26,16 @@ async def _first_boot(hour, *, idle=False):
          patch.object(cal, "refresh_schedule", AsyncMock()), \
          patch.object(cal, "market_day", AsyncMock(return_value="open")), \
          patch.object(ds, "marker_date", AsyncMock(return_value=DAY)), \
-         patch.object(ds, "_row_date", AsyncMock(return_value=(DAY, "ai"))), \
+         patch.object(market_content, "_market_needs_refresh_today", AsyncMock(return_value=False)), \
+         patch.object(market_content, "_outlook_needs_refresh_today", AsyncMock(return_value=False)), \
+         patch.object(market_content, "_market_row_today_info", AsyncMock(return_value=(True, "ai"))), \
+         patch("backend.api.routes.news._news_needs_reset_today", AsyncMock(return_value=False)), \
          patch("backend.api.background_tasks.holiday_calendar.calendar_refresh_pass", cal_pass), \
          patch("backend.api.algo.actions_live._action_live_send_market_status", send), \
          patch("backend.shared.helpers.utils.is_engine_idle", return_value=idle), \
          patch.object(market_content, "_perform_market_refresh_once", fetch), \
          patch.object(market_content, "_perform_outlook_refresh_once", outlook), \
-         patch.object(market_content, "_dc_news_step", news), \
+         patch.object(market_content, "_perform_news_refresh_once", news), \
          patch.object(market_content, "_dc_retention_purge_step", purge), \
          patch.object(market_content, "_dc_giveup", giveup):
         for minute in (0, 1, 2):

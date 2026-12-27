@@ -19,7 +19,7 @@ async def _load_market_from_db():
     request path (`market._db_or_gemini`) and the background startup
     hydration path (`_task_market`) — it must serve whatever row exists
     REGARDLESS OF AGE. A calendar-day-aware "is this stale" check belongs
-    ONLY in the market cycle's done probes (background
+    ONLY in `_market_needs_refresh_today()` (background
     path). Putting an age gate here (the pre-fix behaviour: None once the
     row turned 24h old) meant every cold-cache click between IST midnight
     and whenever the proactive refresh actually completed fell through to
@@ -57,6 +57,29 @@ async def _load_market_from_db():
     except Exception as e:
         logger.error(f"Background: market DB load failed: {e}")
         return None
+
+
+async def _market_needs_refresh_today() -> bool:
+    """True when no MarketReport row exists yet, or its `generated_at`
+    (converted to an IST calendar date) isn't today.
+
+    Used ONLY by the background scheduled/startup-catchup path
+    (the market cycle's content tasks) —
+    never by the live request path. See `_load_market_from_db` docstring
+    for why the two checks must stay separate."""
+    from backend.api.database import async_session
+    from backend.api.models import MarketReport
+    from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
+
+    try:
+        async with async_session() as s:
+            row = await s.get(MarketReport, 1)
+        if not row:
+            return True
+        return row.generated_at.astimezone(INDIAN_TIMEZONE).date() != timestamp_indian().date()
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] market freshness check failed (assume stale): {e}")
+        return True
 
 
 async def _save_market_to_db(resp) -> bool:
@@ -292,6 +315,14 @@ async def _task_market(state: dict) -> None:
         logger.error(f"Background: market startup task failed: {e}")
 
 
+_CONTENT_START = (5, 30)   # IST (hour, minute): earliest a cycle may start
+_CONTENT_END_HOUR = 8      # retry loop hard-stops here
+
+
+def _startup_spawn_window_open(now) -> bool:
+    return _CONTENT_START <= (now.hour, now.minute) and now.hour < _CONTENT_END_HOUR
+
+
 def _daily_content_generation_enabled() -> bool:
     """True on prod (main branch) only: prod is the sole generator of the public
     market / news / outlook content; dev reads prod's copy over loopback
@@ -364,6 +395,25 @@ async def _perform_news_refresh_once() -> bool:
     it's news.py's own inner function that was renamed off "reset"."""
     from backend.api.routes.news import _perform_news_daily_refresh_once
     return await _perform_news_daily_refresh_once()
+
+
+async def _outlook_needs_refresh_today() -> bool:
+    """True when no MarketOutlook row exists yet, or its `generated_at`
+    (converted to an IST calendar date) isn't today. Same shape as
+    `_market_needs_refresh_today` — background-path-only check."""
+    from backend.api.database import async_session
+    from backend.api.models import MarketOutlook
+    from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
+
+    try:
+        async with async_session() as s:
+            row = await s.get(MarketOutlook, 1)
+        if not row:
+            return True
+        return row.generated_at.astimezone(INDIAN_TIMEZONE).date() != timestamp_indian().date()
+    except Exception as e:
+        logger.warning(f"[DAILY-CONTENT] outlook freshness check failed (assume stale): {e}")
+        return True
 
 
 async def _load_outlook_from_db():
@@ -508,6 +558,19 @@ async def _perform_outlook_refresh_once() -> bool:
 
     logger.info(f"[DAILY-CONTENT] outlook refreshed for cycle {get_cycle_date(hours=0, mins=0)}")
     return True
+
+
+async def _attempt_outlook_refresh_if_ready(market_done: bool, news_done: bool) -> bool:
+    """Returns True once the outlook already exists for today, OR once it
+    was just successfully generated this pass. Generation is attempted
+    only after BOTH market and news have succeeded this day, since the
+    outlook prompt consumes their content as input — if either isn't done
+    yet, this simply reports whatever `_outlook_needs_refresh_today` says
+    (never attempts, never silently marks itself done)."""
+    outlook_done = not await _outlook_needs_refresh_today()
+    if outlook_done or not (market_done and news_done):
+        return outlook_done
+    return await _perform_outlook_refresh_once()
 
 
 _GIVEUP_MARKER_KEY = "task_markers.daily_content_giveup_alert_date"
@@ -666,6 +729,28 @@ async def _daily_content_giveup_alert(
     _GIVEUP_SENT["date"] = today.isoformat()
     await _write_giveup_marker(today.isoformat())
     return True
+
+
+async def _dc_market_step(quota_blocked: bool) -> tuple[bool, bool]:
+    """Market step of one cycle pass -> (market_done, quota_blocked)."""
+    market_done = not await _market_needs_refresh_today()
+    give_up_now = quota_blocked or timestamp_indian().hour >= 8
+    # A digest row dated today is not a finished AI report (#31): before the
+    # give-up point it must not suppress the AI attempts or the outlook.
+    if market_done and not give_up_now and await _dc_market_digest_only(True):
+        market_done = False
+    if not market_done and not quota_blocked and not await claude_gate_active():
+        market_done = await _perform_market_refresh_once()
+        if not market_done:
+            quota_blocked = await _daily_content_note_quota_failure()
+    # Give-up point (quota-blocked, or past the 08:00 IST window): publish
+    # the deterministic digest so the page never silently serves an
+    # old report. NEVER earlier - a digest row makes today "done" and
+    # would end the AI retries of a transient failure.
+    give_up_now = quota_blocked or timestamp_indian().hour >= 8
+    if not market_done and give_up_now:
+        market_done = await _publish_market_digest()
+    return market_done, quota_blocked
 
 
 async def _dc_market_digest_only(market_done: bool) -> bool:

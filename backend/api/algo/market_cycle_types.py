@@ -50,15 +50,14 @@ class Kind:
     name: str
     max_attempts: int
     interval_s: int            # from the END of the previous attempt
-    timeout_s: float
+    timeout_s: Optional[float]   # None: no limit (the legacy loops had none)
     late: bool = False         # may start after its window, until the end of cycle_date
     boot: bool = False         # one new attempt per process start
     on_interrupt: str = "retry"
-    idle: bool = False         # honours the engine-idle switch
 
 
-FILL = Kind("fill", 40, 1800, 900, late=True, boot=True)          # run late, retry, again after restart
-SEND = Kind("send", 3, 300, 300, on_interrupt="fail", idle=True)  # at most once, never late
+FILL = Kind("fill", 40, 1800, None, late=True, boot=True)         # run late, retry, again after restart
+SEND = Kind("send", 3, 300, 300, on_interrupt="fail")  # at most once, never late
 STRICT = Kind("strict", 3, 300, 300)                              # only in its window, else missed
 SYNC = Kind("sync", 1, 300, 300, late=True)                       # limited attempts, by the day's end
 KINDS = (FILL, SEND, STRICT, SYNC)
@@ -186,7 +185,7 @@ class Cycle:
         for t in self.tasks.values():
             if t.stage not in self.stages:
                 raise ValueError(f"task {t.key}: unknown stage {t.stage}")
-            if t.kind.max_attempts < 1 or t.kind.timeout_s <= 0:
+            if t.kind.max_attempts < 1 or (t.kind.timeout_s is not None and t.kind.timeout_s <= 0):
                 raise ValueError(f"task {t.key}: bad attempts/timeout")
             if (t.until or self.stages[t.stage].until)(probe) > end_of_day(1)(probe):
                 raise ValueError(f"task {t.key}: window later than cycle_date + 2 days")

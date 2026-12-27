@@ -90,20 +90,20 @@ from backend.api.background_tasks.broker_fetch import (  # noqa: F401
     _bg_build_underlying_keys, _bg_extract_ltp_from_resp, _resolve_spot_prices,
 )
 from backend.api.background_tasks.market_content import (  # noqa: F401
-    _load_market_from_db, _save_market_to_db, _save_market_row,
+    _load_market_from_db, _market_needs_refresh_today, _save_market_to_db, _save_market_row,
     _market_row_today_info, _DIGEST_INDICES, _digest_one_index, _digest_movers,
     _digest_headlines, _market_digest_inputs, _market_backup_context,
     _publish_market_digest, run_admin_market_refresh_attempt, _task_market,
-    _daily_content_generation_enabled, 
-    
-    _perform_market_refresh_once, _perform_news_refresh_once, 
+    _daily_content_generation_enabled, _startup_spawn_window_open,
+    _perform_market_refresh_once, _perform_news_refresh_once, _outlook_needs_refresh_today,
     _load_outlook_from_db, _save_outlook_to_db, _save_outlook_row,
     _todays_market_report_content, _perform_outlook_refresh_once,
+    _attempt_outlook_refresh_if_ready,
     _GIVEUP_MARKER_KEY, _QUOTA_BLOCK_MARKER_KEY,
     _daily_content_quota_blocked_today, _daily_content_note_quota_failure,
     _GENAI_CAUSE_TEXT, _daily_content_last_success_dates,
     _build_daily_content_giveup_message, _daily_content_giveup_alert, _write_giveup_marker,
-    _dc_market_digest_only, _dc_news_step,
+    _dc_market_step, _dc_market_digest_only, _dc_news_step,
     _dc_retention_purge_step, _dc_giveup, _task_news_keepwarm, _news_keepwarm_once,
 )
 from backend.api.background_tasks.pnl_sync import (  # noqa: F401
