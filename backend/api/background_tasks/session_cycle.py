@@ -504,6 +504,8 @@ async def _sg_recover_close_reset(now: datetime, now_t: dtime) -> None:
     if now_t < _mt.SESSION_RESET:
         return
     today = now.date()
+    if not await _draft_sweep_is_trading_day(today):
+        return  # the close reset is the schedule's SSOT: market-open days only (2026-12-27)
     if await _pcf_marker_date() == today:
         logger.info("SessionGuard: CloseReset already ran today — skip (restart-safe)")
         return
@@ -955,6 +957,8 @@ async def _ds_tick_prev_close_fix(now: datetime, today: date, done_ref: list) ->
     open_t = exchange_clock.get_nse_open_time()
     if open_t is None or now.time() < open_t or done_ref[0] == today:
         return
+    if not await _draft_sweep_is_trading_day(today):
+        return  # weekend: get_nse_open_time() falls back to 08:00 there; no reset, no marker
     if await _pcf_marker_date() == today:
         # Already run today via the other call site (SessionGuard at
         # startup, or an earlier tick before a mid-day restart) — just
