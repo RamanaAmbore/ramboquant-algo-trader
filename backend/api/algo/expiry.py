@@ -1400,8 +1400,7 @@ class ExpiryEngine:
         `release_policy=None` (the default, and the legacy `run()`
         path's implicit value) preserves the exact prior behaviour:
         `auto_release_at` is omitted and the hold never auto-releases.
-        `release_policy["autorelease"] is False` stages the same HELD row
-        with no deadline on purpose (the operator releases it by hand).
+        `release_policy["autorelease"] is False`: no deadline on purpose.
         """
         self.state.status = "closing"
 
