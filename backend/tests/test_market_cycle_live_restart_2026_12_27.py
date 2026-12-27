@@ -26,11 +26,12 @@ async def finish(w, t):
         await w.tick(later)
 
 
-async def verdict(w, t, *, ai_up=True, hit=None):
+async def verdict(w, t, *, ai_up=True, resend_ok=False):
     """Problems of a finished day whose last restart was at `t`."""
     bad, sends, got = [], w.outside.sends, await w.content()
     status = w.status()
-    if sends["market_status"] > 1 or sends["daily_content_giveup"] > 1:
+    # `resend_ok`: killed after the give-up record and before its marker (at-least-once)
+    if sends["market_status"] > 1 or sends["daily_content_giveup"] > (2 if resend_ok else 1):
         bad.append(f"repeated send {dict(sends)}")
     if "running" in status.values():
         bad.append(f"row left running {status}")
@@ -42,10 +43,7 @@ async def verdict(w, t, *, ai_up=True, hit=None):
         want = ("ai", "AI outlook") if ai_up else ("digest", None)
         if (got["market"], got["outlook"]) != want or not got["news"] or not got["calendar"]:
             bad.append(f"content not caught up {got} {status}")
-        # marker committed, alert not yet logged: asserted by
-        # test_give_up_alert_is_not_lost_by_a_kill, which fails today
-        marked = hit == "content_digest" and await w.marked("daily_content_giveup_alert_date")
-        if not ai_up and sends["daily_content_giveup"] != 1 and not marked:
+        if not ai_up and not sends["daily_content_giveup"]:
             bad.append(f"give-up alert lost {dict(sends)} {status}")
     return bad
 
@@ -89,10 +87,12 @@ async def _killed_once(path, t, mode, k, dead_pid, ai_up, quota):
             await w.tick(t, boot=True, arm=(mode, k))
             hit, seen = w.hit, w.boundary
             await w.kill()
+            resend_ok = (w.outside.sends["daily_content_giveup"] == 1
+                         and not await w.marked("daily_content_giveup_alert_date"))
             if mode == "hard" and hit:
                 assert w.status()[hit] == "running", f"{hit} {w.status()}"
             await finish(w, t + (when(0, 1) - when(0)))
-            return hit, seen, await verdict(w, t, ai_up=ai_up, hit=hit)
+            return hit, seen, await verdict(w, t, ai_up=ai_up, resend_ok=resend_ok)
 
 
 async def test_kill_inside_a_body_at_every_minute(tmp_path):
@@ -126,9 +126,8 @@ async def test_kill_at_every_commit_boundary(tmp_path, t, mode, dead_pid, ai_up,
 
 
 async def test_give_up_alert_is_not_lost_by_a_kill(tmp_path):
-    """DEFECT (open): `_daily_content_giveup_alert` commits its once-a-day marker
-    before it logs the CRITICAL, and the marker also marks `content_digest` done. A
-    process that dies between the two never sends the alert."""
+    """The once-a-day marker is written after the CRITICAL: a death between the two
+    repeats the alert, it never loses it."""
     lost, k = [], 0
     while True:
         k += 1

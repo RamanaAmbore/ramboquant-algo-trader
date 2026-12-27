@@ -27,13 +27,6 @@ async def maybe_alert_backup_failure() -> bool:
     today = f"{timestamp_indian().date().isoformat()}:{kind}"   # once per failure class per IST day
     if get_string(BACKUP_ALERT_MARKER_KEY, "") == today:
         return False
-    try:
-        await set_string(
-            BACKUP_ALERT_MARKER_KEY, today, category="task_markers",
-            description="IST date and class of the last backup AI provider failure alert (once per class per IST day).",
-        )
-    except Exception as e:
-        logger.error(f"[GENAI-BACKUP] alert marker write failed (alerting anyway): {type(e).__name__}")
     msg = diag.backup_cause_sentence()
     logger.critical(
         "[GENAI-BACKUP] %s", msg,
@@ -48,4 +41,12 @@ async def maybe_alert_backup_failure() -> bool:
             "backup_error_class": kind,
         },
     )
+    # logged first: a death before the marker repeats the alert, never loses it
+    try:
+        await set_string(
+            BACKUP_ALERT_MARKER_KEY, today, category="task_markers",
+            description="IST date and class of the last backup AI provider failure alert (once per class per IST day).",
+        )
+    except Exception as e:
+        logger.error(f"[GENAI-BACKUP] alert marker write failed: {type(e).__name__}")
     return True

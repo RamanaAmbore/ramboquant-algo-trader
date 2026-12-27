@@ -615,7 +615,7 @@ async def _daily_content_giveup_alert(
 ) -> bool:
     """Emit ONE actionable alert per IST day when the cycle gives up.
     Log-then-dispatch (never a direct sender); deduped across restarts by a
-    DB task marker. Returns True when an alert was emitted."""
+    DB task marker, written after the record (at-least-once). Returns True when an alert was emitted."""
     from backend.shared.helpers import genai_api
     from backend.shared.helpers.settings import get_string, set_string
 
@@ -629,13 +629,6 @@ async def _daily_content_giveup_alert(
         market_digest=market_digest,
         fallback_cause=genai_api.last_genai_fallback_failure())
     msg = f"{msg} {genai_api._d.backup_cause_sentence()}".strip()
-    try:
-        await set_string(
-            _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
-            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker: at most one alert per IST day.",
-        )
-    except Exception as e:
-        logger.error(f"[DAILY-CONTENT] give-up marker write failed (alerting anyway): {e}")
     logger.critical(
         "[DAILY-CONTENT] %s", msg,
         extra={
@@ -650,6 +643,14 @@ async def _daily_content_giveup_alert(
             "failed_days": days,
         },
     )
+    # logged first: a death before the marker repeats the alert, never loses it
+    try:
+        await set_string(
+            _GIVEUP_MARKER_KEY, today.isoformat(), category="task_markers",
+            description="IST date the daily content-refresh give-up alert last fired. Restart-safety marker: at most one alert per IST day.",
+        )
+    except Exception as e:
+        logger.error(f"[DAILY-CONTENT] give-up marker write failed: {e}")
     return True
 
 
