@@ -76,6 +76,10 @@ class NotApplicableNow:
     reason: str = "not applicable right now"
 
 
+class FinalFailure(Exception):
+    """Raised by a body whose side effect already happened: no further attempt."""
+
+
 @dataclass(frozen=True)
 class Retry:
     interval_s: int = DEFAULT_RETRY_S     # from the END of the previous attempt

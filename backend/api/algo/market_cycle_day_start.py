@@ -9,16 +9,19 @@ over a same-day AI report. Every done probe honours its `cycle_date` and reads t
 Restart rule: the boot pass ignores the day's Gemini quota-block marker once, so a
 restart retries the AI chain before the digest (only for content never started or with
 attempts left: a terminally failed row stays failed until the operator resets it)."""
+import asyncio
 from datetime import date, datetime
 
 from backend.api.algo.market_cycle_buckets import day_start
-from backend.api.algo.market_cycle_types import Ctx, NotApplicableNow, Retry, at, end_of_day, offset
+from backend.api.algo.market_cycle_types import (
+    Ctx, FinalFailure, NotApplicableNow, Retry, at, end_of_day, offset)
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 _CONTENT_RETRY = Retry(interval_s=1800, max_attempts=20)
 _DIGEST_RETRY = Retry(interval_s=1800, max_attempts=40)   # reaches midnight from 05:30
 _QUOTA = "Gemini quota blocked today"
+_MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
 
 
 async def marker_fresh(key: str) -> "str | None":
@@ -193,7 +196,21 @@ async def market_status_report(ctx: Ctx) -> None:
     """Daily NSE/MCX market-status message, once, between its start and the earliest
     segment open; never late. An operator pause of the agent is final for the day."""
     sc = _msr()
-    if await sc._market_status_agent_is_active():
-        from backend.api.algo.actions_live import _action_live_send_market_status
-        await _action_live_send_market_status({}, {})
-    await sc._msr_mark_done(ctx.cycle_date)
+    if not await sc._market_status_agent_is_active():
+        await sc._msr_mark_done(ctx.cycle_date)
+        return
+    from backend.api.algo.actions_live import _action_live_send_market_status
+    await _action_live_send_market_status({}, {})
+    await _mark_sent(ctx.cycle_date)
+
+
+async def _mark_sent(d: date) -> None:
+    """The report is out: only the marker write is retried, then the attempt is final."""
+    for n in range(_MARK_TRIES):
+        try:
+            await asyncio.wait_for(_msr()._msr_mark_done(d), _MARK_TIMEOUT_S)
+            return
+        except Exception as e:
+            error = f"{type(e).__name__}: {e}"
+            await asyncio.sleep(_MARK_PAUSE_S)
+    raise FinalFailure(f"report sent, but its marker was not recorded ({error})")

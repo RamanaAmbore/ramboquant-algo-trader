@@ -14,7 +14,7 @@ from backend.api.algo.market_cycle_eval import probe_done, window_of
 from backend.api.algo.market_cycle_log import log_transition
 from backend.api.algo.market_cycle_store import CLEAR_LEASE
 from backend.api.algo.market_cycle_types import (
-    MAX_INTERRUPTIONS, Activity, Ctx, Cycle, NotApplicableNow)
+    MAX_INTERRUPTIONS, Activity, Ctx, Cycle, FinalFailure, NotApplicableNow)
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -78,7 +78,7 @@ async def execute(cycle: Cycle, store: Any, act: Activity, row: Any, ctx: Ctx) -
     def timing() -> dict:
         return {"last_duration_ms": int((time.monotonic() - started) * 1000)}
 
-    result, error = None, None
+    result, error, final = None, None, False
     try:
         result = await asyncio.wait_for(act.run(ctx), act.timeout_s)
     except asyncio.CancelledError:
@@ -87,6 +87,8 @@ async def execute(cycle: Cycle, store: Any, act: Activity, row: Any, ctx: Ctx) -
         raise
     except asyncio.TimeoutError:
         error = f"timeout after {act.timeout_s}s"
+    except FinalFailure as e:
+        error, final = str(e), True
     except Exception as e:
         error = f"{type(e).__name__}: {e}"
     now = end_time()
@@ -101,7 +103,8 @@ async def execute(cycle: Cycle, store: Any, act: Activity, row: Any, ctx: Ctx) -
                   "next_attempt_at": None, **CLEAR_LEASE}
     else:
         values = failure_values(cycle, act, row, now,
-                                error or "run finished but the done marker is not set")
+                                error or "run finished but the done marker is not set",
+                                retry_allowed=not final)
     await _write_final(store, row, {**values, **timing()})
 
 
