@@ -135,7 +135,8 @@ def _late_allowed(act: Activity, row: Any, now: datetime) -> bool:
 async def _runnable(act: Activity, ctx: Ctx, row: Any) -> Verdict:
     """Gate, retry time and attempts (the last checks before capacity and claim)."""
     held = row.status == "not_applicable"
-    if row.next_attempt_at is not None and row.next_attempt_at > ctx.now:
+    due_at_boot = held and ctx.boot      # a restart re-tries a not-applicable row once
+    if not due_at_boot and row.next_attempt_at is not None and row.next_attempt_at > ctx.now:
         return Verdict("keep") if held else _wait("retry")
     if act.gate is not None and not await act.gate(ctx):
         return _wait("gate")

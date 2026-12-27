@@ -42,8 +42,8 @@ def _gate_time(gate: str, attr: str, d: date) -> datetime:
     from backend.api.helpers import exchange_clock as ec
     if attr == "snapshot_time":
         for row in ec._effective_gate_rows_for_date(gate, d):
-            if row.open_time is not None:
-                return ec._anchor_snapshot_datetime(row, d).replace(tzinfo=INDIAN_TIMEZONE)
+            if row.open_time is not None and (snap := ec._anchor_snapshot_datetime(d, row)):
+                return snap
     else:
         for row in ec._effective_gate_rows_for_date(gate, d):
             if getattr(row, attr) is not None:
@@ -83,6 +83,7 @@ class Ctx:
     trigger_at: Optional[datetime] = None
     attempt: int = 0
     boot: bool = False                    # first pass after process start
+    first_run: bool = False               # this activity never started in the cycle
 
 
 @dataclass(frozen=True)

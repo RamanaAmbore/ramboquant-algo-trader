@@ -165,3 +165,38 @@ async def test_giveup_alert_not_resent_same_day():
     with patch("backend.shared.helpers.settings.get_string", lambda k, d="": store.get(k, d)), \
          patch.object(mc, "timestamp_indian", return_value=when(14, day=date(2026, 12, 24))):
         assert await mc._daily_content_giveup_alert(False, True, False) is False
+
+
+async def test_outlook_hitting_quota_is_not_called_again_all_day():
+    with Env(ai=True) as e:
+        blocked = []
+
+        async def fail():
+            blocked.append(1)
+            return False
+
+        e.m["outlook"].side_effect = fail
+        e.m["note"].return_value = True
+        with patch.object(mc, "_daily_content_quota_blocked_today", lambda: bool(blocked)):
+            for hour, minute in ((6, 0), (6, 31), (14, 0)):
+                await tick(e.eng, when(hour, minute), passes=3)
+    e.m["outlook"].assert_awaited_once()
+
+
+async def test_restart_retries_a_persisted_quota_blocked_row_once():
+    with Env(market_ok=False) as e:
+        blocked = []
+        e.m["note"].return_value = True
+
+        async def fail(*a, **k):
+            blocked.append(1)
+            return False
+
+        e.m["market"].side_effect = fail
+        with patch.object(mc, "_daily_content_quota_blocked_today", lambda: bool(blocked)):
+            await tick(e.eng, when(6), passes=3)
+            assert row(e.eng, "content_market").status == "not_applicable"
+            restarted = make_engine(e.eng.cycle, clock=e.eng.clock, store=e.eng.store)
+            await tick(restarted, when(6, 10), boot=True)
+            await tick(restarted, when(6, 11))
+    assert e.m["market"].await_count == 2

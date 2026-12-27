@@ -149,6 +149,7 @@ class Engine:
         rows[(row.cycle_date, act.key)] = claimed
         mlog.log_transition(claimed, row.status, "started")
         ctx.attempt = attempts
+        ctx.first_run = row.last_started_at is None
         self.tasks[(row.cycle_date, act.key)] = spawn_retained(
             ex.execute(self.cycle, self.store, act, claimed, ctx),
             name=f"market-cycle-{act.key}")

@@ -125,6 +125,8 @@ async def content_news(ctx: Ctx) -> None:
                     retry=_CONTENT_RETRY, late_ok=True, late_until=end_of_day(0))
 async def content_outlook(ctx: Ctx):
     mc = _mc()
+    if _quota_blocked(ctx) and not ctx.first_run:
+        return NotApplicableNow(_QUOTA)
     if not await mc._perform_outlook_refresh_once() and await mc._daily_content_note_quota_failure():
         return NotApplicableNow(_QUOTA)
 

@@ -432,10 +432,9 @@ async def test_finalize_rejects_a_broken_registry():
         [("x", "a", dict(needs=["nope"]))],
         [("x", "a", dict(needs=["b"])), ("x", "b", dict(after=["a"]))],
         [("x", "a", dict(needs=["b"])), ("y", "b", {})],
-        [("y", "p", {}), ("y", "q", {})],
         [("x", "a", dict(retry=Retry(1, 0)))],
     ]
-    for case in (cases[0], cases[1], cases[2], cases[4]):
+    for case in cases:
         c = fresh()
         for bucket, key, kw in case:
             c.buckets[bucket].activity(key, **kw)(run)
@@ -477,3 +476,56 @@ async def test_a_failing_pass_is_logged_not_raised():
     eng = make_engine(cycle_with())
     eng.store.load = AsyncMock(side_effect=OSError("db down"))
     assert await eng.reconcile(when(6)) == []
+
+
+def _rows(**by_gate):
+    return lambda gate, d: by_gate.get(gate.replace("-", "_"), [])
+
+
+def _sched(open_t, close_t, snapshot=None):
+    return SimpleNamespace(open_time=open_t, close_time=close_t, snapshot_time=snapshot)
+
+
+async def test_gate_close_moved_between_materialise_and_trigger():
+    from backend.api.algo.market_cycle_types import gate_close, gate_open, gate_snapshot
+    from backend.api.helpers import exchange_clock as ec
+    c = Cycle("t")
+    c.bucket("mcx", trigger=gate_close("MCX"), window=next_day(at(lambda: dtime(8, 0))))
+    job = declare(c, "a", Job(), bucket="mcx")
+    eng = make_engine(c)
+    summer = _sched(dtime(9), dtime(23, 30), dtime(23, 45))
+    with patch.object(ec, "_effective_gate_rows_for_date", _rows(MCX=[summer])):
+        await tick(eng, when(12))
+        assert row(eng, "a").trigger_at == when(23, 30)
+        assert gate_open("MCX")(DAY) == when(9)
+        assert gate_snapshot("MCX")(DAY) == when(23, 45)
+    winter = _sched(dtime(9), dtime(23, 55))
+    with patch.object(ec, "_effective_gate_rows_for_date", _rows(MCX=[winter])):
+        await tick(eng, when(23, 40))
+        assert job.calls == 0 and row(eng, "a").trigger_at == when(23, 55)
+        assert gate_snapshot("MCX")(DAY) == when(0, 10, DAY + timedelta(days=1))
+        await tick(eng, when(23, 56))
+    assert job.calls == 1
+    with patch.object(ec, "_effective_gate_rows_for_date", _rows()):
+        with pytest.raises(LookupError):
+            gate_close("MCX")(DAY)
+
+
+async def test_nse_holiday_with_an_mcx_evening_session():
+    from backend.api.helpers import exchange_clock as ec
+    from backend.api.helpers import exchange_clock_holidays as ech
+    c = Cycle("t")
+    for key, exchange in (("nse", "NSE"), ("mcx", "MCX")):
+        c.bucket(key, trigger=at(lambda: dtime(5, 30)), window=at(lambda: dtime(8, 0)),
+                 day_rule=MARKET_OPEN_DAYS, exchanges=(exchange,))
+    nse = declare(c, "n", Job(), bucket="nse")
+    mcx = declare(c, "m", Job(), bucket="mcx")
+    eng = make_engine(c)
+    holiday, evening = _sched(None, None), _sched(dtime(8), dtime(23, 30))
+    with patch.object(ec, "_CACHE", [1]), \
+         patch.object(ech, "_HOLIDAYS", {"NSE": frozenset({DAY}), "MCX_FULL": frozenset()}), \
+         patch.object(ec, "_effective_gate_rows_for_date", _rows(NON_MCX=[holiday], MCX=[evening])), \
+         patch("backend.brokers.broker_apis._read_special_sessions_async", AsyncMock(return_value=[])):
+        await tick(eng, when(6))
+    assert row(eng, "n").status == "skipped" and nse.calls == 0
+    assert row(eng, "m").status == "done" and mcx.calls == 1
