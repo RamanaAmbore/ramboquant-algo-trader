@@ -6,7 +6,7 @@ import asyncio
 from datetime import date, datetime, timedelta, time as dtime
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks._common import logger
-from backend.api.background_tasks.pnl_sync_guard import PNL_SYNC_RESUME_DEADLINE, cycle_done_on, kill_and_reap, run_after_session_roll
+from backend.api.background_tasks.pnl_sync_guard import PNL_SYNC_RESUME_DEADLINE, broker_refresh_due, cycle_done_on, kill_and_reap, run_after_session_roll
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -604,6 +604,7 @@ async def _daily_pnl_sync_cycle() -> None:
          [python, "-m", "scripts.dhan_pnl_sync", "--mode", "derive-pnl", "--write"],
          _PNL_SYNC_STEP_TIMEOUT_S),
     ]
+    steps = steps if broker_refresh_due(cycle_start_date) else []   # no close reset on a weekend/holiday
     for label, argv, timeout_s in steps:
         await _run_pnl_sync_step(label, argv, root=root, timeout_s=timeout_s)
 

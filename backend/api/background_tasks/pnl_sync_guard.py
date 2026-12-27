@@ -88,6 +88,21 @@ async def cli_session_roll_refusal(now_fn=None) -> "str | None":
             "PNL_SYNC_SKIP_SESSION_ROLL_GATE=1 to override.")
 
 
+def broker_refresh_due(day: date) -> bool:
+    """The non-Kite brokers' (Dhan, a future Groww) P&L / trade / ledger refresh
+    belongs to the close reset of a market-open day, like Kite's own plan. A
+    weekend or holiday has no reset, so it is not due (a refresh then would
+    overlap the Day P&L still held in positions). The calendar decides; an
+    unreadable calendar fails open to due, as `is_trading_day_today` does."""
+    import logging
+    from backend.api.helpers.exchange_clock import is_trading_day_today
+    due = is_trading_day_today(day)
+    if not due:
+        logging.getLogger(__name__).info(
+            "[PNL-SYNC] %s is not a market-open day: no close reset, broker refresh steps skipped", day)
+    return due
+
+
 def cycle_done_on(day: date) -> bool:
     from backend.api.background_tasks.pnl_sync import _PNL_SYNC_CYCLE_MARKER_KEY
     from backend.shared.helpers.settings import get_string
