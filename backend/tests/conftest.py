@@ -57,6 +57,17 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _close_reset_market_day(request, monkeypatch):
+    """The close reset runs on market-open days only (2026-12-27); test_background_helpers picks
+    fixed dates, one a real holiday, so the calendar answer is pinned for that module."""
+    if request.module.__name__.endswith("test_background_helpers"):
+        from unittest.mock import AsyncMock
+        monkeypatch.setattr("backend.api.background_tasks.session_cycle._draft_sweep_is_trading_day",
+                            AsyncMock(return_value=True))
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _pnl_cli_session_roll_gate_off(request, monkeypatch):
     """The CLI P&L syncs refuse to start before the 08:00 session roll (GAP-22), which
     would make every script test depend on the wall clock; the gate's own tests unset this."""

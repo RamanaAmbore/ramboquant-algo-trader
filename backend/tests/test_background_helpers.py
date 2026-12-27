@@ -323,14 +323,6 @@ class _FakeMarkerStore:
         return old
 
 
-@pytest.fixture(autouse=True)
-def _close_reset_market_day(monkeypatch):
-    """The close reset runs on market-open days only (2026-12-27); these tests pick fixed
-    dates, one of them a real holiday, so the calendar answer is pinned here."""
-    monkeypatch.setattr("backend.api.background_tasks.session_cycle._draft_sweep_is_trading_day",
-                        AsyncMock(return_value=True))
-
-
 def _patch_marker_store(store: "_FakeMarkerStore"):
     from unittest.mock import patch
     return (
