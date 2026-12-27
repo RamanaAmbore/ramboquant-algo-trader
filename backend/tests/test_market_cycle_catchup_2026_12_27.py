@@ -160,3 +160,40 @@ async def test_hydration_wait_is_bounded(monkeypatch):
     eng.self_heal.assert_awaited_once()
     assert not hydration.cancelled()
     hydration.cancel()
+
+
+async def test_a_hung_schedule_refresh_does_not_stop_the_pass(monkeypatch):
+    from backend.api.algo import market_cycle_calendar as cal
+    from backend.api.helpers import exchange_clock
+
+    async def hang():
+        await asyncio.sleep(30)
+
+    monkeypatch.setattr(cal, "SCHEDULE_TIMEOUT_S", 0.01)
+    monkeypatch.setattr(exchange_clock, "refresh", hang)
+    c = cycle_with()
+    calls = _job(c)
+    await tick(make_engine(c), when(6))
+    assert len(calls) == 1
+
+
+async def test_yesterdays_pending_row_closes_quietly_after_an_outage():
+    c = cycle_with()
+    calls = _job(c)
+    eng = make_engine(c)
+    await tick(eng, when(5))                               # pending, then the server is down
+    await tick(_again(eng), when(10, day=DAY + timedelta(days=1)), boot=True)
+    r = row(eng, "a")
+    assert (r.status, r.alerted_at) == ("not_applicable", None) and not calls
+
+
+async def test_a_grant_whose_write_failed_is_made_by_the_next_pass():
+    c = cycle_with()
+    calls = _job(c, fail=True, retry_on_boot=True)
+    eng = make_engine(c)
+    await tick(eng, when(6), boot=True)
+    eng = _again(eng)
+    with patch.object(eng.store, "update", AsyncMock(side_effect=OSError)):
+        await eng.self_heal(when(9))
+    await tick(eng, when(9, 1))
+    assert len(calls) == 2

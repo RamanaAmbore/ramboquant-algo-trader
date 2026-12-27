@@ -88,6 +88,8 @@ def _past_window(act: Activity, row: Any, now: datetime) -> Verdict:
     that never opened, not_applicable. Soft-terminal rows stay as they are."""
     if row.status in ("not_applicable", "skipped", "blocked"):
         return Verdict("keep")
+    if row.cycle_date < now.date() and row.last_started_at is None:
+        return _to("not_applicable", detail="an earlier date, window closed, never started")
     if act.late_until is not None and now >= late_cap(act, row):
         # its body writes by calendar date: record it quietly, no alert
         return _to("not_applicable", detail="past the end of the cycle date")

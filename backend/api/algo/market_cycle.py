@@ -71,7 +71,7 @@ class Engine:
     async def _pass(self, now: datetime, boot: bool) -> list:
         current = current_cycle_date(now)
         dates = sorted({current - timedelta(days=1), current, now.date()})
-        await asyncio.wait_for(cal.refresh_schedule(), ev.PROBE_TIMEOUT_S)
+        await cal.refresh_schedule()
         order = self.cycle.ordered()
         for d in dates:
             await self.store.ensure(d, [(a.key, a.bucket) for a in order
@@ -119,8 +119,9 @@ class Engine:
                     or not self._wanted(act.bucket, d)):
                 continue
             values = ev.boot_grant(act, row, now)
-            self._granted.add((d, key))
-            if values and await self.store.update(d, key, values, expect_status=row.status):
+            done = values and await self.store.update(d, key, values, expect_status=row.status)
+            self._granted.add((d, key))       # after the write: a failed one is retried
+            if done:
                 rows[(d, key)] = replace(row, **values)
                 mlog.log_transition(rows[(d, key)], row.status, "restart: one new attempt")
 

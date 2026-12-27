@@ -3,6 +3,7 @@ exchange-schedule SSOT (framework C.2 and section I). An unloaded schedule or ho
 set is UNKNOWN: never fail-open, never fail-closed."""
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -10,6 +11,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 OPEN, CLOSED, UNKNOWN = "open", "closed", "unknown"
+SCHEDULE_TIMEOUT_S = 20
 _GATE_OF = {"NSE": "NON-MCX", "BSE": "NON-MCX", "NFO": "NON-MCX", "CDS": "CURRENCY"}
 
 
@@ -17,14 +19,14 @@ async def refresh_schedule() -> None:
     """Awaited once per reconcile pass (the clock caches for 60 s)."""
     from backend.api.helpers import exchange_clock
     try:
-        await exchange_clock.refresh()
+        await asyncio.wait_for(exchange_clock.refresh(), SCHEDULE_TIMEOUT_S)
     except Exception as e:
         logger.warning("[MARKET-CYCLE] exchange schedule refresh failed: %s", e)
 
 
 async def _special_session(exchange: str, day: date) -> bool:
     from backend.brokers import broker_apis as ba
-    rows = await ba._read_special_sessions_async(exchange, day)
+    rows = await asyncio.wait_for(ba._read_special_sessions_async(exchange, day), SCHEDULE_TIMEOUT_S)
     return any(r.get("date") == day and r.get("start") and r.get("end") and r["start"] < r["end"]
                for r in rows)
 

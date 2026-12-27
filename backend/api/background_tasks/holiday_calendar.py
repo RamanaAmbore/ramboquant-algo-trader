@@ -237,8 +237,8 @@ async def calendar_refresh_pass(day: date) -> dict:
         await _resolve_market_status_today(force=True)
     except Exception as e:
         logger.warning(f"Background: market-status cache pre-warm failed: {e}")
-    await asyncio.to_thread(_refresh_tokens)
     from backend.api.background_tasks.holiday_refresh_util import refresh_complete
     if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
         await _hr_mark_done(day)
+    await asyncio.to_thread(_refresh_tokens)
     return outcomes
