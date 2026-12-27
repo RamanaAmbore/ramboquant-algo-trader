@@ -22,7 +22,7 @@ All eight take the recommended pick. Implemented in the sprint named in the last
 | 1 | The close reset fires at 08:00 only, from `SESSION_RESET`; the NSE-open-time tick is removed | S2 |
 | 2 | Every "hour 8" literal (retry hard stop, give-up point, startup window) reads `SESSION_RESET` | S1 |
 | 3 | The content window start reads `holiday_refresh_time()`, not the literal 05:30 | S1 |
-| 4 | `instruments` and `chain_instruments` run in `close_reset` (market days only); a weekend/holiday dump is not refreshed (no weekend consumer confirmed in the code survey; re-check before S2 merge) | S2 |
+| 4 | `instruments` and `chain_instruments` run in `close_reset` (market days only); a weekend/holiday dump is not refreshed (UNVERIFIED: whether any weekend consumer needs a fresh dump; grep the instrument-cache readers before the S2 merge) | S2 |
 | 5 | The 22:00 P&L day-end skip becomes `pnl_kite`'s `retry_until` | S2 |
 | 6 | `market_day` uses the calendar-only NSE check for `close_reset`; the close buckets decide their own in S4 | S2 / S4 |
 | 7 | A holiday-refresh retry re-fetches every exchange (idempotent upsert) | S1 |
