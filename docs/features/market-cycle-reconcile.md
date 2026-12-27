@@ -12,3 +12,20 @@ Collected while re-homing schedulers (wave 1). Existing behaviour is kept for ea
 | 6 | `session_cycle._draft_sweep_is_trading_day` (NSE holidays only) vs `exchange_clock.is_trading_day_today` (any segment, incl. MCX evening on equity holidays) | Two market-day definitions. `market_day` buckets use the first (same as the retired close reset). | Use the exchange_clock one | Keep the calendar-only NSE check for `close_reset` (equity-settlement-driven); decide for later buckets |
 | 7 | `data_refresh._do_all` | Retries only the still-pending exchanges every 30 min; as an activity with `retry_s` a retry re-fetches every exchange (idempotent upsert). | Keep per-exchange pending state | Accept the re-fetch |
 | 8 | `market_content._daily_content_refresh_cycle` | News retention purge ran on every pass, also when everything was fresh; as an activity it runs with `content_news` only when news is not done. | Separate `news_retention_purge` activity | Add it in the maintenance wave |
+
+## Decisions (operator, 2026-12-27: "go with recommendation")
+
+All eight take the recommended pick. Implemented in the sprint named in the last column.
+
+| # | Decision | Sprint |
+|---|---|---|
+| 1 | The close reset fires at 08:00 only, from `SESSION_RESET`; the NSE-open-time tick is removed | S2 |
+| 2 | Every "hour 8" literal (retry hard stop, give-up point, startup window) reads `SESSION_RESET` | S1 |
+| 3 | The content window start reads `holiday_refresh_time()`, not the literal 05:30 | S1 |
+| 4 | `instruments` and `chain_instruments` run in `close_reset` (market days only); a weekend/holiday dump is not refreshed (no weekend consumer confirmed in the code survey; re-check before S2 merge) | S2 |
+| 5 | The 22:00 P&L day-end skip becomes `pnl_kite`'s `retry_until` | S2 |
+| 6 | `market_day` uses the calendar-only NSE check for `close_reset`; the close buckets decide their own in S4 | S2 / S4 |
+| 7 | A holiday-refresh retry re-fetches every exchange (idempotent upsert) | S1 |
+| 8 | News retention purge becomes its own `maintenance` activity | S5 |
+
+Added by the operator's follow-up: failure alerts are de-duplicated with a stored marker (once per IST day per activity, restart-safe), not in memory only (S1).

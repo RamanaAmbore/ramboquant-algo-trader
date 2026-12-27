@@ -34,12 +34,16 @@ Rules:
 | `mcx_close` | MCX close (23:30, DST-aware) | market_day | `mcx_close`; `mcx_snapshot` [mcx_close]; `broker_daily`; `visitor_log` |
 | `maintenance` | 02:00 | every_day | `monthly_statement`; `sim_cleanup`; `mcp_audit_cleanup`; the purges; `perf_snapshot`; `perf_purge` |
 
-## Migration waves (each wave deletes the scheduler it replaces; no parallel logic left)
+## Sprints (each sprint ships separately; each deletes the scheduler it replaces)
 
-1. **Wave 1: `day_start` + `close_reset`.** Framework (`backend/api/algo/market_cycle.py`: registry, resolver, dependency order, reconcile, heartbeat, start-up self-heal) plus the two buckets. Deletes: the 05:30 loop/catch-up in `_task_holiday_refresh`, `_hr_needs_catchup`, `spawn_startup_catchup` and `_spawn_daily_content_refresh/_spawn_daily_pnl_sync` spawns, the `run_after_session_roll` / `session_roll_gate` polling gate, the separate SessionGuard close-reset recovery and the `_task_instruments` / `_task_chain_instruments` 08:00 sleepers.
-2. **Wave 2: `market_open`.**
-3. **Wave 3: `equity_close` + `mcx_close`** (snapshot/NAV: strict mode, not before the 2026-12-29 expiry).
-4. **Wave 4: `maintenance`.**
+| Sprint | Scope | Gate / notes |
+|---|---|---|
+| **S1** | Framework, `day_start` bucket complete (`calendar_refresh`, content activities, stored alert de-dup marker), self-heal + heartbeat wired into startup, deletion of the 05:30 loop/catch-up, `market_startup_catchup`, `_spawn_daily_content_refresh`, literal-hour/05:30 reads (decisions 2, 3, 7) | backend only, ships on its own |
+| **S2** | `close_reset` bucket: `prev_close_marker`, instruments, the P&L chain (Kite, baseline, Dhan, derive, gap check, done), deletion of the sync gate/polling, SessionGuard close-reset recovery, the NSE-open tick and the 08:00/08:02 sleepers (decisions 1, 4, 5, 6) | strict (NAV-adjacent): characterisation test first; one change at a time |
+| **S3** | `market_open` bucket: ticker connect, expiry check, agent auto-release | backend |
+| **S4** | `equity_close` + `mcx_close`: closes, snapshots, NAV row, broker daily, visitor log; SessionGuard b-f deleted | strict; NOT before the 2026-12-29 expiry; decision 6 for these buckets |
+| **S5** | `maintenance` bucket (purges incl. the news retention purge, cleanups, perf), the "no wall-clock sleeper outside the registry" ratchet, final doc and DESIGN_GUIDE pass | backend |
+| **S6** (frontend, batched) | Admin "Market cycle" card: buckets, activity state, last run, reconcile now | joins the next frontend release |
 
 ## Server restart (self-heal)
 
