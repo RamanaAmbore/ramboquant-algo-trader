@@ -65,3 +65,22 @@ In the market cycle this is one activity per market's close bucket, complete onl
 
 ## Open
 - F&O trading hours from 7 December 2026 (#140): close times must be per segment (cash, F&O, MCX).
+
+## Sprint order (2026-12-27, one mode, no legacy alongside; awaiting approval)
+Each step deletes what it replaces; rollback is revert and redeploy. Exit test for every step: characterisation test of the old code first, real bodies with only I/O mocked, restart at every minute including mid-run, then one observed dev run and dev restart.
+
+| Step | Scope | Issue |
+|---|---|---|
+| 1a | Fix the re-audit defects, remove the mode switch (not deployed alone) | #132 |
+| 1b | Cut over calendar refresh and status report | #132 |
+| 1c | Cut over content (prod only: relies on characterisation tests) | #132 |
+| 2 | One market-status resolver, per-activity day rule, manual edits reach every consumer, per-segment hours (#140) | new scope |
+| 3 | Price snapshot and restart catch-up (#141); `daily_book.ltp` stays the source for held symbols | #141 |
+| 4 | Maintenance | #136 |
+| 5 | 08:00 reset | #133 |
+| 6 | P&L chain (keeps the 05:30 spawn until here) | #138 |
+| 7 | Session open | #134 |
+| 8 | Equity and MCX closes, one snapshot writer | #139, #135 |
+| 9 | Admin card | #137 |
+
+Found by re-audit: the framework reads `exchange_schedule`, while `quote.py`'s closed check reads YAML hours, holidays and special sessions. A manual edit must reach both (step 2 test matrix: edit path by consumer).
