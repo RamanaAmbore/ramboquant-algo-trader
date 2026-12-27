@@ -238,3 +238,11 @@ Supersedes the wiring above: there is no `_daily_content_refresh_cycle`, startup
 (`retry_on_boot`), and the Claude publish gate is the `gate` of `content_market`. See
 [market-cycle-framework.md](../features/market-cycle-framework.md) section K.
 
+
+- The once-a-day give-up and backup-provider alerts are logged before their marker is written
+  (at-least-once: a kill between the two repeats the alert after restart). Within one process a
+  failed marker write retries the write only.
+- `content_digest` is done when everything is in, or when the give-up marker is set and a market
+  row (digest or AI) is dated today; otherwise it retries every 30 minutes until midnight.
+- `market_status_report`: once the send returned, only the marker write is retried; if it still
+  fails the row ends `failed` ("report sent, ...") and is never re-sent.
