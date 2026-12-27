@@ -25,6 +25,10 @@ from backend.api.algo import market_cycle_exec as ex
 from backend.api.algo.market_cycle_store import MemoryStore
 from backend.api.background_tasks import holiday_calendar as hc
 from backend.api.background_tasks import market_backup_alert, market_content, session_cycle  # noqa: F401
+# imported before any patching, so no module binds the test clock at first import
+from backend.api.algo import actions_live  # noqa: F401
+from backend.api.persistence import ohlcv_store  # noqa: F401
+from backend.api.routes import instruments  # noqa: F401
 from backend.api.models_market_history import MarketOutlookHistory, MarketReportHistory
 from backend.api.routes import market, news, watchlist, ws  # noqa: F401
 from backend.shared.helpers import alert_utils, date_time_utils, genai_api, settings
@@ -132,6 +136,10 @@ class World:
 
         self.factory = async_sessionmaker(engine, class_=Session, expire_on_commit=False)
         self._start_patches()
+        self.patches += [patch.dict(settings._CACHE), patch.dict(cache._store),
+                         patch.dict(genai_api._LAST_FAILURE), patch.object(ex, "OWNER", ex.OWNER)]
+        for p in self.patches[-4:]:
+            p.start()
         for m, e, f in _HOOKS:
             event.listen(m, e, f)
         return self
