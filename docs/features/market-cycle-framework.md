@@ -236,7 +236,7 @@ Every restart decision is taken from the persisted last-execution timestamps and
 | `status='running'`, lease still valid, other owner | another live process owns it | leave it |
 
 ### D.2 Orphaned `running` rows
-A row is orphaned when `status='running'`, `lease_owner` is not this process and `lease_expires_at < now()` (on boot, the previous process's rows qualify as soon as the lease lapses; the boot pass also treats a row owned by the same host with a dead pid as lapsed immediately). Then: kill and reap `child_pid` if it is still alive and its command line matches; run the `done` probe; done gives `done`; otherwise `on_interrupt="retry"` gives `waiting(retry)` with `last_finished_at = now` and the normal interval and `max_attempts` (the interrupted attempt was already counted), and `on_interrupt="fail"` gives `failed` with "interrupted, outcome unknown" (alerts once). UNVERIFIED: the systemd units set no `KillMode`, so the default `control-group` should already kill the child on a service stop; the reap is defence in depth.
+A row is orphaned when `status='running'`, `lease_owner` is not this process and `lease_expires_at < now()` (on boot, the previous process's rows qualify as soon as the lease lapses; the boot pass also treats a row owned by the same host with a dead pid as lapsed immediately). Then: kill and reap `child_pid` if it is still alive and its command line matches; run the `done` probe; done gives `done`; otherwise `on_interrupt="retry"` gives `waiting(retry)` with `last_finished_at = now` and the normal interval and `max_attempts` (the interrupted attempt was already counted), and `on_interrupt="fail"` gives `failed` with "interrupted, outcome unknown" (alerts once). Verified 2026-12-27: `ramboq_api`, `ramboq_dev_api` and `ramboq_conn` all run `KillMode=control-group`, so a service stop kills the child; the reap is defence in depth.
 
 ### D.3 What is re-run, what never is
 
@@ -320,13 +320,13 @@ The store is an interface with two implementations: `MemoryStore` (unit tests, s
 
 ### G.3 Open questions for the operator (recommended pick first)
 1. **`maintenance` placement.** Recommended: last bucket of cycle D, at D+1 02:00 (as in the agreed table; lets it depend on the closes). Alternative: first bucket of the calendar day.
-2. **Market-day source.** Recommended: the `exchange_schedule` rows through `exchange_clock` for every bucket, tri-state. This changes `close_reset` from the calendar-only NSE check of reconcile decision 6; the S3 characterisation test must show the two agree on a year of dates before the switch. UNVERIFIED: how an MCX evening session on an NSE holiday and a weekend special session appear in `_effective_gate_rows_for_date`.
+2. **Market-day source.** Recommended: the `exchange_schedule` rows through `exchange_clock` for every bucket, tri-state. This changes `close_reset` from the calendar-only NSE check of reconcile decision 6; the S3 characterisation test must show the two agree on a year of dates before the switch. Verified 2026-12-27: see section I.
 3. **Sends cut by a restart.** Recommended: at most once (`on_interrupt="fail"`, one CRITICAL "outcome unknown"). Alternative: at least once (possible duplicate report).
 4. **Reset of a hard-terminal row.** Recommended: one admin-only, audit-logged `POST /api/admin/market-cycle/{cycle_date}/{activity}/reset` in S1 (sets `pending`, attempts 0, clears `alerted_at`), the only write on the route. Alternative: SQL by hand until S8.
 5. **Shadow mode** for S4 and S7. Recommended: yes, one prod cycle each.
 6. **Per-attempt history table.** Recommended: no; logs plus the latest-attempt columns are enough.
 7. **Retention.** Recommended: 90 days.
-8. **Dev.** Recommended: dev runs the framework on its own table; content and sync stay `prod_only`; ticker and snapshot activities keep whatever gate their legacy task had (`idle_gate`). UNVERIFIED per activity until its sprint.
+8. **Dev.** Recommended: dev runs the framework on its own table; content and sync stay `prod_only`; ticker and snapshot activities keep whatever gate their legacy task had (`idle_gate`). Verified for `day_start` (section I); UNVERIFIED for later buckets until their sprint.
 9. **Multi-worker.** Prod runs `--workers 1`; the lease is for deploy overlap, a stuck old process and the CLI. No leader election is designed.
 
 ## H. Changes S1 must make to the committed `market_cycle.py`
@@ -352,3 +352,25 @@ The store is an interface with two implementations: `MemoryStore` (unit tests, s
 19. Add `CYCLE.finalize()` with the A.3 checks (unknown parent, earlier-bucket rule, day-rule compatibility, callable-only triggers) and call it at startup and in a test.
 20. Add the bucket mode and `since` settings (F) and the read-only route (E); wire `finalize`, `self_heal` and the supervised heartbeat into `on_startup`; delete the 05:30 loop and catch-up, `market_startup_catchup` and the content spawn behind `day_start`'s mode check.
 21. Rework the committed tests to the new API (`Ctx.cycle_date`, store fixtures) and add the G.1 cases; `test_self_heal_ignores_retry_limits_and_runs_unfinished_in_order` is inverted (a restart respects the limits).
+
+## I. Verification results and corrections (2026-12-27, decision-by-claude)
+
+This section overrides sections A to H where they differ.
+
+**Verified.**
+- `KillMode=control-group` live on all three services.
+- MCX evening on an NSE holiday: NON-MCX is closed by the feed-holiday overlay; MCX stays open unless the date is in `MCX_FULL`. The MCX row still says `open_time` 08:00, so `gate_open("MCX")` is wrong for an evening-only day (settle in the sprint that first uses it).
+- Weekend special sessions: C.2 was wrong. `_effective_gate_rows_for_date` never reads `market_special_sessions` and `exchange_schedule` has no date rows, so the 2026-11-08 Muhurat resolves CLOSED. The legacy `is_trading_day` check misses it too (S3 characterisation must expect the difference).
+- `day_start` dev gates: `calendar_refresh` runs on prod and dev with no idle gate; content is prod only; `market_status_report` runs on both and is silent when the engine is idle.
+
+**`market_day()` (H.4).** Map exchange to gate first (`NSE` is gate `NON-MCX`). Await `exchange_clock.refresh()` once per pass. UNKNOWN when the schedule cache is empty OR the gate's holiday set was never loaded. No rows from a loaded cache is CLOSED. A special session with `start_time < end_time` makes the date OPEN; zero-width rows are ignored. This lives in `market_day()` only; `exchange_clock` is unchanged.
+
+**Corrections.**
+1. Cutover: F.3 to F.6 apply to `day_start`. The legacy schedulers deleted in the WIP commit are restored and gated on `market_cycle.day_start_mode`; they are deleted after three clean prod cycles.
+2. `content_digest` has its own window, later than the bucket's, because its gate opens at the bucket window end.
+3. A `late_ok` `day_start` activity may start late only until the end of `cycle_date` (content bodies write today's rows).
+4. Single-date marker probes (calendar, status report) test `marker >= cycle_date`.
+5. Cancellation honours `on_interrupt`: `fail` writes `failed`; so does `retry` with no attempts left.
+6. `starts_at` stays an activity field. A.3(6) is dropped: `on_interrupt` governs interruptions only, so the status report keeps its retry after a raised send error. Engine idle at window end is `not_applicable`.
+7. Restart catch-up runs content that never started in the cycle; a terminally failed row stays failed until the admin reset. This changes the #48 behaviour.
+
