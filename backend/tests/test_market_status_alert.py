@@ -322,3 +322,25 @@ class TestMarketStatusWindowEnd:
         from backend.api.background import _market_status_window_end
         with patch("backend.shared.helpers.utils.config", {}):
             assert _market_status_window_end() == dtime(9, 0)
+
+
+class TestMarketStatusAgentStatus:
+    @pytest.mark.asyncio
+    async def test_agent_status_read_defaults_active_on_db_error(self):
+        from backend.api.background import _market_status_agent_is_active
+
+        with patch("backend.api.database.async_session", side_effect=RuntimeError("db down")):
+            assert await _market_status_agent_is_active() is True
+
+    @pytest.mark.asyncio
+    async def test_agent_status_read_respects_inactive(self):
+        from backend.api.background import _market_status_agent_is_active
+
+        mock_result = AsyncMock()
+        mock_result.scalar_one_or_none = lambda: "inactive"
+        mock_session = AsyncMock()
+        mock_session.execute = AsyncMock(return_value=mock_result)
+        mock_session.__aenter__ = AsyncMock(return_value=mock_session)
+        mock_session.__aexit__ = AsyncMock(return_value=False)
+        with patch("backend.api.database.async_session", return_value=mock_session):
+            assert await _market_status_agent_is_active() is False

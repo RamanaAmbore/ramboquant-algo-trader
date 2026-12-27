@@ -663,3 +663,34 @@ class TestPersistence:
         from backend.api.routes import health
         with patch.object(bg, "_load_market_from_db", new=AsyncMock(side_effect=RuntimeError("x"))):
             assert await health._content_freshness() == {}
+
+
+class TestGiveupWording:
+    def _stack(self, es, *, needs, perform, digest, row_info, now_hour, outlook=None, giveup=None):
+        es.enter_context(patch.object(bg, "_market_needs_refresh_today", new=needs))
+        es.enter_context(patch.object(bg, "_perform_market_refresh_once", new=perform))
+        es.enter_context(patch.object(bg, "_publish_market_digest", new=digest))
+        es.enter_context(patch.object(bg, "_market_row_today_info", new=row_info))
+        es.enter_context(patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)))
+        es.enter_context(patch.object(bg, "_attempt_outlook_refresh_if_ready",
+                                      new=outlook or AsyncMock(return_value=False)))
+        es.enter_context(patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()))
+        es.enter_context(patch.object(bg, "timestamp_indian",
+                                      return_value=datetime(2026, 12, 16, now_hour, 30)))
+        es.enter_context(patch.object(bg, "_daily_content_giveup_alert", new=giveup or AsyncMock()))
+        es.enter_context(patch.object(bg, "_daily_content_generation_enabled", return_value=True))
+
+    def test_giveup_message_mentions_digest_only(self):
+        msg, days = bg._build_daily_content_giveup_message(
+            False, True, False, date(2026, 12, 16), date(2026, 12, 16), date(2026, 12, 3),
+            "quota_exhausted", market_digest=True)
+        assert "auto-generated market snapshot" in msg
+        assert days == 13  # from the outlook's last AI date, not the digest row's date
+
+    @pytest.mark.asyncio
+    async def test_market_backup_context_none_when_backup_disabled(self, monkeypatch):
+        monkeypatch.setattr(genai_api, "backup_provider_config", lambda: None)
+        gather = AsyncMock()
+        monkeypatch.setattr(bg, "_market_digest_inputs", gather)
+        assert await bg._market_backup_context() is None
+        gather.assert_not_awaited()

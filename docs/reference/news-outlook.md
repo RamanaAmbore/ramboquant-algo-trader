@@ -229,3 +229,12 @@ A prod restart is treated as if the server had been down during the content wind
 ## 2026-12-26 — the Claude backup uses the Gemini template with the portfolio (#48; supersedes the "portfolio-free backup" rule above)
 
 Operator decision: the in-process backup provider receives the SAME `genai_user_msg` / `genai_outlook_user_msg` templates as Gemini, filled the same way (`_get_portfolio_details()` lines: symbol, qty, avg, ltp, P&L; no account ids; "Key underlyings" line; for the outlook also the stored market report and headlines). Only the disclaimer is swapped to "backup model ... from exchange data and news headlines". The guard now rejects unresolved `{{...}}` placeholders. `build_backup_market_prompt(now, ctx)` and `build_backup_outlook_prompt(now, ctx, headlines)` with no `portfolio_text` still return the stripped, portfolio-free form, which the external-agent publish route (`market_publish.py`, `get_market_inputs`) keeps using. Tests: `test_market_resilience_2026_12_16.py::TestBackupPrompt`, `test_backup_outlook_2026_12_24.py`.
+
+## 2026-12-27 — market cycle owns the daily content (#132)
+
+Supersedes the wiring above: there is no `_daily_content_refresh_cycle`, startup catch-up or
+`gate_sleep`. Generation runs as `day_start` activities
+(`backend/api/algo/market_cycle_day_start.py`); a restart gets one new attempt per boot
+(`retry_on_boot`), and the Claude publish gate is the `gate` of `content_market`. See
+[market-cycle-framework.md](../features/market-cycle-framework.md) section K.
+
