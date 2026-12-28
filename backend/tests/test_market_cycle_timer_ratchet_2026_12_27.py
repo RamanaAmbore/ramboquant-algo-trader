@@ -70,6 +70,9 @@ def _timed_wait(call: ast.Call) -> bool:
             and _name(call.args[0]) in ("wait", "get"))
 
 
+_SETTINGS_WAITS = ("idle", "wait_or_change")    # settings_live sleeps a save can wake (#147)
+
+
 def timers_in(source: str, path: str) -> set:
     """`path::function` of every function that schedules itself."""
     found: set = set()
@@ -81,7 +84,8 @@ def timers_in(source: str, path: str) -> set:
             looping = True
         elif isinstance(node, ast.Call):
             name = _name(node)
-            if name in ("call_later", "call_at") or (looping and ("sleep" in name or _timed_wait(node))):
+            if name in ("call_later", "call_at") or (looping and ("sleep" in name or name in _SETTINGS_WAITS
+                                                             or _timed_wait(node))):
                 found.add(f"{path}::{owner}")
         for child in ast.iter_child_nodes(node):
             visit(child, owner, looping)
@@ -103,5 +107,7 @@ def test_the_scan_sees_each_timer_shape():
            "async def b():\n    while go():\n        await gate_sleep(1)\n"
            "def c(loop):\n    loop.call_later(1, c)\n"
            "async def d():\n    await asyncio.sleep(1)\n"
-           "async def e(ev):\n    while True:\n        await asyncio.wait_for(ev.wait(), timeout=1)\n")
-    assert timers_in(src, "f.py") == {"f.py::a", "f.py::b", "f.py::c", "f.py::e"}
+           "async def e(ev):\n    while True:\n        await asyncio.wait_for(ev.wait(), timeout=1)\n"
+           "async def f():\n    while True:\n        await idle('x', 1, 0)\n"
+           "async def g():\n    while True:\n        await wait_or_change(1, 'a.')\n")
+    assert timers_in(src, "f.py") == {"f.py::a", "f.py::b", "f.py::c", "f.py::e", "f.py::f", "f.py::g"}
