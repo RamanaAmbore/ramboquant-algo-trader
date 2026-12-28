@@ -136,7 +136,7 @@ async def test_a_hung_store_call_ends_the_pass(monkeypatch):
         execute = hang
 
     with pytest.raises(asyncio.TimeoutError):
-        await st.DbStore(Session).load([DAY])
+        await st.DbStore(Session, code="IN").load([DAY])
 
 
 async def test_health_reports_the_heartbeat_age():

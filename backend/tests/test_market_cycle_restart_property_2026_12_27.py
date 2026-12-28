@@ -15,8 +15,8 @@ from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as ds  # noqa: F401
 from backend.api.algo import market_cycle as ev
 from backend.api.algo import market_cycle as ex
-from backend.api.algo.market_cycle_types import EVERY_DAY, SEND, SYNC, Cycle, at, next_day
-from backend.tests.market_cycle_helpers import (
+from backend.api.algo.market_cycle_types import EVERY_DAY, SEND, SYNC, at, next_day
+from backend.tests.market_cycle_helpers import (in_cycle,
     DAY, Capture, Clock, MemoryStore, kind, make_engine, minutes, tick, when)
 
 pytestmark = pytest.mark.asyncio
@@ -44,7 +44,7 @@ class World:
 
 
 def synthetic(world):
-    c = Cycle("p")
+    c = in_cycle("p")
     c.stage("am", at=at(lambda: dtime(5, 30)), until=at(lambda: dtime(8, 0)))
     c.stage("night", at=at(lambda: dtime(23, 55)), until=next_day(at(lambda: dtime(8, 0))))
     c.stage("maint", at=next_day(at(lambda: dtime(2, 0))), until=next_day(at(lambda: dtime(5, 30))))
@@ -70,7 +70,7 @@ def synthetic(world):
 
 def real(world):
     src = mc.engine().cycle
-    c = Cycle("r")
+    c = in_cycle("r")
     b = src.stages["0530-all-start"]
     c.stage(b.key, at=b.at, until=b.until)
 

@@ -8,9 +8,8 @@ import pytest
 from backend.api.algo import market_cycle
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as ds
-from backend.api.algo.market_cycle_types import Cycle
 from backend.api.background_tasks import session_cycle as sc
-from backend.tests.market_cycle_helpers import DAY, Clock, make_engine, row, tick, when
+from backend.tests.market_cycle_helpers import in_cycle, DAY, Clock, make_engine, row, tick, when
 
 pytestmark = pytest.mark.asyncio
 
@@ -18,7 +17,7 @@ pytestmark = pytest.mark.asyncio
 async def _run(mark, *, active=True, restarts=False, stored=lambda _k: None):
     send = AsyncMock()
     full = market_cycle.engine().cycle
-    only = Cycle("s")
+    only = in_cycle("s")
     only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
     only.tasks["market_status_report"] = full.tasks["market_status_report"]
     eng = make_engine(only, clock=Clock(when(6)))

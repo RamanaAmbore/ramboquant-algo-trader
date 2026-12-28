@@ -8,8 +8,10 @@ from datetime import date, datetime, time as dtime, timedelta
 from zoneinfo import ZoneInfo
 
 from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_calendar
 from backend.api.algo.market_cycle_store import CLAIMABLE, Row
-from backend.api.algo.market_cycle_types import EVERY_DAY, STRICT, Cycle, at
+from backend.api.algo.market_cycle_types import (
+    DAY_STARTS_AT, EVERY_DAY, EXCHANGES_OF, STRICT, Cycle, at)
 
 IST = ZoneInfo("Asia/Kolkata")
 DAY = date(2026, 12, 28)          # a Monday
@@ -69,8 +71,14 @@ def declare_task(c, key, *, stage="b1", days=EVERY_DAY, of=None, **kw):
     return c.stages[stage].task(key, days=days, kind=of or kind(), **kw)
 
 
+def in_cycle(name="t", **changes):
+    """A synthetic cycle with IN's zone, calendar and day rules."""
+    return Cycle(name, **{"code": "IN", "tz": IST, "calendar": market_cycle_calendar,
+                          "day_starts_at": DAY_STARTS_AT, "day_rules": EXCHANGES_OF, **changes})
+
+
 def cycle_with(window=lambda: dtime(8, 0)):
-    c = Cycle("t")
+    c = in_cycle()
     c.stage("b1", at=at(lambda: dtime(5, 30)), until=at(window))
     return c
 

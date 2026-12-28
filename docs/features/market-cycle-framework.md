@@ -441,3 +441,17 @@ Overrides A to L. The cycle owns scheduling, the run record and restart handling
 - **FILL** has no attempt timeout (the old loops had none).
 - **Status report:** an idle engine marks the day done, as before. `idle` is no longer a kind property.
 - **One alert for content:** a failed or missed content task raises no engine CRITICAL when the give-up alert covers it (`covered` hook). The engine alert is kept when the give-up could not be raised: `content_digest` finished an attempt without it, or had not run 45 minutes after the content window (or after the failure, if later). `content_digest` itself is silent only once the give-up is out. `calendar_refresh`, `market_status_report` and unreadable-marker alerts are unchanged.
+
+
+## N. Country-qualified cycles (2026-12-28, admin requirement, #131 / #132)
+
+Overrides A to M.
+
+- **One cycle per country.** `Cycle(name, code=, tz=, calendar=, day_starts_at=, day_rules=)`: ISO 3166-1 alpha-2 code, time zone, calendar provider (`refresh_schedule()`, `market_day(date, exchange)`), the start of its market day and its day rules (a task's `days` to exchanges). Stages and tasks belong to their cycle. `market_cycle_stages.CYCLES` holds them; only `IN` is declared (`Asia/Kolkata`, `market_cycle_calendar`, 05:30, `every_day` / `nse_open` / `mcx_open` / `either_open`). No US market support exists.
+- **Engine.** One `Engine` per cycle (`market_cycle.engine(code="IN")`), each with its own supervised heartbeat (`bg-market-cycle` for IN, `bg-market-cycle-<code>` otherwise). Now, cycle date, day boundaries and stage times come from the cycle. `Cycle.at` / `Cycle.end_of_day` build triggers in its zone; the module-level `at` / `end_of_day` default to IN's, and `finalize` refuses a trigger or window in another zone.
+- **Table.** Key `(cycle_code, cycle_date, task)`, `cycle_code` defaults to `IN`. A store is bound to one code and reads and writes only its rows. `upgrade_run_table` (after `create_all`, every start, idempotent) adds the column to a table built with the old key and swaps the key, keeping the rows.
+- **Route.** `GET /api/admin/market-cycle` and the reset take `cycle=` (default `IN`, unknown code 404).
+- **Log and alert line** starts `cycle=IN`; times are printed in the cycle's zone.
+- **Health.** `market_cycle_heartbeat_age_s` is the oldest cycle's age (null while any cycle has no pass), so `deploy_check.py` is unchanged; `market_cycle_heartbeats` gives `{code: age}`.
+- **Adding a country** takes a `Cycle` with its own calendar provider, its stages and task modules, and an entry in `CYCLES`. Settings markers used by IN's tasks are not code-qualified, so a second cycle needs its own.
+- **Tests:** `test_market_cycle_country_2026_12_28.py` (synthetic second cycle, key upgrade on a throwaway PostgreSQL).

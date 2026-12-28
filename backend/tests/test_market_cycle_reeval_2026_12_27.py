@@ -4,12 +4,12 @@ from unittest.mock import AsyncMock, patch
 
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_store import reset_values
-from backend.api.algo.market_cycle_types import EVERY_DAY, NSE_OPEN, Cycle, at
-from backend.tests.market_cycle_helpers import DAY, kind, make_engine, row, tick, when
+from backend.api.algo.market_cycle_types import EVERY_DAY, NSE_OPEN, at
+from backend.tests.market_cycle_helpers import in_cycle, DAY, kind, make_engine, row, tick, when
 
 
 def _cycle():
-    c = Cycle("t")
+    c = in_cycle("t")
     b = c.stage("b", at=at(lambda: dtime(5, 30)), until=at(lambda: dtime(8, 0)))
     return c, b
 

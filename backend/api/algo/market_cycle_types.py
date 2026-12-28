@@ -1,11 +1,15 @@
 """Market cycle declaration: cycle > stage > task, the four task kinds and `finalize()`
 (docs/features/market-cycle-framework.md). Nothing here runs anything. Every trigger and
-window is `f(cycle_date) -> aware IST datetime`. A stage name is a fixed label, never
-parsed: the run time comes from the stage's `at` and the calendar."""
+window is `f(cycle_date) -> aware datetime in the cycle's time zone`. A stage name is a
+fixed label, never parsed: the run time comes from the stage's `at` and the calendar.
+
+A cycle is country qualified: it carries its ISO 3166-1 alpha-2 code, time zone, calendar
+provider, day start and day rules. The `tz` default of the builders below is IN's; another
+cycle builds its triggers with `Cycle.at` / `Cycle.end_of_day`."""
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date, datetime, time as dtime, timedelta
+from datetime import date, datetime, time as dtime, timedelta, tzinfo
 from typing import Any, Awaitable, Callable, Optional
 
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
@@ -18,25 +22,33 @@ DAY_STARTS_AT = timedelta(hours=5, minutes=30)   # a market day is 05:30 to 05:3
 Resolver = Callable[[date], datetime]
 
 
-def current_cycle_date(now: datetime) -> date:
-    return (now.astimezone(INDIAN_TIMEZONE) - DAY_STARTS_AT).date()
+_ZONES: dict = {}                    # code -> time zone, recorded by every Cycle
+
+
+def zone_of(code: str) -> tzinfo:
+    return _ZONES.get(code, INDIAN_TIMEZONE)
+
+
+def current_cycle_date(now: datetime, tz: tzinfo = INDIAN_TIMEZONE,
+                       day_starts_at: timedelta = DAY_STARTS_AT) -> date:
+    return (now.astimezone(tz) - day_starts_at).date()
 
 
 # -- trigger builders ----------------------------------------------------------
-def at(fn: Callable[[], dtime]) -> Resolver:
+def at(fn: Callable[[], dtime], tz: tzinfo = INDIAN_TIMEZONE) -> Resolver:
     """Time of day from a callable (never a literal), taken on the cycle date."""
     if not callable(fn):
         raise TypeError("at() takes a callable returning a time, never a time literal")
-    return lambda d: datetime.combine(d, fn(), tzinfo=INDIAN_TIMEZONE)
+    return lambda d: datetime.combine(d, fn(), tzinfo=tz)
 
 
 def next_day(resolver: Resolver) -> Resolver:
     return lambda d: resolver(d + timedelta(days=1))
 
 
-def end_of_day(days: int = 0) -> Resolver:
+def end_of_day(days: int = 0, tz: tzinfo = INDIAN_TIMEZONE) -> Resolver:
     """Midnight ending `cycle_date + days`."""
-    return lambda d: datetime.combine(d + timedelta(days=days + 1), dtime.min, tzinfo=INDIAN_TIMEZONE)
+    return lambda d: datetime.combine(d + timedelta(days=days + 1), dtime.min, tzinfo=tz)
 
 
 def offset(resolver: Resolver, minutes_fn: Callable[[], float]) -> Resolver:
@@ -124,10 +136,26 @@ class Stage:
 class Cycle:
     """One registry: stages in declaration order, tasks in registration order."""
 
-    def __init__(self, name: str = "market") -> None:
-        self.name = name
+    def __init__(self, name: str = "market", *, code: str, tz: tzinfo, calendar: Any,
+                 day_starts_at: timedelta, day_rules: dict) -> None:
+        """`calendar` has `refresh_schedule()` and `market_day(date, exchange)`;
+        `day_rules` maps a task's `days` to the exchanges of which one must be open."""
+        if not (len(code) == 2 and code.isalpha() and code.isupper()):
+            raise ValueError(f"cycle code {code!r} is not ISO 3166-1 alpha-2")
+        self.name, self.code, self.tz, self.calendar = name, code, tz, calendar
+        self.day_starts_at, self.day_rules = day_starts_at, day_rules
+        _ZONES[code] = tz
         self.stages: dict = {}
         self.tasks: dict = {}
+
+    def cycle_date(self, now: datetime) -> date:
+        return current_cycle_date(now, self.tz, self.day_starts_at)
+
+    def at(self, fn: Callable[[], dtime]) -> Resolver:
+        return at(fn, self.tz)
+
+    def end_of_day(self, days: int = 0) -> Resolver:
+        return end_of_day(days, self.tz)
 
     def stage(self, key: str, *, at: Resolver, until: Resolver) -> Stage:
         if key in self.stages:
@@ -140,8 +168,8 @@ class Cycle:
     def register(self, task: Task) -> Task:
         if task.key in self.tasks:
             raise ValueError(f"task {task.key!r} already registered")
-        if task.days not in EXCHANGES_OF:
-            raise ValueError(f"task {task.key!r}: days is one of {', '.join(EXCHANGES_OF)}")
+        if task.days not in self.day_rules:
+            raise ValueError(f"task {task.key!r}: days is one of {', '.join(self.day_rules)}")
         if not isinstance(task.kind, Kind):
             raise ValueError(f"task {task.key!r}: kind is a Kind")
         self.tasks[task.key] = task
@@ -184,16 +212,22 @@ class Cycle:
         for s in self.stages.values():
             if not s.at(probe) < s.until(probe):
                 raise ValueError(f"stage {s.key}: at is not before until")
+            self._check_zone(f"stage {s.key}", probe, s.at, s.until)
         order = list(self.stages)
         for t in self.tasks.values():
             if t.stage not in self.stages:
                 raise ValueError(f"task {t.key}: unknown stage {t.stage}")
             if t.kind.max_attempts < 1 or (t.kind.timeout_s is not None and t.kind.timeout_s <= 0):
                 raise ValueError(f"task {t.key}: bad attempts/timeout")
-            if (t.until or self.stages[t.stage].until)(probe) > end_of_day(1)(probe):
+            self._check_zone(f"task {t.key}", probe, t.at, t.until)
+            if (t.until or self.stages[t.stage].until)(probe) > self.end_of_day(1)(probe):
                 raise ValueError(f"task {t.key}: window later than cycle_date + 2 days")
             self._check_parents(t, order)
         self._check_loops()
+
+    def _check_zone(self, label: str, probe: date, *resolvers: Optional[Resolver]) -> None:
+        if any(r is not None and str(r(probe).tzinfo) != str(self.tz) for r in resolvers):
+            raise ValueError(f"{label}: trigger or window not in the cycle time zone {self.tz}")
 
     def _check_parents(self, t: Task, order: list) -> None:
         for name in t.needs + t.after:
@@ -204,7 +238,7 @@ class Cycle:
                 raise ValueError(f"task {t.key}: parent {name} is in a later stage")
             if (name in t.needs and parent.days != EVERY_DAY
                     and not (t.days != EVERY_DAY
-                             and set(EXCHANGES_OF[t.days]) <= set(EXCHANGES_OF[parent.days]))):
+                             and set(self.day_rules[t.days]) <= set(self.day_rules[parent.days]))):
                 raise ValueError(f"task {t.key}: days incompatible with parent {name}")
 
     def _check_loops(self) -> None:

@@ -12,12 +12,11 @@ from backend.api.algo import market_cycle
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as ds
 from backend.api.algo import market_cycle as ev
-from backend.api.algo.market_cycle_types import Cycle
 from backend.api.background_tasks import data_refresh as dr
 from backend.api.background_tasks import market_cycle_task as task
 from backend.api.background_tasks import market_content as mc
 from backend.api.background_tasks import session_cycle as sc
-from backend.tests.market_cycle_helpers import DAY, Clock, make_engine, tick, when
+from backend.tests.market_cycle_helpers import in_cycle, DAY, Clock, make_engine, tick, when
 
 pytestmark = pytest.mark.asyncio
 
@@ -85,7 +84,7 @@ async def test_market_cache_is_hydrated_at_startup():
 def _engine_of(keys, clock=None, store=None):
     """The real registry cut down to `keys`, over a memory store."""
     full = market_cycle.engine().cycle
-    only = Cycle("cut")
+    only = in_cycle("cut")
     only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
     for k in keys:
         only.tasks[k] = replace(full.tasks[k], needs=(), after=())

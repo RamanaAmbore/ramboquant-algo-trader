@@ -12,15 +12,14 @@ import asyncio
 import importlib
 import time
 from dataclasses import dataclass, field, replace
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_log as mlog
 from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore, Row
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, EXCHANGES_OF, MAX_INTERRUPTIONS, Ctx, Cycle, FinalFailure, NotApplicableNow,
-    Task, current_cycle_date, end_of_day)
+    EVERY_DAY, MAX_INTERRUPTIONS, Ctx, Cycle, FinalFailure, NotApplicableNow, Task)
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -72,7 +71,7 @@ def window_of(cycle: Cycle, task: Task, row: Any) -> datetime:
 
 def late_cap(cycle: Cycle, task: Task, row: Any) -> datetime:
     """A late start ends with the cycle date (bodies write by calendar date)."""
-    return max(window_of(cycle, task, row), end_of_day(0)(row.cycle_date))
+    return max(window_of(cycle, task, row), cycle.end_of_day(0)(row.cycle_date))
 
 
 def _may_start_late(cycle: Cycle, task: Task, row: Any, now: datetime) -> bool:
@@ -82,10 +81,10 @@ def _may_start_late(cycle: Cycle, task: Task, row: Any, now: datetime) -> bool:
 
 
 # -- the decision ----------------------------------------------------------------
-async def day_verdict(days: str, d) -> str:
+async def day_verdict(cycle: Cycle, days: str, d) -> str:
     if days == EVERY_DAY:
         return cal.OPEN
-    found = [await cal.market_day(d, x) for x in EXCHANGES_OF[days]]
+    found = [await cycle.calendar.market_day(d, x) for x in cycle.day_rules[days]]
     return cal.OPEN if cal.OPEN in found else cal.UNKNOWN if cal.UNKNOWN in found else cal.CLOSED
 
 
@@ -147,8 +146,8 @@ def _parents(task: Task, rows: dict, row: Any) -> Optional[Verdict]:
     return None
 
 
-async def _environment(task: Task, row: Any) -> Optional[Verdict]:
-    today = await day_verdict(task.days, row.cycle_date)
+async def _environment(cycle: Cycle, task: Task, row: Any) -> Optional[Verdict]:
+    today = await day_verdict(cycle, task.days, row.cycle_date)
     if today == cal.UNKNOWN:
         return _wait("calendar")
     if today == cal.CLOSED:
@@ -200,7 +199,7 @@ async def evaluate(cycle: Cycle, task: Task, row: Any, rows: dict, ctx: Ctx) -> 
     times = {"trigger_at": trigger, "window_end_at": window}
     if ctx.now < trigger:
         return _to("pending", **times)
-    verdict = await _environment(task, row)
+    verdict = await _environment(cycle, task, row)
     if verdict is None:
         verdict = await _after_environment(cycle, task, ctx, row, rows, window)
     if verdict.status != "keep":
@@ -309,11 +308,12 @@ class Engine:
     async def reconcile(self, now: "datetime | None" = None, *, boot: bool = False) -> list:
         """One pass over yesterday's and today's cycle dates. Never awaits a body."""
         async with self._lock:
-            now = now or timestamp_indian()
+            now = (now or timestamp_indian()).astimezone(self.cycle.tz)
             try:
                 boot = boot or self._boot_pending
                 started = await self._pass(now, boot)
-                self._boot_pending, self.last_pass_at = False, timestamp_indian()
+                self._boot_pending = False
+                self.last_pass_at = timestamp_indian().astimezone(self.cycle.tz)
                 return started
             except asyncio.CancelledError:
                 raise
@@ -322,9 +322,9 @@ class Engine:
                 return []
 
     async def _pass(self, now: datetime, boot: bool) -> list:
-        current = current_cycle_date(now)
+        current = self.cycle.cycle_date(now)
         dates = sorted({current - timedelta(days=1), current, now.date()})
-        await cal.refresh_schedule()
+        await self.cycle.calendar.refresh_schedule()
         order = self.cycle.ordered()
         for d in dates:
             await self.store.ensure(d, [(t.key, t.stage) for t in order if self._opens(t, d, now)])
@@ -379,7 +379,8 @@ class Engine:
         if d >= now.date():
             return True
         try:
-            return now <= window_of(self.cycle, task, Row(d, task.key, task.stage))
+            row = Row(d, task.key, task.stage, cycle_code=self.cycle.code)
+            return now <= window_of(self.cycle, task, row)
         except LookupError:
             return False
 
@@ -503,25 +504,37 @@ class Engine:
         await asyncio.gather(*live, return_exceptions=True)
 
 
-_ENGINE: Optional[Engine] = None
+_ENGINES: dict = {}                       # ISO-2 code -> the process engine
 
 
-def engine() -> Engine:
-    """The process engine over the declared stages and the DB store."""
-    global _ENGINE
-    if _ENGINE is None:
-        from backend.api.algo.market_cycle_stages import CYCLE, TASK_MODULES
+def engine(code: str = "IN") -> Engine:
+    """The process engine of one declared cycle, over its own DB store."""
+    if code not in _ENGINES:
+        from backend.api.algo.market_cycle_stages import CYCLES, TASK_MODULES
+        cycle = CYCLES[code]
         for name in TASK_MODULES:
             importlib.import_module(f"backend.api.algo.{name}")
-        CYCLE.finalize()
-        _ENGINE = Engine(CYCLE, DbStore())
-    return _ENGINE
+        cycle.finalize()
+        _ENGINES[code] = Engine(cycle, DbStore(code=code))
+    return _ENGINES[code]
+
+
+def heartbeat_ages() -> dict:
+    """code -> seconds since that cycle's last successful pass, None before the first
+    (health surface); never raises."""
+    from backend.api.algo.market_cycle_stages import CYCLES
+    ages: dict = {}
+    for code in CYCLES:
+        try:
+            last = engine(code).last_pass_at
+            ages[code] = None if last is None else round(
+                (datetime.now(timezone.utc) - last.astimezone(timezone.utc)).total_seconds(), 1)
+        except Exception:
+            ages[code] = None
+    return ages
 
 
 def heartbeat_age() -> "float | None":
-    """Seconds since the last successful reconcile pass (health surface); never raises."""
-    try:
-        last = engine().last_pass_at
-        return None if last is None else round((timestamp_indian() - last).total_seconds(), 1)
-    except Exception:
-        return None
+    """The oldest cycle's age; None while any cycle reports no pass."""
+    ages = list(heartbeat_ages().values())
+    return None if not ages or None in ages else max(ages)
