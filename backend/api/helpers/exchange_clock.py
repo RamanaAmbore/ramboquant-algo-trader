@@ -66,6 +66,7 @@ from backend.api.helpers import market_status_resolver as _msr
 from backend.api.helpers import exchange_clock_holidays as _ech
 from backend.api.helpers import exchange_clock_ungated as _ecu
 from backend.api.helpers import exchange_schedule_gates as _egg
+from backend.api.helpers.fo_close import clamp as _clamp, extend_rows
 from backend.shared.exchanges import exchanges_for_segment
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -168,11 +169,11 @@ def _effective_gate_rows_for_date(gate: str, for_date: date) -> list["ExchangeSc
     upper = gate.upper()
     overrides = [r for r in _CACHE if r.gate.upper() == upper and r.date == for_date]
     if overrides:
-        return overrides  # suppresses default rows entirely
+        return extend_rows(overrides)  # suppresses default rows entirely (today-pins extend)
     default_rows = [r for r in _CACHE if r.gate.upper() == upper and r.date is None]
     if _ech.is_feed_holiday(upper, for_date):  # GAP-14
         return [_ech.holiday_row(gate, for_date, default_rows)]
-    return [r for r in default_rows if _row_matches_date(r, for_date)]
+    return extend_rows([r for r in default_rows if _row_matches_date(r, for_date)])
 
 
 def _effective_gate_rows(gate: str) -> list["ExchangeSchedule"]:
@@ -296,7 +297,8 @@ def is_exchange_open(exchange: str) -> bool:
     for row in _effective_gate_rows(gate):
         if upper not in [e.upper() for e in (row.exchanges or [])]:
             continue  # this row's session does not cover this exchange
-        if _ecu.within(exchange, row, _is_within_session(row), _now_ist()):  # GAP-17
+        row_open = _clamp(row, exchange, _is_within_session(row), _now_ist())  # #140: cash
+        if _ecu.within(exchange, row, row_open, _now_ist()):  # GAP-17
             return True
     return False
 
@@ -335,7 +337,9 @@ def is_any_segment_open(exchanges: list[str] | None = None) -> bool:
     gates = {r.gate for r in _CACHE}
     for gate in gates:
         for row in _effective_gate_rows(gate):
-            if _msr.row_counts(row, upper_set, hits) and _is_within_session(row):
+            if _msr.row_counts(row, upper_set, hits) and any(
+                    _clamp(row, e, _is_within_session(row), _now_ist())
+                    for e in (upper_set or row.exchanges or [""])):
                 return True
     return False
 

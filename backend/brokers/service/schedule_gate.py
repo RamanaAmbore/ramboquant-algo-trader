@@ -18,13 +18,15 @@ from datetime import date, datetime, time
 
 from backend.shared import exchanges as _exchanges
 from backend.shared.helpers import market_times as _mt
+from backend.shared.helpers.derivatives_hours import HOURS_KEY
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
 TTL_S = 60.0
 _READ_TIMEOUT_S = 5.0
-_GATE_OF_GROUP = {"equity": "NON-MCX", "commodity": "MCX", "currency": "CURRENCY"}
+_GATE_OF_GROUP = {"equity": "NON-MCX", "derivatives": "NON-MCX", "commodity": "MCX",
+                  "currency": "CURRENCY"}
 
 _snapshot: "tuple[date, list, float] | None" = None  # (day, rows, read at)
 
@@ -92,8 +94,9 @@ def override_windows(rows: list, exchange: str, trading_open: time) -> "list | N
 
 def _trading_open(exchange: str, seg_cfg: dict) -> time:
     from backend.shared.helpers.utils import config
-    if _exchanges.hours_group_for_exchange(exchange) == "currency":
-        seg_cfg = config.get("currency_hours", None) or seg_cfg
+    key = HOURS_KEY.get(_exchanges.hours_group_for_exchange(exchange))
+    if key:
+        seg_cfg = config.get(key, None) or seg_cfg
     return _mt.segment_hours(seg_cfg)[0]
 
 

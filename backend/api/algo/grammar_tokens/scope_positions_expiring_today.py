@@ -48,14 +48,14 @@ def _scope_positions_expiring_today(ctx):
         expiry_date = _real_expiry_date_for_symbol(sym) or parsed['expiry']
         try:
             from backend.api.algo.derivatives import days_to_expiry
-            from backend.shared.helpers.date_time_utils import close_time_for_exchange
+            from backend.api.helpers.fo_contract import contract_close_hm
             # SSOT for the close time — never a hardcoded (15, 30) /
             # (23, 30) literal here. Resolves via market_segments +
             # resolve_dst_aware_sessions() (same path every order-
             # placement gate uses), so this agrees with the real
             # DST-aware MCX close and any holiday-shortened/special-
             # session override, not just a flat NFO/MCX assumption.
-            close_time = close_time_for_exchange(r.get('exchange'), expiry_date)
+            close_time = contract_close_hm(r.get('exchange'), expiry_date, sym)
             if close_time is None:
                 close_time = (15, 30)
             d = float(days_to_expiry(expiry_date, ref=ctx.now, close_time=close_time))

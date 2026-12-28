@@ -26,8 +26,9 @@ def default_close_time(exchange: str) -> Optional[time]:
         if not ec._CACHE or not exchange:
             return None
         gate = ec._exchange_to_gate(exchange)
-        if gate is None or (hours_group_for_exchange(exchange) == "currency" and gate != "CURRENCY"):
-            return None  # currency never takes the stock gate's close
+        group = hours_group_for_exchange(exchange)
+        if gate is None or group == "derivatives" or (group == "currency" and gate != "CURRENCY"):
+            return None  # currency and F&O never take the stock gate's close
         closes = [r.close_time for r in ec._CACHE
                   if r.gate.upper() == gate.upper() and r.date is None
                   and r.open_time is not None and r.close_time is not None]

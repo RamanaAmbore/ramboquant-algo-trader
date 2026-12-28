@@ -164,7 +164,8 @@ _DEFAULT_SEGMENTS = {
 def _segments_config() -> dict:
     from backend.shared.helpers.utils import config
     segments = config.get("market_segments", {}) or {}
-    return segments or _DEFAULT_SEGMENTS
+    fo = config.get("derivatives_hours", None)  # #140: F&O trades after cash
+    return {**segments, "derivatives": fo} if segments and fo else segments or _DEFAULT_SEGMENTS
 
 
 async def resolve_mcx_gate_bounds(today: date) -> "tuple[_time, _time]":

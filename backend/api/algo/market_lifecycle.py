@@ -222,7 +222,7 @@ class MarketLifecycle:
         # wrapper is needed here.
         from backend.brokers.broker_apis import fetch_special_sessions_async
         for segment in exchanges.values():
-            await fetch_special_sessions_async(segment["exchange"])
+            await fetch_special_sessions_async(segment.get("calendar", segment["exchange"]))
 
         for exch_lower, segment in exchanges.items():
             # Resolve current open-state for this exchange via the
@@ -630,6 +630,11 @@ def _enumerate_exchanges(today=None) -> dict[str, dict]:
     # (`currency_hours`, 09:00-17:00); falls back to equity hours (GAP-17).
     if "nse" in out and "cds" not in out:
         out["cds"] = currency_segment(out["nse"], config.get("currency_hours"))
+    # #140: F&O closes after cash, so `nfo:close_settled` rewrites the EOD rows.
+    fo_cfg = config.get("derivatives_hours")
+    if "nse" in out and fo_cfg:
+        out["nfo"] = {**currency_segment(out["nse"], fo_cfg, "derivatives", "NFO"),
+                      "calendar": "NSE"}  # holidays and special sessions are NSE's
     return out
 
 
@@ -648,14 +653,15 @@ def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:
     holiday-evening reopen (calendar-closed day, ``now.time() >= 17:00``)
     is detected correctly.
     """
+    calendar = segment.get("calendar", segment["exchange"])
     try:
         from backend.brokers.broker_apis import fetch_holidays
-        h_set = fetch_holidays(segment["exchange"])
+        h_set = fetch_holidays(calendar)
     except Exception:
         h_set = set()
     try:
         from backend.brokers.broker_apis import fetch_special_sessions
-        special = fetch_special_sessions(segment["exchange"])
+        special = fetch_special_sessions(calendar)
     except Exception:
         special = []
     sessions_config = [

@@ -98,9 +98,11 @@ def _update_pnl_history(alert_state: dict, now, sum_positions, sum_holdings,
 
     any_open = False
     if market_state is not None:
-        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open'))
+        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open')
+                        or market_state.get('nfo_open'))
         seen = alert_state.setdefault('_segment_open_seen', {})
-        for seg_key, flag_key in (('equity', 'nse_open'), ('commodity', 'mcx_open')):
+        for seg_key, flag_key in (('equity', 'nse_open'), ('equity', 'nfo_open'),
+                                  ('commodity', 'mcx_open')):
             if market_state.get(flag_key) and seg_key not in seen:
                 seen[seg_key] = now
         if seen:
@@ -220,9 +222,9 @@ def _capture_opt_leg_baseline(parsed: dict, S_base: float, ltp_base: float,
     # bug class CLAUDE.md flagged as a known residual at this line.
     # Routes through the market-calendar SSOT so a baseline captured
     # during the winter window isn't miscalibrated ~25 minutes early.
-    from backend.shared.helpers.date_time_utils import close_time_for_exchange
-    close_time = close_time_for_exchange(
-        "MCX" if is_mcx else "NFO", parsed['expiry'],
+    from backend.api.helpers.fo_contract import contract_close_hm
+    close_time = contract_close_hm(  # #140: an expiring index stops at the cash close
+        "MCX" if is_mcx else "NFO", parsed['expiry'], parsed.get('root') or "",
     ) or (15, 30)
     try:
         T_base = days_to_expiry(parsed['expiry'], ref=now, close_time=close_time) / 365.0
@@ -243,7 +245,7 @@ def _capture_opt_leg_baseline(parsed: dict, S_base: float, ltp_base: float,
         return None  # calibration failure guard (advisor point 2) — retry next tick
     return {'kind': 'opt', 'ltp_base': ltp_base, 'S_base': S_base,
             'sigma_base': sigma_base, 'K': float(strike), 'opt_type': opt_type,
-            'expiry': parsed['expiry'], 'is_mcx': is_mcx, 'qty': qty,
+            'expiry': parsed['expiry'], 'root': parsed.get('root'), 'is_mcx': is_mcx, 'qty': qty,
             'dcv_base': dcv_base}
 
 
@@ -427,7 +429,8 @@ def _update_underlying_pnl_history(alert_state: dict, now, position_rows,
     called back-to-back on the same tick with the same `market_state`.
     """
     if market_state is not None:
-        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open'))
+        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open')
+                        or market_state.get('nfo_open'))
         if not any_open:
             return  # fix #6b parity — don't record the closed-market noise
 
@@ -532,7 +535,8 @@ def _update_portfolio_theo_total_history(alert_state: dict, now, position_rows,
     changing.
     """
     if market_state is not None:
-        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open'))
+        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open')
+                        or market_state.get('nfo_open'))
         if not any_open:
             return  # closed-market tick — don't record the noise
     if not position_rows or _ae_sum_positions_partial_outage(sum_positions):
@@ -642,7 +646,8 @@ def _update_portfolio_divergence_total_history(alert_state: dict, now, position_
     changing clears the bucket, never just one.
     """
     if market_state is not None:
-        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open'))
+        any_open = bool(market_state.get('nse_open') or market_state.get('mcx_open')
+                        or market_state.get('nfo_open'))
         if not any_open:
             return  # closed-market tick — don't record the noise
     if not position_rows or _ae_sum_positions_partial_outage(sum_positions):

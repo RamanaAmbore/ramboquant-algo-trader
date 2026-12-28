@@ -93,8 +93,8 @@ class ExchangeSpec:
 _REGISTRY: tuple[ExchangeSpec, ...] = (
     ExchangeSpec(code="NSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
     ExchangeSpec(code="BSE", segment="equity", is_fo=False, is_commodity=False, country="IN", currency="INR"),
-    ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo"),
-    ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo"),
+    ExchangeSpec(code="NFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo", hours_group="derivatives"),
+    ExchangeSpec(code="BFO", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="nfo_bfo", hours_group="derivatives"),
     ExchangeSpec(code="CDS", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd", hours_group="currency"),
     ExchangeSpec(code="BCD", segment="equity", is_fo=True, is_commodity=False, country="IN", currency="INR", demotion_class="cds_bcd", hours_group="currency"),
     ExchangeSpec(code="MCX", segment="commodity", is_fo=True, is_commodity=True, country="IN", currency="INR", demotion_class="commodity"),
@@ -128,9 +128,14 @@ CURRENCY_HOURS_EXCHANGES: tuple[str, ...] = tuple(
     spec.code for spec in _REGISTRY if spec.hours_group == "currency"
 )
 
+#: Equity F&O: trades later than the cash session — `{NFO, BFO}` (#140).
+DERIVATIVES_HOURS_EXCHANGES: tuple[str, ...] = tuple(
+    spec.code for spec in _REGISTRY if spec.hours_group == "derivatives"
+)
+
 
 def hours_group_for_exchange(code: "str | None") -> "str | None":
-    """Order-hours group ("equity" / "commodity" / "currency") for an
+    """Order-hours group ("equity" / "commodity" / "currency" / "derivatives") for an
     exchange code; None for unknown. Defaults to the exchange's segment."""
     if not code:
         return None

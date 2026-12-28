@@ -910,6 +910,7 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
     nse_open = exchange_clock.is_exchange_open("NSE")
     mcx_open = exchange_clock.is_exchange_open("MCX")
     cds_open = exchange_clock.is_exchange_open("CDS")  # till 17:00: no EOD write mid-session
+    nfo_open = exchange_clock.is_exchange_open("NFO")  # #140: F&O trades after cash
     if not is_trading_day_today(sess_date):
         logger.info(
             "Background: skipping startup snapshot — session %s is a "
@@ -917,10 +918,11 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
             sess_date,
         )
         return  # fall-through handled by caller
-    if nse_open or mcx_open or cds_open:
+    if nse_open or nfo_open or mcx_open or cds_open:
         logger.info(
             "Background: skipping startup daily snapshot — markets open "
-            "(NSE=%s, MCX=%s, CDS=%s). Settlement passes still fire.", nse_open, mcx_open, cds_open
+            "(NSE=%s, NFO=%s, MCX=%s, CDS=%s). Settlement passes still fire.", nse_open, nfo_open,
+            mcx_open, cds_open
         )
         return
     # Skip if both EOD snapshots are already written for this SESSION
@@ -1372,7 +1374,8 @@ def _calendar_segments() -> list:
             "commodity": {"holiday_exchange": "MCX", "evening_open_on_holidays": True},
         }
     currency = config.get("currency_hours", None)  # trades on days a row closes NSE
-    return [*segments.values(), *([currency] if currency else [])]
+    fo = config.get("derivatives_hours", None)
+    return [*segments.values(), *filter(None, [currency, fo])]
 
 
 async def _ticker_calendar_verdict(today: date) -> str:

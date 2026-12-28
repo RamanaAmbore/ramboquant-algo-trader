@@ -237,7 +237,7 @@ def register_default_handlers() -> None:
     # Per-exchange close + settled-close snapshots. The same handler
     # serves both events; snapshot_daily_book's UPSERT path makes the
     # second call overwrite the first.
-    for exch in ("nse", "mcx", "cds"):
+    for exch in ("nse", "nfo", "mcx", "cds"):
         market_lifecycle.register(f"{exch}:close",          _snapshot_close)
         market_lifecycle.register(f"{exch}:close_settled",  _snapshot_close)
     from backend.api.algo.snapshot_health import check_close_snapshot  # GAP-20
@@ -259,7 +259,7 @@ def register_default_handlers() -> None:
     _REGISTERED = True
     logger.info(
         "market_lifecycle: default handlers registered "
-        "(nse/mcx/cds close + close_settled → daily_book; "
+        "(nse/nfo/mcx/cds close + close_settled → daily_book; "
         "nse:close → NAV + movers)"
     )
 

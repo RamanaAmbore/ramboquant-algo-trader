@@ -389,9 +389,9 @@ def test_close_time_for_exchange_nco_mirrors_mcx():
     assert close_time_for_exchange("NCO", _WINTER_DATE) == (23, 55)
 
 
-def test_close_time_for_exchange_nfo_is_1530_regardless_of_season():
-    assert close_time_for_exchange("NFO", _WINTER_DATE) == (15, 30)
-    assert close_time_for_exchange("NFO", _DST_DATE) == (15, 30)
+def test_close_time_for_exchange_nfo_is_1545_regardless_of_season():
+    assert close_time_for_exchange("NFO", _WINTER_DATE) == (15, 45)  # #140
+    assert close_time_for_exchange("NFO", _DST_DATE) == (15, 45)
 
 
 def test_close_time_for_exchange_stock_and_currency_close_at_their_own_hours():

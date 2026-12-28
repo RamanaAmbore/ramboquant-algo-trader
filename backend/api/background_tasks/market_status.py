@@ -9,6 +9,7 @@ from backend.api.helpers import exchange_clock
 from backend.api.helpers.market_status_resolver import override_verdict, segment_verdict
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
 from backend.api.background_tasks._common import logger
+from backend.shared.helpers.derivatives_hours import close_time as fo_close_time
 from backend.api.helpers.segment_cfg import currency_open
 from backend.shared.exchanges import EXCHANGES, exchanges_for_segment, hours_group_for_exchange
 
@@ -51,7 +52,7 @@ def _get_segments() -> list[dict]:
         {
             'name':             'NON-MCX',
             'hours_start':      _mt.SESSION_RESET,
-            'hours_end':        _mt.NSE_CLOSE,
+            'hours_end':        fo_close_time() or _mt.NSE_CLOSE,  # #140
             'holiday_exchange': 'NSE',
             'exchanges':        set(exchanges_for_segment('equity')),
         },

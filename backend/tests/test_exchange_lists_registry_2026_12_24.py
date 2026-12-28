@@ -51,7 +51,7 @@ def test_intraday_close_class_matches_old_literal():
     from backend.api.persistence import intraday_store as st
     src = inspect.getsource(st)
     assert 'exch in ("NSE", "NFO", "BSE", "BFO")' not in src
-    for code in ("NSE", "NFO", "BSE", "BFO"):
-        assert ex.segment_for_exchange(code) == "equity" and ex.hours_group_for_exchange(code) == "equity"
+    for code, group in (("NSE", "equity"), ("NFO", "derivatives"), ("BSE", "equity"), ("BFO", "derivatives")):
+        assert ex.segment_for_exchange(code) == "equity" and ex.hours_group_for_exchange(code) == group
     for code in ("CDS", "BCD"):
         assert ex.hours_group_for_exchange(code) == "currency"

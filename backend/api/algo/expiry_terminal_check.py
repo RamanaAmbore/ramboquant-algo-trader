@@ -43,7 +43,7 @@ def phase_for(now_utc: datetime, close_utc: datetime) -> str | None:
 
 
 def _bucket(exchange: str) -> str:
-    return "NFO" if hours_group_for_exchange(exchange) == "equity" else "MCX"
+    return "NFO" if hours_group_for_exchange(exchange) in ("equity", "derivatives") else "MCX"
 
 
 def open_legs(rows, exchange: str) -> list:

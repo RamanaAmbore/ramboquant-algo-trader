@@ -17,6 +17,7 @@ from datetime import date, datetime, time
 from types import SimpleNamespace
 
 from backend.shared import exchanges as _exchanges
+from backend.shared.helpers import derivatives_hours as _dh
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -24,7 +25,8 @@ logger = get_logger(__name__)
 SCHEDULE, SPECIAL, EXTRA_DAY, HOLIDAY, DEFAULT = (
     "schedule", "special_session", "extra_trading_day", "holiday", "default")
 
-_GATE_OF_GROUP = {"equity": "NON-MCX", "commodity": "MCX", "currency": "CURRENCY"}
+_GATE_OF_GROUP = {"equity": "NON-MCX", "derivatives": "NON-MCX", "commodity": "MCX",
+                  "currency": "CURRENCY"}
 
 
 @dataclass(frozen=True)
@@ -138,9 +140,10 @@ def ec_override(exchange: str) -> "bool | None":
     """``clock_override`` for the exchange_clock predicates, now."""
     from backend.api.helpers import exchange_clock as ec
     gate = ec._exchange_to_gate(exchange)
-    if _exchanges.hours_group_for_exchange(exchange) == "currency":
+    key = _dh.HOURS_KEY.get(_exchanges.hours_group_for_exchange(exchange))
+    if key:  # currency and F&O keep their own config hours
         from backend.shared.helpers.utils import config
-        cfg = config.get("currency_hours", None)
+        cfg = config.get(key, None)
         hours = _default_windows(cfg, ec._now_ist().date()) if cfg else ()
     else:
         hours = [(r.open_time, r.close_time) for r in ec._CACHE
@@ -172,7 +175,8 @@ def level2_rows(gate: str, day: date, default_rows: list) -> list:
     code = "MCX" if gate.upper() == "MCX" else "NSE"
     if not default_rows or date_rows(day, code) or _closed_by_listing(day, code):
         return []
-    base = default_rows[0]
+    from backend.api.helpers.fo_close import extend_rows
+    base = extend_rows(default_rows[:1])[0]
     special = [(s["start"], s["end"]) for s in specials_on(code, day) if s["start"] < s["end"]]
     if not special and not (_extra_day_only([code], day)):
         return []
@@ -251,7 +255,7 @@ def segment_verdict(key: str, segments: list, now: datetime) -> "bool | None":
         group = "commodity" if key == "MCX" else "equity"
         return override_verdict(
             [e for e in _exchanges.exchanges_for_segment(group)
-             if _exchanges.hours_group_for_exchange(e) == group and e != "NCO"], now)
+             if gate_of(e) == key and e != "NCO"], now)
     members = next((s["exchanges"] for s in segments if str(s.get("name")).upper() == key), None)
     return override_verdict(members or [key], now)
 
@@ -289,6 +293,8 @@ def representative_exchange(seg_cfg: dict) -> str:
     from backend.shared.helpers.utils import config
     if seg_cfg and seg_cfg == config.get("currency_hours", None):
         return "CDS"
+    if seg_cfg and seg_cfg == _dh.config_block():
+        return "NFO"
     return "MCX" if (seg_cfg or {}).get("holiday_exchange") == "MCX" else "NSE"
 
 
@@ -299,8 +305,7 @@ def override_verdict(exchanges, now: datetime) -> "bool | None":
     segments = config.get("market_segments", {}) or {}
     hits = []
     for exch in exchanges:
-        group = _exchanges.hours_group_for_exchange(exch)
-        cfg = config.get("currency_hours", None) if group == "currency" else segments.get(group)
+        cfg = _dh.cfg_for_group(_exchanges.hours_group_for_exchange(exch), segments)
         if not cfg:
             hits.append(None)
             continue
@@ -370,7 +375,7 @@ def open_overrides(now: datetime, segments: dict, fetch_holidays, fetch_special)
     override (per exchange: a date row may cover only some of a segment)."""
     out: dict[str, bool] = {}
     for code in _exchanges.EXCHANGES:
-        cfg = segments.get(_exchanges.hours_group_for_exchange(code))
+        cfg = _dh.cfg_for_group(_exchanges.hours_group_for_exchange(code), segments)
         if not cfg:
             continue
         try:

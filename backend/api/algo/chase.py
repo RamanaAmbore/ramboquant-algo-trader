@@ -838,7 +838,7 @@ async def _chase_order_impl(
         # call below (2026-10-20 fix) — closes the cold-cache gap for this
         # call site specifically.
         await _prewarm_special_sessions_for_exchange(cfg.exchange)
-        if not _symbol_exchange_open(cfg.exchange, _build_now_ctx()):
+        if not _symbol_exchange_open(cfg.exchange, _build_now_ctx(), symbol):
             logger.warning(
                 "[CHASE] %s closed — chase not started for %s on %s",
                 cfg.exchange, symbol, account,

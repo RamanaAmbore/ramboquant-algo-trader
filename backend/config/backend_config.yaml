@@ -153,6 +153,20 @@ currency_hours:
   hours_start: "09:00"
   hours_end:   "17:00"
 
+# Equity F&O order-hours group (NFO/BFO), SEBI circular of 15 Oct 2026, in force
+# since 7 Dec 2026 (#140): trading runs to 15:45 while cash (NSE/BSE) keeps the
+# equity session above. An EXPIRING INDEX contract stops at the cash close (stock
+# contracts do not); see backend/api/helpers/fo_contract.py. Members:
+# backend/shared/exchanges.py (`hours_group="derivatives"`).
+derivatives_hours:
+  holiday_exchange: "NSE"
+  exchanges: ["NFO", "BFO"]
+  sessions:
+    - {start: "09:15", end: "15:45"}
+  evening_open_on_holidays: false
+  hours_start: "09:15"
+  hours_end:   "15:45"
+
 # Daily holiday refresh cron (fires `_task_holiday_refresh`). Time in IST,
 # HH:MM. Retries every 30 min until 08:00 IST on any failure.
 holiday_refresh_time: "05:30"

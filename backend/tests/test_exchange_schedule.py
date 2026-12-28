@@ -250,8 +250,8 @@ def test_weekend_sunday_closed():
 def test_sessions_snapshot_now_nse_regular():
     """At 15:31 IST, returns NSE regular session (tolerance_minutes=1 window)."""
     cache = [
-        _row(gate="NSE", session_name="regular", snapshot_time=time(15, 31), is_open=True),
-        _row(gate="NSE", session_name="settlement", snapshot_time=time(16, 15), is_open=False),
+        _row(gate="NSE", exchanges=["NSE"], session_name="regular", snapshot_time=time(15, 31), is_open=True),
+        _row(gate="NSE", exchanges=["NSE"], session_name="settlement", snapshot_time=time(16, 15), is_open=False),
     ]
     now = datetime(2026, 8, 25, 15, 31, tzinfo=IST)
     with patch.object(exchange_clock, "_CACHE", cache), _patch_now(now):
@@ -264,8 +264,8 @@ def test_sessions_snapshot_now_nse_regular():
 def test_sessions_snapshot_now_nse_settlement():
     """At 16:15 IST, returns NSE settlement session."""
     cache = [
-        _row(gate="NSE", session_name="regular", snapshot_time=time(15, 31), is_open=True),
-        _row(gate="NSE", session_name="settlement", snapshot_time=time(16, 15), is_open=False),
+        _row(gate="NSE", exchanges=["NSE"], session_name="regular", snapshot_time=time(15, 31), is_open=True),
+        _row(gate="NSE", exchanges=["NSE"], session_name="settlement", snapshot_time=time(16, 15), is_open=False),
     ]
     now = datetime(2026, 8, 25, 16, 15, tzinfo=IST)
     with patch.object(exchange_clock, "_CACHE", cache), _patch_now(now):

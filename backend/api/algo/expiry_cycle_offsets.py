@@ -123,7 +123,10 @@ def close_hm(exchange: str, day) -> tuple:
     unconfigured segment) this logs ERROR and uses the documented last-resort
     constant in `market_times`; it never invents a clock time here."""
     from backend.shared.helpers.date_time_utils import close_time_for_exchange
-    hm = close_time_for_exchange(exchange, day)
+    from backend.shared.helpers.derivatives_hours import cash_exchange, is_derivatives
+    # #140: the expiry close anchors on the EARLIEST close among expiring contracts
+    # (index F&O, at the cash close), not on the F&O close.
+    hm = close_time_for_exchange(cash_exchange(exchange) if is_derivatives(exchange) else exchange, day)
     if hm is None:
         from backend.shared.helpers import market_times as _mt
         from backend.shared.helpers.ramboq_logger import get_logger

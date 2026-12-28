@@ -129,7 +129,7 @@ def test_close_time_without_a_schedule_is_the_exchange_own(world, monkeypatch):
     dtu.clear_close_time_cache()
     assert dtu.close_time_for_exchange("CDS", DAY) == (17, 0)
     assert dtu.close_time_for_exchange("BCD", DAY) == (17, 0)
-    assert dtu.close_time_for_exchange("NFO", DAY) == (15, 30)
+    assert dtu.close_time_for_exchange("NFO", DAY) == (15, 45)  # #140: derivatives_hours
     dtu.clear_close_time_cache()
 
 

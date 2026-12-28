@@ -25,9 +25,9 @@ from backend.api.algo.expr_eval import eval_expr, ExprError
 from backend.api.algo.grammar_registry import REGISTRY
 from backend.api.database import async_session
 from backend.api.models import Agent
+from backend.api.helpers.fo_contract import contract_ceased, order_gate_key
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import config as app_config
-import backend.shared.exchanges as _shared_exchanges
 
 logger = get_logger(__name__)
 
@@ -380,7 +380,7 @@ from backend.api.algo.agent_engine_pnl_history import (  # noqa: F401
 
 
 
-def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
+def _symbol_exchange_open(exchange: str, ctx: dict, symbol: "str | None" = None) -> bool:
     """Phase 23 — return True if the exchange's market segment is
     currently open. `ctx` is the dict emitted by `_build_context`
     — it carries flat `nse_open` / `mcx_open` flags, NOT a nested
@@ -414,14 +414,9 @@ def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
         return False
     from backend.api.helpers.market_status_resolver import gate_verdict
     if (verdict := gate_verdict(exchange, ctx)) is not None:  # #142
-        return verdict
-    key = "nse_open" if seg_name == "equity" else "mcx_open"
-    # CDS/BCD trade 09:00-17:00 (hours_group "currency"), not equity hours.
-    # A ctx without `cds_open` (hand-built / pre-2026-12-16) falls back to
-    # the equity flag — the previous behaviour — never to a quiet False.
-    if (_shared_exchanges.hours_group_for_exchange(exchange) == "currency"
-            and "cds_open" in ctx):
-        key = "cds_open"
+        return verdict and not contract_ceased(exchange, symbol)
+    # CDS/BCD and NFO/BFO read their own flag (order_gate_key), not cash hours.
+    key = order_gate_key(exchange, seg_name, ctx)
     if key not in ctx:
         logger.critical(
             f"[EXCHANGE-GATE-MISSING-KEY] _symbol_exchange_open({exchange!r}): "
@@ -433,7 +428,7 @@ def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
             f"docstring for the 2026-11-27 incident this guards against."
         )
         return False
-    return bool(ctx.get(key))
+    return bool(ctx.get(key)) and not contract_ceased(exchange, symbol)  # #140
 
 
 def _build_now_ctx() -> dict:
@@ -1412,15 +1407,15 @@ def _build_context(now, sim_overrides: dict | None = None) -> dict:
     for seg_name, seg_cfg in segments.items():
         ctx.update(_ae_segment_flags(seg_name, seg_cfg, now))
 
-    # Currency-derivatives (CDS/BCD) order-hours group, 09:00-17:00 IST —
-    # separate from `market_segments` (see backend_config.yaml
-    # `currency_hours`). Adds cds_open/cds_closed/... keys only.
+    # Own order-hours groups, outside `market_segments`: currency adds cds_*
+    # keys, F&O adds nfo_* keys only.
     cds_cfg = app_config.get("currency_hours", None)
-    if cds_cfg:
+    for prefix, name, cfg in (("cds", "currency", cds_cfg),
+                              ("nfo", "derivatives", app_config.get("derivatives_hours", None))):
         try:
-            ctx.update(_ae_segment_flags("currency", cds_cfg, now, prefix="cds"))
+            ctx.update(_ae_segment_flags(name, cfg, now, prefix=prefix) if cfg else {})
         except Exception as e:  # noqa: BLE001
-            logger.warning(f"_build_context: cds flags failed ({e}); CDS gate falls back to equity hours")
+            logger.warning(f"_build_context: {prefix} flags failed ({e}); gate falls back to cash hours")
 
     # Sim-mode overrides — a scenario's `market_state` block wins over the
     # computed values above. Only keys present in the override dict are
@@ -2420,7 +2415,7 @@ async def run_cycle(context: dict, broadcast_fn=None,
     # Determine whether NSE/MCX are currently open (for schedule filtering)
     nse_open_flag = bool(base_ctx.get("nse_open"))
     mcx_open_flag = bool(base_ctx.get("mcx_open"))
-    any_market_open = nse_open_flag or mcx_open_flag or bool(not context.get("market_state") and base_ctx.get("cds_open"))  # live only
+    any_market_open = nse_open_flag or mcx_open_flag or bool(not context.get("market_state") and any(map(base_ctx.get, ("cds_open", "nfo_open"))))  # live
 
     # Market-cycle event tokens (2026-10-22) — thread `base_ctx`'s
     # per-segment flags into `context` under a key distinct from

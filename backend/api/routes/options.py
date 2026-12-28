@@ -72,6 +72,7 @@ from backend.api.algo.derivatives import (
 from backend.api.auth_guard import admin_guard, auth_or_demo_guard
 from backend.api.helpers.snapshot_gate import _any_segment_open, closed_hours_or_broker
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE, timestamp_indian
+from backend.api.helpers.fo_contract import analytics_close_hm
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -1879,7 +1880,8 @@ class OptionsController(Controller):
         # 23:30 IST in-DST, 23:55 IST otherwise. See mcx_non_agri_close_time()
         # docstring + CLAUDE.md "MCX DST-aware non-agri close time".
         _ct = mcx_non_agri_close_time(parsed["expiry"])
-        _close_time = (_ct.hour, _ct.minute) if _is_mcx else (15, 30)
+        _close_time = ((_ct.hour, _ct.minute) if _is_mcx
+                       else analytics_close_hm(parsed["root"], parsed["expiry"]))
         T_yrs = days_to_expiry(parsed["expiry"], close_time=_close_time) / 365.0
         # Pass avg_cost AND estimated-BS inputs as last-resort fallbacks
         # so a stale broker quote on an illiquid contract still produces
@@ -2181,7 +2183,7 @@ class OptionsController(Controller):
             _ct = mcx_non_agri_close_time(expiry_d)
             _close_time = (_ct.hour, _ct.minute)
         else:
-            _close_time = (15, 30)
+            _close_time = analytics_close_hm(und, expiry_d) if expiry_d else (15, 30)
 
         from backend.api.routes.options_helpers import (
             _chain_snapshot_instruments,
@@ -2418,7 +2420,7 @@ class OptionsController(Controller):
             _ct = mcx_non_agri_close_time(_nearest_expiry)
             _close_time = (_ct.hour, _ct.minute)
         else:
-            _close_time = (15, 30)
+            _close_time = analytics_close_hm(underlying, date.fromisoformat(min(expiries)))
         eval_T, T_yrs_shared = _strategy_option_T_range(data, parsed_by_sym, _close_time)
 
         _leg_scale_ratios: dict[str, float] = {}
