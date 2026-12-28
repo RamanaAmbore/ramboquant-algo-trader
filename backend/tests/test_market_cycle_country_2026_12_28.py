@@ -16,10 +16,11 @@ from sqlalchemy import text
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 from sqlalchemy.pool import NullPool
 
+from backend.api import database
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_stages as stages
 from backend.api.algo.market_cycle_store import DbStore, reset_values
-from backend.api.algo.market_cycle_types import EVERY_DAY, Cycle, at, end_of_day
+from backend.api.algo.market_cycle_types import EVERY_DAY, Cycle, at, end_of_day, zone_of
 from backend.api.models_market_cycle import MarketCycleRun, upgrade_run_table
 from backend.tests.market_cycle_helpers import Capture, drain, in_cycle, kind, when
 
@@ -116,6 +117,12 @@ async def _upgrade(db):
         await upgrade_run_table(conn)
 
 
+async def _startup(db):
+    """The real boot step: create_all, then the upgrade."""
+    async with db.begin() as conn:
+        await database._migrate_create_tables(conn)
+
+
 async def _rows(db):
     return await _sql(db, "SELECT cycle_code, cycle_date, task, status, attempts "
                           "FROM market_cycle_runs ORDER BY 1, 2, 3")
@@ -133,8 +140,8 @@ async def test_the_old_key_is_upgraded_without_losing_rows(db, column_left):
               "VALUES (:d, :t, 'b1', :s, :a)")
     await _sql(db, insert, d=US_DAY, t="a", s="done", a=1)
     await _sql(db, insert, d=IN_DAY, t="a", s="failed", a=3)
-    for _ in range(2):                                   # a second start changes nothing
-        await _upgrade(db)
+    for upgrade in (_startup, _upgrade):                 # a second start changes nothing
+        await upgrade(db)
         assert await _key(db) == ["cycle_code", "cycle_date", "task"]
         assert await _rows(db) == [("IN", US_DAY, "a", "done", 1), ("IN", IN_DAY, "a", "failed", 3)]
     await DbStore(async_sessionmaker(db), code="US").ensure(IN_DAY, [("a", "b1")])
@@ -194,6 +201,7 @@ def test_in_is_the_only_declared_cycle():
 
 def test_a_trigger_outside_the_cycle_time_zone_is_refused():
     c = in_cycle(tz=NY)
+    assert str(zone_of("IN")) == "Asia/Kolkata"      # declaring alone changes no log zone
     c.stage("b1", at=at(lambda: dtime(4, 0)), until=end_of_day(0))     # IN's builders
     with pytest.raises(ValueError, match="time zone"):
         c.finalize()

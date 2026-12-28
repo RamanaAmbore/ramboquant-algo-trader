@@ -22,7 +22,11 @@ DAY_STARTS_AT = timedelta(hours=5, minutes=30)   # a market day is 05:30 to 05:3
 Resolver = Callable[[date], datetime]
 
 
-_ZONES: dict = {}                    # code -> time zone, recorded by every Cycle
+_ZONES: dict = {}                    # code -> time zone of the cycle an engine runs
+
+
+def set_zone(code: str, tz: tzinfo) -> None:
+    _ZONES[code] = tz
 
 
 def zone_of(code: str) -> tzinfo:
@@ -144,7 +148,6 @@ class Cycle:
             raise ValueError(f"cycle code {code!r} is not ISO 3166-1 alpha-2")
         self.name, self.code, self.tz, self.calendar = name, code, tz, calendar
         self.day_starts_at, self.day_rules = day_starts_at, day_rules
-        _ZONES[code] = tz
         self.stages: dict = {}
         self.tasks: dict = {}
 

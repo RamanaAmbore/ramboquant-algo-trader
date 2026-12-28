@@ -19,7 +19,7 @@ from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_log as mlog
 from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore, Row
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, MAX_INTERRUPTIONS, Ctx, Cycle, FinalFailure, NotApplicableNow, Task)
+    EVERY_DAY, MAX_INTERRUPTIONS, Ctx, Cycle, FinalFailure, NotApplicableNow, Task, set_zone)
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -294,6 +294,7 @@ class Engine:
 
     def __init__(self, cycle: Cycle, store: Any, *, spacing_s: float = START_SPACING_S) -> None:
         self.cycle, self.store, self.spacing_s = cycle, store, spacing_s
+        set_zone(cycle.code, cycle.tz)        # log and alert lines of this code
         self.handles: dict = {}               # (cycle_date, key) -> asyncio task started here
         self._lock = asyncio.Lock()
         self._healed = False
