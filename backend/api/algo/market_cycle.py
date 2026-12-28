@@ -376,20 +376,22 @@ class Engine:
             await self._grant_changed(rows, now, changed)
         started: list = []
         self._started_in_pass = 0
-        for d in dates:
-            for task in order:
-                row = rows.get((d, task.key))
-                if row is None or row.status in HARD_TERMINAL + ("running",):
-                    continue
-                try:
-                    ctx = Ctx(d, now, boot=boot or task.key in changed,
-                              resumed=row.resume_at is not None)
-                    if await self._consider(task, row, rows, ctx):
-                        started.append(task.key)
-                except asyncio.CancelledError:
-                    raise
-                except Exception as e:
-                    logger.error("[MARKET-CYCLE] reconcile of %s failed: %s", task.key, e)
+        # oldest date first, but a deferred stage never takes a slot from another task
+        pairs = sorted(((d, t) for d in dates for t in order),
+                       key=lambda p: self.cycle.stages[p[1].stage].defer)
+        for d, task in pairs:
+            row = rows.get((d, task.key))
+            if row is None or row.status in HARD_TERMINAL + ("running",):
+                continue
+            try:
+                ctx = Ctx(d, now, boot=boot or task.key in changed,
+                          resumed=row.resume_at is not None)
+                if await self._consider(task, row, rows, ctx):
+                    started.append(task.key)
+            except asyncio.CancelledError:
+                raise
+            except Exception as e:
+                logger.error("[MARKET-CYCLE] reconcile of %s failed: %s", task.key, e)
         await self._alerts(dates, now)
         return started
 

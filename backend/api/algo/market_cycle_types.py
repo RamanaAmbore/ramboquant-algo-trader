@@ -149,6 +149,7 @@ class Stage:
     at: Resolver
     until: Resolver
     cycle: "Cycle | None" = None
+    defer: bool = False      # housekeeping: considered after every other task of a pass
 
     def task(self, key: str, *, days: str, catchup: Catchup, uses: tuple, needs: tuple = (),
              after: tuple = (), **overrides: Any):
@@ -206,12 +207,12 @@ class Cycle:
         """Settings key of a done marker: qualified by the cycle code, unless declared."""
         return self.markers.get(name, f"task_markers.{self.code.lower()}.{name}")
 
-    def stage(self, key: str, *, at: Resolver, until: Resolver) -> Stage:
+    def stage(self, key: str, *, at: Resolver, until: Resolver, defer: bool = False) -> Stage:
         if key in self.stages:
             raise ValueError(f"stage {key!r} already declared")
         if not callable(at) or not callable(until):
             raise TypeError(f"stage {key!r}: at and until are callables")
-        s = self.stages[key] = Stage(key, at, until, self)
+        s = self.stages[key] = Stage(key, at, until, self, defer)
         return s
 
     def register(self, task: Task) -> Task:

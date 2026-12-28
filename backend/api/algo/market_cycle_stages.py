@@ -56,6 +56,6 @@ mcx_close = CYCLE.stage("2330-mcx-close", at=_close_of("MCX"), until=_NEXT_RESET
 # 02:00 after the cycle date; the window runs to the end of that day, so a restart at any
 # daytime hour still runs what the night missed
 maint = CYCLE.stage("0200-all-maint", at=next_day(CYCLE.at(lambda: _mt.POST_MIDNIGHT_GUARD)),
-                    until=CYCLE.end_of_day(1))
+                    until=CYCLE.end_of_day(1), defer=True)
 
 TASK_MODULES = ("market_cycle_start", "market_cycle_close", "market_cycle_maint")

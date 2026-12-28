@@ -252,7 +252,6 @@ async def _hedge_proxy_regression_once() -> None:
         except Exception as exc:
             logger.warning(f"hedge-proxy regression: no broker available: {exc}")
             raise
-            return
 
         cutoff = datetime.now(timezone.utc) - timedelta(days=max_age)
         try:
@@ -263,7 +262,6 @@ async def _hedge_proxy_regression_once() -> None:
         except Exception as exc:
             logger.error(f"hedge-proxy regression: load failed: {exc}")
             raise
-            return
 
         ran = 0
         skipped = 0

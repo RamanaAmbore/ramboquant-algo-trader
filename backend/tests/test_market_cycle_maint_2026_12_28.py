@@ -3,6 +3,7 @@ The bodies are replaced by recorders; a restart is a new engine over the same ru
 `DAY` (Monday 28 Dec) is the cycle date, so its maintenance is due from 02:00 on the 29th."""
 import asyncio
 import copy
+from dataclasses import replace
 from collections import Counter
 from contextlib import asynccontextmanager
 from datetime import datetime, timedelta
@@ -244,3 +245,28 @@ async def test_the_statement_of_a_month_end_night_is_for_the_month_that_ended():
             patch("backend.shared.helpers.settings.get_bool", lambda *a, **k: True):
         await tick(eng, now, boot=True)
     assert sent == [(7, 2026, 12)] and row(eng, "monthly_statement", day).status == "done"
+
+
+@pytest.mark.parametrize("hour,minute", [(5, 36), (8, 50)])
+async def test_after_a_missed_night_todays_tasks_start_before_the_catch_up(hour, minute):
+    """Full registry, the real cap of 3: the night's catch-up never delays the morning."""
+    started = []
+
+    def body(key):
+        async def run(ctx):
+            started.append(key)
+        return run
+
+    full = mc.engine().cycle
+    cycle = copy.copy(full)
+    cycle.tasks = {k: replace(t, run=body(k), done=None, gate=None, covered=None, prod_only=False)
+                   for k, t in full.tasks.items()}
+    eng = make_engine(cycle, clock=Clock())
+    with patch.object(cal, "refresh_schedule", AsyncMock()), \
+            patch.object(cal, "market_day", AsyncMock(return_value="open")):
+        await tick(eng, at(NEXT, hour, minute), boot=True, passes=30)
+    morning = ["calendar_refresh", "content_market", "content_news", "market_status_report",
+               "price_fill"]
+    first_maint = min(started.index(k) for k in TASKS if k in started)
+    assert max(started.index(k) for k in morning) < first_maint, started
+    assert set(TASKS) - {"perf_snapshot"} <= set(started)

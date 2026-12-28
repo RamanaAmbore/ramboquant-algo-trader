@@ -705,11 +705,10 @@ async def _perform_news_daily_refresh_once() -> bool:
 
 # ---------------------------------------------------------------------------
 # A5 — 2-year rolling retention purge (2026-12). Runs once per IST calendar
-# year, unconditionally from the market cycle `0530-all-start` content tasks (background.py)
+# year, from the market cycle task `news_retention_purge` (stage `0200-all-maint`)
 # — cheap (one settings-table row read) once the marker is current for the
-# year, so it doesn't need to be gated behind the cycle's own
-# retry-until-08:00 give-up logic; a purge failure here logs and moves on,
-# never blocking the market/news retries.
+# year. A purge failure logs and leaves the marker unset; the task's done probe
+# is that marker, so the cycle retries.
 # ---------------------------------------------------------------------------
 
 _NEWS_RETENTION_MARKER_KEY = "news.last_retention_purge_year"
@@ -774,10 +773,9 @@ def _retention_cutoff(now_ist: datetime) -> datetime:
 
 async def _perform_news_retention_purge_once() -> None:
     """Idempotent, once-per-IST-calendar-year purge of news_headlines rows
-    older than the 2-year retention window. Safe to call on every pass of
-    the market cycle `0530-all-start` content tasks — a no-op once this year's marker is
-    current. Never raises; a failure is logged and the marker is left
-    unset so the next pass retries."""
+    older than the 2-year retention window. Safe to call every day (task
+    `news_retention_purge`): a no-op once this year's marker is current. Never
+    raises; a failure is logged and the marker is left unset so the cycle retries."""
     if not await _news_retention_purge_needed():
         return
 
