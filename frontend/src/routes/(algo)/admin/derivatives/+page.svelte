@@ -98,7 +98,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { planToBandRows, planNotices } from '$lib/data/expiryClosePlan.js';
+  import { planToBandRows, planNotices, planEmptyText } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
@@ -842,20 +842,34 @@
   const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'OUT OF THE MONEY' };
 
   // Band sort order — shared by both equity + commodity sort comparators.
-  // Expiry-close plan (issue 126): the BACKEND decides netting, moneyness and
-  // which legs need a close (GET /api/expiry/close-plan). The browser only
-  // joins each plan leg to its live candidate row (LTP / P&L / real account)
-  // and presents it; no netting or ITM classification happens here.
+  // Expiry-close PREVIEW (issues 126, 146): the BACKEND decides netting,
+  // moneyness and which legs would close if the selected expiry were today.
+  // The browser only joins each leg to its live candidate row and presents it.
   /** @type {any} */
   let _closePlan = $state(null);
+  let _closePlanError = $state('');
+  let _closePlanKey = '';
   async function loadClosePlan() {
+    const sel = { underlying: selectedUnderlying.toUpperCase(),
+      expiry: selectedExpiries.join(','), accounts: selectedAccounts.join(',') };
+    const key = Object.values(sel).join('|');
+    if (key !== _closePlanKey) { _closePlanKey = key; _closePlan = null; _closePlanError = ''; }
+    if (!sel.underlying) return;
     try {
-      const r = await fetchExpiryClosePlan('ALL');
-      if (r && Array.isArray(r.exchanges)) _closePlan = r;
-    } catch (_) { /* plan endpoint unavailable: keep the last plan (or none) */ }
+      const r = await fetchExpiryClosePlan('ALL', sel);
+      if (key !== _closePlanKey) return;
+      if (!Array.isArray(r?.exchanges)) throw new Error('unexpected response');
+      _closePlan = r; _closePlanError = '';
+    } catch (e) {
+      if (key === _closePlanKey) _closePlanError = e?.message || 'request failed';
+    }
   }
+  $effect(() => {
+    void selectedUnderlying; void selectedExpiries.join(); void selectedAccounts.join();
+    untrack(loadClosePlan);
+  });
   const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions));
-  const expiryPlanNotices = $derived(planNotices(_closePlan));
+  const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
   // expiryCloseTotal counts only the 'close' band rows — those
   // are the ones that need operator action before expiry.
   const expiryCloseTotal = $derived(
@@ -5449,7 +5463,6 @@
     // critical data — throttle to 30 s on hidden so the operator
     // returns to current P&L without waiting for a cold-start cycle.
     teardown    = marketAwareInterval(loadStrategy, 5000);
-    loadClosePlan();
     planTeardown = marketAwareInterval(loadClosePlan, 30000, 60_000);
     // Fix 7: timed positions poll removed — book poller (5 s) keeps
     // positionsStore fresh. Event-driven loadPositions({ fresh: true })
@@ -6803,6 +6816,9 @@
                   hint={instrumentsReady ? 'Pick an underlying to surface candidates.' : 'Instruments cache is warming up.'}
                   icon="search"
                 />
+              {:else if legsTab === 'expiry'}
+                <EmptyState message={planEmptyText({ plan: _closePlan, error: _closePlanError,
+                  underlying: selectedUnderlying, expiries: selectedExpiries })} />
               {:else if loading || positionsStore.meta.fetchFailed}
                 <EmptyState message={loading ? 'Loading candidates…' : 'Data delayed — retrying…'} />
               {:else}

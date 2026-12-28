@@ -1760,6 +1760,8 @@ export const releaseHeldOrder = (orderId) =>
 export const cancelHeldOrder = (orderId) =>
   _post(`/orders/held/${Number(orderId)}/cancel`, {}, { auth: true });
 
-/** GET /api/expiry/close-plan?exchange=ALL|MCX|NFO — backend expiry close plan (issue 126). */
-export const fetchExpiryClosePlan = (exchange = 'ALL') =>
-  _get(`/expiry/close-plan?exchange=${encodeURIComponent(exchange)}`, { auth: true });
+/** GET /api/expiry/close-plan — backend close plan (issue 126). With `underlying`
+ *  it is the preview of that selection as if its expiry were today (issue 146). */
+export const fetchExpiryClosePlan = (exchange = 'ALL', selection = {}) =>
+  _get(`/expiry/close-plan?${new URLSearchParams(
+    Object.entries({ exchange, ...selection }).filter(([, v]) => v))}`, { auth: true });
