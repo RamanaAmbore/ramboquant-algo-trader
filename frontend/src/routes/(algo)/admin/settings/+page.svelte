@@ -1,4 +1,5 @@
 <script>
+  import { settingsChanged } from '$lib/data/bookChanged';
   // Admin Settings — DB-backed tunables grouped by category. Pairs with
   // backend/api/routes/settings.py and backend/shared/helpers/settings.py.
   // Seed list is the authoritative catalog of editable knobs; this page
@@ -19,6 +20,8 @@
            fetchGlobalSwitches, updateGlobalSwitches } from '$lib/api';
   import { loadHedgeProxies as _invalidateHedgeProxyCache } from '$lib/data/hedgeProxies';
   import Select   from '$lib/Select.svelte';
+  import CountryPicker from '$lib/CountryPicker.svelte';
+  import { DEFAULT_COUNTRY, dropScopedEdits, hasNoDefault } from '$lib/data/settingsCountry.js';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import {
@@ -58,7 +61,7 @@
 
   /** @type {Array<{id:number, category:string, key:string, value_type:string,
    *                value:string, default_value:string, description:string,
-   *                schema:any, units:string|null, updated_at:string}>} */
+   *                schema:any, units:string|null, updated_at:string, scope?:string}>} */
   let settings    = $state([]);
   let loading     = $state(true);
   let error       = $state('');
@@ -75,9 +78,33 @@
     connections: 'misc', genai: 'misc', auth: 'misc',
   });
 
+  // A save elsewhere refreshes the rows; unsaved edits live in `dirty` and stay.
+  let _seenChange = 0;
+  $effect(() => {
+    const ev = $settingsChanged;
+    if (!ev || ev.n === _seenChange) return;
+    _seenChange = ev.n;
+    refreshRows().catch(() => {});
+  });
+
+  let country = $state(DEFAULT_COUNTRY);
+  /** A reply for a country no longer selected is dropped. */
+  async function refreshRows() {
+    const code = country;
+    const rows = await fetchSettings(code);
+    if (code === country) settings = rows;
+  }
+  function changeCountry(/** @type {string} */ code) {
+    dirty = dropScopedEdits(dirty, settings);
+    country = code;
+    scheduleForm = null; scheduleRows = []; scheduleReady = false;
+    refreshRows().catch(() => { settings = []; toast.error('Load failed'); });
+    loadSchedule();
+  }
+
   async function load() {
     loading = true; error = '';
-    try { settings = await fetchSettings(); }
+    try { await refreshRows(); }
     catch (e) { error = e.message; }
     finally   { loading = false; }
     loadProxies();
@@ -93,19 +120,6 @@
   // concept. Setting paper_trading_mode=True server-side also clears
   // execution.shadow_mode (mirrors the navbar execution-mode combobox's
   // own paper-target semantics), so this panel can't desync the two.
-  // `template_exit_hold_enabled` was removed from this type/panel 2026-11
-  // (Track 3, T3.4, Bracket/Template/GTT removal) — the backend route/
-  // schema field itself is untouched (backend out of scope for this
-  // frontend-only sub-sprint; see order_hold_gate.py's own comment on
-  // `TEMPLATE_EXIT_RELEASED_KEY` — "functionally inert... removing the
-  // admin-settings toggle itself is frontend/admin cleanup"). The
-  // response may still carry the key; this panel no longer reads or
-  // renders it.
-  // `expiry_close_lead_minutes_mcx`/`expiry_close_lead_minutes_nfo` removed
-  // from this type/panel 2026-11-24 (audit finding #17) — their one
-  // backend reader, order_hold_gate.py:cutoff_for()/before_cutoff(), had
-  // zero live callers and was removed in the same commit. These two
-  // fields moved a value nothing downstream ever read.
   /** paper_trading_mode is dev-only as of Sprint 6 of the execution-mode
    *  rework (D1/OD-4b): prod no longer reads it at all and refuses a
    *  PATCH to it with 400. Prod's own kill switch is halt_live_trading,
@@ -277,8 +291,10 @@
 
   async function save(/** @type {any} */ s) {
     error = '';
+    const code = country;
     try {
-      const updated = await updateSetting(s.key, dirty[s.key]);
+      const updated = await updateSetting(s.key, dirty[s.key], code);
+      if (s.scope === 'country' && code !== country) return;
       // Replace the row in-place so the UI reflects canonical server value.
       settings = settings.map(r => r.key === s.key ? updated : r);
       delete dirty[s.key];
@@ -289,8 +305,10 @@
 
   async function reset(/** @type {any} */ s) {
     error = '';
+    const code = country;
     try {
-      const updated = await resetSetting(s.key);
+      const updated = await resetSetting(s.key, code);
+      if (s.scope === 'country' && code !== country) return;
       settings = settings.map(r => r.key === s.key ? updated : r);
       delete dirty[s.key];
       dirty = { ...dirty };
@@ -321,7 +339,11 @@
 
   async function loadSchedule() {
     scheduleErr = ''; scheduleLoading = true;
-    try { scheduleRows = await fetchExchangeSchedule(); scheduleReady = true; }
+    const code = country;
+    try {
+      const rows = await fetchExchangeSchedule(code);
+      if (code === country) { scheduleRows = rows; scheduleReady = true; }
+    }
     catch (e) { scheduleErr = e?.message || 'fetch failed'; }
     finally { scheduleLoading = false; }
   }
@@ -431,7 +453,7 @@
     return s.key in dirty && dirty[s.key] !== s.value;
   }
   function isModified(/** @type {any} */ s) {
-    return s.value !== s.default_value;
+    return !hasNoDefault(s, country) && s.value !== s.default_value;
   }
 
   // Canonical $effect-gated auth. manage_settings is designated-only by
@@ -615,7 +637,8 @@
 {:else if !settings.length}
   <div class="text-[length:var(--fs-md)] text-[var(--c-muted)]">No settings seeded yet.</div>
 {:else}
-  <div class="mb-3 flex items-center gap-2 content-fade-in">
+  <div class="mb-3 flex items-center gap-2 flex-wrap content-fade-in">
+    <CountryPicker value={country} onchange={changeCountry} testid="settings-country" />
     <input type="text"
            class="field-input flex-1 max-w-md"
            placeholder="Filter by key or description…"
@@ -648,6 +671,7 @@
 
               <div class="flex items-baseline gap-2 flex-wrap">
                 <span class="font-mono text-[var(--c-sky)] break-all">{s.key}</span>
+                {#if s.scope === 'country'}<span class="px-1 rounded text-[var(--c-muted)] border border-current text-[length:var(--fs-xs)] shrink-0" data-testid="country-chip">{country}{s.value === '' && hasNoDefault(s, country) ? ': not set' : ''}</span>{/if}
                 {#if isModified(s)}
                   <span class="px-1 rounded bg-[var(--c-action-14)] text-[var(--c-action)] border border-[var(--algo-amber-border-soft)] text-[length:var(--fs-xs)] shrink-0">mod</span>
                 {/if}
@@ -825,6 +849,7 @@
     <div class="flex items-center gap-2 mb-2">
       <h3 class="section-heading flex-1 mb-0 pb-0 border-0">Exchange Schedule</h3>
       {#if scheduleLoading}<span class="text-[length:var(--fs-xs)] opacity-60 ml-1">loading…</span>{/if}
+      <CountryPicker value={country} onchange={changeCountry} testid="schedule-country" />
     </div>
     {#if scheduleErr}
       <div class="mb-2 text-[length:var(--fs-md)] text-[var(--algo-red-text-bright)]">{scheduleErr}</div>
@@ -835,7 +860,7 @@
       <span class="text-[length:var(--fs-sm)] font-bold opacity-80 uppercase tracking-widest">Default Schedules</span>
       {#if hasCap('manage_exchange_schedule', _caps, _role)}
         <button class="btn-primary text-[length:var(--fs-xs)] py-0.5 px-2 ml-auto"
-                disabled={!scheduleReady}
+                disabled={!scheduleReady || country !== DEFAULT_COUNTRY}
                 onclick={() => openScheduleForm(null)}>+ Add Session</button>
       {/if}
     </div>
@@ -892,7 +917,7 @@
       <span class="text-[length:var(--fs-sm)] font-bold opacity-80 uppercase tracking-widest">Date Overrides</span>
       {#if hasCap('manage_exchange_schedule', _caps, _role)}
         <button class="btn-primary text-[length:var(--fs-xs)] py-0.5 px-2 ml-auto"
-                disabled={!scheduleReady}
+                disabled={!scheduleReady || country !== DEFAULT_COUNTRY}
                 onclick={() => openScheduleForm(null, true)}>+ Add Override</button>
       {/if}
     </div>

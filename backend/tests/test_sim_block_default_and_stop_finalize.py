@@ -476,7 +476,7 @@ async def test_finalize_iteration_reverts_settings_finalizes_orders_and_records_
     row.attempts = 0
     row.detail = ""
 
-    from backend.shared.helpers.settings import _CACHE
+    from backend.shared.helpers.settings import _OVERRIDES
 
     with (
         patch("backend.api.database.async_session", _patch_db_session(row)),
@@ -484,7 +484,7 @@ async def test_finalize_iteration_reverts_settings_finalizes_orders_and_records_
         patch("backend.api.routes.orders._postback_broadcast_fanout", MagicMock()),
         patch("backend.shared.helpers.utils.mask_account", return_value="ZG####"),
         patch("backend.api.background.kick_performance") as mock_kick,
-        patch.dict(_CACHE, {"some.setting": "new_value"}, clear=False),
+        patch.dict(_OVERRIDES, {"some.setting": "new_value"}, clear=False),
     ):
         tick_log_before = len(d._tick_log)
         result = d._finalize_iteration("my_reason", "my note text")
@@ -494,7 +494,7 @@ async def test_finalize_iteration_reverts_settings_finalizes_orders_and_records_
 
         # 1. settings reverted — must be asserted INSIDE the patch.dict
         # scope, since exiting it restores _CACHE to its pre-test state.
-        assert _CACHE.get("some.setting") == "old_value"
+        assert "some.setting" not in _OVERRIDES
         assert d._setting_overrides == {}
         # 4. kick_performance attempted
         mock_kick.assert_called_once()
@@ -597,7 +597,7 @@ async def test_run_loop_crash_handler_runs_full_finalize(sim_driver_clean):
     row.attempts = 0
     row.detail = ""
 
-    from backend.shared.helpers.settings import _CACHE
+    from backend.shared.helpers.settings import _OVERRIDES
 
     with (
         patch.object(d, "_sd_check_global_cap", return_value=False),
@@ -610,7 +610,7 @@ async def test_run_loop_crash_handler_runs_full_finalize(sim_driver_clean):
         patch("backend.api.routes.orders._postback_broadcast_fanout", MagicMock()),
         patch("backend.shared.helpers.utils.mask_account", return_value="ZG####"),
         patch("backend.api.background.kick_performance") as mock_kick,
-        patch.dict(_CACHE, {"crash.setting": "new"}, clear=False),
+        patch.dict(_OVERRIDES, {"crash.setting": "new"}, clear=False),
     ):
         tick_log_before = len(d._tick_log)
         await d._run_loop()
@@ -620,7 +620,7 @@ async def test_run_loop_crash_handler_runs_full_finalize(sim_driver_clean):
 
         # Asserted INSIDE the patch.dict scope — exiting it restores
         # _CACHE to its pre-test state.
-        assert _CACHE.get("crash.setting") == "old", "settings must be reverted on crash"
+        assert "crash.setting" not in _OVERRIDES, "settings must be reverted on crash"
         mock_kick.assert_called_once()
 
     assert d.iteration_end_reason == "failed"
@@ -752,7 +752,7 @@ async def test_check_auto_complete_runs_full_finalize_exactly_once(sim_driver_cl
     row.attempts = 0
     row.detail = ""
 
-    from backend.shared.helpers.settings import _CACHE
+    from backend.shared.helpers.settings import _OVERRIDES
 
     with (
         patch.object(d._paper, "has_open_orders", return_value=False),
@@ -762,7 +762,7 @@ async def test_check_auto_complete_runs_full_finalize_exactly_once(sim_driver_cl
         patch("backend.shared.helpers.utils.mask_account", return_value="ZG####"),
         patch("backend.api.background.kick_performance") as mock_kick,
         patch.object(d, "_record_tick", wraps=d._record_tick) as mock_record_tick,
-        patch.dict(_CACHE, {"ac.setting": "new"}, clear=False),
+        patch.dict(_OVERRIDES, {"ac.setting": "new"}, clear=False),
     ):
         d._check_auto_complete()
         pending = list(d._paper._pending_updates)
@@ -771,7 +771,7 @@ async def test_check_auto_complete_runs_full_finalize_exactly_once(sim_driver_cl
 
         # Asserted INSIDE the patch.dict scope — exiting it restores
         # _CACHE to its pre-test state.
-        assert _CACHE.get("ac.setting") == "old"
+        assert "ac.setting" not in _OVERRIDES
         mock_kick.assert_called_once()
 
     assert d.active is False

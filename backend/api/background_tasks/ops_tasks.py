@@ -211,6 +211,9 @@ async def _task_visitor_log_daily() -> None:
     _due = await startup_due_day(timestamp_indian(), mcx_report_clock)
     await _run_once(send_telegram=_due is not None, target_date=_due)
 
+    from backend.shared.helpers.settings import seed_default
+    from backend.shared.helpers.settings_live import keys_of, wait_or_change
+    sent_day = None  # report day of the last scheduled run: never twice
     while True:
         # Daily at visitors.report_time_ist (default "auto" = MCX close + 5 min);
         # re-read each iteration so /admin/settings edits apply next cycle.
@@ -228,12 +231,22 @@ async def _task_visitor_log_daily() -> None:
         next_run = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
         if now >= next_run:
             next_run += timedelta(days=1)
+        if sent_day and next_run.date() - timedelta(days=int(next_run.hour == 0)) <= sent_day:
+            next_run += timedelta(days=1)
         sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            f"Background: visitor log task sleeping {sleep_s/3600:.1f}h "
-            f"until {hh:02d}:{mm:02d} IST"
-        )
-        await asyncio.sleep(sleep_s)
+        logger.info(f"Background: visitor log task sleeping {sleep_s/3600:.1f}h "
+                    f"until {hh:02d}:{mm:02d} IST")
+        if await wait_or_change(sleep_s, *keys_of("bg-visitor-log")):
+            # as at a start: a new time already past today runs now, once
+            now = timestamp_indian()
+            hh, mm = mcx_report_clock(
+                get_string("visitors.report_time_ist", seed_default("visitors.report_time_ist")), now.date())
+            if hh != 0 and sent_day != now.date() and now >= now.replace(hour=hh, minute=mm, second=0):  # 00:xx fires after the session, tonight
+                due = await startup_due_day(now, mcx_report_clock)
+                sent_day = now.date()
+                await _run_once(send_telegram=due is not None, target_date=due)
+            continue
+        sent_day = next_run.date() - timedelta(days=int(next_run.hour == 0))
         # 2026-10-31 — operator: "the visitor alert should happen once
         # in a week on weekend". The underlying report (markdown on
         # disk + visitor_log upsert) still runs every day — it is real,

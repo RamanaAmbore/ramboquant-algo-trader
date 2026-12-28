@@ -65,27 +65,12 @@ class TestCacheHitBehavior:
 
 
 class TestCacheInvalidation:
-    """Verify that cache invalidation triggers DB reload on next call."""
+    """A saved value is in the cache when `apply_saved` returns (#147)."""
 
-    def test_invalidate_cache_schedules_reload(self):
-        """Call invalidate_cache(); next get_*() should re-fetch from DB via new cache."""
-        settings._CACHE.clear()
-        settings._CACHE["test.key"] = "old_value"
-
-        # Mock reload_cache to change the cache value
-        async def mock_reload():
-            settings._CACHE["test.key"] = "new_value"
-
-        with patch.object(settings, "reload_cache", side_effect=mock_reload):
-            # Calling invalidate_cache() should schedule reload_cache()
-            settings.invalidate_cache()
-            # In tests without an active loop, the task creation fails silently
-            # but we can manually call reload_cache to verify the cache updates
-            import asyncio
-            try:
-                asyncio.run(settings.reload_cache())
-            except RuntimeError:
-                pass  # No event loop in this test context
+    async def test_apply_saved_is_visible_immediately(self):
+        with patch.dict(settings._CACHE, {"test.key": "old_value"}, clear=True):
+            await settings.apply_saved("test.key", "new_value")
+            assert settings.get_string("test.key") == "new_value"
 
     def test_cache_cleared_when_reload_cache_called(self):
         """reload_cache() async function clears and rebuilds _CACHE."""

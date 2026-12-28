@@ -208,6 +208,8 @@ from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
 from backend.api.background_tasks.market_cycle_task import start_tasks as _start_market_cycle_tasks  # noqa: E402
+from backend.shared.helpers.settings_live import ServiceRestart, alert_restart_failed, reload_forever as _settings_reload  # noqa: E402
+from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 
 async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
     """Supervisor wrapper for long-running background tasks.
@@ -222,12 +224,16 @@ async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
         asyncio.create_task(_supervised(_task_foo, name="foo"))
         asyncio.create_task(_supervised(lambda: _task_bar(state), name="bar"))
     """
+    restarted = False  # the current run was started by a settings change
     while True:
         try:
             await coro_fn()
         except asyncio.CancelledError:
             raise
+        except ServiceRestart:
+            restarted = True
         except Exception:
+            restarted = restarted and alert_restart_failed(name)
             logger.exception(
                 f"[BG-CRASH] {name} crashed — restarting in {restart_delay}s"
             )
@@ -286,6 +292,7 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
         *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
+        spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
         asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
         # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT

@@ -89,6 +89,10 @@ if (typeof window !== 'undefined' &&
   bookChanged.subscribe((n) => { /** @type {any} */ (window).__bookChangedCount = n; });
 }
 
+/** Last `settings_changed` frame: the key names saved on the server. */
+export const settingsChanged = writable(/** @type {null|{keys:string[], n:number}} */ (null));
+let _settingsSeq = 0;
+
 let _unsub = null;
 let _started = false;
 /** Coalesce bursts — multiple postbacks landing within 200ms
@@ -105,6 +109,11 @@ export function startBookChangedBus() {
   try {
     _unsub = createPerformanceSocket((msg) => {
       if (!msg) return;
+
+      if (msg.event === 'settings_changed') {
+        settingsChanged.set({ keys: msg.keys || [], n: ++_settingsSeq });
+        return;
+      }
 
       // fill_event — immediate positions re-fetch trigger. No debounce;
       // backend emits after the position row is already updated so the

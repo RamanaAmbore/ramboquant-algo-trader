@@ -636,17 +636,15 @@ class SimMovesMixin:
         Reverted on Stop / Clear via `_revert_settings()`. Does NOT
         touch the settings table — purely an in-memory override.
         """
-        from backend.shared.helpers.settings import _CACHE
+        from backend.shared.helpers.settings import set_override
         key   = move.get("key")
         value = move.get("value")
         if not isinstance(key, str) or value is None:
             return []
-        old = _CACHE.get(key)
         if not hasattr(self, "_setting_overrides"):
             self._setting_overrides = {}
-        if key not in self._setting_overrides:
-            self._setting_overrides[key] = old  # remember pre-sim value
-        _CACHE[key] = value
+        self._setting_overrides[key] = value
+        old = set_override(key, str(value))
         return [{
             "section": "settings",
             "account": None,
@@ -661,15 +659,12 @@ class SimMovesMixin:
         }]
 
     def _revert_settings(self) -> None:
-        """Restore any settings the sim mutated via `set_setting`. Called
+        """Drop any overrides the sim made via `set_setting`. Called
         from `stop()` so the operator's prod values aren't left changed
         after a sim run."""
         if not getattr(self, "_setting_overrides", None):
             return
-        from backend.shared.helpers.settings import _CACHE
-        for key, old in self._setting_overrides.items():
-            if old is None:
-                _CACHE.pop(key, None)
-            else:
-                _CACHE[key] = old
+        from backend.shared.helpers.settings import clear_override
+        for key in self._setting_overrides:
+            clear_override(key)
         self._setting_overrides = {}

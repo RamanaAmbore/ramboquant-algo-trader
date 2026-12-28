@@ -19,6 +19,7 @@ import time
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import get_int
+from backend.shared.helpers import settings_live
 from backend.shared.helpers.utils import mask_account
 
 logger = get_logger(__name__)
@@ -127,8 +128,10 @@ async def poll_once() -> dict:
 
 async def _task_trade_fill_poll() -> None:
     """Supervised infinite loop (registered via `start_tasks`)."""
+    seen = settings_live.started("bg-trade-fill-poll")
+    interval = _interval_seconds()
     while True:
-        await asyncio.sleep(_interval_seconds())
+        await settings_live.idle("bg-trade-fill-poll", interval, seen)
         try:
             await poll_once()
         except asyncio.CancelledError:

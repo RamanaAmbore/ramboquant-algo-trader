@@ -28,13 +28,29 @@ from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import (
     get_logger, FILE_LOG_LEVEL, ERROR_LOG_LEVEL, CONSOLE_LOG_LEVEL)
 import logging as _logging
+import weakref
+
+from backend.shared.helpers import settings_live
+from backend.shared.helpers.settings_country import base_key
 from backend.shared.helpers.utils import config as yaml_config
 
 logger = get_logger(__name__)
 
 # In-process cache: {key: value_str}. Populated by _reload_cache() which
-# reads every row from the settings table. Invalidated on PATCH.
+# reads every row from the settings table. Every change goes through
+# `reload_cache` / `apply_saved`, which run the effects (`settings_live`, #147).
 _CACHE: dict[str, str] = {}
+# in-memory simulator overrides, read before the cache; never persisted
+_OVERRIDES: dict[str, str] = {}
+_LOCKS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()
+
+
+def _cache_lock() -> asyncio.Lock:
+    """Orders cache writes, so a slow reload can never overwrite a newer save."""
+    loop = asyncio.get_running_loop()
+    if loop not in _LOCKS:
+        _LOCKS[loop] = asyncio.Lock()
+    return _LOCKS[loop]
 
 
 # ═════════════════════════════════════════════════════════════════════════
@@ -870,7 +886,7 @@ async def _prune_retired_keys(session: "Any", existing_by_key: dict, seed_keys: 
 
     retired_keys = [
         k for k in existing_by_key
-        if k not in seed_keys
+        if k not in seed_keys and base_key(k) not in seed_keys
         and not any(k.startswith(p) for p in _OWNED_OUTSIDE_SEEDS_PREFIXES)
     ]
     if retired_keys:
@@ -982,17 +998,43 @@ async def seed_settings() -> None:
 
 
 async def reload_cache() -> None:
-    """Rebuild the in-process value cache from the DB."""
+    """Bring the in-process cache in line with the DB and run the effects of what changed."""
     from sqlalchemy import select
     from backend.api.database import async_session
     from backend.api.models import Setting
 
-    async with async_session() as session:
-        rows = (await session.execute(select(Setting))).scalars().all()
-    _CACHE.clear()
-    for r in rows:
-        _CACHE[r.key] = r.value
-    logger.info(f"Settings: cache reloaded ({len(_CACHE)} keys)")
+    async with _cache_lock():
+        async with async_session() as session:
+            rows = (await session.execute(select(Setting))).scalars().all()
+        fresh = {r.key: r.value for r in rows}
+        changed = {k for k in set(_CACHE) | set(fresh) if _CACHE.get(k) != fresh.get(k)}
+        # in place: a reader in another thread must never see an empty cache
+        _CACHE.update(fresh)
+        for key in set(_CACHE) - set(fresh):
+            _CACHE.pop(key, None)
+    if changed:
+        logger.info(f"Settings: cache reloaded ({len(_CACHE)} keys, {len(changed)} changed)")
+        settings_live.notify(changed)
+
+
+async def apply_saved(key: str, value: str) -> None:
+    """Call after `key` was committed: cache it, then run its effects, before returning."""
+    async with _cache_lock():
+        changed = _CACHE.get(key) != value
+        _CACHE[key] = value
+    if changed:
+        settings_live.notify({key})
+
+
+def set_override(key: str, value: str) -> "str | None":
+    """Simulator-only value on top of the saved one; returns the value in effect before."""
+    old = _lookup_raw(key)
+    _OVERRIDES[key] = value
+    return old
+
+
+def clear_override(key: str) -> None:
+    _OVERRIDES.pop(key, None)
 
 
 async def upsert_setting(
@@ -1011,13 +1053,11 @@ async def upsert_setting(
     a caller-owned transaction — e.g. so a Setting change and an
     AuditLog row documenting who changed it commit atomically, with
     neither landing if the other fails. The caller is then responsible
-    for `await session.commit()` and any cache refresh.
+    for `await session.commit()` and then `await reload_cache()`.
 
     With no `session`, this opens + commits its own transaction and
-    updates the in-process cache directly before returning, so an
-    immediate `get_bool`/`get_string` call in the same request sees the
-    new value without waiting on the fire-and-forget `invalidate_cache()`
-    background task.
+    applies the value (`apply_saved`) before returning, so the same
+    request and every listener see it.
     """
     from sqlalchemy import select
     from backend.api.models import Setting
@@ -1042,7 +1082,7 @@ async def upsert_setting(
     async with async_session() as s:
         old = await _apply(s)
         await s.commit()
-    _CACHE[key] = value_str
+    await apply_saved(key, value_str)
     return old
 
 
@@ -1076,15 +1116,6 @@ async def set_int(key: str, value: int, *, category: "str | None" = None,
     return None if old is None else int(float(old))
 
 
-def invalidate_cache() -> None:
-    """Schedule a reload — called after PATCH."""
-    try:
-        loop = asyncio.get_running_loop()
-        loop.create_task(reload_cache())
-    except RuntimeError:
-        pass   # no loop (e.g. during unit tests) — next startup fixes it
-
-
 # ═════════════════════════════════════════════════════════════════════════
 #  Public read helpers — type-cast with YAML fallback
 # ═════════════════════════════════════════════════════════════════════════
@@ -1114,6 +1145,8 @@ def _lookup_raw(key: str) -> str | None:
     (The legacy flat alias tier, `alert_*` / `performance_*`, was removed:
     none of those YAML keys exist any more, #101.)
     """
+    if key in _OVERRIDES:
+        return _OVERRIDES[key]
     if key in _CACHE:
         return _CACHE[key]
     yaml_val = yaml_config.get(key)

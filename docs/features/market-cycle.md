@@ -3,7 +3,7 @@
 Status: design agreed with the operator 2026-12-27. Branch `feature/market-cycle`. Tracking issue: see "Issue trail".
 
 
-Words: cycle > stage > task. Stage names are fixed labels (`<usual time>-<market>-<event>`); the run time comes from the stage's `at` and the calendar, so a name is never parsed. Kinds, declaration and layout as built: [market-cycle-framework.md](market-cycle-framework.md) section L.
+Words: cycle > stage > task. Stage names are fixed labels (`<usual time>-<market>-<event>`); the run time comes from the stage's `at` and the calendar, so a name is never parsed. `catchup` values, declaration and layout as built: [market-cycle-framework.md](market-cycle-framework.md) section L.
 
 ## Standard terminology (use these words in code, logs, alerts, docs and issues)
 

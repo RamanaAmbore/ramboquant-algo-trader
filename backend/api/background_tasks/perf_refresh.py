@@ -1597,6 +1597,7 @@ async def _task_performance(state: dict) -> None:
     # re-read happens each iteration so a settings change lands on the
     # next tick instead of after a service restart.
     from backend.shared.helpers.settings import get_int
+    from backend.shared.helpers.settings_live import keys_of, sleep_interval
     def _interval():
         return get_int("performance.refresh_interval",
                        config.get("performance_refresh_interval", 5))
@@ -1622,18 +1623,12 @@ async def _task_performance(state: dict) -> None:
     while True:
         # Re-read each iteration so a /admin/settings tweak lands on the
         # next cycle instead of after a service restart.
+        # A sim kick or a saved interval (#147) ends or re-times the wait.
+        await sleep_interval(lambda: _interval() * 60, *keys_of("bg-performance"),
+                             kick=_PERF_KICK_EVENT)
+        _PERF_KICK_EVENT.clear()
         interval     = _interval()
         open_offset  = _open_offset()
-        # asyncio.wait_for instead of plain sleep so the sim driver can
-        # signal an immediate kick via kick_performance() when it
-        # auto-stops. Without this, an auto-stopped sim left up to 5 min
-        # where the live engine wasn't running (still waiting for the
-        # next 5-min cycle) AND the sim engine was already inactive.
-        try:
-            await asyncio.wait_for(_PERF_KICK_EVENT.wait(), timeout=interval * 60)
-        except asyncio.TimeoutError:
-            pass
-        _PERF_KICK_EVENT.clear()
 
         # Dev-idle gate — on non-main branches, when execution.dev_active
         # is False AND no sim/replay driver is running, skip the broker

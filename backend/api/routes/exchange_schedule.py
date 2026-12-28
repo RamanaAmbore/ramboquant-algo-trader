@@ -36,6 +36,9 @@ from backend.api.routes.exchange_schedule_guards import (
 )
 from backend.shared.helpers.ramboq_logger import get_logger
 
+from backend.api.routes.settings_country_view import country_code
+from backend.shared.helpers.settings_country import DEFAULT_COUNTRY
+
 logger = get_logger(__name__)
 
 
@@ -111,6 +114,17 @@ async def _invalidate_clock_cache() -> None:
     await exchange_clock.refresh()
 
 
+def _has_schedules(country: str | None) -> bool:
+    """Every row's gate is an Indian one: the table has no country column, so another
+    country has no rows until gates are mapped to countries."""
+    return country_code(country) == DEFAULT_COUNTRY
+
+
+def _require_schedules(country: str | None) -> None:
+    if not _has_schedules(country):
+        raise HTTPException(status_code=400, detail=f"No exchange schedule for {country!r}")
+
+
 # ---------------------------------------------------------------------------
 # Controller
 # ---------------------------------------------------------------------------
@@ -123,7 +137,9 @@ class ExchangeScheduleController(Controller):
         guards=[cap_guard("view_exchange_schedule")],
         summary="List all exchange schedule rows",
     )
-    async def list_schedules(self) -> list[ExchangeScheduleDTO]:
+    async def list_schedules(self, country: str | None = None) -> list[ExchangeScheduleDTO]:
+        if not _has_schedules(country):
+            return []
         async with async_session() as session:
             result = await session.execute(
                 select(ExchangeSchedule).order_by(
@@ -153,7 +169,9 @@ class ExchangeScheduleController(Controller):
         summary="Create a new exchange schedule row",
         status_code=201,
     )
-    async def create_schedule(self, data: ExchangeScheduleWrite) -> ExchangeScheduleDTO:
+    async def create_schedule(self, data: ExchangeScheduleWrite,
+                              country: str | None = None) -> ExchangeScheduleDTO:
+        _require_schedules(country)
         check_edit_vs_clock(None, data, timestamp_indian())
         row = ExchangeSchedule(
             gate=data.gate.upper(),
@@ -186,8 +204,9 @@ class ExchangeScheduleController(Controller):
         summary="Full-replace an exchange schedule row",
     )
     async def update_schedule(
-        self, schedule_id: int, data: ExchangeScheduleWrite
+        self, schedule_id: int, data: ExchangeScheduleWrite, country: str | None = None
     ) -> ExchangeScheduleDTO:
+        _require_schedules(country)
         async with async_session() as session:
             row = await session.get(ExchangeSchedule, schedule_id)
             if row is None:
@@ -244,7 +263,8 @@ class ExchangeScheduleController(Controller):
         summary="Delete an exchange schedule row",
         status_code=204,
     )
-    async def delete_schedule(self, schedule_id: int) -> None:
+    async def delete_schedule(self, schedule_id: int, country: str | None = None) -> None:
+        _require_schedules(country)
         async with async_session() as session:
             row = await session.get(ExchangeSchedule, schedule_id)
             if row is None:

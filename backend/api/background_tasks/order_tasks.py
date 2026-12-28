@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timedelta, timezone
 from backend.api.database import async_session
 from backend.shared.helpers.settings import get_int
+from backend.shared.helpers import settings_live
 from backend.api.background_tasks._common import logger
 
 
@@ -59,10 +60,11 @@ async def _task_open_order_watchdog() -> None:
     from backend.api.routes.orders_helpers import _broker_order_snapshot
     from sqlalchemy import select as _sel
 
+    seen = settings_live.started("bg-open-order-watchdog")
     _slow_default_s = get_int("polling.slow_ms", 60000) // 1000
     interval = max(60, get_int("orders.open_order_watchdog_seconds", _slow_default_s))
     while True:
-        await asyncio.sleep(interval)
+        await settings_live.idle("bg-open-order-watchdog", interval, seen)
         try:
             cutoff = datetime.now(timezone.utc) - timedelta(minutes=5)
             async with async_session() as sess:
@@ -645,14 +647,10 @@ async def _task_agent_close_auto_release() -> None:
     own docstring for the full HALT rationale.
     """
     import asyncio as _asyncio
-    from backend.shared.helpers.settings import get_int
-
+    seen = settings_live.started("bg-agent-close-auto-release")
+    interval = max(30, get_int("hold.agent_close_auto_release_poll_seconds", 30))
     while True:
-        try:
-            interval = max(30, get_int("hold.agent_close_auto_release_poll_seconds", 30))
-        except Exception:
-            interval = 30
-        await _asyncio.sleep(interval)
+        await settings_live.idle("bg-agent-close-auto-release", interval, seen)
         try:
             await _agent_close_auto_release_sweep_once()
         except Exception as exc:

@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import importlib
 import time
+import weakref
 from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
@@ -21,6 +22,8 @@ from backend.api.algo.market_cycle_types import (
     CLOSED, EVERY_DAY, MAX_INTERRUPTIONS, OPEN, UNKNOWN, Ctx, Cycle, FinalFailure,
     NotApplicableNow, Task, set_zone)
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.settings_country import storage_key
+from backend.shared.helpers.settings_live import keys_of, subscribe, wait_or_change
 
 logger = get_logger(__name__)
 
@@ -84,8 +87,8 @@ def late_cap(cycle: Cycle, task: Task, row: Any) -> datetime:
 
 
 def _may_start_late(cycle: Cycle, task: Task, row: Any, now: datetime) -> bool:
-    """A late kind only: a first start, or an attempt granted back by a restart."""
-    return (task.kind.late and (row.resume_at is not None or row.attempts == 0)
+    """A late `catchup` only: a first start, or an attempt granted back by a restart."""
+    return (task.catchup.late and (row.resume_at is not None or row.attempts == 0)
             and now < late_cap(cycle, task, row))
 
 
@@ -114,7 +117,7 @@ def _past_window(cycle: Cycle, task: Task, row: Any, now: datetime) -> Verdict:
         return Verdict("keep")
     if row.cycle_date < now.date() and row.last_started_at is None:
         return _to("not_applicable", detail="an earlier date, window closed, never started")
-    if task.kind.late and now >= late_cap(cycle, task, row):
+    if task.catchup.late and now >= late_cap(cycle, task, row):
         # its body writes by calendar date: record it quietly, no alert
         return _to("not_applicable", detail="past the end of the cycle date")
     if row.wait_reason == "gate":
@@ -125,14 +128,14 @@ def _past_window(cycle: Cycle, task: Task, row: Any, now: datetime) -> Verdict:
 
 
 def boot_grant(cycle: Cycle, task: Task, row: Any, now: datetime) -> "dict | None":
-    """A `boot` kind: an unfinished row (failed included) gets one new attempt."""
-    if (not task.kind.boot or row.last_started_at is None
+    """A `boot` catchup: an unfinished row (failed included) gets one new attempt."""
+    if (not task.catchup.boot or row.last_started_at is None
             or now >= late_cap(cycle, task, row)
             or (row.interruptions or 0) >= MAX_INTERRUPTIONS
             or row.status not in ("waiting", "failed", "not_applicable")):
         return None
     return {"status": "waiting", "wait_reason": "retry", "resume_at": now, "next_attempt_at": now,
-            "attempts": min(row.attempts, task.kind.max_attempts - 1), "updated_at": now}
+            "attempts": min(row.attempts, task.catchup.max_attempts - 1), "updated_at": now}
 
 
 def _parents(task: Task, rows: dict, row: Any) -> Optional[Verdict]:
@@ -174,7 +177,7 @@ async def _runnable(task: Task, ctx: Ctx, row: Any) -> Verdict:
         return Verdict("keep") if held else _wait("retry")
     if task.gate is not None and not await asyncio.wait_for(task.gate(ctx), PROBE_TIMEOUT_S):
         return _wait("gate")
-    if row.attempts >= task.kind.max_attempts:
+    if row.attempts >= task.catchup.max_attempts:
         return _to("failed", detail=row.last_error or "attempts used")
     return Verdict(RUN)
 
@@ -220,12 +223,12 @@ async def evaluate(cycle: Cycle, task: Task, row: Any, rows: dict, ctx: Ctx) -> 
 def failure_values(cycle: Cycle, task: Task, row: Any, now, error: str, *,
                    retry_allowed: bool = True) -> dict:
     """`waiting(retry)` while attempts and the window allow it, else `failed`."""
-    nxt = now + timedelta(seconds=task.kind.interval_s)
+    nxt = now + timedelta(seconds=task.catchup.interval_s)
     try:
         end = window_of(cycle, task, row)
     except LookupError:
         end = None
-    again = (retry_allowed and row.attempts < task.kind.max_attempts
+    again = (retry_allowed and row.attempts < task.catchup.max_attempts
              and (end is None or nxt < end))
     return {"status": "waiting" if again else "failed",
             "wait_reason": "retry" if again else None, "last_error": error, "detail": None,
@@ -233,11 +236,11 @@ def failure_values(cycle: Cycle, task: Task, row: Any, now, error: str, *,
 
 
 def interrupted_values(cycle: Cycle, task: Task, row: Any, now, error: str) -> dict:
-    """Cut by a shutdown / restart. A retrying kind waits, due now, with the attempt
+    """Cut by a shutdown / restart. A retrying task waits, due now, with the attempt
     given back; after MAX_INTERRUPTIONS it fails."""
     count = (row.interruptions or 0) + 1
-    if task.kind.on_interrupt != "retry" or count >= MAX_INTERRUPTIONS:
-        if task.kind.on_interrupt == "retry":
+    if task.catchup.on_interrupt != "retry" or count >= MAX_INTERRUPTIONS:
+        if task.catchup.on_interrupt == "retry":
             error = f"{error} ({count} interruptions)"
         return {**failure_values(cycle, task, row, now, error, retry_allowed=False),
                 "interruptions": count}
@@ -270,13 +273,13 @@ async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> N
 
     result, error, final = None, None, False
     try:
-        result = await asyncio.wait_for(task.run(ctx), task.kind.timeout_s)
+        result = await asyncio.wait_for(task.run(ctx), task.catchup.timeout_s)
     except asyncio.CancelledError:
         values = interrupted_values(cycle, task, row, end_time(), "interrupted by shutdown")
         await _write_final(store, row, {**values, **timing()})
         raise
     except asyncio.TimeoutError:
-        error = f"timeout after {task.kind.timeout_s}s"
+        error = f"timeout after {task.catchup.timeout_s}s"
     except FinalFailure as e:
         error, final = str(e), True
     except Exception as e:
@@ -285,7 +288,7 @@ async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> N
     if error is None and isinstance(result, NotApplicableNow):
         values = {"status": "not_applicable", "wait_reason": None, "detail": result.reason,
                   "attempts": row.attempts - 1, "last_finished_at": now, "updated_at": now,
-                  "next_attempt_at": now + timedelta(seconds=task.kind.interval_s)}
+                  "next_attempt_at": now + timedelta(seconds=task.catchup.interval_s)}
     elif error is None and (task.done is None or await probe_done(task, row) is True):
         values = {"status": "done", "wait_reason": None, "detail": None, "last_error": None,
                   "last_finished_at": now, "last_success_at": now, "updated_at": now,
@@ -298,6 +301,18 @@ async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> N
 
 
 # -- the engine ------------------------------------------------------------------
+_LIVE_ENGINES: "weakref.WeakSet" = weakref.WeakSet()
+
+
+def _settings_changed(keys: set) -> None:
+    """Saved here or picked up by the periodic reload (`settings_live.notify`)."""
+    for eng in list(_LIVE_ENGINES):
+        eng.note_changed(keys)
+
+
+subscribe(("",), _settings_changed)
+
+
 class Engine:
     """One registry over one store: the only owner of the tasks it declares."""
 
@@ -309,29 +324,39 @@ class Engine:
         self._healed = False
         self._boot_pending = False
         self._granted: set = set()            # one restart grant per row per process
+        self._changed: set = set()            # tasks to treat as after a restart (settings)
+        _LIVE_ENGINES.add(self)
         self.last_pass_at: "datetime | None" = None
         self._started_in_pass = 0
 
     def _live(self) -> set:
         return {k for k, t in self.handles.items() if not t.done()}
 
+    def note_changed(self, keys: set) -> None:
+        """Remember the tasks that use one of `keys` (stored under this cycle's country);
+        the next pass treats them, and no other, as after a restart. Saves coalesce."""
+        self._changed |= {t.key for t in self.cycle.tasks.values()
+                          if any(storage_key(u, self.cycle.code) in keys for u in t.uses)}
+
     async def reconcile(self, now: "datetime | None" = None, *, boot: bool = False) -> list:
         """One pass over yesterday's and today's cycle dates. Never awaits a body."""
         async with self._lock:
             now = (now or clock()).astimezone(self.cycle.tz)
+            changed, self._changed = self._changed, set()    # later saves: next pass
             try:
                 boot = boot or self._boot_pending
-                started = await self._pass(now, boot)
+                started = await self._pass(now, boot, changed)
                 self._boot_pending = False
                 self.last_pass_at = clock().astimezone(self.cycle.tz)
                 return started
             except asyncio.CancelledError:
                 raise
             except Exception:
+                self._changed |= changed
                 logger.exception("[MARKET-CYCLE] reconcile pass failed")
                 return []
 
-    async def _pass(self, now: datetime, boot: bool) -> list:
+    async def _pass(self, now: datetime, boot: bool, changed: set) -> list:
         current = self.cycle.cycle_date(now)
         dates = sorted({current - timedelta(days=1), current, now.date()})
         await self.cycle.calendar.refresh_schedule()
@@ -343,8 +368,12 @@ class Engine:
         await self._reap(rows, ended, now, boot)
         for key in ended:
             del self.handles[key]
-        if boot:
+        if boot:                              # the start pass covers every earlier save
             await self._grant_restarts(dates, rows, now)
+            changed.clear()
+        else:
+            self._hold_running(changed, rows)
+            await self._grant_changed(rows, now, changed)
         started: list = []
         self._started_in_pass = 0
         for d in dates:
@@ -353,7 +382,8 @@ class Engine:
                 if row is None or row.status in HARD_TERMINAL + ("running",):
                     continue
                 try:
-                    ctx = Ctx(d, now, boot=boot, resumed=row.resume_at is not None)
+                    ctx = Ctx(d, now, boot=boot or task.key in changed,
+                              resumed=row.resume_at is not None)
                     if await self._consider(task, row, rows, ctx):
                         started.append(task.key)
                 except asyncio.CancelledError:
@@ -376,7 +406,7 @@ class Engine:
                 values = {"status": "done", "wait_reason": None, "last_success_at": now,
                           "last_finished_at": now, "updated_at": now}
             else:
-                if task.kind.on_interrupt == "fail":
+                if task.catchup.on_interrupt == "fail":
                     error = f"interrupted, outcome unknown; {error}"
                 values = interrupted_values(self.cycle, task, row, now, error)
             if await self.store.update(row.cycle_date, row.task, values, expect_status="running"):
@@ -394,17 +424,38 @@ class Engine:
         except LookupError:
             return False
 
+    def _hold_running(self, changed: set, rows: dict) -> None:
+        """A running task is never cut: its change waits until it has ended."""
+        busy = {key for _, key in self._live()}
+        busy |= {r.task for r in rows.values() if r.status == "running"}
+        self._changed |= changed & busy
+        changed -= busy
+
+    async def _grant(self, at: tuple, rows: dict, now: datetime, why: str) -> bool:
+        """`boot_grant` of one row; False only when the write lost to another change."""
+        row = rows[at]
+        task = self.cycle.tasks.get(row.task)
+        values = task and boot_grant(self.cycle, task, row, now)
+        if not values:
+            return True
+        if not await self.store.update(*at, values, expect_status=row.status):
+            return False
+        rows[at] = replace(row, **values)
+        mlog.log_transition(rows[at], row.status, why)
+        return True
+
     async def _grant_restarts(self, dates: list, rows: dict, now: datetime) -> None:
-        for (d, key), row in list(rows.items()):
-            task = self.cycle.tasks.get(key)
-            if task is None or (d, key) in self._granted or (d, key) in self._live():
+        for at in list(rows):
+            if at in self._granted or at in self._live():
                 continue
-            values = boot_grant(self.cycle, task, row, now)
-            done = values and await self.store.update(d, key, values, expect_status=row.status)
-            self._granted.add((d, key))       # after the write: a failed one is retried
-            if done:
-                rows[(d, key)] = replace(row, **values)
-                mlog.log_transition(rows[(d, key)], row.status, "restart: one new attempt")
+            await self._grant(at, rows, now, "restart: one new attempt")
+            self._granted.add(at)             # after the write: a failed one is retried
+
+    async def _grant_changed(self, rows: dict, now: datetime, changed: set) -> None:
+        """As a restart, for the changed tasks only, and again on every later save."""
+        for at in [k for k in rows if k[1] in changed]:
+            if not await self._grant(at, rows, now, "settings changed: one new attempt"):
+                self._changed.add(at[1])
 
     async def _record(self, row: Any, rows: dict, values: dict, now: datetime) -> None:
         """Persist a non-claim transition, conditional on the status the pass read."""
@@ -441,7 +492,7 @@ class Engine:
         if self._started_in_pass and self.spacing_s:
             await asyncio.sleep(self.spacing_s)
         attempts = await self.store.claim(
-            row.cycle_date, task.key, max_attempts=task.kind.max_attempts,
+            row.cycle_date, task.key, max_attempts=task.catchup.max_attempts,
             seen_attempts=row.attempts, trigger_at=times["trigger_at"], now=ctx.now)
         if attempts is None:
             return False
@@ -491,7 +542,7 @@ class Engine:
     def _alert(self, task: Task, row: Any, stuck: bool) -> None:
         detail = row.wait_reason if stuck else (row.last_error or row.detail or row.status)
         mlog.alert(row, detail=detail, blocks=self.cycle.dependants(row.task),
-                   max_attempts=task.kind.max_attempts)
+                   max_attempts=task.catchup.max_attempts)
 
     async def self_heal(self, now: "datetime | None" = None) -> list:
         """The start pass, once per process (a supervisor restart of the heartbeat is a
@@ -504,7 +555,9 @@ class Engine:
 
     async def heartbeat(self, interval_s: float = HEARTBEAT_S) -> None:
         while True:
-            await asyncio.sleep(interval_s)
+            # a saved setting a gate, calendar or body reads is picked up at once (#147);
+            # done markers and attempt limits still decide what may run
+            await wait_or_change(interval_s, *keys_of("bg-market-cycle"))
             await self.reconcile()
 
     async def cancel_all(self) -> None:

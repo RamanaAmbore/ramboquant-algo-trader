@@ -99,6 +99,7 @@ async def _task_expiry_check() -> None:
         return
 
     from backend.shared.helpers.settings import get_string
+    from backend.shared.helpers.settings_live import keys_of, wait_or_change
     global _expiry_last_run_date
     while True:
         now = timestamp_indian()
@@ -120,7 +121,8 @@ async def _task_expiry_check() -> None:
             delay_s = max(0.0, (check_time - now).total_seconds())
         if delay_s:
             logger.info(f"Background: expiry check sleeping {delay_s/3600:.1f}h until {check_time.strftime('%H:%M')} IST")
-            await asyncio.sleep(delay_s)
+            if await wait_or_change(delay_s, *keys_of("bg-expiry")):
+                continue  # recompute the target from the saved time
 
         try:
             # 2026-11-24 fix (audit finding #16): no broker call here

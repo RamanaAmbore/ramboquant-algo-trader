@@ -161,6 +161,12 @@ export async function loadAccounts() {
   finally { _loadPromise = null; }
 }
 
+/** Drop the cached accounts answer and fetch again (a saved default account). */
+export async function reloadAccounts() {
+  _accounts = null;
+  return loadAccounts();
+}
+
 // Kick off the fetch as soon as the module is evaluated (browser-only)
 // so by the time PageHeaderActions / SymbolPanel mount, the default
 // symbol + account are already available. Module-level cache prevents

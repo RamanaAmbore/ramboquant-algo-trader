@@ -73,6 +73,8 @@ const FALLBACK_CAPS = /** @type {Record<string, ReadonlyArray<string>>} */ ({
   // risk / settings / brokers / users
   adjust_risk_floors:       ['designated', 'risk'],
   manage_settings:          ['designated'],
+  view_exchange_schedule:   ['designated', 'trader', 'risk', 'admin', 'demo'],
+  manage_exchange_schedule: ['designated'],
   view_hedge_proxies:       ['designated', 'trader', 'risk', 'demo'],
   manage_hedge_proxies:     ['designated', 'trader'],
   manage_brokers:           ['designated', 'admin'],

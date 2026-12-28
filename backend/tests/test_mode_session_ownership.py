@@ -890,7 +890,7 @@ class TestSettingsOwnedKeyDenylist:
         controller = SettingsController.__new__(SettingsController)
         update_fn = SettingsController.update.fn
         with patch("backend.api.routes.settings.async_session", new=session_factory), \
-             patch("backend.api.routes.settings.invalidate_cache"):
+             patch("backend.api.routes.settings.apply_saved"):
             info = await update_fn(
                 controller, "simulator.default_spread_pct", SettingPatch(value="0.2"),
             )

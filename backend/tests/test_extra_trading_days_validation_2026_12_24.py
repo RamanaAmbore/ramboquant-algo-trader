@@ -55,9 +55,11 @@ async def test_patch_route_rejects_typo_and_does_not_commit():
 
 @pytest.mark.asyncio
 async def test_patch_route_saves_valid_csv():
-    row = SimpleNamespace(value="", value_type="string", schema=None)
+    row = SimpleNamespace(key="market.extra_trading_days", value="", value_type="string",
+                          schema=None)
     p, s = _patch_session(row)
-    with p, patch.object(route, "invalidate_cache"), patch.object(route, "_apply_live_effects"), \
-            patch.object(route, "_to_info", return_value="info"):
+    with p, patch.object(route, "apply_saved"), \
+            patch.object(route, "_to_info", return_value="info"), \
+            patch.object(route, "country_view", lambda infos, code: infos):
         out = await route.SettingsController.update.fn(None, "market.extra_trading_days", route.SettingPatch(value="2026-11-08"))
     assert out == "info" and row.value == "2026-11-08"

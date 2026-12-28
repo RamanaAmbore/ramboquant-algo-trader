@@ -39,6 +39,8 @@ the API at startup.
   `cycle.open_of(*markets)`, `cycle.close_of(*markets)`. The module builders need a `tz`.
 - Done markers: `cycle.marker(name)` gives `task_markers.<code>.<name>`. The body that
   writes a marker and the `done` probe that reads it must both use it.
+- A task's `uses` holds base setting keys (`()` if none); the engine matches a saved change
+  under the cycle's country through `settings_country.storage_key`.
 - The bodies are the country's own. IN's content, calendar refresh and status report
   bodies write IN's data and settings (including `news.last_reset_date`) and must not be
   reused for another country.
