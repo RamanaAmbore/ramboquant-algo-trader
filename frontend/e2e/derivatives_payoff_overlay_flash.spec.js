@@ -55,6 +55,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { pinMarketHours } from './fixtures/marketClock.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -195,6 +196,7 @@ test.describe('Derivatives — Payoff overlay: spinner never renders', () => {
     // never exist in the DOM at all, from the very first paint onward.
     const spinnerEl = page.locator('.payoff-loading-ring-slot, .payoff-loading-ring');
 
+    await pinMarketHours(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
 
     // Gate on the request actually having landed (not a fixed sleep) —
@@ -274,6 +276,7 @@ test.describe('Derivatives — Payoff overlay: live-tick flash (pre-existing, un
       route.fulfill({ status: 200, contentType: 'application/json', body: _strategyAnalyticsBody(body, state.spot) });
     });
 
+    await pinMarketHours(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
     const legsGrid = page.locator('.cand-grid');
     await expect(legsGrid).toBeVisible({ timeout: 15_000 });
