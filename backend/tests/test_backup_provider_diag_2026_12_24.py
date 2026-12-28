@@ -155,7 +155,7 @@ def test_a_failed_outlook_backup_raises_the_failure_alert(monkeypatch):
     from backend.api.background_tasks import market_content as mc
     with patch.object(mc, "_todays_market_report_content", AsyncMock(return_value="m")), \
          patch.object(mc, "_market_backup_context", AsyncMock(return_value="ctx")), \
-         patch.object(mc, "_run", AsyncMock(return_value=None)), \
+         patch.object(mc, "_run_content", AsyncMock(return_value=None)), \
          patch("backend.api.routes.news._build_news_response_from_db", AsyncMock(side_effect=RuntimeError("x"))), \
          patch("backend.api.background_tasks.market_backup_alert.maybe_alert_backup_failure", AsyncMock()) as alert:
         assert asyncio.run(mc._perform_outlook_refresh_once()) is False
