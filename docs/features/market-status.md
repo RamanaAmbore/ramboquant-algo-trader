@@ -35,5 +35,13 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 - Date row windows are half-open `[open, close)`, like special sessions. Default windows stay inclusive.
 - A date row with `is_open=true` but no times is closed.
 - Cold schedule: if a load was attempted and nothing is loaded, order gates block (logged CRITICAL). Display keeps the previous answer.
-- conn_service does not load the schedule cache, so it keeps the previous answer (later slice).
+- conn_service follows the rule too (see below).
 - F&O close times are unchanged (#140).
+
+## Connection service (slice S2c)
+`backend/brokers/service/schedule_gate.py` reads today's date rows itself (no API schedule cache in that process) and applies level 1; a parity test holds it to `override`. It drives the connect decision, health suppression and the ticker quiet window. A same-day edit arrives within about 90 s (60 s TTL plus the 30 s watchdog), without a restart.
+
+- Order hours and connectivity stay separate: health suppression clamps the open to the trading open; the quiet window does not, and a closed row never shortens it. The window is the MCX gate bounds widened by other gates' date rows; if an MCX row narrows the default, NSE and currency hours are kept unless a row closes NSE.
+- A closed override stops connect attempts and health checks; it does not disconnect a live ticker.
+- Fail-safe: a failed read keeps the last rows read for the same day; with none, the calendar path and default bounds apply (as before this slice). Failures are not cached.
+- conn_service reads its own (branch-local) database; dev shares the prod conn service, so dev schedule edits do not reach it. Live only after a prod deploy restarts conn.

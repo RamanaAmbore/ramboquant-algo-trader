@@ -1197,7 +1197,7 @@ async def _task_daily_ticker_cycle() -> None:
 
     from backend.shared.helpers.date_time_utils import timestamp_indian
     from backend.brokers.service.calendar_gate import (
-        conn_should_attempt_connect, resolve_mcx_gate_bounds, ticker_quiet_window_now,
+        conn_should_attempt_connect, ticker_connectivity_bounds, ticker_quiet_window_now,
     )
 
     _last_restart_date = None
@@ -1216,7 +1216,7 @@ async def _task_daily_ticker_cycle() -> None:
 
             # Restart side — window is [open_t, open_t + 5min), once/day.
             if _last_restart_date != today:
-                open_t, _close_t = await resolve_mcx_gate_bounds(today)
+                open_t, _close_t = await ticker_connectivity_bounds(today)
                 now_t = now_ist.time()
                 restart_window_end = (
                     datetime.combine(today, open_t) + timedelta(minutes=5)
