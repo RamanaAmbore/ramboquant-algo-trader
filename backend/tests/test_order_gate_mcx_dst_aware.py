@@ -395,10 +395,8 @@ def test_close_time_for_exchange_nfo_is_1530_regardless_of_season():
 
 
 def test_close_time_for_exchange_stock_and_currency_close_at_their_own_hours():
-    for exch in ("NSE", "BSE"):
-        assert close_time_for_exchange(exch, _WINTER_DATE) == (15, 30)
-    for exch in ("CDS", "BCD"):  # currency trades till 17:00 (#142)
-        assert close_time_for_exchange(exch, _WINTER_DATE) == (17, 0)
+    for exch, close in (("NSE", 15), ("BSE", 15), ("CDS", 17), ("BCD", 17)):  # #142
+        assert close_time_for_exchange(exch, _WINTER_DATE) == (close, 30 if close == 15 else 0)
 
 
 def test_close_time_for_exchange_unknown_exchange_returns_none():
