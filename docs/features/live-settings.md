@@ -140,7 +140,9 @@ parameters, order and auth switches).
 
 ## Tests
 
-`backend/tests/test_settings_live.py`, `backend/tests/broker/test_conn_settings_sync.py`.
+`backend/tests/test_settings_live.py`, `backend/tests/test_settings_country.py`,
+`backend/tests/broker/test_conn_settings_sync.py`; frontend `settingsCountry.test.js`,
+`e2e/settings_country.spec.js`, `e2e/settings_live_refresh.spec.js`.
 
 ## Country-scoped settings
 
