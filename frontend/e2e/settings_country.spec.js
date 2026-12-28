@@ -1,7 +1,7 @@
 // The country dropdown on the settings page: before the settings it scopes, no edit
 // carried across countries, and the chosen country sent with a save.
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { loginAsRole } from './fixtures/auth.js';
 
 const row = (id, key, value, scope) => ({
   id, category: key.split('.')[0], key, value_type: 'string', value, default_value: value,
@@ -28,7 +28,7 @@ for (const width of [1400, 375]) {
       reads.push(country);
       return route.fulfill({ json: rowsFor(country) });
     });
-    await loginAsAdmin(page);
+    await loginAsRole(page, 'designated');
     await page.goto('/admin/settings');
 
     const picker = page.getByTestId('settings-country');
