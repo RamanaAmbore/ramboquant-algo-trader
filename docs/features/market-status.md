@@ -3,7 +3,7 @@
 ## Rule (admin-approved)
 One resolver per (date, gate) returns open or closed, open time, close time and source. First that applies wins:
 
-1. `exchange_schedule` date row, open or closed. `is_open=false` is honoured. The row must list the exchange. Gates: NON-MCX, MCX, CURRENCY.
+1. `exchange_schedule` date row, open or closed. `is_open=false` is honoured. As in `exchange_clock`, a date row replaces the gate's defaults: an exchange it does not list is closed. Gates: NON-MCX, MCX, CURRENCY.
 2. Special session (`market_special_sessions`), then the `market.extra_trading_days` setting.
 3. Holiday.
 4. Weekday default hours.

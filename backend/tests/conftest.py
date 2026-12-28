@@ -57,6 +57,15 @@ def pytest_collection_modifyitems(config, items):
 
 
 @pytest.fixture(autouse=True)
+def _schedule_load_not_attempted():
+    """#142: an attempted but empty schedule load blocks order gates; the flag is
+    per process, so one test's refresh must not block the next test's gate."""
+    from backend.api.helpers import exchange_clock
+    exchange_clock._load_attempted = False
+    yield
+
+
+@pytest.fixture(autouse=True)
 def _close_reset_market_day(request, monkeypatch):
     """The close reset runs on market-open days only (2026-12-27); test_background_helpers picks
     fixed dates, one a real holiday, so the calendar answer is pinned for that module."""

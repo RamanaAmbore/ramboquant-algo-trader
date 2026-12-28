@@ -22,6 +22,7 @@ async def _task_market_lifecycle() -> None:
     transition into a missed event.
     """
     from backend.api.algo.market_lifecycle import market_lifecycle
+    from backend.api.helpers import exchange_clock
     from backend.api.algo.market_lifecycle_handlers import register_default_handlers
 
     # Wire default handlers once at task start so the singleton is ready
@@ -35,6 +36,7 @@ async def _task_market_lifecycle() -> None:
 
     while True:
         try:
+            await exchange_clock.refresh()  # #142: schedule edits within one TTL
             result = await market_lifecycle.poll()
             events = result.get("events", [])
             if events:

@@ -370,6 +370,9 @@ async def test_market_day_reads_schedule_holidays_and_special_sessions():
         special.return_value = [{"date": DAY, "start": dtime(18), "end": dtime(18)}]
         assert await cal.market_day(DAY, "NSE") == cal.CLOSED
         rows.return_value = [SimpleNamespace(open_time=dtime(9, 15))]
+        # #142: a zero-width special row (level 2) closes a default-open day (level 4)
+        assert await cal.market_day(DAY, "NSE") == cal.CLOSED
+        special.return_value = []
         assert await cal.market_day(DAY, "NSE") == cal.OPEN
 
 

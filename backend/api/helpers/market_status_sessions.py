@@ -35,6 +35,17 @@ def window_for(cfg: dict, today, special_rows: "list[dict] | None") -> dict:
     return {"open": _hhmm(o), "close": _hhmm(c), "special": False}
 
 
+def _with_schedule(cfg: dict, key: str, today, special: list) -> list:
+    """A schedule date row replaces the special rows (#142); zero-width = closed."""
+    from backend.api.helpers import market_status_resolver as msr
+    exchange = {"nse": "NSE", "mcx": "MCX", "cds": "CDS"}[key]
+    hit = msr.override(today, exchange, _regular_window(cfg or {}, today)[0])
+    if hit is None:
+        return special
+    opens = _regular_window(cfg or {}, today)[0]
+    return [{"start": s, "end": e} for s, e in hit.windows] or [{"start": opens, "end": opens}]
+
+
 async def today_session_windows(now) -> dict:
     """{"nse": {...}, "mcx": {...}, "cds": {...}}; never raises (a segment
     that cannot be resolved is simply omitted so the client keeps its fallback)."""
@@ -50,7 +61,7 @@ async def today_session_windows(now) -> dict:
         try:
             from backend.brokers.broker_apis import fetch_special_sessions_async
             special = await fetch_special_sessions_async(str(cfg.get("holiday_exchange", "NSE")).upper())
-            out[key] = window_for(cfg, today, special)
+            out[key] = window_for(cfg, today, _with_schedule(cfg, key, today, special))
         except Exception:
             continue
     return out

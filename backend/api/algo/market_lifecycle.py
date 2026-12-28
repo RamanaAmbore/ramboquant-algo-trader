@@ -663,6 +663,15 @@ def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:
          "end":   f"{w['end'].hour:02d}:{w['end'].minute:02d}"}
         for w in segment.get("sessions", [])
     ] or None
+    from backend.api.helpers.market_status_resolver import rule_override
+    hit = rule_override(  # #142: schedule date row first
+        now_ist.date(), segment["exchange"], {
+            "holiday_exchange": segment["exchange"],
+            "sessions": sessions_config or [
+                {"start": _mt.hhmm(segment["hours_start"]), "end": _mt.hhmm(segment["hours_end"])}],
+        }, holidays=h_set, special=special)
+    if hit is not None:
+        return hit.open_at(now_ist.time())
     return is_market_open(
         now_ist,
         h_set,

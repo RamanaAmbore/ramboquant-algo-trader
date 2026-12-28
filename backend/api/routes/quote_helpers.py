@@ -114,7 +114,7 @@ def _qt_is_seg_open(seg_cfg: dict, exch_upper: str, now, fetch_holidays) -> "boo
     seg_exchanges = [e.upper() for e in (seg_cfg.get("exchanges") or [seg_exch])]
     if exch_upper not in seg_exchanges and exch_upper != seg_exch:
         return None  # not a match for this exchange
-    return _segment_is_open(seg_cfg, now)
+    return _segment_is_open(seg_cfg, now, exchange=exch_upper)
 
 async def _qt_slow_walk_token(broker, sym: str, order: list) -> "int | None":
     """Slow-path broker.instruments() walk across *order* exchange list.

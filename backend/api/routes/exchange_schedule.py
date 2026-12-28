@@ -106,9 +106,9 @@ def _to_dto(row: ExchangeSchedule) -> ExchangeScheduleDTO:
 
 
 async def _invalidate_clock_cache() -> None:
-    """Force exchange_clock to reload from DB on next access."""
-    import time as _time
+    """Reload exchange_clock now, so an edit reaches every consumer at once (#142)."""
     exchange_clock._cache_loaded_at = 0.0  # type: ignore[attr-defined]
+    await exchange_clock.refresh()
 
 
 # ---------------------------------------------------------------------------

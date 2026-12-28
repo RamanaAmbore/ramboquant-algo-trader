@@ -6,9 +6,10 @@ import asyncio
 from backend.brokers import special_session_ttl as _ss_ttl  # GAP-26
 from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
+from backend.api.helpers.market_status_resolver import override_verdict
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
 from backend.api.background_tasks._common import logger
-from backend.shared.exchanges import exchanges_for_segment
+from backend.shared.exchanges import EXCHANGES, exchanges_for_segment
 
 
 # ---------------------------------------------------------------------------
@@ -275,6 +276,7 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
         if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _ss_ttl.status_fresh():
             return _MARKET_STATUS_CACHE
 
+        await exchange_clock.refresh()  # #142
         resolved: dict[str, dict] = {}
         for seg in _get_segments():
             name = str(seg.get("name") or seg.get("holiday_exchange") or "UNKNOWN")
@@ -292,6 +294,13 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
             logger.debug(f"[MARKET-STATUS-CACHE] marker write failed (non-fatal): {e}")
 
         return resolved
+
+
+def _schedule_verdict(key: str, now: datetime) -> "bool | None":
+    """Date-row verdict for a gate name or an exchange code."""
+    members = next((s["exchanges"] for s in _get_segments()
+                    if str(s.get("name") or "").upper() == key), None)
+    return override_verdict(members or [key], now)
 
 
 def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = None) -> bool:
@@ -320,10 +329,13 @@ def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = No
     see an explicit **False** from every segment it checks.
     """
     now = now or timestamp_indian()
+    key = str(segment_or_exchange or "").upper().strip()
+    verdict = _schedule_verdict(key, now)  # #142: schedule date rows
+    if verdict is not None:
+        return verdict
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():
         return True
 
-    key = str(segment_or_exchange or "").upper().strip()
     t = now.time()
     segs_by_name = {str(s.get("name") or "").upper(): s for s in _get_segments()}
 
@@ -356,6 +368,8 @@ def is_any_segment_open_cached(now: "datetime | None" = None) -> bool:
     once today.
     """
     now = now or timestamp_indian()
+    if override_verdict(list(EXCHANGES), now):  # a date row can open an uncached gate
+        return True
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():
         return True
     return any(is_segment_open_cached(name, now) for name in _MARKET_STATUS_CACHE)

@@ -255,6 +255,7 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = 
     the top-level context. Extracted from _build_context to reduce CC there."""
     from datetime import time as _dtime
     from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
+    from backend.api.helpers.market_status_resolver import rule_override
     from backend.shared.helpers.date_time_utils import is_market_open, resolve_dst_aware_sessions
 
     prefix = prefix or ("nse" if seg_name == "equity" else "mcx")
@@ -311,6 +312,13 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = 
     #      report True simultaneously while still inside the override
     #      window.
     special_today = _ae_special_sessions_today(special, now.date())
+    # #142: a schedule date row (or an extra day on a holiday) outranks both.
+    hit = rule_override(
+        now.date(), "CDS" if prefix == "cds" else "MCX" if holiday_exchange == "MCX" else "NSE",
+        seg_cfg, holidays=holidays, special=special)
+    if hit is not None:
+        is_open = hit.open_at(t)
+        special_today = list(hit.windows) or [(_dtime.min, _dtime.min)]
     if special_today is not None:
         non_zero = [w for w in special_today if w[0] != w[1]]
         had_session_today = bool(non_zero)

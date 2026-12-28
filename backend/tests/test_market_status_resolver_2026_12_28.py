@@ -1,0 +1,177 @@
+"""#142 S2a: the resolver rule, and an edit-path x consumer matrix.
+
+The "database" is a list read by a fake ``exchange_clock._force_refresh``; an edit
+changes the list and expires the TTL, and every consumer must follow without restart.
+"""
+from __future__ import annotations
+
+from datetime import date, datetime, time
+from types import SimpleNamespace
+from unittest.mock import AsyncMock
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from backend.api.helpers import exchange_clock as ec
+from backend.api.helpers import exchange_clock_holidays as ech
+from backend.api.helpers import market_status_resolver as msr
+
+IST = ZoneInfo("Asia/Kolkata")
+WD = date(2026, 12, 28)   # Monday
+HOL = date(2026, 12, 29)  # listed holiday
+ALL_NONMCX = ["NSE", "BSE", "NFO", "BFO", "CDS"]
+
+
+def _row(d, gate="NON-MCX", exchanges=ALL_NONMCX, is_open=True, open_=time(8, 0),
+         close=time(15, 30), source="operator", reason=None):
+    return SimpleNamespace(
+        gate=gate, exchanges=list(exchanges), date=d, weekdays=None if d else [0, 1, 2, 3, 4],
+        is_open=is_open, open_time=open_, close_time=close, snapshot_time=None,
+        snapshot_reset_time=None, session_name="regular", source=source, reason=reason)
+
+
+DEFAULTS = [_row(None, source="system"),
+            _row(None, gate="MCX", exchanges=["MCX", "NCO"], close=time(23, 55), source="system")]
+
+
+@pytest.fixture
+def world(monkeypatch):
+    """(db_rows, specials, holidays): the only I/O behind every consumer."""
+    from backend.brokers import broker_apis as ba
+    from backend.shared.helpers import market_probe
+    db, specials, holidays = list(DEFAULTS), [], {HOL}
+
+    async def _load():
+        ec._CACHE = list(db)
+        ec._cache_loaded_at = __import__("time").monotonic()
+
+    monkeypatch.setattr(ec, "_CACHE", [])
+    monkeypatch.setattr(ec, "_cache_loaded_at", 0.0)
+    monkeypatch.setattr(ec, "_force_refresh", _load)
+    monkeypatch.setattr(ech, "_HOLIDAYS", {"NSE": frozenset(holidays), "MCX_FULL": frozenset()})
+    monkeypatch.setattr(ba, "fetch_holidays", lambda e="NSE": set(holidays))
+    monkeypatch.setattr(ba, "fetch_special_sessions", lambda e="NSE": list(specials))
+    monkeypatch.setattr(ba, "fetch_special_sessions_async", AsyncMock(side_effect=lambda e="NSE": list(specials)))
+    monkeypatch.setattr(ba, "_read_special_sessions_async", AsyncMock(side_effect=lambda e, d: list(specials)))
+    monkeypatch.setattr(market_probe, "probe_market_active", lambda e: True)
+    return db, specials, holidays
+
+
+def _at(d, h, m=0):
+    return datetime(d.year, d.month, d.day, h, m, tzinfo=IST)
+
+
+async def _answers(now, exchange="NSE") -> dict:
+    """Every consumer's answer for *exchange* at *now*."""
+    from backend.api.algo import market_cycle_calendar as cal
+    from backend.api.algo.agent_engine import (
+        _build_context, _prewarm_special_sessions_for_exchange, _symbol_exchange_open)
+    from backend.api.algo.market_lifecycle import _enumerate_exchanges, _exchange_is_open
+    from backend.api.background_tasks import market_status as ms
+    from backend.shared.helpers.date_time_utils import _segment_is_open
+    from backend.shared.helpers.utils import config
+
+    await _prewarm_special_sessions_for_exchange(exchange)  # refreshes on TTL expiry
+    entry = _enumerate_exchanges(today=now.date())["nse"]
+    return {
+        "order_gate": _symbol_exchange_open(exchange, _build_context(now)),
+        "status": _segment_is_open(config["market_segments"]["equity"], now),
+        "lifecycle": _exchange_is_open(entry, now),
+        "poller": ms.is_segment_open_cached(exchange, now),
+        "market_day": await cal.market_day(now.date(), exchange) == cal.OPEN,
+    }
+
+
+def _edit(db, row):
+    db.append(row)
+    ec._cache_loaded_at = 0.0  # TTL elapsed
+
+
+async def test_closed_override_reaches_every_consumer_without_restart(world):
+    db = world[0]
+    now = _at(WD, 11)
+    before = await _answers(now)
+    assert before["order_gate"] and before["status"] and before["lifecycle"] and before["market_day"]
+    _edit(db, _row(WD, is_open=False))  # times set: is_open=False is still honoured
+    assert await _answers(now) == dict.fromkeys(before, False)
+
+
+async def test_open_override_on_a_holiday_reaches_every_consumer(world):
+    db = world[0]
+    now = _at(HOL, 11)
+    before = await _answers(now)
+    assert not before["order_gate"] and not before["status"] and not before["market_day"]
+    _edit(db, _row(HOL))
+    assert await _answers(now) == dict.fromkeys(before, True)
+
+
+@pytest.mark.parametrize("hhmm,want", [((8, 0), False), ((9, 14), False), ((9, 15), True),
+                                        ((15, 29), True), ((15, 30), False)])
+async def test_open_override_never_widens_order_hours_to_connectivity(world, hhmm, want):
+    _edit(world[0], _row(HOL))  # open_time 08:00
+    got = await _answers(_at(HOL, *hhmm))
+    assert got["order_gate"] is want and got["status"] is want and got["lifecycle"] is want
+
+
+async def test_date_row_closes_the_exchanges_it_does_not_list(world):
+    from backend.api.algo.agent_engine import _build_context, _symbol_exchange_open
+    _edit(world[0], _row(HOL, exchanges=["NSE", "BSE"]))
+    await ec.refresh()
+    ctx = _build_context(_at(HOL, 11))
+    assert _symbol_exchange_open("NSE", ctx)
+    assert not _symbol_exchange_open("NFO", ctx)
+    assert _symbol_exchange_open("MCX", ctx) is ctx["mcx_open"]  # other gate untouched
+
+
+async def test_closed_override_beats_special_session_and_extra_day(world, monkeypatch):
+    from backend.shared.helpers import date_time_utils as dtu
+    db, specials, _ = world
+    specials.append({"date": WD, "start": time(9, 15), "end": time(15, 30)})
+    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {WD})
+    _edit(db, _row(WD, is_open=False, open_=None, close=None))
+    got = await _answers(_at(WD, 11))
+    assert not any(got[k] for k in ("order_gate", "status", "lifecycle", "market_day"))
+
+
+async def test_extra_trading_day_opens_a_holiday(world, monkeypatch):
+    from backend.shared.helpers import date_time_utils as dtu
+    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {HOL})
+    got = await _answers(_at(HOL, 11))
+    assert got["order_gate"] and got["status"] and got["lifecycle"] and got["market_day"]
+
+
+async def test_today_pin_is_not_an_override(world):
+    _edit(world[0], _row(HOL, source="system", reason="pinned: a shortened close"))
+    assert not (await _answers(_at(HOL, 11)))["order_gate"]
+
+
+async def test_unloaded_schedule_blocks_orders_after_an_attempt(world, monkeypatch):
+    from backend.api.algo.agent_engine import _build_context, _symbol_exchange_open
+    now = _at(WD, 11)
+    assert _symbol_exchange_open("NSE", _build_context(now))  # never attempted
+    monkeypatch.setattr(ec, "_load_attempted", True)
+    ctx = _build_context(now)
+    assert ctx["nse_open"] and not _symbol_exchange_open("NSE", ctx)
+
+
+async def test_sessions_follow_the_override(world):
+    from backend.api.helpers.market_status_sessions import today_session_windows
+    now = _at(HOL, 11)
+    _edit(world[0], _row(HOL, close=time(14, 0)))
+    await ec.refresh()
+    nse = (await today_session_windows(now))["nse"]
+    assert (nse["open"], nse["close"]) == ("09:15", "14:00")
+
+
+def test_resolve_reports_source_and_hours(world):
+    cfg = {"holiday_exchange": "NSE", "sessions": [{"start": "09:15", "end": "15:30"}]}
+    kw = dict(holidays={HOL}, special=[])
+    got = msr.resolve(WD, "NSE", cfg, **kw)
+    assert (got.state, got.open_time, got.close_time, got.source) == (
+        "open", time(9, 15), time(15, 30), "default")
+    assert msr.resolve(HOL, "NSE", cfg, **kw).source == "holiday"
+    assert msr.resolve(HOL, "NSE", cfg, **kw).state == "closed"
+    special = [{"date": HOL, "start": time(18), "end": time(19)}]
+    assert msr.resolve(HOL, "NSE", cfg, holidays={HOL}, special=special).source == "special_session"
+    ec._CACHE = [_row(HOL)]
+    assert msr.resolve(HOL, "NSE", cfg, **kw).source == "schedule"

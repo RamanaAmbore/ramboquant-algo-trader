@@ -339,7 +339,15 @@ async def test_ticket_route_gate_accepts_mcx_order_at_2340_winter():
     data = types.SimpleNamespace(exchange="MCX", price=None, trigger_price=None)
     frozen_now = _dt(_WINTER_DATE.year, _WINTER_DATE.month, _WINTER_DATE.day, 23, 40, tzinfo=_IST)
 
-    with _patch.object(date_time_utils, "timestamp_indian", return_value=frozen_now):
+    # #142: the order gate blocks without a loaded schedule; give it a default row.
+    from datetime import time as _t
+    from backend.api.helpers import exchange_clock
+    default_row = types.SimpleNamespace(
+        gate="MCX", date=None, weekdays=[0, 1, 2, 3, 4], exchanges=["MCX", "NCO"],
+        open_time=_t(8, 0), close_time=_t(23, 55), is_open=True, source="system")
+
+    with _patch.object(exchange_clock, "_CACHE", [default_row]), \
+         _patch.object(date_time_utils, "timestamp_indian", return_value=frozen_now):
         # No exception == accepted as market-open.
         await _ticket_gate_market_hours_and_align_price(data, "CRUDEOIL26NOV9200PE")
 

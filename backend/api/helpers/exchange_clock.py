@@ -82,6 +82,7 @@ _CACHE: list["ExchangeSchedule"] = []
 _CACHE_LOCK = asyncio.Lock()
 _CACHE_TTL_S: float = 60.0
 _cache_loaded_at: float = 0.0  # unix epoch
+_load_attempted: bool = False  # #142: empty cache after an attempt blocks orders
 
 # Today's NSE session open time — set at startup and refreshed at the daily holiday refresh (05:30 IST by default).
 # None when today is a holiday (no session open time).
@@ -239,8 +240,9 @@ async def refresh() -> None:
 async def _force_refresh() -> None:
     """Unconditionally reload from DB (caller must hold _CACHE_LOCK)."""
     import time as _time
-    global _CACHE, _cache_loaded_at
+    global _CACHE, _cache_loaded_at, _load_attempted
 
+    _load_attempted = True
     try:
         from backend.api.database import async_session
         from backend.api.models import ExchangeSchedule
