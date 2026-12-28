@@ -2,6 +2,9 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+**Role and caps follow the signed-in identity (#151)** — `bootstrapRBAC()` ([rbac.js](../../frontend/src/lib/rbac.js)) subscribes to `authStore` once and re-resolves `/whoami` on every token change. Sign-in navigates without a reload, so a one-shot fetch left the previous (demo) role in place and hid cap-gated controls.
+- Invariant: a failed or empty `/whoami` falls back to the signed-in user's role and retries; `userCapsReady` never goes back to false (that would unmount the page and lose typed text).
+
 **Cross-account aggregates must not freeze on single-account degradation (2026-09-29)** — Frontend totals use include-not-exclude aggregation: they sum every non-TOTAL row actually present, including stale accounts' substituted LKG values, and never freeze to a remembered scalar.
 - `fundsAggregate.js` (`sumMarginAvail`, `sumMarginTotal`, `sumLiveCashTotal`) returns `null` only when `fundRows` is null/empty; `PositionStrip.svelte` `fmtMoney()` renders `null → '—'`.
 - Invariant: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
