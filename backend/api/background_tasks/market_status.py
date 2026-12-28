@@ -324,8 +324,7 @@ def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = No
         return verdict
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():
         return True
-    if hours_group_for_exchange(key) == "currency":  # its own hours, not the NON-MCX gate's
-        return currency_open(now)
+    if hours_group_for_exchange(key) == "currency": return currency_open(now)  # noqa: E701
 
     t = now.time()
     segs_by_name = {str(s.get("name") or "").upper(): s for s in _get_segments()}

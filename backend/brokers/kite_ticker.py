@@ -745,7 +745,7 @@ class TickerManager:
         """Drop all non-MCX tokens from the live subscription.
 
         Called at NON-MCX close + 1 min (session_cycle `_snapshot_unsub_nonmcx`).
-        MCX tokens continue streaming until the MCX close (DST-aware, see
+        MCX, NCO and currency tokens continue streaming until the MCX close (DST-aware, see
         `mcx_close_time()`).
 
         Strategy:
@@ -756,19 +756,13 @@ class TickerManager:
           - Call ``unsubscribe()`` on that drop set.
         """
         from backend.api.persistence.instruments_store import get_or_fetch_instruments
+        from backend.brokers.ticker_keep import keep_tokens
         try:
             mcx_map = await get_or_fetch_instruments("MCX")
         except Exception as exc:
             logger.warning(f"KiteTicker: unsubscribe_non_mcx() — failed to fetch MCX instruments: {exc}")
             return
-        mcx_tokens = set(mcx_map.values())
-        from backend.shared.exchanges import COMMODITY_EXCHANGES, CURRENCY_HOURS_EXCHANGES
-        later = [c for c in COMMODITY_EXCHANGES if c != "MCX"]  # NCO follows MCX
-        for code in [*later, *CURRENCY_HOURS_EXCHANGES]:  # currency trades till 17:00
-            try:
-                mcx_tokens |= set((await get_or_fetch_instruments(code)).values())
-            except Exception as exc:
-                logger.warning(f"KiteTicker: unsubscribe_non_mcx() — no {code} instruments: {exc}")
+        mcx_tokens = await keep_tokens(mcx_map, get_or_fetch_instruments)
         with self._lock:
             current = set(self._subscribed)
         drop = current - mcx_tokens
