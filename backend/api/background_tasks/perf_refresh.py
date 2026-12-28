@@ -1674,8 +1674,8 @@ async def _task_performance(state: dict) -> None:
         # its docstring). No close-summary work happens on this task's own
         # (coarser, interval-gated) clock; when all segments are closed
         # there's nothing left for the performance-refresh cycle to do.
-        if not open_segments and not await asyncio.to_thread(currency_open, now):
-            continue
+        if not open_segments:
+            if not await asyncio.to_thread(currency_open, now): continue  # noqa: E701
 
         sim_active = _bg_is_sim_active()
 

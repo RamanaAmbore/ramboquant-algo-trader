@@ -17,6 +17,8 @@ from __future__ import annotations
 from datetime import time
 from typing import Optional
 
+from backend.shared.exchanges import hours_group_for_exchange
+
 
 def default_close_time(exchange: str) -> Optional[time]:
     try:
@@ -24,8 +26,8 @@ def default_close_time(exchange: str) -> Optional[time]:
         if not ec._CACHE or not exchange:
             return None
         gate = ec._exchange_to_gate(exchange)
-        if gate is None:
-            return None
+        if gate is None or (hours_group_for_exchange(exchange) == "currency" and gate != "CURRENCY"):
+            return None  # currency never takes the stock gate's close
         closes = [r.close_time for r in ec._CACHE
                   if r.gate.upper() == gate.upper() and r.date is None
                   and r.open_time is not None and r.close_time is not None]
