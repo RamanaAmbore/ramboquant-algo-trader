@@ -3,7 +3,7 @@
 ## Rule (admin-approved)
 One resolver per (date, gate) returns open or closed, open time, close time and source. First that applies wins:
 
-1. `exchange_schedule` date row, open or closed. `is_open=false` is honoured. As in `exchange_clock`, a date row replaces the gate's defaults: an exchange it does not list is closed. Gates: NON-MCX, MCX, CURRENCY.
+1. `exchange_schedule` date row, open or closed. `is_open=false` is honoured. As in `exchange_clock`, a date row replaces the gate's defaults: an exchange it does not list is closed. A closed row also closes every exchange it lists, whichever gate it is on. Gates: NON-MCX, MCX, CURRENCY.
 2. Special session (`market_special_sessions`), then the `market.extra_trading_days` setting.
 3. Holiday.
 4. Weekday default hours.
@@ -20,12 +20,15 @@ A date row can move the open later, never earlier than the YAML trading open. De
 | Consumer | How |
 |---|---|
 | Order gates (ticket, basket, chase, release, actions) | `_ae_segment_flags` and `_symbol_exchange_open` |
-| `/market/status`, quote, movers, pre-open pin | `_segment_is_open`, `today_session_windows` |
+| `/market/status`, quote, movers, pre-open pin | `_segment_is_open`, `today_session_windows`, `_segment_today_open_time` |
+| Performance refresh and ticker watchdog (connectivity hours) | `connectivity_verdict` |
 | Market lifecycle (open, close, settle) | `_exchange_is_open` |
 | Fill and order pollers | `is_segment_open_cached`, `is_any_segment_open_cached` |
 | Market cycle | `market_cycle_calendar.market_day` |
 
-A schedule edit reaches the API process at once (the edit route reloads the cache), otherwise within 60 s (cache TTL).
+A schedule edit reaches the API process at once (the edit route reloads the cache), otherwise within about 90 s (60 s cache TTL plus the 30 s poll loop).
+
+`resolve()` states the four levels; consumers call its level-1 part (`override`, `rule_override`) and keep the existing calendar path below it. A parity test holds the two together.
 
 ## Decisions
 - "Today pins" (system rows created when a default close is shortened after the time passed) are not overrides.

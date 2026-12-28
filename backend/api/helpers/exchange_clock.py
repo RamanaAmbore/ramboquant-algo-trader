@@ -131,8 +131,8 @@ def _is_within_session(row: "ExchangeSchedule") -> bool:
     Holiday override rows have open_time=None — returning False here marks
     the gate as closed without needing a separate is_open flag.
     """
-    if row.open_time is None or row.close_time is None:
-        return False
+    if row.open_time is None or row.close_time is None or getattr(row, "is_open", True) is False:
+        return False  # #142: is_open=false is honoured, times set or not
     now_t = _now_ist().time().replace(second=0, microsecond=0)
     return row.open_time <= now_t < row.close_time
 

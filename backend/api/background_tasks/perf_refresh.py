@@ -89,8 +89,11 @@ async def _perf_probe_open_segments(
     static `sessions` list would silently discard that per-date accuracy.
     """
     from backend.shared.helpers.date_time_utils import is_market_open
+    from backend.api.helpers.market_status_resolver import connectivity_verdict
     def _probe_open(seg):
         exch = seg['holiday_exchange']
+        if (hit := connectivity_verdict(seg.get('exchanges') or [exch], now)) is not None:  # #142
+            return hit
         try:
             from backend.brokers.broker_apis import fetch_special_sessions
             special = fetch_special_sessions(exch)

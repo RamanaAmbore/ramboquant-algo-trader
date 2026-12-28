@@ -71,9 +71,33 @@ def date_rows(day: date, exchange: str) -> list:
             and not _is_today_pin(r)]
 
 
+def _closed_by_listing(day: date, exchange: str) -> bool:
+    from backend.api.helpers import exchange_clock
+    exch = exchange.upper()
+    return any(
+        getattr(r, "date", None) == day and exch in [e.upper() for e in (r.exchanges or [])]
+        and (r.is_open is False or r.open_time is None) and not _is_today_pin(r)
+        for r in exchange_clock._CACHE)
+
+
+def connectivity_verdict(exchanges, now: datetime) -> "bool | None":
+    """For the gate-hour pollers (connectivity, from 08:00, not clamped to the
+    trading open): True if a date row has one of *exchanges* open now; False if
+    date rows close all of them for the day; None = the existing check decides."""
+    codes = [e for e in exchanges if _exchanges.hours_group_for_exchange(e) != "currency"]
+    hits = [override(now.date(), e, time.min) for e in codes]
+    if any(h is not None and h.open_at(now.time()) for h in hits):
+        return True
+    return False if hits and all(h is not None and not h.windows for h in hits) else None
+
+
 def override(day: date, exchange: str, trading_open: time) -> "MarketStatus | None":
     """Level 1 only. None when the gate has no date row. As in exchange_clock, a
-    date row suppresses the defaults: an exchange it does not list is closed."""
+    date row suppresses the defaults: an exchange it does not list is closed.
+    A CLOSED date row that lists the exchange closes it from any gate (the
+    NON-MCX row lists CDS/BCD, whose own gate is CURRENCY)."""
+    if _closed_by_listing(day, exchange):
+        return MarketStatus((), SCHEDULE)
     rows = date_rows(day, exchange)
     if not rows:
         return None

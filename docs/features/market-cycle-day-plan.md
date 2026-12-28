@@ -27,7 +27,7 @@ No closed-days-only task exists today. Day rules of sparkline_warm, strategy_sna
 | Open to closed | Not started or awaiting retry: skipped. Running: finishes. Done: stays done |
 | Close time moved after the close tasks ran | No automatic rerun; admin reset |
 
-Override precedence, first match wins: dated `exchange_schedule` row (either direction, `is_open=false` honoured, must cover the exchange); special session or `market.extra_trading_days`; holiday; weekday default.
+Override precedence, first match wins: dated `exchange_schedule` row (either direction, `is_open=false` honoured; it replaces the gate's defaults, so an exchange it does not list is closed; a closed row also closes every exchange it lists); special session or `market.extra_trading_days`; holiday; weekday default.
 
 ## Gaps found in the S1 code and spec
 1. FIXED 2026-12-27: a task once `skipped` never ran, because the claim refused that state. `blocked` recovered already in the tested case (parent reset); both states are now claimable.

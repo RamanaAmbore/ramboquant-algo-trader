@@ -94,6 +94,10 @@ async def _watchdog_check_market_open(
     # or a Muhurat session — is read from the SAME source); overriding
     # with the YAML's static sessions list would silently discard that
     # per-date accuracy.
+    from backend.api.helpers.market_status_resolver import connectivity_verdict
+    hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now) for s in segments]
+    if True in hits:  # #142: schedule date rows first
+        return True
     return any(
         is_market_open(
             now,
@@ -106,7 +110,7 @@ async def _watchdog_check_market_open(
             ),
             special_sessions=special_sessions.get(seg['holiday_exchange'], []),
         )
-        for seg in segments
+        for seg, hit in zip(segments, hits) if hit is None
     )
 
 

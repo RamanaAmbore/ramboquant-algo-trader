@@ -94,6 +94,9 @@ async def test_closed_override_reaches_every_consumer_without_restart(world):
     assert before["order_gate"] and before["status"] and before["lifecycle"] and before["market_day"]
     _edit(db, _row(WD, is_open=False))  # times set: is_open=False is still honoured
     assert await _answers(now) == dict.fromkeys(before, False)
+    from unittest.mock import patch
+    with patch.object(ec, "_now_ist", return_value=now):
+        assert not ec.is_exchange_open("NSE") and not ec.is_any_segment_open(["NSE"])
 
 
 async def test_open_override_on_a_holiday_reaches_every_consumer(world):
@@ -175,3 +178,64 @@ def test_resolve_reports_source_and_hours(world):
     assert msr.resolve(HOL, "NSE", cfg, holidays={HOL}, special=special).source == "special_session"
     ec._CACHE = [_row(HOL)]
     assert msr.resolve(HOL, "NSE", cfg, **kw).source == "schedule"
+
+
+@pytest.mark.parametrize("exchange,gate,key", [
+    ("MCX", "MCX", "commodity"), ("CDS", "CURRENCY", "currency_hours")])
+@pytest.mark.parametrize("day,is_open", [(WD, False), (date(2027, 1, 2), True)])
+async def test_mcx_and_currency_overrides(world, exchange, gate, key, day, is_open):
+    from backend.api.algo.agent_engine import _build_context, _symbol_exchange_open
+    from backend.api.routes.quote import _is_exchange_segment_closed
+    from backend.shared.helpers import date_time_utils as dtu
+    from backend.shared.helpers.utils import config
+    from unittest.mock import patch
+    cfg = config[key] if key in config else config["market_segments"][key]
+    now = _at(day, 11)
+    _edit(world[0], _row(day, gate=gate, exchanges=[exchange], is_open=is_open, close=time(17, 0)))
+    await ec.refresh()
+    assert _symbol_exchange_open(exchange, _build_context(now)) is is_open
+    assert dtu._segment_is_open(cfg, now) is is_open
+    with patch.object(dtu, "timestamp_indian", return_value=now):
+        assert _is_exchange_segment_closed(exchange) is (not is_open)
+
+
+async def test_closed_equity_row_also_closes_the_currency_exchanges_it_lists(world):
+    from backend.api.algo.agent_engine import _build_context, _symbol_exchange_open
+    _edit(world[0], _row(WD, is_open=False))
+    await ec.refresh()
+    assert not _symbol_exchange_open("CDS", _build_context(_at(WD, 11)))
+
+
+async def test_open_override_reaches_perf_probe_watchdog_and_pre_open_pin(world, monkeypatch):
+    from backend.api.background_tasks import perf_refresh, ticker_watchdog
+    from backend.api.helpers import snapshot_gate
+    from backend.shared.helpers.utils import config
+    day = date(2027, 1, 2)  # Saturday
+    seg = [{"holiday_exchange": "NSE", "exchanges": set(ALL_NONMCX),
+            "hours_start": time(8, 0), "hours_end": time(15, 30)}]
+    probe = lambda: perf_refresh._perf_probe_open_segments(seg, {}, _at(day, 11))
+    monkeypatch.setattr(ticker_watchdog, "_get_segments", lambda: seg)
+    monkeypatch.setattr(ticker_watchdog, "timestamp_indian", lambda: _at(day, 11))
+    from backend.shared.helpers import market_probe
+    monkeypatch.setattr(market_probe, "probe_market_active", lambda e: False)
+    watch = lambda: ticker_watchdog._watchdog_check_market_open({}, [day.year], lambda e: set())
+    assert await probe() == [] and not await watch()
+    _edit(world[0], _row(day, open_=time(10, 0)))
+    await ec.refresh()
+    assert await probe() == seg and await watch()
+    assert snapshot_gate._segment_today_open_time(
+        config["market_segments"]["equity"], _at(day, 9)) == time(10, 0)
+
+
+def test_resolve_agrees_with_the_consumers_over_the_characterisation_matrix(world, monkeypatch):
+    from backend.shared.helpers import date_time_utils as dtu, market_probe
+    from backend.tests import test_market_status_characterisation_2026_12_28 as ch
+    monkeypatch.setattr(market_probe, "probe_market_active", lambda e: False)
+    from backend.brokers import broker_apis as ba
+    monkeypatch.setattr(ba, "fetch_holidays", lambda e="NSE": {ch.HOL})
+    monkeypatch.setattr(ba, "fetch_special_sessions", lambda e="NSE": ch.SPEC_ROWS)
+    codes = {"eq": "NSE", "mcx": "MCX", "cds": "CDS"}
+    for seg, d, hhmm, _want in ch.MATRIX:
+        now = ch._at(d, hhmm)
+        got = msr.resolve(d, codes[seg], ch.CFG[seg], holidays={ch.HOL}, special=ch.SPEC_ROWS)
+        assert got.open_at(now.time()) is dtu._segment_is_open(ch.CFG[seg], now), (seg, d, hhmm)

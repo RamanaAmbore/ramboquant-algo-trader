@@ -173,6 +173,12 @@ def _segment_today_open_time(seg_cfg: dict, now):
     today = now.date()
     exch = (seg_cfg or {}).get("holiday_exchange", "NSE")
 
+    from backend.api.helpers import market_status_resolver as msr
+    from backend.shared.helpers import market_times as _mt2
+    hit = msr.override(today, msr.representative_exchange(seg_cfg), _mt2.segment_hours(seg_cfg or {})[0])
+    if hit is not None:  # #142: schedule date row first
+        return hit.open_time or _dtime.max
+
     # ① Special-session override for today wins outright, same as
     # is_market_open()'s own precedence — but a ZERO-WIDTH row carries no
     # real open-time signal (see docstring above), so it resolves to
