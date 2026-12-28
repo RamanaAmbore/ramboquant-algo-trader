@@ -221,8 +221,7 @@ def _build_agent_row(ae, slug, *, mask, mask_p=None) -> UnifiedLogRow:
     )
 
 
-def _agent_row_survives_filters(ae, *, kind_set: set[str], acct_set: set[str],
-                                mask=_identity) -> bool:
+def _agent_row_survives_filters(ae, *, kind_set: set[str], acct_set: set[str], mask=_identity) -> bool:
     """Post-query filters that couldn't be pushed into SQL cleanly.
 
     Kind check is redundant with the SQL WHERE but kept as a safety net
@@ -272,10 +271,8 @@ class LogsController(Controller):
         since_dt = _parse_since(since)
 
         do_mask = not is_admin_request(request)
-        mask = _mask_account if do_mask else _identity
-        mask_p = _mask_payload if do_mask else _identity
-        # A limited viewer filters on masked values only, never probes real ids.
-        limited = is_limited_viewer(request)
+        mask, mask_p = (_mask_account, _mask_payload) if do_mask else (_identity, _identity)
+        limited = is_limited_viewer(request)  # filters on masked values only, never probes real ids
         seen = _mask_account if limited else _identity
         safe = (lambda raw: redact_text(raw or "")) if limited else _identity
 
