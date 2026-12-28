@@ -28,6 +28,22 @@ from __future__ import annotations
 # docstring has the full chain).
 
 
+async def _date_row_status(today, exch: str, seg_cfg: dict) -> "dict | None":
+    """The status an ``exchange_schedule`` date row gives (#142); it outranks
+    the special session, the extra trading day and the holiday list."""
+    from backend.api.helpers import exchange_clock, market_status_resolver as msr
+    from backend.shared.helpers import market_times as _mt
+    await exchange_clock.refresh()
+    row = msr.override(today, exch, _mt.segment_hours(seg_cfg)[0])
+    if row is None:
+        return None
+    why = msr.date_row_reason(today, exch)
+    if not row.windows:
+        return {"open": False, "hours": None, "reason": why or "Special closure"}
+    return {"open": True, "reason": why,
+            "hours": f"{row.open_time:%H:%M}–{row.close_time:%H:%M} IST"}
+
+
 async def _market_status_for_segment(seg_key: str, now) -> dict:
     """Return ``{"open": bool, "hours": str|None, "reason": str|None}``
     for one `market_segments` entry (``"equity"`` | ``"commodity"``) for
@@ -64,6 +80,9 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
     }]
     hours_str = f"{sessions[0]['start']}–{sessions[-1]['end']} IST"
 
+    if (row := await _date_row_status(today, exch, seg_cfg)) is not None:
+        return row
+
     # ① Special-session override — highest precedence, same as is_market_open.
     # Awaited async — this coroutine runs from a main-loop background
     # tick (`background.py:_ds_tick_market_status_report`), not inside
@@ -85,6 +104,10 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
             except Exception:
                 hrs = hours_str
             return {"open": True, "hours": hrs, "reason": row_reason}
+
+    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
+    if today in _parse_extra_trading_days():
+        return {"open": True, "hours": hours_str, "reason": "Extra trading day"}
 
     # ② Weekend.
     if today.weekday() >= 5:

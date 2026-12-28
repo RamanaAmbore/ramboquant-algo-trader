@@ -1474,38 +1474,40 @@ restart the API service.
 
 ### Force-Close a Specific Date
 
-Use the exchange-schedule override — this takes effect immediately and
-survives restarts:
+Create a dated `exchange_schedule` row. It takes effect at once, survives restarts and outranks
+special sessions, extra trading days, holidays and weekday hours. One row per gate:
 
 ```
-PUT /admin/exchange-schedule
-{
-  "date": "2026-09-05",
-  "gate": "NON-MCX",
-  "is_open": false,
-  "reason": "State election — NSE closed"
-}
+POST /api/admin/exchange-schedule
+{"gate": "NON-MCX", "exchanges": ["NSE", "BSE", "NFO", "BFO", "CDS"],
+ "date": "2026-09-05", "is_open": false, "reason": "State election - NSE closed"}
+
+POST /api/admin/exchange-schedule
+{"gate": "MCX", "exchanges": ["MCX", "NCO"],
+ "date": "2026-09-05", "is_open": false, "reason": "State election - MCX closed"}
 ```
 
-`gate` values: `"NON-MCX"` (NSE/BSE/NFO/CDS), `"MCX"` (commodity segment),
-or `"ALL"`.
-
-Operator source beats `nse_auto` in precedence. Verify with
-`GET /api/market/status` after applying.
+There is no `"ALL"` gate: send the rows for the segments you mean to close. Currency has its own
+`CURRENCY` gate, but a closed row also closes every exchange it lists. To undo, `DELETE
+/api/admin/exchange-schedule/{id}`. Verify with `GET /api/market/status`.
 
 ### Add a Muhurat / Special Session
 
-Special sessions override holiday closures — use for Diwali Muhurat or
-court-ordered extra sessions:
+A dated row with the session hours is enough, and it also sets the snapshot time:
+
+```
+POST /api/admin/exchange-schedule
+{"gate": "NON-MCX", "exchanges": ["NSE", "BSE", "NFO", "BFO"], "date": "2026-11-01",
+ "is_open": true, "open_time": "18:00", "close_time": "19:00", "snapshot_time": "19:15",
+ "reason": "Diwali Muhurat 2026"}
+```
+
+A date row replaces the gate's usual hours, so an exchange it does not list is closed. A
+`market_special_sessions` row also opens a holiday, but it ranks below any date row for the same day:
 
 ```sql
 INSERT INTO market_special_sessions (exchange, date, start_time, end_time, reason)
 VALUES ('NSE', '2026-11-01', '18:00', '19:00', 'Diwali Muhurat 2026');
-
--- Also set the snapshot time so the settlement snapshot captures Muhurat prices:
-UPDATE exchange_schedule
-SET snapshot_time = '19:15', reason = 'Muhurat snapshot'
-WHERE gate = 'NON-MCX' AND date = '2026-11-01';
 ```
 
 Verify via `GET /api/market/status` at 18:00 IST on the date — `nse_open` should be `true`

@@ -92,7 +92,8 @@ async def _perf_probe_open_segments(
     from backend.api.helpers.market_status_resolver import connectivity_verdict
     def _probe_open(seg):
         exch = seg['holiday_exchange']
-        if (hit := connectivity_verdict(seg.get('exchanges') or [exch], now)) is not None:  # #142
+        if (hit := connectivity_verdict(seg.get('exchanges') or [exch], now,
+                                        (seg['hours_start'], seg['hours_end']))) is not None:  # #142
             return hit
         try:
             from backend.brokers.broker_apis import fetch_special_sessions
@@ -1290,15 +1291,14 @@ async def _bg_warm_holiday_cache(
     segments: list[dict],
     fetch_holidays,
 ) -> None:
-    """Fill *holiday_cache* for any exchange not yet loaded this year."""
+    """Refill *holiday_cache* each tick (#142): fetch_holidays caches and an edit invalidates it."""
     for seg in segments:
         exch = seg['holiday_exchange']
-        if exch not in holiday_cache:
-            try:
-                holiday_cache[exch] = await _run(fetch_holidays, exch)
-            except Exception as e:
-                logger.debug(f"Background: holiday load skipped for {exch}: {e}")
-                holiday_cache[exch] = set()
+        try:
+            holiday_cache[exch] = await _run(fetch_holidays, exch)
+        except Exception as e:
+            logger.debug(f"Background: holiday load skipped for {exch}: {e}")
+            holiday_cache[exch] = set()
 
 
 def _bg_is_sim_active() -> bool:

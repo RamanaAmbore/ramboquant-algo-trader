@@ -44,6 +44,21 @@ def _gate_row_open(exch: str, day) -> bool:
         return True
 
 
+def _scheduled(today, exch: str, seg: dict, fire_at: str) -> "tuple[bool, str] | None":
+    """Date row (#142), then special session (a zero-width one means closed)."""
+    from backend.api.helpers import market_status_resolver as msr
+    from backend.brokers.broker_apis import fetch_special_sessions
+    row = msr.override(today, exch, _mt.segment_hours(seg)[0])
+    if row is not None:
+        return bool(row.windows), _hhmm(row.open_time) if row.windows else fire_at
+    special = [s for s in (fetch_special_sessions(exch) or [])
+               if s.get("date") == today and s.get("start")]
+    if not special:
+        return None
+    real = [s["start"] for s in special if s.get("end") != s["start"]]
+    return (True, _hhmm(min(real))) if real else (False, fire_at)
+
+
 def open_plan(agent, now) -> "tuple[bool, str]":
     """(trades_today, fire_at HH:MM) for an open-alert agent; other agents
     return (True, their own fire_at_time)."""
@@ -53,14 +68,15 @@ def open_plan(agent, now) -> "tuple[bool, str]":
         return True, fire_at
     seg_key, exch = spec
     try:
-        from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
+        from backend.brokers.broker_apis import fetch_holidays
+        from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
         from backend.shared.helpers.utils import config
         today = now.date()
-        special = [s for s in (fetch_special_sessions(exch) or [])
-                   if s.get("date") == today and s.get("start")]
-        if special:
-            return True, _hhmm(min(s["start"] for s in special))
         seg = (config.get("market_segments", {}) or {}).get(seg_key, {}) or {}
+        if (hit := _scheduled(today, exch, seg, fire_at)) is not None:
+            return hit
+        if today in _parse_extra_trading_days():
+            return True, fire_at
         if today.weekday() >= 5:
             return False, fire_at
         if today in (fetch_holidays(seg.get("holiday_exchange") or exch) or set()):

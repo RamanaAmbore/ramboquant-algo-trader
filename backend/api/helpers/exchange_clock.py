@@ -327,20 +327,13 @@ def is_any_segment_open(exchanges: list[str] | None = None) -> bool:
         return False  # Fail-closed: empty cache means schedule not loaded, not market open.
 
     upper_set = {e.upper() for e in exchanges} if exchanges else None
-    hits = {e: _msr.ec_override(e) for e in upper_set or {x.upper() for r in _CACHE for x in (r.exchanges or [])}}
-    if True in hits.values():  # #142
+    hits = _msr.ec_hits(upper_set)  # #142
+    if True in hits.values():
         return True
     gates = {r.gate for r in _CACHE}
     for gate in gates:
         for row in _effective_gate_rows(gate):
-            members = [x.upper() for x in (row.exchanges or []) if x.upper() in hits]
-            if members and all(hits[x] is False for x in members):
-                continue
-            if upper_set is not None:
-                row_exchs = {e.upper() for e in (row.exchanges or [])}
-                if not row_exchs.intersection(upper_set):
-                    continue
-            if _is_within_session(row):
+            if _msr.row_counts(row, upper_set, hits) and _is_within_session(row):
                 return True
     return False
 

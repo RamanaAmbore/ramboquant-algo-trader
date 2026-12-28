@@ -160,6 +160,7 @@ Callers
 from __future__ import annotations
 
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as _dtime
 from typing import Optional
 from zoneinfo import ZoneInfo
 
@@ -244,6 +245,24 @@ def expiry_if_closed_on_own_expiry_day(symbol: str, captured_at: datetime) -> Op
     return None
 
 
+async def _has_special_session(exchange: str, d: date) -> bool:
+    """A real (non zero-width) special session on *d*. A failed lookup raises on a
+    weekend (the caller fails open, as before) and reads "none" on a holiday."""
+    from backend.api.database import async_session
+    from sqlalchemy import text as _sql_text
+    try:
+        async with async_session() as session:
+            row = await session.execute(_sql_text(
+                "SELECT 1 FROM market_special_sessions WHERE exchange = :exch "
+                "AND date = :d AND start_time < end_time LIMIT 1"
+            ), {"exch": exchange, "d": d})
+            return row.first() is not None
+    except Exception:
+        if d.weekday() >= 5:
+            raise
+        return False
+
+
 async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datetime:
     """Return the tz-aware 08:00 IST instant of the next trading day for
     *exchange* STRICTLY after *after_date*.
@@ -275,26 +294,21 @@ async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datet
     path on a holiday-calendar hiccup).
     """
     from backend.api.persistence.holidays_store import get_or_fetch_holidays
-    from backend.api.database import async_session
-    from sqlalchemy import text as _sql_text
-
+    from backend.api.helpers import exchange_clock, market_status_resolver as msr
+    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
+    await exchange_clock.refresh()
     d = after_date + timedelta(days=1)
     for _ in range(10):
         try:
-            is_weekend = d.weekday() >= 5  # Sat=5, Sun=6
-            special_open = False
-            if is_weekend:
-                async with async_session() as session:
-                    row = await session.execute(_sql_text(
-                        "SELECT 1 FROM market_special_sessions "
-                        "WHERE exchange = :exch AND date = :d LIMIT 1"
-                    ), {"exch": exchange, "d": d})
-                    special_open = row.first() is not None
-            if is_weekend and not special_open:
+            if (row_hit := msr.override(d, exchange, _dtime.min)) is not None:  # #142
+                if row_hit.windows:
+                    break
                 d += timedelta(days=1)
                 continue
-            holidays = await get_or_fetch_holidays(exchange, year=d.year)
-            if d in holidays and not special_open:
+            if d in _parse_extra_trading_days():
+                break
+            closed = d.weekday() >= 5 or d in await get_or_fetch_holidays(exchange, year=d.year)
+            if closed and not await _has_special_session(exchange, d):
                 d += timedelta(days=1)
                 continue
             break

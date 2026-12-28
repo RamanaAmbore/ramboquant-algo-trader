@@ -332,3 +332,99 @@ async def test_prev_close_cutoff_unchanged_by_edits(world):
         world[1].append({"date": WD, "start": time(18), "end": time(19)})
         await ec.refresh()
         assert await ec.settlement_cutoff_for("NON-MCX") == before
+
+
+@pytest.mark.parametrize("closed", [["NON-MCX"], ["NON-MCX", "MCX"]])
+async def test_poller_cache_follows_closed_gates(world, monkeypatch, closed):
+    from backend.api.background_tasks import market_status as ms
+    now = _at(WD, 11)
+    monkeypatch.setattr(ms, "timestamp_indian", lambda: now)
+    monkeypatch.setattr(ms, "_msc_marker_date", AsyncMock(return_value=WD))
+    with _clock(now):
+        await ms._resolve_market_status_today(force=True)
+        assert ms.is_segment_open_cached("NON-MCX", now) and ms.is_segment_open_cached("NSE", now)
+        _edit(world[0], _row(WD, is_open=False))
+        if "MCX" in closed:
+            _edit(world[0], _row(WD, gate="MCX", exchanges=["MCX", "NCO"], is_open=False))
+        await ec.refresh()
+        assert not ms.is_segment_open_cached("NON-MCX", now)
+        assert not ms.is_segment_open_cached("NSE", now)
+        assert ms.is_any_segment_open_cached(now) is (len(closed) == 1)
+
+
+@pytest.mark.parametrize("edit,verdict", [("closed", "closed"), ("open", "open"), ("extra", "open")])
+async def test_ticker_calendar_and_draft_sweep_follow_edits(world, monkeypatch, edit, verdict):
+    from backend.api.background_tasks import session_cycle as sc
+    from backend.shared.helpers import date_time_utils as dtu
+    day = WD if edit == "closed" else date(2027, 1, 2)
+    await ec.refresh()
+    before = await sc._ticker_calendar_verdict(day)
+    assert before == (sc._CAL_OPEN if edit == "closed" else sc._CAL_CLOSED)
+    if edit == "extra":
+        monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {day})
+    else:
+        _edit(world[0], _row(day, is_open=edit == "open"))
+        _edit(world[0], _row(day, gate="MCX", exchanges=["MCX"], is_open=edit == "open"))
+    assert await sc._ticker_calendar_verdict(day) == getattr(sc, f"_CAL_{verdict.upper()}")
+    assert await sc._draft_sweep_is_trading_day(day) is (verdict == "open")
+
+
+async def test_teardown_waits_for_a_later_close_or_evening_special(world):
+    from backend.api.background_tasks import session_cycle as sc
+    await ec.refresh()
+    with _clock(_at(WD, 11)):
+        rows = ec._effective_gate_rows("NON-MCX")
+        assert msr.session_close(rows, "NSE", WD) == time(15, 30)
+        world[1].append({"date": WD, "start": time(18), "end": time(19, 15)})
+        assert msr.session_close(rows, "NSE", WD) == time(19, 15)
+        assert sc._ticker_window_end(WD) == time(23, 55)
+
+
+async def test_daily_message_and_open_alert_follow_edits(world):
+    from backend.api.algo.agent_fire_at import open_plan
+    from backend.api.algo.grammar_tokens.action_send_market_status import _market_status_for_segment
+    agent = SimpleNamespace(slug="market-open-nse", fire_at_time="09:15")
+    now = _at(WD, 5, 35)
+    await ec.refresh()
+    assert open_plan(agent, now) == (True, "09:15")
+    _edit(world[0], _row(WD, is_open=False, reason="state election"))
+    got = await _market_status_for_segment("equity", now)
+    assert got == {"open": False, "hours": None, "reason": "state election"}
+    assert open_plan(agent, now)[0] is False
+    world[0].pop()
+    _edit(world[0], _row(WD, open_=time(11, 0)))
+    assert (await _market_status_for_segment("equity", now))["hours"] == "11:00–15:30 IST"
+    assert open_plan(agent, now) == (True, "11:00")
+    world[0].pop()
+    ec._cache_loaded_at = 0.0
+    await ec.refresh()
+    world[1].append({"date": WD, "start": time(0), "end": time(0)})
+    assert open_plan(agent, now)[0] is False
+
+
+async def test_simulator_block_follows_closed_rows(world, monkeypatch):
+    from backend.api.routes import simulator
+    from backend.shared.helpers import date_time_utils as dtu
+    now = _at(WD, 11)
+    monkeypatch.setattr(dtu, "timestamp_indian", lambda: now)
+    with _clock(now):
+        await ec.refresh()
+        assert simulator._markets_currently_open()
+        _edit(world[0], _row(WD, is_open=False))
+        _edit(world[0], _row(WD, gate="MCX", exchanges=["MCX", "NCO"], is_open=False))
+        await ec.refresh()
+        assert not simulator._markets_currently_open()
+
+
+async def test_next_market_open_follows_date_rows_and_extra_days(world, monkeypatch):
+    from backend.api.algo import expiry_freeze as ef
+    from backend.api.persistence import holidays_store
+    from backend.shared.helpers import date_time_utils as dtu
+    monkeypatch.setattr(holidays_store, "get_or_fetch_holidays", AsyncMock(return_value=set()))
+    monkeypatch.setattr(ef, "_has_special_session", AsyncMock(return_value=False))
+    assert (await ef.next_market_open_ist(date(2027, 1, 1), "NSE")).date() == date(2027, 1, 4)
+    _edit(world[0], _row(date(2027, 1, 4), is_open=False))
+    assert (await ef.next_market_open_ist(date(2027, 1, 1), "NSE")).date() == date(2027, 1, 5)
+    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {date(2027, 1, 2)})
+    got = await ef.next_market_open_ist(date(2027, 1, 1), "NSE")
+    assert (got.date(), got.time()) == (date(2027, 1, 2), time(8, 0))

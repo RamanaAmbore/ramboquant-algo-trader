@@ -227,33 +227,43 @@ def _market_hours_block_check() -> None:
     from backend.shared.helpers.settings import get_bool
     if not get_bool("simulator.block_during_market_hours", False):
         return
+    if (name := _open_gate_name()) is not None:
+        raise HTTPException(
+            status_code=409,
+            detail=(
+                f"Markets are currently open ({name}). "
+                f"Set simulator.block_during_market_hours=false on "
+                f"/admin/settings to override."
+            ),
+        )
+
+
+def _open_gate_name() -> "str | None":
+    """Name of the first gate open right now, else None. Date rows first (#142)."""
     from backend.api.background import _get_segments, _yaml_segment_for_gate
+    from backend.api.helpers.market_status_resolver import connectivity_verdict
     from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
     from backend.shared.helpers.date_time_utils import is_market_open, timestamp_indian
     now = timestamp_indian()
-    segments = _get_segments()
-    for seg in segments:
+    for seg in _get_segments():
         exch = seg.get("holiday_exchange") or "NSE"
-        try:
-            holidays = fetch_holidays(exch)
-        except Exception:
-            holidays = set()
-        try:
-            special = fetch_special_sessions(exch)
-        except Exception:
-            special = []
-        evening = bool(_yaml_segment_for_gate(exch).get("evening_open_on_holidays", False))
-        if is_market_open(now, holidays, seg["hours_start"], seg["hours_end"],
-                           exchange=exch, evening_open_on_holidays=evening,
-                           special_sessions=special):
-            raise HTTPException(
-                status_code=409,
-                detail=(
-                    f"Markets are currently open ({seg.get('name', 'segment')}). "
-                    f"Set simulator.block_during_market_hours=false on "
-                    f"/admin/settings to override."
-                ),
-            )
+        hours = (seg["hours_start"], seg["hours_end"])
+        is_open = connectivity_verdict(seg.get("exchanges") or [exch], now, hours)
+        if is_open is None:
+            try:
+                holidays = fetch_holidays(exch)
+            except Exception:
+                holidays = set()
+            try:
+                special = fetch_special_sessions(exch)
+            except Exception:
+                special = []
+            evening = bool(_yaml_segment_for_gate(exch).get("evening_open_on_holidays", False))
+            is_open = is_market_open(now, holidays, *hours, exchange=exch,
+                                     evening_open_on_holidays=evening, special_sessions=special)
+        if is_open:
+            return seg.get("name", "segment")
+    return None
 
 
 async def _sim_prewarm_special_sessions() -> None:
@@ -295,31 +305,11 @@ async def _sim_prewarm_special_sessions() -> None:
 
 def _markets_currently_open() -> bool:
     """Same probe as the guard but returns a bool (no raise) so the
-    /defaults endpoint can surface the state in the UI. See
-    `_market_hours_block_check`'s docstring for the 2026-10-20 fix."""
+    /defaults endpoint can surface the state in the UI."""
     try:
-        from backend.api.background import _get_segments, _yaml_segment_for_gate
-        from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
-        from backend.shared.helpers.date_time_utils import is_market_open, timestamp_indian
-        now = timestamp_indian()
-        for seg in _get_segments():
-            exch = seg.get("holiday_exchange") or "NSE"
-            try:
-                holidays = fetch_holidays(exch)
-            except Exception:
-                holidays = set()
-            try:
-                special = fetch_special_sessions(exch)
-            except Exception:
-                special = []
-            evening = bool(_yaml_segment_for_gate(exch).get("evening_open_on_holidays", False))
-            if is_market_open(now, holidays, seg["hours_start"], seg["hours_end"],
-                               exchange=exch, evening_open_on_holidays=evening,
-                               special_sessions=special):
-                return True
+        return _open_gate_name() is not None
     except Exception:
         return False
-    return False
 
 
 class SimScenarioInfo(msgspec.Struct):

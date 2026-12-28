@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+## Hard rules
+- Open or closed, first that applies wins: date row, special session / extra trading day, holiday, weekday hours
+  ([`market_status_resolver.py`](../../backend/api/helpers/market_status_resolver.py), [market-status.md](../features/market-status.md)).
+  A new reader calls the resolver; it never builds its own calendar check.
+- Read the rule before any per-day cache, and never store an override answer in one.
+- Settlement cutoffs and previous-close queries do not follow overrides; keep level 2 out of `_effective_gate_rows*`.
+
 **Holiday calendar** — four-tier read: in-process LRU → module-level TTL → PostgreSQL 
 `market_holidays` (daily 05:30 IST refresh, retry 30min until 08:00 IST) → NSE API (cold-boot). 
 Empty sets cached; buster = date rollover Tiers 1+2, UPSERT Tier 3.

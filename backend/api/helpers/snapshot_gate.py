@@ -197,7 +197,8 @@ def _segment_today_open_time(seg_cfg: dict, now):
         holidays = fetch_holidays(exch)
     except Exception:
         holidays = set()
-    if today in holidays:
+    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
+    if today in holidays and today not in _parse_extra_trading_days():  # #142
         evening = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
         if evening and today.weekday() < 5:
             from backend.shared.helpers.market_times import MCX_EVENING_OPEN

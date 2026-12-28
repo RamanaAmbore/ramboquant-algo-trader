@@ -26,6 +26,19 @@ A date row can move the open later, never earlier than the YAML trading open. De
 | Fill and order pollers | `is_segment_open_cached`, `is_any_segment_open_cached` |
 | Market cycle | `market_cycle_calendar.market_day` |
 
+Slice S2b adds levels 1 and 2 to the remaining readers:
+
+| Reader | What follows the rule |
+|---|---|
+| `exchange_clock.is_exchange_open` / `is_any_segment_open` (price snapshot checks) | closing date row, special session, extra day |
+| `get_today_gate_sessions` (gate list for pollers, watchdog) | same, on a day the calendar shows closed |
+| `close_time_for_exchange` (expiry close) | date row or today's special session, ahead of the per-day cache |
+| NSE open time, ticker calendar, draft sweep, simulator block | date row first |
+| Ticker unsubscribe and stop | never earlier than a special session's end |
+| Daily status message, open alerts, `next_market_open_ist` | full rule |
+
+Settlement cutoffs, previous-close queries and `_effective_gate_rows*` are unchanged.
+
 A schedule edit reaches the API process at once (the edit route reloads the cache), otherwise within about 90 s (60 s cache TTL plus the 30 s poll loop).
 
 `resolve()` states the four levels; consumers call its level-1 part (`override`, `rule_override`) and keep the existing calendar path below it. A parity test holds the two together.
@@ -36,4 +49,7 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 - A date row with `is_open=true` but no times is closed.
 - Cold schedule: if a load was attempted and nothing is loaded, order gates block (logged CRITICAL). Display keeps the previous answer.
 - conn_service does not load the schedule cache, so it keeps the previous answer (later slice).
-- F&O close times are unchanged (#140).
+- F&O close times are unchanged (#140): `default_close_time` is untouched.
+- A closed day keeps the default close in `close_time_for_exchange` (callers need a close).
+- An extra trading day keeps connectivity hours in the snapshot clock and trading hours at order gates.
+- `next_market_open_ist` still skips a holiday that only has an MCX evening session.

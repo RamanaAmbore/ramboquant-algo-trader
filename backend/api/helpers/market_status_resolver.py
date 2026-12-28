@@ -149,6 +149,23 @@ def ec_override(exchange: str) -> "bool | None":
     return clock_override(exchange, ec._now_ist(), hours)
 
 
+def ec_hits(wanted: "set | None") -> dict:
+    """``ec_override`` per exchange (all the cached rows list when None)."""
+    from backend.api.helpers import exchange_clock as ec
+    codes = wanted or {x.upper() for r in ec._CACHE for x in (r.exchanges or [])}
+    return {e: ec_override(e) for e in codes}
+
+
+def row_counts(row, wanted: "set | None", hits: dict) -> bool:
+    """May this gate row make ``is_any_segment_open`` true? Not when it covers no
+    wanted exchange, or every one it covers is already answered closed."""
+    listed = {x.upper() for x in (row.exchanges or [])}
+    if wanted is not None and not (listed & wanted):
+        return False
+    members = [x for x in listed if x in hits]
+    return not (members and all(hits[x] is False for x in members))
+
+
 def level2_rows(gate: str, day: date, default_rows: list) -> list:
     """Session rows for a gate the calendar shows closed but a special session or
     extra trading day opens (no date row), shaped like the default rows."""
@@ -225,7 +242,14 @@ async def warm_specials() -> None:
 
 
 def segment_verdict(key: str, segments: list, now: datetime) -> "bool | None":
-    """``override_verdict`` for a gate name (its members) or an exchange code."""
+    """``override_verdict`` for a gate name (its members) or an exchange code. A
+    gate's members come from the registry: a closed gate is not in *segments*, and
+    currency and ungated codes do not speak for the gate."""
+    if key in ("NON-MCX", "MCX"):
+        group = "commodity" if key == "MCX" else "equity"
+        return override_verdict(
+            [e for e in _exchanges.exchanges_for_segment(group)
+             if _exchanges.hours_group_for_exchange(e) == group and e != "NCO"], now)
     members = next((s["exchanges"] for s in segments if str(s.get("name")).upper() == key), None)
     return override_verdict(members or [key], now)
 

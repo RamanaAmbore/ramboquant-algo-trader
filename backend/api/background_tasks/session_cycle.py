@@ -5,6 +5,7 @@ See backend/api/background.py for the facade that re-exports every name."""
 import asyncio
 import time as _time
 from datetime import date, datetime, timedelta, time as dtime
+from backend.api.helpers.market_status_resolver import day_override, session_close
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.brokers.client import is_cutover_on
@@ -526,7 +527,7 @@ async def _sg_recover_nonmcx_close(now_t: dtime, today: date) -> None:
     global _unsub_nonmcx_done_global
     from backend.api.helpers.exchange_clock import _effective_gate_rows
     rows = _effective_gate_rows("NON-MCX")
-    close_t = rows[0].close_time if rows else None
+    close_t = session_close(rows, "NSE", today)
     if close_t is None:
         return
     thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
@@ -557,7 +558,7 @@ def _sg_recover_mcx_close(now_t: dtime, today: date) -> None:
     global _ticker_stop_done_global
     from backend.api.helpers.exchange_clock import _effective_gate_rows
     rows = _effective_gate_rows("MCX")
-    close_t = rows[0].close_time if rows else None
+    close_t = session_close(rows, "MCX", today)
     if close_t is None:
         return
     stop_t = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
@@ -991,7 +992,7 @@ async def _ds_tick_nonmcx_unsub(now: datetime, today: date) -> None:
     """
     global _unsub_nonmcx_done_global
     rows = exchange_clock._effective_gate_rows("NON-MCX")
-    close_t = rows[0].close_time if rows else None
+    close_t = session_close(rows, "NSE", today)
     if close_t is None or _unsub_nonmcx_done_global == today:
         return
     thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
@@ -1031,8 +1032,8 @@ def _ticker_window_end(today: date) -> dtime:
     """
     try:
         rows = exchange_clock._effective_gate_rows("MCX")
-        if rows and rows[0].close_time is not None:
-            return rows[0].close_time
+        if (close_t := session_close(rows, "MCX", today)) is not None:
+            return close_t
     except Exception:
         pass
     try:
@@ -1060,7 +1061,7 @@ def _ds_tick_mcx_stop(now: datetime, today: date) -> None:
     stop_date = today - timedelta(days=1) if is_post_midnight else today
     # GAP-52: post-midnight belongs to the previous day's session
     rows = (exchange_clock._effective_gate_rows_for_date("MCX", stop_date) if is_post_midnight else exchange_clock._effective_gate_rows("MCX"))
-    close_t = rows[0].close_time if rows else None
+    close_t = session_close(rows, "MCX", stop_date)
     if close_t is None:
         return
     thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
@@ -1416,9 +1417,7 @@ async def _ticker_calendar_verdict(today: date) -> str:
         from backend.brokers.broker_apis import fetch_holidays, _read_special_sessions_async
 
         extra = _parse_extra_trading_days()
-        if today in extra:
-            return _CAL_OPEN
-
+        await exchange_clock.refresh()  # #142: date rows rank above everything below
         segments = config.get("market_segments", {}) or {}
         if not segments:
             segments = {
@@ -1429,6 +1428,12 @@ async def _ticker_calendar_verdict(today: date) -> str:
         any_uncertain = False
         for seg_cfg in segments.values():
             exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
+            if (row_hit := day_override(today, exch)) is not None:  # #142
+                if row_hit:
+                    return _CAL_OPEN
+                continue
+            if today in extra:
+                return _CAL_OPEN
             try:
                 # Offloaded to a thread (matches `_watchdog_check_market_open`'s
                 # own `await asyncio.to_thread(fetch_holidays, exch)`) — Tier
@@ -1689,6 +1694,9 @@ async def _draft_sweep_is_trading_day(today: date) -> bool:
     (weekday + holiday set + `extra_trading_days` operator overrides).
     """
     from backend.shared.helpers.date_time_utils import is_trading_day
+    await exchange_clock.refresh()
+    if (hit := day_override(today, "NSE")) is not None:  # #142: date row, special session
+        return hit
     try:
         from backend.brokers.broker_apis import fetch_holidays
         holidays = fetch_holidays("NSE")

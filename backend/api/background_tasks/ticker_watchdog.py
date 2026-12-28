@@ -65,13 +65,12 @@ async def _watchdog_check_market_open(
     if holiday_year_ref[0] != now.year:
         holiday_cache.clear()
         holiday_year_ref[0] = now.year
-    for seg in segments:
+    for seg in segments:  # #142: read each time; fetch_holidays caches and is invalidated on edit
         exch = seg['holiday_exchange']
-        if exch not in holiday_cache:
-            try:
-                holiday_cache[exch] = await asyncio.to_thread(fetch_holidays, exch)  # type: ignore[operator]
-            except Exception:
-                holiday_cache[exch] = set()
+        try:
+            holiday_cache[exch] = await asyncio.to_thread(fetch_holidays, exch)  # type: ignore[operator]
+        except Exception:
+            holiday_cache[exch] = set()
     # Pre-fetch special sessions off the event loop before the generator runs.
     special_sessions: dict[str, list] = {}
     for seg in segments:
@@ -90,7 +89,8 @@ async def _watchdog_check_market_open(
     # of the pre-fetched special_sessions. No sessions kwarg: the gate's own
     # per-date exchange_schedule window must not be replaced by the static YAML.
     from backend.api.helpers.market_status_resolver import connectivity_verdict
-    hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now) for s in segments]
+    hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now,
+                                 (s['hours_start'], s['hours_end'])) for s in segments]
     if True in hits:  # #142: schedule date rows first
         return True
     return any(
