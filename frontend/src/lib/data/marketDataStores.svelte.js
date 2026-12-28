@@ -51,7 +51,7 @@ import { subscribeSkipInitial } from './subscribeSkipInitial.js';
 // Hardening: dev-only runtime shape assertions on backend responses.
 // Vite dead-code-eliminates the assertion body in production so the
 // operator's browser pays zero cost.
-import { assertMoverRows } from './moverShape.js';
+import { assertMoverRows, moverDirection } from './moverShape.js';
 import { assertSparklineResponse } from './sparklineShape.js';
 
 // One-time migration: drop the legacy `md.watchQuotes` localStorage
@@ -780,7 +780,7 @@ export const moversStore = createDataStore({
         quote_symbol:    it.quote_symbol ? String(it.quote_symbol).toUpperCase() : undefined,
         _moverGroups:    effectiveGroups,
         _moverGroup:     effectiveGroups[0],   // legacy compat — first membership
-        _moverDirection: pct >= 0 ? 'winners' : 'losers',
+        _moverDirection: moverDirection(it, pct),
         // Propagate animation gate from the backend response so
         // _propagateStaleAndSource can suppress animation during
         // closed hours (backend sets is_animating:false for snapshots).

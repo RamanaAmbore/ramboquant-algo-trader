@@ -48,6 +48,7 @@ class BatchQuoteRow(msgspec.Struct):
     # alongside LTP without opening a separate chain view.
     oi: int = 0
     stale: bool = False
+    price_estimated: bool = False  # #141: older stored price / pre-open indicative
 
 class BatchQuoteRequest(msgspec.Struct):
     """Body: {keys: ["NSE:NIFTY 50", "MCX:GOLD26JUNFUT", ...]}"""

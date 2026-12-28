@@ -19,6 +19,7 @@ import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error
+from backend.api.helpers import price_for
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
@@ -636,6 +637,30 @@ async def _subscribe_batch_universe_to_ticker(seen_pairs: list[tuple[str, str]])
         logger.debug(f"batch_quote: ticker subscribe skipped: {exc}")
 
 
+async def _with_stored_prices(resp: "BatchQuoteResponse", key_map) -> "BatchQuoteResponse":
+    """#141: each key follows its own exchange's stored close / previous close."""
+    pairs = []
+    for row in resp.items:
+        key = f"{row.exchange}:{row.tradingsymbol}"
+        pairs.append(price_for.pair_of(key_map.input_to_broker.get(key, key)))
+    rows = await price_for.overlay(resp.items, pairs, ltp="ltp", close="close")
+    return msgspec.structs.replace(resp, items=rows)
+
+
+async def _tick_dropped(tok) -> bool:
+    """#141: ticks of an exchange that is closed (until its next open) are not sent."""
+    for tokens in list(_TOKEN_MAP_CACHE.values()):
+        if len(_TOKEN_EXCHANGE) != len(tokens):
+            _TOKEN_EXCHANGE.clear()
+            _TOKEN_EXCHANGE.update({t: exch for (_, exch), t in tokens.items()})
+    exchange = _TOKEN_EXCHANGE.get(tok)
+    return bool(exchange) and await price_for.ticks_closed(exchange)
+
+
+async def _open_ticks(snapshot: dict) -> dict:
+    return {tok: v for tok, v in snapshot.items() if not await _tick_dropped(int(tok))}
+
+
 class QuoteController(Controller):
     path = "/api/quote"
     guards = [auth_or_demo_guard]
@@ -694,7 +719,8 @@ class QuoteController(Controller):
         req_exchanges = _exchanges_from_keys(keys)
         await _qt_prewarm_special_sessions(req_exchanges)
         if _all_exchanges_closed(req_exchanges):
-            return await _serve_closed_hours_batch(keys, key_map)
+            return await _with_stored_prices(
+                await _serve_closed_hours_batch(keys, key_map), key_map)
 
         # ── Live path (market open) ────────────────────────────────────────
         # 2026-10 audit fix: this used to hit Kite's REST quote() directly
@@ -752,10 +778,10 @@ class QuoteController(Controller):
         # streaming LTP for these symbols immediately.
         await _subscribe_batch_universe_to_ticker(seen_pairs)
 
-        return BatchQuoteResponse(
+        return await _with_stored_prices(BatchQuoteResponse(
             refreshed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
             items=items,
-        )
+        ), key_map)
 
 
 # ── Sparkline warm-state (for /api/admin/health) ─────────────────────────────
@@ -777,6 +803,8 @@ _TOKEN_MAP_CACHE: dict[str, dict[tuple[str, str], int]] = {}
 _TOKEN_MAP_LOCK = threading.Lock()
 
 from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPARKLINE_EXCHANGES  # noqa: E402
+
+_TOKEN_EXCHANGE: dict = {}              # reverse of the day's token map, for tick filtering
 
 
 def _qt_read_instr_store_tier1(today: str) -> "dict[tuple[str, str], int] | None":
@@ -1339,7 +1367,7 @@ class SparklineController(Controller):
                 # Initial snapshot so the client has a starting LTP map
                 # without waiting for the first tick.
                 yield {"event": "version", "data": json.dumps({"hash": _SERVER_HASH})}
-                snap = ticker.snapshot()
+                snap = await _open_ticks(ticker.snapshot())
                 yield {"event": "snapshot", "data": json.dumps(snap)}
 
                 while True:
@@ -1349,7 +1377,8 @@ class SparklineController(Controller):
                     # hours so in practice heartbeats only fire off-hours.
                     try:
                         payload = await asyncio.wait_for(queue.get(), timeout=30.0)
-                        yield {"event": "tick", "data": json.dumps(payload)}
+                        if not await _tick_dropped(payload.get("tok")):
+                            yield {"event": "tick", "data": json.dumps(payload)}
                     except asyncio.TimeoutError:
                         yield {"event": "heartbeat", "data": "1"}
             finally:
