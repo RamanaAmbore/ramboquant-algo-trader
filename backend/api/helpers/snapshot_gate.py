@@ -172,7 +172,6 @@ def _segment_today_open_time(seg_cfg: dict, now):
 
     today = now.date()
     exch = (seg_cfg or {}).get("holiday_exchange", "NSE")
-
     from backend.api.helpers.market_status_resolver import override_open_time
     if (row_open := override_open_time(seg_cfg, today)) is not None:  # #142: date row first
         return row_open
