@@ -7,21 +7,23 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any
 
-from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
+from backend.api.algo.market_cycle_types import zone_of
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger("backend.api.algo.market_cycle")
 
 
-def _iso(v: "datetime | None") -> str:
-    return v.astimezone(INDIAN_TIMEZONE).isoformat(timespec="seconds") if v else "never"
+def _iso(v: "datetime | None", code: str) -> str:
+    return v.astimezone(zone_of(code)).isoformat(timespec="seconds") if v else "never"
 
 
 def fmt_task(row: Any, detail: "str | None" = None) -> str:
-    trig = row.trigger_at.astimezone(INDIAN_TIMEZONE).strftime("%H:%M") if row.trigger_at else "unresolved"
+    code = row.cycle_code
+    trig = row.trigger_at.astimezone(zone_of(code)).strftime("%H:%M") if row.trigger_at else "unresolved"
     text = detail if detail is not None else _detail(row)
-    return (f"stage={row.stage} at={trig} task={row.task} state={row.status} "
-            f"last_run={_iso(row.last_started_at)} last_success={_iso(row.last_success_at)} "
+    return (f"cycle={code} stage={row.stage} at={trig} task={row.task} state={row.status} "
+            f"last_run={_iso(row.last_started_at, code)} "
+            f"last_success={_iso(row.last_success_at, code)} "
             f"attempts={row.attempts} detail={text}")
 
 
@@ -32,10 +34,12 @@ def _detail(row: Any) -> str:
 
 
 def _extra(row: Any, **more: Any) -> dict:
-    return {"stage": row.stage, "task": row.task, "state": row.status,
-            "cycle_date": str(row.cycle_date), "trigger_at": _iso(row.trigger_at),
-            "last_run": _iso(row.last_started_at), "last_success": _iso(row.last_success_at),
-            "last_finished_at": _iso(row.last_finished_at), "attempts": row.attempts,
+    code = row.cycle_code
+    return {"cycle": code, "stage": row.stage, "task": row.task, "state": row.status,
+            "cycle_date": str(row.cycle_date), "trigger_at": _iso(row.trigger_at, code),
+            "last_run": _iso(row.last_started_at, code),
+            "last_success": _iso(row.last_success_at, code),
+            "last_finished_at": _iso(row.last_finished_at, code), "attempts": row.attempts,
             "duration_ms": row.last_duration_ms, **more}
 
 

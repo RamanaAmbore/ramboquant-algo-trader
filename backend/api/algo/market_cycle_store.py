@@ -1,4 +1,5 @@
-"""Market cycle run store: one row per (cycle_date, task) in `market_cycle_runs`.
+"""Market cycle run store: one row per (cycle_code, cycle_date, task) in `market_cycle_runs`.
+A store is bound to one cycle code: it never reads or writes another cycle's rows.
 
 The claim is one conditional write on status and attempts; every other write is
 conditional on the status the caller read, so a stale pass never overwrites a running
@@ -47,6 +48,7 @@ class Row:
     resume_at: Optional[datetime] = None  # restart grant: may start past the window
     interruptions: int = 0
     updated_at: Optional[datetime] = None
+    cycle_code: str = "IN"
 
 
 _COLUMNS = tuple(f.name for f in fields(Row))
@@ -63,8 +65,8 @@ def reset_values(now: datetime) -> dict:
 class DbStore:
     """PostgreSQL implementation over `market_cycle_runs`."""
 
-    def __init__(self, session_factory: Any = None) -> None:
-        self._factory = session_factory
+    def __init__(self, session_factory: Any = None, *, code: str) -> None:
+        self._factory, self.code = session_factory, code
 
     def _session(self):
         if self._factory is None:
@@ -78,8 +80,8 @@ class DbStore:
             return
         from sqlalchemy.dialects.postgresql import insert
         from backend.api.models_market_cycle import MarketCycleRun as M
-        stmt = insert(M).values([{"cycle_date": cycle_date, "task": k, "stage": s}
-                                 for k, s in tasks]).on_conflict_do_nothing()
+        stmt = insert(M).values([{"cycle_code": self.code, "cycle_date": cycle_date,
+                                  "task": k, "stage": s} for k, s in tasks]).on_conflict_do_nothing()
         async with self._session() as s:
             await s.execute(stmt)
             await s.commit()
@@ -89,7 +91,8 @@ class DbStore:
         from sqlalchemy import select
         from backend.api.models_market_cycle import MarketCycleRun as M
         async with self._session() as s:
-            found = (await s.execute(select(M).where(M.cycle_date.in_(dates)))).scalars().all()
+            found = (await s.execute(select(M).where(
+                M.cycle_code == self.code, M.cycle_date.in_(dates)))).scalars().all()
         return {(r.cycle_date, r.task): Row(**{c: getattr(r, c) for c in _COLUMNS})
                 for r in found}
 
@@ -106,7 +109,8 @@ class DbStore:
         from sqlalchemy import func, update
         from backend.api.models_market_cycle import MarketCycleRun as M
         stmt = (update(M).where(
-            M.cycle_date == cycle_date, M.task == task, M.status.in_(CLAIMABLE),
+            M.cycle_code == self.code, M.cycle_date == cycle_date, M.task == task,
+            M.status.in_(CLAIMABLE),
             M.attempts < max_attempts, M.attempts == seen_attempts)
             .values(status="running", attempts=M.attempts + 1, last_started_at=now,
                     first_started_at=func.coalesce(M.first_started_at, now),
@@ -118,7 +122,7 @@ class DbStore:
                      expect_status: Any = None) -> bool:
         from sqlalchemy import update
         from backend.api.models_market_cycle import MarketCycleRun as M
-        where = [M.cycle_date == cycle_date, M.task == task]
+        where = [M.cycle_code == self.code, M.cycle_date == cycle_date, M.task == task]
         if expect_status is not None:
             where.append(M.status == expect_status)
         return bool(await self._write(update(M).where(*where).values(**values)))

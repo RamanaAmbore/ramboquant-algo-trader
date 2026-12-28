@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL,
+  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL, planEmptyText,
 } from '$lib/data/expiryClosePlan.js';
 
 const leg = (o) => ({
@@ -194,5 +194,31 @@ describe('as-built plan fields', () => {
       leg({ id: 'k', leg_key: 'K', symbol: 'S', qty: -50, lots: null, needs_close: true })] }] };
     const c = { symbol: 'S', account: 'ZG0790', leg_key: 'K', qty: -50, lots: -1, source: 'live' };
     expect(planToBandRows(plan, [c]).equity[0].lots).toBe(-1);
+  });
+});
+
+describe('preview of the selected expiry (#146)', () => {
+  const sel = { plan: { exchanges: [] }, error: '', underlying: 'NIFTY', expiries: ['2027-03-30'] };
+
+  it('says why the grid is empty', () => {
+    expect(planEmptyText(sel)).toBe(
+      'No open option or future positions in NIFTY for expiry 2027-03-30 for the selected accounts.');
+    expect(planEmptyText({ ...sel, plan: null })).toContain('Loading');
+    expect(planEmptyText({ ...sel, error: 'HTTP 500' })).toContain('did not load');
+    expect(planEmptyText({ ...sel, plan: { exchanges: [{ status: 'unavailable' }] } })).toContain('not known');
+  });
+
+  it('turns a load error into a notice with account ids masked', () => {
+    const [n] = planNotices(null, 'HTTP 500 for ZG0790');
+    expect(n.status).toBe('unavailable');
+    expect(n.text).toContain('failed to load - HTTP 500');
+    expect(n.text).not.toContain('ZG0790');
+  });
+
+  it('keeps a future with no option as a no-close row with its full quantity', () => {
+    const rows = planToBandRows({ exchanges: [{ exchange: 'NFO', legs: [
+      leg({ id: 'f', symbol: 'NIFTY27MARFUT', option_type: 'FUT', qty: -75, position_qty: -75, moneyness: '' }),
+    ] }] }, []).equity;
+    expect(rows.map(r => [r._band, r.kind, r.qty])).toEqual([['otm', 'fut', -75]]);
   });
 });

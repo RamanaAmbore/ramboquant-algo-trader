@@ -8,6 +8,7 @@ from typing import Optional
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks.retention import _apply_retention
 from backend.api.background_tasks._common import logger
+from backend.api.background_tasks.perf_snapshot_login import _runtime_credentials
 
 
 def _parse_perf_snapshot_rows(snap: dict) -> list:
@@ -240,14 +241,15 @@ async def _task_perf_snapshot() -> None:
             return None
 
         from backend.shared.helpers.utils import secrets as _secrets
-        pw_user = (_secrets.get("playwright_user") or "rambo")
-        pw_pass = (_secrets.get("playwright_pass") or "admin1234")
+        creds = _runtime_credentials(_secrets)
+        if creds is None:
+            return None
 
         # Merge env — keep full PATH (cron may have a stripped environment).
         runtime_env = {
             **_os.environ,
-            "PLAYWRIGHT_USER": pw_user,
-            "PLAYWRIGHT_PASS": pw_pass,
+            "PLAYWRIGHT_USER": creds[0],
+            "PLAYWRIGHT_PASS": creds[1],
             "PLAYWRIGHT_BASE_URL": "https://dev.ramboq.com",
             "PERF_CAPTURE_QUIET": "1",
         }
@@ -311,8 +313,6 @@ async def _task_perf_snapshot() -> None:
 
     async def _run_and_insert() -> None:
         """Full nightly cycle: static → optional runtime → DB insert."""
-        from backend.shared.helpers.settings import get_int, get_bool
-
         # ── Step 1: static (always) ────────────────────────────────────────
         snap = await _run_static()
         if snap is None:

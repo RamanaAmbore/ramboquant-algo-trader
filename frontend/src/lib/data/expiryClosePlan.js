@@ -236,8 +236,12 @@ export function planToBandRows(plan, candidates) {
  * @param {{exchanges?: any[]}|null|undefined} plan
  * @returns {{exchange: string, status: 'degraded'|'unavailable', text: string}[]}
  */
-export function planNotices(plan) {
+export function planNotices(plan, error = '') {
   const out = [];
+  if (error) {
+    out.push({ exchange: 'ALL', status: 'unavailable',
+      text: `Close preview failed to load - ${maskAccountIdsInText(String(error))}` });
+  }
   for (const ex of plan?.exchanges || []) {
     if (ex.status !== 'degraded' && ex.status !== 'unavailable') continue;
     const head = ex.status === 'unavailable'
@@ -247,6 +251,20 @@ export function planNotices(plan) {
       text: ex.note ? `${head} - ${maskAccountIdsInText(String(ex.note))}` : head });
   }
   return out;
+}
+
+/**
+ * Why the Expiry-close grid has no rows.
+ * @param {{plan: any, error: string, underlying: string, expiries: string[]}} s
+ */
+export function planEmptyText({ plan, error, underlying, expiries }) {
+  if (error) return 'The close preview did not load, so it is not known what would be closed.';
+  if (!plan) return 'Loading close preview…';
+  if ((plan.exchanges || []).some(ex => ex.status === 'unavailable')) {
+    return 'The close preview is not known. Check the book.';
+  }
+  const when = expiries?.length ? ` for expiry ${expiries.join(', ')}` : '';
+  return `No open option or future positions in ${underlying}${when} for the selected accounts.`;
 }
 
 /** Count of rows that still need a manual close (dropdown label). */

@@ -203,7 +203,7 @@ from backend.api.background_tasks.lifecycle import (  # noqa: F401
 )
 from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
     _parse_perf_snapshot_rows, _merge_runtime_into_rows, _task_perf_snapshot,
-    _task_purge_perf_snapshots,
+    _task_purge_perf_snapshots, _runtime_credentials,
 )
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
@@ -285,7 +285,7 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
-        *_start_market_cycle_tasks(_supervised, _market_task),
+        *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
         asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
         # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT

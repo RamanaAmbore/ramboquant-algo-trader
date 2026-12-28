@@ -8,7 +8,8 @@ from types import SimpleNamespace
 import pytest
 
 from backend.api.algo import market_cycle_calendar as cal
-from backend.api.algo.market_cycle_types import CDS_OPEN, EXCHANGES_OF
+from backend.api.algo.market_cycle_stages import CDS_OPEN, CYCLE, EXCHANGES_OF
+from backend.api.algo.market_cycle_types import UNKNOWN_HOURS
 from backend.api.background_tasks import market_status as ms
 from backend.api.helpers import exchange_clock as ec
 from backend.api.helpers import exchange_clock_holidays as ech
@@ -21,6 +22,15 @@ from backend.brokers.service import calendar_gate, schedule_gate
 from backend.shared.helpers import date_time_utils as dtu
 
 DAY, SAT = date(2027, 1, 5), date(2027, 1, 9)
+
+
+def _times(d):
+    h = cal.hours(d, "CDS")
+    return h.open, h.close
+
+
+def _close_trigger(d):
+    return CYCLE.stages["1700-cds-close"].at(d)
 
 
 def _row(gate, exchanges, open_time, close_time, day=None, is_open=True):
@@ -136,9 +146,9 @@ def test_market_cycle_currency_day_and_times(world, monkeypatch):
     assert EXCHANGES_OF[CDS_OPEN] == ("CDS",)
     assert md(DAY) == cal.OPEN and md(DAY, "BCD") == cal.OPEN and md(DAY, "NCO") == cal.CLOSED
     assert md(SAT) == cal.CLOSED
-    assert cal.session_times(DAY) == (time(9), time(17))
-    assert cal.session_times(SAT) == (time(9), time(17))  # a trigger always resolves
-    assert cal.currency_close_at(DAY).time() == time(17)
+    assert _times(DAY) == (time(9), time(17))
+    assert _times(SAT) == (time(9), time(17))  # a trigger always resolves
+    assert _close_trigger(DAY).time() == time(17)
     world.holidays = {DAY}
     assert md(DAY) == cal.CLOSED
 
@@ -148,8 +158,8 @@ def test_market_cycle_currency_overrides(world, monkeypatch):
     assert asyncio.run(cal.market_day(DAY, "CDS")) == cal.OPEN
     dated = _row("CURRENCY", ["CDS", "BCD"], time(10), time(13), DAY)
     monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [dated])
-    assert cal.session_times(DAY) == (time(10), time(13))
-    assert cal.currency_close_at(DAY).time() == time(13)
+    assert _times(DAY) == (time(10), time(13))
+    assert _close_trigger(DAY).time() == time(13)
     shut = _row("CURRENCY", ["CDS", "BCD"], None, None, SAT, False)
     monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [shut])
     assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.CLOSED
@@ -162,9 +172,24 @@ def test_market_cycle_currency_without_a_default_row(world, monkeypatch):
 
 
 def test_cds_close_stage_sits_after_the_start_stage():
-    from backend.api.algo.market_cycle_stages import CYCLE
     assert list(CYCLE.stages) == ["0530-all-start", "1700-cds-close"]
     CYCLE.finalize()
+
+
+def test_cds_close_trigger_resolves_while_the_schedule_is_not_loaded(world, monkeypatch):
+    monkeypatch.setattr(ec, "_CACHE", [])
+    assert cal.hours(DAY, "CDS") == UNKNOWN_HOURS
+    assert _close_trigger(DAY).time() == time(17)
+    assert _close_trigger(DAY).tzinfo == dtu.INDIAN_TIMEZONE
+    CYCLE.finalize()
+
+
+def test_a_closed_date_row_wins_over_a_special_session(world, monkeypatch):
+    world.special = {"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}
+    shut = _row("CURRENCY", ["CDS", "BCD"], None, None, SAT, False)
+    monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [shut])
+    assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.CLOSED
+    assert _times(SAT) == (time(9), time(17))
 
 
 @pytest.mark.parametrize("flags,expected", [
@@ -203,7 +228,7 @@ async def test_direct_ticker_unsubscribe_keeps_currency_and_nco(monkeypatch):
 def test_special_session_filed_under_nse_moves_currency_day_and_times(world, monkeypatch):
     world.special = {"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}
     assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.OPEN
-    assert cal.session_times(SAT) == (time(18), time(19))
+    assert _times(SAT) == (time(18), time(19))
 
 
 @pytest.mark.parametrize("cds_open,fired", [(True, 0), (False, 1)])

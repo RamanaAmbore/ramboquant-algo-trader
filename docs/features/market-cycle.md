@@ -9,7 +9,7 @@ Words: cycle > stage > task. Stage names are fixed labels (`<usual time>-<market
 
 | Term | Meaning |
 |---|---|
-| **Market cycle** | The ordered calendar of one IST session day: every stage, in trigger order. One registry, `MARKET_CYCLE`. Not the same thing as an *expiry close cycle* (cycle 1 / cycle 2 of the expiry agent), which stays as named. |
+| **Market cycle** | The ordered calendar of one market day of one country: every stage, in trigger order. One registry per ISO 3166-1 alpha-2 code with its time zone and calendar (only `IN` today; framework section N). Not the same thing as an *expiry close cycle* (cycle 1 / cycle 2 of the expiry agent), which stays as named. |
 | **Stage** | A named time trigger in the market cycle. A stage has a `key`, a `trigger` (the IST time for a given date, read from the exchange-schedule SSOT, never a literal), a `day_condition` (`every_day` or `market_day`) and a `window_end` (after it, a task that never ran is `missed`, alerted, and not run late unless it says `late_ok`). |
 | **Task** | One unit of work assigned to exactly one stage. It has a `key`, `needs` (tasks, same or earlier stage, that must be done first), `done(day)` (reads the existing done marker, no new state), `run(day)` (the existing function, unchanged), and an optional `retry` policy and `deadline`. |
 | **Task state** | `pending` (stage not yet due), `waiting` (a need is not done), `running`, `done`, `failed`, `skipped` (day condition false, e.g. weekend/holiday for a `market_day` stage), `missed` (past `window_end`, never ran). |
@@ -28,7 +28,7 @@ Rules:
 
 ## Stages and tasks (target, revised after the 2026-12-27 Fable audit)
 
-Day rule is per exchange where it matters: `market_day(NSE)`, `market_day(MCX)`, `market_day(CDS)` (currency: weekdays 09:00-17:00; `session_times` gives open and close) (incl. an MCX evening on an NSE holiday and special sessions), or `every_day`. All triggers and windows are absolute IST datetimes for a `cycle_date`; reconcile evaluates today and yesterday (MCX closes after midnight in winter).
+Day rule is per exchange where it matters: `market_day(NSE)`, `market_day(MCX)`, `market_day(CDS)` (currency: weekdays 09:00-17:00; `hours` gives open and close) (incl. an MCX evening on an NSE holiday and special sessions), or `every_day`. All triggers and windows are absolute IST datetimes for a `cycle_date`; reconcile evaluates today and yesterday (MCX closes after midnight in winter).
 
 | Stage | Trigger | Day | Tasks (needs in brackets; `after` = runs when the need is terminal, done or failed) |
 |---|---|---|---|

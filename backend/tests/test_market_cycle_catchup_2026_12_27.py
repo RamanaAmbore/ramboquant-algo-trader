@@ -9,7 +9,7 @@ import pytest
 from backend.api.algo import market_cycle_start as ds
 from backend.api.algo import market_cycle_store as st
 from backend.api.algo.market_cycle_types import FILL, SYNC, current_cycle_date
-from backend.tests.market_cycle_helpers import (
+from backend.tests.market_cycle_helpers import (DAY_STARTS_AT, IST, in_cycle, 
     DAY, cycle_with, declare_task, kind, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio
@@ -99,8 +99,8 @@ async def test_first_run_after_midnight_raises_no_missed_for_yesterday():
 
 
 async def test_before_0530_the_previous_date_is_the_market_day():
-    assert current_cycle_date(when(5, 29)) == DAY - timedelta(days=1)
-    assert current_cycle_date(when(5, 30)) == DAY
+    assert current_cycle_date(when(5, 29), IST, DAY_STARTS_AT) == DAY - timedelta(days=1)
+    assert current_cycle_date(when(5, 30), IST, DAY_STARTS_AT) == DAY
 
 
 async def test_content_past_its_calendar_date_is_recorded_quietly():
@@ -136,7 +136,7 @@ async def test_a_hung_store_call_ends_the_pass(monkeypatch):
         execute = hang
 
     with pytest.raises(asyncio.TimeoutError):
-        await st.DbStore(Session).load([DAY])
+        await st.DbStore(Session, code="IN").load([DAY])
 
 
 async def test_health_reports_the_heartbeat_age():
@@ -151,11 +151,11 @@ async def test_health_reports_the_heartbeat_age():
 
 async def test_hydration_wait_is_bounded(monkeypatch):
     from backend.api.background_tasks import market_cycle_task as task
-    monkeypatch.setattr(task, "HYDRATION_WAIT_S", 0.01)
     eng = AsyncMock()
+    eng.cycle = in_cycle(waits_for="hydration", wait_s=0.01)
     hydration = asyncio.create_task(asyncio.sleep(30))
     with patch.object(task.market_cycle, "engine", return_value=eng):
-        await asyncio.wait_for(task.run_market_cycle(hydration), 2)
+        await asyncio.wait_for(task.run_market_cycle({"hydration": hydration}), 2)
     eng.self_heal.assert_awaited_once()
     assert not hydration.cancelled()
     hydration.cancel()
