@@ -17,6 +17,7 @@ import logging
 from typing import Callable
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.settings_country import base_key
 from backend.shared.helpers.settings_registry import PROCESSES, RESTART
 
 logger = get_logger(__name__)
@@ -37,7 +38,8 @@ def subscribe(prefixes: "tuple[str, ...]", fn: "Callable[[set], None]") -> None:
 
 
 def _matching(keys: set, prefixes: "tuple[str, ...]") -> set:
-    return {k for k in keys if k.startswith(prefixes)}
+    """Keys under `prefixes`; a country's row counts as the key it is a value of."""
+    return {k for k in keys if (base_key(k) or k).startswith(prefixes)}
 
 
 def notify(keys) -> None:

@@ -7,8 +7,11 @@ the `/admin/settings` page. All endpoints admin-guarded.
 Endpoints
   GET   /api/admin/settings                    — list all, grouped by category
   GET   /api/admin/settings/{key}              — read a single key
+  GET   /api/admin/settings/countries          — country codes, the default first
   PATCH /api/admin/settings/{key}              — update `value` (validated against value_type + schema)
   POST  /api/admin/settings/{key}/reset        — reset `value` back to `default_value`
+
+`?country=XX` (default IN, unknown rejected) picks the country of a country-scoped key.
 """
 
 from __future__ import annotations
@@ -26,6 +29,9 @@ from backend.api.models import Setting
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.helpers import settings_effects  # noqa: F401 - registers the effects of a save
 from backend.shared.helpers.settings import apply_saved
+from backend.shared.helpers.settings_country import storage_key
+from backend.api.routes.settings_country_view import (
+    countries, country_code, country_row, country_view, to_country_info)
 
 logger = get_logger(__name__)
 
@@ -84,6 +90,7 @@ class SettingInfo(msgspec.Struct):
     schema: dict | None
     units: str | None
     updated_at: str
+    scope: str = "global"      # "country": the value belongs to `?country=`
 
 
 class SettingPatch(msgspec.Struct):
@@ -198,48 +205,59 @@ class SettingsController(Controller):
     # `is_admin_request()` privilege check `orders.py` already uses for
     # this exact purpose elsewhere.
 
+    @get("/countries", guards=[cap_guard("view_settings_readonly")])
+    async def list_countries(self) -> list[str]:
+        return countries()
+
     @get("/", guards=[cap_guard("view_settings_readonly")])
-    async def list_all(self, request: Request) -> list[SettingInfo]:
+    async def list_all(self, request: Request, country: str | None = None) -> list[SettingInfo]:
+        code = country_code(country)
         async with async_session() as s:
             rows = (await s.execute(
                 select(Setting).order_by(Setting.category, Setting.key)
             )).scalars().all()
-        infos = [_to_info(r) for r in rows]
+        infos = country_view([_to_info(r) for r in rows], code)
         if should_mask_accounts(request):
             infos = [_mask_account_shaped_setting(i) for i in infos]
         return infos
 
     @get("/{key:str}", guards=[cap_guard("view_settings_readonly")])
-    async def read_one(self, request: Request, key: str) -> SettingInfo:
+    async def read_one(self, request: Request, key: str,
+                       country: str | None = None) -> SettingInfo:
+        code = country_code(country)
         async with async_session() as s:
             row = (await s.execute(
                 select(Setting).where(Setting.key == key)
             )).scalar_one_or_none()
         if not row:
             raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
-        info = _to_info(row)
+        info = await to_country_info(_to_info(row), code)
         if should_mask_accounts(request):
             info = _mask_account_shaped_setting(info)
         return info
 
     @patch("/{key:str}", guards=[cap_guard("manage_settings")])
-    async def update(self, key: str, data: SettingPatch) -> SettingInfo:
+    async def update(self, key: str, data: SettingPatch,
+                     country: str | None = None) -> SettingInfo:
         _refuse_execution_owned_key(key)
+        code = country_code(country)
         async with async_session() as s:
             row = (await s.execute(
                 select(Setting).where(Setting.key == key)
             )).scalar_one_or_none()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
-            row.value = check_setting_value(key, _validate(row.value_type, data.value, row.schema))
+            value = check_setting_value(key, _validate(row.value_type, data.value, row.schema))
+            target = await country_row(s, row, code)
+            target.value = value
             await s.commit()
-            await s.refresh(row)
-        await apply_saved(key, row.value)
-        logger.info(f"Settings: {key} updated to {row.value!r}")
-        return _to_info(row)
+            await s.refresh(target)
+        await apply_saved(target.key, value)
+        logger.info(f"Settings: {target.key} updated to {value!r}")
+        return country_view([_to_info(row), _to_info(target)], code)[0]
 
     @post("/{key:str}/reset", guards=[cap_guard("manage_settings")])
-    async def reset(self, key: str) -> SettingInfo:
+    async def reset(self, key: str, country: str | None = None) -> SettingInfo:
         # Sprint 14 — same denylist as PATCH above. The brief's own
         # literal text names only PATCH; this additionally covers reset()
         # because resetting `execution.active_session`/`halt_live_trading`
@@ -247,15 +265,18 @@ class SettingsController(Controller):
         # (forging the ownership row / a master-toggle flag outside the
         # dedicated endpoint) via a different HTTP verb.
         _refuse_execution_owned_key(key)
+        code = country_code(country)
         async with async_session() as s:
             row = (await s.execute(
                 select(Setting).where(Setting.key == key)
             )).scalar_one_or_none()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
+            if storage_key(key, code) != key:
+                raise HTTPException(status_code=400, detail=f"{key} has no default for {code}")
             row.value = row.default_value
             await s.commit()
             await s.refresh(row)
         await apply_saved(key, row.value)
         logger.info(f"Settings: {key} reset to default {row.value!r}")
-        return _to_info(row)
+        return country_view([_to_info(row)], code)[0]

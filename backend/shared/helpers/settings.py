@@ -31,6 +31,7 @@ import logging as _logging
 import weakref
 
 from backend.shared.helpers import settings_live
+from backend.shared.helpers.settings_country import base_key
 from backend.shared.helpers.utils import config as yaml_config
 
 logger = get_logger(__name__)
@@ -885,7 +886,7 @@ async def _prune_retired_keys(session: "Any", existing_by_key: dict, seed_keys: 
 
     retired_keys = [
         k for k in existing_by_key
-        if k not in seed_keys
+        if k not in seed_keys and base_key(k) not in seed_keys
         and not any(k.startswith(p) for p in _OWNED_OUTSIDE_SEEDS_PREFIXES)
     ]
     if retired_keys:
