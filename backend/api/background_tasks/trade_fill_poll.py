@@ -128,10 +128,10 @@ async def poll_once() -> dict:
 
 async def _task_trade_fill_poll() -> None:
     """Supervised infinite loop (registered via `start_tasks`)."""
-    seen = settings_live.started("trade-fill-poll")
+    seen = settings_live.started("bg-trade-fill-poll")
     interval = _interval_seconds()
     while True:
-        await settings_live.idle("trade-fill-poll", interval, seen)
+        await settings_live.idle("bg-trade-fill-poll", interval, seen)
         try:
             await poll_once()
         except asyncio.CancelledError:

@@ -507,7 +507,7 @@ class Engine:
         while True:
             # a saved setting a gate, calendar or body reads is picked up at once (#147);
             # done markers and attempt limits still decide what may run
-            await wait_or_change(interval_s, *keys_of("market-cycle"))
+            await wait_or_change(interval_s, *keys_of("bg-market-cycle"))
             await self.reconcile()
 
     async def cancel_all(self) -> None:

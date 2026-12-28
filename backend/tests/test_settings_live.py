@@ -106,8 +106,8 @@ async def test_changed_key_restarts_exactly_its_service(table, monkeypatch):
 
     async def other():
         starts["other"] += 1
-        seen = settings_live.started("trade-fill-poll")
-        await settings_live.idle("trade-fill-poll", 300, seen)
+        seen = settings_live.started("bg-trade-fill-poll")
+        await settings_live.idle("bg-trade-fill-poll", 300, seen)
 
     tasks = [asyncio.create_task(background._supervised(f, name=n))
              for n, f in (("w", watchdog), ("o", other))]
@@ -126,10 +126,10 @@ async def test_save_during_a_pass_restarts_at_the_next_safe_point(table):
     key = "polling.trade_fill_poll_seconds"
     table[key] = _row(key, "20")
     await settings.reload_cache()
-    seen = settings_live.started("trade-fill-poll")
+    seen = settings_live.started("bg-trade-fill-poll")
     await _patch(key, "60")                                # service is busy, not idle
     with pytest.raises(settings_live.ServiceRestart):
-        await settings_live.idle("trade-fill-poll", 3600, seen)
+        await settings_live.idle("bg-trade-fill-poll", 3600, seen)
 
 
 @pytest.mark.asyncio

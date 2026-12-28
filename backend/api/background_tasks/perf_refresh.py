@@ -1624,7 +1624,7 @@ async def _task_performance(state: dict) -> None:
         # Re-read each iteration so a /admin/settings tweak lands on the
         # next cycle instead of after a service restart.
         # A sim kick or a saved interval (#147) ends or re-times the wait.
-        await sleep_interval(lambda: _interval() * 60, *keys_of("performance-refresh"),
+        await sleep_interval(lambda: _interval() * 60, *keys_of("bg-performance"),
                              kick=_PERF_KICK_EVENT)
         _PERF_KICK_EVENT.clear()
         interval     = _interval()

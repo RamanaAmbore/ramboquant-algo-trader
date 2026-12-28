@@ -326,10 +326,10 @@ async def _task_order_poll() -> None:
     # docstring for why a retry is needed at all.
     from backend.api.routes.orders_place import _opp_retry_halt_deferred_tp_arms_once
 
-    seen = settings_live.started("order-poll")
+    seen = settings_live.started("bg-order-poll")
     interval_s = _order_poll_interval_seconds()
     while True:
-        await settings_live.idle("order-poll", interval_s, seen)
+        await settings_live.idle("bg-order-poll", interval_s, seen)
         try:
             if is_engine_idle():
                 continue

@@ -121,7 +121,7 @@ async def _task_expiry_check() -> None:
             delay_s = max(0.0, (check_time - now).total_seconds())
         if delay_s:
             logger.info(f"Background: expiry check sleeping {delay_s/3600:.1f}h until {check_time.strftime('%H:%M')} IST")
-            if await wait_or_change(delay_s, *keys_of("expiry-check")):
+            if await wait_or_change(delay_s, *keys_of("bg-expiry")):
                 continue  # recompute the target from the saved time
 
         try:

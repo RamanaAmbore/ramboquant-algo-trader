@@ -3,14 +3,9 @@
 `settings.py` calls `notify(keys)` when cached values really change: at once on a save in
 this process, and from `reload_forever` (the watcher) for changes made elsewhere.
 
-`SERVICES` lists every long-running service that depends on settings it does not read at
-use time, and how it takes a new value:
-
-- restart: stateless loop with values bound at start. `_supervised` runs it again, only
-  from `idle()` (between passes, never mid-step).
-- retime: the loop keeps its in-memory state and recomputes its current wait
-  (`sleep_interval` / `wait_or_change`). A restart would repeat alerts or sends.
-- derived state (log levels, bellwethers, caches, pages): `subscribe(prefixes, fn)`.
+`settings_registry.PROCESSES` is the one table of who uses which key and what a change
+asks of it. Restart tasks run again only from `idle()` (between passes, never mid-step);
+`_supervised` does the rerun. Derived state registers with `subscribe(prefixes, fn)`.
 
 This module has no import from `backend.api`; API-side subscribers register from
 `backend.api.helpers.settings_effects`.
@@ -22,6 +17,7 @@ import logging
 from typing import Callable
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.settings_registry import PROCESSES, RESTART
 
 logger = get_logger(__name__)
 
@@ -29,18 +25,6 @@ RELOAD_S = 30
 # internal bookkeeping rows: writing them wakes nothing
 IGNORED_PREFIXES = ("task_markers.", "news.", "fx_rates.")
 
-RESTART, RETIME = "restart", "retime"
-SERVICES: "dict[str, tuple[str, tuple[str, ...]]]" = {
-    "open-order-watchdog": (RESTART, ("orders.open_order_watchdog_seconds", "polling.slow_ms")),
-    "order-poll": (RESTART, ("orders.order_poll_seconds", "performance.refresh_interval")),
-    "trade-fill-poll": (RESTART, ("polling.trade_fill_poll_seconds",)),
-    "agent-close-auto-release": (RESTART, ("hold.agent_close_auto_release_poll_seconds",)),
-    "performance-refresh": (RETIME, ("performance.refresh_interval",)),
-    "expiry-check": (RETIME, ("algo.expiry_check_time",)),
-    "visitor-report": (RETIME, ("visitors.report_time_ist",)),
-    # the engine never restarts (that would cancel running tasks and sends)
-    "market-cycle": (RETIME, ("market.", "genai.", "notifications.", "execution.dev_active")),
-}
 # bumped when a key of a restart service changes; kept until the loop reaches `idle`
 _VERSIONS: "dict[str, int]" = {}
 _SUBSCRIBERS: "list[tuple[tuple[str, ...], Callable[[set], None]]]" = []
@@ -60,7 +44,7 @@ def notify(keys) -> None:
     changed = {k for k in keys if not k.startswith(IGNORED_PREFIXES)}
     if not changed:
         return
-    for name, (mode, prefixes) in SERVICES.items():
+    for name, (mode, prefixes) in PROCESSES.items():
         if mode == RESTART and _matching(changed, prefixes):
             _VERSIONS[name] = _VERSIONS.get(name, 0) + 1
     for prefixes, fn in list(_SUBSCRIBERS):
@@ -82,7 +66,7 @@ class ServiceRestart(Exception):
 
 
 def keys_of(name: str) -> "tuple[str, ...]":
-    return SERVICES[name][1]
+    return PROCESSES[name][1]
 
 
 def started(name: str) -> int:
