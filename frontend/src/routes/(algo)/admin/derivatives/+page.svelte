@@ -7,7 +7,7 @@
 
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
-  import { MCX_UNDERLYINGS as _MCX_UNDERLYINGS, downloadBlob } from '$lib/data/derivativesPageHelpers.js';
+  import { downloadBlob } from '$lib/data/derivativesPageHelpers.js';
   import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';

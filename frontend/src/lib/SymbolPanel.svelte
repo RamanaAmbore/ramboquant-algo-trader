@@ -504,7 +504,7 @@
   // MCX/CDS nearest future, or the root unchanged for everything else);
   // falling back to the bare root keeps today's working case (a
   // commodity WITH a published virtual-root alias) unaffected.
-  // `$instrumentsCacheVersion` dependency mirrors OrderTicket's `_dte` —
+  // `$instrumentsCacheVersion` dependency mirrors OrderTicket's `_strike` —
   // `findNearestFuture` reads a non-reactive module-level cache, so
   // without it a cold-cache resolution (bare root, wrong) never
   // re-resolves once instruments finish loading.
