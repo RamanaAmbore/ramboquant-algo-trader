@@ -21,6 +21,7 @@ from backend.api.algo.market_cycle_types import (
     CLOSED, EVERY_DAY, MAX_INTERRUPTIONS, OPEN, UNKNOWN, Ctx, Cycle, FinalFailure,
     NotApplicableNow, Task, set_zone)
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.settings_live import wait_or_change
 
 logger = get_logger(__name__)
 
@@ -34,6 +35,7 @@ _WRITE_TRIES = 3
 _HELD = ("failed", "missed", "blocked")
 _SETTLED = HARD_TERMINAL + ("skipped", "not_applicable", "blocked")
 RUN = "run"
+SETTINGS_PREFIXES = ("market.", "genai.", "notifications.", "execution.dev_active")
 
 
 @dataclass
@@ -504,7 +506,9 @@ class Engine:
 
     async def heartbeat(self, interval_s: float = HEARTBEAT_S) -> None:
         while True:
-            await asyncio.sleep(interval_s)
+            # a saved setting a gate, calendar or body reads is picked up at once (#147);
+            # done markers and attempt limits still decide what may run
+            await wait_or_change(interval_s, *SETTINGS_PREFIXES)
             await self.reconcile()
 
     async def cancel_all(self) -> None:

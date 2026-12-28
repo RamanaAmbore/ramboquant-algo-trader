@@ -312,6 +312,7 @@ async def _task_order_poll() -> None:
     closed, so the sweep skips the cycle (cached `is_any_segment_open_cached()`),
     running only the past-session tail sweep (#56 G8) instead.
     """
+    from backend.shared.helpers.settings_live import sleep_interval
     from backend.shared.helpers.utils import is_engine_idle
     from backend.api.routes.orders_helpers import _broker_order_snapshot
     from backend.api.background import (
@@ -326,8 +327,8 @@ async def _task_order_poll() -> None:
     from backend.api.routes.orders_place import _opp_retry_halt_deferred_tp_arms_once
 
     while True:
-        interval_s = _order_poll_interval_seconds()
-        await asyncio.sleep(interval_s)
+        await sleep_interval(_order_poll_interval_seconds,
+                             "orders.order_poll_seconds", "performance.refresh_interval")
         try:
             if is_engine_idle():
                 continue

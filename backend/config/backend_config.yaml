@@ -14,7 +14,7 @@ error_log_file: .log/error_file
 # Log levels (Python logging: 10=DEBUG, 20=INFO, 30=WARNING, 40=ERROR).
 # Boot-time defaults — handlers wire from these at module import. Live
 # changes from /admin/settings → DB key `logging.<file|console|error>_log_level`
-# fire `_apply_live_effects` and reconfigure the handlers in place.
+# reconfigure the handlers (backend/shared/helpers/settings_live.py).
 file_log_level: 20
 error_log_level: 40
 console_log_level: 40

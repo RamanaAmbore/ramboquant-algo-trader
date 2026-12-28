@@ -195,6 +195,12 @@ def invalidate(key: str) -> None:
     _store.pop(key, None)
 
 
+def invalidate_prefix(prefix: str) -> None:
+    """`invalidate` for every key starting with `prefix`, fetches in flight included."""
+    for key in [k for k in {*_store, *_locks, *_generation} if k.startswith(prefix)]:
+        invalidate(key)
+
+
 def invalidate_all() -> None:
     """Clear the entire cache. Bumps the global generation counter —
     same race-prevention rationale as `invalidate()`, applied to every key."""

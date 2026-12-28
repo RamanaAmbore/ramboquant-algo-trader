@@ -57,7 +57,7 @@ async def test_patch_route_rejects_typo_and_does_not_commit():
 async def test_patch_route_saves_valid_csv():
     row = SimpleNamespace(value="", value_type="string", schema=None)
     p, s = _patch_session(row)
-    with p, patch.object(route, "invalidate_cache"), patch.object(route, "_apply_live_effects"), \
+    with p, patch.object(route, "apply_saved"), \
             patch.object(route, "_to_info", return_value="info"):
         out = await route.SettingsController.update.fn(None, "market.extra_trading_days", route.SettingPatch(value="2026-11-08"))
     assert out == "info" and row.value == "2026-11-08"

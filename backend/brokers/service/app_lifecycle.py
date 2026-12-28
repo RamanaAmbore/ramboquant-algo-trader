@@ -5,6 +5,7 @@ Moved verbatim out of app.py (facade split, no behaviour change).
 from __future__ import annotations
 
 from litestar import Litestar
+import asyncio
 import logging
 
 logger = logging.getLogger('backend.brokers.service.app')
@@ -31,6 +32,18 @@ def _origin_hook(request) -> None:
 async def _start_log_store(app: Litestar) -> None:
     from backend.shared.helpers import log_store
     await log_store.start("conn")
+
+
+async def _start_settings_sync(app: Litestar) -> None:
+    """Load the DB settings into this process and keep them current: saves made in
+    the API process reach the ticker and broker knobs within one reload (#147)."""
+    from backend.shared.helpers import settings, settings_live
+    from backend.shared.helpers.tasks import spawn_retained
+    try:
+        await settings.reload_cache()
+    except Exception as e:  # noqa: BLE001 - boot on YAML defaults, the loop retries
+        logger.warning("conn_service: settings load failed: %s", e)
+    app.state.settings_sync = spawn_retained(settings_live.reload_forever(), name="conn-settings-reload")
 
 
 async def _stop_log_store(app: Litestar) -> None:
