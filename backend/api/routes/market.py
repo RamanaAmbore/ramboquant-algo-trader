@@ -335,10 +335,8 @@ async def _compute_market_status() -> MarketStatusResponse:
         nse_open=bool(nse_open),
         mcx_open=bool(mcx_open),
         any_open=bool(nse_open or nfo_open or mcx_open or cds_open),
-        is_holiday=bool(is_holiday),
-        checked_at=timestamp_display(),
-        cds_open=cds_open,
-        nfo_open=nfo_open,
+        is_holiday=bool(is_holiday), checked_at=timestamp_display(),
+        cds_open=cds_open, nfo_open=nfo_open,
         sessions=await today_session_windows(now),
     )
 

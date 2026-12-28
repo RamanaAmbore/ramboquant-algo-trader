@@ -139,7 +139,8 @@ def test_registry_hours_group():
     from backend.shared import exchanges as ex
     assert ex.CURRENCY_HOURS_EXCHANGES == ("CDS", "BCD")
     assert ex.hours_group_for_exchange("cds") == "currency"
-    assert ex.hours_group_for_exchange("NFO") == "equity"
+    assert ex.hours_group_for_exchange("NFO") == "derivatives"  # #140
+    assert ex.hours_group_for_exchange("NSE") == "equity"
     assert ex.hours_group_for_exchange("NCO") == "commodity"
     # margin-wallet / segment mapping untouched
     assert ex.segment_for_exchange("CDS") == "equity"

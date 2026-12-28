@@ -339,8 +339,7 @@ def is_any_segment_open(exchanges: list[str] | None = None) -> bool:
         for row in _effective_gate_rows(gate):
             if _msr.row_counts(row, upper_set, hits) and any(
                     _clamp(row, e, _is_within_session(row), _now_ist())
-                    for e in [x for x in (row.exchanges or [""])
-                              if not upper_set or x.upper() in upper_set]):
+                    for e in (row.exchanges or [""]) if not upper_set or e.upper() in upper_set):
                 return True
     return False
 

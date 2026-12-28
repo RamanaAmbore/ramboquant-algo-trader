@@ -41,8 +41,10 @@ def test_close_time_for_row_mcx_winter():
 def test_close_time_for_row_nfo_unaffected():
     from backend.api.algo.derivatives import _close_time_for_row
 
-    row = {"exchange": "NFO"}
-    assert _close_time_for_row(row, _WINTER_EXPIRY) == (15, 30)
+    # #140: F&O ends 15:45; an index contract on its expiry day stops at 15:30
+    assert _close_time_for_row({"exchange": "NFO"}, _WINTER_EXPIRY) == (15, 45)
+    index_row = {"exchange": "NFO", "tradingsymbol": "NIFTY26NOV24000CE"}
+    assert _close_time_for_row(index_row, _WINTER_EXPIRY) == (15, 30)
 
 
 def test_close_time_for_row_unknown_exchange_falls_back_to_1530():
