@@ -55,6 +55,11 @@ exactly the failure direction this feature must never introduce.
 `_conn_extra_trading_days()` below reads the `settings` row directly
 instead of trusting that cache.
 
+Market-status rule (#142)
+-------------------------
+Every answer here applies `exchange_schedule` date rows first (`schedule_gate`),
+then special session and extra trading day, holiday, weekday hours.
+
 Audit persistence — always recompute, always upsert
 -----------------------------------------------------
 `conn_should_attempt_connect()` persists one row per calendar day into
@@ -111,8 +116,10 @@ already live" apart from "closed and genuinely never connected".
 
 from __future__ import annotations
 
+import time as _clock
 from datetime import date, time as _time
 
+from backend.brokers.service import schedule_gate as _sg
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.mcx_hours import mcx_gate_default_close as _mcx_gate_default_close
 
@@ -132,12 +139,8 @@ CAL_UNKNOWN = "unknown"
 # elsewhere in this codebase).
 _MCX_GATE_DEFAULT_OPEN = _time(8, 0)
 
-# Per-IST-calendar-day cache for the resolved MCX gate bounds — keeps the
-# `exchange_schedule` read to at most once per day rather than once per
-# 30s tick forever (both `_task_daily_ticker_cycle()` and, while the
-# ticker isn't started, `_ticker_watchdog`'s Phase 1 consult this via
-# `ticker_quiet_window_now()`). (date, open_time, close_time) | None.
-_mcx_gate_bounds_cache: "tuple[date, _time, _time] | None" = None
+# (IST date, open_time, close_time, read at monotonic) | None.
+_mcx_gate_bounds_cache: "tuple[date, _time, _time, float] | None" = None
 
 # Shared "already recorded today" sentinel — set by both
 # `conn_should_attempt_connect()` and `record_daily_verdict_if_needed()`
@@ -165,62 +168,22 @@ def _segments_config() -> dict:
 
 
 async def resolve_mcx_gate_bounds(today: date) -> "tuple[_time, _time]":
-    """Resolve TODAY's effective MCX gate (open_time, close_time) from
-    ``exchange_schedule``, with a date-specific override row taking
-    absolute priority over the permanent default — mirrors
-    ``exchange_clock._effective_gate_rows()``'s own precedence (see that
-    module's docstring), reading directly via
-    ``broker_apis._read_exchange_schedule_rows_async`` rather than that
-    module's in-process ``_CACHE`` (main-API-process-only state).
+    """TODAY's MCX gate (open_time, close_time) from ``exchange_schedule``:
+    date rows beat the permanent default (earliest open, latest close).
 
-    2026-10-28 — replaces the hardcoded 23:31/08:00 KiteTicker
-    quiet-window constants. ``background.py`` has had comments since
-    before this change anticipating "a future DST-adjusted MCX close"
-    modeled as an ``exchange_schedule`` date-override row (the SAME
-    table ``_ds_tick_mcx_stop()`` already reads for its own close-time
-    decision) — this makes conn_service's quiet window agree with that
-    mechanism instead of hardcoding a value that can silently drift out
-    of sync with it.
+    A closed date row (``is_open=false`` or no times) gives the default bounds:
+    this is connectivity, a closed override never shortens it.
 
-    Both the open and close bounds are resolved for the SAME calendar
-    date (``today``), never a separate "tomorrow" lookup — this is
-    deliberate, not a simplification that loses the cross-midnight case:
-    at any instant, ``today`` (the current IST calendar date) already
-    carries the relevant boundary for whichever side of the quiet window
-    the caller is evaluating. Checked at 23:40 on 2026-10-30, ``today``
-    is 2026-10-30 and its own ``close_time`` is what just passed (or is
-    about to). Checked at 02:00 on 2026-10-31 (now inside the window),
-    ``today`` is 2026-10-31 and its own ``open_time`` is what the window
-    is waiting for. No row for "the next trading day" is ever needed.
-
-    Treats a holiday/no-session override row (``open_time`` or
-    ``close_time`` is ``None`` — ``exchange_clock.py``'s own
-    ``_is_within_session()`` documents this convention) the SAME as "no
-    override" — falls through to the default bounds. This is a
-    deliberate simplification: this function answers "what time does
-    the shared ticker's connectivity window open/close today", not
-    "does MCX have a session at all today" (that is the DIFFERENT,
-    pre-existing day-level question ``conn_should_attempt_connect()``
-    already answers, consulted independently by every call site that
-    needs it). Narrowing the quiet window further on a pure-MCX holiday
-    when NSE might still be open is out of scope here and would risk a
-    regression on the NSE side; this function only ever widens or
-    shifts the MCX-close boundary when a REAL alternate-hours override
-    exists, never invents a shorter/no-connectivity day on its own.
-
-    DB failures and "no usable row" both fall back to
-    ``(_MCX_GATE_DEFAULT_OPEN, _mcx_gate_default_close(today))`` (the DST
-    rule, never a bare 23:30) and are never cached, so
-    a transient failure doesn't poison the rest of the day (same
-    discipline as ``_SPECIAL_SESSION_CACHE`` elsewhere in this codebase).
-    A successful resolution IS cached, keyed on ``today``, so this reads
-    the DB at most once per IST calendar day rather than once per 30s
-    tick forever.
+    Re-read after ``schedule_gate.TTL_S`` so a same-day edit arrives without a
+    restart. A failed read keeps the last read of the same day; with none, the
+    DST default (``mcx_gate_default_close``), and nothing is cached.
     """
     global _mcx_gate_bounds_cache
 
     cached = _mcx_gate_bounds_cache
-    if cached is not None and cached[0] == today:
+    if cached is not None and cached[0] != today:
+        cached = None
+    if cached is not None and _clock.monotonic() - cached[3] < _sg.TTL_S:
         return cached[1], cached[2]
 
     try:
@@ -229,73 +192,55 @@ async def resolve_mcx_gate_bounds(today: date) -> "tuple[_time, _time]":
     except Exception as e:
         logger.warning(
             "[CONN-TICKER-CALENDAR] exchange_schedule(MCX) read failed — "
-            "falling back to default gate bounds: %s", e,
+            "keeping today's last read, else default gate bounds: %s", e,
         )
+        if cached is not None:
+            return cached[1], cached[2]
         return _MCX_GATE_DEFAULT_OPEN, _mcx_gate_default_close(today)
 
-    override = [r for r in rows if r.get("date") == today]
-    if override:
-        row = override[0]
-    else:
-        defaults = [
-            r for r in rows
-            if r.get("date") is None and (
-                not r.get("weekdays") or today.weekday() in r["weekdays"]
-            )
-        ]
-        row = defaults[0] if defaults else None
-
-    if row and row.get("open_time") is not None and row.get("close_time") is not None:
-        open_t, close_t = row["open_time"], row["close_time"]
+    picked = [r for r in rows if r.get("date") == today] or [
+        r for r in rows
+        if r.get("date") is None and (
+            not r.get("weekdays") or today.weekday() in r["weekdays"]
+        )
+    ][:1]
+    running = [r for r in picked if _sg._runs(r)]
+    if running:
+        open_t = min(r["open_time"] for r in running)
+        close_t = max(r["close_time"] for r in running)
     else:
         open_t, close_t = _MCX_GATE_DEFAULT_OPEN, _mcx_gate_default_close(today)
 
-    _mcx_gate_bounds_cache = (today, open_t, close_t)
+    _mcx_gate_bounds_cache = (today, open_t, close_t, _clock.monotonic())
     return open_t, close_t
 
 
+async def ticker_connectivity_bounds(today: date) -> "tuple[_time, _time]":
+    """(open, close) of the shared ticker's day: the MCX gate, widened by the
+    other gates' date rows (``schedule_gate.connectivity_bounds``)."""
+    mcx = await resolve_mcx_gate_bounds(today)
+    default = (_MCX_GATE_DEFAULT_OPEN, _mcx_gate_default_close(today))
+    return await _sg.connectivity_bounds(today, mcx, default)
+
+
 async def ticker_quiet_window_now() -> bool:
-    """True during the nightly KiteTicker-quiet window, with its
-    boundaries resolved from ``exchange_schedule`` (via
-    ``resolve_mcx_gate_bounds()``) rather than hardcoded 23:31/08:00
-    constants.
+    """True during the nightly KiteTicker-quiet window: from connectivity close
+    + 1 minute (captures final ticks) until connectivity open.
 
-    2026-10-28 — moved here from ``service/app.py`` (was
-    ``_ticker_quiet_window_now()``, a pure, zero-argument clock function)
-    because resolving the boundary now needs calendar data, which is
-    this module's domain. ``app.py`` imports this under its old name via
-    ``from .calendar_gate import ticker_quiet_window_now as
-    _ticker_quiet_window_now`` so existing call sites and their tests
-    don't need to rename anything.
-
-    Still stateless PER CALL in the sense that mattered for the original
-    design decision (no settable/clearable marker tracking "did the
-    daily-cycle task already disconnect tonight") — a process restart or
-    crash recovery at any point inside the window is still handled
-    correctly, because every call re-derives the window fresh from
-    ``timestamp_indian()`` and the (cached-per-day, re-read-on-date-
-    rollover) resolved bounds. It is NOT a "no DB" function anymore —
-    the very first call on a new IST calendar day does one real
-    ``exchange_schedule`` read (see ``resolve_mcx_gate_bounds()``'s own
-    cache).
-
-    Close threshold is ``close_time + 1 minute`` (matching the historical
-    "MCX settles around 23:30; stopping 1 min later captures final
-    ticks" rationale in ``background.py:_ds_tick_mcx_stop()``), not the
-    raw close time. The open threshold is the raw resolved open time —
-    no buffer on that side, matching the original design (08:00 was
-    always used as-is, never 08:01).
+    Stateless per call: no marker records that tonight's disconnect happened, so
+    a restart anywhere inside the window behaves the same.
     """
     from datetime import datetime as _dt_cls, timedelta
     from backend.shared.helpers.date_time_utils import timestamp_indian
 
     now = timestamp_indian()
     today = now.date()
-    open_t, close_t = await resolve_mcx_gate_bounds(today)
+    open_t, close_t = await ticker_connectivity_bounds(today)
 
-    close_threshold = (_dt_cls.combine(today, close_t) + timedelta(minutes=1)).time()
+    after = _dt_cls.combine(today, close_t) + timedelta(minutes=1)
     t = now.time()
-    return t >= close_threshold or t < open_t
+    # A close in the last minute of the day must not wrap to 00:00 (all quiet).
+    return (after.date() == today and t >= after.time()) or t < open_t
 
 
 async def _conn_extra_trading_days() -> "set | None":
@@ -344,6 +289,10 @@ async def _segment_verdict(seg_cfg: dict, today: date, extra: set) -> str:
     )
 
     exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
+
+    ruled = await _sg.segment_day(seg_cfg, today)
+    if ruled is not None:
+        return CAL_OPEN if ruled else CAL_CLOSED
 
     try:
         holidays = await _read_market_holidays_async(exch)
@@ -405,7 +354,7 @@ async def _conn_calendar_verdict_detail(today: date) -> "tuple[str, dict]":
         extra = extra or set()
         detail["extra_trading_days_read_failed"] = any_uncertain
 
-        if today in extra:
+        if today in extra and not await _sg.all_closed(_segments_config(), today):
             detail["resolved_via"] = "extra_trading_days"
             return CAL_OPEN, detail
 
@@ -442,12 +391,15 @@ async def _segment_open_now(seg_cfg: dict, now) -> bool:
     The decision itself is delegated to the shared pure ``is_market_open``,
     so evening-open-on-holiday and special-session precedence can never
     drift from the main API's gate."""
-    from backend.shared.helpers.date_time_utils import is_market_open
+    from backend.shared.helpers.date_time_utils import _parse_session_windows, is_market_open
     from backend.brokers.broker_apis import (
         _read_market_holidays_async, _read_special_sessions_async,
     )
 
     today = now.date()
+    ruled = await _sg.segment_now(seg_cfg, now)
+    if ruled is not None:
+        return ruled
     exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
     from backend.shared.helpers import market_times as _mt
     _hs, _he = _mt.segment_hours_str(seg_cfg)
@@ -460,12 +412,18 @@ async def _segment_open_now(seg_cfg: dict, now) -> bool:
     holidays = await _read_market_holidays_async(exch)
     special = await _read_special_sessions_async(exch, today)
     _t_s, _t_e = _mt.segment_hours(seg_cfg)
-    return is_market_open(
+    if is_market_open(
         now, holidays, _t_s, _t_e, exchange=exch,
         sessions=sessions,
         evening_open_on_holidays=bool((seg_cfg or {}).get("evening_open_on_holidays", False)),
         special_sessions=special,
-    )
+    ):
+        return True
+    # Extra trading day (read here: the settings cache is empty in this process).
+    if special or today not in (await _conn_extra_trading_days() or ()):
+        return False
+    t = now.time().replace(second=0, microsecond=0)
+    return any(s <= t <= e for s, e in _parse_session_windows(sessions, _t_s, _t_e))
 
 
 async def any_segment_open_now() -> bool:
