@@ -3157,7 +3157,6 @@ async def record_manual_event(
     except Exception as e:
         logger.warning(f"record_manual_event: DB write failed: {e}")
 
-
 async def record_chase_terminal(
     *,
     agent_id: int | None,

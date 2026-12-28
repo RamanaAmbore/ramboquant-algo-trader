@@ -404,7 +404,6 @@ def test_close_time_for_exchange_unknown_exchange_returns_none():
     assert close_time_for_exchange("", _WINTER_DATE) is None
     assert close_time_for_exchange(None, _WINTER_DATE) is None
 
-
 def test_close_time_for_exchange_resolver_failure_returns_none_not_a_guess():
     with patch(
         "backend.shared.helpers.utils.config",
