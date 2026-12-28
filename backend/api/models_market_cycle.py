@@ -1,4 +1,4 @@
-"""`market_cycle_runs`: one row per (cycle_date, task), the framework's durable
+"""`market_cycle_runs`: one row per (cycle_code, cycle_date, task), the framework's durable
 restart contract (docs/features/market-cycle-framework.md B.1). Branch-local table."""
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ class MarketCycleRun(Base):
         Index("ix_mcr_stage", text("cycle_date DESC"), "stage"),
     )
 
+    cycle_code: Mapped[str] = mapped_column(String(2), primary_key=True, server_default="IN")
     cycle_date: Mapped[date] = mapped_column(Date, primary_key=True)
     task: Mapped[str] = mapped_column(String(64), primary_key=True)
     stage: Mapped[str] = mapped_column(String(32), nullable=False)
@@ -41,3 +42,29 @@ class MarketCycleRun(Base):
     interruptions: Mapped[int] = mapped_column(Integer, nullable=False, server_default="0")
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, server_default=func.now())
+
+
+# A table built before the cycle code existed (dev database only). Rows are kept as IN.
+# The key is swapped only when the code is not in it, so every start may run both.
+_UPGRADE = (
+    "ALTER TABLE market_cycle_runs "
+    "ADD COLUMN IF NOT EXISTS cycle_code VARCHAR(2) NOT NULL DEFAULT 'IN'",
+    """DO $$
+DECLARE pk text;
+BEGIN
+  SELECT c.conname INTO pk FROM pg_constraint c
+   WHERE c.conrelid = 'market_cycle_runs'::regclass AND c.contype = 'p'
+     AND NOT EXISTS (SELECT 1 FROM pg_attribute a WHERE a.attrelid = c.conrelid
+                     AND a.attnum = ANY (c.conkey) AND a.attname = 'cycle_code');
+  IF pk IS NOT NULL THEN
+    EXECUTE format('ALTER TABLE market_cycle_runs DROP CONSTRAINT %I, '
+                   'ADD PRIMARY KEY (cycle_code, cycle_date, task)', pk);
+  END IF;
+END $$""",
+)
+
+
+async def upgrade_run_table(conn) -> None:
+    """Idempotent; after `create_all`, in the same transaction."""
+    for statement in _UPGRADE:
+        await conn.execute(text(statement))

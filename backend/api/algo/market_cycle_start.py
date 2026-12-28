@@ -10,16 +10,15 @@ day's Gemini quota-block marker; a restart inside it honours the marker."""
 import asyncio
 from datetime import date, datetime, timedelta
 
-from backend.api.algo.market_cycle_stages import start
+from backend.api.algo.market_cycle_stages import CYCLE, start
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, FILL, SEND, SYNC, Ctx, FinalFailure, NotApplicableNow, at, end_of_day, offset)
+    EVERY_DAY, FILL, SEND, SYNC, Ctx, FinalFailure, NotApplicableNow, offset)
 from backend.shared.helpers import market_times as _mt
-from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 _QUOTA = "Gemini quota blocked today"
 _MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
 # the legacy loops made a last pass at ~08:00, so the window closes after it
-_LAST_PASS = offset(at(lambda: _mt.SESSION_RESET), lambda: 30)
+_LAST_PASS = offset(CYCLE.at(lambda: _mt.SESSION_RESET), lambda: 30)
 
 
 async def marker_fresh(key: str) -> "str | None":
@@ -69,20 +68,19 @@ async def _outlook_done(d: date) -> bool:
 async def _digest_done(d: date) -> bool:
     """Given up AND a market row of today is published, or all content is in. A failed
     digest publish leaves it open: the body retries, the alert is not repeated."""
-    got = await marker_date(_mc()._GIVEUP_MARKER_KEY)
+    got = await marker_date(CYCLE.marker("content_giveup"))
     if got is not None and got >= d and not await _mc()._market_needs_refresh_today():
         return True
     return await _market_done(d) and await _news_done() and await _outlook_done(d)
 
 
 async def _calendar_done(d: date) -> bool:
-    from backend.api.background_tasks.holiday_calendar import _MARKER_KEY
-    got = await marker_date(_MARKER_KEY)
+    got = await marker_date(CYCLE.marker("calendar_refresh"))
     return got is not None and got >= d
 
 
 async def _status_report_done(d: date) -> bool:
-    got = await marker_date("task_markers.market_status_report_date")
+    got = await marker_date(CYCLE.marker("market_status_report"))
     return got is not None and got >= d
 
 
@@ -96,10 +94,6 @@ def _quota_blocked(ctx: Ctx) -> bool:
     return _mc()._daily_content_quota_blocked_today() and not _catchup(ctx)
 
 
-def _session_reset(d: date) -> datetime:
-    return datetime.combine(d, _mt.SESSION_RESET, tzinfo=INDIAN_TIMEZONE)
-
-
 # past the content windows: the give-up of a normal day has run by then
 _COVER_GRACE = timedelta(minutes=45)
 _CUT = ("interrupted", "orphaned")       # a cut attempt is not a finished one
@@ -110,7 +104,7 @@ async def _giveup_sent(d: date) -> bool:
     sent = _mc()._GIVEUP_SENT.get("date")
     if sent and date.fromisoformat(sent) >= d:
         return True
-    got = await marker_date(_mc()._GIVEUP_MARKER_KEY)
+    got = await marker_date(CYCLE.marker("content_giveup"))
     return got is not None and got >= d
 
 
@@ -145,7 +139,7 @@ async def _claude_gate_open(ctx: Ctx) -> bool:
 
 
 async def _digest_gate(ctx: Ctx) -> bool:
-    return _mc()._daily_content_quota_blocked_today() or ctx.now >= _session_reset(ctx.cycle_date)
+    return _mc()._daily_content_quota_blocked_today() or ctx.now >= CYCLE.at(lambda: _mt.SESSION_RESET)(ctx.cycle_date)
 
 
 @start.task("calendar_refresh", days=EVERY_DAY, kind=FILL, done=_calendar_done, until=_LAST_PASS)
@@ -197,7 +191,7 @@ async def content_outlook(ctx: Ctx):
 
 @start.task("content_digest", days=EVERY_DAY, kind=FILL, done=_digest_done, prod_only=True,
             after=["content_market", "content_news", "content_outlook"],
-            gate=_digest_gate, until=end_of_day(0),
+            gate=_digest_gate, until=CYCLE.end_of_day(0),
             covered=_digest_covered)
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: the legacy market step with no AI call (publishes the digest when
@@ -210,8 +204,8 @@ async def content_digest(ctx: Ctx) -> None:
 
 
 @start.task("market_status_report", days=EVERY_DAY, kind=SEND, done=_status_report_done,
-            at=at(lambda: _mt.market_status_report_start()),
-            until=offset(at(lambda: _msr()._market_status_window_end()), lambda: -1 / 60))  # never AT the open
+            at=CYCLE.at(lambda: _mt.market_status_report_start()),
+            until=offset(CYCLE.open_of("NSE", "MCX", regular=True), lambda: -1 / 60))  # never AT the open
 async def market_status_report(ctx: Ctx) -> None:
     """Daily NSE/MCX market-status message, once, between its start and the earliest
     segment open; never late. A paused agent or an idle engine is final for the day."""

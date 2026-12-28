@@ -69,17 +69,18 @@ async def test_self_heal_waits_for_hydration_even_when_it_failed():
     async def heal():
         order.append("healed")
 
-    eng = MagicMock(self_heal=heal, heartbeat=AsyncMock())
+    eng = MagicMock(self_heal=heal, heartbeat=AsyncMock(), cycle=mc.engine().cycle)
     with patch.object(task.market_cycle, "engine", return_value=eng):
         hydration = asyncio.create_task(hydrate())
-        await task.run_market_cycle(hydration)
+        await task.run_market_cycle({"market_hydration": hydration})
     assert order == ["hydrated", "healed"]
 
 
 async def test_task_cancels_running_tasks_on_shutdown():
     from backend.api.background_tasks import market_cycle_task as task
     eng = MagicMock(self_heal=AsyncMock(), cancel_all=AsyncMock(),
-                    heartbeat=AsyncMock(side_effect=asyncio.CancelledError))
+                    heartbeat=AsyncMock(side_effect=asyncio.CancelledError),
+                    cycle=mc.engine().cycle)
     with patch.object(task.market_cycle, "engine", return_value=eng):
         with pytest.raises(asyncio.CancelledError):
             await task.run_market_cycle()
@@ -140,7 +141,7 @@ class _Session:
 
 async def test_db_store_statements_are_conditional():
     sql: list = []
-    store = DbStore(lambda: _Session(sql))
+    store = DbStore(lambda: _Session(sql), code="IN")
     await store.ensure(DAY, [("a", "b")])
     assert "ON CONFLICT DO NOTHING" in sql[-1]
     await store.ensure(DAY, [])
@@ -171,4 +172,4 @@ async def test_declared_stages_and_run_model():
     from backend.api.algo import market_cycle_stages as stages
     from backend.api.models_market_cycle import MarketCycleRun
     assert list(stages.CYCLE.stages) == ["0530-all-start"]
-    assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_date", "task"]
+    assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_code", "cycle_date", "task"]

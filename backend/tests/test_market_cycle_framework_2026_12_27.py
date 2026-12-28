@@ -13,10 +13,10 @@ from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_log import fmt_task
 from backend.api.algo.market_cycle_store import reset_values
+from backend.api.algo.market_cycle_stages import MCX_OPEN, NSE_OPEN
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, FILL, KINDS, MCX_OPEN, NSE_OPEN, SEND, STRICT, SYNC, Cycle, NotApplicableNow, at,
-    next_day, offset)
-from backend.tests.market_cycle_helpers import (
+    EVERY_DAY, FILL, KINDS, SEND, STRICT, SYNC, Cycle, NotApplicableNow, next_day, offset)
+from backend.tests.market_cycle_helpers import (at, in_cycle,
     DAY, Capture, cycle_with, declare_task, drain, kind, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio
@@ -332,7 +332,7 @@ async def test_operator_reset_reopens_only_through_reset_values():
 
 
 async def test_post_midnight_bucket_of_yesterday_is_reached():
-    c = Cycle("t")
+    c = in_cycle("t")
     c.stage("late", at=at(lambda: dtime(23, 55)), until=next_day(at(lambda: dtime(8, 0))))
     job = declare(c, "a", Job(), stage="late")
     eng = make_engine(c)
@@ -381,20 +381,20 @@ async def test_one_log_format_with_never_and_every_line_through_it():
         await tick(eng, when(5))
         line = fmt_task(row(eng, "a"))
         await tick(eng, when(6))
-    assert re.match(r"^stage=b1 at=05:30 task=a state=pending last_run=never "
+    assert re.match(r"^cycle=IN stage=b1 at=05:30 task=a state=pending last_run=never "
                     r"last_success=never attempts=0 detail=", line)
     keys = ["stage", "at", "task", "state", "last_run", "last_success", "attempts", "detail"]
     task_lines = [m for m in log.at(logging.INFO) if "task=" in m]
     assert task_lines
     for m in task_lines:
-        assert m.startswith("[MARKET-CYCLE] stage=")
+        assert m.startswith("[MARKET-CYCLE] cycle=IN stage=")
         assert [m.index(f" {k}=") for k in keys] == sorted(m.index(f" {k}=") for k in keys)
     assert "last_run=2026-12-28T06:00:00+05:30" in task_lines[-1]
 
 
 async def test_finalize_rejects_a_broken_registry():
     def fresh():
-        c = Cycle("t")
+        c = in_cycle("t")
         c.stage("x", at=at(lambda: dtime(5)), until=at(lambda: dtime(8)))
         c.stage("y", at=at(lambda: dtime(9)), until=at(lambda: dtime(10)))
         return c
@@ -493,7 +493,7 @@ async def test_a_failing_pass_is_logged_not_raised():
 
 async def test_a_time_moved_before_the_start_is_followed():
     time = [dtime(23, 30)]
-    c = Cycle("t")
+    c = in_cycle("t")
     c.stage("mcx", at=at(lambda: time[0]), until=next_day(at(lambda: dtime(8, 0))))
     job = declare(c, "a", Job(), stage="mcx")
     eng = make_engine(c)

@@ -486,7 +486,7 @@ async def _migrate_create_tables(conn) -> None:
         ExchangeSchedule, TickerCalendarVerdict, BrokerPnlHistory, FoEntryBaseline, ModeSession,
     )
     from backend.api.models_trade_fills import TradeFill  # noqa: F401
-    from backend.api.models_market_cycle import MarketCycleRun  # noqa: F401
+    from backend.api.models_market_cycle import MarketCycleRun, upgrade_run_table  # noqa: F401
     from backend.api.models_market_history import MarketReportHistory, MarketOutlookHistory  # noqa: F401
     from sqlalchemy import text
     _branch_local_tables = [
@@ -498,6 +498,7 @@ async def _migrate_create_tables(conn) -> None:
             sync_conn, tables=_branch_local_tables, checkfirst=True,
         )
     )
+    await upgrade_run_table(conn)
 
 
 # Sprint 1a — CREATE INDEX CONCURRENTLY statements for the three new
