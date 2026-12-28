@@ -12,8 +12,9 @@ A saved setting takes effect in the running system. No restart of the server.
 4. The watcher (`reload_forever`) re-reads the table every 30 s in the API and in the broker
    connection service, so a change made by another process, a script or SQL is picked up.
 
-A change never runs a job by itself. Done markers, attempt limits and "once per day" rules
-still decide what may run.
+A change never re-runs finished work. Done markers, attempt limits, windows and "once per
+day" rules still decide what may run; a market cycle task that uses the changed key is treated
+as after a server restart (below).
 
 The connection service is shared by prod and dev and reads the **prod** database: a value
 saved on dev never reaches it.
@@ -46,7 +47,7 @@ entries and broker sessions are never restarted.
 | bg-performance | re-times in place | `performance.refresh_interval` |
 | bg-expiry | re-times in place | `algo.expiry_check_time` |
 | bg-visitor-log | re-times in place | `visitors.report_time_ist` |
-| bg-market-cycle | re-times in place | `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `market.{claude_primary_enabled, claude_wait_until_ist, extra_trading_days}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active` |
+| bg-market-cycle | re-times in place; restarts single tasks | `market.{extra_trading_days, claude_primary_enabled, claude_wait_until_ist}`; `connections.retry_count`; `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active` |
 | log-handlers | rebuilt in place | `logging.{file_log_level, console_log_level, error_log_level}` |
 | log-store | rebuilt in place | `log.db_min_level` |
 | market-probe | rebuilt in place | `market.bellwether_symbols` |
@@ -115,9 +116,41 @@ Cached market content and news are left alone: rebuilding them can call the AI p
 - Simulator `set_setting` moves now sit in a separate override layer, so a reload cannot wipe
   them and stopping a simulation cannot put back an older value.
 
-Market cycle: stage times (`at` / `until`) and retry limits are not settings (they come from
-`backend_config.yaml`, `market_times` and the exchange schedule). The settings the cycle reads
-are gates and bodies. A task already `done` is not run again.
+## Market cycle tasks
+
+The engine is never restarted. Each task declares `uses=`, the setting keys its gate and body
+read (constants `USES_*` in `settings_registry.py`; `()` is written out). Saving one of them,
+or the periodic reload finding it changed, gives that task and no other what a server restart
+would give it, decided by its `catchup`:
+
+| catchup | After a change of a used key |
+|---|---|
+| `ALWAYS` | one new attempt if unfinished, `failed` included |
+| `LATE_ONCE`, `IN_WINDOW` | no extra attempt; a `not_applicable` row is tried again (`IN_WINDOW` only inside its window) |
+| `NEVER_REPEAT` | never sent again; no extra attempt |
+
+A `done` or `missed` row never changes. A running task is not cut: the change applies after it
+ends. Saves before the next pass count once; each later save counts again. The attempt carries
+`ctx.boot`, so outside 05:30-08:00 IST `content_market` and `content_outlook` ignore the day's
+quota block, as after a restart. The key is matched under the cycle's country
+(`storage_key`), so another country's value does not touch IN.
+
+| Task | catchup | `uses` |
+|---|---|---|
+| `calendar_refresh` | ALWAYS | `market.extra_trading_days`, `connections.retry_count` |
+| `content_market` | ALWAYS | `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`, `notifications.genai_enabled`, `market.{claude_primary_enabled, claude_wait_until_ist}` |
+| `content_news` | ALWAYS | `notifications.market_feed_enabled` |
+| `content_outlook` | ALWAYS | the `genai.*` keys above, `notifications.genai_enabled` |
+| `content_digest` | ALWAYS | `()` (publishes the non-AI digest and alerts) |
+| `market_status_report` | NEVER_REPEAT | `market.extra_trading_days`, `execution.dev_active` |
+
+Delivery switches (`notifications.{telegram,email,agent_alerts}_enabled`) are read when an
+alert or report is delivered and are not in `uses`. Stage times and retry limits are not
+settings (`backend_config.yaml`, `market_times`, the exchange schedule).
+`content_news` finishes `done` when the feed is off, so switching it on does not re-run it
+that day.
+
+## Everything else
 
 Everything else is read on each use (alert and loss thresholds, chase tiers for new chases,
 `expiry.*` timing, preflight gates, retention days, perf, quote, simulator defaults, genai
@@ -141,6 +174,7 @@ parameters, order and auth switches).
 ## Tests
 
 `backend/tests/test_settings_live.py`, `backend/tests/test_settings_country.py`,
+`backend/tests/test_market_cycle_settings_uses_2026_12_28.py`,
 `backend/tests/broker/test_conn_settings_sync.py`; frontend `settingsCountry.test.js`,
 `e2e/settings_country.spec.js`, `e2e/settings_live_refresh.spec.js`.
 

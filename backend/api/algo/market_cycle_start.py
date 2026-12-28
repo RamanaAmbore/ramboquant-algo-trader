@@ -14,6 +14,9 @@ from backend.api.algo.market_cycle_stages import CYCLE, start
 from backend.api.algo.market_cycle_types import (
     EVERY_DAY, ALWAYS, NEVER_REPEAT, LATE_ONCE, Ctx, FinalFailure, NotApplicableNow, offset)
 from backend.shared.helpers import market_times as _mt
+from backend.shared.helpers.settings_registry import (
+    USES_CALENDAR_REFRESH, USES_CONTENT_DIGEST, USES_CONTENT_MARKET, USES_CONTENT_NEWS,
+    USES_CONTENT_OUTLOOK, USES_MARKET_STATUS)
 
 _QUOTA = "Gemini quota blocked today"
 _MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
@@ -142,7 +145,8 @@ async def _digest_gate(ctx: Ctx) -> bool:
     return _mc()._daily_content_quota_blocked_today() or ctx.now >= CYCLE.at(lambda: _mt.SESSION_RESET)(ctx.cycle_date)
 
 
-@start.task("calendar_refresh", days=EVERY_DAY, catchup=ALWAYS, done=_calendar_done, until=_LAST_PASS)
+@start.task("calendar_refresh", days=EVERY_DAY, catchup=ALWAYS, done=_calendar_done, until=_LAST_PASS,
+            uses=USES_CALENDAR_REFRESH)
 async def calendar_refresh(ctx: Ctx) -> None:
     """One round of the legacy 05:30 wake-up body (`holiday_calendar`)."""
     from backend.api.background_tasks.holiday_calendar import calendar_refresh_pass
@@ -150,7 +154,7 @@ async def calendar_refresh(ctx: Ctx) -> None:
 
 
 @start.task("content_market", days=EVERY_DAY, catchup=ALWAYS, done=_market_done, prod_only=True,
-            gate=_claude_gate_open, until=_LAST_PASS, covered=_content_covered)
+            gate=_claude_gate_open, until=_LAST_PASS, covered=_content_covered, uses=USES_CONTENT_MARKET)
 async def content_market(ctx: Ctx):
     mc = _mc()
     if _startup_catchup(ctx):
@@ -165,7 +169,7 @@ async def content_market(ctx: Ctx):
 
 # No done probe: `_dc_news_step` checks freshness itself, and the purge runs either way.
 @start.task("content_news", days=EVERY_DAY, catchup=ALWAYS, prod_only=True, until=_LAST_PASS,
-            covered=_content_covered)
+            covered=_content_covered, uses=USES_CONTENT_NEWS)
 async def content_news(ctx: Ctx) -> None:
     mc = _mc()
     news_done = await mc._dc_news_step()
@@ -176,7 +180,7 @@ async def content_news(ctx: Ctx) -> None:
 
 @start.task("content_outlook", days=EVERY_DAY, catchup=ALWAYS,
             needs=["content_market", "content_news"], done=_outlook_done, prod_only=True,
-            until=_LAST_PASS, covered=_content_covered)
+            until=_LAST_PASS, covered=_content_covered, uses=USES_CONTENT_OUTLOOK)
 async def content_outlook(ctx: Ctx):
     mc = _mc()
     # a first start outside the window is still the startup catch-up (it waited for market)
@@ -192,7 +196,7 @@ async def content_outlook(ctx: Ctx):
 @start.task("content_digest", days=EVERY_DAY, catchup=ALWAYS, done=_digest_done, prod_only=True,
             after=["content_market", "content_news", "content_outlook"],
             gate=_digest_gate, until=CYCLE.end_of_day(0),
-            covered=_digest_covered)
+            covered=_digest_covered, uses=USES_CONTENT_DIGEST)
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: the legacy market step with no AI call (publishes the digest when
     today has no report), then the marker-deduped give-up alert."""
@@ -204,7 +208,7 @@ async def content_digest(ctx: Ctx) -> None:
 
 
 @start.task("market_status_report", days=EVERY_DAY, catchup=NEVER_REPEAT, done=_status_report_done,
-            at=CYCLE.at(lambda: _mt.market_status_report_start()),
+            at=CYCLE.at(lambda: _mt.market_status_report_start()), uses=USES_MARKET_STATUS,
             until=offset(CYCLE.open_of("NSE", "MCX", regular=True), lambda: -1 / 60))  # never AT the open
 async def market_status_report(ctx: Ctx) -> None:
     """Daily NSE/MCX market-status message, once, between its start and the earliest

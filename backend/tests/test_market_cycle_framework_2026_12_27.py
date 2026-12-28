@@ -432,9 +432,12 @@ async def test_finalize_rejects_a_broken_registry():
 
 
 @pytest.mark.parametrize("kw,error", [
-    ({"catchup": ALWAYS}, TypeError), ({"days": EVERY_DAY}, TypeError),
-    ({"days": "tuesdays", "catchup": ALWAYS}, ValueError), ({"days": EVERY_DAY, "catchup": "always"}, ValueError),
-    ({"days": EVERY_DAY, "catchup": ALWAYS, "retry": 3}, TypeError)])
+    ({"catchup": ALWAYS, "uses": ()}, TypeError), ({"days": EVERY_DAY, "uses": ()}, TypeError),
+    ({"days": EVERY_DAY, "catchup": ALWAYS}, TypeError),                       # uses omitted
+    ({"days": "tuesdays", "catchup": ALWAYS, "uses": ()}, ValueError),
+    ({"days": EVERY_DAY, "catchup": "always", "uses": ()}, ValueError),
+    ({"days": EVERY_DAY, "catchup": ALWAYS, "uses": "polling.slow_ms"}, ValueError),
+    ({"days": EVERY_DAY, "catchup": ALWAYS, "uses": (), "retry": 3}, TypeError)])
 async def test_a_task_without_days_or_catchup_cannot_be_declared(kw, error):
     c = cycle_with()
 
@@ -460,7 +463,7 @@ async def test_a_strict_task_cut_by_a_restart_does_not_resume_after_its_window()
         calls.append(1)
         await asyncio.sleep(30)
 
-    c.stages["b1"].task("a", days=EVERY_DAY, catchup=IN_WINDOW)(run)
+    c.stages["b1"].task("a", days=EVERY_DAY, catchup=IN_WINDOW, uses=())(run)
     eng = make_engine(c)
     await eng.reconcile(when(7, 59))
     await asyncio.sleep(0)

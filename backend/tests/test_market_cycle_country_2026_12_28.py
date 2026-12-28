@@ -65,7 +65,7 @@ def _cycle(code, tz, calendar, rules, runs, *, fail=False):
         if fail:
             raise RuntimeError("boom")
 
-    s.task("a", days=next(iter(rules)), catchup=catchup())(body)
+    s.task("a", days=next(iter(rules)), catchup=catchup(), uses=())(body)
     c.finalize()
     return c
 
@@ -265,8 +265,8 @@ def _hours_cycle(calendar):
     async def body(ctx):
         pass
 
-    s.task("a", days=EVERY_DAY, catchup=catchup(ALWAYS, attempts=3))(body)
-    s.task("b", days=EVERY_DAY, catchup=catchup(), at=c.at(lambda: dtime(5, 0)),
+    s.task("a", days=EVERY_DAY, catchup=catchup(ALWAYS, attempts=3), uses=())(body)
+    s.task("b", days=EVERY_DAY, catchup=catchup(), uses=(), at=c.at(lambda: dtime(5, 0)),
            until=c.end_of_day(0))(body)
     return c
 
@@ -345,7 +345,7 @@ async def test_one_cycles_marker_never_settles_the_others_task(marked):
             settings[c.marker("calendar_refresh")] = ctx.cycle_date.isoformat()
 
         c.stage("b1", at=c.at(lambda: dtime(4, 0)), until=c.end_of_day(0)).task(
-            "calendar_refresh", days=EVERY_DAY, catchup=catchup(), done=done)(body)
+            "calendar_refresh", days=EVERY_DAY, catchup=catchup(), uses=(), done=done)(body)
         engines[code] = mc.Engine(c, MemoryStore(), spacing_s=0)
     cycle = engines[marked].cycle
     settings[cycle.marker("calendar_refresh")] = cycle.cycle_date(NOW).isoformat()

@@ -410,7 +410,7 @@ Overrides A to K.
 
 **Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and `catchup` values), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
 
-**Declaration.** `@start.task(key, days=, catchup=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered.
+**Declaration.** `@start.task(key, days=, catchup=, uses=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `uses` (required, `()` if none) lists the setting keys the task reads; saving one gives that task what a restart would give it ([live-settings.md](live-settings.md)). `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered.
 
 | catchup | Attempts, interval, timeout | Late start | New attempt per restart | Cut by a restart | Engine idle |
 |---|---|---|---|---|---|

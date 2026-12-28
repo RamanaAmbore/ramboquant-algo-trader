@@ -77,8 +77,8 @@ def catchup(base=IN_WINDOW, attempts=1, **changes):
     return dataclasses.replace(base, max_attempts=attempts, **changes)
 
 
-def declare_task(c, key, *, stage="b1", days=EVERY_DAY, of=None, **kw):
-    return c.stages[stage].task(key, days=days, catchup=of or catchup(), **kw)
+def declare_task(c, key, *, stage="b1", days=EVERY_DAY, of=None, uses=(), **kw):
+    return c.stages[stage].task(key, days=days, catchup=of or catchup(), uses=uses, **kw)
 
 
 def in_cycle(name="t", **changes):

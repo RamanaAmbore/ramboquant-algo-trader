@@ -129,6 +129,7 @@ class Task:
     run: Callable[[Ctx], Awaitable[Any]]
     days: str
     catchup: Catchup
+    uses: tuple                           # setting keys it reads; () only when none
     needs: tuple = ()                     # parents that must be done (or skipped)
     done: Optional[Callable[[date], Awaitable[bool]]] = None   # the evidence of the work
     # overrides, the only ones allowed
@@ -149,10 +150,10 @@ class Stage:
     until: Resolver
     cycle: "Cycle | None" = None
 
-    def task(self, key: str, *, days: str, catchup: Catchup, needs: tuple = (), after: tuple = (),
-             **overrides: Any):
+    def task(self, key: str, *, days: str, catchup: Catchup, uses: tuple, needs: tuple = (),
+             after: tuple = (), **overrides: Any):
         def deco(run):
-            self.cycle.register(Task(key, self.key, run, days, catchup, tuple(needs),
+            self.cycle.register(Task(key, self.key, run, days, catchup, uses, tuple(needs),
                                      after=tuple(after), **overrides))
             return run
         return deco
@@ -220,6 +221,8 @@ class Cycle:
             raise ValueError(f"task {task.key!r}: days is one of {', '.join(self.day_rules)}")
         if not isinstance(task.catchup, Catchup):
             raise ValueError(f"task {task.key!r}: catchup is a Catchup")
+        if not (isinstance(task.uses, tuple) and all(isinstance(k, str) for k in task.uses)):
+            raise ValueError(f"task {task.key!r}: uses is a tuple of setting keys")
         self.tasks[task.key] = task
         return task
 

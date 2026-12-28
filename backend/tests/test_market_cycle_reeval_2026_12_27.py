@@ -20,7 +20,7 @@ async def test_day_opened_by_override_runs_the_skipped_task():
     c, b = _cycle()
     ran = []
 
-    @b.task("a", days=NSE_OPEN, catchup=catchup())
+    @b.task("a", days=NSE_OPEN, catchup=catchup(), uses=())
     async def a(ctx):
         ran.append(1)
 
@@ -37,12 +37,12 @@ async def test_blocked_child_runs_after_its_failed_parent_is_reset():
     c, b = _cycle()
     fail, ran = [True], []
 
-    @b.task("parent", days=EVERY_DAY, catchup=catchup())
+    @b.task("parent", days=EVERY_DAY, catchup=catchup(), uses=())
     async def parent(ctx):
         if fail[0]:
             raise RuntimeError("boom")
 
-    @b.task("child", days=EVERY_DAY, catchup=catchup(), needs=["parent"])
+    @b.task("child", days=EVERY_DAY, catchup=catchup(), uses=(), needs=["parent"])
     async def child(ctx):
         ran.append(1)
 

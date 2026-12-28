@@ -64,7 +64,7 @@ def synthetic(world):
     for bucket, key, body_kw, kw in specs:
         run, done = world.body(key, **body_kw)
         of = kw.pop("of", None) or catchup()
-        c.stages[bucket].task(key, days=EVERY_DAY, catchup=of, done=done, **kw)(run)
+        c.stages[bucket].task(key, days=EVERY_DAY, catchup=of, uses=(), done=done, **kw)(run)
     c.finalize()
     return c
 
