@@ -4,6 +4,7 @@ the run table); `boot()` starts a new process over it. `arm()` kills or parks th
 at its n-th commit boundary (before / after each session commit inside a task)."""
 import asyncio
 import copy
+import copy
 import logging
 import shutil
 import sys
@@ -219,7 +220,10 @@ class World:
                 settings._CACHE[r.key] = r.value
         store = MemoryStore(CLOCK)
         store.rows = self.rows
-        self.eng = make_engine(cyc.engine().cycle, clock=CLOCK, store=store)
+        cycle = copy.copy(cyc.engine().cycle)     # the close-price tasks (#141) have their
+        cycle.tasks = {k: t for k, t in cycle.tasks.items()     # own world
+                       if not k.startswith("price_")}
+        self.eng = make_engine(cycle, clock=CLOCK, store=store)
         return self.eng
 
     async def tick(self, now, *, boot=False, passes=12, arm=None):

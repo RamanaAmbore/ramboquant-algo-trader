@@ -44,8 +44,10 @@ USES_CONTENT_NEWS = _FEED
 USES_CONTENT_OUTLOOK = _GENAI
 USES_CONTENT_DIGEST: "tuple[str, ...]" = ()         # publishes the non-AI digest and alerts
 USES_MARKET_STATUS = ("market.extra_trading_days", "execution.dev_active")
+USES_PRICE_SNAPSHOT = ("market.extra_trading_days", "market_lifecycle.settled_offset_min")
 _CYCLE = tuple(dict.fromkeys(USES_CALENDAR_REFRESH + USES_CONTENT_MARKET + USES_CONTENT_NEWS
-                             + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS))
+                             + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS
+                             + USES_PRICE_SNAPSHOT))
 
 # name -> (classification, keys)
 PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {

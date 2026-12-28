@@ -1500,5 +1500,11 @@ async def _sparkline_universe_symbols(cap: int = 500) -> list[tuple[str, str]]:
     except Exception:
         pass
 
+    try:                                   # #141: the close set (winners/losers, roots)
+        from backend.api.persistence import price_snapshot_store
+        seen |= {(sym, exch) for sym, exch in await price_snapshot_store.recent_symbols()}
+    except Exception as e:
+        logger.warning(f"sparkline universe: stored close set unreadable: {e}")
+
     out = sorted(seen)[:cap]
     return out

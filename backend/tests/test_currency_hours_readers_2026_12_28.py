@@ -172,7 +172,8 @@ def test_market_cycle_currency_without_a_default_row(world, monkeypatch):
 
 
 def test_cds_close_stage_sits_after_the_start_stage():
-    assert list(CYCLE.stages) == ["0530-all-start", "1700-cds-close"]
+    assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1700-cds-close",
+                                  "2330-mcx-close"]
     CYCLE.finalize()
 
 

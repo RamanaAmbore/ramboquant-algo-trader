@@ -99,6 +99,8 @@ async def _task_purge_persistence_caches() -> None:
                     session, "intraday_bars",        "date",       intraday_days)
                 movers_del   = await _apply_retention(
                     session, "movers_snapshots",     "date",       movers_days)
+                from backend.api.persistence import price_snapshot_store
+                await price_snapshot_store.purge(session)
 
                 # ── Operational tables ────────────────────────────────
                 ae_del = 0

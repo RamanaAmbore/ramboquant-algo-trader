@@ -262,7 +262,7 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
 
 
 
-async def _force_movers_snapshot() -> int:
+async def _force_movers_snapshot(date_iso: Optional[str] = None) -> int:
     """Fetch a fresh movers quote batch and persist it to ``movers_snapshots``.
 
     Called by the ``nse:close`` market lifecycle handler so a guaranteed DB
@@ -282,7 +282,7 @@ async def _force_movers_snapshot() -> int:
         from backend.shared.helpers.date_time_utils import timestamp_indian
 
         ist_now = timestamp_indian()
-        ist_today = ist_now.date().isoformat()
+        ist_today = date_iso or ist_now.date().isoformat()     # the session, if given
 
         # Build NSE-only universe from instruments cache.
         try:
