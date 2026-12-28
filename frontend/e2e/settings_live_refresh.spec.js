@@ -1,6 +1,6 @@
 // #147: a `settings_changed` frame refreshes the settings page and keeps unsaved edits.
 import { test, expect } from '@playwright/test';
-import { loginAsAdmin } from './fixtures/auth.js';
+import { loginAsRole } from './fixtures/auth.js';
 
 const row = (id, key, value) => ({
   id, category: 'performance', key, value_type: 'int', value, default_value: value,
@@ -13,7 +13,7 @@ test('a saved setting reaches an open page without reload', async ({ page }) => 
   let socket = null;
   await page.routeWebSocket(/\/ws\/performance/, (ws) => { socket = ws; });
   await page.route(/\/api\/admin\/settings\/?(\?.*)?$/, (route) => route.fulfill({ json: rows }));
-  await loginAsAdmin(page);
+  await loginAsRole(page, 'designated');   // editing settings needs manage_settings
   await page.goto('/admin/settings');
   const inputs = page.locator('input[type="number"]');
   await expect(inputs.first()).toBeVisible();
