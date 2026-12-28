@@ -62,9 +62,10 @@
   } from '$lib/chart/indicators.js';
   import { smaPath, emaPath, vwapPath, bbPaths, rsiSeries, macdSeries } from '$lib/chart/paths.js';
   import {
-    loadInstruments, findNearestFuture,
+    loadInstruments, findNearestFuture, instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { resolveUnderlying, MCX_COMMODITIES, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
+  import { calendarDaysToExpiry } from '$lib/dateFormat.js';
+  import { resolveUnderlying, MCX_ALL_ROOTS, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
   import { visibleInterval, withGuard } from '$lib/stores';
@@ -280,15 +281,15 @@
   // The _resolveFetchSymbol path already handles the OHLCV fetch for
   // MCX roots; this derived is purely for the display chip.
   const _frontMonthInfo = $derived.by(() => {
+    $instrumentsCacheVersion; // the master loads after first render
     const upper = String(symbol || '').toUpperCase();
-    if (!MCX_COMMODITIES.has(upper)) return null;    // only MCX roots
+    if (!MCX_ALL_ROOTS.has(upper)) return null;    // only MCX roots
     if (INDEX_LTP_KEY[upper]) return null;            // guard (shouldn't overlap, but safe)
     const fut = findNearestFuture(upper);
     if (!fut?.s || !fut?.x) return null;
     const expiryIso = String(fut.x);                 // "YYYY-MM-DD"
-    const todayMs   = Date.now();
     const expiryMs  = Date.parse(expiryIso + 'T23:59:00+05:30'); // IST EOD
-    const daysLeft  = Math.ceil((expiryMs - todayMs) / 86_400_000);
+    const daysLeft  = calendarDaysToExpiry(expiryIso) ?? 0;
     const rolling   = daysLeft <= 3;
     // Format expiry as "19 Jun" for the chip label.
     const expDate   = new Date(expiryMs);
@@ -605,12 +606,12 @@
     const upper = String(sym || '').toUpperCase();
     // _NEXT virtual roots (e.g. CRUDEOIL_NEXT) carry a bare commodity/currency
     // name with _NEXT appended. Strip the suffix for set lookups because
-    // MCX_COMMODITIES / CDS_CURRENCIES contain bare roots only.
+    // MCX_ALL_ROOTS / CDS_CURRENCIES contain bare roots only.
     const isNext   = upper.endsWith('_NEXT');
     const stripped = isNext ? upper.slice(0, -5) : upper;
 
     const indexRoot = _KITE_INDEX_TO_ROOT[upper];        // 'NIFTY 50' → 'NIFTY'
-    const isMcx     = MCX_COMMODITIES.has(stripped);     // 'CRUDEOIL', 'GOLD', …
+    const isMcx     = MCX_ALL_ROOTS.has(stripped);     // 'CRUDEOIL', 'GOLD', …
     const isCds     = CDS_CURRENCIES.has(stripped);       // 'USDINR'
 
     // Default exchange: MCX for commodities, CDS for currencies.
@@ -849,7 +850,7 @@
         const _fe = String(fetchExch || '').toUpperCase();
         const _spotExch = segmentForExchange(_fe) === 'commodity'
           ? _fe
-          : (MCX_COMMODITIES.has((_underlying || '').toUpperCase()) ? 'MCX' : 'NFO');
+          : (MCX_ALL_ROOTS.has((_underlying || '').toUpperCase()) ? 'MCX' : 'NFO');
         promises.push(
           fetchOptionsHistorical(_underlying, { days: _chartDays, interval: _interval, exchange: _spotExch })
             .catch(() => ({ bars: [] }))
@@ -1994,7 +1995,7 @@
       <span class="cw-fm-chip" class:cw-fm-rolling={_frontMonthInfo?.rolling}
             title="Instrument cache resolved {symbol} → {_frontMonthInfo?.contract} (exchange: {_frontMonthInfo?.exchange})">
         {#if _frontMonthInfo?.rolling}
-          Front-month: {_frontMonthInfo?.contract} · rolls in {_frontMonthInfo?.daysLeft} {_frontMonthInfo?.daysLeft === 1 ? 'day' : 'days'}
+          Front-month: {_frontMonthInfo?.contract} · rolls {_frontMonthInfo?.daysLeft === 0 ? 'today' : `in ${_frontMonthInfo?.daysLeft} ${_frontMonthInfo?.daysLeft === 1 ? 'day' : 'days'}`}
         {:else}
           Front-month: {_frontMonthInfo?.contract} · expiry {_frontMonthInfo?.expLabel}
         {/if}

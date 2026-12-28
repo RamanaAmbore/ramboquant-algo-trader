@@ -134,3 +134,25 @@ describe('legDteDays at the contract close (#140)', () => {
     expect(legDteDays('2027-01-26', at1530, true)).toBeCloseTo(15 / 1440, 10);
   });
 });
+
+describe('legDecisionMetrics uses the contract close (#68)', () => {
+  const lg = { opt_type: 'CE', strike: 6000, iv: 0.3 };
+  const leg = (symbol, exchange) => ({ symbol, exchange, quantity: -100, qty: -100, underlying_ltp: 5900 });
+  const at = (ist) => Date.parse(`2026-12-31T${ist}:00+05:30`);
+  const sigma = (c, ist) => legDecisionMetrics({ c, lg, ltp: 40, nowMs: at(ist) }).distSigma;
+
+  it('MCX leg still has time on expiry day until the DST-aware 23:55', () => {
+    const c = leg('CRUDEOIL26DEC6000CE', 'MCX');
+    expect(sigma(c, '18:00')).toBeGreaterThan(0);
+    expect(sigma(c, '23:56')).toBeNull();
+  });
+  it('MCX agri leg stops at 17:00', () => {
+    const c = leg('COTTON26DEC6000CE', 'MCX');
+    expect(sigma(c, '16:59')).toBeGreaterThan(0);
+    expect(sigma(c, '17:01')).toBeNull();
+  });
+  it('index leg stops at 15:30, stock leg at 15:45', () => {
+    expect(sigma(leg('NIFTY26DEC6000CE', 'NFO'), '15:31')).toBeNull();
+    expect(sigma(leg('RELIANCE26DEC6000CE', 'NFO'), '15:31')).toBeGreaterThan(0);
+  });
+});

@@ -1,14 +1,5 @@
 // Pure helpers extracted verbatim from admin/derivatives/+page.svelte (no behaviour change).
 
-export const MCX_UNDERLYINGS = new Set([
-  'GOLD', 'GOLDM', 'GOLDGUINEA', 'GOLDPETAL',
-  'SILVER', 'SILVERM', 'SILVERMIC',
-  'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATURALGASM',
-  'COPPER', 'ZINC', 'ZINCMINI', 'LEAD', 'LEADMINI',
-  'ALUMINIUM', 'ALUMINI', 'NICKEL',
-  'MENTHAOIL', 'COTTON', 'CASTORSEED', 'KAPAS',
-]);
-
 /** Enter/Space activates a hint chip like a button. */
 export function sumHintKeydown(/** @type {KeyboardEvent} */ e, /** @type {() => void} */ fn) {
   if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fn(); }

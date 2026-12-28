@@ -11,13 +11,12 @@
 
 import { fixedFmt } from '$lib/format';
 import { getInstrument } from './instruments.js';
-import { guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
+import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
 import { legIsClosed, legDisplayQty } from './derivativesMath.js';
-import { FALLBACK } from './marketSessions.js';
-import { isStockFoRoot } from './underlyingRoots.js';
+import { resolveExpiryCloseDateTime } from './mcxCloseTime.js';
+import { segmentForExchange } from './exchangeSegment.js';
+import { isStockFoRoot, MCX_AGRI_COMMODITIES } from './underlyingRoots.js';
 
-/** IST is UTC+05:30. */
-const _IST_OFFSET_MIN = 330;
 const _MS_PER_DAY = 86_400_000;
 
 /** @param {any} v @returns {number|null} finite number or null */
@@ -28,18 +27,20 @@ function _num(v) {
 }
 
 /**
- * Calendar days from `nowMs` to `expiryYmd` (YYYY-MM-DD) at the contract's own
- * close: the cash close, or the F&O close for a stock contract.
+ * Fractional days from `nowMs` to the contract's OWN close on `expiryYmd`
+ * (YYYY-MM-DD): resolveExpiryCloseDateTime, so cash/index, stock F&O, MCX
+ * (DST-aware) and MCX agri each use their real close (#68).
  * Zero or negative once the expiry cutoff has passed. Null on bad input.
  * @param {string|null|undefined} expiryYmd
  * @param {number} nowMs
  * @param {boolean} [isStockFo]
+ * @param {boolean} [isMcx]
+ * @param {boolean} [isAgri]
  */
-export function legDteDays(expiryYmd, nowMs, isStockFo = false) {
-  const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(expiryYmd || ''));
+export function legDteDays(expiryYmd, nowMs, isStockFo = false, isMcx = false, isAgri = false) {
+  const m = /^(\d{4}-\d{2}-\d{2})/.exec(String(expiryYmd || ''));
   if (!m || !Number.isFinite(nowMs)) return null;
-  const closeMin = FALLBACK[isStockFo ? 'nfo' : 'nse'].close;
-  const end = Date.UTC(+m[1], +m[2] - 1, +m[3], 0, closeMin - _IST_OFFSET_MIN);
+  const end = resolveExpiryCloseDateTime(m[1], isMcx, isAgri, isStockFo).getTime();
   return (end - nowMs) / _MS_PER_DAY;
 }
 
@@ -109,10 +110,18 @@ function _legExpiryYmd(c) {
   return inst?.x || guessExpiryYmdFromSymbol(sym) || null;
 }
 
-/** True for an NFO/BFO contract on a stock. */
-function _isStockFoLeg(c) {
-  const inst = getInstrument(String(c?.symbol || '').toUpperCase());
-  return (inst?.e === 'NFO' || inst?.e === 'BFO') && isStockFoRoot(inst.u);
+/** Days left on a leg, at its contract's close. The instruments row decides the
+ *  segment; the broker row's exchange and the symbol cover a cold cache.
+ *  @param {any} c row @param {number} nowMs */
+function _legDte(c, nowMs) {
+  const sym = String(c?.symbol || '').toUpperCase();
+  const inst = getInstrument(sym);
+  const exch = String(inst?.e || c?.exchange || '').toUpperCase();
+  const root = String(inst?.u || decomposeSymbol(sym)?.root || '').toUpperCase();
+  const isMcx = segmentForExchange(exch) === 'commodity';
+  return legDteDays(_legExpiryYmd(c), nowMs,
+    (exch === 'NFO' || exch === 'BFO') && isStockFoRoot(root),
+    isMcx, isMcx && MCX_AGRI_COMMODITIES.has(root));
 }
 
 /**
@@ -129,7 +138,7 @@ export function legDecisionMetrics({ c, lg, ltp, nowMs = Date.now() }) {
       spot: c.underlying_ltp,
       strike: lg.strike,
       iv: lg.iv,
-      dte: legDteDays(_legExpiryYmd(c), nowMs, _isStockFoLeg(c)),
+      dte: _legDte(c, nowMs),
       optType: lg.opt_type,
     });
   }

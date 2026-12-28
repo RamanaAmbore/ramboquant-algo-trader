@@ -14,7 +14,7 @@
 //   5. buildQuoteMaps          — map batchQuote results to { underlyings, contracts }
 //   6. planAccountSeeding      — compute two-stage account seeding state (pure)
 
-import { resolveUnderlying, MCX_COMMODITIES } from './resolveUnderlying.js';
+import { resolveUnderlying, MCX_ALL_ROOTS } from './resolveUnderlying.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
 import { listExchangesForSymbol } from './instruments.js';
 
@@ -70,7 +70,7 @@ export function parseDerivSymbol(sym) {
 export function resolveUnderlyingForOption(name, optionExpiryISO, findNearestFut, listFuts) {
   const n = String(name || '').toUpperCase();
   if (!n) return null;
-  if (MCX_COMMODITIES.has(n) && optionExpiryISO && listFuts) {
+  if (MCX_ALL_ROOTS.has(n) && optionExpiryISO && listFuts) {
     const ym = String(optionExpiryISO).slice(0, 7);  // YYYY-MM
     const futs = listFuts(n) || [];
     const same = futs.find(f => String(f.x || '').slice(0, 7) === ym);

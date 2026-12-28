@@ -71,9 +71,7 @@
   import { segmentOpenForExchange } from '$lib/marketHours';
   import { getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { rootOf } from '$lib/data/rootOf.js';
-  import { resolveScopedHeaderChip, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
-  import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
-  import { isStockFoRoot } from '$lib/data/underlyingRoots.js';
+  import { resolveScopedHeaderChip } from '$lib/data/resolveUnderlying.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { lotCapMessage } from '$lib/data/orderLimits.js';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
@@ -1518,32 +1516,6 @@
   // that never got a close — showing "—" even though a real value exists
   // under the key LTP itself used).
   const _underlyingChange = $derived(_chainChip.resolvedSym ? (liveSnap(_chainChip.resolvedSym)?.day_change_pct ?? null) : null);
-
-  // ── B1: days to expiry ────────────────────────────────────────
-  // Parse expiry date from the instrument cache. Falls back to null
-  // when the instrument isn't loaded or has no expiry (equities, cash).
-  const _dte = $derived.by(() => {
-    // Cache-version dependency (D2-class fix, 2026-10) — see _tickSize.
-    /* eslint-disable-next-line @typescript-eslint/no-unused-expressions */
-    $instrumentsCacheVersion;
-    const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
-    if (!sym) return null;
-    const inst = getInstrument(sym);
-    const x = inst?.x; // ISO date string e.g. "2026-01-30"
-    if (!x) return null;
-    try {
-      // Exchange-aware close (MCX non-agri 23:30/23:55 DST-aware, MCX agri
-      // 17:00, stock F&O the later F&O close, the rest the cash close) — a flat 15:30 floored an MCX contract's
-      // DTE to 0 a day early. The derivative's own instrument row decides the
-      // segment; the shared MCX/agri root sets only label the agri session.
-      const isMcx  = segmentForExchange(String(inst?.e || '').toUpperCase()) === 'commodity';
-      const isAgri = isMcx && MCX_AGRI_COMMODITIES.has(String(inst?.u || '').toUpperCase());
-      const isStockFo = ['NFO', 'BFO'].includes(String(inst?.e || '')) && isStockFoRoot(inst?.u);
-      const d = resolveExpiryCloseDateTime(String(x), isMcx, isAgri, isStockFo);
-      const diffMs = d.getTime() - Date.now();
-      return Math.max(0, Math.floor(diffMs / 86_400_000));
-    } catch { return null; }
-  });
 
   // ── B6: moneyness (ATM / ITM / OTM) ──────────────────────────
   // Requires: strike, option type (CE/PE), underlying LTP.
