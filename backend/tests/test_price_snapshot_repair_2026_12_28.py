@@ -195,7 +195,8 @@ def _engine(world, monkeypatch):
     monkeypatch.setattr(exchange_clock, "is_exchange_open", lambda _e: False)
     CYCLE.finalize()
     prices = [t for t in CYCLE.ordered() if t.key.startswith("price_")]
-    monkeypatch.setattr(CYCLE, "ordered", lambda: prices)
+    # on the instance dict, so undo removes it (setattr would leave a bound method behind)
+    monkeypatch.setitem(CYCLE.__dict__, "ordered", lambda: prices)
     return make_engine(CYCLE)
 
 
