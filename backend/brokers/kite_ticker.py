@@ -747,7 +747,6 @@ class TickerManager:
         Called at NON-MCX close + 1 min (session_cycle `_snapshot_unsub_nonmcx`).
         MCX, NCO and currency tokens continue streaming until the MCX close (DST-aware, see
         `mcx_close_time()`).
-
         Strategy:
           - Fetch the MCX instrument map from the instruments store (cached,
             no outbound HTTP unless TTL has lapsed).
