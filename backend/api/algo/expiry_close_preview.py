@@ -15,6 +15,7 @@ because the engine does not close futures.
 from __future__ import annotations
 
 import asyncio
+from dataclasses import replace
 from datetime import datetime, time, timezone
 from zoneinfo import ZoneInfo
 
@@ -35,10 +36,15 @@ def parse_selection(underlying: str | None, expiry: str | None) -> tuple[str, tu
     return root, dates
 
 
+def _home(underlying: str) -> str:
+    from backend.api.algo.derivatives import is_mcx_underlying
+    return "MCX" if is_mcx_underlying(underlying) else "NFO"
+
+
 def _scan_sync(root: str, dates: tuple[str, ...]):
-    """(engine, option legs, futures): the selection, classified as if each
-    expiry date were today."""
-    from backend.api.algo.expiry import ExpiryEngine
+    """(engine, [(option legs, futures) per expiry], idle-future candidates),
+    each expiry classified as if it were today."""
+    from backend.api.algo.expiry import ExpiryEngine, _coerce_expiry_date
     engine = ExpiryEngine()
     held = engine._fetch_option_positions()
     futures = [f for f in engine._fetch_future_positions() if f.underlying == root]
@@ -48,10 +54,20 @@ def _scan_sync(root: str, dates: tuple[str, ...]):
         ltps = engine._fetch_underlying_ltps(options)
         for p in options:
             p.underlying_ltp = ltps.get(p.underlying, 0)
+    groups = []
     for day in sorted({p.expiry for p in options}):
-        engine.classify_prepared([p for p in options if p.expiry == day], futures,
-                                 ref=datetime.combine(day, time(9, 15), tzinfo=_IST))
-    return engine, options, futures
+        legs = [p for p in options if p.expiry == day]
+        # Fresh copies: netting records on the future, and each expiry is its own "today".
+        partners = [replace(f) for f in futures]
+        engine.classify_prepared(legs, partners, ref=datetime.combine(day, time(9, 15), tzinfo=_IST))
+        groups.append((legs, partners))
+
+    def _picked(f) -> bool:
+        info = engine._get_instrument_info(_home(root), f.tradingsymbol) or {}
+        day = _coerce_expiry_date(info.get("expiry"))
+        return day is None or day.isoformat() in dates
+
+    return engine, groups, [f for f in futures if not dates or _picked(f)]
 
 
 async def _scan(root: str, dates: tuple[str, ...]):
@@ -74,9 +90,9 @@ def _problems(engine, root: str) -> tuple[str, str]:
         notes.append(f"{len(lost)} position(s) have no instrument record and are not listed.")
     seen = {str(e).upper() for f in frames if not f.empty and "exchange" in f for e in f["exchange"]}
     cache = getattr(engine, "_instruments_cache", {})
-    missing = [e for e in cp.EXCHANGES if e in seen and not cache.get(e)]
-    if missing:
-        notes.append(f"Instrument list of {', '.join(missing)} did not load.")
+    home = _home(root)
+    if home in seen and not cache.get(home):
+        notes.append(f"Instrument list of {home} did not load.")
         return "unavailable", " ".join(notes)
     return ("degraded" if notes else "ok"), " ".join(notes)
 
@@ -93,14 +109,30 @@ def _idle_future(f, exchange: str, lot: int | None) -> dict:
             "reason_code": "future", "order_status": None, "order_id": None}
 
 
+def _exchange_plan(exchange: str, groups, **kw) -> dict:
+    """One plan from the per-expiry classifications, with unique pair and leg ids."""
+    built = [cp.build_exchange_plan(exchange, options, **kw) for options, _ in groups]
+    plan = built[0] if built else cp.build_exchange_plan(exchange, [], **kw)
+    legs, pairs, seen = [], [], set()
+    for n, part in enumerate(built):
+        renamed = {p["pair_id"]: f"{exchange}-N{len(pairs) + i + 1}" for i, p in enumerate(part["pairs"])}
+        ids = {}
+        for leg in part["legs"]:
+            ids[leg["id"]] = f"{leg['id']}#{n}" if leg["id"] in seen else leg["id"]
+            seen.add(ids[leg["id"]])
+            legs.append({**leg, "id": ids[leg["id"]], "pair_id": renamed.get(leg["pair_id"])})
+        pairs += [{**p, "pair_id": renamed[p["pair_id"]], "legs": [ids[i] for i in p["legs"]]}
+                  for p in part["pairs"]]
+    return {**plan, "legs": sorted(legs, key=lambda leg: leg["id"]), "pairs": pairs}
+
+
 async def build_preview(underlying: str, expiries: tuple[str, ...] = (),
                         now_utc: datetime | None = None, *, scan=None, fetch_rows=None) -> dict:
     """Plan-shaped preview. Never raises: a failed read is `unavailable`."""
-    from backend.api.algo.derivatives import is_mcx_underlying
     now_utc = now_utc or datetime.now(timezone.utc)
-    status, note, engine, options, futures, rows = "ok", "", None, [], [], []
+    status, note, engine, groups, futures, rows = "ok", "", None, [], [], []
     try:
-        engine, options, futures = await (scan or _scan)(underlying, expiries)
+        engine, groups, futures = await (scan or _scan)(underlying, expiries)
         status, note = _problems(engine, underlying)
     except Exception as e:
         logger.error(f"[EXPIRY-PREVIEW] position scan failed: {e}")
@@ -111,15 +143,15 @@ async def build_preview(underlying: str, expiries: tuple[str, ...] = (),
         logger.error(f"[EXPIRY-PREVIEW] order rows not read: {e}")
         note = (note + " Order status not known.").strip()
     lot_of = cp._lot_lookup(engine)
-    home = "MCX" if is_mcx_underlying(underlying) else "NFO"
+    home = _home(underlying)
     plans = []
     for exchange in cp.EXCHANGES:
-        plan = cp.build_exchange_plan(exchange, options, rows=rows, now_utc=now_utc,
-                                      lot_of=lot_of, status=status, note=note)
+        plan = _exchange_plan(exchange, groups, rows=rows, now_utc=now_utc,
+                              lot_of=lot_of, status=status, note=note)
         if exchange == home:
-            listed = {leg["id"] for leg in plan["legs"]}
+            listed = {leg["leg_key"] for leg in plan["legs"]}
             idle = [_idle_future(f, exchange, lot_of(f.tradingsymbol)) for f in futures]
-            plan["legs"] = sorted(plan["legs"] + [x for x in idle if x["id"] not in listed],
+            plan["legs"] = sorted(plan["legs"] + [x for x in idle if x["leg_key"] not in listed],
                                   key=lambda leg: leg["id"])
         plans.append(plan)
     return {"generated_at": now_utc.isoformat(), "exchanges": plans}

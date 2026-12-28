@@ -30,13 +30,15 @@ def _fut(qty, root="CRUDEOIL", acct=A1, sym=None):
                           quantity=qty, product="NRML")
 
 
-def _patches(options, futures, frames=()):
+def _patches(options, futures, frames=(), fut_expiry=None):
     def _held(self):
         self._position_frames, self._dropped_legs = list(frames), []
         return list(options)
     return [
         patch.object(ExpiryEngine, "_fetch_option_positions", _held),
         patch.object(ExpiryEngine, "_fetch_future_positions", lambda self: list(futures)),
+        patch.object(ExpiryEngine, "_get_instrument_info",
+                     lambda self, e, sym: {"expiry": (fut_expiry or {}).get(sym)}),
         patch.object(ExpiryEngine, "_fetch_underlying_ltps", lambda self, p: dict(SPOT)),
         patch.object(expiry, "_future_matches_option_devolvement", lambda o, f: True),
         patch("backend.api.algo.derivatives._load_instruments_items", AsyncMock(return_value=[])),
@@ -45,8 +47,8 @@ def _patches(options, futures, frames=()):
     ]
 
 
-async def _preview(options, futures=(), root="NIFTY", dates=(), frames=()):
-    ps = _patches(options, futures, frames)
+async def _preview(options, futures=(), root="NIFTY", dates=(), frames=(), fut_expiry=None):
+    ps = _patches(options, futures, frames, fut_expiry)
     for p in ps:
         p.start()
     try:
@@ -164,21 +166,92 @@ async def test_route_preview_account_scope(allowed, picked, qtys):
     assert got == qtys and key.endswith(":NIFTY:2027-03-30")
 
 
-# ---- the closing engine is unchanged ----------------------------------------
+# ---- expiry filter on futures, shared partners, real cache ------------------
 
 @pytest.mark.asyncio
-async def test_engine_scan_places_nothing_for_an_expiry_that_is_not_today():
-    forbidden = [patch.object(ExpiryEngine, n, MagicMock(side_effect=AssertionError(n)))
-                 for n in ("close_positions", "_prepare_direct_chase")]
-    ps = _patches([_opt(24000, "CE", 50)], [_fut(-75, "NIFTY")]) + forbidden
+async def test_selected_expiry_hides_an_unrelated_future_but_keeps_the_partner():
+    days = {"NIFTY27MARFUT": FAR, "NIFTY27MAYFUT": date(2027, 5, 25)}
+    plan = await _preview([_opt(24000, "CE", 50)],
+                          [_fut(-75, "NIFTY", sym=s) for s in days], dates=("2027-03-30",), fut_expiry=days)
+    assert set(_legs(plan, "NFO")) == {"NIFTY27MAR24000CE", "NIFTY27MARFUT"}
+    # MCX: the partner's own expiry differs from the option's, and it still shows.
+    plan = await _preview([_opt(5500, "CE", 100, "CRUDEOIL")], [_fut(-100)], "CRUDEOIL",
+                          dates=("2027-03-30",), fut_expiry={"CRUDEOIL27APRFUT": date(2027, 4, 19)})
+    assert set(_legs(plan, "MCX")) == {"CRUDEOIL27MAR5500CE", "CRUDEOIL27APRFUT"}
+
+
+@pytest.mark.asyncio
+async def test_two_expiries_sharing_one_future_are_netted_independently():
+    later = _opt(5600, "CE", 100, "CRUDEOIL", exp=date(2027, 4, 27))
+    plan = await _preview([_opt(5500, "CE", 100, "CRUDEOIL"), later], [_fut(-100)], "CRUDEOIL")
+    mcx = plan["exchanges"][0]
+    futs = [leg for leg in mcx["legs"] if leg["option_type"] == "FUT"]
+    assert [f["qty"] for f in futs] == [-100, -100]          # never "200 of its 100"
+    assert len({f["id"] for f in futs}) == 2
+    assert [len(p["legs"]) for p in mcx["pairs"]] == [2, 2]
+    assert len({p["pair_id"] for p in mcx["pairs"]}) == 2
+    assert not any(leg["needs_close"] for leg in mcx["legs"])
+
+
+@pytest.mark.asyncio
+async def test_route_preview_through_the_real_cache():
+    from backend.api import cache
+    ps = _patches([_opt(24000, "CE", 50)], []) + [
+        patch.object(cp, "_session_rows", AsyncMock(return_value=[])),
+        patch.object(route, "_allowed_accounts", AsyncMock(return_value=None))]
+    cache._store.pop(f"{route.PLAN_CACHE_KEY}:NIFTY:2027-03-30", None)
     for p in ps:
         p.start()
     try:
-        plan = await pv.build_preview("NIFTY", fetch_rows=AsyncMock(return_value=[]))
-        assert _legs(plan, "NFO")["NIFTY27MAR24000CE"]["needs_close"]   # preview says "would close"
+        out = await route.ExpiryController.close_plan.fn(
+            None, request=object(), underlying="NIFTY", expiry="2027-03-30")
+        assert [leg["symbol"] for e in out["exchanges"] for leg in e["legs"]] == ["NIFTY27MAR24000CE"]
+    finally:
+        cache._store.pop(f"{route.PLAN_CACHE_KEY}:NIFTY:2027-03-30", None)
+        for p in reversed(ps):
+            p.stop()
+
+
+# ---- the closing engine is unchanged ----------------------------------------
+
+async def _run_close_action(option):
+    """The live close action over one held option; returns (scanned, close mock)."""
+    from backend.api.algo import actions_live
+    close = AsyncMock()
+    ps = _patches([option], []) + [
+        patch.object(actions_live, "_al_expiry_context_shim", lambda c: c),
+        patch("backend.api.algo.grammar_tokens.metric_is_expiry_preclose_alert_window."
+              "_expiry_preclose_exchanges", lambda *a: {"NFO", "MCX"}),
+        patch("backend.api.algo.expiry_scan_guard.report_blind_scan", MagicMock()),
+        patch("backend.api.algo.expiry_frame_flags.report_degraded_position_frames", MagicMock()),
+        patch("backend.api.algo.expiry_scan_retry.report_unknown_moneyness",
+              MagicMock(return_value=False)),
+        patch("backend.api.algo.expiry_cycles.run_close_cycles", close),
+    ]
+    for p in ps:
+        p.start()
+    try:
         engine = ExpiryEngine()
-        assert engine.scan_positions() == []                            # the engine closes nothing
-        assert not engine.state.positions
+        scanned = engine.scan_positions()
+        await actions_live._action_live_expiry_auto_close(
+            MagicMock(id=1, slug="x"), {}, {})
     finally:
         for p in reversed(ps):
             p.stop()
+    return scanned, close
+
+
+@pytest.mark.asyncio
+async def test_engine_closes_today_only():
+    from backend.shared.helpers.date_time_utils import timestamp_indian
+    today = timestamp_indian().date()
+    # Positive control: the same leg expiring today is selected and handed to the close.
+    scanned, close = await _run_close_action(_opt(24000, "CE", 50, exp=today))
+    assert [p.tradingsymbol for p in scanned] == ["NIFTY27MAR24000CE"]
+    close.assert_awaited_once()
+    # Not today: the preview says it would close, the engine does nothing.
+    far = _opt(24000, "CE", 50)
+    assert _legs(await _preview([_opt(24000, "CE", 50)]), "NFO")[far.tradingsymbol]["needs_close"]
+    scanned, close = await _run_close_action(far)
+    assert scanned == []
+    close.assert_not_awaited()
