@@ -10,7 +10,7 @@ from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as ds
 from backend.api.algo import market_cycle as ev
 from backend.api.background_tasks import market_content as mc
-from backend.tests.market_cycle_helpers import DAY, make_engine, row, tick, when
+from backend.tests.market_cycle_helpers import in_cycle, DAY, make_engine, row, tick, when
 
 pytestmark = pytest.mark.asyncio
 
@@ -86,7 +86,7 @@ class Env:
         for p in self.ps:
             p.start()
         full = cyc.engine().cycle
-        only = type(full)("content")          # calendar / status report are covered elsewhere
+        only = in_cycle("content")            # calendar / status report are covered elsewhere
         b = only.stage("0530-all-start", at=ds.start.at, until=ds.start.until)
         for k, a in full.tasks.items():
             if k.startswith("content_"):

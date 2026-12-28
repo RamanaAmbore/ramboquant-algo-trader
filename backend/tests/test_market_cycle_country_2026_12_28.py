@@ -69,8 +69,7 @@ def _pair(maker, **us_kw):
 
 @pytest.fixture(scope="module")
 def pg_url():
-    if PG_BIN is None:
-        pytest.skip("no local PostgreSQL binaries")
+    assert PG_BIN, "these tests need the local PostgreSQL binaries (initdb on PATH)"
     ctl = str(Path(PG_BIN).with_name("pg_ctl"))
     root = Path(tempfile.mkdtemp(prefix="rbqpg", dir="/tmp"))     # short: socket path limit
     data = str(root / "data")
