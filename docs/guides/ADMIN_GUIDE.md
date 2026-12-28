@@ -802,9 +802,9 @@ The `persistence` key in `/admin/health` exposes two worker health snapshots:
 
 ### DB tables
 
-Rows older than retention policy are purged by two daily background tasks:
+Rows older than retention policy are purged by the market cycle's `0200-all-maint` tasks (once a day; a missed night is caught up after a restart):
 
-**03:10 IST** — `bg-purge-persistence` — persistence-layer tables + operational tables:
+**03:10 IST** — `purge_persistence` — persistence-layer tables + operational tables:
 
 | Table | Retention | Setting key | Purpose |
 |---|---|---|---|
@@ -816,24 +816,26 @@ Rows older than retention policy are purged by two daily background tasks:
 | `algo_order_events` | 90 days | `retention.algo_order_events_days` | Per-order chase timeline. Covers all UI query windows. |
 | `auth_tokens` | 7 days after expiry | `retention.auth_tokens_days` | Expired one-time email-verify / password-reset tokens. Active tokens are never deleted. |
 
-**03:15 IST** — `bg-mcp-audit-cleanup`:
+**03:15 IST** — `mcp_audit_cleanup`:
 
 | Table | Retention | Setting key | Purpose |
 |---|---|---|---|
 | `mcp_audit` | 90 days | `mcp.audit_retention_days` | MCP-initiated mutations (Lab / Claude Code actions). |
 
-**03:20 IST** — `bg-purge-audit-log`:
+**03:20 IST** — `purge_audit_log`:
 
 | Table | Retention | Setting key | Purpose |
 |---|---|---|---|
 | `audit_log` | 365 days | `retention.audit_log_days` | Forensic trail for operator investigations. Not the SEBI-compliance ledger (that is `nav_daily` + `daily_book`, kept forever). |
+
+**03:40 IST** — `purge_sparkline_rows`: `daily_book` rows of `kind='sparkline'` older than 30 days, keeping each symbol's latest.
 
 **Financial records — never purged**:
 
 | Table | Reason |
 |---|---|
 | `nav_daily` | SEBI Cat-III 8-year horizon; ~365 rows/year |
-| `daily_book` | P&L record; unique constraint caps growth at ~160 rows/day |
+| `daily_book` | P&L record; unique constraint caps growth at ~160 rows/day (sparkline rows excepted, see above) |
 | `investor_events` | Capital ledger; immutable audit trail per LP |
 | `monthly_statements` | Statement log; 1 row/user/month |
 

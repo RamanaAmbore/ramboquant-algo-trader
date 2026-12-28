@@ -777,7 +777,7 @@ Edit `loss-positions-total-default` once → every consumer updates.
 | Per-tool implementation | same file — one `@app.tool()` function per tool |
 | Confirm-token logic | [backend/api/routes/lab.py](backend/api/routes/lab.py) — `_purpose_hash_*` / `_mint_token` / `_consume_token` / `_audit_link_html` |
 | Audit model | [backend/api/models.py](backend/api/models.py) — `McpAudit` |
-| Audit retention task | [backend/api/background.py](backend/api/background.py) — `_task_mcp_audit_cleanup` (03:15 IST daily) |
+| Audit retention task | [backend/api/algo/market_cycle_maint.py](backend/api/algo/market_cycle_maint.py) — `mcp_audit_cleanup` (03:15 IST daily) |
 | MCP page UI | [frontend/src/routes/(algo)/admin/mcp/+page.svelte](frontend/src/routes/(algo)/admin/mcp/+page.svelte) |
 | Gemini Flash helpers | [backend/shared/helpers/genai_helpers.py](backend/shared/helpers/genai_helpers.py) — `auto_title`, `sentiment_scores`; deterministic stubs when `is_enabled('genai')` is False |
 | Agent engine | [backend/api/algo/agent_engine.py](backend/api/algo/agent_engine.py) — `BUILTIN_AGENTS`, `run_cycle()`, `seed_agents()` |

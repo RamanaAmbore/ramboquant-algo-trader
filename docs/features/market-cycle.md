@@ -37,7 +37,7 @@ Day rule is per exchange where it matters: `market_day(NSE)`, `market_day(MCX)`,
 | `1530-nse-close` | NSE close (15:30) | market_day(NSE) | `nonmcx_unsub`; `nonmcx_snapshot` [nonmcx_unsub]; `nav_interim`; `movers_snapshot`; `strategy_snapshot` |
 | `1700-cds-close` | currency close from the calendar (17:00; date row or special session moves it) | `cds_open` | declared, no tasks yet |
 | `2330-mcx-close` | MCX close (23:30 DST-aware, absolute datetime, may cross midnight) | market_day(MCX) | `mcx_ticker_stop`; `mcx_snapshot` [mcx_ticker_stop]; `nav_final` [mcx_snapshot] (MCX-settle anchored, not equity); `close_summary`; `snapshot_health`; `devolve_backfill`; `broker_daily`; `visitor_log` |
-| `0200-all-maint` | 02:00 | every_day | `monthly_statement`; the real order 02:30-04:05: `hedge_proxy_regression`, `app_messages_prune`, `sim_cleanup`, `mcp_audit_cleanup`, the five purges, `news_retention_purge`, `perf_snapshot`, `perf_purge` |
+| `0200-all-maint` | 02:00 | every_day | `monthly_statement`; the real order 02:30-04:05: `hedge_proxy_regression`, `app_messages_prune`, `sim_cleanup`, `mcp_audit_cleanup`, the five purges, `news_retention_purge`, `perf_snapshot`, `perf_purge`. As built (#136): independent tasks, plus `purge_sparkline_rows` and `market_cycle_prune`; framework section O |
 
 Single snapshot writer (decision required in S7): `market_lifecycle` (`algo/market_lifecycle_handlers.py`) and SessionGuard both write `daily_book` / NAV; exactly one owner remains.
 

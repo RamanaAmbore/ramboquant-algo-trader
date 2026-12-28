@@ -455,3 +455,30 @@ Overrides A to M.
 - **Health.** `market_cycle_heartbeat_age_s` is the oldest cycle's age (null while any cycle has no pass), so `deploy_check.py` is unchanged; `market_cycle_heartbeats` gives `{code: age}`.
 - **Adding a country** takes a `Cycle` with its own calendar provider, its stages and task modules, and an entry in `CYCLES`. Settings markers used by IN's tasks are not code-qualified, so a second cycle needs its own.
 - **Tests:** `test_market_cycle_country_2026_12_28.py` (synthetic second cycle, key upgrade on a throwaway PostgreSQL).
+
+
+## O. Stage `0200-all-maint` as built (#136, 2026-12-28, decision-by-claude)
+
+Overrides A to N for this stage. Code: `algo/market_cycle_maint.py`; test: `test_market_cycle_maint_2026_12_28.py`.
+
+- **Window.** 02:00 after the cycle date until the end of that day, so a server down all night catches up at any daytime hour. After midnight the missed night is dropped with no alert; the next pass deletes by the same date conditions.
+- **No `needs` / `after`.** The tasks are independent, as the loops were; a retrying or gated task must not hold the purges. The old clock times are per-task `at` offsets.
+- **`catchup=ALWAYS` for all.** The other values carry a 300 s timeout; the loops had none. A failed body raises: retry every 30 min, one new attempt per restart. Two bodies still handle their own failures: a news purge leaves no yearly marker (the `done` probe keeps it open), and per-row regression or per-LP statement errors are recorded on the row.
+- **`perf_snapshot`** is caught up only until 08:00: radon and Playwright never start during market hours.
+- **Idle dev engine** holds only `monthly_statement` and `app_messages_prune` (gate), as the old cron did.
+
+| at | task | was |
+|---|---|---|
+| 02:00 | `monthly_statement` | post-market cron slot |
+| 02:30 | `app_messages_prune` | post-market cron slot |
+| 02:30 | `hedge_proxy_regression` | own loop, also at boot |
+| 03:00 | `sim_cleanup` | own loop, also at boot |
+| 03:10 | `purge_persistence` | own loop |
+| 03:15 - 03:35 | `mcp_audit_cleanup`, `purge_audit_log`, `purge_visitor_log`, `purge_impersonation_events`, `purge_admin_email_events` | own loops, also at boot |
+| 03:40 | `purge_sparkline_rows` | new: `daily_book` sparkline rows older than 30 days, each symbol's latest kept |
+| 03:45 | `news_retention_purge` (prod only) | inside `content_news` |
+| 03:50 | `market_cycle_prune` | new: run records older than 90 days |
+| 04:00 | `perf_snapshot` (disk backfill first, while the table is empty) | own loop |
+| 04:05 | `purge_perf_snapshots` | own loop, also at boot |
+
+Not moved: the 00:30 sparkline warm, and NAV, close summary and strategy snapshot in the post-market cron.

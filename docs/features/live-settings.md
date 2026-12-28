@@ -57,26 +57,17 @@ entries and broker sessions are never restarted.
 | bg-instruments | new value is enough | (no settings) |
 | bg-chain-instruments | new value is enough | (no settings) |
 | bg-daily-snapshot | new value is enough | (no settings) |
-| bg-sim-cleanup | new value is enough | `simulator.iteration_retention_days` |
-| bg-mcp-audit-cleanup | new value is enough | `mcp.audit_retention_days` |
 | bg-sparkline-warm | new value is enough | `execution.dev_active` |
 | bg-ticker-watchdog | new value is enough | `execution.dev_active` |
 | bg-holiday-refresh | new value is enough | (no settings) |
 | bg-settings-reload | new value is enough | (no settings) |
-| bg-hedge-proxy-regression | new value is enough | `hedge_proxies.{regression_enabled, regression_window_days, regression_max_age_days}` |
 | bg-trade-fill-reconcile | new value is enough | (no settings) |
 | bg-expiry-watch | new value is enough | `expiry.{close_marketable_attempts, close_max_through_pct, close_intrinsic_slack_pct, close_intrinsic_min_slack_pct, close_one_sided_max_pct, close_hold_minutes, itm_buffer_pct, itm_buffer_pct_overrides, preclose_alert_before_close_min, auto_close_before_close_min, cycle2_place_before_close_min, cycle2_hold_minutes, latest_release_before_close_min, freeze_qty_by_underlying, cycle1_chase_tier, cycle2_chase_tier, devolve_backfill_after_close_min, urgent_alert_before_close_min, post_close_report_after_min, post_close_report_window_min, release_halt_check_before_close_min, deadman_after_cycle_start_min, readiness_check_after_open_min, readiness_check_window_min}`; `algo.expiry_ntm_buffer_pct`; `hold.expiry_close_released` |
-| bg-post-market-cron | new value is enough | `performance.close_summary_offset_min`; `notifications.{market_summary_enabled, monthly_statement_email}` |
-| bg-purge-persistence | new value is enough | `retention.{algo_events_days, algo_order_events_days, auth_tokens_days}` |
-| bg-purge-audit-log | new value is enough | `retention.audit_log_days` |
-| bg-purge-visitor-log | new value is enough | `retention.visitor_log_days` |
-| bg-purge-impersonation-events | new value is enough | `retention.impersonation_events_days` |
-| bg-purge-admin-email-events | new value is enough | `retention.admin_email_events_days` |
+| bg-post-market-cron | new value is enough | `performance.close_summary_offset_min`; `notifications.market_summary_enabled` |
 | bg-market-lifecycle | new value is enough | `market_lifecycle.settled_offset_min` |
 | bg-closed-hours-refresh | new value is enough | (no settings) |
 | bg-warm-backfill | new value is enough | (no settings) |
-| bg-perf-snapshot | new value is enough | `perf_snapshot.{runtime_enabled, runtime_timeout_s}` |
-| bg-purge-perf-snapshots | new value is enough | `retention.perf_snapshots_days` |
+| bg-market-cycle, maintenance tasks | each task's `uses` | the `retention.*`, `hedge_proxies.*`, `perf_snapshot.*`, `simulator.iteration_retention_days`, `mcp.audit_retention_days`, `notifications.monthly_statement_email` keys |
 | bg-broker-daily | new value is enough | (no settings) |
 | bg-deploy-sync-check | new value is enough | (no settings) |
 | bg-paper-chase | new value is enough | `simulator.chase_max_attempts` |
