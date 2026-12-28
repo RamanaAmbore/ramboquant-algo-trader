@@ -30,21 +30,25 @@ const LEGS = [
     reason: 'Future: the expiry engine does not close futures. Check by hand.' }),
 ];
 
-async function _mock(page, plan) {
+async function _mock(page, plan, { byExpiry, extra = [] } = {}) {
   const seen = [];
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   const rows = { rows: [], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null };
   await page.route('**/api/expiry/close-plan**', (r) => {
     seen.push(new URL(r.request().url()).searchParams);
     if (!plan) return r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' });
-    return r.fulfill(json(plan));
+    return r.fulfill(json(byExpiry ? byExpiry(seen.at(-1).get('expiry')) : plan));
   });
   await page.route('**/api/positions**', (r) => r.fulfill(json({ ...rows, rows: [{
     tradingsymbol: OPT, symbol: OPT, exchange: 'NFO', quantity: -50, opening_quantity: -50,
     overnight_quantity: -50, average_price: 200, last_price: 210, close_price: 195, pnl: -500,
-    day_change_val: -50, account: 'ZG0790', source: 'live', leg_key: 'a' }] })));
+    day_change_val: -50, account: 'ZG0790', source: 'live', leg_key: 'a' },
+    ...extra.map((x) => ({ tradingsymbol: x.symbol, symbol: x.symbol, exchange: 'NFO', quantity: -50,
+      average_price: 100, last_price: 100, close_price: 100, pnl: 0, account: 'ZG0790', source: 'live',
+      leg_key: 'n' }))] })));
   await page.route('**/api/instruments**', (r) => r.fulfill(json({ cycle_date: '2027-03-01', count: 1,
-    items: [{ s: OPT, e: 'NFO', t: 'PE', ls: 50, ts: 0.05, u: 'NIFTY', x: EXPIRY, k: 25000 }] })));
+    items: [{ symbol: OPT, expiry: EXPIRY }, ...extra].map((x) => (
+      { s: x.symbol, e: 'NFO', t: 'PE', ls: 50, ts: 0.05, u: 'NIFTY', x: x.expiry, k: 25000 })) })));
   await page.route('**/api/holdings**', (r) => r.fulfill(json(rows)));
   await page.route('**/api/watchlist**', (r) => r.fulfill(json({ watchlists: [], symbols: [] })));
   await page.route('**/api/simulator/status**', (r) => r.fulfill(json({ active: false })));
@@ -53,10 +57,10 @@ async function _mock(page, plan) {
   return seen;
 }
 
-async function _open(page, plan) {
+async function _open(page, plan, opts) {
   await loginAsAdmin(page);
   await mockMarketStatus(page);
-  const seen = await _mock(page, plan);
+  const seen = await _mock(page, plan, opts);
   await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.cand-grid')).toBeVisible({ timeout: 15_000 });
   await page.locator('#opt-legs-view').click();
@@ -90,4 +94,20 @@ test('a load error is shown, not an empty grid', async ({ page }) => {
   await expect(page.locator('.cand-plan-notice[data-plan-status="unavailable"]'))
     .toContainText('failed to load', { timeout: 10_000 });
   await expect(page.locator('.cand-empty')).toContainText('did not load');
+});
+
+test('picking an expiry asks for that expiry and the rows follow', async ({ page }) => {
+  const NEXT = 'NIFTY27APR25000PE';
+  const all = [LEGS[0], leg({ id: 'n', symbol: NEXT, qty: -50, needs_close: true, reason: 'ITM', expiry: '2027-04-27' })];
+  const seen = await _open(page, planOf(all), {
+    byExpiry: (e) => planOf(e ? all.filter(l => l.expiry === e) : all),
+    extra: [{ symbol: NEXT, expiry: '2027-04-27' }],
+  });
+  const rows = page.locator('.cand-row[data-expiry-reason]');
+  await expect(rows).toHaveCount(2, { timeout: 10_000 });
+  await page.locator('#opt-exp').click();
+  await page.getByRole('option', { name: EXPIRY }).click();
+  await expect(rows).toHaveCount(1);
+  await expect(page.locator(`.cand-row[data-symbol="${OPT}"]`)).toHaveCount(1);
+  expect(seen.at(-1).get('expiry')).toBe(EXPIRY);
 });
