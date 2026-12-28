@@ -272,8 +272,7 @@ class LogsController(Controller):
 
         do_mask = not is_admin_request(request)
         mask, mask_p = (_mask_account, _mask_payload) if do_mask else (_identity, _identity)
-        limited = is_limited_viewer(request)  # filters on masked values only, never probes real ids
-        seen = _mask_account if limited else _identity
+        seen = _mask_account if (limited := is_limited_viewer(request)) else _identity  # no id probing
         safe = (lambda raw: redact_text(raw or "")) if limited else _identity
 
         async with async_session() as s:

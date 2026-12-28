@@ -776,8 +776,7 @@ from backend.api.audit import AuditMiddleware
 # module import is cheap (no side-effects); only the wiring calls fire
 # when the flag is set. Writes `.log/perf_stats.json` every 5 min +
 # on shutdown.
-from backend.api.middleware import perf_stats as _perf_stats
-from backend.api.middleware.viewer_payload import ViewerPayloadMiddleware
+from backend.api.middleware import perf_stats as _perf_stats, viewer_payload as _viewer
 
 _perf_middleware, _perf_on_startup, _perf_on_shutdown = [RouteLatencyMiddleware()], [configure_executors], []
 if _perf_stats.is_enabled():
@@ -835,5 +834,5 @@ app = Litestar(
     # Audit middleware — writes one audit_log row per mutating
     # request after the response leaves the server. Reads + suppressed
     # paths (health, /auth/whoami, etc.) short-circuit at zero cost.
-    middleware=[AuditMiddleware(), *_perf_middleware, ViewerPayloadMiddleware()],
+    middleware=[AuditMiddleware(), *_perf_middleware, _viewer.ViewerPayloadMiddleware()],
 )
