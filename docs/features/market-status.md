@@ -42,6 +42,6 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 `backend/brokers/service/schedule_gate.py` reads today's date rows itself (no API schedule cache in that process) and applies level 1; a parity test holds it to `override`. It drives the connect decision, health suppression and the ticker quiet window. A same-day edit arrives within about 90 s (60 s TTL plus the 30 s watchdog), without a restart.
 
 - Order hours and connectivity stay separate: health suppression clamps the open to the trading open; the quiet window does not, and a closed row never shortens it. The window is the MCX gate bounds widened by other gates' date rows; if an MCX row narrows the default, NSE and currency hours are kept unless a row closes NSE.
-- A closed override stops connect attempts and health checks; it does not disconnect a live ticker.
+- A closed override stops connect attempts and health checks. Closed rows alone never disconnect a live ticker; a closed NSE row together with a later MCX open does, until MCX opens (watchdog reconnects, subscriptions kept).
 - Fail-safe: a failed read keeps the last rows read for the same day; with none, the calendar path and default bounds apply (as before this slice). Failures are not cached.
 - conn_service reads its own (branch-local) database; dev shares the prod conn service, so dev schedule edits do not reach it. Live only after a prod deploy restarts conn.

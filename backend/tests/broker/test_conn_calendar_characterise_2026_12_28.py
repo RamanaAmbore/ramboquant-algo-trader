@@ -9,6 +9,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from backend.brokers.service import calendar_gate as cg
+from backend.brokers.service import schedule_gate as sg
 
 _IST = ZoneInfo("Asia/Kolkata")
 SEGMENTS = {
@@ -25,10 +26,16 @@ DEFAULT_MCX = [{"date": None, "weekdays": None, "open_time": time(8, 0),
 
 @pytest.fixture(autouse=True)
 def _reset():
-    cg._mcx_gate_bounds_cache = None
-    with patch.object(cg, "_segments_config", return_value=SEGMENTS):
+    def _clear():
+        cg._mcx_gate_bounds_cache = None
+        sg.reset()
+
+    _clear()
+    # No dated exchange_schedule row.
+    with patch.object(cg, "_segments_config", return_value=SEGMENTS), \
+         patch.object(sg, "_read_dated_rows", new=AsyncMock(return_value=[])):
         yield
-    cg._mcx_gate_bounds_cache = None
+    _clear()
 
 
 def _world(*, holidays=(), special=None, extra=(), rows=DEFAULT_MCX, now=None):

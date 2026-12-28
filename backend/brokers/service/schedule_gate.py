@@ -146,6 +146,6 @@ async def connectivity_bounds(day: date, mcx: "tuple[time, time]",
     spans += [(r["open_time"], r["close_time"]) for r in rows
               if str(r.get("gate")).upper() != "MCX" and _runs(r)]
     narrowed = mcx[0] > default[0] or mcx[1] < default[1]
-    if narrowed and override_windows(rows, "NSE", time.min) is None:
+    if narrowed and override_windows(rows, "NSE", time.min) != []:
         spans.append((default[0], _nse_floor_close()))
     return min(s for s, _ in spans), max(e for _, e in spans)

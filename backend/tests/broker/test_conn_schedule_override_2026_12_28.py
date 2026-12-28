@@ -187,6 +187,9 @@ async def test_cold_failed_read_is_the_default_and_is_retried(world):
     # several MCX rows: earliest open, latest close
     ([row("MCX", ["MCX"], TUE, time(8), time(12)),
       row("MCX", ["MCX"], TUE, time(17), time(23, 30))], 20, 0, False),
+    # a date row that opens NSE keeps the currency hours under a narrowed MCX
+    ([row("MCX", ["MCX"], TUE, time(8), time(14)),
+      row("NON-MCX", ["NSE"], TUE, time(9, 15), time(12))], 16, 0, False),
     # another gate's row widens the window
     ([row("NON-MCX", ["NSE"], TUE, time(7), time(8))], 7, 30, False),
     # a close in the last minute must not wrap into "always quiet"
@@ -196,6 +199,53 @@ async def test_quiet_window(world, rows, h, m, quiet):
     world.rows = rows
     at(world, h, m)
     assert await cg.ticker_quiet_window_now() is quiet
+
+
+async def test_ticker_dropped_by_an_edit_reconnects_when_window_ends(world, monkeypatch):
+    """Live ticker, same-day edit makes it quiet, then watchdog Phase 1 connects
+    again at the new open (the 08:00 restart has already run today)."""
+    import asyncio
+    from unittest.mock import MagicMock
+    from backend.brokers.service import app as svc_app
+
+    ticker = MagicMock()
+    # A bare MagicMock here is truthy and the watchdog would SIGTERM pytest.
+    ticker.is_reactor_dead.return_value = False
+    live = {"started": True}
+    ticker.status.side_effect = lambda: dict(live)
+    ticker.disconnect_keep_reactor.side_effect = lambda: live.update(started=False)
+    monkeypatch.setattr("backend.brokers.kite_ticker.get_ticker", lambda: ticker)
+    monkeypatch.setattr(cg, "record_daily_verdict_if_needed", AsyncMock())
+    monkeypatch.setattr(cg, "_persist_verdict_row", AsyncMock())
+    connect = MagicMock(return_value=True)
+    monkeypatch.setattr(svc_app, "_try_start_ticker", connect)
+
+    async def one_watchdog_tick():
+        ticks = iter([None])
+
+        async def _sleep(_s):
+            if next(ticks, "stop") == "stop":
+                raise asyncio.CancelledError
+
+        with patch("asyncio.sleep", _sleep):
+            try:
+                await svc_app._ticker_watchdog()
+            except asyncio.CancelledError:
+                pass
+
+    at(world, 10)
+    assert await cg.ticker_quiet_window_now() is False
+    world.rows = [row("MCX", ["MCX"], TUE, time(17), time(23, 30)), closed("NON-MCX", NON_MCX)]
+    world.clock += sg.TTL_S + 1
+    assert await cg.ticker_quiet_window_now() is True
+    svc_app._disconnect_ticker_for_quiet_window()
+    assert live["started"] is False
+    await one_watchdog_tick()
+    connect.assert_not_called()
+
+    at(world, 17, 0)
+    await one_watchdog_tick()
+    connect.assert_called_once()
 
 
 # -- parity with the API resolver ------------------------------------------
