@@ -94,7 +94,7 @@ async def _dry_run_context(now) -> dict:
         sum_positions=sum_positions,
         df_margins=df_margins,
         watchlist_rows=[],
-        any_market_open=bool(base.get("nse_open")) or bool(base.get("mcx_open")),
+        any_market_open=any(base.get(k) for k in ("nse_open", "mcx_open", "cds_open")),
     )
     return base
 

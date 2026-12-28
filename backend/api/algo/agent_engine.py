@@ -2420,7 +2420,8 @@ async def run_cycle(context: dict, broadcast_fn=None,
     # Determine whether NSE/MCX are currently open (for schedule filtering)
     nse_open_flag = bool(base_ctx.get("nse_open"))
     mcx_open_flag = bool(base_ctx.get("mcx_open"))
-    any_market_open = nse_open_flag or mcx_open_flag
+    any_market_open = nse_open_flag or mcx_open_flag or bool(  # CDS till 17:00; live only
+        not context.get("market_state") and base_ctx.get("cds_open"))
 
     # Market-cycle event tokens (2026-10-22) — thread `base_ctx`'s
     # per-segment flags into `context` under a key distinct from

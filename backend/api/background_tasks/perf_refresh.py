@@ -6,6 +6,7 @@ import asyncio
 from collections import deque
 from datetime import date
 import pandas as pd
+from backend.api.helpers.segment_cfg import currency_open
 from backend.api.database import async_session
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.utils import config, get_nearest_time
@@ -1673,7 +1674,7 @@ async def _task_performance(state: dict) -> None:
         # its docstring). No close-summary work happens on this task's own
         # (coarser, interval-gated) clock; when all segments are closed
         # there's nothing left for the performance-refresh cycle to do.
-        if not open_segments:
+        if not open_segments and not await asyncio.to_thread(currency_open, now):
             continue
 
         sim_active = _bg_is_sim_active()

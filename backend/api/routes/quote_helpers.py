@@ -114,6 +114,8 @@ def _qt_is_seg_open(seg_cfg: dict, exch_upper: str, now, fetch_holidays) -> "boo
     seg_exchanges = [e.upper() for e in (seg_cfg.get("exchanges") or [seg_exch])]
     if exch_upper not in seg_exchanges and exch_upper != seg_exch:
         return None  # not a match for this exchange
+    from backend.api.helpers.segment_cfg import segment_cfg_for_exchange
+    seg_cfg = segment_cfg_for_exchange(exch_upper) or seg_cfg  # CDS/BCD: currency_hours
     return _segment_is_open(seg_cfg, now, exchange=exch_upper)
 
 async def _qt_slow_walk_token(broker, sym: str, order: list) -> "int | None":

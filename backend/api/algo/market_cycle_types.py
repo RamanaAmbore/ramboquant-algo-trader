@@ -11,7 +11,9 @@ from typing import Any, Awaitable, Callable, Optional
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 EVERY_DAY, NSE_OPEN, MCX_OPEN, EITHER_OPEN = "every_day", "nse_open", "mcx_open", "either_open"
-EXCHANGES_OF = {EVERY_DAY: (), NSE_OPEN: ("NSE",), MCX_OPEN: ("MCX",), EITHER_OPEN: ("NSE", "MCX")}
+CDS_OPEN = "cds_open"                 # currency: its own calendar and hours
+EXCHANGES_OF = {EVERY_DAY: (), NSE_OPEN: ("NSE",), MCX_OPEN: ("MCX",), EITHER_OPEN: ("NSE", "MCX"),
+                CDS_OPEN: ("CDS",)}
 MAX_INTERRUPTIONS = 3                 # a crash loop stops here
 DAY_STARTS_AT = timedelta(hours=5, minutes=30)   # a market day is 05:30 to 05:30
 

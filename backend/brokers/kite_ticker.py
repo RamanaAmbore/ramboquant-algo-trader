@@ -762,6 +762,13 @@ class TickerManager:
             logger.warning(f"KiteTicker: unsubscribe_non_mcx() — failed to fetch MCX instruments: {exc}")
             return
         mcx_tokens = set(mcx_map.values())
+        from backend.shared.exchanges import COMMODITY_EXCHANGES, CURRENCY_HOURS_EXCHANGES
+        later = [c for c in COMMODITY_EXCHANGES if c != "MCX"]  # NCO follows MCX
+        for code in [*later, *CURRENCY_HOURS_EXCHANGES]:  # currency trades till 17:00
+            try:
+                mcx_tokens |= set((await get_or_fetch_instruments(code)).values())
+            except Exception as exc:
+                logger.warning(f"KiteTicker: unsubscribe_non_mcx() — no {code} instruments: {exc}")
         with self._lock:
             current = set(self._subscribed)
         drop = current - mcx_tokens

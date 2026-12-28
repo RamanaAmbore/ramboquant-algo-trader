@@ -5,7 +5,7 @@ See backend/api/background.py for the facade that re-exports every name."""
 import asyncio
 import time as _time
 from datetime import date, datetime, timedelta, time as dtime
-from backend.api.helpers.market_status_resolver import day_override, session_close
+from backend.api.helpers.market_status_resolver import day_override, representative_exchange, session_close
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.brokers.client import is_cutover_on
@@ -909,6 +909,7 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
         return
     nse_open = exchange_clock.is_exchange_open("NSE")
     mcx_open = exchange_clock.is_exchange_open("MCX")
+    cds_open = exchange_clock.is_exchange_open("CDS")  # till 17:00: no EOD write mid-session
     if not is_trading_day_today(sess_date):
         logger.info(
             "Background: skipping startup snapshot — session %s is a "
@@ -916,10 +917,10 @@ async def _ds_startup_snapshot(now_ist: datetime) -> None:
             sess_date,
         )
         return  # fall-through handled by caller
-    if nse_open or mcx_open:
+    if nse_open or mcx_open or cds_open:
         logger.info(
             "Background: skipping startup daily snapshot — markets open "
-            "(NSE=%s, MCX=%s). Settlement passes still fire.", nse_open, mcx_open
+            "(NSE=%s, MCX=%s, CDS=%s). Settlement passes still fire.", nse_open, mcx_open, cds_open
         )
         return
     # Skip if both EOD snapshots are already written for this SESSION
@@ -1362,6 +1363,18 @@ def get_ticker_calendar_status(now: "datetime | None" = None) -> dict:
     return {"idle": bool(st.get("idle")), "reason": str(st.get("reason") or "")}
 
 
+def _calendar_segments() -> list:
+    """Segment configs the ticker's "will anything trade today" check walks."""
+    segments = config.get("market_segments", {}) or {}
+    if not segments:
+        segments = {
+            "equity":    {"holiday_exchange": "NSE", "evening_open_on_holidays": False},
+            "commodity": {"holiday_exchange": "MCX", "evening_open_on_holidays": True},
+        }
+    currency = config.get("currency_hours", None)  # trades on days a row closes NSE
+    return [*segments.values(), *([currency] if currency else [])]
+
+
 async def _ticker_calendar_verdict(today: date) -> str:
     """Tri-state calendar verdict for "will any configured market
     segment trade at some point today" — the real-money-relevant gate
@@ -1418,17 +1431,10 @@ async def _ticker_calendar_verdict(today: date) -> str:
 
         extra = _parse_extra_trading_days()
         await exchange_clock.refresh()  # #142: date rows rank above everything below
-        segments = config.get("market_segments", {}) or {}
-        if not segments:
-            segments = {
-                "equity":    {"holiday_exchange": "NSE", "evening_open_on_holidays": False},
-                "commodity": {"holiday_exchange": "MCX", "evening_open_on_holidays": True},
-            }
-
         any_uncertain = False
-        for seg_cfg in segments.values():
+        for seg_cfg in _calendar_segments():
             exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
-            if (row_hit := day_override(today, exch)) is not None:  # #142
+            if (row_hit := day_override(today, representative_exchange(seg_cfg))) is not None:  # #142
                 if row_hit:
                     return _CAL_OPEN
                 continue

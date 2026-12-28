@@ -375,8 +375,8 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
         if _dc is not None:
             return (_dc.hour, _dc.minute)
     try:
-        from backend.shared.helpers.utils import config as app_config
-        seg_cfg = (app_config.get("market_segments", {}) or {}).get(seg_name, {}) or {}
+        from backend.api.helpers.segment_cfg import segment_cfg_for_exchange
+        seg_cfg = segment_cfg_for_exchange(exch_upper) or {}  # CDS/BCD: currency_hours
     except Exception as e:
         logger.warning(
             "close_time_for_exchange: failed to load market_segments config "
@@ -571,9 +571,9 @@ def is_any_segment_open(now) -> bool:
     from backend.shared.helpers.utils import config as _cfg
 
     segments = _cfg.get("market_segments", {}) or {}
-    for _seg_name, seg_cfg in segments.items():
+    for seg_cfg in filter(None, [*segments.values(), _cfg.get("currency_hours", None)]):
         try:
-            if _segment_is_open(seg_cfg or {}, now):
+            if _segment_is_open(seg_cfg, now):
                 return True
         except Exception:
             continue

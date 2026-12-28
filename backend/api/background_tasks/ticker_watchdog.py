@@ -91,7 +91,8 @@ async def _watchdog_check_market_open(
     from backend.api.helpers.market_status_resolver import connectivity_verdict
     hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now,
                                  (s['hours_start'], s['hours_end'])) for s in segments]
-    if True in hits:  # #142: schedule date rows first
+    from backend.api.helpers.segment_cfg import currency_open
+    if True in hits or await asyncio.to_thread(currency_open, now):  # #142: rows, then currency
         return True
     return any(
         is_market_open(

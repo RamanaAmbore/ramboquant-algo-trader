@@ -9,7 +9,8 @@ from backend.api.helpers import exchange_clock
 from backend.api.helpers.market_status_resolver import override_verdict, segment_verdict
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
 from backend.api.background_tasks._common import logger
-from backend.shared.exchanges import EXCHANGES, exchanges_for_segment
+from backend.api.helpers.segment_cfg import currency_open
+from backend.shared.exchanges import EXCHANGES, exchanges_for_segment, hours_group_for_exchange
 
 
 # ---------------------------------------------------------------------------
@@ -323,6 +324,8 @@ def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = No
         return verdict
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():
         return True
+    if hours_group_for_exchange(key) == "currency":  # its own hours, not the NON-MCX gate's
+        return currency_open(now)
 
     t = now.time()
     segs_by_name = {str(s.get("name") or "").upper(): s for s in _get_segments()}
@@ -360,4 +363,4 @@ def is_any_segment_open_cached(now: "datetime | None" = None) -> bool:
         return True
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():
         return True
-    return any(is_segment_open_cached(name, now) for name in _MARKET_STATUS_CACHE)
+    return any(is_segment_open_cached(name, now) for name in [*_MARKET_STATUS_CACHE, "CDS"])

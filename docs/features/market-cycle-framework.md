@@ -406,11 +406,11 @@ Log and alert line: `stage= at=HH:MM task= state= last_run= last_success= attemp
 
 Overrides A to K.
 
-**Words.** cycle > stage > task. Stage names are fixed labels, `<usual time>-<market>-<event>`: `0530-all-start` (was day_start), `0800-all-open` (close_reset and session_open merged; order comes from task needs), `1530-nse-close` (equity_close), `2330-mcx-close` (mcx_close), `0200-all-maint`. Stage order is the cycle's declaration order, never the name; log lines carry the run time as `at=HH:MM`. The run time comes from the stage's `at` and the calendar (MCX may run 23:55); never parse a name. Only `0530-all-start` is declared today.
+**Words.** cycle > stage > task. Stage names are fixed labels, `<usual time>-<market>-<event>`: `0530-all-start` (was day_start), `0800-all-open` (close_reset and session_open merged; order comes from task needs), `1530-nse-close` (equity_close), `1700-cds-close` (currency close, time from the calendar), `2330-mcx-close` (mcx_close), `0200-all-maint`. Stage order is the cycle's declaration order, never the name; log lines carry the run time as `at=HH:MM`. The run time comes from the stage's `at` and the calendar (MCX may run 23:55); never parse a name. `0530-all-start` and `1700-cds-close` (no tasks yet) are declared today. Currency opens at 09:00 (`market_cycle_calendar.session_times`); open-time tasks stay in `0800-all-open` unless one must wait for 09:00.
 
 **Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and kinds), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
 
-**Declaration.** `@start.task(key, days=, kind=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open`. `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered.
+**Declaration.** `@start.task(key, days=, kind=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered.
 
 | Kind | Attempts, interval, timeout | Late start | New attempt per restart | Cut by a restart | Engine idle |
 |---|---|---|---|---|---|

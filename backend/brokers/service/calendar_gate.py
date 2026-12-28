@@ -167,6 +167,15 @@ def _segments_config() -> dict:
     return segments or _DEFAULT_SEGMENTS
 
 
+def _currency_segment() -> list:
+    """CDS/BCD as a segment of the "open right now" check: they trade 09:00-17:00,
+    after the equity segment has closed."""
+    from backend.shared.exchanges import CURRENCY_HOURS_EXCHANGES
+    from backend.shared.helpers.utils import config
+    cfg = config.get("currency_hours", None)
+    return [("currency", {**cfg, "exchanges": list(CURRENCY_HOURS_EXCHANGES)})] if cfg else []
+
+
 async def resolve_mcx_gate_bounds(today: date) -> "tuple[_time, _time]":
     """TODAY's MCX gate (open_time, close_time) from ``exchange_schedule``:
     date rows beat the permanent default (earliest open, latest close).
@@ -442,7 +451,7 @@ async def any_segment_open_now() -> bool:
     from backend.shared.helpers.date_time_utils import timestamp_indian
     try:
         now = timestamp_indian()
-        for name, seg_cfg in _segments_config().items():
+        for name, seg_cfg in [*_segments_config().items(), *_currency_segment()]:
             try:
                 if await _segment_open_now(seg_cfg or {}, now):
                     return True

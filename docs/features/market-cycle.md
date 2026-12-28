@@ -28,13 +28,14 @@ Rules:
 
 ## Stages and tasks (target, revised after the 2026-12-27 Fable audit)
 
-Day rule is per exchange where it matters: `market_day(NSE)`, `market_day(MCX)` (incl. an MCX evening on an NSE holiday and special sessions), or `every_day`. All triggers and windows are absolute IST datetimes for a `cycle_date`; reconcile evaluates today and yesterday (MCX closes after midnight in winter).
+Day rule is per exchange where it matters: `market_day(NSE)`, `market_day(MCX)`, `market_day(CDS)` (currency: weekdays 09:00-17:00; `session_times` gives open and close) (incl. an MCX evening on an NSE holiday and special sessions), or `every_day`. All triggers and windows are absolute IST datetimes for a `cycle_date`; reconcile evaluates today and yesterday (MCX closes after midnight in winter).
 
 | Stage | Trigger | Day | Tasks (needs in brackets; `after` = runs when the need is terminal, done or failed) |
 |---|---|---|---|
 | `0530-all-start` | holiday_refresh_time (05:30) | every_day | `calendar_refresh` (holiday fetch, open-time load, MCX DST close sync, special-sessions warm, token refresh, status prime); `market_status_report` (05:35 to the earliest segment open, strict window, never late); `content_market`; `content_news`; `content_outlook` [content_market, content_news]; `content_digest` (give-up point only) |
 | `0800-all-open` | SESSION_RESET (08:00); SESSION_RESET | market_day(NSE); market_day per exchange | `prev_close_marker`; `draft_sweep` [prev_close_marker]; then the P&L chain (sprint S4): `pnl_kite` [prev_close_marker]; `entry_baseline` [pnl_kite]; `pnl_dhan` [prev_close_marker]; `pnl_dhan_derive` [pnl_dhan]; `tradebook_gap_check` AFTER pnl_kite; `pnl_sync_done` AFTER pnl_kite, pnl_dhan (the staleness CRITICAL must fire when Kite failed); `ticker_connect` (per-exchange verdict, MCX 09:00 included); `sparkline_warm`; `instruments` and `chain_instruments` stay EVERY DAY (24 h cache TTL would expire on a weekend and a miss downloads in the request path); the T+120 s / T+10 s startup hydration stays separate and staggered (double-NFO OOM guard). The dead `expiry_check` log line is deleted; `agent_auto_release` stays a loop |
 | `1530-nse-close` | NSE close (15:30) | market_day(NSE) | `nonmcx_unsub`; `nonmcx_snapshot` [nonmcx_unsub]; `nav_interim`; `movers_snapshot`; `strategy_snapshot` |
+| `1700-cds-close` | currency close from the calendar (17:00; date row or special session moves it) | `cds_open` | declared, no tasks yet |
 | `2330-mcx-close` | MCX close (23:30 DST-aware, absolute datetime, may cross midnight) | market_day(MCX) | `mcx_ticker_stop`; `mcx_snapshot` [mcx_ticker_stop]; `nav_final` [mcx_snapshot] (MCX-settle anchored, not equity); `close_summary`; `snapshot_health`; `devolve_backfill`; `broker_daily`; `visitor_log` |
 | `0200-all-maint` | 02:00 | every_day | `monthly_statement`; the real order 02:30-04:05: `hedge_proxy_regression`, `app_messages_prune`, `sim_cleanup`, `mcp_audit_cleanup`, the five purges, `news_retention_purge`, `perf_snapshot`, `perf_purge` |
 

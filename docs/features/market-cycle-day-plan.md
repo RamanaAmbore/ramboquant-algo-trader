@@ -3,8 +3,8 @@
 Status: proposal, 2026-12-27, awaiting operator approval. Requested by the operator: stages stay the same; the tasks in them depend on open, closed or common, decided from the 05:30 calendar and updated on a manual override. Where approved, this replaces the stage-level day rule in market-cycle.md and the framework spec.
 
 ## Model
-- A stage is only a time slot. All five exist every day.
-- Each task declares its day rule: `every_day` (common), `market_open_days` or `market_closed_days`, per exchange (`NSE`, `MCX`, any or all). NSE and MCX open independently.
+- A stage is only a time slot. All six exist every day.
+- Each task declares its day rule: `every_day` (common), `market_open_days` or `market_closed_days`, per exchange (`NSE`, `MCX`, `CDS`, any or all). NSE and MCX open independently.
 - The day's task list is not frozen at 05:30. `calendar_refresh` updates the inputs; every 30 s pass recomputes the list from the live calendar. Later stages do not `need` `calendar_refresh`, so a feed outage cannot block the day.
 - One resolver returns, per date and exchange: open or closed, open time, close time and the source (default, feed, operator). Day rule and triggers both use it. One verdict per pass.
 
@@ -14,6 +14,7 @@ Status: proposal, 2026-12-27, awaiting operator approval. Requested by the opera
 | 0530-all-start | calendar_refresh, market_status_report, content_market, content_news, content_outlook, content_digest | none |
 | 0800-all-open | instruments, chain_instruments | NSE: prev_close_marker, draft_sweep, the P&L chain; NSE or MCX: ticker_connect, sparkline_warm |
 | 1530-nse-close | none | NSE: nonmcx_unsub, nonmcx_snapshot, nav_interim, movers_snapshot, strategy_snapshot |
+| 1700-cds-close | none | currency: no tasks yet |
 | 2330-mcx-close | nav_final, broker_daily, visitor_log | MCX: mcx_ticker_stop, mcx_snapshot, close_summary, snapshot_health, devolve_backfill |
 | 0200-all-maint | all | none |
 

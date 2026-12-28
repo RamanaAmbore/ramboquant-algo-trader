@@ -26,6 +26,15 @@ def segment_cfg_for_exchange(exchange: "str | None") -> "dict | None":
     return None
 
 
+def currency_open(now=None) -> bool:
+    """Is currency (CDS/BCD) trading now, by its own hours, holidays and date rows?
+    For the "is anything open" readers: `market_segments` carries no currency entry."""
+    from backend.shared.helpers.date_time_utils import _segment_is_open, timestamp_indian
+    from backend.shared.helpers.utils import config as _cfg
+    cur = _cfg.get("currency_hours", None)
+    return bool(cur) and bool(_segment_is_open(cur, now or timestamp_indian()))
+
+
 def snapshot_mid_session(exchange: str, market_open: bool, now=None) -> bool:
     """True when a snapshot row for *exchange* is taken mid-session (ltp not final).
 
