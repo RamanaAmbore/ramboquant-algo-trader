@@ -185,12 +185,14 @@ def level2_rows(gate: str, day: date, default_rows: list) -> list:
 def session_close(rows: list, exchange: str, day: date) -> "time | None":
     """Teardown time of a gate's session: the first row's close (date rows: the
     latest), pushed later by a special session that ends after it."""
-    if not rows:
-        return None
     dated = [r.close_time for r in rows if getattr(r, "date", None) == day and r.close_time]
-    close = max(dated) if dated else rows[0].close_time
-    if close is None:
-        return None
+    close = max(dated) if dated else (rows[0].close_time if rows else None)
+    if close is None:  # weekend or holiday that a special session / extra day opens
+        from backend.api.helpers import exchange_clock as ec
+        gate = "MCX" if gate_of(exchange) == "MCX" else "NON-MCX"
+        opened = level2_rows(gate, day, [r for r in ec._CACHE if getattr(r, "gate", None) == gate
+                                         and getattr(r, "date", None) is None])
+        return max((r.close_time for r in opened), default=None)
     return max([close] + [s["end"] for s in specials_on(exchange, day) if s["start"] < s["end"]])
 
 

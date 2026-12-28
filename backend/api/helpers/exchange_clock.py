@@ -140,7 +140,9 @@ def _is_within_session(row: "ExchangeSchedule") -> bool:
 
 def _exchange_to_gate(exchange: str) -> str | None:
     """Gate name whose ``exchanges`` list contains *exchange* (the most specific, i.e. fewest members, wins), or None."""
-    rows = [r for r in _CACHE if exchange.upper() in [e.upper() for e in (r.exchanges or [])]]
+    today = _now_ist().date()  # a row dated another day must not move the exchange's gate
+    rows = [r for r in _CACHE if getattr(r, "date", None) in (None, today)
+            and exchange.upper() in [e.upper() for e in (r.exchanges or [])]]
     return min(rows, key=lambda r: len(r.exchanges)).gate if rows else None
 
 

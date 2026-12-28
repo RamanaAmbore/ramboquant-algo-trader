@@ -1291,7 +1291,7 @@ async def _bg_warm_holiday_cache(
     segments: list[dict],
     fetch_holidays,
 ) -> None:
-    """Refill *holiday_cache* each tick (#142): fetch_holidays caches and an edit invalidates it."""
+    """Refill *holiday_cache* each tick (#142): fetch_holidays keeps its own daily cache."""
     for seg in segments:
         exch = seg['holiday_exchange']
         try:

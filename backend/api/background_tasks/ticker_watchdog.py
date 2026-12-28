@@ -65,7 +65,7 @@ async def _watchdog_check_market_open(
     if holiday_year_ref[0] != now.year:
         holiday_cache.clear()
         holiday_year_ref[0] = now.year
-    for seg in segments:  # #142: read each time; fetch_holidays caches and is invalidated on edit
+    for seg in segments:  # #142: read each time, so a reload of fetch_holidays' daily cache is seen
         exch = seg['holiday_exchange']
         try:
             holiday_cache[exch] = await asyncio.to_thread(fetch_holidays, exch)  # type: ignore[operator]

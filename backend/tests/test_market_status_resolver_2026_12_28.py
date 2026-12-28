@@ -428,3 +428,63 @@ async def test_next_market_open_follows_date_rows_and_extra_days(world, monkeypa
     monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {date(2027, 1, 2)})
     got = await ef.next_market_open_ist(date(2027, 1, 1), "NSE")
     assert (got.date(), got.time()) == (date(2027, 1, 2), time(8, 0))
+
+
+@pytest.mark.parametrize("day_offset", [-1, 1])
+async def test_currency_row_for_another_day_leaves_cds_alone(world, day_offset):
+    other = date.fromordinal(WD.toordinal() + day_offset)
+    _edit(world[0], _row(other, gate="CURRENCY", exchanges=["CDS"], is_open=False))
+    await ec.refresh()
+    with _clock(_at(WD, 11)):
+        assert ec.is_exchange_open("CDS") and ec.is_any_segment_open(["CDS"])
+
+
+@pytest.mark.parametrize("kind,end", [("special", time(12, 0)), ("extra", time(15, 30))])
+async def test_teardown_on_a_weekend_that_level_two_opens(world, monkeypatch, kind, end):
+    from backend.shared.helpers import date_time_utils as dtu
+    sat = date(2027, 1, 2)
+    await ec.refresh()
+    with _clock(_at(sat, 11)):
+        assert msr.session_close(ec._effective_gate_rows("NON-MCX"), "NSE", sat) is None
+        if kind == "special":
+            world[1].append({"date": sat, "start": time(10), "end": time(12)})
+        else:
+            monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {sat})
+        assert msr.session_close(ec._effective_gate_rows("NON-MCX"), "NSE", sat) == end
+
+
+async def test_special_session_ends_with_a_close_event_and_final_ltp(world, monkeypatch):
+    from backend.api.algo import market_lifecycle as ml
+    from backend.api.helpers.segment_cfg import snapshot_mid_session
+    world[1].append({"date": HOL, "start": time(10), "end": time(11)})
+    clock = {"now": _at(HOL, 10, 30)}
+    monkeypatch.setattr(ml, "timestamp_indian", lambda: clock["now"])
+    monkeypatch.setattr(ml, "_persist_audit_rows", AsyncMock())
+    life, fired = ml.MarketLifecycle(), []
+
+    async def _close(exchange, event_type):
+        fired.append((exchange, event_type, snapshot_mid_session("NSE", True)))
+
+    life.register("nse:close", _close)
+    await ec.refresh()
+    with _clock(clock["now"]):
+        await life.poll()
+        assert snapshot_mid_session("NSE", True)
+    clock["now"] = _at(HOL, 11, 1)
+    with _clock(clock["now"]):
+        await life.poll()
+    assert fired == [("nse", "close", False)]
+
+
+async def test_holiday_pollers_pick_up_a_changed_set_with_a_warm_cache():
+    from backend.api.background_tasks import perf_refresh, ticker_watchdog
+    seg = [{"holiday_exchange": "NSE", "exchanges": {"NSE"},
+            "hours_start": time(8), "hours_end": time(15, 30)}]
+    cache = {"NSE": set()}
+    await perf_refresh._bg_warm_holiday_cache(cache, seg, lambda e: {HOL})
+    assert cache["NSE"] == {HOL}
+    cache = {"NSE": set()}
+    from unittest.mock import patch
+    with patch.object(ticker_watchdog, "_get_segments", lambda: seg):
+        await ticker_watchdog._watchdog_check_market_open(cache, [date.today().year], lambda e: {HOL})
+    assert cache["NSE"] == {HOL}
