@@ -15,8 +15,9 @@ from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as ds  # noqa: F401
 from backend.api.algo import market_cycle as ev
 from backend.api.algo import market_cycle as ex
-from backend.api.algo.market_cycle_types import EVERY_DAY, SEND, SYNC, at, next_day
-from backend.tests.market_cycle_helpers import (in_cycle,
+from backend.api.algo.market_cycle_types import (
+    EVERY_DAY, SEND, SYNC, next_day)
+from backend.tests.market_cycle_helpers import (at, in_cycle,
     DAY, Capture, Clock, MemoryStore, kind, make_engine, minutes, tick, when)
 
 pytestmark = pytest.mark.asyncio

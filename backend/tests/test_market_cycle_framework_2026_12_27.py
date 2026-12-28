@@ -13,10 +13,10 @@ from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_log import fmt_task
 from backend.api.algo.market_cycle_store import reset_values
+from backend.api.algo.market_cycle_stages import MCX_OPEN, NSE_OPEN
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, FILL, KINDS, MCX_OPEN, NSE_OPEN, SEND, STRICT, SYNC, Cycle, NotApplicableNow, at,
-    next_day, offset)
-from backend.tests.market_cycle_helpers import (in_cycle,
+    EVERY_DAY, FILL, KINDS, SEND, STRICT, SYNC, Cycle, NotApplicableNow, next_day, offset)
+from backend.tests.market_cycle_helpers import (at, in_cycle,
     DAY, Capture, cycle_with, declare_task, drain, kind, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio

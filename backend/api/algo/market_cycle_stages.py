@@ -6,19 +6,33 @@ A stage name (`<usual time>-<market>-<event>`) is a fixed label: the run time co
 declaration order. Planned, declared by the sprint that gives them tasks: "0800-all-open",
 "1530-nse-close", "2330-mcx-close", "0200-all-maint". `cycle_date` is the IST date on which
 "0530-all-start" triggers."""
+from datetime import timedelta
+
 from backend.api.algo import market_cycle_calendar
-from backend.api.algo.market_cycle_types import DAY_STARTS_AT, EXCHANGES_OF, Cycle, at
+from backend.api.algo.market_cycle_types import EVERY_DAY, Cycle
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
+# IN's day: its market day runs 05:30 to 05:30, and these are its day rules
+DAY_STARTS_AT = timedelta(hours=5, minutes=30)
+NSE_OPEN, MCX_OPEN, EITHER_OPEN = "nse_open", "mcx_open", "either_open"
+EXCHANGES_OF = {EVERY_DAY: (), NSE_OPEN: ("NSE",), MCX_OPEN: ("MCX",), EITHER_OPEN: ("NSE", "MCX")}
+# done markers under the keys their writers already use
+MARKERS = {
+    "calendar_refresh": "task_markers.holiday_refresh_date",
+    "market_status_report": "task_markers.market_status_report_date",
+    "content_giveup": "task_markers.daily_content_giveup_alert_date",
+}
+
 CYCLE = Cycle("market", code="IN", tz=INDIAN_TIMEZONE, calendar=market_cycle_calendar,
-              day_starts_at=DAY_STARTS_AT, day_rules=EXCHANGES_OF)
+              day_starts_at=DAY_STARTS_AT, day_rules=EXCHANGES_OF, markers=MARKERS,
+              waits_for="market_hydration", wait_s=60)
 CYCLES = {CYCLE.code: CYCLE}
 
 start = CYCLE.stage(
     "0530-all-start",
-    at=at(lambda: _mt.holiday_refresh_time()),
-    until=at(lambda: _mt.SESSION_RESET),
+    at=CYCLE.at(lambda: _mt.holiday_refresh_time()),
+    until=CYCLE.at(lambda: _mt.SESSION_RESET),
 )
 
 TASK_MODULES = ("market_cycle_start",)      # one tasks file per stage

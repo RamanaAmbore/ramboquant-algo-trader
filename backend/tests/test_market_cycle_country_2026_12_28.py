@@ -2,12 +2,14 @@
 zone runs beside IN over one run table without crossing records, and a run table built
 with the old (cycle_date, task) key is upgraded in place. The database tests use a
 throwaway local PostgreSQL (own data directory, unix socket only)."""
+import asyncio
 import getpass
 import shutil
 import subprocess
 import tempfile
 from datetime import date, datetime, time as dtime, timedelta
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
@@ -18,11 +20,12 @@ from sqlalchemy.pool import NullPool
 
 from backend.api import database
 from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_calendar as in_cal
 from backend.api.algo import market_cycle_stages as stages
 from backend.api.algo.market_cycle_store import DbStore, reset_values
-from backend.api.algo.market_cycle_types import EVERY_DAY, Cycle, at, end_of_day, zone_of
+from backend.api.algo.market_cycle_types import EVERY_DAY, FILL, UNKNOWN_HOURS, Cycle, Hours, zone_of
 from backend.api.models_market_cycle import MarketCycleRun, upgrade_run_table
-from backend.tests.market_cycle_helpers import Capture, drain, in_cycle, kind, when
+from backend.tests.market_cycle_helpers import Capture, at, drain, end_of_day, in_cycle, kind, when
 
 NY = ZoneInfo("America/New_York")
 IN_DAY, US_DAY = date(2026, 12, 28), date(2026, 12, 27)
@@ -31,9 +34,17 @@ PG_BIN = shutil.which("initdb")
 
 
 class Calendar:
+    """A synthetic country calendar: the three methods of `CycleCalendar`."""
+
     def __init__(self):
         self.asked: list = []
         self.refreshed = 0
+        self.known = True
+
+    def hours(self, d, market, *, regular=False):
+        if not (self.known or regular):
+            return UNKNOWN_HOURS
+        return Hours(dtime(9, 30), dtime(16, 0), "default")
 
     async def refresh_schedule(self):
         self.refreshed += 1
@@ -218,11 +229,12 @@ async def test_each_cycle_has_its_own_task_and_heartbeat(monkeypatch):
     monkeypatch.setattr(mc, "_ENGINES", {})
     run = AsyncMock()
     monkeypatch.setattr(task, "run_market_cycle", run)
-    started = task.start_tasks(lambda fn, *, name: fn(), "hydration")
+    startup = {"market_hydration": object()}
+    started = task.start_tasks(lambda fn, *, name: fn(), startup)
     assert [t.get_name() for t in started] == ["bg-market-cycle", "bg-market-cycle-US"]
     for t in started:
         await t
-    assert [c.args for c in run.await_args_list] == [("hydration", "IN"), ("hydration", "US")]
+    assert [c.args for c in run.await_args_list] == [(startup, "IN"), (startup, "US")]
     assert mc.heartbeat_ages() == {"IN": None, "US": None} and mc.heartbeat_age() is None
     mc.engine("IN").last_pass_at = datetime.now(NY) - timedelta(seconds=10)
     assert mc.heartbeat_age() is None                 # US has not passed yet
@@ -240,3 +252,161 @@ async def test_the_route_reads_one_cycle_and_refuses_an_unknown_code(monkeypatch
     with pytest.raises(HTTPException) as err:
         await C.read.fn(object(), cycle="US")
     assert err.value.status_code == 404
+
+
+# -- calendar hours ---------------------------------------------------------------
+def _hours_cycle(calendar):
+    c = Cycle("c-US", code="US", tz=NY, calendar=calendar, day_starts_at=timedelta(hours=4),
+              day_rules={EVERY_DAY: ()})
+    s = c.stage("b1", at=c.open_of("XNYS"), until=c.close_of("XNYS"))
+
+    async def body(ctx):
+        pass
+
+    s.task("a", days=EVERY_DAY, kind=kind(FILL, attempts=3))(body)
+    s.task("b", days=EVERY_DAY, kind=kind(), at=c.at(lambda: dtime(5, 0)),
+           until=c.end_of_day(0))(body)
+    return c
+
+
+def test_stage_times_come_from_the_cycle_calendar_across_its_dst_change():
+    c = _hours_cycle(Calendar())
+    c.finalize()
+    before, after = c.stages["b1"].at(date(2027, 3, 12)), c.stages["b1"].at(date(2027, 3, 15))
+    assert before.time() == after.time() == dtime(9, 30)
+    assert (before.utcoffset(), after.utcoffset()) == (timedelta(hours=-5), timedelta(hours=-4))
+    assert c.stages["b1"].until(IN_DAY).time() == dtime(16, 0)
+
+
+async def test_unknown_hours_wait_and_never_stop_a_boot_pass(db):
+    cal = Calendar()
+    cal.known = False
+    c = _hours_cycle(cal)
+    c.finalize()                                     # hours not loaded yet is not a violation
+    store = DbStore(async_sessionmaker(db, expire_on_commit=False), code="US")
+    await store.ensure(US_DAY, [("a", "b1"), ("b", "b1")])
+    seen = datetime(2026, 12, 27, 10, tzinfo=NY)
+    await store.update(US_DAY, "a", {"status": "failed", "attempts": 1, "trigger_at": seen,
+                                     "first_started_at": seen, "last_started_at": seen})
+    engine = mc.Engine(c, store, spacing_s=0)
+    with patch.object(mc, "_is_prod", return_value=True):
+        await engine.self_heal(seen)
+        await drain(engine)
+    rows = await store.load([US_DAY])
+    assert engine.last_pass_at is not None
+    assert (rows[(US_DAY, "a")].status, rows[(US_DAY, "a")].wait_reason) == ("waiting", "calendar")
+    assert rows[(US_DAY, "b")].status == "done"
+
+
+# -- done markers -----------------------------------------------------------------
+def test_markers_are_qualified_by_cycle_code_and_in_keeps_its_keys():
+    from backend.api.background_tasks.holiday_calendar import _MARKER_KEY
+    from backend.api.background_tasks.market_content import _GIVEUP_MARKER_KEY
+    us = _cycle("US", NY, Calendar(), {"us_open": ("XNYS",)}, [])
+    kept = {"calendar_refresh": _MARKER_KEY, "content_giveup": _GIVEUP_MARKER_KEY,
+            "market_status_report": "task_markers.market_status_report_date"}
+    for name, key in kept.items():
+        assert stages.CYCLE.marker(name) == key
+        assert us.marker(name) == f"task_markers.us.{name}"
+    assert stages.CYCLE.marker("new_task") == "task_markers.in.new_task"
+
+
+async def test_in_done_probes_read_the_declared_markers(monkeypatch):
+    from backend.api.algo import market_cycle_start as ds
+    read: list = []
+
+    async def marker(key):
+        read.append(key)
+
+    monkeypatch.setattr(ds, "marker_date", marker)
+    await ds._calendar_done(IN_DAY)
+    await ds._status_report_done(IN_DAY)
+    assert read == ["task_markers.holiday_refresh_date",
+                    "task_markers.market_status_report_date"]
+
+
+# -- start wait -------------------------------------------------------------------
+async def test_only_the_cycle_that_declares_a_start_wait_waits(monkeypatch):
+    from backend.api.background_tasks import market_cycle_task as task
+    assert (stages.CYCLE.waits_for, stages.CYCLE.wait_s) == ("market_hydration", 60)
+    us = _cycle("US", NY, Calendar(), {"us_open": ("XNYS",)}, [])
+    assert us.waits_for is None
+    engines = {"US": AsyncMock(cycle=us), "IN": AsyncMock(cycle=stages.CYCLE)}
+    monkeypatch.setattr(mc, "engine", engines.__getitem__)
+    hydration = asyncio.create_task(asyncio.sleep(30))
+    startup = {"market_hydration": hydration}
+    ind = asyncio.create_task(task.run_market_cycle(startup, "IN"))
+    await asyncio.wait_for(task.run_market_cycle(startup, "US"), 2)
+    engines["US"].self_heal.assert_awaited_once()
+    engines["IN"].self_heal.assert_not_awaited()
+    hydration.cancel()
+    await ind
+    engines["IN"].self_heal.assert_awaited_once()
+
+
+def test_a_missing_startup_task_is_refused():
+    from backend.api.background_tasks import market_cycle_task as task
+    with pytest.raises(KeyError, match="market_hydration"):
+        task.start_tasks(lambda fn, *, name: fn(), {})
+
+
+# -- IN's calendar ----------------------------------------------------------------
+def _row(gate, exchanges, day=None, o=dtime(8, 0), c=dtime(23, 30), **kw):
+    return SimpleNamespace(**{"gate": gate, "exchanges": exchanges, "date": day, "open_time": o,
+                              "close_time": c, "is_open": o is not None, "reason": None, **kw})
+
+
+DEFAULT_ROWS = [_row("NON-MCX", ["NSE"]), _row("MCX", ["MCX"])]
+SUMMER, WINTER = date(2026, 7, 1), date(2026, 12, 28)
+
+
+@pytest.fixture
+def schedule(monkeypatch):
+    from backend.api.helpers import exchange_clock as ec
+    from backend.brokers import broker_apis as ba
+    specials: list = []
+    rows = list(DEFAULT_ROWS)
+    monkeypatch.setattr(ec, "_CACHE", rows)
+    monkeypatch.setattr(ba, "fetch_special_sessions", lambda exchange="NSE": specials)
+    return SimpleNamespace(rows=rows, specials=specials)
+
+
+def test_in_usual_hours_per_exchange(schedule):
+    assert in_cal.hours(WINTER, "NSE") == Hours(dtime(9, 15), dtime(15, 30), "default")
+    assert in_cal.hours(WINTER, "CDS") == Hours(dtime(9, 0), dtime(17, 0), "default")
+    assert in_cal.hours(SUMMER, "MCX") == Hours(dtime(9, 0), dtime(23, 30), "default")
+    assert in_cal.hours(WINTER, "MCX") == Hours(dtime(9, 0), dtime(23, 55), "default")
+
+
+def test_in_hours_follow_date_rows_and_special_sessions(schedule):
+    day = date(2026, 12, 26)                                   # a Saturday
+    schedule.specials.append({"date": day, "start": dtime(18, 0), "end": dtime(19, 0)})
+    assert in_cal.hours(day, "NSE") == Hours(dtime(18, 0), dtime(19, 0), "special_session")
+    assert in_cal.hours(day, "NSE", regular=True).source == "default"
+    schedule.rows.append(_row("NON-MCX", ["NSE"], day, dtime(8, 0), dtime(13, 0)))
+    assert in_cal.hours(day, "NSE") == Hours(dtime(9, 15), dtime(13, 0), "schedule")
+    schedule.rows[-1] = _row("NON-MCX", ["NSE"], day, source="system", reason="pinned: today")
+    assert in_cal.hours(day, "NSE").source == "special_session"
+
+
+def test_in_hours_are_unknown_until_the_schedule_is_loaded(schedule):
+    schedule.rows.clear()
+    assert in_cal.hours(WINTER, "NSE") == UNKNOWN_HOURS
+    assert in_cal.hours(WINTER, "NSE", regular=True).open == dtime(9, 15)
+
+
+@pytest.mark.parametrize("day, extra", [
+    (IN_DAY, []), (date(2026, 12, 26), []), (date(2026, 12, 25), []),
+    (IN_DAY, [_row("MCX", ["MCX"], IN_DAY, dtime(17, 0), dtime(23, 55))]),
+    (IN_DAY, None),
+], ids=["weekday", "saturday", "holiday", "evening-only date row", "cold schedule"])
+def test_the_status_report_window_is_the_same_as_before(schedule, day, extra):
+    from backend.api.algo import market_cycle_start as ds
+    from backend.api.background_tasks.session_cycle import _market_status_window_end
+    if extra is None:
+        schedule.rows.clear()
+    else:
+        schedule.rows.extend(extra)
+    until = ds.CYCLE.tasks["market_status_report"].until(day)
+    before = datetime.combine(day, _market_status_window_end(), tzinfo=ds.CYCLE.tz)
+    assert until == before - timedelta(seconds=1)

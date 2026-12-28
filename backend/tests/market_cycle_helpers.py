@@ -10,8 +10,9 @@ from zoneinfo import ZoneInfo
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar
 from backend.api.algo.market_cycle_store import CLAIMABLE, Row
-from backend.api.algo.market_cycle_types import (
-    DAY_STARTS_AT, EVERY_DAY, EXCHANGES_OF, STRICT, Cycle, at)
+from backend.api.algo import market_cycle_types as types
+from backend.api.algo.market_cycle_stages import DAY_STARTS_AT, EXCHANGES_OF
+from backend.api.algo.market_cycle_types import EVERY_DAY, STRICT, Cycle
 
 IST = ZoneInfo("Asia/Kolkata")
 DAY = date(2026, 12, 28)          # a Monday
@@ -19,6 +20,15 @@ DAY = date(2026, 12, 28)          # a Monday
 
 def when(h, m=0, day=DAY):
     return datetime(day.year, day.month, day.day, h, m, tzinfo=IST)
+
+
+def at(fn, tz=IST):
+    """IN's trigger builders for the synthetic cycles."""
+    return types.at(fn, tz)
+
+
+def end_of_day(days=0, tz=IST):
+    return types.end_of_day(days, tz)
 
 
 class Clock:

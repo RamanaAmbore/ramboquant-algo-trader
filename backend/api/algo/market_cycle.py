@@ -15,12 +15,11 @@ from dataclasses import dataclass, field, replace
 from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
-from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_log as mlog
 from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore, Row
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, MAX_INTERRUPTIONS, Ctx, Cycle, FinalFailure, NotApplicableNow, Task, set_zone)
-from backend.shared.helpers.date_time_utils import timestamp_indian
+    CLOSED, EVERY_DAY, MAX_INTERRUPTIONS, OPEN, UNKNOWN, Ctx, Cycle, FinalFailure,
+    NotApplicableNow, Task, set_zone)
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -41,6 +40,11 @@ RUN = "run"
 class Verdict:
     status: str                       # target status, RUN, or "keep"
     values: dict = field(default_factory=dict)
+
+
+def clock() -> datetime:
+    """The engine's one clock (aware; each cycle converts to its own zone)."""
+    return datetime.now(timezone.utc)
 
 
 def _is_prod() -> bool:
@@ -70,8 +74,13 @@ def window_of(cycle: Cycle, task: Task, row: Any) -> datetime:
 
 
 def late_cap(cycle: Cycle, task: Task, row: Any) -> datetime:
-    """A late start ends with the cycle date (bodies write by calendar date)."""
-    return max(window_of(cycle, task, row), cycle.end_of_day(0)(row.cycle_date))
+    """A late start ends with the cycle date (bodies write by calendar date). A window
+    whose hours are unknown counts as the end of that date."""
+    end = cycle.end_of_day(0)(row.cycle_date)
+    try:
+        return max(window_of(cycle, task, row), end)
+    except LookupError:
+        return end
 
 
 def _may_start_late(cycle: Cycle, task: Task, row: Any, now: datetime) -> bool:
@@ -83,9 +92,9 @@ def _may_start_late(cycle: Cycle, task: Task, row: Any, now: datetime) -> bool:
 # -- the decision ----------------------------------------------------------------
 async def day_verdict(cycle: Cycle, days: str, d) -> str:
     if days == EVERY_DAY:
-        return cal.OPEN
+        return OPEN
     found = [await cycle.calendar.market_day(d, x) for x in cycle.day_rules[days]]
-    return cal.OPEN if cal.OPEN in found else cal.UNKNOWN if cal.UNKNOWN in found else cal.CLOSED
+    return OPEN if OPEN in found else UNKNOWN if UNKNOWN in found else CLOSED
 
 
 async def probe_done(task: Task, row: Any) -> "bool | None":
@@ -148,9 +157,9 @@ def _parents(task: Task, rows: dict, row: Any) -> Optional[Verdict]:
 
 async def _environment(cycle: Cycle, task: Task, row: Any) -> Optional[Verdict]:
     today = await day_verdict(cycle, task.days, row.cycle_date)
-    if today == cal.UNKNOWN:
+    if today == UNKNOWN:
         return _wait("calendar")
-    if today == cal.CLOSED:
+    if today == CLOSED:
         return _to("skipped", detail="closed day")
     if task.prod_only and not _is_prod():
         return _to("skipped", detail="prod only")
@@ -309,12 +318,12 @@ class Engine:
     async def reconcile(self, now: "datetime | None" = None, *, boot: bool = False) -> list:
         """One pass over yesterday's and today's cycle dates. Never awaits a body."""
         async with self._lock:
-            now = (now or timestamp_indian()).astimezone(self.cycle.tz)
+            now = (now or clock()).astimezone(self.cycle.tz)
             try:
                 boot = boot or self._boot_pending
                 started = await self._pass(now, boot)
                 self._boot_pending = False
-                self.last_pass_at = timestamp_indian().astimezone(self.cycle.tz)
+                self.last_pass_at = clock().astimezone(self.cycle.tz)
                 return started
             except asyncio.CancelledError:
                 raise
