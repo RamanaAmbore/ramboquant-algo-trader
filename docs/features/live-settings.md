@@ -32,7 +32,8 @@ seeded key has none.
 
 A restart happens only at the loop's idle point, never during a pass, so an order, chase or
 send is not cut. Saves made during a pass are remembered; several saves give one restart. A
-task that fails after a restart is logged (`[BG-CRASH]`) and retried after 60 s by the same
+task that fails after a restart is logged (`[BG-CRASH]`), alerted
+(`settings_restart_failed`, via the unrouted-alert catch-all) and retried after 60 s by the same
 supervisor as at boot; the others are not affected. The connection service has no restart
 entries and broker sessions are never restarted.
 
@@ -47,9 +48,9 @@ entries and broker sessions are never restarted.
 | bg-visitor-log | re-times in place | `visitors.report_time_ist` |
 | bg-market-cycle | re-times in place | `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `market.{claude_primary_enabled, claude_wait_until_ist, extra_trading_days}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active` |
 | log-handlers | rebuilt in place | `logging.{file_log_level, console_log_level, error_log_level}` |
-| log-store | rebuilt in place | `log.{db_min_level, retention_days}` |
+| log-store | rebuilt in place | `log.db_min_level` |
 | market-probe | rebuilt in place | `market.bellwether_symbols` |
-| api-caches | rebuilt in place | `expiry.{close_marketable_attempts, close_max_through_pct, close_intrinsic_slack_pct, close_intrinsic_min_slack_pct, close_one_sided_max_pct, close_hold_minutes, itm_buffer_pct, itm_buffer_pct_overrides, preclose_alert_before_close_min, auto_close_before_close_min, cycle2_place_before_close_min, cycle2_hold_minutes, latest_release_before_close_min, freeze_qty_by_underlying, cycle1_chase_tier, cycle2_chase_tier, devolve_backfill_after_close_min, urgent_alert_before_close_min, post_close_report_after_min, post_close_report_window_min, release_halt_check_before_close_min, deadman_after_cycle_start_min, readiness_check_after_open_min, readiness_check_window_min}`; `algo.{expiry_ntm_buffer_pct, chase_interval_seconds, aggression_step, max_attempts, chase_rejection_backoff_seconds}`; `hold.expiry_close_released`; `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `market.{claude_primary_enabled, claude_wait_until_ist, extra_trading_days}`; `notifications.{genai_enabled, market_feed_enabled}` |
+| api-caches | rebuilt in place | `expiry.*`, `algo.*` chase and buffer keys, `hold.expiry_close_released`, `market.extra_trading_days` |
 | bg-market | new value is enough | `market.extra_trading_days` |
 | bg-news-keepwarm | new value is enough | `notifications.market_feed_enabled` |
 | bg-instruments | new value is enough | (no settings) |
@@ -83,6 +84,8 @@ entries and broker sessions are never restarted.
 | _task_prewarm_tokens | new value is enough | `connections.retry_count` |
 | _task_daily_ticker_cycle | new value is enough | `market.extra_trading_days` |
 | conn-settings-reload | new value is enough | (no settings) |
+| run_forever (log store writer) | new value is enough | `log.retention_days` |
+| reload_forever, _flush_loop, periodic_flush_loop, _run_loop, _send_loop, _recv_loop, tick_loop | new value is enough | (no settings) |
 | alerts-and-agents | new value is enough | `alerts.{cooldown_minutes, rate_window_min, baseline_offset_min, suppress_delta_abs, suppress_delta_pct, show_underlying_breakdown, max_underlyings_per_alert, show_rate_in_static_alerts, summary_show_underlying_breakdown, fire_at_window_sec, urgent_repeat_count}`; `performance.open_summary_offset_min`; `notifications.{telegram_enabled, email_enabled, agent_alerts_enabled, visitor_report_enabled}` |
 | expiry-engine | new value is enough | `expiry.{close_marketable_attempts, close_max_through_pct, close_intrinsic_slack_pct, close_intrinsic_min_slack_pct, close_one_sided_max_pct, close_hold_minutes, itm_buffer_pct, itm_buffer_pct_overrides, preclose_alert_before_close_min, auto_close_before_close_min, cycle2_place_before_close_min, cycle2_hold_minutes, latest_release_before_close_min, freeze_qty_by_underlying, cycle1_chase_tier, cycle2_chase_tier, devolve_backfill_after_close_min, urgent_alert_before_close_min, post_close_report_after_min, post_close_report_window_min, release_halt_check_before_close_min, deadman_after_cycle_start_min, readiness_check_after_open_min, readiness_check_window_min}`; `algo.expiry_ntm_buffer_pct`; `hold.expiry_close_released` |
 | chase | new value is enough | `algo.{chase_interval_seconds, aggression_step, max_attempts, chase_rejection_backoff_seconds}` |
@@ -101,8 +104,9 @@ entries and broker sessions are never restarted.
 | `log.db_min_level` | DB log handler level |
 | `market.bellwether_symbols` | market probe caches |
 | `expiry.*`, `algo.*`, `hold.*` | cached expiry close plans |
-| `market.*` | cached market status and market content responses |
-| `genai.*`, `notifications.*` | cached market content and news responses |
+| `market.extra_trading_days` | cached market status response and the day's segment open/closed answer |
+
+Cached market content and news are left alone: rebuilding them can call the AI provider.
 
 ## Other fixes
 

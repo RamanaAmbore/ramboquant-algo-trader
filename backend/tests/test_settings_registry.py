@@ -54,3 +54,23 @@ def test_restart_tasks_have_an_idle_point():
 
 def test_classifications_are_known():
     assert {m for m, _ in PROCESSES.values()} <= {READ, RESTART, UNUSED, "retime", "rebuild"}
+
+
+def test_every_long_running_start_is_registered():
+    """Any spawned coroutine with a `while True` loop, anywhere in the services."""
+    trees = [ast.parse(p.read_text()) for d in ("backend/api", "backend/brokers/service",
+                                                "backend/shared")
+             for p in (_ROOT / d).rglob("*.py")]
+    nodes = [n for t in trees for n in ast.walk(t)]
+    loops = {n.name for n in nodes if isinstance(n, ast.AsyncFunctionDef) and any(
+        isinstance(w, ast.While) and getattr(w.test, "value", None) is True for w in ast.walk(n))}
+    started = set()
+    for c in nodes:
+        if (isinstance(c, ast.Call) and c.args and isinstance(c.args[0], ast.Call)
+                and getattr(c.func, "attr", getattr(c.func, "id", "")) in
+                ("create_task", "spawn_retained", "ensure_future")):
+            inner = c.args[0].func
+            name = getattr(inner, "id", getattr(inner, "attr", ""))
+            if name in loops and name != "_supervised":   # names checked above
+                started.add(name)
+    assert not sorted(started - set(PROCESSES)), "classify in settings_registry.PROCESSES"

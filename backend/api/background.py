@@ -208,7 +208,7 @@ from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
 from backend.api.background_tasks.market_cycle_task import start_tasks as _start_market_cycle_tasks  # noqa: E402
-from backend.shared.helpers.settings_live import ServiceRestart, reload_forever as _settings_reload  # noqa: E402
+from backend.shared.helpers.settings_live import ServiceRestart, alert_restart_failed, reload_forever as _settings_reload  # noqa: E402
 from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 
 async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
@@ -224,14 +224,16 @@ async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
         asyncio.create_task(_supervised(_task_foo, name="foo"))
         asyncio.create_task(_supervised(lambda: _task_bar(state), name="bar"))
     """
+    restarted = False  # the current run was started by a settings change
     while True:
         try:
             await coro_fn()
         except asyncio.CancelledError:
             raise
         except ServiceRestart:
-            logger.info(f"[BG-SETTINGS] {name} restarting with the saved settings")
+            restarted = True
         except Exception:
+            restarted = restarted and alert_restart_failed(name)
             logger.exception(
                 f"[BG-CRASH] {name} crashed — restarting in {restart_delay}s"
             )

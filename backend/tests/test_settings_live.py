@@ -268,3 +268,59 @@ async def test_market_cycle_gate_reopens_on_a_saved_deadline(table, monkeypatch)
             await asyncio.sleep(0)
     task.cancel()
     assert seen == [False, True]
+
+
+@pytest.mark.asyncio
+async def test_extra_trading_day_drops_the_days_segment_status(table, monkeypatch):
+    from backend.api.background_tasks import market_status
+    key = "market.extra_trading_days"
+    table[key] = _row(key, "", "string")
+    await settings.reload_cache()
+    monkeypatch.setattr(market_status, "_MARKET_STATUS_CACHE_DATE", "today")
+    await _patch(key, "2026-11-08")
+    assert market_status._MARKET_STATUS_CACHE_DATE is None   # resolved again on next use
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("new_time,runs", [("18:00", 1), ("23:59", 0)])
+async def test_visitor_report_moved_earlier_runs_today_once_later_waits(
+        table, monkeypatch, new_time, runs):
+    from datetime import datetime
+    from zoneinfo import ZoneInfo
+    from backend.api.background_tasks import ops_tasks, visitor_weekly
+    from backend.scripts import visitor_report
+    key = "visitors.report_time_ist"
+    table[key] = _row(key, "23:58", "string")
+    await settings.reload_cache()
+    ran, real_sleep = [], asyncio.sleep
+
+    async def fake_sleep(s):
+        await real_sleep(0 if s == 60 else 3600)
+
+    async def fake_daily(day=None):
+        ran.append(day)
+        return "x"
+
+    async def no_due(now, clock):
+        return None
+
+    now = datetime(2026, 12, 29, 20, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
+    monkeypatch.setattr(ops_tasks, "timestamp_indian", lambda: now)
+    monkeypatch.setattr(visitor_report, "arun_daily", fake_daily)
+    monkeypatch.setattr(visitor_weekly, "startup_due_day", no_due)
+    monkeypatch.setattr("backend.shared.helpers.utils.is_enabled", lambda cap: True)
+    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
+
+    async def settle():
+        for _ in range(30):
+            await real_sleep(0)
+
+    task = asyncio.create_task(ops_tasks._task_visitor_log_daily())
+    await settle()
+    assert len(ran) == 1                                    # the start-up refresh
+    await _patch(key, new_time)
+    await settle()
+    await _patch(key, "18:30" if runs else "23:57")         # a second save never repeats it
+    await settle()
+    task.cancel()
+    assert len(ran) == 1 + runs

@@ -65,6 +65,16 @@ class ServiceRestart(Exception):
     """Raised by `idle` so the supervisor runs the service again with the new values."""
 
 
+def alert_restart_failed(name: str) -> bool:
+    """Raise the alert (unrouted-alert catch-all); False, so the caller clears its flag."""
+    body = f"{name} failed after restarting with saved settings; it is retried. Check the value."
+    logger.critical("[BG-SETTINGS] %s", body, extra={
+        "tags": ["system", "alert"], "alert_event": "settings_restart_failed",
+        "title": "Settings restart failed", "body": body,
+        "source_type": "process", "source_name": name})
+    return False
+
+
 def keys_of(name: str) -> "tuple[str, ...]":
     return PROCESSES[name][1]
 
@@ -80,6 +90,7 @@ async def idle(name: str, seconds: float, since: int) -> None:
     if _VERSIONS.get(name, 0) == since:
         await wait_or_change(seconds, *keys_of(name))
     if _VERSIONS.get(name, 0) != since:
+        logger.info("[BG-SETTINGS] %s restarting with the saved settings", name)
         raise ServiceRestart(name)
 
 

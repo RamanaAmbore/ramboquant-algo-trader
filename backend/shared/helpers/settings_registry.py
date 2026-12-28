@@ -86,6 +86,15 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "_task_prewarm_tokens": (READ, ("connections.retry_count",)),
     "_task_daily_ticker_cycle": (READ, ("market.extra_trading_days",)),
     "conn-settings-reload": (READ, ()),
+    "reload_forever": (READ, ()),                         # the watcher
+    # -- other long-running loops ---------------------------------------------
+    "run_forever": (READ, ("log.retention_days",)),       # log store writer
+    "_flush_loop": (READ, ()),                            # event queues
+    "periodic_flush_loop": (READ, ()),                    # perf stats
+    "_run_loop": (READ, ()),                              # a sim or replay run
+    "_send_loop": (READ, ()),                             # one websocket
+    "_recv_loop": (READ, ()),
+    "tick_loop": (READ, ()),                              # paper chase (bg-paper-chase)
     # -- work inside a request or an agent cycle ------------------------------
     "alerts-and-agents": (READ, _k("alerts", (
         "cooldown_minutes rate_window_min baseline_offset_min suppress_delta_abs "
@@ -118,7 +127,7 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
                    + ("pulse.tick_interval_ms",)),
     # -- derived state (subscribers) ------------------------------------------
     "log-handlers": (REBUILD, _k("logging", "file_log_level console_log_level error_log_level")),
-    "log-store": (REBUILD, ("log.db_min_level", "log.retention_days")),
+    "log-store": (REBUILD, ("log.db_min_level",)),
     "market-probe": (REBUILD, ("market.bellwether_symbols",)),
     "api-caches": (REBUILD, _EXPIRY + _CHASE + _CONTENT + ("market.extra_trading_days",)),
     "no-reader": (UNUSED, ("algo.default_target_pct", "ui.ltp_flash_pct", "compliance.algo_id")),
