@@ -1,17 +1,18 @@
 """Fetch and store the closing prices of one session of one exchange family (#141).
 
-A late run writes prices only; see `complete_held_book` for the one exception (an account
-with no book rows of the session). A failed fetch raises (the task retries); a symbol the
+A run that finds an account's close write missing rewrites its held book, quantity and P&L
+included (`complete_held_book`). A failed fetch raises (the task retries); a symbol the
 broker answers without a price stays unpriced; nothing is written after the cutoff."""
 from __future__ import annotations
 
 import asyncio
 from datetime import date, datetime, timedelta
 
-from sqlalchemy import text
+from sqlalchemy import func, select, text
 
 from backend.api.algo import price_session as ps
 from backend.api.database import async_session
+from backend.api.models import DailyBook
 from backend.api.persistence import price_snapshot_store as store
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -26,7 +27,11 @@ def clock() -> datetime:
 
 
 class FetchFailed(RuntimeError):
-    """The quote call itself failed; the run is retried."""
+    """A fetch or a step failed; the run is retried. `partial`: prices already answered."""
+
+    def __init__(self, message: str, partial: "dict | None" = None):
+        super().__init__(message)
+        self.partial = partial or {}
 
 
 # -- the session's symbol set ---------------------------------------------------
@@ -117,19 +122,7 @@ async def session_symbols(market: str, session: date) -> "set[tuple[str, str]]":
 
 
 # -- prices ---------------------------------------------------------------------
-async def fetch_prices(pairs: "set[tuple[str, str]]") -> "dict[tuple[str, str], float]":
-    """`last_price` per pair; pairs answered without a positive price are absent."""
-    from backend.brokers.registry import get_market_data_broker
-    keys = sorted(f"{e}:{s}" for e, s in pairs)
-    answered: dict = {}
-    try:
-        broker = get_market_data_broker()
-        for i in range(0, len(keys), _CHUNK):
-            answered.update(await asyncio.to_thread(broker.quote, keys[i:i + _CHUNK]) or {})
-    except Exception as e:
-        raise FetchFailed(f"quote failed: {type(e).__name__}: {e}") from e
-    if keys and not answered:
-        raise FetchFailed(f"quote answered nothing for {len(keys)} symbols")
+def _positive(answered: dict) -> "dict[tuple[str, str], float]":
     out = {}
     for key, quote in answered.items():
         price = float((quote or {}).get("last_price") or 0.0)
@@ -139,14 +132,35 @@ async def fetch_prices(pairs: "set[tuple[str, str]]") -> "dict[tuple[str, str], 
     return out
 
 
+async def fetch_prices(pairs: "set[tuple[str, str]]", *,
+                       allow_empty: bool = False) -> "dict[tuple[str, str], float]":
+    """`last_price` per pair; pairs answered without a positive price are absent. A failed
+    batch raises with the earlier batches' prices. An answer with no symbol at all is a
+    failure unless `allow_empty` (only unlisted symbols are left to ask for)."""
+    from backend.brokers.registry import get_market_data_broker
+    keys = sorted(f"{e}:{s}" for e, s in pairs)
+    answered: dict = {}
+    try:
+        broker = get_market_data_broker()
+        for i in range(0, len(keys), _CHUNK):
+            answered.update(await asyncio.to_thread(broker.quote, keys[i:i + _CHUNK]) or {})
+    except Exception as e:
+        raise FetchFailed(f"quote failed: {type(e).__name__}: {e}", _positive(answered)) from e
+    if keys and not answered and not allow_empty:
+        raise FetchFailed(f"quote answered nothing for {len(keys)} symbols")
+    return _positive(answered)
+
+
 async def _settle_time(market: str, session: date) -> datetime:
     from backend.api.algo.market_lifecycle import _settled_offset_minutes
     return ps.close_at(market, session) + timedelta(minutes=_settled_offset_minutes())
 
 
 async def capture(market: str, session: date, *, refetch: bool = False) -> int:
-    """Freeze the session's set and price it. `refetch`: overwrite every row (the settled
-    run), else only the unpriced ones. Returns the number of prices stored."""
+    """Freeze the session's set and price it. `refetch`: also replace the prices stored
+    before close+15 (the settled run). Returns the number of prices stored."""
+    if await ps.cutoff(market, session) is None:
+        raise FetchFailed(f"{market} calendar unreadable")
     if not await ps.may_store(market, session, clock()):
         return 0
     exchanges = ps.exchanges_of(market)
@@ -164,10 +178,17 @@ async def capture(market: str, session: date, *, refetch: bool = False) -> int:
 
 
 async def _price_set(market: str, session: date, exchanges: tuple, refetch: bool) -> int:
-    wanted = await store.stored_set(session, exchanges, unpriced_only=not refetch)
+    unpriced = await store.stored_set(session, exchanges, unpriced_only=True)
+    wanted = (await store.stored_set(session, exchanges, unsettled_only=True)
+              if refetch else unpriced)
     if not wanted:
         return 0
-    prices = await fetch_prices(wanted)
+    priced_before = len(await store.stored_set(session, exchanges)) > len(unpriced)
+    failure = None
+    try:
+        prices = await fetch_prices(wanted, allow_empty=priced_before)
+    except FetchFailed as e:
+        prices, failure = e.partial, e
     now = clock()                               # the fetch may have crossed the cutoff
     if not await ps.may_store(market, session, now):
         return 0
@@ -176,6 +197,8 @@ async def _price_set(market: str, session: date, exchanges: tuple, refetch: bool
     if len(prices) < len(wanted):
         logger.warning("[PRICE-SNAPSHOT] %s %s: %d of %d symbols answered without a price",
                        market, session, len(wanted) - len(prices), len(wanted))
+    if failure:
+        raise failure
     return stored
 
 
@@ -210,21 +233,45 @@ async def fill_book_ltp(market: str, session: date) -> None:
         await s.commit()
 
 
-async def _accounts_without_book(session: date) -> "list[str]":
+def _written_before(stamps: dict, closes: dict) -> bool:
+    """True when an account's positions predate the family's close, or its holdings (equity
+    only) the NSE close. No positions write at all counts as before."""
+    def before(kind):
+        newest, close = stamps[kind], closes[kind]
+        return (newest if newest.tzinfo else newest.replace(tzinfo=close.tzinfo)) < close
+    return "positions" not in stamps or any(before(kind) for kind in stamps)
+
+
+async def _accounts_to_write(market: str, session: date, rewrite: bool) -> "list[str]":
+    """Accounts with no book rows of the session and, with `rewrite`, accounts whose close
+    write never happened. A confirmed-empty marker counts as a positions write."""
     from backend.brokers.registry import all_brokers
-    loaded = [b.account for b in all_brokers()]
     async with async_session() as s:
-        have = {r[0] for r in (await s.execute(text(
-            "SELECT DISTINCT account FROM daily_book "
-            "WHERE date = :d AND kind IN ('positions', 'holdings')"), {"d": session})).all()}
-    return [a for a in loaded if a not in have]
+        rows = (await s.execute(
+            select(DailyBook.account, DailyBook.kind, func.max(DailyBook.captured_at))
+            .where(DailyBook.date == session,
+                   DailyBook.kind.in_(("positions", "positions_empty", "holdings")))
+            .group_by(DailyBook.account, DailyBook.kind))).all()
+    stamps: dict = {}
+    for account, kind, newest in rows:
+        group = "holdings" if kind == "holdings" else "positions"
+        kinds = stamps.setdefault(account, {})
+        kinds[group] = max(newest, kinds.get(group, newest))
+    closes = {"positions": ps.close_at(market, session),
+              "holdings": ps.close_at("NSE", session)}
+    return [b.account for b in all_brokers()
+            if b.account not in stamps
+            or (rewrite and _written_before(stamps[b.account], closes))]
 
 
 async def complete_held_book(market: str, session: date) -> None:
-    """A late whole-book write, only for accounts with no book rows of the session, only
-    after close+15 and only while no market has traded since (the broker shows the book
-    as it is now)."""
+    """A late whole-book write (quantity, price, P&L), from close+15 and only while no
+    market has traded since (the broker shows the book as it is now):
+    - an account with no book rows of the session, until the cutoff;
+    - an account whose rows predate this close (the app was down), only before the 08:00
+      that ends the session's own day and while every market is closed."""
     from backend.api.algo.daily_snapshot import snapshot_daily_book
+    from backend.api.algo.expiry_freeze import session_date_of
     from backend.api.helpers import exchange_clock
     now = clock()
     if not await ps.may_store(market, session, now) or now < await _settle_time(market, session):
@@ -232,11 +279,31 @@ async def complete_held_book(market: str, session: date) -> None:
     latest = [await ps.last_session(m, now) for m in ps.MARKETS]
     if any(d is not None and d > session for d in latest):
         return
-    missing = await _accounts_without_book(session)
-    if not missing:
-        return
     open_now = any(exchange_clock.is_exchange_open(m) for m in ps.MARKETS)
+    rewrite = session_date_of(now) == session and not open_now
+    accounts = await _accounts_to_write(market, session, rewrite)
+    if not accounts:
+        return
     result = await snapshot_daily_book(target_date=session, market_open=open_now,
-                                       accounts=missing)
+                                       accounts=accounts)
     if result.get("errors"):
         raise FetchFailed(f"held book: {result['errors'][0]}")
+
+
+async def settle_session(market: str, session: date, *, refetch: bool = False) -> int:
+    """The held book first (contracts traded since the last write join the price set), then
+    the prices, then any still missing `ltp`. A failed step does not stop the next one."""
+    errors: list = []
+
+    async def attempt(step):
+        try:
+            return await step
+        except Exception as e:
+            errors.append(f"{type(e).__name__}: {e}")
+
+    await attempt(complete_held_book(market, session))
+    stored = await attempt(capture(market, session, refetch=refetch))
+    await attempt(fill_book_ltp(market, session))
+    if errors:
+        raise FetchFailed("; ".join(errors))
+    return stored

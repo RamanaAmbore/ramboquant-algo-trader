@@ -2,7 +2,7 @@
 
 Status: implemented on `feature/price-snapshot`, 2026-12-28; not run live. Sections 2-3 describe
 the code before the change; section 8 is what was built and takes precedence over section 4.
-Tests: `backend/tests/test_price_snapshot_{characterisation,capture,readers}_2026_12_28.py`.
+Tests: `backend/tests/test_price_snapshot_{characterisation,capture,readers,repair}_2026_12_28.py`.
 Tags: [T] pinned by that file, [C] code read only. Paths are under `backend/api/` unless noted.
 
 ## 1. Admin rules (#141)
@@ -127,14 +127,18 @@ broker value until a session of it is stored.
 | `price_close_*`, `price_settle_*`, `price_fill` | `algo/market_cycle_close.py`, body `algo/price_capture.py` |
 | Readers (watchlist, batch quote, movers, ticks) | `helpers/price_for.py` |
 
-- **Held book, price only.** The settle run and `price_fill` set `daily_book.ltp` on open rows of the
-  session that have none (for example an MCX row written at the NSE close whose own close was
-  missed), only from close+15 until the 08:00 that ends the session's own day, the window of the
-  deleted recovery steps. Later (weekends) the price stays in `price_snapshot` and the held previous
-  close is unchanged. A stored `ltp`, quantity and P&L are never written, so stored P&L stays at its
-  earlier value if the lifecycle replay does not cover that close.
-- **Held book, whole.** Only for an account with no rows of the session, from close+15, before
-  08:00, and only while no exchange has completed a later session.
+- **Held book, repair (quantity and P&L).** `price_settle_*` and `price_fill` run the book step
+  first (`complete_held_book`, the real `snapshot_daily_book`), then prices, then the fill; a failed
+  step does not stop the next. From close+15 and while no exchange has completed a later session:
+  - an account with no rows of the session, until 08:00 of the next open day;
+  - an account whose positions predate that family's close, or whose holdings predate the NSE close
+    (the close write was missed), only before the 08:00 that ends the session's own day and while
+    every market is closed. A confirmed-empty marker counts as a positions write. Settled rows keep
+    their values (upsert rule).
+- **Held book, price fill.** Rows still without `daily_book.ltp` take the stored price, same 08:00
+  limit. A stored `ltp`, quantity and P&L are never changed by this step.
+- A settle retry asks only for prices not yet final; an answered batch is kept when a later one
+  fails; an unreadable calendar fails the run so it is retried.
 - A symbol first read after its close is stored from that fresh quote; cached or substituted values
   are never stored.
 - Just after a close, before the store is written, rows show the live value (never an older price).

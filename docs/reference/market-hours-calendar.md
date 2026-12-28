@@ -9,7 +9,8 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Read the rule before any per-day cache, and never store an override answer in one.
 - Settlement cutoffs and previous-close queries do not follow overrides; keep level 2 out of `_effective_gate_rows*`.
 - Stored close prices ([price-snapshot.md](../features/price-snapshot.md)): a missed close is filled only before
-  08:00 of that exchange's next open day, price only; never overwrite a stored price with a failed or zero fetch.
+  08:00 of that exchange's next open day, price only, except that a held book whose close write was missed is
+  rewritten whole (quantity, P&L) before 08:00; never overwrite a stored price with a failed or zero fetch.
   Held symbols' previous close stays `daily_book.ltp`. Watchlist, batch-quote and mover rows go through
   `helpers/price_for.py`.
 

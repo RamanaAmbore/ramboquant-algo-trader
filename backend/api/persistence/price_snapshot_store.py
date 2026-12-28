@@ -65,12 +65,16 @@ async def write(prices: "dict[tuple[str, str], float]", session_date: date, *,
 
 
 async def stored_set(session_date: date, exchanges: "tuple[str, ...]", *,
-                     unpriced_only: bool = False) -> "set[tuple[str, str]]":
-    """(exchange, symbol) rows of the session on `exchanges`."""
+                     unpriced_only: bool = False,
+                     unsettled_only: bool = False) -> "set[tuple[str, str]]":
+    """(exchange, symbol) rows of the session on `exchanges`. `unsettled_only`: unpriced
+    or priced before close+15."""
     q = ("SELECT exchange, symbol FROM price_snapshot "
          "WHERE session_date = :d AND exchange IN :x")
     if unpriced_only:
         q += " AND price IS NULL"
+    if unsettled_only:
+        q += " AND (price IS NULL OR NOT settled)"
     async with async_session() as s:
         result = await s.execute(text(q).bindparams(bindparam("x", expanding=True)),
                                  {"d": session_date, "x": list(exchanges)})

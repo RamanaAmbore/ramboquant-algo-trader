@@ -1,6 +1,6 @@
 """Close-price tasks (#141): per exchange family `price_close_*` at the close,
 `price_settle_*` from close+15, and the daily `price_fill` for sessions still missing
-prices (weekends, holidays, restarts). Every body refuses to store after 08:00 of that
+prices or a close write of the held book (weekends, holidays, restarts). Every body refuses to store after 08:00 of that
 exchange's next open day (`price_capture`)."""
 from __future__ import annotations
 
@@ -41,9 +41,7 @@ def _declare(market: str) -> None:
     @stage.task(f"price_settle_{name}", days=_DAYS[market], catchup=ALWAYS,
                 uses=USES_PRICE_SNAPSHOT, at=offset(stage.at, _settle_offset))
     async def price_settle(ctx: Ctx) -> None:
-        await pc.capture(market, ctx.cycle_date, refetch=True)
-        await pc.fill_book_ltp(market, ctx.cycle_date)
-        await pc.complete_held_book(market, ctx.cycle_date)
+        await pc.settle_session(market, ctx.cycle_date, refetch=True)
         await _sparkline(ctx.cycle_date)
 
 
@@ -61,11 +59,9 @@ async def price_fill(ctx: Ctx) -> None:
         try:
             session = await ps.last_session(market, pc.clock())
             if session is None:
+                errors.append(f"{market}: calendar unreadable")
                 continue
-            stored = await pc.capture(market, session)
-            await pc.fill_book_ltp(market, session)
-            await pc.complete_held_book(market, session)
-            if stored:
+            if await pc.settle_session(market, session):
                 await _sparkline(session)
         except Exception as e:
             errors.append(f"{market}: {type(e).__name__}: {e}")
