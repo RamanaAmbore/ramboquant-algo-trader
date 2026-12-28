@@ -28,5 +28,5 @@ def test_check_reads_default_row_and_warns():
 
 def test_wired_after_dst_sync():
     from pathlib import Path
-    src = (Path(__file__).resolve().parents[1] / "api/background_tasks/data_refresh.py").read_text()
+    src = (Path(__file__).resolve().parents[1] / "api/background_tasks/holiday_calendar.py").read_text()
     assert src.index("check_mcx_schedule_row()") > src.index("_sync_mcx_dst_close_time_coro()")
