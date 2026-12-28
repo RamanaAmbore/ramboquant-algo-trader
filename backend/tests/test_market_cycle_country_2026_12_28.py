@@ -25,7 +25,8 @@ from backend.api.algo import market_cycle_stages as stages
 from backend.api.algo.market_cycle_store import DbStore, reset_values
 from backend.api.algo.market_cycle_types import EVERY_DAY, FILL, UNKNOWN_HOURS, Cycle, Hours, zone_of
 from backend.api.models_market_cycle import MarketCycleRun, upgrade_run_table
-from backend.tests.market_cycle_helpers import Capture, at, drain, end_of_day, in_cycle, kind, when
+from backend.api.models_sys import ExchangeSchedule
+from backend.tests.market_cycle_helpers import Capture, MemoryStore, at, drain, end_of_day, in_cycle, kind, when
 
 NY = ZoneInfo("America/New_York")
 IN_DAY, US_DAY = date(2026, 12, 28), date(2026, 12, 27)
@@ -210,6 +211,7 @@ def test_in_is_the_only_declared_cycle():
 
 
 def test_a_trigger_outside_the_cycle_time_zone_is_refused():
+    mc.engine()                                      # the engine sets IN's log zone
     c = in_cycle(tz=NY)
     assert str(zone_of("IN")) == "Asia/Kolkata"      # declaring alone changes no log zone
     c.stage("b1", at=at(lambda: dtime(4, 0)), until=end_of_day(0))     # IN's builders
@@ -325,6 +327,43 @@ async def test_in_done_probes_read_the_declared_markers(monkeypatch):
                     "task_markers.market_status_report_date"]
 
 
+@pytest.mark.parametrize("marked", ["IN", "US"])
+async def test_one_cycles_marker_never_settles_the_others_task(marked):
+    settings: dict = {}
+    ran: list = []
+    engines = {}
+    for code, tz in (("IN", ZoneInfo("Asia/Kolkata")), ("US", NY)):
+        c = Cycle(f"c-{code}", code=code, tz=tz, calendar=Calendar(),
+                  day_starts_at=timedelta(hours=4), day_rules={EVERY_DAY: ()},
+                  markers=stages.MARKERS if code == "IN" else None)
+
+        async def done(d, c=c):
+            return settings.get(c.marker("calendar_refresh")) == d.isoformat()
+
+        async def body(ctx, c=c):
+            ran.append(c.code)
+            settings[c.marker("calendar_refresh")] = ctx.cycle_date.isoformat()
+
+        c.stage("b1", at=c.at(lambda: dtime(4, 0)), until=c.end_of_day(0)).task(
+            "calendar_refresh", days=EVERY_DAY, kind=kind(), done=done)(body)
+        engines[code] = mc.Engine(c, MemoryStore(), spacing_s=0)
+    cycle = engines[marked].cycle
+    settings[cycle.marker("calendar_refresh")] = cycle.cycle_date(NOW).isoformat()
+    for engine in engines.values():
+        await engine.self_heal(NOW)
+        await drain(engine)
+    assert ran == [c for c in ("IN", "US") if c != marked]
+
+
+async def test_the_status_report_writer_uses_the_declared_marker(monkeypatch):
+    from backend.api.background_tasks.session_cycle import _msr_mark_done
+    from backend.shared.helpers import settings
+    write = AsyncMock()
+    monkeypatch.setattr(settings, "set_string", write)
+    await _msr_mark_done(IN_DAY)
+    assert write.await_args.args[0] == stages.CYCLE.marker("market_status_report")
+
+
 # -- start wait -------------------------------------------------------------------
 async def test_only_the_cycle_that_declares_a_start_wait_waits(monkeypatch):
     from backend.api.background_tasks import market_cycle_task as task
@@ -352,8 +391,9 @@ def test_a_missing_startup_task_is_refused():
 
 # -- IN's calendar ----------------------------------------------------------------
 def _row(gate, exchanges, day=None, o=dtime(8, 0), c=dtime(23, 30), **kw):
-    return SimpleNamespace(**{"gate": gate, "exchanges": exchanges, "date": day, "open_time": o,
-                              "close_time": c, "is_open": o is not None, "reason": None, **kw})
+    return ExchangeSchedule(**{"gate": gate, "exchanges": exchanges, "date": day, "open_time": o,
+                               "close_time": c, "is_open": o is not None, "reason": None,
+                               "session_name": "regular", "source": "operator", **kw})
 
 
 DEFAULT_ROWS = [_row("NON-MCX", ["NSE"]), _row("MCX", ["MCX"])]

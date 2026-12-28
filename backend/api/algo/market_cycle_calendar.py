@@ -56,7 +56,7 @@ def _date_row_hours(d: date, exchange: str, trading_open: time) -> "Hours | None
              if r.date == d and r.gate.upper() == _gate(exchange)
              and exchange.upper() in [x.upper() for x in (r.exchanges or [])]
              and r.is_open and r.open_time and r.close_time
-             and not str(r.reason or "").startswith("pinned:")]
+             and not (r.source == "system" and str(r.reason or "").startswith("pinned:"))]
     if not spans:
         return None
     return Hours(min(s for s, _ in spans), max(e for _, e in spans), "schedule")

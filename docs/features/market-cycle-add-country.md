@@ -29,7 +29,7 @@ the API at startup.
 
 - `unknown` holds tasks in `waiting(calendar)` and alerts after 10 minutes. Never guess.
 - `hours` answers the usual hours on a closed day; openness is `market_day`'s answer.
-- `regular=True` answers the configured usual hours and is never unknown.
+- `regular=True` answers the configured usual hours without the loaded schedule.
 
 ## Stages and tasks
 

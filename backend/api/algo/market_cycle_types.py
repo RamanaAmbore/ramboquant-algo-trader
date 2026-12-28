@@ -38,7 +38,7 @@ class CycleCalendar(Protocol):
 
     def hours(self, d: date, market: str, *, regular: bool = False) -> Hours:
         """Hours of `d`, or UNKNOWN_HOURS. `regular`: the configured usual hours,
-        ignoring date overrides (never unknown)."""
+        ignoring date overrides (no dependency on a loaded schedule)."""
 
 
 Resolver = Callable[[date], datetime]
