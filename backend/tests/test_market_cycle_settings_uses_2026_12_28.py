@@ -11,13 +11,14 @@ import pytest
 
 from backend.api.algo import market_cycle as mc
 from backend.api.algo.market_cycle_types import (
-    ALWAYS, EVERY_DAY, IN_WINDOW, NEVER_REPEAT, NotApplicableNow)
+    ALWAYS, IN_WINDOW, NEVER_REPEAT, Ctx, NotApplicableNow)
 from backend.shared.helpers import genai_api, settings, settings_live
 from backend.shared.helpers.settings_country import storage_key
 from backend.shared.helpers.settings_registry import PROCESSES
 from backend.tests.market_cycle_helpers import (
-    DAY, at, catchup, cycle_with, declare_task, drain, make_engine, row, tick, when)
+    DAY, catchup, cycle_with, declare_task, drain, make_engine, row, tick, when)
 from backend.tests.market_cycle_live_world import Outside, World
+from backend.tests.test_settings_live import _row, table  # noqa: F401 (fixture)
 
 pytestmark = pytest.mark.asyncio
 
@@ -169,21 +170,20 @@ async def test_another_countrys_value_leaves_in_alone():
     assert a.runs == 2
 
 
-async def test_a_change_found_by_the_periodic_reload_behaves_the_same(monkeypatch):
+async def test_a_change_found_by_the_periodic_reload_behaves_the_same(table):
+    """The real `reload_cache` over a row changed behind the cache's back (psql, script)."""
+    table[KEY] = _row(KEY, "m1", "string")
+    await settings.reload_cache()
     c = cycle_with()
     a = Job(c, "a", of=one_try(), uses=(KEY,))
     eng = make_engine(c)
     await tick(eng, when(6), boot=True)
-
-    async def reload():
-        settings._CACHE[KEY] = "from-psql"
-        settings_live.notify({KEY})
-
-    monkeypatch.setattr(settings, "reload_cache", reload)
-    loop = asyncio.create_task(settings_live.reload_forever(0))
-    await asyncio.sleep(0.02)
-    loop.cancel()
+    await settings.reload_cache()                       # nothing changed
     await tick(eng, when(6, 1), passes=2)
+    assert a.runs == 1
+    table[KEY] = _row(KEY, "from-psql", "string")
+    await settings.reload_cache()
+    await tick(eng, when(6, 2), passes=2)
     assert a.runs == 2
 
 
@@ -215,6 +215,34 @@ async def test_the_heartbeat_wakes_on_a_used_key_and_reconciles():
         await drain(eng)
         beat.cancel()
     assert a.runs == 2
+
+
+# -- real bodies: a failed content day, then a saved AI setting -----------------
+@pytest.mark.parametrize("saved_at,key,fetched", [
+    ((12, 0), "genai.fallback_model", 1),     # outside 05:30-08:00: the block is ignored
+    ((6, 30), "genai.fallback_model", 0),     # inside it: honoured, as after a restart
+    ((12, 0), "polling.slow_ms", 0),          # a key no task uses
+])
+async def test_fixing_the_ai_setting_after_a_quota_block(tmp_path, saved_at, key, fetched):
+    ai = {"up": False}
+    async with World(tmp_path / "db", Outside(ai=lambda: ai["up"], quota=True)) as w:
+        await w.tick(when(5, 30), boot=True)
+        await w.tick(when(6))                            # the status report (05:35) is out
+        if saved_at >= (8, 0):
+            for t in (when(8, 1), when(9)):
+                await w.tick(t)
+        before, sends = dict(w.outside.fetches), dict(w.outside.sends)
+        assert before["market"] == 1
+        ai["up"] = True
+        await settings.apply_saved(key, "new-value")
+        await w.tick(when(*saved_at))
+        assert w.outside.fetches["market"] - before["market"] == fetched, w.status()
+        assert w.outside.fetches["news"] == before["news"]
+        assert dict(w.outside.sends) == sends            # no alert and no report repeated
+        if fetched:
+            content = await w.content()
+            assert (content["market"], content["outlook"]) == ("ai", "AI outlook"), content
+            assert w.status()["content_market"] == w.status()["content_outlook"] == "done"
 
 
 # -- the declarations --------------------------------------------------------
@@ -259,7 +287,8 @@ _DELIVERY = {"notifications.telegram_enabled", "notifications.email_enabled",
 
 
 async def test_no_task_reads_a_setting_it_does_not_declare(tmp_path):
-    """Real bodies and gates over SQLite: a good day, a day AI fails, an idle day."""
+    """Real bodies over SQLite (good day, AI failing, quota block), then every task's
+    done probe and gate, which run in the reconcile pass and not under a task's name."""
     reads: dict = defaultdict(set)
     days = [Outside(), Outside(ai=lambda: False), Outside(ai=lambda: False, quota=True)]
     for n, outside in enumerate(days):
@@ -269,6 +298,13 @@ async def test_no_task_reads_a_setting_it_does_not_declare(tmp_path):
             settings._CACHE["market.claude_primary_enabled"] = "true"
             for t in (when(6), when(6, 45), when(7, 30), when(8, 1), when(8, 35)):
                 await w.tick(t)
+            for key, t in w.eng.cycle.tasks.items():
+                asyncio.current_task().set_name(f"market-cycle-{key}")
+                if t.done:
+                    await t.done(DAY)
+                if t.gate:
+                    await t.gate(Ctx(DAY, when(7)))
+            asyncio.current_task().set_name("test")
     # calendar_refresh and content_news have their reading parts replaced by World: below
     assert {"content_market", "content_outlook", "market_status_report"} <= set(reads), reads
     for task, keys in reads.items():
