@@ -86,7 +86,7 @@ async def test_id1_readers_unchanged():
     import inspect
     from backend.api.background_tasks import market_content as mc
     src = inspect.getsource(mc)
-    assert src.count("s.get(MarketReport, 1)") >= 4 and src.count("s.get(MarketOutlook, 1)") >= 3
+    assert src.count("s.get(MarketReport, 1)") >= 4 and src.count("s.get(MarketOutlook, 1)") >= 2
     assert "history" not in inspect.getsource(mc._load_market_from_db)
 
 

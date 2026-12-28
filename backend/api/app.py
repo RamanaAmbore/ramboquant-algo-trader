@@ -38,7 +38,7 @@ from backend.api.routes.strategies import StrategiesController
 from backend.api.routes.nav import NavController
 from backend.api.routes.investor import InvestorAdminController, InvestorPortalController, InvestorStatementsController
 from backend.api.routes.history import HistoryController
-from backend.api.routes.trade_fills import TradeFillsController
+from backend.api.routes.trade_fills import TradeFillsController; from backend.api.routes.market_cycle import MarketCycleController  # noqa: E702
 from backend.api.routes.market_history import MarketHistoryController
 from backend.api.routes.algo import algo_ws_handler
 from backend.api.routes.auth import AuthController
@@ -75,7 +75,7 @@ from backend.api.routes.options import OptionsController
 from backend.api.routes.expiry import ExpiryController
 from backend.api.routes.derivatives import DerivativesController
 from backend.api.routes.alerts import AlertsController
-from backend.api.routes.health import HealthController, PersistenceAdminController, BrokerHealthController, BrokerConnectionEventsController
+from backend.api.routes.health import public_health, HealthController, PersistenceAdminController, BrokerHealthController, BrokerConnectionEventsController
 from backend.api.routes.pnl import PnLController
 from backend.api.routes.simulator import SimulatorController
 from backend.api.routes.replay import ReplayController
@@ -207,7 +207,7 @@ _route_handlers = [
     InvestorAdminController,
     InvestorPortalController,
     InvestorStatementsController,
-    HistoryController, TradeFillsController, MarketHistoryController, ClaudeMarketPublishController,
+    HistoryController, TradeFillsController, MarketHistoryController, ClaudeMarketPublishController, MarketCycleController,
     HoldingsController,
     PositionsController,
     FundsController,
@@ -228,7 +228,7 @@ _route_handlers = [
     SettingsController,
     PollingSettingsController,
     AlertsController,
-    HealthController,
+    HealthController, public_health,
     PersistenceAdminController,
     BrokerHealthController,
     BrokerConnectionEventsController,

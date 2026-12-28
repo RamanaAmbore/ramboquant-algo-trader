@@ -8,6 +8,7 @@ Stdlib only. All external effects (git, gh, ssh, http, sleep) go through an inje
 `Runner`, so the logic is unit-testable with no network or ssh. --dry-run prints the
 commands that would run without executing them. Never prints secrets or account ids.
 """
+import json
 import re
 import subprocess
 import sys
@@ -25,6 +26,7 @@ ENV = {
                  target="main", src="dev", wait=480),
 }
 NOISE = ("DAILY-CONTENT", "PNL-SYNC")
+HEARTBEAT_STALE_S = 120            # the cycle reconciles every 30 s
 UNITS = {"ramboq_api": "ramboq_api.service", "ramboq_dev_api": "ramboq_dev_api.service",
          "ramboq_conn": "ramboq_conn.service"}
 
@@ -59,6 +61,16 @@ class Runner:
             return e.code
         except Exception:
             return 0
+
+    def body(self, url, timeout=15):
+        """Response text of a GET, "" when it cannot be read."""
+        if self.dry_run:
+            return ""
+        try:
+            with urllib.request.urlopen(urllib.request.Request(url, headers={"User-Agent": "deploy-check/1.0"}), timeout=timeout) as r:
+                return r.read(4096).decode("utf-8", "replace")
+        except Exception:
+            return ""
 
     def sleep(self, s):
         if not self.dry_run:
@@ -299,6 +311,19 @@ def check_restarted(r, env):
     return []
 
 
+NOT_REPORTED = "not reported"
+
+
+def heartbeat_age(env, r):
+    """Seconds since the market cycle's last pass, from the public /health. None: the
+    cycle reports no pass yet. NOT_REPORTED: an answer without the field."""
+    try:
+        age = json.loads(r.body(ENV[env]["base"] + "/health"))["market_cycle_heartbeat_age_s"]
+        return None if age is None else float(age)
+    except (ValueError, KeyError, TypeError):
+        return NOT_REPORTED
+
+
 def verify_once(env, sha, r):
     e = ENV[env]
     probs = []
@@ -316,6 +341,11 @@ def verify_once(env, sha, r):
         code = r.http(e["base"] + path)
         if code != 200:
             probs.append(f"{path} -> {code}")
+    age = heartbeat_age(env, r)
+    if age is None:
+        probs.append("market cycle reports no reconcile pass yet")
+    elif age != NOT_REPORTED and age > HEARTBEAT_STALE_S:
+        probs.append(f"market cycle heartbeat is {age:.0f}s old (limit {HEARTBEAT_STALE_S}s)")
     _, jr = r.ssh(f"journalctl -u {e['api']} --since '6 minutes ago' --no-pager 2>/dev/null", 60)
     bad = _journal_bad(jr)
     if bad:
@@ -339,7 +369,9 @@ def verify(env, sha, r, interval=20, out=print, settle=5):
         if not probs:
             probs = _settled(env, r, settle)
             if not probs:
-                out(f"verify {env} {sha}: PASS")
+                age = heartbeat_age(env, r)
+                out(f"verify {env} {sha}: PASS (market cycle heartbeat "
+                    f"{age if age in (None, NOT_REPORTED) else f'{age:.0f}s ago'})")
                 return 0
             break
         if r.dry_run:

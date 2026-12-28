@@ -28,6 +28,8 @@ async def _well_behaved():
 
 async def test_stubborn_task_does_not_block_shutdown(monkeypatch):
     monkeypatch.setattr(bg, "_SHUTDOWN_CANCEL_TIMEOUT_S", 0.3)
+    # never shut the shared executor down: later tests in the same run use it
+    monkeypatch.setattr(bg, "_executor", SimpleNamespace(shutdown=lambda **_: None))
     release = asyncio.Event()
     stubborn = asyncio.create_task(_stubborn(release), name="stubborn")
     good = asyncio.create_task(_well_behaved(), name="good")

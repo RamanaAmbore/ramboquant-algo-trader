@@ -100,35 +100,6 @@ class TestLoadMarketFromDbServesAnyAge:
 # _market_needs_refresh_today
 # ---------------------------------------------------------------------------
 
-class TestMarketNeedsRefreshToday:
-    @pytest.mark.asyncio
-    async def test_no_row_needs_refresh(self):
-        from backend.api import background as bg
-
-        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(None)):
-            assert await bg._market_needs_refresh_today() is True
-
-    @pytest.mark.asyncio
-    async def test_row_generated_today_ist_does_not_need_refresh(self):
-        from backend.api import background as bg
-        from backend.shared.helpers.date_time_utils import timestamp_indian
-
-        row = MagicMock()
-        row.generated_at = timestamp_indian().astimezone(timezone.utc)
-        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(row)):
-            assert await bg._market_needs_refresh_today() is False
-
-    @pytest.mark.asyncio
-    async def test_row_generated_yesterday_ist_needs_refresh(self):
-        from backend.api import background as bg
-        from backend.shared.helpers.date_time_utils import timestamp_indian
-
-        row = MagicMock()
-        row.generated_at = (timestamp_indian() - timedelta(days=1)).astimezone(timezone.utc)
-        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(row)):
-            assert await bg._market_needs_refresh_today() is True
-
-
 # ---------------------------------------------------------------------------
 # _perform_market_refresh_once
 # ---------------------------------------------------------------------------
@@ -225,179 +196,9 @@ class TestPerformMarketRefreshOnce:
 # _daily_content_refresh_cycle
 # ---------------------------------------------------------------------------
 
-class TestDailyContentRefreshCycle:
-    @pytest.mark.asyncio
-    async def test_already_fresh_returns_immediately_no_sleep(self):
-        """News side is mocked as already-fresh too (commit B extended
-        `_daily_content_refresh_cycle` to also check/perform news; a
-        market-only test must not accidentally exercise the REAL news
-        path — see test_news_daily_reset.py's
-        TestDailyContentRefreshCycleWithNews for news-specific coverage).
-        Outlook + the retention purge (2026-12) are mocked inert too —
-        otherwise this test makes real, unmocked DB calls and either
-        hangs or takes the full real-network-timeout path."""
-        from backend.api import background as bg
-
-        with patch.object(bg, "_market_needs_refresh_today", new=AsyncMock(return_value=False)), \
-             patch.object(bg, "_perform_market_refresh_once", new=AsyncMock()) as mock_perform, \
-             patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)), \
-             patch.object(bg, "_perform_news_refresh_once", new=AsyncMock()) as mock_news, \
-             patch.object(bg, "_attempt_outlook_refresh_if_ready", new=AsyncMock(return_value=True)), \
-             patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()), \
-             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-            await bg._daily_content_refresh_cycle()
-
-        mock_perform.assert_not_called()
-        mock_news.assert_not_called()
-        mock_sleep.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_succeeds_on_first_attempt_no_retry(self):
-        from backend.api import background as bg
-
-        with patch.object(bg, "_market_needs_refresh_today", new=AsyncMock(return_value=True)), \
-             patch.object(bg, "_perform_market_refresh_once", new=AsyncMock(return_value=True)), \
-             patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)), \
-             patch.object(bg, "_perform_news_refresh_once", new=AsyncMock()), \
-             patch.object(bg, "_attempt_outlook_refresh_if_ready", new=AsyncMock(return_value=True)), \
-             patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()), \
-             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-            await bg._daily_content_refresh_cycle()
-
-        mock_sleep.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_gives_up_after_0800_ist_without_looping_forever(self):
-        from backend.api import background as bg
-
-        late_now = datetime(2026, 9, 26, 8, 5, 0)
-        with patch.object(bg, "_market_needs_refresh_today", new=AsyncMock(return_value=True)), \
-             patch.object(bg, "_perform_market_refresh_once", new=AsyncMock(return_value=False)), \
-             patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)), \
-             patch.object(bg, "_perform_news_refresh_once", new=AsyncMock()), \
-             patch.object(bg, "_attempt_outlook_refresh_if_ready", new=AsyncMock(return_value=False)), \
-             patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()), \
-             patch.object(bg, "timestamp_indian", return_value=late_now), \
-             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-            await bg._daily_content_refresh_cycle()
-
-        mock_sleep.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_retries_every_30_min_before_0800(self):
-        from backend.api import background as bg
-
-        early_now = datetime(2026, 9, 26, 6, 0, 0)
-        attempts = {"n": 0}
-
-        async def _perform():
-            attempts["n"] += 1
-            return attempts["n"] >= 2   # fail once, succeed on retry
-
-        with patch.object(bg, "_market_needs_refresh_today", new=AsyncMock(return_value=True)), \
-             patch.object(bg, "_perform_market_refresh_once", new=_perform), \
-             patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)), \
-             patch.object(bg, "_perform_news_refresh_once", new=AsyncMock()), \
-             patch.object(bg, "_attempt_outlook_refresh_if_ready", new=AsyncMock(return_value=True)), \
-             patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()), \
-             patch.object(bg, "timestamp_indian", return_value=early_now), \
-             patch("asyncio.sleep", new=AsyncMock()) as mock_sleep:
-            await bg._daily_content_refresh_cycle()
-
-        assert attempts["n"] == 2
-        mock_sleep.assert_awaited_once_with(30 * 60)
-
-
 # ---------------------------------------------------------------------------
 # _spawn_daily_content_refresh — double-spawn guard
 # ---------------------------------------------------------------------------
-
-class TestSpawnDailyContentRefreshGuard:
-    def teardown_method(self):
-        from backend.api import background as bg
-        bg._DAILY_CONTENT_TASK = None
-
-    @pytest.mark.asyncio
-    async def test_second_spawn_while_running_is_skipped(self):
-        from backend.api import background as bg
-
-        bg._DAILY_CONTENT_TASK = None
-
-        async def _never_ending():
-            import asyncio as _a
-            await _a.sleep(3600)
-
-        with patch.object(bg, "_daily_content_refresh_cycle", side_effect=_never_ending):
-            bg._spawn_daily_content_refresh()
-            first_task = bg._DAILY_CONTENT_TASK
-            bg._spawn_daily_content_refresh()
-            second_task = bg._DAILY_CONTENT_TASK
-
-        assert first_task is second_task, (
-            "A second spawn while the first task is still running must be "
-            "a no-op — Gemini's free-tier budget and news's truncate+reload "
-            "must never run twice concurrently"
-        )
-        first_task.cancel()
-
-    @pytest.mark.asyncio
-    async def test_spawn_again_after_prior_task_finished(self):
-        from backend.api import background as bg
-
-        bg._DAILY_CONTENT_TASK = None
-
-        async def _quick():
-            return None
-
-        with patch.object(bg, "_daily_content_refresh_cycle", side_effect=_quick):
-            bg._spawn_daily_content_refresh()
-            first_task = bg._DAILY_CONTENT_TASK
-            await first_task
-
-            bg._spawn_daily_content_refresh()
-            second_task = bg._DAILY_CONTENT_TASK
-            await second_task
-
-        assert first_task is not second_task, (
-            "Once the prior cycle has finished, a new spawn must create a "
-            "fresh task (e.g. the next day's 05:30 wake-up)"
-        )
-
-    @pytest.mark.asyncio
-    async def test_on_shutdown_cancels_in_flight_daily_content_task(self):
-        """_DAILY_CONTENT_TASK is spawned dynamically, not part of
-        app.state.bg_tasks — on_shutdown must cancel it explicitly or a
-        market/news refresh is left dangling mid-flight on shutdown."""
-        from backend.api import background as bg
-
-        async def _never_ending():
-            await asyncio.sleep(3600)
-
-        with patch.object(bg, "_daily_content_refresh_cycle", side_effect=_never_ending):
-            bg._spawn_daily_content_refresh()
-            task = bg._DAILY_CONTENT_TASK
-
-        app = MagicMock()
-        app.state.bg_tasks = []
-        try:
-            await bg.on_shutdown(app)
-            assert task.done() and task.cancelled()
-        finally:
-            # on_shutdown's real implementation ends with
-            # `_executor.shutdown(wait=False)` on the MODULE-LEVEL,
-            # process-wide ThreadPoolExecutor every `background._run()`
-            # call depends on. This is the one test in the suite that
-            # calls the real (unmocked) on_shutdown, so without this
-            # restore every later test in the SAME pytest process that
-            # exercises `_run()` (e.g. anything going through
-            # `_perf_run_agent_engine`'s `_resolve_spot_prices`/quote
-            # fetch calls) would silently see every submitted job raise
-            # "cannot schedule new futures after shutdown" — a real
-            # cross-test-file pollution bug, not specific to any one
-            # caller of `_run()`.
-            from concurrent.futures import ThreadPoolExecutor
-            bg._executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ramboq-bg")
-
 
 # ---------------------------------------------------------------------------
 # _task_market — startup hydration + spawn, no independent daily loop
@@ -406,29 +207,6 @@ class TestSpawnDailyContentRefreshGuard:
 # ---------------------------------------------------------------------------
 # Source-level: spawn point placement inside _task_holiday_refresh
 # ---------------------------------------------------------------------------
-
-def test_spawn_call_present_before_do_all_in_holiday_refresh_source():
-    """`_spawn_daily_content_refresh()` must be called INSIDE the wake-up
-    body, textually BEFORE `outcomes = await _do_all()` — placing it
-    after would delay the market/news spawn until holiday-refresh's own
-    (potentially hours-long) retry loop finishes."""
-    src = _BG_PATH.read_text()
-    m = re.search(
-        r"async def _task_holiday_refresh\b.*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert m is not None, "_task_holiday_refresh not found in background.py"
-    body = m.group(0)
-
-    spawn_idx = body.find("_spawn_daily_content_refresh()")
-    do_all_idx = body.find("await _do_all()")
-    assert spawn_idx != -1, "_spawn_daily_content_refresh() call not found in _task_holiday_refresh"
-    assert do_all_idx != -1, "_do_all() call not found in _task_holiday_refresh"
-    assert spawn_idx < do_all_idx, (
-        "_spawn_daily_content_refresh() must be called BEFORE _do_all() so "
-        "a slow holiday-calendar retry loop can never delay the market/news spawn"
-    )
-
 
 def test_task_market_has_no_second_independent_while_loop():
     """_task_market must no longer contain its own daily `while True:`
@@ -485,3 +263,32 @@ def test_market_py_uses_midnight_cutoff_for_cycle_date():
             f"Expected get_cycle_date(hours=0, mins=0, ...) at every call "
             f"site in market.py, got get_cycle_date({args})"
         )
+
+
+class TestMarketNeedsRefreshToday:
+    @pytest.mark.asyncio
+    async def test_no_row_needs_refresh(self):
+        from backend.api import background as bg
+
+        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(None)):
+            assert await bg._market_needs_refresh_today() is True
+
+    @pytest.mark.asyncio
+    async def test_row_generated_today_ist_does_not_need_refresh(self):
+        from backend.api import background as bg
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+
+        row = MagicMock()
+        row.generated_at = timestamp_indian().astimezone(timezone.utc)
+        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(row)):
+            assert await bg._market_needs_refresh_today() is False
+
+    @pytest.mark.asyncio
+    async def test_row_generated_yesterday_ist_needs_refresh(self):
+        from backend.api import background as bg
+        from backend.shared.helpers.date_time_utils import timestamp_indian
+
+        row = MagicMock()
+        row.generated_at = (timestamp_indian() - timedelta(days=1)).astimezone(timezone.utc)
+        with patch("backend.api.database.async_session", side_effect=lambda: _session_ctx(row)):
+            assert await bg._market_needs_refresh_today() is True

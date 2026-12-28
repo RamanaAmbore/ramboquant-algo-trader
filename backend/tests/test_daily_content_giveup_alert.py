@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.api import background as bg
+from backend.api.background_tasks import market_content
 from backend.shared.helpers import genai_api
 
 
@@ -28,6 +29,7 @@ def store(monkeypatch):
     async def _set(k, v, **kw):
         d[k] = v
     monkeypatch.setattr(st, "set_string", _set)
+    monkeypatch.setattr(market_content, "_GIVEUP_SENT", {})
     genai_api._LAST_FAILURE["kind"] = None
     yield d
     genai_api._LAST_FAILURE["kind"] = None
@@ -74,87 +76,6 @@ class TestGiveUpAlert:
         assert extra["source_name"] == "Daily content refresh"
         assert extra["action_required"] is True
         assert extra["genai_error_class"] == "quota_exhausted"
-
-    @pytest.mark.asyncio
-    async def test_cycle_giveup_emits_alert(self, store):
-        with patch.object(bg, "_market_needs_refresh_today", new=AsyncMock(return_value=True)), \
-             patch.object(bg, "_perform_market_refresh_once", new=AsyncMock(return_value=False)), \
-             patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)), \
-             patch.object(bg, "_attempt_outlook_refresh_if_ready", new=AsyncMock(return_value=False)), \
-             patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()), \
-             patch.object(bg, "timestamp_indian", return_value=datetime(2026, 12, 15, 8, 30)), \
-             patch.object(bg, "_daily_content_giveup_alert", new=AsyncMock()) as alert, \
-             patch.object(bg, "_daily_content_generation_enabled", return_value=True):
-            await bg._daily_content_refresh_cycle()
-        alert.assert_awaited_once_with(False, True, False)
-
-
-class TestQuotaRetrySuppression:
-    def _patches(self, market_mock, now_hour=5):
-        return [
-            patch.object(bg, "_market_needs_refresh_today", new=AsyncMock(return_value=True)),
-            patch.object(bg, "_perform_market_refresh_once", new=market_mock),
-            patch("backend.api.routes.news._news_needs_reset_today", new=AsyncMock(return_value=False)),
-            patch.object(bg, "_attempt_outlook_refresh_if_ready", new=AsyncMock(return_value=False)),
-            patch("backend.api.routes.news._perform_news_retention_purge_once", new=AsyncMock()),
-            patch.object(bg, "timestamp_indian", return_value=datetime(2026, 12, 15, now_hour, 30)),
-            patch.object(bg, "_daily_content_giveup_alert", new=AsyncMock()),
-            patch.object(bg, "_daily_content_generation_enabled", return_value=True),
-        ]
-
-    async def _run(self, market_mock, sleep_mock, hour=5):
-        from contextlib import ExitStack
-        with ExitStack() as es:
-            for p in self._patches(market_mock, hour):
-                es.enter_context(p)
-            es.enter_context(patch("asyncio.sleep", new=sleep_mock))
-            await bg._daily_content_refresh_cycle()
-
-    @pytest.mark.asyncio
-    async def test_quota_one_attempt_then_blocked_across_restart(self, store):
-        async def _fail():
-            genai_api._LAST_FAILURE["kind"] = "quota_exhausted"
-            return False
-        market = AsyncMock(side_effect=_fail)
-        sleep = AsyncMock()
-        await self._run(market, sleep)
-        assert market.await_count == 1
-        sleep.assert_not_awaited()  # gave up at once, no 30-min loop
-        assert store[bg._QUOTA_BLOCK_MARKER_KEY] == "2026-12-15"
-        # simulated restart / redeploy same IST day: no further Gemini call
-        genai_api._LAST_FAILURE["kind"] = None
-        await self._run(market, sleep)
-        assert market.await_count == 1
-        # next IST day tries again
-        store[bg._QUOTA_BLOCK_MARKER_KEY] = "2026-12-14"
-        await self._run(market, sleep)
-        assert market.await_count == 2
-
-    @pytest.mark.asyncio
-    async def test_non_quota_failure_keeps_30min_retries(self, store):
-        calls = {"n": 0}
-
-        async def _fail():
-            calls["n"] += 1
-            genai_api._LAST_FAILURE["kind"] = "other"
-            return False
-        sleeps = {"n": 0}
-
-        async def _sleep(_s):
-            sleeps["n"] += 1
-        # hour stays 5 until 3 sleeps happened, then 8 => give up
-        market = AsyncMock(side_effect=_fail)
-        from contextlib import ExitStack
-        with ExitStack() as es:
-            for p in self._patches(market)[:5] + self._patches(market)[6:]:
-                es.enter_context(p)
-            es.enter_context(patch.object(
-                bg, "timestamp_indian",
-                side_effect=lambda: datetime(2026, 12, 15, 5 if sleeps["n"] < 3 else 8, 30)))
-            es.enter_context(patch("asyncio.sleep", new=_sleep))
-            await bg._daily_content_refresh_cycle()
-        assert calls["n"] == 4 and sleeps["n"] == 3
-
 
 class TestOutlookStatus:
     def _resp(self, cycle, content="real"):

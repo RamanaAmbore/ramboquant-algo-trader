@@ -258,6 +258,10 @@ async def test_gate_inactive_when_disabled_or_claude_row_or_after_deadline(monke
     assert await cm.claude_gate_active(now=t(5, 40))
 
 
+async def _noop(acc, s):
+    acc.append(s)
+
+
 async def test_market_step_skips_gemini_while_gate_active(monkeypatch):
     import backend.api.background_tasks.market_content as mc
     _settings(monkeypatch, True)
@@ -297,59 +301,3 @@ async def test_market_step_runs_gemini_chain_when_flag_off_or_after_deadline(mon
     monkeypatch.setattr(mc, "_perform_market_refresh_once", gem)
     assert await mc._dc_market_step(False) == (True, False)
     gem.assert_awaited_once()
-
-
-async def test_gate_sleep_flag_off_is_one_full_sleep(monkeypatch):
-    cm = _settings(monkeypatch, False)
-    slept = []
-
-    async def sl(s):
-        slept.append(s)
-    await cm.gate_sleep(False, sleep_fn=sl, now_fn=lambda: datetime(2026, 12, 21, 5, 40))
-    assert slept == [1800]
-
-
-async def test_gate_sleep_returns_when_claude_row_appears(monkeypatch):
-    cm = _settings(monkeypatch, True)
-    clock = {"n": 0}
-    slept = []
-
-    async def sl(s):
-        slept.append(s)
-        clock["n"] += 1
-    _row(monkeypatch, lambda: (clock["n"] >= 3, "claude" if clock["n"] >= 3 else None))
-    await cm.gate_sleep(False, sleep_fn=sl, now_fn=lambda: datetime(2026, 12, 21, 5, 40))
-    assert slept == [60, 60, 60]
-
-
-async def test_gate_sleep_stops_at_deadline_and_cap(monkeypatch):
-    cm = _settings(monkeypatch, True)
-    _row(monkeypatch, lambda: (False, None))
-    now = {"t": datetime(2026, 12, 21, 6, 43)}
-    slept = []
-
-    async def sl(s):
-        slept.append(s)
-        now["t"] = now["t"].replace(minute=now["t"].minute + 1)
-    await cm.gate_sleep(False, sleep_fn=sl, now_fn=lambda: now["t"])
-    assert slept == [60, 60]                                     # 06:45 reached -> gate inactive
-    # hard cap: never longer than full_seconds even if the deadline is far
-    slept.clear()
-    now["t"] = datetime(2026, 12, 21, 1, 0)
-    await cm.gate_sleep(False, sleep_fn=lambda s: _noop(slept, s), now_fn=lambda: now["t"], full_seconds=300)
-    assert sum(slept) == 300
-
-
-async def _noop(acc, s):
-    acc.append(s)
-
-
-async def test_gate_sleep_cancellation_propagates(monkeypatch):
-    import asyncio
-    cm = _settings(monkeypatch, True)
-    _row(monkeypatch, lambda: (False, None))
-
-    async def boom(s):
-        raise asyncio.CancelledError()
-    with pytest.raises(asyncio.CancelledError):
-        await cm.gate_sleep(False, sleep_fn=boom, now_fn=lambda: datetime(2026, 12, 21, 5, 40))

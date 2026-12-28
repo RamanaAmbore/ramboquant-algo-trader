@@ -8,7 +8,7 @@ link, and stores in Postgres. Gated by is_enabled('market_feed').
 Accumulate-forever design (2026-12 redesign, supersedes the 2026-09
 truncate-based design): headlines are NEVER wholesale-deleted on a daily
 cadence. `_perform_news_daily_refresh_once()` (background.py's
-`_daily_content_refresh_cycle`, spawned from the SAME 05:30 IST wake-up
+the market cycle `0530-all-start` content tasks, spawned from the SAME 05:30 IST wake-up
 `_task_holiday_refresh` uses for the holiday calendar — one shared clock,
 not an independent one) runs the SAME fetch-and-accumulate core as the
 live request path (`_fetch_and_accumulate`) — purge stale/duplicate rows,
@@ -270,7 +270,7 @@ async def _news_needs_reset_today() -> bool:
     made moments earlier by `_news_mark_reset_done_today`).
 
     Used ONLY by the background/startup-catchup path
-    (`_perform_news_daily_refresh_once` / `_daily_content_refresh_cycle`) —
+    (`_perform_news_daily_refresh_once` / the market cycle `0530-all-start` content tasks) —
     replaces the old in-memory `_last_reset` + wall-clock 07:00 check,
     which reset to None on every process restart and could re-truncate
     the table on a redeploy even after today's reset had already run."""
@@ -611,7 +611,7 @@ async def _fetch_and_accumulate() -> NewsResponse:
 
     Daily refresh no longer happens on this hot request path — see
     `_perform_news_daily_refresh_once` (background.py's
-    `_daily_content_refresh_cycle`, chained off the same 05:30 IST wake-up
+    the market cycle `0530-all-start` content tasks, chained off the same 05:30 IST wake-up
     as the holiday calendar refresh). This function only accumulates/dedupes,
     and never truncates the table."""
     if not is_enabled('market_feed'):
@@ -705,7 +705,7 @@ async def _perform_news_daily_refresh_once() -> bool:
 
 # ---------------------------------------------------------------------------
 # A5 — 2-year rolling retention purge (2026-12). Runs once per IST calendar
-# year, unconditionally from `_daily_content_refresh_cycle` (background.py)
+# year, unconditionally from the market cycle `0530-all-start` content tasks (background.py)
 # — cheap (one settings-table row read) once the marker is current for the
 # year, so it doesn't need to be gated behind the cycle's own
 # retry-until-08:00 give-up logic; a purge failure here logs and moves on,
@@ -775,7 +775,7 @@ def _retention_cutoff(now_ist: datetime) -> datetime:
 async def _perform_news_retention_purge_once() -> None:
     """Idempotent, once-per-IST-calendar-year purge of news_headlines rows
     older than the 2-year retention window. Safe to call on every pass of
-    `_daily_content_refresh_cycle` — a no-op once this year's marker is
+    the market cycle `0530-all-start` content tasks — a no-op once this year's marker is
     current. Never raises; a failure is logged and the marker is left
     unset so the next pass retries."""
     if not await _news_retention_purge_needed():

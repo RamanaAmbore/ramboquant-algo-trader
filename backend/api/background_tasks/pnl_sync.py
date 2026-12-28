@@ -16,7 +16,7 @@ from backend.api.background_tasks.pnl_sync_guard import PNL_SYNC_RESUME_DEADLINE
 # Operator instruction: "there is a 5:30 event, you can add refresh to it
 # with no negative consequence to existing 5:30 event" — piggybacks on the
 # SAME 05:30 IST wake-up `_task_holiday_refresh` already uses, via the
-# identical fire-and-forget spawn shape `_spawn_daily_content_refresh`
+# fire-and-forget spawn shape
 # (above) already established: a module-level task handle guards against
 # a double-spawn race, the spawned task is NEVER awaited inline (a slow or
 # hung sync run must never delay `_task_holiday_refresh`'s own
@@ -650,7 +650,7 @@ async def _daily_pnl_sync_cycle() -> None:
 
 def _spawn_daily_pnl_sync() -> None:
     """Fire-and-forget spawn of `_daily_pnl_sync_cycle`, guarded against
-    double-spawn — byte-identical shape to `_spawn_daily_content_refresh`
+    double-spawn — fire-and-forget, one task slot
     above. Prod-only; see the module comment for why."""
     from backend.shared.helpers.utils import is_prod_branch
 

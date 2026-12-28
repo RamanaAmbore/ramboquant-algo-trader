@@ -17,6 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 import msgspec
+from backend.api.algo.market_cycle import heartbeat_age
 from litestar import Controller, get, post
 from litestar.params import Parameter as _LP
 from litestar.exceptions import HTTPException
@@ -115,6 +116,7 @@ class HealthResponse(msgspec.Struct):
     # Additive (2026-12-16): freshness of the public Market report / Outlook
     # ({"market": {cycle_date, age_days, generated_by, status}, "outlook": {...}}).
     content: dict = {}
+    market_cycle_heartbeat_age_s: "float | None" = None   # None: no pass yet
 
 
 class BrokerConnectionEventItem(msgspec.Struct):
@@ -358,6 +360,11 @@ async def _content_freshness() -> dict:
     return out
 
 
+@get("/health")
+async def public_health() -> dict:  # public, always 200: deploy_check reads it
+    return {"ok": True, "market_cycle_heartbeat_age_s": heartbeat_age()}
+
+
 class HealthController(Controller):
     path = "/api/admin/health"
     guards = [admin_guard]
@@ -432,6 +439,7 @@ class HealthController(Controller):
                 pass  # stores block is best-effort; never break the health check
 
             return HealthResponse(
+                market_cycle_heartbeat_age_s=heartbeat_age(),
                 branch=branch,
                 git_hash=git_hash,
                 git_subject=git_subject,

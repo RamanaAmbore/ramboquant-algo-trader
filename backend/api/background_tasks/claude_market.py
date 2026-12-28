@@ -3,16 +3,14 @@
 When `market.claude_primary_enabled` is on, the scheduled Claude agent publishes
 the report (POST /api/admin/market/publish). The Gemini chain is only HELD BACK
 until `market.claude_wait_until_ist` (default 06:45, clamped before the 08:00 IST
-hard stop of the daily cycle); it then runs unchanged as the backup. Nothing here
-calls a broker or Gemini, and nothing blocks inside the market step: the cycle
-skips the Gemini attempt while `claude_gate_active()` is true and replaces its
-30-minute sleep with `gate_sleep()`, which polls the DB cheaply.
+session reset); it then runs unchanged as the backup. Nothing here calls a broker or
+Gemini: `claude_gate_active()` is the gate of the market cycle's `content_market`
+task, re-checked on every 30 s pass.
 """
 from __future__ import annotations
 
-import asyncio
 from datetime import datetime
-from typing import Awaitable, Callable, Optional
+from typing import Optional
 
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import timestamp_indian
@@ -21,8 +19,7 @@ from backend.shared.helpers.settings import get_bool, get_string
 
 logger = get_logger(__name__)
 
-POLL_SECONDS = 60
-_HARD_STOP_MINUTES = 8 * 60          # the cycle's own 08:00 IST give-up
+_HARD_STOP_MINUTES = 8 * 60          # the 08:00 IST give-up
 _DEFAULT_DEADLINE = (_mt.CLAUDE_WAIT_DEFAULT.hour, _mt.CLAUDE_WAIT_DEFAULT.minute)
 
 
@@ -65,28 +62,3 @@ async def claude_gate_active(quota_blocked: bool = False,
         return False
     return not await _claude_row_today()
 
-
-async def gate_sleep(
-    quota_blocked: bool = False,
-    *,
-    sleep_fn: "Optional[Callable[[float], Awaitable[None]]]" = None,
-    now_fn: "Optional[Callable[[], datetime]]" = None,
-    full_seconds: float = 30 * 60,
-    poll_seconds: float = POLL_SECONDS,
-) -> None:
-    """The cycle's between-pass sleep. Flag off or gate inactive: exactly one
-    `sleep_fn(full_seconds)` (the old behaviour). Gate active: poll the DB every
-    `poll_seconds` and return as soon as a Claude row appears or the deadline
-    passes, never longer than `full_seconds`. Cancellation propagates. Both
-    callables resolve at call time so a patched `asyncio.sleep` is honoured."""
-    sleep_fn = sleep_fn or asyncio.sleep
-    now_fn = now_fn or timestamp_indian
-    if not await claude_gate_active(quota_blocked, now_fn()):
-        await sleep_fn(full_seconds)
-        return
-    waited = 0.0
-    while waited < full_seconds:
-        await sleep_fn(poll_seconds)
-        waited += poll_seconds
-        if not await claude_gate_active(quota_blocked, now_fn()):
-            return
