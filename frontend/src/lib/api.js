@@ -15,6 +15,7 @@ import { authStore, kickChasePoll } from '$lib/stores';
 import { maskAccountIdsInText } from '$lib/account';
 import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
 import { surfaceWarnings } from '$lib/data/saveWarnings.js';
+import { countryQuery } from '$lib/data/settingsCountry.js';
 import { beginIntent, settleIntent, IDEMPOTENCY_HEADER } from '$lib/data/idempotencyKey.js';
 
 /** Return auth headers if a token is present, empty object otherwise. */
@@ -743,8 +744,8 @@ export const fetchPerfRegressions = (days = 7, threshold_pct = 10) =>
 
 // ── Exchange schedule (admin) ────────────────────────────────────────────
 /** GET /api/admin/exchange-schedule — list all rows (defaults first, then by date). */
-export const fetchExchangeSchedule   = () =>
-  _get('/admin/exchange-schedule', { auth: true });
+export const fetchExchangeSchedule   = (country = '') =>
+  _get(`/admin/exchange-schedule${countryQuery(country)}`, { auth: true });
 /** POST /api/admin/exchange-schedule — create a row.
  *  @param {object} dto - gate, exchanges, date, weekdays, session_name, times as HH:MM:SS … */
 export const createExchangeSchedule  = (dto) =>
@@ -758,14 +759,16 @@ export const deleteExchangeSchedule  = (/** @type {number} */ id) =>
   _del(`/admin/exchange-schedule/${id}`, { auth: true });
 
 // ── Settings (admin) ────────────────────────────────────────────────────
-export const fetchSettings     = () => _get('/admin/settings/', { auth: true });
+export const fetchSettings     = (country = '') =>
+  _get(`/admin/settings/${countryQuery(country)}`, { auth: true });
+export const fetchSettingCountries = () => _get('/admin/settings/countries', { auth: true });
 export const fetchSetting      = (key) => _get(`/admin/settings/${encodeURIComponent(key)}`, { auth: true });
-export const updateSetting     = (key, value) =>
-  _patch(`/admin/settings/${encodeURIComponent(key)}`,
+export const updateSetting     = (key, value, country = '') =>
+  _patch(`/admin/settings/${encodeURIComponent(key)}${countryQuery(country)}`,
          { value: String(value) },
          { auth: true });
-export const resetSetting      = (key) =>
-  _post(`/admin/settings/${encodeURIComponent(key)}/reset`, {}, { auth: true });
+export const resetSetting      = (key, country = '') =>
+  _post(`/admin/settings/${encodeURIComponent(key)}/reset${countryQuery(country)}`, {}, { auth: true });
 export const fetchRecentAgentEvents = (n = 100) => _get(`/agents/events/recent?n=${n}`, { auth: true });
 export const createAgent      = async (payload) => surfaceWarnings(await _post('/agents/', payload, { auth: true }));
 
