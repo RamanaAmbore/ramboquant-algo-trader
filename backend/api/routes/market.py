@@ -48,7 +48,7 @@ class MarketStatusResponse(msgspec.Struct):
     checked_at: str
     # Additive 2026-12-16: CDS/BCD currency derivatives (09:00-17:00 IST).
     cds_open: bool = False
-    nfo_open: bool = False
+    nfo_open: bool = False  # #140
     sessions: "dict | None" = None   # GAP-79: today's resolved window per segment
 logger = get_logger(__name__)
 
@@ -330,9 +330,7 @@ async def _compute_market_status() -> MarketStatusResponse:
         cds_open = bool(nse_open)
 
     fo_cfg = app_config.get("derivatives_hours", None)  # #140
-    nfo_open = (bool(await asyncio.to_thread(_segment_is_open, fo_cfg, now))
-                if fo_cfg else bool(nse_open))
-
+    nfo_open = bool(await asyncio.to_thread(_segment_is_open, fo_cfg, now)) if fo_cfg else bool(nse_open)
     return MarketStatusResponse(
         nse_open=bool(nse_open),
         mcx_open=bool(mcx_open),

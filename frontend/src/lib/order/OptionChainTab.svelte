@@ -386,8 +386,7 @@
       const isMcx  = MCX_COMMODITIES.has(root);
       const isAgri = MCX_AGRI_COMMODITIES.has(root);
       const expiryDt = resolveExpiryCloseDateTime(iso, isMcx, isAgri, !isMcx && isStockFoRoot(root));
-      const diffMs = expiryDt.getTime() - Date.now();
-      return Math.max(0, Math.floor(diffMs / 86_400_000));
+      return Math.max(0, Math.floor((expiryDt.getTime() - Date.now()) / 86_400_000));
     } catch { return null; }
   }
   const _chainExpiryOptions = $derived(
