@@ -1,6 +1,6 @@
 """GAP-27 / GAP-36 (#25 Sprint 3): the 05:30 holiday refresh keeps manual
 market_holidays rows in Tier 1 and does not mark a give-up as done."""
-from datetime import date
+from datetime import date, datetime
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -12,11 +12,14 @@ FEED = {date(2026, 12, 25)}
 MANUAL = date(2026, 12, 31)
 
 
-async def _run_one_cycle(feed, prev):
+async def _run_one_cycle(feed, prev, hour=9):
+    hc._RUN.clear()
     mirrored = {}
     marked = AsyncMock()
     from backend.brokers import broker_apis as ba
+    clock = datetime(2026, 12, 24, hour, 0)
     with patch.object(hc, "conn_service_enabled", lambda: True), \
+         patch.object(hc, "timestamp_indian", lambda: clock), \
          patch.object(hc, "_hr_mark_done", marked), \
          patch.object(hc, "_resolve_market_status_today", AsyncMock()), \
          patch.object(hc.exchange_clock, "load_today_open_time", AsyncMock()), \
@@ -45,6 +48,12 @@ async def test_manual_holiday_survives_tier1_mirror():
 async def test_an_incomplete_refresh_is_not_marked_done():
     _mirrored, marked = await _run_one_cycle(set(), set())
     marked.assert_not_awaited()
+
+
+@pytest.mark.asyncio
+async def test_an_incomplete_refresh_before_0800_asks_for_a_retry():
+    with pytest.raises(RuntimeError, match="still pending"):
+        await _run_one_cycle(set(), set(), hour=6)
 
 
 def test_refresh_complete():
