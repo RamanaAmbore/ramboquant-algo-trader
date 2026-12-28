@@ -247,3 +247,113 @@ async def test_movers_offhours_serves_stored_broker_prices(monkeypatch):
     assert reason == "snapshot"
     # At/after 08:00 the same stored pair is served: no rebase, day change stays.
     assert (rows[0].last_price, rows[0].previous_close, rows[0].change_pct) == (110.0, 100.0, 10.0)
+
+
+# -- Held symbol whose last session was never snapshotted ----------------------
+
+@pytest.mark.asyncio
+async def test_holdings_prev_close_query_has_no_lower_bound(monkeypatch):
+    """Friday's row missing: Thursday's ltp is taken, so a reader that only
+    falls back when daily_book is EMPTY would never use a late Friday price."""
+    from backend.api import database
+    from backend.api.helpers import exchange_clock
+    from backend.api.routes.holdings import _override_stale_close_for_holdings
+    result = MagicMock()
+    result.all.return_value = [("A1", "HELD", 95.0, at(date(2026, 12, 17), 15, 45))]
+    factory, session = _fake_session(result)
+    monkeypatch.setattr(database, "async_session", factory)
+    monkeypatch.setattr(exchange_clock, "settlement_cutoff_for",
+                        AsyncMock(return_value=at(MON, 8, 0)))
+    raw = pd.DataFrame([{
+        "account": "A1", "tradingsymbol": "HELD", "exchange": "NSE", "quantity": 1,
+        "last_price": 105.0, "day_change": 0.0, "day_change_val": 0.0,
+        "day_change_percentage": 0.0,
+    }])
+    await _override_stale_close_for_holdings(raw)
+    assert raw.loc[0, "prev_close"] == 95.0
+    sql = str(session.execute.await_args.args[0])
+    assert "captured_at < :today_08" in sql and "captured_at >" not in sql
+
+
+# -- Completeness is per gate, driven through the real sentinel preload --------
+
+@pytest.mark.asyncio
+async def test_one_row_per_gate_at_preload_suppresses_the_startup_snapshot(
+        monkeypatch, fired):
+    from backend.api import database
+    from backend.shared.helpers import date_time_utils
+    result = MagicMock()
+    result.one_or_none.return_value = SimpleNamespace(has_non_mcx=True, has_mcx=True)
+    factory, session = _fake_session(result)
+    monkeypatch.setattr(database, "async_session", factory)
+    monkeypatch.setattr(date_time_utils, "timestamp_indian", lambda: at(SAT, 5, 0))
+    await sc._preload_snapshot_sentinels()
+    assert "bool_or" in str(session.execute.await_args.args[0])  # any row, not each symbol
+    await _startup(monkeypatch, at(SAT, 5, 0))
+    fired.assert_not_awaited()
+
+
+# -- Watchlist route fetch at 08:30 --------------------------------------------
+
+@pytest.mark.asyncio
+async def test_watchlist_fetch_at_0830_returns_live_broker_values(monkeypatch):
+    from backend.api.routes import watchlist as wl
+    from backend.shared.helpers import date_time_utils
+    monkeypatch.setattr(date_time_utils, "timestamp_indian", lambda: at(MON, 8, 30))
+    monkeypatch.setattr(wl, "_build_watchlist_key_map",
+                        AsyncMock(return_value={1: ("NSE:WATCHED", "WATCHED")}))
+    broker = AsyncMock(return_value={
+        "NSE:WATCHED": {"last_price": 105.0, "ohlc": {"close": 98.0}}})
+    monkeypatch.setattr(wl, "_batch_broker_quotes", broker)
+    rows = await wl._fetch_quotes(
+        [SimpleNamespace(id=1, tradingsymbol="WATCHED", exchange="NSE")])
+    broker.assert_awaited_once()  # no closed or pre-open gate
+    assert (rows[0].ltp, rows[0].close) == (105.0, 98.0)
+
+
+# -- Batch quote: closed only when EVERY requested exchange is closed ----------
+
+@pytest.mark.parametrize("exchanges,closed", [
+    ({"NSE"}, True),
+    ({"NSE", "MCX"}, False),  # gap: NSE symbols then go to the broker live
+])
+def test_mixed_batch_after_nse_close_takes_live_path(monkeypatch, exchanges, closed):
+    from backend.api.routes import quote
+    from backend.brokers import broker_apis
+    from backend.shared.helpers import date_time_utils
+    monkeypatch.setattr(date_time_utils, "timestamp_indian", lambda: at(MON, 18, 0))
+    monkeypatch.setattr(broker_apis, "fetch_holidays", lambda *_a, **_k: set())
+    assert quote._all_exchanges_closed(exchanges) is closed
+
+
+# -- Movers: replayed close date, and the same-date NSE merge ------------------
+
+@pytest.mark.asyncio
+async def test_forced_movers_snapshot_is_dated_by_wall_clock(monkeypatch):
+    from backend.api import cache
+    from backend.api.routes import watchlist as wl
+    from backend.brokers import registry
+    from backend.shared.helpers import date_time_utils
+    save = AsyncMock()
+    broker = SimpleNamespace(quote=lambda _k: {
+        "NSE:MOVER": {"last_price": 110.0, "ohlc": {"close": 100.0}}})
+    monkeypatch.setattr(date_time_utils, "timestamp_indian", lambda: at(SAT, 0, 30))
+    monkeypatch.setattr(cache, "get_or_fetch", AsyncMock(return_value=None))
+    monkeypatch.setattr(registry, "get_market_data_broker", lambda: broker)
+    monkeypatch.setattr(wl, "_force_movers_build_key_map", lambda _i: {"NSE:MOVER": "MOVER"})
+    monkeypatch.setattr(wl, "_save_movers_snapshot", save)
+    assert await wl._force_movers_snapshot() == 1
+    assert save.await_args.args[1] == SAT.isoformat()  # Friday's session, Saturday's date
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("today,count", [(FRI, 1), (SAT, 0)])
+async def test_nse_snapshot_merge_is_same_date_only(monkeypatch, today, count):
+    import json
+    from backend.api.routes import watchlist as wl
+    snap = SimpleNamespace(captured_at=at(FRI, 15, 30), payload_json=json.dumps([{
+        "tradingsymbol": "MOVER", "exchange": "NSE", "last_price": 110.0,
+        "previous_close": 100.0, "change_pct": 10.0, "peak_pct": 10.0,
+    }]))
+    monkeypatch.setattr(wl, "_load_latest_movers_snapshot", AsyncMock(return_value=snap))
+    assert len(await wl._nse_snapshot_as_live_dict(today.isoformat())) == count

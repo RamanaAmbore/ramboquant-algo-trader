@@ -15,14 +15,14 @@ Tags: [T] pinned by that file, [C] code read only. Paths are under `backend/api/
 8. Winners/losers belong to the close set, with price and sparkline.
 
 ## 2. Today, by symbol class
-| Class | Market open | Close to 08:00 | 08:00 to open | NSE pre-open |
-|---|---|---|---|---|
-| Held positions | broker + ticker ltp; prev_close from `daily_book.ltp` (`routes/positions.py:1541`) | `daily_book` rows (`routes/positions.py:600`) | pinned to prev_close (`routes/positions.py:1652`) | live ltp kept as estimate (`routes/positions_pending_open.py:22`) |
-| Held holdings | same, `routes/holdings.py:425` | `routes/holdings.py:284` | pinned (`routes/holdings.py:539`) [T] | same as positions |
-| Watchlist only | broker `last_price` and `ohlc.close` (`routes/watchlist_quotes.py:145`) | watchlist route always calls the broker (`routes/watchlist.py:505`); batch quote serves in-memory last-good only when every requested exchange is closed (`routes/quote.py:696`, `:522`) | not pinned, broker close [T] | broker quote, no marker |
-| Winners/losers | live quote, broker close | `movers_snapshots` row, NSE only, one per date (`routes/watchlist.py:153`, `:325`) | same stored ltp and prev close, day % unchanged [T] | same |
-| Roots (index, futures underlying) | batch quote, broker close (`frontend/src/lib/data/pulseLoad.js:240`) | as watchlist | as watchlist | as watchlist |
-| CDS/BCD, NCO, MCX | as their class above | as their class above | pinned only if held | n/a |
+| Class | Own market open | Own closed, another open | All closed, to 08:00 | 08:00 to own open | NSE pre-open |
+|---|---|---|---|---|---|
+| Held positions | broker + ticker; prev_close from `daily_book.ltp` (`routes/positions.py:1541`) | broker path, closed rows overlaid from `daily_book` (`:1333`, `:1044`) | `daily_book` (`:2294`, `:600`) | pinned (`:1652`) | live ltp as estimate (`routes/positions_pending_open.py:22`) |
+| Held holdings | same, `routes/holdings.py:425` | `daily_book` (gate is NSE only, `routes/holdings.py:1056`) | same | pinned (`:539`) [T] | as positions |
+| Watchlist only | broker `last_price`, `ohlc.close` (`routes/watchlist.py:503`, route `:1639`) | broker; no closed gate | broker; no closed gate | not pinned [T] | broker, no marker |
+| Winners/losers | live quote, broker close | NSE rows of the same date from `movers_snapshots` | latest `movers_snapshots` row (`routes/watchlist.py:325`) | same stored pair, day % unchanged [T] | same |
+| Roots (index, futures underlying) | batch quote, broker close (`frontend/src/lib/data/pulseLoad.js:240`) | broker live [T] | in-memory last-good (`routes/quote.py:522`) | as watchlist | broker |
+| CDS/BCD, NCO, MCX | as their class | as their class | as their class | pinned only if held | n/a |
 
 Writers today:
 - Close and close+15: lifecycle handlers write the whole book and the sparklines (`algo/market_lifecycle_handlers.py:62`). Movers only at `nse:close` (`:257`).
@@ -35,16 +35,19 @@ Writers today:
 | G1 | MCX recovery step stops at 02:00 | [T] |
 | G2 | NSE recovery step compares clock time, so does nothing after midnight | [T] |
 | G3 | Startup snapshot covers held books only while the session date is a trading day: Friday's miss can be filled until Saturday 08:00, not on Sunday or Monday before 08:00 | [T] |
-| G4 | Completeness is per gate (NSE, MCX), never per symbol | [T] |
+| G4 | Completeness is per gate (NSE, MCX), never per symbol: one row per gate suppresses the startup snapshot | [T] |
 | G5 | A recorded close whose +15 write was missed is marked settled and never written by replay | [T] |
 | G6 | Close never recorded is replayed only if within 26 h | [T] (query bound) |
-| G7 | Watched-only symbols and roots have no stored price; previous close is the broker field | [T] watch row, [C] roots |
+| G7 | Watched-only symbols and roots have no stored price; previous close is the broker field | [T] watchlist, [C] roots |
 | G8 | 08:00 reset (LTP = previous close) is not applied to watched symbols | [T] |
 | G9 | Movers: stored broker previous close, no 08:00 rebase, no sparkline, no MCX movers snapshot | [T] first three items, [C] MCX |
 | G10 | Startup snapshot writes quantity and P&L too, not price only | [C] |
-| G11 | A replayed `nse:close` refetches movers at restart time and dates them with the wall clock | [C] |
-| G12 | A mixed NSE+MCX batch quote after 15:30 fetches NSE symbols live | [C] |
+| G11 | A forced movers snapshot run after midnight is dated by the wall clock; `nse:close` replay has no guard for movers | [T] date, [C] replay |
+| G12 | A mixed NSE+MCX batch quote after 15:30 takes the live path for NSE symbols too | [T] |
 | G13 | Browser writes every SSE tick it gets; no closed-market filter (`frontend/src/lib/data/quoteStream.js:167`). The ticker being unsubscribed is the only guard | [C] |
+| G14 | A held symbol whose last session was never snapshotted takes the older `daily_book.ltp` as previous close (no lower date bound) | [T] holdings, [C] positions |
+
+A zero or missing price already cannot replace a stored `daily_book.ltp` (`tests/test_daily_snapshot_upsert_coalesce.py`: NULL by behaviour, zero by SQL text). Positions override and pin are already covered by `test_coalesce_to_ltp_fix.py` and `test_pending_open_pin.py`.
 
 The #141 comment on restarts is only partly right: G1 and G2 are true for the SessionGuard steps, but the startup snapshot still writes the held book between 02:00 and 08:00 when a gate has no row (G3 limits it).
 
@@ -55,22 +58,23 @@ primary key `(exchange, symbol, session_date)`. Keep 30 days.
 - `symbol` is the resolved contract (never a virtual root), so MCX/CDS rollover cannot mix contracts.
 - `price` NULL means "in the set, not yet priced". This is the per-symbol completeness record.
 - Upsert: a NULL or zero never replaces a value. A settled value is replaced only by a settled one.
-- Held symbols: `daily_book.ltp` stays the source (protected prev_close rule). The reader uses `price_snapshot` only when `daily_book` has no price for that symbol.
+- Held symbols, precedence by session and exchange: (1) `daily_book.ltp` for the last completed session; (2) `price_snapshot` for that session; (3) the latest older price, marked `*`. Step 2 extends the protected prev_close read (Q6).
 - A late fetch writes only this table, so no quantity-less `daily_book` rows exist.
 - Rejected: synthetic `daily_book` rows (key has no exchange; risk of leaking into NAV, P&L and sentinel queries); `movers_snapshots` (one JSON blob per date, NSE only, 7-day purge).
 
 ### Market cycle tasks
-| Task | Stage, `days` | Work |
-|---|---|---|
-| `price_close_nse` | `1530-nse-close`, `nse_open` | freeze the symbol set (NULL rows), fetch, write; again at close+15 with `settled` |
-| `price_close_cds` | `1700-cds-close`, `cds_open` | same |
-| `price_close_mcx` | `2330-mcx-close`, `mcx_open` | same; NCO with it |
-| `price_fill` | `0530-all-start` onward, `every_day` | for each exchange's last session, fetch rows still NULL; retry until 08:00 of its next open day |
+| Task | Stage, `days` | Window end (`until`) | Work |
+|---|---|---|---|
+| `price_close_{nse,cds,mcx}` | close stages, `nse_open` / `cds_open` / `mcx_open` | 08:00 next day | freeze the symbol set as NULL rows, fetch, write; NCO with MCX |
+| `price_settle_{nse,cds,mcx}` | same, from close+15 | 08:00 next day | overwrite with `settled`; a missed run shows in the run record (G5) |
+| `price_fill` | `0530-all-start`, `every_day` | 08:00 next day | last session of each exchange: fetch rows still NULL |
 
-- Set at the close: held, watchlist, roots, and that session's winners/losers (frozen by the NULL rows).
-- `price_fill` is `every_day` because the framework looks at today and yesterday only; a Friday-to-Monday gap is filled by Saturday's and Sunday's runs. It also adds symbols watched or bought after the close.
-- Restart: the FILL kind gives a new attempt per restart. Its 40 x 30 min budget and late-start end must be checked in step 2.
-- Fetching and book writing call existing functions (`broker.quote` path, `snapshot_daily_book`, `snapshot_sparkline`, `_force_movers_snapshot`). Sparkline universe gains the frozen set.
+- Framework facts: FILL may start late until the later of its window and midnight of its cycle date (`algo/market_cycle.py:76`), and only today's and yesterday's cycle dates are read (`:336`).
+- So every body must itself refuse a fetch after 08:00 of that exchange's next open day; otherwise a Monday 10:00 restart would store a live price as Friday's close.
+- A 02:00-05:30 restart is covered by yesterday's close and settle tasks (window to 08:00). Weekends and holidays are covered by each day's `price_fill`.
+- A finished task does not reopen. A symbol watched or bought after the close is fetched by the resolver on first read and stored under the last session.
+- Set at the close: held, watchlist, roots and that session's winners/losers. FILL's 40 x 30 min attempt budget is to be checked in step 2.
+- Fetching and book writing call existing functions (`broker.quote` path, `snapshot_daily_book`, `snapshot_sparkline`, `_force_movers_snapshot`). The sparkline universe gains the frozen set.
 
 ### Read side
 One resolver, `price_for(exchange, symbol, now)`, returns ltp, prev_close, estimated:
@@ -81,7 +85,7 @@ Used by watchlist quotes, batch quote, movers, and the existing held-row pins. S
 ### Deleted in the same step (one mode)
 - `_sg_recover_nonmcx_snapshot`, `_sg_recover_mcx_snapshot`, `_ds_startup_snapshot` (replaced by the tasks; a whole-book catch-up inside the close tasks calls `snapshot_daily_book`, see Q2).
 - `_nse_snapshot_as_live_dict` and the off-hours movers branch, the batch-quote last-good warm (`_maybe_warm_closed_hours_quotes`), the watchlist `ohlcv_daily` price substitution.
-- The three restart tests in the characterisation file change with them.
+- The characterisation tests of these paths change with them.
 - Not in S3: lifecycle replay and close handlers (S8, #139/#135), 08:00 reset job (S5, #133).
 
 ## 5. Consumers affected
@@ -104,6 +108,7 @@ The browser day boundary is midnight IST (`symbolStoreArbitration.js:89`), not 0
 | Q3 | 08:00 to 09:15: winners/losers all read 0%. Keep yesterday's names on screen? | Keep the names, show 0% until prices move |
 | Q4 | NSE holiday with MCX evening open: NSE stays on the closed-period values (yesterday's day change) all day, no 08:00 reset? | Yes, the reset is per exchange |
 | Q5 | Stored price for MCX/CDS front month after rollover: a new contract has no stored price | Fetch it in `price_fill`; until then broker previous close with `*` |
+| Q6 | For a held symbol whose last session is missing from `daily_book`, may the stored late price replace the older `daily_book.ltp` as previous close? (extends the protected rule) | Yes, in that case only |
 
 ## 7. Not verified
-No live run, no server or DB check. Frontend behaviour is code read. SessionGuard, replay and startup tests stub the clock, DB and writers; calendar rows are stubbed, so holiday handling in `exchange_clock` is not exercised here.
+No live run, no server or DB check. Frontend behaviour is code read. The `:line` cites for route branches are code read unless tagged. SessionGuard, replay and startup tests stub the clock, DB and writers; calendar rows are stubbed, so holiday handling in `exchange_clock` is not exercised here.
