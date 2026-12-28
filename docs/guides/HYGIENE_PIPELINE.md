@@ -32,8 +32,8 @@ runs the dead-man check, then exits unless the day's run is *due*:
 | 1 | scan | read-only checks (below), NEW vs baseline | degraded, continues |
 | 2 | cleanup | one commit per kind: `ruff --fix` F401/F841; dead CSS svelte-check reports unused; token swaps only when the literal is byte-identical to one token and not in `(public)`/cream scopes. Gates run; a kind that turns anything red is reverted and reported | degraded |
 | 3 | verify | `pytest backend/tests`, `radon -n D` (<= baseline), `svelte-check` (0 errors), `vitest` | failed |
-| 4 | e2e | full suite desktop + mobile-portrait behind a **dead API proxy** (`E2E_API_TARGET=http://127.0.0.1:9`, also for `/ws`): an unmocked `/api` call fails loudly. Proxy errors are listed as `unmocked-api` endpoints (spec attribution is approximate; solo re-run to confirm) | failed |
-| 5 | fix | only when the queue is non-empty and claude is usable: `claude -p /e2efix` in the worktree (max 3 rounds), assertion-count guard, queue re-verified | degraded |
+| 4 | e2e | full suite desktop + mobile-portrait behind a **dead API proxy** (`E2E_API_TARGET=http://127.0.0.1:9`, also for `/ws`): an unmocked `/api` call fails loudly. Proxy errors are listed as `unmocked-api` endpoints (spec attribution is approximate; solo re-run to confirm). Auth is a synthetic token written into the worktree (no login). A run that executes no test is `failed` and leaves the queue alone | failed |
+| 5 | fix | only when the queue is non-empty and claude is usable: `claude -p /e2efix` in the worktree (max 3 rounds), assertion-count guard (net change per spec; a violating spec is restored), queue re-verified. Planned after e2e from the queue it wrote; specs left queued mark it degraded | degraded |
 | 6 | tighten | re-runs ratchet guards, lowers allow-lists (shrink-only), commits | degraded |
 | 7 | weekly | `claude -p /hygiene-weekly` on `hygiene/weekly-<date>`: one refactor/convergence target | degraded |
 | 8 | publish | `docs/audits/HYGIENE_<date>.md` (committed to workshop by pathspec), `trend.json`, `latest.json`, ntfy digest | degraded |
@@ -104,7 +104,7 @@ Roll back: unload `com.ramboq.hygiene`, load `com.ramboq.nightly-e2e`. Test firs
 ## Alerts
 
 One ntfy digest per run (stages ok/degraded/failed, new findings, branch, e2e counts, queue). `high` priority on a failed
-stage, NEW P1 findings, a stage degraded 3 nights running, a crashed pipeline, a main checkout whose `git status` changed
+stage, NEW P1 findings, a degraded night, a stage degraded 3 nights running, a crashed pipeline, a main checkout whose `git status` changed
 during the run, or no successful run in 36 hours (dead-man, once per IST day, with a grace period after install).
 
 ## Retention

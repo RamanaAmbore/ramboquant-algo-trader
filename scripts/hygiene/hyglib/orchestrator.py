@@ -30,6 +30,50 @@ def main_status(root):
     return sorted(l for l in r.stdout.splitlines() if "docs/audits/HYGIENE_" not in l and ".claude/.hygiene" not in l)
 
 
+def _claude_status(cfg, hyg_dir, now, claude_check):
+    allowed, spent = core.claude_allowed(cfg, hyg_dir, now)
+    return claude_check() if allowed else (False, f"monthly budget exceeded (${spent:.2f})")
+
+
+def _claude_unavailable(hyg_dir, date, why, reasons, notify):
+    reasons.append(f"claude-unavailable: {why}")
+    marker = hyg_dir / "markers" / f"claude_alert_{date}"
+    if not marker.exists():
+        marker.parent.mkdir(parents=True, exist_ok=True)
+        marker.write_text("1")
+        notify("RamboQuant hygiene: claude unavailable", why or "auth/usage", "default")
+
+
+def _fix_plan(cfg, hyg_dir, now, change, weekly_ok, claude_ok, force, probe, date, reasons, notify):
+    """Plan for `fix`, made after e2e: the queue it reads is written by e2e, so the start-of-run plan is stale (#59).
+    `probe` is the claude check when it has not run yet (the queue was empty at start), else None."""
+    queued = bool(core.read_json(hyg_dir / "e2e" / "queue.json", []) or [])
+    p = core.stage_plan(cfg, now, change, queued, weekly_ok, claude_ok, force)["fix"]
+    if p == "run" and probe:
+        ok, why = _claude_status(cfg, hyg_dir, now, probe)
+        if not ok:
+            _claude_unavailable(hyg_dir, date, why, reasons, notify)
+            return "skip:claude-unavailable"
+    return p
+
+
+def _collect_alerts(cfg, state, trend, reasons):
+    """Lines that raise the night's digest to high priority: failed or degraded stages, streaks, NEW P1."""
+    alerts = list(reasons)
+    nights = cfg["schedule"]["degraded_nights_alert"]
+    for n, s in state["stages"].items():
+        if s.get("status") == "failed":
+            alerts.append(f"stage {n} failed: {s.get('reason', '')}")
+        if core.consecutive_degraded(trend, n, nights):
+            alerts.append(f"stage {n} degraded {nights} nights running")
+    degraded = [f"{n} ({s.get('reason') or 'no reason'})"[:200] for n, s in state["stages"].items() if s.get("status") == "degraded"]
+    if degraded:
+        alerts.append("degraded night: " + "; ".join(degraded))
+    if state["stages"].get("scan", {}).get("p1_new", 0):
+        alerts.append(f"{state['stages']['scan']['p1_new']} NEW P1 finding(s)")
+    return alerts
+
+
 def subprocess_stage_runner(name, ctx):
     """Default stage runner: executes stages/<name>.py as a subprocess with a timeout; stage prints a JSON
     result as its last stdout line. Timeout/crash -> failed result (never raises)."""
@@ -99,11 +143,7 @@ def run_pipeline(root, cfg, hyg_dir, *, now=None, force=False, only_stage=None, 
     if only_stage:
         claude_needed = claude_needed and bool(cfg["stages"].get(only_stage, {}).get("needs_claude"))
     if claude_needed and not dry_run and claude_check:
-        allowed, spent = core.claude_allowed(cfg, hyg_dir, now)
-        if not allowed:
-            claude_ok, cwhy = False, f"monthly budget exceeded (${spent:.2f})"
-        else:
-            claude_ok, cwhy = claude_check()
+        claude_ok, cwhy = _claude_status(cfg, hyg_dir, now, claude_check)
         plan = core.stage_plan(cfg, now, change, bool(queue), weekly_ok, claude_ok, force)
     if only_scan:
         plan = {k: ("run" if k == "scan" else "skip:only-scan") for k in plan}
@@ -122,16 +162,15 @@ def run_pipeline(root, cfg, hyg_dir, *, now=None, force=False, only_stage=None, 
     pre_status = main_status(root)
     reasons = []
     if not claude_ok and claude_needed:
-        reasons.append(f"claude-unavailable: {cwhy}")
-        marker = hyg_dir / "markers" / f"claude_alert_{date}"
-        if not marker.exists():
-            marker.parent.mkdir(parents=True, exist_ok=True); marker.write_text("1")
-            notify("RamboQuant hygiene: claude unavailable", cwhy or "auth/usage", "default")
+        _claude_unavailable(hyg_dir, date, cwhy, reasons, notify)
     cap_end = state["first_start_epoch"] + cfg["schedule"]["wall_cap_hours"] * 3600
     for name in core.enabled_stages(cfg):
         if core.stage_done(state, name) and not (only_stage == name):
             continue  # resume: already finished in an earlier attempt
         p = plan[name]
+        if name == "fix" and not (only_stage or only_scan):
+            p = plan[name] = _fix_plan(cfg, hyg_dir, now, change, weekly_ok, claude_ok, force,
+                                       None if claude_needed else claude_check, date, reasons, notify)
         if p.startswith("skip"):
             state = core.record_stage(hyg_dir, date, name, {"stage": name, "status": "skipped", "reason": p[5:], "duration": 0,
                                                             "counts": {}, "findings_new": 0})
@@ -175,14 +214,7 @@ def run_pipeline(root, cfg, hyg_dir, *, now=None, force=False, only_stage=None, 
     out(digest)
     prio = "default"
     trend = core.read_json(hyg_dir / "trend.json", {}) or {}
-    alerts = list(reasons)
-    for n, s in state["stages"].items():
-        if s.get("status") == "failed":
-            alerts.append(f"stage {n} failed: {s.get('reason', '')}")
-        if core.consecutive_degraded(trend, n, cfg["schedule"]["degraded_nights_alert"]):
-            alerts.append(f"stage {n} degraded {cfg['schedule']['degraded_nights_alert']} nights running")
-    if state["stages"].get("scan", {}).get("p1_new", 0):
-        alerts.append(f"{state['stages']['scan']['p1_new']} NEW P1 finding(s)")
+    alerts = _collect_alerts(cfg, state, trend, reasons)
     if alerts:
         notify("RamboQuant hygiene: attention", core.mask_text(digest + "\n" + "\n".join(alerts)), "high")
     else:
