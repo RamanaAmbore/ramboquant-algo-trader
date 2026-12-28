@@ -3,6 +3,8 @@
 so every stage is independently runnable:  python scripts/hygiene/stages/scan.py [--dry-run]."""
 from __future__ import annotations
 
+import base64
+import datetime as _dt
 import json
 import os
 import re
@@ -226,6 +228,9 @@ RUFF_EXCLUDES = ["__init__.py", "backend/api/background.py", "backend/api/algo/a
 
 
 def _commit(wt, s, msg, paths=None):
+    unmerged = subprocess.run(["git", "-C", str(wt), "diff", "--name-only", "--diff-filter=U"], capture_output=True, text=True).stdout.split()
+    if unmerged:  # `add -A` would commit the conflict markers
+        raise RuntimeError(f"unmerged files, refusing to commit: {unmerged[:5]}")
     s.sh(["git", "-C", str(wt), "add", "-A"] if not paths else ["git", "-C", str(wt), "add", "--"] + paths, 60)
     r = subprocess.run(["git", "-C", str(wt), "diff", "--cached", "--quiet"])
     if r.returncode == 0:
@@ -385,15 +390,43 @@ def stage_verify(s):
 
 
 # ============================================================ 4 e2e
+ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
+
+
 def free_port():
     with socket.socket() as so:
         so.bind(("127.0.0.1", 0))
         return so.getsockname()[1]
 
 
+def stub_auth(wt):
+    """Synthetic token for global-setup: the API proxy is dead, so a login cannot work and every call is mocked.
+    Unsigned and accepted by nothing; a cache older than 20h made the whole suite die with `Auth failed 500` (#59)."""
+    user = os.environ.get("PLAYWRIGHT_USER", "rambo")
+    claims = {"sub": user, "role": "admin", "display_name": user, "exp": int(time.time()) + 86400}
+    token = ".".join(base64.urlsafe_b64encode(json.dumps(x).encode()).decode().rstrip("=")
+                     for x in ({"alg": "none"}, claims, "stub"))
+    state = wt / "frontend/e2e/.auth/state.json"
+    state.parent.mkdir(parents=True, exist_ok=True)
+    state.write_text(json.dumps({"token": token, "user": user, "role": "admin", "display_name": user,
+                                 "cached_at": _dt.datetime.now(_dt.timezone.utc).isoformat()}))
+
+
+def report_health(report):
+    """(tests executed, first report-level error or ""). A missing/unreadable report executed nothing."""
+    j = core.read_json(report, {}) or {}
+    st = j.get("stats") or {}
+    ran = sum(st.get(k, 0) for k in ("expected", "unexpected", "flaky", "skipped"))
+    errs = j.get("errors") or []
+    msg = str(errs[0].get("message", "error")) if errs else ""
+    return ran, core.mask_text(" ".join(ANSI_RE.sub("", msg).split()))[:200]
+
+
 def run_playwright(s, wt, report, specs=()):
     """Fresh vite on a free port with a DEAD API proxy so an unmocked /api call fails loudly instead of reaching
     the live dev backend/brokers. Returns (rc, vite_log_path)."""
+    stub_auth(wt)
+    report.unlink(missing_ok=True)  # a resumed attempt must not read the previous report
     port = free_port()
     s.dir.mkdir(parents=True, exist_ok=True)
     vlog = s.dir / f"vite_{port}.log"
@@ -419,7 +452,7 @@ def run_playwright(s, wt, report, specs=()):
 
 def unmocked_endpoints(vlog):
     try:
-        t = vlog.read_text(errors="replace")
+        t = ANSI_RE.sub("", vlog.read_text(errors="replace"))
     except Exception:
         return []
     return sorted(set(re.findall(r"http proxy error: (/api[^\s]*?)(?:\?|\s|$)", t)) | set(re.findall(r"\[vite\] http proxy error:?\s*(/\S+)", t)))
@@ -435,8 +468,17 @@ def stage_e2e(s):
     rc, vlog = run_playwright(s, wt, report)
     if not report.exists() or report.stat().st_size == 0:
         return s.result("failed", reason="full suite produced no report")
+    ran, error = report_health(report)
+    if not ran:  # no summary: it would empty the queue and record a 0/0 night
+        return s.result("failed", reason=f"full suite ran no tests: {error or 'no error in report'}")
+    qfile = s.hyg / "e2e" / "queue.json"
+    before = core.read_json(qfile, []) or []
     out = subprocess.run(["node", str(summ), "--report", str(report), "--date", s.date, "--commit", head, "--dir", str(s.hyg / "e2e"),
                           "--log", str(s.dir / "e2e-log.md")], capture_output=True, text=True).stdout
+    if error:  # partial run: a spec that did not load is not a spec that passed
+        now_q = core.read_json(qfile, []) or []
+        have = {q.get("spec") for q in now_q}
+        core.write_json(qfile, now_q + [q for q in before if q.get("spec") not in have])
     summary = core.read_json(s.hyg / "e2e" / f"{s.date}.json", {}) or {}
     eps = unmocked_endpoints(vlog)
     unm = []
@@ -448,7 +490,7 @@ def stage_e2e(s):
     core.write_json(s.dir / "unmocked-api.json", {"endpoints": eps, "specs": unm})
     counts = summary.get("counts", {})
     queue = core.read_json(s.hyg / "e2e" / "queue.json", []) or []
-    return s.result("ok", counts, summary=f"{counts.get('passed', '?')} passed / {counts.get('failed', '?')} failed",
+    return s.result("degraded" if error else "ok", counts, reason=f"report errors: {error}" if error else None, summary=f"{counts.get('passed', '?')} passed / {counts.get('failed', '?')} failed",
                     queue=len(queue), unmocked_api_endpoints=eps, increased="INCREASED" in out)
 
 
@@ -501,22 +543,24 @@ def claude_session(s, wt, prompt, timeout_min=None, branch=None):
 
 # ============================================================ 5 fix
 def guard_branch(s, wt, base):
-    """Run the assertion-count guard over every spec the fix commits touched; revert violating commits."""
-    reverted = []
-    revs = subprocess.run(["git", "-C", str(wt), "rev-list", "--reverse", f"{base}..HEAD"], capture_output=True, text=True).stdout.split()
+    """Assertion-count guard on the NET change (base..HEAD) of every spec the fix commits touched. A violating spec is
+    restored to `base` in a new commit. Never `git revert`: a later commit on the same file made it conflict (#59)."""
+    git = ["git", "-C", str(wt)]
+    files = subprocess.run(git + ["diff", "--name-only", "--no-renames", base, "HEAD"], capture_output=True, text=True).stdout.split("\n")
     just = core.read_json(s.dir / "justified_deletes.json", {}) or {}
-    for r in revs:
-        files = subprocess.run(["git", "-C", str(wt), "diff-tree", "--no-commit-id", "--name-only", "-r", r], capture_output=True, text=True).stdout.split()
-        for f in files:
-            if not (f.startswith("frontend/e2e/") and f.endswith(".spec.js")):
-                continue
-            before = subprocess.run(["git", "-C", str(wt), "show", f"{r}~1:{f}"], capture_output=True, text=True).stdout
-            a = subprocess.run(["git", "-C", str(wt), "show", f"{r}:{f}"], capture_output=True, text=True)
-            ok, why = core.assertion_guard(before, a.stdout if a.returncode == 0 else None, f in just)
-            if not ok:
-                s.sh(["git", "-C", str(wt), "revert", "--no-edit", r], 60)
-                reverted.append({"commit": r[:8], "spec": f, "why": why})
-                break
+    reverted = []
+    for f in files:
+        if not (f.startswith("frontend/e2e/") and f.endswith(".spec.js")):
+            continue
+        before = subprocess.run(git + ["show", f"{base}:{f}"], capture_output=True, text=True)
+        if before.returncode != 0:
+            continue  # new spec: nothing to lose
+        after = subprocess.run(git + ["show", f"HEAD:{f}"], capture_output=True, text=True)
+        ok, why = core.assertion_guard(before.stdout, after.stdout if after.returncode == 0 else None, f in just)
+        if not ok:
+            s.sh(git + ["checkout", base, "--", f], 60)
+            _commit(wt, s, f"revert(hygiene): restore {Path(f).name}; {why}", [f])
+            reverted.append({"spec": f, "why": why})
     return reverted
 
 
@@ -525,7 +569,7 @@ def stage_fix(s):
         return s.result("ok", dry_run=True, plan="claude -p /e2efix in hygiene worktree (sandboxed: hooksPath rejects push, ssh/scp/rsync shims, HYGIENE_NO_PUSH=1, --max-turns, wall cap); assertion-count guard; re-verify queue; max 3 rounds")
     wt = s.wt()
     start = time.time()
-    rounds, reverted = 0, []
+    rounds, reverted, broken = 0, [], ""
     cap = s.cfg["stages"]["fix"]["timeout_min"] * 60 - 300
     while rounds < 3 and time.time() - start < cap:
         q = core.read_json(s.hyg / "e2e" / "queue.json", []) or []
@@ -538,12 +582,16 @@ def stage_fix(s):
         specs = [x["spec"] for x in q]
         rep = s.hyg / "e2e" / f"{s.date}.verify{rounds}.json"
         run_playwright(s, wt, rep, specs)
-        if rep.exists():
+        ran, error = report_health(rep)
+        broken = "" if ran and not error else f"verify run {rounds} unusable, queue kept: {error or 'ran no tests'}"
+        if not broken:  # pruning on a run that did not execute the specs would empty the queue
             subprocess.run(["node", str(REPO / "frontend/e2e/nightly-summary.mjs"), "--verify", "--report", str(rep), "--dir",
                             str(s.hyg / "e2e"), "--date", s.date], capture_output=True)
     left = len(core.read_json(s.hyg / "e2e" / "queue.json", []) or [])
-    return s.result("degraded" if reverted else "ok", {"rounds": rounds, "queue_left": left, "guard_reverts": len(reverted)},
-                    reason=f"assertion guard reverted: {reverted}" if reverted else None)
+    why = [w for w in (f"assertion guard reverted: {reverted}" if reverted else "", broken,
+                       f"{left} spec(s) still queued" if left else "") if w]
+    return s.result("degraded" if why else "ok", {"rounds": rounds, "queue_left": left, "guard_reverts": len(reverted)},
+                    reason="; ".join(why) or None)
 
 
 # ============================================================ 6 tighten
@@ -593,7 +641,8 @@ def stage_weekly(s):
 def _status_so_far(st):
     """Final status from the stages recorded before publish (the report is written by a stage, before finish())."""
     rows = [x.get("status") for x in st.get("stages", {}).values()]
-    return st.get("status") or ("failed" if "failed" in rows else "degraded" if "degraded" in rows else "ok")
+    final = st.get("status") if st.get("status") not in ("running", "interrupted") else None
+    return final or ("failed" if "failed" in rows else "degraded" if "degraded" in rows else "ok")
 
 
 def stage_publish(s):
@@ -636,7 +685,7 @@ def stage_publish(s):
     text = core.mask_text("\n".join(lines) + "\n")
     rpt = s.root / "docs" / "audits" / f"HYGIENE_{s.date}.md"
     rpt.write_text(text)
-    core.write_json(s.hyg / "latest.json", {"date": s.date, "status": st.get("status"), "totals": fj.get("totals", {}), "new": sum(newc.values())})
+    core.write_json(s.hyg / "latest.json", {"date": s.date, "status": _status_so_far(st), "totals": fj.get("totals", {}), "new": sum(newc.values())})
     committed = False
     if (s.root / ".git").exists():
         subprocess.run(["git", "-C", str(s.root), "add", str(rpt)], capture_output=True)
