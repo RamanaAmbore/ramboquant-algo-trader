@@ -296,11 +296,21 @@ def swap_tokens_in(text, vals):
     return re.sub(r"(<style[^>]*>)([\s\S]*?)(</style>)", style_sub, text)
 
 
+def _drop_overridden(vals, src):
+    """Drop literals whose token is re-declared outside app.css (theme override): var() would change colour there."""
+    redeclared = set()
+    for p in src.rglob("*"):
+        if p.suffix in (".svelte", ".css") and p != src / "app.css":
+            redeclared.update(re.findall(r"(--[\w-]+)\s*:", p.read_text()))
+    return {lit: toks for lit, toks in vals.items() if not redeclared.intersection(toks)}
+
+
 def cleanup_tokens(s, wt):
     css = (wt / "frontend/src/app.css").read_text()
     vals = {}
     for m in re.finditer(r"^\s*(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;", css, re.M):
         vals.setdefault(m[2].lower(), []).append(m[1])
+    vals = _drop_overridden(vals, wt / "frontend/src")
     n = 0
     for p in (wt / "frontend/src").rglob("*.svelte"):
         rel = str(p.relative_to(wt))

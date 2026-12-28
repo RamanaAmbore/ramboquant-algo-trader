@@ -88,7 +88,7 @@
   .fs-btn:hover {
     background: rgba(34, 211, 238, 0.26);
     border-color: rgba(34, 211, 238, 0.85);
-    color: var(--algo-cyan-text);
+    color: #67e8f9;
   }
   .fs-btn:focus-visible {
     outline: 2px solid var(--algo-cyan-65);
