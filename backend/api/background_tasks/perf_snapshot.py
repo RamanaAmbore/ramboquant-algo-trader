@@ -3,9 +3,8 @@
 See backend/api/background.py for the facade that re-exports every name."""
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timezone
 from typing import Optional
-from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks.retention import _apply_retention
 from backend.api.background_tasks._common import logger
 from backend.api.background_tasks.perf_snapshot_login import _runtime_credentials
@@ -128,8 +127,8 @@ def _merge_runtime_into_rows(rows: list, capture_json: dict) -> int:
     return patched
 
 
-async def _task_perf_snapshot() -> None:
-    """Daily 04:00 IST — run perf_baseline.py and persist results to perf_snapshots.
+async def _perf_snapshot_once() -> None:
+    """Run perf_baseline.py and persist results to perf_snapshots.
 
     Two-step execution for graceful degradation:
 
@@ -152,9 +151,8 @@ async def _task_perf_snapshot() -> None:
     - ``runtime_enabled = False`` → static-only (no subprocess launched).
     - Static step failure → no rows inserted; error logged.
 
-    Startup backfill: any ``.log/perf_baseline_*.json`` files found at boot
-    that have not yet been ingested are imported once. After that the cron
-    is the sole writer. Idempotency: a (captured_at, side, page_or_route)
+    Backfill: while the table is empty, the ``.log/perf_baseline_*.json`` files
+    on disk are imported first. After that this pass is the sole writer. Idempotency: a (captured_at, side, page_or_route)
     combination can appear multiple times without constraint (each nightly
     run inserts fresh rows); the /latest endpoint uses DISTINCT ON to
     surface the most recent.
@@ -319,12 +317,12 @@ async def _task_perf_snapshot() -> None:
             logger.error(
                 "Background: _task_perf_snapshot static step failed — skipping cycle"
             )
-            return
+            raise RuntimeError("perf baseline static step failed")
 
         orm_rows = _parse_perf_snapshot_rows(snap)
         if not orm_rows:
             logger.warning("Background: _task_perf_snapshot — empty row set from JSON")
-            return
+            raise RuntimeError("perf baseline JSON has no rows")
 
         # ── Step 2: runtime (optional) ────────────────────────────────────
         runtime_enabled = get_bool("perf_snapshot.runtime_enabled", False)
@@ -399,35 +397,18 @@ async def _task_perf_snapshot() -> None:
 
         logger.info("Background: perf_snapshot backfill complete — %d total rows inserted", total)
 
-    # Startup: one-shot disk backfill (deferred 120s to let DB settle).
-    await asyncio.sleep(120)
+    # Disk backfill first: the static step below writes a new JSON, which a backfill
+    # run after it would ingest a second time.
     try:
         await _backfill_from_disk()
     except Exception as exc:
         logger.error("Background: perf_snapshot backfill failed: %s", exc)
 
-    # Daily cron at 04:00 IST.
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=4, minute=0, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            "Background: _task_perf_snapshot sleeping %.1fh until 04:00 IST", sleep_s / 3600
-        )
-        await asyncio.sleep(sleep_s)
-        try:
-            await _run_and_insert()
-        except Exception as exc:
-            logger.error("Background: _task_perf_snapshot iteration failed: %s", exc)
+    await _run_and_insert()
 
 
-async def _task_purge_perf_snapshots() -> None:
-    """Daily 04:05 IST — purge old perf_snapshots rows.
-
-    Scheduled 5 minutes after ``_task_perf_snapshot`` (04:00) so the
-    nightly insert lands before the purge window fires.
+async def _purge_perf_snapshots_once() -> None:
+    """Purge old perf_snapshots rows.
 
     Setting ``retention.perf_snapshots_days = 0`` disables the purge
     so the table grows indefinitely (useful for long-term trend analysis).
@@ -450,19 +431,6 @@ async def _task_purge_perf_snapshots() -> None:
             )
         except Exception as exc:
             logger.error("Background: perf_snapshots purge failed: %s", exc)
-
-    await asyncio.sleep(300)  # startup settle — 5 min after process start
+            raise
 
     await _purge_once()
-
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=4, minute=5, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            "Background: perf_snapshots purge sleeping %.1fh until 04:05 IST", sleep_s / 3600
-        )
-        await asyncio.sleep(sleep_s)
-        await _purge_once()

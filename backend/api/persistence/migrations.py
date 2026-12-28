@@ -44,7 +44,7 @@ async def create_instruments_snapshot_table(conn) -> None:  # type: ignore[no-un
     row_count mirrors len(payload) so a quick SELECT row_count skips JSONB
     deserialization when checking completeness.
 
-    Retention: 7 days (purged by _task_purge_persistence_caches).
+    Retention: 7 days (purged by purge_persistence).
     """
     from sqlalchemy import text
 
@@ -90,7 +90,7 @@ async def create_intraday_bars_table(conn) -> None:  # type: ignore[no-untyped-d
     interval is '30minute' for now; '5minute' / '15minute' are forward-reserved.
     bar_ts is TIMESTAMPTZ of the bar's CLOSE (Kite convention).
 
-    Retention: 90 days (purged by _task_purge_persistence_caches).
+    Retention: 90 days (purged by purge_persistence).
     """
     from sqlalchemy import text
 

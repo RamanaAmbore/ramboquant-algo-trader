@@ -381,7 +381,7 @@ class CodeMetricsSnapshot(Base):
 class PerfSnapshot(Base):
     """Per-page / per-route static + runtime perf metrics snapshot.
 
-    Captured nightly at 04:00 IST by ``_task_perf_snapshot`` in
+    Captured nightly at 04:00 IST by ``the market cycle task perf_snapshot`` in
     ``background.py`` (runs ``scripts/perf_baseline.py``). One row per
     ``(side, page_or_route)`` per run — the writer inserts a fresh row
     on every cron tick; retention is 365 days (configurable via
@@ -442,7 +442,7 @@ class MoversSnapshot(Base):
     row when the market is closed and the live broker call would return
     an empty result.
 
-    Retention: 7 days (purged daily by _task_purge_persistence_caches).
+    Retention: 7 days (purged daily by the market cycle task purge_persistence).
     """
     __tablename__ = "movers_snapshots"
 
@@ -476,7 +476,7 @@ class OrderBookSnapshot(Base):
     stored order info without checking with brokers during market
     close hours."
 
-    Retention: not yet wired into `_task_purge_persistence_caches` —
+    Retention: not yet wired into `the market cycle task purge_persistence` —
     7-day purge (MoversSnapshot's own retention) is a reasonable
     follow-up, not required for correctness (an unbounded but tiny
     one-row-per-day-per-kind table).

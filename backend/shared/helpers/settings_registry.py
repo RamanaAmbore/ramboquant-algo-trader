@@ -45,9 +45,27 @@ USES_CONTENT_OUTLOOK = _GENAI
 USES_CONTENT_DIGEST: "tuple[str, ...]" = ()         # publishes the non-AI digest and alerts
 USES_MARKET_STATUS = ("market.extra_trading_days", "execution.dev_active")
 USES_PRICE_SNAPSHOT = ("market.extra_trading_days", "market_lifecycle.settled_offset_min")
+USES_MONTHLY_STATEMENT = ("notifications.monthly_statement_email", "execution.dev_active")
+USES_APP_MESSAGES_PRUNE = ("execution.dev_active",)
+USES_HEDGE_REGRESSION = _k(
+    "hedge_proxies", "regression_enabled regression_window_days regression_max_age_days")
+USES_SIM_CLEANUP = ("simulator.iteration_retention_days",)
+USES_PURGE_PERSISTENCE = _k(
+    "retention", "algo_events_days algo_order_events_days auth_tokens_days")
+USES_MCP_AUDIT_CLEANUP = ("mcp.audit_retention_days",)
+USES_PURGE_AUDIT_LOG = ("retention.audit_log_days",)
+USES_PURGE_VISITOR_LOG = ("retention.visitor_log_days",)
+USES_PURGE_IMPERSONATION = ("retention.impersonation_events_days",)
+USES_PURGE_ADMIN_EMAIL = ("retention.admin_email_events_days",)
+USES_PERF_SNAPSHOT = ("perf_snapshot.runtime_enabled", "perf_snapshot.runtime_timeout_s")
+USES_PURGE_PERF = ("retention.perf_snapshots_days",)
+_MAINT = (USES_MONTHLY_STATEMENT + USES_APP_MESSAGES_PRUNE + USES_HEDGE_REGRESSION
+          + USES_SIM_CLEANUP + USES_PURGE_PERSISTENCE + USES_MCP_AUDIT_CLEANUP
+          + USES_PURGE_AUDIT_LOG + USES_PURGE_VISITOR_LOG + USES_PURGE_IMPERSONATION
+          + USES_PURGE_ADMIN_EMAIL + USES_PERF_SNAPSHOT + USES_PURGE_PERF)
 _CYCLE = tuple(dict.fromkeys(USES_CALENDAR_REFRESH + USES_CONTENT_MARKET + USES_CONTENT_NEWS
                              + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS
-                             + USES_PRICE_SNAPSHOT))
+                             + USES_PRICE_SNAPSHOT + _MAINT))
 
 # name -> (classification, keys)
 PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
@@ -67,30 +85,17 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-instruments": (READ, ()),
     "bg-chain-instruments": (READ, ()),
     "bg-daily-snapshot": (READ, ()),
-    "bg-sim-cleanup": (READ, ("simulator.iteration_retention_days",)),
-    "bg-mcp-audit-cleanup": (READ, ("mcp.audit_retention_days",)),
     "bg-sparkline-warm": (READ, ("execution.dev_active",)),
     "bg-ticker-watchdog": (READ, ("execution.dev_active",)),
     "bg-holiday-refresh": (READ, ()),
     "bg-settings-reload": (READ, ()),          # the watcher itself
-    "bg-hedge-proxy-regression": (READ, _k(
-        "hedge_proxies", "regression_enabled regression_window_days regression_max_age_days")),
     "bg-trade-fill-reconcile": (READ, ()),
     "bg-expiry-watch": (READ, _EXPIRY),
     "bg-post-market-cron": (READ, ("performance.close_summary_offset_min",
-                                   "notifications.market_summary_enabled",
-                                   "notifications.monthly_statement_email")),
-    "bg-purge-persistence": (READ, _k(
-        "retention", "algo_events_days algo_order_events_days auth_tokens_days")),
-    "bg-purge-audit-log": (READ, ("retention.audit_log_days",)),
-    "bg-purge-visitor-log": (READ, ("retention.visitor_log_days",)),
-    "bg-purge-impersonation-events": (READ, ("retention.impersonation_events_days",)),
-    "bg-purge-admin-email-events": (READ, ("retention.admin_email_events_days",)),
+                                   "notifications.market_summary_enabled")),
     "bg-market-lifecycle": (READ, ("market_lifecycle.settled_offset_min",)),
     "bg-closed-hours-refresh": (READ, ()),
     "bg-warm-backfill": (READ, ()),
-    "bg-perf-snapshot": (READ, ("perf_snapshot.runtime_enabled", "perf_snapshot.runtime_timeout_s")),
-    "bg-purge-perf-snapshots": (READ, ("retention.perf_snapshots_days",)),
     "bg-broker-daily": (READ, ()),
     "bg-deploy-sync-check": (READ, ()),
     "bg-paper-chase": (READ, ("simulator.chase_max_attempts",)),

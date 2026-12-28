@@ -312,8 +312,8 @@ SEEDS: list[tuple] = [
      "days", {"min": 0, "max": 730, "step": 1}),
 
     # ── Retention horizons — operational tables (Jun 2026 sweep) ─────
-    # These settings drive `_task_purge_persistence_caches` (03:10 IST)
-    # and `_task_purge_audit_log` (03:20 IST).  0 disables the purge for
+    # These settings drive the `purge_persistence` cycle task (03:10 IST)
+    # and `purge_audit_log` (03:20 IST).  0 disables the purge for
     # that table.  Persistence-layer horizons (ohlcv_daily 5y,
     # instruments_snapshot 7d, intraday_bars 90d) are hard-coded — they
     # are cache-layer decisions not operator-tunable.
@@ -370,7 +370,7 @@ SEEDS: list[tuple] = [
     # ── Perf snapshot ────────────────────────────────────────────────────
     ("perf_snapshot", "perf_snapshot.runtime_enabled", "bool", False,
      "Enable the nightly Playwright runtime-capture step in "
-     "_task_perf_snapshot (04:00 IST). When True, "
+     "the perf_snapshot task (04:00 IST). When True, "
      "scripts/perf_capture_run.sh is run against dev.ramboq.com after the "
      "static baseline to populate LCP/TBT/heap_mb columns. Disable if "
      "Playwright infrastructure is flaky or dev.ramboq.com is unreachable. "

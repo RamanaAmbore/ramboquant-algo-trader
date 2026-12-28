@@ -153,6 +153,7 @@ def _fake_baseline_json(
 # ---------------------------------------------------------------------------
 
 from backend.api.background import _parse_perf_snapshot_rows, _merge_runtime_into_rows  # noqa: E402
+from backend.tests.maint_world import task_clock
 
 
 def _parse_rows(snap: dict) -> list[_PerfSnapshot]:
@@ -254,52 +255,30 @@ def test_init_db_has_perf_snapshots_index_ddl():
 # Dimension 3 — Stale code: tasks defined + registered
 # ---------------------------------------------------------------------------
 
-def test_task_perf_snapshot_defined():
-    assert "async def _task_perf_snapshot(" in _bg(), (
-        "_task_perf_snapshot not defined in background.py"
+def test_perf_snapshot_once_defined():
+    assert "async def _perf_snapshot_once(" in _bg(), (
+        "_perf_snapshot_once not defined in background.py"
     )
 
 
-def test_task_purge_perf_snapshots_defined():
-    assert "async def _task_purge_perf_snapshots(" in _bg(), (
-        "_task_purge_perf_snapshots not defined in background.py"
+def test_purge_perf_snapshots_once_defined():
+    assert "async def _purge_perf_snapshots_once(" in _bg(), (
+        "_purge_perf_snapshots_once not defined in background.py"
     )
 
 
-def test_tasks_registered_in_on_startup():
-    src = _bg()
-    assert "_task_perf_snapshot()" in src, (
-        "_task_perf_snapshot() not registered in on_startup"
-    )
-    assert "_task_purge_perf_snapshots()" in src, (
-        "_task_purge_perf_snapshots() not registered in on_startup"
-    )
+def test_both_are_market_cycle_tasks():
+    assert task_clock("perf_snapshot") and task_clock("purge_perf_snapshots")
 
 
 def test_cron_time_04_00():
-    """Cron fires at 04:00 IST."""
-    src = _bg()
-    match = re.search(
-        r"async def _task_perf_snapshot\b.*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert match, "_task_perf_snapshot body not found"
-    body = match.group(0)
-    assert "hour=4" in body, "_task_perf_snapshot not scheduled at hour=4"
-    assert "minute=0" in body, "_task_perf_snapshot not scheduled at minute=0"
+    """The snapshot starts at 04:00 IST."""
+    assert task_clock("perf_snapshot") == "04:00"
 
 
 def test_purge_cron_time_04_05():
-    """Purge cron fires at 04:05 IST."""
-    src = _bg()
-    match = re.search(
-        r"async def _task_purge_perf_snapshots\b.*?(?=\nasync def |\Z)",
-        src, re.DOTALL,
-    )
-    assert match, "_task_purge_perf_snapshots body not found"
-    body = match.group(0)
-    assert "hour=4" in body, "_task_purge_perf_snapshots not at hour=4"
-    assert "minute=5" in body, "_task_purge_perf_snapshots not at minute=5"
+    """The purge starts at 04:05 IST."""
+    assert task_clock("purge_perf_snapshots") == "04:05"
 
 
 # ---------------------------------------------------------------------------
@@ -309,29 +288,29 @@ def test_purge_cron_time_04_05():
 def test_purge_task_uses_apply_retention():
     src = _bg()
     match = re.search(
-        r"async def _task_purge_perf_snapshots\b.*?(?=\nasync def |\Z)",
+        r"async def _purge_perf_snapshots_once\b.*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
-    assert match, "_task_purge_perf_snapshots body not found"
+    assert match, "_purge_perf_snapshots_once body not found"
     body = match.group(0)
     assert "_apply_retention(" in body, (
-        "_task_purge_perf_snapshots does not call _apply_retention"
+        "_purge_perf_snapshots_once does not call _apply_retention"
     )
     assert '"perf_snapshots"' in body or "'perf_snapshots'" in body, (
-        '"perf_snapshots" table name missing from _task_purge_perf_snapshots'
+        '"perf_snapshots" table name missing from _purge_perf_snapshots_once'
     )
 
 
 def test_purge_task_has_zero_disable_guard():
     src = _bg()
     match = re.search(
-        r"async def _task_purge_perf_snapshots\b.*?(?=\nasync def |\Z)",
+        r"async def _purge_perf_snapshots_once\b.*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
-    assert match, "_task_purge_perf_snapshots body not found"
+    assert match, "_purge_perf_snapshots_once body not found"
     body = match.group(0)
     assert "days <= 0" in body or "days == 0" in body, (
-        "_task_purge_perf_snapshots missing zero-disable guard"
+        "_purge_perf_snapshots_once missing zero-disable guard"
     )
 
 

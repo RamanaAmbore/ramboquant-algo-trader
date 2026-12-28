@@ -66,7 +66,6 @@ def test_builtin_agent_fire_times_follow_helpers():
 
 def test_post_midnight_guards_are_named():
     assert mt.POST_MIDNIGHT_GUARD == time(2, 0)
-    assert (mt.HEDGE_WINDOW_START, mt.HEDGE_WINDOW_END) == (time(2, 30), time(4, 0))
     for rel in ("background_tasks/session_cycle.py", "background_tasks/post_market.py"):
         code = [l for l in (ROOT / "backend/api" / rel).read_text().splitlines()
                 if "dtime(2, 0)" in l or "dtime(2, 30)" in l]

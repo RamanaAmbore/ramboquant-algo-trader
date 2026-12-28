@@ -173,5 +173,5 @@ async def test_declared_stages_and_run_model():
     from backend.api.models_market_cycle import MarketCycleRun
     assert list(stages.CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1545-nfo-close",
                                   "1700-cds-close",
-                                         "2330-mcx-close"]
+                                         "2330-mcx-close", "0200-all-maint"]
     assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_code", "cycle_date", "task"]

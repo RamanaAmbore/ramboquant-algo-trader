@@ -81,16 +81,11 @@ async def test_runtime_skipped_with_warning_when_login_missing(monkeypatch):
     monkeypatch.setattr(Path, "read_text", lambda self, **k: "{}")
     monkeypatch.setattr(mod, "_parse_perf_snapshot_rows", lambda snap: [object()])
 
-    # Sleeps: startup delay, wait for 04:00, then the one that ends the loop.
-    monkeypatch.setattr(
-        asyncio, "sleep", AsyncMock(side_effect=[None, None, asyncio.CancelledError()])
-    )
     log = MagicMock()
     monkeypatch.setattr(mod, "logger", log)
     monkeypatch.setattr(login, "logger", log)
 
-    with pytest.raises(asyncio.CancelledError):
-        await mod._task_perf_snapshot()
+    await mod._perf_snapshot_once()
 
     assert len(launched) == 1 and not any("perf_capture_run.sh" in str(a) for a in launched[0])
     session.add_all.assert_called_once()

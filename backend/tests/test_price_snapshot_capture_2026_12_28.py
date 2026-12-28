@@ -192,7 +192,7 @@ async def test_price_tasks_are_declared_on_their_stages():
     assert CYCLE.tasks["price_fill"].until(FRI) == at(SAT, 8)
     assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1545-nfo-close",
                                   "1700-cds-close",
-                                  "2330-mcx-close"]
+                                  "2330-mcx-close", "0200-all-maint"]
 
 
 async def test_retention_drops_only_sessions_older_than_30_days(world):

@@ -39,10 +39,6 @@ CLAUDE_WAIT_DEFAULT = _t(6, 45)
 # (MCX winter close 23:55 + 15 min = 00:10) lands before this time, so a
 # "post-midnight" run before it still belongs to the previous session day.
 POST_MIDNIGHT_GUARD = _t(2, 0)
-# Window in which the hedge/post-close housekeeping retry may run (after the
-# post-midnight guard, before the overnight quiet period ends).
-HEDGE_WINDOW_START = _t(2, 30)
-HEDGE_WINDOW_END = _t(4, 0)
 
 
 def hhmm(t: _t) -> str:

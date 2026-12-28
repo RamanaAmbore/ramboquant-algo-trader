@@ -290,27 +290,27 @@ def test_route_uses_nse_specific_predicate_not_any_segment():
 # ---------------------------------------------------------------------------
 
 def test_movers_snapshots_retention_uses_apply_retention():
-    """_task_purge_persistence_caches uses _apply_retention for movers_snapshots."""
+    """_purge_persistence_caches_once uses _apply_retention for movers_snapshots."""
     src = _bg_source()
     match = re.search(
-        r"async def _task_purge_persistence_caches\(\).*?(?=\nasync def |\Z)",
+        r"async def _purge_persistence_caches_once\(\).*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
-    assert match, "_task_purge_persistence_caches not found in background.py"
+    assert match, "_purge_persistence_caches_once not found in background.py"
     body = match.group(0)
     assert "movers_snapshots" in body, (
-        "movers_snapshots not referenced in _task_purge_persistence_caches"
+        "movers_snapshots not referenced in _purge_persistence_caches_once"
     )
     assert "_apply_retention(" in body, (
-        "_apply_retention not used in _task_purge_persistence_caches"
+        "_apply_retention not used in _purge_persistence_caches_once"
     )
 
 
 def test_movers_snapshots_retention_count():
-    """_task_purge_persistence_caches now has >=6 _apply_retention calls (added movers)."""
+    """_purge_persistence_caches_once now has >=6 _apply_retention calls (added movers)."""
     src = _bg_source()
     match = re.search(
-        r"async def _task_purge_persistence_caches\(\).*?(?=\nasync def |\Z)",
+        r"async def _purge_persistence_caches_once\(\).*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
     assert match

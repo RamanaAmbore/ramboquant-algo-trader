@@ -108,60 +108,63 @@ async def test_monthly_statement_row_insert_failure_is_swallowed(exc):
     audit.assert_called_once()                         # audit still written
 
 
-# ── _task_monthly_statement loop ───────────────────────────────────────────
+# ── _run_monthly_statement_once ────────────────────────────────────────────
 
 
-async def _run_statement_loop(*, mail=True, opt_in=True, users=(), sent_ids=(), sleeps=2,
-                              db_exc=None):
+async def _run_statements(*, mail=True, opt_in=True, users=(), sent_ids=(), db_exc=None):
     calls: list = []
     sess = MagicMock()
     if db_exc:
         sess.execute = AsyncMock(side_effect=db_exc)
     else:
         sess.execute = AsyncMock(side_effect=[result(list(users)), result(list(sent_ids))])
-    send = AsyncMock()
-    with patch.object(asyncio, "sleep", fake_sleep(sleeps, calls)), \
+    send, state = AsyncMock(), {}
+    now = datetime(2026, 12, 2, 2, 0)
+
+    async def sleep(delay=0, *a, **k):
+        calls.append(delay)
+
+    with patch.object(asyncio, "sleep", sleep), \
+            patch.object(post_market, "timestamp_indian", lambda: now), \
             patch("backend.shared.helpers.utils.is_enabled", return_value=mail), \
             patch("backend.shared.helpers.settings.get_bool", return_value=opt_in), \
             patch("backend.api.database.async_session", session_factory(sess)), \
             patch.object(post_market, "_send_one_monthly_statement", send):
-        with pytest.raises(asyncio.CancelledError):
-            await post_market._task_monthly_statement()
-    return send, sess, calls
+        await post_market._run_monthly_statement_once(state)
+    return send, sess, calls, state
 
 
 @pytest.mark.asyncio
-async def test_statement_loop_sends_each_pending_lp_once_and_paces():
+async def test_statements_send_each_pending_lp_once_and_pace():
     u1, u2, u3 = (SimpleNamespace(id=i) for i in (1, 2, 3))
-    # wake(1) -> send u1,u3 with a 1s pace each (2,3) -> next wake cancels (4)
-    send, sess, calls = await _run_statement_loop(
-        users=[u1, u2, u3], sent_ids=[2], sleeps=4)
+    send, _s, calls, state = await _run_statements(users=[u1, u2, u3], sent_ids=[2])
     assert [c.args[0].id for c in send.await_args_list] == [1, 3]
-    assert calls[1:3] == [1, 1]
+    assert calls == [1, 1] and "monthly_done" in state
 
 
 @pytest.mark.asyncio
-async def test_statement_loop_skips_when_mail_off_or_opt_in_off():
+async def test_statements_skip_when_mail_off_or_opt_in_off():
     for kw in ({"mail": False}, {"opt_in": False}):
-        send, sess, _ = await _run_statement_loop(users=[SimpleNamespace(id=1)], **kw)
+        send, sess, _c, state = await _run_statements(users=[SimpleNamespace(id=1)], **kw)
         send.assert_not_awaited()
         sess.execute.assert_not_awaited()
+        assert "monthly_done" in state
 
 
 @pytest.mark.asyncio
-async def test_statement_loop_survives_db_failure_and_sends_nothing():
-    send, _s, calls = await _run_statement_loop(db_exc=RuntimeError("db down"))
+async def test_statements_db_failure_sends_nothing_and_leaves_the_day_open():
+    send, _s, _c, state = await _run_statements(db_exc=RuntimeError("db down"))
     send.assert_not_awaited()
-    assert len(calls) == 2                             # looped to the next wake
+    assert "monthly_done" not in state
 
 
 @pytest.mark.asyncio
-async def test_statement_loop_nothing_pending_sends_nothing():
-    send, *_ = await _run_statement_loop(users=[SimpleNamespace(id=1)], sent_ids=[1])
+async def test_statements_nothing_pending_sends_nothing():
+    send, *_ = await _run_statements(users=[SimpleNamespace(id=1)], sent_ids=[1])
     send.assert_not_awaited()
 
 
-# ── _task_hedge_proxy_regression ───────────────────────────────────────────
+# ── _hedge_proxy_regression_once ───────────────────────────────────────────
 
 
 def _proxy(i, regressed_at=None):
@@ -169,7 +172,7 @@ def _proxy(i, regressed_at=None):
                            regression_at=regressed_at, is_active=True)
 
 
-async def _run_regression(rows, compute, *, enabled=True, sleeps, load_exc=None,
+async def _run_regression(rows, compute, *, enabled=True, sleeps=99, load_exc=None,
                           broker_exc=None, db_rows=None):
     calls: list = []
     read = MagicMock()
@@ -194,8 +197,7 @@ async def _run_regression(rows, compute, *, enabled=True, sleeps, load_exc=None,
             patch("backend.brokers.registry.get_market_data_broker",
                   side_effect=broker_exc, return_value=MagicMock()), \
             patch("backend.api.routes.hedge_proxies._compute_regression", compute):
-        with pytest.raises(asyncio.CancelledError):
-            await data_refresh._task_hedge_proxy_regression()
+        await data_refresh._hedge_proxy_regression_once()
     return write
 
 
@@ -205,8 +207,7 @@ async def test_regression_computes_stale_rows_skips_fresh_and_writes_once():
     stale = _proxy(2)
     compute = MagicMock(return_value=(0.9, 0.8, 40, 0.2, 0.25))
     db = {2: SimpleNamespace(beta=None, regression_error="old")}
-    # sleeps: startup(1) + row pace(2) + next-day wake(3, cancel)
-    write = await _run_regression([fresh, stale], compute, sleeps=3, db_rows=db)
+    write = await _run_regression([fresh, stale], compute, db_rows=db)
     compute.assert_called_once()
     assert compute.call_args.args[1:] == ("P2", "T2", 7)
     assert db[2].beta == 0.9 and db[2].regression_error is None
@@ -214,10 +215,10 @@ async def test_regression_computes_stale_rows_skips_fresh_and_writes_once():
 
 
 @pytest.mark.asyncio
-async def test_regression_failure_stamps_error_and_loop_continues():
+async def test_regression_failure_stamps_error_and_pass_completes():
     compute = MagicMock(side_effect=RuntimeError("kite 429"))
     db = {1: SimpleNamespace(regression_error=None, regression_at=None)}
-    write = await _run_regression([_proxy(1)], compute, sleeps=3, db_rows=db)
+    write = await _run_regression([_proxy(1)], compute, db_rows=db)
     assert db[1].regression_error.startswith("broker error: kite 429")
     assert db[1].regression_at is not None
     write.commit.assert_awaited_once()
@@ -227,27 +228,28 @@ async def test_regression_failure_stamps_error_and_loop_continues():
 async def test_regression_too_few_bars_is_stamped_not_retried():
     compute = MagicMock(return_value=(None, None, 3, None, None))
     db = {1: SimpleNamespace(regression_error=None, regression_at=None)}
-    await _run_regression([_proxy(1)], compute, sleeps=3, db_rows=db)
+    await _run_regression([_proxy(1)], compute, db_rows=db)
     assert "too few overlapping bars" in db[1].regression_error
 
 
 @pytest.mark.asyncio
 async def test_regression_disabled_setting_does_no_work():
     compute = MagicMock()
-    write = await _run_regression([_proxy(1)], compute, enabled=False, sleeps=2)
+    write = await _run_regression([_proxy(1)], compute, enabled=False)
     compute.assert_not_called()
     write.commit.assert_not_awaited()
 
 
 @pytest.mark.asyncio
-async def test_regression_survives_load_and_broker_failures():
+async def test_regression_raises_on_load_and_broker_failures():
     compute = MagicMock()
-    await _run_regression([], compute, sleeps=2, load_exc=RuntimeError("db"))
-    await _run_regression([], compute, sleeps=2, broker_exc=RuntimeError("no broker"))
+    for kw in ({"load_exc": RuntimeError("db")}, {"broker_exc": RuntimeError("no broker")}):
+        with pytest.raises(RuntimeError):
+            await _run_regression([], compute, **kw)
     compute.assert_not_called()
 
 
-# ── _task_perf_snapshot ────────────────────────────────────────────────────
+# ── _perf_snapshot_once ────────────────────────────────────────────────────
 
 
 def _snap_run(*, proc_rc=0, rows=("r1", "r2"), count=3, exec_exc=None, insert_exc=None):
@@ -268,15 +270,14 @@ def _snap_run(*, proc_rc=0, rows=("r1", "r2"), count=3, exec_exc=None, insert_ex
 async def _run_snapshot(sess, proc, fake_file, rows, *, runtime=False):
     calls: list = []
     spawn = AsyncMock(return_value=proc, side_effect=None)
-    with patch.object(asyncio, "sleep", fake_sleep(3, calls)), \
+    with patch.object(asyncio, "sleep", fake_sleep(99, calls)), \
             patch("backend.api.database.async_session", session_factory(sess)), \
             patch("backend.shared.helpers.settings.get_bool", return_value=runtime), \
             patch("backend.shared.helpers.settings.get_int", return_value=10), \
             patch("pathlib.Path.glob", return_value=[fake_file]), \
             patch.object(asyncio, "create_subprocess_exec", spawn), \
             patch.object(perf_snapshot, "_parse_perf_snapshot_rows", return_value=rows):
-        with pytest.raises(asyncio.CancelledError):
-            await perf_snapshot._task_perf_snapshot()
+        await perf_snapshot._perf_snapshot_once()
     return spawn
 
 
@@ -290,16 +291,18 @@ async def test_perf_snapshot_nightly_cycle_inserts_rows_once():
 
 
 @pytest.mark.asyncio
-async def test_perf_snapshot_static_failure_skips_insert_and_loop_survives():
+async def test_perf_snapshot_static_failure_skips_insert_and_is_raised():
     sess, proc, f, rows = _snap_run(proc_rc=2)
-    await _run_snapshot(sess, proc, f, rows)
+    with pytest.raises(RuntimeError):
+        await _run_snapshot(sess, proc, f, rows)
     sess.add_all.assert_not_called()
 
 
 @pytest.mark.asyncio
-async def test_perf_snapshot_insert_error_is_contained():
+async def test_perf_snapshot_insert_error_is_raised():
     sess, proc, f, rows = _snap_run(insert_exc=RuntimeError("db full"))
-    await _run_snapshot(sess, proc, f, rows)           # no exception beyond CancelledError
+    with pytest.raises(RuntimeError):
+        await _run_snapshot(sess, proc, f, rows)
     sess.commit.assert_awaited_once()
 
 

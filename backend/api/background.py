@@ -133,11 +133,11 @@ from backend.api.background_tasks.perf_refresh import (  # noqa: F401
 )
 from backend.api.background_tasks.post_market import (  # noqa: F401
     _bg_parse_expiry_check_time, _task_expiry_check,
-    _task_monthly_statement, _bg_compute_and_send_statement, _bg_statement_audit,
+    _bg_compute_and_send_statement, _bg_statement_audit,
     _send_one_monthly_statement, _monthly_statement_html, _html_inr, _run_close_once,
     _NAV_FORCE_GRACE, _run_nav_compute_once,
     _strategy_snapshot_notional_by_id, _strategy_snapshot_algo_pnl_fallback_by_id, _strategy_snapshot_existing_ids,
-    _run_strategy_snapshot_once, _run_monthly_statement_once, _run_late_night_once,
+    _run_strategy_snapshot_once, _run_monthly_statement_once, _prune_app_messages_once,
     _task_post_market_cron,
 )
 from backend.api.background_tasks.session_cycle import (  # noqa: F401
@@ -159,10 +159,10 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
 )
 from backend.api.background_tasks.data_refresh import (  # noqa: F401
     _task_instruments, _task_chain_instruments, _hr_marker_date, _hr_mark_done,
-    _hr_needs_catchup, _task_holiday_refresh, _task_hedge_proxy_regression,
+    _hr_needs_catchup, _task_holiday_refresh, _hedge_proxy_regression_once,
 )
 from backend.api.background_tasks.ops_tasks import (  # noqa: F401
-    _task_sim_cleanup, _task_mcp_audit_cleanup, _visitor_report_send_telegram_today,
+    _sim_cleanup_once, _mcp_audit_cleanup_once, _visitor_report_send_telegram_today,
     _task_visitor_log_daily, _task_broker_issue_daily, _DEPLOY_SYNC_STATE,
     _DEPLOY_SYNC_GRACE_SECONDS, _deploy_sync_repo_root, _deploy_sync_local_branch,
     _deploy_sync_git_heads, _deploy_sync_decision, _task_deploy_sync_check,
@@ -194,16 +194,16 @@ from backend.api.background_tasks.ticker_watchdog import (  # noqa: F401
     _task_ticker_watchdog,
 )
 from backend.api.background_tasks.retention import (  # noqa: F401
-    _apply_retention, _task_purge_persistence_caches, _task_purge_audit_log,
-    _task_purge_visitor_log, _task_purge_impersonation_events,
-    _task_purge_admin_email_events,
+    _apply_retention, _purge_persistence_caches_once, _purge_audit_log_once,
+    _purge_visitor_log_once, _purge_impersonation_events_once,
+    _purge_admin_email_events_once, _purge_market_cycle_runs_once,
 )
 from backend.api.background_tasks.lifecycle import (  # noqa: F401
     _task_market_lifecycle, _task_closed_hours_refresh,
 )
 from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
-    _parse_perf_snapshot_rows, _merge_runtime_into_rows, _task_perf_snapshot,
-    _task_purge_perf_snapshots, _runtime_credentials,
+    _parse_perf_snapshot_rows, _merge_runtime_into_rows, _perf_snapshot_once,
+    _purge_perf_snapshots_once, _runtime_credentials,
 )
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
@@ -285,15 +285,12 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(_task_instruments,                     name="bg-instruments"),     name="bg-instruments"),
         asyncio.create_task(_supervised(_task_chain_instruments,               name="bg-chain-instruments"), name="bg-chain-instruments"),
         asyncio.create_task(_supervised(_task_daily_snapshot,                  name="bg-daily-snapshot"),  name="bg-daily-snapshot"),
-        asyncio.create_task(_supervised(_task_sim_cleanup,                     name="bg-sim-cleanup"),     name="bg-sim-cleanup"),
-        asyncio.create_task(_supervised(_task_mcp_audit_cleanup,               name="bg-mcp-audit-cleanup"), name="bg-mcp-audit-cleanup"),
         asyncio.create_task(_supervised(_task_visitor_log_daily,               name="bg-visitor-log"),     name="bg-visitor-log"),
         asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
         *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
         spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
-        asyncio.create_task(_supervised(_task_hedge_proxy_regression,          name="bg-hedge-proxy-regression"), name="bg-hedge-proxy-regression"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
         # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT
         # deploy-coupling note). Per-fill `trade_fills` poll (prod-only, see
@@ -310,20 +307,12 @@ async def on_startup(app) -> None:
         # own docstring for the kill-switch semantics.
         asyncio.create_task(_supervised(_task_agent_close_auto_release,       name="bg-agent-close-auto-release"), name="bg-agent-close-auto-release"),
         *_start_expiry_watch_tasks(_supervised),  # bg-expiry-watch (#114), retained via spawn_retained
-        # _task_post_market_cron consolidates: close summary, NAV snapshot,
-        # strategy snapshot, monthly statement, and late-night app_messages
-        # cleanup — all in one poll-and-debounce loop (30 s cadence).
+        # _task_post_market_cron consolidates: close summary, NAV snapshot and
+        # strategy snapshot in one poll-and-debounce loop (30 s cadence).
         asyncio.create_task(_supervised(lambda: _task_post_market_cron(state), name="bg-post-market-cron"), name="bg-post-market-cron"),
-        asyncio.create_task(_supervised(_task_purge_persistence_caches,        name="bg-purge-persistence"), name="bg-purge-persistence"),
-        asyncio.create_task(_supervised(_task_purge_audit_log,                 name="bg-purge-audit-log"), name="bg-purge-audit-log"),
-        asyncio.create_task(_supervised(_task_purge_visitor_log,               name="bg-purge-visitor-log"), name="bg-purge-visitor-log"),
-        asyncio.create_task(_supervised(_task_purge_impersonation_events,      name="bg-purge-impersonation-events"), name="bg-purge-impersonation-events"),
-        asyncio.create_task(_supervised(_task_purge_admin_email_events,        name="bg-purge-admin-email-events"), name="bg-purge-admin-email-events"),
         asyncio.create_task(_supervised(_task_market_lifecycle,                name="bg-market-lifecycle"), name="bg-market-lifecycle"),
         asyncio.create_task(_supervised(_task_closed_hours_refresh,            name="bg-closed-hours-refresh"), name="bg-closed-hours-refresh"),
         asyncio.create_task(_supervised(_task_warm_backfill,                   name="bg-warm-backfill"),   name="bg-warm-backfill"),
-        asyncio.create_task(_supervised(_task_perf_snapshot,                   name="bg-perf-snapshot"),   name="bg-perf-snapshot"),
-        asyncio.create_task(_supervised(_task_purge_perf_snapshots,            name="bg-purge-perf-snapshots"), name="bg-purge-perf-snapshots"),
         asyncio.create_task(_supervised(_task_broker_issue_daily,               name="bg-broker-daily"),         name="bg-broker-daily"),
         asyncio.create_task(_supervised(_task_deploy_sync_check,                name="bg-deploy-sync-check"), name="bg-deploy-sync-check"),
     ]

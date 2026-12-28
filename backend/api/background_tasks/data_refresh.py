@@ -219,12 +219,10 @@ async def _task_holiday_refresh() -> None:
         _spawn_daily_pnl_sync()
 
 
-async def _task_hedge_proxy_regression() -> None:
-    """Periodic β regression for every active hedge-proxy pair.
+async def _hedge_proxy_regression_once() -> None:
+    """β regression for every active hedge-proxy pair, once a day.
 
-    Stage 4 of the proxy-hedge feature. Runs once a day at 02:30 IST
-    — outside market hours, low broker-quota window, after the daily
-    sparkline warm has settled. For each active row whose
+    Stage 4 of the proxy-hedge feature. For each active row whose
     `regression_at` is older than `hedge_proxies.regression_max_age_days`
     (default 7) the task fetches 60 days of daily closes for the
     proxy + target and writes back β + R² + regression_at.
@@ -253,6 +251,7 @@ async def _task_hedge_proxy_regression() -> None:
             broker = get_market_data_broker()
         except Exception as exc:
             logger.warning(f"hedge-proxy regression: no broker available: {exc}")
+            raise
             return
 
         cutoff = datetime.now(timezone.utc) - timedelta(days=max_age)
@@ -263,6 +262,7 @@ async def _task_hedge_proxy_regression() -> None:
                 )).scalars().all()
         except Exception as exc:
             logger.error(f"hedge-proxy regression: load failed: {exc}")
+            raise
             return
 
         ran = 0
@@ -344,23 +344,11 @@ async def _task_hedge_proxy_regression() -> None:
                     await s.commit()
             except Exception as exc:
                 logger.warning(f"hedge-proxy regression: batch write-back failed: {exc}")
+                raise
 
         logger.info(
             f"hedge-proxy regression: cycle complete — "
             f"ran={ran} skipped={skipped} failed={failed} of {len(rows)}"
         )
 
-    await asyncio.sleep(120)  # let startup + broker rebuild settle
     await _run_once()
-
-    while True:
-        # Daily at 02:30 IST — markets closed, sparkline warm done at
-        # 00:30, mcp_audit cleanup at 03:15 leaves a quiet slot.
-        now = timestamp_indian()
-        next_run = now.replace(hour=2, minute=30, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: hedge-proxy regression sleeping {sleep_s/3600:.1f}h until 02:30 IST")
-        await asyncio.sleep(sleep_s)
-        await _run_once()

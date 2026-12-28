@@ -507,9 +507,9 @@ class TestMessagesController:
 # ============================================================================
 
 class TestLateNightCleanup:
-    """Nightly app_messages prune (`post_market._run_late_night_once`).
+    """Nightly app_messages prune (`post_market._prune_app_messages_once`).
 
-    Window / idempotency / failure-retry behaviour is covered in
+    Failure behaviour is covered in
     test_background_loop_behaviour_extra.py; this checks the SQL contract:
     only rows with a non-NULL retain_until in the past are deleted, so
     permanent (critical/error) rows are preserved.
@@ -531,10 +531,9 @@ class TestLateNightCleanup:
             async def __aexit__(self_inner, *a):
                 return False
 
-        state: dict = {}
         with patch.object(post_market, "timestamp_indian", lambda: _dt(2026, 7, 26, 2, 45)), \
              patch("backend.api.database.async_session", lambda: _Ctx()):
-            await post_market._run_late_night_once(state)
+            await post_market._prune_app_messages_once()
 
         sess.commit.assert_awaited_once()
         stmt = str(sess.execute.await_args.args[0])

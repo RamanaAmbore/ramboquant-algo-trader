@@ -4,7 +4,7 @@ SSOT: _fetch_positions_direct calls apply_day_change_backstop.
 Perf: asyncio.gather used for concurrent fetches (not sequential await).
 Stale: _task_daily_snapshot delegates to daily_snapshot module (not reimplements).
 Reuse: _fetch_holdings_direct and _fetch_positions_direct shared by multiple tasks.
-UX: _task_perf_snapshot captures CC + runtime metrics for the admin perf dashboard.
+UX: _perf_snapshot_once captures CC + runtime metrics for the admin perf dashboard.
 """
 from backend.tests.bg_source import BG_SOURCE
 from pathlib import Path
@@ -50,19 +50,19 @@ def test_task_daily_snapshot_delegates_to_module():
     )
 
 
-def test_task_perf_snapshot_exists():
-    from backend.api.background import _task_perf_snapshot
+def test_perf_snapshot_once_exists():
+    from backend.api.background import _perf_snapshot_once
     import inspect
-    assert inspect.iscoroutinefunction(_task_perf_snapshot), (
-        "_task_perf_snapshot must be async"
+    assert inspect.iscoroutinefunction(_perf_snapshot_once), (
+        "_perf_snapshot_once must be async"
     )
 
 
-def test_task_perf_snapshot_references_radon():
-    """_task_perf_snapshot must capture CC metrics via radon or perf_baseline."""
-    src = inspect.getsource(__import__("backend.api.background", fromlist=["_task_perf_snapshot"])._task_perf_snapshot)
+def test_perf_snapshot_once_references_radon():
+    """_perf_snapshot_once must capture CC metrics via radon or perf_baseline."""
+    src = inspect.getsource(__import__("backend.api.background", fromlist=["_perf_snapshot_once"])._perf_snapshot_once)
     assert "radon" in src or "perf_baseline" in src or "cc" in src.lower(), (
-        "_task_perf_snapshot must capture cyclomatic complexity via radon or perf_baseline.py"
+        "_perf_snapshot_once must capture cyclomatic complexity via radon or perf_baseline.py"
     )
 
 

@@ -38,6 +38,7 @@ import pytest_asyncio
 from sqlalchemy import Column, DateTime, Integer, String, Text, Float, Boolean, ForeignKey
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from backend.tests.maint_world import task_clock
 
 
 # ---------------------------------------------------------------------------
@@ -146,33 +147,33 @@ def test_apply_retention_defined_in_background():
 
 
 def test_mcp_audit_uses_apply_retention():
-    """_task_mcp_audit_cleanup delegates to _apply_retention, not a raw DELETE."""
+    """_mcp_audit_cleanup_once delegates to _apply_retention, not a raw DELETE."""
     src = _bg_source()
     # Find the mcp cleanup function body
     match = re.search(
-        r"async def _task_mcp_audit_cleanup\(\).*?(?=\nasync def |\Z)",
+        r"async def _mcp_audit_cleanup_once\(\).*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
-    assert match, "Could not find _task_mcp_audit_cleanup in background.py"
+    assert match, "Could not find _mcp_audit_cleanup_once in background.py"
     body = match.group(0)
     assert "_apply_retention(" in body, (
-        "_task_mcp_audit_cleanup does not call _apply_retention"
+        "_mcp_audit_cleanup_once does not call _apply_retention"
     )
 
 
 def test_persistence_purge_uses_apply_retention():
-    """_task_purge_persistence_caches uses _apply_retention for all table purges."""
+    """_purge_persistence_caches_once uses _apply_retention for all table purges."""
     src = _bg_source()
     match = re.search(
-        r"async def _task_purge_persistence_caches\(\).*?(?=\nasync def |\Z)",
+        r"async def _purge_persistence_caches_once\(\).*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
-    assert match, "Could not find _task_purge_persistence_caches in background.py"
+    assert match, "Could not find _purge_persistence_caches_once in background.py"
     body = match.group(0)
     for table in ("ohlcv_daily", "instruments_snapshot", "intraday_bars",
                   "algo_events", "algo_order_events"):
         assert f'"{table}"' in body or f"'{table}'" in body, (
-            f"Table {table!r} not referenced in _task_purge_persistence_caches"
+            f"Table {table!r} not referenced in _purge_persistence_caches_once"
         )
     # Count _apply_retention calls — should be at least 5
     call_count = body.count("_apply_retention(")
@@ -182,13 +183,13 @@ def test_persistence_purge_uses_apply_retention():
 
 
 def test_audit_log_purge_uses_apply_retention():
-    """_task_purge_audit_log delegates to _apply_retention."""
+    """_purge_audit_log_once delegates to _apply_retention."""
     src = _bg_source()
     match = re.search(
-        r"async def _task_purge_audit_log\(\).*?(?=\nasync def |\Z)",
+        r"async def _purge_audit_log_once\(\).*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
-    assert match, "_task_purge_audit_log not found in background.py"
+    assert match, "_purge_audit_log_once not found in background.py"
     body = match.group(0)
     assert "_apply_retention(" in body
 
@@ -210,7 +211,7 @@ def test_retention_settings_keys_present():
 
 
 def test_persistence_purge_reads_settings_keys():
-    """_task_purge_persistence_caches reads settings for each configurable table."""
+    """_purge_persistence_caches_once reads settings for each configurable table."""
     src = _bg_source()
     for key in (
         "retention.algo_events_days",
@@ -223,7 +224,7 @@ def test_persistence_purge_reads_settings_keys():
 
 
 def test_audit_log_purge_reads_settings_key():
-    """_task_purge_audit_log reads retention.audit_log_days from settings."""
+    """_purge_audit_log_once reads retention.audit_log_days from settings."""
     src = _bg_source()
     assert "retention.audit_log_days" in src
 
@@ -237,9 +238,9 @@ def test_no_hardcoded_literals_in_new_purge_paths():
     """
     src = _bg_source()
 
-    # Extract the _task_purge_persistence_caches body
+    # Extract the _purge_persistence_caches_once body
     match = re.search(
-        r"async def _task_purge_persistence_caches\(\).*?(?=\nasync def |\Z)",
+        r"async def _purge_persistence_caches_once\(\).*?(?=\nasync def |\Z)",
         src, re.DOTALL,
     )
     assert match
@@ -281,12 +282,8 @@ def test_no_todo_retention_markers():
     )
 
 
-def test_purge_audit_log_task_registered_in_on_startup():
-    """_task_purge_audit_log is wired into on_startup's task list."""
-    src = _bg_source()
-    assert "_task_purge_audit_log()" in src, (
-        "_task_purge_audit_log not registered in on_startup"
-    )
+def test_purge_audit_log_is_a_market_cycle_task():
+    assert task_clock("purge_audit_log") == "03:20"
 
 
 # ---------------------------------------------------------------------------
@@ -400,7 +397,7 @@ async def test_auth_tokens_retention_correctness(session: AsyncSession):
         session.add(r)
     await session.flush()
 
-    # Replicate the exact SQL from _task_purge_persistence_caches
+    # Replicate the exact SQL from _purge_persistence_caches_once
     res = await session.execute(text(
         f"DELETE FROM auth_tokens "
         f"WHERE expires_at < datetime('now', '-{ttl} days')"
@@ -472,10 +469,10 @@ def test_apply_retention_issues_single_delete():
 
 
 def test_purge_tasks_do_not_iterate_rows():
-    """_task_purge_persistence_caches and _task_purge_audit_log contain no
+    """_purge_persistence_caches_once and _purge_audit_log_once contain no
     row-by-row Python loops over the tables being deleted."""
     src = _bg_source()
-    for fn in ("_task_purge_persistence_caches", "_task_purge_audit_log"):
+    for fn in ("_purge_persistence_caches_once", "_purge_audit_log_once"):
         match = re.search(
             rf"async def {fn}\(\).*?(?=\nasync def |\Z)",
             src, re.DOTALL,

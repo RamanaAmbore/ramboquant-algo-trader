@@ -37,6 +37,7 @@ import pytest_asyncio
 from sqlalchemy import Column, DateTime, Integer, String, Text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
 from sqlalchemy.orm import DeclarativeBase
+from backend.tests.maint_world import task_clock
 
 
 # ---------------------------------------------------------------------------
@@ -171,33 +172,27 @@ def test_bg_reads_admin_email_events_settings_key():
 # Dimension 3 (Stale code) — tasks are defined and registered
 # ---------------------------------------------------------------------------
 
-def test_task_purge_visitor_log_defined():
-    assert "async def _task_purge_visitor_log(" in _bg(), (
-        "_task_purge_visitor_log not defined in background.py"
+def test_purge_visitor_log_once_defined():
+    assert "async def _purge_visitor_log_once(" in _bg(), (
+        "_purge_visitor_log_once not defined in background.py"
     )
 
 
-def test_task_purge_impersonation_events_defined():
-    assert "async def _task_purge_impersonation_events(" in _bg(), (
-        "_task_purge_impersonation_events not defined in background.py"
+def test_purge_impersonation_events_once_defined():
+    assert "async def _purge_impersonation_events_once(" in _bg(), (
+        "_purge_impersonation_events_once not defined in background.py"
     )
 
 
-def test_task_purge_admin_email_events_defined():
-    assert "async def _task_purge_admin_email_events(" in _bg(), (
-        "_task_purge_admin_email_events not defined in background.py"
+def test_purge_admin_email_events_once_defined():
+    assert "async def _purge_admin_email_events_once(" in _bg(), (
+        "_purge_admin_email_events_once not defined in background.py"
     )
 
 
-def test_all_three_tasks_registered_in_on_startup():
-    """All three new tasks appear in the on_startup task list."""
-    src = _bg()
-    for name in (
-        "_task_purge_visitor_log()",
-        "_task_purge_impersonation_events()",
-        "_task_purge_admin_email_events()",
-    ):
-        assert name in src, f"{name} not registered in background.py on_startup"
+def test_all_three_purges_are_market_cycle_tasks():
+    for key in ("purge_visitor_log", "purge_impersonation_events", "purge_admin_email_events"):
+        assert task_clock(key)
 
 
 # ---------------------------------------------------------------------------
@@ -214,19 +209,19 @@ def _extract_task_body(src: str, fn_name: str) -> str:
 
 
 def test_visitor_log_task_uses_apply_retention():
-    body = _extract_task_body(_bg(), "_task_purge_visitor_log")
+    body = _extract_task_body(_bg(), "_purge_visitor_log_once")
     assert "_apply_retention(" in body, (
-        "_task_purge_visitor_log does not call _apply_retention"
+        "_purge_visitor_log_once does not call _apply_retention"
     )
     assert '"visitor_log"' in body or "'visitor_log'" in body, (
-        '"visitor_log" table name missing from _task_purge_visitor_log'
+        '"visitor_log" table name missing from _purge_visitor_log_once'
     )
 
 
 def test_impersonation_events_task_uses_apply_retention():
-    body = _extract_task_body(_bg(), "_task_purge_impersonation_events")
+    body = _extract_task_body(_bg(), "_purge_impersonation_events_once")
     assert "_apply_retention(" in body, (
-        "_task_purge_impersonation_events does not call _apply_retention"
+        "_purge_impersonation_events_once does not call _apply_retention"
     )
     assert '"impersonation_events"' in body or "'impersonation_events'" in body, (
         '"impersonation_events" table name missing from task body'
@@ -234,9 +229,9 @@ def test_impersonation_events_task_uses_apply_retention():
 
 
 def test_admin_email_events_task_uses_apply_retention():
-    body = _extract_task_body(_bg(), "_task_purge_admin_email_events")
+    body = _extract_task_body(_bg(), "_purge_admin_email_events_once")
     assert "_apply_retention(" in body, (
-        "_task_purge_admin_email_events does not call _apply_retention"
+        "_purge_admin_email_events_once does not call _apply_retention"
     )
     assert '"admin_email_events"' in body or "'admin_email_events'" in body, (
         '"admin_email_events" table name missing from task body'
@@ -248,58 +243,40 @@ def test_admin_email_events_task_uses_apply_retention():
 # ---------------------------------------------------------------------------
 
 def test_visitor_log_task_has_zero_disable_guard():
-    body = _extract_task_body(_bg(), "_task_purge_visitor_log")
+    body = _extract_task_body(_bg(), "_purge_visitor_log_once")
     assert "days <= 0" in body or "days == 0" in body, (
-        "_task_purge_visitor_log missing zero-disable guard"
+        "_purge_visitor_log_once missing zero-disable guard"
     )
 
 
 def test_impersonation_events_task_has_zero_disable_guard():
-    body = _extract_task_body(_bg(), "_task_purge_impersonation_events")
+    body = _extract_task_body(_bg(), "_purge_impersonation_events_once")
     assert "days <= 0" in body or "days == 0" in body, (
-        "_task_purge_impersonation_events missing zero-disable guard"
+        "_purge_impersonation_events_once missing zero-disable guard"
     )
 
 
 def test_admin_email_events_task_has_zero_disable_guard():
-    body = _extract_task_body(_bg(), "_task_purge_admin_email_events")
+    body = _extract_task_body(_bg(), "_purge_admin_email_events_once")
     assert "days <= 0" in body or "days == 0" in body, (
-        "_task_purge_admin_email_events missing zero-disable guard"
+        "_purge_admin_email_events_once missing zero-disable guard"
     )
 
 
 # ---------------------------------------------------------------------------
-# Cron timing — tasks scheduled at 03:25 / 03:30 / 03:35 IST
+# Start times — 03:25 / 03:30 / 03:35 IST
 # ---------------------------------------------------------------------------
 
 def test_visitor_log_cron_time():
-    body = _extract_task_body(_bg(), "_task_purge_visitor_log")
-    assert "minute=25" in body, (
-        "_task_purge_visitor_log not scheduled at minute=25 (03:25 IST)"
-    )
-    assert "hour=3" in body, (
-        "_task_purge_visitor_log not scheduled at hour=3"
-    )
+    assert task_clock("purge_visitor_log") == "03:25"
 
 
 def test_impersonation_events_cron_time():
-    body = _extract_task_body(_bg(), "_task_purge_impersonation_events")
-    assert "minute=30" in body, (
-        "_task_purge_impersonation_events not scheduled at minute=30 (03:30 IST)"
-    )
-    assert "hour=3" in body, (
-        "_task_purge_impersonation_events not scheduled at hour=3"
-    )
+    assert task_clock("purge_impersonation_events") == "03:30"
 
 
 def test_admin_email_events_cron_time():
-    body = _extract_task_body(_bg(), "_task_purge_admin_email_events")
-    assert "minute=35" in body, (
-        "_task_purge_admin_email_events not scheduled at minute=35 (03:35 IST)"
-    )
-    assert "hour=3" in body, (
-        "_task_purge_admin_email_events not scheduled at hour=3"
-    )
+    assert task_clock("purge_admin_email_events") == "03:35"
 
 
 # ---------------------------------------------------------------------------

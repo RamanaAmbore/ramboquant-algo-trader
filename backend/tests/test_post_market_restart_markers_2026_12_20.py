@@ -170,14 +170,13 @@ async def test_cron_runs_nav_before_close_summary():
     class _Stop(Exception):
         pass
 
-    async def _late(state):
+    async def _last(state):
+        order.append("strategy")
         raise _Stop
 
     with patch.object(pm, "_run_nav_compute_once", rec("nav")), \
          patch.object(pm, "_run_close_once", rec("close")), \
-         patch.object(pm, "_run_strategy_snapshot_once", rec("strategy")), \
-         patch.object(pm, "_run_monthly_statement_once", rec("monthly")), \
-         patch.object(pm, "_run_late_night_once", _late), \
+         patch.object(pm, "_run_strategy_snapshot_once", _last), \
          patch.object(pm.asyncio, "sleep", AsyncMock()), \
          patch("backend.shared.helpers.utils.is_engine_idle", return_value=False):
         with pytest.raises(_Stop):

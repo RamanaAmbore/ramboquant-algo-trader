@@ -11,7 +11,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
-from backend.api.background_tasks import lifecycle, ops_tasks, post_market
+from backend.api.background_tasks import lifecycle, post_market
 
 
 def fake_sleep(limit: int, calls: list):
@@ -84,83 +84,30 @@ async def test_closed_hours_refresh_raw_invalidate_failure_still_busts_api_cache
     assert [c.args[0] for c in api_inv.call_args_list] == ["positions", "holdings"]
 
 
-# ── _task_sim_cleanup ───────────────────────────────────────────────────────
-
-async def _run_sim_cleanup(days, sess):
-    calls: list = []
-    with patch("backend.api.database.async_session", session_factory(sess)), \
-         patch("backend.shared.helpers.settings.get_int", lambda k, d=0: days), \
-         patch.object(ops_tasks.asyncio, "sleep", fake_sleep(2, calls)):
-        with pytest.raises(asyncio.CancelledError):
-            await ops_tasks._task_sim_cleanup()
-    return calls
-
-
-async def test_sim_cleanup_purges_three_tables_and_commits():
-    sess = MagicMock()
-    sess.execute = AsyncMock(return_value=MagicMock(rowcount=3))
-    sess.commit = AsyncMock()
-    calls = await _run_sim_cleanup(30, sess)
-    assert sess.execute.await_count == 3     # algo_orders, agent_events, sim_iterations
-    sess.commit.assert_awaited_once()
-    assert calls[0] == 30 and 0 < calls[1] <= 24 * 3600   # sleeps until next 03:00
-
-
-async def test_sim_cleanup_disabled_when_retention_zero():
-    sess = MagicMock()
-    sess.execute = AsyncMock()
-    sess.commit = AsyncMock()
-    await _run_sim_cleanup(0, sess)
-    sess.execute.assert_not_awaited()
-
-
-async def test_sim_cleanup_db_error_is_swallowed():
-    sess = MagicMock()
-    sess.execute = AsyncMock(side_effect=RuntimeError("db down"))
-    sess.commit = AsyncMock()
-    calls = await _run_sim_cleanup(30, sess)   # reaches the daily sleep
-    assert len(calls) == 2
-    sess.commit.assert_not_awaited()
-
-
-# ── post-market cron slots ──────────────────────────────────────────────────
+# ── app_messages prune ──────────────────────────────────────────────────────
 
 def _at(h, m):
     return datetime(2026, 12, 18, h, m)
 
 
-async def test_late_night_prunes_in_window_once_per_day():
+async def test_app_messages_prune_has_no_window_of_its_own():
+    """A late catch-up prunes at any hour; the cycle decides when it runs."""
     sess = MagicMock()
     sess.execute = AsyncMock(return_value=MagicMock(rowcount=4))
     sess.commit = AsyncMock()
-    state: dict = {}
-    with patch.object(post_market, "timestamp_indian", lambda: _at(2, 45)), \
+    with patch.object(post_market, "timestamp_indian", lambda: _at(14, 0)), \
          patch("backend.api.database.async_session", session_factory(sess)):
-        await post_market._run_late_night_once(state)
-        await post_market._run_late_night_once(state)   # idempotent same day
+        await post_market._prune_app_messages_once()
     assert sess.execute.await_count == 1
-    assert state["late_night_done"] == _at(2, 45).date()
+    assert sess.execute.await_args.args[1] == {"today": _at(14, 0).date()}
 
 
-async def test_late_night_outside_window_is_noop():
-    sess = MagicMock()
-    sess.execute = AsyncMock()
-    state: dict = {}
-    with patch.object(post_market, "timestamp_indian", lambda: _at(5, 0)), \
-         patch("backend.api.database.async_session", session_factory(sess)):
-        await post_market._run_late_night_once(state)
-    sess.execute.assert_not_awaited()
-    assert state == {}
-
-
-async def test_late_night_failure_clears_flag_for_retry():
+async def test_app_messages_prune_failure_is_raised():
     sess = MagicMock()
     sess.execute = AsyncMock(side_effect=RuntimeError("boom"))
-    state: dict = {}
-    with patch.object(post_market, "timestamp_indian", lambda: _at(3, 0)), \
-         patch("backend.api.database.async_session", session_factory(sess)):
-        await post_market._run_late_night_once(state)
-    assert "late_night_done" not in state
+    with patch("backend.api.database.async_session", session_factory(sess)):
+        with pytest.raises(RuntimeError):
+            await post_market._prune_app_messages_once()
 
 
 async def test_monthly_statement_gates():
@@ -206,8 +153,7 @@ async def test_monthly_statement_sends_only_pending_and_resets_on_failure():
 
 
 async def test_post_market_cron_skips_when_idle_and_runs_slots_otherwise():
-    names = ["_run_close_once", "_run_strategy_snapshot_once", "_run_nav_compute_once",
-             "_run_monthly_statement_once", "_run_late_night_once"]
+    names = ["_run_close_once", "_run_strategy_snapshot_once", "_run_nav_compute_once"]
     mocks = {n: AsyncMock() for n in names}
     idle = iter([True, False])
     calls: list = []

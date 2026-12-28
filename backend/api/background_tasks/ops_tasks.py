@@ -12,11 +12,11 @@ from backend.api.background_tasks.retention import _apply_retention
 from backend.api.background_tasks._common import logger
 
 
-async def _task_sim_cleanup() -> None:
+async def _sim_cleanup_once() -> None:
     """
     Prune sim_iterations + their related sim_mode agent_events and
     mode='sim' algo_orders older than `simulator.iteration_retention_days`
-    (default 30). Runs once daily at 03:00 IST (markets closed; sim is
+    (default 30). Scheduled by the market cycle's maintenance stage (sim is
     blocked during market hours anyway so no risk of touching active state).
     Setting `simulator.iteration_retention_days = 0` disables auto-purge.
     """
@@ -60,27 +60,15 @@ async def _task_sim_cleanup() -> None:
                 )
         except Exception as e:
             logger.error(f"Background: sim cleanup failed: {e}")
+            raise
 
-    await asyncio.sleep(30)  # let the rest of startup settle first
     await _purge_once()
 
-    while True:
-        # Daily at 03:00 IST — well outside market hours.
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=0, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: sim cleanup sleeping {sleep_s/3600:.1f}h until 03:00 IST")
-        await asyncio.sleep(sleep_s)
-        await _purge_once()
 
-
-async def _task_mcp_audit_cleanup() -> None:
+async def _mcp_audit_cleanup_once() -> None:
     """
     Purge mcp_audit rows older than `mcp.audit_retention_days`
-    (default 90). Runs once daily at 03:15 IST — markets closed,
-    sim cleanup has finished, low-contention window.
+    (default 90). Scheduled by the market cycle's maintenance stage.
 
     Setting `mcp.audit_retention_days = 0` disables the purge so
     the table can grow indefinitely (useful while debugging a
@@ -108,20 +96,9 @@ async def _task_mcp_audit_cleanup() -> None:
                 )
         except Exception as e:
             logger.error(f"Background: mcp_audit cleanup failed: {e}")
+            raise
 
-    await asyncio.sleep(45)  # let other startup tasks settle
     await _purge_once()
-
-    while True:
-        # Daily at 03:15 IST — 15 min after sim cleanup runs.
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=15, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: mcp_audit cleanup sleeping {sleep_s/3600:.1f}h until 03:15 IST")
-        await asyncio.sleep(sleep_s)
-        await _purge_once()
 
 
 def _visitor_report_send_telegram_today(weekday: int) -> bool:

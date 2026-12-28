@@ -140,122 +140,6 @@ async def _task_expiry_check() -> None:
             logger.error(f"Background: expiry check failed: {e}")
 
 
-async def _task_monthly_statement() -> None:
-    """
-    Auto-email LP monthly statements. Wakes daily at 02:00 IST and
-    processes any (LP, prior-month) pair that doesn't yet have a
-    `monthly_statements` row.
-
-    Cadence rationale:
-    - 02:00 IST is well outside the broker-quota window and gives
-      `_run_nav_compute_once` (the prior evening's NAV write) hours to
-      settle the period's closing NAV.
-    - "Prior month" is derived from today's IST date, so the first
-      wake on or after the 1st of any month fires. If the server is
-      down on the 1st, the 2nd's wake catches up — same row, same
-      unique-key, same idempotency guarantee.
-    - The DB unique constraint on (user, year, month) is the actual
-      lock; if two wakes race (operator manually triggers + cron
-      fires), the second INSERT 23505s and we skip cleanly.
-
-    Failures (PDF render, SMTP) land in `monthly_statements.error`
-    so admin can inspect; manually deleting the row queues a retry
-    on the next wake.
-
-    Gated by `is_enabled('mail')` so dev branches don't blast LPs
-    with statements.
-    """
-    import asyncio as _asyncio
-    from datetime import date as _date
-    from sqlalchemy import select as _select
-    from backend.api.database import async_session
-    from backend.api.models import MonthlyStatement, User
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    from backend.shared.helpers.utils import is_enabled
-
-    while True:
-        now_ist = timestamp_indian()
-        target = now_ist.replace(hour=2, minute=0, second=0, microsecond=0)
-        if now_ist >= target:
-            target = target + timedelta(days=1)
-        sleep_s = max(0, (target - now_ist).total_seconds())
-        logger.info(
-            f"_task_monthly_statement: sleeping {sleep_s/3600:.2f}h "
-            f"until {target.isoformat()}"
-        )
-        await _asyncio.sleep(sleep_s)
-
-        # Two gates: branch-level mail capability (dev/prod) +
-        # operator-opt-in setting. The setting defaults to False so
-        # deploying this code doesn't auto-fire to every LP at the
-        # next 02:00 IST — operator must flip it on from /admin/
-        # settings after validating PDFs via the admin Preview
-        # button.
-        if not is_enabled("mail"):
-            logger.info("_task_monthly_statement: mail capability off, skipping")
-            continue
-        from backend.shared.helpers.settings import get_bool as _get_bool
-        if not _get_bool("notifications.monthly_statement_email", False):
-            logger.info("_task_monthly_statement: setting opt-in off, skipping")
-            continue
-
-        # Prior-month period = (year, month) before today's IST.
-        today = timestamp_indian().date()
-        first_of_this_month = _date(today.year, today.month, 1)
-        prior_period_end = first_of_this_month - timedelta(days=1)
-        period_year  = prior_period_end.year
-        period_month = prior_period_end.month
-
-        try:
-            async with async_session() as s:
-                eligible = (await s.execute(
-                    _select(User).where(
-                        User.is_active.is_(True),
-                        User.share_pct > 0,
-                        User.email.is_not(None),
-                        User.email != "",
-                    )
-                )).scalars().all()
-                # IDs of users already sent this period — single query
-                # to avoid one round-trip per LP. With <10 LPs this is
-                # negligible either way, but keeps the pattern clean.
-                already_sent = (await s.execute(
-                    _select(MonthlyStatement.user_id).where(
-                        MonthlyStatement.period_year  == period_year,
-                        MonthlyStatement.period_month == period_month,
-                    )
-                )).scalars().all()
-            sent_ids = set(already_sent)
-            pending = [u for u in eligible if u.id not in sent_ids]
-            if not pending:
-                logger.info(
-                    f"_task_monthly_statement: nothing to send for "
-                    f"{period_year}-{period_month:02d} (eligible={len(eligible)})"
-                )
-                continue
-
-            logger.info(
-                f"_task_monthly_statement: processing {len(pending)} LPs "
-                f"for period {period_year}-{period_month:02d}"
-            )
-            sent_ok = 0
-            for user in pending:
-                await _send_one_monthly_statement(user, period_year, period_month)
-                sent_ok += 1
-                # Gentle pacing so a burst of SMTP doesn't get
-                # rate-limited by Hostinger. Even 10 LPs only costs
-                # 10s total.
-                await _asyncio.sleep(1)
-
-            logger.info(
-                f"_task_monthly_statement: done "
-                f"({sent_ok}/{len(pending)} sent)"
-            )
-
-        except Exception as exc:
-            logger.warning(f"_task_monthly_statement: cycle failed: {exc}")
-
-
 async def _bg_compute_and_send_statement(
     user,
     period_year: int,
@@ -956,7 +840,8 @@ async def _run_strategy_snapshot_once(state: dict) -> None:
 
 
 async def _run_monthly_statement_once(state: dict) -> None:
-    """Process any unsent LP monthly statements at 02:00 IST if not already done today."""
+    """Send any unsent LP statements of the prior month; `state["monthly_done"]` is set
+    unless the pass failed."""
     from datetime import date as _date
     from sqlalchemy import select as _select
     from backend.api.database import async_session as _async_session
@@ -1024,16 +909,9 @@ async def _run_monthly_statement_once(state: dict) -> None:
         state.pop("monthly_done", None)  # allow retry next poll
 
 
-async def _run_late_night_once(state: dict) -> None:
-    """Nightly cleanup at 02:30 IST — prune expired app_messages rows."""
-    now   = timestamp_indian()
-    today = now.date()
-    if state.get("late_night_done") == today:
-        return
-    # Window: [02:30, 04:00) IST to avoid a daytime restart re-firing.
-    if not (_mt.HEDGE_WINDOW_START <= now.time() < _mt.HEDGE_WINDOW_END):
-        return
-    state["late_night_done"] = today
+async def _prune_app_messages_once() -> None:
+    """Delete app_messages rows whose `retain_until` date has come."""
+    today = timestamp_indian().date()
     try:
         from backend.api.database import async_session as _async_session
         from sqlalchemy import text as _text
@@ -1047,19 +925,16 @@ async def _run_late_night_once(state: dict) -> None:
             logger.info(f"Background[cron]: pruned {deleted} expired app_messages rows")
     except Exception as exc:
         logger.warning(f"Background[cron]: app_messages cleanup failed: {exc}")
-        state.pop("late_night_done", None)  # allow retry next poll
+        raise
 
 
 async def _task_post_market_cron(state: dict) -> None:
-    """Single post-market orchestrator replacing four individual nightly tasks.
-
-    Replaces: _task_close, the old 16:00 NAV loop, _task_strategy_snapshot,
-              _task_monthly_statement.  Also adds late-night app_messages
-              pruning (_run_late_night_once).
+    """Post-market orchestrator: NAV snapshot, close summary, strategy snapshot.
 
     Each slot fires once per IST calendar day when its target wall-clock
     time passes. State is keyed on date so each slot auto-resets at
-    midnight and remains idempotent across supervisor restarts.
+    midnight and remains idempotent across supervisor restarts. The monthly
+    statement and the app_messages prune are market cycle tasks.
 
     Poll cadence: 30 s (same as _task_daily_snapshot / _task_market_lifecycle).
     """
@@ -1073,5 +948,3 @@ async def _task_post_market_cron(state: dict) -> None:
         await _run_nav_compute_once(state)  # first: the close summary's 45s fetches must not push NAV past midnight
         await _run_close_once(state)
         await _run_strategy_snapshot_once(state)
-        await _run_monthly_statement_once(state)
-        await _run_late_night_once(state)

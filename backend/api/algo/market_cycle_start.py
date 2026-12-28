@@ -167,14 +167,12 @@ async def content_market(ctx: Ctx):
         return NotApplicableNow(_QUOTA)
 
 
-# No done probe: `_dc_news_step` checks freshness itself, and the purge runs either way.
+# No done probe: `_dc_news_step` checks freshness itself.
 @start.task("content_news", days=EVERY_DAY, catchup=ALWAYS, prod_only=True, until=_LAST_PASS,
             covered=_content_covered, uses=USES_CONTENT_NEWS)
 async def content_news(ctx: Ctx) -> None:
     mc = _mc()
-    news_done = await mc._dc_news_step()
-    await mc._dc_retention_purge_step()
-    if not news_done:
+    if not await mc._dc_news_step():
         raise RuntimeError("news accumulate did not succeed")
 
 

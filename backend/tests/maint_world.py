@@ -80,3 +80,10 @@ async def recording(days: "dict | None" = None):
             patch("backend.shared.helpers.settings.get_int",
                   lambda key, default=0: values.get(key, default)):
         yield db
+
+
+def task_clock(key: str) -> str:
+    """HH:MM at which the market cycle starts `key` (the night after 28 Dec 2026)."""
+    from datetime import date
+    from backend.api.algo import market_cycle as mc
+    return f"{mc.engine().cycle.tasks[key].at(date(2026, 12, 28)):%H:%M}"

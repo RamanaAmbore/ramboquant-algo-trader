@@ -132,11 +132,11 @@ async def test_everything_present_generates_nothing():
         e.m[k].assert_not_awaited()
 
 
-async def test_news_purge_runs_even_when_news_is_already_fresh():
+async def test_the_start_stage_does_not_purge_news():
     with Env(news=True) as e:
         await e.restart(14)
     e.m["news"].assert_not_awaited()
-    e.m["purge"].assert_awaited_once()
+    e.m["purge"].assert_not_awaited()          # its own maintenance task (#136)
 
 
 async def test_only_outlook_missing_skips_market_call():

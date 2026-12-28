@@ -2,9 +2,7 @@
 
 See backend/api/background.py for the facade that re-exports every name."""
 
-import asyncio
 from datetime import timedelta
-from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks._common import logger
 
 
@@ -40,13 +38,9 @@ async def _apply_retention(
     return res.rowcount if res.rowcount >= 0 else 0
 
 
-async def _task_purge_persistence_caches() -> None:
-    """Daily 03:10 IST — purge stale rows from persistence-layer and
+async def _purge_persistence_caches_once() -> None:
+    """Purge stale rows from persistence-layer and
     operational tables.
-
-    Scheduled 10 minutes after `_task_sim_cleanup` (which runs at 03:00 IST)
-    so the two DELETE-heavy tasks don't compete for the connection pool at
-    the same instant. mcp_audit cleanup at 03:15 stays clear of both.
 
     Persistence-layer tables
     ────────────────────────
@@ -136,26 +130,13 @@ async def _task_purge_persistence_caches() -> None:
             )
         except Exception as exc:
             logger.warning(f"Background: persistence cache purge failed: {exc}")
+            raise
 
-    await asyncio.sleep(180)   # let startup settle
-
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=10, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: persistence cache purge sleeping {sleep_s/3600:.1f}h until 03:10 IST")
-        await asyncio.sleep(sleep_s)
-        await _run_once()
+    await _run_once()
 
 
-async def _task_purge_audit_log() -> None:
-    """Daily 03:20 IST — purge old audit_log rows.
-
-    Scheduled 5 minutes after `_task_purge_persistence_caches` (03:10)
-    and 5 minutes after `_task_mcp_audit_cleanup` (03:15) so heavy
-    DELETE operations stay staggered across the quiet overnight window.
+async def _purge_audit_log_once() -> None:
+    """Purge old audit_log rows.
 
     audit_log is NOT a compliance log in the SEBI Cat-III sense (that
     role belongs to nav_daily + daily_book which are kept forever).
@@ -184,31 +165,17 @@ async def _task_purge_audit_log() -> None:
             )
         except Exception as exc:
             logger.error(f"Background: audit_log purge failed: {exc}")
-
-    await asyncio.sleep(210)  # startup settle — runs after persistence purge
+            raise
 
     await _purge_once()
 
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=20, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: audit_log purge sleeping {sleep_s/3600:.1f}h until 03:20 IST")
-        await asyncio.sleep(sleep_s)
-        await _purge_once()
 
-
-async def _task_purge_visitor_log() -> None:
-    """Daily 03:25 IST — purge old visitor_log rows.
+async def _purge_visitor_log_once() -> None:
+    """Purge old visitor_log rows.
 
     visitor_log holds one row per unique (ip, UTC-date).  Row-level
     detail beyond 90 days is rarely needed — page-level aggregates are
     more useful at that horizon and take a fraction of the space.
-
-    Scheduled 5 minutes after ``_task_purge_audit_log`` (03:20) to
-    keep DELETE-heavy tasks staggered across the quiet overnight window.
 
     Setting ``retention.visitor_log_days = 0`` disables the purge so
     the table can grow indefinitely (useful during traffic investigations
@@ -231,30 +198,17 @@ async def _task_purge_visitor_log() -> None:
             )
         except Exception as exc:
             logger.error(f"Background: visitor_log purge failed: {exc}")
-
-    await asyncio.sleep(240)  # startup settle — runs after audit_log purge
+            raise
 
     await _purge_once()
 
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=25, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: visitor_log purge sleeping {sleep_s/3600:.1f}h until 03:25 IST")
-        await asyncio.sleep(sleep_s)
-        await _purge_once()
 
-
-async def _task_purge_impersonation_events() -> None:
-    """Daily 03:30 IST — purge old impersonation_events rows.
+async def _purge_impersonation_events_once() -> None:
+    """Purge old impersonation_events rows.
 
     impersonation_events is a forensic surface — one row per sudo
     session (admin/designated views platform as partner).  365 days
     matches the audit_log horizon so the two trails are co-extensive.
-
-    Scheduled 5 minutes after ``_task_purge_visitor_log`` (03:25).
 
     Setting ``retention.impersonation_events_days = 0`` disables the
     purge (useful during extended compliance investigations).
@@ -278,35 +232,18 @@ async def _task_purge_impersonation_events() -> None:
             )
         except Exception as exc:
             logger.error(f"Background: impersonation_events purge failed: {exc}")
-
-    await asyncio.sleep(270)  # startup settle
+            raise
 
     await _purge_once()
 
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=30, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            f"Background: impersonation_events purge sleeping "
-            f"{sleep_s/3600:.1f}h until 03:30 IST"
-        )
-        await asyncio.sleep(sleep_s)
-        await _purge_once()
 
-
-async def _task_purge_admin_email_events() -> None:
-    """Daily 03:35 IST — purge old admin_email_events rows.
+async def _purge_admin_email_events_once() -> None:
+    """Purge old admin_email_events rows.
 
     admin_email_events records every /api/admin/email-partners POST —
     who sent what to whom.  Delivery-status audit beyond 90 days is
     rarely investigated; 90 days covers two full monthly-statement
     cycles and the most likely incident-response window.
-
-    Scheduled 5 minutes after ``_task_purge_impersonation_events``
-    (03:30).
 
     Setting ``retention.admin_email_events_days = 0`` disables the
     purge so the table can grow indefinitely.
@@ -330,20 +267,23 @@ async def _task_purge_admin_email_events() -> None:
             )
         except Exception as exc:
             logger.error(f"Background: admin_email_events purge failed: {exc}")
-
-    await asyncio.sleep(300)  # startup settle
+            raise
 
     await _purge_once()
 
-    while True:
-        now = timestamp_indian()
-        next_run = now.replace(hour=3, minute=35, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            f"Background: admin_email_events purge sleeping "
-            f"{sleep_s/3600:.1f}h until 03:35 IST"
-        )
-        await asyncio.sleep(sleep_s)
-        await _purge_once()
+
+_MARKET_CYCLE_RUNS_KEEP_DAYS = 90
+
+
+async def _purge_market_cycle_runs_once(cycle_code: str, cycle_date) -> None:
+    """Delete run records of one cycle older than 90 days."""
+    from sqlalchemy import text
+    from backend.api.database import async_session
+
+    async with async_session() as session:
+        res = await session.execute(
+            text("DELETE FROM market_cycle_runs WHERE cycle_code = :c AND cycle_date < :d"),
+            {"c": cycle_code,
+             "d": cycle_date - timedelta(days=_MARKET_CYCLE_RUNS_KEEP_DAYS)})
+        await session.commit()
+    logger.info(f"Background: market_cycle_runs purged {max(res.rowcount or 0, 0)} row(s)")

@@ -115,8 +115,9 @@ async def test_claude_gate_holds_the_gemini_market_call():
     assert (await drive_content_pass(gate=False))[0] == 1
 
 
-async def test_news_is_purged_even_when_everything_is_fresh():
-    assert await drive_content_pass(market_fresh=True) == (0, 1)
+async def test_the_content_pass_does_not_purge_news():
+    """The yearly purge is its own maintenance task (#136), whatever the news state."""
+    assert await drive_content_pass(market_fresh=True) == (0, 0)
 
 
 @pytest.mark.parametrize("ai,expected", [(True, "ai"), (False, "digest")])
