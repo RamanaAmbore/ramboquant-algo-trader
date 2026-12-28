@@ -156,11 +156,62 @@ async def test_live_ticks_of_a_closed_exchange_are_dropped(stored, now, dropped)
     stored.now = now
     quote._TOKEN_MAP_CACHE.clear()
     quote._TOKEN_EXCHANGE.clear()
-    quote._TOKEN_MAP_CACHE["d"] = {("WATCHED", "NSE"): 7}
+    quote._TOKEN_SOURCE[0] = None
+    quote._TOKEN_MAP_CACHE["1999-01-01"] = {("OLD", "MCX"): 7, ("OLD2", "MCX"): 8}
+    today = quote._TOKEN_MAP_CACHE[quote._ist_today()] = {
+        ("WATCHED", "NSE"): 7, ("ALIAS", "NSE"): 7}
     try:
         assert await quote._tick_dropped(7) is dropped
         assert ("7" in await quote._open_ticks({"7": {}})) is not dropped
         assert await quote._tick_dropped(999) is False
+        quote._TOKEN_EXCHANGE[55] = "MARKER"      # not rebuilt for the same map
+        await quote._tick_dropped(7)
+        assert quote._TOKEN_EXCHANGE[55] == "MARKER" and quote._TOKEN_SOURCE[0] is today
     finally:
         quote._TOKEN_MAP_CACHE.clear()
         quote._TOKEN_EXCHANGE.clear()
+
+
+async def test_a_holding_on_another_exchange_does_not_price_the_row(stored):
+    await stored.book("WATCHED", exchange="BSE", session=FRI, ltp=555, kind="holdings")
+    assert (await _shown(stored, at(SAT, 12)))[:2] == (110.0, 100.0)
+
+
+@pytest.mark.parametrize("now,holiday,mcx_time", [
+    (at(MON, 9, 5), False, False), (at(MON, 18), True, True)])
+async def test_nse_names_stay_while_only_mcx_is_open(stored, monkeypatch, now, holiday,
+                                                     mcx_time):
+    """Mon 09:05 (NSE pre-open) and an NSE holiday evening: last session's names."""
+    import json
+    from backend.api.routes import watchlist as wl
+    from backend.shared.helpers import date_time_utils as dtu
+    if holiday:
+        stored.holidays = {("NSE", MON), ("MCX", MON)}
+    stored.now = now
+    await store.write({("NSE", "INFY"): 1500.0}, FRI, settled=True)
+    snap = SimpleNamespace(date=FRI, captured_at=at(FRI, 15, 30), payload_json=json.dumps([{
+        "tradingsymbol": "INFY", "exchange": "NSE", "last_price": 1500.0,
+        "previous_close": 1600.0, "change_pct": -6.25, "peak_pct": -6.25}]))
+    monkeypatch.setattr(dtu, "timestamp_indian", lambda: now)
+    monkeypatch.setattr(wl, "_load_latest_movers_snapshot", AsyncMock(return_value=snap))
+    monkeypatch.setattr(wl, "_movers_prewarm_special_sessions", AsyncMock())
+    monkeypatch.setattr(wl, "_movers_probe_market_state", lambda _n: (False, True))
+    monkeypatch.setattr(wl, "_movers_rebuild_universes_if_needed", AsyncMock())
+    monkeypatch.setattr(wl, "_movers_build_key_to_meta",
+                        lambda *_: {"MCX:GOLDFUT": {"underlying": "GOLD", "exchange": "MCX"}})
+    monkeypatch.setattr(wl, "_movers_fetch_quotes_cached",
+                        AsyncMock(return_value={"MCX:GOLDFUT": {}}))
+    resp = await wl._movers_with_stored_prices(await wl._get_movers_rows(False))
+    assert [r.tradingsymbol for r in resp.movers] == ["INFY"]
+    if holiday:                                  # NSE stays on the closed values
+        assert resp.movers[0].previous_close == 1600.0
+    else:
+        assert resp.movers[0].previous_close == 1500.0
+
+
+async def test_an_nse_only_batch_in_the_pre_open_is_quoted_live(stored, monkeypatch):
+    stored.now = at(MON, 9, 5)
+    assert await pf.any_indicative({"NSE"}) is True
+    stored.now = at(MON, 8, 30)
+    pf._phases.clear()
+    assert await pf.any_indicative({"NSE"}) is False

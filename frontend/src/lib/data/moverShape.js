@@ -137,3 +137,12 @@ export function moverDirection(item, pct) {
   if (item?.direction === 'winners' || item?.direction === 'losers') return item.direction;
   return pct >= 0 ? 'winners' : 'losers';
 }
+
+/**
+ * The backend's estimate mark for a publisher's field set. Present only when true, so a
+ * quote poll never clears the flag another publisher set (#141).
+ *
+ * @param {{ price_estimated?: boolean }} row
+ * @returns {{ price_estimated?: true }}
+ */
+export const estimatedField = (row) => (row?.price_estimated === true ? { price_estimated: true } : {});

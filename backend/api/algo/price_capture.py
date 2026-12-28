@@ -98,6 +98,8 @@ async def _movers(session: date) -> "set[tuple[str, str]]":
         return set()
     out = set()
     for item in json.loads(row.payload_json):
+        if str(item.get("exchange") or "NSE").upper() != "NSE":
+            continue
         head, tail = underlying_ltp_key(item["tradingsymbol"]).split(":", 1)
         out.add((head.upper(), tail.upper()))
     return out
@@ -164,7 +166,6 @@ async def capture(market: str, session: date, *, refetch: bool = False) -> int:
 async def _price_set(market: str, session: date, exchanges: tuple, refetch: bool) -> int:
     wanted = await store.stored_set(session, exchanges, unpriced_only=not refetch)
     if not wanted:
-        await fill_book_ltp(market, session)
         return 0
     prices = await fetch_prices(wanted)
     now = clock()                               # the fetch may have crossed the cutoff
@@ -175,7 +176,6 @@ async def _price_set(market: str, session: date, exchanges: tuple, refetch: bool
     if len(prices) < len(wanted):
         logger.warning("[PRICE-SNAPSHOT] %s %s: %d of %d symbols answered without a price",
                        market, session, len(wanted) - len(prices), len(wanted))
-    await fill_book_ltp(market, session)
     return stored
 
 
@@ -186,7 +186,7 @@ _FILL_BOOK = text("""
         WHERE p.session_date = daily_book.date AND p.symbol = daily_book.symbol
           AND p.exchange = daily_book.exchange AND p.price IS NOT NULL)
     WHERE date = :d AND exchange = :x AND kind IN ('positions', 'holdings')
-      AND (ltp IS NULL OR ltp <= 0)
+      AND qty <> 0 AND (ltp IS NULL OR ltp <= 0)
       AND EXISTS (
         SELECT 1 FROM price_snapshot p
         WHERE p.session_date = daily_book.date AND p.symbol = daily_book.symbol
@@ -195,8 +195,15 @@ _FILL_BOOK = text("""
 
 
 async def fill_book_ltp(market: str, session: date) -> None:
-    """Price only: a held row of the session with no `ltp` (its close write was missed)
-    takes the stored price. Never touches a stored `ltp`, quantity or P&L."""
+    """Price only: an open held row of the session with no `ltp` (its close write was
+    missed) takes the stored price. Never touches a stored `ltp`, quantity or P&L. Only
+    from close+15 and only before the 08:00 that ends the session's own day, the window
+    of the startup recovery it replaces: a later price is not made a previous close."""
+    from backend.api.algo.expiry_freeze import session_date_of
+    now = clock()
+    if (session_date_of(now) != session or not await ps.may_store(market, session, now)
+            or now < await _settle_time(market, session)):
+        return
     async with async_session() as s:
         for exchange in ps.exchanges_of(market):
             await s.execute(_FILL_BOOK, {"d": session, "x": exchange})

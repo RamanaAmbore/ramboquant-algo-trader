@@ -650,10 +650,11 @@ async def _with_stored_prices(resp: "BatchQuoteResponse", key_map) -> "BatchQuot
 
 async def _tick_dropped(tok) -> bool:
     """#141: ticks of an exchange that is closed (until its next open) are not sent."""
-    for tokens in list(_TOKEN_MAP_CACHE.values()):
-        if len(_TOKEN_EXCHANGE) != len(tokens):
-            _TOKEN_EXCHANGE.clear()
-            _TOKEN_EXCHANGE.update({t: exch for (_, exch), t in tokens.items()})
+    tokens = _TOKEN_MAP_CACHE.get(_ist_today())
+    if tokens is not None and tokens is not _TOKEN_SOURCE[0]:    # rebuilt once per map
+        _TOKEN_EXCHANGE.clear()
+        _TOKEN_EXCHANGE.update({t: exch for (_, exch), t in tokens.items()})
+        _TOKEN_SOURCE[0] = tokens
     exchange = _TOKEN_EXCHANGE.get(tok)
     return bool(exchange) and await price_for.ticks_closed(exchange)
 
@@ -719,7 +720,8 @@ class QuoteController(Controller):
         # ── Closed-hours fast-path ─────────────────────────────────────────
         req_exchanges = _exchanges_from_keys(keys)
         await _qt_prewarm_special_sessions(req_exchanges)
-        if _all_exchanges_closed(req_exchanges):
+        if (_all_exchanges_closed(req_exchanges)        # NSE pre-open: quote it live
+                and not await price_for.any_indicative(req_exchanges)):
             return await _with_stored_prices(
                 await _serve_closed_hours_batch(keys, key_map), key_map)
 
@@ -805,7 +807,8 @@ _TOKEN_MAP_LOCK = threading.Lock()
 
 from backend.shared.exchanges import SPARKLINE_EXCHANGES as _SPARKLINE_EXCHANGES  # noqa: E402
 
-_TOKEN_EXCHANGE: dict = {}              # reverse of the day's token map, for tick filtering
+_TOKEN_EXCHANGE: dict = {}              # reverse of today's token map, for tick filtering
+_TOKEN_SOURCE: list = [None]            # the map it was built from
 
 
 def _qt_read_instr_store_tier1(today: str) -> "dict[tuple[str, str], int] | None":

@@ -127,15 +127,19 @@ broker value until a session of it is stored.
 | `price_close_*`, `price_settle_*`, `price_fill` | `algo/market_cycle_close.py`, body `algo/price_capture.py` |
 | Readers (watchlist, batch quote, movers, ticks) | `helpers/price_for.py` |
 
-- **Held book, price only.** A late run sets `daily_book.ltp` on rows of the last session that have
-  none (for example an MCX row written at the NSE close whose own close was missed). It never
-  replaces a stored `ltp` and never writes quantity or P&L. This replaces what the deleted recovery
-  steps did with a whole-book write. Day P&L stored on such a row stays empty.
+- **Held book, price only.** The settle run and `price_fill` set `daily_book.ltp` on open rows of the
+  session that have none (for example an MCX row written at the NSE close whose own close was
+  missed), only from close+15 until the 08:00 that ends the session's own day, the window of the
+  deleted recovery steps. Later (weekends) the price stays in `price_snapshot` and the held previous
+  close is unchanged. A stored `ltp`, quantity and P&L are never written, so stored P&L stays at its
+  earlier value if the lifecycle replay does not cover that close.
 - **Held book, whole.** Only for an account with no rows of the session, from close+15, before
   08:00, and only while no exchange has completed a later session.
 - A symbol first read after its close is stored from that fresh quote; cached or substituted values
   are never stored.
 - Just after a close, before the store is written, rows show the live value (never an older price).
+- Held rows are matched on exchange and symbol. An NSE-only batch in the pre-open is quoted live.
+- While NSE is closed and MCX open, the NSE names are those of the last NSE session.
 - Winners/losers: the row carries `direction`, so a name keeps its side while the change reads 0.
 
 Deleted: `_sg_recover_nonmcx_snapshot`, `_sg_recover_mcx_snapshot`, `_ds_startup_snapshot`,
@@ -146,5 +150,7 @@ volume and OI after a restart), the watchlist `ohlcv_daily` substitution (rows w
 the off-hours movers branch (supplies the names). The close handlers and replay are S8.
 
 Not done: MCX winners/losers have no stored close set of their own (G9, MCX part); an already open
-browser page at 08:00 and the midnight day boundary in `symbolStoreArbitration.js` are unchecked;
-the `*` marker is sent (`price_estimated`) but watch and mover cells were not checked to draw it.
+browser page at 08:00, the `symbols.*` gainers/losers scope of agents (reads the movers without
+the stored prices) and the midnight day boundary in `symbolStoreArbitration.js` are unchecked;
+`price_estimated` now reaches the symbol store from the quote and mover publishers; the drawn
+`*` was not checked in a browser. `frontend/e2e/pulse_movers_preopen_side.spec.js` is not run.

@@ -230,8 +230,10 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
     if not snap:
         return {}
 
-    # captured_at is timezone-aware (UTC). Convert to IST for date comparison.
-    snap_date = snap.captured_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+    # the row's session date; else captured_at (UTC) as an IST date
+    row_date = getattr(snap, "date", None)
+    snap_date = (row_date.strftime("%Y-%m-%d") if row_date else
+                 snap.captured_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d"))
     if snap_date != ist_today:
         return {}
 
@@ -261,6 +263,17 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
 
 
 
+
+
+async def _last_nse_session_iso(now: datetime) -> "str | None":
+    """Before the NSE open (and on its holidays) the NSE names are the last session's."""
+    from backend.api.algo.price_session import last_session
+    try:
+        found = await last_session("NSE", now)
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"movers: last NSE session unknown: {exc}")
+        return None
+    return found.isoformat() if found else None
 
 
 async def _force_movers_snapshot(date_iso: Optional[str] = None) -> int:
@@ -1321,7 +1334,8 @@ async def _get_movers_rows(is_demo: bool) -> "MoversResponse":
     # live MCX quotes.  Pass None otherwise to keep the hot path unchanged.
     _nse_snap: "dict[str, dict] | None" = None
     if not nse_is_open and mcx_is_open:
-        _nse_snap = await _nse_snapshot_as_live_dict(ist_today)
+        _nse_snap = await _nse_snapshot_as_live_dict(
+            await _last_nse_session_iso(ist_now) or ist_today)
 
     rows, live_snapshot = _movers_build_live_rows(
         key_to_meta, quote_data, nse_is_open, mcx_is_open, ist_today,

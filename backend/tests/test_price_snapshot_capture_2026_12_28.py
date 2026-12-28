@@ -112,15 +112,36 @@ async def test_the_settled_run_overwrites_from_close_plus_15(world):
 # -- the held book ---------------------------------------------------------------
 async def test_late_fill_writes_only_a_missing_ltp(world):
     await world.book("GOLDFUT", exchange="MCX", ltp=None)
+    await world.book("CLOSEDOUT", exchange="MCX", ltp=None, qty=0)
     await world.book("KEPT", exchange="MCX", ltp=70)
-    world.quotes = {"MCX:GOLDFUT": 80.0, "MCX:KEPT": 81.0}
+    world.quotes = {"MCX:GOLDFUT": 80.0, "MCX:KEPT": 81.0, "MCX:CLOSEDOUT": 82.0}
     world.now = at(SAT, 5)
     await pc.capture("MCX", FRI)
+    await pc.fill_book_ltp("MCX", FRI)
+    assert (await world.sql("SELECT ltp FROM daily_book WHERE symbol='CLOSEDOUT'"))[0][0] is None
     rows = await world.sql("SELECT symbol, ltp, qty, total_pnl, captured_at FROM daily_book "
-                           "ORDER BY symbol")
+                           "WHERE qty <> 0 ORDER BY symbol")
     assert [(r[0], float(r[1]), r[2], float(r[3])) for r in rows] == [
         ("GOLDFUT", 80.0, 5, 11.0), ("KEPT", 70.0, 5, 11.0)]
     assert str(rows[0][4]).startswith("2026-12-18 15:45")   # batch stamp untouched
+
+
+@pytest.mark.parametrize("now", [at(FRI, 23, 44), at(SAT, 8, 0), at(SUN, 12)])
+async def test_the_book_is_not_filled_outside_the_old_recovery_window(world, now):
+    """A later price stays in `price_snapshot`; it is not made a held previous close."""
+    await world.book("GOLDFUT", exchange="MCX", ltp=None)
+    world.quotes = {"MCX:GOLDFUT": 80.0}
+    world.now = now
+    await pc.capture("MCX", FRI)
+    await pc.fill_book_ltp("MCX", FRI)
+    assert (await world.sql("SELECT ltp FROM daily_book"))[0][0] is None
+
+
+async def test_the_close_run_alone_never_touches_the_book(world):
+    await world.book("HELD", ltp=None)
+    world.quotes = {"NSE:HELD": 100.0}
+    await pc.capture("NSE", FRI)
+    assert (await world.sql("SELECT ltp FROM daily_book"))[0][0] is None
 
 
 @pytest.mark.parametrize("now,writes", [
@@ -217,3 +238,5 @@ async def test_the_sparkline_universe_includes_the_stored_close_set(world, monke
     monkeypatch.setattr(daily_snapshot, "async_session", world.factory)
     monkeypatch.setattr(store, "recent_symbols", AsyncMock(return_value={("INFY", "NSE")}))
     assert ("INFY", "NSE") in await daily_snapshot._sparkline_universe_symbols()
+    await world.watch(("NSE", "ZZZ"))       # the cap keeps the watched name first
+    assert await daily_snapshot._sparkline_universe_symbols(cap=1) == [("ZZZ", "NSE")]

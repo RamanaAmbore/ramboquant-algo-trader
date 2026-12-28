@@ -24,12 +24,9 @@ def _settle_offset() -> int:
 
 
 async def _sparkline(session) -> None:
-    """The close set has sparklines too (the writer dates by the session of now)."""
+    """The close set has sparklines too, dated to its session."""
     from backend.api.algo.daily_snapshot import snapshot_sparkline
-    from backend.api.algo.expiry_freeze import session_date_of
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    if session_date_of(timestamp_indian()) == session:
-        await snapshot_sparkline(settled=True)
+    await snapshot_sparkline(settled=True, target_date=session)
 
 
 def _declare(market: str) -> None:
@@ -45,6 +42,7 @@ def _declare(market: str) -> None:
                 uses=USES_PRICE_SNAPSHOT, at=offset(stage.at, _settle_offset))
     async def price_settle(ctx: Ctx) -> None:
         await pc.capture(market, ctx.cycle_date, refetch=True)
+        await pc.fill_book_ltp(market, ctx.cycle_date)
         await pc.complete_held_book(market, ctx.cycle_date)
         await _sparkline(ctx.cycle_date)
 
@@ -64,8 +62,11 @@ async def price_fill(ctx: Ctx) -> None:
             session = await ps.last_session(market, pc.clock())
             if session is None:
                 continue
-            await pc.capture(market, session)
+            stored = await pc.capture(market, session)
+            await pc.fill_book_ltp(market, session)
             await pc.complete_held_book(market, session)
+            if stored:
+                await _sparkline(session)
         except Exception as e:
             errors.append(f"{market}: {type(e).__name__}: {e}")
     if errors:

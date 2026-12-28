@@ -108,6 +108,19 @@ async def ticks_closed(exchange: str) -> bool:
         return False
 
 
+async def any_indicative(exchanges) -> bool:
+    """True while one of `exchanges` is in the NSE pre-open (live indicative price)."""
+    try:
+        now = clock()
+        for market in {ps.market_of(e) for e in exchanges} - {None}:
+            now_phase = await phase(market, now)
+            if now_phase and now_phase.kind == "indicative":
+                return True
+    except Exception as e:
+        logger.debug("[PRICE-FOR] pre-open check failed: %s", e)
+    return False
+
+
 # -- stored values -----------------------------------------------------------------
 async def _snapshot_rows(symbols: list, floor: date) -> dict:
     """(exchange, symbol) -> {session: price}, priced rows only."""
@@ -123,11 +136,11 @@ async def _snapshot_rows(symbols: list, floor: date) -> dict:
 
 
 async def _held_rows(symbols: list, floor: date) -> dict:
-    """symbol -> {session: ltp or None} for symbols in the newest book."""
+    """(exchange, symbol) -> {session: ltp} for symbols in the newest book."""
     out: dict = {}
     async with async_session() as s:
         result = await s.execute(text("""
-            SELECT symbol, date, ltp FROM daily_book
+            SELECT exchange, symbol, date, ltp FROM daily_book
             WHERE kind IN ('positions', 'holdings') AND date >= :floor AND symbol IN :syms
               AND symbol IN (
                 SELECT symbol FROM daily_book
@@ -135,8 +148,8 @@ async def _held_rows(symbols: list, floor: date) -> dict:
                     SELECT MAX(date) FROM daily_book WHERE kind IN ('positions', 'holdings')))
             ORDER BY captured_at
         """).bindparams(bindparam("syms", expanding=True)), {"floor": floor, "syms": symbols})
-        for symbol, session, ltp in result.all():
-            days = out.setdefault(symbol, {})
+        for exchange, symbol, session, ltp in result.all():
+            days = out.setdefault((exchange, symbol), {})
             if ltp and float(ltp) > 0:
                 days[_as_date(session)] = float(ltp)     # later capture wins
     return out
@@ -189,7 +202,7 @@ async def views(pairs: "set[tuple[str, str]]", now: "datetime | None" = None) ->
     held = await _held_rows(symbols, floor)
     out = {}
     for pair in wanted:
-        found = _view(phases[ps.market_of(pair[0])], snap.get(pair, {}), held.get(pair[1]))
+        found = _view(phases[ps.market_of(pair[0])], snap.get(pair, {}), held.get(pair))
         if found:
             out[pair] = found
     return out

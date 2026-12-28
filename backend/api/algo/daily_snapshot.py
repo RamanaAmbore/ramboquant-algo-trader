@@ -1348,7 +1348,8 @@ async def run_expiry_devolve_backfill(target_date: "date | None" = None) -> dict
 # ---------------------------------------------------------------------------
 
 
-async def snapshot_sparkline(*, settled: bool = False) -> dict:
+async def snapshot_sparkline(*, settled: bool = False,
+                             target_date: Optional[date] = None) -> dict:
     """Persist the last-N-day close-bar series for the sparkline universe
     into ``daily_book`` with ``kind='sparkline'``, one row per (account,
     symbol) using ``account='__firm__'`` as the market-wide sentinel.
@@ -1372,7 +1373,7 @@ async def snapshot_sparkline(*, settled: bool = False) -> dict:
     now_ist = timestamp_indian()
     # Session date, not calendar date (GAP-21): MCX close_settled fires at 00:10 in winter.
     from backend.api.algo.expiry_freeze import session_date_of
-    target_date = session_date_of(now_ist)
+    target_date = target_date or session_date_of(now_ist)
 
     try:
         universe = await _sparkline_universe_symbols(cap=500)
@@ -1500,11 +1501,13 @@ async def _sparkline_universe_symbols(cap: int = 500) -> list[tuple[str, str]]:
     except Exception:
         pass
 
+    extra: set = set()
     try:                                   # #141: the close set (winners/losers, roots)
         from backend.api.persistence import price_snapshot_store
-        seen |= {(sym, exch) for sym, exch in await price_snapshot_store.recent_symbols()}
+        extra = set(await price_snapshot_store.recent_symbols()) - seen
     except Exception as e:
         logger.warning(f"sparkline universe: stored close set unreadable: {e}")
 
-    out = sorted(seen)[:cap]
+    # book and watchlist first: the cap never drops a held symbol for a close-set one
+    out = (sorted(seen) + sorted(extra))[:cap]
     return out

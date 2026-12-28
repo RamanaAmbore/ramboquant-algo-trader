@@ -103,6 +103,8 @@ async def world(tmp_path, monkeypatch):
     monkeypatch.setattr(cal, "hours", w.market_hours)
     monkeypatch.setattr(ps, "calendar", cal)
     monkeypatch.setattr(pc, "clock", lambda: w.now)
+    from backend.api.algo import market_lifecycle
+    monkeypatch.setattr(market_lifecycle, "_settled_offset_minutes", lambda: 15)
 
     from backend.brokers import registry
     broker = SimpleNamespace(quote=w.quote)
