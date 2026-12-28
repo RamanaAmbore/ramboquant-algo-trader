@@ -93,23 +93,25 @@ test.describe('SymbolPanel.svelte — exchange filter sourced from exchanges.jso
 });
 
 // ──────────────────────────────────────────────────────────────────
-// 2. admin/settings +page.svelte — GATE_EXCHANGES derived from the registry
+// 2. admin/settings exchange-schedule gates — rows first, registry fallback (#144)
 // ──────────────────────────────────────────────────────────────────
 
-test.describe('admin settings — GATE_EXCHANGES derived from exchanges.json', () => {
+test.describe('admin settings — schedule gate exchanges come from the rows / exchanges.json', () => {
   let settingsSrc = '';
-  test.beforeAll(() => { settingsSrc = readFileSync(SETTINGS_PAGE_PATH, 'utf-8'); });
+  let helperSrc = '';
+  test.beforeAll(() => {
+    settingsSrc = readFileSync(SETTINGS_PAGE_PATH, 'utf-8');
+    helperSrc = readFileSync(path.resolve(DIR, '../src/lib/data/exchangeSchedule.js'), 'utf-8');
+  });
 
-  test('imports the generated registry and GATE_EXCHANGES is derived, not a hand-typed literal', () => {
-    expect(settingsSrc).toMatch(/import\s+exchangeRegistry\s+from\s+'\$lib\/generated\/exchanges\.json'/);
-    // Old literal (missing BCD under NSE, missing NCO under MCX) is gone.
+  test('page uses the helper; the fallback is the generated registry, not a hand-typed literal', () => {
+    expect(helperSrc).toMatch(/import\s+registry\s+from\s+'\$lib\/generated\/exchanges\.json'/);
+    // No literal gate list, and no NSE gate, in the page.
     expect(settingsSrc).not.toMatch(/NSE:\s*\['NSE',\s*'BSE',\s*'NFO',\s*'BFO',\s*'CDS'\]/);
-    expect(settingsSrc).not.toMatch(/MCX:\s*\['MCX'\]/);
-    const gateIdx = settingsSrc.indexOf('const GATE_EXCHANGES');
-    expect(gateIdx, 'GATE_EXCHANGES declaration not found').toBeGreaterThan(-1);
-    const gateEndIdx = settingsSrc.indexOf('});', gateIdx);
-    const gateBlock = settingsSrc.slice(gateIdx, gateEndIdx + 3);
-    expect(gateBlock).toMatch(/exchangeRegistry/);
+    expect(settingsSrc).not.toMatch(/gate:\s*'NSE'/);
+    const idx = helperSrc.indexOf('const FALLBACK_EXCHANGES');
+    expect(idx, 'FALLBACK_EXCHANGES declaration not found').toBeGreaterThan(-1);
+    expect(helperSrc.slice(idx, helperSrc.indexOf('});', idx) + 3)).toMatch(/registry\./);
   });
 });
 

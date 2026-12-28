@@ -1,12 +1,12 @@
 /**
- * exchangeScheduleApi.test.js — Vitest unit tests for the three new
+ * exchangeScheduleApi.test.js — Vitest unit tests for the
  * exchange-schedule API helpers in api.js.
  *
  * Five quality dimensions:
  *  1. SSOT  — calls the exact URL/method documented in the route spec
  *  2. Perf  — pure unit, no real network; globalThis.fetch mocked
  *  3. Stale — guards against path typos (wrong prefix, wrong method)
- *  4. Reuse — exercises the shared _get / _put / _del pipeline in api.js
+ *  4. Reuse — exercises the shared _get / _post / _put / _del pipeline in api.js
  *  5. UX    — auth header forwarded (token present → Bearer header sent)
  */
 
@@ -25,7 +25,8 @@ vi.mock('$lib/stores', () => ({
 // Import AFTER the mock is registered so the module resolves correctly.
 import {
   fetchExchangeSchedule,
-  upsertExchangeSchedule,
+  createExchangeSchedule,
+  updateExchangeSchedule,
   deleteExchangeSchedule,
 } from '$lib/api';
 
@@ -81,65 +82,32 @@ describe('fetchExchangeSchedule', () => {
   });
 });
 
-// ── upsertExchangeSchedule ────────────────────────────────────────────────────
+// ── createExchangeSchedule / updateExchangeSchedule ───────────────────────────
 
-describe('upsertExchangeSchedule', () => {
-  it('calls PUT /api/admin/exchange-schedule with JSON body', async () => {
-    const dto = {
-      gate: 'NSE',
-      exchanges: ['NSE', 'BSE'],
-      date: '2026-08-15',
-      session_name: 'closed',
-      is_open: false,
-      open_time: null,
-      close_time: null,
-      snapshot_time: null,
-      snapshot_reset_time: null,
-      reason: 'Independence Day',
-    };
-    const saved = { id: 99, ...dto };
+const DTO = {
+  gate: 'NON-MCX', exchanges: ['NSE', 'BSE'], date: '2026-08-15', weekdays: null,
+  session_name: 'closed', is_open: false, open_time: null, close_time: null,
+  snapshot_time: null, snapshot_reset_time: null, reason: 'Independence Day',
+};
+
+describe.each([
+  ['createExchangeSchedule', 'POST', '/api/admin/exchange-schedule', () => createExchangeSchedule(DTO)],
+  ['updateExchangeSchedule', 'PUT', '/api/admin/exchange-schedule/7', () => updateExchangeSchedule(7, DTO)],
+])('%s', (_name, method, path, call) => {
+  it(`calls ${method} ${path} with the JSON body and auth header`, async () => {
+    const saved = { id: 7, ...DTO };
     fetchSpy.mockResolvedValue(makeFetchResponse(saved));
 
-    const result = await upsertExchangeSchedule(dto);
+    const result = await call();
 
     expect(fetchSpy).toHaveBeenCalledOnce();
     const [url, init] = fetchSpy.mock.calls[0];
-    expect(url).toBe('/api/admin/exchange-schedule');
-    expect(init.method).toBe('PUT');
-    // api.js sets Content-Type and JSON-stringifies the body
+    expect(url).toBe(path);
+    expect(init.method).toBe(method);
     expect(init.headers['Content-Type']).toBe('application/json');
-    expect(JSON.parse(init.body)).toEqual(dto);
+    expect(JSON.parse(init.body)).toEqual(DTO);
     expect(init.headers.Authorization).toBe('Bearer test-jwt-token');
     expect(result).toEqual(saved);
-  });
-
-  it('sends null date for default-schedule upserts', async () => {
-    const dto = { gate: 'MCX', exchanges: ['MCX'], date: null,
-                  session_name: 'morning', is_open: true,
-                  open_time: '09:00', close_time: '17:00',
-                  snapshot_time: null, snapshot_reset_time: null, reason: null };
-    fetchSpy.mockResolvedValue(makeFetchResponse({ id: 2, ...dto }));
-
-    await upsertExchangeSchedule(dto);
-
-    const [, init] = fetchSpy.mock.calls[0];
-    expect(JSON.parse(init.body).date).toBeNull();
-  });
-
-  it('does NOT double-stringify the body (no [object Object] bug)', async () => {
-    // Regression guard: api.js already calls JSON.stringify internally.
-    // If a caller accidentally passes a pre-stringified string, body would
-    // be a string wrapped in another string — that is a bug. But callers
-    // SHOULD pass a plain object and api.js handles stringify. This test
-    // confirms the round-trip is clean.
-    fetchSpy.mockResolvedValue(makeFetchResponse({ id: 1 }));
-    const dto = { gate: 'NSE', exchanges: ['NSE'], date: null,
-                  session_name: 'regular', is_open: true };
-    await upsertExchangeSchedule(dto);
-    const [, init] = fetchSpy.mock.calls[0];
-    const parsed = JSON.parse(init.body);
-    expect(typeof parsed).toBe('object');
-    expect(parsed.gate).toBe('NSE');
   });
 });
 

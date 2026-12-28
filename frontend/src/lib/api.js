@@ -745,12 +745,15 @@ export const fetchPerfRegressions = (days = 7, threshold_pct = 10) =>
 /** GET /api/admin/exchange-schedule — list all rows (defaults first, then by date). */
 export const fetchExchangeSchedule   = () =>
   _get('/admin/exchange-schedule', { auth: true });
-/** PUT /api/admin/exchange-schedule — upsert a schedule row.
- *  @param {object} dto - schedule fields (gate, exchanges, date, session_name, …) */
-export const upsertExchangeSchedule  = (dto) =>
-  _put('/admin/exchange-schedule', dto, { auth: true });
+/** POST /api/admin/exchange-schedule — create a row.
+ *  @param {object} dto - gate, exchanges, date, weekdays, session_name, times as HH:MM:SS … */
+export const createExchangeSchedule  = (dto) =>
+  _post('/admin/exchange-schedule', dto, { auth: true });
+/** PUT /api/admin/exchange-schedule/{id} — full replace of one row. */
+export const updateExchangeSchedule  = (/** @type {number} */ id, /** @type {object} */ dto) =>
+  _put(`/admin/exchange-schedule/${id}`, dto, { auth: true });
 /** DELETE /api/admin/exchange-schedule/{id} — remove a date-override row.
- *  Default rows (date=null) are protected server-side and return 400. */
+ *  Default rows (date=null) are protected server-side and return 409. */
 export const deleteExchangeSchedule  = (/** @type {number} */ id) =>
   _del(`/admin/exchange-schedule/${id}`, { auth: true });
 

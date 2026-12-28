@@ -15,13 +15,15 @@
   import { fetchSettings, updateSetting, resetSetting, fetchWatchlists,
            fetchHedgeProxies, createHedgeProxy, updateHedgeProxy, deleteHedgeProxy,
            computeHedgeProxy,
-           fetchExchangeSchedule, upsertExchangeSchedule, deleteExchangeSchedule,
+           fetchExchangeSchedule, createExchangeSchedule, updateExchangeSchedule, deleteExchangeSchedule,
            fetchGlobalSwitches, updateGlobalSwitches } from '$lib/api';
   import { loadHedgeProxies as _invalidateHedgeProxyCache } from '$lib/data/hedgeProxies';
   import Select   from '$lib/Select.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
-  import exchangeRegistry from '$lib/generated/exchanges.json';
+  import {
+    gateNames, gateExchanges, currencyMembers, newScheduleForm, toScheduleDto, scheduleFormError,
+  } from '$lib/data/exchangeSchedule';
 
   import Switch from '$lib/Switch.svelte';
   // Pinned-watchlist symbols feed the orders.default_symbol dropdown
@@ -305,79 +307,31 @@
    *   open_time: string|null, close_time: string|null,
    *   snapshot_time: string|null, snapshot_reset_time: string|null,
    *   reason: string|null, source?: string,
-   *   editable: boolean, deletable: boolean
+   *   editable?: boolean, deletable?: boolean,
+   *   override?: boolean
    * }} ScheduleRow */
-
-  // Sprint 1 of docs/audits/BACKLOG_COUNTRY_CODE_EXCHANGE.md (2026-12-09) —
-  // derived from the generated registry artifact instead of a hand-typed
-  // literal. This is NOT the same shape as `all_exchanges`/`fo_exchanges`
-  // (those are flat lists; this is a gate→exchanges GROUPING used only to
-  // populate this form's exchange-checkbox list once a gate is picked) —
-  // there is no "gate" concept in the generated artifact itself, so the
-  // grouping is rebuilt here from the equity/commodity segment split the
-  // registry does carry (`commodity_exchanges` vs everything else).
-  // NOTE — widening, not a pure refactor, CONFIRMED to disagree with the
-  // live seeded default rows: the prior literal above was itself stale
-  // drift (same class of bug the backend registry's own docstring
-  // documents) — it omitted BCD from the NSE-gate list and NCO from the
-  // MCX-gate list. This now includes both, so a newly-created schedule-
-  // override row defaults to checking the FULL exchange set per gate,
-  // whereas the real seeded `exchange_schedule` default rows (confirmed
-  // live on dev) are `MCX -> [MCX]` and `NON-MCX -> [NSE, BSE, NFO, BFO,
-  // CDS]` — narrower than this widened default on both sides (no NCO
-  // under MCX, no BCD under NON-MCX). A saved override that keeps every
-  // checkbox checked now gates NCO/BCD that the base schedule does not.
-  // Flagged for the coordinator, NOT resolved here (backend-owned,
-  // out of scope for this frontend-only change): pick one of (a) keep
-  // this wider default and accept the behaviour change for any NEW
-  // override row, or (b) narrow it to match the seeded rows exactly.
-  //
-  // SEPARATE, PRE-EXISTING BUG (not introduced or fixed by this change,
-  // confirmed via `backend/api/helpers/exchange_clock.py` — the gate
-  // column was renamed `NSE` -> `NON-MCX` there with no `NSE` alias left
-  // behind): this form's gate KEYS are still `NSE`/`MCX` (unchanged by
-  // this refactor — only the VALUES were touched), so `_effective_gate_
-  // rows("NON-MCX")` never reads a row saved with `gate: 'NSE'` from this
-  // form. A brand-new NSE-gate override saved via this UI today appears
-  // to save successfully but has no effect on market-hours logic at all.
-  // Flagged for the coordinator — needs its own fix in a backend-aware
-  // change, not folded into this exchange-list switch.
-  const GATE_EXCHANGES = /** @type {Record<string,string[]>} */ ({
-    NSE: exchangeRegistry.all_exchanges.filter(
-      (ex) => !exchangeRegistry.commodity_exchanges.includes(ex)
-    ),
-    MCX: [...exchangeRegistry.commodity_exchanges],
-  });
 
   /** @type {ScheduleRow[]} */
   let scheduleRows   = $state([]);
   let scheduleErr    = $state('');
   let scheduleLoading = $state(false);
+  let scheduleReady  = $state(false);  // gates come from the rows: no Add before a load
   /** @type {ScheduleRow | null} */
   let scheduleForm   = $state(null);   // null = panel closed
 
   async function loadSchedule() {
     scheduleErr = ''; scheduleLoading = true;
-    try { scheduleRows = await fetchExchangeSchedule(); }
+    try { scheduleRows = await fetchExchangeSchedule(); scheduleReady = true; }
     catch (e) { scheduleErr = e?.message || 'fetch failed'; }
     finally { scheduleLoading = false; }
   }
 
-  /** @param {ScheduleRow | null} row */
-  function openScheduleForm(row) {
-    if (row) {
-      // Edit existing — clone to avoid mutating the list
-      scheduleForm = { ...row, exchanges: [...(row.exchanges || [])] };
-    } else {
-      // Add new — blank default
-      scheduleForm = {
-        gate: 'NSE', exchanges: [...GATE_EXCHANGES['NSE']],
-        date: null, weekdays: null, session_name: '',
-        is_open: true, open_time: null, close_time: null,
-        snapshot_time: null, snapshot_reset_time: null, reason: null,
-        editable: true, deletable: true,
-      };
-    }
+  /** Edit *row*; with no row, a new date override or default session. */
+  function openScheduleForm(/** @type {ScheduleRow | null} */ row, override = false) {
+    scheduleForm = row
+      // Clone to avoid mutating the list
+      ? { ...row, exchanges: [...(row.exchanges || [])], override: row.date != null }
+      : newScheduleForm(scheduleRows, override);
   }
 
   function closeScheduleForm() { scheduleForm = null; }
@@ -387,7 +341,7 @@
     scheduleForm = {
       ...scheduleForm,
       gate,
-      exchanges: [...(GATE_EXCHANGES[gate] || [])],
+      exchanges: gateExchanges(scheduleRows, gate),
     };
   }
 
@@ -403,36 +357,41 @@
   async function saveSchedule() {
     if (!scheduleForm) return;
     scheduleErr = '';
-    const dto = {
-      gate:                scheduleForm.gate,
-      exchanges:           scheduleForm.exchanges,
-      date:                scheduleForm.date || null,
-      session_name:        scheduleForm.session_name,
-      is_open:             scheduleForm.is_open,
-      open_time:           scheduleForm.is_open ? (scheduleForm.open_time || null) : null,
-      close_time:          scheduleForm.is_open ? (scheduleForm.close_time || null) : null,
-      snapshot_time:       scheduleForm.snapshot_time || null,
-      snapshot_reset_time: scheduleForm.snapshot_reset_time || null,
-      reason:              scheduleForm.reason || null,
-    };
+    const invalid = scheduleFormError(scheduleForm);
+    if (invalid) { toast.error(invalid); return; }
+    const dto = toScheduleDto(scheduleForm, scheduleRows);
     try {
-      await upsertExchangeSchedule(dto);
+      if (scheduleForm.id != null) await updateExchangeSchedule(scheduleForm.id, dto);
+      else await createExchangeSchedule(dto);
       closeScheduleForm();
       await loadSchedule();
       toast.success('Schedule saved');
-    } catch (e) { scheduleErr = e?.message || 'save failed'; toast.error('Save failed'); }
+    } catch (e) {
+      scheduleErr = e?.message || 'save failed';
+      toast.error(e?.message || 'Save failed');
+    }
   }
 
   async function removeSchedule(/** @type {number} */ id) {
     scheduleErr = '';
     try { await deleteExchangeSchedule(id); await loadSchedule(); toast.success('Override deleted'); }
-    catch (e) { scheduleErr = e?.message || 'delete failed'; toast.error('Delete failed'); }
+    catch (e) {
+      scheduleErr = e?.message || 'delete failed';
+      toast.error(e?.message || 'Delete failed');
+    }
   }
 
   const scheduleDefaults  = $derived(scheduleRows.filter(r => r.date == null));
   const scheduleOverrides = $derived(
     scheduleRows.filter(r => r.date != null).sort((a, b) => (a.date || '').localeCompare(b.date || ''))
   );
+  // A row's own gate / exchanges stay listed on edit, so nothing ticked is hidden.
+  const gateOptions = $derived([...new Set([...gateNames(scheduleRows), scheduleForm?.gate])]
+    .filter(Boolean).map(g => ({ value: String(g), label: String(g) })));
+  const exchangeChoices = $derived(scheduleForm
+    ? [...new Set([...gateExchanges(scheduleRows, scheduleForm.gate), ...scheduleForm.exchanges])]
+    : []);
+  const currencyInGate = $derived(currencyMembers(scheduleForm?.gate ?? '', exchangeChoices));
 
   // ── Execution-mode summary used by the top banner: how many of the
   // execution.live.* flags are currently set to True.
@@ -876,6 +835,7 @@
       <span class="text-[length:var(--fs-sm)] font-bold opacity-80 uppercase tracking-widest">Default Schedules</span>
       {#if hasCap('manage_exchange_schedule', _caps, _role)}
         <button class="btn-primary text-[length:var(--fs-xs)] py-0.5 px-2 ml-auto"
+                disabled={!scheduleReady}
                 onclick={() => openScheduleForm(null)}>+ Add Session</button>
       {/if}
     </div>
@@ -932,7 +892,8 @@
       <span class="text-[length:var(--fs-sm)] font-bold opacity-80 uppercase tracking-widest">Date Overrides</span>
       {#if hasCap('manage_exchange_schedule', _caps, _role)}
         <button class="btn-primary text-[length:var(--fs-xs)] py-0.5 px-2 ml-auto"
-                onclick={() => { const f = { gate: 'NSE', exchanges: [...GATE_EXCHANGES['NSE']], date: '', weekdays: null, session_name: 'closed', is_open: false, open_time: null, close_time: null, snapshot_time: null, snapshot_reset_time: null, reason: null, editable: true, deletable: true }; scheduleForm = f; }}>+ Add Override</button>
+                disabled={!scheduleReady}
+                onclick={() => openScheduleForm(null, true)}>+ Add Override</button>
       {/if}
     </div>
     {#if scheduleOverrides.length}
@@ -993,27 +954,30 @@
     {#if scheduleForm && hasCap('manage_exchange_schedule', _caps, _role)}
       <div class="mt-3 pt-3 border-t" style="border-top-color: rgba(126,151,184,0.15)">
         <h4 class="text-[length:var(--fs-sm)] font-bold uppercase tracking-widest opacity-80 mb-2">
-          {scheduleForm.id != null ? 'Edit Session' : 'New Session'}
+          {scheduleForm.id != null ? 'Edit' : 'New'} {scheduleForm.override ? 'Override' : 'Session'}
         </h4>
-        <div class="grid gap-2 text-[length:var(--fs-md)]" style="grid-template-columns: 140px 1fr">
+        <div class="grid gap-2 text-[length:var(--fs-md)]" data-testid="sched-form" style="grid-template-columns: 140px minmax(0, 1fr)">
 
           <label for="sched-gate" class="opacity-70 self-center">Gate</label>
           <div>
             <Select id="sched-gate" ariaLabel="Gate"
                     value={scheduleForm.gate}
                     onValueChange={(v) => onScheduleGateChange(String(v))}
-                    options={Object.keys(GATE_EXCHANGES).map(g => ({ value: g, label: g }))} />
+                    options={gateOptions} />
           </div>
 
           <label for="sched-date" class="opacity-70 self-center">Date
-            <span class="block text-[length:var(--fs-2xs)] opacity-60 font-normal">blank = default</span>
+            <span class="block text-[length:var(--fs-2xs)] opacity-60 font-normal">{scheduleForm.override ? 'required' : 'blank = default'}</span>
           </label>
           <div>
             <input id="sched-date" type="date"
                    class="field-input"
                    value={scheduleForm.date || ''}
+                   disabled={scheduleForm.id != null && !scheduleForm.override}
                    oninput={(e) => scheduleForm = { ...scheduleForm, date: e.currentTarget.value || null }} />
-            <p class="text-[length:var(--fs-2xs)] opacity-50 mt-0.5">Leave blank to edit the recurring default schedule</p>
+            <p class="text-[length:var(--fs-2xs)] opacity-50 mt-0.5">
+              {scheduleForm.override ? 'The one date this override applies to' : 'Blank = the recurring default schedule'}
+            </p>
           </div>
 
           <label for="sched-session" class="opacity-70 self-center">Session name</label>
@@ -1028,7 +992,7 @@
 
           <span class="opacity-70 self-start pt-0.5">Exchanges</span>
           <div class="flex flex-wrap gap-2">
-            {#each (GATE_EXCHANGES[scheduleForm.gate] || []) as ex}
+            {#each exchangeChoices as ex (ex)}
               <label class="flex items-center gap-1 cursor-pointer">
                 <input type="checkbox"
                        checked={scheduleForm.exchanges.includes(ex)}
@@ -1036,7 +1000,15 @@
                 <span class="font-mono">{ex}</span>
               </label>
             {/each}
-            <p class="w-full text-[length:var(--fs-2xs)] opacity-50 mt-0.5">Uncheck F&amp;O exchanges for Muhurat trading overrides</p>
+            {#if scheduleForm.override || scheduleForm.date}
+              <p class="w-full text-[length:var(--fs-xs)] text-[var(--algo-amber)] mt-0.5" data-testid="sched-replace-rule">
+                A date override replaces the whole {scheduleForm.gate} gate: exchanges not ticked are closed for that date.
+                {#if currencyInGate.length}
+                  Exception: {currencyInGate.join('/')} follow the CURRENCY gate, so unticking here does not close them;
+                  a Closed override that ticks them does.
+                {/if}
+              </p>
+            {/if}
           </div>
 
           <span class="opacity-70 self-center">Is open</span>

@@ -61,3 +61,14 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 - A closed override stops connect attempts and health checks. Closed rows alone never disconnect a live ticker; a closed NSE row together with a later MCX open does, until MCX opens (watchdog reconnects, subscriptions kept).
 - Fail-safe: a failed read keeps the last rows read for the same day; with none, the calendar path and default bounds apply (as before this slice). Failures are not cached.
 - conn_service reads its own (branch-local) database; dev shares the prod conn service, so dev schedule edits do not reach it. Live only after a prod deploy restarts conn.
+
+## Settings page (#144)
+`/admin/settings` Exchange Schedule creates with POST, edits with PUT `/{id}`, deletes with DELETE `/{id}`.
+
+- Gate names and each gate's exchanges come from the default rows; a new override starts with all of them ticked.
+- Times are sent as `HH:MM:SS` (the API refuses `HH:MM`).
+- An override needs a date, at least one exchange and, when open, both times. A default row cannot be given a date.
+- CDS/BCD on the NON-MCX row follow the CURRENCY gate: unticking them there does not close them.
+- The API accepts any gate name; only the page limits the choice.
+
+Logic: `frontend/src/lib/data/exchangeSchedule.js`; spec `frontend/e2e/exchange_schedule_form.spec.js`.
