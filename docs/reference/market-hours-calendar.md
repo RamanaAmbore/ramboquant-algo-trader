@@ -8,6 +8,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
   A new reader calls the resolver; it never builds its own calendar check.
 - Read the rule before any per-day cache, and never store an override answer in one.
 - Settlement cutoffs and previous-close queries do not follow overrides; keep level 2 out of `_effective_gate_rows*`.
+- Equity F&O closes later than cash (#140, [market-status.md](../features/market-status.md) "Equity F&O hours"): a contract's close comes from `fo_contract.contract_close_hm()`, never from the exchange close alone; the expiry close cycle anchors on the cash close.
 
 **Holiday calendar** — four-tier read: in-process LRU → module-level TTL → PostgreSQL 
 `market_holidays` (daily 05:30 IST refresh, retry 30min until 08:00 IST) → NSE API (cold-boot). 
