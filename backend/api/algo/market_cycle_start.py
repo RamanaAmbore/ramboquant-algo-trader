@@ -20,6 +20,8 @@ from backend.shared.helpers.settings_registry import (
 
 _QUOTA = "Gemini quota blocked today"
 _MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
+# one content attempt: well past a slow AI call with its retries and backup provider (#143)
+_CONTENT_LIMIT_S = 900
 # the legacy loops made a last pass at ~08:00, so the window closes after it
 _LAST_PASS = offset(CYCLE.at(lambda: _mt.SESSION_RESET), lambda: 30)
 
@@ -154,7 +156,8 @@ async def calendar_refresh(ctx: Ctx) -> None:
 
 
 @start.task("content_market", days=EVERY_DAY, catchup=ALWAYS, done=_market_done, prod_only=True,
-            gate=_claude_gate_open, until=_LAST_PASS, covered=_content_covered, uses=USES_CONTENT_MARKET)
+            gate=_claude_gate_open, until=_LAST_PASS, covered=_content_covered, uses=USES_CONTENT_MARKET,
+            limit_s=_CONTENT_LIMIT_S)
 async def content_market(ctx: Ctx):
     mc = _mc()
     if _startup_catchup(ctx):
@@ -169,7 +172,8 @@ async def content_market(ctx: Ctx):
 
 # No done probe: `_dc_news_step` checks freshness itself, and the purge runs either way.
 @start.task("content_news", days=EVERY_DAY, catchup=ALWAYS, prod_only=True, until=_LAST_PASS,
-            covered=_content_covered, uses=USES_CONTENT_NEWS)
+            covered=_content_covered, uses=USES_CONTENT_NEWS,
+            limit_s=_CONTENT_LIMIT_S)
 async def content_news(ctx: Ctx) -> None:
     mc = _mc()
     news_done = await mc._dc_news_step()
@@ -180,7 +184,8 @@ async def content_news(ctx: Ctx) -> None:
 
 @start.task("content_outlook", days=EVERY_DAY, catchup=ALWAYS,
             needs=["content_market", "content_news"], done=_outlook_done, prod_only=True,
-            until=_LAST_PASS, covered=_content_covered, uses=USES_CONTENT_OUTLOOK)
+            until=_LAST_PASS, covered=_content_covered, uses=USES_CONTENT_OUTLOOK,
+            limit_s=_CONTENT_LIMIT_S)
 async def content_outlook(ctx: Ctx):
     mc = _mc()
     # a first start outside the window is still the startup catch-up (it waited for market)
@@ -196,7 +201,8 @@ async def content_outlook(ctx: Ctx):
 @start.task("content_digest", days=EVERY_DAY, catchup=ALWAYS, done=_digest_done, prod_only=True,
             after=["content_market", "content_news", "content_outlook"],
             gate=_digest_gate, until=CYCLE.end_of_day(0),
-            covered=_digest_covered, uses=USES_CONTENT_DIGEST)
+            covered=_digest_covered, uses=USES_CONTENT_DIGEST,
+            limit_s=_CONTENT_LIMIT_S)
 async def content_digest(ctx: Ctx) -> None:
     """Give-up point: the legacy market step with no AI call (publishes the digest when
     today has no report), then the marker-deduped give-up alert."""

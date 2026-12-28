@@ -262,6 +262,18 @@ async def _write_final(store: Any, row: Any, values: dict) -> None:
             await asyncio.sleep(2 ** n)
 
 
+def _alert_overrun(cycle: Cycle, task: Task, row: Any, elapsed: float) -> None:
+    """A declared time limit cut the attempt: say so now, not only once the attempts are used.
+    Not repeated while the previous attempt ended the same way (`row.last_error`), nor for
+    a body's own TimeoutError raised well inside the limit."""
+    if (task.limit_s is None or elapsed < task.limit_s * 0.9
+            or (row.last_error or "").startswith("timeout")):
+        return
+    mlog.alert(row, detail=f"running too long: cut after {task.limit_s}s",
+               blocks=cycle.dependants(task.key), max_attempts=task.catchup.max_attempts,
+               event="market_cycle_task_overrun", what="running too long")
+
+
 async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> None:
     started = time.monotonic()
 
@@ -272,14 +284,16 @@ async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> N
         return {"last_duration_ms": int((time.monotonic() - started) * 1000)}
 
     result, error, final = None, None, False
+    limit = task.limit_s or task.catchup.timeout_s
     try:
-        result = await asyncio.wait_for(task.run(ctx), task.catchup.timeout_s)
+        result = await asyncio.wait_for(task.run(ctx), limit)
     except asyncio.CancelledError:
         values = interrupted_values(cycle, task, row, end_time(), "interrupted by shutdown")
         await _write_final(store, row, {**values, **timing()})
         raise
     except asyncio.TimeoutError:
-        error = f"timeout after {task.catchup.timeout_s}s"
+        error = f"timeout after {limit}s"
+        _alert_overrun(cycle, task, row, time.monotonic() - started)
     except FinalFailure as e:
         error, final = str(e), True
     except Exception as e:
