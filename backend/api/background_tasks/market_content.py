@@ -4,7 +4,7 @@ import asyncio
 from datetime import date
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.utils import get_cycle_date
-from backend.api.background_tasks._common import _run, logger
+from backend.api.background_tasks._common import _run_content as _run, logger
 from backend.api.background_tasks.claude_market import claude_gate_active
 
 
