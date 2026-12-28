@@ -89,16 +89,3 @@ def test_saturday_mcx_open_still_skips():
 # ──────────────────────────────────────────────────────────────────────────────
 # 3. The actual background.py code contains the guard (code-reading test)
 # ──────────────────────────────────────────────────────────────────────────────
-
-def test_background_py_contains_weekend_guard():
-    """Ensure the weekend guard is present in the source file (regression guard)."""
-    import pathlib
-    src = BG_SOURCE
-    text = src.read_text()
-    assert "if not is_trading_day_today(sess_date)" in text, (
-        "Weekend/holiday guard missing from _ds_startup_snapshot. The guard "
-        "must be calendar-driven on the SESSION date (2026-12-20 restart fix)."
-    )
-    assert "weekend/holiday (existing EOD data" in text, (
-        "Weekend skip log message not found — guard may have been removed or renamed."
-    )

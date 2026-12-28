@@ -538,21 +538,6 @@ async def _sg_recover_nonmcx_close(now_t: dtime, today: date) -> None:
     _unsub_nonmcx_done_global = today
 
 
-async def _sg_recover_nonmcx_snapshot(non_mcx_rows: list, now_t: dtime, today: date) -> None:
-    """c. NonMcxSnapshot: NON-MCX EOD daily_book write."""
-    if not non_mcx_rows:
-        return
-    from backend.api.helpers.exchange_clock import _effective_snapshot_time
-    snap_t = _effective_snapshot_time(non_mcx_rows[0])
-    if snap_t is None or now_t < snap_t:
-        return
-    if _snapshot_fired_today.get("NON-MCX") == today:
-        return
-    logger.info("SessionGuard: running NonMcxSnapshot (NON-MCX EOD write)")
-    await _snapshot_fire("nse", market_open=False)
-    _snapshot_fired_today["NON-MCX"] = today
-
-
 def _sg_recover_mcx_close(now_t: dtime, today: date) -> None:
     """d. McxClose: full ticker stop at ≥ MCX close_time + 1 min."""
     global _ticker_stop_done_global
@@ -572,68 +557,6 @@ def _sg_recover_mcx_close(now_t: dtime, today: date) -> None:
     logger.info("SessionGuard: running McxClose (ticker stop)")
     _snapshot_stop_ticker()
     _ticker_stop_done_global = stop_date
-
-
-async def _sg_recover_mcx_snapshot(mcx_rows: list, now: datetime, today: date) -> None:
-    """e. McxSnapshot: MCX EOD daily_book write.
-
-    `today` here is `sess_today` (session_date_of(now)) per the caller —
-    see `_session_guard()`'s own comment on why this one sentinel check
-    needs the session-aware date while sibling McxClose/NonMcxClose keep
-    using bare calendar `today`.
-
-    2026-11-21 fix — `now` is now the FULL real datetime (was previously
-    just its bare `.time()`). MCX's winter non-agri close (23:55 IST)
-    derives a close-snapshot trigger (`close_time + 15 min`) that wraps
-    to 00:10 THE NEXT CALENDAR DAY. The old bare-time heuristic
-    (`now_t >= snap_t or now_t < _mt.POST_MIDNIGHT_GUARD`) could not represent that:
-    `now_t >= time(0, 10)` is true at almost ANY time of day (e.g.
-    10:00 AM), so a server restart at any point during the winter window
-    — not just shortly after the real close — would wrongly fire a
-    mid-session "EOD" write. Confirmed empirically before this fix.
-
-    Resolved via `_anchor_snapshot_datetime(today, mcx_rows[0])` —
-    anchored to the SESSION's own date (`today`/`sess_today`), rolling
-    forward one day only when the derivation itself crosses midnight —
-    compared against the real absolute `now`.
-
-    An UPPER bound is also enforced:
-    `[anchor_dt, datetime.combine(today + 1 day, time(2, 0)))`. The old
-    heuristic's `now_t < _mt.POST_MIDNIGHT_GUARD` term was not only a carve-out for
-    a normal post-midnight restart — paired with the `now_t >= snap_t`
-    term, it bounded the WHOLE catch-up window to end at 02:00 the day
-    after the session (e.g. a restart several days later must NOT
-    retroactively fire a now-ancient EOD write). A bare `now >=
-    anchor_dt` with no upper bound would silently widen that window to
-    UNBOUNDED — e.g. a Tuesday 05:00 restart recovering Monday's
-    never-fired sentinel would wrongly fire, something the old code
-    never did. The upper bound reproduces the old window exactly for a
-    non-wrapping close (`[D 23:45, D+1 02:00)`) and extends it correctly
-    for a wrapping one (`[D+1 00:10, D+1 02:00)`), since both share the
-    identical `today + 1 day, 02:00` ceiling.
-    """
-    if not mcx_rows:
-        return
-    from backend.api.helpers.exchange_clock import _anchor_snapshot_datetime
-    anchor_dt = _anchor_snapshot_datetime(today, mcx_rows[0])
-    if anchor_dt is None:
-        return
-    catchup_deadline = datetime.combine(
-        today + timedelta(days=1), _mt.POST_MIDNIGHT_GUARD, tzinfo=now.tzinfo,
-    )
-    in_window = anchor_dt <= now < catchup_deadline
-    if not in_window or _snapshot_fired_today.get("MCX") == today:
-        return
-    logger.info("SessionGuard: running McxSnapshot (MCX EOD write)")
-    # 2026-11-23 fix — only mark the sentinel on a clean run (see
-    # _snapshot_fire's own docstring). SessionGuard itself only runs once
-    # per process start, so this doesn't add a retry loop here directly —
-    # but it keeps this sentinel's meaning consistent with
-    # _snapshot_probe_nse_mcx's, and a later restart (e.g. the next
-    # deploy) will correctly retry a day that never cleanly succeeded
-    # instead of silently treating it as done.
-    if await _snapshot_fire("mcx", market_open=False):
-        _snapshot_fired_today["MCX"] = today
 
 
 async def _sg_recover_ticker_connect(now_t: dtime, today: date) -> None:
@@ -672,13 +595,11 @@ async def _session_guard() -> None:
 
     Works without DB persistence — all event functions are idempotent via
     the broker REST API (Kite returns correct settled prices regardless of
-    how many times called). Recovers up to five events in time order:
+    how many times called). Recovers these events in time order:
 
       a. CloseReset     (≥ 08:00 IST) — prev_close new-session transition
       b. NonMcxClose    (≥ NON-MCX close_time) — gate flip + non-MCX unsub
-      c. NonMcxSnapshot (≥ NON-MCX effective snapshot_time) — EOD daily_book write
-      d. McxClose       (≥ MCX close_time) — gate flip + ticker stop
-      e. McxSnapshot    (≥ MCX effective snapshot_time) — EOD daily_book write
+      c. McxClose       (≥ MCX close_time) — gate flip + ticker stop
 
     After recovery, checks if today is a market day. If not, returns early.
     If it is, future timed events are left to the _task_daily_snapshot main
@@ -688,34 +609,12 @@ async def _session_guard() -> None:
     are seeded here so the main loop does not double-fire events already
     handled during startup.
     """
-    from backend.api.helpers.exchange_clock import (
-        _is_market_day_today,
-        _effective_gate_rows_for_date,
-    )
+    from backend.api.helpers.exchange_clock import _is_market_day_today
     from backend.shared.helpers.date_time_utils import timestamp_indian
 
     now = timestamp_indian()
     now_t = now.time()
     today = now.date()
-    # Session-boundary-aware date (2026-10-20 fix) — ONLY for the
-    # _snapshot_fired_today sentinel checks (NonMcxSnapshot / McxSnapshot
-    # below). A restart between 00:00 and 08:00 IST is still inside the
-    # PRIOR trading session; comparing against bare calendar `today` here
-    # would fail to recognise an already-settled EOD row from that prior
-    # session and re-fire onto it. Every OTHER recovery step above/below
-    # intentionally keeps using bare `today` — they key off different,
-    # unrelated sentinels (_unsub_nonmcx_done_global / _ticker_stop_done_global)
-    # that already implement their own post-midnight stop_date adjustment.
-    from backend.api.algo.expiry_freeze import session_date_of
-    sess_today = session_date_of(now)
-
-    logger.info("SessionGuard: startup recovery — %s IST", now_t.strftime("%H:%M"))
-
-    # Rows governing the SESSION date, not the calendar date (Mon 00:30 =
-    # Sunday's session -> no rows; Sat 00:30 = Friday's -> Friday's rows).
-    non_mcx_rows = _effective_gate_rows_for_date("NON-MCX", sess_today)
-    mcx_rows = _effective_gate_rows_for_date("MCX", sess_today)
-
     # ── a. CloseReset ──────────────────────────────────────────────────────────
     try:
         await _sg_recover_close_reset(now, now_t)
@@ -728,25 +627,13 @@ async def _session_guard() -> None:
     except Exception as _exc:
         logger.warning("SessionGuard: NonMcxClose failed — %s", _exc)
 
-    # ── c. NonMcxSnapshot ──────────────────────────────────────────────────────
-    try:
-        await _sg_recover_nonmcx_snapshot(non_mcx_rows, now_t, sess_today)
-    except Exception as _exc:
-        logger.warning("SessionGuard: NonMcxSnapshot failed — %s", _exc)
-
-    # ── d. McxClose ────────────────────────────────────────────────────────────
+    # ── c. McxClose ────────────────────────────────────────────────────────────
     try:
         _sg_recover_mcx_close(now_t, today)
     except Exception as _exc:
         logger.warning("SessionGuard: McxClose failed — %s", _exc)
 
-    # ── e. McxSnapshot ─────────────────────────────────────────────────────────
-    try:
-        await _sg_recover_mcx_snapshot(mcx_rows, now, sess_today)
-    except Exception as _exc:
-        logger.warning("SessionGuard: McxSnapshot failed — %s", _exc)
-
-    # ── f. TickerConnect ───────────────────────────────────────────────────────
+    # ── d. TickerConnect ───────────────────────────────────────────────────────
     try:
         await _sg_recover_ticker_connect(now_t, today)
     except Exception as _exc:
@@ -808,8 +695,7 @@ async def _preload_snapshot_sentinels() -> None:
     still inside the PRIOR trading session's window (e.g. MCX's own EOD
     write landed ~23:45 the prior calendar day) — the bare-midnight window
     this replaces would miss that row entirely, leaving the sentinel
-    unseeded and letting `_ds_startup_snapshot` / `_sg_recover_mcx_snapshot`
-    / `_sg_recover_nonmcx_snapshot` re-fire onto the ALREADY-correct,
+    unseeded and letting the snapshot paths re-fire onto the ALREADY-correct,
     already-settled row, clobbering its `settled` payload flag and `ltp`.
 
     `has_non_mcx` also counts any `kind='holdings'` row in the window
@@ -836,9 +722,7 @@ async def _preload_snapshot_sentinels() -> None:
     EOD close write. A restart landing anywhere between MCX close and
     next-session 08:00 IST would then wrongly seed the MCX sentinel from
     that earlier intraday row, causing every downstream recovery path
-    that trusts this sentinel (the probe dedup guard, SessionGuard's
-    `_sg_recover_mcx_snapshot`, and `_ds_startup_snapshot`'s own `and`
-    gate) to believe the real EOD write already happened — even when the
+    that trusts this sentinel (the probe dedup guard) to believe the real EOD write already happened — even when the
     actual `<exch>:close`/`close_settled` lifecycle write never
     completed (e.g. the process was killed mid-close-handler, or the
     close transition was never observed across the restart at all).
@@ -891,57 +775,6 @@ async def _preload_snapshot_sentinels() -> None:
             logger.info("[STARTUP] snapshot sentinels restored from daily_book: %s", _snapshot_fired_today)
     except Exception as exc:
         logger.warning("[STARTUP] sentinel restore failed (non-fatal): %s", exc)
-
-
-async def _ds_startup_snapshot(now_ist: datetime) -> None:
-    """Fire startup EOD snapshot when markets are closed; skip if open or weekend/holiday.
-
-    Caller MUST NOT return after this — fall through to the while loop so
-    _supervised's tight-loop invariant is satisfied (park, don't return).
-    """
-    from backend.api.algo.expiry_freeze import session_date_of
-    # Decide on the SESSION date (08:00-to-08:00 IST, `session_date_of`), never the
-    # calendar date: Mon 00:30 belongs to Sunday's session (no live fetch), Sat 00:30
-    # to Friday's (missed MCX EOD recovered). Muhurat/override rows are honoured.
-    sess_date = session_date_of(now_ist)
-    from backend.api.background_tasks.startup_snapshot_guard import schedule_cold
-    if await schedule_cold():  # GAP-73: cold schedule would store mid-session prices as EOD
-        return
-    nse_open = exchange_clock.is_exchange_open("NSE")
-    mcx_open = exchange_clock.is_exchange_open("MCX")
-    cds_open = exchange_clock.is_exchange_open("CDS")  # till 17:00: no EOD write mid-session
-    if not is_trading_day_today(sess_date):
-        logger.info(
-            "Background: skipping startup snapshot — session %s is a "
-            "weekend/holiday (existing EOD data serves closed-hours Pulse)",
-            sess_date,
-        )
-        return  # fall-through handled by caller
-    if nse_open or mcx_open or cds_open:
-        logger.info(
-            "Background: skipping startup daily snapshot — markets open "
-            "(NSE=%s, MCX=%s, CDS=%s). Settlement passes still fire.", nse_open, mcx_open, cds_open
-        )
-        return
-    # Skip if both EOD snapshots are already written for this SESSION
-    # (sentinels seeded from daily_book by _preload_snapshot_sentinels()
-    # with the same session_date_of() convention, so this is restart-safe).
-    if _snapshot_fired_today.get("NON-MCX") == sess_date and _snapshot_fired_today.get("MCX") == sess_date:
-        logger.info(
-            "Background: skipping startup snapshot — EOD snapshots already written "
-            "for this session (existing EOD data serves closed-hours positions correctly)"
-        )
-        return
-    # GAP-12: a final (settled) row for a gate also counts as that gate done.
-    from backend.api.algo.snapshot_replay_guard import settled_gates
-    done = {g for g in ("NON-MCX", "MCX") if _snapshot_fired_today.get(g) == sess_date}
-    if done | await settled_gates(sess_date) >= {"NON-MCX", "MCX"}:
-        logger.info("Background: skipping startup snapshot — settled EOD rows exist for this session")
-        return
-    # market_open=False: holiday or off-hours restart — force EOD mode so
-    # _is_exchange_open_at's time-of-day check (which has no holiday
-    # awareness) cannot suppress ltp capture for Dhan accounts.
-    await _snapshot_fire("startup", market_open=False)
 
 
 async def _ds_tick_prev_close_fix(now: datetime, today: date, done_ref: list) -> None:
@@ -1849,15 +1682,10 @@ async def _task_daily_snapshot() -> None:
     is now set at 08:00 IST via fix_daily_book_prev_close(settlement_map=...)
     using broker close_price from BHAV, which Kite confirms by that time.
 
-    Startup: fires once when both markets are closed so a service restart
-    has data immediately.  Skipped during market hours to avoid polluting
-    daily_book with mid-session LTPs (observed incident 2026-06-22).
+    A close missed while the service was down is caught up by the market
+    cycle's close-price tasks (`algo/market_cycle_close.py`, #141).
     """
-    # ── startup snapshot (closed hours only) ───────────────────────────
-    _now_ist = timestamp_indian()
-    # do NOT return after _ds_startup_snapshot — fall through to the while loop
-    # so _supervised's tight-loop invariant is satisfied (park, don't return).
-    await _ds_startup_snapshot(_now_ist)
+    # A missed close is caught up by the market cycle's close-price tasks (#141)
 
     # Startup fix_daily_book_prev_close is intentionally removed.
     # prev_close is set once per day at 08:00 IST via the loop below,

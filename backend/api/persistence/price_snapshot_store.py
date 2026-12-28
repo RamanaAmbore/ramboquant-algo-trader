@@ -25,7 +25,7 @@ _TAKE = ("(excluded.price IS NOT NULL AND excluded.price > 0 AND "
 _WRITE = text(f"""
     INSERT INTO price_snapshot
         (exchange, symbol, session_date, price, captured_at, settled, source)
-    VALUES (:exchange, :symbol, :session_date, NULLIF(:price, 0), :captured_at, :settled, :source)
+    VALUES (:exchange, :symbol, :session_date, :price, :captured_at, :settled, :source)
     ON CONFLICT (exchange, symbol, session_date) DO UPDATE SET
         price = CASE WHEN {_TAKE} THEN excluded.price ELSE price_snapshot.price END,
         captured_at = CASE WHEN {_TAKE} THEN excluded.captured_at

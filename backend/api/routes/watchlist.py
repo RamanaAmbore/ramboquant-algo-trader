@@ -525,7 +525,7 @@ async def _fetch_quotes(items: list[WatchlistItem]) -> list[WatchlistQuote]:
         ))
     # #141: stored close / previous close per exchange
     pairs = [price_for.pair_of(key_map[it.id][0]) for it in items]
-    return await price_for.overlay(out, pairs, ltp="ltp", close="close")
+    return await price_for.overlay(out, pairs, ltp="ltp", close="close", remember=True)
 
 
 

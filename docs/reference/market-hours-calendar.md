@@ -8,6 +8,10 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
   A new reader calls the resolver; it never builds its own calendar check.
 - Read the rule before any per-day cache, and never store an override answer in one.
 - Settlement cutoffs and previous-close queries do not follow overrides; keep level 2 out of `_effective_gate_rows*`.
+- Stored close prices ([price-snapshot.md](../features/price-snapshot.md)): a missed close is filled only before
+  08:00 of that exchange's next open day, price only; never overwrite a stored price with a failed or zero fetch.
+  Held symbols' previous close stays `daily_book.ltp`. Watchlist, batch-quote and mover rows go through
+  `helpers/price_for.py`.
 
 **Holiday calendar** — four-tier read: in-process LRU → module-level TTL → PostgreSQL 
 `market_holidays` (daily 05:30 IST refresh, retry 30min until 08:00 IST) → NSE API (cold-boot). 

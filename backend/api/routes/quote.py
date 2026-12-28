@@ -643,7 +643,8 @@ async def _with_stored_prices(resp: "BatchQuoteResponse", key_map) -> "BatchQuot
     for row in resp.items:
         key = f"{row.exchange}:{row.tradingsymbol}"
         pairs.append(price_for.pair_of(key_map.input_to_broker.get(key, key)))
-    rows = await price_for.overlay(resp.items, pairs, ltp="ltp", close="close")
+    rows = await price_for.overlay(resp.items, pairs, ltp="ltp", close="close",
+                                   remember=True)
     return msgspec.structs.replace(resp, items=rows)
 
 

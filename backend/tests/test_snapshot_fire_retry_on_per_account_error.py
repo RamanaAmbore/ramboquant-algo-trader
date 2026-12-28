@@ -202,37 +202,3 @@ class TestSessionGuardRecoverySentinelPolicy:
 
     def teardown_method(self):
         bg._snapshot_fired_today.pop("MCX", None)
-
-    @pytest.mark.asyncio
-    async def test_sentinel_not_marked_when_fire_returns_false(self):
-        from types import SimpleNamespace
-        from datetime import datetime, time as dtime
-        from zoneinfo import ZoneInfo
-
-        ist = ZoneInfo("Asia/Kolkata")
-        today = date(2026, 9, 1)
-        mcx_row = SimpleNamespace(close_time=dtime(23, 30), snapshot_time=None)
-        now = datetime(2026, 9, 1, 23, 50, tzinfo=ist)
-
-        with patch("backend.api.background._snapshot_fire",
-                   new=AsyncMock(return_value=False)):
-            await bg._sg_recover_mcx_snapshot([mcx_row], now, today)
-
-        assert bg._snapshot_fired_today.get("MCX") is None
-
-    @pytest.mark.asyncio
-    async def test_sentinel_marked_when_fire_returns_true(self):
-        from types import SimpleNamespace
-        from datetime import datetime, time as dtime
-        from zoneinfo import ZoneInfo
-
-        ist = ZoneInfo("Asia/Kolkata")
-        today = date(2026, 9, 1)
-        mcx_row = SimpleNamespace(close_time=dtime(23, 30), snapshot_time=None)
-        now = datetime(2026, 9, 1, 23, 50, tzinfo=ist)
-
-        with patch("backend.api.background._snapshot_fire",
-                   new=AsyncMock(return_value=True)):
-            await bg._sg_recover_mcx_snapshot([mcx_row], now, today)
-
-        assert bg._snapshot_fired_today.get("MCX") == today

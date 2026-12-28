@@ -209,3 +209,11 @@ async def test_the_winners_losers_of_the_session_join_the_set(world, monkeypatch
     world.quotes = {"NSE:INFY": 1500.0}
     await pc.capture("NSE", FRI)
     assert await world.price("INFY") == 1500.0
+
+
+async def test_the_sparkline_universe_includes_the_stored_close_set(world, monkeypatch):
+    from unittest.mock import AsyncMock
+    from backend.api.algo import daily_snapshot
+    monkeypatch.setattr(daily_snapshot, "async_session", world.factory)
+    monkeypatch.setattr(store, "recent_symbols", AsyncMock(return_value={("INFY", "NSE")}))
+    assert ("INFY", "NSE") in await daily_snapshot._sparkline_universe_symbols()

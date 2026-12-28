@@ -156,6 +156,8 @@ def _view(now_phase: Phase, snap: dict, held: "dict | None") -> "View | None":
     kind, session = now_phase.kind, now_phase.session
     merged = {**snap, **(held or {})}               # daily_book wins for its sessions
     day, price = _newest(merged, session)
+    if kind == "closed" and day != session:
+        price = None        # not stored yet: the live (closing) value, never an older one
     if held is not None:
         before = session - timedelta(days=1) if kind == "closed" else session
         prev = _newest(held, before)[1]
@@ -220,20 +222,21 @@ async def _remember(live: "dict[tuple[str, str], float]", now: datetime) -> None
         have = await store.stored_set(now_phase.session, ps.exchanges_of(market))
         new = {p: v for p, v in prices.items() if p not in have and v > 0}
         if new:
-            await store.write(new, now_phase.session, settled=True, source="read")
+            await store.write(new, now_phase.session, settled=False, source="read")
 
 
 async def overlay(rows: list, pairs: list, *, ltp: str, close: str,
-                  now: "datetime | None" = None) -> list:
+                  now: "datetime | None" = None, remember: bool = False) -> list:
     """`rows[i]` belongs to broker pair `pairs[i]` (None: left alone). `ltp` / `close`
-    name the row's fields. Never raises: on any error the rows are returned as given."""
+    name the row's fields. `remember`: the values are fresh broker quotes, so a symbol
+    with nothing stored may be stored from them (rows marked stale never are). Never raises: on any error the rows are returned as given."""
     try:
         now = now or clock()
         known = {p for p in pairs if p}
         found = await views(known, now)
-        live = {p: float(getattr(r, ltp) or 0.0) for r, p in zip(rows, pairs)
-                if p and p not in found}
-        await _remember(live, now)
+        if remember:                        # stale: cached or substituted, not a quote
+            await _remember({p: float(getattr(r, ltp) or 0.0) for r, p in zip(rows, pairs)
+                             if p and not getattr(r, "stale", False)}, now)
         return [_replaced(r, found[p], ltp, close) if p in found else r
                 for r, p in zip(rows, pairs)]
     except Exception as e:

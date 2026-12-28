@@ -1,7 +1,8 @@
 # Price snapshot and restart catch-up (#141, sprint S3)
 
-Status: design brief, 2026-12-28, awaiting admin approval. No production code changed.
-Tests of today's behaviour: `backend/tests/test_price_snapshot_characterisation_2026_12_28.py`.
+Status: implemented on `feature/price-snapshot`, 2026-12-28; not run live. Sections 2-3 describe
+the code before the change; section 8 is what was built and takes precedence over section 4.
+Tests: `backend/tests/test_price_snapshot_{characterisation,capture,readers}_2026_12_28.py`.
 Tags: [T] pinned by that file, [C] code read only. Paths are under `backend/api/` unless noted.
 
 ## 1. Admin rules (#141)
@@ -112,3 +113,38 @@ The browser day boundary is midnight IST (`symbolStoreArbitration.js:89`), not 0
 
 ## 7. Not verified
 No live run, no server or DB check. Frontend behaviour is code read. The `:line` cites for route branches are code read unless tagged. SessionGuard, replay and startup tests stub the clock, DB and writers; calendar rows are stubbed, so holiday handling in `exchange_clock` is not exercised here.
+
+## 8. As built
+Decisions: Q2, Q3, Q4 yes. Q1 and Q6 not approved: a full outage keeps the broker previous close
+unmarked, and a held symbol's previous close is still only `daily_book.ltp` (an older one when the
+last session has none). Q5: the new front-month contract is fetched; its previous close stays the
+broker value until a session of it is stored.
+
+| Piece | Where |
+|---|---|
+| Table (30 days), upsert rules in SQL | `models_price_snapshot.py`, `persistence/price_snapshot_store.py` |
+| Session, 08:00 cutoff per exchange family (NSE, CDS, MCX) | `algo/price_session.py` |
+| `price_close_*`, `price_settle_*`, `price_fill` | `algo/market_cycle_close.py`, body `algo/price_capture.py` |
+| Readers (watchlist, batch quote, movers, ticks) | `helpers/price_for.py` |
+
+- **Held book, price only.** A late run sets `daily_book.ltp` on rows of the last session that have
+  none (for example an MCX row written at the NSE close whose own close was missed). It never
+  replaces a stored `ltp` and never writes quantity or P&L. This replaces what the deleted recovery
+  steps did with a whole-book write. Day P&L stored on such a row stays empty.
+- **Held book, whole.** Only for an account with no rows of the session, from close+15, before
+  08:00, and only while no exchange has completed a later session.
+- A symbol first read after its close is stored from that fresh quote; cached or substituted values
+  are never stored.
+- Just after a close, before the store is written, rows show the live value (never an older price).
+- Winners/losers: the row carries `direction`, so a name keeps its side while the change reads 0.
+
+Deleted: `_sg_recover_nonmcx_snapshot`, `_sg_recover_mcx_snapshot`, `_ds_startup_snapshot`,
+`startup_snapshot_guard.py` (an unloaded schedule makes the new tasks wait).
+
+Kept, although section 4 listed them: the closed-hours quote warm (also the only source of open,
+volume and OI after a restart), the watchlist `ohlcv_daily` substitution (rows with nothing stored),
+the off-hours movers branch (supplies the names). The close handlers and replay are S8.
+
+Not done: MCX winners/losers have no stored close set of their own (G9, MCX part); an already open
+browser page at 08:00 and the midnight day boundary in `symbolStoreArbitration.js` are unchecked;
+the `*` marker is sent (`price_estimated`) but watch and mover cells were not checked to draw it.

@@ -4,6 +4,10 @@ Pins what the code does now, including the gaps, so the S3 change shows up as
 a deliberate test edit. Real function bodies run; only DB, broker writers and
 the clock are stubbed. Design brief: docs/features/price-snapshot.md.
 
+S3 replaced the MCX/NSE SessionGuard recovery steps and the startup whole-book
+snapshot with the close-price tasks, so their pins (gaps G1-G4) are gone; the new
+behaviour is in test_price_snapshot_capture_2026_12_28.py.
+
 Calendar used: Fri 2026-12-18 session, then Sat/Sun closed, Mon 2026-12-21.
 """
 
@@ -51,79 +55,9 @@ def fired(monkeypatch):
 
 # -- MCX restart recovery (_sg_recover_mcx_snapshot) --------------------------
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("now,fires", [
-    (at(FRI, 23, 44), False),
-    (at(FRI, 23, 45), True),
-    (at(SAT, 1, 59), True),
-    (at(SAT, 2, 0), False),   # gap: window ends 02:00, admin rule says 08:00
-    (at(SAT, 5, 0), False),
-    (at(SAT, 7, 59), False),
-])
-async def test_mcx_recovery_window_ends_at_0200(fired, now, fires):
-    await sc._sg_recover_mcx_snapshot([_row(time(23, 30))], now, FRI)
-    assert (fired.await_count == 1) is fires
-
-
 # -- NSE restart recovery (_sg_recover_nonmcx_snapshot) -----------------------
 
-@pytest.mark.asyncio
-@pytest.mark.parametrize("now,session,fires", [
-    (at(FRI, 15, 44), FRI, False),
-    (at(FRI, 15, 45), FRI, True),
-    (at(FRI, 23, 59), FRI, True),
-    (at(SAT, 0, 30), FRI, False),  # gap: bare clock compare after midnight
-    (at(SAT, 7, 59), FRI, False),
-])
-async def test_nse_recovery_compares_clock_time_only(fired, now, session, fires):
-    await sc._sg_recover_nonmcx_snapshot([_row(time(15, 30))], now.time(), session)
-    assert (fired.await_count == 1) is fires
-
-
 # -- Process-start whole-book snapshot (_ds_startup_snapshot) -----------------
-
-async def _startup(monkeypatch, now, *, settled=frozenset()):
-    from backend.api.algo import snapshot_replay_guard
-    from backend.api.background_tasks import startup_snapshot_guard
-    monkeypatch.setattr(startup_snapshot_guard, "schedule_cold", AsyncMock(return_value=False))
-    monkeypatch.setattr(sc.exchange_clock, "is_exchange_open", lambda _e: False)
-    monkeypatch.setattr(sc, "is_trading_day_today", lambda d: d.weekday() < 5)
-    monkeypatch.setattr(snapshot_replay_guard, "settled_gates",
-                        AsyncMock(return_value=set(settled)))
-    await sc._ds_startup_snapshot(now)
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("now,fires", [
-    (at(SAT, 0, 30), True),
-    (at(SAT, 5, 0), True),    # covers what MCX/NSE SessionGuard steps miss
-    (at(SAT, 7, 59), True),
-    (at(SAT, 8, 0), False),   # session date is now Saturday: not a trading day
-    (at(SUN, 12, 0), False),  # gap: Friday's miss is never filled on Sunday
-    (at(MON, 7, 59), False),  # gap: nor before Monday 08:00
-])
-async def test_startup_snapshot_stops_at_first_non_trading_session(
-        monkeypatch, fired, now, fires):
-    await _startup(monkeypatch, now)
-    assert (fired.await_count == 1) is fires
-    if fires:
-        fired.assert_awaited_once_with("startup", market_open=False)
-
-
-@pytest.mark.asyncio
-async def test_startup_snapshot_completeness_is_per_gate_not_per_symbol(
-        monkeypatch, fired):
-    """Any row per gate marks the gate done; missing symbols are not looked for."""
-    sc._snapshot_fired_today.update({"NON-MCX": FRI, "MCX": FRI})
-    await _startup(monkeypatch, at(SAT, 5, 0))
-    fired.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_startup_snapshot_skips_when_both_gates_settled(monkeypatch, fired):
-    await _startup(monkeypatch, at(SAT, 5, 0), settled={"NON-MCX", "MCX"})
-    fired.assert_not_awaited()
-
 
 # -- Lifecycle restart hydration ----------------------------------------------
 
@@ -187,7 +121,8 @@ async def test_holdings_prev_close_comes_from_snapshot_ltp(monkeypatch):
 
 
 def test_watched_symbol_uses_broker_close_and_is_not_pinned():
-    """At any time, including 08:00 to open, a watch row is the raw broker quote."""
+    """The row builder is the raw broker quote; stored prices are applied after it
+    (`price_for.overlay`, test_price_snapshot_readers_2026_12_28.py)."""
     from backend.api.routes.watchlist_quotes import _build_watchlist_quote_row
     item = SimpleNamespace(id=1, tradingsymbol="WATCHED", exchange="NSE")
     quote = {"NSE:WATCHED": {"last_price": 105.0, "ohlc": {"close": 98.0}}}
@@ -276,22 +211,6 @@ async def test_holdings_prev_close_query_has_no_lower_bound(monkeypatch):
 
 
 # -- Completeness is per gate, driven through the real sentinel preload --------
-
-@pytest.mark.asyncio
-async def test_one_row_per_gate_at_preload_suppresses_the_startup_snapshot(
-        monkeypatch, fired):
-    from backend.api import database
-    from backend.shared.helpers import date_time_utils
-    result = MagicMock()
-    result.one_or_none.return_value = SimpleNamespace(has_non_mcx=True, has_mcx=True)
-    factory, session = _fake_session(result)
-    monkeypatch.setattr(database, "async_session", factory)
-    monkeypatch.setattr(date_time_utils, "timestamp_indian", lambda: at(SAT, 5, 0))
-    await sc._preload_snapshot_sentinels()
-    assert "bool_or" in str(session.execute.await_args.args[0])  # any row, not each symbol
-    await _startup(monkeypatch, at(SAT, 5, 0))
-    fired.assert_not_awaited()
-
 
 # -- Watchlist route fetch at 08:30 --------------------------------------------
 

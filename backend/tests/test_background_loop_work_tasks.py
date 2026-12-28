@@ -306,8 +306,7 @@ async def test_perf_snapshot_insert_error_is_contained():
 # ── _session_guard ─────────────────────────────────────────────────────────
 
 _SG_STEPS = ["_sg_recover_close_reset", "_sg_recover_nonmcx_close",
-             "_sg_recover_nonmcx_snapshot", "_sg_recover_mcx_close",
-             "_sg_recover_mcx_snapshot", "_sg_recover_ticker_connect"]
+             "_sg_recover_mcx_close", "_sg_recover_ticker_connect"]
 
 
 def _sg_patches(market_day=True, boom=None):

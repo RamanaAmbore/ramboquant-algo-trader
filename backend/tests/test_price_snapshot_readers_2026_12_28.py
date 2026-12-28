@@ -34,10 +34,12 @@ def _row(ltp=120.0, close=90.0):
                           exchange="NSE", ltp=ltp, close=close)
 
 
-async def _shown(world, now, *, ltp=120.0, pair=W):
+async def _shown(world, now, *, ltp=120.0, pair=W, stale=False):
     world.now = now
     pf._phases.clear()
-    [r] = await pf.overlay([_row(ltp)], [pair], ltp="ltp", close="close", now=now)
+    row = _row(ltp)
+    row.stale = stale
+    [r] = await pf.overlay([row], [pair], ltp="ltp", close="close", now=now, remember=True)
     return r.ltp, r.close, r.change, r.price_estimated
 
 
@@ -75,6 +77,17 @@ async def test_nothing_stored_keeps_the_broker_values(stored):
 async def test_a_symbol_first_read_after_the_close_is_stored(stored, now, kept):
     await _shown(stored, now, pair=("NSE", "NEW"))
     assert (await stored.price("NEW") == 120.0) is kept
+
+
+async def test_a_cached_or_substituted_value_is_never_stored(stored):
+    await _shown(stored, at(SAT, 3), pair=("NSE", "NEW"), stale=True)
+    assert await stored.price("NEW") == "absent"
+
+
+async def test_just_after_the_close_an_older_price_never_replaces_the_live_one(stored):
+    """Before the close write has run, the row shows the live (closing) value."""
+    await stored.sql("DELETE FROM price_snapshot WHERE session_date=:d", d=FRI)
+    assert await _shown(stored, at(FRI, 15, 30)) == (120.0, 100.0, 20.0, False)
 
 
 async def test_a_held_symbol_keeps_the_book_previous_close(stored):
