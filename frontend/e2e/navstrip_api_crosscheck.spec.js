@@ -22,6 +22,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { pinMarketHours } from './fixtures/marketClock.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockGroupCBookEnv, apiGet } from './fixtures/groupC_strictEnv.js';
 
@@ -105,6 +106,7 @@ test.describe('@desktop-only NavStrip API cross-check', () => {
     // Tests run on desktop only — mobile viewports may have layout constraints.
 
     await loginAsAdmin(page);
+    await pinMarketHours(page);
     await mockGroupCBookEnv(page);
     // Navigate to dashboard where NavStrip is visible.
     await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
