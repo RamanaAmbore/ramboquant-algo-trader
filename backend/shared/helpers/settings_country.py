@@ -11,7 +11,8 @@ from backend.shared.helpers.settings_registry import _EXPIRY, _k
 
 DEFAULT_COUNTRY = "IN"
 
-# market hours, schedules, holidays, expiry / close, market cycle, currency, regulation
+# market hours, schedules, holidays, expiry / close, market cycle, currency, regulation,
+# broker accounts
 COUNTRY_SCOPED: "frozenset[str]" = frozenset(_EXPIRY + (
     "market.extra_trading_days", "market.bellwether_symbols",
     "market.claude_primary_enabled", "market.claude_wait_until_ist",
@@ -20,6 +21,8 @@ COUNTRY_SCOPED: "frozenset[str]" = frozenset(_EXPIRY + (
     "alerts.baseline_offset_min",          # minutes after the session start
     "alerts.suppress_delta_abs",           # an amount of money in the home currency
     "compliance.algo_id",                  # the regulator's algo id
+    # a broker account trades in one country
+    "connections.price_account", "connections.sparkline_account", "orders.default_account",
 ))
 
 GLOBAL: "frozenset[str]" = frozenset(
@@ -44,13 +47,13 @@ GLOBAL: "frozenset[str]" = frozenset(
                   "chase_rejection_backoff_seconds default_target_pct"))
     + _k("visitors", "report_time_ist retention_days ignore_ips ignore_companies")
     + ("mcp.audit_retention_days",)
-    + _k("connections", "retry_count price_account sparkline_account")
+    + _k("connections", "retry_count")
     + _k("kite_ticker", "unhealthy_threshold swap_cooldown_seconds all_down_watchdog_seconds")
     + _k("logging", "file_log_level console_log_level error_log_level")
     + _k("log", "db_min_level retention_days")
     + _k("perf", "slow_call_ms slow_route_ms executor_queue_depth window_minutes")
     + _k("quote", "cached_first_s stale_max_s")
-    + _k("orders", ("default_account postback_require_token open_order_watchdog_seconds "
+    + _k("orders", ("postback_require_token open_order_watchdog_seconds "
                     "order_poll_seconds"))
     + _k("preflight", "enforce_margin_dhan enforce_margin_groww margin_blocks_placement")
     + _k("hedge_proxies", "regression_enabled regression_window_days regression_max_age_days")
