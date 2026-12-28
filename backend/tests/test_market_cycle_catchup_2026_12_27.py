@@ -117,7 +117,8 @@ async def test_content_past_its_calendar_date_is_recorded_quietly():
 async def test_only_calendar_content_and_close_prices_retry_on_boot():
     import backend.api.algo.market_cycle_close  # noqa: F401  registers the price tasks
     acts = ds.start.cycle.tasks
-    closes = {f"price_{kind}_{m}" for kind in ("close", "settle") for m in ("nse", "cds", "mcx")}
+    closes = {f"price_{kind}_{m}" for kind in ("close", "settle")
+              for m in ("nse", "nfo", "cds", "mcx")}
     assert {k for k, a in acts.items() if a.catchup.boot} == {
         "calendar_refresh", "content_market", "content_news", "content_outlook", "content_digest",
         "price_fill"} | closes          # #141: the close prices catch up after a restart

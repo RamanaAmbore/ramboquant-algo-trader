@@ -355,7 +355,7 @@ class TestGetSegmentsFallback:
         assert 'MCX' in gates, "MCX segment must be in fallback"
 
     def test_fallback_non_mcx_segment_hours(self):
-        """Fallback NON-MCX segment: hours_start=08:00, hours_end=15:30."""
+        """Fallback NON-MCX segment: 08:00 to the F&O close, 15:45 (#140)."""
         from datetime import time
 
         with patch("backend.api.background.exchange_clock") as mock_ec:
@@ -366,7 +366,7 @@ class TestGetSegmentsFallback:
 
         non_mcx = next(s for s in segs if s['name'] == 'NON-MCX')
         assert non_mcx['hours_start'] == time(8, 0)
-        assert non_mcx['hours_end'] == time(15, 30)
+        assert non_mcx['hours_end'] == time(15, 45)
 
     def test_fallback_mcx_segment_hours(self):
         """Fallback MCX segment: hours_start=08:00, hours_end=the DST-resolved close."""

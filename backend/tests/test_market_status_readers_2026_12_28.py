@@ -34,15 +34,15 @@ ZERO_ROW = {"date": ZERO, "start": time(0), "end": time(0)}
 # day: (NSE, MCX, CDS open at 11:00, NSE/MCX close, NSE open, ticker verdict,
 #       MCX window end, NSE alert, equity status open, simulator blocked, next NSE open)
 EXPECTED = {
-    "weekday": (WD, (True, True, True, (15, 30), (23, 55), time(8, 0), "open",
+    "weekday": (WD, (True, True, True, (15, 45), (23, 55), time(8, 0), "open",
                      time(23, 55), (True, "09:15"), True, True, date(2026, 12, 30))),
-    "weekend": (SAT, (False, False, False, (15, 30), (23, 55), time(8, 0), "closed",
+    "weekend": (SAT, (False, False, False, (15, 45), (23, 55), time(8, 0), "closed",
                       time(23, 55), (False, "09:15"), False, False, date(2027, 1, 4))),
-    "holiday, MCX evening": (HOL, (False, True, False, (15, 30), (23, 55), None, "open",
+    "holiday, MCX evening": (HOL, (False, True, False, (15, 45), (23, 55), None, "open",
                                    time(23, 55), (False, "09:15"), False, False, date(2026, 12, 30))),
-    "zero-width MCX row": (ZERO, (True, False, True, (15, 30), (23, 55), time(8, 0), "open",
+    "zero-width MCX row": (ZERO, (True, False, True, (15, 45), (23, 55), time(8, 0), "open",
                                   time(23, 55), (True, "09:15"), True, True, date(2026, 12, 31))),
-    "US daylight saving": (DST, (True, True, True, (15, 30), (23, 30), time(8, 0), "open",
+    "US daylight saving": (DST, (True, True, True, (15, 45), (23, 30), time(8, 0), "open",
                                  time(23, 55), (True, "09:15"), True, True, date(2026, 7, 7))),
 }
 

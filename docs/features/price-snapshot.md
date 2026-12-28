@@ -2,7 +2,7 @@
 
 Status: implemented on `feature/price-snapshot`, 2026-12-28; not run live. Sections 2-3 describe
 the code before the change; section 8 is what was built and takes precedence over section 4.
-Tests: `backend/tests/test_price_snapshot_{characterisation,capture,readers,repair}_2026_12_28.py`.
+Tests: `backend/tests/test_price_snapshot_{characterisation,capture,readers,repair,fo_hours}_2026_12_28.py`.
 Tags: [T] pinned by that file, [C] code read only. Paths are under `backend/api/` unless noted.
 
 ## 1. Admin rules (#141)
@@ -123,20 +123,27 @@ broker value until a session of it is stored.
 | Piece | Where |
 |---|---|
 | Table (30 days), upsert rules in SQL | `models_price_snapshot.py`, `persistence/price_snapshot_store.py` |
-| Session, 08:00 cutoff per exchange family (NSE, CDS, MCX) | `algo/price_session.py` |
-| `price_close_*`, `price_settle_*`, `price_fill` | `algo/market_cycle_close.py`, body `algo/price_capture.py` |
+| Session, 08:00 cutoff per exchange family (NSE cash, NFO F&O, CDS, MCX) | `algo/price_session.py` |
+| `price_close_*`, `price_settle_*`, `price_fill` (stage `1545-nfo-close` for F&O) | `algo/market_cycle_close.py`, body `algo/price_capture.py` |
 | Readers (watchlist, batch quote, movers, ticks) | `helpers/price_for.py` |
 
+- **F&O hours (#140).** NFO/BFO are their own family: close from `derivatives_hours` (15:45, date
+  rows included), settled from close+15, ticks and quotes live until then; NSE/BSE stay on 15:30.
+  An expiring index contract stops at 15:30; its price no longer moves and is taken with the family.
+  The 08:00 rules, the 09:00 indicative one included, are the same as cash.
 - **Held book, repair (quantity and P&L).** `price_settle_*` and `price_fill` run the book step
   first (`complete_held_book`, the real `snapshot_daily_book`), then prices, then the fill; a failed
-  step does not stop the next. From close+15 and while no exchange has completed a later session:
+  step does not stop the next. From close+15, only while every family (F&O included) is shut, and
+  while no exchange has completed a later session. A run that finds a market open writes no book;
+  a later family's run or `price_fill` does:
   - an account with no rows of the session, until 08:00 of the next open day;
-  - an account whose positions predate that family's close, or whose holdings predate the NSE close
-    (the close write was missed), only before the 08:00 that ends the session's own day and while
-    every market is closed. A confirmed-empty marker counts as a positions write. Settled rows keep
+  - an account whose positions predate that family's close or the F&O close, or whose holdings
+    predate the NSE close (the close write was missed), only before the 08:00 that ends the
+    session's own day. A confirmed-empty marker counts as a positions write. Settled rows keep
     their values (upsert rule).
 - **Held book, price fill.** Rows still without `daily_book.ltp` take the stored price, same 08:00
-  limit. A stored `ltp`, quantity and P&L are never changed by this step.
+  limit. This price-only fill of a family's own rows, after its own close+15, is the one book write
+  that runs while another market is open. A stored `ltp`, quantity and P&L are never changed by this step.
 - A settle retry asks only for prices not yet final; an answered batch is kept when a later one
   fails; an unreadable calendar fails the run so it is retried.
 - A symbol first read after its close is stored from that fresh quote; cached or substituted values
@@ -145,6 +152,10 @@ broker value until a session of it is stored.
 - Held rows are matched on exchange and symbol. An NSE-only batch in the pre-open is quoted live.
 - While NSE is closed and MCX open, the NSE names are those of the last NSE session.
 - Winners/losers: the row carries `direction`, so a name keeps its side while the change reads 0.
+
+Not covered (G5, cash and F&O alike): a process that records a close and is away at close+15 gets no
+settled rewrite of the book from the lifecycle; rows the cash pass flagged settled at 15:45 keep
+their F&O values.
 
 Deleted: `_sg_recover_nonmcx_snapshot`, `_sg_recover_mcx_snapshot`, `_ds_startup_snapshot`,
 `startup_snapshot_guard.py` (an unloaded schedule makes the new tasks wait).

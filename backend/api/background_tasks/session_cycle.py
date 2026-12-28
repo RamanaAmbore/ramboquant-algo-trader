@@ -704,7 +704,7 @@ async def _preload_snapshot_sentinels() -> None:
     open `positions` rows happen to be MCX-only, the original query (which
     only ever looked at `kind='positions'`) could never see the real
     15:45 IST NON-MCX settlement write at all. The NON-MCX sentinel then
-    stayed unseeded forever that day, so `_ds_startup_snapshot`'s `and`
+    stayed unseeded forever that day, so the (since removed) startup snapshot's `and`
     gate below never found both sentinels set and fell through to a REAL
     live broker fetch on every single restart between 00:00-08:00 IST —
     writing a fresh `daily_book` batch stamped with the restart's own
@@ -1205,7 +1205,8 @@ def _calendar_segments() -> list:
             "commodity": {"holiday_exchange": "MCX", "evening_open_on_holidays": True},
         }
     currency = config.get("currency_hours", None)  # trades on days a row closes NSE
-    return [*segments.values(), *([currency] if currency else [])]
+    fo = config.get("derivatives_hours", None)
+    return [*segments.values(), *filter(None, [currency, fo])]
 
 
 async def _ticker_calendar_verdict(today: date) -> str:

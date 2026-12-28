@@ -38,7 +38,7 @@ def window_for(cfg: dict, today, special_rows: "list[dict] | None") -> dict:
 def _with_schedule(cfg: dict, key: str, today, special: list) -> list:
     """A schedule date row replaces the special rows (#142); zero-width = closed."""
     from backend.api.helpers import market_status_resolver as msr
-    exchange = {"nse": "NSE", "mcx": "MCX", "cds": "CDS"}[key]
+    exchange = {"nse": "NSE", "mcx": "MCX", "cds": "CDS", "nfo": "NFO"}[key]
     hit = msr.override(today, exchange, _regular_window(cfg or {}, today)[0])
     if hit is None:
         return special
@@ -53,7 +53,8 @@ async def today_session_windows(now) -> dict:
     today = now.date()
     segs = config.get("market_segments", {}) or {}
     cfgs = {"nse": segs.get("equity"), "mcx": segs.get("commodity"),
-            "cds": config.get("currency_hours", None)}
+            "cds": config.get("currency_hours", None),
+            "nfo": config.get("derivatives_hours", None)}
     out: dict = {}
     for key, cfg in cfgs.items():
         if not cfg:

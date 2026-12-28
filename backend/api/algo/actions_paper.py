@@ -93,14 +93,14 @@ async def _ap_write_placement_events(
         pass
 
 
-def _ap_dte(expiry: str, exch: str, ref) -> float | None:
+def _ap_dte(expiry: str, exch: str, ref, symbol: str = "") -> float | None:
     """Return days-to-expiry for `expiry`, or None if computation fails."""
     from backend.api.algo.derivatives import days_to_expiry
-    from backend.shared.helpers.date_time_utils import close_time_for_exchange
+    from backend.api.helpers.fo_contract import contract_close_hm
     try:
         # Market-calendar SSOT, not a flat (23, 30)/(15, 30) literal —
         # resolves MCX's real DST-aware close (2026-11-26 fix).
-        close_time = close_time_for_exchange(exch, expiry) or (15, 30)
+        close_time = contract_close_hm(exch, expiry, symbol) or (15, 30)  # #140
         return float(days_to_expiry(expiry, ref=ref, close_time=close_time))
     except Exception:
         return None
@@ -116,7 +116,7 @@ def _ap_position_expiry_eligible(p: dict, exch: str, ref) -> bool:
     parsed = parse_tradingsymbol(p.get("tradingsymbol") or "")
     if not parsed or not parsed.get("expiry"):
         return False
-    d = _ap_dte(parsed["expiry"], exch, ref)
+    d = _ap_dte(parsed["expiry"], exch, ref, p.get("tradingsymbol") or "")
     return d is not None and d <= 1.5
 
 

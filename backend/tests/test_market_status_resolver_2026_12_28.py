@@ -374,7 +374,7 @@ async def test_teardown_waits_for_a_later_close_or_evening_special(world):
     await ec.refresh()
     with _clock(_at(WD, 11)):
         rows = ec._effective_gate_rows("NON-MCX")
-        assert msr.session_close(rows, "NSE", WD) == time(15, 30)
+        assert msr.session_close(rows, "NSE", WD) == time(15, 45)  # #140: F&O close
         world[1].append({"date": WD, "start": time(18), "end": time(19, 15)})
         assert msr.session_close(rows, "NSE", WD) == time(19, 15)
         assert sc._ticker_window_end(WD) == time(23, 55)
@@ -439,7 +439,7 @@ async def test_currency_row_for_another_day_leaves_cds_alone(world, day_offset):
         assert ec.is_exchange_open("CDS") and ec.is_any_segment_open(["CDS"])
 
 
-@pytest.mark.parametrize("kind,end", [("special", time(12, 0)), ("extra", time(15, 30))])
+@pytest.mark.parametrize("kind,end", [("special", time(12, 0)), ("extra", time(15, 45))])
 async def test_teardown_on_a_weekend_that_level_two_opens(world, monkeypatch, kind, end):
     from backend.shared.helpers import date_time_utils as dtu
     sat = date(2027, 1, 2)

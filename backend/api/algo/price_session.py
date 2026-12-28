@@ -13,7 +13,8 @@ from backend.shared import exchanges as _exchanges
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
-_MARKET_OF_GROUP = {"equity": "NSE", "currency": "CDS", "commodity": "MCX"}
+_MARKET_OF_GROUP = {"equity": "NSE", "derivatives": "NFO",     # F&O closes after cash (#140)
+                    "currency": "CDS", "commodity": "MCX"}
 MARKETS = tuple(_MARKET_OF_GROUP.values())
 _LOOK_DAYS = 15                     # longest gap between two sessions that is searched
 

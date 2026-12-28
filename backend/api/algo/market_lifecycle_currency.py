@@ -14,8 +14,9 @@ def _t(s: str) -> dtime:
     return dtime(int(h), int(m))
 
 
-def currency_segment(equity: dict, cur_cfg: "dict | None") -> dict:
-    """Build the distinct ``cds`` lifecycle segment.
+def currency_segment(equity: dict, cur_cfg: "dict | None", name: str = "currency",
+                     exchange: str = "CDS") -> dict:
+    """Build a distinct lifecycle segment with its own hours (``cds``, ``nfo``).
 
     Uses ``currency_hours`` when configured; otherwise inherits the equity
     window (the previous behaviour) so an unconfigured install is unchanged.
@@ -31,7 +32,7 @@ def currency_segment(equity: dict, cur_cfg: "dict | None") -> dict:
         except Exception:
             sessions = list(equity["sessions"])
     return {
-        "name": "currency", "exchange": "CDS", "sessions": sessions,
+        "name": name, "exchange": exchange, "sessions": sessions,
         "hours_start": start, "hours_end": end,
         "evening_open_on_holidays": False,
     }

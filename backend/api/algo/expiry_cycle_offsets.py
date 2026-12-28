@@ -85,8 +85,9 @@ def special_session_close_utc(exchange: str, day):
     """Close of a special session row for `exchange` on `day` in
     `exchange_schedule` (a date override wins over the regular session), as
     a UTC instant; None when that date has no open override row."""
-    closes = [r.close_time for r in _special_session_rows(exchange, day)
-              if r.close_time is not None]
+    # A today-pin row is stretched to the F&O close; its `cash_close` is the anchor (#140).
+    closes = [getattr(r, "cash_close", None) or r.close_time
+              for r in _special_session_rows(exchange, day) if r.close_time is not None]
     return _ist_instant(day, max(closes)) if closes else None
 
 
@@ -123,7 +124,10 @@ def close_hm(exchange: str, day) -> tuple:
     unconfigured segment) this logs ERROR and uses the documented last-resort
     constant in `market_times`; it never invents a clock time here."""
     from backend.shared.helpers.date_time_utils import close_time_for_exchange
-    hm = close_time_for_exchange(exchange, day)
+    from backend.shared.helpers.derivatives_hours import cash_exchange, is_derivatives
+    # #140: the expiry close anchors on the EARLIEST close among expiring contracts
+    # (index F&O, at the cash close), not on the F&O close.
+    hm = close_time_for_exchange(cash_exchange(exchange) if is_derivatives(exchange) else exchange, day)
     if hm is None:
         from backend.shared.helpers import market_times as _mt
         from backend.shared.helpers.ramboq_logger import get_logger

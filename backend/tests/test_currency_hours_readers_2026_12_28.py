@@ -129,7 +129,7 @@ def test_close_time_without_a_schedule_is_the_exchange_own(world, monkeypatch):
     dtu.clear_close_time_cache()
     assert dtu.close_time_for_exchange("CDS", DAY) == (17, 0)
     assert dtu.close_time_for_exchange("BCD", DAY) == (17, 0)
-    assert dtu.close_time_for_exchange("NFO", DAY) == (15, 30)
+    assert dtu.close_time_for_exchange("NFO", DAY) == (15, 45)  # #140: derivatives_hours
     dtu.clear_close_time_cache()
 
 
@@ -172,7 +172,8 @@ def test_market_cycle_currency_without_a_default_row(world, monkeypatch):
 
 
 def test_cds_close_stage_sits_after_the_start_stage():
-    assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1700-cds-close",
+    assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1545-nfo-close",
+                                  "1700-cds-close",
                                   "2330-mcx-close"]
     CYCLE.finalize()
 

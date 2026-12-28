@@ -20,6 +20,15 @@ export const INDEX_ROOTS = new Set([
   'BANKEX', 'NIFTYIT', 'NIFTYMIDCAP', 'INDIAVIX',
 ]);
 
+/** NFO/BFO underlying that is a stock: its contracts trade to the F&O close even
+ *  on expiry day (an expiring index contract stops with the cash session). */
+const _INDEX_FO_ONLY = new Set(['NIFTYNXT50', 'SENSEX50']);
+export function isStockFoRoot(/** @type {string} */ root) {
+  const r = String(root || '').toUpperCase();
+  return !!r && !INDEX_ROOTS.has(r) && !_INDEX_FO_ONLY.has(r)
+    && !MCX_COMMODITIES.has(r) && !r.endsWith('INR');
+}
+
 export const MCX_COMMODITIES = new Set([
   'CRUDEOIL', 'CRUDEOILM', 'NATURALGAS', 'NATGASMINI',
   'GOLD', 'GOLDM', 'GOLDPETAL', 'GOLDGUINEA',

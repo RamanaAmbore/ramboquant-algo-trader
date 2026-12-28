@@ -71,7 +71,7 @@ async def _underlying(exchange: str, symbol: str) -> "tuple[str, str] | None":
     if not parsed or not parsed.get("underlying"):
         return None
     root = str(parsed["underlying"]).upper()
-    if ps.market_of(exchange) == "NSE":
+    if ps.market_of(exchange) in ("NSE", "NFO"):
         if is_mcx_underlying(root):
             return None
         head, tail = underlying_ltp_key(root).split(":", 1)
@@ -244,7 +244,8 @@ def _written_before(stamps: dict, closes: dict) -> bool:
 
 async def _accounts_to_write(market: str, session: date, rewrite: bool) -> "list[str]":
     """Accounts with no book rows of the session and, with `rewrite`, accounts whose close
-    write never happened. A confirmed-empty marker counts as a positions write."""
+    write never happened. A confirmed-empty marker counts as a positions write. Positions
+    hold F&O, so they are current only if written from the F&O close."""
     from backend.brokers.registry import all_brokers
     async with async_session() as s:
         rows = (await s.execute(
@@ -257,7 +258,7 @@ async def _accounts_to_write(market: str, session: date, rewrite: bool) -> "list
         group = "holdings" if kind == "holdings" else "positions"
         kinds = stamps.setdefault(account, {})
         kinds[group] = max(newest, kinds.get(group, newest))
-    closes = {"positions": ps.close_at(market, session),
+    closes = {"positions": max(ps.close_at(market, session), ps.close_at("NFO", session)),
               "holdings": ps.close_at("NSE", session)}
     return [b.account for b in all_brokers()
             if b.account not in stamps
@@ -265,11 +266,12 @@ async def _accounts_to_write(market: str, session: date, rewrite: bool) -> "list
 
 
 async def complete_held_book(market: str, session: date) -> None:
-    """A late whole-book write (quantity, price, P&L), from close+15 and only while no
-    market has traded since (the broker shows the book as it is now):
+    """A late whole-book write (quantity, price, P&L), from close+15, never while any
+    family (F&O included) is open and only while no later session has completed (the
+    broker shows the book as it is now):
     - an account with no book rows of the session, until the cutoff;
     - an account whose rows predate this close (the app was down), only before the 08:00
-      that ends the session's own day and while every market is closed."""
+      that ends the session's own day."""
     from backend.api.algo.daily_snapshot import snapshot_daily_book
     from backend.api.algo.expiry_freeze import session_date_of
     from backend.api.helpers import exchange_clock
@@ -279,12 +281,12 @@ async def complete_held_book(market: str, session: date) -> None:
     latest = [await ps.last_session(m, now) for m in ps.MARKETS]
     if any(d is not None and d > session for d in latest):
         return
-    open_now = any(exchange_clock.is_exchange_open(m) for m in ps.MARKETS)
-    rewrite = session_date_of(now) == session and not open_now
-    accounts = await _accounts_to_write(market, session, rewrite)
+    if any(exchange_clock.is_exchange_open(m) for m in ps.MARKETS):
+        return                              # a later family's run or `price_fill` does it
+    accounts = await _accounts_to_write(market, session, session_date_of(now) == session)
     if not accounts:
         return
-    result = await snapshot_daily_book(target_date=session, market_open=open_now,
+    result = await snapshot_daily_book(target_date=session, market_open=False,
                                        accounts=accounts)
     if result.get("errors"):
         raise FetchFailed(f"held book: {result['errors'][0]}")

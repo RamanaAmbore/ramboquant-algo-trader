@@ -226,7 +226,7 @@ async def test_winter_mcx_restart_after_midnight_stores_the_previous_session(
 
 # -- item 6: families, batches, retries -----------------------------------------------
 @pytest.mark.parametrize("exchange,market", [
-    ("NSE", "NSE"), ("BSE", "NSE"), ("NFO", "NSE"), ("BFO", "NSE"),
+    ("NSE", "NSE"), ("BSE", "NSE"), ("NFO", "NFO"), ("BFO", "NFO"),
     ("CDS", "CDS"), ("BCD", "CDS"), ("MCX", "MCX"), ("NCO", "MCX"),
 ])
 async def test_every_exchange_maps_to_its_family(exchange, market):

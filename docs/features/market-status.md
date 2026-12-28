@@ -49,7 +49,7 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 - A date row with `is_open=true` but no times is closed.
 - Cold schedule: if a load was attempted and nothing is loaded, order gates block (logged CRITICAL). Display keeps the previous answer.
 - conn_service follows the rule too (see below).
-- F&O close times are unchanged (#140): `default_close_time` is untouched.
+- F&O (NFO, BFO) has its own close, see "Equity F&O hours" below; `default_close_time` answers for cash only.
 - A closed day keeps the default close in `close_time_for_exchange` (callers need a close).
 - An extra trading day keeps connectivity hours in the snapshot clock and trading hours at order gates.
 - `next_market_open_ist` still skips a holiday that only has an MCX evening session.
@@ -65,6 +65,19 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 ## Currency hours everywhere
 
 CDS and BCD trade weekdays 09:00-17:00 (`currency_hours`); NCO follows MCX. Readers that ask "is this exchange, or anything, open" use each exchange's own hours, including the quote closed check, the API any-segment-open checks, the fill-poller cache, performance refresh, the startup EOD snapshot skip, the direct-mode ticker unsubscribe and the cached-bar completeness check. `market_segments.equity` still lists CDS/BCD for margin and P&L mapping. Exception: the two ticker health/failover checks (conn_service watchdog, API ticker watchdog) do not count currency, because with no currency token subscribed the silence would swap accounts; so there is no failover in a currency-only window.
+
+## Equity F&O hours (#140)
+SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (15 Oct 2026, in force 7 Dec 2026): index and stock F&O trade to 15:45; an expiring INDEX contract stops at 15:30; an expiring stock contract trades to 15:45; cash closing auction 15:30-15:40.
+
+- Config `derivatives_hours` (YAML, like `currency_hours`); members `hours_group="derivatives"` (NFO, BFO) in `backend/shared/exchanges.py`. No effective-date switch: dates before 7 Dec 2026 resolve to the new hours too.
+- NFO/BFO stay on the NON-MCX gate. The stored default row keeps the cash close; `helpers/fo_close.py` hands gate readers a copy ending at the F&O close (snapshot 16:00, ticker teardown 15:46, pollers, sentinels), and clamps NSE/BSE back to the cash close. A date row applies to cash and F&O as written.
+- Contract level (`helpers/fo_contract.py`): DTE/greeks use 15:30 for index and 15:45 for stock contracts; ticket, basket, chase and release refuse an index contract after 15:30 on its expiry day.
+- Order gate and `/api/market/status`: `nfo_open`, `sessions.nfo`. `nse_open` and the `minutes_*_nse_*` agent tokens stay on cash hours.
+- Lifecycle segment `nfo`: `nfo:close` 15:45, `nfo:close_settled` 16:00.
+- The cash `close_settled` pass at 15:45 marks every row settled, so a restart skips the `nfo` replay only when an F&O row was written settled at or after 16:00 (`snapshot_replay_guard.fo_final_pending`).
+- **Expiry close orders are unchanged**: every NFO cycle time still counts back from 15:30, the earliest close among expiring contracts, so expiring stock legs close early although they trade to 15:45. Splitting the cycle per contract kind is not done.
+- A special trading day closes derivatives 5 minutes after the closing auction (circular para 4.2.7); one NON-MCX date row cannot express two closes, so it applies the same close to cash and F&O.
+- conn_service: `schedule_gate` / `calendar_gate` know the F&O group; live only after a prod deploy that restarts conn.
 
 ## Settings page (#144)
 `/admin/settings` Exchange Schedule creates with POST, edits with PUT `/{id}`, deletes with DELETE `/{id}`.

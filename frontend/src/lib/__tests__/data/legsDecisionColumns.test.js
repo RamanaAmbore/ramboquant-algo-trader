@@ -126,3 +126,11 @@ describe('formatting, sort specs, totals', () => {
     expect(sumCloseCost([], (k) => v[k])).toBeNull();
   });
 });
+
+describe('legDteDays at the contract close (#140)', () => {
+  it('a stock F&O leg runs to the F&O close, others to the cash close', () => {
+    const at1530 = Date.UTC(2027, 0, 26, 10, 0, 0);
+    expect(legDteDays('2027-01-26', at1530)).toBe(0);
+    expect(legDteDays('2027-01-26', at1530, true)).toBeCloseTo(15 / 1440, 10);
+  });
+});

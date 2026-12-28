@@ -99,7 +99,7 @@ def test_handlers_register_default_handlers_idempotent():
 
 
 def test_handlers_wired_for_three_exchanges():
-    """nse / mcx / cds all have close + close_settled registrations.
+    """nse / nfo / mcx / cds all have close + close_settled registrations.
 
     Handlers register via f-strings inside a loop, so the literal
     "nse:close_settled" never appears as source text. We assert on the
@@ -107,7 +107,7 @@ def test_handlers_wired_for_three_exchanges():
     """
     src = _hsrc()
     # Loop over the canonical exchanges tuple
-    assert '("nse", "mcx", "cds")' in src
+    assert '("nse", "nfo", "mcx", "cds")' in src
     # f-string template formats inside the loop
     assert 'f"{exch}:close"' in src, "close-event f-string template missing"
     assert 'f"{exch}:close_settled"' in src, "close_settled f-string template missing"

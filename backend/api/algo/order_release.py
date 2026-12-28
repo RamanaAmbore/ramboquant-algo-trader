@@ -691,7 +691,7 @@ async def release_held_order(order_id: int, actor: str) -> dict:
             return {"ok": False, "reason": "order not found", "status": ""}
         if row.status != "HELD":
             return {"ok": False, "reason": f"order is {row.status}, not HELD", "status": row.status}
-        _closed = await closed_exchange_reason(row.exchange)  # GAP-15
+        _closed = await closed_exchange_reason(row.exchange, row.symbol)  # GAP-15
         if _closed:
             return {"ok": False, "reason": _closed, "status": "HELD"}
         rec = parse_hold_record(row.hold_json) or {}

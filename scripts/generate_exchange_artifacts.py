@@ -68,6 +68,7 @@ from backend.shared.exchanges import (  # noqa: E402
     ALL_EXCHANGES,
     COMMODITY_EXCHANGES,
     CURRENCY_HOURS_EXCHANGES,
+    DERIVATIVES_HOURS_EXCHANGES,
     COUNTRIES,
     DEMOTION_CLASSES,
     EXCHANGES,
@@ -134,6 +135,7 @@ def render_exchanges_json() -> str:
         "commodity_exchanges": list(COMMODITY_EXCHANGES),
         "countries": list(COUNTRIES),
         "currency_hours_exchanges": list(CURRENCY_HOURS_EXCHANGES),
+        "derivatives_hours_exchanges": list(DERIVATIVES_HOURS_EXCHANGES),
         "demotion_classes": [list(c) for c in DEMOTION_CLASSES],
         "order_limits": {
             "fo_fat_finger_lot_cap": FO_FAT_FINGER_LOT_CAP,

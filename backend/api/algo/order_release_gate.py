@@ -6,7 +6,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 
-async def closed_exchange_reason(exchange: str) -> str | None:
+async def closed_exchange_reason(exchange: str, symbol: str | None = None) -> str | None:
     """Reason string when `exchange` is closed now, else None.
 
     Releasing while closed flipped the row to OPEN, cleared the hold and
@@ -21,7 +21,7 @@ async def closed_exchange_reason(exchange: str) -> str | None:
             _build_now_ctx, _prewarm_special_sessions_for_exchange, _symbol_exchange_open,
         )
         await _prewarm_special_sessions_for_exchange(exchange)
-        if _symbol_exchange_open(exchange, _build_now_ctx()):
+        if _symbol_exchange_open(exchange, _build_now_ctx(), symbol):
             return None
         return f"{exchange} is closed; the order stays HELD until it opens"
     except Exception as e:  # noqa: BLE001 - gate must never be the failure

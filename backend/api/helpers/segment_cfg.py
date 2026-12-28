@@ -8,16 +8,16 @@ stay in the equity `market_segments` entry for margin/P&L mapping.
 from __future__ import annotations
 
 from backend.shared import exchanges as _exchanges
+from backend.shared.helpers.derivatives_hours import HOURS_KEY
 
 
 def segment_cfg_for_exchange(exchange: "str | None") -> "dict | None":
     """Session config governing *exchange*'s trading hours; None if unknown."""
     from backend.shared.helpers.utils import config as _cfg
     exch = (exchange or "").upper()
-    if _exchanges.hours_group_for_exchange(exch) == "currency":
-        cur = _cfg.get("currency_hours", None)
-        if cur:
-            return cur
+    key = HOURS_KEY.get(_exchanges.hours_group_for_exchange(exch))
+    if key and (own := _cfg.get(key, None)):
+        return own
     for seg_cfg in (_cfg.get("market_segments", {}) or {}).values():
         seg_exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
         members = {e.upper() for e in (seg_cfg.get("exchanges") or [seg_exch])}

@@ -35,6 +35,8 @@
  * for exactly that reason).
  */
 
+import { FALLBACK } from './marketSessions.js';
+
 const _US_EASTERN_TZ = 'America/New_York';
 
 /**
@@ -86,6 +88,7 @@ function _standardOffsetMinutesForYear(/** @type {number} */ year) {
   _standardOffsetByYearCache.set(year, std);
   return std;
 }
+
 
 /**
  * True iff US Eastern time is observing DST at `instant`. Mirrors the
@@ -168,10 +171,13 @@ export function mcxNonAgriCloseMinuteOfDay(year, month, day) {
  */
 export const MCX_AGRI_CLOSE_TIME = { hour: 17, minute: 0 };
 
+const _clock = (/** @type {number} */ min) => ({ hour: Math.floor(min / 60), minute: min % 60 });
+
 /**
  * Resolve the real IST close-moment for an expiry date, given which
  * exchange the contract is on and, for MCX, whether it's an AGRI root.
- * NSE/NFO/BSE/CDS close at 15:30 IST; MCX non-agri commodities close at
+ * Cash, index F&O and CDS close with the cash session; STOCK F&O trades to the
+ * later F&O close (`isStockFo`), also on its expiry day.  MCX non-agri commodities close at
  * the DST-aware time above (23:30/23:55); MCX agri commodities close at
  * the flat 17:00 above — never a flat 15:30 for any of them.
  *
@@ -190,12 +196,13 @@ export const MCX_AGRI_CLOSE_TIME = { hour: 17, minute: 0 };
  * @param {boolean} isMcx
  * @param {boolean} [isAgri] only consulted when `isMcx` is true; default
  *   `false` keeps every pre-existing 2-arg caller on the non-agri path.
+ * @param {boolean} [isStockFo] NFO/BFO contract on a stock (not an index)
  * @returns {Date}
  */
-export function resolveExpiryCloseDateTime(expiryIso, isMcx, isAgri = false) {
+export function resolveExpiryCloseDateTime(expiryIso, isMcx, isAgri = false, isStockFo = false) {
   const [y, m, d] = expiryIso.split('-').map(Number);
   const { hour, minute } = !isMcx
-    ? { hour: 15, minute: 30 }
+    ? _clock(FALLBACK[isStockFo ? 'nfo' : 'nse'].close)
     : isAgri
       ? MCX_AGRI_CLOSE_TIME
       : mcxNonAgriCloseTime(y, m, d);

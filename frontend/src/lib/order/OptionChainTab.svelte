@@ -37,6 +37,7 @@
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
+  import { isStockFoRoot } from '$lib/data/underlyingRoots.js';
   import { priceFmt } from '$lib/format';
   import { fmtStrike } from '$lib/data/strikeFmt.js';
   import { resolveLegRequestQty } from './lotQty.js';
@@ -384,9 +385,8 @@
       const root  = (chainUnderlying || '').toUpperCase();
       const isMcx  = MCX_COMMODITIES.has(root);
       const isAgri = MCX_AGRI_COMMODITIES.has(root);
-      const expiryDt = resolveExpiryCloseDateTime(iso, isMcx, isAgri);
-      const diffMs = expiryDt.getTime() - Date.now();
-      return Math.max(0, Math.floor(diffMs / 86_400_000));
+      const expiryDt = resolveExpiryCloseDateTime(iso, isMcx, isAgri, !isMcx && isStockFoRoot(root));
+      return Math.max(0, Math.floor((expiryDt.getTime() - Date.now()) / 86_400_000));
     } catch { return null; }
   }
   const _chainExpiryOptions = $derived(

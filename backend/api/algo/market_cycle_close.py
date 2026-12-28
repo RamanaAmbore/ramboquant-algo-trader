@@ -7,14 +7,14 @@ from __future__ import annotations
 from backend.api.algo import price_capture as pc
 from backend.api.algo import price_session as ps
 from backend.api.algo.market_cycle_stages import (
-    CDS_OPEN, CYCLE, MCX_OPEN, NSE_OPEN, cds_close, mcx_close, nse_close, start)
+    CDS_OPEN, CYCLE, MCX_OPEN, NSE_OPEN, cds_close, mcx_close, nfo_close, nse_close, start)
 from backend.api.algo.market_cycle_types import (
     ALWAYS, EVERY_DAY, Ctx, next_day, offset)
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.settings_registry import USES_PRICE_SNAPSHOT
 
-_DAYS = {"NSE": NSE_OPEN, "CDS": CDS_OPEN, "MCX": MCX_OPEN}
-_STAGES = {"NSE": nse_close, "CDS": cds_close, "MCX": mcx_close}
+_DAYS = {"NSE": NSE_OPEN, "NFO": NSE_OPEN, "CDS": CDS_OPEN, "MCX": MCX_OPEN}
+_STAGES = {"NSE": nse_close, "NFO": nfo_close, "CDS": cds_close, "MCX": mcx_close}
 _NEXT_MORNING = next_day(CYCLE.at(lambda: _mt.SESSION_RESET))
 
 

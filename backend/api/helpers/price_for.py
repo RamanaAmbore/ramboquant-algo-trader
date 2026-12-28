@@ -68,7 +68,7 @@ async def _trading_phase(market: str, now: datetime) -> "Phase | None":
         return None
     if now.time() >= hours.open:
         return Phase("open", previous)
-    pre_open = market == "NSE" and now.time() >= _mt.NSE_PREOPEN
+    pre_open = market in ("NSE", "NFO") and now.time() >= _mt.NSE_PREOPEN
     return Phase("indicative" if pre_open else "flat", previous)
 
 

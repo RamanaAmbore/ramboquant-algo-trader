@@ -26,6 +26,7 @@ from litestar.response import ServerSentEvent
 from backend.api.auth_guard import auth_or_demo_guard
 from backend.api.helpers.snapshot_gate import _any_segment_open
 from backend.brokers.connections import Connections
+from backend.shared.helpers import derivatives_hours as _dh
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.ssot_fetch import ssot_fetch
 
@@ -276,7 +277,8 @@ def _is_exchange_segment_closed(exchange: str) -> bool:
         exch_upper = exchange.upper()
 
         segments = _cfg.get("market_segments", {}) or {}
-        for _seg_name, seg_cfg in segments.items():
+        own = _dh.config_block() if _dh.is_derivatives(exch_upper) else None   # F&O: 15:45 (#140)
+        for seg_cfg in [own] if own else segments.values():
             is_open = _qt_is_seg_open(seg_cfg, exch_upper, now, fetch_holidays)
             if is_open is True:
                 return False  # this segment IS open

@@ -1391,7 +1391,7 @@ async def _ticket_gate_market_hours_and_align_price(data, sym: str) -> None:
     # the sync _build_now_ctx() call below (2026-10-20 fix) — closes the
     # cold-cache gap for this call site specifically.
     await _prewarm_special_sessions_for_exchange(target_exchange)
-    if not _symbol_exchange_open(target_exchange, _build_now_ctx()):
+    if not _symbol_exchange_open(target_exchange, _build_now_ctx(), sym):
         raise HTTPException(status_code=409,
             detail=_ticket_closed_market_detail(target_exchange, sym))
 

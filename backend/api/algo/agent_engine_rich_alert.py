@@ -1125,7 +1125,7 @@ def _v2_expiry_risk_alert_enrichment(agent, matches: list, context: dict | None)
 
     from backend.api.algo.derivatives import days_to_expiry
     from backend.api.algo.grammar import _parsed_or_none
-    from backend.shared.helpers.date_time_utils import close_time_for_exchange
+    from backend.api.helpers.fo_contract import contract_close_hm
     from backend.shared.helpers.utils import mask_account
 
     now = (context or {}).get("now")
@@ -1182,7 +1182,7 @@ def _v2_expiry_risk_alert_enrichment(agent, matches: list, context: dict | None)
         if expiry_date is not None:
             try:
                 first_exchange = rows[0][2]
-                close_time = close_time_for_exchange(first_exchange, expiry_date)
+                close_time = contract_close_hm(first_exchange, expiry_date, rows[0][0])
                 if close_time is None:
                     close_time = (15, 30)
                 d = float(days_to_expiry(expiry_date, ref=now, close_time=close_time))

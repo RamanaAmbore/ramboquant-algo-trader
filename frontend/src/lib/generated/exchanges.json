@@ -28,6 +28,10 @@
     "CDS",
     "BCD"
   ],
+  "derivatives_hours_exchanges": [
+    "NFO",
+    "BFO"
+  ],
   "demotion_classes": [
     [
       "NFO",

@@ -54,11 +54,17 @@ def test_warm_seed_equals_cold_yaml(exch, d):
         assert dtu.close_time_for_exchange(exch, d) == cold
 
 
-@pytest.mark.parametrize("exch", ["NSE", "BSE", "NFO"])
+@pytest.mark.parametrize("exch", ["NSE", "BSE"])
 def test_edited_default_row_is_the_new_source(exch):
     with patch.object(ec, "_CACHE", _seed(time(15, 0))):
         assert dtu.close_time_for_exchange(exch, date(2026, 12, 21)) == (15, 0)
         assert dtu.close_time_for_exchange("CDS", date(2026, 12, 21)) == (17, 0)  # #142
+
+
+@pytest.mark.parametrize("exch", ["NFO", "BFO"])
+def test_fo_close_comes_from_derivatives_hours_not_the_cash_row(exch):
+    with patch.object(ec, "_CACHE", _seed(time(15, 0))):  # #140
+        assert dtu.close_time_for_exchange(exch, date(2026, 12, 21)) == (15, 45)
 
 
 def test_mcx_keeps_the_dst_rule_regardless_of_row():

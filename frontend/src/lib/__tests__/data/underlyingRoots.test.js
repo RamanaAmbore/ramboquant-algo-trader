@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { INDEX_ROOTS, MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES, BARE_UNDERLYINGS } from '$lib/data/underlyingRoots.js';
+import { INDEX_ROOTS, MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES, BARE_UNDERLYINGS, isStockFoRoot } from '$lib/data/underlyingRoots.js';
 import * as ru from '$lib/data/resolveUnderlying.js';
 import { INDEX_ROOTS as dsIdx, decomposeSymbol } from '$lib/data/decomposeSymbol.js';
 
@@ -21,5 +21,14 @@ describe('one shared root registry', () => {
   });
   it('decomposeSymbol classifies an index root as idx', () => {
     expect(decomposeSymbol('BANKNIFTY').kind).toBe('idx');
+  });
+});
+
+describe('isStockFoRoot (#140)', () => {
+  it('is true for stocks only', () => {
+    expect(isStockFoRoot('RELIANCE')).toBe(true);
+    for (const r of ['NIFTY', 'SENSEX', 'NIFTYNXT50', 'SENSEX50', 'GOLD', 'USDINR', '']) {
+      expect(isStockFoRoot(r)).toBe(false);
+    }
   });
 });

@@ -12,7 +12,7 @@ import {
 } from '../../data/marketSessions.js';
 import {
   setServerMarketStatus, isNseOpen, isMcxOpen, isBookSnapshotGraceWindow,
-  sessionBoundaryCrossedSince, _resetMarketStatusForTests,
+  sessionBoundaryCrossedSince, _resetMarketStatusForTests, segmentOpenForExchange,
 } from '../../marketHours.js';
 
 const status = (o = {}) => ({ nse_open: false, mcx_open: false, any_open: false, is_holiday: false, ...o });
@@ -54,10 +54,23 @@ describe('marketSessions', () => {
     vi.setSystemTime(TUE_1535 + 4 * 60 * 1000);                          // 15:39 IST, status 14 min old
     expect(isNseOpen()).toBe(true);
     vi.setSystemTime(TUE_1535 + 6 * 60 * 1000);                          // 15:41
-    expect(isNseOpen()).toBe(false);
+    expect(segmentOpenForExchange('NSE')).toBe(false);
     _resetSessionsForTests(); _resetMarketStatusForTests();
     vi.setSystemTime(TUE_1535 + 4 * 60 * 1000);
-    expect(isNseOpen()).toBe(false);                                     // default 15:30 close
+    expect(segmentOpenForExchange('NSE')).toBe(false);                   // default 15:30 cash close
+  });
+
+  it('F&O trades after cash: clock fallback and server flag (#140)', () => {
+    vi.setSystemTime(TUE_1535 + 5 * 60 * 1000);                          // 15:40, no status
+    expect(segmentOpenForExchange('NFO')).toBe(true);
+    expect(segmentOpenForExchange('NSE')).toBe(false);
+    expect(isNseOpen()).toBe(true);                                      // stock market still open
+    vi.setSystemTime(TUE_1535 + 11 * 60 * 1000);                         // 15:46
+    expect(segmentOpenForExchange('NFO')).toBe(false);
+    expect(isNseOpen()).toBe(false);
+    setServerMarketStatus(status({ nse_open: false, nfo_open: true }));
+    expect(segmentOpenForExchange('BFO')).toBe(true);
+    expect(segmentOpenForExchange('BSE')).toBe(false);
   });
 
   it('server MCX close (23:55) wins over the DST rule when present', () => {

@@ -716,7 +716,7 @@ async def basket_order_handler(
                     # _bk_now_ctx() call below (2026-10-20 fix) — closes
                     # the cold-cache gap for this call site specifically.
                     await _bk_prewarm(exch)
-                    if not _bk_seg_open(exch, _bk_now_ctx()):
+                    if not _bk_seg_open(exch, _bk_now_ctx(), sym):
                         logger.warning(
                             "[BASKET-LIVE] leg %d rejected: exchange %s closed "
                             "(not AMO). acct=%s sym=%s",

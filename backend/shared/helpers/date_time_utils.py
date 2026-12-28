@@ -369,7 +369,7 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
     if cached is not None:
         return cached
 
-    if seg_name == "equity":  # GAP-80: the schedule cache's default row; YAML below is the cold-cache fallback
+    if seg_name == "equity":  # F&O is answered by derivatives_hours; GAP-80: the schedule cache's default row; YAML below is the cold-cache fallback
         from backend.api.helpers.exchange_default_close import default_close_time
         _dc = default_close_time(exch_upper)
         if _dc is not None:
@@ -571,7 +571,8 @@ def is_any_segment_open(now) -> bool:
     from backend.shared.helpers.utils import config as _cfg
 
     segments = _cfg.get("market_segments", {}) or {}
-    for seg_cfg in filter(None, [*segments.values(), _cfg.get("currency_hours", None)]):
+    for seg_cfg in filter(None, [*segments.values(), _cfg.get("currency_hours", None),
+                                 _cfg.get("derivatives_hours", None)]):
         try:
             if _segment_is_open(seg_cfg, now):
                 return True

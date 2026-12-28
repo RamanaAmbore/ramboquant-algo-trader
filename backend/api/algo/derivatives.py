@@ -737,9 +737,9 @@ def _close_time_for_row(row: dict, expiry: date) -> tuple[int, int]:
     close every winter. Falls back to NSE/NFO (15:30) when the exchange
     is absent, unrecognised, or the SSOT resolver itself fails.
     """
-    from backend.shared.helpers.date_time_utils import close_time_for_exchange
+    from backend.api.helpers.fo_contract import contract_close_hm
     exch = (row.get("exchange") or "").upper()
-    close_time = close_time_for_exchange(exch, expiry)
+    close_time = contract_close_hm(exch, expiry, str(row.get("tradingsymbol") or ""))  # #140
     return close_time if close_time is not None else (15, 30)
 
 

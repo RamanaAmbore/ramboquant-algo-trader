@@ -80,7 +80,7 @@ def _is_complete_historical(bars: list[IntradayBar], exchange: str) -> bool:
     if segment_for_exchange(exch) == "commodity":  # NCO follows MCX
         # IST 23:00 = UTC 17:30
         cutoff_hour_utc, cutoff_min_utc = 17, 30
-    elif segment_for_exchange(exch) == "equity" and hours_group_for_exchange(exch) == "equity":
+    elif segment_for_exchange(exch) == "equity" and hours_group_for_exchange(exch) != "currency":
         # IST 15:00 = UTC 09:30
         cutoff_hour_utc, cutoff_min_utc = 9, 30
     elif hours_group_for_exchange(exch) == "currency":

@@ -12,7 +12,9 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
   08:00 of that exchange's next open day, price only, except that a held book whose close write was missed is
   rewritten whole (quantity, P&L) before 08:00; never overwrite a stored price with a failed or zero fetch.
   Held symbols' previous close stays `daily_book.ltp`. Watchlist, batch-quote and mover rows go through
-  `helpers/price_for.py`.
+  `helpers/price_for.py`. F&O (NFO/BFO) is its own family, closing with `derivatives_hours`; the late held-book
+  write never runs while any family, F&O included, is open.
+- Equity F&O closes later than cash (#140, [market-status.md](../features/market-status.md) "Equity F&O hours"): a contract's close comes from `fo_contract.contract_close_hm()`, never from the exchange close alone; the expiry close cycle anchors on the cash close.
 
 **Holiday calendar** — four-tier read: in-process LRU → module-level TTL → PostgreSQL 
 `market_holidays` (daily 05:30 IST refresh, retry 30min until 08:00 IST) → NSE API (cold-boot). 

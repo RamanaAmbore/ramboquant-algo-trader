@@ -23,7 +23,8 @@ from backend.api.persistence import price_snapshot_store as store
 
 IST = ZoneInfo("Asia/Kolkata")
 THU, FRI, SAT, SUN, MON, TUE = (date(2026, 12, d) for d in (17, 18, 19, 20, 21, 22))
-_HOURS = {"NSE": (time(9, 15), time(15, 30)), "CDS": (time(9, 0), time(17, 0)),
+_HOURS = {"NSE": (time(9, 15), time(15, 30)), "NFO": (time(9, 15), time(15, 45)),
+          "CDS": (time(9, 0), time(17, 0)),
           "MCX": (time(9, 0), time(23, 30))}
 
 
@@ -52,7 +53,8 @@ class World:
         return {k: {"last_price": self.quotes.get(k, 0)} for k in keys}
 
     async def market_day(self, d, market):
-        if d.weekday() >= 5 or (market, d) in self.holidays and market != "MCX":
+        calendar = "NSE" if market == "NFO" else market      # F&O follows the NSE calendar
+        if d.weekday() >= 5 or (calendar, d) in self.holidays and market != "MCX":
             return CLOSED
         return OPEN
 

@@ -51,6 +51,7 @@ def _close_of(market: str):
 
 _NEXT_RESET = next_day(CYCLE.at(lambda: _mt.SESSION_RESET))
 nse_close = CYCLE.stage("1530-nse-close", at=_close_of("NSE"), until=_NEXT_RESET)
+nfo_close = CYCLE.stage("1545-nfo-close", at=_close_of("NFO"), until=_NEXT_RESET)
 cds_close = CYCLE.stage("1700-cds-close", at=_close_of("CDS"), until=_NEXT_RESET)
 mcx_close = CYCLE.stage("2330-mcx-close", at=_close_of("MCX"), until=_NEXT_RESET)
 

@@ -177,20 +177,21 @@ async def test_the_set_holds_held_watched_and_roots(world, monkeypatch):
                         lambda s: {"underlying": "NIFTY"} if s.startswith("NIFTY2") else None)
     await world.watch(("NSE", "WATCHED"))
     await world.book("NIFTY26DECFUT", exchange="NFO", ltp=1)
-    assert await pc.session_symbols("NSE", FRI) == {
-        ("NSE", "WATCHED"), ("NFO", "NIFTY26DECFUT"), ("NSE", "NIFTY 50")}
+    assert await pc.session_symbols("NSE", FRI) == {("NSE", "WATCHED"), ("NSE", "NIFTY 50")}
+    assert await pc.session_symbols("NFO", FRI) == {("NFO", "NIFTY26DECFUT")}
 
 
 async def test_price_tasks_are_declared_on_their_stages():
     import backend.api.algo.market_cycle_close  # noqa: F401
     CYCLE.finalize()
-    for m, stage in (("nse", "1530-nse-close"), ("cds", "1700-cds-close"),
+    for m, stage in (("nse", "1530-nse-close"), ("nfo", "1545-nfo-close"), ("cds", "1700-cds-close"),
                      ("mcx", "2330-mcx-close")):
         for kind in ("close", "settle"):
             task = CYCLE.tasks[f"price_{kind}_{m}"]
             assert (task.stage, task.catchup.name) == (stage, "always")
     assert CYCLE.tasks["price_fill"].until(FRI) == at(SAT, 8)
-    assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1700-cds-close",
+    assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1545-nfo-close",
+                                  "1700-cds-close",
                                   "2330-mcx-close"]
 
 

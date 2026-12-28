@@ -51,9 +51,12 @@ async def _replay_redundant(exchange: str, event_type: str) -> bool:
     if not market_lifecycle.is_replay_close(exchange):
         return False
     from backend.api.algo.expiry_freeze import session_date_of
-    from backend.api.algo.snapshot_replay_guard import gate_of_exchange, settled_gates
+    from backend.api.algo.snapshot_replay_guard import fo_final_pending, gate_of_exchange, settled_gates
     from backend.shared.helpers.date_time_utils import timestamp_indian
-    if gate_of_exchange(exchange) not in await settled_gates(session_date_of(timestamp_indian())):
+    session = session_date_of(timestamp_indian())
+    if gate_of_exchange(exchange) not in await settled_gates(session):
+        return False
+    if exchange.lower() == "nfo" and await fo_final_pending(session):
         return False
     logger.info(f"market_lifecycle[{exchange}:{event_type}] replay skipped: settled EOD row exists")
     return True
@@ -237,7 +240,7 @@ def register_default_handlers() -> None:
     # Per-exchange close + settled-close snapshots. The same handler
     # serves both events; snapshot_daily_book's UPSERT path makes the
     # second call overwrite the first.
-    for exch in ("nse", "mcx", "cds"):
+    for exch in ("nse", "nfo", "mcx", "cds"):
         market_lifecycle.register(f"{exch}:close",          _snapshot_close)
         market_lifecycle.register(f"{exch}:close_settled",  _snapshot_close)
     from backend.api.algo.snapshot_health import check_close_snapshot  # GAP-20
@@ -259,7 +262,7 @@ def register_default_handlers() -> None:
     _REGISTERED = True
     logger.info(
         "market_lifecycle: default handlers registered "
-        "(nse/mcx/cds close + close_settled → daily_book; "
+        "(nse/nfo/mcx/cds close + close_settled → daily_book; "
         "nse:close → NAV + movers)"
     )
 
