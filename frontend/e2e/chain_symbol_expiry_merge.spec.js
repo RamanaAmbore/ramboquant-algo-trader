@@ -161,12 +161,14 @@ test.describe('Symbol+Expiry merge reverted — OptionChainTab.svelte structure'
     expect(chainSrc).not.toMatch(/T15:30:00\+05:30/);
     expect(chainSrc).toMatch(/import \{ KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES \} from '\$lib\/data\/resolveUnderlying\.js';/);
     expect(chainSrc).toMatch(/import \{ resolveExpiryCloseDateTime \} from '\$lib\/data\/mcxCloseTime\.js';/);
+    expect(chainSrc).toMatch(/import \{ isStockFoRoot \} from '\$lib\/data\/underlyingRoots\.js';/);
     const fnIdx = chainSrc.indexOf('function _daysToExpiry(');
     expect(fnIdx, '_daysToExpiry function not found').toBeGreaterThan(-1);
     const fnBody = chainSrc.slice(fnIdx, chainSrc.indexOf('\n  }', fnIdx));
     expect(fnBody).toMatch(/MCX_COMMODITIES\.has\(/);
     // Agri branch added 2026-11-28 (6bd728b84): third arg carries isAgri.
-    expect(fnBody).toMatch(/resolveExpiryCloseDateTime\(iso, isMcx, isAgri\)/);
+    // Stock F&O fourth arg (#140): NFO/BFO stock roots close 15:45, not 15:30.
+    expect(fnBody).toMatch(/resolveExpiryCloseDateTime\(iso, isMcx, isAgri, !isMcx && isStockFoRoot\(root\)\)/);
   });
 
   test('.oct-toolbar still scopes --ctl-h and the same 0.4rem left-padding convention (pre-existing invariants preserved)', () => {
