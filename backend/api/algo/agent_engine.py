@@ -148,13 +148,6 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
 
 
 
-
-
-
-
-
-
-
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
     """Clear per-key latches for rows that were OBSERVED to have
     recovered past the hysteresis re-arm band this tick (fix #9). A key
@@ -419,14 +412,9 @@ def _symbol_exchange_open(exchange: str, ctx: dict) -> bool:
         return False
     if not isinstance(ctx, dict):
         return False
-    if ctx.get("schedule_known") is False:
-        logger.critical(
-            f"[EXCHANGE-GATE-NO-SCHEDULE] exchange_schedule not loaded, so a closed "
-            f"override for {exchange!r} cannot be ruled out; blocking")
-        return False
-    overrides = ctx.get("market_override_open") or {}
-    if exchange.upper() in overrides:  # #142: rule override for this exchange
-        return overrides[exchange.upper()]
+    from backend.api.helpers.market_status_resolver import gate_verdict
+    if (verdict := gate_verdict(exchange, ctx)) is not None:  # #142
+        return verdict
     key = "nse_open" if seg_name == "equity" else "mcx_open"
     # CDS/BCD trade 09:00-17:00 (hours_group "currency"), not equity hours.
     # A ctx without `cds_open` (hand-built / pre-2026-12-16) falls back to
@@ -1389,20 +1377,6 @@ async def migrate_order_action_type_rename() -> None:
 
 
 
-def _market_gate_keys(now, segments: dict, cds_cfg: "dict | None") -> dict:
-    """Keys present only when they change an answer (#142)."""
-    from backend.api.helpers import market_status_resolver as msr
-    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
-    out: dict = {}
-    cfgs = {**(segments or {}), **({"currency": cds_cfg} if cds_cfg else {})}
-    overrides = msr.open_overrides(now, cfgs, fetch_holidays, fetch_special_sessions)
-    if overrides:
-        out["market_override_open"] = overrides
-    if msr.schedule_unknown():
-        out["schedule_known"] = False
-    return out
-
-
 def _build_context(now, sim_overrides: dict | None = None) -> dict:
     """
     Build the base context dict consumed by the schedule/market-open check
@@ -1454,7 +1428,8 @@ def _build_context(now, sim_overrides: dict | None = None) -> dict:
     if sim_overrides:
         ctx.update(sim_overrides)
     else:  # #142: per-exchange overrides and schedule state for the order gate
-        ctx.update(_market_gate_keys(now, segments, cds_cfg))
+        from backend.api.helpers.market_status_resolver import gate_keys
+        ctx.update(gate_keys(now, segments, cds_cfg))
 
     return ctx
 

@@ -185,3 +185,26 @@ def open_overrides(now: datetime, segments: dict, fetch_holidays, fetch_special)
         if hit is not None:
             out[code.upper()] = hit.open_at(now.time())
     return out
+
+
+def gate_keys(now: datetime, segments: dict, cds_cfg: "dict | None") -> dict:
+    """Order-gate context keys, present only when they change an answer."""
+    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
+    cfgs = {**(segments or {}), **({"currency": cds_cfg} if cds_cfg else {})}
+    out: dict = {}
+    overrides = open_overrides(now, cfgs, fetch_holidays, fetch_special_sessions)
+    if overrides:
+        out["market_override_open"] = overrides
+    if schedule_unknown():
+        out["schedule_known"] = False
+    return out
+
+
+def gate_verdict(exchange: str, ctx: dict) -> "bool | None":
+    """The order gate's answer where the segment flags must not decide, else None."""
+    if ctx.get("schedule_known") is False:
+        logger.critical(
+            "[EXCHANGE-GATE-NO-SCHEDULE] exchange_schedule not loaded, so a closed "
+            "override for %r cannot be ruled out; blocking", exchange)
+        return False
+    return (ctx.get("market_override_open") or {}).get(exchange.upper())

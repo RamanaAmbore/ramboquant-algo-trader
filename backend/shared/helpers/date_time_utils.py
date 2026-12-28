@@ -535,11 +535,9 @@ def _segment_is_open(seg_cfg: dict, now, exchange: "str | None" = None) -> bool:
     except Exception:
         special = []
     from backend.api.helpers import market_status_resolver as msr
-    hit = msr.rule_override(  # #142: schedule date row first
-        now.date(), exchange or msr.representative_exchange(seg_cfg), seg_cfg or {},
-        holidays=holidays, special=special)
-    if hit is not None:
-        return hit.open_at(now.time())
+    hit = msr.rule_override(now.date(), exchange or msr.representative_exchange(seg_cfg),
+                            seg_cfg or {}, holidays=holidays, special=special)  # #142
+    if hit is not None: return hit.open_at(now.time())  # noqa: E701
     return is_market_open(
         now, holidays, seg_start, seg_end, exchange=exch,
         sessions=sessions, evening_open_on_holidays=evening,

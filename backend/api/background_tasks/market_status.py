@@ -136,13 +136,8 @@ def _fetch_special_sessions_safe(exchange: str) -> list:
 # `is_any_segment_open_cached`) below does a pure wall-clock compare
 # against this cache and performs ZERO holiday/special-session/DB work.
 _MARKET_STATUS_CACHE: dict[str, dict] = {}
-
-
 _MARKET_STATUS_CACHE_DATE: "date | None" = None
-
-
 _market_status_resolve_lock = asyncio.Lock()
-
 
 async def _msc_marker_date() -> "date | None":
     """DB-backed 'was today's market-status cache already resolved by
@@ -296,13 +291,6 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
         return resolved
 
 
-def _schedule_verdict(key: str, now: datetime) -> "bool | None":
-    """Date-row verdict for a gate name or an exchange code."""
-    members = next((s["exchanges"] for s in _get_segments()
-                    if str(s.get("name") or "").upper() == key), None)
-    return override_verdict(members or [key], now)
-
-
 def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = None) -> bool:
     """Cheap, synchronous "is this segment open right now?" check backed
     by the once-per-day cache resolved by `_resolve_market_status_today()`
@@ -330,7 +318,8 @@ def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = No
     """
     now = now or timestamp_indian()
     key = str(segment_or_exchange or "").upper().strip()
-    verdict = _schedule_verdict(key, now)  # #142: schedule date rows
+    members = next((s["exchanges"] for s in _get_segments() if str(s.get("name")).upper() == key), None)
+    verdict = override_verdict(members or [key], now)  # #142: schedule date rows
     if verdict is not None:
         return verdict
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():
