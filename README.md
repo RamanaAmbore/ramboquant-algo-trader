@@ -6,6 +6,38 @@ A production web application for **RamboQuant Analytics LLP** at [ramboq.com](ht
 > - **[USER_GUIDE.md](docs/guides/USER_GUIDE.md)** — concepts in plain English. What an agent is, what simulation does, how the chase engine works, what Greeks mean. Start here if you've never used a rules-based trading platform.
 > - **[ADMIN_GUIDE.md](docs/guides/ADMIN_GUIDE.md)** — operations reference. Exact button labels, JSON shapes, API endpoints, config keys. Reach for this when you need step-by-step instructions on a specific task.
 
+## Screenshots
+
+The RamboQuant terminal in demo mode (account numbers masked).
+
+### Market Pulse
+
+<img src="docs/images/screenshots/pulse.png" alt="Market Pulse">
+
+### Dashboard
+
+<img src="docs/images/screenshots/dashboard.png" alt="Dashboard">
+
+### Derivatives and payoff
+
+<img src="docs/images/screenshots/derivatives.png" alt="Derivatives and payoff">
+
+### Option chain
+
+<img src="docs/images/screenshots/option-chain.png" alt="Option chain">
+
+### Charts
+
+<img src="docs/images/screenshots/charts.png" alt="Charts">
+
+### Agents
+
+<img src="docs/images/screenshots/agents.png" alt="Agents">
+
+### Market Pulse on a phone
+
+<img src="docs/images/screenshots/pulse-mobile.png" alt="Market Pulse on a phone" width="320">
+
 ## 🏁 Headline feature — Simulator-backed Agent framework
 
 RamboQuant ships a production risk / alerting / auto-action engine (**Agents**) paired with a **Market Simulator** that exercises the same engine against fabricated prices. The two together form the core of the admin platform:
