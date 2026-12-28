@@ -23,10 +23,10 @@ from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as in_cal
 from backend.api.algo import market_cycle_stages as stages
 from backend.api.algo.market_cycle_store import DbStore, reset_values
-from backend.api.algo.market_cycle_types import EVERY_DAY, FILL, UNKNOWN_HOURS, Cycle, Hours, zone_of
+from backend.api.algo.market_cycle_types import EVERY_DAY, ALWAYS, UNKNOWN_HOURS, Cycle, Hours, zone_of
 from backend.api.models_market_cycle import MarketCycleRun, upgrade_run_table
 from backend.api.models_sys import ExchangeSchedule
-from backend.tests.market_cycle_helpers import Capture, MemoryStore, at, drain, end_of_day, in_cycle, kind, when
+from backend.tests.market_cycle_helpers import Capture, MemoryStore, at, drain, end_of_day, in_cycle, catchup, when
 
 NY = ZoneInfo("America/New_York")
 IN_DAY, US_DAY = date(2026, 12, 28), date(2026, 12, 27)
@@ -65,7 +65,7 @@ def _cycle(code, tz, calendar, rules, runs, *, fail=False):
         if fail:
             raise RuntimeError("boom")
 
-    s.task("a", days=next(iter(rules)), kind=kind())(body)
+    s.task("a", days=next(iter(rules)), catchup=catchup())(body)
     c.finalize()
     return c
 
@@ -265,8 +265,8 @@ def _hours_cycle(calendar):
     async def body(ctx):
         pass
 
-    s.task("a", days=EVERY_DAY, kind=kind(FILL, attempts=3))(body)
-    s.task("b", days=EVERY_DAY, kind=kind(), at=c.at(lambda: dtime(5, 0)),
+    s.task("a", days=EVERY_DAY, catchup=catchup(ALWAYS, attempts=3))(body)
+    s.task("b", days=EVERY_DAY, catchup=catchup(), at=c.at(lambda: dtime(5, 0)),
            until=c.end_of_day(0))(body)
     return c
 
@@ -345,7 +345,7 @@ async def test_one_cycles_marker_never_settles_the_others_task(marked):
             settings[c.marker("calendar_refresh")] = ctx.cycle_date.isoformat()
 
         c.stage("b1", at=c.at(lambda: dtime(4, 0)), until=c.end_of_day(0)).task(
-            "calendar_refresh", days=EVERY_DAY, kind=kind(), done=done)(body)
+            "calendar_refresh", days=EVERY_DAY, catchup=catchup(), done=done)(body)
         engines[code] = mc.Engine(c, MemoryStore(), spacing_s=0)
     cycle = engines[marked].cycle
     settings[cycle.marker("calendar_refresh")] = cycle.cycle_date(NOW).isoformat()

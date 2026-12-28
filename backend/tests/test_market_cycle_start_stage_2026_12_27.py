@@ -30,8 +30,8 @@ def test_declared_once_in_the_start_stage():
     assert cyc.late_cap(c, a["content_market"], Row(DAY, "content_market", "0530-all-start")) == datetime.combine(
         date(2026, 12, 29), dtime.min, tzinfo=when(0).tzinfo)                  # correction 3
     msr = a["market_status_report"]
-    assert msr.kind.on_interrupt == "fail" and msr.kind.max_attempts == 3
-    assert not msr.kind.late and not a["calendar_refresh"].prod_only
+    assert msr.catchup.on_interrupt == "fail" and msr.catchup.max_attempts == 3
+    assert not msr.catchup.late and not a["calendar_refresh"].prod_only
 
 
 @pytest.mark.asyncio

@@ -12,7 +12,7 @@ from datetime import date, datetime, timedelta
 
 from backend.api.algo.market_cycle_stages import CYCLE, start
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, FILL, SEND, SYNC, Ctx, FinalFailure, NotApplicableNow, offset)
+    EVERY_DAY, ALWAYS, NEVER_REPEAT, LATE_ONCE, Ctx, FinalFailure, NotApplicableNow, offset)
 from backend.shared.helpers import market_times as _mt
 
 _QUOTA = "Gemini quota blocked today"
@@ -84,14 +84,14 @@ async def _status_report_done(d: date) -> bool:
     return got is not None and got >= d
 
 
-def _catchup(ctx: Ctx) -> bool:
+def _startup_catchup(ctx: Ctx) -> bool:
     """A restart outside 05:30-08:00 IST: the legacy startup catch-up."""
     return (ctx.boot or ctx.resumed) and not _mc()._startup_spawn_window_open(ctx.now)
 
 
 def _quota_blocked(ctx: Ctx) -> bool:
     """Today's quota block; only the startup catch-up ignores it."""
-    return _mc()._daily_content_quota_blocked_today() and not _catchup(ctx)
+    return _mc()._daily_content_quota_blocked_today() and not _startup_catchup(ctx)
 
 
 # past the content windows: the give-up of a normal day has run by then
@@ -142,18 +142,18 @@ async def _digest_gate(ctx: Ctx) -> bool:
     return _mc()._daily_content_quota_blocked_today() or ctx.now >= CYCLE.at(lambda: _mt.SESSION_RESET)(ctx.cycle_date)
 
 
-@start.task("calendar_refresh", days=EVERY_DAY, kind=FILL, done=_calendar_done, until=_LAST_PASS)
+@start.task("calendar_refresh", days=EVERY_DAY, catchup=ALWAYS, done=_calendar_done, until=_LAST_PASS)
 async def calendar_refresh(ctx: Ctx) -> None:
     """One round of the legacy 05:30 wake-up body (`holiday_calendar`)."""
     from backend.api.background_tasks.holiday_calendar import calendar_refresh_pass
     await calendar_refresh_pass(ctx.cycle_date)
 
 
-@start.task("content_market", days=EVERY_DAY, kind=FILL, done=_market_done, prod_only=True,
+@start.task("content_market", days=EVERY_DAY, catchup=ALWAYS, done=_market_done, prod_only=True,
             gate=_claude_gate_open, until=_LAST_PASS, covered=_content_covered)
 async def content_market(ctx: Ctx):
     mc = _mc()
-    if _catchup(ctx):
+    if _startup_catchup(ctx):
         # not `_dc_market_step`: past 08:00 it counts a digest row as done, no AI retry
         blocked = (not await mc._perform_market_refresh_once()
                    and await mc._daily_content_note_quota_failure())
@@ -164,7 +164,7 @@ async def content_market(ctx: Ctx):
 
 
 # No done probe: `_dc_news_step` checks freshness itself, and the purge runs either way.
-@start.task("content_news", days=EVERY_DAY, kind=FILL, prod_only=True, until=_LAST_PASS,
+@start.task("content_news", days=EVERY_DAY, catchup=ALWAYS, prod_only=True, until=_LAST_PASS,
             covered=_content_covered)
 async def content_news(ctx: Ctx) -> None:
     mc = _mc()
@@ -174,7 +174,7 @@ async def content_news(ctx: Ctx) -> None:
         raise RuntimeError("news accumulate did not succeed")
 
 
-@start.task("content_outlook", days=EVERY_DAY, kind=FILL,
+@start.task("content_outlook", days=EVERY_DAY, catchup=ALWAYS,
             needs=["content_market", "content_news"], done=_outlook_done, prod_only=True,
             until=_LAST_PASS, covered=_content_covered)
 async def content_outlook(ctx: Ctx):
@@ -189,7 +189,7 @@ async def content_outlook(ctx: Ctx):
         return NotApplicableNow(_QUOTA)
 
 
-@start.task("content_digest", days=EVERY_DAY, kind=FILL, done=_digest_done, prod_only=True,
+@start.task("content_digest", days=EVERY_DAY, catchup=ALWAYS, done=_digest_done, prod_only=True,
             after=["content_market", "content_news", "content_outlook"],
             gate=_digest_gate, until=CYCLE.end_of_day(0),
             covered=_digest_covered)
@@ -203,7 +203,7 @@ async def content_digest(ctx: Ctx) -> None:
                         await _outlook_done(ctx.cycle_date), digest_only)
 
 
-@start.task("market_status_report", days=EVERY_DAY, kind=SEND, done=_status_report_done,
+@start.task("market_status_report", days=EVERY_DAY, catchup=NEVER_REPEAT, done=_status_report_done,
             at=CYCLE.at(lambda: _mt.market_status_report_start()),
             until=offset(CYCLE.open_of("NSE", "MCX", regular=True), lambda: -1 / 60))  # never AT the open
 async def market_status_report(ctx: Ctx) -> None:

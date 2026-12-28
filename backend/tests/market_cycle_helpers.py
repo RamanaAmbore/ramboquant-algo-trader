@@ -12,7 +12,7 @@ from backend.api.algo import market_cycle_calendar
 from backend.api.algo.market_cycle_store import CLAIMABLE, Row
 from backend.api.algo import market_cycle_types as types
 from backend.api.algo.market_cycle_stages import DAY_STARTS_AT, EXCHANGES_OF
-from backend.api.algo.market_cycle_types import EVERY_DAY, STRICT, Cycle
+from backend.api.algo.market_cycle_types import EVERY_DAY, IN_WINDOW, Cycle
 
 IST = ZoneInfo("Asia/Kolkata")
 DAY = date(2026, 12, 28)          # a Monday
@@ -72,13 +72,13 @@ class MemoryStore:
         return True
 
 
-def kind(base=STRICT, attempts=1, **changes):
-    """A declared kind with test numbers: by default one attempt, in its window only."""
+def catchup(base=IN_WINDOW, attempts=1, **changes):
+    """A declared catchup with test numbers: by default one attempt, in its window only."""
     return dataclasses.replace(base, max_attempts=attempts, **changes)
 
 
 def declare_task(c, key, *, stage="b1", days=EVERY_DAY, of=None, **kw):
-    return c.stages[stage].task(key, days=days, kind=of or kind(), **kw)
+    return c.stages[stage].task(key, days=days, catchup=of or catchup(), **kw)
 
 
 def in_cycle(name="t", **changes):

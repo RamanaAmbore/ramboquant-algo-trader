@@ -85,8 +85,8 @@ def late_cap(cycle: Cycle, task: Task, row: Any) -> datetime:
 
 
 def _may_start_late(cycle: Cycle, task: Task, row: Any, now: datetime) -> bool:
-    """A late kind only: a first start, or an attempt granted back by a restart."""
-    return (task.kind.late and (row.resume_at is not None or row.attempts == 0)
+    """A late `catchup` only: a first start, or an attempt granted back by a restart."""
+    return (task.catchup.late and (row.resume_at is not None or row.attempts == 0)
             and now < late_cap(cycle, task, row))
 
 
@@ -115,7 +115,7 @@ def _past_window(cycle: Cycle, task: Task, row: Any, now: datetime) -> Verdict:
         return Verdict("keep")
     if row.cycle_date < now.date() and row.last_started_at is None:
         return _to("not_applicable", detail="an earlier date, window closed, never started")
-    if task.kind.late and now >= late_cap(cycle, task, row):
+    if task.catchup.late and now >= late_cap(cycle, task, row):
         # its body writes by calendar date: record it quietly, no alert
         return _to("not_applicable", detail="past the end of the cycle date")
     if row.wait_reason == "gate":
@@ -126,14 +126,14 @@ def _past_window(cycle: Cycle, task: Task, row: Any, now: datetime) -> Verdict:
 
 
 def boot_grant(cycle: Cycle, task: Task, row: Any, now: datetime) -> "dict | None":
-    """A `boot` kind: an unfinished row (failed included) gets one new attempt."""
-    if (not task.kind.boot or row.last_started_at is None
+    """A `boot` catchup: an unfinished row (failed included) gets one new attempt."""
+    if (not task.catchup.boot or row.last_started_at is None
             or now >= late_cap(cycle, task, row)
             or (row.interruptions or 0) >= MAX_INTERRUPTIONS
             or row.status not in ("waiting", "failed", "not_applicable")):
         return None
     return {"status": "waiting", "wait_reason": "retry", "resume_at": now, "next_attempt_at": now,
-            "attempts": min(row.attempts, task.kind.max_attempts - 1), "updated_at": now}
+            "attempts": min(row.attempts, task.catchup.max_attempts - 1), "updated_at": now}
 
 
 def _parents(task: Task, rows: dict, row: Any) -> Optional[Verdict]:
@@ -175,7 +175,7 @@ async def _runnable(task: Task, ctx: Ctx, row: Any) -> Verdict:
         return Verdict("keep") if held else _wait("retry")
     if task.gate is not None and not await asyncio.wait_for(task.gate(ctx), PROBE_TIMEOUT_S):
         return _wait("gate")
-    if row.attempts >= task.kind.max_attempts:
+    if row.attempts >= task.catchup.max_attempts:
         return _to("failed", detail=row.last_error or "attempts used")
     return Verdict(RUN)
 
@@ -221,12 +221,12 @@ async def evaluate(cycle: Cycle, task: Task, row: Any, rows: dict, ctx: Ctx) -> 
 def failure_values(cycle: Cycle, task: Task, row: Any, now, error: str, *,
                    retry_allowed: bool = True) -> dict:
     """`waiting(retry)` while attempts and the window allow it, else `failed`."""
-    nxt = now + timedelta(seconds=task.kind.interval_s)
+    nxt = now + timedelta(seconds=task.catchup.interval_s)
     try:
         end = window_of(cycle, task, row)
     except LookupError:
         end = None
-    again = (retry_allowed and row.attempts < task.kind.max_attempts
+    again = (retry_allowed and row.attempts < task.catchup.max_attempts
              and (end is None or nxt < end))
     return {"status": "waiting" if again else "failed",
             "wait_reason": "retry" if again else None, "last_error": error, "detail": None,
@@ -234,11 +234,11 @@ def failure_values(cycle: Cycle, task: Task, row: Any, now, error: str, *,
 
 
 def interrupted_values(cycle: Cycle, task: Task, row: Any, now, error: str) -> dict:
-    """Cut by a shutdown / restart. A retrying kind waits, due now, with the attempt
+    """Cut by a shutdown / restart. A retrying task waits, due now, with the attempt
     given back; after MAX_INTERRUPTIONS it fails."""
     count = (row.interruptions or 0) + 1
-    if task.kind.on_interrupt != "retry" or count >= MAX_INTERRUPTIONS:
-        if task.kind.on_interrupt == "retry":
+    if task.catchup.on_interrupt != "retry" or count >= MAX_INTERRUPTIONS:
+        if task.catchup.on_interrupt == "retry":
             error = f"{error} ({count} interruptions)"
         return {**failure_values(cycle, task, row, now, error, retry_allowed=False),
                 "interruptions": count}
@@ -271,13 +271,13 @@ async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> N
 
     result, error, final = None, None, False
     try:
-        result = await asyncio.wait_for(task.run(ctx), task.kind.timeout_s)
+        result = await asyncio.wait_for(task.run(ctx), task.catchup.timeout_s)
     except asyncio.CancelledError:
         values = interrupted_values(cycle, task, row, end_time(), "interrupted by shutdown")
         await _write_final(store, row, {**values, **timing()})
         raise
     except asyncio.TimeoutError:
-        error = f"timeout after {task.kind.timeout_s}s"
+        error = f"timeout after {task.catchup.timeout_s}s"
     except FinalFailure as e:
         error, final = str(e), True
     except Exception as e:
@@ -286,7 +286,7 @@ async def execute(cycle: Cycle, store: Any, task: Task, row: Any, ctx: Ctx) -> N
     if error is None and isinstance(result, NotApplicableNow):
         values = {"status": "not_applicable", "wait_reason": None, "detail": result.reason,
                   "attempts": row.attempts - 1, "last_finished_at": now, "updated_at": now,
-                  "next_attempt_at": now + timedelta(seconds=task.kind.interval_s)}
+                  "next_attempt_at": now + timedelta(seconds=task.catchup.interval_s)}
     elif error is None and (task.done is None or await probe_done(task, row) is True):
         values = {"status": "done", "wait_reason": None, "detail": None, "last_error": None,
                   "last_finished_at": now, "last_success_at": now, "updated_at": now,
@@ -377,7 +377,7 @@ class Engine:
                 values = {"status": "done", "wait_reason": None, "last_success_at": now,
                           "last_finished_at": now, "updated_at": now}
             else:
-                if task.kind.on_interrupt == "fail":
+                if task.catchup.on_interrupt == "fail":
                     error = f"interrupted, outcome unknown; {error}"
                 values = interrupted_values(self.cycle, task, row, now, error)
             if await self.store.update(row.cycle_date, row.task, values, expect_status="running"):
@@ -442,7 +442,7 @@ class Engine:
         if self._started_in_pass and self.spacing_s:
             await asyncio.sleep(self.spacing_s)
         attempts = await self.store.claim(
-            row.cycle_date, task.key, max_attempts=task.kind.max_attempts,
+            row.cycle_date, task.key, max_attempts=task.catchup.max_attempts,
             seen_attempts=row.attempts, trigger_at=times["trigger_at"], now=ctx.now)
         if attempts is None:
             return False
@@ -492,7 +492,7 @@ class Engine:
     def _alert(self, task: Task, row: Any, stuck: bool) -> None:
         detail = row.wait_reason if stuck else (row.last_error or row.detail or row.status)
         mlog.alert(row, detail=detail, blocks=self.cycle.dependants(row.task),
-                   max_attempts=task.kind.max_attempts)
+                   max_attempts=task.catchup.max_attempts)
 
     async def self_heal(self, now: "datetime | None" = None) -> list:
         """The start pass, once per process (a supervisor restart of the heartbeat is a
