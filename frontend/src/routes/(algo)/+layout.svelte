@@ -1257,7 +1257,6 @@
       const closedRow = all.find?.(s => s?.key === 'polling.book_closed_ms');
       const closedV   = Number(closedRow?.value ?? closedRow?.default_value);
       if (Number.isFinite(closedV) && closedV >= 60000) setBookPollerClosedMs(closedV);
-
       // Fill-watch backstop (`polling.slow_ms`): setting the value alone does not
       // re-time the running interval, so tear it down and arm it again.
       const slowRow = all.find?.(s => s?.key === 'polling.slow_ms');
