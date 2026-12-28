@@ -36,6 +36,19 @@ export function ymdIST(d) {
 }
 
 /**
+ * Whole IST calendar days from today to an expiry date: 0 on expiry day (and
+ * after it), 1 all of the day before, whatever the contract's close (issue 149).
+ * @param {string|null|undefined} expiryIso YYYY-MM-DD
+ * @param {number} [nowMs]
+ * @returns {number|null}
+ */
+export function calendarDaysToExpiry(expiryIso, nowMs = Date.now()) {
+  const exp = Date.parse(`${String(expiryIso || '').slice(0, 10)}T00:00:00Z`);
+  if (!Number.isFinite(exp)) return null;
+  return Math.max(0, Math.round((exp - Date.parse(`${ymdIST(nowMs)}T00:00:00Z`)) / 86_400_000));
+}
+
+/**
  * Shift a YYYY-MM-DD calendar date by whole days/months/years, in pure
  * calendar arithmetic (UTC-anchored, so neither the browser zone nor DST
  * can move the result by a day). Month overflow clamps like `Date`.

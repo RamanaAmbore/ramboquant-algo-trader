@@ -35,9 +35,8 @@
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { parseChainQuoteRow, resolveChainQuotesPollMs, isChainSpotRefreshResponseCurrent } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
-  import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
-  import { isStockFoRoot } from '$lib/data/underlyingRoots.js';
+  import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES } from '$lib/data/resolveUnderlying.js';
+  import { calendarDaysToExpiry } from '$lib/dateFormat.js';
   import { priceFmt } from '$lib/format';
   import { fmtStrike } from '$lib/data/strikeFmt.js';
   import { resolveLegRequestQty } from './lotQty.js';
@@ -352,43 +351,12 @@
     if (!instrumentsReady || !chainUnderlying) return [];
     return listExpiries(chainUnderlying.toUpperCase(), 'CE');
   });
-  // Days-to-expiry, rounded down. Drives the amber "rolls in N days"
-  // chip in the toolbar so the operator sees the imminent roll.
-  // Deliberately whole-number, NOT the fractional `dte.toFixed(2)`
-  // convention OptionsPayoff.svelte's DTE stat row uses — this chip
-  // shares a cramped `flex-wrap: nowrap; overflow-x: auto` toolbar row
-  // with the Expiry picker and the Spread% field on a 320-375px mobile
-  // viewport, where a 2-decimal value would make the row wider than it
-  // needs to be for no operator benefit (the chip's only job is "is a
-  // roll imminent", not a precise countdown). This is a deliberate,
-  // space-constrained divergence, not an oversight (2026-11-27 audit).
-  //
-  // Close time must match the contract's OWN exchange, not a flat NSE
-  // 15:30 for everyone. MCX commodities trade until ~23:30/23:55 IST
-  // (DST-aware, see mcxCloseTime.js) — hardcoding 15:30 for an MCX
-  // contract truncated its real trading day by up to ~8 hours, so
-  // checking between 15:30 and midnight IST on the day BEFORE real
-  // expiry floored this to "0 days / expires today" a full day early
-  // (confirmed live-reported bug, 2026-11-26).
-  //
-  // MCX AGRI roots (COTTON, MENTHAOIL, CPO — MCX_AGRI_COMMODITIES)
-  // trade a single 09:00–17:00 IST session with no evening extension —
-  // unlike the non-agri (bullion/energy/metals) roots in the same
-  // MCX_COMMODITIES set, they don't track a global dollar-denominated
-  // market, so MCX never extends their session into the evening the
-  // way it does for CRUDEOIL/GOLD/SILVER/etc. Applying the non-agri
-  // DST-aware 23:30/23:55 close to an agri root floored its real
-  // trading day by up to ~6.5 hours (2026-11-27 audit finding).
-  function _daysToExpiry(/** @type {string} */ iso) {
-    if (!iso) return null;
-    try {
-      const root  = (chainUnderlying || '').toUpperCase();
-      const isMcx  = MCX_COMMODITIES.has(root);
-      const isAgri = MCX_AGRI_COMMODITIES.has(root);
-      const expiryDt = resolveExpiryCloseDateTime(iso, isMcx, isAgri, !isMcx && isStockFoRoot(root));
-      return Math.max(0, Math.floor((expiryDt.getTime() - Date.now()) / 86_400_000));
-    } catch { return null; }
-  }
+  // Days to expiry: whole IST calendar days (calendarDaysToExpiry), so the
+  // chip reads "1d" all of the day before and "expires today" only on expiry
+  // day, for every exchange (issue 149). Deliberately whole-number, not the
+  // fractional DTE of the payoff stats: the toolbar row is narrow on mobile.
+  // Fractional, close-time figures live in mcxCloseTime.js.
+  const _daysToExpiry = (/** @type {string} */ iso) => calendarDaysToExpiry(iso);
   const _chainExpiryOptions = $derived(
     chainExpiries.map(e => ({ value: e, label: humanExpiry(e) }))
   );

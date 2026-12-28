@@ -44,11 +44,8 @@
  *     Symbol+Expiry visual merge this revert targets. This file is
  *     therefore not a literal byte-for-byte restore of the pre-
  *     `ee946c28` state; it restores the Symbol/Expiry split only.
- *   - `_daysToExpiry()`'s DST-aware MCX close-time fix (`8abacf3b`,
- *     `resolveExpiryCloseDateTime`/`MCX_COMMODITIES`) is UNTOUCHED by
- *     this revert — it is a real bugfix unrelated to layout, and is
- *     re-asserted below so a future edit can't silently drop it while
- *     touching this same area again.
+ *   - `_daysToExpiry()` counts IST calendar days (#149, superseding the
+ *     close-time resolution of `8abacf3b`); re-asserted below.
  *
  * Resulting Chain-tab row order (current, post-916389fb-supersession):
  * `[Account | Exchange | Symbol]` (`.oes-picker`, shared by every tab)
@@ -155,20 +152,13 @@ test.describe('Symbol+Expiry merge reverted — OptionChainTab.svelte structure'
     expect(rule).not.toMatch(/min-width:\s*5rem/);
   });
 
-  // 8abacf3b's DST-aware MCX close-time fix is unrelated to the layout
-  // merge and must survive this revert untouched.
-  test('_daysToExpiry() still resolves the real per-exchange close time (DST-aware), not a flat NSE 15:30', () => {
+  // #149: the chip counts IST calendar days, so no close time is involved.
+  test('_daysToExpiry() counts IST calendar days, not 24h blocks to a close time', () => {
     expect(chainSrc).not.toMatch(/T15:30:00\+05:30/);
-    expect(chainSrc).toMatch(/import \{ KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES, MCX_AGRI_COMMODITIES \} from '\$lib\/data\/resolveUnderlying\.js';/);
-    expect(chainSrc).toMatch(/import \{ resolveExpiryCloseDateTime \} from '\$lib\/data\/mcxCloseTime\.js';/);
-    expect(chainSrc).toMatch(/import \{ isStockFoRoot \} from '\$lib\/data\/underlyingRoots\.js';/);
-    const fnIdx = chainSrc.indexOf('function _daysToExpiry(');
-    expect(fnIdx, '_daysToExpiry function not found').toBeGreaterThan(-1);
-    const fnBody = chainSrc.slice(fnIdx, chainSrc.indexOf('\n  }', fnIdx));
-    expect(fnBody).toMatch(/MCX_COMMODITIES\.has\(/);
-    // Agri branch added 2026-11-28 (6bd728b84): third arg carries isAgri.
-    // Stock F&O fourth arg (#140): NFO/BFO stock roots close 15:45, not 15:30.
-    expect(fnBody).toMatch(/resolveExpiryCloseDateTime\(iso, isMcx, isAgri, !isMcx && isStockFoRoot\(root\)\)/);
+    expect(chainSrc).toMatch(/import \{ calendarDaysToExpiry \} from '\$lib\/dateFormat\.js';/);
+    expect(chainSrc).toMatch(/const _daysToExpiry = [^\n]*calendarDaysToExpiry\(iso\);/);
+    expect(chainSrc).not.toMatch(/resolveExpiryCloseDateTime/);
+    expect(chainSrc).not.toMatch(/86_400_000/);
   });
 
   test('.oct-toolbar still scopes --ctl-h and the same 0.4rem left-padding convention (pre-existing invariants preserved)', () => {
