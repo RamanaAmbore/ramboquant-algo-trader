@@ -34,7 +34,8 @@
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import ShortcutCheatsheet from '$lib/ShortcutCheatsheet.svelte';
   import { bootstrapRBAC } from '$lib/rbac';
-  import { startBookChangedBus } from '$lib/data/bookChanged';
+  import { startBookChangedBus, settingsChanged } from '$lib/data/bookChanged';
+  import { reloadAccounts } from '$lib/data/accounts';
   import { startBookPollers, setBookPollerLiveMs, setBookPollerClosedMs, getFillWatchIntervalMs, setFillWatchIntervalMs, positionsStore } from '$lib/data/marketDataStores.svelte.js';
   import { loadAccountOrder } from '$lib/data/accountSort.js';
   import { startMarketGatedQuoteStream, stopMarketGatedQuoteStream, lastLiveTickAt, stopQuoteStream } from '$lib/data/quoteStream';
@@ -1108,41 +1109,12 @@
     //    is not active for 5 mins, go into hibernation."
     // Fire-and-forget — failure keeps the in-code defaults (5 min idle,
     // 5 s book cadence).
-    (async () => {
-      try {
-        const rows = await fetchSettings();
-        const all = Array.isArray(rows) ? rows : (rows?.settings || []);
-        const idleRow = all.find?.(s => s?.key === 'polling.idle_timeout_min');
-        const idleV = Number(idleRow?.value ?? idleRow?.default_value);
-        if (Number.isFinite(idleV) && idleV >= 0) setHibernationIdleMinutes(idleV);
-        const liveRow = all.find?.(s => s?.key === 'polling.book_live_ms');
-        const liveV   = Number(liveRow?.value ?? liveRow?.default_value);
-        if (Number.isFinite(liveV) && liveV >= 1000) setBookPollerLiveMs(liveV);
-
-        const closedRow = all.find?.(s => s?.key === 'polling.book_closed_ms');
-        const closedV   = Number(closedRow?.value ?? closedRow?.default_value);
-        if (Number.isFinite(closedV) && closedV >= 60000) setBookPollerClosedMs(closedV);
-
-        // Fill-watch backstop cadence (`polling.slow_ms`, default 60000) —
-        // companion to the getFillWatchIntervalMs()/setFillWatchIntervalMs()
-        // pair shipped in marketDataStores.svelte.js (commit 7574df2d). The
-        // `visibleInterval(pollOrderFillWatch, ...)` call below already ran
-        // synchronously BEFORE this async fetch resolves (it reads the
-        // module's default at that instant), so setting the value alone
-        // would silently never take effect — re-arm the interval here with
-        // the freshly-read cadence, same as setBookPollerInterval's own
-        // teardown+recreate pattern (marketDataStores.svelte.js:802-810).
-        const slowRow = all.find?.(s => s?.key === 'polling.slow_ms');
-        const slowV   = Number(slowRow?.value ?? slowRow?.default_value);
-        if (Number.isFinite(slowV) && slowV >= 1000) {
-          setFillWatchIntervalMs(slowV);
-          if (!_layoutDestroyed) {
-            fillWatchTeardown?.();
-            fillWatchTeardown = visibleInterval(_fillWatchTick, getFillWatchIntervalMs());
-          }
-        }
-      } catch { /* anon/demo — keep defaults */ }
-    })();
+    applyServerSettings();
+    settingsUnsub = settingsChanged.subscribe((ev) => {
+      if (!ev) return;
+      if (ev.keys.some((k) => k.startsWith('polling.') || k.startsWith('pulse.'))) applyServerSettings();
+      if (ev.keys.includes('orders.default_account')) reloadAccounts().catch(() => {});
+    });
     // Cross-page book poller (positions / holdings / funds). Layout-resident
     // singleton — runs at `pulse.tick_interval_ms` cadence (default 5 s)
     // regardless of which page is routed. Pages stay consumers (their
@@ -1270,9 +1242,39 @@
     _fillWatchTick();
     fillWatchTeardown = visibleInterval(_fillWatchTick, getFillWatchIntervalMs());
   });
+  /** @type {(() => void) | undefined} */ let settingsUnsub;
+  /** Settings this layout binds at start; run on mount and after a server save. */
+  async function applyServerSettings() {
+    try {
+      const rows = await fetchSettings();
+      const all = Array.isArray(rows) ? rows : (rows?.settings || []);
+      const idleRow = all.find?.(s => s?.key === 'polling.idle_timeout_min');
+      const idleV = Number(idleRow?.value ?? idleRow?.default_value);
+      if (Number.isFinite(idleV) && idleV >= 0) setHibernationIdleMinutes(idleV);
+      const liveRow = all.find?.(s => s?.key === 'polling.book_live_ms');
+      const liveV   = Number(liveRow?.value ?? liveRow?.default_value);
+      if (Number.isFinite(liveV) && liveV >= 1000) setBookPollerLiveMs(liveV);
+      const closedRow = all.find?.(s => s?.key === 'polling.book_closed_ms');
+      const closedV   = Number(closedRow?.value ?? closedRow?.default_value);
+      if (Number.isFinite(closedV) && closedV >= 60000) setBookPollerClosedMs(closedV);
+
+      // Fill-watch backstop (`polling.slow_ms`): setting the value alone does not
+      // re-time the running interval, so tear it down and arm it again.
+      const slowRow = all.find?.(s => s?.key === 'polling.slow_ms');
+      const slowV   = Number(slowRow?.value ?? slowRow?.default_value);
+      if (Number.isFinite(slowV) && slowV >= 1000) {
+        setFillWatchIntervalMs(slowV);
+        if (!_layoutDestroyed) {
+          fillWatchTeardown?.();
+          fillWatchTeardown = visibleInterval(_fillWatchTick, getFillWatchIntervalMs());
+        }
+      }
+    } catch { /* anon/demo — keep defaults */ }
+  }
   let _layoutDestroyed = false;
   onDestroy(() => {
     _layoutDestroyed = true;
+    settingsUnsub?.();
     simTeardown?.(); paperTeardown?.(); replayTeardown?.();
     modeTeardown?.(); chaseTeardown?.(); persistTeardown?.(); fillWatchTeardown?.();
     window.removeEventListener('keydown', _onGlobalKeydown);

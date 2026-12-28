@@ -1,4 +1,5 @@
 <script>
+  import { settingsChanged } from '$lib/data/bookChanged';
   // Admin Settings — DB-backed tunables grouped by category. Pairs with
   // backend/api/routes/settings.py and backend/shared/helpers/settings.py.
   // Seed list is the authoritative catalog of editable knobs; this page
@@ -73,6 +74,15 @@
   // each get their own card.
   const CATEGORY_REMAP = /** @type {Record<string,string>} */ ({
     connections: 'misc', genai: 'misc', auth: 'misc',
+  });
+
+  // A save elsewhere refreshes the rows; unsaved edits live in `dirty` and stay.
+  let _seenChange = 0;
+  $effect(() => {
+    const ev = $settingsChanged;
+    if (!ev || ev.n === _seenChange) return;
+    _seenChange = ev.n;
+    fetchSettings().then((rows) => { settings = rows; }).catch(() => {});
   });
 
   async function load() {

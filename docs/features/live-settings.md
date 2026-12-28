@@ -134,7 +134,9 @@ parameters, order and auth switches).
 - The old expiry cycle-timing keys are ignored for an exchange whose timing comes from the
   close agent's own parameters.
 - Values in `backend_config.yaml` / `secrets.yaml` are not settings and still need a restart.
-- Open browser pages receive `settings_changed` but do not refetch yet (frontend work pending).
+- Open pages: polling cadences and the default account are re-applied on `settings_changed`,
+  the settings page refreshes its rows (unsaved edits stay), and Market Pulse re-reads its
+  tick on its own timer. Other page settings apply on the next page load.
 
 ## Tests
 
