@@ -10,6 +10,9 @@ from sqlalchemy import bindparam, text
 
 from backend.api.database import async_session
 from backend.shared.helpers.date_time_utils import timestamp_indian
+from backend.shared.helpers.ramboq_logger import get_logger
+
+logger = get_logger(__name__)
 
 KEEP_DAYS = 30
 
@@ -89,6 +92,17 @@ async def recent_symbols(days: int = 4) -> "set[tuple[str, str]]":
             "SELECT DISTINCT symbol, exchange FROM price_snapshot WHERE session_date >= :d"),
             {"d": cutoff})
         return _pairs(result.all())
+
+
+async def with_close_set(seen: set, cap: int) -> "list[tuple[str, str]]":
+    """`seen` plus the close set (winners/losers, roots), capped. Book and watchlist come
+    first: the cap never drops a held symbol for a close-set one."""
+    extra: set = set()
+    try:
+        extra = await recent_symbols() - seen
+    except Exception as e:
+        logger.warning(f"sparkline universe: stored close set unreadable: {e}")
+    return (sorted(seen) + sorted(extra))[:cap]
 
 
 async def purge(session) -> int:

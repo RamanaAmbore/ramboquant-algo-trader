@@ -30,7 +30,7 @@ from backend.api.auth_guard import jwt_guard, auth_or_demo_guard
 # _demo_watchlist_items (imported lazily there). The Markets watchlist
 # is no longer seeded for real users — see _ensure_default_watchlists.
 from backend.api.database import async_session
-from backend.api.helpers import price_for
+from backend.api.routes.watchlist_stored import _last_nse_session_iso, _movers_with_stored_prices, _stored_quotes  # noqa: E501,F401
 from backend.api.models import User, Watchlist, WatchlistItem, MoversSnapshot
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -230,10 +230,8 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
     if not snap:
         return {}
 
-    # the row's session date; else captured_at (UTC) as an IST date
-    row_date = getattr(snap, "date", None)
-    snap_date = (row_date.strftime("%Y-%m-%d") if row_date else
-                 snap.captured_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d"))
+    snap_date = (getattr(snap, "date", None)
+                 or snap.captured_at.astimezone(ZoneInfo("Asia/Kolkata"))).strftime("%Y-%m-%d")
     if snap_date != ist_today:
         return {}
 
@@ -263,17 +261,6 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
 
 
 
-
-
-async def _last_nse_session_iso(now: datetime) -> "str | None":
-    """Before the NSE open (and on its holidays) the NSE names are the last session's."""
-    from backend.api.algo.price_session import last_session
-    try:
-        found = await last_session("NSE", now)
-    except Exception as exc:  # noqa: BLE001
-        logger.warning(f"movers: last NSE session unknown: {exc}")
-        return None
-    return found.isoformat() if found else None
 
 
 async def _force_movers_snapshot(date_iso: Optional[str] = None) -> int:
@@ -536,9 +523,7 @@ async def _fetch_quotes(items: list[WatchlistItem]) -> list[WatchlistQuote]:
         out.append(_build_watchlist_quote_row(
             it, broker_key, quote_sym, quote_data, eod_map,
         ))
-    # #141: stored close / previous close per exchange
-    pairs = [price_for.pair_of(key_map[it.id][0]) for it in items]
-    return await price_for.overlay(out, pairs, ltp="ltp", close="close", remember=True)
+    return await _stored_quotes(out, [key_map[it.id][0] for it in items])
 
 
 
@@ -1334,8 +1319,7 @@ async def _get_movers_rows(is_demo: bool) -> "MoversResponse":
     # live MCX quotes.  Pass None otherwise to keep the hot path unchanged.
     _nse_snap: "dict[str, dict] | None" = None
     if not nse_is_open and mcx_is_open:
-        _nse_snap = await _nse_snapshot_as_live_dict(
-            await _last_nse_session_iso(ist_now) or ist_today)
+        _nse_snap = await _nse_snapshot_as_live_dict(await _last_nse_session_iso(ist_now) or ist_today)
 
     rows, live_snapshot = _movers_build_live_rows(
         key_to_meta, quote_data, nse_is_open, mcx_is_open, ist_today,
@@ -1355,21 +1339,6 @@ async def _get_movers_rows(is_demo: bool) -> "MoversResponse":
         threshold_pct=MOVER_THRESHOLD_PCT,
         session_date=ist_today,
     )
-
-
-async def _movers_with_stored_prices(resp: "MoversResponse") -> "MoversResponse":
-    """#141: winners/losers follow the same stored close / previous close as every Pulse
-    row. A name whose change now reads 0 keeps the side it had."""
-    from backend.api.algo.derivatives import underlying_ltp_key
-    pairs = [price_for.pair_of(f"{r.exchange}:{r.quote_symbol}" if r.quote_symbol
-                               and r.exchange != "NSE" else underlying_ltp_key(r.tradingsymbol))
-             for r in resp.movers]
-    rows = await price_for.overlay(list(resp.movers), pairs,
-                                   ltp="last_price", close="previous_close")
-    rows = [msgspec.structs.replace(new, direction="losers" if old.change_pct < 0 else "winners")
-            if new.change_pct == 0 and old.change_pct != 0 else new
-            for old, new in zip(resp.movers, rows)]
-    return msgspec.structs.replace(resp, movers=rows)
 
 
 # ---------------------------------------------------------------------------
@@ -1608,8 +1577,7 @@ class WatchlistController(Controller):
         losers kinds) can reuse this EXACT computation without an HTTP
         request object. This method is now a thin wrapper.
         """
-        return await _movers_with_stored_prices(
-            await _get_movers_rows(getattr(request.state, "is_demo", False)))
+        return await _movers_with_stored_prices(await _get_movers_rows(getattr(request.state, "is_demo", False)))
 
     # ── Items ─────────────────────────────────────────────────────────
 
