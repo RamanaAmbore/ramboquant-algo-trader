@@ -1,4 +1,4 @@
-"""Market cycle declaration: cycle > stage > task, the four task kinds and `finalize()`
+"""Market cycle declaration: cycle > stage > task, the four `catchup` values and `finalize()`
 (docs/features/market-cycle-framework.md). Nothing here runs anything. Every trigger and
 window is `f(cycle_date) -> aware datetime in the cycle's time zone`. A stage name is a
 fixed label, never parsed: the run time comes from the stage's `at` and the calendar.
@@ -80,10 +80,10 @@ def offset(resolver: Resolver, minutes_fn: Callable[[], float]) -> Resolver:
     return lambda d: resolver(d) + timedelta(minutes=minutes_fn())
 
 
-# -- kinds ---------------------------------------------------------------------
+# -- catchup --------------------------------------------------------------------
 @dataclass(frozen=True)
-class Kind:
-    """Every retry / boot / interrupt / late rule of a task comes from its kind."""
+class Catchup:
+    """How a task catches up: every retry / boot / interrupt / late rule comes from it."""
     name: str
     max_attempts: int
     interval_s: int            # from the END of the previous attempt
@@ -93,11 +93,11 @@ class Kind:
     on_interrupt: str = "retry"
 
 
-FILL = Kind("fill", 40, 1800, None, late=True, boot=True)         # run late, retry, again after restart
-SEND = Kind("send", 3, 300, 300, on_interrupt="fail")  # at most once, never late
-STRICT = Kind("strict", 3, 300, 300)                              # only in its window, else missed
-SYNC = Kind("sync", 1, 300, 300, late=True)                       # limited attempts, by the day's end
-KINDS = (FILL, SEND, STRICT, SYNC)
+ALWAYS = Catchup("always", 40, 1800, None, late=True, boot=True)         # run late, retry, again after restart
+NEVER_REPEAT = Catchup("never_repeat", 3, 300, 300, on_interrupt="fail")  # at most once, never late
+IN_WINDOW = Catchup("in_window", 3, 300, 300)                              # only in its window, else missed
+LATE_ONCE = Catchup("late_once", 1, 300, 300, late=True)                       # limited attempts, by the day's end
+CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE)
 
 
 # -- run contract --------------------------------------------------------------
@@ -128,7 +128,8 @@ class Task:
     stage: str
     run: Callable[[Ctx], Awaitable[Any]]
     days: str
-    kind: Kind
+    catchup: Catchup
+    uses: tuple                           # setting keys it reads; () only when none
     needs: tuple = ()                     # parents that must be done (or skipped)
     done: Optional[Callable[[date], Awaitable[bool]]] = None   # the evidence of the work
     # overrides, the only ones allowed
@@ -149,10 +150,10 @@ class Stage:
     until: Resolver
     cycle: "Cycle | None" = None
 
-    def task(self, key: str, *, days: str, kind: Kind, needs: tuple = (), after: tuple = (),
-             **overrides: Any):
+    def task(self, key: str, *, days: str, catchup: Catchup, uses: tuple, needs: tuple = (),
+             after: tuple = (), **overrides: Any):
         def deco(run):
-            self.cycle.register(Task(key, self.key, run, days, kind, tuple(needs),
+            self.cycle.register(Task(key, self.key, run, days, catchup, uses, tuple(needs),
                                      after=tuple(after), **overrides))
             return run
         return deco
@@ -218,8 +219,10 @@ class Cycle:
             raise ValueError(f"task {task.key!r} already registered")
         if task.days not in self.day_rules:
             raise ValueError(f"task {task.key!r}: days is one of {', '.join(self.day_rules)}")
-        if not isinstance(task.kind, Kind):
-            raise ValueError(f"task {task.key!r}: kind is a Kind")
+        if not isinstance(task.catchup, Catchup):
+            raise ValueError(f"task {task.key!r}: catchup is a Catchup")
+        if not (isinstance(task.uses, tuple) and all(isinstance(k, str) for k in task.uses)):
+            raise ValueError(f"task {task.key!r}: uses is a tuple of setting keys")
         self.tasks[task.key] = task
         return task
 
@@ -266,7 +269,7 @@ class Cycle:
         for t in self.tasks.values():
             if t.stage not in self.stages:
                 raise ValueError(f"task {t.key}: unknown stage {t.stage}")
-            if t.kind.max_attempts < 1 or (t.kind.timeout_s is not None and t.kind.timeout_s <= 0):
+            if t.catchup.max_attempts < 1 or (t.catchup.timeout_s is not None and t.catchup.timeout_s <= 0):
                 raise ValueError(f"task {t.key}: bad attempts/timeout")
             self._check_window(t, probe)
             self._check_parents(t, order)

@@ -16,9 +16,9 @@ from backend.api.algo import market_cycle_start as ds  # noqa: F401
 from backend.api.algo import market_cycle as ev
 from backend.api.algo import market_cycle as ex
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, SEND, SYNC, next_day)
+    EVERY_DAY, NEVER_REPEAT, LATE_ONCE, next_day)
 from backend.tests.market_cycle_helpers import (at, in_cycle,
-    DAY, Capture, Clock, MemoryStore, kind, make_engine, minutes, tick, when)
+    DAY, Capture, Clock, MemoryStore, catchup, make_engine, minutes, tick, when)
 
 pytestmark = pytest.mark.asyncio
 
@@ -53,18 +53,18 @@ def synthetic(world):
     async def gate(ctx):
         return ctx.now.time() >= dtime(7, 0)
 
-    specs = [("am", "a", dict(fail_first=True), dict(of=kind(attempts=3, interval_s=1800))),
+    specs = [("am", "a", dict(fail_first=True), dict(of=catchup(attempts=3, interval_s=1800))),
              ("am", "b", {}, dict(needs=["a"])),
-             ("am", "f", dict(always_fail=True), dict(of=kind(attempts=2, interval_s=600))),
+             ("am", "f", dict(always_fail=True), dict(of=catchup(attempts=2, interval_s=600))),
              ("am", "g", {}, dict(needs=["f"])),
              ("am", "h", {}, dict(after=["f", "g"], gate=gate)),
-             ("am", "send", {}, dict(of=kind(SEND, 3))),
-             ("night", "n", {}, dict(of=kind(SYNC))),
+             ("am", "send", {}, dict(of=catchup(NEVER_REPEAT, 3))),
+             ("night", "n", {}, dict(of=catchup(LATE_ONCE))),
              ("maint", "m", {}, dict(after=["n"]))]
     for bucket, key, body_kw, kw in specs:
         run, done = world.body(key, **body_kw)
-        of = kw.pop("of", None) or kind()
-        c.stages[bucket].task(key, days=EVERY_DAY, kind=of, done=done, **kw)(run)
+        of = kw.pop("of", None) or catchup()
+        c.stages[bucket].task(key, days=EVERY_DAY, catchup=of, uses=(), done=done, **kw)(run)
     c.finalize()
     return c
 
@@ -109,7 +109,7 @@ def clone(eng, world, factory):
 
 def check(eng, world, log):
     for (d, key), n in world.calls.items():
-        assert n <= eng.cycle.tasks[key].kind.max_attempts, (d, key, n)
+        assert n <= eng.cycle.tasks[key].catchup.max_attempts, (d, key, n)
     alerts = Counter((r.cycle_date, r.task) for r in log.records if r.levelno == logging.CRITICAL)
     assert all(n == 1 for n in alerts.values()), alerts
 
@@ -171,7 +171,7 @@ async def test_kill_in_the_middle_of_every_body(factory):
                     terminal_at = w.calls[(d, key)]
         assert terminal_at is None or w.calls[(d, key)] == terminal_at
         assert eng.store.rows[(d, key)].status != "running"
-        assert eng.store.rows[(d, key)].attempts <= eng.cycle.tasks[key].kind.max_attempts
-        if eng.cycle.tasks[key].kind.on_interrupt == "fail":
+        assert eng.store.rows[(d, key)].attempts <= eng.cycle.tasks[key].catchup.max_attempts
+        if eng.cycle.tasks[key].catchup.on_interrupt == "fail":
             assert eng.store.rows[(d, key)].status == "failed" and w.calls[(d, key)] == 0
         check(eng, w, log)

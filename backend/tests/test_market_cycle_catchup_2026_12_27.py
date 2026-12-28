@@ -8,9 +8,9 @@ import pytest
 
 from backend.api.algo import market_cycle_start as ds
 from backend.api.algo import market_cycle_store as st
-from backend.api.algo.market_cycle_types import FILL, SYNC, current_cycle_date
+from backend.api.algo.market_cycle_types import ALWAYS, LATE_ONCE, current_cycle_date
 from backend.tests.market_cycle_helpers import (DAY_STARTS_AT, IST, in_cycle, 
-    DAY, cycle_with, declare_task, kind, make_engine, row, tick, when)
+    DAY, cycle_with, declare_task, catchup, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio
 
@@ -43,7 +43,7 @@ async def _cut(eng, now):
 
 async def test_interrupted_last_attempt_runs_again_past_the_window():
     c = cycle_with()
-    calls = _job(c, hang=1, of=kind(SYNC, interval_s=1800))
+    calls = _job(c, hang=1, of=catchup(LATE_ONCE, interval_s=1800))
     eng = make_engine(c)
     await _cut(eng, when(7, 59))
     assert (row(eng, "a").status, row(eng, "a").attempts) == ("waiting", 0)
@@ -53,7 +53,7 @@ async def test_interrupted_last_attempt_runs_again_past_the_window():
 
 async def test_repeated_interruptions_are_capped_even_with_a_boot_grant():
     c = cycle_with()
-    calls = _job(c, hang=99, of=kind(FILL, 5, interval_s=60))
+    calls = _job(c, hang=99, of=catchup(ALWAYS, 5, interval_s=60))
     eng = make_engine(c)
     for n in range(6):
         eng = _again(eng)
@@ -67,7 +67,7 @@ async def test_repeated_interruptions_are_capped_even_with_a_boot_grant():
 @pytest.mark.parametrize("boot_retry,expected", [(True, 3), (False, 1)])
 async def test_a_failed_row_gets_one_attempt_per_boot_only_when_declared(boot_retry, expected):
     c = cycle_with()
-    calls = _job(c, fail=True, of=kind(FILL, boot=boot_retry))
+    calls = _job(c, fail=True, of=catchup(ALWAYS, boot=boot_retry))
     eng = make_engine(c)
     await tick(eng, when(6), boot=True)
     for hour in (9, 10):                                   # past the window
@@ -79,7 +79,7 @@ async def test_a_failed_row_gets_one_attempt_per_boot_only_when_declared(boot_re
 
 async def test_a_failed_boot_pass_is_repeated_on_the_next_beat():
     c = cycle_with()
-    calls = _job(c, fail=True, of=kind(FILL))
+    calls = _job(c, fail=True, of=catchup(ALWAYS))
     eng = make_engine(c)
     await tick(eng, when(6), boot=True)
     eng = _again(eng)
@@ -105,7 +105,7 @@ async def test_before_0530_the_previous_date_is_the_market_day():
 
 async def test_content_past_its_calendar_date_is_recorded_quietly():
     c = cycle_with()
-    calls = _job(c, fail=True, of=kind(FILL, 9, interval_s=1800))
+    calls = _job(c, fail=True, of=catchup(ALWAYS, 9, interval_s=1800))
     eng = make_engine(c)
     await tick(eng, when(6))
     eng = _again(eng)
@@ -116,7 +116,7 @@ async def test_content_past_its_calendar_date_is_recorded_quietly():
 
 async def test_only_calendar_and_content_retry_on_boot():
     acts = ds.start.cycle.tasks
-    assert {k for k, a in acts.items() if a.kind.boot} == {
+    assert {k for k, a in acts.items() if a.catchup.boot} == {
         "calendar_refresh", "content_market", "content_news", "content_outlook", "content_digest"}
 
 
@@ -188,7 +188,7 @@ async def test_yesterdays_pending_row_closes_quietly_after_an_outage():
 
 async def test_a_grant_whose_write_failed_is_made_by_the_next_pass():
     c = cycle_with()
-    calls = _job(c, fail=True, of=kind(FILL))
+    calls = _job(c, fail=True, of=catchup(ALWAYS))
     eng = make_engine(c)
     await tick(eng, when(6), boot=True)
     eng = _again(eng)

@@ -15,9 +15,9 @@ from backend.api.algo.market_cycle_log import fmt_task
 from backend.api.algo.market_cycle_store import reset_values
 from backend.api.algo.market_cycle_stages import MCX_OPEN, NSE_OPEN
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, FILL, KINDS, SEND, STRICT, SYNC, Cycle, NotApplicableNow, next_day, offset)
+    EVERY_DAY, ALWAYS, CATCHUPS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE, Cycle, NotApplicableNow, next_day, offset)
 from backend.tests.market_cycle_helpers import (at, in_cycle,
-    DAY, Capture, cycle_with, declare_task, drain, kind, make_engine, row, tick, when)
+    DAY, Capture, cycle_with, declare_task, drain, catchup, make_engine, row, tick, when)
 
 pytestmark = pytest.mark.asyncio
 
@@ -98,7 +98,7 @@ async def test_reconcile_twice_and_racing_passes_start_a_long_run_once():
 
 async def test_claim_refuses_a_stale_attempt_count():
     c = cycle_with()
-    declare(c, "a", Job(), of=kind(attempts=3, interval_s=60))
+    declare(c, "a", Job(), of=catchup(attempts=3, interval_s=60))
     eng = make_engine(c)
     await eng.store.ensure(DAY, [("a", "b1")])
     kw = dict(max_attempts=3, trigger_at=when(5, 30), now=when(6))
@@ -109,7 +109,7 @@ async def test_claim_refuses_a_stale_attempt_count():
 
 async def test_retry_interval_counts_from_the_end_and_terminal_failure_survives_restarts():
     c = cycle_with()
-    job = declare(c, "a", Job(fail=99), of=kind(attempts=2, interval_s=1800))
+    job = declare(c, "a", Job(fail=99), of=catchup(attempts=2, interval_s=1800))
     child = declare(c, "b", Job(), needs=["a"])
     eng = make_engine(c)
     with Capture() as log:
@@ -134,7 +134,7 @@ async def test_hung_run_times_out_and_consumes_an_attempt():
     async def run(ctx):
         await asyncio.sleep(30)
 
-    declare_task(c, "hang", of=kind(timeout_s=0.05))(run)
+    declare_task(c, "hang", of=catchup(timeout_s=0.05))(run)
     eng = make_engine(c)
     await tick(eng, when(6))
     r = row(eng, "hang")
@@ -151,7 +151,7 @@ async def test_run_without_marker_is_a_failure():
 
 async def test_marker_written_elsewhere_wins_over_the_row():
     c = cycle_with()
-    job = declare(c, "a", Job(fail=1), of=kind(attempts=3, interval_s=1800))
+    job = declare(c, "a", Job(fail=1), of=catchup(attempts=3, interval_s=1800))
     eng = make_engine(c)
     await tick(eng, when(6))
     job.marked = True                       # a CLI / subprocess wrote the marker
@@ -181,7 +181,7 @@ async def test_unreadable_marker_blocks_the_run_and_alerts_after_ten_minutes():
 async def test_not_applicable_consumes_no_attempt_never_alerts_and_propagates():
     c = cycle_with()
     a = declare(c, "a", Job(result=NotApplicableNow("quota"), sets_done=False),
-                of=kind(attempts=3, interval_s=1800))
+                of=catchup(attempts=3, interval_s=1800))
     b = declare(c, "b", Job(), needs=["a"])
     d = declare(c, "d", Job(), after=["a", "b"])
     eng = make_engine(c)
@@ -208,7 +208,7 @@ async def test_skipped_parent_does_not_strand_its_child_on_dev():
 async def test_missed_after_window_alerts_once_and_late_ok_starts_late_once():
     c = cycle_with()
     strict = declare(c, "strict", Job())
-    late = declare(c, "late", Job(fail=9), of=kind(SYNC, 5, interval_s=1800))
+    late = declare(c, "late", Job(fail=9), of=catchup(LATE_ONCE, 5, interval_s=1800))
     eng = make_engine(c)
     with Capture() as log:
         await tick(eng, when(14), passes=3)
@@ -263,7 +263,7 @@ async def test_cancellation_honours_on_interrupt(interrupt, attempts, status):
     async def run(ctx):
         await asyncio.sleep(30)
 
-    declare_task(c, "a", of=kind(attempts=attempts, interval_s=60, on_interrupt=interrupt))(run)
+    declare_task(c, "a", of=catchup(attempts=attempts, interval_s=60, on_interrupt=interrupt))(run)
     eng = make_engine(c)
     await eng.reconcile(when(6))
     await asyncio.sleep(0)
@@ -278,7 +278,7 @@ async def test_a_running_row_left_behind_is_reaped_at_start(interrupt, done, sta
     c = cycle_with()
     job = Job()
     job.marked = done
-    declare(c, "a", job, of=kind(attempts=3, interval_s=1800, on_interrupt=interrupt))
+    declare(c, "a", job, of=catchup(attempts=3, interval_s=1800, on_interrupt=interrupt))
     eng = make_engine(c)
     await eng.store.ensure(DAY, [("a", "b1")])
     await eng.store.claim(DAY, "a", max_attempts=3, seen_attempts=0, trigger_at=when(5, 30),
@@ -292,7 +292,7 @@ async def test_a_running_row_left_behind_is_reaped_at_start(interrupt, done, sta
 
 async def test_a_lost_final_write_is_reaped_by_the_next_pass(monkeypatch):
     c = cycle_with()
-    job = declare(c, "a", Job(), of=kind(attempts=3))
+    job = declare(c, "a", Job(), of=catchup(attempts=3))
     eng = make_engine(c)
     write = AsyncMock()
     monkeypatch.setattr(mc, "_write_final", write)
@@ -311,7 +311,7 @@ async def test_self_heal_respects_limits_and_is_boot_only_once():
         seen.append(ctx.boot)
         raise RuntimeError("x")
 
-    declare_task(c, "a", of=kind(attempts=3, interval_s=60))(run)
+    declare_task(c, "a", of=catchup(attempts=3, interval_s=60))(run)
     eng = make_engine(c)
     await tick(eng, when(6), boot=True)
     await tick(eng, when(6), boot=True)      # supervisor restart: interval still applies
@@ -410,7 +410,7 @@ async def test_finalize_rejects_a_broken_registry():
         [("x", "a", dict(after=["nope"]))],
         [("x", "a", dict(needs=["b"])), ("x", "b", dict(after=["a"]))],
         [("x", "a", dict(needs=["b"])), ("y", "b", {})],
-        [("x", "a", dict(of=kind(attempts=0)))],
+        [("x", "a", dict(of=catchup(attempts=0)))],
         [("x", "p", dict(days=NSE_OPEN)), ("y", "q", dict(needs=["p"]))],     # every-day child
         [("x", "p", dict(days=NSE_OPEN)), ("y", "q", dict(needs=["p"], days=MCX_OPEN))],
     ]
@@ -432,10 +432,13 @@ async def test_finalize_rejects_a_broken_registry():
 
 
 @pytest.mark.parametrize("kw,error", [
-    ({"kind": FILL}, TypeError), ({"days": EVERY_DAY}, TypeError),
-    ({"days": "tuesdays", "kind": FILL}, ValueError), ({"days": EVERY_DAY, "kind": "fill"}, ValueError),
-    ({"days": EVERY_DAY, "kind": FILL, "retry": 3}, TypeError)])
-async def test_a_task_without_days_or_kind_cannot_be_declared(kw, error):
+    ({"catchup": ALWAYS, "uses": ()}, TypeError), ({"days": EVERY_DAY, "uses": ()}, TypeError),
+    ({"days": EVERY_DAY, "catchup": ALWAYS}, TypeError),                       # uses omitted
+    ({"days": "tuesdays", "catchup": ALWAYS, "uses": ()}, ValueError),
+    ({"days": EVERY_DAY, "catchup": "always", "uses": ()}, ValueError),
+    ({"days": EVERY_DAY, "catchup": ALWAYS, "uses": "polling.slow_ms"}, ValueError),
+    ({"days": EVERY_DAY, "catchup": ALWAYS, "uses": (), "retry": 3}, TypeError)])
+async def test_a_task_without_days_or_catchup_cannot_be_declared(kw, error):
     c = cycle_with()
 
     async def run(ctx):
@@ -445,12 +448,12 @@ async def test_a_task_without_days_or_kind_cannot_be_declared(kw, error):
         c.stages["b1"].task("a", **kw)(run)
 
 
-async def test_kinds_carry_the_retry_boot_interrupt_and_late_rules():
-    got = {k.name: (k.late, k.boot, k.on_interrupt) for k in KINDS}
-    assert got == {"fill": (True, True, "retry"), "send": (False, False, "fail"),
-                   "strict": (False, False, "retry"), "sync": (True, False, "retry")}
-    assert FILL.timeout_s is None          # the legacy content and calendar loops had none
-    assert all(t.kind in (FILL, SEND, STRICT, SYNC) for t in mc.engine().cycle.tasks.values())
+async def test_catchup_values_carry_the_retry_boot_interrupt_and_late_rules():
+    got = {k.name: (k.late, k.boot, k.on_interrupt) for k in CATCHUPS}
+    assert got == {"always": (True, True, "retry"), "never_repeat": (False, False, "fail"),
+                   "in_window": (False, False, "retry"), "late_once": (True, False, "retry")}
+    assert ALWAYS.timeout_s is None          # the legacy content and calendar loops had none
+    assert all(t.catchup in (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE) for t in mc.engine().cycle.tasks.values())
 
 
 async def test_a_strict_task_cut_by_a_restart_does_not_resume_after_its_window():
@@ -460,7 +463,7 @@ async def test_a_strict_task_cut_by_a_restart_does_not_resume_after_its_window()
         calls.append(1)
         await asyncio.sleep(30)
 
-    c.stages["b1"].task("a", days=EVERY_DAY, kind=STRICT)(run)
+    c.stages["b1"].task("a", days=EVERY_DAY, catchup=IN_WINDOW, uses=())(run)
     eng = make_engine(c)
     await eng.reconcile(when(7, 59))
     await asyncio.sleep(0)

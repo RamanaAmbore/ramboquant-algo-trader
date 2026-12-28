@@ -30,10 +30,22 @@ _EXPIRY = _k("expiry", (
     "readiness_check_after_open_min readiness_check_window_min")) + (
     "algo.expiry_ntm_buffer_pct", "hold.expiry_close_released")
 _CHASE = _k("algo", "chase_interval_seconds aggression_step max_attempts chase_rejection_backoff_seconds")
-_CONTENT = _k("genai", ("thinking_budget fallback_model backup_provider_enabled backup_base_url "
-                        "backup_model backup_timeout_s")) + _k(
-    "market", "claude_primary_enabled claude_wait_until_ist") + (
-    "notifications.genai_enabled", "notifications.market_feed_enabled")
+_GENAI = _k("genai", ("thinking_budget fallback_model backup_provider_enabled backup_base_url "
+                      "backup_model backup_timeout_s")) + ("notifications.genai_enabled",)
+_CLAUDE_GATE = _k("market", "claude_primary_enabled claude_wait_until_ist")
+_FEED = ("notifications.market_feed_enabled",)
+_CONTENT = _GENAI + _CLAUDE_GATE + _FEED
+
+# What each market cycle task reads (its `uses=`): a saved change of one of these gives
+# that task, and no other, the treatment of a server restart.
+USES_CALENDAR_REFRESH = ("market.extra_trading_days", "connections.retry_count")
+USES_CONTENT_MARKET = _GENAI + _CLAUDE_GATE
+USES_CONTENT_NEWS = _FEED
+USES_CONTENT_OUTLOOK = _GENAI
+USES_CONTENT_DIGEST: "tuple[str, ...]" = ()         # publishes the non-AI digest and alerts
+USES_MARKET_STATUS = ("market.extra_trading_days", "execution.dev_active")
+_CYCLE = tuple(dict.fromkeys(USES_CALENDAR_REFRESH + USES_CONTENT_MARKET + USES_CONTENT_NEWS
+                             + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS))
 
 # name -> (classification, keys)
 PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
@@ -45,8 +57,9 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-performance": (RETIME, ("performance.refresh_interval",)),
     "bg-expiry": (RETIME, ("algo.expiry_check_time",)),
     "bg-visitor-log": (RETIME, ("visitors.report_time_ist",)),
-    # the engine never restarts (that would cancel running tasks and sends)
-    "bg-market-cycle": (RETIME, _CONTENT + ("market.extra_trading_days", "execution.dev_active")),
+    # the engine never restarts (that would cancel running tasks and sends); it wakes and
+    # restarts only the tasks whose `uses` holds a changed key
+    "bg-market-cycle": (RETIME, _CYCLE),
     "bg-market": (READ, ("market.extra_trading_days",)),
     "bg-news-keepwarm": (READ, ("notifications.market_feed_enabled",)),
     "bg-instruments": (READ, ()),

@@ -7,7 +7,7 @@ from backend.api.algo.market_cycle_store import reset_values
 from backend.api.algo.market_cycle_stages import NSE_OPEN
 from backend.api.algo.market_cycle_types import (
     EVERY_DAY)
-from backend.tests.market_cycle_helpers import at, in_cycle, DAY, kind, make_engine, row, tick, when
+from backend.tests.market_cycle_helpers import at, in_cycle, DAY, catchup, make_engine, row, tick, when
 
 
 def _cycle():
@@ -20,7 +20,7 @@ async def test_day_opened_by_override_runs_the_skipped_task():
     c, b = _cycle()
     ran = []
 
-    @b.task("a", days=NSE_OPEN, kind=kind())
+    @b.task("a", days=NSE_OPEN, catchup=catchup(), uses=())
     async def a(ctx):
         ran.append(1)
 
@@ -37,12 +37,12 @@ async def test_blocked_child_runs_after_its_failed_parent_is_reset():
     c, b = _cycle()
     fail, ran = [True], []
 
-    @b.task("parent", days=EVERY_DAY, kind=kind())
+    @b.task("parent", days=EVERY_DAY, catchup=catchup(), uses=())
     async def parent(ctx):
         if fail[0]:
             raise RuntimeError("boom")
 
-    @b.task("child", days=EVERY_DAY, kind=kind(), needs=["parent"])
+    @b.task("child", days=EVERY_DAY, catchup=catchup(), uses=(), needs=["parent"])
     async def child(ctx):
         ran.append(1)
 

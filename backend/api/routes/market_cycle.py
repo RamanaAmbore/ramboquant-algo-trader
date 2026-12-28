@@ -29,9 +29,9 @@ async def _stage_view(engine, stage, rows: dict, d: date) -> dict:
             continue
         counts[row.status] = counts.get(row.status, 0) + 1
         item = {k: _iso(v) for k, v in asdict(row).items()}
-        item.update(key=t.key, days=t.days, kind=t.kind.name, needs=list(t.needs),
+        item.update(key=t.key, days=t.days, catchup=t.catchup.name, needs=list(t.needs),
                     after=list(t.after), day_verdict=await market_cycle.day_verdict(engine.cycle, t.days, d),
-                    max_attempts=t.kind.max_attempts, alerted=row.alerted_at is not None)
+                    max_attempts=t.catchup.max_attempts, alerted=row.alerted_at is not None)
         tasks.append(item)
     try:
         trigger, window = stage.at(d).isoformat(), stage.until(d).isoformat()
