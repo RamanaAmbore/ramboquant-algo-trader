@@ -131,6 +131,25 @@ async def test_settled_gates_reads_real_rows_by_exchange(db_session):
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("stamp, pending", [("10:15", True), ("10:30", False)])  # 15:45 / 16:00 IST
+async def test_fo_final_pending_reads_real_rows(db_session, stamp, pending):
+    from sqlalchemy import text
+    from backend.api.algo import snapshot_replay_guard as g
+    await _upsert(db_session)([_base_row(date=SD, symbol="NIFTY26AUGFUT", exchange="NFO",
+                                         payload_json=SETTLED)])
+    await db_session.execute(text("UPDATE daily_book SET captured_at = :c"),
+                             {"c": _dt.fromisoformat(f"{SD}T{stamp}:00+00:00")})
+
+    @asynccontextmanager
+    async def _sess():
+        yield db_session
+    with patch.object(g, "async_session", _sess), \
+         patch.object(g, "close_time_for_exchange", return_value=(15, 45)):
+        assert await g.fo_final_pending(SD) is pending
+        assert await g.fo_final_pending(date(2026, 8, 13)) is False
+
+
+@pytest.mark.asyncio
 async def test_settled_gates_fails_open_on_db_error():
     from backend.api.algo import snapshot_replay_guard as g
 

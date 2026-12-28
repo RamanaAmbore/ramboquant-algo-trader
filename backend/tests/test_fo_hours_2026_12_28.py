@@ -169,6 +169,9 @@ def test_a_today_pin_row_keeps_the_expiry_anchor_on_the_cash_close(world, monkey
     monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [MCX_SHUT, pin])
     assert ec._effective_gate_rows_for_date("NON-MCX", DAY)[0].close_time == time(15, 45)
     assert offs.resolved_close_utc("NFO", DAY) == datetime(2027, 1, 5, 10, 0, tzinfo=timezone.utc)
+    assert dtu.close_time_for_exchange("NSE", DAY) == (15, 30)
+    assert fo.contract_close_hm("NFO", DAY, INDEX_OPT) == (15, 30)
+    assert fo.contract_ceased("NFO", INDEX_OPT, at(15, 40)) is True
 
 
 def test_a_shut_mcx_is_not_opened_by_the_stock_row(world):
