@@ -35,7 +35,7 @@
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { parseChainQuoteRow, resolveChainQuotesPollMs, isChainSpotRefreshResponseCurrent } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT, MCX_COMMODITIES } from '$lib/data/resolveUnderlying.js';
+  import { KITE_INDEX_QUOTE_KEY_TO_ROOT as _KITE_IDX_TO_ROOT } from '$lib/data/resolveUnderlying.js';
   import { calendarDaysToExpiry } from '$lib/dateFormat.js';
   import { priceFmt } from '$lib/format';
   import { fmtStrike } from '$lib/data/strikeFmt.js';

@@ -58,19 +58,32 @@ test.describe('Legs Dist σ follows the contract close @wide-only', () => {
   });
 });
 
+test.describe('MCX roots outside the front-month list are still MCX (#94) @wide-only', () => {
+  test('KAPAS (agri) option has time left at 16:00 IST on expiry day', async ({ page }) => {
+    const cell = await distCell(page, { u: 'KAPAS', e: 'MCX', k: 1600, spot: 1580, at: '2026-12-31T16:00:00+05:30' });
+    await expect(cell).toHaveText(SIGMA);
+  });
+
+  test('KAPAS (agri) option has none at 18:00 IST, after the 17:00 close', async ({ page }) => {
+    const cell = await distCell(page, { u: 'KAPAS', e: 'MCX', k: 1600, spot: 1580, at: '2026-12-31T18:00:00+05:30' });
+    await expect(cell).toHaveText('—');
+  });
+});
+
 test.describe('Chart front-month chip counts IST calendar days', () => {
   for (const c of [
-    { at: '2026-12-30T12:00:00+05:30', want: 'rolls in 1 day' },
-    { at: '2026-12-31T12:00:00+05:30', want: 'rolls today' },
+    { u: 'CRUDEOIL', at: '2026-12-30T12:00:00+05:30', want: 'rolls in 1 day' },
+    { u: 'CRUDEOIL', at: '2026-12-31T12:00:00+05:30', want: 'rolls today' },
+    { u: 'ZINCMINI', at: '2026-12-30T12:00:00+05:30', want: 'rolls in 1 day' },
   ]) {
-    test(`at ${c.at} reads "${c.want}"`, async ({ page }) => {
+    test(`${c.u} at ${c.at} reads "${c.want}"`, async ({ page }) => {
       await page.clock.setFixedTime(new Date(c.at));
       await mockChartPageEnv(page);
-      const items = [{ s: 'CRUDEOIL26DECFUT', e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: 'CRUDEOIL', x: EXPIRY, k: 0 }];
+      const items = [{ s: `${c.u}26DECFUT`, e: 'MCX', t: 'FUT', ls: 100, ts: 1, u: c.u, x: EXPIRY, k: 0 }];
       await page.route('**/api/instruments**', (r) => r.fulfill({ status: 200, contentType: 'application/json',
         body: JSON.stringify({ cycle_date: c.at.slice(0, 10), count: 1, items }) }));
-      await page.goto('/charts?symbol=CRUDEOIL', { waitUntil: 'domcontentloaded' });
-      await expect(page.locator('.cw-fm-chip')).toHaveText(new RegExp(`CRUDEOIL26DECFUT · ${c.want}$`), { timeout: 20_000 });
+      await page.goto(`/charts?symbol=${c.u}`, { waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.cw-fm-chip')).toHaveText(new RegExp(`${c.u}26DECFUT · ${c.want}$`), { timeout: 20_000 });
     });
   }
 });

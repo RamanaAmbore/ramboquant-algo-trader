@@ -65,7 +65,7 @@
     loadInstruments, findNearestFuture, instrumentsCacheVersion,
   } from '$lib/data/instruments';
   import { calendarDaysToExpiry } from '$lib/dateFormat.js';
-  import { resolveUnderlying, MCX_COMMODITIES, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
+  import { resolveUnderlying, MCX_ALL_ROOTS, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
   import { visibleInterval, withGuard } from '$lib/stores';
@@ -283,7 +283,7 @@
   const _frontMonthInfo = $derived.by(() => {
     $instrumentsCacheVersion; // the master loads after first render
     const upper = String(symbol || '').toUpperCase();
-    if (!MCX_COMMODITIES.has(upper)) return null;    // only MCX roots
+    if (!MCX_ALL_ROOTS.has(upper)) return null;    // only MCX roots
     if (INDEX_LTP_KEY[upper]) return null;            // guard (shouldn't overlap, but safe)
     const fut = findNearestFuture(upper);
     if (!fut?.s || !fut?.x) return null;
@@ -606,12 +606,12 @@
     const upper = String(sym || '').toUpperCase();
     // _NEXT virtual roots (e.g. CRUDEOIL_NEXT) carry a bare commodity/currency
     // name with _NEXT appended. Strip the suffix for set lookups because
-    // MCX_COMMODITIES / CDS_CURRENCIES contain bare roots only.
+    // MCX_ALL_ROOTS / CDS_CURRENCIES contain bare roots only.
     const isNext   = upper.endsWith('_NEXT');
     const stripped = isNext ? upper.slice(0, -5) : upper;
 
     const indexRoot = _KITE_INDEX_TO_ROOT[upper];        // 'NIFTY 50' → 'NIFTY'
-    const isMcx     = MCX_COMMODITIES.has(stripped);     // 'CRUDEOIL', 'GOLD', …
+    const isMcx     = MCX_ALL_ROOTS.has(stripped);     // 'CRUDEOIL', 'GOLD', …
     const isCds     = CDS_CURRENCIES.has(stripped);       // 'USDINR'
 
     // Default exchange: MCX for commodities, CDS for currencies.
@@ -850,7 +850,7 @@
         const _fe = String(fetchExch || '').toUpperCase();
         const _spotExch = segmentForExchange(_fe) === 'commodity'
           ? _fe
-          : (MCX_COMMODITIES.has((_underlying || '').toUpperCase()) ? 'MCX' : 'NFO');
+          : (MCX_ALL_ROOTS.has((_underlying || '').toUpperCase()) ? 'MCX' : 'NFO');
         promises.push(
           fetchOptionsHistorical(_underlying, { days: _chartDays, interval: _interval, exchange: _spotExch })
             .catch(() => ({ bars: [] }))
