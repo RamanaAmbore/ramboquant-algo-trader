@@ -159,8 +159,7 @@ Callers
 
 from __future__ import annotations
 
-from datetime import date, datetime, timedelta, timezone
-from datetime import time as _dtime
+from datetime import date, datetime, time as _dtime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 

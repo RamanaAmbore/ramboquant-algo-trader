@@ -166,7 +166,7 @@ def _segment_today_open_time(seg_cfg: dict, now):
     """
     from datetime import time as _dtime
     from backend.shared.helpers.date_time_utils import (
-        resolve_dst_aware_sessions, _parse_session_windows,
+        resolve_dst_aware_sessions, _parse_session_windows, _parse_extra_trading_days,
     )
     from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
 
@@ -197,7 +197,6 @@ def _segment_today_open_time(seg_cfg: dict, now):
         holidays = fetch_holidays(exch)
     except Exception:
         holidays = set()
-    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
     if today in holidays and today not in _parse_extra_trading_days():  # #142
         evening = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
         if evening and today.weekday() < 5:
