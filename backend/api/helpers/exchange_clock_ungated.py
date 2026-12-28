@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
+from backend.api.helpers import market_status_resolver as msr
 from backend.shared import exchanges as _exchanges
 
 
@@ -40,7 +41,9 @@ def within(exchange: str, row, row_open: bool, now: datetime) -> bool:
     session (holiday override rows have ``open_time`` None); everything else
     keeps the row's own window (*row_open*).
     """
-    if _is_currency(exchange) and row.open_time is not None:
+    dated = (getattr(row, "date", None) is not None and not msr._is_today_pin(row)
+             and msr.gate_of(exchange) == row.gate.upper())  # #142: its own date row wins
+    if _is_currency(exchange) and row.open_time is not None and not dated:
         win = _currency_window(now)
         if win is not None:
             return win
@@ -56,6 +59,6 @@ def ungated_open(exchange: str, now: datetime) -> bool:
     if cfg is None:
         return True  # unknown exchange: fail-open, as before
     try:
-        return bool(_segment_is_open(cfg, now))
+        return bool(_segment_is_open(cfg, now, exchange=exchange.upper()))
     except Exception:
         return True

@@ -217,7 +217,7 @@ class TestMCXHolidayDoesNotAffectNSE:
         import backend.api.helpers.exchange_clock as ec
 
         test_date = date(2025, 1, 15)  # Wednesday
-        mcx_override = _make_override_row("MCX", test_date, open_time=None)
+        mcx_override = _make_override_row("MCX", test_date, open_time=None, exchanges=["MCX"])
 
         ec._CACHE = [sample_default_row, sample_mcx_default_row, mcx_override]
 

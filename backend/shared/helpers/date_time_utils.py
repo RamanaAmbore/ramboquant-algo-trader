@@ -343,14 +343,10 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
 
     NON-MCX (equity) segments read the `exchange_schedule` default row's close
     (`exchange_default_close`, GAP-80); the YAML `sessions` end is the cold-cache
-    fallback and the MCX path (date-dependent DST rule). Special-session and
-    holiday override rows never change the answer here.
+    fallback and the MCX path. A date row or today's special session moves it (#142).
 
-    Raises `TypeError` when `today` is not a `date` (or a parseable ISO
-    date string, coerced with a WARNING) — see `_coerce_close_time_
-    today()`'s own docstring for why this validates here rather than
-    relying solely on `resolve_dst_aware_sessions()`'s own, deliberately
-    silent-to-the-caller fallback.
+    Raises `TypeError` when `today` is not a `date` or ISO date string — see
+    `_coerce_close_time_today()` for why this validates here.
 
     Returns ``None`` when the exchange is unrecognised, or when the
     resolved segment config carries no `sessions` list at all (an
@@ -364,6 +360,9 @@ def close_time_for_exchange(exchange: str, today: "date") -> "tuple[int, int] | 
     if not seg_name:
         return None
     today = _coerce_close_time_today(exchange, today)
+    from backend.api.helpers import market_status_resolver as msr
+    if (moved := msr.close_override(exch_upper, today)) is not None:  # #142: before any cache
+        return (moved.hour, moved.minute)
 
     cache_key = (exch_upper, today)
     cached = _CLOSE_TIME_CACHE.get(cache_key)

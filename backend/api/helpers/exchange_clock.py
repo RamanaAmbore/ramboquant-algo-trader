@@ -62,6 +62,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from typing import TYPE_CHECKING
 from zoneinfo import ZoneInfo
 
+from backend.api.helpers import market_status_resolver as _msr
 from backend.api.helpers import exchange_clock_holidays as _ech
 from backend.api.helpers import exchange_clock_ungated as _ecu
 from backend.api.helpers import exchange_schedule_gates as _egg
@@ -186,12 +187,15 @@ def _effective_gate_rows(gate: str) -> list["ExchangeSchedule"]:
 
 def get_today_gate_sessions(gate: str) -> list["ExchangeSchedule"]:
     """Return all rows for *gate* that are in effect today and have an open_time."""
-    return [r for r in _effective_gate_rows(gate) if r.open_time is not None]
+    day = _now_ist().date()
+    rows = [r for r in _effective_gate_rows(gate) if r.open_time is not None and getattr(r, "is_open", True) is not False]
+    return rows or _msr.level2_rows(gate, day, [r for r in _CACHE if r.gate == gate and getattr(r, "date", None) is None])
 
 
 def get_nse_open_time() -> "time | None":
-    """Return today's NSE session open time. None = holiday (no transition fires)."""
-    return _TODAY_NSE_OPEN
+    """Return today's NSE session open time. None = holiday (no transition fires).
+    Read from the live cache so a same-day edit applies (#142)."""
+    return _msr.schedule_nse_open(_effective_gate_rows("NON-MCX"), time(8, 0)) if _CACHE else _TODAY_NSE_OPEN
 
 
 async def load_today_open_time() -> None:
@@ -207,13 +211,7 @@ async def load_today_open_time() -> None:
     """
     global _TODAY_NSE_OPEN
     await refresh()
-    rows = _effective_gate_rows("NON-MCX")
-    if not rows:
-        _TODAY_NSE_OPEN = time(8, 0)   # no config row → default
-    elif rows[0].open_time is None:
-        _TODAY_NSE_OPEN = None          # holiday override row — no session today
-    else:
-        _TODAY_NSE_OPEN = rows[0].open_time
+    _TODAY_NSE_OPEN = _msr.schedule_nse_open(_effective_gate_rows("NON-MCX"), time(8, 0))
 
 
 # ---------------------------------------------------------------------------
@@ -230,6 +228,7 @@ async def refresh() -> None:
     import time as _time
     global _CACHE, _cache_loaded_at
 
+    await _msr.warm_specials()  # #142: cached daily; the sync predicates read it
     async with _CACHE_LOCK:
         age = _time.monotonic() - _cache_loaded_at
         if age < _CACHE_TTL_S and _CACHE:
@@ -287,6 +286,8 @@ def is_exchange_open(exchange: str) -> bool:
     if not _CACHE:
         return False  # Fail-closed: schedule not loaded → treat as closed.
     upper = exchange.upper()
+    if (hit := _msr.ec_override(exchange)) is not None:  # #142
+        return hit
     gate = _exchange_to_gate(exchange)
     if gate is None:  # in no gate (BCD, NCO, unknown): its own session config
         return _ecu.ungated_open(exchange, _now_ist())  # GAP-29; True when unconfigured
@@ -326,9 +327,15 @@ def is_any_segment_open(exchanges: list[str] | None = None) -> bool:
         return False  # Fail-closed: empty cache means schedule not loaded, not market open.
 
     upper_set = {e.upper() for e in exchanges} if exchanges else None
+    hits = {e: _msr.ec_override(e) for e in upper_set or {x.upper() for r in _CACHE for x in (r.exchanges or [])}}
+    if True in hits.values():  # #142
+        return True
     gates = {r.gate for r in _CACHE}
     for gate in gates:
         for row in _effective_gate_rows(gate):
+            members = [x.upper() for x in (row.exchanges or []) if x.upper() in hits]
+            if members and all(hits[x] is False for x in members):
+                continue
             if upper_set is not None:
                 row_exchs = {e.upper() for e in (row.exchanges or [])}
                 if not row_exchs.intersection(upper_set):
@@ -445,8 +452,8 @@ def _is_market_day_today() -> bool:
         return False  # fail-closed: schedule not loaded → not a market day
     non_mcx = _effective_gate_rows("NON-MCX")
     mcx     = _effective_gate_rows("MCX")
-    non_mcx_open = bool(non_mcx) and non_mcx[0].open_time is not None
-    mcx_open     = bool(mcx)     and mcx[0].open_time     is not None
+    non_mcx_open = bool(non_mcx) and non_mcx[0].open_time is not None and getattr(non_mcx[0], "is_open", True) is not False
+    mcx_open     = bool(mcx)     and mcx[0].open_time     is not None and getattr(mcx[0], "is_open", True) is not False
     return non_mcx_open or mcx_open
 
 

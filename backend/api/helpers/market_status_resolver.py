@@ -14,6 +14,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, time
+from types import SimpleNamespace
 
 from backend.shared import exchanges as _exchanges
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -80,7 +81,7 @@ def _closed_by_listing(day: date, exchange: str) -> bool:
         for r in exchange_clock._CACHE)
 
 
-def connectivity_verdict(exchanges, now: datetime) -> "bool | None":
+def connectivity_verdict(exchanges, now: datetime, hours: tuple = ()) -> "bool | None":
     """For the gate-hour pollers (connectivity, from 08:00, not clamped to the
     trading open): True if a date row has one of *exchanges* open now; False if
     date rows close all of them for the day; None = the existing check decides."""
@@ -88,7 +89,139 @@ def connectivity_verdict(exchanges, now: datetime) -> "bool | None":
     hits = [override(now.date(), e, time.min) for e in codes]
     if any(h is not None and h.open_at(now.time()) for h in hits):
         return True
-    return False if hits and all(h is not None and not h.windows for h in hits) else None
+    if hits and all(h is not None and not h.windows for h in hits):
+        return False
+    if hours and all(h is None for h in hits) and _extra_day_only(codes, now.date()):
+        return hours[0] <= now.time() <= hours[1]
+    return None
+
+
+def specials_on(exchange: str, day: date) -> list:
+    """Special-session rows of the exchange's holiday calendar for *day* (the
+    reader only returns today's rows, and [] on a cold cache)."""
+    from backend.brokers.broker_apis import fetch_special_sessions
+    try:
+        rows = fetch_special_sessions("MCX" if gate_of(exchange) == "MCX" else "NSE")
+        return [s for s in (rows or []) if s.get("date") == day]
+    except Exception as e:  # noqa: BLE001
+        logger.warning("special sessions for %s unavailable: %s", exchange, e)
+        return []
+
+
+def _is_extra_day(day: date) -> bool:
+    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
+    return day in _parse_extra_trading_days()
+
+
+def _extra_day_only(codes: list, day: date) -> bool:
+    return _is_extra_day(day) and not any(specials_on(e, day) for e in codes)
+
+
+def clock_override(exchange: str, now: datetime, hours) -> "bool | None":
+    """For the schedule-row clock: False for a closing date row, else (no date
+    row) the special session's or extra day's answer; None = the rows decide.
+    *hours* are the windows an extra trading day keeps."""
+    day, t = now.date(), now.time().replace(second=0, microsecond=0)
+    if _closed_by_listing(day, exchange):
+        return False
+    if gate_of(exchange) is None or date_rows(day, exchange):
+        return None
+    special = specials_on(exchange, day)
+    if special:
+        return any(s["start"] <= t < s["end"] for s in special)
+    if hours and _is_extra_day(day):
+        return any(o <= t < c for o, c in hours)
+    return None
+
+
+def ec_override(exchange: str) -> "bool | None":
+    """``clock_override`` for the exchange_clock predicates, now."""
+    from backend.api.helpers import exchange_clock as ec
+    gate = ec._exchange_to_gate(exchange)
+    if _exchanges.hours_group_for_exchange(exchange) == "currency":
+        from backend.shared.helpers.utils import config
+        cfg = config.get("currency_hours", None)
+        hours = _default_windows(cfg, ec._now_ist().date()) if cfg else ()
+    else:
+        hours = [(r.open_time, r.close_time) for r in ec._CACHE
+                 if r.gate == gate and getattr(r, "date", None) is None
+                 and getattr(r, "open_time", None) and getattr(r, "close_time", None)]
+    return clock_override(exchange, ec._now_ist(), hours)
+
+
+def level2_rows(gate: str, day: date, default_rows: list) -> list:
+    """Session rows for a gate the calendar shows closed but a special session or
+    extra trading day opens (no date row), shaped like the default rows."""
+    code = "MCX" if gate.upper() == "MCX" else "NSE"
+    if not default_rows or date_rows(day, code) or _closed_by_listing(day, code):
+        return []
+    base = default_rows[0]
+    special = [(s["start"], s["end"]) for s in specials_on(code, day) if s["start"] < s["end"]]
+    if not special and not (_extra_day_only([code], day)):
+        return []
+    fields = ("gate", "exchanges", "snapshot_time", "snapshot_reset_time", "session_name")
+    return [SimpleNamespace(date=day, is_open=True, open_time=o, close_time=c,
+                            **{f: getattr(base, f, None) for f in fields})
+            for o, c in (special or [(base.open_time, base.close_time)])]
+
+
+def session_close(rows: list, exchange: str, day: date) -> "time | None":
+    """Teardown time of a gate's session: the first row's close (date rows: the
+    latest), pushed later by a special session that ends after it."""
+    if not rows:
+        return None
+    dated = [r.close_time for r in rows if getattr(r, "date", None) == day and r.close_time]
+    close = max(dated) if dated else rows[0].close_time
+    if close is None:
+        return None
+    return max([close] + [s["end"] for s in specials_on(exchange, day) if s["start"] < s["end"]])
+
+
+def close_override(exchange: str, day: date) -> "time | None":
+    """Close time a date row or special session gives *day*; None = keep the
+    default (also for a closed day: callers need a close for their arithmetic)."""
+    if gate_of(exchange) is None:
+        return None
+    hit = override(day, exchange, time.min)
+    if hit is not None:
+        return hit.close_time
+    ends = [s["end"] for s in specials_on(exchange, day) if s["start"] < s["end"]]
+    return max(ends) if ends else None
+
+
+def day_override(day: date, exchange: str) -> "bool | None":
+    """Does *exchange* trade at all on *day*, as far as date rows and special
+    sessions say; None = the calendar decides."""
+    hit = override(day, exchange, time.min)
+    if hit is not None:
+        return bool(hit.windows)
+    special = specials_on(exchange, day)
+    return any(s["start"] < s["end"] for s in special) if special else None
+
+
+def date_row_reason(day: date, exchange: str) -> "str | None":
+    from backend.api.helpers import exchange_clock
+    rows = date_rows(day, exchange) or [
+        r for r in exchange_clock._CACHE if getattr(r, "date", None) == day
+        and exchange.upper() in [e.upper() for e in (r.exchanges or [])]]
+    return next((str(r.reason) for r in rows if getattr(r, "reason", None)), None)
+
+
+def schedule_nse_open(rows: list, fallback: time) -> "time | None":
+    """NSE open from the day's NON-MCX rows: no row = *fallback*, closed row = None."""
+    if not rows:
+        return fallback
+    return None if rows[0].is_open is False else rows[0].open_time
+
+
+async def warm_specials() -> None:
+    """Warm the special-session cache so the sync readers above see it."""
+    from backend.brokers import broker_apis
+    for exch in ("NSE", "MCX"):
+        try:
+            await broker_apis.fetch_special_sessions_async(exch)
+        except Exception as e:  # noqa: BLE001
+            logger.warning("special sessions warm for %s failed: %s", exch, e)
 
 
 def segment_verdict(key: str, segments: list, now: datetime) -> "bool | None":
@@ -134,8 +267,8 @@ def representative_exchange(seg_cfg: dict) -> str:
 
 
 def override_verdict(exchanges, now: datetime) -> "bool | None":
-    """For pollers (level 1 only): True if a date row opens any of *exchanges*
-    now; False if date rows close every one of them; None otherwise."""
+    """For pollers (levels 1 and 2): True if a date row, special session or extra
+    day opens any of *exchanges* now; False if those close every one; None otherwise."""
     from backend.shared.helpers.utils import config
     segments = config.get("market_segments", {}) or {}
     hits = []
@@ -145,8 +278,10 @@ def override_verdict(exchanges, now: datetime) -> "bool | None":
         if not cfg:
             hits.append(None)
             continue
-        hit = override(now.date(), exch, _default_windows(cfg, now.date())[0][0])
-        hits.append(None if hit is None else hit.open_at(now.time()))
+        windows = _default_windows(cfg, now.date())
+        hit = override(now.date(), exch, windows[0][0])
+        hits.append(clock_override(exch, now, windows) if hit is None
+                    else hit.open_at(now.time()))
     if any(hits):
         return True
     return False if hits and all(h is False for h in hits) else None

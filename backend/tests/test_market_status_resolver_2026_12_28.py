@@ -239,3 +239,96 @@ def test_resolve_agrees_with_the_consumers_over_the_characterisation_matrix(worl
         now = ch._at(d, hhmm)
         got = msr.resolve(d, codes[seg], ch.CFG[seg], holidays={ch.HOL}, special=ch.SPEC_ROWS)
         assert got.open_at(now.time()) is dtu._segment_is_open(ch.CFG[seg], now), (seg, d, hhmm)
+
+
+# ── #142 S2b: snapshot clock, close time, NSE open, pollers, ticker, messages ──
+
+def _clock(now):
+    from unittest.mock import patch
+    return patch.object(ec, "_now_ist", return_value=now)
+
+
+@pytest.mark.parametrize("exchange", ["NSE", "NFO", "CDS"])
+async def test_snapshot_clock_follows_closed_open_and_removed_rows(world, exchange):
+    db = world[0]
+    await ec.refresh()
+    with _clock(_at(WD, 11)):
+        assert ec.is_exchange_open(exchange) and ec.is_any_segment_open([exchange])
+        row = _row(WD, is_open=False)  # times set
+        _edit(db, row)
+        await ec.refresh()
+        assert not ec.is_exchange_open(exchange) and not ec.is_any_segment_open([exchange])
+        db.remove(row)
+        ec._cache_loaded_at = 0.0
+        await ec.refresh()
+        assert ec.is_exchange_open(exchange)
+
+
+@pytest.mark.parametrize("kind", ["special", "extra"])
+async def test_snapshot_clock_follows_level_two_on_a_holiday(world, monkeypatch, kind):
+    from backend.shared.helpers import date_time_utils as dtu
+    _db, specials, _h = world
+    await ec.refresh()
+    now = _at(HOL, 11)
+    with _clock(now):
+        assert not ec.is_exchange_open("NSE") and not ec.is_any_segment_open(["NSE"])
+        assert ec.get_today_gate_sessions("NON-MCX") == []
+        if kind == "special":
+            specials.append({"date": HOL, "start": time(10, 30), "end": time(11, 30)})
+        else:
+            monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {HOL})
+        assert ec.is_exchange_open("NSE") and ec.is_any_segment_open(["NSE"])
+        rows = ec.get_today_gate_sessions("NON-MCX")
+        assert rows[0].open_time == (time(10, 30) if kind == "special" else time(8, 0))
+    _edit(world[0], _row(HOL, is_open=False))  # a closing date row still wins
+    await ec.refresh()
+    with _clock(now):
+        assert not ec.is_exchange_open("NSE")
+        assert ec.get_today_gate_sessions("NON-MCX") == []
+
+
+async def test_dated_currency_row_close_beats_currency_hours(world):
+    _edit(world[0], _row(WD, gate="CURRENCY", exchanges=["CDS"], close=time(12, 0)))
+    await ec.refresh()
+    with _clock(_at(WD, 13)):
+        assert not ec.is_exchange_open("CDS")
+
+
+@pytest.mark.parametrize("exchange,gate", [("NFO", "NON-MCX"), ("MCX", "MCX")])
+async def test_close_time_follows_same_day_edit_past_its_cache(world, exchange, gate):
+    from backend.shared.helpers.date_time_utils import close_time_for_exchange
+    await ec.refresh()
+    before = close_time_for_exchange(exchange, WD)  # warms the per-day cache
+    row = _row(WD, gate=gate, exchanges=[exchange], close=time(13, 0))
+    _edit(world[0], row)
+    await ec.refresh()
+    assert close_time_for_exchange(exchange, WD) == (13, 0)
+    row.is_open = False  # closed: callers still get the default close
+    assert close_time_for_exchange(exchange, WD) == before
+    world[0].remove(row)
+    ec._cache_loaded_at = 0.0
+    await ec.refresh()
+    assert close_time_for_exchange(exchange, WD) == before
+    world[1].append({"date": WD, "start": time(18), "end": time(19, 15)})
+    assert close_time_for_exchange(exchange, WD) == (19, 15)
+
+
+async def test_nse_open_time_follows_same_day_edit(world):
+    await ec.refresh()
+    with _clock(_at(WD, 7)):
+        assert ec.get_nse_open_time() == time(8, 0)
+        _edit(world[0], _row(WD, is_open=False))
+        await ec.refresh()
+        assert ec.get_nse_open_time() is None and ec._is_market_day_today()  # MCX still trades
+        _edit(world[0], _row(WD, gate="MCX", exchanges=["MCX"], is_open=False))
+        await ec.refresh()
+        assert not ec._is_market_day_today()
+
+
+async def test_prev_close_cutoff_unchanged_by_edits(world):
+    with _clock(_at(WD, 11)):
+        before = await ec.settlement_cutoff_for("NON-MCX")
+        _edit(world[0], _row(WD, is_open=False))
+        world[1].append({"date": WD, "start": time(18), "end": time(19)})
+        await ec.refresh()
+        assert await ec.settlement_cutoff_for("NON-MCX") == before
