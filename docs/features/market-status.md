@@ -62,13 +62,17 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 - Fail-safe: a failed read keeps the last rows read for the same day; with none, the calendar path and default bounds apply (as before this slice). Failures are not cached.
 - conn_service reads its own (branch-local) database; dev shares the prod conn service, so dev schedule edits do not reach it. Live only after a prod deploy restarts conn.
 
+## Currency hours everywhere
+
+CDS and BCD trade weekdays 09:00-17:00 (`currency_hours`); NCO follows MCX. Readers that ask "is this exchange, or anything, open" use each exchange's own hours, including the quote closed check, the any-segment-open checks (API and conn_service), the fill-poller cache, the watchdog and performance refresh, the startup EOD snapshot skip, the direct-mode ticker unsubscribe and the cached-bar completeness check. `market_segments.equity` still lists CDS/BCD for margin and P&L mapping.
+
 ## Settings page (#144)
 `/admin/settings` Exchange Schedule creates with POST, edits with PUT `/{id}`, deletes with DELETE `/{id}`.
 
-- Gate names and each gate's exchanges come from the default rows; a new override starts with all of them ticked.
+- Gate names and each gate's exchanges come from the default rows; a new override starts with only the exchanges the gate owns ticked (NON-MCX lists CDS but does not tick it).
 - Times are sent as `HH:MM:SS` (the API refuses `HH:MM`).
 - An override needs a date, at least one exchange and, when open, both times. A default row cannot be given a date.
-- CDS/BCD on the NON-MCX row follow the CURRENCY gate: unticking them there does not close them.
+- CDS/BCD on the NON-MCX row follow the CURRENCY gate: a stock-market override leaves them open unless it is Closed and ticks them.
 - The API accepts any gate name; only the page limits the choice.
 
 Logic: `frontend/src/lib/data/exchangeSchedule.js`; spec `frontend/e2e/exchange_schedule_form.spec.js`.

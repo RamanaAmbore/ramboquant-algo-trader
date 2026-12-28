@@ -51,12 +51,13 @@ const card = (page) => page.locator('section', { hasText: 'Exchange Schedule' })
 const save = (page) => card(page).getByRole('button', { name: 'Save' }).click();
 const row = (page, text) => card(page).getByRole('row').filter({ hasText: text });
 
-test('add override: POST with the live gate, every gate exchange and no weekdays', async ({ page }) => {
+test('add override: POST with the live gate, only the exchanges it owns and no weekdays', async ({ page }) => {
   const writes = await open(page);
   await card(page).getByRole('button', { name: '+ Add Override' }).click();
-  for (const ex of ['NSE', 'BSE', 'NFO', 'BFO', 'CDS']) {
+  for (const ex of ['NSE', 'BSE', 'NFO', 'BFO']) {
     await expect(card(page).getByRole('checkbox', { name: ex })).toBeChecked();
   }
+  await expect(card(page).getByRole('checkbox', { name: 'CDS' })).not.toBeChecked();
   const rule = page.getByTestId('sched-replace-rule');
   await expect(rule).toContainText('exchanges not ticked are closed for that date');
   await expect(rule).toContainText('CDS follow the CURRENCY gate');
@@ -64,7 +65,7 @@ test('add override: POST with the live gate, every gate exchange and no weekdays
   await save(page);
   await expect(page.getByText('Schedule saved')).toBeVisible();
   expect(writes).toEqual([{ method: 'POST', path: '/api/admin/exchange-schedule', body: {
-    gate: 'NON-MCX', exchanges: ['NSE', 'BSE', 'NFO', 'BFO', 'CDS'], date: '2099-03-10',
+    gate: 'NON-MCX', exchanges: ['NSE', 'BSE', 'NFO', 'BFO'], date: '2099-03-10',
     weekdays: null, session_name: 'closed', is_open: false, open_time: null, close_time: null,
     snapshot_time: null, snapshot_reset_time: null, reason: null,
   } }]);
@@ -98,6 +99,20 @@ test('edit override: PUT by id; unticked gate exchange stays listed', async ({ p
     is_open: false, open_time: null, close_time: null, snapshot_time: null,
     snapshot_reset_time: null, reason: 'Holiday',
   } }]);
+});
+
+test('switching the override gate ticks only what the new gate owns', async ({ page }) => {
+  await open(page);
+  await card(page).getByRole('button', { name: '+ Add Override' }).click();
+  const choose = async (name) => {
+    await page.locator('#sched-gate').click();
+    await page.getByRole('option', { name, exact: true }).click();
+  };
+  await choose('MCX');
+  await expect(card(page).getByRole('checkbox', { name: 'NCO' })).toBeChecked();
+  await choose('NON-MCX');
+  await expect(card(page).getByRole('checkbox', { name: 'CDS' })).not.toBeChecked();
+  await expect(card(page).getByRole('checkbox', { name: 'NSE' })).toBeChecked();
 });
 
 test('delete override: DELETE by id', async ({ page }) => {

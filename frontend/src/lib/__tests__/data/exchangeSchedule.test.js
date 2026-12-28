@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import {
-  LIVE_GATES, gateNames, gateExchanges, currencyMembers, newScheduleForm,
+  LIVE_GATES, gateNames, gateExchanges, defaultTicks, currencyMembers, newScheduleForm,
   toScheduleDto, scheduleFormError,
 } from '$lib/data/exchangeSchedule';
 
@@ -28,10 +28,14 @@ describe('gates and exchanges', () => {
     expect(currencyMembers('CURRENCY', ['CDS', 'BCD'])).toEqual([]);
   });
 
-  it('a new form ticks all of the gate', () => {
+  it('a new override ticks only the exchanges the gate owns', () => {
     const f = newScheduleForm(ROWS, true);
     expect(f.gate).toBe('NON-MCX');
-    expect(f.exchanges).toEqual(['NSE', 'BSE', 'NFO', 'BFO', 'CDS']);
+    expect(f.exchanges).toEqual(['NSE', 'BSE', 'NFO', 'BFO']);
+    expect(defaultTicks(ROWS, 'MCX', true)).toEqual(['MCX', 'NCO']);
+    expect(defaultTicks([], 'CURRENCY', true)).toEqual(['CDS', 'BCD']);
+    // a new default session still lists everything on the gate
+    expect(newScheduleForm(ROWS, false).exchanges).toContain('CDS');
     expect(f.is_open).toBe(false);
   });
 });

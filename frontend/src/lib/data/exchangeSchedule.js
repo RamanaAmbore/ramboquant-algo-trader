@@ -37,11 +37,22 @@ export function currencyMembers(/** @type {string} */ gate, /** @type {string[]}
   return exchanges.filter((e) => registry.currency_hours_exchanges.includes(e));
 }
 
+/**
+ * The exchanges a new override ticks: only those the gate owns. A gate's row may
+ * also list currency exchanges (NON-MCX lists CDS), which follow CURRENCY hours.
+ * @param {any[]} rows @param {string} gate @param {boolean} override
+ */
+export function defaultTicks(rows, gate, override) {
+  const all = gateExchanges(rows, gate);
+  const borrowed = override ? currencyMembers(gate, all) : [];
+  return all.filter((e) => !borrowed.includes(e));
+}
+
 /** A blank form: a new date override, or a new recurring default session. */
 export function newScheduleForm(/** @type {any[]} */ rows, /** @type {boolean} */ override) {
   const gate = gateNames(rows)[0];
   return {
-    gate, exchanges: gateExchanges(rows, gate), override,
+    gate, exchanges: defaultTicks(rows, gate, override), override,
     date: null, weekdays: null, session_name: override ? 'closed' : '',
     is_open: !override, open_time: null, close_time: null,
     snapshot_time: null, snapshot_reset_time: null, reason: null,
