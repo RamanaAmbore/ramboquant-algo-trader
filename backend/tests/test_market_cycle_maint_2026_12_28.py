@@ -35,6 +35,7 @@ TASKS = {
     "purge_visitor_log": (retention, "_purge_visitor_log_once", 85),
     "purge_impersonation_events": (retention, "_purge_impersonation_events_once", 90),
     "purge_admin_email_events": (retention, "_purge_admin_email_events_once", 95),
+    "purge_sparkline_rows": (retention, "_purge_sparkline_rows_once", 100),
     "news_retention_purge": (market_content, "_dc_retention_purge_step", 105),
     "market_cycle_prune": (retention, "_purge_market_cycle_runs_once", 110),
     "perf_snapshot": (perf_snapshot, "_perf_snapshot_once", 120),

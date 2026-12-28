@@ -99,6 +99,11 @@ async def _news_purge_done(d) -> bool:
     return not await _news_retention_purge_needed()
 
 
+@_task("purge_sparkline_rows", 100, ())
+async def purge_sparkline_rows(ctx: Ctx) -> None:
+    await _bt("retention")._purge_sparkline_rows_once(ctx.cycle_date)
+
+
 # its own yearly marker is the evidence, so a swallowed failure leaves the task open
 @_task("news_retention_purge", 105, (), done=_news_purge_done, prod_only=True)
 async def news_retention_purge(ctx: Ctx) -> None:

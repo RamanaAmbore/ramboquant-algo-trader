@@ -196,7 +196,7 @@ from backend.api.background_tasks.ticker_watchdog import (  # noqa: F401
 from backend.api.background_tasks.retention import (  # noqa: F401
     _apply_retention, _purge_persistence_caches_once, _purge_audit_log_once,
     _purge_visitor_log_once, _purge_impersonation_events_once,
-    _purge_admin_email_events_once, _purge_market_cycle_runs_once,
+    _purge_admin_email_events_once, _purge_market_cycle_runs_once, _purge_sparkline_rows_once,
 )
 from backend.api.background_tasks.lifecycle import (  # noqa: F401
     _task_market_lifecycle, _task_closed_hours_refresh,

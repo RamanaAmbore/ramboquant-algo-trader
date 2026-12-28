@@ -287,3 +287,23 @@ async def _purge_market_cycle_runs_once(cycle_code: str, cycle_date) -> None:
              "d": cycle_date - timedelta(days=_MARKET_CYCLE_RUNS_KEEP_DAYS)})
         await session.commit()
     logger.info(f"Background: market_cycle_runs purged {max(res.rowcount or 0, 0)} row(s)")
+
+
+_SPARKLINE_KEEP_DAYS = 30
+
+
+async def _purge_sparkline_rows_once(as_of) -> None:
+    """Delete daily_book sparkline rows with a session date older than 30 days, keeping
+    each symbol's latest one (#136). No other daily_book kind is touched."""
+    from sqlalchemy import text
+    from backend.api.database import async_session
+
+    async with async_session() as session:
+        res = await session.execute(text(
+            "DELETE FROM daily_book WHERE kind = 'sparkline' AND date < :d AND EXISTS "
+            "(SELECT 1 FROM daily_book AS newer WHERE newer.kind = 'sparkline' "
+            "AND newer.account = daily_book.account AND newer.symbol = daily_book.symbol "
+            "AND newer.date > daily_book.date)"),
+            {"d": as_of - timedelta(days=_SPARKLINE_KEEP_DAYS)})
+        await session.commit()
+    logger.info(f"Background: daily_book sparkline purge — {max(res.rowcount or 0, 0)} row(s)")
