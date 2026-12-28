@@ -398,3 +398,21 @@ async def test_the_repair_keeps_a_settled_row(real_book):
     world.now = at(SAT, 1)
     await pc.complete_held_book("MCX", FRI)
     assert (await _rows(world))[CRUDE] == (2, 6000.0, 11.0)
+
+
+async def test_an_empty_answer_to_the_settled_run_is_a_failure(world):
+    await world.watch(("NSE", "HELD"))
+    world.quotes = {"NSE:HELD": 100.0}
+    world.now = at(FRI, 15, 31)
+    await pc.capture("NSE", FRI)
+    from backend.brokers import registry
+    broker = registry.get_market_data_broker()
+    answer, broker.quote = broker.quote, lambda keys: {}
+    world.now = at(FRI, 15, 45)
+    with pytest.raises(pc.FetchFailed):
+        await pc.capture("NSE", FRI, refetch=True)
+    rows = await world.sql("SELECT price, settled FROM price_snapshot")
+    assert [(float(r[0]), bool(r[1])) for r in rows] == [(100.0, False)]
+    broker.quote, world.quotes = answer, {"NSE:HELD": 101.0}
+    await pc.capture("NSE", FRI, refetch=True)
+    assert await world.price("HELD") == 101.0

@@ -136,7 +136,7 @@ async def fetch_prices(pairs: "set[tuple[str, str]]", *,
                        allow_empty: bool = False) -> "dict[tuple[str, str], float]":
     """`last_price` per pair; pairs answered without a positive price are absent. A failed
     batch raises with the earlier batches' prices. An answer with no symbol at all is a
-    failure unless `allow_empty` (only unlisted symbols are left to ask for)."""
+    failure unless `allow_empty` (only never-priced symbols are asked for, others priced)."""
     from backend.brokers.registry import get_market_data_broker
     keys = sorted(f"{e}:{s}" for e, s in pairs)
     answered: dict = {}
@@ -186,7 +186,7 @@ async def _price_set(market: str, session: date, exchanges: tuple, refetch: bool
     priced_before = len(await store.stored_set(session, exchanges)) > len(unpriced)
     failure = None
     try:
-        prices = await fetch_prices(wanted, allow_empty=priced_before)
+        prices = await fetch_prices(wanted, allow_empty=priced_before and wanted <= unpriced)
     except FetchFailed as e:
         prices, failure = e.partial, e
     now = clock()                               # the fetch may have crossed the cutoff
