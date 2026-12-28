@@ -6,7 +6,7 @@ import asyncio
 from backend.brokers import special_session_ttl as _ss_ttl  # GAP-26
 from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
-from backend.api.helpers.market_status_resolver import override_verdict
+from backend.api.helpers.market_status_resolver import override_verdict, segment_verdict
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_trading_day, mcx_close_time, _mt
 from backend.api.background_tasks._common import logger
 from backend.shared.exchanges import EXCHANGES, exchanges_for_segment
@@ -318,8 +318,7 @@ def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = No
     """
     now = now or timestamp_indian()
     key = str(segment_or_exchange or "").upper().strip()
-    members = next((s["exchanges"] for s in _get_segments() if str(s.get("name")).upper() == key), None)
-    verdict = override_verdict(members or [key], now)  # #142: schedule date rows
+    verdict = segment_verdict(key, _get_segments(), now)  # #142: schedule date rows
     if verdict is not None:
         return verdict
     if not _MARKET_STATUS_CACHE or _MARKET_STATUS_CACHE_DATE != now.date():

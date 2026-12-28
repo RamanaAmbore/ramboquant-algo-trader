@@ -91,6 +91,19 @@ def connectivity_verdict(exchanges, now: datetime) -> "bool | None":
     return False if hits and all(h is not None and not h.windows for h in hits) else None
 
 
+def segment_verdict(key: str, segments: list, now: datetime) -> "bool | None":
+    """``override_verdict`` for a gate name (its members) or an exchange code."""
+    members = next((s["exchanges"] for s in segments if str(s.get("name")).upper() == key), None)
+    return override_verdict(members or [key], now)
+
+
+def override_open_time(seg_cfg: dict, day: date) -> "time | None":
+    """The date row's open for a segment (``time.max`` = closed all day), else None."""
+    from backend.shared.helpers import market_times as mt
+    hit = override(day, representative_exchange(seg_cfg), mt.segment_hours(seg_cfg or {})[0])
+    return None if hit is None else (hit.open_time or time.max)
+
+
 def override(day: date, exchange: str, trading_open: time) -> "MarketStatus | None":
     """Level 1 only. None when the gate has no date row. As in exchange_clock, a
     date row suppresses the defaults: an exchange it does not list is closed.

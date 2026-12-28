@@ -87,13 +87,8 @@ async def _watchdog_check_market_open(
     # from the real market_segments YAML block (via _yaml_segment_for_gate)
     # through to is_market_open. Previously missing entirely, so an MCX
     # evening session on an equity holiday always read closed regardless
-    # of the pre-fetched special_sessions. Deliberately does NOT pass
-    # the sessions kwarg — `seg['hours_start']`/`seg['hours_end']` are this gate's
-    # own `exchange_schedule`-sourced window (today the recurring default,
-    # but a future per-date override row — e.g. a DST-adjusted MCX close,
-    # or a Muhurat session — is read from the SAME source); overriding
-    # with the YAML's static sessions list would silently discard that
-    # per-date accuracy.
+    # of the pre-fetched special_sessions. No sessions kwarg: the gate's own
+    # per-date exchange_schedule window must not be replaced by the static YAML.
     from backend.api.helpers.market_status_resolver import connectivity_verdict
     hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now) for s in segments]
     if True in hits:  # #142: schedule date rows first
