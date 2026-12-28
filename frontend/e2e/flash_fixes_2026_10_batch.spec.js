@@ -55,6 +55,7 @@ import { test, expect } from '@playwright/test';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import { armFlashRecorder, flashesOf } from './fixtures/flashRecorder.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
 import { blockLiveTicks } from './fixtures/derivMock.js';
@@ -215,16 +216,18 @@ test.describe('Part A — MarketPulse live DOM (window.__stores.tickBus)', () =>
     // A 0.05% move — under the OLD default 0.1% ltpFlashPct gate this would
     // NOT have flashed. With threshold gating removed entirely (operator
     // decision 2026-10-19), this real change DOES flash.
+    await armFlashRecorder(ltpCell);
     await writeLtp(page, SYM, baseline * 1.0005);
-    await expect(ltpCell).toHaveClass(/tf-up/, { timeout: 2_000 });
+    await expect(async () => expect(await flashesOf(ltpCell)).toContain('tf-up')).toPass({ timeout: 2_000 });
 
     // A much larger move also flashes, same as before — confirms removing
     // the gate didn't break the large-move case.
     await expect(ltpCell).not.toHaveClass(/tf-up/, { timeout: 2_000 });
     await passBusThrottle(page);
     const baseline2 = await readLtp(page, SYM);
+    await armFlashRecorder(ltpCell);
     await writeLtp(page, SYM, baseline2 * 1.05);
-    await expect(ltpCell).toHaveClass(/tf-up/, { timeout: 2_000 });
+    await expect(async () => expect(await flashesOf(ltpCell)).toContain('tf-up')).toPass({ timeout: 2_000 });
   });
 
   test('item 3 (REVERSED 2026-10-19): Chg% flashes on a real poll-driven value change, but NOT on an LTP-only tick', async ({ page }) => {

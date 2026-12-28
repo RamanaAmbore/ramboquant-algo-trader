@@ -34,6 +34,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { armFlashRecorder, flashesOf } from './fixtures/flashRecorder.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 const ACCT = 'ZG0790';
@@ -144,8 +145,9 @@ test.describe('Flash on any real change — GOLD-sized small ticks', () => {
     // ~140x below the OLD default 0.1% gate — and well below even a single
     // accumulation step the old fix needed. With threshold gating removed
     // entirely, this ONE tiny real change must flash on its own.
+    await armFlashRecorder(ltpCell);
     await writeLtp(page, SYM, baseline + 1);
-    await expect(ltpCell).toHaveClass(/tf-up/, { timeout: 2_000 });
+    await expect(async () => expect(await flashesOf(ltpCell)).toContain('tf-up')).toPass({ timeout: 2_000 });
 
     // Let it clear, then confirm a second, equally tiny move in the other
     // direction flashes tf-down just as immediately — no residual
@@ -153,7 +155,8 @@ test.describe('Flash on any real change — GOLD-sized small ticks', () => {
     await expect(ltpCell).not.toHaveClass(/tf-up/, { timeout: 2_000 });
     await page.waitForTimeout(300);
     const afterFirst = await readLtp(page, SYM);
+    await armFlashRecorder(ltpCell);
     await writeLtp(page, SYM, afterFirst - 1);
-    await expect(ltpCell).toHaveClass(/tf-down/, { timeout: 2_000 });
+    await expect(async () => expect(await flashesOf(ltpCell)).toContain('tf-down')).toPass({ timeout: 2_000 });
   });
 });
