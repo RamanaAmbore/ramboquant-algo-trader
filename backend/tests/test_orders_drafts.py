@@ -205,7 +205,8 @@ async def test_list_drafts_shows_real_account_for_admin(
 ):
     draft_id, _ = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True), patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), patch("backend.api.routes.orders.should_mask_accounts", return_value=False), \
+         patch("backend.api.middleware.viewer_payload.is_limited_viewer", return_value=False):
         resp = await async_client.get(
             "/api/orders/drafts", headers={"Authorization": "Bearer test"},
         )
@@ -275,7 +276,8 @@ async def test_patch_draft_updates_only_supplied_fields(
 ):
     draft_id, _ = seeded_rows
     with patch("backend.api.database.async_session", sqlite_session_factory), \
-         patch("backend.api.routes.orders.is_admin_request", return_value=True), patch("backend.api.routes.orders.should_mask_accounts", return_value=False):
+         patch("backend.api.routes.orders.is_admin_request", return_value=True), patch("backend.api.routes.orders.should_mask_accounts", return_value=False), \
+         patch("backend.api.middleware.viewer_payload.is_limited_viewer", return_value=False):
         resp = await async_client.patch(
             f"/api/orders/drafts/{draft_id}",
             json={"quantity": 75},

@@ -20,6 +20,7 @@ from litestar.exceptions import HTTPException
 
 from backend.api.auth_guard import auth_or_demo_guard, is_admin_request
 from backend.api.database import async_session
+from backend.api.middleware.viewer_payload import is_limited_viewer, redact_text
 from backend.api.models import Agent, AgentEvent, AlgoOrder, AlgoOrderEvent
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import mask_account, mask_account_in_text
@@ -220,7 +221,8 @@ def _build_agent_row(ae, slug, *, mask, mask_p=None) -> UnifiedLogRow:
     )
 
 
-def _agent_row_survives_filters(ae, *, kind_set: set[str], acct_set: set[str]) -> bool:
+def _agent_row_survives_filters(ae, *, kind_set: set[str], acct_set: set[str],
+                                mask=_identity) -> bool:
     """Post-query filters that couldn't be pushed into SQL cleanly.
 
     Kind check is redundant with the SQL WHERE but kept as a safety net
@@ -233,7 +235,7 @@ def _agent_row_survives_filters(ae, *, kind_set: set[str], acct_set: set[str]) -
         return False
     if acct_set:
         acct_raw = _extract_agent_account(ae)
-        if acct_raw and acct_raw not in acct_set:
+        if acct_raw and mask(acct_raw) not in acct_set:
             return False
     return True
 
@@ -272,6 +274,10 @@ class LogsController(Controller):
         do_mask = not is_admin_request(request)
         mask = _mask_account if do_mask else _identity
         mask_p = _mask_payload if do_mask else _identity
+        # A limited viewer filters on masked values only, never probes real ids.
+        limited = is_limited_viewer(request)
+        seen = _mask_account if limited else _identity
+        safe = (lambda raw: redact_text(raw or "")) if limited else _identity
 
         async with async_session() as s:
             oe_rows = await _fetch_order_events(
@@ -286,12 +292,12 @@ class LogsController(Controller):
         rows: list[UnifiedLogRow] = [
             _build_order_row(oe, account, mode, mask=mask, mask_p=mask_p)
             for oe, account, mode in oe_rows
-            if _order_matches_account(account, oe.payload_json, acct_set)
+            if _order_matches_account(seen(account), safe(oe.payload_json), acct_set)
         ]
         rows.extend(
             _build_agent_row(ae, slug, mask=mask, mask_p=mask_p)
             for ae, slug in ae_rows
-            if _agent_row_survives_filters(ae, kind_set=kind_set, acct_set=acct_set)
+            if _agent_row_survives_filters(ae, kind_set=kind_set, acct_set=acct_set, mask=seen)
         )
 
         # Sort merged list newest-first, cap to limit

@@ -13,6 +13,7 @@ from litestar.exceptions import WebSocketDisconnect
 
 from backend.api.models import AlgoEvent
 from backend.api.persistence.event_queue import EventQueue as _EventQueue
+from backend.api.routes.ws import _auth_frame_valid, _frame_for, _signed_in_queues
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -73,13 +74,15 @@ async def algo_ws_handler(socket: WebSocket) -> None:
     async def _send_loop():
         while True:
             msg = await queue.get()
-            await socket.send_data(msg)
+            await socket.send_data(_frame_for(queue, msg))
 
     async def _recv_loop():
         while True:
             data = await socket.receive_data(mode="text")
             if data == "ping":
                 await socket.send_data("pong")
+            elif _auth_frame_valid(data):
+                _signed_in_queues.add(queue)
 
     send_task = asyncio.create_task(_send_loop())
     recv_task = asyncio.create_task(_recv_loop())
@@ -94,6 +97,7 @@ async def algo_ws_handler(socket: WebSocket) -> None:
         pass
     finally:
         _ws_clients.discard(queue)
+        _signed_in_queues.discard(queue)
         logger.info(f"Algo WS: client disconnected, total={len(_ws_clients)}")
         try:
             await socket.close()

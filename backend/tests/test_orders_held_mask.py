@@ -71,7 +71,8 @@ async def test_held_route_shows_real_account_for_admin_request(async_client):
     account code, matching every sibling list route's convention."""
     row = _held_row()
     with patch("backend.api.database.async_session", return_value=_mock_session([row])), \
-         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False):
+         patch("backend.api.routes.orders_held.should_mask_accounts", return_value=False), \
+         patch("backend.api.middleware.viewer_payload.is_limited_viewer", return_value=False):
         resp = await async_client.get(
             "/api/orders/held", headers={"Authorization": "Bearer test"},
         )
