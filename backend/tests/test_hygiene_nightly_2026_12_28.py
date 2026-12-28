@@ -69,6 +69,22 @@ def test_fix_keeps_the_queue_when_the_verify_run_executes_nothing(repo, monkeypa
     assert "queue kept" in res["reason"]
 
 
+def test_fix_session_is_mocked_and_fits_inside_the_stage_timeout(repo, monkeypatch):
+    s = stage("fix", repo, monkeypatch, BROKEN)
+    calls, clock = [], [1000.0]
+    monkeypatch.setattr(stagelib.time, "time", lambda: clock[0])
+
+    def session(s_, wt, prompt, **kw):
+        calls.append(kw)
+        clock[0] += kw["timeout_min"] * 60          # every session runs to its limit
+
+    monkeypatch.setattr(stagelib, "claude_session", session)
+    stagelib.stage_fix(s)
+    assert all(c["extra"] == {"E2E_API_TARGET": "http://127.0.0.1:9"} for c in calls)
+    budget = s.cfg["stages"]["fix"]["timeout_min"]
+    assert calls and sum(c["timeout_min"] for c in calls) + stagelib.VERIFY_ALLOWANCE_MIN < budget
+
+
 def test_stub_auth_is_fresh_and_decodable(tmp_path, monkeypatch):
     import base64
     monkeypatch.delenv("PLAYWRIGHT_USER", raising=False)

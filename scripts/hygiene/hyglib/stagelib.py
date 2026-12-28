@@ -520,13 +520,13 @@ def sandbox_env(s, wt, extra=None):
     return env
 
 
-def claude_session(s, wt, prompt, timeout_min=None, branch=None):
+def claude_session(s, wt, prompt, timeout_min=None, branch=None, extra=None):
     cl = s.cfg["claude"]
     tmo = (timeout_min or cl["session_timeout_min"]) * 60
     t0 = time.time()
     try:
         p = subprocess.run(["claude", "-p", prompt, "--permission-mode", "bypassPermissions", "--add-dir", str(wt),
-                            "--max-turns", str(cl["max_turns"]), "--output-format", "json"], cwd=wt, env=sandbox_env(s, wt, {"HYGIENE_BRANCH": branch} if branch else None),
+                            "--max-turns", str(cl["max_turns"]), "--output-format", "json"], cwd=wt, env=sandbox_env(s, wt, dict(extra or {}, **({"HYGIENE_BRANCH": branch} if branch else {}))),
                            capture_output=True, text=True, timeout=tmo, stdin=subprocess.DEVNULL)
         j = json.loads(p.stdout or "{}")
         sess = {"prompt": prompt[:40], "seconds": round(time.time() - t0), "cost_usd": j.get("total_cost_usd"), "turns": j.get("num_turns"),
@@ -542,6 +542,9 @@ def claude_session(s, wt, prompt, timeout_min=None, branch=None):
 
 
 # ============================================================ 5 fix
+VERIFY_ALLOWANCE_MIN, MIN_SESSION_MIN = 15, 10
+
+
 def guard_branch(s, wt, base):
     """Assertion-count guard on the NET change (base..HEAD) of every spec the fix commits touched. A violating spec is
     restored to `base` in a new commit. Never `git revert`: a later commit on the same file made it conflict (#59)."""
@@ -571,13 +574,18 @@ def stage_fix(s):
     start = time.time()
     rounds, reverted, broken = 0, [], ""
     cap = s.cfg["stages"]["fix"]["timeout_min"] * 60 - 300
-    while rounds < 3 and time.time() - start < cap:
+    while rounds < 3:
+        # A session may not eat the stage's own timeout: keep VERIFY_ALLOWANCE_MIN for the queue re-run.
+        minutes = min(s.cfg["claude"]["session_timeout_min"], int((cap - (time.time() - start)) // 60) - VERIFY_ALLOWANCE_MIN)
+        if minutes < MIN_SESSION_MIN:
+            break
         q = core.read_json(s.hyg / "e2e" / "queue.json", []) or []
         if not q:
             break
         rounds += 1
         base = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
-        claude_session(s, wt, "/e2efix")
+        # DEAD_PROXY: the session's own vite would otherwise default to the live dev API.
+        claude_session(s, wt, "/e2efix", timeout_min=minutes, extra={"E2E_API_TARGET": DEAD_PROXY})
         reverted += guard_branch(s, wt, base)
         specs = [x["spec"] for x in q]
         rep = s.hyg / "e2e" / f"{s.date}.verify{rounds}.json"
