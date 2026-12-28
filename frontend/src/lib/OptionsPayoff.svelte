@@ -758,7 +758,7 @@
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import { curveBreakevens } from '$lib/payoff/payoffDecisionStats.js';
   import {
-    defaultDteSliderValue, dteSliderMax, hasDteSliderRange,
+    ceilDte, dteSliderMax, hasDteSliderRange,
     resolveAsOfDaysForChange, resolveSliderDisplayValue,
   } from '$lib/data/dteSlider.js';
 
@@ -771,82 +771,59 @@
   // so the SAME `pathToday`/`curveAtSpot`/dart rendering above is
   // reused unchanged — no new curve-drawing code.
   //
-  // Hidden entirely unless the caller wires `onAsOfDaysChange` AND the
-  // strategy has at least one whole day of real DTE left — otherwise
-  // the slider would offer a single, inert [0,0] position (an expiry-
-  // day-afternoon strategy, or no strategy loaded yet).
-  const _dteMax = $derived(dteSliderMax(dte));
-  const _showDteSlider = $derived(!!onAsOfDaysChange && hasDteSliderRange(dte));
+  // `dte` is the LIVE fractional DTE (the caller ticks it). Hidden unless the
+  // caller wires `onAsOfDaysChange` and time remains (or a what-if is held).
+  const _dteLive = $derived(ceilDte(dte) ?? 0);
+  const _dteMax = $derived(dteSliderMax(dte, asOfDays));
+  const _showDteSlider = $derived(!!onAsOfDaysChange && (hasDteSliderRange(dte) || asOfDays != null));
 
-  /** @type {number} */
-  let _dteSliderValue = $state(0);
-  // Plain (non-reactive) flag — mutated synchronously by the input
-  // handler, read inside the resync effect's own untrack() block below.
-  // Same "plain closure var read via untrack" technique _pinnedX/
-  // _yHyst/_lastZoomSig already use elsewhere in this file: while the
-  // operator is mid-drag, a routine `dte` tick (periodic refetch) must
-  // not yank the slider back to the live default out from under their
-  // thumb.
-  let _dteDragging = false;
+  // Value under the operator's thumb until the debounced commit; null = none.
+  let _dtePending = $state(/** @type {number|null} */ (null));
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _dteDebounceTimer = null;
-
-  // Resync the displayed value from the caller's committed `asOfDays`
-  // (controlled prop — `null` after a reset, or the caller's own
-  // periodic `dte` update while `asOfDays` stays null) whenever either
-  // changes. `untrack()` on the write side only — `asOfDays`/`dte` are
-  // read OUTSIDE untrack so this effect still reruns when either moves.
-  $effect(() => {
-    const extAsOfDays = asOfDays;
-    const d = dte;
-    untrack(() => {
-      if (_dteDragging) return;
-      _dteSliderValue = resolveSliderDisplayValue(extAsOfDays, d);
-    });
-  });
+  const _dteSliderValue = $derived(_dtePending ?? resolveSliderDisplayValue(asOfDays, dte));
 
   function _onDteSliderInput(/** @type {Event} */ e) {
     const target = /** @type {HTMLInputElement} */ (e.currentTarget);
-    const val = Number(target.value);
+    let val = Number(target.value);
     if (!Number.isFinite(val)) return;
-    _dteSliderValue = val;
-    _dteDragging = true;
+    val = Math.min(Math.round(val * 10) / 10, _dteLive);  // never more time than is left
+    target.value = String(val);
+    _dtePending = val;
     if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
     _dteDebounceTimer = setTimeout(() => {
-      _dteDragging = false;
       _dteDebounceTimer = null;
+      _dtePending = null;
       onAsOfDaysChange?.(resolveAsOfDaysForChange(val, dte));
     }, 200);
   }
 
-  // Reset the slider straight back to the real (live) DTE — same `null`
-  // "real DTE" convention resolveAsOfDaysForChange()'s own equality
-  // check produces when the slider is dragged back to its default
-  // position, just reached directly instead of via the track. Cancels
-  // any in-flight debounce so a pending drag-release commit can never
-  // overwrite this reset a moment later, and updates the displayed
-  // value immediately (same instant-feedback pattern the input handler
-  // above already uses) rather than waiting on the resync effect.
+  // Back to live. Cancels a pending drag commit so it cannot overwrite this.
   function _resetDte() {
-    if (_dteDebounceTimer) {
-      clearTimeout(_dteDebounceTimer);
-      _dteDebounceTimer = null;
-    }
-    _dteDragging = false;
-    _dteSliderValue = defaultDteSliderValue(dte) ?? 0;
+    if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
+    _dteDebounceTimer = null;
+    _dtePending = null;
     onAsOfDaysChange?.(null);
   }
+
+  // Crossing the contract close: the slider goes away, so drop any what-if and
+  // refetch the at-expiry curve (polling is paused once markets are closed).
+  let _dteHadTime = false;
+  $effect(() => {
+    const has = hasDteSliderRange(dte);
+    const known = dte != null;
+    untrack(() => {
+      if (_dteHadTime && known && !has) _resetDte();
+      _dteHadTime = has;
+    });
+  });
 
   onDestroy(() => {
     if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
   });
 
-  // True whenever the slider sits away from the real-DTE default —
-  // drives the WHAT-IF/LIVE mode pill, same visual role as
-  // ReplayScrubber's own LIVE/SCRUB pill. Updates immediately on input
-  // (before the debounced emit fires) so the operator gets instant
-  // visual feedback that they're viewing a hypothetical curve.
-  const _dteIsWhatIf = $derived(_dteSliderValue !== (defaultDteSliderValue(dte) ?? 0));
+  // WHAT-IF from the first input until Reset, even if live drifts onto the pick.
+  const _dteIsWhatIf = $derived(_dtePending != null ? _dtePending < _dteLive : asOfDays != null);
 
   const _pulse = createChartRefreshPulse();
   // B1 fix — fire the full-chart cyan pulse ONLY when the leg

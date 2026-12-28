@@ -5,7 +5,7 @@
   // `/api/simulator/status`. Payoff diagram, Greeks, risk metrics, POP,
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
-  import { todayCurveOffset } from '$lib/data/dteSlider.js';
+  import { todayCurveOffset, liveDteDays } from '$lib/data/dteSlider.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
   import { downloadBlob } from '$lib/data/derivativesPageHelpers.js';
@@ -5659,6 +5659,7 @@
     spanSigmas:         strategy?.span_sigmas,
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
+    expiry:             strategy?.expiry, underlying: strategy?.underlying,
     ivProxy:            strategy?.iv_proxy, decision:           _offsetDecision,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
@@ -6179,7 +6180,7 @@
         intermediateCurves={payoffDisplay?.intermediateCurves ?? []}
         spanSigmas={payoffDisplay?.spanSigmas}
         spanPct={payoffDisplay?.spanPct}
-        dte={payoffDisplay?.dte}
+        dte={liveDteDays(payoffDisplay?.expiry, payoffDisplay?.underlying, _staleCheckNow, payoffDisplay?.dte)}
         ivProxy={payoffDisplay?.ivProxy}
         legCount={payoffDisplay ? payoffDisplay.legCount : (legs.length + _equityLegs.length)}
         multiExpiry={payoffDisplay?.multiExpiry ?? false}

@@ -16,7 +16,7 @@ const FUT = 'NIFTY26DECFUT';
 const CE = 'NIFTY26DEC25000CE';
 const CLOSED = 'NIFTY26DEC25500CE';
 const SPOT = 25000;
-const DTE = 4.8;                 // slider default 5
+const DTE = 4.8;                 // live slider position
 const REALISED = -319000;        // closed leg, locked in
 const EXP_AT_SPOT = 290000;      // raw expiry curve at spot (no realised)
 const TIME_VALUE = 5000;         // today premium per remaining day
@@ -115,6 +115,6 @@ test('slider at 0 DTE: Today curve, dart and pill figures equal Exp, realised P&
   await expect.poll(async () => (await figures())[2]).toBe(want);
 
   // Reset restores the live broker-matched curve.
-  await drag(page, slider, 5, null);
+  await drag(page, slider, DTE, null);
   await expect.poll(model, { timeout: 10_000 }).toBe(REALISED);
 });

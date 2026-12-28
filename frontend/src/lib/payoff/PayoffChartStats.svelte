@@ -1,4 +1,5 @@
 <script>
+  import { formatDte } from '$lib/data/dteSlider.js';
   // On-chart stat overlay of OptionsPayoff.svelte (LTP / Chg % / Day P&L /
   // Model P&L / Exp P&L / DTE / IV rows). Pure render: every figure is read
   // from the parent's single-sourced derivations, nothing is recomputed here.
@@ -254,7 +255,7 @@
         <InfoHint popup hideButton id="ps-hint-dte" anchor={_psHintAnchor.dte} bind:open={_psHintOpen.dte}
           panel title="DTE" text="Fractional time remaining until the contract's own close (index F&O and CDS 15:30 IST; stock F&O 15:45; MCX 23:30/23:55 DST-aware) — not a flat calendar-day count. Decreases continuously through the trading day and reaches 0 only at the close itself, so on expiry day this reads a fraction of a day, not a full one." />
       </span>
-      <span class="ps-v">{dte.toFixed(2)}</span>
+      <span class="ps-v">{formatDte(dte)}</span>
     </div>
   {/if}
   {#if ivProxy != null}

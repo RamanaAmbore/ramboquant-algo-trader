@@ -58,7 +58,7 @@ import { figureText } from './fixtures/payoffPills.js';
 const ACCOUNT_A = 'ZG0790';
 const SYM = 'NIFTY26DEC25000CE';
 const SPOT = 25000;
-const REAL_DTE = 4.8;        // rounds to 5 -> slider default
+const REAL_DTE = 4.8;        // no `expiry` in the mock -> this is the live DTE
 const DEFAULT_TODAY = 400;   // today_value when as_of_days is null/absent
 const EXPIRY_VALUE = 100;    // expiry_value — constant across every request
 const MID_TODAY = 250;       // today_value when as_of_days is the mid value (2)
@@ -254,8 +254,8 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     expect(Math.round(markDefault.value), `Mark P&L at load: ${markDefault.text}`).toBe(DEFAULT_TODAY);
 
     const sliderValue = await slider.inputValue();
-    expect(Number(sliderValue), `slider defaulted to ${sliderValue}, expected Math.round(${REAL_DTE})`)
-      .toBe(Math.round(REAL_DTE));
+    expect(Number(sliderValue), `slider defaulted to ${sliderValue}, expected ${REAL_DTE}`)
+      .toBe(REAL_DTE);
 
     // Mode pill reads LIVE (not WHAT-IF) at the default position.
     const modePill = shell.locator('.payoff-dte-mode');
@@ -273,7 +273,7 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     expect(Math.round(exp.value), `Exp P&L: ${exp.text}`).toBe(EXPIRY_VALUE);
 
     await expect(modePill).toHaveClass(/payoff-dte-mode-whatif/);
-    await expect(modePill).toHaveText(/WHAT-IF · 0 DTE/);
+    await expect(modePill).toHaveText(/WHAT-IF · 0\.0 DTE/);
 
     // ── (c) an intermediate value diverges from both the default and expiry ──
     await dragDteSliderAndAwaitResponse(page, slider, 2, 2);
@@ -283,12 +283,12 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
     ).toBe(MID_TODAY);
     expect(MID_TODAY).not.toBe(DEFAULT_TODAY);
     expect(MID_TODAY).not.toBe(EXPIRY_VALUE);
-    await expect(modePill).toHaveText(/WHAT-IF · 2 DTE/);
+    await expect(modePill).toHaveText(/WHAT-IF · 2\.0 DTE/);
 
     // ── (d) resetting to the default DTE restores the original curve ──
     // The request fired at the reset position must omit as_of_days
     // (null) — the exact pre-feature default shape.
-    await dragDteSliderAndAwaitResponse(page, slider, Math.round(REAL_DTE), null);
+    await dragDteSliderAndAwaitResponse(page, slider, REAL_DTE, null);
     await expect.poll(
       () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
       { timeout: 10_000, message: 'Mark P&L did not settle back to the default value after resetting' },
@@ -351,7 +351,7 @@ test.describe('Payoff chart — what-if days-to-expiry slider', () => {
       () => readStatRowValueOnce(page, 'Mark P&L').then((v) => Math.round(v)),
       { timeout: 10_000, message: 'Mark P&L did not settle back to the default value after clicking reset' },
     ).toBe(DEFAULT_TODAY);
-    expect(Number(await slider.inputValue())).toBe(Math.round(REAL_DTE));
+    expect(Number(await slider.inputValue())).toBe(REAL_DTE);
     await expect(modePill).toHaveClass(/payoff-dte-mode-live/);
     await expect(modePill).not.toHaveClass(/payoff-dte-mode-whatif/);
     await expect(resetBtn).toBeHidden();
