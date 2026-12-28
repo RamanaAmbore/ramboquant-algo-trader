@@ -12,11 +12,9 @@
  *      widening, not a regression — the prior 5-exchange list was itself
  *      stale drift (same class of bug the backend registry's own docstring
  *      documents for `instruments.py`'s old `_EXCHANGES`).
- *   2. The admin Settings page's `GATE_EXCHANGES` grouping (used only to
- *      populate the exchange-schedule-override form's checkbox list once a
- *      gate is picked) — now derived from the registry's equity/commodity
- *      segment split instead of a literal that omitted BCD (NSE gate) and
- *      NCO (MCX gate).
+ *   2. The admin Settings page's exchange-schedule form: gates and their
+ *      exchanges come from the loaded default rows (#144); the registry is
+ *      only the fallback in `$lib/data/exchangeSchedule.js`.
  *   3. `frontend/src/lib/order/OrderKnobsRow.svelte` + its call site in
  *      `OrderTicket.svelte` — dead `exchange`/`onExchangeChange`/
  *      `exchangeOptions` prop plumbing (left behind when the in-ticket
