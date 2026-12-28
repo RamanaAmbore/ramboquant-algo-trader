@@ -13,11 +13,11 @@
  *
  * What this guards (2026-10-02 fix — "Fix 2: wire fill-watch backstop
  * cadence to the new setting"):
- *   1. The layout reads `polling.slow_ms` from fetchSettings() and calls
+ *   1. The layout reads `polling.slow_ms` from fetchPollingSettings() and calls
  *      `setFillWatchIntervalMs()` with it — the settings-driven half.
  *   2. CRITICAL regression this fix closes: the original
  *      `visibleInterval(pollOrderFillWatch, 5000)` call ran synchronously
- *      in onMount, BEFORE the async fetchSettings() promise above it ever
+ *      in onMount, BEFORE the async fetchPollingSettings() promise above it ever
  *      resolves. Calling `setFillWatchIntervalMs()` without also tearing
  *      down + recreating the already-created interval would be a dead
  *      write — the running timer would keep ticking at whatever cadence
@@ -54,7 +54,7 @@ describe('(algo)/+layout.svelte — fill-watch backstop cadence wiring', () => {
       .toBe(true);
   });
 
-  it('reads polling.slow_ms from the fetchSettings() response', () => {
+  it('reads polling.slow_ms from the fetchPollingSettings() response', () => {
     expect(src.includes("s?.key === 'polling.slow_ms'")).toBe(true);
   });
 
@@ -66,7 +66,7 @@ describe('(algo)/+layout.svelte — fill-watch backstop cadence wiring', () => {
   it('re-arms the interval (tears down + recreates) in the SAME block that sets the cadence — ' +
      'the critical fix: a bare setter call with no re-arm would be a dead write', () => {
     // Slice from the setFillWatchIntervalMs call to the next top-level
-    // "} catch" that closes the fetchSettings() async IIFE, then confirm
+    // "} catch" that closes the fetchPollingSettings() async IIFE, then confirm
     // both a teardown call and a fresh visibleInterval(...) call appear
     // in that slice.
     const setterIdx = src.indexOf('setFillWatchIntervalMs(slowV);');
