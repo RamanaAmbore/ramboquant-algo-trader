@@ -130,21 +130,31 @@ test.describe('entry and output cards go full screen and back', () => {
     });
   }
 
-  test('full-screen entry keeps box and Send above an on-screen keyboard @mobile-only', async ({ page }) => {
-    const { width, height } = page.viewportSize();
-    const c = card(page, 'MCP chat');
-    await c.getByRole('button', { name: 'Expand Ask Claude to fullscreen' }).click();
-    await page.locator(ENTRY).fill('typing');
-    // A keyboard covering the lower half: everything usable stays in the top half
-    // of a tall phone, or above the fold when the viewport itself shrinks.
-    const keyboardTop = height > 500 ? height / 2 : height;
-    for (const el of [page.locator(ENTRY), page.getByRole('button', { name: 'Send', exact: true })]) {
-      const b = await el.boundingBox();
-      expect(b.y + b.height).toBeLessThanOrEqual(keyboardTop + 40);
-      expect(b.x + b.width).toBeLessThanOrEqual(width);
-      expect(await uncovered(el)).toBe(true);
-    }
-  });
+  for (const size of [null, [320, 568], [375, 667], [390, 844]]) {
+    const at = size ? size.join('x') : 'the project viewport';
+    test(`full-screen entry stays above an on-screen keyboard at ${at} @mobile-only`, async ({ page }) => {
+      if (size) await page.setViewportSize({ width: size[0], height: size[1] });
+      const { width, height } = page.viewportSize();
+      const c = card(page, 'MCP chat');
+      await c.getByRole('button', { name: 'Expand Ask Claude to fullscreen' }).click();
+      await page.locator(ENTRY).fill('typing');
+      // A keyboard covers the lower half of a tall screen. A short (landscape)
+      // viewport shrinks with the keyboard, so there the fold is the limit.
+      const keyboardTop = height > 500 ? height / 2 : height;
+      for (const el of [page.locator(ENTRY), page.getByRole('button', { name: 'Send', exact: true })]) {
+        await expect.poll(async () => {
+          const b = await el.boundingBox();
+          return b.y + b.height;
+        }).toBeLessThanOrEqual(keyboardTop);
+        const b = await el.boundingBox();
+        expect(b.x + b.width).toBeLessThanOrEqual(width);
+        expect(await uncovered(el)).toBe(true);
+      }
+      // Under 16px iOS zooms the page when the box takes focus.
+      const px = await page.locator(ENTRY).evaluate((el) => parseFloat(getComputedStyle(el).fontSize));
+      expect(px).toBeGreaterThanOrEqual(16);
+    });
+  }
 
   test('Download saves the reply and is disabled before there is one', async ({ page }) => {
     const btn = card(page, 'MCP output').getByRole('button', { name: /Download the reply/ });

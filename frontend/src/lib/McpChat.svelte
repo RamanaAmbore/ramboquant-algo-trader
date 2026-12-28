@@ -101,7 +101,12 @@
     /* The on-screen keyboard overlays a fixed full-screen card (iOS does not
        shrink dvh for it), so Send sits above the box and the box stays in the
        upper part of the screen. */
-    .lab-card.fs-card-on .lab-chat-input { flex: 0 0 auto; height: 30dvh; }
+    .lab-card.fs-card-on .lab-chat-input {
+      flex: 0 0 auto;
+      /* Ends at mid-screen: page chrome above the card, then 5.5rem of card
+         padding, header and Send row. */
+      height: calc(50dvh - var(--fs-card-top, 6.3rem) - 5.5rem);
+    }
     .lab-card.fs-card-on .lab-chat-actions { order: -1; }
     .lab-card.fs-card-on :global(.card-header) { order: -2; }
   }
