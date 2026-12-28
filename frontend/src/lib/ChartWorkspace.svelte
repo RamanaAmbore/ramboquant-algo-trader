@@ -62,8 +62,9 @@
   } from '$lib/chart/indicators.js';
   import { smaPath, emaPath, vwapPath, bbPaths, rsiSeries, macdSeries } from '$lib/chart/paths.js';
   import {
-    loadInstruments, findNearestFuture,
+    loadInstruments, findNearestFuture, instrumentsCacheVersion,
   } from '$lib/data/instruments';
+  import { calendarDaysToExpiry } from '$lib/dateFormat.js';
   import { resolveUnderlying, MCX_COMMODITIES, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
@@ -280,15 +281,15 @@
   // The _resolveFetchSymbol path already handles the OHLCV fetch for
   // MCX roots; this derived is purely for the display chip.
   const _frontMonthInfo = $derived.by(() => {
+    $instrumentsCacheVersion; // the master loads after first render
     const upper = String(symbol || '').toUpperCase();
     if (!MCX_COMMODITIES.has(upper)) return null;    // only MCX roots
     if (INDEX_LTP_KEY[upper]) return null;            // guard (shouldn't overlap, but safe)
     const fut = findNearestFuture(upper);
     if (!fut?.s || !fut?.x) return null;
     const expiryIso = String(fut.x);                 // "YYYY-MM-DD"
-    const todayMs   = Date.now();
     const expiryMs  = Date.parse(expiryIso + 'T23:59:00+05:30'); // IST EOD
-    const daysLeft  = Math.ceil((expiryMs - todayMs) / 86_400_000);
+    const daysLeft  = calendarDaysToExpiry(expiryIso) ?? 0;
     const rolling   = daysLeft <= 3;
     // Format expiry as "19 Jun" for the chip label.
     const expDate   = new Date(expiryMs);
@@ -1994,7 +1995,7 @@
       <span class="cw-fm-chip" class:cw-fm-rolling={_frontMonthInfo?.rolling}
             title="Instrument cache resolved {symbol} → {_frontMonthInfo?.contract} (exchange: {_frontMonthInfo?.exchange})">
         {#if _frontMonthInfo?.rolling}
-          Front-month: {_frontMonthInfo?.contract} · rolls in {_frontMonthInfo?.daysLeft} {_frontMonthInfo?.daysLeft === 1 ? 'day' : 'days'}
+          Front-month: {_frontMonthInfo?.contract} · rolls {_frontMonthInfo?.daysLeft === 0 ? 'today' : `in ${_frontMonthInfo?.daysLeft} ${_frontMonthInfo?.daysLeft === 1 ? 'day' : 'days'}`}
         {:else}
           Front-month: {_frontMonthInfo?.contract} · expiry {_frontMonthInfo?.expLabel}
         {/if}

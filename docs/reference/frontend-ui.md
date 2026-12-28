@@ -2,6 +2,8 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+**Days to expiry has two conventions, no third (#68, #149)** — Labels (Chain expiry chip, chart front-month chip) show whole IST calendar days via `calendarDaysToExpiry()` (`dateFormat.js`): 0 only on expiry day. Math (Legs Dist σ; the payoff stat is backend-computed) uses fractional days to the contract's own close via `resolveExpiryCloseDateTime()` (`data/mcxCloseTime.js`). Never floor 24h blocks to a close time and never assume 15:30.
+
 **Cross-account aggregates must not freeze on single-account degradation (2026-09-29)** — Frontend totals use include-not-exclude aggregation: they sum every non-TOTAL row actually present, including stale accounts' substituted LKG values, and never freeze to a remembered scalar.
 - `fundsAggregate.js` (`sumMarginAvail`, `sumMarginTotal`, `sumLiveCashTotal`) returns `null` only when `fundRows` is null/empty; `PositionStrip.svelte` `fmtMoney()` renders `null → '—'`.
 - Invariant: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
