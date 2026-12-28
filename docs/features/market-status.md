@@ -64,7 +64,7 @@ A schedule edit reaches the API process at once (the edit route reloads the cach
 
 ## Currency hours everywhere
 
-CDS and BCD trade weekdays 09:00-17:00 (`currency_hours`); NCO follows MCX. Readers that ask "is this exchange, or anything, open" use each exchange's own hours, including the quote closed check, the any-segment-open checks (API and conn_service), the fill-poller cache, the watchdog and performance refresh, the startup EOD snapshot skip, the direct-mode ticker unsubscribe and the cached-bar completeness check. `market_segments.equity` still lists CDS/BCD for margin and P&L mapping.
+CDS and BCD trade weekdays 09:00-17:00 (`currency_hours`); NCO follows MCX. Readers that ask "is this exchange, or anything, open" use each exchange's own hours, including the quote closed check, the API any-segment-open checks, the fill-poller cache, performance refresh, the startup EOD snapshot skip, the direct-mode ticker unsubscribe and the cached-bar completeness check. `market_segments.equity` still lists CDS/BCD for margin and P&L mapping. Exception: the two ticker health/failover checks (conn_service watchdog, API ticker watchdog) do not count currency, because with no currency token subscribed the silence would swap accounts; so there is no failover in a currency-only window.
 
 ## Settings page (#144)
 `/admin/settings` Exchange Schedule creates with POST, edits with PUT `/{id}`, deletes with DELETE `/{id}`.

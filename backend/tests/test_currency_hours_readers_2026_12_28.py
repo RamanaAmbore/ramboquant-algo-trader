@@ -92,7 +92,9 @@ def test_every_reader_uses_currency_hours(world, monkeypatch, hh, mm, is_open, e
     assert segment_cfg.currency_open(now) is is_open
     if extra or hh >= 16:  # the stock segment is shut, so only currency can answer
         assert dtu.is_any_segment_open(now) is is_open
-        assert asyncio.run(calendar_gate.any_segment_open_now()) is is_open
+        # ticker failover checks stay off: with no currency token subscribed, silence
+        # would read as a dead account and swap it
+        assert asyncio.run(calendar_gate.any_segment_open_now()) is False
         assert ms.is_any_segment_open_cached(now) is is_open
 
 
@@ -122,7 +124,7 @@ def test_close_time_without_a_schedule_is_the_exchange_own(world, monkeypatch):
 
 
 @pytest.mark.parametrize("exchange,utc,complete", [  # IST = UTC + 05:30
-    ("CDS", "10:00", False), ("CDS", "11:00", True), ("BCD", "10:30", False),
+    ("CDS", "10:00", False), ("CDS", "10:30", True), ("BCD", "10:00", False),
     ("NCO", "10:00", False), ("NCO", "17:30", True), ("NFO", "09:30", True)])
 def test_cached_bars_are_complete_only_at_the_own_close(exchange, utc, complete):
     bar = {"bar_ts": f"2027-01-05T{utc}:00Z"}
@@ -196,3 +198,36 @@ async def test_direct_ticker_unsubscribe_keeps_currency_and_nco(monkeypatch):
     ticker.unsubscribe = dropped.extend
     await ticker.unsubscribe_non_mcx()
     assert dropped == [5]
+
+
+def test_special_session_filed_under_nse_moves_currency_day_and_times(world, monkeypatch):
+    world.special = {"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}
+    assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.OPEN
+    assert cal.session_times(SAT) == (time(18), time(19))
+
+
+@pytest.mark.parametrize("cds_open,fired", [(True, 0), (False, 1)])
+async def test_startup_snapshot_waits_while_only_currency_is_open(monkeypatch, cds_open, fired):
+    from backend.api.background_tasks import session_cycle as sc
+    from backend.api.background_tasks import startup_snapshot_guard as guard
+    from backend.api.algo import snapshot_replay_guard as replay
+    calls = []
+
+    async def _fire(label, **kw):
+        calls.append(label)
+
+    monkeypatch.setattr(sc, "_snapshot_fire", _fire)
+    monkeypatch.setattr(sc, "_snapshot_fired_today", {})
+    monkeypatch.setattr(sc, "is_trading_day_today", lambda d: True)
+    monkeypatch.setattr(guard, "schedule_cold", lambda: asyncio.sleep(0, False))
+    monkeypatch.setattr(replay, "settled_gates", lambda d: asyncio.sleep(0, set()))
+    monkeypatch.setattr(ec, "is_exchange_open", lambda e: e == "CDS" and cds_open)
+    await sc._ds_startup_snapshot(datetime(2027, 1, 5, 16, 0, tzinfo=dtu.INDIAN_TIMEZONE))
+    assert len(calls) == fired
+
+
+async def test_ticker_calendar_connects_for_currency_when_rows_close_the_rest(world, monkeypatch):
+    from backend.api.background_tasks import session_cycle as sc
+    monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [MCX_SHUT, STOCKS_SHUT])
+    monkeypatch.setattr(ec, "refresh", lambda: asyncio.sleep(0))
+    assert await sc._ticker_calendar_verdict(DAY) == sc._CAL_OPEN

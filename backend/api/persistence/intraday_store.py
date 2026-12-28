@@ -69,7 +69,7 @@ def _is_complete_historical(bars: list[IntradayBar], exchange: str) -> bool:
 
     NSE/NFO/BSE/BFO: must have at least one bar with bar_ts >= 15:00 IST.
     MCX:             must have at least one bar with bar_ts >= 23:00 IST.
-    CDS/BCD:         >= 16:30 IST. Unknown exchange: >= 15:30 IST.
+    CDS/BCD:         >= 16:00 IST. Unknown exchange: >= 15:30 IST.
 
     Returns True also when bars is empty AND on_date is a weekend (we don't
     fetch on non-trading days); the caller never calls this for today.
@@ -84,7 +84,7 @@ def _is_complete_historical(bars: list[IntradayBar], exchange: str) -> bool:
         # IST 15:00 = UTC 09:30
         cutoff_hour_utc, cutoff_min_utc = 9, 30
     elif hours_group_for_exchange(exch) == "currency":
-        cutoff_hour_utc, cutoff_min_utc = 11, 0  # CDS/BCD close 17:00: IST 16:30
+        cutoff_hour_utc, cutoff_min_utc = 10, 30  # close 17:00; last hourly bar starts IST 16:00
     else:
         # unknown — IST 15:30 = UTC 10:00
         cutoff_hour_utc, cutoff_min_utc = 10, 0

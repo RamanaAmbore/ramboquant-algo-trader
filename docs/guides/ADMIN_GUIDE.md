@@ -1490,7 +1490,8 @@ POST /api/admin/exchange-schedule
 There is no `"ALL"` gate: send the rows for the segments you mean to close. Currency has its own
 `CURRENCY` gate, but a closed row also closes every exchange it lists. Currency trades
 weekdays 09:00-17:00 IST: a stock-market row leaves CDS/BCD open unless it lists them, and the
-settings form does not tick them on a new NON-MCX override. To undo, `DELETE
+settings form does not tick them on a new NON-MCX override. When currency is shut too, add a
+`CURRENCY` row (`"exchanges": ["CDS", "BCD"]`, `"is_open": false`). To undo, `DELETE
 /api/admin/exchange-schedule/{id}`. Verify with `GET /api/market/status`.
 
 ### Add a Muhurat / Special Session

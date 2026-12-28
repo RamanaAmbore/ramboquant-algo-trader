@@ -1004,8 +1004,8 @@
               <p class="w-full text-[length:var(--fs-xs)] text-[var(--algo-amber)] mt-0.5" data-testid="sched-replace-rule">
                 A date override replaces the whole {scheduleForm.gate} gate: exchanges not ticked are closed for that date.
                 {#if currencyInGate.length}
-                  Exception: {currencyInGate.join('/')} follow the CURRENCY gate and their own hours, so they are not
-                  ticked and stay open; a Closed override that ticks them closes them too.
+                  Exception: {currencyInGate.join('/')} follow the CURRENCY gate and their own hours, so they stay
+                  open unless a Closed override ticks them.
                 {/if}
               </p>
             {/if}
