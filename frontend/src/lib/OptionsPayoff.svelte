@@ -1190,12 +1190,14 @@
   const _dayPillShown = $derived(dayPnl != null && spot > sMin && spot < sMax);
   const _spotOutOfView = $derived(!(spot >= sMin && spot <= sMax));
   // Pre-adjustment lifetime ("Market P&L") — identical to the pill's expMarketV.
-  const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - realizedPnl : null);
+  // What-if has no adjustment to back out: Market = Model = the drawn curve.
+  const _labelAdj = $derived(asOfDays != null ? 0 : realizedPnl);
+  const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - _labelAdj : null);
   const _DAY_MARKET_TEXT = "Today's mark-to-market change on enabled basket positions (baseline-diff Day P&amp;L, live-tick-adjusted). Compare to the PositionStrip's P∆ chip — they match exactly when the basket covers every open position.";
   const _DAY_MODEL_TEXT = "Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Market Pulse Positions \"Model P&amp;L\" column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this never does).";
   const _EXP_MODEL_TEXT = "Market P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot.";
   const _EXP_EXP_TEXT = "Strategy P&amp;L at expiry for the current spot — the same backend-computed curve value the expiry marker (dart) is plotted at, plus any locked-in realised P&amp;L from closed/expired legs (ADJ).";
-  const _expMarketText = $derived(realizedPnl !== 0
+  const _expMarketText = $derived(_labelAdj !== 0
     ? "Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L shows the adjusted figure that matches the dashboard exactly and the chart's own curve."
     : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L pill for that.");
   // Pill hit targets: HTML buttons over the click-through foreground SVG.
@@ -1398,7 +1400,7 @@
     <PayoffChartStats bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
       {legCount} {spot} {spotState} {spotPct} {prevClose} {spotAnchor}
       {dayPnl} {modelDayPnl} {_spotOutOfView} {_spotInDataRange} {curveAtSpot}
-      {realizedPnl} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
+      realizedPnl={_labelAdj} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
 
     <!--
       SVG stack wrapper — both SVGs sit absolute inside a
@@ -1834,7 +1836,7 @@
       {/if}
 
       <PayoffChartPills {spot} {sMin} {sMax} {spotX} {height} {PAD_T} {PAD_B}
-        {curveAtSpot} {realizedPnl} {dayPnl} {modelDayPnl} {bePins} {xOf}
+        {curveAtSpot} realizedPnl={_labelAdj} {dayPnl} {modelDayPnl} {bePins} {xOf}
         {fmtExpPnlPillLabel} {fmtDayPnlPillLabel} />
     </svg>
     <!-- Pill click targets (2026-12-20). The foreground SVG is

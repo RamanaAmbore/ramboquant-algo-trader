@@ -77,3 +77,17 @@ export function resolveSliderDisplayValue(asOfDays, dte) {
   if (asOfDays != null) return asOfDays;
   return defaultDteSliderValue(dte) ?? 0;
 }
+
+/**
+ * Vertical offset for the Today curve. At the real DTE it is the broker-matched
+ * `liveOffset` (realised P&L plus market-minus-model calibration). In what-if the
+ * calibration has no meaning and is dropped, but realised P&L stays: the Today
+ * curve gets the SAME `expiryOffset` as the Exp curve, so they coincide at 0 DTE.
+ * @param {number|null|undefined} asOfDays
+ * @param {number} liveOffset
+ * @param {number} expiryOffset
+ * @returns {number}
+ */
+export function todayCurveOffset(asOfDays, liveOffset, expiryOffset) {
+  return asOfDays == null ? liveOffset : expiryOffset;
+}

@@ -26,6 +26,7 @@ import {
   hasDteSliderRange,
   resolveAsOfDaysForChange,
   resolveSliderDisplayValue,
+  todayCurveOffset,
 } from '$lib/data/dteSlider.js';
 
 describe('defaultDteSliderValue', () => {
@@ -128,5 +129,16 @@ describe('round trip — reset is a consequence of equality, not a special case'
     const request = resolveAsOfDaysForChange(0, dte);
     expect(request).toBe(0);
     expect(resolveSliderDisplayValue(request, dte)).toBe(0);
+  });
+});
+
+describe('todayCurveOffset (0 DTE parity)', () => {
+  it('uses the live broker-matched offset at the real DTE', () => {
+    expect(todayCurveOffset(null, -250000, -319000)).toBe(-250000);
+  });
+
+  it('keeps realised P&L (the expiry offset) on the what-if today curve, calibration dropped', () => {
+    expect(todayCurveOffset(0, -250000, -319000)).toBe(-319000);
+    expect(todayCurveOffset(1, -250000, -319000)).toBe(-319000);
   });
 });
