@@ -13,9 +13,11 @@ import { fixedFmt } from '$lib/format';
 import { getInstrument } from './instruments.js';
 import { guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
 import { legIsClosed, legDisplayQty } from './derivativesMath.js';
+import { FALLBACK } from './marketSessions.js';
+import { isStockFoRoot } from './underlyingRoots.js';
 
-/** Expiry cutoff, IST 15:30 expressed in UTC hours/minutes. */
-const _EXPIRY_UTC_HM = [10, 0];
+/** IST is UTC+05:30. */
+const _IST_OFFSET_MIN = 330;
 const _MS_PER_DAY = 86_400_000;
 
 /** @param {any} v @returns {number|null} finite number or null */
@@ -26,15 +28,18 @@ function _num(v) {
 }
 
 /**
- * Calendar days from `nowMs` to `expiryYmd` (YYYY-MM-DD) at 15:30 IST.
+ * Calendar days from `nowMs` to `expiryYmd` (YYYY-MM-DD) at the contract's own
+ * close: the cash close, or the F&O close for a stock contract.
  * Zero or negative once the expiry cutoff has passed. Null on bad input.
  * @param {string|null|undefined} expiryYmd
  * @param {number} nowMs
+ * @param {boolean} [isStockFo]
  */
-export function legDteDays(expiryYmd, nowMs) {
+export function legDteDays(expiryYmd, nowMs, isStockFo = false) {
   const m = /^(\d{4})-(\d{2})-(\d{2})/.exec(String(expiryYmd || ''));
   if (!m || !Number.isFinite(nowMs)) return null;
-  const end = Date.UTC(+m[1], +m[2] - 1, +m[3], _EXPIRY_UTC_HM[0], _EXPIRY_UTC_HM[1]);
+  const closeMin = FALLBACK[isStockFo ? 'nfo' : 'nse'].close;
+  const end = Date.UTC(+m[1], +m[2] - 1, +m[3], 0, closeMin - _IST_OFFSET_MIN);
   return (end - nowMs) / _MS_PER_DAY;
 }
 
@@ -104,6 +109,12 @@ function _legExpiryYmd(c) {
   return inst?.x || guessExpiryYmdFromSymbol(sym) || null;
 }
 
+/** True for an NFO/BFO contract on a stock. */
+function _isStockFoLeg(c) {
+  const inst = getInstrument(String(c?.symbol || '').toUpperCase());
+  return (inst?.e === 'NFO' || inst?.e === 'BFO') && isStockFoRoot(inst.u);
+}
+
 /**
  * All three decision metrics for one leg row.
  * @param {{c:any, lg:any, ltp:number|null, nowMs?:number}} p
@@ -118,7 +129,7 @@ export function legDecisionMetrics({ c, lg, ltp, nowMs = Date.now() }) {
       spot: c.underlying_ltp,
       strike: lg.strike,
       iv: lg.iv,
-      dte: legDteDays(_legExpiryYmd(c), nowMs),
+      dte: legDteDays(_legExpiryYmd(c), nowMs, _isStockFoLeg(c)),
       optType: lg.opt_type,
     });
   }

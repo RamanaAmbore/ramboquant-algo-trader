@@ -199,6 +199,11 @@ describe('isUsEasternDst', () => {
 });
 
 describe('resolveExpiryCloseDateTime', () => {
+  it('a stock F&O contract expires at the F&O close, an index one with cash (#140)', () => {
+    expect(resolveExpiryCloseDateTime('2027-01-26', false, false, true).toISOString()).toBe('2027-01-26T10:15:00.000Z');
+    expect(resolveExpiryCloseDateTime('2027-01-26', false).toISOString()).toBe('2027-01-26T10:00:00.000Z');
+  });
+
   it('live-reported bug (2026-11-26): MCX GOLD expiring Friday must not show "0 days" at Thursday 18:00 IST', () => {
     // Confirmed live against the real server: GOLD26NOV124000CE (MCX) parses
     // to a real expiry of 2026-11-27 (Friday) with days_to_expiry ~1.5 at

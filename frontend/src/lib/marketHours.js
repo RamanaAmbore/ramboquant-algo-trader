@@ -33,6 +33,8 @@ import { windowFor, setSessions, dateKey, fmtHm, SESSION_RESET_MIN, CONTENT_REFR
 import exchangeRegistry from '$lib/generated/exchanges.json';
 
 const _CURRENCY_HOURS = new Set(exchangeRegistry.currency_hours_exchanges || ['CDS', 'BCD']);
+// Equity F&O trades later than cash (NFO/BFO): its own status flag and window.
+const _DERIVATIVES_HOURS = new Set(exchangeRegistry.derivatives_hours_exchanges || ['NFO', 'BFO']);
 
 // Minute-of-day windows come from `./data/marketSessions.js`: the backend's
 // resolved window for today (special sessions included) once /api/market/status
@@ -46,7 +48,7 @@ const _WD_MAP = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
 // Last server-side market status (holiday-aware). Null until the first
 // poll completes. Once set, isNseOpen/isMcxOpen prefer this over the
 // time-of-day calculation.
-/** @type {{ nse_open: boolean, mcx_open: boolean, any_open: boolean, is_holiday: boolean, cds_open?: boolean, _at: number } | null} */
+/** @type {{ nse_open: boolean, mcx_open: boolean, any_open: boolean, is_holiday: boolean, cds_open?: boolean, nfo_open?: boolean, _at: number } | null} */
 let _serverStatus = null;
 
 // Freshness policy (2026-12-16 audit 2C). The backend caches status ~60s and
@@ -89,8 +91,8 @@ export function sessionBoundaryCrossedSince(sinceMs, nowMs = Date.now()) {
     const midnight = d * dayMs - _IST_OFFSET_MS;
     const parts = _istNow(new Date(midnight + 12 * 3600000));
     if (parts.weekday === 0 || parts.weekday === 6) continue;
-    const nse = _win('nse', parts), cds = _win('cds', parts);
-    const mins = [_win('mcx', parts).open, nse.open, nse.close, cds.open, cds.close, _mcxCloseMinFor(parts) + 1];
+    const nse = _win('nse', parts), cds = _win('cds', parts), nfo = _win('nfo', parts);
+    const mins = [_win('mcx', parts).open, nse.open, nse.close, nfo.close, cds.open, cds.close, _mcxCloseMinFor(parts) + 1];
     for (const m of mins) {
       const t = midnight + m * 60000;
       if (t > sinceMs && t <= nowMs) return true;
@@ -156,7 +158,7 @@ function _anyOpenMin(/** @type {{year: number, month: number, day: number}} */ p
   return Math.min(_win('nse', parts).open, _win('mcx', parts).open);
 }
 
-function _win(/** @type {'nse'|'mcx'|'cds'} */ seg, /** @type {{year: number, month: number, day: number}} */ parts) {
+function _win(/** @type {'nse'|'nfo'|'mcx'|'cds'} */ seg, /** @type {{year: number, month: number, day: number}} */ parts) {
   const w = windowFor(seg, dateKey(parts));
   return { open: w.open, close: seg === 'mcx' ? _mcxCloseMinFor(parts) : w.close };
 }
@@ -242,13 +244,20 @@ export function isMarketOpen(/** @type {Date} */ now = new Date()) {
   return minute >= _anyOpenMin(parts) && minute <= _mcxCloseMinFor(parts);
 }
 
-/** NSE equity window. Holiday-aware when the server poll has landed. */
+/** The stock market: cash OR equity F&O still trading (the pollers' "stocks
+ *  open"). Per-exchange order hours go through `segmentOpenForExchange()`.
+ *  Holiday-aware when the server poll has landed. */
 export function isNseOpen(/** @type {Date} */ now = new Date()) {
-  { const st = _liveStatus(); if (st) return st.nse_open; }
+  { const st = _liveStatus(); if (st) return st.nse_open || !!st.nfo_open; }
+  return _clockOpen('nse', now) || _clockOpen('nfo', now);
+}
+
+/** IST-clock fallback for one segment window (weekdays only). */
+function _clockOpen(/** @type {'nse'|'nfo'|'cds'} */ seg, /** @type {Date} */ now) {
   const parts = _istNow(now);
   const { weekday, minute } = parts;
   if (weekday === 0 || weekday === 6) return false;
-  const w = _win('nse', parts);
+  const w = _win(seg, parts);
   return minute >= w.open && minute <= w.close;
 }
 
@@ -355,21 +364,23 @@ export function isBookSnapshotGraceWindow(/** @type {Date} */ now = new Date()) 
 }
 
 /**
- * NSE/BSE currency derivatives (CDS/BCD) trade 09:00-17:00. The backend sends
- * `cds_open` on /api/market/status; use it when present. With no fresh status
- * fall back to the IST clock window. A fresh status WITHOUT the field (older
- * backend) returns null so the caller keeps the equity-window behaviour.
+ * Exchanges with their own hours: currency (CDS/BCD, `cds_open`), equity F&O
+ * (NFO/BFO, `nfo_open`) and cash (NSE/BSE, `nse_open`). With no fresh status
+ * fall back to the IST clock window. A fresh status WITHOUT the currency / F&O
+ * field (older backend) returns null so the caller keeps the cash behaviour.
  * @param {string} exch
  * @returns {boolean | null}
  */
-function _currencyHoursOpen(exch) {
-  if (!_CURRENCY_HOURS.has(exch)) return null;
+function _ownHoursOpen(exch) {
+  const seg = _CURRENCY_HOURS.has(exch) ? 'cds' : _DERIVATIVES_HOURS.has(exch) ? 'nfo'
+    : (exch === 'NSE' || exch === 'BSE') ? 'nse' : null;
+  if (!seg) return null;
   const st = _liveStatus();
-  if (st) return typeof st.cds_open === 'boolean' ? st.cds_open : null;
-  const parts = _istNow(new Date());
-  const { weekday, minute } = parts;
-  const w = _win('cds', parts);
-  return weekday !== 0 && weekday !== 6 && minute >= w.open && minute <= w.close;
+  if (st) {
+    const flag = st[`${seg}_open`];
+    return typeof flag === 'boolean' ? flag : null;
+  }
+  return _clockOpen(seg, new Date());
 }
 
 /**
@@ -386,7 +397,7 @@ function _currencyHoursOpen(exch) {
  * market open right now", not to exchange classification in general.
  *
  * Mapping (via the registry): MCX/NCO → isMcxOpen() (commodity segment);
- * NFO/NSE/BSE/BFO/CDS/BCD → isNseOpen() (equity segment); any other/
+ * NSE/BSE, NFO/BFO, CDS/BCD → their own hours (see _ownHoursOpen); any other/
  * unrecognized exchange code → false (fail-closed, matching the
  * backend's "unknown segment → never wrongly allow" convention — a code
  * absent from the registry resolves to `null` from `segmentForExchange()`
@@ -398,8 +409,8 @@ function _currencyHoursOpen(exch) {
 export function segmentOpenForExchange(exch) {
   const segment = segmentForExchange(exch);
   if (segment === 'commodity') return isMcxOpen();
-  const cur = _currencyHoursOpen(exch);
-  if (cur !== null) return cur;
+  const own = _ownHoursOpen(exch);
+  if (own !== null) return own;
   if (segment === 'equity') return isNseOpen();
   return false;
 }

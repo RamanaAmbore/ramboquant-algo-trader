@@ -1,7 +1,7 @@
 /**
  * marketSessions.js — today's trading window per segment (GAP-79, #25).
  *
- * `/api/market/status` carries `sessions: { nse|mcx|cds: { open, close, special } }`
+ * `/api/market/status` carries `sessions: { nse|nfo|mcx|cds: { open, close, special } }`
  * resolved by the backend (YAML segment hours, MCX DST close, a same-day special
  * session such as Muhurat replacing the regular window). The gates in
  * `marketHours.js` read this instead of a second copy of the hours.
@@ -16,7 +16,8 @@ const hm = (h, m = 0) => h * 60 + m;
 
 /** The only literal market hours in the frontend gate (cold-start fallback). */
 export const FALLBACK = Object.freeze({
-  nse: Object.freeze({ open: hm(9, 15), close: hm(15, 30) }),
+  nse: Object.freeze({ open: hm(9, 15), close: hm(15, 30) }),   // cash (NSE/BSE)
+  nfo: Object.freeze({ open: hm(9, 15), close: hm(15, 45) }),   // equity F&O (NFO/BFO)
   mcx: Object.freeze({ open: hm(9, 0), close: null }),   // close: DST-aware, mcxCloseTime.js
   cds: Object.freeze({ open: hm(9, 0), close: hm(17, 0) }),
 });
@@ -62,7 +63,7 @@ export function setSessions(sessions, istDate) {
   if (!sessions || typeof sessions !== 'object') return;
   /** @type {Record<string, any>} */
   const windows = {};
-  for (const seg of ['nse', 'mcx', 'cds']) {
+  for (const seg of ['nse', 'nfo', 'mcx', 'cds']) {
     const w = sessions[seg];
     const open = parseHm(w?.open), close = parseHm(w?.close);
     if (open !== null && close !== null) windows[seg] = { open, close, special: !!w.special };
@@ -71,7 +72,7 @@ export function setSessions(sessions, istDate) {
 }
 
 /** Window for `seg` on `istDate`: server value when known for that date, else FALLBACK. */
-export function windowFor(/** @type {'nse'|'mcx'|'cds'} */ seg, /** @type {string} */ istDate) {
+export function windowFor(/** @type {'nse'|'nfo'|'mcx'|'cds'} */ seg, /** @type {string} */ istDate) {
   const w = _state && _state.date === istDate ? _state.windows[seg] : null;
   return w ? { open: w.open, close: w.close, fromServer: true } : { ...FALLBACK[seg], fromServer: false };
 }

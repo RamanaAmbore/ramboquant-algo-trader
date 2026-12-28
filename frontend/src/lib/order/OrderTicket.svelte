@@ -73,6 +73,7 @@
   import { rootOf } from '$lib/data/rootOf.js';
   import { resolveScopedHeaderChip, MCX_AGRI_COMMODITIES } from '$lib/data/resolveUnderlying.js';
   import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
+  import { isStockFoRoot } from '$lib/data/underlyingRoots.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { lotCapMessage } from '$lib/data/orderLimits.js';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
@@ -1532,12 +1533,13 @@
     if (!x) return null;
     try {
       // Exchange-aware close (MCX non-agri 23:30/23:55 DST-aware, MCX agri
-      // 17:00, everything else 15:30) — a flat 15:30 floored an MCX contract's
+      // 17:00, stock F&O the later F&O close, the rest the cash close) — a flat 15:30 floored an MCX contract's
       // DTE to 0 a day early. The derivative's own instrument row decides the
       // segment; the shared MCX/agri root sets only label the agri session.
       const isMcx  = segmentForExchange(String(inst?.e || '').toUpperCase()) === 'commodity';
       const isAgri = isMcx && MCX_AGRI_COMMODITIES.has(String(inst?.u || '').toUpperCase());
-      const d = resolveExpiryCloseDateTime(String(x), isMcx, isAgri);
+      const isStockFo = ['NFO', 'BFO'].includes(String(inst?.e || '')) && isStockFoRoot(inst?.u);
+      const d = resolveExpiryCloseDateTime(String(x), isMcx, isAgri, isStockFo);
       const diffMs = d.getTime() - Date.now();
       return Math.max(0, Math.floor(diffMs / 86_400_000));
     } catch { return null; }
