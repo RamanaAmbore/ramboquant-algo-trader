@@ -51,9 +51,12 @@ async def _replay_redundant(exchange: str, event_type: str) -> bool:
     if not market_lifecycle.is_replay_close(exchange):
         return False
     from backend.api.algo.expiry_freeze import session_date_of
-    from backend.api.algo.snapshot_replay_guard import gate_of_exchange, settled_gates
+    from backend.api.algo.snapshot_replay_guard import fo_final_pending, gate_of_exchange, settled_gates
     from backend.shared.helpers.date_time_utils import timestamp_indian
-    if gate_of_exchange(exchange) not in await settled_gates(session_date_of(timestamp_indian())):
+    session = session_date_of(timestamp_indian())
+    if gate_of_exchange(exchange) not in await settled_gates(session):
+        return False
+    if exchange.lower() == "nfo" and await fo_final_pending(session):
         return False
     logger.info(f"market_lifecycle[{exchange}:{event_type}] replay skipped: settled EOD row exists")
     return True

@@ -85,8 +85,9 @@ def special_session_close_utc(exchange: str, day):
     """Close of a special session row for `exchange` on `day` in
     `exchange_schedule` (a date override wins over the regular session), as
     a UTC instant; None when that date has no open override row."""
-    closes = [r.close_time for r in _special_session_rows(exchange, day)
-              if r.close_time is not None]
+    # A today-pin row is stretched to the F&O close; its `cash_close` is the anchor (#140).
+    closes = [getattr(r, "cash_close", None) or r.close_time
+              for r in _special_session_rows(exchange, day) if r.close_time is not None]
     return _ist_instant(day, max(closes)) if closes else None
 
 

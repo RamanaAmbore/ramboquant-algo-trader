@@ -7,8 +7,11 @@ from datetime import date, datetime, time, timezone
 from types import SimpleNamespace
 
 import pytest
+from unittest.mock import AsyncMock
 
-from backend.api.algo import agent_engine, grammar, market_lifecycle
+from backend.api.algo import actions, actions_paper, agent_engine, grammar, market_lifecycle
+from backend.api.algo import market_lifecycle_handlers as handlers
+from backend.api.algo import snapshot_replay_guard as guard
 from backend.api.algo import expiry_cycle_offsets as offs
 from backend.api.algo.expiry_terminal_check import _bucket
 from backend.api.background_tasks import market_status as ms
@@ -158,3 +161,59 @@ def test_connection_service_reads_fo_on_the_stock_gate(world, monkeypatch):
     assert asyncio.run(schedule_gate.segment_now(cfg, at(12, 0))) is True
     assert asyncio.run(schedule_gate.segment_now(cfg, at(14, 0))) is False
     schedule_gate.reset()
+
+
+def test_a_today_pin_row_keeps_the_expiry_anchor_on_the_cash_close(world, monkeypatch):
+    pin = _row("NON-MCX", ["NSE", "BSE", "NFO", "BFO"], time(8), time(15, 30), DAY)
+    pin.source, pin.reason = "system", "pinned: market probe"
+    monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [MCX_SHUT, pin])
+    assert ec._effective_gate_rows_for_date("NON-MCX", DAY)[0].close_time == time(15, 45)
+    assert offs.resolved_close_utc("NFO", DAY) == datetime(2027, 1, 5, 10, 0, tzinfo=timezone.utc)
+
+
+def test_a_shut_mcx_is_not_opened_by_the_stock_row(world):
+    assert ec.is_any_segment_open(["NSE", "MCX"]) is False
+    assert ec.is_any_segment_open(["NSE", "NFO"]) is True
+
+
+def test_agent_action_gate_reads_the_contract(world):
+    context = {"segment_flags": agent_engine._build_context(world.now)}
+    for symbol, allowed in ((STOCK_OPT, True), (INDEX_OPT, False)):
+        got, _ = actions._exchange_gate_passes(
+            "place_order", {"exchange": "NFO", "tradingsymbol": symbol}, context)
+        assert got is allowed
+
+
+def test_paper_dte_uses_the_contract_close(world):
+    ref = at(15, 30)
+    assert actions_paper._ap_dte(DAY, "NFO", ref, INDEX_OPT) == 0
+    assert actions_paper._ap_dte(DAY, "NFO", ref, STOCK_OPT) > 0
+
+
+@pytest.mark.parametrize("rows, pending", [
+    ((0, None), False),
+    ((2, None), True),
+    ((2, datetime(2027, 1, 5, 10, 15, tzinfo=timezone.utc)), True),   # 15:45 cash pass
+    ((2, datetime(2027, 1, 5, 10, 30, tzinfo=timezone.utc)), False),  # 16:00 F&O pass
+])
+def test_fo_final_write_is_pending_until_the_fo_settled_time(world, monkeypatch, rows, pending):
+    session = SimpleNamespace(execute=AsyncMock(return_value=SimpleNamespace(one=lambda: rows)))
+
+    class _Ctx:
+        async def __aenter__(self):
+            return session
+
+        async def __aexit__(self, *a):
+            return False
+
+    monkeypatch.setattr(guard, "async_session", lambda: _Ctx())
+    assert asyncio.run(guard.fo_final_pending(DAY)) is pending
+
+
+@pytest.mark.parametrize("exchange, pending, skipped", [
+    ("nfo", True, False), ("nfo", False, True), ("nse", True, True)])
+def test_replay_skip_for_fo_needs_the_fo_final_row(world, monkeypatch, exchange, pending, skipped):
+    monkeypatch.setattr(market_lifecycle.market_lifecycle, "is_replay_close", lambda e: True)
+    monkeypatch.setattr(guard, "settled_gates", AsyncMock(return_value={"NON-MCX"}))
+    monkeypatch.setattr(guard, "fo_final_pending", AsyncMock(return_value=pending))
+    assert asyncio.run(handlers._replay_redundant(exchange, "close_settled")) is skipped

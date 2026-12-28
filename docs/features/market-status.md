@@ -74,6 +74,7 @@ SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026 (15 Oct 2026, in force 7 
 - Contract level (`helpers/fo_contract.py`): DTE/greeks use 15:30 for index and 15:45 for stock contracts; ticket, basket, chase and release refuse an index contract after 15:30 on its expiry day.
 - Order gate and `/api/market/status`: `nfo_open`, `sessions.nfo`. `nse_open` and the `minutes_*_nse_*` agent tokens stay on cash hours.
 - Lifecycle segment `nfo`: `nfo:close` 15:45, `nfo:close_settled` 16:00.
+- The cash `close_settled` pass at 15:45 marks every row settled, so a restart skips the `nfo` replay only when an F&O row was written settled at or after 16:00 (`snapshot_replay_guard.fo_final_pending`).
 - **Expiry close orders are unchanged**: every NFO cycle time still counts back from 15:30, the earliest close among expiring contracts, so expiring stock legs close early although they trade to 15:45. Splitting the cycle per contract kind is not done.
 - A special trading day closes derivatives 5 minutes after the closing auction (circular para 4.2.7); one NON-MCX date row cannot express two closes, so it applies the same close to cash and F&O.
 - conn_service: `schedule_gate` / `calendar_gate` know the F&O group; live only after a prod deploy that restarts conn.

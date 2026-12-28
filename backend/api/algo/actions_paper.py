@@ -116,7 +116,7 @@ def _ap_position_expiry_eligible(p: dict, exch: str, ref) -> bool:
     parsed = parse_tradingsymbol(p.get("tradingsymbol") or "")
     if not parsed or not parsed.get("expiry"):
         return False
-    d = _ap_dte(parsed["expiry"], exch, ref)
+    d = _ap_dte(parsed["expiry"], exch, ref, p.get("tradingsymbol") or "")
     return d is not None and d <= 1.5
 
 
