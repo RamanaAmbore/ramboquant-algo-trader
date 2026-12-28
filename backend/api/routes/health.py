@@ -116,8 +116,7 @@ class HealthResponse(msgspec.Struct):
     # Additive (2026-12-16): freshness of the public Market report / Outlook
     # ({"market": {cycle_date, age_days, generated_by, status}, "outlook": {...}}).
     content: dict = {}
-    market_cycle_heartbeat_age_s: "float | None" = None   # oldest cycle; None: no pass yet
-    market_cycle_heartbeats: dict = {}                     # {country code: age or None}
+    market_cycle_heartbeat_age_s: "float | None" = None; market_cycle_heartbeats: dict = {}  # noqa: E702 (oldest; per code)
 
 
 class BrokerConnectionEventItem(msgspec.Struct):
@@ -363,8 +362,7 @@ async def _content_freshness() -> dict:
 
 @get("/health")
 async def public_health() -> dict:  # public, always 200: deploy_check reads it
-    return {"ok": True, "market_cycle_heartbeat_age_s": heartbeat_age(),
-            "market_cycle_heartbeats": heartbeat_ages()}
+    return {"ok": True, "market_cycle_heartbeat_age_s": heartbeat_age(), "market_cycle_heartbeats": heartbeat_ages()}
 
 
 class HealthController(Controller):
@@ -441,8 +439,7 @@ class HealthController(Controller):
                 pass  # stores block is best-effort; never break the health check
 
             return HealthResponse(
-                market_cycle_heartbeat_age_s=heartbeat_age(),
-                market_cycle_heartbeats=heartbeat_ages(),
+                market_cycle_heartbeat_age_s=heartbeat_age(), market_cycle_heartbeats=heartbeat_ages(),
                 branch=branch,
                 git_hash=git_hash,
                 git_subject=git_subject,
