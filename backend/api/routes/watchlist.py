@@ -528,7 +528,6 @@ async def _fetch_quotes(items: list[WatchlistItem]) -> list[WatchlistQuote]:
 
 
 
-
 async def _sgp_migration_done(session, key: str) -> bool:
     """Return True when the one-shot migration *key* has already been applied."""
     from backend.api.models import Setting

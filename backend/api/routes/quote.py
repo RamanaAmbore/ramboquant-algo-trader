@@ -755,8 +755,7 @@ class QuoteController(Controller):
 
         return await _with_stored_prices(BatchQuoteResponse(
             refreshed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            items=items,
-        ), key_map)
+            items=items), key_map)
 
 
 # ── Sparkline warm-state (for /api/admin/health) ─────────────────────────────
