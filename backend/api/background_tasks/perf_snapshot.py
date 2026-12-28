@@ -127,6 +127,18 @@ def _merge_runtime_into_rows(rows: list, capture_json: dict) -> int:
     return patched
 
 
+def _runtime_credentials(secrets: dict) -> Optional[tuple[str, str]]:
+    """Login for the runtime capture, or None unless both keys are set.
+
+    There is deliberately no built-in default: this repository is public.
+    """
+    user = str(secrets.get("playwright_user") or "")
+    password = str(secrets.get("playwright_pass") or "")
+    if not user.strip() or not password.strip():
+        return None
+    return user, password
+
+
 async def _task_perf_snapshot() -> None:
     """Daily 04:00 IST — run perf_baseline.py and persist results to perf_snapshots.
 
@@ -149,6 +161,8 @@ async def _task_perf_snapshot() -> None:
       → static-only rows are inserted; a WARNING is logged.
     - Playwright non-zero exit or network unreachable → same static-only path.
     - ``runtime_enabled = False`` → static-only (no subprocess launched).
+    - ``playwright_user`` / ``playwright_pass`` not both set in ``secrets.yaml``
+      → static-only (no subprocess launched); a WARNING is logged.
     - Static step failure → no rows inserted; error logged.
 
     Startup backfill: any ``.log/perf_baseline_*.json`` files found at boot
@@ -240,8 +254,14 @@ async def _task_perf_snapshot() -> None:
             return None
 
         from backend.shared.helpers.utils import secrets as _secrets
-        pw_user = (_secrets.get("playwright_user") or "rambo")
-        pw_pass = (_secrets.get("playwright_pass") or "admin1234")
+        creds = _runtime_credentials(_secrets)
+        if creds is None:
+            logger.warning(
+                "Background: _task_perf_snapshot runtime: playwright_user /"
+                " playwright_pass not set in secrets.yaml — skipping runtime capture"
+            )
+            return None
+        pw_user, pw_pass = creds
 
         # Merge env — keep full PATH (cron may have a stripped environment).
         runtime_env = {

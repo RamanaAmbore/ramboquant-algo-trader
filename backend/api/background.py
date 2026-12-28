@@ -203,7 +203,7 @@ from backend.api.background_tasks.lifecycle import (  # noqa: F401
 )
 from backend.api.background_tasks.perf_snapshot import (  # noqa: F401
     _parse_perf_snapshot_rows, _merge_runtime_into_rows, _task_perf_snapshot,
-    _task_purge_perf_snapshots,
+    _task_purge_perf_snapshots, _runtime_credentials,
 )
 
 from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_trade_fill_tasks  # noqa: E402
