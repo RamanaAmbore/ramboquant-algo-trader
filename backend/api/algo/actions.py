@@ -260,8 +260,7 @@ def _exchange_gate_passes(action_type: str, params: dict, context: dict) -> tupl
     flags = context.get("segment_flags")
     if not isinstance(flags, dict):
         flags = context
-    symbol = params.get("tradingsymbol") or params.get("symbol")  # #140: contract close
-    closed = [e for e in targets if not _symbol_exchange_open(e, flags, symbol)]
+    closed = [e for e in targets if not _symbol_exchange_open(e, flags, params.get("tradingsymbol") or params.get("symbol"))]
     if not closed:
         return True, ""
     return False, (

@@ -53,8 +53,7 @@ def _get_segments() -> list[dict]:
             'name':             'NON-MCX',
             'hours_start':      _mt.SESSION_RESET,
             'hours_end':        fo_close_time() or _mt.NSE_CLOSE,  # #140
-            'holiday_exchange': 'NSE',
-            'exchanges':        set(exchanges_for_segment('equity')),
+            'holiday_exchange': 'NSE', 'exchanges': set(exchanges_for_segment('equity')),
         },
         {
             'name':             'MCX',

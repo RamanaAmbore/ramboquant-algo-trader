@@ -328,7 +328,6 @@ async def _compute_market_status() -> MarketStatusResponse:
             cds_open = bool(nse_open)
     else:
         cds_open = bool(nse_open)
-
     fo_cfg = app_config.get("derivatives_hours", None)  # #140
     nfo_open = bool(await asyncio.to_thread(_segment_is_open, fo_cfg, now)) if fo_cfg else bool(nse_open)
     return MarketStatusResponse(
