@@ -16,11 +16,12 @@ from __future__ import annotations
 
 import asyncio
 from dataclasses import replace
-from datetime import datetime, time, timezone
+from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from backend.api.algo import expiry_close_plan as cp
 from backend.api.helpers.leg_key import leg_key
+from backend.shared.helpers.market_times import NSE_OPEN
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -59,7 +60,7 @@ def _scan_sync(root: str, dates: tuple[str, ...]):
         legs = [p for p in options if p.expiry == day]
         # Fresh copies: netting records on the future, and each expiry is its own "today".
         partners = [replace(f) for f in futures]
-        engine.classify_prepared(legs, partners, ref=datetime.combine(day, time(9, 15), tzinfo=_IST))
+        engine.classify_prepared(legs, partners, ref=datetime.combine(day, NSE_OPEN, tzinfo=_IST))
         groups.append((legs, partners))
 
     def _picked(f) -> bool:
