@@ -234,10 +234,8 @@ async def _task_visitor_log_daily() -> None:
         if sent_day and next_run.date() - timedelta(days=int(next_run.hour == 0)) <= sent_day:
             next_run += timedelta(days=1)
         sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            f"Background: visitor log task sleeping {sleep_s/3600:.1f}h "
-            f"until {hh:02d}:{mm:02d} IST"
-        )
+        logger.info(f"Background: visitor log task sleeping {sleep_s/3600:.1f}h "
+                    f"until {hh:02d}:{mm:02d} IST")
         if await wait_or_change(sleep_s, *keys_of("bg-visitor-log")):
             # as at a start: a new time already past today runs now, once
             now = timestamp_indian()
