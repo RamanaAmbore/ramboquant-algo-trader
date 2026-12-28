@@ -211,7 +211,7 @@ async def _task_visitor_log_daily() -> None:
     _due = await startup_due_day(timestamp_indian(), mcx_report_clock)
     await _run_once(send_telegram=_due is not None, target_date=_due)
 
-    from backend.shared.helpers.settings_live import wait_or_change
+    from backend.shared.helpers.settings_live import keys_of, wait_or_change
     sent_day = None  # report day of the last scheduled run: never twice
     while True:
         # Daily at visitors.report_time_ist (default "auto" = MCX close + 5 min);
@@ -237,7 +237,7 @@ async def _task_visitor_log_daily() -> None:
             f"Background: visitor log task sleeping {sleep_s/3600:.1f}h "
             f"until {hh:02d}:{mm:02d} IST"
         )
-        if await wait_or_change(sleep_s, "visitors.report_time_ist"):
+        if await wait_or_change(sleep_s, *keys_of("visitor-report")):
             continue  # recompute the target from the saved time
         sent_day = next_run.date() - timedelta(days=int(next_run.hour == 0))
         # 2026-10-31 — operator: "the visitor alert should happen once

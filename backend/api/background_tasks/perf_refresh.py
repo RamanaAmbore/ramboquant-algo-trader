@@ -1597,7 +1597,7 @@ async def _task_performance(state: dict) -> None:
     # re-read happens each iteration so a settings change lands on the
     # next tick instead of after a service restart.
     from backend.shared.helpers.settings import get_int
-    from backend.shared.helpers.settings_live import sleep_interval
+    from backend.shared.helpers.settings_live import keys_of, sleep_interval
     def _interval():
         return get_int("performance.refresh_interval",
                        config.get("performance_refresh_interval", 5))
@@ -1624,8 +1624,8 @@ async def _task_performance(state: dict) -> None:
         # Re-read each iteration so a /admin/settings tweak lands on the
         # next cycle instead of after a service restart.
         # A sim kick or a saved interval (#147) ends or re-times the wait.
-        await sleep_interval(lambda: _interval() * 60, "performance.refresh_interval",
-                             "performance_refresh_interval", kick=_PERF_KICK_EVENT)
+        await sleep_interval(lambda: _interval() * 60, *keys_of("performance-refresh"),
+                             kick=_PERF_KICK_EVENT)
         _PERF_KICK_EVENT.clear()
         interval     = _interval()
         open_offset  = _open_offset()

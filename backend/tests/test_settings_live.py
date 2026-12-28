@@ -77,29 +77,59 @@ async def test_next_read_sees_the_save(table):
     assert settings.get_int("perf.window_minutes") == 40   # no yield to a background task
 
 
+async def _settle():
+    for _ in range(30):
+        await asyncio.sleep(0)
+
+
 @pytest.mark.asyncio
-async def test_sleeping_watchdog_takes_the_new_interval(table, monkeypatch):
-    """Old code read the interval once before the loop and slept on it."""
+async def test_changed_key_restarts_exactly_its_service(table, monkeypatch):
+    """Old code read the watchdog interval once and never again."""
+    from backend.api import background
     from backend.api.background_tasks import order_tasks
     key = "orders.open_order_watchdog_seconds"
     table[key] = _row(key, "3600")
+    table["polling.trade_fill_poll_seconds"] = _row("polling.trade_fill_poll_seconds", "300")
     await settings.reload_cache()
-    slept = []
-    real_sleep = asyncio.sleep
+    starts, waits = {"watchdog": 0, "other": 0}, []
+    real_wait = settings_live.wait_or_change
 
-    async def fake_sleep(s):
-        slept.append(s)
-        await real_sleep(3600)
+    async def spy(seconds, *prefixes, **kw):
+        waits.append(seconds)
+        return await real_wait(seconds, *prefixes, **kw)
 
-    monkeypatch.setattr(asyncio, "sleep", fake_sleep)
-    task = asyncio.create_task(order_tasks._task_open_order_watchdog())
-    for _ in range(20):
-        await real_sleep(0)
+    monkeypatch.setattr(settings_live, "wait_or_change", spy)
+
+    async def watchdog():
+        starts["watchdog"] += 1
+        await order_tasks._task_open_order_watchdog()
+
+    async def other():
+        starts["other"] += 1
+        seen = settings_live.started("trade-fill-poll")
+        await settings_live.idle("trade-fill-poll", 300, seen)
+
+    tasks = [asyncio.create_task(background._supervised(f, name=n))
+             for n, f in (("w", watchdog), ("o", other))]
+    await _settle()
     await _patch(key, "120")
-    for _ in range(20):
-        await real_sleep(0)
-    task.cancel()
-    assert slept[0] == 3600 and 110 < slept[-1] <= 120
+    await _patch(key, "180")                               # rapid saves coalesce
+    await _settle()
+    for t in tasks:
+        t.cancel()
+    assert starts == {"watchdog": 2, "other": 1}
+    assert waits[0] == 3600 and waits[-1] == 180
+
+
+@pytest.mark.asyncio
+async def test_save_during_a_pass_restarts_at_the_next_safe_point(table):
+    key = "polling.trade_fill_poll_seconds"
+    table[key] = _row(key, "20")
+    await settings.reload_cache()
+    seen = settings_live.started("trade-fill-poll")
+    await _patch(key, "60")                                # service is busy, not idle
+    with pytest.raises(settings_live.ServiceRestart):
+        await settings_live.idle("trade-fill-poll", 3600, seen)
 
 
 @pytest.mark.asyncio

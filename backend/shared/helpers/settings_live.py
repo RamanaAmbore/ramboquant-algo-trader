@@ -1,13 +1,16 @@
-"""Effect side of a settings change (#147).
+"""Effect side of a settings change (#147): the service registry and its watcher.
 
-`settings.py` calls `notify(keys)` whenever a cached value really changes (a save in
-this process, or the periodic reload seeing a change made elsewhere). Two kinds of
-listener:
+`settings.py` calls `notify(keys)` when cached values really change: at once on a save in
+this process, and from `reload_forever` (the watcher) for changes made elsewhere.
 
-- `subscribe(prefixes, fn)`: rebuild derived state (`fn(changed_keys)`, sync).
-- `wait_or_change` / `sleep_interval`: a sleeping loop wakes and recomputes.
+`SERVICES` lists every long-running service that depends on settings it does not read at
+use time, and how it takes a new value:
 
-A wake never runs a job by itself: the loop recomputes its remaining time.
+- restart: stateless loop with values bound at start. `_supervised` runs it again, only
+  from `idle()` (between passes, never mid-step).
+- retime: the loop keeps its in-memory state and recomputes its current wait
+  (`sleep_interval` / `wait_or_change`). A restart would repeat alerts or sends.
+- derived state (log levels, bellwethers, caches, pages): `subscribe(prefixes, fn)`.
 
 This module has no import from `backend.api`; API-side subscribers register from
 `backend.api.helpers.settings_effects`.
@@ -26,6 +29,20 @@ RELOAD_S = 30
 # internal bookkeeping rows: writing them wakes nothing
 IGNORED_PREFIXES = ("task_markers.", "news.", "fx_rates.")
 
+RESTART, RETIME = "restart", "retime"
+SERVICES: "dict[str, tuple[str, tuple[str, ...]]]" = {
+    "open-order-watchdog": (RESTART, ("orders.open_order_watchdog_seconds", "polling.slow_ms")),
+    "order-poll": (RESTART, ("orders.order_poll_seconds", "performance.refresh_interval")),
+    "trade-fill-poll": (RESTART, ("polling.trade_fill_poll_seconds",)),
+    "agent-close-auto-release": (RESTART, ("hold.agent_close_auto_release_poll_seconds",)),
+    "performance-refresh": (RETIME, ("performance.refresh_interval",)),
+    "expiry-check": (RETIME, ("algo.expiry_check_time",)),
+    "visitor-report": (RETIME, ("visitors.report_time_ist",)),
+    # the engine never restarts (that would cancel running tasks and sends)
+    "market-cycle": (RETIME, ("market.", "genai.", "notifications.", "execution.dev_active")),
+}
+# bumped when a key of a restart service changes; kept until the loop reaches `idle`
+_VERSIONS: "dict[str, int]" = {}
 _SUBSCRIBERS: "list[tuple[tuple[str, ...], Callable[[set], None]]]" = []
 _WAITERS: "set[tuple[tuple[str, ...], asyncio.Event, asyncio.AbstractEventLoop]]" = set()
 
@@ -43,6 +60,9 @@ def notify(keys) -> None:
     changed = {k for k in keys if not k.startswith(IGNORED_PREFIXES)}
     if not changed:
         return
+    for name, (mode, prefixes) in SERVICES.items():
+        if mode == RESTART and _matching(changed, prefixes):
+            _VERSIONS[name] = _VERSIONS.get(name, 0) + 1
     for prefixes, fn in list(_SUBSCRIBERS):
         hit = _matching(changed, prefixes)
         if not hit:
@@ -55,6 +75,28 @@ def notify(keys) -> None:
     for prefixes, event, loop in list(_WAITERS):
         if _matching(changed, prefixes) and not loop.is_closed():
             loop.call_soon_threadsafe(event.set)
+
+
+class ServiceRestart(Exception):
+    """Raised by `idle` so the supervisor runs the service again with the new values."""
+
+
+def keys_of(name: str) -> "tuple[str, ...]":
+    return SERVICES[name][1]
+
+
+def started(name: str) -> int:
+    """Call before reading the values the service binds; pass the result to `idle`."""
+    return _VERSIONS.get(name, 0)
+
+
+async def idle(name: str, seconds: float, since: int) -> None:
+    """The service's safe point: sleep, or raise `ServiceRestart` once its keys differ
+    from what it started with (also when they changed while it was working)."""
+    if _VERSIONS.get(name, 0) == since:
+        await wait_or_change(seconds, *keys_of(name))
+    if _VERSIONS.get(name, 0) != since:
+        raise ServiceRestart(name)
 
 
 async def wait_or_change(seconds: float, *prefixes: str,
