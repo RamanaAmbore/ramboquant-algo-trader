@@ -12,8 +12,8 @@ Two tasks are started on Litestar startup:
                          required as alert. market close is enough") —
                          _perf_send_open_summaries is still called every cycle but is a
                          no-op. The market-closure (close) report is sent separately, once
-                         daily after MCX settles, by _run_close_once (see
-                         _task_post_market_cron), and only on a confirmed MCX trading day.
+                         daily after MCX settles, by _run_close_once (market cycle task
+                         `close_summary`), and only on a confirmed MCX trading day.
   2. _task_market      — hydrate market cache from DB at startup (whatever
                          row exists, regardless of age — never blocks a
                          visitor on a live Gemini call). The daily proactive
@@ -135,7 +135,6 @@ from backend.api.background_tasks.post_market import (  # noqa: F401
     _NAV_FORCE_GRACE, _run_nav_compute_once,
     _strategy_snapshot_notional_by_id, _strategy_snapshot_algo_pnl_fallback_by_id, _strategy_snapshot_existing_ids,
     _run_strategy_snapshot_once, _run_monthly_statement_once, _prune_app_messages_once,
-    _task_post_market_cron,
 )
 from backend.api.background_tasks.session_cycle import (  # noqa: F401
     trigger_close_snapshot, trigger_settlement_capture, _snapshot_probe_nse_mcx,
@@ -150,7 +149,7 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
     _ticker_calendar_decide_and_act, _ticker_calendar_refresh_idle_status,
     _sweep_stale_drafts, 
     _run_draft_sweep, _msr_marker_date, _msr_mark_done, _market_status_window_end,
-    _market_status_agent_is_active, _task_daily_snapshot,
+    _market_status_agent_is_active,
 )
 from backend.api.background_tasks.data_refresh import (  # noqa: F401
     _task_instruments, _task_chain_instruments, _hr_marker_date, _hr_mark_done,
@@ -275,7 +274,6 @@ async def on_startup(app) -> None:
         # One-shot start-up loads (NOT _supervised); the daily dumps are market cycle tasks.
         asyncio.create_task(_task_instruments(),                                name="bg-instruments"),
         asyncio.create_task(_task_chain_instruments(),                          name="bg-chain-instruments"),
-        asyncio.create_task(_supervised(_task_daily_snapshot,                  name="bg-daily-snapshot"),  name="bg-daily-snapshot"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
         spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
@@ -295,9 +293,6 @@ async def on_startup(app) -> None:
         # own docstring for the kill-switch semantics.
         asyncio.create_task(_supervised(_task_agent_close_auto_release,       name="bg-agent-close-auto-release"), name="bg-agent-close-auto-release"),
         *_start_expiry_watch_tasks(_supervised),  # bg-expiry-watch (#114), retained via spawn_retained
-        # _task_post_market_cron consolidates: close summary, NAV snapshot and
-        # strategy snapshot in one poll-and-debounce loop (30 s cadence).
-        asyncio.create_task(_supervised(lambda: _task_post_market_cron(state), name="bg-post-market-cron"), name="bg-post-market-cron"),
         asyncio.create_task(_supervised(_task_market_lifecycle,                name="bg-market-lifecycle"), name="bg-market-lifecycle"),
         asyncio.create_task(_supervised(_task_closed_hours_refresh,            name="bg-closed-hours-refresh"), name="bg-closed-hours-refresh"),
         asyncio.create_task(_supervised(_task_warm_backfill,                   name="bg-warm-backfill"),   name="bg-warm-backfill"),

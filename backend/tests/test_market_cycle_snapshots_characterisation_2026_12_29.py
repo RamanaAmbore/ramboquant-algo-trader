@@ -5,15 +5,20 @@ Written and first run against the legacy loops (`_task_daily_snapshot` every 30 
 over."""
 from __future__ import annotations
 
+import copy
 from contextlib import ExitStack
 from datetime import date, datetime, time as dtime, timedelta
 from types import SimpleNamespace
-from unittest.mock import patch
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from backend.api.algo import daily_snapshot, nav
+from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_calendar as cal
+from backend.api.algo import market_cycle_snapshots as snaps
+from backend.api.algo.market_cycle_types import CLOSED, OPEN
 from backend.api.algo import snapshot_failure_alert as sfa
 from backend.api.background_tasks import post_market as pm
 from backend.api.background_tasks import session_cycle as sc
@@ -21,6 +26,7 @@ from backend.api.helpers import exchange_clock as ec
 from backend.api.helpers import post_market_markers as markers
 from backend.shared.helpers import date_time_utils as dtu
 from backend.shared.helpers import settings
+from backend.tests.market_cycle_helpers import Clock, MemoryStore, make_engine, tick
 
 pytestmark = pytest.mark.asyncio
 
@@ -50,6 +56,10 @@ class World:
         self.strategy: list = []
         self.devolve: list = []
         self.settings: dict = {}
+        self.store = MemoryStore()
+
+    async def market_day(self, d, exchange):
+        return OPEN if self.open("MCX" if exchange == "MCX" else "NON-MCX", d) else CLOSED
 
     def open(self, gate, d):
         holidays = self.mcx_holidays if gate == "MCX" else self.nse_holidays
@@ -131,6 +141,8 @@ def world():
 
     with ExitStack() as stack:
         for p in (patch.object(sc, "timestamp_indian", lambda: w.now),
+                  patch.object(cal, "market_day", w.market_day),
+                  patch.object(cal, "refresh_schedule", AsyncMock()),
                   patch.object(pm, "timestamp_indian", lambda: w.now),
                   patch.object(dtu, "timestamp_indian", lambda: w.now),
                   patch.object(ec, "_now_ist", lambda: w.now),
@@ -169,18 +181,21 @@ def world():
 
 
 # -- adapter (the only part that changed at the cut-over) ------------------------
+TASKS = ("nonmcx_snapshot", "mcx_snapshot", "devolve_backfill", "nav_final", "close_summary",
+         "strategy_snapshot")
+
+
 async def server(world, start, end):
     """One server process from `start` to `end`, one pass a minute."""
     sc._snapshot_fired_today.clear()
     sc._snapshot_fired_today.update({"NON-MCX": None, "MCX": None, **world.preload})
-    state, devolved, now = {}, [None], start
+    snaps._STATE.clear()
+    cycle = copy.copy(mc.engine().cycle)
+    cycle.tasks = {k: cycle.tasks[k] for k in TASKS}
+    engine, now = make_engine(cycle, clock=Clock(), store=world.store), start
     while now <= end:
         world.now = now
-        await sc._snapshot_probe_nse_mcx()
-        await sc._ds_tick_expiry_devolve_backfill(now, now.date(), devolved)
-        await pm._run_nav_compute_once(state)
-        await pm._run_close_once(state)
-        await pm._run_strategy_snapshot_once(state)
+        await tick(engine, now, boot=now == start)
         now += timedelta(minutes=1)
 
 

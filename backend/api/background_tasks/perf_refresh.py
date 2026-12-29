@@ -1665,7 +1665,7 @@ async def _task_performance(state: dict) -> None:
         open_segments = await _perf_probe_open_segments(segments, holiday_cache, now)
 
         # Market-closure report is owned entirely by `_run_close_once`
-        # (polled every 30s from `_task_post_market_cron`, MCX-only — see
+        # (market cycle task `close_summary`, MCX-only — see
         # its docstring). No close-summary work happens on this task's own
         # (coarser, interval-gated) clock; when all segments are closed
         # there's nothing left for the performance-refresh cycle to do.

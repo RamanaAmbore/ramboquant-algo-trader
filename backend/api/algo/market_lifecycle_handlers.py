@@ -19,10 +19,8 @@ Three families of handlers, all registered at module-import time
                                 positions.py reads as
                                 "yesterday's EOD" the next session.
 
-  ``nse:close`` (only)       → fire movers snapshot persist + NAV
-                                compute. Both are NSE-anchored;
-                                duplicating them on MCX would just
-                                rewrite NSE-stale rows.
+  `_snapshot_nav` and `_snapshot_movers` are bodies of the market
+  cycle's `nav_interim` and `movers_snapshot` tasks.
 
 All handlers are async, swallow exceptions, and never raise back to the
 dispatcher (the lifecycle module already logs failures, but isolation
@@ -243,27 +241,13 @@ def register_default_handlers() -> None:
     for exch in ("nse", "nfo", "mcx", "cds"):
         market_lifecycle.register(f"{exch}:close",          _snapshot_close)
         market_lifecycle.register(f"{exch}:close_settled",  _snapshot_close)
-    from backend.api.algo.snapshot_health import check_close_snapshot  # GAP-20
-    for exch in ("nse", "mcx"):
-        market_lifecycle.register(f"{exch}:close_settled", check_close_snapshot)
-
-    # NAV — early/interim write on NSE close only. The authoritative
-    # end-of-day NAV write is `_run_nav_compute_once()` (background.py),
-    # anchored to MCX's close_settled moment (≈23:45 IST) since 2026-09 —
-    # see that function's docstring and `_snapshot_nav`'s above.
-    market_lifecycle.register("nse:close", _snapshot_nav)
-
-    # Movers snapshot — fires only on NSE close. The movers universe is
-    # NSE-only (MCX underlyings excluded at quote-fetch time). This
-    # guarantees a fresh DB row at the exact session-close moment so
-    # off-hours requests serve real last-session data instead of [].
-    market_lifecycle.register("nse:close", _snapshot_movers)
+    # The interim NAV, the movers snapshot and the snapshot health check are market
+    # cycle tasks (#135, `market_cycle_snapshots`).
 
     _REGISTERED = True
     logger.info(
         "market_lifecycle: default handlers registered "
-        "(nse/nfo/mcx/cds close + close_settled → daily_book; "
-        "nse:close → NAV + movers)"
+        "(nse/nfo/mcx/cds close + close_settled → daily_book)"
     )
 
 

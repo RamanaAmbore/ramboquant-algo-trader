@@ -63,10 +63,10 @@ async def _task_closed_hours_refresh() -> None:
     Intentionally does NOT call snapshot_daily_book().  Closed-hours snapshot
     writes caused Saturday refresh rows to become the latest_batch in
     _positions_snapshot(), which made (Saturday LTP − Friday LTP) = 0 and
-    collapsed NavStrip P1 to zero.  Settlement writes belong exclusively to
-    _task_daily_snapshot.
+    collapsed NavStrip P1 to zero.  Settlement writes belong to the lifecycle
+    close handlers and the market cycle's snapshot tasks.
 
-    Complements ``_task_daily_snapshot`` (settlement pass at each close + 15 min, exchange_schedule snapshot time).
+    Complements the market cycle's snapshot tasks (at each close + 15 min, exchange_schedule snapshot time).
     When any segment opens the iteration is skipped; the live
     ``_task_performance`` poller resumes its 5-min cadence.
     """
@@ -90,7 +90,7 @@ async def _task_closed_hours_refresh() -> None:
                 # writing closed-hours snapshots caused Saturday refresh rows
                 # to appear as the latest_batch in _positions_snapshot(), which
                 # set (Saturday LTP − Friday LTP) = 0 for NavStrip P1.
-                # Settlement writes belong exclusively to _task_daily_snapshot.
+                # Settlement writes belong to the close handlers and snapshot tasks.
                 try:
                     _raw_cache_invalidate("positions")
                     _raw_cache_invalidate("holdings")

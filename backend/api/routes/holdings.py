@@ -449,7 +449,7 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
     from backend.api.helpers.exchange_clock import settlement_cutoff_for
 
     # Latest entry before today 08:00 IST = prior-session settlement LTP.
-    # Weekend/holiday startup snapshot writes are skipped by _task_daily_snapshot;
+    # No startup snapshot writes on weekends/holidays;
     # trading-day restart snapshots (00:30–08:00 IST) capture the correct
     # settlement LTP from the frozen tick buffer — single-query is always correct.
     today_08 = await settlement_cutoff_for("NON-MCX")

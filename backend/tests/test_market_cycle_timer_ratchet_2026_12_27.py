@@ -25,8 +25,6 @@ ALLOWED: set = {
     "background_tasks/order_tasks.py::_task_agent_close_auto_release",
     "background_tasks/order_tasks.py::_task_open_order_watchdog",
     "background_tasks/perf_refresh.py::_task_performance",
-    "background_tasks/post_market.py::_task_post_market_cron",
-    "background_tasks/session_cycle.py::_task_daily_snapshot",
     "background_tasks/ticker_watchdog.py::_task_ticker_watchdog",
     "background_tasks/ticker_watchdog.py::_watchdog_cutover_heal_loop",
     "background_tasks/trade_fill_poll.py::_task_trade_fill_poll",

@@ -174,7 +174,7 @@ async def _fetch_snapshot_close_map(
 
     Returns the latest entry before today 08:00 IST — the prior-session
     settlement LTP.  Weekend/holiday startup snapshot writes are skipped by
-    ``_task_daily_snapshot``; trading-day restart snapshots (00:30–08:00 IST)
+    the snapshot tasks; trading-day restart snapshots (00:30–08:00 IST)
     capture the correct MCX settlement LTP from the frozen tick buffer, so
     the single-query path is always correct.
 

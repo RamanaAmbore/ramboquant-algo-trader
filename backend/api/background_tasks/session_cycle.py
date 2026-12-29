@@ -71,10 +71,11 @@ async def trigger_settlement_capture(gate: str) -> bool:
     return await _snapshot_fire(label, market_open=False)
 
 
-async def _snapshot_probe_nse_mcx() -> None:
+async def _snapshot_probe_nse_mcx(gate: str | None = None) -> None:
     """Fire close-snapshot triggers keyed on the exchange_clock schedule.
 
-    Called every 30 s from ``_task_daily_snapshot``. Delegates trigger detection
+    Body of the market cycle's ``nonmcx_snapshot`` / ``mcx_snapshot`` tasks (*gate*
+    narrows it to one; ``algo/market_cycle_snapshots.py``). Delegates trigger detection
     to ``exchange_clock.sessions_with_snapshot_time_now()`` which returns sessions
     whose ``snapshot_time`` matches the current IST minute (±1 min tolerance).
     A per-gate daily dedup sentinel (``_snapshot_fired_today``) ensures each gate
@@ -96,6 +97,8 @@ async def _snapshot_probe_nse_mcx() -> None:
     today = session_date_of(timestamp_indian())  # GAP-65: session date, not calendar
     sessions = exchange_clock.sessions_with_snapshot_time_now()
     for session in sessions:
+        if gate is not None and session.gate != gate:
+            continue
         if _snapshot_fired_today.get(session.gate) == today:
             continue  # already fired this gate today
         if session.session_name == "settlement":
@@ -1316,44 +1319,3 @@ async def _market_status_agent_is_active() -> bool:
     except Exception as e:
         logger.warning(f"[MARKET-STATUS] agent-status read failed (firing anyway): {e}")
         return True
-
-
-async def _task_daily_snapshot() -> None:
-    """
-    Daily close snapshot task.
-
-    Fires a close snapshot at the time configured in exchange_clock for each
-    gate (NON-MCX ~15:45 IST, MCX ~23:45 IST). Settlement snapshot passes
-    (session_name == "settlement") are intentionally skipped — previous_close
-    is now set at 08:00 IST via fix_daily_book_prev_close(settlement_map=...)
-    using broker close_price from BHAV, which Kite confirms by that time.
-
-    A close missed while the service was down is caught up by the market
-    cycle's close-price tasks (`algo/market_cycle_close.py`, #141).
-    """
-    # A missed close is caught up by the market cycle's close-price tasks (#141)
-
-    # The 08:00 session reset is the market cycle's `0800-all-open` stage (#133)
-
-    _expiry_devolve_backfill_done: list = [None]   # mutable box: Optional[date] — 2026-11-28
-
-    _POLL_INTERVAL_S = 30
-
-    # ── main loop ──────────────────────────────────────────────────────
-    while True:
-        await asyncio.sleep(_POLL_INTERVAL_S)
-        now   = timestamp_indian()
-        today = now.date()
-
-        # ---- Snapshot/settlement triggers: DB-driven via exchange_clock ----
-        # exchange_clock.sessions_with_snapshot_time_now() returns sessions
-        # whose snapshot_time column matches the current IST minute.
-        # Minute-precision match guarantees each trigger fires at most once
-        # per 30-second poll window (the poll sleeps 30 s between checks,
-        # so any given minute is visited at most twice — the first visit
-        # fires the trigger; the second visit within the same minute is a
-        # no-op because snapshot_time still matches but _snapshot_fire is
-        # idempotent for same-label same-day calls).
-        await _snapshot_probe_nse_mcx()
-
-        await _ds_tick_expiry_devolve_backfill(now, today, _expiry_devolve_backfill_done)

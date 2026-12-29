@@ -3,7 +3,7 @@ Daily book snapshot — captures holdings / positions / trades from every
 loaded Kite account and upserts them into the daily_book table.
 
 Called:
-  - by _task_daily_snapshot in background.py (at 15:35 IST + once at startup)
+  - by the market cycle's snapshot tasks and the lifecycle close handlers
   - by POST /api/admin/pnl/snapshot (manual / backfill)
 
 NOTE on trades: kite.trades() only returns TODAY's trades. Snapshotting a

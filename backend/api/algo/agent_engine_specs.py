@@ -1423,7 +1423,7 @@ BUILTIN_AGENTS.extend(_INFO_AGENTS)
 # this agent's real
 # trigger is a dedicated background tick,
 # `background.py:_ds_tick_market_status_report` (runs from
-# `_task_daily_snapshot`'s own unconditional 30s loop, which is NOT
+# the market cycle's `market_status_report` task, which is NOT
 # gated on any segment being open) — NOT `run_cycle`/BUILTIN_AGENTS
 # evaluation. This row exists purely so the report shows up on the
 # /agents page and the operator can pause it via the ordinary active/

@@ -62,6 +62,10 @@ USES_PURGE_ADMIN_EMAIL = ("retention.admin_email_events_days",)
 USES_PERF_SNAPSHOT = ("perf_snapshot.runtime_enabled", "perf_snapshot.runtime_timeout_s")
 USES_PURGE_PERF = ("retention.perf_snapshots_days",)
 USES_VISITOR_LOG = ("visitors.report_time_ist",)
+USES_CLOSE_SUMMARY = ("performance.close_summary_offset_min",
+                      "notifications.market_summary_enabled")
+USES_SETTLED_OFFSET = ("market_lifecycle.settled_offset_min",)
+USES_DEVOLVE_BACKFILL = ("expiry.devolve_backfill_after_close_min",)
 _MAINT = (USES_MONTHLY_STATEMENT + USES_APP_MESSAGES_PRUNE + USES_HEDGE_REGRESSION
           + USES_SIM_CLEANUP + USES_PURGE_PERSISTENCE + USES_MCP_AUDIT_CLEANUP
           + USES_PURGE_AUDIT_LOG + USES_PURGE_VISITOR_LOG + USES_PURGE_IMPERSONATION
@@ -69,7 +73,8 @@ _MAINT = (USES_MONTHLY_STATEMENT + USES_APP_MESSAGES_PRUNE + USES_HEDGE_REGRESSI
 _CYCLE = tuple(dict.fromkeys(USES_CALENDAR_REFRESH + USES_CONTENT_MARKET + USES_CONTENT_NEWS
                              + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS
                              + USES_PRICE_SNAPSHOT + USES_TICKER_CONNECT + USES_SPARKLINE_WARM
-                             + USES_VISITOR_LOG + _MAINT))
+                             + USES_VISITOR_LOG + USES_CLOSE_SUMMARY + USES_SETTLED_OFFSET
+                             + USES_DEVOLVE_BACKFILL + _MAINT))
 
 # name -> (classification, keys)
 PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
@@ -86,13 +91,10 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-news-keepwarm": (READ, ("notifications.market_feed_enabled",)),
     "bg-instruments": (READ, ()),
     "bg-chain-instruments": (READ, ()),
-    "bg-daily-snapshot": (READ, ()),
     "bg-ticker-watchdog": (READ, ("execution.dev_active",)),
     "bg-settings-reload": (READ, ()),          # the watcher itself
     "bg-trade-fill-reconcile": (READ, ()),
     "bg-expiry-watch": (READ, _EXPIRY),
-    "bg-post-market-cron": (READ, ("performance.close_summary_offset_min",
-                                   "notifications.market_summary_enabled")),
     "bg-market-lifecycle": (READ, ("market_lifecycle.settled_offset_min",)),
     "bg-closed-hours-refresh": (READ, ()),
     "bg-warm-backfill": (READ, ()),

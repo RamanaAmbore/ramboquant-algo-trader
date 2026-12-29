@@ -688,7 +688,7 @@ class AppMessage(Base):
     ------------------
     retain_until IS NULL  — keep forever (critical / error).
     retain_until IS NOT NULL — delete on or after that date (nightly cleanup).
-    _task_post_market_cron runs the DELETE once per night.
+    The market cycle runs the DELETE once per night.
     """
     __tablename__ = "app_messages"
 

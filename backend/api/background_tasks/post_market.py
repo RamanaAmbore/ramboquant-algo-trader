@@ -812,25 +812,3 @@ async def _prune_app_messages_once() -> None:
     except Exception as exc:
         logger.warning(f"Background[cron]: app_messages cleanup failed: {exc}")
         raise
-
-
-async def _task_post_market_cron(state: dict) -> None:
-    """Post-market orchestrator: NAV snapshot, close summary, strategy snapshot.
-
-    Each slot fires once per IST calendar day when its target wall-clock
-    time passes. State is keyed on date so each slot auto-resets at
-    midnight and remains idempotent across supervisor restarts. The monthly
-    statement and the app_messages prune are market cycle tasks.
-
-    Poll cadence: 30 s (same as _task_daily_snapshot / _task_market_lifecycle).
-    """
-    _CRON_POLL_S = 30
-
-    while True:
-        await asyncio.sleep(_CRON_POLL_S)
-        from backend.shared.helpers.utils import is_engine_idle
-        if is_engine_idle():
-            continue
-        await _run_nav_compute_once(state)  # first: the close summary's 45s fetches must not push NAV past midnight
-        await _run_close_once(state)
-        await _run_strategy_snapshot_once(state)

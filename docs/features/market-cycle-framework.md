@@ -614,3 +614,36 @@ against the old schedulers first): `test_market_cycle_day_end_characterisation_2
 - **Deleted:** `_session_guard`, `_sg_recover_nonmcx_close`, `_sg_recover_mcx_close`,
   `_ds_tick_nonmcx_unsub`, `_ds_tick_mcx_stop`, `_task_visitor_log_daily`,
   `_task_broker_issue_daily`, `next_mcx_close_fire`, the `bg-visitor-log` live setting.
+
+## T. Close jobs part b as built (#135, 2026-12-29, decision-by-claude)
+
+Overrides A to S for these tasks. Code: `algo/market_cycle_snapshots.py`; tests:
+`test_market_cycle_snapshots_characterisation_2026_12_29.py` (written against the old loops
+first) and `test_market_cycle_snapshots_2026_12_29.py`.
+
+| Task | Stage | Time | Days | Window end |
+|---|---|---|---|---|
+| `nonmcx_snapshot` / `mcx_snapshot` | 1530-nse-close / 2330-mcx-close | the gate's snapshot time - 1 min | `every_day` (no session: gate) | snapshot time + 2 min |
+| `nav_interim`, `movers_snapshot` | 1530-nse-close | NSE close | `nse_open` | midnight |
+| `snapshot_health_nse` / `_mcx` | the two close stages | close + settled offset | `nse_open` / `mcx_open` | 08:00 next day |
+| `strategy_snapshot` | 1530-nse-close | `nse_snapshot_time` (15:45) | `every_day` (no session: gate) | midnight |
+| `nav_final` | 2330-mcx-close | MCX snapshot time, else NON-MCX's, else 16:00 | `every_day` | 08:00 next day |
+| `close_summary` | 2330-mcx-close | `close_window()` (MCX close + offset, winter 23:59) | `every_day` (no MCX trading: gate) | 60 min |
+| `devolve_backfill` | 2330-mcx-close | MCX close + `expiry.devolve_backfill_after_close_min` | `every_day` (no MCX row: gate) | 02:00 next day |
+
+- **Writers are not merged.** `daily_book` still has the lifecycle `close` / `close_settled` handlers,
+  the two snapshot tasks, `devolve_backfill` and the price tasks' late book write. The snapshot tasks'
+  write is not redundant: when the settled write fails for an account, it is what stores the close + 15
+  price, which the next session reads as previous close. Merging them would change stored rows.
+- **The probe is the same code** (`_snapshot_probe_nse_mcx(gate)`), with the same per-gate sentinel as
+  the `done` probe, so a restart with the close rows already stored writes nothing.
+- **Lifecycle** keeps only `_snapshot_close`. `nav_interim` and `snapshot_health_*` wait for the
+  lifecycle's event record (written after its handlers ran), at most 10 minutes. A run later than the
+  settled offset is skipped when settled rows exist (the old replay rule).
+- **Retries.** The snapshot, strategy and NAV tasks retry every heartbeat inside their window (`poll`).
+  `close_summary` (`send`) retries while nothing was sent; a run cut by a restart is never retried.
+- All are `slotless`, prod and dev, and raise no engine alert. `strategy_snapshot`, `nav_final` and
+  `close_summary` wait while the engine is idle, as the old cron did.
+- **Deleted:** `_task_daily_snapshot`, `_task_post_market_cron` (live settings `bg-daily-snapshot`,
+  `bg-post-market-cron`), and the lifecycle registrations of the NAV, movers and health handlers.
+
