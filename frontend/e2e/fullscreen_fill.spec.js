@@ -288,7 +288,7 @@ test.describe('orders full screen keeps held orders reachable @desktop-only', ()
   for (const [w, h] of SIZES) {
     test(`held card and order list at ${w}x${h}`, async ({ page }) => {
       await page.setViewportSize({ width: w, height: h });
-      // orders() registers its own **/api/orders/** route, so re-register the held one on top.
+      // Registered after orders()'s **/api/orders/** mock so it wins, then reload.
       await orders(page);
       await page.route('**/api/orders/held/', json({ held: [
         { id: 1, side: 'SELL', qty: 25, symbol: 'NIFTY26DEC25000CE', account: 'ZG0790', hold: '{"category":"expiry_close"}' },
