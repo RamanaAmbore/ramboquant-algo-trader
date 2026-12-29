@@ -473,7 +473,6 @@ async def is_live_row_past_freeze_window(
     consult the EXISTING `next_market_open_ist(expiry, exchange)` (not
     reimplemented) to determine whether the freeze window has actually
     ended yet.
-
     2026-11-29 fix (P1-B — audit): the "is this expiry already in the
     past" decision itself used to read ONLY `parse_tradingsymbol()`'s
     approximate monthly-expiry guess for options, and re-checked the real
