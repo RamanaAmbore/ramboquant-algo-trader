@@ -39,4 +39,6 @@ async def _tick_dropped(tok) -> bool:
 
 
 async def _open_ticks(snapshot: dict) -> dict:
-    return {tok: v for tok, v in snapshot.items() if not await _tick_dropped(int(tok))}
+    """Snapshot keys are tokens, or "vr_<token>" for a virtual-root alias of one."""
+    return {tok: v for tok, v in snapshot.items()
+            if not await _tick_dropped(int(str(tok).removeprefix("vr_")))}
