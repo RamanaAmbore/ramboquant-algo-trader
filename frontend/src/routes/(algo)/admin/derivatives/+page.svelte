@@ -875,7 +875,9 @@
   const expiryCloseTotal = $derived(planCloseCount(expiryCloseAnalysis));
   const expiryCloseRows = $derived([...expiryCloseAnalysis.equity, ...expiryCloseAnalysis.commodity]);
   // Paired view: open positions only, grouped by the plan's pairs (issue 179).
-  const pairedRows = $derived.by(() => planToPairedRows(expiryCloseAnalysis, candidatePositions, _derivOrderMap));
+  // The plan is of the live book, so sim rows take no pairs or numbers from it.
+  const pairedRows = $derived.by(() => planToPairedRows(
+    simActive ? { equity: [], commodity: [] } : expiryCloseAnalysis, candidatePositions, _derivOrderMap));
 
   // Rows surfaced inside the Legs card's grid. When legsTab='legs'
   // the operator sees the full candidate set in its natural order.
@@ -6786,7 +6788,7 @@
                 {aggCompact(_legsDayPnlTotal)}
               </span>
               <span class="num tf-cell cand-pnl {_totalPnl > 0 ? 'cell-pos' : _totalPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-                    title="Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts">
+                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
                 {aggCompact(_totalPnl)}
               </span>
               <span class="num"></span><!-- P&L % — not a meaningful sum across differing cost bases -->

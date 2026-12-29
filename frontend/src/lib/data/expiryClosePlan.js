@@ -273,12 +273,13 @@ function _isActivePosition(c) {
   return !!c && c.source !== 'draft' && c.kind !== 'eq' && Number(c.qty) !== 0;
 }
 
-const _acctSym = (c) => `${maskAcct(c.account)}|${String(c.symbol || '').toUpperCase()}`;
+const _acctSym = (c) => `${String(c.account || '')}|${String(c.symbol || '').toUpperCase()}`;
 
 /**
  * Rows of the Paired view: the plan's rows (paired and netted as the server
  * netted them) plus every open position the plan does not know, with no
- * numbers. A click here closes the whole position, so no to-close quantity.
+ * numbers. A row with lots to close keeps its `_toCloseQty`, so a click seeds
+ * the same quantity as Exp Close; a manual close is never blocked here.
  *
  * @param {{equity: any[], commodity: any[]}} planRows from `planToBandRows`
  * @param {any[]} candidates live candidate rows
@@ -287,7 +288,7 @@ const _acctSym = (c) => `${maskAcct(c.account)}|${String(c.symbol || '').toUpper
  */
 export function planToPairedRows(planRows, candidates, orderMap) {
   const planned = [...planRows.equity, ...planRows.commodity]
-    .map((r) => ({ ...r, _toCloseQty: null, _replanning: false }));
+    .map((r) => ({ ...r, _replanning: false }));
   const keys = new Set(planned.map((r) => r.leg_key).filter(Boolean));
   const names = new Set(planned.map(_acctSym));
   const rest = consolidateLotSplitPieces(candidates || [])

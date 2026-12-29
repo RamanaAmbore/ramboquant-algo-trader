@@ -22,12 +22,14 @@ describe('covered / to close', () => {
       expect(sorted(out)).toEqual(expectedSorted);
     }
   });
-  it('quantities stay the whole position; only Exp Close carries a to-close quantity', () => {
+  it('quantities stay the whole position; both views seed the same to-close quantity', () => {
     const [put] = by(rows(), DEEP_PUT);
     expect(put.qty).toBe(-2000);
     expect(put._toCloseQty).toBe(-1400);
     expect(by(rows(), FURTHER_PUT)[0]._toCloseQty).toBeNull();
-    expect(paired().every((r) => !r._toCloseQty && !r._replanning)).toBe(true);
+    expect(by(paired(), DEEP_PUT)[0]._toCloseQty).toBe(-1400);
+    expect(by(paired(), FURTHER_PUT)[0]._toCloseQty).toBeNull();
+    expect(paired().every((r) => !r._replanning)).toBe(true);
   });
   it('a pair stays together, future last, and shares one tint; the call is apart', () => {
     for (const out of [rows(), paired()]) {
@@ -108,6 +110,12 @@ describe('futures', () => {
 });
 
 describe('Paired lists open positions only', () => {
+  it('keeps a same-symbol row of another account that has no leg_key', () => {
+    const other = { symbol: DEEP_PUT, account: 'ZG0001', qty: -100, source: 'live', kind: 'opt' };
+    const out = paired(pairPlan(), /** @type {any[]} */ ([...pairBook(), other]));
+    expect(by(out, DEEP_PUT).map((r) => r.account).sort()).toEqual([PAIR_ACCOUNT, 'ZG0001']);
+  });
+
   it('drops drafts, closed rows and holdings; keeps a position the plan does not know', () => {
     const extra = [
       { symbol: 'CRUDEOIL27JAN6000PE', account: PAIR_ACCOUNT, qty: -100, source: 'live', kind: 'opt' },

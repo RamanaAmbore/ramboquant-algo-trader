@@ -170,8 +170,8 @@ Full history: CLAUDE_HISTORY.md.
 
 **Paired and Exp Close views (issue 179)** — Both show open positions only, one row per position, with no band headers, id chips, order status, reason text, tags or St column. Pairing and numbers come from the server close plan (`planToBandRows` / `planToPairedRows`, [expiryClosePlan.js](../../frontend/src/lib/data/expiryClosePlan.js)), per account; a netting pair stays contiguous (future last) and shares one left tint.
 - `Covered` / `To close` are lots. A leg the plan does not cover, has unknown moneyness, or is re-planning (it or a pair partner changed) shows "—", never 0.
-- An Exp Close row click closes the to-close quantity; a Paired row click closes the whole position.
-- Paired excludes drafts, closed rows and equity holdings. Test: `frontend/e2e/derivatives_exp_pairs.spec.js`.
+- A row click in either view closes the to-close quantity, else (0 or "—") the whole position.
+- Paired excludes drafts, closed rows and equity holdings; in sim mode it takes nothing from the (live) plan. Test: `frontend/e2e/derivatives_exp_pairs.spec.js`.
 
 **Position state badge system (2026-10-16)** — `positionStateBadge(row)` ([positionStateBadge.js](../../frontend/src/lib/data/positionStateBadge.js)) is the St-column SSOT on MarketPulse Positions (no derivatives Legs view has a St column, issue 179); priority is auto-paired > orphan. The Legs data pipeline (`expiryPnl.js:buildPositionRowFromBroker()`) must pass `has_gtt`, `pair_group_key` and `is_orphan` through, since a field whitelist once blanked the glyph. `pairGroupSort.js` keys on `${account}|${pair_group_key}`. The two auto-pairing algorithms (`_auto_pair_positions` vs `_classify_mcx_group`) are separate decisions.
 Invariant, still in force for chase: it does not consult `pair_group_key` for any execution decision. `AlgoOrder.parent_order_id` remains the only order-level pairing signal execution paths read.

@@ -27,6 +27,8 @@ async function open(page, { plan = pairPlan() } = {}) {
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   const envelope = (rows) => ({ rows, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null });
   await loginAsAdmin(page);
+  // Before the book's 2026-12-29 expiry, so nothing reads as expired.
+  await page.clock.setFixedTime(new Date('2026-12-26T11:00:00+05:30'));
   await mockMarketStatus(page);
   await page.route('**/api/expiry/close-plan**', (r) => r.fulfill(json(plan)));
   // The four open legs plus one closed position, which neither view lists.
@@ -135,10 +137,12 @@ test('Legs view has no Covered / To close columns', async ({ page }) => {
   await expect(page.locator('.cand-covered, .cand-to-close')).toHaveCount(0);
 });
 
-test('an Exp Close row opens a close ticket for the lots still to close', async ({ page }) => {
-  await open(page);
-  await view(page, /^Exp Close/);
-  await expect(row(page, DEEP_PUT).locator('.cand-to-close')).toHaveText('14', { timeout: 15_000 });
-  await row(page, DEEP_PUT).locator('.cand-to-close').click();
-  await expect(page.locator('.ot-lots-input').first()).toHaveValue('14', { timeout: 10_000 });
-});
+for (const pattern of [/^Paired/, /^Exp Close/]) {
+  test(`a ${pattern.source.slice(1)} row opens a close ticket for the lots still to close`, async ({ page }) => {
+    await open(page);
+    await view(page, pattern);
+    await expect(row(page, DEEP_PUT).locator('.cand-to-close')).toHaveText('14', { timeout: 15_000 });
+    await row(page, DEEP_PUT).locator('.cand-to-close').click();
+    await expect(page.locator('.ot-lots-input').first()).toHaveValue('14', { timeout: 10_000 });
+  });
+}

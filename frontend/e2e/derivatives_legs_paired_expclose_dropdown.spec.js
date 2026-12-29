@@ -190,14 +190,12 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     // returned null here, since legsTab is now 'paired', not 'legs'.
     await expect(anchor, "underlying anchor must ALSO render on the 'paired' view (confirmed regression if hidden)")
       .toBeVisible({ timeout: 10_000 });
+    // The order changes when the plan arrives, so poll it.
+    await expect.poll(async () => {
+      const order = await _rowSymbols(page);
+      return order.findIndex((x) => x.includes('24000')) - order.findIndex((x) => x.includes('22000'));
+    }, { message: "'paired': 24000 (lots to close) sorts before 22000, the reverse of 'legs'" }).toBeLessThan(0);
     const pairedOrder = await _rowSymbols(page);
-    const pairedIdx22000 = pairedOrder.findIndex((s) => s.includes('22000'));
-    const pairedIdx24000 = pairedOrder.findIndex((s) => s.includes('24000'));
-    expect(pairedIdx24000, "'paired' mode: 24000 (sent first) must sort BEFORE 22000 — the exact reverse of 'legs'")
-      .toBeLessThan(pairedIdx22000);
-
-    // The two modes must disagree on this fixture — proves 'legs' and
-    // 'paired' are genuinely different sort functions, not aliases.
     expect(legsOrder).not.toEqual(pairedOrder);
 
     // ── Mode 3: 'expiry' (Exp Close) — header sort becomes inert, and
