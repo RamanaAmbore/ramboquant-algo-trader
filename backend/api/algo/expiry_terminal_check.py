@@ -113,11 +113,13 @@ async def _fetch_session_rows(now_utc: datetime) -> list:
 
 async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
                                      fetch_rows=_fetch_session_rows,
-                                     close_resolver=None, scan=None) -> list[str]:
+                                     close_resolver=None, scan=None,
+                                     live=None) -> list[str]:
     """One pass. Returns the episode keys alerted this pass. No DB read
     and no scan outside a phase window, so it is cheap on the 30 s loop.
     `scan(exchange, day)` gives the legs expiring on the close's `day` that still
-    need closing (None = rows only)."""
+    need closing (None = rows only). `live()` gives the broker positions now: a row
+    whose position is closed or reversed is not reported (None = rows as they are)."""
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
@@ -141,13 +143,15 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         if rows is None:
             rows = await fetch_rows(now_utc)
         legs = open_legs(rows, exchange)
-        from backend.api.algo.expiry_terminal_legs import scan_or_note, unstaged_scan_legs
+        from backend.api.algo.expiry_terminal_legs import (
+            live_or_note, scan_or_note, unstaged_scan_legs)
+        legs, live_note = await live_or_note(live, legs)   # #157: the book, not the order row
         scanned, note = await scan_or_note(scan, exchange, day)  # D4 union; #157: the close's day
         legs = legs + unstaged_scan_legs(scanned, legs)
         if not legs:
             continue
         title, body = render_legs(legs, phase, exchange, close_utc)
-        body = f"{body}\n{note}" if note else body
+        body = "\n".join(part for part in (body, note, live_note) if part)
         if await _announce(exchange, phase, title, body, close_ist, now_utc):
             sent.append(episode)
     return sent

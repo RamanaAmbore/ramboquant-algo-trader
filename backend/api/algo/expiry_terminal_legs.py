@@ -67,6 +67,76 @@ def unstaged_scan_legs(scan_legs, open_rows) -> list:
     return sorted(out, key=lambda r: (r.account, r.symbol))
 
 
+# -- the live book (#157) -------------------------------------------------------
+_ROW_FIELDS = ("id", "account", "symbol", "exchange", "transaction_type", "quantity",
+               "filled_quantity", "status", "detail", "broker_order_id", "created_at")
+
+
+def _read_book() -> tuple[dict, set]:
+    """({(account, symbol): net quantity}, accounts whose positions were read fresh).
+    An account is fresh only when an unflagged frame naming it came back."""
+    from backend.api.algo.expiry_frame_flags import FLAGS
+    from backend.brokers import broker_apis
+    qty: dict = {}
+    fresh: set = set()
+    for df in broker_apis.fetch_positions(force_refresh=True):
+        if any(df.attrs.get(flag) for flag in FLAGS):
+            continue
+        if df.attrs.get("account"):
+            fresh.add(df.attrs["account"])
+        if df.empty:
+            continue
+        for account, symbol, quantity in zip(df["account"], df["tradingsymbol"], df["quantity"]):
+            fresh.add(account)
+            qty[(account, symbol)] = qty.get((account, symbol), 0) + int(quantity or 0)
+    return qty, fresh
+
+
+async def prod_live() -> "tuple[dict, set] | None":
+    """The broker positions now. Prod only, like `prod_scan`."""
+    from backend.shared.helpers.utils import is_prod_branch
+    if not is_prod_branch():
+        return None
+    import asyncio
+    return await asyncio.to_thread(_read_book)
+
+
+def _still_open(row, qty: dict):
+    """The row with `quantity - filled_quantity` set to what the live position still
+    needs on this side; None when the position is closed or reversed."""
+    have = qty.get((row.account, row.symbol), 0)
+    left = -have if row.transaction_type == "BUY" else have
+    if left <= 0:
+        return None
+    values = {f: getattr(row, f, None) for f in _ROW_FIELDS}
+    values["quantity"] = max(int(row.quantity or 0), left)
+    values["filled_quantity"] = values["quantity"] - left
+    return SimpleNamespace(**values)
+
+
+async def live_or_note(live, rows: list) -> tuple[list, str]:
+    """(rows whose position is still open, note). A row of an account that could not be
+    read stays as the order says, and the note names the account."""
+    if live is None or not rows:
+        return rows, ""
+    try:
+        book = await live()
+    except Exception as e:
+        logger.error(f"[EXPIRY-TERMINAL] live positions unreadable: {e}")
+        return rows, "Live positions unreadable: this list is from order rows only. Check the book."
+    if book is None:
+        return rows, ""
+    qty, fresh = book
+    kept = [r if r.account not in fresh else _still_open(r, qty) for r in rows]
+    unread = sorted({r.account for r in rows} - fresh)
+    note = ""
+    if unread:
+        from backend.shared.helpers.utils import mask_account
+        note = ("Live positions not confirmed for " + ", ".join(map(mask_account, unread))
+                + ": their legs are from order rows. Check the book.")
+    return [r for r in kept if r is not None], note
+
+
 async def prod_scan(exchange: str, expiry_day) -> list:
     """Fresh scan for the terminal check. Prod only (dev is paper and must
     not page on a scan); a failure is the caller's to report."""

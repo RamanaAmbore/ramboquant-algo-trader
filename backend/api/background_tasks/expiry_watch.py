@@ -25,8 +25,9 @@ async def expiry_watch_once() -> None:
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] held report not delivered (retried next pass): {exc}")
     try:
-        from backend.api.algo.expiry_terminal_legs import prod_scan
-        await expiry_terminal_check_once(scan=prod_scan)  # D4: rows unioned with a fresh scan
+        from backend.api.algo.expiry_terminal_legs import prod_live, prod_scan
+        # D4: rows unioned with a fresh scan; #157: rows checked against the live book
+        await expiry_terminal_check_once(scan=prod_scan, live=prod_live)
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
     from backend.api.algo.expiry_cycle_trigger import expiry_cycle_trigger_once
