@@ -3,6 +3,7 @@ scheduler (the 05:30 spawn and its session-roll gate); only the adapter (`drive`
 `pnl_cycle`) and the expectations marked CHANGED differ after the market cycle took over."""
 from __future__ import annotations
 
+import asyncio
 import copy
 from contextlib import ExitStack
 from dataclasses import dataclass, field, replace
@@ -37,6 +38,7 @@ class Day:
     events: list = field(default_factory=list)          # (datetime, step)
     now: datetime = None
     prod: bool = True
+    hang: set = field(default_factory=set)              # steps whose next run never returns
     eng: object = None
 
     def record(self, name: str) -> bool:
@@ -63,7 +65,12 @@ def step_name(argv):
 
 def fakes(world: Day, stack: ExitStack):
     async def step(label, argv, *, root, timeout_s=None):
-        return world.record(step_name(argv))
+        name = step_name(argv)
+        ok = world.record(name)
+        if name in world.hang:
+            world.hang.discard(name)
+            await asyncio.Event().wait()
+        return ok
 
     async def baseline():
         world.record("baseline")
@@ -156,8 +163,9 @@ async def test_a_day_without_a_close_reset_runs_nothing():
 
 async def test_a_start_after_the_deadline_syncs_nothing():
     w = await drive(Day(), at(22, 5))
-    # CHANGED: the two read-only checks still run (the legacy cycle ran nothing at all)
-    assert sorted(w.names()) == ["gap", "stale"]
+    # CHANGED: the baseline reconcile and the two checks still run, with no source sync
+    # (the legacy cycle ran nothing at all)
+    assert sorted(w.names()) == ["baseline", "gap", "stale"]
 
 
 async def test_kite_is_tried_five_times_half_an_hour_apart():
@@ -168,8 +176,7 @@ async def test_kite_is_tried_five_times_half_an_hour_apart():
     # gap check and staleness watchdog still happen when Kite failed
     assert w.names().count("gap") == 1 and w.names().count("stale") == 1
     assert w.first("stale") > max(i for i, n in enumerate(w.names()) if n == "kite")
-    # CHANGED: entry_baseline needs a successful Kite sync (it used to run regardless)
-    assert w.names().count("baseline") == 0
+    assert w.names().count("baseline") == 1
 
 
 async def test_a_late_kite_success_stops_the_retries():
@@ -223,7 +230,7 @@ async def test_no_retry_and_no_late_start_at_or_after_the_deadline():
     w = await drive(Day(marker_at=at(20, 50), script={"kite": [False] * 99}), at(20, 45))
     assert half_hours_apart(w, "kite", 3) and w.times("kite")[0] == "20:50"
     late = await drive(Day(marker_at=at(22, 1)), at(22, 0))
-    assert not {"kite", "dhan", "derive", "baseline"} & set(late.names()), late.names()
+    assert not {"kite", "dhan", "derive"} & set(late.names()), late.names()
 
 
 async def test_yesterdays_unrun_sync_is_not_caught_up_today():
@@ -241,6 +248,53 @@ async def test_a_step_that_failed_alerts_once_and_an_exhausted_kite_alerts_once(
                     until=at(11))
     # dhan's own step already logged its CRITICAL
     assert raised == ["pnl_kite"]
+
+
+async def test_pnl_only_failures_still_reconcile_the_entry_baseline():
+    """The script exits non-zero when only the pnl report failed, with the tradebook marker
+    advanced; the baseline gates itself on that marker and must still run."""
+    w = await drive(Day(script={"kite": [False] * 99}), at(7, 55), until=at(11))
+    assert w.eng.store.rows[(DAY, "pnl_kite")].status == "failed"
+    assert w.names().count("baseline") == 1
+
+
+async def test_a_restart_in_the_middle_of_the_kite_step_resumes_it():
+    w = Day(hang={"kite"}, now=at(8))
+    with ExitStack() as stack:
+        fakes(w, stack)
+        w.eng = make_engine(pnl_cycle(w))
+        await tick(w.eng, at(8), boot=True)                 # the marker
+        w.now = w.eng.clock.now = at(8, 1)
+        await w.eng.reconcile(w.now)                        # kite and dhan start
+        await asyncio.sleep(0.05)
+        assert w.names().count("kite") == 1 and "dhan" in w.names()
+        await w.eng.cancel_all()                            # shutdown cuts the Kite step
+    cut = w.eng.store.rows[(DAY, "pnl_kite")]
+    assert (cut.status, cut.attempts, cut.interruptions) == ("waiting", 0, 1), cut
+    await drive(w, at(8, 2), until=at(8, 20), eng=restarted(w))
+    row = w.eng.store.rows[(DAY, "pnl_kite")]
+    assert (row.status, row.attempts) == ("done", 1) and w.names().count("kite") == 2
+    assert w.names().count("dhan") == 1 and w.names().count("derive") == 1
+
+
+async def test_a_dhan_step_cut_until_it_fails_is_alerted():
+    raised = []
+    w = Day(now=at(8))
+    with ExitStack() as stack, patch.object(mc.mlog, "alert",
+                                            lambda row, **k: raised.append(row.task)):
+        fakes(w, stack)
+        eng = w.eng = make_engine(pnl_cycle(w))
+        await tick(eng, at(8), boot=True)
+        for minute in (1, 2, 3):                            # three interrupted attempts
+            w.hang.add("dhan")
+            w.now = eng.clock.now = at(8, minute)
+            await eng.self_heal(w.now) if minute == 1 else await eng.reconcile(w.now)
+            await asyncio.sleep(0.05)
+            await eng.cancel_all()
+            eng = w.eng = restarted(w)
+        await tick(eng, at(8, 4), boot=True, passes=4)
+    assert eng.store.rows[(DAY, "pnl_dhan")].status == "failed"
+    assert raised == ["pnl_dhan"], raised
 
 
 async def test_a_sync_that_never_started_raises_no_alert():

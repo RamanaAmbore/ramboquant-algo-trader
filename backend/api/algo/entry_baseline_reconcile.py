@@ -112,8 +112,8 @@ this module only makes plain broker REST calls
 call this backend already makes from dozens of other routes/background
 tasks) — there is no browser-automation risk to avoid here. Runs as the
 market cycle task `entry_baseline` (`algo/market_cycle_pnl`, prod only),
-after a successful Kite tradebook sync, so the tradebook rows this module
-needs exist; the Dhan tasks do not wait for it.
+after the Kite sync has settled (its MTD marker, read below, bounds what
+this module trusts); the Dhan tasks do not wait for it.
 
 **Tradebook-sync-lag safety (post-review addition).** `_run_pnl_sync_step()`
 (`background.py`) swallows a launch failure, timeout or non-zero exit

@@ -1,9 +1,10 @@
 """Tasks of the daily P&L sync chain (#138), in stage "0800-all-open" (NSE market days,
 prod only):
 
-    prev_close_marker -> pnl_kite -> entry_baseline
+    prev_close_marker -> pnl_kite
                       -> pnl_dhan -> pnl_dhan_derive
-    tradebook_gap_check after pnl_kite; pnl_sync_done after pnl_kite and pnl_dhan
+    entry_baseline and tradebook_gap_check after pnl_kite;
+    pnl_sync_done after pnl_kite and pnl_dhan
 
 Bodies are the existing functions of `background_tasks.pnl_sync` (one subprocess per
 source) and `entry_baseline_reconcile`. Nothing starts before the 08:00 marker: until
@@ -47,14 +48,18 @@ async def _never_started(row, rows, now) -> bool:
     return row.last_started_at is None
 
 
+_STEP_FAILED = "failed (see the [PNL-SYNC] log line)"
+
+
 async def _alerted_by_the_step(row, rows, now) -> bool:
-    """Dhan: a failed step has already logged its own CRITICAL; never started is quiet."""
-    return True
+    """Dhan: a step that reported its failure has already logged its own CRITICAL, and a
+    sync that never started is quiet. Anything else (interrupted, orphaned, cut) alerts."""
+    return row.last_started_at is None or _STEP_FAILED in (row.last_error or "")
 
 
 def _check(ok: bool, what: str) -> None:
     if not ok:
-        raise RuntimeError(f"{what} failed (see the [PNL-SYNC] log line)")
+        raise RuntimeError(f"{what} {_STEP_FAILED}")
 
 
 @_task("pnl_kite", FIVE_TRIES, KITE_LIMIT_S, until=_DEADLINE, covered=_never_started)
@@ -62,7 +67,9 @@ async def pnl_kite(ctx: Ctx) -> None:
     _check(await _ps()._run_kite_sync_step(), "kite sync")
 
 
-@_task("entry_baseline", ONCE, BASELINE_LIMIT_S, needs=("pnl_kite",))
+# `after`, not `needs`: a Kite run with only pnl-report failures exits non-zero but still
+# advances the tradebook marker, which this body reads and gates itself on
+@_task("entry_baseline", ONCE, BASELINE_LIMIT_S, after=("pnl_kite",))
 async def entry_baseline(ctx: Ctx) -> None:
     from backend.api.algo.entry_baseline_reconcile import run_entry_baseline_reconciliation
     await run_entry_baseline_reconciliation()

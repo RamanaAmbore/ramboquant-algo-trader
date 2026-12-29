@@ -523,7 +523,7 @@ Overrides A to P for these tasks. Code: `algo/market_cycle_pnl.py`; tests:
 | Task | Needs / after | Catch-up | Time limit |
 |---|---|---|---|
 | `pnl_kite` | marker | `five_tries`, not started at or after 22:00 | 3000 s |
-| `entry_baseline` | `pnl_kite` | `once` | 1800 s |
+| `entry_baseline` | marker; after `pnl_kite` | `once` | 1800 s |
 | `pnl_dhan` | marker | `once`, not started at or after 22:00 | 1200 s |
 | `pnl_dhan_derive` | `pnl_dhan` | `once` | 1200 s |
 | `tradebook_gap_check` | marker; after `pnl_kite` | `once` | 900 s |
@@ -535,9 +535,11 @@ Overrides A to P for these tasks. Code: `algo/market_cycle_pnl.py`; tests:
   nothing is due. The staleness watchdog reads the marker from the database, never the settings cache.
 - **Alerts.** Exhausted Kite attempts raise the engine's CRITICAL (replaces the old "giving up" line).
   A Dhan step logs its own. A sync that never started is quiet, as before.
-- **Changed from the old cycle:** `entry_baseline` and derive-pnl no longer run when their source
-  failed; Kite and Dhan may run at the same time; no retry after 22:00 (was: until midnight); on a
-  first start after 22:00 the two read-only checks still run.
+- **Deviation from #138:** `entry_baseline` runs after `pnl_kite` instead of needing it. A pnl-report
+  failure exits non-zero but advances the tradebook marker the baseline gates itself on.
+- **Changed from the old cycle:** derive-pnl no longer runs when the Dhan sync failed;
+  `entry_baseline` runs once, after Kite settles; Kite and Dhan may run at the same time; no retry after 22:00 (was: until midnight); on a
+  first start after 22:00 `entry_baseline` and the two checks still run, with no source sync.
 - **Cut-over.** There is no migration of the old cycle-done marker: a deploy after 08:00 on a market
   day runs the chain once more that day. Deploy before 08:00 or on a closed day to avoid it.
 - **Deleted:** `_task_holiday_refresh` (`bg-holiday-refresh`), `_spawn_daily_pnl_sync`,
