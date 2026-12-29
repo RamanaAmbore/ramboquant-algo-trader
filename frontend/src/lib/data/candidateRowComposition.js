@@ -18,12 +18,9 @@
  *     never consulted on this mode (the Exp Close tab's own band/theta
  *     ordering would be corrupted by it).
  *
- *   mode === 'paired' — today's pre-existing default behavior,
- *     unchanged: when no explicit column sort is active, this is
- *     BYTE-IDENTICAL to the original pre-column-sort code —
- *     `sortRowsByPairGroup` runs over every row (drafts included). An
- *     active column sort REPLACES `sortRowsByPairGroup` at the SAME
- *     structural point via `applyColumnSort`.
+ *   mode === 'paired' — rows arrive grouped by the server close plan's
+ *     pairs (`planToPairedRows`, expiryClosePlan.js, #179) and keep that
+ *     order; an active column sort replaces it via `applyColumnSort`.
  *
  *   mode === 'legs' — the new unpaired, account-grouped view: when no
  *     explicit column sort is active, `sortRowsByAccountOnly` runs at
@@ -31,17 +28,11 @@
  *     'paired'. An active column sort replaces it the same way.
  *
  *     'legs' ALSO runs `consolidateLotSplitPieces` (lotPairSplit.js)
- *     BEFORE either sort path — collapsing lot-waterfall-split display
- *     pieces back to one row per account+symbol, the shape the 'legs'
- *     view is meant to show. 'paired'/'expiry' never consolidate — those
- *     surfaces exist specifically to show each split piece's own
- *     `pair_group_key`.
- *
- * In EVERY mode except 'expiry', the draft-rows-last reshuffle still
- * runs unconditionally afterward, regardless of which sort ran.
+ *     BEFORE either sort path, one row per account+symbol, and puts
+ *     draft rows last.
  */
 
-import { sortRowsByPairGroup, sortRowsByAccountOnly } from './pairGroupSort.js';
+import { sortRowsByAccountOnly } from './pairGroupSort.js';
 import { applyColumnSort } from './columnSort.js';
 import { consolidateLotSplitPieces } from './lotPairSplit.js';
 
@@ -63,16 +54,18 @@ export function composeDisplayedCandidates(rows, { mode, sortState, columnSpecs,
 
   if (mode === 'expiry') return rows;
 
-  if (mode === 'legs') {
-    // Collapse lot-waterfall-split pieces back to one row per
-    // account+symbol — BEFORE either sort path, so both the null-sort
-    // and column-sort branches below operate on the already-merged row
-    // set. Never applied to 'paired' (gated by the outer `if`).
-    rows = consolidateLotSplitPieces(rows);
+  // Paired rows arrive already grouped from the server plan's pairs
+  // (`planToPairedRows`); only an explicit column sort reorders them.
+  if (mode === 'paired') {
+    return !sortState || sortState.direction == null ? rows : applyColumnSort(rows, sortState, columnSpecs);
   }
 
+  // 'legs': collapse lot-waterfall-split pieces back to one row per
+  // account+symbol BEFORE either sort path.
+  rows = consolidateLotSplitPieces(rows);
+
   if (!sortState || sortState.direction == null) {
-    rows = mode === 'legs' ? sortRowsByAccountOnly(rows, orderMap) : sortRowsByPairGroup(rows, orderMap);
+    rows = sortRowsByAccountOnly(rows, orderMap);
   } else {
     rows = applyColumnSort(rows, sortState, columnSpecs);
   }

@@ -1,69 +1,28 @@
 /**
  * expiryClosePlan.js — pure mapping of the BACKEND expiry close plan
- * (GET /api/expiry/close-plan) to the Expiry-close grid rows (issue 126).
+ * (GET /api/expiry/close-plan) to the Exp Close and Paired grid rows
+ * (issues 126, 179).
  *
  * The browser no longer nets legs or classifies moneyness: the backend plan
- * is the SSOT. This module only PRESENTS it: band, pair tint, short display
- * ids, reason text, order-status chip, ordering, and the join to the live
- * candidate row (LTP / avg / P&L / real account) the grid already carries.
+ * is the SSOT. This module only PRESENTS it: one row per position, the lots
+ * covered by the plan's netting and the lots still to close, the pair group,
+ * ordering, and the join to the live candidate row (LTP / avg / P&L / real
+ * account) the grid already carries.
  *
- * Internal band keys stay `close | netted | otm` (the row template, CSS and
- * composition key on them); the display labels are "to close / netted / ok".
+ * `_covered` / `_toClose` are lots; null means "not known" (shown as a dash,
+ * never 0). `_toCloseQty` is the signed contract quantity to close.
  */
 
 import { maskAccountIdsInText, compareAccountsBy } from '$lib/account.js';
 import { consolidateLotSplitPieces } from '$lib/data/lotPairSplit.js';
 
-/** Band sort order — close first, then netted, then the no-action rows. */
-const BAND_ORDER = { close: 0, netted: 1, otm: 2 };
-
-/** Display label per internal band key (plan vocabulary: to-close / netted / ok). */
-export const PLAN_BAND_LABEL = { close: 'to-close', netted: 'netted', otm: 'ok' };
-
-/** Order-status chip text. null/undefined status = no chip. */
-export const ORDER_STATUS_LABEL = {
-  HELD: 'held', OPEN: 'open', FILLED: 'filled', REJECTED: 'rejected',
-  CANCELLED: 'cancelled', UNFILLED: 'unfilled', OPERATOR_CANCELLED: 'op-cancelled',
-};
-
 /**
- * Masked form of an account id (`ZG0790` -> `ZG####`), mirroring the backend
+ * Masked form of an account id (`ZG0000` -> `ZG####`), mirroring the backend
  * mask so a plan leg can be joined to a candidate row.
  * @param {string|null|undefined} a
  */
 export function maskAcct(a) {
   return maskAccountIdsInText(String(a || ''));
-}
-
-/**
- * Band of a plan leg: paired legs are netted, legs needing a close are
- * to-close, everything else needs no action.
- * @param {any} leg
- * @returns {'close'|'netted'|'otm'}
- */
-export function planBand(leg) {
-  if (leg.pair_id) return 'netted';
-  return leg.needs_close ? 'close' : 'otm';
-}
-
-const _sign = (n) => (n > 0 ? '+' : '');
-
-/**
- * Reason text for a row: the backend reason wins; a short fallback keeps the
- * grid readable when the backend omits it.
- * @param {any} leg
- * @param {'close'|'netted'|'otm'} band
- * @param {number} shownQty
- */
-export function planReason(leg, band, shownQty) {
-  if (leg.reason) return String(leg.reason);
-  if (band === 'netted') return 'Netted — broker settles at expiry';
-  if (band === 'close') {
-    return leg.moneyness === 'ITM+buffer'
-      ? `ITM+buffer — close before expiry (qty ${_sign(shownQty)}${shownQty})`
-      : `${leg.moneyness || 'ITM'} — close before expiry (qty ${_sign(shownQty)}${shownQty})`;
-  }
-  return leg.moneyness || 'OK';
 }
 
 /**
@@ -125,15 +84,6 @@ function _openQty(book, leg) {
   return (hits || []).reduce((s, c) => s + Number(c.qty), 0);
 }
 
-export const REPLANNING_REASON = 'Position changed: re-planning. Do not close from this row yet.';
-
-/** A plan older than the book: show the book's quantity, offer no close. */
-function _replanRow(leg, base, seg, qty) {
-  const [row] = _legRows({ ...leg, qty, lots: null, position_qty: qty, pair_id: null,
-    residual_qty: 0, needs_close: false, reason: REPLANNING_REASON }, base, seg);
-  return { ...row, _replanning: true };
-}
-
 /**
  * Changes only when a live quantity changes (never on a price tick); the page
  * reloads the plan on it.
@@ -147,36 +97,7 @@ export function planBookSignature(candidates) {
     .join(',');
 }
 
-/** Row amounts that belong to a quantity: a split row carries its share only. */
-const SHARE_FIELDS = ['pnl', 'realised', 'unrealised', 'day_change_val', 'day_pnl',
-  'prev_settlement_pnl', 'overnight_quantity', 'model_day_pnl'];
-
-/**
- * Give each display piece of one leg its share of the joined row's amounts,
- * so the pieces add up to the row (the last piece takes the remainder). A
- * future used only in part keeps only the used share.
- * @param {any[]} pieces @param {any} base joined candidate row
- */
-function _shareAmounts(pieces, base) {
-  const whole = Number(base.qty) || 0;
-  if (!whole) return;
-  const shown = pieces.reduce((s, p) => s + p._residualQty, 0);
-  const used = {};
-  pieces.forEach((p, i) => {
-    if (p._residualQty === whole) return;
-    const frac = p._residualQty / whole;
-    const last = i === pieces.length - 1 && shown === whole;
-    for (const f of SHARE_FIELDS) {
-      if (base[f] == null) continue;
-      const total = Number(base[f]) || 0;
-      p[f] = last ? total - (used[f] || 0) : total * frac;
-      used[f] = (used[f] || 0) + p[f];
-    }
-    p._lotFraction = frac;
-  });
-}
-
-/** Contract size of a plan leg (contracts per lot); null when lots is unknown. */
+/** Contract size of a plan leg (contracts per lot); null when not known. */
 function _lotSize(leg, base) {
   const lots = Math.abs(Number(leg.lots) || 0);
   const q = Math.abs(Number(leg.qty) || 0);
@@ -186,68 +107,129 @@ function _lotSize(leg, base) {
 }
 
 /**
- * Build the display row(s) for one plan leg. A partially netted leg (pair_id
- * with a non-zero residual) yields two rows: the netted piece and the close
- * piece, each carrying its own `_residualQty`.
+ * One entry per position: a future offsetting two expiries comes as two plan
+ * legs with one `leg_key`; they merge, and so do their pairs.
+ * @param {any[]} legs
+ * @returns {{legs: any[], groupOf: (leg: any) => string|null}}
  */
-function _legRows(leg, base, seg) {
+function _mergeLegs(legs) {
+  /** @type {Map<string, string>} pair_id -> parent pair_id */
+  const parent = new Map();
+  const find = (p) => { let r = p; while (parent.has(r)) r = parent.get(r); return r; };
+  /** @type {Map<string, any>} */
+  const byKey = new Map();
+  for (const leg of legs || []) {
+    const key = String(leg.leg_key || leg.id);
+    const prev = byKey.get(key);
+    if (!prev) { byKey.set(key, { ...leg }); continue; }
+    if (leg.pair_id && prev.pair_id) {
+      const a = find(prev.pair_id);
+      const b = find(leg.pair_id);
+      if (a !== b) parent.set(b, a);
+    }
+    if (leg.option_type === 'FUT') {
+      const size = _lotSize(prev, null) || _lotSize(leg, null);
+      const held = Math.abs(Number(prev.position_qty ?? prev.qty) || 0);
+      const used = (prev.pair_id ? Number(prev.qty) || 0 : 0) + (leg.pair_id ? Number(leg.qty) || 0 : 0);
+      if (leg.pair_id || prev.pair_id) {
+        prev.qty = Math.sign(used) * Math.min(Math.abs(used), held || Math.abs(used));
+        prev.lots = null;
+        prev._contractsPerLot = size;
+      }
+      prev.pair_id = prev.pair_id || leg.pair_id;
+    }
+  }
+  return { legs: [...byKey.values()], groupOf: (leg) => (leg.pair_id ? find(leg.pair_id) : null) };
+}
+
+/** True when the plan does not know what this leg needs. */
+function _unknown(leg) {
+  return leg.moneyness === 'UNKNOWN' || leg.reason_code === 'UNKNOWN';
+}
+
+/**
+ * Covered and to-close quantities of one plan leg, in contracts (signed).
+ * A future only covers; the engine never closes it.
+ */
+function _amounts(leg) {
   const qty = Number(leg.qty) || 0;
+  if (leg.option_type === 'FUT') {
+    return { covered: leg.pair_id ? qty : 0, toClose: 0 };
+  }
   const resid = Number(leg.residual_qty) || 0;
-  const common = {
+  const toClose = leg.needs_close ? (resid || qty) : 0;
+  return { covered: leg.pair_id ? qty - resid : 0, toClose };
+}
+
+/**
+ * Build the row of one plan leg. `stale` (the leg or its netting partner
+ * changed since the plan was made) and unknown moneyness give no numbers.
+ */
+function _legRow(leg, base, seg, { openQty, stale, group }) {
+  const size = leg._contractsPerLot || _lotSize(leg, base);
+  const amounts = stale || _unknown(leg) ? null : _amounts(leg);
+  const lots = (q) => (q === 0 ? 0 : (size ? Math.abs(q) / size : null));
+  const toClose = amounts ? lots(amounts.toClose) : null;
+  return {
     ...base,
+    qty: openQty,
     kind: leg.option_type === 'FUT' ? 'fut' : 'opt',
     _segment: seg,
     _planLegId: leg.id,
-    _moneyness: leg.moneyness,
-    _depthPct: leg.depth_pct,
-    _orderStatus: leg.order_status || null,
-    _optType: leg.option_type,
     _legKey: leg.leg_key || null,
-    _positionQty: leg.position_qty ?? null,
-    _strike: leg.strike,
-    _underlying: leg.underlying,
-    _expiry: leg.expiry,
+    _pairKey: group ? `${seg}:${group}` : null,
+    _covered: amounts ? lots(amounts.covered) : null,
+    _toClose: toClose,
+    _toCloseQty: amounts?.toClose || null,
+    _replanning: stale,
+    _band: amounts?.toClose ? 'close' : (group ? 'netted' : 'otm'),
   };
-  const out = [];
-  const lotSize = _lotSize(leg, base);
-  const piece = (band, shown, extra) => out.push({
-    ...common,
-    _band: band,
-    _reason: planReason(leg, band, shown),
-    _residualQty: shown,
-    ...(shown === Number(base.qty) ? {}
-      : { lots: lotSize ? Math.round(Math.abs(shown) / lotSize) * (shown < 0 ? -1 : 1) : null }),
-    ...extra,
-  });
-  if (leg.pair_id) {
-    const consumed = qty - resid;
-    if (consumed !== 0) {
-      piece('netted', consumed, { _pairRaw: leg.pair_id,
-        _reason: resid !== 0
-          ? `Netted (split ${_sign(qty)}${qty}→${consumed})`
-          : (leg.reason || 'Netted — broker settles at expiry') });
-    }
-    if (resid !== 0) piece('close', resid, {});
-  } else {
-    const band = planBand(leg);
-    piece(band, band === 'close' && resid !== 0 ? resid : qty, {});
-  }
-  _shareAmounts(out, base);
-  return out;
 }
 
-/** Presentation comparator: band, then pair, then account (display order, #79) + symbol. */
-export function planRowComparator(a, b, orderMap) {
-  const bo = (BAND_ORDER[a._band] ?? 9) - (BAND_ORDER[b._band] ?? 9);
-  if (bo !== 0) return bo;
-  if (a._band === 'netted') {
-    const ap = a._pairId || '';
-    const bp = b._pairId || '';
-    if (ap !== bp) return ap.localeCompare(bp, undefined, { numeric: true });
+/** Group order: something to close (or unknown) first, then covered pairs. */
+function _rank(rows) {
+  if (rows.some((r) => r._toClose == null || r._toClose > 0)) return 0;
+  return rows[0]._pairKey ? 1 : 2;
+}
+
+/**
+ * Order rows so a pair stays together (its future last), groups by what needs
+ * action, then account (display order, #79) and symbol; tint each pair.
+ * @param {any[]} rows
+ * @param {Record<string, number>} [orderMap]
+ * @returns {any[]}
+ */
+export function orderByPair(rows, orderMap) {
+  /** @type {Map<any, any[]>} */
+  const groups = new Map();
+  for (const r of rows) {
+    const k = r._pairKey || r;
+    const g = groups.get(k);
+    if (g) g.push(r); else groups.set(k, [r]);
   }
-  const ac = compareAccountsBy(orderMap)(String(a.account || ''), String(b.account || ''));
-  if (ac !== 0) return ac;
-  return String(a.symbol || '').localeCompare(String(b.symbol || ''));
+  const sym = (r) => String(r.symbol || '');
+  const within = (a, b) => (Number(a.kind === 'fut') - Number(b.kind === 'fut')) || sym(a).localeCompare(sym(b));
+  const account = compareAccountsBy(orderMap);
+  const list = [...groups.values()].map((g) => g.sort(within));
+  list.sort((a, b) => (_rank(a) - _rank(b))
+    || account(String(a[0].account || ''), String(b[0].account || ''))
+    || sym(a[0]).localeCompare(sym(b[0])));
+  let tint = 0;
+  for (const g of list) {
+    if (!g[0]._pairKey) continue;
+    for (const r of g) r._pairTint = tint;
+    tint = (tint + 1) % 5;
+  }
+  return list.flat();
+}
+
+/** Pair groups holding a leg that changed or left the book. */
+function _staleGroups(legs, groupOf, book) {
+  const stale = new Set();
+  for (const leg of legs) {
+    if (leg.pair_id && _openQty(book, leg) !== Number(leg.position_qty ?? leg.qty)) stale.add(groupOf(leg));
+  }
+  return stale;
 }
 
 /**
@@ -267,38 +249,51 @@ export function planToBandRows(plan, candidates, bookRows = candidates, orderMap
   const book = _openBook(bookRows);
   for (const ex of plan?.exchanges || []) {
     const seg = ex.exchange === 'MCX' ? 'commodity' : 'equity';
-    const target = seg === 'commodity' ? result.commodity : result.equity;
-    /** @type {Map<string, string>} */
-    const pairShort = new Map();
+    const { legs, groupOf } = _mergeLegs(ex.legs);
+    const staleGroups = _staleGroups(legs, groupOf, book);
     const rows = [];
-    for (const leg of ex.legs || []) {
+    for (const leg of legs) {
       const openQty = _openQty(book, leg);
       if (!openQty) continue;                       // not in the book: not listed
-      const cand = _join(idx, leg) || _join(book, leg);
-      const base = { ...cand };
-      const changed = openQty !== Number(leg.position_qty ?? leg.qty);
-      for (const r of changed ? [_replanRow(leg, base, seg, openQty)] : _legRows(leg, base, seg)) {
-        if (leg.pair_id) {
-          if (!pairShort.has(leg.pair_id)) pairShort.set(leg.pair_id, `N${pairShort.size + 1}`);
-          if (r._band === 'netted') r._pairId = pairShort.get(leg.pair_id);
-        }
-        rows.push(r);
-      }
+      const group = groupOf(leg);
+      const stale = openQty !== Number(leg.position_qty ?? leg.qty)
+        || (!!group && staleGroups.has(group));
+      const base = { ..._join(idx, leg) || _join(book, leg) };
+      rows.push(_legRow(leg, base, seg, { openQty, stale, group }));
     }
-    rows.sort((a, b) => planRowComparator(a, b, orderMap));
-    let closeN = 0;
-    let tint = -1;
-    let lastPair = null;
-    for (const r of rows) {
-      if (r._band === 'close') r._closeId = `C${++closeN}`;
-      if (r._band === 'netted' && r._pairId) {
-        if (r._pairId !== lastPair) { tint = (tint + 1) % 5; lastPair = r._pairId; }
-        r._pairTint = tint;
-      }
-    }
-    target.push(...rows);
+    result[seg].push(...rows);
   }
+  result.equity = orderByPair(result.equity, orderMap);
+  result.commodity = orderByPair(result.commodity, orderMap);
   return result;
+}
+
+/** An open position (not a draft, not an equity holding). */
+function _isActivePosition(c) {
+  return !!c && c.source !== 'draft' && c.kind !== 'eq' && Number(c.qty) !== 0;
+}
+
+const _acctSym = (c) => `${maskAcct(c.account)}|${String(c.symbol || '').toUpperCase()}`;
+
+/**
+ * Rows of the Paired view: the plan's rows (paired and netted as the server
+ * netted them) plus every open position the plan does not know, with no
+ * numbers. A click here closes the whole position, so no to-close quantity.
+ *
+ * @param {{equity: any[], commodity: any[]}} planRows from `planToBandRows`
+ * @param {any[]} candidates live candidate rows
+ * @param {Record<string, number>} [orderMap]
+ * @returns {any[]}
+ */
+export function planToPairedRows(planRows, candidates, orderMap) {
+  const planned = [...planRows.equity, ...planRows.commodity]
+    .map((r) => ({ ...r, _toCloseQty: null, _replanning: false }));
+  const keys = new Set(planned.map((r) => r.leg_key).filter(Boolean));
+  const names = new Set(planned.map(_acctSym));
+  const rest = consolidateLotSplitPieces(candidates || [])
+    .filter((c) => _isActivePosition(c) && !(c.leg_key ? keys.has(c.leg_key) : names.has(_acctSym(c))))
+    .map((c) => ({ ...c, _covered: null, _toClose: null, _pairKey: null }));
+  return orderByPair([...planned, ...rest], orderMap);
 }
 
 /**
@@ -345,6 +340,16 @@ export function planEmptyText({ plan, error, underlying, expiries, bookError = f
 
 /** Count of rows that still need a manual close (dropdown label). */
 export function planCloseCount(bands) {
-  return bands.equity.filter(r => r._band === 'close').length
-    + bands.commodity.filter(r => r._band === 'close').length;
+  return bands.equity.filter(r => r._toClose > 0).length
+    + bands.commodity.filter(r => r._toClose > 0).length;
+}
+
+/**
+ * TOTAL of "to close" lots over `rows`; null when any row is not known.
+ * @param {any[]} rows
+ * @returns {number|null}
+ */
+export function planToCloseTotal(rows) {
+  if (rows.some((r) => r._toClose == null)) return null;
+  return rows.reduce((s, r) => s + r._toClose, 0);
 }

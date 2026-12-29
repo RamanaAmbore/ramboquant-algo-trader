@@ -36,8 +36,8 @@ describe('account display order in the shared sorts', () => {
       .toEqual(['ZZ3333:P1', 'ZZ3333:-', 'ZZ1111:P2', 'ZZ1111:P2']);
   });
 
-  it('composeDisplayedCandidates passes the map through in both views', () => {
-    for (const mode of /** @type {const} */ (['legs', 'paired'])) {
+  it('composeDisplayedCandidates passes the map through in the Legs view', () => {
+    for (const mode of /** @type {const} */ (['legs'])) {
       const out = composeDisplayedCandidates([row('ZZ1111'), row('ZZ3333')], {
         mode, sortState: null, columnSpecs: {}, orderMap: ORDER });
       expect(accounts(out)).toEqual(['ZZ3333', 'ZZ1111']);
@@ -54,13 +54,13 @@ describe('account display order in the shared sorts', () => {
     expect(list.map((n) => n.data.account)).toEqual(['', 'ZZ3333', 'ZZ1111']);
   });
 
-  it('expiry close plan rows follow the map and C-ids number in that order', () => {
+  it('expiry close plan rows follow the map', () => {
     const leg = (account) => ({ id: account, account, symbol: SYM, underlying: 'NIFTY', option_type: 'PE',
       strike: 25000, qty: -50, lots: -1, needs_close: true, moneyness: 'ITM', residual_qty: 0, pair_id: null });
     const plan = { exchanges: [{ exchange: 'NFO', status: 'ok', legs: [leg('ZZ1111'), leg('ZZ3333')] }] };
     const book = plan.exchanges[0].legs.map((l) => ({ symbol: l.symbol, account: l.account, qty: l.qty, source: 'live' }));
     const ordered = planToBandRows(plan, [], book, ORDER).equity;
-    expect(ordered.map((r) => `${r.account}:${r._closeId}`)).toEqual(['ZZ3333:C1', 'ZZ1111:C2']);
+    expect(accounts(ordered)).toEqual(['ZZ3333', 'ZZ1111']);
     expect(accounts(planToBandRows(plan, [], book).equity)).toEqual(['ZZ1111', 'ZZ3333']);
   });
 });
