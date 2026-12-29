@@ -414,9 +414,9 @@
       onRefresh={_refreshReplay}
       bind:refreshLoading={_replayRefreshing}
     />
-    <div>
+    <div class="fs-pass">
       {#if chartSymbols.length}
-        <div class="replay-charts fs-content-fill mb-3" style="--fs-chrome-h: 5rem;">
+        <div class="replay-charts fs-pass fs-split mb-3">
           {#each chartSymbols as sym (sym)}
             <PriceChart mode="replay" symbol={sym} height={170}
                         data={chartsBySymbol[sym]}
@@ -581,16 +581,6 @@
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
     gap: 0.5rem;
   }
-  :global(.sim-card.fs-card-on) .replay-charts {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  :global(.sim-card.fs-card-on) .replay-charts :global(.price-chart) {
-    flex: 1 1 0;
-    min-height: 200px;
-  }
-
   .sim-section       { margin-bottom: 1.5rem; }
   .sim-section h3    { font-size: var(--fs-xl); font-weight: 600; color: var(--algo-slate); margin-bottom: 0.5rem; }
   .sim-table-wrap    { overflow-x: auto; }

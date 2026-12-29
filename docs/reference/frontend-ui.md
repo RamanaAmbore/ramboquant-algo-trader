@@ -530,6 +530,19 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Frontend showed months-old futures prices on a closed weeken*: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an entry cached before the stamp existed is judged by its own `ltp_ts` against the session …
 - *Payoff what-if DTE slider*: a what-if (`as_of_days`) response is never cached on either side (backend leg-curve cache bypass, frontend `_saveCache` guard) and never carries over to another underlying or a reload.
 - *Exchange rank, header chips, ticket exchange, closed lots (2026-12-15)*: exchange precedence is one function (`exchangeRank`), a header chip never shows a front-month price under a different real underlying contract, a ticket never submits with an unresolved exchange, and a closed position displays the size that was actually closed.
+- *Full screen fills the card (2026-12-30)*: a full-screen card uses `.fs-card-on` plus the shared fill classes; no component sizes itself from the viewport height (guarded by `data/fullscreenFit.test.js`). See "Full screen" below.
+
+## Full screen
+
+One mechanism, in `app.css` next to `.fs-card-on`:
+
+- `.fs-fill`: the element that takes the remaining height (grid, chart, list). Floor `--fs-fill-min` (default 240px); the card scrolls below that.
+- `.fs-pass`: every wrapper between the card and a `.fs-fill` element. A missing one silently stops the fill.
+- `.fs-split`: a stack of equal panels sharing the height (simulator and replay charts).
+- The card itself is forced opaque, and a card opened inside a sheet modal fills the sheet.
+- ag-Grid widths: `fitColumnsWhileFullscreen()` (`data/fullscreenFit.js`) lifts `maxWidth`, stretches underfilled columns, and restores on exit (wired in MarketPulse).
+- Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL.
+- Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812).
 
 ## UI primitives (Sprint 2 phase A, 2026-12-17)
 

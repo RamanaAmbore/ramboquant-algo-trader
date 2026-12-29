@@ -8,8 +8,8 @@
  * Root causes fixed (both in
  * `frontend/src/routes/(algo)/admin/derivatives/+page.svelte`):
  *   1. A stale `:global(.fs-card-on) .cand-scroll { max-height: calc(100vh
- *      - 28rem) !important; }` rule predated the shared `.fs-content-fill`
- *      mechanism and silently capped `.cand-scroll` far below the real
+ *      - 28rem) !important; }` rule predated the shared full-screen
+ *      fill mechanism and silently capped `.cand-scroll` far below the real
  *      available height. Removed.
  *   2. Even with (1) fixed, `.cand-grid` only grew to its own content's
  *      natural height inside the now-correctly-tall `.cand-scroll`,
@@ -167,10 +167,11 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
 
   test('fullscreen fill + TOTAL-pin rules are present in source', () => {
     const src = derivsSource();
-    expect(src, 'opt-legs-card.fs-card-on flex-column rule must exist')
-      .toContain('.opt-legs-card.fs-card-on)');
-    expect(src, '.cand-scroll must grow via flex:1 1 0 in fullscreen')
-      .toContain('flex: 1 1 0');
+    expect(src, '.cand-scroll must use the shared full-screen fill class')
+      .toContain('cand-scroll algo-grid-chrome fs-fill');
+    expect(fs.readFileSync(path.resolve(DERIV_PAGE, '../../../../../app.css'), 'utf8'),
+      'the shared .fs-fill rule must grow the element')
+      .toContain('.fs-card-on .fs-fill {\n  flex: 1 1 0 !important;');
     expect(src, '.cand-grid must use the 3-row pin-TOTAL-to-bottom template')
       .toContain('grid-template-rows: auto 1fr auto');
     expect(src, '.cand-body-rows wrapper must exist (groups rows for the 1fr track)')

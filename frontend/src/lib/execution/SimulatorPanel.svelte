@@ -1020,9 +1020,9 @@
       onRefresh={_refreshSim}
       bind:refreshLoading={_simRefreshing}
     />
-    <div>
+    <div class="fs-pass">
       {#if underlyingNames.length}
-        <div class="sim-charts fs-content-fill" style="--fs-chrome-h: 5rem;">
+        <div class="sim-charts fs-pass fs-split">
           {#each underlyingNames as name (name)}
             <PriceChart mode="sim" symbol={name} height={180}
                         data={chartsBySymbol[name]}
@@ -2053,16 +2053,6 @@
     grid-template-columns: repeat(auto-fit, minmax(360px, 1fr));
     gap: 0.5rem;
   }
-  :global(.sim-card.fs-card-on) .sim-charts {
-    display: flex;
-    flex-direction: column;
-    gap: 0.5rem;
-  }
-  :global(.sim-card.fs-card-on) .sim-charts :global(.price-chart) {
-    flex: 1 1 0;
-    min-height: 200px;
-  }
-
   /* ── Card wrapper for each section in the main column ─────────────
      Earlier the section labels + content were sibling divs with no
      visual separation — everything stacked into one long flat column

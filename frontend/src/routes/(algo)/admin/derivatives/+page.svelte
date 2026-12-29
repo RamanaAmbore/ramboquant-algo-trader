@@ -6166,7 +6166,7 @@
       writeup. The `_payoffStaleReason` badge above (P2-A fix) is the
       separate, operator-visible marker for a degraded `spot_source`.
     -->
-    <div class="card-body">
+    <div class="card-body fs-pass">
       <!-- Fix 1 follow-up (2026-12-14), re: the `legCount` prop just
            below: the cold-start fallback used to be `_equityLegs.length`
            alone, dropping every F&O leg (`legs`) from the count. A root
@@ -6344,9 +6344,9 @@
            existing per-row `enabledSymbols`/`_isLegEnabled` checkbox
            (the header "select all" + each leg row's own checkbox) is
            now the ONLY per-leg inclusion control. -->
-      <div class="cand-scroll algo-grid-chrome fs-content-fill"
+      <div class="cand-scroll algo-grid-chrome fs-fill"
            bind:clientWidth={_candScrollW}
-           style="--fs-chrome-h: 4.5rem; --cand-vw: {_candScrollW}px; --pin-left-symbol: {_pinLeftSymbol}px; --pin-left-account: {_pinLeftAccount}px;">
+           style="--cand-vw: {_candScrollW}px; --pin-left-symbol: {_pinLeftSymbol}px; --pin-left-account: {_pinLeftAccount}px;">
         <div class="cand-grid" data-colw="derivatives.legs" class:cand-grid-no-state={legsTab === 'legs'}>
           <!-- Header row checkbox = master toggle. Checked when
                EVERY candidate is on; unchecked when none; the
@@ -6977,7 +6977,7 @@
       <StrategyPicker label="Strategy" />
     {/snippet}
   </CardHeader>
-    <div class="byund-scroll algo-grid-chrome"
+    <div class="byund-scroll fs-fill algo-grid-chrome"
          bind:clientWidth={_byundScrollW}
          style="--byund-vw: {_byundScrollW}px;">
       <div class="byund-grid" data-colw="derivatives.snapshot">
@@ -8343,38 +8343,7 @@
     left: 0;
   }
 
-  /* Fullscreen fill — Legs grid (2026-10-02 fix). A stale
-     `:global(.fs-card-on) .cand-scroll { max-height: calc(100vh -
-     28rem) !important; }` override used to live here, predating the
-     shared `.fs-content-fill` mechanism in app.css — it silently
-     capped `.cand-scroll` at ~452px in a 900px-tall viewport, leaving
-     a large dead gap between the TOTAL row and the bottom of the
-     fullscreen card. Removed.
-
-     `.fs-content-fill`'s calc(100vh - 4rem - var(--fs-chrome-h))
-     still needs a --fs-chrome-h guess (set inline on `.cand-scroll`)
-     that can't correctly account for this card's two CONDITIONALLY
-     rendered chrome rows above it (`.cand-hidden-hint`,
-     `.cand-draft-payoff-bar`) — a single hardcoded rem value can't be
-     right for every combination of the two. Fixed with the same flex
-     idiom the >=1180px side-by-side rule below already uses to size
-     `.cand-scroll` against the Payoff card's height: make the
-     fullscreen card a flex column and let `.cand-scroll` claim the
-     remaining space via `flex: 1 1 0`. A definite flex-basis makes
-     the flex-computed size win over the `height` property entirely,
-     so the `--fs-chrome-h` guess and `.fs-content-fill`'s calc become
-     inert (harmless, just unused) — correct no matter which chrome
-     rows are present, with no measurement code needed. */
-  :global(.opt-legs-card.fs-card-on) {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  :global(.opt-legs-card.fs-card-on) .cand-scroll {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-  }
+  /* Legs full screen: `.cand-scroll` takes the height via the shared .fs-fill. */
   /* `.cand-grid` itself still only grows to its own content's natural
      height inside that now-correctly-tall `.cand-scroll` — a short
      leg list leaves the TOTAL row stranded right under the last leg

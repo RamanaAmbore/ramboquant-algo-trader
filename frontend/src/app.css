@@ -3319,11 +3319,41 @@
   }
 }
 
-/* Fills available height in a fullscreen card. Set --fs-chrome-h to account for card header height. */
-.fs-card-on .fs-content-fill {
-  height: calc(100vh - 4rem - var(--fs-chrome-h, 6rem));
-  overflow-y: auto;
+/* ── Full-screen fill: the one mechanism for every full-screen card ─────
+   The card is a flex column and keeps scrolling if content cannot fit.
+     .fs-fill   the element that takes the remaining height (grid, chart,
+                list, pane). Raise or lower its floor with --fs-fill-min.
+     .fs-pass   every wrapper between the card and a .fs-fill element.
+     .fs-split  a stack of equal panels that share the height.
+   No component sets its own viewport-height calc for full screen. Grid
+   column widths: $lib/data/fullscreenFit.js. */
+.fs-card-on { display: flex !important; flex-direction: column; }
+.fs-card-on > * { flex-shrink: 0; }
+/* Opaque: a dimmed or translucent card let the page show through. The
+   public performance cards keep their cream theme. */
+.fs-card-on { opacity: 1 !important; }
+.fs-card-on:not(.perf-grid-card) { background-color: var(--card-stop-base) !important; }
+.fs-card-on .fs-pass {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 0 auto !important;
+  min-height: 0 !important;
+  max-width: none !important;
 }
+.fs-card-on .fs-fill {
+  flex: 1 1 0 !important;
+  height: auto !important;
+  max-height: none !important;
+  max-width: none !important;
+  min-height: var(--fs-fill-min, 240px) !important;
+}
+.fs-card-on .fs-split { display: flex !important; flex-direction: column !important; }
+.fs-card-on .fs-split > * { flex: 1 0 var(--fs-split-min, 200px) !important; }
+
+/* A card opened full screen inside a sheet modal fills the sheet: the
+   sheet's entry transform makes it the containing block, so the page-level
+   top offset would be applied a second time. */
+.canonical-modal-panel .fs-card-on { inset: 0 !important; }
 
 /* In FULLSCREEN mode the card controls (Refresh, Search, Download,
    DefaultSize) stay inside their CardHeader bar and
@@ -3333,8 +3363,8 @@
    no longer applicable.)
 
    Header stickiness:
-     .card-header (a direct child of the
-     scrolling .fs-card-on container) are pinned to the top of the
+     The card's own .card-header (a direct child of the
+     scrolling .fs-card-on container) is pinned to the top of the
      scroll viewport so the control cluster never scrolls out of view.
      z-index: 1 keeps the sticky header above grid rows that would
      otherwise bleed under it during scroll.
@@ -3355,7 +3385,7 @@
 
    (The retired .opt-section-h-grid Payoff header rule is removed;
    the Payoff card header is a CardHeader.) */
-.fs-card-on .card-header {
+.fs-card-on > .card-header {
   position: sticky !important;
   top: 0 !important;
   z-index: 1 !important;

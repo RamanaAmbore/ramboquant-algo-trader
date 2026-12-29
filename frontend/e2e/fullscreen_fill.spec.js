@@ -1,0 +1,285 @@
+/**
+ * Every full-screen surface fills the available width and height, at three
+ * viewport sizes, and leaving full screen restores the previous size.
+ * The shared mechanism is `.fs-card-on` + `.fs-fill` / `.fs-pass` in app.css.
+ * All API traffic is mocked.
+ */
+import { test, expect } from '@playwright/test';
+import { readFileSync } from 'node:fs';
+import { loginAsAdmin, loginAsRole } from './fixtures/auth.js';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { mockPulseSurface } from './fixtures/pulseSurface.js';
+import { mockDerivativesApi, blockLiveTicks, optionRow, defaultStrategy } from './fixtures/derivMock.js';
+import { mockTwoAccountOrders } from './fixtures/activityAccountsMock.js';
+import { mockSimApi } from './fixtures/simApi.js';
+import { mockChartApis, mockChartShell } from './fixtures/chartMocks.js';
+
+const SIZES = [[1700, 1000], [1280, 720], [375, 812]];
+const CYCLE = JSON.parse(readFileSync(new URL('./fixtures/marketCycle.json', import.meta.url), 'utf8'));
+const json = (body) => (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
+
+async function login(page, role) {
+  if (role) await loginAsRole(page, role);
+  else await loginAsAdmin(page);
+  await page.addInitScript(() => sessionStorage.setItem('ramboq_user',
+    JSON.stringify({ username: 'rambo', role: 'admin', display_name: 'E2E' })));
+}
+
+// ── page setups ──────────────────────────────────────────────────────────────
+
+async function pulse(page) {
+  await login(page);
+  await mockPulseEnv(page);
+  // Enough movers and holdings that every Pulse card offers its full-screen button.
+  const movers = Array.from({ length: 60 }, (_, i) => ({ tradingsymbol: `MOV${i}`, exchange: 'NSE',
+    last_price: 100 + i, previous_close: 100, change_pct: i % 2 ? 9 : -9, peak_pct: i % 2 ? 9 : -9, sticky: false }));
+  await mockPulseSurface(page, { movers });
+  const holdings = Array.from({ length: 40 }, (_, i) => ({ tradingsymbol: `HOLD${i}`, symbol: `HOLD${i}`,
+    account: 'ZG0790', exchange: 'NSE', quantity: 10, opening_quantity: 10, average_price: 100, last_price: 110,
+    close_price: 105, pnl: 100, inv_val: 1000, cur_val: 1100 }));
+  await page.route('**/api/holdings**', json({ rows: holdings, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }));
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+}
+
+async function derivatives(page) {
+  await login(page);
+  await blockLiveTicks(page);
+  await mockMarketStatus(page);
+  const sym = 'NIFTY26DEC25000CE';
+  await mockDerivativesApi(page, {
+    rows: [optionRow({ symbol: sym, qty: -50 }), optionRow({ symbol: 'NIFTY26DEC24000PE', qty: -50 })],
+    items: [
+      { s: sym, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+      { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 24000 },
+    ],
+    strategy: defaultStrategy(sym),
+  });
+  await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
+}
+
+async function orders(page) {
+  await login(page);
+  await mockMarketStatus(page);
+  await blockLiveTicks(page);
+  await mockTwoAccountOrders(page);
+  await page.goto('/orders', { waitUntil: 'domcontentloaded' });
+}
+
+async function health(page) {
+  await login(page);
+  await mockMarketStatus(page);
+  await page.route('**/api/admin/health', json({ branch: 'dev', broker_accounts: [], cache: { key_count: 0, keys: [] },
+    db: {}, paper: {}, sim: {}, ticker: {}, persistence: { stores: {} } }));
+  await page.route((url) => url.pathname.startsWith('/api/admin/market-cycle'), json(CYCLE));
+  await page.goto('/admin/health', { waitUntil: 'domcontentloaded' });
+}
+
+async function mcp(page, reply) {
+  await login(page, 'designated');
+  await mockMarketStatus(page);
+  await page.route('**/api/research/threads**', json([]));
+  await page.route('**/api/research/drafts**', json([]));
+  await page.route('**/api/charts/paper-status**', json({ branch: 'main' }));
+  await page.route('**/api/research/chat**', json({ reply: reply || 'ok', response: reply || 'ok' }));
+  await page.route('**/api/mcp/chat**', json({ reply: reply || 'ok' }));
+  await page.goto('/admin/mcp', { waitUntil: 'domcontentloaded' });
+}
+
+async function mcpReply(page) {
+  await mcp(page, 'A short reply.');
+  await page.locator('section[aria-label="MCP chat"] textarea').fill('hello');
+  await page.getByRole('button', { name: 'Send', exact: true }).click();
+  await expect(page.locator('.lab-chat-reply')).toBeVisible();
+}
+
+async function sandbox(page, tab) {
+  await login(page);
+  await mockMarketStatus(page);
+  await blockLiveTicks(page);
+  await mockSimApi(page);
+  const chart = { symbol: 'NIFTY', ticks: Array.from({ length: 30 }, (_, i) => ({ ts: new Date(Date.UTC(2026, 11, 28, 4, i)).toISOString(), ltp: 25000 + i * 5 })), events: [], orders: [] };
+  await page.route('**/api/simulator/status**', json({ active: true, run_active: true, enabled: true,
+    underlyings: { NIFTY: 25000 }, positions: [], summary_positions: [], summary_holdings: [] }));
+  await page.route('**/api/replay/status**', json({ active: false }));
+  await page.route('**/api/replay/results**', json([]));
+  await page.route('**/api/replay/orders**', json([]));
+  await page.route(/\/api\/charts\/symbols/, json({ symbols: ['NIFTY'], items: [{ symbol: 'NIFTY', kind: 'underlying', underlying: null }] }));
+  await page.route(/\/api\/charts\/(price-history\/batch|batch)/, json({ charts: [chart] }));
+  await page.route(/\/api\/charts\/price-history\?/, json(chart));
+  await page.goto(`/admin/execution?tab=${tab}`, { waitUntil: 'domcontentloaded' });
+}
+
+async function shell(page, path = '/dashboard') {
+  await login(page);
+  await mockChartShell(page);
+  await mockChartApis(page);
+  await mockTwoAccountOrders(page);
+  await page.goto(path, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.page-header')).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
+}
+
+// ── surfaces ─────────────────────────────────────────────────────────────────
+
+const expandIn = (cardSel) => async (page) => {
+  const card = page.locator(cardSel).first();
+  await expect(card).toBeAttached({ timeout: 30_000 });
+  const btn = card.getByRole('button', { name: /^Expand.* to fullscreen$/ }).first();
+  await btn.scrollIntoViewIfNeeded({ timeout: 30_000 });
+  await btn.click();
+};
+
+/** Card surface: `card` selects the card root, `parts` the content that must fill it. */
+const CARDS = [
+  { id: 'pulse-pinned', setup: pulse, card: '.mp-bucket-pinwatch', parts: '.bucket-grid' },
+  { id: 'pulse-gainers', setup: pulse, card: '.mp-bucket-winners', parts: '.bucket-grid' },
+  { id: 'pulse-losers', setup: pulse, card: '.mp-bucket-losers', parts: '.bucket-grid' },
+  { id: 'pulse-positions', setup: pulse, card: '.mp-bucket-positions', parts: '.bucket-grid' },
+  { id: 'pulse-holdings', setup: pulse, card: '.mp-bucket-holdings', parts: '.bucket-grid' },
+  { id: 'orders-book', setup: orders, card: '.ob-root', before: '.bucket-card-activity', parts: '.ob-scroll' },
+  { id: 'market-cycle', setup: health, card: '[data-testid="market-cycle-card"]', parts: '.mc-days' },
+  { id: 'mcp-entry', setup: (p) => mcp(p), card: 'section[aria-label="MCP chat"]', parts: '.lab-chat-input, .lab-chat-actions' },
+  { id: 'mcp-reply', setup: mcpReply, card: 'section[aria-label="MCP chat"]', parts: '.lab-chat-input, .lab-chat-reply' },
+  { id: 'sim-charts', setup: (p) => sandbox(p, 'sim'), card: '.sim-card:has(.sim-charts)', parts: '.sim-charts .price-chart', tall: '.chart-svg' },
+  { id: 'replay-charts', setup: (p) => sandbox(p, 'replay'), card: '.sim-card:has(.replay-charts)', parts: '.replay-charts .price-chart', tall: '.chart-svg' },
+  { id: 'deriv-payoff', setup: derivatives, card: '.opt-payoff', parts: '.payoff-chart > *', tall: '.payoff-svg-stack' },
+  { id: 'deriv-legs', setup: derivatives, card: '.opt-legs-card', parts: '.cand-scroll' },
+  { id: 'deriv-paired', setup: derivatives, card: '.opt-legs-card', parts: '.cand-scroll', view: /^Paired/ },
+  { id: 'deriv-expclose', setup: derivatives, card: '.opt-legs-card', parts: '.cand-scroll', view: /^Exp Close/ },
+  { id: 'deriv-snapshot', setup: derivatives, card: '.opt-byund-card', parts: '.byund-scroll' },
+];
+
+/** Modal / sheet surfaces that occupy the whole area below the page header. */
+const SHEETS = [
+  { id: 'activity-orders', setup: (p) => shell(p), key: 'h', card: '.alm-panel', parts: '.lp-body-wrap > *, .alm-body .log-panel, .alm-body .lp-order-scroll' },
+  { id: 'chart-modal', setup: (p) => shell(p), key: 'k', card: '.cm-modal', parts: '.cm-chart-card, .cw-chart-container' },
+  { id: 'order-ticket', setup: (p) => shell(p), key: 't', card: '.canonical-modal-panel', parts: '.oes-body, .oes-bottom-panel' },
+];
+
+/** Full screen card opened from inside a sheet. */
+async function ticketSheet(page) {
+  await shell(page);
+  await page.keyboard.press('t');
+  await expect(page.locator('.canonical-modal-panel').first()).toBeVisible({ timeout: 30_000 });
+  await page.waitForTimeout(1500);
+}
+CARDS.push({ id: 'ticket-orderbook', setup: ticketSheet, card: '.canonical-modal-panel .ob-root',
+  before: '.canonical-modal-panel', parts: '.ob-scroll' });
+
+/** Gaps (px) between the card's content box and the union of the visible parts. */
+function measure(card, parts) {
+  return card.evaluate((el, sel) => {
+    const c = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    const px = (v) => parseFloat(v) || 0;
+    const box = {
+      left: c.left + px(s.borderLeftWidth) + px(s.paddingLeft),
+      right: c.left + px(s.borderLeftWidth) + el.clientWidth - px(s.paddingRight),
+      bottom: c.top + px(s.borderTopWidth) + el.clientHeight - px(s.paddingBottom),
+    };
+    const rects = [...el.querySelectorAll(sel)].map((n) => n.getBoundingClientRect()).filter((r) => r.width > 0 && r.height > 0);
+    if (!rects.length) return { missing: true };
+    const left = Math.min(...rects.map((r) => r.left));
+    const right = Math.max(...rects.map((r) => r.right));
+    const bottom = Math.max(...rects.map((r) => r.bottom));
+    // Children squeezed below their own content with no way to scroll to it.
+    const crushed = [...el.children].filter((k) => {
+      const ks = getComputedStyle(k);
+      return ks.display !== 'none' && ks.position !== 'absolute' && ks.position !== 'fixed'
+        && ks.overflowY === 'hidden' && k.scrollHeight > k.clientHeight + 4;
+    }).map((k) => k.className);
+    // Width the grid columns leave unused (negative = horizontal scroll, which is fine).
+    const colGaps = [...el.querySelectorAll('.ag-root-wrapper')].filter((g) => g.offsetWidth > 0).map((g) => {
+      const vp = g.querySelector('.ag-body-viewport');
+      const w = (q) => g.querySelector(q)?.getBoundingClientRect().width || 0;
+      return Math.round((vp?.clientWidth || 0) - w('.ag-pinned-left-header') - w('.ag-header-container') - w('.ag-pinned-right-header'));
+    });
+    return {
+      colGaps,
+      gapLeft: Math.round(left - box.left), gapRight: Math.round(box.right - right),
+      // Content past the fold is fine when the card scrolls.
+      gapBottom: Math.round(box.bottom - el.scrollTop - bottom),
+      height: Math.round(Math.max(...rects.map((r) => r.height))),
+      scrolls: el.scrollHeight > el.clientHeight + 1,
+      crushed,
+      card: [Math.round(c.width), Math.round(c.height)],
+    };
+  }, parts);
+}
+
+const rectOf = async (loc) => {
+  const r = await loc.boundingBox();
+  return r && [Math.round(r.width), Math.round(r.height)];
+};
+
+async function report(id, w, h, m) {
+  if (process.env.FS_MEASURE) console.log(`FSM ${id} ${w}x${h} ${JSON.stringify(m)}`);
+}
+
+function assertFills(m, label) {
+  expect(m.missing, `${label}: content not found`).toBeFalsy();
+  expect(Math.abs(m.gapLeft), `${label}: left gap`).toBeLessThanOrEqual(12);
+  expect(Math.abs(m.gapRight), `${label}: right gap`).toBeLessThanOrEqual(12);
+  expect(m.gapBottom, `${label}: empty band below content`).toBeLessThanOrEqual(12);
+  if (!m.scrolls) expect(m.gapBottom, `${label}: content past the card`).toBeGreaterThanOrEqual(-2);
+  expect(m.crushed, `${label}: clipped siblings`).toEqual([]);
+  for (const g of m.colGaps) expect(g, `${label}: unused grid width`).toBeLessThanOrEqual(24);
+}
+
+test.describe('full screen fills the space @desktop-only', () => {
+  for (const surface of CARDS) {
+    for (const [w, h] of SIZES) {
+      test(`${surface.id} at ${w}x${h}`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        await surface.setup(page);
+        const card = page.locator(surface.card).first();
+        await expect(card).toBeAttached({ timeout: 30_000 });
+        if (surface.view) {
+          await page.locator('#opt-legs-view').click();
+          await page.getByRole('option', { name: surface.view }).click();
+        }
+        const beforeEl = page.locator(surface.before || surface.card).first();
+        await page.waitForTimeout(1500);
+        const before = await rectOf(beforeEl);
+        await expandIn(surface.card)(page);
+        await expect(card).toHaveClass(/fs-card-on/);
+        await page.waitForTimeout(800);
+        const m = await measure(card, surface.parts);
+        await report(surface.id, w, h, m);
+        if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/${surface.id}-${w}.png` });
+        assertFills(m, surface.id);
+        const paint = await card.evaluate((el) => [getComputedStyle(el).opacity, getComputedStyle(el).backgroundColor]);
+        expect(paint[0], `${surface.id}: opacity`).toBe('1');
+        expect(paint[1], `${surface.id}: opaque surface`).toMatch(/^rgb\(/);
+        if (surface.tall) {
+          const share = (await card.locator(surface.tall).first().boundingBox()).height / m.card[1];
+          expect(share, `${surface.id}: drawing height share`).toBeGreaterThan(0.6);
+        }
+        await page.keyboard.press('Escape');
+        await expect(card).not.toHaveClass(/fs-card-on/);
+        await page.waitForTimeout(800);
+        const after = await rectOf(beforeEl);
+        expect(after?.[0], 'width restored').toBe(before?.[0]);
+        expect(Math.abs((after?.[1] ?? 0) - (before?.[1] ?? 0)), 'height restored').toBeLessThanOrEqual(4);
+      });
+    }
+  }
+
+  for (const surface of SHEETS) {
+    for (const [w, h] of SIZES) {
+      test(`${surface.id} at ${w}x${h}`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        await surface.setup(page);
+        await page.keyboard.press(surface.key);
+        const card = page.locator(surface.card).first();
+        await expect(card).toBeVisible({ timeout: 30_000 });
+        await page.waitForTimeout(2000);
+        const m = await measure(card, surface.parts);
+        await report(surface.id, w, h, m);
+        if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/${surface.id}-${w}.png` });
+        assertFills(m, surface.id);
+      });
+    }
+  }
+});
