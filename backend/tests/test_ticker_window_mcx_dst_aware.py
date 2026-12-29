@@ -51,7 +51,6 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
-
 from backend.tests.market_cycle_helpers import ticker_pass
 
 _IST = ZoneInfo("Asia/Kolkata")
@@ -278,7 +277,6 @@ async def test_restart_tick_dst_season_2329_still_connects_unchanged():
 
 
 # ── 4. ticker_connect on a server started late in the day ──────────────
-
 
 async def test_session_guard_catchup_connects_at_2340_during_winter_window():
     """A server restart at 23:40 IST on a winter-window date (real MCX
