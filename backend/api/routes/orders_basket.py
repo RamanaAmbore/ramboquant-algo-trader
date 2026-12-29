@@ -944,7 +944,7 @@ async def basket_order_handler(
                             price=_leg_price,
                             trigger_price=_leg_trig,
                             validity="DAY",
-                            tag=basket_id,
+                            tag=f"rq-{_pre_aid}",  # #169: the no-id guard's key
                             intent=_leg_intent,
                         )
                         # 2026-11-05 fix (HIGH-severity audit finding) —

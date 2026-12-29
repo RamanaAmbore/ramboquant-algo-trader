@@ -124,7 +124,8 @@ async def test_find_order_id_by_tag_matches_tag_symbol_side():
                         transaction_type="BUY", status="OPEN"),
     ]
     resp = SimpleNamespace(rows=rows)
-    with patch.object(g, "_fetch_book", AsyncMock(return_value=resp)):
+    with patch.object(g, "_fetch_book", AsyncMock(return_value=resp)), \
+         patch.object(g, "_book_proves_absence", return_value=True):
         assert await g.find_order_id_by_tag(_row()) == (True, "A1")
         assert await g.find_order_id_by_tag(_row(id=8)) == (True, None)
 

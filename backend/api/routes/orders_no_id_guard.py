@@ -4,11 +4,12 @@ A live row has no broker id from its seed until the place call returns and
 `_ticket_seed_broker_order_id` writes it. REJECTED is final, so the active-chases
 reconcile must not judge a row while its placement may still be in flight, for a
 HALT-deferred take-profit row (no id by design), or when the broker book already
-holds the order under the row's tag. Unknown (book unreadable) never rejects.
+holds the order under the row's tag. Unknown never rejects, and a missing tag is
+proof of absence only in a book that can show it (`_book_proves_absence`, #169).
 This module never imports from orders.
 """
 import asyncio
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -38,20 +39,61 @@ async def _fetch_book():
         get_or_fetch("orders", _fetch_orders, ttl_seconds=_ORDERS_TTL), timeout=10.0)
 
 
+_TAG_ECHO_BROKERS = frozenset({"zerodha_kite", "kite"})
+_IST = timezone(timedelta(hours=5, minutes=30))
+
+
+def _book_proves_absence(r, resp) -> bool:
+    """True only when "no order under this tag" means the order does not exist:
+    a loaded Kite account (Dhan and Groww book rows carry no tag; an account that
+    is not loaded was never read), read live just now
+    (not the closed-hours or carried-over snapshot), for a row created today
+    (the broker book holds one day only)."""
+    from backend.api.background import is_any_segment_open_cached
+    from backend.brokers.registry import all_brokers
+    from backend.shared.helpers.utils import mask_account
+    try:
+        if not is_any_segment_open_cached():
+            return False
+        # not `get_broker`: in conn-service mode it answers "Kite" for any account
+        loaded = {b.account: b.broker_id for b in all_brokers()}
+        if loaded.get(r.account) not in _TAG_ECHO_BROKERS:
+            return False
+        if mask_account(r.account) in (getattr(resp, "stale_accounts", None) or []):
+            return False
+        ts = r.created_at
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=timezone.utc)
+        return ts.astimezone(_IST).date() == datetime.now(_IST).date()
+    except Exception as e:
+        logger.debug(f"no-id reconcile: absence not provable for row #{r.id}: {e}")
+        return False
+
+
 async def find_order_id_by_tag(r) -> "tuple[bool, str | None]":
-    """(book_available, broker_order_id). Match is the ticket tag `rq-<row id>`
-    plus symbol and side, so a neighbouring row id never matches."""
+    """(answer_known, broker_order_id). Match is the ticket tag `rq-<row id>`
+    plus symbol and side, so a neighbouring row id never matches.
+    (True, None) = proven absent; (False, None) = unknown."""
     try:
         resp = await _fetch_book()
     except Exception as e:
         logger.debug(f"no-id reconcile: order book unavailable: {e}")
         return False, None
     tag = f"rq-{r.id}"
+    # Basket legs placed before #169 carry the basket id, which sibling legs
+    # share: such a match cannot be attributed, so it only blocks the reject.
+    basket_tag = getattr(r, "basket_tag", None)
+    shared_tag_seen = False
     for o in (getattr(resp, "rows", None) or []):
-        if (getattr(o, "tag", None) == tag
-                and str(getattr(o, "tradingsymbol", "")) == str(r.symbol)
+        if not (str(getattr(o, "tradingsymbol", "")) == str(r.symbol)
                 and str(getattr(o, "transaction_type", "")).upper()
                 == str(r.transaction_type).upper()
                 and getattr(o, "order_id", "")):
+            continue
+        if getattr(o, "tag", None) == tag:
             return True, str(o.order_id)
+        if basket_tag and getattr(o, "tag", None) == basket_tag:
+            shared_tag_seen = True
+    if shared_tag_seen or not _book_proves_absence(r, resp):
+        return False, None
     return True, None

@@ -41,7 +41,10 @@ def notify_row_closed(row) -> None:
         }))
         if status == "REJECTED" and not getattr(row, "broker_order_id", None):
             spawn_retained(_adopt_broker_id(SimpleNamespace(
-                id=row.id, symbol=symbol, transaction_type=row.transaction_type)))
+                id=row.id, symbol=symbol, transaction_type=row.transaction_type,
+                account=getattr(row, "account", ""),
+                basket_tag=getattr(row, "basket_tag", None),
+                created_at=getattr(row, "created_at", None))))
     except Exception as e:
         logger.warning(f"order row notify failed: {e}")
 
@@ -74,7 +77,13 @@ def _is_definitive_refusal(exc: Exception) -> bool:
     error may still have placed the order, and REJECTED is final."""
     from backend.api.algo.chase import _ch_is_recoverable_error
     from backend.brokers.errors import BrokerNetworkError, BrokerRateLimitError
-    if isinstance(exc, (TimeoutError, BrokerNetworkError, BrokerRateLimitError)):
+    if isinstance(exc, (TimeoutError, ConnectionError, BrokerNetworkError,
+                        BrokerRateLimitError)):
+        return False
+    # SDK and wrapped errors are often untyped (requests ReadTimeout, a chase
+    # RuntimeError): a transport-shaped one is never a refusal (#169).
+    text = f"{type(exc).__name__} {exc}".lower()
+    if any(h in text for h in ("timeout", "timed out", "unreachable", "connection")):
         return False
     return not _ch_is_recoverable_error(exc)
 

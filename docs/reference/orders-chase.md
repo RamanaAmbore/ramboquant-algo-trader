@@ -324,6 +324,7 @@ Read these before touching this area; the sections below hold the full mechanism
 
 Invariants (tests named `*_g<N>_2026_12_25.py`, plus `test_order_book_stale_g17`):
 - A row with no broker id is never rejected on a timeout alone: it is looked up by its tag (`rq-<AlgoOrder id>`), adopted if found, rejected only when the book was readable and the tag is absent after 180 s; a chase place-timeout clears the row's broker id and tags every placement.
+- Absence of the tag proves nothing unless the book can show it (#169): a loaded Kite account, read live (market open, account not in `stale_accounts`), row created today (IST). Otherwise the row stays OPEN. Every broker placement, basket non-chase legs included, is tagged `rq-<row id>`. Timeout or transport-shaped errors are never a refusal (`orders_row_notify._is_definitive_refusal`).
 - A cancel that cannot be confirmed is never final: non-recoverable or max-attempt chases with a failed cancel mark `chase_cancel_failed`; startup recovery re-reads the broker several times; an unconfirmed kill persists a kill intent that recovery respects.
 - FILLED always books price, time and `filled_quantity` (VWAP across attempts via `_CH_FILL_BOOK`); a partial fill on a cancelled or rejected order is booked; a modify syncs the row after the broker accepts; every FILLED goes through `orders_fill_hook.on_row_filled` (ledger, take-profit, refresh).
 - A superseded broker order id never drives a status write from a postback; postback verification errors schedule a follow-up read; order-path tasks use `spawn_retained`.
