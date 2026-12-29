@@ -19,6 +19,11 @@ async def expiry_watch_once() -> None:
         await refresh()
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] close agents not refreshed: {exc}")
+    try:  # after-close reports wait for the morning market status
+        from backend.api.algo.expiry_report_hold import deliver_due
+        await deliver_due()
+    except Exception as exc:
+        logger.error(f"[EXPIRY-WATCH] held report not delivered (retried next pass): {exc}")
     try:
         from backend.api.algo.expiry_terminal_legs import prod_scan
         await expiry_terminal_check_once(scan=prod_scan)  # D4: rows unioned with a fresh scan

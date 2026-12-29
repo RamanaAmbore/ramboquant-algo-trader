@@ -378,9 +378,10 @@ Read these before touching this area; the sections below hold the full mechanism
   | Cycle 2 auto-release, HIGH chase starts | T-15 | 23:40 | 23:15 | 15:15 |
   | Cycle 2 chase ends (worst case) | about T-13 | 23:42 | 23:17 | 15:17 |
   | Urgent "legs still open" alert | T-10 | 23:45 | 23:20 | 15:20 |
-  | "Legs left open" report | T+5 | 00:00 | 23:35 | 15:35 |
+  | "Legs left open" check (delivered next morning, after market status) | T+5 | 00:00 | 23:35 | 15:35 |
 
   A special session close (`exchange_schedule` date row) shifts every row by the same amount.
+- *The "legs left open" report follows the next market status (2026-12-29, admin)*: the check still runs at T+5, but its telegram / ntfy / email delivery is held until the morning after the close day, for MCX and NFO alike (`backend/api/algo/expiry_report_hold.py`). The check-time log line carries `self_alerted`, so the error agent does not send it. The report is persisted per exchange (`task_markers.expiry_report_held.<EXCHANGE>`); `deliver_due` in the expiry watch loop sends it on the pass after the market status marker covers the due day, else 10 minutes after `market_status_report_start()`, else after the next start (3 minute boot grace for the status catch-up). If persisting fails it is sent at once. Sent before it is marked delivered, so a crash between the two repeats it rather than dropping it. The title names the close day. The T-10 urgent alert and all other alerts stay immediate; no order behaviour changes. Test: `backend/tests/test_expiry_report_morning_hold.py`.
 - *Netting pairs the deep ITM legs first (#124, 2026-12-26)*: `ExpiryEngine._net_commodity_group` walks options, and `_best_opt_partner` picks the partner, by ITM depth DESC (CE `(spot-strike)/strike`, PE `(strike-spot)/strike`, sign of the position ignored), ties on |theta| then |qty| (`backend/api/algo/expiry_net_priority.py`); never |theta| first, which netted near-the-money legs first and left the deep ones to close. Pair validity (4 option rules, 4 futures offsets, devolvement future, NTM exclusion) is unchanged. The Expiry-close tab renders the backend close plan (`GET /api/expiry/close-plan`), so there is no frontend netting copy to keep in step. Test: `backend/tests/test_expiry_net_deep_itm_first_2026_12_26.py`.
 
 

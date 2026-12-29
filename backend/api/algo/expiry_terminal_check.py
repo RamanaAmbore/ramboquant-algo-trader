@@ -10,6 +10,9 @@ leg's exchange (`expiry_cycle_offsets`):
   post    close + M min ..         "legs left open at the close": these can
                                    devolve into the future or be assigned
 
+The urgent alert goes out at once. The post report is checked at close + M but
+delivered after the next morning's market status (`expiry_report_hold`).
+
 Rows are the expiry auto-close agents' own `AlgoOrder` rows of this
 session; only the newest row per leg counts, so a leg re-staged and then
 filled is not reported. Read-only: no order is placed or changed here.
@@ -18,7 +21,9 @@ filled is not reported. Read-only: no order is placed or changed here.
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
 
+from backend.api.algo import expiry_report_hold as report_hold
 from backend.api.algo.expiry_cycle_offsets import offset_minutes
 from backend.api.algo.expiry_escalation import episode_already_sent, send_expiry_action_alert
 from backend.api.algo.expiry_operator_cancel import is_operator_cancelled_hold
@@ -72,8 +77,11 @@ def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, s
         title = f"{exchange} expiry: {len(legs)} close leg(s) still open, {mins} min to close"
         head = "Not filled yet. Close by hand now if in the money:"
     else:
-        title = f"{exchange} expiry: {len(legs)} close leg(s) left open at the close"
-        head = ("Not closed before the market shut. An in-the-money leg will be "
+        shut = close_utc.astimezone(ZoneInfo("Asia/Kolkata")) if close_utc else None
+        of_day = f" of {shut:%a %d %b}" if shut else ""
+        title = f"{exchange} expiry: {len(legs)} close leg(s) left open at the close{of_day}"
+        at = f" ({shut:%H:%M} IST{of_day})" if shut else ""
+        head = (f"Not closed before the market shut{at}. An in-the-money leg will be "
                 "settled, devolved or assigned by the exchange. Check the book:")
     lines = [head]
     for r in legs:
@@ -113,7 +121,6 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
-    from zoneinfo import ZoneInfo
     ist = ZoneInfo("Asia/Kolkata")
     ist_now = now_utc.astimezone(ist)
     sent: list[str] = []
@@ -129,6 +136,8 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         close_ist = close_utc.astimezone(ist)  # the episode day is the close's day
         if phase is None or episode_already_sent(episode, close_ist):
             continue
+        if phase == "post" and report_hold.already_held(exchange, close_ist.date()):
+            continue
         if rows is None:
             rows = await fetch_rows(now_utc)
         legs = open_legs(rows, exchange)
@@ -139,7 +148,19 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
             continue
         title, body = render_legs(legs, phase, exchange, close_utc)
         body = f"{body}\n{note}" if note else body
-        logger.error(f"[EXPIRY-TERMINAL] {title}\n{body}")
-        if send_expiry_action_alert(title, body, episode=episode, now=close_ist):
+        if await _announce(exchange, phase, title, body, close_ist, now_utc):
             sent.append(episode)
     return sent
+
+
+async def _announce(exchange: str, phase: str, title: str, body: str,
+                    close_ist: datetime, now_utc: datetime) -> bool:
+    """Urgent: log and alert. Post: log only (`self_alerted` keeps the error
+    agent quiet) and hold for the morning; send now if it cannot be held."""
+    extra = {"self_alerted": True} if phase == "post" else None
+    logger.error(f"[EXPIRY-TERMINAL] {title}\n{body}", extra=extra)
+    if phase == "post" and await report_hold.hold(
+            exchange, close_ist.date(), title, body, now_utc):
+        return True
+    return send_expiry_action_alert(title, body, episode=f"terminal:{phase}:{exchange}",
+                                    now=close_ist)

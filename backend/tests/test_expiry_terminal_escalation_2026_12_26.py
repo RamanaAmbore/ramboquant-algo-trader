@@ -15,6 +15,7 @@ import pytest
 from backend.api.algo import expiry_escalation
 from backend.api.algo import expiry_terminal_check as tc
 from backend.api.algo.expiry_cycle_offsets import OFFSETS, offset_minutes
+from backend.tests.expiry_report_helpers import morning, patch_hold_store
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -37,7 +38,8 @@ def _fresh():
 
 
 @pytest.fixture
-def records():
+def records(monkeypatch):
+    patch_hold_store(monkeypatch)
     out = []
     with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as lg:
         lg.critical.side_effect = lambda msg, extra=None: out.append(extra)
@@ -55,7 +57,9 @@ def _resolver(close_hm):
 async def _run(now, rows, close_hm=(23, 55)):
     async def _fetch(_now):
         return rows
-    return await tc.expiry_terminal_check_once(now, fetch_rows=_fetch, close_resolver=_resolver(close_hm))
+    sent = await tc.expiry_terminal_check_once(now, fetch_rows=_fetch, close_resolver=_resolver(close_hm))
+    await morning()      # the post report is delivered next morning
+    return sent
 
 
 def test_offsets_are_defaults_and_clamped():
