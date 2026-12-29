@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL, planEmptyText, planBookSignature,
+  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, REPLANNING_REASON, PLAN_BAND_LABEL, planEmptyText, planBookSignature,
 } from '$lib/data/expiryClosePlan.js';
 
 const leg = (o) => ({
@@ -38,11 +38,16 @@ const PLAN = {
   ],
 };
 
+/** The broker book holding every leg of a plan as it stands. */
+const bookOf = (/** @type {any} */ plan) => (plan?.exchanges || []).flatMap((/** @type {any} */ e) => e.legs.map((/** @type {any} */ l) =>
+  ({ symbol: l.symbol, account: l.account, leg_key: l.leg_key, qty: l.position_qty ?? l.qty, source: 'live' })));
+const rowsOf = (/** @type {any} */ plan) => planToBandRows(plan, [], bookOf(plan));
+
 const slim = (r) => ({ symbol: r.symbol, qty: r.qty, band: r._band, pairId: r._pairId, closeId: r._closeId,
   tint: r._pairTint, resid: r._residualQty, reason: r._reason });
 
 describe('planToBandRows — characterises the legacy netting output', () => {
-  const out = planToBandRows(PLAN, []);
+  const out = rowsOf(PLAN);
   it('equity rows: ITM closes (C1), OTM is ok', () => {
     expect(out.equity.map(slim)).toEqual([
       { symbol: 'NIFTY26DEC25000PE', qty: -50, band: 'close', closeId: 'C1', resid: -50,
@@ -81,8 +86,7 @@ describe('planToBandRows — join, tints, ids', () => {
     const r = out.equity.find(x => x.symbol === 'NIFTY26DEC25000PE');
     expect(r.ltp).toBe(12.5);
     expect(r.account).toBe('ZG0790');
-    expect(r._planUnjoined).toBe(false);
-    expect(out.equity.find(x => x.symbol === 'NIFTY26DEC24000PE')._planUnjoined).toBe(true);
+    expect(out.equity).toHaveLength(1);       // the other plan leg is not in the book
   });
   it('two accounts holding the same symbol each join their own row (no masked-account guess)', () => {
     const plan = { exchanges: [{ exchange: 'NFO', legs: [
@@ -92,26 +96,22 @@ describe('planToBandRows — join, tints, ids', () => {
     const c1 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', leg_key: KEY1, qty: -50, ltp: 1, source: 'live' };
     const c2 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG1234', leg_key: KEY2, qty: -100, ltp: 2, source: 'live' };
     const rows = planToBandRows(plan, [c2, c1]).equity;
-    expect(rows.map(r => [r.account, r.ltp, r._planUnjoined])).toEqual([['ZG0790', 1, false], ['ZG1234', 2, false]]);
+    expect(rows.map(r => [r.account, r.ltp])).toEqual([['ZG0790', 1], ['ZG1234', 2]]);
   });
-  it('a leg whose leg_key matches nothing stays unjoined even if the masked symbol matches', () => {
+  it('a leg whose leg_key matches nothing is not listed, even if the masked symbol matches', () => {
     const c = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', leg_key: 'Z9####|NFO|NIFTY26DEC25000PE|NRML', qty: -50, ltp: 9, source: 'live' };
-    const r = planToBandRows(PLAN, [c]).equity.find(x => x.symbol === 'NIFTY26DEC25000PE');
-    expect(r._planUnjoined).toBe(true);
-    expect(r.ltp).toBeNull();
+    expect(planToBandRows(PLAN, [c]).equity).toEqual([]);
   });
   it('legacy fallback (masked account + symbol, unique) applies only to a leg with no leg_key', () => {
     const noKey = { exchanges: [{ exchange: 'NFO', legs: [
       leg({ id: 'q', account: 'ZG####', symbol: 'NIFTY26DEC25000PE', qty: -50, needs_close: true })] }] };
     const c1 = { symbol: 'NIFTY26DEC25000PE', account: 'ZG0790', qty: -50, ltp: 1, source: 'live' };
-    expect(planToBandRows(noKey, [c1]).equity[0]._planUnjoined).toBe(false);
-    const c2 = { ...c1, account: 'ZG1234', ltp: 2 };
-    expect(planToBandRows(noKey, [c1, c2]).equity[0]._planUnjoined).toBe(true);
+    expect(planToBandRows(noKey, [c1]).equity).toHaveLength(1);
+    expect(planToBandRows(noKey, [c1, { ...c1, account: 'ZG1234' }]).equity).toEqual([]);
   });
-  it('never drops a plan leg that has no candidate row', () => {
-    const out = planToBandRows(PLAN, []);
-    expect(out.equity).toHaveLength(2);
-    expect(out.commodity).toHaveLength(4);
+  it('lists no leg the book does not hold', () => {
+    expect(planToBandRows(PLAN, [])).toEqual({ equity: [], commodity: [] });
+    expect(rowsOf(PLAN).commodity).toHaveLength(4);
   });
   it('pair tints cycle 0..4 per pair and are distinct for adjacent pairs', () => {
     const legs = [];
@@ -120,7 +120,7 @@ describe('planToBandRows — join, tints, ids', () => {
       legs.push(leg({ id: `x${i}`, symbol: `S${i}A`, qty: 100, pair_id: `p${i}` }));
       legs.push(leg({ id: `y${i}`, symbol: `S${i}B`, qty: -100, pair_id: `p${i}` }));
     }
-    const out = planToBandRows({ exchanges: [{ exchange: 'MCX', netting: true, legs, pairs }] }, []);
+    const out = rowsOf({ exchanges: [{ exchange: 'MCX', netting: true, legs, pairs }] });
     const byPair = {};
     for (const r of out.commodity) byPair[r._pairId] = r._pairTint;
     expect(Object.values(byPair)).toEqual([0, 1, 2, 3, 4, 0]);
@@ -148,10 +148,10 @@ describe('helpers', () => {
     expect(maskAcct('ZG####')).toBe('ZG####');
   });
   it('planCloseCount counts close rows in both segments', () => {
-    expect(planCloseCount(planToBandRows(PLAN, []))).toBe(2);
+    expect(planCloseCount(rowsOf(PLAN))).toBe(2);
   });
   it('NFO (netting=false) never produces netted rows; MCX does', () => {
-    const o = planToBandRows(PLAN, []);
+    const o = rowsOf(PLAN);
     expect(o.equity.some(r => r._band === 'netted')).toBe(false);
     expect(o.commodity.some(r => r._band === 'netted')).toBe(true);
   });
@@ -175,7 +175,7 @@ describe('as-built plan fields', () => {
       leg({ id: 'f', leg_key: 'Z1####|MCX|CRUDEOIL26DECFUT|NRML', symbol: 'CRUDEOIL26DECFUT', option_type: 'FUT',
         qty: 100, position_qty: 300, lots: null, moneyness: 'UNKNOWN', pair_id: 'p', residual_qty: 0 }),
     ] }] };
-    const r = planToBandRows(plan, []).commodity[0];
+    const r = rowsOf(plan).commodity[0];
     expect(r._band).toBe('netted');
     expect(r._optType).toBe('FUT');
     expect(r.kind).toBe('fut');
@@ -218,7 +218,7 @@ describe('preview of the selected expiry (#146)', () => {
   it('keeps a future with no option as a no-close row with its full quantity', () => {
     const rows = planToBandRows({ exchanges: [{ exchange: 'NFO', legs: [
       leg({ id: 'f', symbol: 'NIFTY27MARFUT', option_type: 'FUT', qty: -75, position_qty: -75, moneyness: '' }),
-    ] }] }, []).equity;
+    ] }] }, [], [{ symbol: 'NIFTY27MARFUT', account: 'ZG####', qty: -75, source: 'live' }]).equity;
     expect(rows.map(r => [r._band, r.kind, r.qty])).toEqual([['otm', 'fut', -75]]);
   });
 });
@@ -232,12 +232,26 @@ describe('closed positions (#171)', () => {
     expect(count([row({ qty: 0 })])).toBe(0);
     expect(count([row({ qty: 0 }), row({ qty: 0 })])).toBe(0);
   });
-  it('keeps an open, reopened or unknown leg', () => {
+  it('lists only what the book holds: not drafts, unknown quantities or provisional rows', () => {
     expect(count([row()])).toBe(1);
-    expect(count([row({ qty: 0 }), row({ qty: -25 })])).toBe(1);
-    expect(count([])).toBe(1);
-    expect(count([row({ qty: null })])).toBe(1);
-    expect(count([row({ qty: 0, source: 'provisional' })])).toBe(1);
+    expect(count([row({ qty: 0 }), row()])).toBe(1);
+    expect(count([])).toBe(0);
+    expect(count([row({ qty: null })])).toBe(0);
+    expect(count([row({ source: 'draft' })])).toBe(0);
+    expect(count([row({ source: 'provisional' })])).toBe(0);
+  });
+  it('a plan older than the book shows the book quantity and offers no close', () => {
+    const out = planToBandRows(plan, [row({ qty: -25 })]);
+    const [r] = out.equity;
+    expect([r.qty, r._band, r._replanning, r._reason]).toEqual([-25, 'otm', true, REPLANNING_REASON]);
+    expect(planCloseCount(out)).toBe(0);
+  });
+  it('the page filters do not decide what is in the book', () => {
+    expect(planToBandRows(plan, [], [row()]).equity).toHaveLength(1);
+    expect(planToBandRows(plan, [row()], []).equity).toEqual([]);
+  });
+  it('says the book could not be read', () => {
+    expect(planEmptyText({ plan, error: '', underlying: 'S', expiries: [], bookError: true })).toContain('could not be read');
   });
   it('signature follows live quantities only', () => {
     const a = planBookSignature([row(), row({ leg_key: 'j', qty: 5 })]);

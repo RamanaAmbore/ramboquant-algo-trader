@@ -108,15 +108,30 @@ function _join(idx, leg) {
   return hit && hit.length === 1 ? hit[0] : null;
 }
 
+/** Rows of the broker book: open quantity only; drafts and sim rows are not it. */
+function _openBook(rows) {
+  return _indexCandidates(consolidateLotSplitPieces(rows || [])
+    .filter(c => (!c?.source || c.source === 'live') && Number(c?.qty) !== 0));
+}
+
 /**
- * True when every live row of the leg is at zero quantity: the position is
- * closed, so the leg leaves the grid now, without waiting for the next plan.
- * No matching row means unknown, never closed.
+ * Net open quantity the book holds for a plan leg; 0 when it holds none. The
+ * grid lists a leg only while the book does.
  */
-function _isClosed(idx, leg) {
-  const hits = leg.leg_key ? idx.byKey.get(String(leg.leg_key))
-    : idx.legacy.get(`${leg.account}|${String(leg.symbol || '').toUpperCase()}`);
-  return !!hits?.length && hits.every(c => c.source === 'live' && c.qty != null && Number(c.qty) === 0);
+function _openQty(book, leg) {
+  const hits = leg.leg_key ? book.byKey.get(String(leg.leg_key))
+    : book.legacy.get(`${leg.account}|${String(leg.symbol || '').toUpperCase()}`);
+  if (!leg.leg_key && hits && hits.length > 1) return 0;  // account not identifiable
+  return (hits || []).reduce((s, c) => s + Number(c.qty), 0);
+}
+
+export const REPLANNING_REASON = 'Position changed: re-planning. Do not close from this row yet.';
+
+/** A plan older than the book: show the book's quantity, offer no close. */
+function _replanRow(leg, base, seg, qty) {
+  const [row] = _legRows({ ...leg, qty, lots: null, position_qty: qty, pair_id: null,
+    residual_qty: 0, needs_close: false, reason: REPLANNING_REASON }, base, seg);
+  return { ...row, _replanning: true };
 }
 
 /**
@@ -144,7 +159,7 @@ const SHARE_FIELDS = ['pnl', 'realised', 'unrealised', 'day_change_val', 'day_pn
  */
 function _shareAmounts(pieces, base) {
   const whole = Number(base.qty) || 0;
-  if (!base.__joined || !whole) return;
+  if (!whole) return;
   const shown = pieces.reduce((s, p) => s + p._residualQty, 0);
   const used = {};
   pieces.forEach((p, i) => {
@@ -180,6 +195,7 @@ function _legRows(leg, base, seg) {
   const resid = Number(leg.residual_qty) || 0;
   const common = {
     ...base,
+    kind: leg.option_type === 'FUT' ? 'fut' : 'opt',
     _segment: seg,
     _planLegId: leg.id,
     _moneyness: leg.moneyness,
@@ -191,9 +207,7 @@ function _legRows(leg, base, seg) {
     _strike: leg.strike,
     _underlying: leg.underlying,
     _expiry: leg.expiry,
-    _planUnjoined: !base.__joined,
   };
-  delete common.__joined;
   const out = [];
   const lotSize = _lotSize(leg, base);
   const piece = (band, shown, extra) => out.push({
@@ -201,7 +215,7 @@ function _legRows(leg, base, seg) {
     _band: band,
     _reason: planReason(leg, band, shown),
     _residualQty: shown,
-    ...(shown === Number(base.qty) && !common._planUnjoined ? {}
+    ...(shown === Number(base.qty) ? {}
       : { lots: lotSize ? Math.round(Math.abs(shown) / lotSize) * (shown < 0 ? -1 : 1) : null }),
     ...extra,
   });
@@ -241,13 +255,16 @@ export function planRowComparator(a, b, orderMap) {
  *
  * @param {{exchanges?: any[]}|null|undefined} plan
  * @param {any[]} candidates live candidate rows (joined for LTP/P&L/real account)
+ * @param {any[]} [bookRows] the whole broker book (defaults to `candidates`):
+ *   it decides which legs are listed, whatever the page's filters show
  * @param {Record<string, number>} [orderMap] account display order
  * @returns {{equity: any[], commodity: any[]}}
  */
-export function planToBandRows(plan, candidates, orderMap) {
+export function planToBandRows(plan, candidates, bookRows = candidates, orderMap) {
   const result = { equity: /** @type {any[]} */ ([]), commodity: /** @type {any[]} */ ([]) };
   // The Legs grid splits one position into lot pieces; a plan leg is the whole.
   const idx = _indexCandidates(consolidateLotSplitPieces(candidates || []));
+  const book = _openBook(bookRows);
   for (const ex of plan?.exchanges || []) {
     const seg = ex.exchange === 'MCX' ? 'commodity' : 'equity';
     const target = seg === 'commodity' ? result.commodity : result.equity;
@@ -255,14 +272,12 @@ export function planToBandRows(plan, candidates, orderMap) {
     const pairShort = new Map();
     const rows = [];
     for (const leg of ex.legs || []) {
-      if (_isClosed(idx, leg)) continue;
-      const cand = _join(idx, leg);
-      const base = cand
-        ? { ...cand, __joined: true }
-        : { symbol: leg.symbol, account: leg.account, qty: leg.position_qty ?? leg.qty,
-          kind: leg.option_type === 'FUT' ? 'fut' : 'opt', leg_key: leg.leg_key || null,
-            exchange: ex.exchange, source: 'live', avg_cost: null, ltp: null };
-      for (const r of _legRows(leg, base, seg)) {
+      const openQty = _openQty(book, leg);
+      if (!openQty) continue;                       // not in the book: not listed
+      const cand = _join(idx, leg) || _join(book, leg);
+      const base = { ...cand };
+      const changed = openQty !== Number(leg.position_qty ?? leg.qty);
+      for (const r of changed ? [_replanRow(leg, base, seg, openQty)] : _legRows(leg, base, seg)) {
         if (leg.pair_id) {
           if (!pairShort.has(leg.pair_id)) pairShort.set(leg.pair_id, `N${pairShort.size + 1}`);
           if (r._band === 'netted') r._pairId = pairShort.get(leg.pair_id);
@@ -312,13 +327,17 @@ export function planNotices(plan, error = '') {
 
 /**
  * Why the Expiry-close grid has no rows.
- * @param {{plan: any, error: string, underlying: string, expiries: string[]}} s
+ * @param {{plan: any, error: string, underlying: string, expiries: string[], bookError?: boolean}} s
  */
-export function planEmptyText({ plan, error, underlying, expiries }) {
+export function planEmptyText({ plan, error, underlying, expiries, bookError = false }) {
+  if (bookError) return 'The position book could not be read, so no positions are listed. Check the broker.';
   if (error) return 'The close preview did not load, so it is not known what would be closed.';
   if (!plan) return 'Loading close preview…';
   if ((plan.exchanges || []).some(ex => ex.status === 'unavailable')) {
     return 'The close preview is not known. Check the book.';
+  }
+  if ((plan.exchanges || []).some(ex => ex.legs?.length)) {
+    return 'The position book does not show any of these positions as open.';
   }
   const when = expiries?.length ? ` for expiry ${expiries.join(', ')}` : '';
   return `No open option or future positions in ${underlying}${when} for the selected accounts.`;

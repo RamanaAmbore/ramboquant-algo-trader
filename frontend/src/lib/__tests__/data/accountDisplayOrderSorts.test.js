@@ -58,8 +58,9 @@ describe('account display order in the shared sorts', () => {
     const leg = (account) => ({ id: account, account, symbol: SYM, underlying: 'NIFTY', option_type: 'PE',
       strike: 25000, qty: -50, lots: -1, needs_close: true, moneyness: 'ITM', residual_qty: 0, pair_id: null });
     const plan = { exchanges: [{ exchange: 'NFO', status: 'ok', legs: [leg('ZZ1111'), leg('ZZ3333')] }] };
-    const ordered = planToBandRows(plan, [], ORDER).equity;
+    const book = plan.exchanges[0].legs.map((l) => ({ symbol: l.symbol, account: l.account, qty: l.qty, source: 'live' }));
+    const ordered = planToBandRows(plan, [], book, ORDER).equity;
     expect(ordered.map((r) => `${r.account}:${r._closeId}`)).toEqual(['ZZ3333:C1', 'ZZ1111:C2']);
-    expect(accounts(planToBandRows(plan, []).equity)).toEqual(['ZZ1111', 'ZZ3333']);
+    expect(accounts(planToBandRows(plan, [], book).equity)).toEqual(['ZZ1111', 'ZZ3333']);
   });
 });

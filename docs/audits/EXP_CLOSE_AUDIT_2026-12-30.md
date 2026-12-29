@@ -13,13 +13,20 @@ below are illustrative, not the book.
 | 2 | A future used only in part showed the used quantity with the lots and P&L of the whole position. | Fixed |
 | 3 | A leg split into a netted row and a close row carried the whole position's P&L, Day P&L baseline and Exp P&L on both rows, so totals counted it twice. | Fixed: each row carries its share |
 | 4 | When the Legs grid held a position as lot pieces, the Exp Close row joined only the first piece (part of the P&L and lots). | Fixed: pieces are consolidated first |
-| 5 | The preview listed an expired contract as a live leg, netted it and could mark it "to close". | Fixed: listed as expired, never netted or closed (yesterday, or today after the close) |
+| 5 | The preview listed an expired contract as a live leg, netted it and could mark it "to close". | Fixed: not listed (before today, or today after the close) |
 | 6 | The preview priced every expiry off today's front-month future, also expiries that devolve into a later one. | Fixed: each expiry is priced as on its own day |
 | 7 | HELD close orders stayed HELD after the position was closed, netted or reversed. | Fixed during the close window: withdrawn or cut on each cycle fire. Not fixed for rows of already expired contracts: cancel them on /orders |
 | 9 | A close sent again for a filled leg was placed as a new position. | Fixed: refused with 409 (F&O). Not covered: a repeat while the first is unfilled, basket orders |
 | 10 | A fill with no broker postback refreshed no server cache until a later read. | Fixed: chase and truth-reconcile fills announce themselves |
 | 11 | After a fill the plan re-polled only every 30 seconds. | Fixed: reloads on a quantity change. Remaining lag: the positions read, up to several seconds |
 | 8 | With an expiry filter, a future that offsets nothing and expires on another date is not listed. | Not changed: behaviour of the filter since #146 |
+
+## Rule for the grid
+
+Only positions open in the broker book are listed, per account. A leg the book
+does not hold is not listed; a plan older than the book shows the book quantity
+marked "re-planning" with no close; accounts whose book was not read are named
+and not listed.
 
 ## Checked and correct
 

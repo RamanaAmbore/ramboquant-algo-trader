@@ -873,7 +873,7 @@
     untrack(loadClosePlan);
   });
   const _closePlanBookSig = $derived.by(() => planBookSignature(candidatePositions));
-  const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions, _derivOrderMap));
+  const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions, positionsStore.meta.fetchFailed ? [] : positions, _derivOrderMap));
   const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
   // expiryCloseTotal counts only the 'close' band rows — those
   // are the ones that need operator action before expiry.
@@ -4152,7 +4152,7 @@
    *  checkbox inside the row stops propagation so its toggle
    *  doesn't double-fire as a close. */
   async function closePosition(/** @type {any} */ c) {
-    if (!c?.symbol || c.source === 'draft') return;
+    if (!c?.symbol || c.source === 'draft' || c._replanning) return;
     // Effective qty for the close ticket. When the row came from the
     // Close tab's netting pass, `_residualQty` carries the un-netted
     // remainder — that's what actually needs closing, not the gross
@@ -6808,7 +6808,7 @@
                 />
               {:else if legsTab === 'expiry'}
                 <EmptyState message={planEmptyText({ plan: _closePlan, error: _closePlanError,
-                  underlying: selectedUnderlying, expiries: selectedExpiries })} />
+                  underlying: selectedUnderlying, expiries: selectedExpiries, bookError: !!positionsStore.meta.fetchFailed })} />
               {:else if loading || positionsStore.meta.fetchFailed}
                 <EmptyState message={loading ? 'Loading candidates…' : 'Data delayed — retrying…'} />
               {:else}

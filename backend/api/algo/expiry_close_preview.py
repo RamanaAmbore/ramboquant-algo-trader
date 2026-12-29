@@ -20,13 +20,13 @@ from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
 
 from backend.api.algo import expiry_close_plan as cp
+from backend.api.algo.expiry_frame_flags import degraded_frames
 from backend.api.helpers.leg_key import leg_key
 from backend.shared.helpers.market_times import NSE_OPEN
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
-EXPIRED_REASON = "Contract expired {day}: nothing to close. Check the position at the broker."
 FUTURE_REASON = "Future: the expiry engine does not close futures. Check by hand."
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -53,12 +53,6 @@ def _has_closed(day, exchange: str, now_utc: datetime) -> bool:
     return now_utc >= _resolve_exchange_close_utc(exchange, day)
 
 
-def _mark_expired(legs) -> None:
-    for p in legs:
-        p.moneyness, p.needs_close, p.residual_qty = "EXPIRED", False, 0
-        p.close_reason = EXPIRED_REASON.format(day=p.expiry.isoformat())
-
-
 def _scan_sync(root: str, dates: tuple[str, ...]):
     """(engine, [(option legs, futures) per expiry], idle-future candidates),
     each expiry classified as if it were today."""
@@ -73,9 +67,7 @@ def _scan_sync(root: str, dates: tuple[str, ...]):
     for day in sorted({p.expiry for p in options}):
         legs = [p for p in options if p.expiry == day]
         if _has_closed(day, _home(root), now_utc):
-            _mark_expired(legs)
-            groups.append((legs, []))
-            continue
+            continue                     # expired: not a position to close
         # Priced as on its own expiry day: a later expiry devolves into a later future.
         engine._scan_day = day
         ltps = engine._fetch_underlying_ltps(legs)
@@ -102,12 +94,11 @@ async def _scan(root: str, dates: tuple[str, ...]):
 
 def _problems(engine, root: str) -> tuple[str, str]:
     """(status, note): a read that is not complete must not look like 'nothing'."""
-    from backend.api.algo.expiry_frame_flags import degraded_frames
     notes = []
     frames = getattr(engine, "_position_frames", None) or []
     bad = degraded_frames(frames)
     if bad:
-        notes.append(f"Positions of {len(bad)} account(s) are not a fresh broker read.")
+        notes.append(cp.unread_note(bad))
     lost = [d for d in getattr(engine, "_dropped_legs", [])
             if str(d.get("symbol", "")).upper().startswith(root)]
     if lost:
@@ -158,6 +149,9 @@ async def build_preview(underlying: str, expiries: tuple[str, ...] = (),
     try:
         engine, groups, futures = await (scan or _scan)(underlying, expiries)
         status, note = _problems(engine, underlying)
+        bad = degraded_frames(getattr(engine, "_position_frames", None))
+        groups = [(cp.readable(legs, bad), cp.readable(partners, bad)) for legs, partners in groups]
+        futures = cp.readable(futures, bad)
     except Exception as e:
         logger.error(f"[EXPIRY-PREVIEW] position scan failed: {e}")
         status, note = "unavailable", "Position scan failed: the preview is not known. Check the book."

@@ -61,6 +61,19 @@ def order_statuses(rows) -> dict[tuple, tuple[str, int | None]]:
             for k, r in newest.items()}
 
 
+def unread_note(bad) -> str:
+    """Names the accounts whose book was not read; their rows are not listed."""
+    from backend.shared.helpers.utils import mask_account
+    names = ", ".join(mask_account(account) for account, _ in bad)
+    return (f"Positions of {len(bad)} account(s) are not a fresh broker read ({names}): "
+            "they are not listed. Check the broker.")
+
+
+def readable(positions, bad) -> list:
+    unread = {account for account, _ in bad}
+    return [p for p in positions if p.account not in unread]
+
+
 def _lots(qty: int, lot: int | None):
     return qty // lot if lot and lot > 0 and qty % lot == 0 else None
 
@@ -72,10 +85,8 @@ def _depth_pct(p):
 
 
 def _reason(p, paired: bool, residual: int) -> tuple[str, str]:
-    """(text, code). Code: ITM | ITM+buffer | NTM | netted | UNKNOWN | ATM | OTM | expired."""
+    """(text, code). Code: ITM | ITM+buffer | NTM | netted | UNKNOWN | ATM | OTM."""
     money = p.moneyness or "UNKNOWN"
-    if money == "EXPIRED":
-        return p.close_reason, "expired"
     if p.needs_close:
         return (p.close_reason or f"{money}: close before expiry"), money
     if paired and residual == 0:
@@ -215,7 +226,8 @@ async def build_plan(now_utc: datetime | None = None, *, scan=None, fetch_rows=N
         engine, positions = await (scan or _scan)()
         bad = degraded_frames(getattr(engine, "_position_frames", None))
         if bad:
-            status, note = "degraded", f"Positions of {len(bad)} account(s) are not a fresh broker read."
+            status, note = "degraded", unread_note(bad)
+            positions = readable(positions, bad)
     except Exception as e:
         logger.error(f"[EXPIRY-PLAN] position scan failed: {e}")
         status, note = "unavailable", "Position scan failed: the plan is not known. Check the book."

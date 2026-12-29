@@ -25,13 +25,19 @@ def test_lot_size_comes_from_the_position_frame_not_the_mcx_instrument_record():
 
 
 @pytest.mark.asyncio
-async def test_expired_contract_is_listed_but_never_marked_for_close_or_netted():
+async def test_expired_contract_is_not_listed():
     old = date(2020, 3, 30)
-    legs = _legs(await _preview([_opt(24000, "CE", 50, exp=old),
-                                 _opt(24000, "CE", -50, exp=old)]), "NFO")
-    for leg in legs.values():
-        assert (leg["needs_close"], leg["pair_id"], leg["reason_code"]) == (False, None, "expired")
-        assert "expired 2020-03-30" in leg["reason"]
+    assert _legs(await _preview([_opt(24000, "CE", 50, exp=old),
+                                 _opt(24000, "CE", -50, exp=old)]), "NFO") == {}
+
+
+@pytest.mark.asyncio
+async def test_an_account_whose_book_was_not_read_is_named_and_not_listed():
+    frame = pd.DataFrame()
+    frame.attrs.update(account="ZG0790", stale=True)
+    plan = await _preview([_opt(24000, "CE", 50)], frames=[frame])
+    ex = next(e for e in plan["exchanges"] if e["exchange"] == "NFO")
+    assert ex["legs"] == [] and ex["status"] == "degraded" and "not listed" in ex["note"]
 
 
 @pytest.mark.parametrize("hour,closed", [(5, False), (23, True)])
