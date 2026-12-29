@@ -34,6 +34,7 @@ from backend.shared.helpers.utils import config
 from backend.api.algo.chase import chase_order, ChaseConfig, ChaseResult, ChaseStatus
 from backend.api.algo.chase_tiers import build_chase_config
 from backend.api.algo.derivatives import _OPT_MONTHLY
+from backend.api.algo.derivatives_symbols import _INDEX_LTP_KEY as _NSE_INDEX_QUOTE_KEYS
 from backend.api.algo.grammar import _parsed_or_none
 from backend.api.algo.order_hold import (
     HoldCategory, _resolve_hold_auto_release_at, EXPIRY_REJECTION_HOLD_RELEASE_POLICY,
@@ -43,15 +44,8 @@ from backend.shared.helpers import market_times as _mt
 
 logger = get_logger(__name__)
 
-# Kite quote-API keys differ from the plain underlying name for NSE indices.
-# "NSE:NIFTY" is invalid — the correct key is "NSE:NIFTY 50".
-_NSE_INDEX_QUOTE_KEYS: dict[str, str] = {
-    "NIFTY":       "NSE:NIFTY 50",
-    "BANKNIFTY":   "NSE:NIFTY BANK",
-    "FINNIFTY":    "NSE:NIFTY FIN SERVICE",
-    "MIDCPNIFTY":  "NSE:NIFTY MIDCAP SELECT",
-    "SENSEX":      "BSE:SENSEX",
-}
+# NSE index spot quote keys ("NSE:NIFTY" is invalid, the key is "NSE:NIFTY 50"):
+# the one shared map in derivatives_symbols (#95), no second copy here.
 # Reverse map: "NIFTY 50" → "NIFTY", "NIFTY BANK" → "BANKNIFTY", etc.
 _KITE_KEY_TO_UNDERLYING: dict[str, str] = {
     v.split(":", 1)[1]: k for k, v in _NSE_INDEX_QUOTE_KEYS.items()
