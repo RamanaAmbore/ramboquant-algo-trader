@@ -106,16 +106,14 @@ its order-shape fields intact — never retried again once inserted, same
 **Runs IN-PROCESS, never a subprocess.** Unlike
 `scripts/kite_console_pnl_sync.py`'s Playwright-driven steps (kept out of
 `ramboq_api`'s own process for the OOM/blocking reasons documented at
-`backend/api/background.py`'s `_daily_pnl_sync_cycle` module comment),
+`backend/api/background_tasks/pnl_sync.py`'s module comment),
 this module only makes plain broker REST calls
 (`get_or_fetch_intraday()` — the exact same kind of in-process broker
 call this backend already makes from dozens of other routes/background
-tasks) — there is no browser-automation risk to avoid here. Hooked into
-`_daily_pnl_sync_cycle()` (same prod-only gate, same fire-and-forget
-task) AFTER the Kite tradebook sync subprocess step, so most of the time
-the tradebook rows this module needs already exist — AND BEFORE the Dhan
-steps, so a slow or failing reconciliation run never blocks Dhan's own
-sync.
+tasks) — there is no browser-automation risk to avoid here. Runs as the
+market cycle task `entry_baseline` (`algo/market_cycle_pnl`, prod only),
+after a successful Kite tradebook sync, so the tradebook rows this module
+needs exist; the Dhan tasks do not wait for it.
 
 **Tradebook-sync-lag safety (post-review addition).** `_run_pnl_sync_step()`
 (`background.py`) swallows a launch failure, timeout or non-zero exit
@@ -381,7 +379,7 @@ async def _tr_resolve_probe_date(now_ist: datetime) -> date:
     trading day, the helper returns TODAY on its very first check, with
     no floor-walk at all -- the session CURRENTLY IN PROGRESS, not a
     completed one. A caller re-invoked after 08:00 (this job's own Kite
-    retry loop in `background.py:_daily_pnl_sync_cycle()` can genuinely do
+    retries in `algo/market_cycle_pnl` can genuinely do
     so) would then ask `get_or_fetch_intraday()` for TODAY's own
     30-minute bars, which don't exist yet this early in the session --
     indistinguishable from a real broker outage, wrongly deferring every

@@ -499,13 +499,10 @@ Read these before touching this area; the sections below hold the full mechanism
 
 ## Session-roll gate (2026-12-20)
 
-The daily Kite/Dhan sync no longer starts at the 05:30 wake-up unconditionally. `run_after_session_roll()` (`backend/api/background_tasks/pnl_sync_guard.py`) holds the cycle until the 08:00 IST new-session transition has run, read from the existing `task_markers.prev_close_fix_date` marker (`_pcf_marker_date() == today`), never earlier than 08:00. Reason: before the roll, positions Day P&L still carries the previous session's realized profit, and importing the same profit into `broker_pnl_history` (NAV realized) counted it twice.
+No sync starts before the 08:00 IST new-session transition (`task_markers.prev_close_fix_date`): until then positions Day P&L still carries the previous session's realized profit, and importing the same profit into `broker_pnl_history` (NAV realized) counts it twice. The market cycle orders the sync tasks after `prev_close_marker`; `session_roll_gate` / `cli_session_roll_refusal` (`pnl_sync_guard.py`) refuse an operator CLI run before it.
 
-- Non-trading days (`is_trading_day_today`) skip the gate: positions are frozen, nothing double counts.
-- Restart at 06:00 spawns the waiter (it polls every 60 s); the cycle itself does not run until the marker lands. The cycle-done-marker skip and the 22:00 resume deadline are unchanged.
-- Known gap: on a trading day whose marker never lands (snapshot task down), the sync is released at 12:00 IST with a CRITICAL log, accepting a possible temporary overlap over a deadlock. A marker read error fails open.
-- Retries inside the cycle (30 min apart) happen after the gate, so they inherit it; a retry never crosses the IST day.
-- Tests: `test_pnl_sync_session_roll_gate.py`.
+- No marker, no refresh: weekends, holidays and a day whose marker never lands run nothing. From 22:00 the CLI gate lets a run through.
+- Tests: `test_pnl_sync_session_roll_gate.py`, `test_market_cycle_pnl_characterisation_2026_12_29.py`.
 
 ## Known gap: Groww has no P&L / tradebook / ledger sync (#109, 2026-12-26)
 
