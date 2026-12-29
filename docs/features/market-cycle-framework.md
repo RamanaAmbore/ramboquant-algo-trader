@@ -638,8 +638,11 @@ first) and `test_market_cycle_snapshots_2026_12_29.py`.
 - **The probe is the same code** (`_snapshot_probe_nse_mcx(gate)`), with the same per-gate sentinel as
   the `done` probe, so a restart with the close rows already stored writes nothing.
 - **Lifecycle** keeps only `_snapshot_close`. `nav_interim` and `snapshot_health_*` wait for the
-  lifecycle's event record (written after its handlers ran), at most 10 minutes. A run later than the
-  settled offset is skipped when settled rows exist (the old replay rule).
+  lifecycle's event record (written after its handlers ran). Without a record they run 10 minutes after
+  the process first looks (health: plus the settled offset), counted from the start and not from the
+  trigger, so a restart does not run ahead of the lifecycle's replayed close. `nav_interim` and
+  `movers_snapshot` are skipped when they run later than the settled offset and settled rows exist
+  (the old replay rule).
 - **Retries.** The snapshot, strategy and NAV tasks retry every heartbeat inside their window (`poll`).
   `close_summary` (`send`) retries while nothing was sent; a run cut by a restart is never retried.
 - All are `slotless`, prod and dev, and raise no engine alert. `strategy_snapshot`, `nav_final` and

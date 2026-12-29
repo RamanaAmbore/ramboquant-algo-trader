@@ -352,7 +352,7 @@ real failing night yet) had no same-day recovery — a failure meant waiting unt
   NO caching anywhere in the stack — already always fresh the instant `broker_pnl_history` rows land,
   nothing to trigger; (2) `_task_nav_compute` (background.py:3492), the 16:00 IST NAV writer initially
   assumed to need a nudge, is **dead code — never scheduled**; the real nightly NAV writer is
-  `_run_nav_compute_once` via `_task_post_market_cron`, firing at ~23:45 IST (MCX close + 15 min), hours
+  `_run_nav_compute_once` via the market cycle's `nav_final` task, firing at ~23:45 IST (MCX close + 15 min), hours
   after even a worst-case 5-attempt Kite retry sequence finishes, and it already does its own idempotent
   overwrite with real EOD data regardless of the morning's outcome; (3) calling `write_nav_snapshot()`
   mid-morning after a retry succeeds would have a real edge-case regression risk — if that evening's own

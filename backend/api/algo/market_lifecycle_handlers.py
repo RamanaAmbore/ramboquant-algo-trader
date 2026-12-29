@@ -144,7 +144,8 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
 # ---------------------------------------------------------------------------
 
 async def _snapshot_nav(exchange: str, event_type: str) -> None:
-    """Write today's NAV row. NSE-only by intent — the true end-of-day
+    """Write today's NAV row (body of the market cycle's `nav_interim` task).
+    NSE-only by intent — the true end-of-day
     NAV snapshot is `_run_nav_compute_once()` (background.py), which
     fires at the MCX EOD settlement moment (≈23:45 IST, close + 15 min —
     2026-09 fix; previously an inaccurate fixed 16:00 IST that predated
@@ -190,12 +191,11 @@ async def _snapshot_movers(exchange: str, event_type: str) -> None:
     restart wipes that dict and, if it happens late in the session or after
     close, leaves the movers universe empty for the rest of the day.
 
-    This handler fires on ``nse:close`` (and is NOT wired to MCX/CDS —
-    the movers universe is NSE-only; MCX underlyings are explicitly excluded
-    at the quote-fetch stage).  It calls the route-level snapshot writer
-    directly, bypassing the in-memory session state.  The writer
-    (`_save_movers_snapshot`) uses ``pg_insert(...).on_conflict_do_update``
-    so re-fires are idempotent.
+    Body of the market cycle's ``movers_snapshot`` task, run at the NSE close:
+    the movers universe is NSE-only (MCX underlyings are excluded at the quote-fetch
+    stage). It calls the route-level snapshot writer directly, bypassing the in-memory
+    session state. The writer (`_save_movers_snapshot`) uses
+    ``pg_insert(...).on_conflict_do_update`` so re-runs are idempotent.
 
     This guarantees a fresh DB row lands at the exact NSE session-close
     moment regardless of polling luck or process restarts.  The next

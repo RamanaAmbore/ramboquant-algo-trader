@@ -142,11 +142,16 @@ async def _dispatched(exchange: str, event_type: str, since: datetime) -> bool:
         return False
 
 
-def _after_dispatch(exchange: str, event_type: str):
-    """Runs after the lifecycle's book write of the event, or 10 minutes later."""
+def _after_dispatch(exchange: str, event_type: str, *, settles: bool = False):
+    """Runs after the lifecycle's book write of the event. Without a recorded event it runs
+    10 minutes after this process first looked, not after the trigger: after a restart the
+    lifecycle replays the close later. `settles`: plus the settled offset, which a replay
+    waits after its own close."""
     async def gate(ctx: Ctx) -> bool:
-        return (ctx.now >= ctx.trigger_at + _DISPATCH_WAIT
-                or await _dispatched(exchange, event_type, ctx.trigger_at - _LOOKBACK))
+        first = _STATE.setdefault(("seen", exchange, event_type, ctx.cycle_date), ctx.now)
+        wait = _DISPATCH_WAIT + timedelta(minutes=_settled_offset() if settles else 0)
+        return (await _dispatched(exchange, event_type, ctx.trigger_at - _LOOKBACK)
+                or ctx.now >= first + wait)
     return gate
 
 
@@ -194,7 +199,8 @@ def _settled_offset() -> int:
 
 def _declare_health(key: str, exchange: str, stage, days: str) -> None:
     @stage.task(key, days=days, catchup=ONCE, at=offset(stage.at, _settled_offset),
-                gate=_after_dispatch(exchange, "close_settled"), covered=_quiet,
+                gate=_after_dispatch(exchange, "close_settled", settles=True),
+                covered=_quiet,
                 uses=USES_SETTLED_OFFSET, limit_s=REPORT_LIMIT_S, slotless=True)
     async def health(ctx: Ctx) -> None:
         from backend.api.algo.snapshot_health import check_close_snapshot

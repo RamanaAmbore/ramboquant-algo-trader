@@ -63,6 +63,7 @@ def seen(world):
 
 
 async def run(world, keys, start, end, *, boot_at=None):
+    snaps._STATE.clear()                    # a new process
     cycle = copy.copy(mc.engine().cycle)
     cycle.tasks = {k: cycle.tasks[k] for k in keys}
     engine, now = make_engine(cycle, clock=Clock(), store=world.store), start
@@ -81,10 +82,29 @@ async def test_they_run_once_the_lifecycle_has_dispatched(world, seen):
         (at(MON, 15, 45), "health_nse"), (at(MON, 23, 45), "health_mcx")])
 
 
-async def test_nav_and_health_wait_ten_minutes_for_a_dispatch_that_never_comes(world, seen):
-    await run(world, BESIDE, at(MON, 15), at(MON, 16))
+async def test_nav_and_health_are_bounded_when_no_dispatch_is_recorded(world, seen):
+    await run(world, BESIDE, at(MON, 15), at(MON, 16, 30))
     assert dict((n, w) for w, n in seen.calls) == {
-        "movers": at(MON, 15, 30), "nav": at(MON, 15, 40), "health_nse": at(MON, 15, 55)}
+        "movers": at(MON, 15, 30), "nav": at(MON, 15, 40), "health_nse": at(MON, 16, 10)}
+
+
+@pytest.mark.parametrize("start,day_keys", [
+    (at(MON, 16, 10), ("nav_interim", "snapshot_health_nse")),
+    (at(TUE, 0, 30), ("snapshot_health_mcx",))])
+async def test_a_late_start_waits_for_the_replayed_close_write(world, seen, start, day_keys):
+    """The lifecycle replays a missed close after the start: nothing may run before it."""
+    snaps._STATE.clear()
+    cycle = copy.copy(mc.engine().cycle)
+    cycle.tasks = {k: cycle.tasks[k] for k in day_keys}
+    engine, now = make_engine(cycle, clock=Clock(), store=world.store), start
+    while now <= start + timedelta(minutes=8):
+        world.now = now
+        if now == start + timedelta(minutes=5):
+            assert seen.calls == []
+            seen.dispatched = {("nse", "close"), ("nse", "close_settled"), ("mcx", "close_settled")}
+        await tick(engine, now, boot=now == start, passes=2)
+        now += timedelta(minutes=1)
+    assert [w for w, _n in seen.calls] == [start + timedelta(minutes=5)] * len(day_keys)
 
 
 async def test_a_late_restart_after_the_settled_rows_writes_neither(world, seen):
@@ -105,9 +125,10 @@ async def test_a_late_restart_without_settled_rows_catches_up_the_same_day_only(
 
 
 async def test_a_restart_does_not_repeat_them(world, seen):
-    await run(world, BESIDE, at(MON, 15), at(MON, 16))
+    await run(world, BESIDE, at(MON, 15), at(MON, 16, 15))
+    assert sorted(seen.names()) == ["health_nse", "movers", "nav"]
     seen.calls.clear()
-    await run(world, BESIDE, at(MON, 16, 1), at(MON, 16, 30))
+    await run(world, BESIDE, at(MON, 16, 16), at(MON, 16, 45))
     assert seen.calls == []
 
 
@@ -262,4 +283,38 @@ async def test_an_idle_engine_holds_nav_summary_and_strategy_only(world):
         await server(world, at(MON, 12), at(TUE, 1))
     assert (world.navs, world.sends, world.strategy) == ([], [], [])
     assert when(world.book) == [at(MON, 15, 44), at(MON, 23, 44)] and world.devolve
+
+
+# -- the event lookup itself ----------------------------------------------------------------
+async def test_the_dispatch_lookup_reads_the_lifecycle_event_table():
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import Session
+
+    from backend.api.models import MarketLifecycleEvent as E
+
+    db = create_engine("sqlite://")
+    E.__table__.create(db)
+    fired = datetime(2026, 9, 28, 15, 30)
+    with Session(db) as s:
+        s.add(E(id=1, exchange="nse", event_type="close", fired_at=fired,
+                handlers_run=1, handlers_failed=0))
+        s.commit()
+
+    class _Async:
+        async def __aenter__(self):
+            self.s = Session(db)
+            return self
+
+        async def __aexit__(self, *_):
+            self.s.close()
+
+        async def execute(self, stmt):
+            return self.s.execute(stmt)
+
+    early = fired - timedelta(minutes=1)
+    with patch("backend.api.database.async_session", _Async):
+        assert await snaps._dispatched("nse", "close", early) is True
+        assert await snaps._dispatched("nse", "close_settled", early) is False
+        assert await snaps._dispatched("mcx", "close", early) is False
+        assert await snaps._dispatched("nse", "close", fired + timedelta(minutes=1)) is False
 
