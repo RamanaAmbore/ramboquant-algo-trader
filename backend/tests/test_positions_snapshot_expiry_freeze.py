@@ -197,9 +197,7 @@ async def test_not_expiry_row_excluded_when_contract_independently_expired_past_
     )
     pinned_now = datetime(2026, 9, 29, 10, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
 
-    # Sanity: the real (unmocked) classifier genuinely says "not_expiry"
-    # for this row — proving this test exercises the actual gap, not a
-    # stand-in assumption.
+    # Sanity: the unmocked classifier says "not_expiry", so this exercises the gap.
     real_status = await expiry_status("GOLDM26SEP148000PE", captured_at, "MCX", pinned_now)
     assert real_status == "not_expiry"
 
