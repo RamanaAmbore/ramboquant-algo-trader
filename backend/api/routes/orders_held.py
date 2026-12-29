@@ -55,7 +55,7 @@ class HeldOrdersController(Controller):
             return {"held": out}
 
     @post("/{order_id:int}/release", guards=[admin_guard])
-    async def release(self, order_id: int) -> dict:
+    async def release(self, order_id: int, confirm_repeat: bool = False) -> dict:
         from backend.api.algo.order_release import get_release_handler
         from backend.api.algo.order_hold import parse_hold_record
         from backend.api.database import async_session
@@ -64,6 +64,11 @@ class HeldOrdersController(Controller):
         async with async_session() as s:
             row = (await s.execute(select(AlgoOrder).where(AlgoOrder.id == order_id))).scalar_one_or_none()
         rec = parse_hold_record(row.hold_json) if row else None
+        if row is not None and row.status == "HELD":
+            from backend.api.routes.orders_confirm import require_confirmation
+            await require_confirmation(
+                [(row.account, row.symbol, row.exchange, row.transaction_type, "close")],
+                confirm_repeat=confirm_repeat, confirm_spread=True)
         _category = rec.get("category") if rec else None
         # Dispatched via the registry in order_release.py — adding a new
         # hold category means registering a handler there, not editing

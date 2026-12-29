@@ -11,6 +11,8 @@
 
 const BASE = '/api';
 
+import { confirmedSend } from '$lib/order/orderConfirm.js';
+import { takeSpreadAck } from '$lib/data/spreadGate.js';
 import { authStore, kickChasePoll } from '$lib/stores';
 import { maskAccountIdsInText } from '$lib/account';
 import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
@@ -260,6 +262,7 @@ async function _requestCore(/** @type {string} */ method,
     const err = new Error(_friendlyError(res.status, detail));
     /** @type {any} */ (err).status = res.status;
     /** @type {any} */ (err).detail = detail;
+    /** @type {any} */ (err).extra = errBody?.extra;
     // R6 fix — full, untruncated detail for callers with room to show
     // it (tooltip / expandable). Demo (anonymous) sessions keep the
     // short friendly message here too — `_friendlyError` already
@@ -563,6 +566,7 @@ export async function fetchPayoffClip(payload, opts = {}) {
     const err = new Error(_payoffClipErrorText(res.status, detail));
     /** @type {any} */ (err).status = res.status;
     /** @type {any} */ (err).detail = detail;
+    /** @type {any} */ (err).extra = errBody?.extra;
     /** @type {any} */ (err).fullMessage = detail ? _fullDetail(detail) : err.message;
     throw err;
   }
@@ -1156,7 +1160,11 @@ export async function fetchQuote(exchange, tradingsymbol) {
  *  throw a distinct `TimeoutError` rather than silently resolve `null`,
  *  which OrderTicket used to render as a false "order placed" success
  *  with the order id shown as `#?`. */
-export async function placeTicketOrder(payload) {
+export function placeTicketOrder(payload) {
+  return confirmedSend((flags) => _placeTicketOnce({ ...payload, ...flags }));
+}
+
+async function _placeTicketOnce(payload) {
   // GAP-23/75: one key per intent so a double click places once server-side.
   const { fp, key } = beginIntent(payload);
   let resp;
@@ -1272,7 +1280,8 @@ export async function placeBasket(groups, mode) {
   // duplicate every already-placed live order. A timeout now throws a
   // distinctly-named TimeoutError instead, so the caller can render
   // "still processing" and refuse to treat it as a known rejection.
-  return _post('/orders/basket', mode ? { groups, mode } : { groups }, { auth: true, throwOnTimeout: true });
+  const body = { groups, ...(mode ? { mode } : {}), ...(takeSpreadAck() ? { confirm_spread: true } : {}) };
+  return confirmedSend((flags) => _post('/orders/basket', { ...body, ...flags }, { auth: true, throwOnTimeout: true }));
 }
 
 /** POST /api/orders/basket/margin — per-account margin check without placing.
@@ -1768,7 +1777,9 @@ export const fetchHeldOrders = () => _get('/orders/held/', { auth: true });
 
 /** POST /api/orders/held/{id}/release — release one held order or its template exits. */
 export const releaseHeldOrder = (orderId) =>
-  _post(`/orders/held/${Number(orderId)}/release`, {}, { auth: true });
+  confirmedSend((flags) => _post(
+    `/orders/held/${Number(orderId)}/release${flags.confirm_repeat ? '?confirm_repeat=true' : ''}`,
+    {}, { auth: true }));
 
 /** POST /api/orders/held/{id}/cancel — cancel one held order outright (DB state change only). */
 export const cancelHeldOrder = (orderId) =>

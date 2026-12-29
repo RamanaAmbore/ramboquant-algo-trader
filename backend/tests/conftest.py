@@ -609,3 +609,22 @@ def stub_deploy_branch():
         mp.setattr(target, "config", {"deploy_branch": branch})
         mp.setattr("backend.shared.helpers.utils._RESOLVED_DEPLOY_BRANCH", branch)
     return _stub
+
+
+@pytest.fixture(autouse=True)
+def _order_confirmation_sources(request, monkeypatch):
+    """The order routes ask for confirmation after reading earlier orders and a
+    live quote; neither exists here, so both answer "nothing to confirm".
+    `@pytest.mark.real_order_confirm` keeps the real reads."""
+    if request.node.get_closest_marker("real_order_confirm"):
+        return
+    from backend.api.routes import orders_confirm
+
+    async def _nothing(*_a, **_k):
+        return None
+
+    async def _none(*_a, **_k):
+        return []
+
+    monkeypatch.setattr(orders_confirm, "_matching_orders", _none)
+    monkeypatch.setattr(orders_confirm, "spread_warning", _nothing)

@@ -54,6 +54,16 @@ export const SPREAD_GATE_MAX_WAIT_MS = 120_000;
  *  frontend's own strike-offset math (root + expiry token + strike + CE/PE). */
 const _OPT_SYM_RE = /^([A-Z]+?)(\d{2}[A-Z]{3}|\d{4,5})(\d+(?:\.\d+)?)(CE|PE)$/;
 
+let _spreadAckAt = 0;
+
+/** True once, right after "Place anyway" on the chain gate, so the server does
+ *  not ask about the same spread a second time. */
+export function takeSpreadAck(now = Date.now()) {
+  const ok = now - _spreadAckAt < 10_000;
+  _spreadAckAt = 0;
+  return ok;
+}
+
 /**
  * Pure bid/ask → spread%/ok calculation — mirrors the backend's
  * `evaluate_spread()` exactly: `ltp` is the preferred denominator
@@ -685,6 +695,7 @@ export function createSpreadGate({
   /** Operator explicitly confirms "place anyway" (or disabled the
    *  template mid-wait, which has the same "stop blocking" effect). */
   function confirmOverride() {
+    _spreadAckAt = Date.now();
     _gen += 1;
     _clearTimer();
     _abortInFlight();

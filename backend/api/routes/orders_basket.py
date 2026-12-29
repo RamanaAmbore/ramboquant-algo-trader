@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from litestar import Request
 from litestar.exceptions import HTTPException
 
+from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
 from backend.api.schemas import (
     BasketGroup,
@@ -502,20 +503,15 @@ async def basket_order_handler(
     _halt = await _get_bool_fresh("execution.halt_live_trading", False)
     _ptm = _get_bool("execution.paper_trading_mode", False)
     _shadow = _get_bool("execution.shadow_mode", False)
-    # Sprint 8 — shadow flips from prod-only to dev-only (prod has no
-    # non-live destination left at all as of Sprint 6/7; see
-    # `_bk_resolve_effective_mode`'s own docstring for the full
-    # rationale). `shadow_on` is therefore only ever True on dev now —
-    # a stale `shadow_mode=true` row left over from before this sprint
-    # deployed has zero effect here on prod, same "no silent live
-    # exposure" guarantee the Sprint 6 OD-1 gate below already gives a
-    # stale `paper_trading_mode=true` row.
+    # Shadow is dev-only: a stale `shadow_mode=true` row has no effect on
+    # prod (see `_bk_resolve_effective_mode`).
     _shadow_on = _shadow and not _is_prod
     eff_mode = _bk_resolve_effective_mode(
         data.mode, halt=_halt, paper_trading_mode=_ptm, shadow_on=_shadow_on, is_prod=_is_prod,
     )
 
     eff_target_pct = _resolve_target_pct(data.target_pct)
+    await confirm_basket(data, eff_mode)
 
     async def _dispatch_group(grp: BasketGroup) -> BasketGroupResult:
         account = (grp.account or "").strip()

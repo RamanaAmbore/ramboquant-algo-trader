@@ -14,8 +14,8 @@ const mkRow = (i) => ({
   created_at: new Date().toISOString(),
 });
 
-/** @param {import('@playwright/test').Page} page @param {{ refuse?: string, heldDown?: boolean }} [opts] */
-async function open(page, { refuse, heldDown } = {}) {
+/** @param {import('@playwright/test').Page} page @param {{ refuse?: string, heldDown?: boolean, repeat?: boolean }} [opts] */
+async function open(page, { refuse, heldDown, repeat } = {}) {
   const rows = [1, 2, 3, 4, 5].map(mkRow);
   const posts = /** @type {string[]} */ ([]);
   await loginAsAdmin(page);
@@ -27,7 +27,11 @@ async function open(page, { refuse, heldDown } = {}) {
     if (req.method() === 'POST') {
       const m = url.match(/\/orders\/held\/(\d+)\/(release|cancel)/);
       if (!m) return json({ detail: 'unexpected write' }, 400);
-      posts.push(`${m[2]} ${m[1]}`);
+      posts.push(`${m[2]} ${m[1]}${url.includes('confirm_repeat=true') ? ' confirmed' : ''}`);
+      if (repeat && !url.includes('confirm_repeat=true')) {
+        return json({ detail: 'Confirm before placing.', extra: { needs_confirmation: ['repeat'],
+          lines: ['Repeat order: BUY X already has qty 30 still open.'] } }, 409);
+      }
       if (refuse) return json({ detail: refuse }, 409);
       const row = rows.find((r) => r.id === Number(m[1]));
       if (row) Object.assign(row, { status: m[2] === 'release' ? 'OPEN' : 'CANCELLED', hold_json: null });
@@ -133,5 +137,21 @@ test.describe('held orders are releasable', () => {
     await page.locator('.ob-root').getByRole('button', { name: /default size/i }).click();
     await expect(page.locator('.oc-fill')).not.toHaveClass(/fs-card-on/);
     expect(await uncovered(heldRelease)).toBe(true);
+  });
+
+  test('a repeat order is placed only after the second confirmation (fat finger)', async ({ page }) => {
+    const posts = await open(page, { repeat: true });
+    const dialog = page.getByRole('dialog').filter({ hasText: 'already has qty 30 still open' });
+    await card(page, 1).getByRole('button', { name: 'Release' }).click();
+    await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
+    await dialog.getByRole('button', { name: 'Do not place' }).click();
+    await expect(dialog).toHaveCount(0);
+    expect(posts).toEqual(['release 1']);
+    await expect(card(page, 1)).toHaveCount(1);
+    await card(page, 1).getByRole('button', { name: 'Release' }).click();
+    await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
+    await dialog.getByRole('button', { name: 'Place order' }).click();
+    await expect.poll(() => posts).toEqual(['release 1', 'release 1', 'release 1 confirmed']);
+    await expect(card(page, 1)).toHaveCount(0);
   });
 });

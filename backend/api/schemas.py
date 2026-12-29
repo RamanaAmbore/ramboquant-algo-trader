@@ -738,6 +738,9 @@ class BasketOrderRequest(msgspec.Struct):
     # ever ADD a reason to go paper, never override the server's own
     # force-to-paper conditions, and never escalate to live.
     mode: Optional[str] = None
+    # Set by the confirmation dialog (repeat order / wide spread).
+    confirm_repeat: bool = False
+    confirm_spread: bool = False
 
 
 class BasketLegResult(msgspec.Struct):
@@ -877,6 +880,9 @@ class TicketOrderRequest(msgspec.Struct):
     # both guards apply. Frontend passes "close" when the ticket is
     # opened from a close-position context.
     intent: Optional[str] = None
+    # Set by the confirmation dialog (repeat order / wide spread).
+    confirm_repeat: bool = False
+    confirm_spread: bool = False
     # Draft cleanup (2026-10) — when this ticket originated from a
     # server-persisted draft (see DraftOrderRequest / mode='draft' AlgoOrder
     # rows, backend.api.routes.orders), the originating draft row's id.

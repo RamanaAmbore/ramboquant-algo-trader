@@ -25,6 +25,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.api.routes import orders_row_notify as _orn
 from backend.api.routes.orders_close_guard import refuse_stale_close
+from backend.api.routes.orders_confirm import confirm_ticket
 from backend.shared.exchanges import FO_EXCHANGES
 
 logger = get_logger(__name__)
@@ -2142,6 +2143,7 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     # (Bracket/Template-GTT removal, T3.1); they never block an order.
     await refuse_stale_close(data, account, sym, side, qty)
     await _ticket_enforce_lot_and_fat_finger(data, account, sym, qty, lot_size)
+    await confirm_ticket(data, account, sym, side)
 
     if data.strategy_id:
         await _enforce_capacity_guard(
