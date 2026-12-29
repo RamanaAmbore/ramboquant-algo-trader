@@ -247,6 +247,7 @@ Its per-file allow-list (`market_hour_literals_allowlist.json`) may only shrink.
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
 - *Market cycle is country qualified*: the engine takes now, day boundaries and stage times from the cycle's time zone and calendar, never from IST literals or exchange names; every `market_cycle_runs` read and write is scoped to the cycle code. IN only. See [market-cycle-framework.md](../features/market-cycle-framework.md) section N.
+- *Market cycle reset needs `confirm=true`* for `send`, `never_repeat` and `five_tries` tasks (#162): a second run repeats a message or a broker console login. A new task with such a side effect declares one of those catchups or is added to `_CONFIRM_RESET`.
 - *Closed-hours route gate*: `broker_fn` NEVER called when closed. Returns source tags: `'live'` / `'snapshot'` / `'snapshot-fallback'`. Every new data route MUST use. Tests patch `_any_segment_open()`.
 - *Firm NAV (`/api/auth/firm-nav`, PUBLIC unauthenticated) has*: no leg of the public firm-NAV call chain may call the live broker while every segment is closed and a real snapshot exists; a broker call there is reached only as a genuine last resort, …
 - *Snapshot freshness checker*: a freshness check must never classify a config-parse or DSN-construction defect as the expected "DB unreachable" exit.

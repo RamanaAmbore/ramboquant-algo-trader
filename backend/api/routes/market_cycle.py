@@ -13,6 +13,7 @@ from litestar.exceptions import HTTPException
 from backend.api.algo import market_cycle
 from backend.api.algo import market_cycle_log
 from backend.api.algo.market_cycle_store import HARD_TERMINAL, reset_values
+from backend.api.algo.market_cycle_types import FIVE_TRIES, NEVER_REPEAT, SEND
 from backend.api.audit import write_audit_event
 from backend.api.auth_guard import admin_guard
 from backend.shared.helpers.date_time_utils import timestamp_indian
@@ -40,6 +41,11 @@ async def _stage_view(engine, stage, rows: dict, d: date) -> dict:
         trigger, window = None, None
     return {"key": stage.key, "trigger_at": trigger, "window_end_at": window,
             "counts": counts, "tasks": tasks}
+
+
+# a second run of the body cannot be taken back: a message goes out again, or (five_tries,
+# the Kite P&L sync) new attempts may each log in to the broker console (#162)
+_CONFIRM_RESET = (SEND, NEVER_REPEAT, FIVE_TRIES)
 
 
 def _engine(code: str):
@@ -86,15 +92,22 @@ class MarketCycleController(Controller):
 
     @post("/{cycle_date:date}/{task:str}/reset")
     async def reset(self, request: Request, cycle_date: date, task: str,
-                    cycle: str = "IN") -> dict:
+                    cycle: str = "IN", confirm: bool = False) -> dict:
         engine = _engine(cycle)
         row = (await engine.store.load([cycle_date])).get((cycle_date, task))
         if row is None:
             raise HTTPException(status_code=404, detail="no such run")
+        declared = engine.cycle.tasks.get(task)     # undeclared: nothing known, so ask
+        if (row.status in HARD_TERMINAL and not confirm
+                and (declared is None or declared.catchup in _CONFIRM_RESET)):
+            raise HTTPException(status_code=409, detail=(
+                f"resetting {task} can repeat a message or a broker console login; "
+                "check what already happened, then repeat with confirm=true"))
         if row.status not in HARD_TERMINAL or not await engine.store.update(
                 cycle_date, task, reset_values(timestamp_indian()), expect_status=row.status):
             raise HTTPException(status_code=409, detail="only a done, failed or missed run can be reset")
-        line = market_cycle_log.fmt_task(row, "reset by operator")
+        line = market_cycle_log.fmt_task(
+            row, "reset by operator (confirmed)" if confirm else "reset by operator")
         market_cycle_log.logger.info("[MARKET-CYCLE] %s", line)
         _audit(request, "reset", "market_cycle_run", f"{cycle}/{cycle_date}/{task}", line)
         return {"ok": True}
