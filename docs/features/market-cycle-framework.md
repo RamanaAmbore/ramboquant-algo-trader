@@ -493,8 +493,8 @@ Overrides A to O for this stage. Code: `algo/market_cycle_open.py`; tests:
 - **`prev_close_marker`** (`nse_open`, ALWAYS; done = `task_markers.prev_close_fix_date` >= date).
   Writes no price. A late run after today's close snapshot marks without a transition.
 - **`draft_sweep`** (`nse_open`, ALWAYS, needs the marker). Runs once per day; the run record,
-  not process memory, holds that, so a restart no longer sweeps again. A raised error is retried;
-  `_sweep_stale_drafts` still swallows a failed query and counts as done, as before.
+  not process memory, holds that, so a restart no longer sweeps again. A failure, the draft query
+  included (`_sweep_stale_drafts` now raises instead of returning 0), is retried every 30 min.
 - **No `price_reset` task.** The 08:00 rule (price = previous close until the open, per
   exchange) is applied when rows are read: `helpers/price_for` (watched, quotes, movers) and the
   pre-open pin of positions / holdings. Server caches on those routes expire within 30 s.

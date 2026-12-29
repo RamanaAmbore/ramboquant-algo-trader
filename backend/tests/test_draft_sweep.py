@@ -129,7 +129,7 @@ class TestSweepStaleDrafts:
         assert live_row is not None
         assert draft_row is not None
 
-    async def test_query_failure_returns_zero_not_raise(self):
+    async def test_query_failure_raises_so_it_is_not_recorded_as_done(self):
         from backend.api.background import _sweep_stale_drafts
 
         cutoff = datetime(2026, 10, 22, 8, 0, tzinfo=IST)
@@ -137,8 +137,8 @@ class TestSweepStaleDrafts:
         broken_session.__aenter__ = AsyncMock(side_effect=RuntimeError("db down"))
         with patch("backend.api.database.async_session", return_value=broken_session), \
              patch("backend.api.helpers.exchange_clock.settlement_cutoff_for", AsyncMock(return_value=cutoff)):
-            n = await _sweep_stale_drafts()
-        assert n == 0
+            with pytest.raises(RuntimeError):
+                await _sweep_stale_drafts()
 
 
 class TestDraftSweepRun:

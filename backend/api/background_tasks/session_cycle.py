@@ -1417,7 +1417,7 @@ async def _sweep_stale_drafts() -> int:
             )).scalars().all()
     except Exception as e:
         logger.warning(f"[DRAFT-SWEEP] query failed: {e}")
-        return 0
+        raise      # never recorded as done: the cycle retries
     if not ids:
         return 0
 
@@ -1544,19 +1544,13 @@ async def _task_daily_snapshot() -> None:
     """
     # A missed close is caught up by the market cycle's close-price tasks (#141)
 
-    # Startup fix_daily_book_prev_close is intentionally removed.
-    # prev_close is set once per day at 08:00 IST via the loop below,
-    # using broker settlement prices from that morning's BHAV data.
-    # Running it at startup (when broker data may not be ready or markets
-    # are mid-session) can stamp wrong previous_close values.
+    # The 08:00 session reset is the market cycle's `0800-all-open` stage (#133)
 
     # ── ticker lifecycle dedup sentinels ──────────────────────────────
     # _unsub_nonmcx_done_global, _ticker_stop_done_global, and (2026-10-24)
     # _ticker_restart_done_global are module-scope so _session_guard /
     # _start_kite_ticker (app.py) can seed them at startup and the loop
     # respects any already-executed recovery/connect steps.
-    # _prev_close_fix_done remains local — it only fires forward (no
-    # recovery path needed).
     # Mutable [None] boxes allow helpers to update the sentinel in-place.
     global _unsub_nonmcx_done_global, _ticker_stop_done_global
     _expiry_devolve_backfill_done: list = [None]   # mutable box: Optional[date] — 2026-11-28
