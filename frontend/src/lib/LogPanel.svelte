@@ -13,7 +13,7 @@
   import { orderQtyShort, orderQtyView } from '$lib/order/orderQty.js';
   import { matchGtts } from '$lib/data/gttMatch.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
-  import UnifiedLog from '$lib/UnifiedLog.svelte';
+  import UnifiedLog from '$lib/UnifiedLog.svelte'; import HeldRows from '$lib/order/HeldRows.svelte';
   import AccountMultiSelect from '$lib/AccountMultiSelect.svelte';
   import { chipsFromJson, parseJsonObject } from '$lib/logChips';
   import ChartModal from '$lib/ChartModal.svelte';
@@ -957,15 +957,6 @@
         });
       }
     }
-    // `legsByOrder` (order-attached GTT legs sourced from
-    // `attached_gtts_json`) removed 2026-11 (Track 3, T3.4,
-    // Bracket/Template/GTT removal) — that field was populated
-    // exclusively by the now-deleted Bracket/template-attach engine
-    // (T3.1/T3.2), so no new order can ever carry it again; the
-    // `'gtt'`/`'gtt_missing'` event kinds it fed are now permanently
-    // unreachable. `.unmatched` (standalone broker GTTs with no
-    // matching order — the genuinely independent GTT viewer, NOT
-    // Bracket-specific) is unaffected and still computed below.
     const _gm = matchGtts(filteredOrderRows, gttRows);
     for (const r of _gm.unmatched) {
       events.push({
@@ -2216,6 +2207,7 @@
       <!-- Account filter moved to the tab row above per operator. -->
     </div>
   {/if}
+  <HeldRows rows={orderRows} onDone={_loadOrders} />
   <div class="lp-order-scroll {heightClass}">
     {#if _derivedOrderEvents.length}
       <div class="log-panel log-rows {multiColumn ? 'lp-multicol' : ''}">

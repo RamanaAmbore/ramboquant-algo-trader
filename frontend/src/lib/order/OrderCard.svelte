@@ -1,20 +1,9 @@
 <script>
+  import HeldRowActions from '$lib/order/HeldRowActions.svelte'; import { heldRowId } from '$lib/data/heldRows.js';
   /**
    * OrderCard — single-source order-row card. Rendered only via
    * OrderBook.svelte (the /orders Order Activity book, and the embedded
    * order list inside SymbolPanel.svelte).
-   *
-   * Stale-comment correction (Sprint 19, 2026-12-05): this header used to
-   * claim OrderCard is ALSO rendered by "every LogPanel Orders-tab
-   * surface (Activity modal, Order modal bottom panel, /console,
-   * /automation)". That was never true at this component boundary —
-   * LogPanel.svelte's own `logTab === 'order'` branch renders its own
-   * plain `.log-row` divs (see that file's own comment at that branch),
-   * never `<OrderCard>`; grep confirms LogPanel.svelte has no
-   * `import OrderCard` / `<OrderCard` anywhere. Left here uncorrected
-   * since at least the 2026-10 round-2 pass that moved `.mode-pill*` CSS
-   * out of LogPanel.svelte (see that file's matching stale comment,
-   * fixed in the same pass as this one).
    *
    * Props:
    *   order             the AlgoOrder row (or broker order shape)
@@ -349,6 +338,7 @@
     {#if order.status_message}<span class="log-chip"><span class="log-chip-key">note:</span>{order.status_message}</span>{/if}
     {#if order.detail}<span class="log-chip"><span class="log-chip-key">note:</span>{order.detail}</span>{/if}
   </div>
+  {#if heldRowId(order)}<HeldRowActions {order} />{/if}
   {#if actions}
     {@render actions(order)}
   {/if}

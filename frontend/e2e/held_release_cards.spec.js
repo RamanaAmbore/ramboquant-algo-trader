@@ -14,8 +14,9 @@ const mkRow = (i) => ({
   created_at: new Date().toISOString(),
 });
 
-/** @param {import('@playwright/test').Page} page @param {{ refuse?: string, heldDown?: boolean, repeat?: boolean }} [opts] */
-async function open(page, { refuse, heldDown, repeat } = {}) {
+/** @param {import('@playwright/test').Page} page @param {{ refuse?: string, heldDown?: boolean, repeat?: boolean, path?: string, chases?: boolean }} [opts] */
+async function open(page, { refuse, heldDown, repeat, path = '/orders', chases } = {}) {
+  let chasePolls = 0;
   const rows = [1, 2, 3, 4, 5].map(mkRow);
   const posts = /** @type {string[]} */ ([]);
   await loginAsAdmin(page);
@@ -44,13 +45,17 @@ async function open(page, { refuse, heldDown, repeat } = {}) {
         qty: r.quantity, product: 'NRML', hold: r.hold_json, status: 'HELD', auto_release_at: null,
       })) });
     }
+    if (chases && url.includes('/orders/chases/active')) {
+      // Working on the first poll, then gone: the card shows it as a Pending ghost.
+      return json(chasePolls++ ? [] : [{ ...rows[0], status: 'OPEN' }]);
+    }
     if (url.includes('/orders/algo/recent')) return json(rows);
     if (url.includes('/events')) return json([]);
     if (/\/api\/orders\/?(\?.*)?$/.test(url)) return json({ rows: [], refreshed_at: new Date().toISOString() });
     return json({});
   });
-  await page.goto('/orders');
-  await expect(page.locator('.oc-book-grid .order-card')).toHaveCount(5);
+  await page.goto(path);
+  if (path === '/orders') await expect(page.locator('.oc-book-grid .order-card')).toHaveCount(5);
   return posts;
 }
 
@@ -154,4 +159,25 @@ test.describe('held orders are releasable', () => {
     await expect.poll(() => posts).toEqual(['release 1', 'release 1', 'release 1 confirmed']);
     await expect(card(page, 1)).toHaveCount(0);
   });
+
+  test('activity log Orders tab lists every held order with Release', async ({ page }) => {
+    const posts = await open(page, { path: '/activity' });
+    await page.getByRole('tab', { name: 'Orders', exact: true }).click();
+    const held = page.getByRole('group', { name: 'Held orders' });
+    await expect(held.getByRole('button', { name: 'Release' })).toHaveCount(5);
+    await held.getByRole('button', { name: 'Release' }).first().click();
+    await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
+    await expect.poll(() => posts.length).toBe(1);
+    await expect(held.getByRole('button', { name: 'Release' })).toHaveCount(4);
+  });
+
+  test('a chase that ended held keeps a Release button on its pill', async ({ page }) => {
+    const posts = await open(page, { chases: true });
+    const ghost = page.locator('.cc-ghost-row');
+    await expect(ghost).toContainText('Pending', { timeout: 20_000 });
+    await ghost.getByRole('button', { name: 'Release' }).click();
+    await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
+    await expect.poll(() => posts).toEqual(['release 1']);
+  });
 });
+

@@ -46,6 +46,7 @@
   import { toast } from '$lib/data/toastStore.svelte.js';
   import CardHeader from '$lib/CardHeader.svelte';
   import { visibleInterval, chasePollKick } from '$lib/stores';
+  import HeldRowActions from '$lib/order/HeldRowActions.svelte';
   import { reducePoll, buildGhosts, mergeGhosts, pruneGhosts, GHOST_DISPLAY_MS } from './chaseDisplayGrace.js';
 
   let {
@@ -251,8 +252,7 @@
       const raw = (await fetchActiveChases()) || [];
       const result = reducePoll(_chases, _consecutiveEmptyPolls, raw);
       _consecutiveEmptyPolls = result.consecutiveEmpty;
-      // Terminal-outcome ghosts — best-effort, only when something
-      // actually disappeared this poll (never on every tick). A failed
+      // Terminal-outcome ghosts — best-effort, only when a row disappeared. A failed
       // OR SLOW lookup here must never surface as the card's own `_err`
       // banner, and must never stall the poll loop — capped at
       // GHOST_DISPLAY_MS (the ghost's own on-screen window; there is no
@@ -678,7 +678,7 @@
           {#if !compact}
             <span class="cc-col cc-mode"></span>
           {/if}
-          <span class="cc-col cc-col-actions"></span>
+          <span class="cc-col cc-col-actions">{#if ghost.cls === 'pending'}<HeldRowActions order={{ ...ghost, status: 'HELD' }} />{/if}</span>
         </div>
       {/each}
     {/if}

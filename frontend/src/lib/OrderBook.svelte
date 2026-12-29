@@ -619,7 +619,6 @@
           onSymbolContext={(ord, e) => { _openOrderBookCtxMenu(ord.tradingsymbol || ord.symbol || '', ord.exchange || '', /** @type {MouseEvent} */ (e).clientX, /** @type {MouseEvent} */ (e).clientY); }}
           onCardClick={_openOrderTimeline}>
           {#snippet actions(ord)}
-            {#if heldRowId(ord)}<HeldRowActions order={ord} />{/if}
             <div class="lp-oc-actions" role="group" aria-label="Order actions">
               {#if _isOpenBroker(ord)}
                 {@const _locked = _devLiveMutationLocked()}
