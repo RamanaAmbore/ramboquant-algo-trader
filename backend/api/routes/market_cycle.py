@@ -1,5 +1,6 @@
-"""Market cycle admin surface (framework E and G.3): read the persisted runs and reset
-one hard-terminal row. Reads the table and the registry only (no broker call)."""
+"""Market cycle admin surface (framework E and G.3): read the persisted runs, ask for one
+ordinary reconcile pass, and reset one hard-terminal row. The read uses the table and the
+registry only (no broker call)."""
 from __future__ import annotations
 
 from dataclasses import asdict
@@ -48,6 +49,16 @@ def _engine(code: str):
         raise HTTPException(status_code=404, detail="no market cycle for that country code")
 
 
+def _audit(request: Request, action: str, target_type: str, target_id: str, summary: str) -> None:
+    who = getattr(request.state, "token_payload", None) or {}
+    uid = str(who.get("user_id") or "")
+    write_audit_event(actor_user_id=int(uid) if uid.isdigit() else None,
+                      actor_username=str(who.get("sub") or "unknown"),
+                      actor_role=str(who.get("role") or "admin"),
+                      category="system.market_cycle", action=action, target_type=target_type,
+                      target_id=target_id, summary=summary)
+
+
 class MarketCycleController(Controller):
     path = "/api/admin/market-cycle"
     guards = [admin_guard]
@@ -65,6 +76,14 @@ class MarketCycleController(Controller):
                           "stages": [await _stage_view(engine, s, rows, d)
                                       for s in engine.cycle.stages.values()]} for d in dates]}
 
+    @post("/reconcile", status_code=202)
+    async def reconcile_now(self, request: Request, cycle: str = "IN") -> dict:
+        """The heartbeat's own pass, now: same lock, attempts, windows and terminal states."""
+        reason = _engine(cycle).request_pass()
+        if reason is None:
+            _audit(request, "reconcile", "market_cycle", cycle, "reconcile pass asked by operator")
+        return {"started": reason is None, "reason": reason}
+
     @post("/{cycle_date:date}/{task:str}/reset")
     async def reset(self, request: Request, cycle_date: date, task: str,
                     cycle: str = "IN") -> dict:
@@ -77,11 +96,5 @@ class MarketCycleController(Controller):
             raise HTTPException(status_code=409, detail="only a done, failed or missed run can be reset")
         line = market_cycle_log.fmt_task(row, "reset by operator")
         market_cycle_log.logger.info("[MARKET-CYCLE] %s", line)
-        who = getattr(request.state, "token_payload", None) or {}
-        uid = str(who.get("user_id") or "")
-        write_audit_event(actor_user_id=int(uid) if uid.isdigit() else None,
-                          actor_username=str(who.get("sub") or "unknown"),
-                          actor_role=str(who.get("role") or "admin"),
-                          category="system.market_cycle", action="reset", target_type="market_cycle_run",
-                          target_id=f"{cycle}/{cycle_date}/{task}", summary=line)
+        _audit(request, "reset", "market_cycle_run", f"{cycle}/{cycle_date}/{task}", line)
         return {"ok": True}

@@ -1568,6 +1568,12 @@ export async function fetchAlertsHistory(params = {}) {
  */
 export const fetchSystemHealth = () => _get('/admin/health', { auth: true });
 
+// Market cycle card (issue 137). A timeout throws, so it never reads as "no runs".
+export const fetchMarketCycle = () =>
+  _get('/admin/market-cycle?days=2', { auth: true, throwOnTimeout: true });
+export const reconcileMarketCycle = () =>
+  _post('/admin/market-cycle/reconcile', null, { auth: true, throwOnTimeout: true });
+
 // Persistence refresh-cycle mode (slice Z). Three states:
 //   off  — normal cache → DB → broker hierarchy
 //   soft — non-ticker stores bypass cache+DB; broker fetch + write-back

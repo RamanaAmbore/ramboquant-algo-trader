@@ -257,25 +257,32 @@ A row is orphaned when `status='running'`, `lease_owner` is not this process and
 
 ## E. Observability
 
-- **Route (read-only, admin guard):** `GET /api/admin/market-cycle?cycle_date=YYYY-MM-DD` (default today; `&days=2` adds yesterday), new `routes/market_cycle.py`. It reads the table and the registry only; no broker call, so no closed-hours gate applies.
-- **Card data (S8):**
+- **Routes (`routes/market_cycle.py`, admin guard: `admin` or `designated`).** `cycle` is the ISO-2 code (default `IN`); an unknown code is 404. No route makes a broker call itself, so no closed-hours gate applies.
+  - `GET /api/admin/market-cycle?cycle=IN&cycle_date=YYYY-MM-DD&days=1`: the persisted runs, newest cycle date first (`days` 1 to 7).
+  - `POST /api/admin/market-cycle/reconcile?cycle=IN`: asks for ONE ordinary reconcile pass (the heartbeat's own: same lock, attempts, windows and terminal states; never a boot pass; no task key, no force). Replies 202 `{"started": bool, "reason": null | "busy" | "starting"}` without waiting for the pass. `busy`: a pass is running or already asked for (nothing is queued). `starting`: the start pass has not succeeded yet. The pass runs in its own task, so a dropped request cannot cut a claim. A started request is audit-logged. A pass also starts whatever is due, exactly as the next heartbeat would.
+  - `POST /api/admin/market-cycle/{cycle_date}/{task}/reset`: G.3 question 4. It accepts any `done`, `failed` or `missed` row, **including `send` and `never_repeat` tasks**: unless the task's `done` marker is set, a reset inside the window runs the body again, so a send can go out twice. `pnl_kite` has no `done` probe: a reset of its failed row before the resume deadline grants new attempts, and each may log in to the Kite Console. The card does not offer reset.
+- **Card data** (the real `GET` shape; a task with no row yet is left out of `tasks`):
   ```json
-  {"cycle_date": "2026-12-28", "now": "...", "heartbeat_at": "...", "process": "host:pid:boot",
-   "buckets": [{"key": "close_reset", "trigger_at": "...", "window_end_at": "...",
-     "day_rule": "market_open_days", "exchanges": ["NSE"], "day_verdict": "open",
-     "counts": {"done": 5, "waiting": 1, "failed": 0},
-     "activities": [{"key": "pnl_kite", "needs": ["prev_close_marker"], "after": [],
-       "status": "waiting", "wait_reason": "retry", "blocked_by": null,
-       "attempts": 2, "max_attempts": 5, "last_started_at": "...", "last_finished_at": "...",
-       "last_success_at": null, "next_attempt_at": "...", "last_duration_ms": 412000,
-       "last_error": "timeout after 2700s", "alerted": false}]}]}
+  {"cycle": "IN", "now": "2026-12-28T08:45:00+05:30",
+   "days": [{"cycle_date": "2026-12-28", "stages": [
+     {"key": "0800-all-open", "trigger_at": "...", "window_end_at": "...", "counts": {"waiting": 1},
+      "tasks": [{"key": "pnl_kite", "task": "pnl_kite", "stage": "0800-all-open", "cycle_date": "2026-12-28",
+        "cycle_code": "IN", "status": "waiting", "wait_reason": "retry", "blocked_by": null,
+        "days": "nse_open", "day_verdict": "open", "catchup": "five_tries", "needs": [], "after": [],
+        "attempts": 2, "max_attempts": 5, "interruptions": 0,
+        "trigger_at": "...", "window_end_at": "...", "first_started_at": "...", "last_started_at": "...",
+        "last_finished_at": "...", "last_success_at": null, "next_attempt_at": "...", "resume_at": null,
+        "updated_at": "...", "last_duration_ms": 412000, "last_error": "timeout after 2700s",
+        "detail": null, "alerted_at": null, "alerted": false}]}]}]}
   ```
-- **Log and alert line (one format, mandatory, operator addition 2026-12-27).** Every reconcile log line about an activity (each transition, each self-heal decision, each orphan reap) and every alert body is built by ONE formatter, `fmt_activity(row)`:
+  `status` is one of `pending`, `waiting`, `running`, `done`, `skipped`, `not_applicable`, `blocked`, `failed`, `missed`. `trigger_at` / `window_end_at` of a stage are null while the calendar has no hours.
+- **Card** (`frontend/src/lib/MarketCycleCard.svelte` on `/admin/health`, admin roles only): current and previous cycle, stages in the route's order, per task status, last run, last success, attempts and error or wait reason; search, download (CSV), full screen; a "Reconcile now" button.
+- **Log and alert line (one format, mandatory, operator addition 2026-12-27).** Every reconcile log line about a task (each transition, each self-heal decision, each orphan reap) and every alert body is built by ONE formatter, `market_cycle_log.fmt_task(row)`:
   ```
-  [MARKET-CYCLE] bucket=<key> trigger=<HH:MM> activity=<key> state=<state> last_run=<ISO IST or never> last_success=<ISO IST or never> attempts=<n> detail=<...>
+  [MARKET-CYCLE] cycle=<code> stage=<key> at=<HH:MM> task=<key> state=<state> last_run=<ISO or never> last_success=<ISO or never> attempts=<n> detail=<...>
   ```
-  `trigger` is the IST `HH:MM` of the row's `trigger_at`; `last_run` is `last_started_at` and `last_success` is `last_success_at`, both ISO 8601 in IST with offset (`2026-12-28T08:00:31+05:30`) or the literal `never`; `detail` is last and free text (wait reason, `blocked by <root>`, last error, `orphaned: started <ts>, never finished`). Example: `bucket=close_reset trigger=08:00 activity=pnl_kite state=failed last_run=2026-12-28T10:31:02+05:30 last_success=never attempts=5 detail=timeout after 2700s; blocks=entry_baseline`. Transitions log at INFO, the terminal root cause at CRITICAL (C.7). `extra` carries the same keys plus `cycle_date`, the absolute `trigger_at`, `last_finished_at`, `from_state`, `max_attempts`, `duration_ms` and `blocks`. A test asserts the key order and the `never` literal, and that no `[MARKET-CYCLE]` activity line is emitted outside the formatter.
-- **Metrics worth keeping:** start lag (`last_started_at - trigger_at`), duration, attempts per activity per day, time spent `waiting` by reason, count of `missed`/`failed` per week, pass duration and heartbeat age (a heartbeat older than 120 s is itself a health signal for `/health`).
+  `at` is the `HH:MM` of the row's `trigger_at` in the cycle's time zone (`unresolved` while there is none); `last_run` is `last_started_at` and `last_success` is `last_success_at`, both ISO 8601 with offset (`2026-12-28T08:00:31+05:30`) or the literal `never`; `detail` is last and free text (wait reason, `blocked by <root>`, last error). Transitions log at INFO, the terminal root cause at CRITICAL (C.7). `extra` carries the same keys plus `cycle_date`, the absolute `trigger_at`, `last_finished_at`, `duration_ms`, and `from_state` (transitions) or `max_attempts` and `blocks` (alerts).
+- **Metrics worth keeping:** start lag (`last_started_at - trigger_at`), duration, attempts per task per day, time spent `waiting` by reason, count of `missed`/`failed` per week, pass duration and heartbeat age (a heartbeat older than 120 s is itself a health signal for `/health`).
 
 ## F. Migration of existing schedulers
 

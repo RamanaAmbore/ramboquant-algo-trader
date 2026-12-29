@@ -8,7 +8,7 @@ const row = (id, key, value, scope) => ({
   description: key, schema: null, units: null, updated_at: '', scope,
 });
 const rowsFor = (country) => [
-  row(1, 'algo.expiry_check_time', country === 'IN' ? '09:30' : '', 'country'),
+  row(1, 'expiry.close_hold_minutes', country === 'IN' ? '09:30' : '', 'country'),
   row(2, 'perf.window_minutes', '15', 'global'),
 ];
 
@@ -23,7 +23,7 @@ for (const width of [1400, 375]) {
       if (url.pathname.endsWith('/countries')) return route.fulfill({ json: ['IN', 'XX'] });
       if (route.request().method() === 'PATCH') {
         writes.push(url.pathname + url.search);
-        return route.fulfill({ json: row(1, 'algo.expiry_check_time', '10:00', 'country') });
+        return route.fulfill({ json: row(1, 'expiry.close_hold_minutes', '10:00', 'country') });
       }
       reads.push(country);
       return route.fulfill({ json: rowsFor(country) });
@@ -33,7 +33,7 @@ for (const width of [1400, 375]) {
 
     const picker = page.getByTestId('settings-country');
     await expect(picker).toBeVisible();
-    const scoped = page.locator('.settings-row', { hasText: 'algo.expiry_check_time' });
+    const scoped = page.locator('.settings-row', { hasText: 'expiry.close_hold_minutes' });
     const global = page.locator('.settings-row', { hasText: 'perf.window_minutes' });
     await expect(scoped.getByTestId('country-chip')).toHaveText('IN');
     await expect(global.getByTestId('country-chip')).toHaveCount(0);
@@ -52,7 +52,7 @@ for (const width of [1400, 375]) {
 
     await scoped.locator('input').fill('10:00');
     await scoped.getByRole('button', { name: 'Save' }).click();
-    await expect.poll(() => writes).toEqual(['/api/admin/settings/algo.expiry_check_time?country=XX']);
+    await expect.poll(() => writes).toEqual(['/api/admin/settings/expiry.close_hold_minutes?country=XX']);
     await expect(page.getByTestId('schedule-country')).toBeVisible();
   });
 }

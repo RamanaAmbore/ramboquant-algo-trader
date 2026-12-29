@@ -342,6 +342,7 @@ class Engine:
         _LIVE_ENGINES.add(self)
         self.last_pass_at: "datetime | None" = None
         self._started_in_pass = 0
+        self._manual: "asyncio.Task | None" = None   # the pass asked for by an operator
 
     def _live(self) -> set:
         return {k for k, t in self.handles.items() if not t.done()}
@@ -369,6 +370,19 @@ class Engine:
                 self._changed |= changed
                 logger.exception("[MARKET-CYCLE] reconcile pass failed")
                 return []
+
+    def request_pass(self) -> "str | None":
+        """One ordinary pass on an operator's request, in its own task so that a dropped
+        request never cuts a claim. None when started, else why not: `starting` (the start
+        pass has not succeeded, so this one would skip the startup wait or be a boot pass)
+        or `busy`. Synchronous: two requests cannot both get through."""
+        from backend.shared.helpers.tasks import spawn_retained
+        if not self._healed or self._boot_pending:
+            return "starting"
+        if self._lock.locked() or (self._manual and not self._manual.done()):
+            return "busy"
+        self._manual = spawn_retained(self.reconcile(), name="market-cycle-reconcile-now")
+        return None
 
     async def _pass(self, now: datetime, boot: bool, changed: set) -> list:
         current = self.cycle.cycle_date(now)
@@ -598,7 +612,7 @@ class Engine:
             await self.reconcile()
 
     async def cancel_all(self) -> None:
-        live = [t for t in self.handles.values() if not t.done()]
+        live = [t for t in (self._manual, *self.handles.values()) if t and not t.done()]
         for t in live:
             t.cancel()
         await asyncio.gather(*live, return_exceptions=True)

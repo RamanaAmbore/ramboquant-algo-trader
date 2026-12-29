@@ -7,6 +7,7 @@
   import { onDestroy } from 'svelte';
   import { branchLabel, visibleInterval } from '$lib/stores';
   import CardHeader from '$lib/CardHeader.svelte';
+  import MarketCycleCard from '$lib/MarketCycleCard.svelte';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { userRole, userCaps, userCapsReady, hasCap } from '$lib/rbac';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
@@ -450,6 +451,7 @@
   />
 {/if}
 
+<MarketCycleCard />
 {/if}
 
 <style>

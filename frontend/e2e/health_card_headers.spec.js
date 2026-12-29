@@ -6,6 +6,7 @@ import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const TITLES = ['Deployment', 'Broker Accounts', 'Database', 'Cache', 'Simulator', 'Paper Engine',
   'KiteTicker (live WebSocket)', 'Persistence refresh cycle', 'IPv6 Bindings'];
+const CYCLE = { cycle: 'IN', now: '2026-12-28T08:45:00+05:30', days: [] };
 
 async function open(page) {
   await loginAsAdmin(page);
@@ -18,6 +19,8 @@ async function open(page) {
       ticker: {}, persistence: { stores: {} },
     }),
   }));
+  await page.route((url) => url.pathname.startsWith('/api/admin/market-cycle'),
+    (r) => r.fulfill({ json: CYCLE }));
   await page.goto('/admin/health', { waitUntil: 'domcontentloaded' });
 }
 
