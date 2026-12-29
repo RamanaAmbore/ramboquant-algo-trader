@@ -164,10 +164,14 @@ async function addAtmCeBuyLeg(page) {
  * has the new book before the next leg is staged.
  * @param {import('@playwright/test').Page} page
  */
-async function reloadPositions(page) {
-  const landed = page.waitForResponse((r) => /\/api\/positions\//.test(r.url()));
-  await page.evaluate(() => (/** @type {any} */ (window).__stores.positionsStore.load({ force: true })));
-  await landed;
+async function reloadPositions(page, expectedRows) {
+  // A forced load can join an in-flight book request (api.js shares them), which may
+  // still carry the previous book: reload until the store holds the mocked rows.
+  await expect.poll(() => page.evaluate(async () => {
+    const store = /** @type {any} */ (window).__stores.positionsStore;
+    await store.load({ force: true });
+    return (store.value || []).length;
+  }), { timeout: 20_000 }).toBe(expectedRows);
 }
 
 /** Click the common-footer Submit button that fires submitBasket(). */
@@ -238,7 +242,7 @@ test.describe('Live — Chain basket close-product/intent', () => {
     // Force the mock (empty positions) into portfolioStore before staging
     // the first leg — the chain page's own positions fetch may already have
     // run against the route, so re-pull it through the store.
-    await reloadPositions(page);
+    await reloadPositions(page, 0);
 
     // ── Pass 1: fresh leg, no held position anywhere ──────────────
     await addAtmCeBuyLeg(page);
@@ -275,7 +279,7 @@ test.describe('Live — Chain basket close-product/intent', () => {
       quantity: oppositeSign * 1_000_000,
       average_price: 100, pnl: 0, last_price: 100,
     }];
-    await reloadPositions(page);
+    await reloadPositions(page, mockedPositionRows.length);
 
     await addAtmCeBuyLeg(page);
     await clickSubmit(page);

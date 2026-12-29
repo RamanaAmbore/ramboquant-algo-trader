@@ -336,7 +336,7 @@ test.describe('Expired contract & aged-out instrument fix', () => {
     await expect(mainContent).toBeVisible({ timeout: 10_000 });
   });
 
-  test('4-UX: OPEN/CLOSED chip visible on expired contract row', async ({ page }) => {
+  test('4-UX: expired contract row renders without an OPEN/CLOSED label', async ({ page }) => {
     await loginAsAdmin(page);
 
     // Mock positions with an expired contract. Field renamed
@@ -432,18 +432,9 @@ test.describe('Expired contract & aged-out instrument fix', () => {
     await rows.first().waitFor({ state: 'visible', timeout: 15_000 }).catch(() => {});
     const rowCount = await rows.count();
 
-    if (rowCount > 0) {
-      // For the first visible row, check for an OPEN/CLOSED chip
-      const firstRow = rows.first();
-      // The chip may be a span or button with text "OPEN" or "CLOSED"
-      // or a data-testid attribute
-      const chipOpen = firstRow.locator('text=/OPEN|CLOSED/i').first();
-      const chipByClass = firstRow.locator('[class*="chip"], [class*="badge"], [class*="status-chip"]').first();
-
-      // At least one of these should exist
-      const hasChip = (await chipOpen.count() > 0) || (await chipByClass.count() > 0);
-      expect(hasChip, 'Row should have an OPEN/CLOSED status chip').toBe(true);
-    }
+    expect(rowCount, 'the expired contract row renders').toBeGreaterThan(0);
+    // Position rows carry no OPEN/CLOSED label; closed rows are told apart by colour.
+    await expect(page.locator('.cand-grid .cand-row', { hasText: /\b(OPEN|CLOSED)\b/ })).toHaveCount(0);
   });
 
   test('5-Perf: Legs tab loads within 10s without stale-refresh loops', async ({ page }) => {

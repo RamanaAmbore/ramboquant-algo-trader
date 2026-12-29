@@ -70,7 +70,7 @@ test.describe('api.js — placeBasket sends mode at the top level', () => {
   test('placeBasket builds { groups, mode } when a mode is given', () => {
     const src = readFileSync(API_PATH, 'utf8');
     const fn = src.match(/export async function placeBasket\([\s\S]*?\n\}/)?.[0] ?? '';
-    expect(fn).toContain('mode ? { groups, mode } : { groups }');
+    expect(fn).toContain('{ groups, ...(mode ? { mode } : {})');
   });
 });
 

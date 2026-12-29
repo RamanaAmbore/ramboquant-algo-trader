@@ -77,8 +77,10 @@ test.describe('chasePollKick wiring — order submit forces an immediate ChaseCa
   test('placeTicketOrder() (api.js) kicks on a live, LIMIT, chase-armed payload — the shared SSOT every direct caller funnels through', () => {
     const src = readFileSync(API_PATH, 'utf8');
     expect(src).toMatch(/import\s*\{[^}]*kickChasePoll[^}]*\}\s*from\s*'\$lib\/stores'/);
-    const fnBlock = src.match(/export async function placeTicketOrder\(payload\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
-    expect(fnBlock, 'expected placeTicketOrder() to exist').not.toBe('');
+    const fnBlock = src.match(/async function _placeTicketOnce\(payload\)\s*\{[\s\S]*?\n\}/)?.[0] ?? '';
+    expect(fnBlock, 'expected _placeTicketOnce() to exist').not.toBe('');
+    // placeTicketOrder() adds the confirm step around the single send.
+    expect(src).toMatch(/export function placeTicketOrder\(payload\)\s*\{\s*return confirmedSend\(\(flags\) => _placeTicketOnce\(/);
     expect(fnBlock).toMatch(/payload\?\.mode[\s\S]*?===\s*'live'/);
     expect(fnBlock).toMatch(/payload\?\.chase\s*===\s*true/);
     expect(fnBlock).toMatch(/payload\?\.order_type[\s\S]*?LIMIT/);

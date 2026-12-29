@@ -112,7 +112,7 @@ test.describe('A wide-spread result blocks submission and shows a warning', () =
     expect(chainSrc).toContain('function _buildGatePlan()');
     const fnIdx = gateLibSrc.indexOf('export function buildSpreadGatePlan');
     expect(fnIdx).toBeGreaterThan(-1);
-    const body = gateLibSrc.slice(fnIdx, fnIdx + 500);
+    const body = gateLibSrc.slice(fnIdx, gateLibSrc.indexOf('\n}', fnIdx));
     expect(body).toMatch(/leg\?\.optType !== 'CE' && leg\?\.optType !== 'PE'/);
     expect(body).toContain('tradingsymbol: leg.sym');
   });
@@ -186,7 +186,7 @@ test.describe('No CE/PE leg staged skips the check entirely', () => {
     // CE/PE-only filter lives in `buildSpreadGatePlan()` (spreadGate.js).
     const fnIdx = gateLibSrc.indexOf('export function buildSpreadGatePlan');
     expect(fnIdx).toBeGreaterThan(-1);
-    const body = gateLibSrc.slice(fnIdx, fnIdx + 500);
+    const body = gateLibSrc.slice(fnIdx, gateLibSrc.indexOf('\n}', fnIdx));
     expect(body).toMatch(/continue;\s*\/\/ futures legs out of scope/);
   });
 
