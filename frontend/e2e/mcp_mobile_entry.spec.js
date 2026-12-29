@@ -1,6 +1,6 @@
 /**
- * /admin/mcp text entry on phones + full screen on the entry and output cards
- * (issue #151). Every API the assertions depend on is mocked (dead proxy).
+ * /admin/mcp text entry on phones + full screen and download on the single
+ * ask-and-reply card (issues #151, #158). Every API the assertions depend on is mocked (dead proxy).
  */
 import { test, expect } from '@playwright/test';
 import { loginAsRole } from './fixtures/auth.js';
@@ -91,7 +91,7 @@ test.describe('text entry is present for a designated login', () => {
   }
 });
 
-test.describe('entry and output cards go full screen and back', () => {
+test.describe('the ask-and-reply card goes full screen and back', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsRole(page, 'designated');
     await page.route('**/api/research/chat', (r) =>
@@ -101,7 +101,17 @@ test.describe('entry and output cards go full screen and back', () => {
 
   const card = (page, name) => page.locator(`section[aria-label="${name}"]`);
 
-  for (const [name, label] of [['MCP chat', 'Ask Claude'], ['MCP output', 'Claude reply']]) {
+  test('one card holds the question and a tall reply', async ({ page }) => {
+    await page.locator(ENTRY).fill('q');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const reply = card(page, 'MCP chat').locator('.lab-chat-reply');
+    await expect(reply).toContainText('Answer line');
+    await expect(card(page, 'MCP output')).toHaveCount(0);
+    const { height } = page.viewportSize();
+    await expect.poll(async () => (await reply.boundingBox()).height).toBeGreaterThan(height * 0.44);
+  });
+
+  for (const [name, label] of [['MCP chat', 'Ask Claude']]) {
     test(`${label}: toggle keeps the typed text and the reply`, async ({ page }) => {
       await page.locator(ENTRY).fill('first question');
       await page.getByRole('button', { name: 'Send', exact: true }).click();
@@ -157,7 +167,7 @@ test.describe('entry and output cards go full screen and back', () => {
   }
 
   test('Download saves the reply and is disabled before there is one', async ({ page }) => {
-    const btn = card(page, 'MCP output').getByRole('button', { name: /Download the reply/ });
+    const btn = card(page, 'MCP chat').getByRole('button', { name: /Download the reply/ });
     await expect(btn).toBeDisabled();
     await page.locator(ENTRY).fill('q');
     await page.getByRole('button', { name: 'Send', exact: true }).click();

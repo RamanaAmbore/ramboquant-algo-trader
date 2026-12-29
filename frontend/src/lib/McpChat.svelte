@@ -1,5 +1,5 @@
 <script>
-  // /admin/mcp one-shot request box (POST /api/research/chat), as two cards:
+  // /admin/mcp one-shot request box (POST /api/research/chat): one card with
   // the text entry and Claude's reply. No history in v1: the last reply stays
   // until the next one arrives, and errors keep it on screen. Full screen only
   // toggles a class, so typed text and the reply survive it. The lab-* look
@@ -13,8 +13,7 @@
   let chatError   = $state('');
   let chatInfo    = $state(false);   // 503 = Claude not configured → neutral style
   let chatPending = $state(false);
-  let entryFull   = $state(false);
-  let outputFull  = $state(false);
+  let full        = $state(false);
 
   async function sendChat() {
     const msg = chatText.trim();
@@ -47,9 +46,13 @@
   }
 </script>
 
-<section class="lab-card lab-chat" class:fs-card-on={entryFull} aria-label="MCP chat">
-  <CardHeader title="Ask Claude" label="Ask Claude" bind:isFullscreen={entryFull}
-              showSearch={false} detectOverflow={false} />
+<section class="lab-card lab-chat" class:fs-card-on={full} class:has-reply={!!chatReply}
+         aria-label="MCP chat">
+  <CardHeader title="Ask Claude" label="Ask Claude" bind:isFullscreen={full}
+              showSearch={false} detectOverflow={false}
+              onDownload={chatReply ? downloadReply : null}
+              downloadDisabled={!chatReply}
+              downloadTitle="Download the reply as Markdown" />
   <textarea class="lab-chat-input"
             bind:value={chatText}
             maxlength="4000"
@@ -68,22 +71,12 @@
   {#if chatError}
     <div class="lab-chat-msg" class:lab-chat-info={chatInfo} class:lab-chat-error={!chatInfo} role="alert">{chatError}</div>
   {/if}
-</section>
-
-<section class="lab-card lab-output" class:fs-card-on={outputFull} aria-label="MCP output">
-  <CardHeader title="Claude reply" label="Claude reply" bind:isFullscreen={outputFull}
-              showSearch={false} detectOverflow={false}
-              onDownload={chatReply ? downloadReply : null}
-              downloadDisabled={!chatReply}
-              downloadTitle="Download the reply as Markdown" />
   {#if chatReply}
     <!-- claude -p replies come back as markdown prose (bold, bullets,
          headers) — renderMarkdownLite escapes the raw text FIRST, then
          layers markdown syntax on top, so {@html} here can never render
          a literal tag from the reply as a real element. -->
     <div class="lab-chat-reply">{@html renderMarkdownLite(chatReply)}</div>
-  {:else}
-    <p class="lab-output-empty">No reply yet.</p>
   {/if}
 </section>
 
@@ -92,8 +85,10 @@
   /* Opaque over the page while full screen. */
   .lab-card.fs-card-on { background: var(--card-bg-elevated); }
   .lab-card.fs-card-on .lab-chat-input { flex: 1 1 auto; resize: none; }
+  .lab-card .lab-chat-reply { min-height: 45dvh; max-height: 70dvh; }
   .lab-card.fs-card-on .lab-chat-reply { max-height: none; flex: 1 0 auto; }
-  .lab-output-empty { margin: 0; color: var(--algo-muted); font-size: var(--fs-md); }
+  /* With a reply on a full-screen card the entry gives the room to the reply. */
+  .lab-card.fs-card-on.has-reply .lab-chat-input { flex: 0 0 auto; }
 
   @media (pointer: coarse) {
     /* 16px: below that iOS zooms on focus and can push the box off screen. */
@@ -107,6 +102,7 @@
          padding, header and Send row. */
       height: calc(50dvh - var(--fs-card-top, 6.3rem) - 5.5rem);
     }
+    .lab-card.fs-card-on.has-reply .lab-chat-input { height: 6rem; }
     .lab-card.fs-card-on .lab-chat-actions { order: -1; }
     .lab-card.fs-card-on :global(.card-header) { order: -2; }
   }
