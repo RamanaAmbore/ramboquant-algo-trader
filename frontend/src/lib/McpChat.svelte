@@ -81,9 +81,10 @@
 </section>
 
 <style>
-  .lab-card { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.6rem; }
-  /* Opaque over the page while full screen. */
-  .lab-card.fs-card-on { background: var(--card-bg-elevated); }
+  /* The shared card background, identical in normal and full screen (it is
+     opaque, so the page does not show through). */
+  .lab-card { display: flex; flex-direction: column; gap: 0.5rem; margin-top: 0.6rem;
+              background: var(--card-bg-gradient); }
   .lab-card.fs-card-on .lab-chat-input { flex: 1 1 auto; resize: none; }
   .lab-card .lab-chat-reply { min-height: 45dvh; max-height: 70dvh; }
   .lab-card.fs-card-on .lab-chat-reply { max-height: none; flex: 1 0 auto; }
