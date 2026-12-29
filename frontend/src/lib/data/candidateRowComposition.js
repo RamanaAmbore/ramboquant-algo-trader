@@ -51,10 +51,11 @@ import { consolidateLotSplitPieces } from './lotPairSplit.js';
  *   mode: 'legs' | 'paired' | 'expiry',
  *   sortState: import('./columnSort.js').SortState | null | undefined,
  *   columnSpecs: Record<string, import('./columnSort.js').ColumnSpec>,
+ *   orderMap?: Record<string, number>,
  * }} opts
  * @returns {any[]}
  */
-export function composeDisplayedCandidates(rows, { mode, sortState, columnSpecs }) {
+export function composeDisplayedCandidates(rows, { mode, sortState, columnSpecs, orderMap }) {
   // Stamp BEFORE any sort — stable key material for the {#each} fallback
   // key (see +page.svelte's own comment at the call site). Applies to
   // ALL three modes since the {#each} below is shared.
@@ -71,7 +72,7 @@ export function composeDisplayedCandidates(rows, { mode, sortState, columnSpecs 
   }
 
   if (!sortState || sortState.direction == null) {
-    rows = mode === 'legs' ? sortRowsByAccountOnly(rows) : sortRowsByPairGroup(rows);
+    rows = mode === 'legs' ? sortRowsByAccountOnly(rows, orderMap) : sortRowsByPairGroup(rows, orderMap);
   } else {
     rows = applyColumnSort(rows, sortState, columnSpecs);
   }

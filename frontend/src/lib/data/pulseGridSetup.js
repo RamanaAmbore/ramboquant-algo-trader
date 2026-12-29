@@ -249,9 +249,10 @@ export function postSortGroups2Level({ nodes, api }) {
  * never mutates `nodeList`.
  *
  * @param {import('ag-grid-community').IRowNode[]} nodeList
+ * @param {Record<string, number>} [orderMap] account display order
  * @returns {import('ag-grid-community').IRowNode[]}
  */
-function _pairGroupBlocks(nodeList) {
+function _pairGroupBlocks(nodeList, orderMap) {
   const byUnderlying = new Map();
   const orderedKeys = [];
   for (const n of nodeList) {
@@ -267,13 +268,13 @@ function _pairGroupBlocks(nodeList) {
     const group = byUnderlying.get(k);
     const anchors = group.filter(n => n.data?._isUnderlyingAnchor === true);
     const rest = group.filter(n => n.data?._isUnderlyingAnchor !== true);
-    pairGroupSort(rest);
+    pairGroupSort(rest, orderMap);
     out.push(...anchors, ...rest);
   }
   return out;
 }
 
-export function pairGroupPostSort({ nodes, api }) {
+export function pairGroupPostSort({ nodes, api }, orderMap) {
   if (api?.getColumnState().some(col => col.sort != null)) return;
   if (!nodes || nodes.length === 0) return;
 
@@ -294,7 +295,7 @@ export function pairGroupPostSort({ nodes, api }) {
   // draft split must run BEFORE `_pairGroupBlocks`, not after.
   const draftNodes = nodes.filter(n => n.data?.source === 'draft');
   const realNodes  = draftNodes.length ? nodes.filter(n => n.data?.source !== 'draft') : nodes;
-  const ordered = _pairGroupBlocks(realNodes);
+  const ordered = _pairGroupBlocks(realNodes, orderMap);
   const out = draftNodes.length ? [...ordered, ...draftNodes] : ordered;
   nodes.length = 0;
   for (const n of out) nodes.push(n);

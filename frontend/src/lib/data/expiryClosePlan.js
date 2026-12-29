@@ -11,7 +11,7 @@
  * composition key on them); the display labels are "to close / netted / ok".
  */
 
-import { maskAccountIdsInText } from '$lib/account.js';
+import { maskAccountIdsInText, compareAccountsBy } from '$lib/account.js';
 
 /** Band sort order — close first, then netted, then the no-action rows. */
 const BAND_ORDER = { close: 0, netted: 1, otm: 2 };
@@ -168,8 +168,8 @@ function _legRows(leg, base, seg) {
   return out;
 }
 
-/** Presentation comparator: band, then pair, then account + symbol. */
-export function planRowComparator(a, b) {
+/** Presentation comparator: band, then pair, then account (display order, #79) + symbol. */
+export function planRowComparator(a, b, orderMap) {
   const bo = (BAND_ORDER[a._band] ?? 9) - (BAND_ORDER[b._band] ?? 9);
   if (bo !== 0) return bo;
   if (a._band === 'netted') {
@@ -177,7 +177,7 @@ export function planRowComparator(a, b) {
     const bp = b._pairId || '';
     if (ap !== bp) return ap.localeCompare(bp, undefined, { numeric: true });
   }
-  const ac = String(a.account || '').localeCompare(String(b.account || ''));
+  const ac = compareAccountsBy(orderMap)(String(a.account || ''), String(b.account || ''));
   if (ac !== 0) return ac;
   return String(a.symbol || '').localeCompare(String(b.symbol || ''));
 }
@@ -187,9 +187,10 @@ export function planRowComparator(a, b) {
  *
  * @param {{exchanges?: any[]}|null|undefined} plan
  * @param {any[]} candidates live candidate rows (joined for LTP/P&L/real account)
+ * @param {Record<string, number>} [orderMap] account display order
  * @returns {{equity: any[], commodity: any[]}}
  */
-export function planToBandRows(plan, candidates) {
+export function planToBandRows(plan, candidates, orderMap) {
   const result = { equity: /** @type {any[]} */ ([]), commodity: /** @type {any[]} */ ([]) };
   const idx = _indexCandidates(candidates);
   for (const ex of plan?.exchanges || []) {
@@ -213,7 +214,7 @@ export function planToBandRows(plan, candidates) {
         rows.push(r);
       }
     }
-    rows.sort(planRowComparator);
+    rows.sort((a, b) => planRowComparator(a, b, orderMap));
     let closeN = 0;
     let tint = -1;
     let lastPair = null;

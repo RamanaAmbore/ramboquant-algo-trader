@@ -5,7 +5,7 @@
  * Extracted as a standalone module so all four grids share one SSOT.
  */
 
-import { leadAccount } from '$lib/account';
+import { leadAccount, compareAccountsBy } from '$lib/account';
 import { decomposeSymbol } from '$lib/data/decomposeSymbol';
 
 /**
@@ -22,6 +22,30 @@ import { decomposeSymbol } from '$lib/data/decomposeSymbol';
 function _rowAccount(row) {
   if (row?.account != null) return String(row.account);
   return leadAccount(row) ?? '';
+}
+
+/**
+ * Account order for every sort in this module (#79): the shared `compareAccountsBy`
+ * (configured display order, then id). A blank account is not an account, so it stays
+ * out of the order map: `blankRank` keeps it last (pair sorts) or first (Legs view).
+ * @param {Record<string, number>|null|undefined} orderMap
+ * @param {1 | -1} blankRank
+ * @returns {(a: string, b: string) => number}
+ */
+function _accountCmp(orderMap, blankRank) {
+  const cmp = compareAccountsBy(orderMap);
+  return (a, b) => {
+    if (a === b) return 0;
+    if (!a) return blankRank;
+    if (!b) return -blankRank;
+    return cmp(a, b);
+  };
+}
+
+/** Account first, then tier + pair group, over `[account, pairGroupOrderKey]` pairs. */
+function _pairCmp(orderMap) {
+  const byAccount = _accountCmp(orderMap, 1);
+  return (a, b) => byAccount(a[0], b[0]) || (a[1] < b[1] ? -1 : a[1] > b[1] ? 1 : 0);
 }
 
 /**
@@ -68,7 +92,9 @@ export function pairGroupOrderKey(row) {
  * global constant) so one account's unpaired rows sort to the end of
  * THAT account's own cluster, not to the very end of the whole grid
  * mixed in with every other account's orphans.
- * Sort key: `${account}|${tier}|${pair_group_key ?? "ZZZZ_orphan"}` — the
+ * Accounts follow the configured display order (`orderMap`, #79); unknown accounts
+ * sort by id after the configured ones, blank accounts last.
+ * Sort key: account, then `${tier}|${pair_group_key ?? "ZZZZ_orphan"}` — the
  * `tier` segment (2026-10-17 fix, `pairGroupOrderKey()` above) puts the
  * underlying/future ahead of its own options WITHIN an account's
  * cluster, before pair_group_key governs ordering among the options
@@ -84,18 +110,16 @@ export function pairGroupOrderKey(row) {
  * wrap it: `postSortRows: (params) => pairGroupSort(params.nodes)`
  *
  * @param {any[]} rowNodes  — ag-Grid IRowNode[] (mutated in-place)
+ * @param {Record<string, number>} [orderMap] account display order
  */
-export function pairGroupSort(rowNodes) {
+export function pairGroupSort(rowNodes, orderMap) {
   if (!rowNodes || rowNodes.length === 0) return;
   // Build stable index map first so within-group order is preserved.
   const idx = new Map(rowNodes.map((n, i) => [n, i]));
-  const key = (n) => `${_rowAccount(n.data)}|${pairGroupOrderKey(n.data)}`;
-  rowNodes.sort((a, b) => {
-    const ka = key(a);
-    const kb = key(b);
-    if (ka !== kb) return ka < kb ? -1 : 1;
-    return (idx.get(a) ?? 0) - (idx.get(b) ?? 0); // stable within group
-  });
+  const key = (n) => /** @type {[string, string]} */ ([_rowAccount(n.data), pairGroupOrderKey(n.data)]);
+  const cmp = _pairCmp(orderMap);
+  rowNodes.sort((a, b) =>
+    cmp(key(a), key(b)) || (idx.get(a) ?? 0) - (idx.get(b) ?? 0)); // stable within group
 }
 
 /**
@@ -106,7 +130,7 @@ export function pairGroupSort(rowNodes) {
  * input. Same group-first, stable-within-group semantics as
  * pairGroupSort.
  *
- * Sort key: `${account}|${tier}|${pair_group_key ?? "ZZZZ_orphan"}` —
+ * Sort key: account (display order, #79), then `${tier}|${pair_group_key ?? "ZZZZ_orphan"}` —
  * `account` is ALWAYS the primary segment, for both paired AND orphan
  * rows (2026-10-17, operator: "the positions and legs sort order should
  * be on account and then pairs, unpaired showing the last within the
@@ -129,19 +153,16 @@ export function pairGroupSort(rowNodes) {
  * `pin_group_key`) per the operator's explicit scoping.
  *
  * @param {any[]} rows — plain row objects carrying `account`/`pair_group_key`
+ * @param {Record<string, number>} [orderMap] account display order
  * @returns {any[]}
  */
-export function sortRowsByPairGroup(rows) {
+export function sortRowsByPairGroup(rows, orderMap) {
   if (!rows || rows.length === 0) return rows ?? [];
-  const key = (r) => `${_rowAccount(r)}|${pairGroupOrderKey(r)}`;
+  const key = (r) => /** @type {[string, string]} */ ([_rowAccount(r), pairGroupOrderKey(r)]);
+  const cmp = _pairCmp(orderMap);
   return rows
     .map((r, i) => ({ r, i }))
-    .sort((a, b) => {
-      const ka = key(a.r);
-      const kb = key(b.r);
-      if (ka !== kb) return ka < kb ? -1 : 1;
-      return a.i - b.i; // stable within group
-    })
+    .sort((a, b) => cmp(key(a.r), key(b.r)) || a.i - b.i) // stable within group
     .map(x => x.r);
 }
 
@@ -173,12 +194,9 @@ const _ACCOUNT_ONLY_OPT_TYPE_RANK = { CE: 0, PE: 1 };
  * a flat, account-grouped list instead of being clustered by its
  * `pair_group_key`.
  *
- * Account grouping uses plain lexicographic `<`/`>` comparison —
- * deliberately NOT `accountSort.js`'s operator-configured
- * `display_order` — because `sortRowsByPairGroup` above (the "Paired"
- * view) ALSO orders accounts lexicographically via `_rowAccount`; using
- * a different convention here would make the two views disagree about
- * account order when switching between them.
+ * Account grouping follows the same configured display order as the
+ * "Paired" view (`orderMap`, #79), so switching views never reorders
+ * accounts. Blank accounts sort first here.
  *
  * Within each account, rows sort by: `decomposeSymbol` root (alpha) →
  * tier (underlying/equity → future → option, `_ACCOUNT_ONLY_TIER_RANK`
@@ -194,10 +212,12 @@ const _ACCOUNT_ONLY_OPT_TYPE_RANK = { CE: 0, PE: 1 };
  *
  * @param {any[]} rows — plain row objects carrying `account`/`symbol`
  *                        (or `tradingsymbol`)
+ * @param {Record<string, number>} [orderMap] account display order
  * @returns {any[]} new array; does not mutate the input.
  */
-export function sortRowsByAccountOnly(rows) {
+export function sortRowsByAccountOnly(rows, orderMap) {
   if (!rows || rows.length === 0) return rows ?? [];
+  const byAccount = _accountCmp(orderMap, -1);
   return rows
     .map((r, i) => ({
       r,
@@ -205,9 +225,8 @@ export function sortRowsByAccountOnly(rows) {
       d: decomposeSymbol(String(r?.tradingsymbol ?? r?.symbol ?? '')),
     }))
     .sort((a, b) => {
-      const acctA = _rowAccount(a.r);
-      const acctB = _rowAccount(b.r);
-      if (acctA !== acctB) return acctA < acctB ? -1 : 1;
+      const acct = byAccount(_rowAccount(a.r), _rowAccount(b.r));
+      if (acct !== 0) return acct;
 
       if (a.d.root !== b.d.root) return a.d.root < b.d.root ? -1 : 1;
 

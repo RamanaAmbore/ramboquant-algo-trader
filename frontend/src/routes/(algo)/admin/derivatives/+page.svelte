@@ -869,7 +869,7 @@
     void selectedUnderlying; void selectedExpiries.join(); void selectedAccounts.join();
     untrack(loadClosePlan);
   });
-  const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions));
+  const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions, _derivOrderMap));
   const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
   // expiryCloseTotal counts only the 'close' band rows — those
   // are the ones that need operator action before expiry.
@@ -992,6 +992,7 @@
       mode: legsTab,
       sortState: { column: candSort.column, direction: candSort.direction },
       columnSpecs: CAND_COLUMN_SPECS,
+      orderMap: _derivOrderMap,
     });
   });
 

@@ -2043,6 +2043,8 @@
       setTimeout(() => { try { gridWatch.refreshCells({ columns: ['left_change_pct'], force: true }); } catch (_) {} }, 400);
     });
   } });
+  // #79: postSortRows does not re-run when only the account order map arrives after the rows.
+  $effect(() => { void _mpOrderMap; if (gridPositionsReady) untrack(() => gridPositions?.refreshClientSideRowModel('sort')); });
   $effect(() => { if (gridPositionsReady && gridPositions) {
     // Read reactive deps BEFORE untrack so the effect re-fires on changes.
     const pRows      = positionsRows;
@@ -3319,7 +3321,7 @@
     if (gridPositionsEl) {
       gridPositions = makeBucketGrid(gridPositionsEl, positionsColDefs,
         'No positions in the active book.', [], {
-          postSortRows: pairGroupPostSort,
+          postSortRows: (p) => pairGroupPostSort(p, _mpOrderMap),
           // Pinned TOTAL row bypass fix — re-apply on every filter change
           // (quick filter via the symbol search box, or a column/floating
           // filter), not just on the next row-data poll.
