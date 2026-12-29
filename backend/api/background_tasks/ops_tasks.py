@@ -4,9 +4,9 @@ See backend/api/background.py for the facade that re-exports every name."""
 
 from backend.shared.helpers.utils import resolved_deploy_branch
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import date, datetime, timedelta, timezone
 from backend.api.database import async_session
-from backend.shared.helpers.date_time_utils import timestamp_indian, mcx_report_clock
+from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.utils import config
 from backend.api.background_tasks.retention import _apply_retention
 from backend.api.background_tasks._common import logger
@@ -106,148 +106,61 @@ def _visitor_report_send_telegram_today(weekday: int) -> bool:
     happen once in a week on weekend". `weekday` is Python's
     `date.weekday()` convention (Monday=0 ... Sunday=6). Sunday was
     chosen as the single firing day (end of the traffic week); the
-    underlying daily report-write/upsert is unaffected by this gate —
-    see `_task_visitor_log_daily`'s own call site comment."""
+    underlying daily report-write/upsert is unaffected by this gate."""
     return weekday == 6
 
 
-async def _task_visitor_log_daily() -> None:
-    """
-    Parse the day's nginx access.log once per day at MCX close + 5 min
-    (23:35 IST in US daylight saving, 00:00 otherwise). Reporting at end-of-trading-day
-    aligns the visitor digest with the operator's mental model of a
-    trading session rather than the UTC calendar day.
-
-    Upserts visitor_log, writes a markdown report, and sends the
-    summary block to Telegram (gated by is_enabled('telegram')).
-    The task fires immediately on startup with a 60-second delay to let
-    DB init complete, then sleeps until the next report time.
-    """
+async def _visitor_log_once(report_day: date) -> None:
+    """The body of the market cycle's `visitor_log` task: parse nginx access.log for
+    `report_day`, upsert visitor_log, write the markdown report and, for a Sunday not
+    yet sent, send the summary to Telegram. A failed report raises."""
     from backend.shared.helpers.utils import is_enabled
-
-    await asyncio.sleep(60)  # let DB init settle
-
-    async def _run_once(send_telegram: bool = True, target_date=None) -> None:
-        from backend.shared.helpers.utils import is_enabled
-        if not is_enabled('visitor_report'):
-            return
-        try:
-            # Use `arun_daily` (the async variant) directly so the
-            # call runs on this task's event loop — asyncpg's pool is
-            # bound to this loop. The prior path `await _run(run_daily)`
-            # offloaded to a worker thread which then created its own
-            # loop via asyncio.run; the resulting connection was on a
-            # different loop than the upsert futures expected, producing
-            # the chronic "Future attached to a different loop" errors
-            # py-spy + log review caught.
-            from backend.scripts.visitor_report import arun_daily
-            report_path = await arun_daily(target_date)
-            logger.info(f"Background: visitor log report → {report_path}")
-
-            branch = (resolved_deploy_branch() or "main")
-            branch_tag = f" [{branch}]" if branch != "main" else ""
-
-            if send_telegram:
-                try:
-                    # Routed through the log-record + event-agent pipeline
-                    # (VISITOR_REPORT_AGENT); plain text, never the HTML build.
-                    from backend.scripts.visitor_report import _summary_text
-                    tg_body = _summary_text(report_path)
-                    msg = f"Visitors{branch_tag}\n{tg_body}"
-                    logger.info(
-                        "[VISITOR-REPORT] %s", msg,
-                        # "alert" added additively (2026-10-25 tag-unification)
-                        # so VISITOR_REPORT_AGENT's condition (now
-                        # tag="alert") matches.
-                        # 2026-11-06 (operator SSOT instruction) — a
-                        # literal process name, not a fake-agent lookup:
-                        # no known trigger.
-                        extra={"tags": ["visitor", "alert"], "alert_event": "visitor_report",
-                               "title": "Visitor report", "body": msg,
-                               "source_type": "process", "source_name": "Visitor report"},
-                    )
-                    from backend.api.background_tasks.visitor_weekly import mark_sent
-                    await mark_sent(target_date or timestamp_indian().date())  # GAP-51
-                except Exception as tg_err:
-                    logger.warning(f"Background: visitor log alert failed: {tg_err}")
-            # Operator request (Jun 2026): visitor reports ship to the
-            # RamboQuant alerts Telegram channel only — no email. The
-            # full markdown report stays on disk at .log/visitors-<date>.md
-            # for any audit needs.
-        except Exception as e:
-            logger.error(f"Background: visitor log daily run failed: {e}")
-
-    # Startup catch-up — refresh the markdown report on disk so an
-    # operator who SSHs in mid-day sees today's data. The Telegram
-    # dispatch is SUPPRESSED here so every redeploy doesn't fire a
-    # visitor alert (operator: "why every deployment is creating
-    # visitor alert"). The Telegram dispatch happens only on the
-    # scheduled run below.
-    # GAP-51: a restart that swallowed the Sunday send gets it once here.
-    from backend.api.background_tasks.visitor_weekly import startup_due_day
-    _due = await startup_due_day(timestamp_indian(), mcx_report_clock)
-    await _run_once(send_telegram=_due is not None, target_date=_due)
-
-    from backend.shared.helpers.settings import seed_default
-    from backend.shared.helpers.settings_live import keys_of, wait_or_change
-    sent_day = None  # report day of the last scheduled run: never twice
-    while True:
-        # Daily at visitors.report_time_ist (default "auto" = MCX close + 5 min);
-        # re-read each iteration so /admin/settings edits apply next cycle.
-        from backend.shared.helpers.settings import get_string
-        time_str = get_string("visitors.report_time_ist", "auto")
-        now = timestamp_indian()
-        try:
-            hh, mm = mcx_report_clock(time_str, now.date())
-        except (ValueError, AttributeError) as parse_err:
-            logger.warning(
-                f"Background: visitor log report_time_ist={time_str!r} is "
-                f"invalid ({parse_err}); falling back to MCX close + 5 min"
-            )
-            hh, mm = mcx_report_clock("auto", now.date())
-        next_run = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if now >= next_run:
-            next_run += timedelta(days=1)
-        if sent_day and next_run.date() - timedelta(days=int(next_run.hour == 0)) <= sent_day:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(f"Background: visitor log task sleeping {sleep_s/3600:.1f}h "
-                    f"until {hh:02d}:{mm:02d} IST")
-        if await wait_or_change(sleep_s, *keys_of("bg-visitor-log")):
-            # as at a start: a new time already past today runs now, once
-            now = timestamp_indian()
-            hh, mm = mcx_report_clock(
-                get_string("visitors.report_time_ist", seed_default("visitors.report_time_ist")), now.date())
-            if hh != 0 and sent_day != now.date() and now >= now.replace(hour=hh, minute=mm, second=0):  # 00:xx fires after the session, tonight
-                due = await startup_due_day(now, mcx_report_clock)
-                sent_day = now.date()
-                await _run_once(send_telegram=due is not None, target_date=due)
-            continue
-        sent_day = next_run.date() - timedelta(days=int(next_run.hour == 0))
-        # 2026-10-31 — operator: "the visitor alert should happen once
-        # in a week on weekend". The underlying report (markdown on
-        # disk + visitor_log upsert) still runs every day — it is real,
-        # ongoing audit data, not alert noise, and the pre-existing
-        # comment above already established that rationale. Only the
-        # TELEGRAM send is now gated to once a week, via
-        # `_visitor_report_send_telegram_today`. `next_run` (the real
-        # fire instant, not a fresh `.now()` re-read that could have
-        # drifted past midnight during the sleep above) decides the day.
-        # A 00:00 winter fire reports the session that just closed.
-        _report_day = next_run.date() - timedelta(days=1) if next_run.hour == 0 else None
-        await _run_once(
-            send_telegram=_visitor_report_send_telegram_today((_report_day or next_run.date()).weekday()),
-            target_date=_report_day,
+    if not is_enabled('visitor_report'):
+        return
+    try:
+        # `arun_daily` (not the sync `run_daily` in a worker thread): asyncpg's
+        # pool is bound to this event loop.
+        from backend.scripts.visitor_report import arun_daily
+        report_path = await arun_daily(report_day)
+        logger.info(f"Background: visitor log report → {report_path}")
+    except Exception as e:
+        logger.error(f"Background: visitor log daily run failed: {e}")
+        raise
+    from backend.api.background_tasks import visitor_weekly
+    if (not _visitor_report_send_telegram_today(report_day.weekday())
+            or visitor_weekly.already_sent(report_day)):
+        return
+    try:
+        # Routed through the log-record + event-agent pipeline
+        # (VISITOR_REPORT_AGENT); plain text, never the HTML build.
+        from backend.scripts.visitor_report import _summary_text
+        branch = (resolved_deploy_branch() or "main")
+        branch_tag = f" [{branch}]" if branch != "main" else ""
+        msg = f"Visitors{branch_tag}\n{_summary_text(report_path)}"
+        logger.info(
+            "[VISITOR-REPORT] %s", msg,
+            # "alert" added additively (2026-10-25 tag-unification) so
+            # VISITOR_REPORT_AGENT's condition (now tag="alert") matches.
+            # 2026-11-06 (operator SSOT instruction) — a literal process
+            # name, not a fake-agent lookup: no known trigger.
+            extra={"tags": ["visitor", "alert"], "alert_event": "visitor_report",
+                   "title": "Visitor report", "body": msg,
+                   "source_type": "process", "source_name": "Visitor report"},
         )
+        await visitor_weekly.mark_sent(report_day)
+    except Exception as tg_err:
+        logger.warning(f"Background: visitor log alert failed: {tg_err}")
+    # Operator request (Jun 2026): visitor reports ship to the RamboQuant alerts
+    # Telegram channel only — no email. The full report stays on disk.
 
 
-async def _task_broker_issue_daily() -> None:
-    """Daily aggregation of broker_connection_events into broker_issue_daily."""
+async def _broker_issue_daily_once(session_day: date) -> None:
+    """The body of the market cycle's `broker_daily` task: aggregate
+    broker_connection_events into broker_issue_daily for the session just closed and the
+    day before (GAP-50: stragglers after the last run)."""
     import json as _json
     from sqlalchemy import text as _text
     from backend.api.helpers.broker_issue_query import AGGREGATE_SQL
-
-    _IST = timedelta(hours=5, minutes=30)
 
     async def _aggregate(target_date) -> None:
         async with async_session() as session:
@@ -280,24 +193,12 @@ async def _task_broker_issue_daily() -> None:
         logger.info("[BROKER-DAILY] Aggregated %d broker/account pairs for %s",
                     len(pivot), target_date)
 
-    # Run once at startup for yesterday (catches missed runs after a restart)
     try:
-        yesterday = (datetime.now(timezone.utc) + _IST - timedelta(days=1)).date()
-        await _aggregate(yesterday)
-    except Exception as _startup_err:
-        logger.warning("[BROKER-DAILY] Startup catch-up failed: %s", _startup_err)
-
-    # Then daily at MCX close + 15 min (23:45 or 00:10 IST) for the session just closed.
-    from backend.shared.helpers.mcx_hours import next_mcx_close_fire
-    while True:
-        now_ist = (datetime.now(timezone.utc) + _IST).replace(tzinfo=None)
-        target, today = next_mcx_close_fire(now_ist, 15)
-        await asyncio.sleep((target - now_ist).total_seconds())
-        try:
-            await _aggregate(today)
-            await _aggregate(today - timedelta(days=1))   # GAP-50: stragglers after the last fire
-        except Exception as _nightly_err:
-            logger.warning("[BROKER-DAILY] Nightly aggregation failed: %s", _nightly_err)
+        await _aggregate(session_day)
+        await _aggregate(session_day - timedelta(days=1))
+    except Exception as err:
+        logger.warning("[BROKER-DAILY] Nightly aggregation failed: %s", err)
+        raise
 
 
 # ---------------------------------------------------------------------------

@@ -168,7 +168,12 @@ def sync_patchers() -> list:
             patch("backend.api.background_tasks.data_refresh._warm_instruments", AsyncMock(return_value=True)),
             patch("backend.api.background_tasks.data_refresh._warm_chain_instruments", AsyncMock(return_value=True)),
             patch("backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                  AsyncMock())]
+                  AsyncMock()),
+            # close jobs (#139): no real ticker, log parse or broker rollup
+            patch("backend.api.background_tasks.session_cycle._snapshot_stop_ticker", MagicMock()),
+            patch("backend.api.background_tasks.session_cycle._snapshot_unsub_nonmcx", AsyncMock()),
+            patch("backend.api.background_tasks.ops_tasks._visitor_log_once", AsyncMock()),
+            patch("backend.api.background_tasks.ops_tasks._broker_issue_daily_once", AsyncMock())]
 
 
 @contextmanager

@@ -61,6 +61,7 @@ USES_PURGE_IMPERSONATION = ("retention.impersonation_events_days",)
 USES_PURGE_ADMIN_EMAIL = ("retention.admin_email_events_days",)
 USES_PERF_SNAPSHOT = ("perf_snapshot.runtime_enabled", "perf_snapshot.runtime_timeout_s")
 USES_PURGE_PERF = ("retention.perf_snapshots_days",)
+USES_VISITOR_LOG = ("visitors.report_time_ist",)
 _MAINT = (USES_MONTHLY_STATEMENT + USES_APP_MESSAGES_PRUNE + USES_HEDGE_REGRESSION
           + USES_SIM_CLEANUP + USES_PURGE_PERSISTENCE + USES_MCP_AUDIT_CLEANUP
           + USES_PURGE_AUDIT_LOG + USES_PURGE_VISITOR_LOG + USES_PURGE_IMPERSONATION
@@ -68,7 +69,7 @@ _MAINT = (USES_MONTHLY_STATEMENT + USES_APP_MESSAGES_PRUNE + USES_HEDGE_REGRESSI
 _CYCLE = tuple(dict.fromkeys(USES_CALENDAR_REFRESH + USES_CONTENT_MARKET + USES_CONTENT_NEWS
                              + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS
                              + USES_PRICE_SNAPSHOT + USES_TICKER_CONNECT + USES_SPARKLINE_WARM
-                             + _MAINT))
+                             + USES_VISITOR_LOG + _MAINT))
 
 # name -> (classification, keys)
 PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
@@ -78,7 +79,6 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-trade-fill-poll": (RESTART, ("polling.trade_fill_poll_seconds",)),
     "bg-agent-close-auto-release": (RESTART, ("hold.agent_close_auto_release_poll_seconds",)),
     "bg-performance": (RETIME, ("performance.refresh_interval",)),
-    "bg-visitor-log": (RETIME, ("visitors.report_time_ist",)),
     # the engine never restarts (that would cancel running tasks and sends); it wakes and
     # restarts only the tasks whose `uses` holds a changed key
     "bg-market-cycle": (RETIME, _CYCLE),

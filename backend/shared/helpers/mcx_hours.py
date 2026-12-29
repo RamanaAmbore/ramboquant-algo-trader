@@ -71,16 +71,6 @@ def mcx_gate_default_close(today=None) -> dtime:
     return mcx_dst_rule_close_time(today or timestamp_indian().date())
 
 
-def next_mcx_close_fire(now_naive, offset_min: int):
-    """(fire datetime, session date) of the next MCX close + `offset_min`
-    strictly after the naive IST `now_naive`."""
-    base = now_naive.date()
-    for day in (base - timedelta(days=1), base, base + timedelta(days=1)):
-        cand = datetime.combine(day, mcx_close_time(day)) + timedelta(minutes=offset_min)
-        if cand > now_naive:
-            return cand, day
-
-
 def mcx_close_hm(d, hour=None, minute=None) -> "tuple[int, int]":
     """(hour, minute) of the MCX close for `d`; an explicit pair wins."""
     if hour is not None and minute is not None:

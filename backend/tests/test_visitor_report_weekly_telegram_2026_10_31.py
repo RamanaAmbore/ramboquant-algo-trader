@@ -1,7 +1,7 @@
 """2026-10-31 — operator: "the visitor alert should happen once in a
 week on weekend. please update it".
 
-`_task_visitor_log_daily()` (`backend/api/background.py`) wrote the
+The visitor report task (`backend/api/background.py`) wrote the
 visitor markdown report and upserted `visitor_log` every single
 calendar day, then unconditionally sent a Telegram alert on the SAME
 daily cadence. The daily report/upsert is unaffected (ongoing audit
@@ -9,7 +9,7 @@ data, not alert noise — see the function's own pre-existing comment on
 why the markdown stays on disk daily). Only the Telegram SEND is now
 gated to once a week, via `_visitor_report_send_telegram_today()`, a
 small pure function extracted specifically so this schedule decision is
-unit-testable without driving the surrounding `while True`/`sleep` loop.
+unit-testable on its own.
 
 Sunday (`weekday() == 6`, Python's Monday=0 convention) was chosen as
 the single firing day — the end of the traffic week.

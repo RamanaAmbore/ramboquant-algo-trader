@@ -248,50 +248,19 @@ async def test_close_once_applies_close_override_and_rebuilds_positions_summary(
 
 
 # ---------------------------------------------------------------------------
-# Guard 3 — _run_once inside _task_visitor_log_daily exits when cap off
+# Guard 3 — the visitor_log task body exits when the cap is off
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_visitor_run_once_skipped_when_cap_off():
-    """When visitor_report=False the guard returns before calling arun_daily."""
-
+@pytest.mark.parametrize("enabled", [False, True])
+async def test_visitor_report_follows_the_cap(enabled):
+    from datetime import date
+    from backend.api.background_tasks import ops_tasks
     arun_daily_mock = AsyncMock(return_value="/tmp/report.md")
-
-    # The guard logic in _run_once does:
-    #   from backend.shared.helpers.utils import is_enabled
-    #   if not is_enabled('visitor_report'):
-    #       return
-    # We verify the contract by running equivalent code under the same patch.
-    with patch(
-        "backend.shared.helpers.utils.is_enabled",
-        return_value=False,
-    ):
-        from backend.shared.helpers.utils import is_enabled
-        if not is_enabled("visitor_report"):
-            pass  # guard fires → arun_daily never reached
-        else:
-            await arun_daily_mock()
-
-    arun_daily_mock.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_visitor_run_once_calls_arun_daily_when_cap_on():
-    """When visitor_report=True the gate is passed and arun_daily would be called."""
-
-    arun_daily_mock = AsyncMock(return_value="/tmp/report.md")
-
-    with patch(
-        "backend.shared.helpers.utils.is_enabled",
-        return_value=True,
-    ):
-        from backend.shared.helpers.utils import is_enabled
-        if not is_enabled("visitor_report"):
-            pass
-        else:
-            await arun_daily_mock()
-
-    arun_daily_mock.assert_called_once()
+    with patch("backend.shared.helpers.utils.is_enabled", return_value=enabled), \
+         patch("backend.scripts.visitor_report.arun_daily", arun_daily_mock):
+        await ops_tasks._visitor_log_once(date(2026, 12, 28))      # a Monday: no send
+    assert arun_daily_mock.await_count == int(enabled)
 
 
 # ---------------------------------------------------------------------------

@@ -21,7 +21,6 @@ EXPECTED_REGISTRY = [
     ("bg-instruments", None, "_task_instruments"),              # one-shot start-up loads
     ("bg-chain-instruments", None, "_task_chain_instruments"),
     ("bg-daily-snapshot", "bg-daily-snapshot", "_task_daily_snapshot"),
-    ("bg-visitor-log", "bg-visitor-log", "_task_visitor_log_daily"),
     ("bg-ticker-watchdog", "bg-ticker-watchdog", "_task_ticker_watchdog"),
     ("bg-market-cycle", "bg-market-cycle", "run_market_cycle"),
     ("bg-settings-reload", "bg-settings-reload", "reload_forever"),
@@ -35,7 +34,6 @@ EXPECTED_REGISTRY = [
     ("bg-market-lifecycle", "bg-market-lifecycle", "_task_market_lifecycle"),
     ("bg-closed-hours-refresh", "bg-closed-hours-refresh", "_task_closed_hours_refresh"),
     ("bg-warm-backfill", "bg-warm-backfill", "_task_warm_backfill"),
-    ("bg-broker-daily", "bg-broker-daily", "_task_broker_issue_daily"),
     ("bg-deploy-sync-check", "bg-deploy-sync-check", "_task_deploy_sync_check"),
     ("bg-paper-chase", None, "tick_loop"),
 ]
@@ -79,7 +77,6 @@ async def test_on_startup_registers_exact_supervised_task_registry():
     app.state.bg_tasks = []
 
     with patch("backend.api.background._preload_snapshot_sentinels", new_callable=AsyncMock), \
-         patch("backend.api.background._session_guard", new_callable=AsyncMock), \
          patch("backend.api.background.recover_live_chases", new_callable=AsyncMock), \
          patch("backend.api.background._supervised", new=fake_supervised), \
          patch("backend.api.routes.algo.start_persist_flush"), \

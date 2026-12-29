@@ -306,49 +306,6 @@ async def test_perf_snapshot_insert_error_is_raised():
     sess.commit.assert_awaited_once()
 
 
-# ── _session_guard ─────────────────────────────────────────────────────────
-
-_SG_STEPS = ["_sg_recover_nonmcx_close",
-             "_sg_recover_mcx_close"]
-
-
-def _sg_patches(market_day=True, boom=None):
-    ps = [patch("backend.api.helpers.exchange_clock._effective_gate_rows", return_value=[]),
-          patch("backend.api.helpers.exchange_clock._is_market_day_today",
-                return_value=market_day)]
-    mocks = {}
-    for name in _SG_STEPS:
-        fn = getattr(session_cycle, name)
-        cls = AsyncMock if asyncio.iscoroutinefunction(fn) else MagicMock
-        m = cls(side_effect=RuntimeError("x") if name == boom else None)
-        mocks[name] = m
-        ps.append(patch.object(session_cycle, name, m))
-    return ps, mocks
-
-
-@pytest.mark.asyncio
-@pytest.mark.parametrize("boom", [None, "_sg_recover_nonmcx_close", "_sg_recover_mcx_close"])
-async def test_session_guard_runs_every_recovery_step_once_even_if_one_fails(boom):
-    from contextlib import ExitStack
-    ps, mocks = _sg_patches(boom=boom)
-    with ExitStack() as st:
-        for p in ps:
-            st.enter_context(p)
-        await session_cycle._session_guard()
-    for name, m in mocks.items():
-        assert (m.await_count if isinstance(m, AsyncMock) else m.call_count) == 1, name
-
-
-@pytest.mark.asyncio
-async def test_session_guard_non_market_day_returns_after_recovery():
-    from contextlib import ExitStack
-    ps, mocks = _sg_patches(market_day=False)
-    with ExitStack() as st:
-        for p in ps:
-            st.enter_context(p)
-        assert await session_cycle._session_guard() is None
-
-
 # ── _perf_fetch_all_broker_data ────────────────────────────────────────────
 
 

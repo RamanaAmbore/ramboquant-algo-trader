@@ -197,11 +197,9 @@ class TestTickerDegradedAlert:
 
 class TestVisitorReportAlert:
     def test_task_source_routes_through_log_event_not_alert_route(self):
-        """`_task_visitor_log_daily`'s inner `_run_once` closure isn't
-        independently importable, so this asserts on the function's own
-        source (same convention as test_background_deploy_sync.py's
-        `_SRC` source-inspection checks)."""
-        src = inspect.getsource(bg._task_visitor_log_daily)
+        """Asserts on the body's own source (same convention as
+        test_background_deploy_sync.py's `_SRC` source-inspection checks)."""
+        src = inspect.getsource(bg._visitor_log_once)
         assert "import _alert_route" not in src
         assert "await asyncio.to_thread(_alert_route" not in src
         assert '"alert_event": "visitor_report"' in src
@@ -219,7 +217,7 @@ class TestVisitorReportAlert:
         plain-text sibling `_summary_text()` instead (previously
         documented as only a "telegram fallback when the HTML build
         fails" — now the primary path here)."""
-        src = inspect.getsource(bg._task_visitor_log_daily)
+        src = inspect.getsource(bg._visitor_log_once)
         assert "import _summary_text" in src
         assert "_summary_text(report_path)" in src
         assert "import summary_for_telegram" not in src

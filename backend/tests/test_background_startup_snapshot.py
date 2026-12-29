@@ -280,33 +280,17 @@ async def test_preload_swallows_db_error():
 
 
 # ---------------------------------------------------------------------------
-# Test 6: _preload_snapshot_sentinels called before _session_guard in on_startup
+# Test 6: _preload_snapshot_sentinels called before any task starts in on_startup
 # ---------------------------------------------------------------------------
 
-def test_preload_called_before_session_guard_in_on_startup():
-    """Verify that _preload_snapshot_sentinels appears BEFORE _session_guard in on_startup."""
+def test_preload_called_before_any_task_in_on_startup():
+    """The sentinels must be seeded before the snapshot probe and the cycle start."""
     from backend.api import background
 
-    # Get the source code of on_startup
     src = inspect.getsource(background.on_startup)
-
-    # Find positions of the two function calls
     preload_pos = src.find("await _preload_snapshot_sentinels()")
-    session_guard_pos = src.find("await _session_guard()")
-
-    # Both must be present
-    assert preload_pos > 0, (
-        "_preload_snapshot_sentinels() call not found in on_startup"
-    )
-    assert session_guard_pos > 0, (
-        "_session_guard() call not found in on_startup"
-    )
-
-    # _preload_snapshot_sentinels must come BEFORE _session_guard
-    assert preload_pos < session_guard_pos, (
-        "_preload_snapshot_sentinels() must be called BEFORE _session_guard() "
-        f"in on_startup (preload at {preload_pos}, session_guard at {session_guard_pos})"
-    )
+    tasks_pos = src.find("app.state.bg_tasks = [")
+    assert 0 < preload_pos < tasks_pos
 
 
 # ---------------------------------------------------------------------------

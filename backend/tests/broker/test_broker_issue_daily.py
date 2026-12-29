@@ -1,7 +1,7 @@
 """
-Tests for _task_broker_issue_daily aggregation task.
+Tests for the `broker_daily` task body (`_broker_issue_daily_once`).
 
-The task collects broker_connection_events for a given date, pivots by
+It collects broker_connection_events for a given date, pivots by
 (broker_id, account, event_type), and upserts one row per unique
 (broker_id, account) pair into broker_issue_daily with a breakdown JSONB.
 
@@ -64,11 +64,11 @@ def test_broker_issue_daily_has_indexes():
 # ─────────────────────────────────────────────────────────────────────────────
 
 def test_task_broker_issue_daily_is_async():
-    """_task_broker_issue_daily is a coroutine function."""
+    """The body is a coroutine function."""
     import inspect
-    from backend.api.background import _task_broker_issue_daily
-    assert inspect.iscoroutinefunction(_task_broker_issue_daily), (
-        "_task_broker_issue_daily must be an async function"
+    from backend.api.background import _broker_issue_daily_once
+    assert inspect.iscoroutinefunction(_broker_issue_daily_once), (
+        "_broker_issue_daily_once must be an async function"
     )
 
 
@@ -89,23 +89,8 @@ async def test_task_broker_issue_daily_handles_no_events():
         mock_get_session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_get_session.return_value.__aexit__ = AsyncMock(return_value=False)
 
-        # Patch the while True loop to exit after one iteration
         from backend.api import background
-        call_count = 0
-
-        async def mock_sleep(seconds):
-            nonlocal call_count
-            call_count += 1
-            if call_count > 1:
-                raise asyncio.CancelledError()
-            return
-
-        with patch("backend.api.background.asyncio.sleep", side_effect=mock_sleep):
-            try:
-                await background._task_broker_issue_daily()
-            except asyncio.CancelledError:
-                # Expected after loop exit
-                pass
+        await background._broker_issue_daily_once(date(2026, 12, 28))
 
     # Verify session was used
     assert mock_session.execute.called, "Session.execute must be called"
@@ -142,24 +127,10 @@ async def test_task_broker_issue_daily_aggregates_events():
         mock_get_session.return_value.__aenter__ = AsyncMock(return_value=mock_session)
         mock_get_session.return_value.__aexit__ = AsyncMock(return_value=False)
 
-        # Patch the while True loop to exit after one iteration
         from backend.api import background
-        call_count = 0
+        await background._broker_issue_daily_once(date(2026, 12, 28))
 
-        async def mock_sleep(seconds):
-            nonlocal call_count
-            call_count += 1
-            if call_count > 1:
-                raise asyncio.CancelledError()
-            return
-
-        with patch("backend.api.background.asyncio.sleep", side_effect=mock_sleep):
-            try:
-                await background._task_broker_issue_daily()
-            except asyncio.CancelledError:
-                pass
-
-    # Verify upserts (task runs twice on startup: once for yesterday, once for today)
+    # Two passes: the session day and the day before
     # so we expect at least 2 upserts with broker/account data
     assert len(upsert_calls) >= 2, f"Expected >= 2 upserts, got {len(upsert_calls)}"
 

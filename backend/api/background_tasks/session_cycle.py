@@ -22,13 +22,22 @@ from backend.shared.helpers import market_times as _mt
 _snapshot_fired_today: dict[str, "date | None"] = {"NON-MCX": None, "MCX": None}
 
 
-# Ticker lifecycle sentinels — module scope so _session_guard can seed them
-# at startup and _task_daily_snapshot's main loop respects the state without
-# re-firing events already handled during startup recovery.
+# Session dates this process has unsubscribed / stopped for: the market cycle's
+# `nonmcx_unsub` and `mcx_ticker_stop` tasks (algo/market_cycle_day_end.py).
 _unsub_nonmcx_done_global:   "date | None" = None  # non-MCX unsub sentinel
 
 
 _ticker_stop_done_global:    "date | None" = None  # full ticker stop sentinel
+
+
+def _mark_unsubscribed(day: date) -> None:
+    global _unsub_nonmcx_done_global
+    _unsub_nonmcx_done_global = day
+
+
+def _mark_ticker_stopped(day: date) -> None:
+    global _ticker_stop_done_global
+    _ticker_stop_done_global = day
 
 
 async def trigger_close_snapshot(gate: str) -> bool:
@@ -195,10 +204,8 @@ def _snapshot_stop_ticker() -> None:
     """Stop the KiteTicker after MCX settlement.
 
     Fires at MCX close + 1 min (default 23:31 IST, 23:56 IST during the
-    US-winter non-agri window — see `_ticker_window_end()`) via
-    ``_ds_tick_mcx_stop``; SessionGuard's ``_sg_recover_mcx_close`` can
-    also fire it post-midnight in [00:00, 02:00) after a restart that
-    missed the original window.
+    US-winter non-agri window) as the market cycle's `mcx_ticker_stop`
+    task, which also runs it until 02:00 after a restart.
 
     Frees the Twisted reactor and socket so the 08:00 restart begins from
     a clean state.  This is a direct-KiteTicker-mode-only concern.  Under
@@ -229,8 +236,8 @@ def _snapshot_stop_ticker() -> None:
     2026-11 fix — the recorded `reason` string used to hardcode the
     literal text "23:31 IST" regardless of season. It now reflects the
     REAL resolved stop time for `today` (`_ticker_window_end(today) + 1
-    min`, the same arithmetic `_ds_tick_mcx_stop()` itself uses to
-    decide WHEN to call this function) — cosmetic only, since the real
+    min`, the same arithmetic the stop task uses to decide WHEN to call
+    this function) — cosmetic only, since the real
     stop trigger was already DST-aware; this fixes only the displayed
     claim about it.
     """
@@ -481,87 +488,6 @@ async def _pcf_eod_already_fired_today(today: date) -> bool:
         return False
 
 
-async def _sg_recover_nonmcx_close(now_t: dtime, today: date) -> None:
-    """b. NonMcxClose: non-MCX unsub at ≥ NON-MCX close_time + 1 min."""
-    global _unsub_nonmcx_done_global
-    from backend.api.helpers.exchange_clock import _effective_gate_rows
-    rows = _effective_gate_rows("NON-MCX")
-    close_t = session_close(rows, "NSE", today)
-    if close_t is None:
-        return
-    thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
-    if now_t < thresh:
-        return
-    logger.info("SessionGuard: running NonMcxClose (non-MCX unsub)")
-    await _snapshot_unsub_nonmcx()
-    _unsub_nonmcx_done_global = today
-
-
-def _sg_recover_mcx_close(now_t: dtime, today: date) -> None:
-    """d. McxClose: full ticker stop at ≥ MCX close_time + 1 min."""
-    global _ticker_stop_done_global
-    from backend.api.helpers.exchange_clock import _effective_gate_rows
-    rows = _effective_gate_rows("MCX")
-    close_t = session_close(rows, "MCX", today)
-    if close_t is None:
-        return
-    stop_t = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
-    # 00:30 IST crosses midnight — for times in [00:00, 02:00) treat as post-midnight.
-    is_post_midnight = now_t < _mt.POST_MIDNIGHT_GUARD
-    stop_date = today - timedelta(days=1) if is_post_midnight else today
-    if not (is_post_midnight or now_t >= stop_t):
-        return
-    if _ticker_stop_done_global == stop_date:
-        return
-    logger.info("SessionGuard: running McxClose (ticker stop)")
-    _snapshot_stop_ticker()
-    _ticker_stop_done_global = stop_date
-
-
-async def _session_guard() -> None:
-    """Run at server startup to recover timed events missed during downtime.
-
-    Works without DB persistence — all event functions are idempotent via
-    the broker REST API (Kite returns correct settled prices regardless of
-    how many times called). Recovers these events in time order:
-
-      b. NonMcxClose    (≥ NON-MCX close_time) — gate flip + non-MCX unsub
-      c. McxClose       (≥ MCX close_time) — gate flip + ticker stop
-
-    After recovery, checks if today is a market day. If not, returns early.
-    If it is, future timed events are left to the _task_daily_snapshot main
-    loop (already handles scheduling via exchange_clock + dedup sentinels).
-
-    Module-scope sentinels (_unsub_nonmcx_done_global, _ticker_stop_done_global)
-    are seeded here so the main loop does not double-fire events already
-    handled during startup.
-    """
-    from backend.api.helpers.exchange_clock import _is_market_day_today
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-
-    now = timestamp_indian()
-    now_t = now.time()
-    today = now.date()
-    # ── b. NonMcxClose ─────────────────────────────────────────────────────────
-    try:
-        await _sg_recover_nonmcx_close(now_t, today)
-    except Exception as _exc:
-        logger.warning("SessionGuard: NonMcxClose failed — %s", _exc)
-
-    # ── c. McxClose ────────────────────────────────────────────────────────────
-    try:
-        _sg_recover_mcx_close(now_t, today)
-    except Exception as _exc:
-        logger.warning("SessionGuard: McxClose failed — %s", _exc)
-
-    # ── market-day check ───────────────────────────────────────────────────────
-    if not _is_market_day_today():
-        logger.info("SessionGuard: not a trading day today — no future events scheduled")
-        return
-
-    logger.info("SessionGuard: trading day confirmed — future timed events handled by main loop")
-
-
 def _mcx_eod_close_boundary_ist(sess_date: date) -> "datetime | None":
     """Resolve the absolute IST instant of MCX's real close for the
     trading SESSION dated *sess_date* (never bare today-anchored, unlike
@@ -692,36 +618,12 @@ async def _preload_snapshot_sentinels() -> None:
         logger.warning("[STARTUP] sentinel restore failed (non-fatal): %s", exc)
 
 
-async def _ds_tick_nonmcx_unsub(now: datetime, today: date) -> None:
-    """Unsubscribe non-MCX tokens once per day at NON-MCX close + 1 min.
-
-    Scheduled 1 minute after NON-MCX close_time (default 15:30 → 15:31).
-    Derived from exchange_schedule so date-specific overrides shift the
-    time automatically. Seeded by _session_guard at startup so a restart
-    after the window does not re-fire.
-    """
-    global _unsub_nonmcx_done_global
-    rows = exchange_clock._effective_gate_rows("NON-MCX")
-    close_t = session_close(rows, "NSE", today)
-    if close_t is None or _unsub_nonmcx_done_global == today:
-        return
-    thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
-    if now.time() < thresh:
-        return
-    logger.info(
-        "Background: %s IST — unsubscribing non-MCX tokens",
-        thresh.strftime("%H:%M"),
-    )
-    await _snapshot_unsub_nonmcx()
-    _unsub_nonmcx_done_global = today
-
-
 def _ticker_window_end(today: date) -> dtime:
     """Resolve the upper bound of the ticker's daily connectivity window
     for `today` — the moment MCX's real non-agri close makes a further
     connect/restart pointless for the day.
 
-    Prefers the SAME DB-backed source `_ds_tick_mcx_stop()` already uses
+    Prefers the SAME DB-backed source the `mcx_ticker_stop` task uses
     to decide when to actually tear the WebSocket down
     (`exchange_clock._effective_gate_rows("MCX")[0].close_time`), so the
     restart tick / idle badge and the real stop trigger can never
@@ -756,33 +658,6 @@ def _ticker_window_end(today: date) -> dtime:
         # to the pure DST rule rather than raising.
         from backend.shared.helpers.date_time_utils import mcx_dst_rule_close_time
         return mcx_dst_rule_close_time(today)
-
-
-def _ds_tick_mcx_stop(now: datetime, today: date) -> None:
-    """Stop KiteTicker once per day at MCX close + 1 min.
-
-    Scheduled 1 minute after MCX close_time (default 23:30 → 23:31).
-    MCX settles around 23:30; stopping 1 min later captures final ticks
-    before WebSocket teardown. Post-midnight guard [00:00, 02:00) handles
-    the date-rollover case where now_t < MCX close_t but the event is past.
-    """
-    global _ticker_stop_done_global
-    is_post_midnight = now.time() < _mt.POST_MIDNIGHT_GUARD
-    stop_date = today - timedelta(days=1) if is_post_midnight else today
-    # GAP-52: post-midnight belongs to the previous day's session
-    rows = (exchange_clock._effective_gate_rows_for_date("MCX", stop_date) if is_post_midnight else exchange_clock._effective_gate_rows("MCX"))
-    close_t = session_close(rows, "MCX", stop_date)
-    if close_t is None:
-        return
-    thresh = (datetime.combine(today, close_t) + timedelta(minutes=1)).time()
-    if _ticker_stop_done_global == stop_date or not (is_post_midnight or now.time() >= thresh):
-        return
-    logger.info(
-        "Background: %s IST — stopping KiteTicker (post-MCX-settlement)",
-        thresh.strftime("%H:%M"),
-    )
-    _snapshot_stop_ticker()
-    _ticker_stop_done_global = stop_date
 
 
 # ---------------------------------------------------------------------------
@@ -834,7 +709,7 @@ async def _ds_tick_expiry_devolve_backfill(now: datetime, today: date, done_ref:
     for the real work; this is scheduling only.
 
     Threshold math is deliberately NOT a bare `.time()` compare like
-    `_ds_tick_mcx_stop`'s own +1-minute offset immediately above — MCX
+    the ticker stop's +1-minute offset — MCX
     closes between 23:00 and 23:59 IST, so close_time + 30 minutes
     RELIABLY crosses the IST midnight boundary (unlike a +1-minute
     offset, which never does). Comparing bare times across that
@@ -873,7 +748,7 @@ async def _ds_tick_expiry_devolve_backfill(now: datetime, today: date, done_ref:
     """
     # [00:00, 02:00) IST: `now` has already rolled past midnight, so the
     # close we're checking belongs to YESTERDAY's session (same
-    # post-midnight catch-up window `_ds_tick_mcx_stop` uses, just
+    # post-midnight catch-up window the ticker stop uses, just
     # applied before building the threshold rather than after). Resolved
     # FIRST, before the gate-rows lookup below, so that lookup always
     # resolves the SESSION's own governing rows rather than "today"'s.
@@ -1015,7 +890,7 @@ def get_ticker_calendar_status(now: "datetime | None" = None) -> dict:
     1. **Clock-window (2026-10-25 fix; DST-aware upper bound, 2026-11
        fix).** Outside [08:00, window_end) IST, the ticker is never
        expected to be connected — before today's connect window has
-       started, OR after `_ds_tick_mcx_stop` has torn it down for the
+       started, OR after `mcx_ticker_stop` has torn it down for the
        night — REGARDLESS of whether today is a trading day.
        `window_end` is resolved via `_ticker_window_end(today)` — 23:30
        for most of the year, 23:55 during the US-winter non-agri window
@@ -1460,13 +1335,6 @@ async def _task_daily_snapshot() -> None:
 
     # The 08:00 session reset is the market cycle's `0800-all-open` stage (#133)
 
-    # ── ticker lifecycle dedup sentinels ──────────────────────────────
-    # _unsub_nonmcx_done_global, _ticker_stop_done_global, and (2026-10-24)
-    # _ticker_restart_done_global are module-scope so _session_guard
-    # can seed them at startup and the loop
-    # respects any already-executed recovery/connect steps.
-    # Mutable [None] boxes allow helpers to update the sentinel in-place.
-    global _unsub_nonmcx_done_global, _ticker_stop_done_global
     _expiry_devolve_backfill_done: list = [None]   # mutable box: Optional[date] — 2026-11-28
 
     _POLL_INTERVAL_S = 30
@@ -1488,6 +1356,4 @@ async def _task_daily_snapshot() -> None:
         # idempotent for same-label same-day calls).
         await _snapshot_probe_nse_mcx()
 
-        await _ds_tick_nonmcx_unsub(now, today)
-        _ds_tick_mcx_stop(now, today)
         await _ds_tick_expiry_devolve_backfill(now, today, _expiry_devolve_backfill_done)

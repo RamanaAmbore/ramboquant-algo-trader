@@ -76,7 +76,8 @@ def test_the_content_maintenance_and_reset_stage_tasks_declare_a_limit():
     session = {"ticker_connect", "sparkline_warm_nonmcx", "sparkline_warm_mcx",
                "sparkline_warm_night"}
     capture = {k for k in tasks if k.startswith("price_")} | {"calendar_refresh"}   # #160
-    assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT) | maint | reset | session | capture
+    close = {"nonmcx_unsub", "mcx_ticker_stop", "broker_daily", "visitor_log"}         # #139
+    assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT) | maint | reset | session | capture | close
     assert {tasks[k].limit_s for k in CONTENT} == {900}
 
 

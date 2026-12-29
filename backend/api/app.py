@@ -374,8 +374,8 @@ async def _start_kite_ticker() -> None:
         unconditional-every-startup connect `backend/api/background.py`'s
         "Calendar-gated ticker connect" design targets: this function
         runs on EVERY process start/deploy, any time of day, before
-        `_session_guard()`'s own cold-start catch-up even gets a chance
-        to run — gating only the main loop's daily tick (as the original
+        the market cycle's first pass even gets a chance
+        to run — gating only the daily `ticker_connect` task (as the original
         plan draft did) would leave this call site unconditional and
         defeat "never connect on a confirmed-closed day". Fail-safe: any
         DB/config uncertainty during the check still connects — see

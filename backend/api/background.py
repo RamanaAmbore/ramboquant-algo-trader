@@ -141,11 +141,9 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
     trigger_close_snapshot, trigger_settlement_capture, _snapshot_probe_nse_mcx,
     _snapshot_fire, _snapshot_unsub_nonmcx, _snapshot_stop_ticker, _snapshot_restart_ticker,
     _build_settlement_map, _pcf_transition, _pcf_marker_date, _pcf_mark_done, _pcf_eod_already_fired_today,
-    _sg_recover_nonmcx_close,
-    _sg_recover_mcx_close,
-    _session_guard, _mcx_eod_close_boundary_ist, _preload_snapshot_sentinels,
-    _ds_tick_nonmcx_unsub,
-    _ticker_window_end, _ds_tick_mcx_stop, _edb_marker_date, _edb_mark_done,
+    _mcx_eod_close_boundary_ist, _preload_snapshot_sentinels,
+    _ticker_window_end, _edb_marker_date, _edb_mark_done,
+    _mark_unsubscribed, _mark_ticker_stopped,
     _ds_tick_expiry_devolve_backfill, _CAL_OPEN, _CAL_CLOSED, _CAL_UNKNOWN,
     _TICKER_RECHECK_INTERVAL_S, _ticker_calendar_mark, ticker_connected_today,
     get_ticker_calendar_status, _ticker_calendar_verdict, _calendar_segments, _TICKER_CALENDAR_CLOSED_REASON,
@@ -161,7 +159,7 @@ from backend.api.background_tasks.data_refresh import (  # noqa: F401
 )
 from backend.api.background_tasks.ops_tasks import (  # noqa: F401
     _sim_cleanup_once, _mcp_audit_cleanup_once, _visitor_report_send_telegram_today,
-    _task_visitor_log_daily, _task_broker_issue_daily, _DEPLOY_SYNC_STATE,
+    _visitor_log_once, _broker_issue_daily_once, _DEPLOY_SYNC_STATE,
     _DEPLOY_SYNC_GRACE_SECONDS, _deploy_sync_repo_root, _deploy_sync_local_branch,
     _deploy_sync_git_heads, _deploy_sync_decision, _task_deploy_sync_check,
 )
@@ -247,17 +245,12 @@ async def on_startup(app) -> None:
     from backend.api.routes.algo import start_persist_flush
     logger.info("Background: calling start_persist_flush")
     start_persist_flush()
-    # Restore _snapshot_fired_today from DB so SessionGuard doesn't re-fire
+    # Restore _snapshot_fired_today from DB so the snapshot probe doesn't re-fire
     # EOD snapshots that already exist from a prior process run.
     try:
         await _preload_snapshot_sentinels()
     except Exception as _pre_exc:
         logger.warning("Background: sentinel preload failed (non-fatal) — %s", _pre_exc)
-    logger.info("Background: running session guard (startup recovery)")
-    try:
-        await _session_guard()
-    except Exception as _sg_exc:
-        logger.warning("Background: session guard failed (non-fatal) — %s", _sg_exc)
     # Sprint 6 (D1/OD-6) — one-shot prod live-only cutover migration.
     # MUST run before a single `asyncio.create_task()` below so nothing
     # can race it into re-registering a stray non-live row this
@@ -283,7 +276,6 @@ async def on_startup(app) -> None:
         asyncio.create_task(_task_instruments(),                                name="bg-instruments"),
         asyncio.create_task(_task_chain_instruments(),                          name="bg-chain-instruments"),
         asyncio.create_task(_supervised(_task_daily_snapshot,                  name="bg-daily-snapshot"),  name="bg-daily-snapshot"),
-        asyncio.create_task(_supervised(_task_visitor_log_daily,               name="bg-visitor-log"),     name="bg-visitor-log"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
         spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
@@ -309,7 +301,6 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(_task_market_lifecycle,                name="bg-market-lifecycle"), name="bg-market-lifecycle"),
         asyncio.create_task(_supervised(_task_closed_hours_refresh,            name="bg-closed-hours-refresh"), name="bg-closed-hours-refresh"),
         asyncio.create_task(_supervised(_task_warm_backfill,                   name="bg-warm-backfill"),   name="bg-warm-backfill"),
-        asyncio.create_task(_supervised(_task_broker_issue_daily,               name="bg-broker-daily"),         name="bg-broker-daily"),
         asyncio.create_task(_supervised(_task_deploy_sync_check,                name="bg-deploy-sync-check"), name="bg-deploy-sync-check"),
     ]
     # Mode 2 (real-data paper) runs on BOTH main and dev branches.
@@ -345,7 +336,7 @@ async def on_startup(app) -> None:
                             name="bg-paper-chase")
     )
     logger.info("Background: all tasks started (market, performance, post-market-cron, "
-                "instruments, daily-snapshot, visitor-log, "
+                "instruments, daily-snapshot, "
                 "ticker-watchdog, paper-chase)")
 
 

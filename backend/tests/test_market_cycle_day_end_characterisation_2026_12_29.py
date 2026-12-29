@@ -4,22 +4,24 @@ and the visitor report run. Written and first run against the legacy schedulers
 (`ticker_server`, `broker_run`, `visitor_run`) changed when the market cycle took over."""
 from __future__ import annotations
 
-import asyncio
+import copy
 from contextlib import ExitStack
-from datetime import date, datetime, timedelta, timezone
+from datetime import date, datetime, timedelta
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_types import CLOSED, OPEN
 from backend.api.background_tasks import ops_tasks, session_cycle as sc, visitor_weekly
 from backend.api.helpers import exchange_clock as ec
 from backend.scripts import visitor_report
 from backend.shared.helpers import date_time_utils as dtu
-from backend.shared.helpers import settings, settings_live
+from backend.shared.helpers import settings
+from backend.tests.market_cycle_helpers import Clock, MemoryStore, make_engine, tick
 
 pytestmark = pytest.mark.asyncio
 
@@ -28,20 +30,15 @@ IST = ZoneInfo("Asia/Kolkata")
 SAT, SUN, MON, TUE = (date(2026, 9, 26), date(2026, 9, 27), date(2026, 9, 28), date(2026, 9, 29))
 # winter: MCX closes 23:55
 WSUN, WMON, WTUE = date(2026, 12, 27), date(2026, 12, 28), date(2026, 12, 29)
-_REAL_SLEEP = asyncio.sleep
 
 
 def at(day, h, m=0):
     return datetime(day.year, day.month, day.day, h, m, tzinfo=IST)
 
 
-class _Stop(BaseException):
-    pass
-
-
 class World:
     def __init__(self):
-        self.now, self.end = at(MON, 12), None
+        self.now = at(MON, 12)
         self.nse_holidays: set = set()
         self.mcx_holidays: set = set()
         self.unsubs: list = []
@@ -50,6 +47,7 @@ class World:
         self.reports: list = []         # (when, report day)
         self.sends: list = []           # report days sent to Telegram
         self.report_time = "auto"
+        self.store = MemoryStore()
 
     def open(self, exchange, d):
         holidays = self.mcx_holidays if exchange == "MCX" else self.nse_holidays
@@ -64,20 +62,6 @@ class World:
 
     async def market_day(self, d, exchange):
         return OPEN if self.open(exchange, d) else CLOSED
-
-    async def sleep(self, s, *_a, **_k):
-        if self.end is not None and self.now + timedelta(seconds=s) > self.end:
-            raise _Stop()
-        self.now += timedelta(seconds=s)
-        await _REAL_SLEEP(0)
-
-    async def run_loop(self, start, end, body):
-        self.now, self.end = start, end
-        with patch("asyncio.sleep", self.sleep):
-            try:
-                await body()
-            except _Stop:
-                pass
 
 
 class _Ticker:
@@ -123,21 +107,12 @@ def world():
             return max((d.isoformat() for d in w.sends), default="")
         return real_get(key, default)
 
-    class Now(datetime):
-        @classmethod
-        def now(cls, tz=None):
-            return w.now.astimezone(tz or timezone.utc)
-
     async def arun_daily(day=None, **_):
         w.reports.append((w.now, day or w.now.date()))
         return "report.md"
 
     async def mark_sent(day):
         w.sends.append(day)
-
-    async def wait_or_change(s, *_):
-        await w.sleep(s)
-        return False
 
     ticker = _Ticker(w)
     with ExitStack() as stack:
@@ -147,17 +122,13 @@ def world():
                   patch.object(dtu, "timestamp_indian", lambda: w.now),
                   patch.object(ec, "_effective_gate_rows", lambda g: w.rows(g, w.now.date())),
                   patch.object(ec, "_effective_gate_rows_for_date", w.rows),
-                  patch.object(ec, "_is_market_day_today", lambda: True),
                   patch.object(cal, "market_day", w.market_day),
                   patch.object(cal, "refresh_schedule", AsyncMock()),
                   patch.object(ops_tasks, "async_session", lambda: _Session(w)),
-                  patch.object(ops_tasks, "datetime", Now),
-                  patch.object(ops_tasks, "timestamp_indian", lambda: w.now),
                   patch.object(visitor_report, "arun_daily", arun_daily),
                   patch.object(visitor_report, "_summary_text", lambda _p: "text"),
                   patch.object(visitor_weekly, "mark_sent", mark_sent),
                   patch.object(settings, "get_string", get_string),
-                  patch.object(settings_live, "wait_or_change", wait_or_change),
                   patch("backend.shared.helpers.utils.is_enabled", lambda _cap: True)):
             stack.enter_context(p)
         yield w
@@ -166,25 +137,40 @@ def world():
 
 
 # -- adapters (the only part that changed at the cut-over) -----------------------
+def engine_of(world, *keys):
+    cycle = copy.copy(mc.engine().cycle)
+    cycle.tasks = {k: cycle.tasks[k] for k in keys}
+    return make_engine(cycle, clock=Clock(), store=world.store)
+
+
+async def drive(world, keys, start, end):
+    """One server process from `start` to `end`, one pass a minute."""
+    engine, now = engine_of(world, *keys), start
+    while now <= end:
+        world.now = now
+        await tick(engine, now, boot=now == start, passes=2)
+        now += timedelta(minutes=1)
+
+
+def _after_start_up(runs, start):
+    """What a start runs itself (the catch-up) is covered elsewhere."""
+    return [r for r in runs if r[0] > start + timedelta(minutes=2)]
+
+
 async def ticker_server(world, start, end):
     """One server process from `start` to `end`: the unsubscribe and the stop."""
     sc._unsub_nonmcx_done_global = sc._ticker_stop_done_global = None
-    world.now = start
-    await sc._session_guard()
-    while world.now < end:
-        world.now += timedelta(minutes=1)
-        await sc._ds_tick_nonmcx_unsub(world.now, world.now.date())
-        sc._ds_tick_mcx_stop(world.now, world.now.date())
+    await drive(world, ("nonmcx_unsub", "mcx_ticker_stop"), start, end)
 
 
 async def broker_run(world, start, end):
-    await world.run_loop(start, end, ops_tasks._task_broker_issue_daily)
-    world.broker = [b for b in world.broker if b[0] > start + timedelta(minutes=2)]
+    await drive(world, ("broker_daily",), start, end)
+    world.broker = _after_start_up(world.broker, start)
 
 
 async def visitor_run(world, start, end):
-    await world.run_loop(start, end, ops_tasks._task_visitor_log_daily)
-    world.reports = [r for r in world.reports if r[0] > start + timedelta(minutes=2)]
+    await drive(world, ("visitor_log",), start, end)
+    world.reports = _after_start_up(world.reports, start)
 
 
 # -- ticker ------------------------------------------------------------------------
@@ -291,3 +277,55 @@ async def test_a_disabled_visitor_report_does_nothing(world):
     with patch("backend.shared.helpers.utils.is_enabled", lambda _cap: False):
         await visitor_run(world, at(SUN, 12), at(SUN, 23, 59))
     assert world.reports == [] and world.sends == []
+
+
+# -- the cycle's own rules (added with the cut-over) --------------------------------
+def test_the_declaration():
+    cycle = mc.engine().cycle
+    keys = ("nonmcx_unsub", "mcx_ticker_stop", "broker_daily", "visitor_log")
+    tasks = {k: cycle.tasks[k] for k in keys}
+    assert all(t.slotless and t.limit_s and not t.prod_only for t in tasks.values())
+    assert [k for k, t in tasks.items() if t.per_process] == ["nonmcx_unsub", "mcx_ticker_stop"]
+    assert [t.days for t in tasks.values()] == ["nse_open", "mcx_open", "every_day", "every_day"]
+    assert tasks["visitor_log"].uses == ("visitors.report_time_ist",)
+    cycle.finalize()
+
+
+async def test_a_full_mcx_holiday_stops_nothing(world):
+    world.mcx_holidays = world.nse_holidays = {MON}
+    await ticker_server(world, at(MON, 12), at(TUE, 1))
+    assert world.unsubs == [] and world.stops == []
+
+
+async def test_a_missed_report_is_made_up_inside_the_window_and_sent_once(world):
+    """A server down at 23:35 Sunday, back before 08:00: the Sunday report goes out, and a
+    further restart does not repeat it."""
+    await drive(world, ("visitor_log",), at(MON, 6), at(MON, 6, 5))
+    await drive(world, ("visitor_log",), at(MON, 7), at(MON, 7, 5))
+    assert world.reports == [(at(MON, 6), SUN)] and world.sends == [SUN]
+
+
+async def test_after_the_window_a_missed_report_stays_missed(world):
+    await drive(world, ("visitor_log", "broker_daily"), at(MON, 9), at(MON, 9, 5))
+    assert world.reports == [] and world.broker == []
+
+
+async def test_a_failing_report_raises_and_raises_no_engine_alert(world):
+    raised = []
+    with patch.object(visitor_report, "arun_daily", AsyncMock(side_effect=OSError("disk"))), \
+         patch.object(mc.mlog, "alert", lambda r, **k: raised.append(r.task)):
+        await drive(world, ("visitor_log",), at(SUN, 23, 30), at(SUN, 23, 45))
+    row = world.store.rows[(SUN, "visitor_log")]
+    assert row.status == "failed" and "disk" in row.last_error
+    assert raised == [] and world.sends == []
+
+
+@pytest.mark.parametrize("day,close", [(MON, (16, 0)), (MON, (9, 45))])
+async def test_a_date_override_moves_the_unsubscribe(world, day, close):
+    dated = SimpleNamespace(gate="NON-MCX", date=day, open_time=at(day, 9).time(),
+                            close_time=at(day, *close).time())
+    real = world.rows
+    with patch.object(ec, "_effective_gate_rows_for_date",
+                      lambda g, d: [dated] if (g, d) == ("NON-MCX", day) else real(g, d)):
+        await ticker_server(world, at(day, 9, 30), at(day, 17))
+    assert world.unsubs == [at(day, *close) + timedelta(minutes=1)]

@@ -3,7 +3,7 @@
 Coverage:
   • T-A1: recover_live_chases restores exchange/product from DB row
   • T-A2: _chase_poll_status handles EXPIRED status as terminal (like CANCELLED)
-  • T-A5: _task_broker_issue_daily uses async_session (not get_session)
+  • T-A5: _broker_issue_daily_once uses async_session (not get_session)
   • T-A6: recover_live_chases called with delay in on_startup
 """
 
@@ -64,36 +64,36 @@ class TestChasePolLStatusHandlesExpired:
         # EXPIRED is a real Kite status that should be terminal
 
 
-class TestTaskBrokerIssueDailyUsesAsyncSession:
-    """T-A5: _task_broker_issue_daily uses async_session not get_session."""
+class TestBrokerIssueDailyUsesAsyncSession:
+    """T-A5: _broker_issue_daily_once uses async_session not get_session."""
 
-    def test_task_broker_issue_daily_imports_async_session(self):
-        """Verify _task_broker_issue_daily imports async_session from database."""
+    def test_broker_issue_daily_once_imports_async_session(self):
+        """Verify _broker_issue_daily_once imports async_session from database."""
         import inspect
-        from backend.api.background import _task_broker_issue_daily
+        from backend.api.background import _broker_issue_daily_once
 
-        source = inspect.getsource(_task_broker_issue_daily)
+        source = inspect.getsource(_broker_issue_daily_once)
 
         # Should import async_session
-        assert "async_session" in source, "_task_broker_issue_daily must use async_session"
+        assert "async_session" in source, "_broker_issue_daily_once must use async_session"
 
-    def test_task_broker_issue_daily_no_get_session(self):
-        """Verify _task_broker_issue_daily does NOT use the old get_session."""
+    def test_broker_issue_daily_once_no_get_session(self):
+        """Verify _broker_issue_daily_once does NOT use the old get_session."""
         import inspect
-        from backend.api.background import _task_broker_issue_daily
+        from backend.api.background import _broker_issue_daily_once
 
-        source = inspect.getsource(_task_broker_issue_daily)
+        source = inspect.getsource(_broker_issue_daily_once)
 
         # Should NOT use get_session (the bug)
         # Note: this might be too strict if get_session appears in comments,
         # but it's a basic sanity check
         assert "get_session()" not in source, (
-            "_task_broker_issue_daily must not use get_session() "
+            "_broker_issue_daily_once must not use get_session() "
             "(which returns an async generator that doesn't support __aenter__)"
         )
 
     @pytest.mark.asyncio
-    async def test_task_broker_issue_daily_async_session_context(self):
+    async def test_broker_issue_daily_once_async_session_context(self):
         """Verify that async_session() returns a proper async context manager."""
         from backend.api.database import async_session
 

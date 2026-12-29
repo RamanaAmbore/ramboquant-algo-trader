@@ -132,7 +132,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15.
 | Origin line on every alert | `backend/shared/helpers/alert_utils.py:format_notification_header` |
 | Trailing action-agent/alert-agent tag (hashtag/pill) on every alert | `backend/api/algo/event_agents.py:_send_channel` (`_agent_tag_line`, `_agent_pill_html`, `_alert_agent_source_slug`, `_tag_token`) |
 | Order display "Agent: manual"/"Agent: name" chip | `backend/api/routes/orders.py:_chase_row_to_info` (`agent_origin`, `_fetch_agent_name_map`) + `frontend/src/lib/order/OrderCard.svelte` |
-| Visitor-report weekly Telegram cadence | `backend/api/background.py:_visitor_report_send_telegram_today` (called from `_task_visitor_log_daily`) |
+| Visitor-report weekly Telegram cadence | `backend/api/background.py:_visitor_report_send_telegram_today` (called from `_visitor_log_once`, the market cycle's `visitor_log` task) |
 | Action scope by trader role/user (cancel_all_orders, chase_close_positions) | `backend/api/algo/actions_live.py:_al_resolve_scope_accounts` / `_al_accounts_for_trader_role` / `_al_accounts_for_trader_user` |
 | Agent DSL grammar (compile / decompile) | `frontend/src/lib/command/grammars/agents.js` + `consoleDispatch.js` (`updateConsoleAgent` sticky-false) |
 | Saved-agent preamble execution (every-cycle / once / cooldown) | `backend/api/algo/agent_engine.py:_cycle_run_preamble` |

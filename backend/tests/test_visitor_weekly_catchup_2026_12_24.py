@@ -1,64 +1,45 @@
-"""GAP-51 (#25): the weekly visitor Telegram survives a restart at send time."""
+"""GAP-51 (#25): the weekly visitor Telegram goes out once, across retries and restarts."""
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date
 from unittest.mock import patch
-from zoneinfo import ZoneInfo
 
 import pytest
 
-from backend.api.background_tasks import visitor_weekly as vw
+from backend.api.background_tasks import ops_tasks, visitor_weekly as vw
 
-IST = ZoneInfo("Asia/Kolkata")
 SUN = date(2026, 12, 20)   # a Sunday
 
 
-def test_due_sunday_summer_clock():
-    d, send = vw.due_sunday(datetime(2026, 12, 21, 0, 30, tzinfo=IST), 23, 35)
-    assert d == SUN and send == datetime(2026, 12, 20, 23, 35, tzinfo=IST)
+def _marker(value):
+    return patch("backend.shared.helpers.settings.get_string", return_value=value)
 
 
-def test_due_sunday_winter_clock_fires_after_midnight():
-    # before Monday 00:00 the Sunday send has not happened yet -> previous Sunday
-    d, _ = vw.due_sunday(datetime(2026, 12, 20, 23, 50, tzinfo=IST), 0, 0)
-    assert d == date(2026, 12, 13)
-    d, send = vw.due_sunday(datetime(2026, 12, 21, 0, 10, tzinfo=IST), 0, 0)
-    assert d == SUN and send == datetime(2026, 12, 21, 0, 0, tzinfo=IST)
+@pytest.mark.parametrize("marker,sent", [("", False), ("2026-12-13", False),
+                                         ("2026-12-20", True), ("2026-12-27", True)])
+def test_already_sent_reads_the_marker(marker, sent):
+    with _marker(marker):
+        assert vw.already_sent(SUN) is sent
 
 
-@pytest.mark.asyncio
-async def test_restart_after_missed_send_catches_up_once():
-    now = datetime(2026, 12, 21, 0, 10, tzinfo=IST)
-    with patch("backend.shared.helpers.settings.get_string", return_value=""):
-        assert await vw.weekly_catchup_day(now, 23, 35) == SUN
+def test_an_unreadable_marker_never_triggers_a_send():
+    with patch("backend.shared.helpers.settings.get_string", side_effect=RuntimeError("x")):
+        assert vw.already_sent(SUN) is True
 
 
 @pytest.mark.asyncio
-async def test_marker_says_sent_no_catchup():
-    now = datetime(2026, 12, 21, 0, 10, tzinfo=IST)
-    with patch("backend.shared.helpers.settings.get_string", return_value="2026-12-20"):
-        assert await vw.weekly_catchup_day(now, 23, 35) is None
-
-
-@pytest.mark.asyncio
-async def test_stale_miss_is_skipped():
-    now = datetime(2026, 12, 24, 12, 0, tzinfo=IST)   # 3+ days after the send
-    with patch("backend.shared.helpers.settings.get_string", return_value=""):
-        assert await vw.weekly_catchup_day(now, 23, 35) is None
-
-
-@pytest.mark.asyncio
-async def test_midweek_startup_sends_nothing():
-    now = datetime(2026, 12, 23, 10, 0, tzinfo=IST)
-    with patch("backend.shared.helpers.settings.get_string", return_value=""):
-        assert await vw.weekly_catchup_day(now, 23, 35) is None
-
-
-@pytest.mark.asyncio
-async def test_startup_due_day_never_raises():
-    def bad(*a):
-        raise ValueError("x")
-    assert await vw.startup_due_day(datetime(2026, 12, 21, 0, 10, tzinfo=IST), bad) is None
+@pytest.mark.parametrize("marker,sends", [("", 1), ("2026-12-20", 0)])
+async def test_a_retried_or_restarted_sunday_run_sends_once(marker, sends):
+    """The cycle runs the missed Sunday report after a restart; the marker stops a
+    second digest."""
+    from unittest.mock import AsyncMock
+    mark = AsyncMock()
+    with _marker(marker), patch.object(vw, "mark_sent", mark), \
+         patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+         patch("backend.scripts.visitor_report.arun_daily", AsyncMock(return_value="r.md")), \
+         patch("backend.scripts.visitor_report._summary_text", return_value="t"):
+        await ops_tasks._visitor_log_once(SUN)
+    assert mark.await_count == sends
 
 
 @pytest.mark.asyncio

@@ -171,7 +171,7 @@ async def create_broker_issue_daily_table(conn) -> None:  # type: ignore[no-unty
     """broker_issue_daily — nightly rollup of broker_connection_events per (broker, account, date).
 
     Aggregates auth_fail, fetch_fail, circuit_open, rotation_detected event counts
-    into a compact daily summary row. Populated by _task_broker_issue_daily in
+    into a compact daily summary row. Populated by the market cycle's broker_daily task in
     background.py at 23:45 IST, with a catch-up run for yesterday on startup.
 
     UPSERT semantics: re-running the aggregation for the same date is safe.

@@ -65,5 +65,5 @@ maint = CYCLE.stage("0200-all-maint", at=next_day(CYCLE.at(lambda: _mt.POST_MIDN
 
 TASK_MODULES = ("market_cycle_start", "market_cycle_open", "market_cycle_session",
                 "market_cycle_pnl",
-                "market_cycle_close",
+                "market_cycle_close", "market_cycle_day_end",
                 "market_cycle_maint")

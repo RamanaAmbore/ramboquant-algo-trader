@@ -16,17 +16,14 @@ class _Row:
 
 
 def test_mcx_stop_after_midnight_uses_previous_session_rows():
-    """Sat 00:30 has no gate rows today (weekday filter) but Friday's session does."""
+    """Sat 00:30 has no gate rows today (weekday filter) but Friday's session does: the
+    stop task's trigger reads the rows of its own session date."""
+    from backend.api.algo import market_cycle_day_end as mde
     rows_by_date = {FRI: [_Row()], SAT: []}
-    sc._ticker_stop_done_global = None
-    stopped = []
-    now = datetime(2026, 12, 26, 0, 30, tzinfo=ZoneInfo("Asia/Kolkata")).replace(tzinfo=None)
     with patch.object(ec, "_effective_gate_rows", lambda g: rows_by_date[SAT]), \
-         patch.object(ec, "_effective_gate_rows_for_date", lambda g, d: rows_by_date[d]), \
-         patch.object(sc, "_snapshot_stop_ticker", lambda: stopped.append(1)):
-        sc._ds_tick_mcx_stop(now, SAT)
-    assert stopped == [1]
-    sc._ticker_stop_done_global = None
+         patch.object(ec, "_effective_gate_rows_for_date", lambda g, d: rows_by_date[d]):
+        at = mde._after_close("MCX", "MCX")(FRI)
+    assert (at.date(), at.time()) == (FRI, time(23, 31))
 
 
 def test_docstring_states_restart_requirement():

@@ -2857,7 +2857,7 @@ and reconnects at the next session open. Neither time is hardcoded. Both come fr
 `resolve_mcx_gate_bounds(today)` in `backend/brokers/service/calendar_gate.py`, which reads
 `exchange_schedule` for the current IST date through `_read_exchange_schedule_rows_async()` in
 `backend/brokers/broker_apis.py`. Date-override rows (for example a DST-shifted MCX close) move the
-window. `exchange_schedule` is the table because `background.py:_ds_tick_mcx_stop()` already reads
+window. `exchange_schedule` is the table because the API's `mcx_ticker_stop` task already reads
 it for "when does MCX close today", so conn_service and the API process agree on the boundary.
 `market_special_sessions` models whether a session exists, not its boundaries, so it is not used
 here.
@@ -3540,7 +3540,7 @@ Open=09:15, Close=15:30, Snapshot=15:31, Reset=08:00
 ### Table: `broker_issue_daily`
 
 Per-account daily roll-up of broker connection health issues. Written by
-`_task_broker_issue_daily` background cron (23:45 IST + once at startup).
+the market cycle task `broker_daily` (MCX close + 15 min, every day).
 
 | Column | Type | Notes |
 |---|---|---|
@@ -3555,17 +3555,17 @@ Per-account daily roll-up of broker connection health issues. Written by
 Unique constraint: `(broker_id, account, issue_date)`. UPSERT
 replaces when a re-run happens or the date rolls.
 
-### Background Task: `_task_broker_issue_daily`
+### Market cycle task: `broker_daily`
 
-**Registration**: `_supervised(coro_fn="_task_broker_issue_daily", name="bg-broker-daily")`
+**Registration**: `algo/market_cycle_day_end.py`, stage `2330-mcx-close`; body
+`ops_tasks._broker_issue_daily_once`
 
-- **Execution**: 23:45 IST daily + once at startup (catches yesterday if the
-  service was down)
+- **Execution**: MCX close + 15 min every day (23:45, or 00:10 in winter), for the session day
+  and the day before. A missed run is made up until 08:00; after that the next day's run covers it
 - **Logic**: Queries `broker_connection_events` for `issue_date`, groups by
   event_type, pivots into JSONB breakdown dict (`{auth_fail: N, fetch_fail: N, ...}`),
   UPSERTs into `broker_issue_daily` with the aggregate count
-- **Resilience**: Wrapped in `_supervised()` so a single failed aggregation
-  doesn't silence the task forever; crashes trigger a 60s retry
+- **Failure**: recorded on the run record (`market_cycle_runs`), no engine alert
 
 ---
 
