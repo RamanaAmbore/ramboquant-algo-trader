@@ -15,6 +15,7 @@ from backend.api.algo import expiry_escalation, expiry_terminal_legs as tl
 from backend.api.algo import expiry_terminal_check as tc
 from backend.api.algo.expiry_stale_hold import SUPERSEDED_MARK
 from backend.api.background_tasks import expiry_watch
+from backend.tests.expiry_report_helpers import morning, patch_hold_store
 
 IST = ZoneInfo("Asia/Kolkata")
 CLOSE = datetime(2026, 12, 29, 23, 55, tzinfo=IST).astimezone(timezone.utc)
@@ -40,7 +41,8 @@ def _fresh():
 
 
 @pytest.fixture
-def records():
+def records(monkeypatch):
+    patch_hold_store(monkeypatch)
     out = []
     with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as lg:
         lg.critical.side_effect = lambda msg, extra=None: out.append(extra)
@@ -50,8 +52,10 @@ def records():
 async def _run(now, rows, scan=None):
     async def _fetch(_now):
         return rows
-    return await tc.expiry_terminal_check_once(now, fetch_rows=_fetch, scan=scan,
+    sent = await tc.expiry_terminal_check_once(now, fetch_rows=_fetch, scan=scan,
                                                close_resolver=lambda e, d: CLOSE)
+    await morning()      # the post report is delivered next morning
+    return sent
 
 
 def test_characterise_the_old_status_list_left_a_rejected_leg_out():
