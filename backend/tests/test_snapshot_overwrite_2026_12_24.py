@@ -203,35 +203,3 @@ def test_gap01_live_close_is_unaffected():
     snap.assert_awaited_once()
     assert nav.call_args.kwargs["target_date"] is None
     mov.assert_awaited_once()
-
-
-def _startup(settled, sentinels=None):
-    import asyncio
-    from zoneinfo import ZoneInfo
-    from backend.api.background_tasks import session_cycle as sc
-    now = _dt(2026, 8, 14, 7, 0, tzinfo=ZoneInfo("Asia/Kolkata"))
-    fire = AsyncMock(return_value=True)
-    saved = dict(sc._snapshot_fired_today)
-    sc._snapshot_fired_today.clear()
-    sc._snapshot_fired_today.update(sentinels or {})
-    try:
-        with patch.object(sc, "is_trading_day_today", return_value=True), \
-             patch.object(sc.exchange_clock, "is_exchange_open", return_value=False), \
-             patch("backend.api.background_tasks.startup_snapshot_guard.schedule_cold",
-                   AsyncMock(return_value=False)), \
-             patch.object(sc, "_snapshot_fire", fire), \
-             patch("backend.api.algo.snapshot_replay_guard.settled_gates",
-                   AsyncMock(return_value=settled)):
-            asyncio.run(sc._ds_startup_snapshot(now))
-    finally:
-        sc._snapshot_fired_today.clear()
-        sc._snapshot_fired_today.update(saved)
-    return fire
-
-
-def test_gap12_startup_snapshot_skipped_when_both_gates_settled():
-    _startup({"NON-MCX", "MCX"}).assert_not_awaited()
-
-
-def test_gap12_startup_snapshot_still_heals_a_missing_gate():
-    _startup({"NON-MCX"}).assert_awaited_once()

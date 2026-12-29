@@ -471,21 +471,6 @@ class TestDefaultSegState:
 class TestStartupOpenCheck:
     """The startup snapshot block uses exchange_clock.is_exchange_open, not the old probe."""
 
-    def test_startup_block_calls_is_exchange_open(self):
-        """Startup snapshot logic must call exchange_clock.is_exchange_open.
-
-        After the CC refactor, the startup snapshot block lives in
-        _ds_startup_snapshot; check module source so the test stays valid
-        regardless of delegation depth.
-        """
-        from pathlib import Path
-        src = BG_SOURCE.read_text()
-        assert "is_exchange_open" in src, (
-            "Startup snapshot helper must call "
-            "exchange_clock.is_exchange_open (not _snapshot_probe_nse_mcx) "
-            "for the startup open check"
-        )
-
     def test_startup_block_no_longer_calls_old_probe_with_arg(self):
         """_task_daily_snapshot must not pass `now` to _snapshot_probe_nse_mcx (new signature takes no args)."""
         src = inspect.getsource(

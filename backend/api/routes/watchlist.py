@@ -30,6 +30,7 @@ from backend.api.auth_guard import jwt_guard, auth_or_demo_guard
 # _demo_watchlist_items (imported lazily there). The Markets watchlist
 # is no longer seeded for real users — see _ensure_default_watchlists.
 from backend.api.database import async_session
+from backend.api.routes.watchlist_stored import _last_nse_session_iso, _movers_with_stored_prices, _stored_quotes  # noqa: E501,F401
 from backend.api.models import User, Watchlist, WatchlistItem, MoversSnapshot
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -229,8 +230,8 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
     if not snap:
         return {}
 
-    # captured_at is timezone-aware (UTC). Convert to IST for date comparison.
-    snap_date = snap.captured_at.astimezone(ZoneInfo("Asia/Kolkata")).strftime("%Y-%m-%d")
+    snap_date = (getattr(snap, "date", None)
+                 or snap.captured_at.astimezone(ZoneInfo("Asia/Kolkata"))).strftime("%Y-%m-%d")
     if snap_date != ist_today:
         return {}
 
@@ -262,7 +263,7 @@ async def _nse_snapshot_as_live_dict(ist_today: str) -> dict[str, dict]:
 
 
 
-async def _force_movers_snapshot() -> int:
+async def _force_movers_snapshot(date_iso: Optional[str] = None) -> int:
     """Fetch a fresh movers quote batch and persist it to ``movers_snapshots``.
 
     Called by the ``nse:close`` market lifecycle handler so a guaranteed DB
@@ -282,7 +283,7 @@ async def _force_movers_snapshot() -> int:
         from backend.shared.helpers.date_time_utils import timestamp_indian
 
         ist_now = timestamp_indian()
-        ist_today = ist_now.date().isoformat()
+        ist_today = date_iso or ist_now.date().isoformat()     # the session, if given
 
         # Build NSE-only universe from instruments cache.
         try:
@@ -522,8 +523,7 @@ async def _fetch_quotes(items: list[WatchlistItem]) -> list[WatchlistQuote]:
         out.append(_build_watchlist_quote_row(
             it, broker_key, quote_sym, quote_data, eod_map,
         ))
-    return out
-
+    return await _stored_quotes(out, [key_map[it.id][0] for it in items])
 
 
 
@@ -1318,7 +1318,7 @@ async def _get_movers_rows(is_demo: bool) -> "MoversResponse":
     # live MCX quotes.  Pass None otherwise to keep the hot path unchanged.
     _nse_snap: "dict[str, dict] | None" = None
     if not nse_is_open and mcx_is_open:
-        _nse_snap = await _nse_snapshot_as_live_dict(ist_today)
+        _nse_snap = await _nse_snapshot_as_live_dict(await _last_nse_session_iso(ist_now) or ist_today)
 
     rows, live_snapshot = _movers_build_live_rows(
         key_to_meta, quote_data, nse_is_open, mcx_is_open, ist_today,
@@ -1576,7 +1576,7 @@ class WatchlistController(Controller):
         losers kinds) can reuse this EXACT computation without an HTTP
         request object. This method is now a thin wrapper.
         """
-        return await _get_movers_rows(getattr(request.state, "is_demo", False))
+        return await _movers_with_stored_prices(await _get_movers_rows(getattr(request.state, "is_demo", False)))
 
     # ── Items ─────────────────────────────────────────────────────────
 

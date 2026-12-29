@@ -72,8 +72,8 @@ def synthetic(world):
 def real(world):
     src = mc.engine().cycle
     c = in_cycle("r")
-    b = src.stages["0530-all-start"]
-    c.stage(b.key, at=b.at, until=b.until)
+    for b in src.stages.values():
+        c.stage(b.key, at=b.at, until=b.until)
 
     async def gate(ctx):
         return ctx.now.time() >= dtime(8, 0)

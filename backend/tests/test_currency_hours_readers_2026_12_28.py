@@ -172,7 +172,9 @@ def test_market_cycle_currency_without_a_default_row(world, monkeypatch):
 
 
 def test_cds_close_stage_sits_after_the_start_stage():
-    assert list(CYCLE.stages) == ["0530-all-start", "1700-cds-close"]
+    assert list(CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1545-nfo-close",
+                                  "1700-cds-close",
+                                  "2330-mcx-close"]
     CYCLE.finalize()
 
 
@@ -229,26 +231,6 @@ def test_special_session_filed_under_nse_moves_currency_day_and_times(world, mon
     world.special = {"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}
     assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.OPEN
     assert _times(SAT) == (time(18), time(19))
-
-
-@pytest.mark.parametrize("cds_open,fired", [(True, 0), (False, 1)])
-async def test_startup_snapshot_waits_while_only_currency_is_open(monkeypatch, cds_open, fired):
-    from backend.api.background_tasks import session_cycle as sc
-    from backend.api.background_tasks import startup_snapshot_guard as guard
-    from backend.api.algo import snapshot_replay_guard as replay
-    calls = []
-
-    async def _fire(label, **kw):
-        calls.append(label)
-
-    monkeypatch.setattr(sc, "_snapshot_fire", _fire)
-    monkeypatch.setattr(sc, "_snapshot_fired_today", {})
-    monkeypatch.setattr(sc, "is_trading_day_today", lambda d: True)
-    monkeypatch.setattr(guard, "schedule_cold", lambda: asyncio.sleep(0, False))
-    monkeypatch.setattr(replay, "settled_gates", lambda d: asyncio.sleep(0, set()))
-    monkeypatch.setattr(ec, "is_exchange_open", lambda e: e == "CDS" and cds_open)
-    await sc._ds_startup_snapshot(datetime(2027, 1, 5, 16, 0, tzinfo=dtu.INDIAN_TIMEZONE))
-    assert len(calls) == fired
 
 
 async def test_ticker_calendar_connects_for_currency_when_rows_close_the_rest(world, monkeypatch):

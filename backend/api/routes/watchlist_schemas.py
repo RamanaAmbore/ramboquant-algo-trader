@@ -83,6 +83,7 @@ class WatchlistQuote(msgspec.Struct):
     change_pct: float = 0.0          # (ltp - close) / close × 100
     volume: int = 0
     stale: bool = False              # true when broker returned no quote
+    price_estimated: bool = False    # #141: older stored price / pre-open indicative
 
 class WatchlistQuotes(msgspec.Struct):
     watchlist_id: int
@@ -111,6 +112,9 @@ class MoverRow(msgspec.Struct):
     # polled last_price (30 s cadence) instead of the sub-second SSE tick.
     # NSE rows leave this None — the bare tradingsymbol IS the quote key.
     quote_symbol: Optional[str] = None
+    price_estimated: bool = False
+    # #141: which side the name belonged to, kept while the change reads 0 before the open
+    direction: Optional[str] = None
 
 class MoversResponse(msgspec.Struct):
     movers: list[MoverRow]

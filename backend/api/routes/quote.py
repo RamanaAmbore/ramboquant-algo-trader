@@ -19,12 +19,14 @@ import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error
+from backend.api.routes.quote_stored import _TOKEN_EXCHANGE, _TOKEN_SOURCE, _open_ticks, _serves_closed, _tick_dropped, _with_stored_prices  # noqa: E501,F401
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
 from backend.api.auth_guard import auth_or_demo_guard
 from backend.api.helpers.snapshot_gate import _any_segment_open
 from backend.brokers.connections import Connections
+from backend.shared.helpers import derivatives_hours as _dh
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.ssot_fetch import ssot_fetch
 
@@ -275,7 +277,8 @@ def _is_exchange_segment_closed(exchange: str) -> bool:
         exch_upper = exchange.upper()
 
         segments = _cfg.get("market_segments", {}) or {}
-        for _seg_name, seg_cfg in segments.items():
+        own = _dh.config_block() if _dh.is_derivatives(exch_upper) else None   # F&O: 15:45 (#140)
+        for seg_cfg in [own] if own else segments.values():
             is_open = _qt_is_seg_open(seg_cfg, exch_upper, now, fetch_holidays)
             if is_open is True:
                 return False  # this segment IS open
@@ -690,11 +693,10 @@ class QuoteController(Controller):
         # keyed on the original operator symbol.
         key_map = await resolve_market_data_keys(keys)
 
-        # ── Closed-hours fast-path ─────────────────────────────────────────
         req_exchanges = _exchanges_from_keys(keys)
         await _qt_prewarm_special_sessions(req_exchanges)
-        if _all_exchanges_closed(req_exchanges):
-            return await _serve_closed_hours_batch(keys, key_map)
+        if await _serves_closed(_all_exchanges_closed(req_exchanges), req_exchanges):
+            return await _with_stored_prices(await _serve_closed_hours_batch(keys, key_map), key_map)
 
         # ── Live path (market open) ────────────────────────────────────────
         # 2026-10 audit fix: this used to hit Kite's REST quote() directly
@@ -752,10 +754,9 @@ class QuoteController(Controller):
         # streaming LTP for these symbols immediately.
         await _subscribe_batch_universe_to_ticker(seen_pairs)
 
-        return BatchQuoteResponse(
+        return await _with_stored_prices(BatchQuoteResponse(
             refreshed_at=datetime.now(timezone.utc).isoformat(timespec="seconds"),
-            items=items,
-        )
+            items=items), key_map)
 
 
 # ── Sparkline warm-state (for /api/admin/health) ─────────────────────────────
@@ -1336,11 +1337,9 @@ class SparklineController(Controller):
             queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
             ticker.bus.register(queue)
             try:
-                # Initial snapshot so the client has a starting LTP map
-                # without waiting for the first tick.
+                # Initial snapshot: a starting LTP map before the first tick.
                 yield {"event": "version", "data": json.dumps({"hash": _SERVER_HASH})}
-                snap = ticker.snapshot()
-                yield {"event": "snapshot", "data": json.dumps(snap)}
+                yield {"event": "snapshot", "data": json.dumps(await _open_ticks(ticker.snapshot()))}
 
                 while True:
                     # 30-second heartbeat timeout — keeps the connection
@@ -1349,7 +1348,8 @@ class SparklineController(Controller):
                     # hours so in practice heartbeats only fire off-hours.
                     try:
                         payload = await asyncio.wait_for(queue.get(), timeout=30.0)
-                        yield {"event": "tick", "data": json.dumps(payload)}
+                        if not await _tick_dropped(payload.get("tok")):
+                            yield {"event": "tick", "data": json.dumps(payload)}
                     except asyncio.TimeoutError:
                         yield {"event": "heartbeat", "data": "1"}
             finally:

@@ -38,7 +38,7 @@ async def _first_boot(hour, *, idle=False):
          patch.object(market_content, "_perform_news_refresh_once", news), \
          patch.object(market_content, "_dc_retention_purge_step", purge), \
          patch.object(market_content, "_dc_giveup", giveup):
-        for minute in (0, 1, 2):
+        for minute in (0, 1, 2, 3):   # the close-price tasks take slots too (#141)
             eng.clock.now = when(hour, minute)
             await eng.self_heal(eng.clock.now)
             await drain(eng)
@@ -171,5 +171,7 @@ async def test_the_table_is_built_complete_by_create_all():
 async def test_declared_stages_and_run_model():
     from backend.api.algo import market_cycle_stages as stages
     from backend.api.models_market_cycle import MarketCycleRun
-    assert list(stages.CYCLE.stages) == ["0530-all-start", "1700-cds-close"]
+    assert list(stages.CYCLE.stages) == ["0530-all-start", "1530-nse-close", "1545-nfo-close",
+                                  "1700-cds-close",
+                                         "2330-mcx-close"]
     assert [c.name for c in MarketCycleRun.__table__.primary_key] == ["cycle_code", "cycle_date", "task"]

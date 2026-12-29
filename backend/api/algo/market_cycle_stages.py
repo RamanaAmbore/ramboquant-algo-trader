@@ -4,7 +4,7 @@ country (ISO 3166-1 alpha-2); only IN exists.
 A stage name (`<usual time>-<market>-<event>`) is a fixed label: the run time comes from
 `at` and the calendar (an MCX close may run at 23:55), so never parse it; stages run in
 declaration order. Planned, declared by the sprint that gives them tasks: "0800-all-open",
-"1530-nse-close", "1700-cds-close" (declared, no tasks yet), "2330-mcx-close", "0200-all-maint". `cycle_date` is the IST date on which
+"0200-all-maint". `cycle_date` is the IST date on which
 "0530-all-start" triggers."""
 from datetime import date, datetime, timedelta
 
@@ -38,19 +38,21 @@ start = CYCLE.stage(
 )
 
 
-def _currency_close(d: date) -> datetime:
-    """The currency close of the date, overrides included; the configured close while
-    the schedule is not loaded, so this trigger always resolves."""
-    try:
-        return CYCLE.close_of("CDS")(d)
-    except LookupError:
-        return CYCLE.close_of("CDS", regular=True)(d)
+def _close_of(market: str):
+    """The close of the date, overrides included; the configured close while the schedule
+    is not loaded, so the trigger always resolves."""
+    def resolve(d: date) -> datetime:
+        try:
+            return CYCLE.close_of(market)(d)
+        except LookupError:
+            return CYCLE.close_of(market, regular=True)(d)
+    return resolve
 
 
-cds_close = CYCLE.stage(
-    "1700-cds-close",
-    at=_currency_close,
-    until=next_day(CYCLE.at(lambda: _mt.SESSION_RESET)),
-)
+_NEXT_RESET = next_day(CYCLE.at(lambda: _mt.SESSION_RESET))
+nse_close = CYCLE.stage("1530-nse-close", at=_close_of("NSE"), until=_NEXT_RESET)
+nfo_close = CYCLE.stage("1545-nfo-close", at=_close_of("NFO"), until=_NEXT_RESET)
+cds_close = CYCLE.stage("1700-cds-close", at=_close_of("CDS"), until=_NEXT_RESET)
+mcx_close = CYCLE.stage("2330-mcx-close", at=_close_of("MCX"), until=_NEXT_RESET)
 
-TASK_MODULES = ("market_cycle_start",)      # one tasks file per stage
+TASK_MODULES = ("market_cycle_start", "market_cycle_close")   # start tasks, close tasks

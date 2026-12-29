@@ -124,3 +124,25 @@ export function assertMoverRows(rows, maxRows = 5) {
     assertMoverRow(rows[i], i);
   }
 }
+
+/**
+ * Which panel a mover belongs to. Before the open every change reads 0 (#141), so the
+ * side sent by the backend wins over the sign of the change.
+ *
+ * @param {{ direction?: string | null }} item
+ * @param {number} pct
+ * @returns {'winners' | 'losers'}
+ */
+export function moverDirection(item, pct) {
+  if (item?.direction === 'winners' || item?.direction === 'losers') return item.direction;
+  return pct >= 0 ? 'winners' : 'losers';
+}
+
+/**
+ * The backend's estimate mark for a publisher's field set. Present only when true, so a
+ * quote poll never clears the flag another publisher set (#141).
+ *
+ * @param {{ price_estimated?: boolean }} row
+ * @returns {{ price_estimated?: true }}
+ */
+export const estimatedField = (row) => (row?.price_estimated === true ? { price_estimated: true } : {});

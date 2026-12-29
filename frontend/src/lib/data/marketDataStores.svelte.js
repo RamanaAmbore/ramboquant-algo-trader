@@ -51,7 +51,7 @@ import { subscribeSkipInitial } from './subscribeSkipInitial.js';
 // Hardening: dev-only runtime shape assertions on backend responses.
 // Vite dead-code-eliminates the assertion body in production so the
 // operator's browser pays zero cost.
-import { assertMoverRows } from './moverShape.js';
+import { assertMoverRows, moverDirection, estimatedField } from './moverShape.js';
 import { assertSparklineResponse } from './sparklineShape.js';
 
 // One-time migration: drop the legacy `md.watchQuotes` localStorage
@@ -218,6 +218,7 @@ function _publishWatchQuotes(byItemId) {
         bid:            q.bid,
         ask:            q.ask,
         exchange:       q.exchange,
+        ...estimatedField(q),
         // Propagate animation gate so symbolStore snapshots carry the
         // is_animating/price_source fields; mergeWatchlistRows reads
         // them via _propagateStaleAndSource(row, snap).
@@ -282,6 +283,7 @@ export function publishPulseQuotes(items, opts) {
         bid:            q.bid,
         ask:            q.ask,
         exchange:       q.exchange,
+        ...estimatedField(q),
       },
       // BH1 audit-CRITICAL pattern: poll ltp_ts=0 so SSE always wins
       // for LTP; poll snapshot_ts=now wins for non-LTP fields.
@@ -305,6 +307,7 @@ function _publishMoverRows(rows) {
       close:          r.previous_close,
       day_change_pct: r.change_pct,
       exchange:       r.exchange,
+      ...estimatedField(r),
     };
     const tsObj = { ltp_ts: 0, snapshot_ts: ts, closeSource: 'mover' };
     // MCX mover rows: tradingsymbol is the bare commodity root (CRUDEOIL)
@@ -780,7 +783,8 @@ export const moversStore = createDataStore({
         quote_symbol:    it.quote_symbol ? String(it.quote_symbol).toUpperCase() : undefined,
         _moverGroups:    effectiveGroups,
         _moverGroup:     effectiveGroups[0],   // legacy compat — first membership
-        _moverDirection: pct >= 0 ? 'winners' : 'losers',
+        _moverDirection: moverDirection(it, pct),
+        ...estimatedField(it),
         // Propagate animation gate from the backend response so
         // _propagateStaleAndSource can suppress animation during
         // closed hours (backend sets is_animating:false for snapshots).
