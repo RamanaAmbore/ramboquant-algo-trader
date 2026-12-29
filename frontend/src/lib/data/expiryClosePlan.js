@@ -107,6 +107,30 @@ function _join(idx, leg) {
   return hit && hit.length === 1 ? hit[0] : null;
 }
 
+/**
+ * True when every live row of the leg is at zero quantity: the position is
+ * closed, so the leg leaves the grid now, without waiting for the next plan.
+ * No matching row means unknown, never closed.
+ */
+function _isClosed(idx, leg) {
+  const hits = leg.leg_key ? idx.byKey.get(String(leg.leg_key))
+    : idx.legacy.get(`${leg.account}|${String(leg.symbol || '').toUpperCase()}`);
+  return !!hits?.length && hits.every(c => c.source === 'live' && c.qty != null && Number(c.qty) === 0);
+}
+
+/**
+ * Changes only when a live quantity changes (never on a price tick); the page
+ * reloads the plan on it.
+ * @param {any[]} candidates
+ */
+export function planBookSignature(candidates) {
+  return (candidates || [])
+    .filter(c => c?.source === 'live')
+    .map(c => `${c.leg_key || `${c.account}|${c.symbol}`}:${c.qty}`)
+    .sort()
+    .join(',');
+}
+
 /** Contract size of a plan leg (contracts per lot); null when lots is unknown. */
 function _lotSize(leg, base) {
   const lots = Math.abs(Number(leg.lots) || 0);
@@ -200,6 +224,7 @@ export function planToBandRows(plan, candidates, orderMap) {
     const pairShort = new Map();
     const rows = [];
     for (const leg of ex.legs || []) {
+      if (_isClosed(idx, leg)) continue;
       const cand = _join(idx, leg);
       const base = cand
         ? { ...cand, __joined: true }

@@ -193,6 +193,8 @@ def invalidate(key: str) -> None:
     """
     _generation[key] = _generation.get(key, 0) + 1
     _store.pop(key, None)
+    if key == "positions":  # the expiry close plan is derived from positions (#171)
+        invalidate_prefix("expiry_close_plan")
 
 
 def invalidate_prefix(prefix: str) -> None:

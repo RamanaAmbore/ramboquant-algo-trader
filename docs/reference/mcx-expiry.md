@@ -393,3 +393,7 @@ close starts after midnight. `expiry_terminal_check_once` passes the close's `da
 - Invariant: any step that can run after the close takes its expiry day from the close (or from
   `session_date_of`), never from the calendar date. Callers that only run before the close keep the default.
 - Tests: [test_expiry_terminal_close_day_157.py](../../backend/tests/test_expiry_terminal_close_day_157.py).
+
+## Exp Close drops closed positions at once (#171)
+
+The grid drops a plan leg as soon as every live position row for its `leg_key` is at zero quantity, and reloads the plan whenever a live quantity changes (`planBookSignature`), besides the 30 s poll. `cache.invalidate("positions")` also drops the cached plan. No matching position row means unknown, never closed. Tests: `exp_close_drops_closed_positions.spec.js`, `expiryClosePlan.test.js`, `test_close_plan_cache_follows_positions_171.py`.

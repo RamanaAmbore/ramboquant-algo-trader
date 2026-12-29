@@ -99,7 +99,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { planToBandRows, planNotices, planEmptyText } from '$lib/data/expiryClosePlan.js';
+  import { planToBandRows, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
@@ -850,25 +850,29 @@
   let _closePlan = $state(null);
   let _closePlanError = $state('');
   let _closePlanKey = '';
+  let _closePlanSeq = 0; // only the newest request may land
   async function loadClosePlan() {
     const sel = { underlying: selectedUnderlying.toUpperCase(),
       expiry: selectedExpiries.join(','), accounts: selectedAccounts.join(',') };
     const key = Object.values(sel).join('|');
     if (key !== _closePlanKey) { _closePlanKey = key; _closePlan = null; _closePlanError = ''; }
     if (!sel.underlying) return;
+    const seq = ++_closePlanSeq;
     try {
       const r = await fetchExpiryClosePlan('ALL', sel);
-      if (key !== _closePlanKey) return;
+      if (key !== _closePlanKey || seq !== _closePlanSeq) return;
       if (!Array.isArray(r?.exchanges)) throw new Error('unexpected response');
       _closePlan = r; _closePlanError = '';
     } catch (e) {
-      if (key === _closePlanKey) _closePlanError = e?.message || 'request failed';
+      if (key === _closePlanKey && seq === _closePlanSeq) _closePlanError = e?.message || 'request failed';
     }
   }
   $effect(() => {
     void selectedUnderlying; void selectedExpiries.join(); void selectedAccounts.join();
+    void _closePlanBookSig; // a fill changes a quantity: re-plan at once
     untrack(loadClosePlan);
   });
+  const _closePlanBookSig = $derived.by(() => planBookSignature(candidatePositions));
   const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions, _derivOrderMap));
   const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
   // expiryCloseTotal counts only the 'close' band rows — those

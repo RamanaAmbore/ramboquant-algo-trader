@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL, planEmptyText,
+  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, PLAN_BAND_LABEL, planEmptyText, planBookSignature,
 } from '$lib/data/expiryClosePlan.js';
 
 const leg = (o) => ({
@@ -220,5 +220,28 @@ describe('preview of the selected expiry (#146)', () => {
       leg({ id: 'f', symbol: 'NIFTY27MARFUT', option_type: 'FUT', qty: -75, position_qty: -75, moneyness: '' }),
     ] }] }, []).equity;
     expect(rows.map(r => [r._band, r.kind, r.qty])).toEqual([['otm', 'fut', -75]]);
+  });
+});
+
+describe('closed positions (#171)', () => {
+  const plan = { exchanges: [{ exchange: 'NFO', legs: [leg({ id: 'k', leg_key: 'k', symbol: 'S', qty: -50, needs_close: true })] }] };
+  const row = (o) => ({ symbol: 'S', account: 'ZG0001', leg_key: 'k', source: 'live', qty: -50, ...o });
+  const count = (cands) => planToBandRows(plan, cands).equity.length;
+
+  it('drops a leg whose live rows are all at zero quantity', () => {
+    expect(count([row({ qty: 0 })])).toBe(0);
+    expect(count([row({ qty: 0 }), row({ qty: 0 })])).toBe(0);
+  });
+  it('keeps an open, reopened or unknown leg', () => {
+    expect(count([row()])).toBe(1);
+    expect(count([row({ qty: 0 }), row({ qty: -25 })])).toBe(1);
+    expect(count([])).toBe(1);
+    expect(count([row({ qty: null })])).toBe(1);
+    expect(count([row({ qty: 0, source: 'provisional' })])).toBe(1);
+  });
+  it('signature follows live quantities only', () => {
+    const a = planBookSignature([row(), row({ leg_key: 'j', qty: 5 })]);
+    expect(planBookSignature([row({ leg_key: 'j', qty: 5, ltp: 9 }), row({ ltp: 1 }), row({ source: 'draft' })])).toBe(a);
+    expect(planBookSignature([row({ qty: 0 }), row({ leg_key: 'j', qty: 5 })])).not.toBe(a);
   });
 });
