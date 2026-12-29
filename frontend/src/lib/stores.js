@@ -258,7 +258,7 @@ export const dataCache = {
 //       throttled/paused poller within 200 ms, then resume normal cadence.
 //   Tab visible (was never hibernating) → no-op, pollers were running normally.
 //
-// Default threshold: 5 min. Read from /api/admin/settings key
+// Default threshold: 5 min. Read from /api/settings/polling key
 // `polling.idle_timeout_min` on app boot (algo layout onMount).
 // Can be overridden for tests via window.__rbq_hibMs (ms) before page load.
 //
@@ -278,7 +278,7 @@ let _hibernationIdleMs = (() => {
 
 /**
  * Override the hibernation idle threshold.
- * Called after reading polling.idle_timeout_min from /api/admin/settings.
+ * Called after reading polling.idle_timeout_min from /api/settings/polling.
  * Also exposed as window.__rbq_setHibMs for test-harness late patching.
  * @param {number} minutes  desired threshold in minutes (clamped to >= 0)
  */

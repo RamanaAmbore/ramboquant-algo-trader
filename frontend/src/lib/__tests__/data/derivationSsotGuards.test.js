@@ -66,11 +66,9 @@ import ncSrc from '../../NavCard.svelte?raw';
 import nbSrc from '../../NavBreakdown.svelte?raw';
 
 describe('2026-12 derivation audit — remaining source guards', () => {
-  it('OrderTicket DTE uses the exchange-aware close, not a flat 15:30', () => {
-    const i = otSrc.indexOf('const _dte = $derived.by');
-    const blk = otSrc.slice(i, i + 1800);
-    expect(blk).toContain('resolveExpiryCloseDateTime(');
-    expect(blk).not.toContain("T15:30:00+05:30");
+  it('OrderTicket carries no days-to-expiry of its own (#149: it was never shown)', () => {
+    expect(otSrc).not.toMatch(/const _dte\b/);
+    expect(otSrc).not.toContain("T15:30:00+05:30");
   });
   it('NavCard day-change % is null (never 0) without a NAV basis', () => {
     expect(ncSrc).toMatch(/shareDayPct = \$derived\(shareNav > 0 \? \(shareDayPnl \/ shareNav \* 100\) : null\)/);

@@ -12,7 +12,20 @@ from pathlib import Path
 
 from . import core
 
-TOOLS = core.REPO / "tools" / "hygiene"
+
+
+def tools_dir(repo):
+    """tools/hygiene of `repo`; a linked worktree has no .venv (gitignored), so use the main checkout's (#59)."""
+    local = Path(repo) / "tools" / "hygiene"
+    if (local / ".venv" / "bin").is_dir():
+        return local
+    r = subprocess.run(["git", "-C", str(repo), "rev-parse", "--path-format=absolute", "--git-common-dir"],
+                       capture_output=True, text=True)
+    main = Path(r.stdout.strip()).parent / "tools" / "hygiene"
+    return main if r.returncode == 0 and (main / ".venv" / "bin").is_dir() else local
+
+
+TOOLS = tools_dir(core.REPO)
 PYBIN = TOOLS / ".venv" / "bin"
 NODEBIN = TOOLS / "node_modules" / ".bin"
 

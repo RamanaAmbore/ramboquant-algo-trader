@@ -25,6 +25,17 @@ async def _run(fn, *args):
     return await loop.run_in_executor(_executor, fn, *args)
 
 
+async def _run_content(fn, *args):
+    """AI market / outlook calls: one throwaway thread per call. A cut (timed-out) call
+    leaves its thread running; in a shared pool repeated hangs would use up every worker,
+    the broker pool's above or a later attempt's (#143)."""
+    pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ramboq-content")
+    try:
+        return await asyncio.get_running_loop().run_in_executor(pool, fn, *args)
+    finally:
+        pool.shutdown(wait=False)
+
+
 async def _cancel_and_wait(tasks: "list[asyncio.Task]", timeout: float) -> "list[asyncio.Task]":
     """Cancel every unfinished task at once and wait up to ``timeout``
     seconds in total (not per task). Returns the tasks that were still

@@ -67,23 +67,23 @@ def unstaged_scan_legs(scan_legs, open_rows) -> list:
     return sorted(out, key=lambda r: (r.account, r.symbol))
 
 
-async def prod_scan(exchange: str) -> list:
+async def prod_scan(exchange: str, expiry_day) -> list:
     """Fresh scan for the terminal check. Prod only (dev is paper and must
     not page on a scan); a failure is the caller's to report."""
     from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
         return []
     from backend.api.algo.expiry_deadman import _scan_legs
-    return await _scan_legs(exchange)
+    return await _scan_legs(exchange, expiry_day)
 
 
-async def scan_or_note(scan, exchange: str) -> tuple[list, str]:
+async def scan_or_note(scan, exchange: str, expiry_day) -> tuple[list, str]:
     """(scan legs, note). A failed scan never hides the row-based list: the
     note says the list is from order rows only."""
     if scan is None:
         return [], ""
     try:
-        return list(await scan(exchange)), ""
+        return list(await scan(exchange, expiry_day)), ""
     except Exception as e:
         logger.error(f"[EXPIRY-TERMINAL] {exchange}: position scan failed: {e}")
         return [], "Position scan failed: this list is from order rows only. Check the book."

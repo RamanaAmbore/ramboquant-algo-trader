@@ -31,16 +31,16 @@ def reset_deadman() -> None:
     _CHECKED.clear()
 
 
-async def _scan_legs(exchange: str) -> list:
-    """Legs the engine would close right now on `exchange` (same scan the
-    agent runs)."""
+async def _scan_legs(exchange: str, expiry_day=None) -> list:
+    """Legs the engine would close on `exchange` for `expiry_day` (default
+    today; same scan the agent runs)."""
     import asyncio
     from backend.api.algo.derivatives import _load_instruments_items
     from backend.api.algo.expiry import ExpiryEngine
     from backend.api.algo.expiry_check_inputs import assert_instruments_loaded
     await _load_instruments_items()
     engine = ExpiryEngine()
-    to_close = await asyncio.to_thread(engine.scan_positions)
+    to_close = await asyncio.to_thread(engine.scan_positions, expiry_day)
     assert_instruments_loaded(engine, exchange)  # R10: an empty list is not "no legs"
     return [p for p in to_close if (p.exchange or "").upper() == exchange]
 

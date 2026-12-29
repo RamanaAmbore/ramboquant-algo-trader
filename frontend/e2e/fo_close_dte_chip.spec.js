@@ -1,11 +1,10 @@
 /**
- * fo_close_dte_chip.spec.js (#140)
+ * fo_close_dte_chip.spec.js (#140, #149)
  *
- * Equity F&O trades to 15:45 IST and expiring index contracts stop at 15:30,
- * so the expiry "days to expiry" chip in the Chain tab toolbar counts a stock
- * contract's last day up to 15:45 and an index contract's up to 15:30.
- * The Chain-tab chip is the only browser surface of that rule that renders a
- * number; the payoff DTE hint is copy-only (the value is backend-computed).
+ * The Chain tab expiry chip counts whole IST calendar days (#149): "1d" all of
+ * the day before expiry, "expires today" on expiry day, whatever the contract's
+ * close. The per-contract close (stock F&O 15:45, index 15:30, MCX DST) drives
+ * the fractional figures; the payoff DTE hint here is copy-only.
  *
  * Fixed clock (page.clock.install) so DTE does not drift with wall time.
  * Every API is mocked: no live broker, instrument master or quote stream.
@@ -31,20 +30,20 @@ const T_D_MINUS_1_1535 = '2026-12-30T10:05:00Z';
 const T_D_MINUS_1_1520 = '2026-12-30T09:50:00Z';
 const T_EXPIRY_1535 = '2026-12-31T10:05:00Z';
 
-/** Deterministic NFO master rows for one underlying, single expiry. */
-function nfoItems(u, ls, spot) {
-  const items = [{ s: `${u}26DECFUT`, e: 'NFO', t: 'FUT', ls, ts: 0.05, u, x: EXPIRY, k: 0 }];
+/** Deterministic master rows for one underlying, single expiry. */
+function foItems(u, ls, spot, e = 'NFO') {
+  const items = [{ s: `${u}26DECFUT`, e, t: 'FUT', ls, ts: 0.05, u, x: EXPIRY, k: 0 }];
   for (const k of STRIKES.map((s) => s * (spot / 1400))) {
     const kk = Math.round(k);
-    items.push({ s: `${u}26DEC31${kk}CE`, e: 'NFO', t: 'CE', ls, ts: 0.05, u, x: EXPIRY, k: kk });
-    items.push({ s: `${u}26DEC31${kk}PE`, e: 'NFO', t: 'PE', ls, ts: 0.05, u, x: EXPIRY, k: kk });
+    items.push({ s: `${u}26DEC31${kk}CE`, e, t: 'CE', ls, ts: 0.05, u, x: EXPIRY, k: kk });
+    items.push({ s: `${u}26DEC31${kk}PE`, e, t: 'PE', ls, ts: 0.05, u, x: EXPIRY, k: kk });
   }
   return items;
 }
 
 /** @param {import('@playwright/test').Page} page @param {string} u @param {number} spot */
-async function mockChainFor(page, u, spot) {
-  const items = nfoItems(u, 500, spot);
+async function mockChainFor(page, u, spot, e = 'NFO') {
+  const items = foItems(u, 500, spot, e);
   await blockLiveTicks(page);
   await mockTicketEnv(page);
   await page.route('**/api/instruments**', (route) => route.fulfill({
@@ -58,7 +57,7 @@ async function mockChainFor(page, u, spot) {
   await page.route('**/api/options/chain-quotes**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({
-      underlying: u, expiry: EXPIRY, exchange: 'NFO',
+      underlying: u, expiry: EXPIRY, exchange: e,
       rows: STRIKES.map((s) => s * (spot / 1400)).map((k) => {
         const kk = Math.round(k);
         return {
@@ -75,8 +74,8 @@ async function mockChainFor(page, u, spot) {
  * Open /orders on the underlying's Chain tab and return the expiry chip.
  * @param {import('@playwright/test').Page} page @param {string} u
  */
-async function openChain(page, u) {
-  await page.goto(`/orders?symbol=${u}26DECFUT&exchange=NFO`, { waitUntil: 'domcontentloaded' });
+async function openChain(page, u, e = 'NFO') {
+  await page.goto(`/orders?symbol=${u}26DECFUT&exchange=${e}`, { waitUntil: 'domcontentloaded' });
   const chainTab = page.getByRole('tab', { name: /Chain/i }).first();
   await expect(chainTab).toBeEnabled({ timeout: 20_000 });
   await chainTab.click();
@@ -112,6 +111,25 @@ test.describe('Chain tab expiry chip follows the F&O close (#140)', () => {
     const chip = await openChain(page, INDEX_ROOT);
     await expect(chip).toHaveText('1d');
   });
+});
+
+test.describe('Chain tab expiry chip counts IST calendar days (#149)', () => {
+  const cases = [
+    { name: 'index contract after its 15:30 close on the day before expiry', at: '2026-12-30T10:05:00Z', u: INDEX_ROOT, spot: 24000, e: 'NFO', want: '1d' },
+    { name: 'stock contract late evening on the day before expiry', at: '2026-12-30T16:30:00Z', u: STOCK_ROOT, spot: 1400, e: 'NFO', want: '1d' },
+    { name: 'MCX contract after its 23:55 close on the day before expiry', at: '2026-12-30T18:28:00Z', u: 'CRUDEOIL', spot: 6000, e: 'MCX', want: '1d' },
+    { name: 'two days before expiry, after the close', at: '2026-12-29T10:05:00Z', u: INDEX_ROOT, spot: 24000, e: 'NFO', want: '2d' },
+    { name: 'just after IST midnight on expiry day', at: '2026-12-30T18:31:00Z', u: INDEX_ROOT, spot: 24000, e: 'NFO', want: 'expires today' },
+  ];
+  for (const c of cases) {
+    test(`${c.name} reads "${c.want}"`, async ({ page }) => {
+      await page.clock.install({ time: new Date(c.at) });
+      await loginAsAdmin(page);
+      await mockChainFor(page, c.u, c.spot, c.e);
+      const chip = await openChain(page, c.u, c.e);
+      await expect(chip).toHaveText(c.want);
+    });
+  }
 });
 
 test.describe('Payoff DTE hint states the per-contract F&O close (#140)', () => {

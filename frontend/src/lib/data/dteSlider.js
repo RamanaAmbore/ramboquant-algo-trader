@@ -1,79 +1,104 @@
-// dteSlider.js — pure helpers for the Payoff chart's what-if
-// days-to-expiry slider (OptionsPayoff.svelte's `.payoff-dte-shell`
-// control). Kept out of the component so the default/max/reset-
-// detection math is unit-testable without mounting Svelte or a DOM,
-// same reasoning the rest of this directory's pure data helpers use.
+// dteSlider.js — pure helpers for the Payoff chart's what-if days-to-expiry
+// slider and the payoff DTE readout. DTE here is DECIMAL: hours left to the
+// nearest selected expiry's own contract close / 24, shown to one decimal.
+// Chip / legs labels elsewhere stay calendar days.
 //
-// Whole-day granularity by design (plan's own rationale, confirmed no
-// objection on review): a trading "what if N days pass" mental model
-// is naturally day-granular, even though the `dte` prop itself is
-// fractional (intraday decay). `dte == null` (no strategy loaded yet,
-// or no DTE on the response) propagates as `null` throughout so a
-// caller can hide the slider instead of rendering a fabricated "0 DTE"
-// default.
+// Values are rounded UP to 0.1, so 0.0 appears only at the close and the 0.0
+// what-if stays distinct from the live position while any time remains.
+// `dte == null` (no strategy yet) stays null, never a fabricated 0.
+
+import { fixedFmt } from '../format.js';
+import { legDteDays } from './legsDecisionColumns.js';
+import { isStockFoRoot, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES } from './underlyingRoots.js';
 
 /**
- * Default slider position for a given (possibly fractional) DTE — the
- * nearest whole day, clamped to >= 0.
- * @param {number|null|undefined} dte
- * @returns {number|null}
+ * Live fractional DTE from the clock to the expiry's own contract close (MCX
+ * DST-aware / agri, index F&O 15:30, stock F&O 15:45), floored at 0. Falls
+ * back to the response's `days_to_expiry` when the expiry is unknown.
+ * @param {string|null|undefined} expiryIso
+ * @param {string|null|undefined} underlying
+ * @param {number} nowMs
+ * @param {number|null|undefined} fallback
+ * @returns {number|null|undefined}
  */
-export function defaultDteSliderValue(dte) {
-  if (dte == null || !Number.isFinite(dte)) return null;
-  return Math.max(0, Math.round(dte));
+export function liveDteDays(expiryIso, underlying, nowMs, fallback) {
+  const root = String(underlying || '').toUpperCase();
+  const isMcx = MCX_ALL_ROOTS.has(root);
+  const d = root ? legDteDays(expiryIso, nowMs, isStockFoRoot(root), isMcx,
+    isMcx && MCX_AGRI_COMMODITIES.has(root)) : null;
+  return d == null ? fallback : Math.max(0, d);
 }
 
 /**
- * Slider's upper bound — the whole day at/above the real DTE, so the
- * rounded default above is always reachable on the track.
+ * DTE rounded up to one decimal, floored at 0.
  * @param {number|null|undefined} dte
  * @returns {number|null}
  */
-export function dteSliderMax(dte) {
+export function ceilDte(dte) {
   if (dte == null || !Number.isFinite(dte)) return null;
-  return Math.max(0, Math.ceil(dte));
+  return Math.max(0, Math.ceil(dte * 10 - 1e-6) / 10);
+}
+
+/** @param {number|null|undefined} dte @returns {string} "1.0", "0.9", … or "—" */
+export function formatDte(dte) {
+  return fixedFmt(ceilDte(dte), 1);
 }
 
 /**
- * True once the slider's own range spans at least one whole day.
- * Below that (well under 24h left — e.g. expiry-day afternoon) a
- * [0, 0] range offers no meaningful "what-if" position, so the caller
- * should hide the control entirely rather than render an inert slider.
+ * The slider has something to offer while any time remains.
  * @param {number|null|undefined} dte
- * @returns {boolean}
  */
 export function hasDteSliderRange(dte) {
-  const max = dteSliderMax(dte);
-  return max != null && max >= 1;
+  return (ceilDte(dte) ?? 0) > 0;
 }
 
 /**
- * Translates a just-released slider value into the `as_of_days`
- * request value. Returns `null` (→ real DTE, a complete backend
- * no-op) exactly when the slider has been moved back to its own
- * default position — "reset" is a consequence of this equality check,
- * never a separately-coded branch.
+ * Track upper bound: the whole day at/above the live DTE (so the live thumb
+ * visibly moves with the clock), never below a committed what-if.
+ * @param {number|null|undefined} dte
+ * @param {number|null} [asOfDays]
+ */
+export function dteSliderMax(dte, asOfDays = null) {
+  return Math.ceil(Math.max(ceilDte(dte) ?? 0, asOfDays ?? 0));
+}
+
+/**
+ * A dragged slider value as the `as_of_days` request value. At or above the
+ * live position it is `null` (live, follows the clock); anything below,
+ * including 0.0, is a fixed what-if.
  * @param {number} value
  * @param {number|null|undefined} dte
  * @returns {number|null}
  */
 export function resolveAsOfDaysForChange(value, dte) {
-  const def = defaultDteSliderValue(dte);
-  if (def != null && value === def) return null;
-  return value;
+  const live = ceilDte(dte);
+  return live != null && value >= live ? null : value;
 }
 
 /**
- * Resolves the slider's own DISPLAYED position from the caller's
- * committed `asOfDays` (controlled-prop value; `null` = default/real
- * DTE) and the current `dte`. Mirrors `resolveAsOfDaysForChange`'s
- * null convention in reverse, so a round trip through both functions
- * is idempotent at the default position.
+ * Displayed slider position: the committed what-if (never more than the time
+ * actually left), else the live DTE.
  * @param {number|null|undefined} asOfDays
  * @param {number|null|undefined} dte
  * @returns {number}
  */
 export function resolveSliderDisplayValue(asOfDays, dte) {
-  if (asOfDays != null) return asOfDays;
-  return defaultDteSliderValue(dte) ?? 0;
+  const live = ceilDte(dte);
+  if (asOfDays == null) return live ?? 0;
+  return live == null ? asOfDays : Math.min(asOfDays, live);
+}
+
+/**
+ * Vertical offset for the Today curve. At the live position it is the
+ * broker-matched `liveOffset` (realised P&L plus market-minus-model
+ * calibration). In what-if the calibration has no meaning and is dropped, but
+ * realised P&L stays: the Today curve gets the SAME `expiryOffset` as the Exp
+ * curve, so they coincide at 0.0 DTE.
+ * @param {number|null|undefined} asOfDays
+ * @param {number} liveOffset
+ * @param {number} expiryOffset
+ * @returns {number}
+ */
+export function todayCurveOffset(asOfDays, liveOffset, expiryOffset) {
+  return asOfDays == null ? liveOffset : expiryOffset;
 }

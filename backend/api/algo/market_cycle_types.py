@@ -141,6 +141,8 @@ class Task:
     # is a failed / missed row already alerted elsewhere? f(row, rows, now): True = yes,
     # no engine alert; False = no, alert; None = not known yet, ask on the next pass
     covered: Optional[Callable[[Any, dict, datetime], Awaitable[Optional[bool]]]] = None
+    # time limit of one attempt (over `catchup.timeout_s`): cut, alerted as running too long
+    limit_s: Optional[float] = None
 
 
 @dataclass(eq=False)
@@ -272,6 +274,8 @@ class Cycle:
                 raise ValueError(f"task {t.key}: unknown stage {t.stage}")
             if t.catchup.max_attempts < 1 or (t.catchup.timeout_s is not None and t.catchup.timeout_s <= 0):
                 raise ValueError(f"task {t.key}: bad attempts/timeout")
+            if t.limit_s is not None and t.limit_s <= 0:
+                raise ValueError(f"task {t.key}: bad time limit")
             self._check_window(t, probe)
             self._check_parents(t, order)
         self._check_loops()

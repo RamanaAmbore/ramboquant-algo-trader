@@ -58,6 +58,7 @@
 import { describe, it, expect } from 'vitest';
 import src from '$lib/data/marketDataStores.svelte.js?raw';
 import { computeSymbolMerge } from '$lib/data/symbolStoreArbitration.js';
+import { estimatedField } from '$lib/data/moverShape.js';
 
 /**
  * Extract the FULL function declaration text (including the `function
@@ -84,17 +85,17 @@ function extractFunctionSource(name) {
 
 /**
  * Compiles the real extracted function text into a callable, closing over
- * a `mergeSymbolBatch` implementation supplied by the caller — exactly the
- * free variable the real publisher bodies reference (imported at the top
- * of the real module from './symbolStore.svelte.js').
+ * a `mergeSymbolBatch` implementation supplied by the caller — the free
+ * variables the real publisher bodies reference (imported at the top of the
+ * real module): mergeSymbolBatch, plus the real `estimatedField` (#141).
  * @param {string} name
  * @param {(updates: any[]) => void} mergeSymbolBatchImpl
  */
 function compileRealPublisher(name, mergeSymbolBatchImpl) {
   const text = extractFunctionSource(name);
   // eslint-disable-next-line no-new-func
-  const factory = new Function('mergeSymbolBatch', `${text}\nreturn ${name};`);
-  return factory(mergeSymbolBatchImpl);
+  const factory = new Function('mergeSymbolBatch', 'estimatedField', `${text}\nreturn ${name};`);
+  return factory(mergeSymbolBatchImpl, estimatedField);
 }
 
 /**

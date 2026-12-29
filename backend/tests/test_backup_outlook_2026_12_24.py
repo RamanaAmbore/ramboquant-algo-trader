@@ -104,7 +104,7 @@ async def test_outlook_refresh_passes_portfolio_free_backup_context():
         return fn(*a, **k)
 
     news = MagicMock(items=[MagicMock(title="Rupee steady")])
-    with patch.object(mc, "_run", _inline), \
+    with patch.object(mc, "_run_content", _inline), \
          patch.object(mc, "_todays_market_report_content", new=AsyncMock(return_value="m")), \
          patch("backend.api.routes.news._build_news_response_from_db", new=AsyncMock(return_value=news)), \
          patch.object(mc, "_market_backup_context", new=AsyncMock(return_value="- NIFTY 50: 1")), \

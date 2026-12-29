@@ -1,7 +1,7 @@
 import { resolveVirtual } from './rootOf.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
-import { MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES } from './underlyingRoots.js';
+import { MCX_COMMODITIES, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES, CDS_CURRENCIES } from './underlyingRoots.js';
 
 /**
  * Resolve an underlying name to a tradeable tradingsymbol + exchange.
@@ -30,7 +30,7 @@ export function resolveUnderlying(name, findNearestFut) {
   if (!n) return null;
   // _NEXT virtual roots (e.g. CRUDEOIL_NEXT, USDINR_NEXT) carry the bare
   // commodity/currency root in the set lookups. Strip the suffix so we
-  // match MCX_COMMODITIES / CDS_CURRENCIES correctly — the sets contain
+  // match MCX_ALL_ROOTS / CDS_CURRENCIES correctly — the sets contain
   // bare roots only (CRUDEOIL, USDINR, …).
   const isNext = n.endsWith('_NEXT');
   const root = isNext ? n.slice(0, -5) : n;
@@ -44,7 +44,7 @@ export function resolveUnderlying(name, findNearestFut) {
       kind: 'spot',
     };
   }
-  if (MCX_COMMODITIES.has(root)) {
+  if (MCX_ALL_ROOTS.has(root)) {
     // _NEXT means back/next-month (rootOf.js / ChartWorkspace.svelte's
     // established meaning — e.g. CRUDEOIL_NEXT → CRUDEOIL26JULFUT when
     // front-month is CRUDEOIL26JUNFUT), NOT front-month. Resolve via
@@ -760,7 +760,7 @@ export const INDEX_LTP_KEY = {
 
 // Root sets live in underlyingRoots.js (one shared registry); re-exported here
 // for the existing importers.
-export { MCX_COMMODITIES, MCX_AGRI_COMMODITIES, CDS_CURRENCIES };
+export { MCX_COMMODITIES, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES, CDS_CURRENCIES };
 
 // Kite spot-index quote-keys → tradeable F&O underlying root. The chart
 // + order modals use the same translation so e.g. "NIFTY 50" → "NIFTY"
@@ -812,7 +812,7 @@ export function resolveAnchorToTradeable(anchor, findNearestFut) {
   // Without this, default_symbol="NIFTY" returned "NIFTY" unchanged
   // and the modal opened on a non-tradeable underlying name.
   const isIndexRoot = !!INDEX_LTP_KEY[stripped];
-  const isMcx       = MCX_COMMODITIES.has(stripped);
+  const isMcx       = MCX_ALL_ROOTS.has(stripped);
   const isCds       = CDS_CURRENCIES.has(stripped);
   const root        = indexRoot
                    || (isIndexRoot ? stripped : null)

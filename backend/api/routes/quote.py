@@ -693,7 +693,6 @@ class QuoteController(Controller):
         # keyed on the original operator symbol.
         key_map = await resolve_market_data_keys(keys)
 
-        # ── Closed-hours fast-path ─────────────────────────────────────────
         req_exchanges = _exchanges_from_keys(keys)
         await _qt_prewarm_special_sessions(req_exchanges)
         if await _serves_closed(_all_exchanges_closed(req_exchanges), req_exchanges):
@@ -1338,8 +1337,7 @@ class SparklineController(Controller):
             queue: asyncio.Queue = asyncio.Queue(maxsize=1000)
             ticker.bus.register(queue)
             try:
-                # Initial snapshot so the client has a starting LTP map
-                # without waiting for the first tick.
+                # Initial snapshot: a starting LTP map before the first tick.
                 yield {"event": "version", "data": json.dumps({"hash": _SERVER_HASH})}
                 yield {"event": "snapshot", "data": json.dumps(await _open_ticks(ticker.snapshot()))}
 

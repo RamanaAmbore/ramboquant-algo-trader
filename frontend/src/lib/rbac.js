@@ -170,25 +170,49 @@ export const has = derived(
   ([$caps, $role]) => (/** @type {string} */ cap) => hasCap(cap, $caps, $role),
 );
 
-/** One-shot bootstrap. Call from a top-level layout so every page sees
- *  the resolved role. Idempotent — safe to call from multiple mounts. */
+/** Waits before re-asking /whoami after a failed or empty answer. */
+const RETRY_MS = [1000, 4000, 10000];
+
+/** Token the role/caps stores currently describe (undefined = none yet). */
+let _token = /** @type {string | null | undefined} */ (undefined);
+
+/** Resolve role + caps for one identity. Stops as soon as the token
+ *  changes, so a late answer for the previous user is never applied. */
+async function _resolve(/** @type {string | null} */ token, /** @type {any} */ user) {
+  const switched = _token !== undefined;
+  _token = token;
+  const ownRole = token && user?.role ? normaliseRole(user.role) : _bootRole;
+  // On a switch, drop the previous identity at once (pages are already
+  // rendered). The first load waits for /whoami behind userCapsReady.
+  if (switched) { userRole.set(ownRole); userCaps.set([]); }
+  for (let attempt = 0; _token === token; attempt++) {
+    let me = null;
+    try {
+      const { fetchWhoami } = await import('$lib/api');
+      me = await fetchWhoami();   // null on the client-side timeout
+    } catch { /* retried below; the server still enforces the real gate */ }
+    if (_token !== token) return;
+    // No usable answer: the signed-in role beats the anonymous boot role.
+    userRole.set(me?.role ? normaliseRole(me.role) : ownRole);
+    if (Array.isArray(me?.caps)) userCaps.set(me.caps);
+    // Ready after the first answer, success or not, so pages waiting on it
+    // render from the fallback matrix. Never reset: that would unmount them.
+    userCapsReady.set(true);
+    if (me?.role || attempt >= RETRY_MS.length) return;
+    await new Promise((r) => setTimeout(r, RETRY_MS[attempt]));
+  }
+}
+
+/** Call from a top-level layout so every page sees the resolved role.
+ *  Subscribes once; role + caps follow every sign-in, sign-out and
+ *  impersonation without a page reload. */
 let _bootstrapped = false;
 export async function bootstrapRBAC() {
   if (_bootstrapped) return;
   _bootstrapped = true;
-  try {
-    const { fetchWhoami } = await import('$lib/api');
-    const me = await fetchWhoami();
-    if (me?.role) userRole.set(normaliseRole(me.role));
-    if (Array.isArray(me?.caps)) userCaps.set(me.caps);
-  } catch {
-    // /whoami failed — keep boot defaults. The server still enforces
-    // the real gate so a wrong UI guess just means a 403 if the
-    // operator clicks something they shouldn't see.
-  } finally {
-    // Always mark ready — even on network failure, the fallback matrix
-    // is the best we can do. Pages waiting on userCapsReady can now
-    // render their access-denied panel (or grant) based on that fallback.
-    userCapsReady.set(true);
-  }
+  const { authStore } = await import('$lib/stores');
+  authStore.subscribe((s) => {
+    const token = s?.token || null;
+    if (token !== _token) _resolve(token, s?.user);
+  });
 }

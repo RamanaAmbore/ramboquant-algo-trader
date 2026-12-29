@@ -168,4 +168,5 @@ Not done: MCX winners/losers have no stored close set of their own (G9, MCX part
 browser page at 08:00, the `symbols.*` gainers/losers scope of agents (reads the movers without
 the stored prices) and the midnight day boundary in `symbolStoreArbitration.js` are unchecked;
 `price_estimated` now reaches the symbol store from the quote and mover publishers; the drawn
-`*` was not checked in a browser. `frontend/e2e/pulse_movers_preopen_side.spec.js` is not run.
+`*` was not checked in a browser. `frontend/e2e/pulse_movers_preopen_side.spec.js` passed (mocked
+APIs, desktop and mobile-portrait, 2026-12-29, after the workshop merge).

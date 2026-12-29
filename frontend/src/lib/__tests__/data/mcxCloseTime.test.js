@@ -43,7 +43,7 @@ import {
   resolveExpiryCloseDateTime,
   MCX_AGRI_CLOSE_TIME,
 } from '../../data/mcxCloseTime.js';
-import { MCX_AGRI_COMMODITIES, MCX_COMMODITIES } from '../../data/resolveUnderlying.js';
+import { MCX_AGRI_COMMODITIES, MCX_ALL_ROOTS } from '../../data/resolveUnderlying.js';
 
 /** Independent reference oracle for a given UTC-noon-anchored date,
  *  using the SAME offset-comparison primitive the module under test
@@ -296,14 +296,14 @@ describe('resolveExpiryCloseDateTime', () => {
 });
 
 describe('MCX_AGRI_COMMODITIES (resolveUnderlying.js)', () => {
-  it('is a subset of MCX_COMMODITIES', () => {
+  it('is a subset of MCX_ALL_ROOTS', () => {
     for (const root of MCX_AGRI_COMMODITIES) {
-      expect(MCX_COMMODITIES.has(root)).toBe(true);
+      expect(MCX_ALL_ROOTS.has(root)).toBe(true);
     }
   });
 
   it('contains exactly the three named agri roots', () => {
-    expect([...MCX_AGRI_COMMODITIES].sort()).toEqual(['COTTON', 'CPO', 'MENTHAOIL']);
+    expect([...MCX_AGRI_COMMODITIES].sort()).toEqual(['CARDAMOM', 'CASTORSEED', 'COTTON', 'CPO', 'KAPAS', 'MENTHAOIL', 'RBDPMOLEIN']);
   });
 
   it('does not contain a non-agri MCX commodity', () => {
