@@ -47,13 +47,8 @@ def test_handler_alerts_with_own_wording_and_never_raises():
     assert asyncio.run(sh.check_close_snapshot("cds")) == []
 
 
-def test_registered_on_close_settled_for_nse_and_mcx():
-    from backend.api.algo import market_lifecycle_handlers as h
-    from backend.api.algo.market_lifecycle import market_lifecycle
-    h._reset_for_test()
-    with patch.object(market_lifecycle, "register") as reg:
-        h.register_default_handlers()
-    names = {(c.args[0], c.args[1].__name__) for c in reg.call_args_list}
-    assert ("nse:close_settled", "check_close_snapshot") in names
-    assert ("mcx:close_settled", "check_close_snapshot") in names
-    h._reset_for_test()
+def test_runs_after_the_nse_and_mcx_settled_snapshots():
+    from backend.api.algo import market_cycle as mc
+    tasks = mc.engine().cycle.tasks
+    assert [(tasks[k].stage, tasks[k].days) for k in ("snapshot_health_nse", "snapshot_health_mcx")] == [
+        ("1530-nse-close", "nse_open"), ("2330-mcx-close", "mcx_open")]

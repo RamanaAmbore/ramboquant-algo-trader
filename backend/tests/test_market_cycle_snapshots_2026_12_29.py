@@ -256,3 +256,10 @@ async def test_a_retry_joins_a_close_summary_still_running():
     await second
     assert started == [1]
 
+
+async def test_an_idle_engine_holds_nav_summary_and_strategy_only(world):
+    with patch("backend.shared.helpers.utils.is_engine_idle", lambda: True):
+        await server(world, at(MON, 12), at(TUE, 1))
+    assert (world.navs, world.sends, world.strategy) == ([], [], [])
+    assert when(world.book) == [at(MON, 15, 44), at(MON, 23, 44)] and world.devolve
+

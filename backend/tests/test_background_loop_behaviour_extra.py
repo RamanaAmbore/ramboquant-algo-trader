@@ -150,23 +150,3 @@ async def test_monthly_statement_sends_only_pending_and_resets_on_failure():
          patch("backend.api.database.async_session", session_factory(bad)):
         await post_market._run_monthly_statement_once(state2)
     assert "monthly_done" not in state2
-
-
-async def test_post_market_cron_skips_when_idle_and_runs_slots_otherwise():
-    names = ["_run_close_once", "_run_strategy_snapshot_once", "_run_nav_compute_once"]
-    mocks = {n: AsyncMock() for n in names}
-    idle = iter([True, False])
-    calls: list = []
-    with patch("backend.shared.helpers.utils.is_engine_idle", lambda: next(idle)), \
-         patch.object(post_market.asyncio, "sleep", fake_sleep(3, calls)):
-        ctx = [patch.object(post_market, n, m) for n, m in mocks.items()]
-        for c in ctx:
-            c.start()
-        try:
-            with pytest.raises(asyncio.CancelledError):
-                await post_market._task_post_market_cron({})
-        finally:
-            for c in ctx:
-                c.stop()
-    for m in mocks.values():
-        assert m.await_count == 1    # idle tick skipped, second tick ran each slot once

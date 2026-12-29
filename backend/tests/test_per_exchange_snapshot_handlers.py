@@ -170,9 +170,9 @@ async def test_register_default_handlers_idempotent():
     # Handler counts identical between calls.
     assert state1["handler_counts"] == state2["handler_counts"]
 
-    # NSE:close has at least 2 handlers (close snapshot + NAV).
+    # NSE:close has the snapshot handler only (NAV and movers are cycle tasks, #135).
     nse_close = state2["handler_counts"].get("nse:close", 0)
-    assert nse_close >= 2
+    assert nse_close == 1
     # MCX:close has the snapshot handler only.
     mcx_close = state2["handler_counts"].get("mcx:close", 0)
     assert mcx_close >= 1
@@ -255,30 +255,13 @@ async def test_nse_close_fires_force_movers_snapshot():
 
 @pytest.mark.asyncio
 async def test_mcx_close_does_not_fire_movers_snapshot():
-    """MCX close event should NOT fire movers snapshot.
-    Movers are NSE-only; MCX close should not overwrite NSE movers."""
-    from backend.api.algo import market_lifecycle_handlers as mh
+    """Movers are NSE-only: the one movers task is in the NSE close stage (#135)."""
+    from backend.api.algo import market_cycle as mc
 
-    # _snapshot_movers is only registered for nse:close, not mcx:close.
-    # We verify this by checking that the handler is only in NSE registrations.
-    src = _hsrc()
-    body = re.search(
-        r"def register_default_handlers\(\).*?(?=\ndef |\Z)",
-        src,
-        re.DOTALL
-    ).group(0)
-
-    # Count how many times _snapshot_movers is registered
-    movers_registrations = body.count("_snapshot_movers")
-    # Should only appear for nse:close, not mcx or cds
-    assert movers_registrations == 1, (
-        f"_snapshot_movers should be registered exactly once (for nse:close), "
-        f"found {movers_registrations} registrations"
-    )
-
-    # Additional check: verify it's registered to "nse:close" specifically
-    assert 'register("nse:close", _snapshot_movers)' in body, \
-        "_snapshot_movers should be registered to nse:close"
+    tasks = mc.engine().cycle.tasks
+    assert [k for k in tasks if "movers" in k] == ["movers_snapshot"]
+    assert tasks["movers_snapshot"].stage == "1530-nse-close"
+    assert "_snapshot_movers" not in _hsrc().split("def register_default_handlers", 1)[1]
 
 
 @pytest.mark.asyncio

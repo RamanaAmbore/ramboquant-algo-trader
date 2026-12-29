@@ -20,7 +20,6 @@ EXPECTED_REGISTRY = [
     ("bg-performance", "bg-performance", "_task_performance"),
     ("bg-instruments", None, "_task_instruments"),              # one-shot start-up loads
     ("bg-chain-instruments", None, "_task_chain_instruments"),
-    ("bg-daily-snapshot", "bg-daily-snapshot", "_task_daily_snapshot"),
     ("bg-ticker-watchdog", "bg-ticker-watchdog", "_task_ticker_watchdog"),
     ("bg-market-cycle", "bg-market-cycle", "run_market_cycle"),
     ("bg-settings-reload", "bg-settings-reload", "reload_forever"),
@@ -30,7 +29,6 @@ EXPECTED_REGISTRY = [
     ("bg-order-poll", "bg-order-poll", "_task_order_poll"),
     ("bg-agent-close-auto-release", "bg-agent-close-auto-release", "_task_agent_close_auto_release"),
     ("bg-expiry-watch", "bg-expiry-watch", "_task_expiry_watch"),
-    ("bg-post-market-cron", "bg-post-market-cron", "_task_post_market_cron"),
     ("bg-market-lifecycle", "bg-market-lifecycle", "_task_market_lifecycle"),
     ("bg-closed-hours-refresh", "bg-closed-hours-refresh", "_task_closed_hours_refresh"),
     ("bg-warm-backfill", "bg-warm-backfill", "_task_warm_backfill"),

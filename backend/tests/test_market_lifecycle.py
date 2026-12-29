@@ -111,8 +111,8 @@ def test_handlers_wired_for_three_exchanges():
     # f-string template formats inside the loop
     assert 'f"{exch}:close"' in src, "close-event f-string template missing"
     assert 'f"{exch}:close_settled"' in src, "close_settled f-string template missing"
-    # NAV only on nse:close
-    assert 'register("nse:close", _snapshot_nav)' in src
+    # NAV is a market cycle task (#135), no longer a handler
+    assert 'register("nse:close", _snapshot_nav)' not in src
 
 
 def test_no_dead_last_seen_date_field():

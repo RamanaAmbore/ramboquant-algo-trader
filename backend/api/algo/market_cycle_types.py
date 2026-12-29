@@ -102,7 +102,11 @@ FIVE_TRIES = Catchup("five_tries", 5, 1800, None)                          # 30 
 ONCE = Catchup("once", 1, 1800, None)                                      # one attempt
 # the ticker: in its window; "not applicable" (closed day) is asked again every 5 minutes
 CONNECT = Catchup("connect", 1, 300, None)
-CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE, FIVE_TRIES, ONCE, CONNECT)
+# every heartbeat while the window is open, as a 30 s poll loop did
+POLL = Catchup("poll", 2000, 0, None)
+# a send: tried again while nothing was sent, never after a restart cut it
+SEND = Catchup("send", 200, 0, None, on_interrupt="fail")
+CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE, FIVE_TRIES, ONCE, CONNECT, POLL, SEND)
 
 
 # -- run contract --------------------------------------------------------------

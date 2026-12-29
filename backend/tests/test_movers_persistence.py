@@ -189,21 +189,13 @@ def test_lifecycle_handler_snapshot_movers_defined():
     )
 
 
-def test_lifecycle_handler_registers_movers_on_nse_close():
-    """register_default_handlers wires _snapshot_movers to nse:close."""
-    src = _handlers_source()
-    match = re.search(
-        r"def register_default_handlers\(\).*?(?=\ndef |\nclass |\Z)",
-        src, re.DOTALL,
-    )
-    assert match, "register_default_handlers not found in market_lifecycle_handlers.py"
-    body = match.group(0)
-    assert "_snapshot_movers" in body, (
-        "register_default_handlers does not register _snapshot_movers"
-    )
-    assert '"nse:close"' in body or "'nse:close'" in body, (
-        "register_default_handlers does not wire nse:close event"
-    )
+def test_movers_snapshot_runs_at_the_nse_close():
+    """The market cycle's `movers_snapshot` task runs the handler body (#135)."""
+    import inspect
+    from backend.api.algo import market_cycle as mc
+    task = mc.engine().cycle.tasks["movers_snapshot"]
+    assert task.stage == "1530-nse-close"
+    assert '_snapshot_movers("nse", "close")' in inspect.getsource(task.run)
 
 
 def test_captured_at_field_on_response_schema():

@@ -462,24 +462,3 @@ class TestDefaultSegState:
             "_default_seg_state must not call _get_segments — "
             "it should return a hardcoded dict with NSE and MCX keys"
         )
-
-
-# ---------------------------------------------------------------------------
-# Test class: startup open check uses exchange_clock (not _snapshot_probe_nse_mcx)
-# ---------------------------------------------------------------------------
-
-class TestStartupOpenCheck:
-    """The startup snapshot block uses exchange_clock.is_exchange_open, not the old probe."""
-
-    def test_startup_block_no_longer_calls_old_probe_with_arg(self):
-        """_task_daily_snapshot must not pass `now` to _snapshot_probe_nse_mcx (new signature takes no args)."""
-        src = inspect.getsource(
-            __import__("backend.api.background", fromlist=["_task_daily_snapshot"])
-            ._task_daily_snapshot
-        )
-        # Old call was: await _snapshot_probe_nse_mcx(_now_ist)
-        # New call in main loop: await _snapshot_probe_nse_mcx()
-        assert "_snapshot_probe_nse_mcx(_now_ist)" not in src, (
-            "_task_daily_snapshot must not pass _now_ist to _snapshot_probe_nse_mcx; "
-            "the startup open check is now via exchange_clock.is_exchange_open directly"
-        )

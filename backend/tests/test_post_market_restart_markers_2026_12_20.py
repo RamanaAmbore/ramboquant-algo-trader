@@ -154,31 +154,3 @@ async def test_nav_skipped_understated_write_is_not_marked_done():
     write, set_str = await _run_nav(snap={"skipped_write": True, "understated": ["x"]})
     write.assert_awaited_once()
     set_str.assert_not_awaited()  # next poll must retry, never-downgrade rule intact
-
-
-# ── cron order ───────────────────────────────────────────────────────────────
-@pytest.mark.asyncio
-async def test_cron_runs_nav_before_close_summary():
-    import backend.api.background_tasks.post_market as pm
-    order: list[str] = []
-
-    def rec(name):
-        async def _f(state):
-            order.append(name)
-        return _f
-
-    class _Stop(Exception):
-        pass
-
-    async def _last(state):
-        order.append("strategy")
-        raise _Stop
-
-    with patch.object(pm, "_run_nav_compute_once", rec("nav")), \
-         patch.object(pm, "_run_close_once", rec("close")), \
-         patch.object(pm, "_run_strategy_snapshot_once", _last), \
-         patch.object(pm.asyncio, "sleep", AsyncMock()), \
-         patch("backend.shared.helpers.utils.is_engine_idle", return_value=False):
-        with pytest.raises(_Stop):
-            await pm._task_post_market_cron({})
-    assert order.index("nav") < order.index("close")

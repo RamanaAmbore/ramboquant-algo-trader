@@ -288,9 +288,7 @@ def _patch_all_bg_tasks():
         "_task_news_keepwarm",
         "_task_performance",
         "_task_instruments",
-        "_task_daily_snapshot",
         "_task_ticker_watchdog",
-        "_task_post_market_cron",  # the real NAV schedule (calls _run_nav_compute_once)
         "_task_market_lifecycle",
         "_task_closed_hours_refresh",
         "_task_warm_backfill",

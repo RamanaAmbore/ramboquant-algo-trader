@@ -34,18 +34,10 @@ def test_fetch_holdings_direct_exists():
     assert callable(_fetch_holdings_direct), "_fetch_holdings_direct must be callable"
 
 
-def test_task_daily_snapshot_exists():
-    from backend.api.background import _task_daily_snapshot
-    import inspect
-    assert inspect.iscoroutinefunction(_task_daily_snapshot), (
-        "_task_daily_snapshot must be async"
-    )
-
-
-def test_task_daily_snapshot_delegates_to_module():
-    """_task_daily_snapshot must delegate to daily_snapshot module, not reimplement."""
+def test_snapshot_tasks_delegate_to_daily_snapshot_module():
+    """The snapshot path must delegate to daily_snapshot module, not reimplement."""
     assert "daily_snapshot" in _SRC, (
-        "_task_daily_snapshot must import and call daily_snapshot module — "
+        "the snapshot path must import and call the daily_snapshot module — "
         "not reimplement the snapshot logic inline"
     )
 

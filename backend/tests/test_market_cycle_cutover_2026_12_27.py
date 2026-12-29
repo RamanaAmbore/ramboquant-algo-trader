@@ -58,6 +58,7 @@ async def test_first_boot_over_legacy_markers_repeats_nothing_and_alerts_nothing
     # #134: a start-up never warms the sparklines; a warm past its window is recorded
     # missed, without an alert
     quiet |= {"sparkline_warm_nonmcx", "sparkline_warm_mcx"}
+    quiet |= {"nonmcx_snapshot"}     # #135: the probe fires only at its minute; no alert
     states = {k: r.status for (d, k), r in eng.store.rows.items() if d == DAY and k not in quiet}
     assert not {"failed", "missed"} & set(states.values()), states
     assert all(r.alerted_at is None for (_, k), r in eng.store.rows.items() if k not in quiet)

@@ -15,7 +15,7 @@ from datetime import date, datetime, timedelta
 from backend.api.algo.market_cycle_stages import (
     CYCLE, MCX_OPEN, NSE_OPEN, mcx_close, nse_close)
 from backend.api.algo.market_cycle_types import (
-    EVERY_DAY, ONCE, Catchup, Ctx, FinalFailure, next_day, offset)
+    EVERY_DAY, ONCE, POLL, SEND, Ctx, FinalFailure, next_day, offset)
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings_registry import (
@@ -29,11 +29,6 @@ SUMMARY_LIMIT_S = 600            # the broker fetches inside have their own 45 s
 REPORT_LIMIT_S = 600
 _LOOKBACK = timedelta(minutes=1)
 _DISPATCH_WAIT = timedelta(minutes=10)
-
-# every heartbeat while the window is open, as the 30 s loops did
-POLL = Catchup("poll", 2000, 0, None)
-# a send: tried again while nothing was sent, never after a restart cut it
-SEND = Catchup("send", 200, 0, None, on_interrupt="fail")
 
 # process state the bodies kept in their loop's `state` dict
 _STATE: dict = {}
