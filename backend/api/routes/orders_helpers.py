@@ -399,6 +399,7 @@ async def _start_live_chase(account: str, symbol: str, exchange: str,
             if evt == "order_placed":
                 fut.set_result(str(detail.get("order_id") or ""))
             elif evt in ("error", "chase_failed"):
+                _abandoned["evt"] = evt
                 fut.set_exception(RuntimeError(
                     detail.get("error") or "chase failed before initial placement"
                 ))
@@ -496,12 +497,12 @@ async def _start_live_chase(account: str, symbol: str, exchange: str,
     try:
         return await asyncio.wait_for(fut, timeout=_LIVE_CHASE_CONFIRM_TIMEOUT_S)
     except RuntimeError:
-        # Pre-placement "error"/"chase_failed" event — chase_order is
-        # parked in its inter-attempt sleep (safe to cancel) or already
-        # finishing (chase_failed). Cancel outright to close the
-        # unattended-chase window immediately.
+        # "error": chase sleeps between attempts, cancel it. "chase_failed": it
+        # is writing REJECTED now; cancelling loses that write (#168).
         _abandoned["v"] = True
-        if not _chase_task.done():
+        if _abandoned.get("evt") == "chase_failed":
+            await asyncio.wait({_chase_task}, timeout=10)
+        elif not _chase_task.done():
             _chase_task.cancel()
         raise
     except asyncio.TimeoutError:

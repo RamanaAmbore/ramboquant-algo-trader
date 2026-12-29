@@ -6,6 +6,7 @@ resolved through the chase module (`_c`) at call time so tests that patch
 `backend.api.algo.chase.<name>` keep working. Re-exported from chase.py.
 """
 
+from backend.api.routes.orders_row_notify import notify_row_closed
 from backend.shared.exchanges import exch_or_default
 import backend.api.algo.chase as _c
 
@@ -211,6 +212,7 @@ async def _chase_terminal_update_db(
                 else:
                     _c._chase_apply_terminal_mutation(row, _new_status, attempts, final_price, error)
                     await _s.commit()
+                    notify_row_closed(row)  # no-op for FILLED (#168)
                     if _new_status == "FILLED":
                         # 2026-09-27 audit fix (finding #4): chase's own
                         # terminal-fill path never wrote FIFO ledger

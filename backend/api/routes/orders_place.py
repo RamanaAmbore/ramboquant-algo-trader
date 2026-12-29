@@ -23,6 +23,7 @@ from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
+from backend.api.routes import orders_row_notify as _orn
 from backend.shared.exchanges import FO_EXCHANGES
 
 logger = get_logger(__name__)
@@ -1972,6 +1973,7 @@ async def _ticket_place_live(
     _ls_for_translate: int = lot_size if lot_size > 1 else 0
     _ticket_check_mcx_size_cap(data, sym, qty, lot_size)
 
+    _live_algo_id = None
     try:
         _live_algo_id = await _ticket_persist_live_algo_order(
             data, request, account, sym, side, qty,
@@ -1987,10 +1989,7 @@ async def _ticket_place_live(
         # FIFO ledger write are ALL silently skipped, not just delayed.
         # The operator sees a real broker order they can't track in
         # /chases/active, with none of the exit automation they
-        # configured. Root-caused live via AlgoOrder #1088 (2026-09-28,
-        # ~12 min chase, request_id=None, attempts=0, every timing field
-        # NULL — a postback-created orphan row was the ONLY trace).
-        # Fail closed instead: refuse to place until the tracking row
+        # configured. Fail closed instead: refuse to place until the tracking row
         # exists, so a genuine DB blip surfaces as a clear, retryable
         # error rather than an untracked live order.
         if _live_algo_id is None:
@@ -2011,6 +2010,7 @@ async def _ticket_place_live(
     except HTTPException:
         raise
     except Exception as e:
+        await _orn.reject_refused_row(_live_algo_id, e)  # #168
         await _ticket_handle_live_place_error(
             data, account, sym, side, qty, order_type, e, _bk_key,
         )
