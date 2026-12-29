@@ -459,6 +459,63 @@ test.describe('OrderTicket submit-error toast truncation', () => {
     expect(text.length).toBeGreaterThan(80);
   });
 
+  test('a repeat / wide-spread refusal asks once, above the ticket, then resends with both flags', async ({ page }) => {
+    await page.route('**/api/admin/execution/mode', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ mode: 'paper', branch: 'dev', allowed_modes: ['paper'] }),
+    }));
+    const sent = /** @type {any[]} */ ([]);
+    await page.route('**/api/orders/ticket', async (route) => {
+      sent.push(route.request().postDataJSON());
+      const confirmed = !!sent[sent.length - 1].confirm_repeat;
+      await route.fulfill({
+        status: confirmed ? 200 : 409, contentType: 'application/json',
+        body: JSON.stringify(confirmed ? { order_id: '1', status: 'OPEN', mode: 'paper' } : {
+          detail: 'Confirm before placing.',
+          extra: { needs_confirmation: ['repeat', 'spread'],
+            lines: ['Repeat order: BUY X already has qty 10 still open.', 'Spread: X: spread too wide.'] },
+        }),
+      });
+    });
+
+    await loginAsAdmin(page);
+    // Deterministic account + depth + preflight envelope (a routable default
+    // account, so the submit is not refused with "Pick an account").
+    await mockTicketEnv(page);
+    await _mockInstruments(page);
+    await page.goto(`${BASE}/orders`, { waitUntil: 'domcontentloaded', timeout: 30000 });
+    const symInput = page.locator('.ssi-input').first();
+    await expect(symInput).toBeVisible({ timeout: 15_000 });
+    await symInput.fill('CRUDEOIL27JANFUT');
+    const sugg = page.locator('.ssi-drop .ssi-row').first();
+    await expect(sugg).toBeVisible({ timeout: 45_000 });
+    await sugg.click({ force: true });
+
+    // MARKET avoids the "limit price required" validation gate.
+    const typeTrigger = page.locator('[aria-label="Order type"]').first();
+    await typeTrigger.click();
+    const marketOpt = page.locator('.rbq-select-option-label').filter({ hasText: /^MARKET$/ }).first();
+    await marketOpt.click();
+    await expect(typeTrigger).toContainText('MARKET', { timeout: 5_000 });
+
+    await pickSideAndQty(page, 'BUY');
+    const submitBtn = page.locator('.oes-common-submit, .ot-submit').first();
+    await expect(submitBtn).toBeEnabled({ timeout: 10_000 });
+    await submitUntilSent(page, submitBtn);
+
+    const dialog = page.getByRole('dialog').filter({ hasText: 'already has qty 10 still open' });
+    await expect(dialog).toContainText('spread too wide');
+    const place = dialog.getByRole('button', { name: 'Place order' });
+    expect(await place.evaluate((el) => {
+      const b = el.getBoundingClientRect();
+      return el.contains(document.elementFromPoint(b.x + b.width / 2, b.y + b.height / 2));
+    })).toBe(true);
+    expect(sent).toHaveLength(1);
+    await place.click();
+    await expect.poll(() => sent.length).toBe(2);
+    expect([sent[1].confirm_repeat, sent[1].confirm_spread]).toEqual([true, true]);
+  });
+
   test('source: api.js exposes an untruncated err.fullMessage so the toast layer has something non-trimmed to read', () => {
     const api = readFileSync(`${ROOT}/api.js`, 'utf-8');
     // _trimDetail (~32-35 chars) stays reserved for the short, persistent

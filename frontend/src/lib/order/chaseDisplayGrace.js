@@ -164,7 +164,8 @@ export function buildGhosts(disappeared, algoRows, nowMs, durationMs = GHOST_DIS
 export function pruneGhosts(ghosts, liveIds, nowMs) {
   if (!Array.isArray(ghosts) || ghosts.length === 0) return [];
   const live = liveIds instanceof Set ? liveIds : new Set(liveIds || []);
-  return ghosts.filter((g) => !live.has(g.id) && g.expiresAt > nowMs);
+  // A Pending (held) row carries Release / Cancel, so it does not time out.
+  return ghosts.filter((g) => !live.has(g.id) && (g.cls === 'pending' || g.expiresAt > nowMs));
 }
 
 /**

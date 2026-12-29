@@ -741,6 +741,7 @@ class BasketOrderRequest(msgspec.Struct):
     # Set by the confirmation dialog (repeat order / wide spread).
     confirm_repeat: bool = False
     confirm_spread: bool = False
+    max_spread_pct: Optional[float] = None   # the chain gate's Spread%
 
 
 class BasketLegResult(msgspec.Struct):

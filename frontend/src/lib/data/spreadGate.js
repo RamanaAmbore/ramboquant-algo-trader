@@ -55,6 +55,12 @@ export const SPREAD_GATE_MAX_WAIT_MS = 120_000;
 const _OPT_SYM_RE = /^([A-Z]+?)(\d{2}[A-Z]{3}|\d{4,5})(\d+(?:\.\d+)?)(CE|PE)$/;
 
 let _spreadAckAt = 0;
+let _lastMax = { pct: null, at: 0 };
+
+/** The Spread% the chain gate used a moment ago, so the server judges the same. */
+export function recentSpreadMax(now = Date.now()) {
+  return now - _lastMax.at < 60_000 ? _lastMax.pct : null;
+}
 
 /** True once, right after "Place anyway" on the chain gate, so the server does
  *  not ask about the same spread a second time. */
@@ -498,6 +504,7 @@ export function resolveLegHeldContext(leg, account, positionRows) {
  * @returns {Array<{tradingsymbol: string, exchange: string, maxSpreadPct: number, label: string}>}
  */
 export function buildSpreadGatePlan(basket, account, positionRows, maxSpreadPct) {
+  _lastMax = { pct: maxSpreadPct, at: Date.now() };
   /** @type {Array<{tradingsymbol: string, exchange: string, maxSpreadPct: number, label: string}>} */
   const items = [];
   for (const leg of basket || []) {

@@ -8,7 +8,8 @@ async function _ask(/** @type {string[]} */ lines) {
   if (!_modal) {
     const [{ mount, tick }, { default: ConfirmModal }] = await Promise.all(
       [import('svelte'), import('$lib/ConfirmModal.svelte')]);
-    _modal = mount(ConfirmModal, { target: document.body });
+    // Above every surface an order is sent from (ticket, drawer, full-screen card).
+    _modal = mount(ConfirmModal, { target: document.body, props: { zIndex: 'var(--z-confirm-over-drawer)' } });
     await tick();
   }
   return _modal.ask({

@@ -52,9 +52,9 @@ async def repeat_warning(account: str, symbol: str, side: str) -> str | None:
     return f"{head} already has {seen}."
 
 
-async def spread_warning(symbol: str, exchange: str) -> str | None:
+async def spread_warning(symbol: str, exchange: str, max_pct: float | None = None) -> str | None:
     from backend.api.algo.spread_check import check_spreads, resolve_max_spread_pct
-    threshold, _ = resolve_max_spread_pct(None, None)
+    threshold, _ = resolve_max_spread_pct(None, {"wing_max_spread_pct": max_pct})
     result = (await check_spreads([{"tradingsymbol": symbol, "exchange": exchange}], threshold))[0]
     return None if result.ok else f"Spread: {symbol}: {result.reason}."
 
@@ -65,7 +65,8 @@ def _opens_option(symbol: str, exchange: str, intent: str | None) -> bool:
             and (intent or "").lower() != "close")
 
 
-async def require_confirmation(legs, *, confirm_repeat: bool, confirm_spread: bool) -> None:
+async def require_confirmation(legs, *, confirm_repeat: bool, confirm_spread: bool,
+                               max_spread_pct: float | None = None) -> None:
     """`legs`: (account, symbol, exchange, side, intent). One refusal lists
     every warning not yet confirmed; nothing has been placed."""
     lines: list[str] = []
@@ -76,7 +77,7 @@ async def require_confirmation(legs, *, confirm_repeat: bool, confirm_spread: bo
         if not confirm_repeat:
             found.append(("repeat", await repeat_warning(account, symbol, side)))
         if not confirm_spread and _opens_option(symbol, (exchange or "").upper(), intent):
-            found.append(("spread", await spread_warning(symbol, exchange.upper())))
+            found.append(("spread", await spread_warning(symbol, exchange.upper(), max_spread_pct)))
         for kind, line in found:
             if line:
                 lines.append(line)
@@ -100,5 +101,6 @@ async def confirm_basket(data, eff_mode: str) -> None:
         await require_confirmation(
             [((g.account or "").strip(), leg.tradingsymbol, leg.exchange, leg.transaction_type, leg.intent)
              for g in data.groups for leg in g.legs],
+            max_spread_pct=getattr(data, "max_spread_pct", None),
             confirm_repeat=getattr(data, "confirm_repeat", False),
             confirm_spread=getattr(data, "confirm_spread", False))

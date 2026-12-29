@@ -100,3 +100,37 @@ async def test_basket_is_checked_leg_by_leg_and_paper_is_not():
         with pytest.raises(HTTPException) as e:
             await oc.confirm_basket(data, "live")
     assert len(e.value.extra["lines"]) == 2
+
+
+@pytest.mark.asyncio
+@pytest.mark.real_order_confirm
+async def test_the_earlier_orders_query_is_a_valid_statement():
+    from sqlalchemy.dialects import postgresql
+    seen = []
+
+    class _Session:
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *a):
+            return False
+
+        async def execute(self, stmt):
+            seen.append(str(stmt.compile(dialect=postgresql.dialect(),
+                                         compile_kwargs={"render_postcompile": True})))
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+
+    with patch("backend.api.database.async_session", _Session):
+        assert await oc.repeat_warning("ZG0000", CE, "BUY") is None
+    for column in ("account", "symbol", "transaction_type", "mode", "status", "filled_at"):
+        assert f"algo_orders.{column}" in seen[0]
+
+
+@pytest.mark.asyncio
+@pytest.mark.real_order_confirm
+async def test_the_callers_spread_tolerance_is_used():
+    quote = {"depth": {"buy": [{"price": 99.0}], "sell": [{"price": 100.0}]}, "last_price": 100.0}
+    broker = SimpleNamespace(quote=lambda keys: {keys[0]: quote})
+    with patch("backend.brokers.registry.get_market_data_broker", lambda: broker):
+        assert await oc.spread_warning(CE, "MCX", 2.0) is None
+        assert "exceeds" in await oc.spread_warning(CE, "MCX", 0.5)

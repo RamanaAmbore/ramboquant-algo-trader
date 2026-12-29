@@ -678,7 +678,7 @@
           {#if !compact}
             <span class="cc-col cc-mode"></span>
           {/if}
-          <span class="cc-col cc-col-actions">{#if ghost.cls === 'pending'}<HeldRowActions order={{ ...ghost, status: 'HELD' }} />{/if}</span>
+          <span class="cc-col cc-col-actions">{#if ghost.cls === 'pending'}<HeldRowActions order={{ ...ghost, status: 'HELD' }} onDone={() => { _ghosts = _ghosts.filter((g) => g.id !== ghost.id); }} />{/if}</span>
         </div>
       {/each}
     {/if}
