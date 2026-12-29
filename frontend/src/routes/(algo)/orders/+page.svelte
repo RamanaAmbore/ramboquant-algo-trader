@@ -592,6 +592,18 @@
   .oc-page-wrap {
     flex: 1 1 auto;
   }
+  /* Held rows stay usable: the list keeps a readable height, and in full screen
+     the card itself is the overlay (Held orders, then the order book) instead of
+     the order book covering the Held orders box. */
+  .oc-fill :global(.ob-scroll) { min-height: 16rem; }
+  .oc-fill.fs-card-on :global(.held-card) { flex: 0 0 auto; max-height: 45%; overflow-y: auto; }
+  .oc-fill.fs-card-on :global(.ob-root.fs-card-on) {
+    position: static !important;
+    flex: 1 0 24rem;
+    overflow: visible !important;
+    box-shadow: none !important;
+    animation: none;
+  }
   .oc-fill {
     /* Activity card grows to consume spare vertical space when the
        wrap is taller than its other children (short Entry, no Chases).
@@ -631,46 +643,6 @@
   .oc-chase-body { padding: 0; }
   :global(.oc-chase-body .cc-root) { width: 100%; }
   /* bucket-card-book retired (Order Book merged into Activity card). */
-
-  /* .mp-section-label is defined globally in app.css. */
-  /* Match each card's section-label colour to its left-edge accent. */
-  /* .bucket-card-activity section-label color override retired —
-     section labels now share one default treatment so cards
-     don't carry per-section color schemes. */
-  /* Operator: "order entry card header in order page and modal should
-     be more prominent". Bumps the section label to a chip-style amber
-     pill so the "ORDER ENTRY" reads at a glance from across the
-     screen. Activity card label scoped separately so it keeps its
-     section-specific cyan. */
-
-  /* History list — retired with the History tab. Style block kept
-     empty for callsite stability but no element uses it. */
-
-  /* UnifiedLog-specific row overrides retired with the custom
-     book/log tabs — LogPanel renders its own card styles inside the
-     Activity card now. */
-
-  /* Order History tab dead CSS removed (~50 lines): oc-act-empty,
-     oc-act-head[-done], oc-act-count, oc-act-row[-done],
-     oc-act-status[-pending|-complete|-rejected|-cancelled],
-     oc-act-side, oc-act-qty, oc-act-sym, oc-act-px, oc-act-meta. */
-
-  /* Common action footer at the bottom of the Order Entry card.
-     Mode pills · Exit · +Basket · Side · BUY/SELL submit. The
-     buttons dispatch to whichever tab is active (Ticket / Chain /
-     Command) so the operator always sees the same row of
-     affordances regardless of which entry channel they're using. */
-  /* .oc-actions / .oc-mode-pill / .oc-act-{exit,basket,side,submit}
-     CSS retired — the page-level custom footer was replaced by
-     SymbolPanel's shared .oes-common-actions block so both surfaces
-     (modal + /orders) read from one component. ~80 lines dropped. */
-
-  /* "ORDER ENTRY" label (.oc-entry-label/.oc-entry-icon) removed with
-     the header row itself (2026-10, operator request — the whole
-     Order Entry CardHeader is gone, not just restyled). */
-  /* Exchange filter strip + per-row Modify/Cancel/Reconcile buttons
-     retired — the Activity card now mounts LogPanel which carries its
-     own filter chips + action buttons via `.lp-oc-actions`. */
 
   /* Symbol text as a clickable affordance — underline on hover so
      the operator knows it's interactive. */

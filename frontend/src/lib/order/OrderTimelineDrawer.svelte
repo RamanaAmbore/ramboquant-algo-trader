@@ -36,7 +36,7 @@
 
   const {
     open = false, orders = [], orderContext = {}, onClose,
-    linkedOrders = null, onSelectLinked = undefined,
+    linkedOrders = null, onSelectLinked = undefined, actions = undefined,
   } = $props();
 
   // ── Kind → color mapping ──────────────────────────────────────────────
@@ -171,8 +171,8 @@
       </div>
     {/if}
 
-    <!-- Order sections -->
     <div class="otd-body">
+      {@render actions?.()}
       {#if grouped.length === 0}
         <div class="otd-empty">No open chase orders</div>
       {:else}

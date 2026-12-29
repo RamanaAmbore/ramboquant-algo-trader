@@ -340,3 +340,9 @@ Smaller items of #56 (one commit each, tests `*_2026_12_26.py`):
 - [x] Postback fallback row match: quantities compared in the same unit (`orders_fallback_qty.py`): a Kite MCX/NCO postback quantity is lots, matched on `qty * lot_size`; unknown lot size never matches a commodity row; other brokers keep the either-unit match.
 - [x] Groww orphan rows: the postback has no account; it is resolved only when exactly one loaded account belongs to that broker (`orders_orphan_account.py`). With several accounts it stays the broker-id placeholder (a guess could attribute a fill to the wrong account); no order-id lookup exists because `trade_fills` stores only masked keys.
 - [x] UI algo feed cap: the orders page asks for 300 algo rows (`ALGO_FEED_LIMIT`, backend caps at 500) instead of 100 and `OrderBookNotice` says "Showing the last 300 algo orders; older ones are not listed" when the feed comes back full (`ordersNotice.js`, `marketDataStores.svelte.js`). The LogPanel Order tab and the fill pollers keep their 100-row recency windows.
+
+## Held orders are releasable from every view (#170)
+
+Release / Cancel sit on the Held orders box, on each HELD order card and in the card window ([HeldRowActions.svelte](../../frontend/src/lib/order/HeldRowActions.svelte); the card and window confirm first). On /orders, full screen makes the activity card the overlay (Held orders, then the order book); `OrderBook`'s own `.fs-card-on` must not be a second fixed layer there, or it covers the box. Test: `frontend/e2e/held_release_cards.spec.js`.
+- Invariant: a failed `/held/` load shows a notice, never an empty box that reads as "nothing held".
+- Invariant: a HELD row always has a visible Release and Cancel. Release re-reads the live position (uncached per-account read) and refuses or resolves a flat, flipped or stale position; it does not look at other working close orders.

@@ -15,19 +15,17 @@
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
+  import { ordersStore } from '$lib/data/marketDataStores.svelte.js';
+  import { heldChanged, notifyHeldChanged } from '$lib/data/heldRows.js';
 
   let confirmRef = $state(null);
   let releasingAll = $state(false);
+  let loadFailed = $state(false);
 
   let rows = $state(/** @type {any[]} */ ([]));
   let busy = $state(/** @type {Record<string, boolean>} */ ({}));
 
-  // 2026-11-24 fix (audit finding #6, frontend half) — this card used to
-  // load once on mount and never again. An operator had to manually
-  // reload the page to see a newly-staged hold, or to notice one had
-  // auto-released. Polls on the same 30s cadence BrokerHealthBadge.svelte
-  // already uses, via the shared visibleInterval helper (NavCard.svelte's
-  // own load()/stopInterval() convention).
+  // Polls every 30s so a new or auto-released hold shows without a reload.
   /** @type {(() => void) | null} */
   let stopInterval = null;
 
@@ -87,11 +85,7 @@
     return 'Pending';
   }
 
-  // 2026-10 fix: the hold categories previously all rendered with the
-  // exact same --algo-muted color — an operator scanning this card
-  // couldn't tell at a glance which kind of hold they were looking at.
   // One CSS class per kind, ranked by how urgent leaving it held is.
-  // ('Bracket exit' branch removed 2026-11, see kindOf()'s own comment.)
   function kindClassOf(row) {
     const kind = kindOf(row);
     if (kind === 'Repeated rejection') return 'held-kind-rejection';
@@ -107,7 +101,8 @@
     try {
       const resp = await fetchHeldOrders();
       rows = Array.isArray(resp?.held) ? resp.held : [];
-    } catch (_) { /* keep last good */ }
+      loadFailed = false;
+    } catch (_) { loadFailed = true; /* keep last good rows */ }
   }
 
   async function release(row) {
@@ -115,10 +110,10 @@
     try {
       await releaseHeldOrder(row.id);
       toast?.success?.(`Released ${row.side} ${row.qty} ${row.symbol}`);
-      await load();
     } catch (e) {
       toast?.error?.(e?.message || 'Release refused');
     } finally {
+      held_done();
       busy = { ...busy, [row.id]: false };
     }
   }
@@ -136,10 +131,10 @@
     try {
       await cancelHeldOrder(row.id);
       toast?.success?.(`Cancelled ${row.side} ${row.qty} ${row.symbol}`);
-      await load();
     } catch (e) {
       toast?.error?.(e?.message || 'Cancel refused');
     } finally {
+      held_done();
       busy = { ...busy, [row.id]: false };
     }
   }
@@ -172,21 +167,34 @@
     }
     releasingAll = false;
     toast?.success?.(`Released ${released}${refused ? `, refused ${refused}` : ''}`);
-    await load();
+    held_done();
   }
 
+  // Reload this card (through the subscription below) and the order book.
+  function held_done() {
+    notifyHeldChanged();
+    ordersStore.load({ force: true });
+  }
+
+  // Runs once on subscribe (the first load), then after every release or cancel.
+  const _unsubHeld = heldChanged.subscribe(() => { if (typeof window !== 'undefined') load(); });
+
   onMount(() => {
-    load();
     stopInterval = visibleInterval(load, 30_000);
     _clockTimer = setInterval(() => { _nowMs = Date.now(); }, 1000);
   });
   onDestroy(() => {
+    _unsubHeld();
     if (stopInterval) stopInterval();
     if (_clockTimer) clearInterval(_clockTimer);
   });
 </script>
 
 <ConfirmModal bind:this={confirmRef} />
+<!-- A failed load must not look like "nothing is held". -->
+{#if loadFailed}
+  <p class="held-load-error" role="alert">Held orders could not be loaded. Use Release on the HELD order card.</p>
+{/if}
 {#if rows.length}
   <section class="held-card" aria-label="Held orders">
     <CardHeader title="Held orders" showControls={false} detectOverflow={false}>
@@ -226,19 +234,13 @@
 {/if}
 
 <style>
-  /* 2026-10 cleanup: hand-written rgba literals + hardcoded radii/opacity
-     replaced with the app.css token set every other algo card/button
-     already uses (--algo-amber-border-soft, --btn-radius,
-     --btn-disabled-opacity, the --btn-amber- and --btn-sell- families). */
   .held-card {
     border: 1px solid var(--algo-amber-border-soft);
     border-radius: var(--btn-radius);
     padding: 6px 8px;
     margin-bottom: 8px;
   }
-  /* .held-head/.held-title retired — CardHeader now owns the title bar
-     (2026-10 CardHeader adoption sweep); push-right-of-Release-all comes
-     from CardHeader's own middle spacer instead of a local flex:1 rule. */
+  .held-load-error { color: var(--algo-amber); font-size: var(--fs-sm); margin: 0 0 8px; }
   .held-count {
     color: var(--algo-muted);
     font-weight: 400;
@@ -256,11 +258,7 @@
   .held-kind-expiry    { color: var(--algo-amber); background: var(--algo-amber-bg-strong); padding: 1px 5px; border-radius: 3px; }
   .held-kind-rejection { color: var(--algo-orange); background: color-mix(in srgb, var(--algo-orange) 22%, transparent); padding: 1px 5px; border-radius: 3px; }
   .held-kind-agent-close { color: var(--algo-green); background: var(--algo-green-bg-strong); padding: 1px 5px; border-radius: 3px; }
-  /* 2026-11-24 fix (audit finding #19) — neutral styling for a row this
-     card genuinely doesn't recognize, instead of misreporting it as
-     Expiry close's own amber. The pre-2026-10 undifferentiated color
-     every category used to share, before the per-category tint fix
-     above. */
+  /* Neutral styling for a category this card does not recognise. */
   .held-kind-pending   { color: var(--algo-muted); background: color-mix(in srgb, var(--algo-muted) 18%, transparent); padding: 1px 5px; border-radius: 3px; }
   .held-desc { flex: 1; color: var(--algo-slate); }
   /* 2026-11-24 fix (audit finding #6, frontend half) — muted, not an
