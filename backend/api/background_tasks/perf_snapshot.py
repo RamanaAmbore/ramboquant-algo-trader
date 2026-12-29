@@ -6,6 +6,7 @@ import asyncio
 from datetime import datetime, timezone
 from typing import Optional
 from backend.api.background_tasks.retention import _apply_retention
+from backend.api.background_tasks.pnl_sync_guard import kill_and_reap
 from backend.api.background_tasks._common import logger
 from backend.api.background_tasks.perf_snapshot_login import _runtime_credentials
 
@@ -193,6 +194,9 @@ async def _perf_snapshot_once() -> None:
                     "Background: _task_perf_snapshot static step timed out after 120s"
                 )
                 return None
+            except asyncio.CancelledError:
+                await kill_and_reap(proc)  # a cut task must not orphan the child
+                raise
         except Exception as exc:
             logger.error(
                 "Background: _task_perf_snapshot static step launch failed: %s", exc
@@ -276,6 +280,9 @@ async def _perf_snapshot_once() -> None:
                     timeout_s,
                 )
                 return None
+            except asyncio.CancelledError:
+                await kill_and_reap(proc)
+                raise
         except Exception as exc:
             logger.error(
                 "Background: _task_perf_snapshot runtime launch failed: %s", exc

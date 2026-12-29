@@ -126,7 +126,8 @@ def _smtp_send(
     """Open SMTP connection and send. Returns (success, message)."""
     try:
         if is_enabled('mail'):
-            with _IPv4SMTP(smtp_server, smtp_port) as server:
+            # a timeout on every socket step: a silent server must not hang the sender
+            with _IPv4SMTP(smtp_server, smtp_port, timeout=60) as server:
                 server.starttls()
                 server.login(smtp_user, smtp_pass)
                 server.sendmail(smtp_user, envelope_to, msg.as_string())

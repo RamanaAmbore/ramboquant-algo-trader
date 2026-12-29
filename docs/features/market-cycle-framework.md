@@ -483,3 +483,9 @@ Overrides A to N for this stage. Code: `algo/market_cycle_maint.py`; test: `test
 | 04:05 | `purge_perf_snapshots` | own loop, also at boot |
 
 Not moved: the 00:30 sparkline warm, and NAV, close summary and strategy snapshot in the post-market cron.
+
+**Time limits** (#143 pattern): every task of this stage declares `limit_s` (900 s; 3600 s for
+`monthly_statement`, `hedge_proxy_regression`, `perf_snapshot`), so a hung one gives its run
+slot back, is alerted as running too long and is retried. A cut never splits an LP statement
+send from its row (shielded), kills the perf-snapshot subprocess, and leaves a hung regression
+call on its own throwaway thread. The mail socket has a 60 s timeout.

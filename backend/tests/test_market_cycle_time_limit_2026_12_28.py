@@ -68,9 +68,10 @@ async def test_a_task_without_a_limit_is_unchanged():
     assert row(eng, "slow").last_error == "timeout after 0.05s" and not overruns(cap)
 
 
-def test_only_the_content_tasks_declare_a_limit():
+def test_only_the_content_and_maintenance_tasks_declare_a_limit():
     tasks = cyc.engine().cycle.tasks
-    assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT)
+    maint = {k for k, t in tasks.items() if t.stage == "0200-all-maint"}
+    assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT) | maint
     assert {tasks[k].limit_s for k in CONTENT} == {900}
 
 

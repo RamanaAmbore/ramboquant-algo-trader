@@ -12,7 +12,7 @@ from backend.api.background_tasks.pnl_sync import (
     _pnl_sync_resume_after_restart,
     _spawn_daily_pnl_sync,
 )
-from backend.api.background_tasks._common import _run, logger
+from backend.api.background_tasks._common import _run, _run_content, logger
 
 async def _task_instruments() -> None:
     """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
@@ -282,7 +282,8 @@ async def _hedge_proxy_regression_once() -> None:
                 skipped += 1
                 continue
             try:
-                beta, r2, n, sigma_t, sigma_p = await asyncio.to_thread(
+                # own thread: a cut (hung) call must not use up a shared pool
+                beta, r2, n, sigma_t, sigma_p = await _run_content(
                     _compute_regression, broker, row.proxy_symbol, row.target_root, window,
                 )
             except Exception as exc:
