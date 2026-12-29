@@ -45,8 +45,7 @@ entries and broker sessions are never restarted.
 | bg-trade-fill-poll | restart required | `polling.trade_fill_poll_seconds` |
 | bg-agent-close-auto-release | restart required | `hold.agent_close_auto_release_poll_seconds` |
 | bg-performance | re-times in place | `performance.refresh_interval` |
-| bg-visitor-log | re-times in place | `visitors.report_time_ist` |
-| bg-market-cycle | re-times in place; restarts single tasks | `market.{extra_trading_days, claude_primary_enabled, claude_wait_until_ist}`; `connections.retry_count`; `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active` |
+| bg-market-cycle | re-times in place; restarts single tasks | `market.{extra_trading_days, claude_primary_enabled, claude_wait_until_ist}`; `connections.retry_count`; `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active`; `visitors.report_time_ist` |
 | log-handlers | rebuilt in place | `logging.{file_log_level, console_log_level, error_log_level}` |
 | log-store | rebuilt in place | `log.db_min_level` |
 | market-probe | rebuilt in place | `market.bellwether_symbols` |
@@ -66,7 +65,6 @@ entries and broker sessions are never restarted.
 | bg-closed-hours-refresh | new value is enough | (no settings) |
 | bg-warm-backfill | new value is enough | (no settings) |
 | bg-market-cycle, maintenance tasks | each task's `uses` | the `retention.*`, `hedge_proxies.*`, `perf_snapshot.*`, `simulator.iteration_retention_days`, `mcp.audit_retention_days`, `notifications.monthly_statement_email` keys |
-| bg-broker-daily | new value is enough | (no settings) |
 | bg-deploy-sync-check | new value is enough | (no settings) |
 | bg-paper-chase | new value is enough | `simulator.chase_max_attempts` |
 | _ticker_watchdog | new value is enough | `kite_ticker.{unhealthy_threshold, swap_cooldown_seconds, all_down_watchdog_seconds}` |

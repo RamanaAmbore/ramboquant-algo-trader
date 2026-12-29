@@ -590,8 +590,8 @@ against the old schedulers first): `test_market_cycle_day_end_characterisation_2
 
 | Task | Stage | Time | Days | Window end |
 |---|---|---|---|---|
-| `nonmcx_unsub` | 1530-nse-close | NSE close + 1 min | `nse_open` | midnight |
-| `mcx_ticker_stop` | 2330-mcx-close | MCX close + 1 min | `mcx_open` | 02:00 next day |
+| `nonmcx_unsub` | 1530-nse-close | NSE close + 1 min | `every_day` | midnight |
+| `mcx_ticker_stop` | 2330-mcx-close | MCX close + 1 min | `every_day` | 02:00 next day |
 | `broker_daily` | 2330-mcx-close | MCX close + 15 min | `every_day` | 08:00 next day |
 | `visitor_log` | 2330-mcx-close | `visitors.report_time_ist` (auto: MCX close + 5 min; 00:xx is the next morning) | `every_day` | 08:00 next day |
 
@@ -601,11 +601,16 @@ against the old schedulers first): `test_market_cycle_day_end_characterisation_2
   `RAMBOQ_USE_CONN_SERVICE` set neither job reaches it. `per_process` does them again after a
   restart inside the window. `nonmcx_unsub` stays at the NSE cash close although F&O (15:45)
   and CDS (17:00) still trade, as before.
+- **Days of the ticker tasks.** The rule is the old one, `session_close()` of the gate: without a
+  close the task is not applicable. `market_day()` is not used (#139 names it): it answers closed
+  on a zero-width special-session row, where the old code still stopped the ticker.
 - **Weekly visitor send.** `task_markers.visitor_weekly_sent_date` stops a second digest.
 - **Changed.** No start-up runs: a restart no longer re-writes today's visitor report or
   re-aggregates yesterday's broker issues; a missed run is made up only inside its window
   (was: a missed Sunday digest up to 48 h later). `broker_daily` re-reads the day before on
-  every run, so one missed night is filled by the next. A full MCX holiday stops nothing.
+  every run, so one missed night is filled by the next.
+- **Catch-up end.** `broker_daily` and `visitor_log` use the stage's 08:00, past the 05:30 end of the
+  market day.
 - **Deleted:** `_session_guard`, `_sg_recover_nonmcx_close`, `_sg_recover_mcx_close`,
   `_ds_tick_nonmcx_unsub`, `_ds_tick_mcx_stop`, `_task_visitor_log_daily`,
   `_task_broker_issue_daily`, `next_mcx_close_fire`, the `bg-visitor-log` live setting.

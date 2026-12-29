@@ -280,7 +280,7 @@ SEEDS: list[tuple] = [
      "task fires. Default auto: MCX close + 5 min (23:35 in US daylight "
      "saving, 00:00 otherwise; legacy 23:35 means auto). Change "
      "to e.g. '17:00' for an evening report or '03:30' for an overnight "
-     "run. Takes effect on the next scheduling cycle (within 24 hours).",
+     "run. A saved time takes effect at once.",
      "HH:MM IST", None),
     ("visitors", "visitors.retention_days", "int", 30,
      "visitor_log rows older than this are purged by the daily task. "

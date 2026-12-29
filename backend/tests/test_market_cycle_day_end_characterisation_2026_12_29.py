@@ -4,6 +4,7 @@ and the visitor report run. Written and first run against the legacy schedulers
 (`ticker_server`, `broker_run`, `visitor_run`) changed when the market cycle took over."""
 from __future__ import annotations
 
+import asyncio
 import copy
 from contextlib import ExitStack
 from datetime import date, datetime, timedelta
@@ -286,7 +287,7 @@ def test_the_declaration():
     tasks = {k: cycle.tasks[k] for k in keys}
     assert all(t.slotless and t.limit_s and not t.prod_only for t in tasks.values())
     assert [k for k, t in tasks.items() if t.per_process] == ["nonmcx_unsub", "mcx_ticker_stop"]
-    assert [t.days for t in tasks.values()] == ["nse_open", "mcx_open", "every_day", "every_day"]
+    assert [t.days for t in tasks.values()] == ["every_day"] * 4
     assert tasks["visitor_log"].uses == ("visitors.report_time_ist",)
     cycle.finalize()
 
@@ -329,3 +330,118 @@ async def test_a_date_override_moves_the_unsubscribe(world, day, close):
                       lambda g, d: [dated] if (g, d) == ("NON-MCX", day) else real(g, d)):
         await ticker_server(world, at(day, 9, 30), at(day, 17))
     assert world.unsubs == [at(day, *close) + timedelta(minutes=1)]
+
+
+# -- which days: the real `session_close` over a seeded schedule ---------------------
+SAT, SUN_S = SAT, SUN
+
+
+def _row(gate, close, day=None, open_=True):
+    from datetime import time as dtime
+    return SimpleNamespace(gate=gate, date=day, is_open=open_, session_name="regular",
+                           weekdays=[0, 1, 2, 3, 4], exchanges=["MCX"] if gate == "MCX" else ["NSE"],
+                           open_time=dtime(9, 0) if open_ else None,
+                           close_time=dtime(*close) if open_ else None, snapshot_time=None)
+
+
+def _special(exchange, day, start, end):
+    from datetime import time as dtime
+    return {"date": day, "exchange": exchange, "start": dtime(*start), "end": dtime(*end)}
+
+
+SCHEDULES = {
+    "weekday": (MON, {}, [], True, True),
+    "weekend": (SAT, {}, [], False, False),
+    "nse holiday": (MON, {"NSE": {MON}}, [], False, True),
+    "full mcx holiday": (MON, {"NSE": {MON}, "MCX": {MON}}, [], False, True),
+    "zero-width mcx row": (MON, {}, [("MCX", _special("MCX", MON, (17, 0), (17, 0)))], True, True),
+}
+
+
+@pytest.mark.parametrize("name", list(SCHEDULES) + ["closed date rows", "open date rows"])
+async def test_the_tasks_run_exactly_where_the_old_code_found_a_close(name):
+    """The old condition was `session_close(gate rows) is not None`; `market_day` is a
+    different question and is not asked."""
+    from backend.api.helpers import exchange_clock_holidays as ech
+    from backend.api.helpers import market_status_resolver as msr
+    day, holidays, specials = MON, {}, []
+    rows = [_row("NON-MCX", (15, 30)), _row("MCX", (23, 30))]
+    if name in SCHEDULES:
+        day, holidays, specials, _, _ = SCHEDULES[name]
+    elif name == "closed date rows":
+        rows += [_row("NON-MCX", (15, 30), MON, False), _row("MCX", (23, 30), MON, False)]
+    else:
+        day = SAT
+        rows += [_row("NON-MCX", (15, 30), SAT), _row("MCX", (23, 30), SAT)]
+    unsubs, stops = [], []
+    with patch.object(ec, "_CACHE", rows), \
+         patch.dict(ech._HOLIDAYS, {"NSE": holidays.get("NSE", set()),
+                                    "MCX": holidays.get("MCX", set())}, clear=True), \
+         patch.object(msr, "specials_on", lambda x, d: [s for e, s in specials if e == x and s["date"] == d]), \
+         patch.object(sc, "_snapshot_unsub_nonmcx", AsyncMock(side_effect=lambda: unsubs.append(1))), \
+         patch.object(sc, "_snapshot_stop_ticker", lambda: stops.append(1)), \
+         patch.object(cal, "refresh_schedule", AsyncMock()):
+        had_nse = msr.session_close(ec._effective_gate_rows_for_date("NON-MCX", day), "NSE", day)
+        had_mcx = msr.session_close(ec._effective_gate_rows_for_date("MCX", day), "MCX", day)
+        sc._unsub_nonmcx_done_global = sc._ticker_stop_done_global = None
+        engine = engine_of(World(), "nonmcx_unsub", "mcx_ticker_stop")
+        await tick(engine, at(day, 23, 45), boot=True, passes=2)
+    assert bool(unsubs) is (had_nse is not None), (name, had_nse)
+    assert bool(stops) is (had_mcx is not None), (name, had_mcx)
+
+
+# -- restart at every minute, and mid-run --------------------------------------------
+def _every_minute(start, end):
+    while start <= end:
+        yield start
+        start += timedelta(minutes=1)
+
+
+async def _restarting_every_minute(world, keys, start, end):
+    for now in _every_minute(start, end):
+        sc._unsub_nonmcx_done_global = sc._ticker_stop_done_global = None
+        world.now = now
+        await tick(engine_of(world, *keys), now, boot=True, passes=2)
+
+
+async def test_a_restart_every_minute_sends_one_report_and_one_rollup(world):
+    await _restarting_every_minute(world, ("broker_daily", "visitor_log"),
+                                   at(SUN, 15, 25), at(MON, 8, 5))
+    assert world.reports == [(at(SUN, 23, 35), SUN)] and world.sends == [SUN]
+    assert world.broker == [(at(SUN, 23, 45), SUN), (at(SUN, 23, 45), SAT)]
+
+
+async def test_a_restart_every_minute_touches_the_ticker_only_inside_its_windows(world):
+    await _restarting_every_minute(world, ("nonmcx_unsub", "mcx_ticker_stop"),
+                                   at(MON, 15, 25), at(TUE, 8, 5))
+    assert world.unsubs == list(_every_minute(at(MON, 15, 31), at(MON, 23, 59)))
+    assert world.stops == list(_every_minute(at(MON, 23, 31), at(TUE, 1, 59)))
+
+
+@pytest.mark.parametrize("how", ["shutdown", "crash"])
+@pytest.mark.parametrize("key", ["visitor_log", "broker_daily"])
+async def test_a_run_cut_by_a_restart_is_run_again_and_sends_once(world, how, key):
+    started, hang = asyncio.Event(), asyncio.Event()
+
+    async def parked(*_a, **_k):
+        started.set()
+        await hang.wait()
+
+    now = at(SUN, 23, 50)
+    body = "_visitor_log_once" if key == "visitor_log" else "_broker_issue_daily_once"
+    old = engine_of(world, key)
+    world.now = old.clock.now = now
+    with patch.object(ops_tasks, body, parked):
+        await old.self_heal(now)
+        await started.wait()
+        if how == "crash":                    # the row stays `running`
+            world.store = copy.deepcopy(world.store)
+        await old.cancel_all()
+    for minute in (51, 52):
+        await drive(world, (key,), at(SUN, 23, minute), at(SUN, 23, minute))
+    row = world.store.rows[(SUN, key)]
+    assert (row.status, row.interruptions) == ("done", 1)
+    if key == "visitor_log":
+        assert world.sends == [SUN] and len(world.reports) == 1
+    else:
+        assert [d for _, d in world.broker] == [SUN, SAT]

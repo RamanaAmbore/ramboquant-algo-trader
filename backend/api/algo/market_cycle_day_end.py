@@ -2,6 +2,9 @@
 `visitor_log`. Bodies are the existing functions of `background_tasks`; when and on which
 days they run is what their own schedulers did.
 
+The two ticker jobs are `every_day`: whether the gate has a session is `session_close`'s
+answer, as before, not `market_day` (they differ, e.g. on a zero-width special-session row).
+
 All are `slotless` (each had its own loop or tick) and quiet: their bodies log their own
 errors, and a server that was down past a window raises nothing, as before.
 
@@ -12,9 +15,8 @@ from __future__ import annotations
 
 from datetime import date, datetime, time as dtime, timedelta
 
-from backend.api.algo.market_cycle_stages import (
-    CYCLE, MCX_OPEN, NSE_OPEN, mcx_close, nse_close)
-from backend.api.algo.market_cycle_types import EVERY_DAY, ONCE, Ctx, next_day
+from backend.api.algo.market_cycle_stages import CYCLE, mcx_close, nse_close
+from backend.api.algo.market_cycle_types import EVERY_DAY, ONCE, Ctx, NotApplicableNow, next_day
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings_registry import USES_VISITOR_LOG
@@ -39,14 +41,18 @@ async def _quiet(row, rows, now) -> bool:
 
 
 # -- ticker ------------------------------------------------------------------------
+def _session_close(gate: str, exchange: str, d: date) -> "dtime | None":
+    """The gate's close of the date (date rows, special sessions); None = no session."""
+    from backend.api.helpers import exchange_clock
+    from backend.api.helpers.market_status_resolver import session_close
+    return session_close(exchange_clock._effective_gate_rows_for_date(gate, d), exchange, d)
+
+
 def _after_close(gate: str, exchange: str):
-    """The gate's close of the date (`session_close`: date rows, special sessions) plus
-    a minute; the usual close when the schedule has none."""
+    """A minute after the gate's close; the usual close when there is no session, so the
+    trigger always resolves (the body then does nothing)."""
     def resolve(d: date) -> datetime:
-        from backend.api.helpers import exchange_clock
-        from backend.api.helpers.market_status_resolver import session_close
-        rows = exchange_clock._effective_gate_rows_for_date(gate, d)
-        close = session_close(rows, exchange, d) or CYCLE.close_of(exchange, regular=True)(d).time()
+        close = _session_close(gate, exchange, d) or CYCLE.close_of(exchange, regular=True)(d).time()
         return datetime.combine(d, close, tzinfo=CYCLE.tz) + timedelta(minutes=_TICKER_AFTER_CLOSE_MIN)
     return resolve
 
@@ -65,10 +71,12 @@ async def _stopped(d: date) -> bool:
 
 
 # never after midnight
-@nse_close.task("nonmcx_unsub", days=NSE_OPEN, catchup=ONCE, at=_after_close("NON-MCX", "NSE"),
+@nse_close.task("nonmcx_unsub", days=EVERY_DAY, catchup=ONCE, at=_after_close("NON-MCX", "NSE"),
                 until=_just_inside(CYCLE.end_of_day(0)), done=_unsubscribed, covered=_quiet,
                 uses=(), limit_s=UNSUB_LIMIT_S, per_process=True, slotless=True)
-async def nonmcx_unsub(ctx: Ctx) -> None:
+async def nonmcx_unsub(ctx: Ctx):
+    if _session_close("NON-MCX", "NSE", ctx.cycle_date) is None:
+        return NotApplicableNow("no NON-MCX session")
     sc = _bt("session_cycle")
     logger.info("Background: unsubscribing non-MCX tokens")
     await sc._snapshot_unsub_nonmcx()
@@ -76,11 +84,13 @@ async def nonmcx_unsub(ctx: Ctx) -> None:
 
 
 # until 02:00 and not a minute later: a later stop would hit the next day's ticker
-@mcx_close.task("mcx_ticker_stop", days=MCX_OPEN, catchup=ONCE, at=_after_close("MCX", "MCX"),
+@mcx_close.task("mcx_ticker_stop", days=EVERY_DAY, catchup=ONCE, at=_after_close("MCX", "MCX"),
                 until=_just_inside(next_day(CYCLE.at(lambda: _mt.POST_MIDNIGHT_GUARD))),
                 done=_stopped, covered=_quiet, uses=(), limit_s=STOP_LIMIT_S,
                 per_process=True, slotless=True)
-async def mcx_ticker_stop(ctx: Ctx) -> None:
+async def mcx_ticker_stop(ctx: Ctx):
+    if _session_close("MCX", "MCX", ctx.cycle_date) is None:
+        return NotApplicableNow("no MCX session")
     sc = _bt("session_cycle")
     logger.info("Background: stopping KiteTicker (post-MCX-settlement)")
     sc._snapshot_stop_ticker()
