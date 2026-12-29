@@ -36,7 +36,8 @@ from backend.tests.market_cycle_helpers import DAY, Clock, MemoryStore, make_eng
 CLOCK = Clock(when(5))
 TABLES = [m.__table__ for m in (models.Setting, models.Agent, models.MarketReport,
                                 models.MarketOutlook, models.NewsHeadline,
-                                MarketReportHistory, MarketOutlookHistory)]
+                                MarketReportHistory, MarketOutlookHistory,
+                                models.AlgoOrder)]      # the 08:00 draft sweep reads it
 
 
 @compiles(JSONB, "sqlite")
