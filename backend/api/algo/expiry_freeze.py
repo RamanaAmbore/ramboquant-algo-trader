@@ -447,7 +447,6 @@ async def is_live_row_past_freeze_window(
     Friday's settlement snapshot, and the row's own `price_source:
     "snapshot_settled"` / `last_price_stale: true` fields already showed
     the system knew the pricing was stale.
-
     This module's own docstring states the design's original assumption:
     `closed_hours_or_broker()`'s live-fetch path "naturally stops
     returning an expired contract" once the market reopens, so the
@@ -465,7 +464,6 @@ async def is_live_row_past_freeze_window(
     for that reason — that function's `captured_at`/"own expiry-day
     session" requirement has no live-fetch equivalent, there is no prior
     capture session to compare against here.
-
     Fast path (no I/O): a symbol that doesn't parse as F&O, or whose
     parsed expiry hasn't passed yet (including the expiry day itself —
     the contract is still legitimately trading today), returns False
@@ -513,10 +511,9 @@ async def is_live_row_past_freeze_window(
     expiry: date = real_expiry_iso or parsed["expiry"]
     if expiry >= now_ist.date():
         return False
-    if real_expiry_iso is None and parsed.get("kind") == "opt":
-        from backend.api.algo.instruments_warm import opt_expiry_possible
-        if await opt_expiry_possible(symbol, exchange, now_ist.date()):
-            return False
+    from backend.api.algo.instruments_warm import opt_expiry_possible as maybe_live
+    if real_expiry_iso is None and parsed["kind"] == "opt" and await maybe_live(symbol, exchange, now_ist.date()):
+        return False
     # Only reached when the (possibly-approximate) expiry already looks
     # like it's in the past — i.e. only on the branch that can actually
     # drop a row. Every currently-valid contract keeps the no-I/O fast
