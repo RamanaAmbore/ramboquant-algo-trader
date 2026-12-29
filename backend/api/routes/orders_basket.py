@@ -50,6 +50,7 @@ from backend.api.routes.orders_place import (
 )
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.api.auth_guard import is_admin_request
+from backend.api.routes import orders_row_notify as _orn
 from backend.api.rbac import (
     normalise_role, resolve_role_from_connection, user_scope_for_connection,
 )
@@ -962,9 +963,8 @@ async def basket_order_handler(
                         leg_index=i, order_id=str(kite_oid), status="OPEN",
                     ))
                 except Exception as _e:
-                    # Use 500 chars so broker messages like "Margin required:
-                    # 29870396.16. Margin available: 9216518.60. Add
-                    # 20653877.56 to place this order." reach the UI in full.
+                    # 500 chars so long broker margin messages reach the UI in full.
+                    await _orn.reject_refused_row(_pre_aid, _e)  # #168
                     _full_err = str(_e)
                     # M10: surface margin shortfall as WARNING (not ERROR) so
                     # it's clearly distinguished from system faults in logs.
