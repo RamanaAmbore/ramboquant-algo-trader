@@ -23,6 +23,13 @@ def _row(**kw):
     return SimpleNamespace(**base)
 
 
+@pytest.fixture(autouse=True)
+def _no_real_order_book():
+    with patch("backend.api.routes.orders_no_id_guard.find_order_id_by_tag",
+               AsyncMock(return_value=(True, None))):
+        yield
+
+
 def _session(row):
     res = MagicMock()
     res.scalar_one_or_none.return_value = row
@@ -153,3 +160,59 @@ async def test_direct_ticket_path_settles_the_row():
          patch("backend.api.routes.orders_row_notify.reject_refused_row", settle):
         await op._ticket_place_live(data, None, "ZZ0000", "GOLDM00X", "SELL", 10, 10)
     assert settle.await_args.args[0] == 7
+
+
+@pytest.mark.asyncio
+async def test_failed_basket_leg_settles_its_pre_persisted_row():
+    from backend.api.routes.orders_basket import basket_order_handler
+    from backend.api.schemas import BasketGroup, BasketLeg, BasketOrderRequest
+    from backend.tests import test_orders_basket_chase as bt
+
+    async def _lots(exch, sym):
+        return 75
+
+    broker = MagicMock()
+    broker.translate_qty = MagicMock(side_effect=lambda e, q, ls: q)
+    broker.basket_order_margins = MagicMock(return_value=[])
+    broker.place_order = MagicMock(side_effect=BrokerError(_MARGIN))
+    leg = BasketLeg(tradingsymbol="NIFTY25APRFUT", exchange="NFO", transaction_type="BUY",
+                    quantity=1, order_type="MARKET", price=None, chase=False)
+    data = BasketOrderRequest(groups=[BasketGroup(account="TEST001", legs=[leg])])
+    factory, _ = bt._session_mock(assigned_id=42)
+    settle = AsyncMock()
+    positions = bt.pd.DataFrame(columns=["tradingsymbol", "quantity", "exchange", "account"])
+    request = MagicMock()
+    request.state = SimpleNamespace(is_demo=False)
+    patches = bt._common_patches(broker, positions, _lots, session_factory=factory) + [
+        patch("backend.api.routes.orders_row_notify.reject_refused_row", settle)]
+    result = await bt._run_with_patches(patches, lambda: basket_order_handler(data, request))
+    assert result.groups[0].results[0].status == "error"
+    assert settle.await_args.args[0] == 42
+
+
+@pytest.mark.asyncio
+async def test_rejected_row_without_an_id_adopts_the_brokers_by_tag():
+    from backend.api.routes import orders_row_notify as orn
+    row = _row(status="REJECTED")
+    lookup = AsyncMock(return_value=(True, "1" * 19))
+    spawned = []
+    with patch("backend.api.routes.orders_no_id_guard.find_order_id_by_tag", lookup), \
+         patch("backend.api.database.async_session", return_value=_session(row)), \
+         patch.object(orn, "spawn_retained", side_effect=spawned.append), \
+         patch("backend.api.routes.ws.broadcast"):
+        orn.notify_row_closed(row)
+        for coro in spawned:
+            await coro
+    assert row.broker_order_id == "1" * 19
+    assert row.status == "REJECTED"
+    assert lookup.await_args.args[0].id == 7
+
+
+@pytest.mark.parametrize("kw", [{"status": "CANCEL_FAILED"},
+                                {"status": "REJECTED", "broker_order_id": "B1"}])
+def test_no_id_lookup_only_for_an_idless_rejected_row(kw):
+    from backend.api.routes import orders_row_notify as orn
+    with patch.object(orn, "spawn_retained") as spawn, \
+         patch("backend.api.routes.ws.broadcast"):
+        orn.notify_row_closed(_row(**kw))
+    spawn.assert_not_called()
