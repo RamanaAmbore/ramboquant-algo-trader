@@ -410,7 +410,7 @@ Overrides A to K.
 
 **Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and `catchup` values), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
 
-**Declaration.** `@start.task(key, days=, catchup=, uses=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `uses` (required, `()` if none) lists the setting keys the task reads; saving one gives that task what a restart would give it ([live-settings.md](live-settings.md)). `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered.
+**Declaration.** `@start.task(key, days=, catchup=, uses=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `uses` (required, `()` if none) lists the setting keys the task reads; saving one gives that task what a restart would give it ([live-settings.md](live-settings.md)). `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered, limit_s.
 
 | catchup | Attempts, interval, timeout | Late start | New attempt per restart | Cut by a restart | Engine idle |
 |---|---|---|---|---|---|
@@ -439,6 +439,7 @@ Overrides A to L. The cycle owns scheduling, the run record and restart handling
 - **Calendar** retries only the pending exchanges; special-sessions warm, status prime, token refresh and marker run once, after the last round.
 - **Windows:** calendar, market, news and outlook close at `SESSION_RESET` + 30 min so the last 08:00 pass happens.
 - **ALWAYS** has no attempt timeout (the old loops had none).
+- **Task time limit (#143).** `limit_s` on a task (an override, like `until`) cuts one attempt. The attempt then follows its `catchup` rules as any timeout does. The first cut raises a CRITICAL `market_cycle_task_overrun` ("running too long"), not repeated while the previous attempt also timed out. The four content tasks declare 900 s; no other task has a limit. A cut AI call keeps its thread until it returns and its result is discarded, so each AI market or outlook call runs on its own throwaway thread (news feeds keep their own network timeouts).
 - **Status report:** an idle engine marks the day done, as before. `idle` is no longer a `catchup` property.
 - **One alert for content:** a failed or missed content task raises no engine CRITICAL when the give-up alert covers it (`covered` hook). The engine alert is kept when the give-up could not be raised: `content_digest` finished an attempt without it, or had not run 45 minutes after the content window (or after the failure, if later). `content_digest` itself is silent only once the give-up is out. `calendar_refresh`, `market_status_report` and unreadable-marker alerts are unchanged.
 

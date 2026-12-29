@@ -1,11 +1,7 @@
 import { describe, it, expect, vi } from 'vitest';
-import { MCX_UNDERLYINGS, sumHintKeydown, downloadBlob } from '$lib/data/derivativesPageHelpers.js';
+import { sumHintKeydown, downloadBlob } from '$lib/data/derivativesPageHelpers.js';
 
 describe('derivativesPageHelpers', () => {
-  it('MCX set holds commodity roots', () => {
-    expect(MCX_UNDERLYINGS.has('GOLDM')).toBe(true);
-    expect(MCX_UNDERLYINGS.has('NIFTY')).toBe(false);
-  });
   it('sumHintKeydown fires on Enter/Space only', () => {
     const fn = vi.fn();
     const pd = vi.fn();

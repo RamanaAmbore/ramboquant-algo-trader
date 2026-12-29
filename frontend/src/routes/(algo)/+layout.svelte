@@ -14,7 +14,7 @@
     fetchReplayStatus,
     fetchExecutionMode, setExecutionMode,
     fetchPersistenceMode, setPersistenceMode,
-    fetchSettings,
+    fetchPollingSettings,
   } from '$lib/api';
   import { userRole, hasCap, userCaps } from '$lib/rbac';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -1017,7 +1017,7 @@
   let simTeardown, paperTeardown, replayTeardown;
   let modeTeardown, chaseTeardown, persistTeardown, fillWatchTeardown;
   /** Wraps `pollOrderFillWatch()` behind a stable reference so the
-   *  settings-driven re-arm (see fetchSettings() block in onMount) can
+   *  settings-driven re-arm (see fetchPollingSettings() block in onMount) can
    *  tear down and recreate the `visibleInterval` with a new cadence
    *  while still pointing at the same callback.
    *
@@ -1101,7 +1101,7 @@
     // next poll tick" pattern where a postback took 2+ iterations
     // to settle the snapshot grid.
     startBookChangedBus();
-    // Read polling.idle_timeout_min from /api/admin/settings so the
+    // Read polling.idle_timeout_min from /api/settings/polling so the
     // hibernation threshold matches the operator's configured value.
     // Same fetch lifts `pulse.tick_interval_ms` to drive the cross-page
     // book poller cadence — operator's stated end-state (2026-06-28):
@@ -1234,7 +1234,7 @@
     // own fresh refetch, even on a page like /admin/derivatives that
     // doesn't mount OrderBook/LogPanel. Deliberately NOT market-gated
     // (visibleInterval only, pauses on tab-hidden). Cadence is settings-
-    // driven (`polling.slow_ms`, default 60000 — see the fetchSettings()
+    // driven (`polling.slow_ms`, default 60000 — see the fetchPollingSettings()
     // block above) rather than a fixed literal, so it no longer tracks
     // OrderBook.svelte's/LogPanel.svelte's own (separately FAST-cadence)
     // poll loops 1:1 — this poller's purpose is "a backstop refresh that
@@ -1246,7 +1246,7 @@
   /** Settings this layout binds at start; run on mount and after a server save. */
   async function applyServerSettings() {
     try {
-      const rows = await fetchSettings();
+      const rows = await fetchPollingSettings();
       const all = Array.isArray(rows) ? rows : (rows?.settings || []);
       const idleRow = all.find?.(s => s?.key === 'polling.idle_timeout_min');
       const idleV = Number(idleRow?.value ?? idleRow?.default_value);

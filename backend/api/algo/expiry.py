@@ -904,7 +904,7 @@ class ExpiryEngine:
         decision, so the stricter is_mcx_future_still_current() freeze
         window doesn't apply here.
         """
-        today = timestamp_indian().date()
+        today = getattr(self, "_scan_day", None) or timestamp_indian().date()  # #157
         candidates = []
         for inst in self._load_instruments("MCX"):
             if inst.get("instrument_type") != "FUT":
@@ -1099,10 +1099,10 @@ class ExpiryEngine:
             p.residual_qty = p.quantity   # default before netting
         self._classify_expiring_positions(expiring, all_futs)
 
-    def scan_positions(self) -> list[OptionPosition]:
+    def scan_positions(self, expiry_day: "date | None" = None) -> list[OptionPosition]:
         """
-        Scan all option positions and identify those expiring today
-        that need closing.
+        Scan all option positions and identify those expiring on
+        `expiry_day` (default today, IST) that need closing.
 
         Rules (mirrors the frontend /admin/options Close tab):
           • Equity (NFO): every ITM + NTM contract closes — Zerodha
@@ -1116,7 +1116,7 @@ class ExpiryEngine:
             etc.). Residual (non-zero) qty after netting is what
             needs closing.
         """
-        today = timestamp_indian().date()
+        today = self._scan_day = expiry_day or timestamp_indian().date()  # #157
         self.state.status = "scanning"
         self._emit("scan_start", {"date": str(today)})
 

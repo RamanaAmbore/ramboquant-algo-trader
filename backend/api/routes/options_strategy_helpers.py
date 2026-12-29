@@ -243,10 +243,9 @@ def _strategy_apply_as_of_days_override(
     """Overwrite `curve[i]["today_value"]` IN PLACE with a what-if reprice
     at `as_of_days` days remaining to the basket's own near-leg expiry.
 
-    Reuses `_accumulate_leg_slice()` — the SAME elapsed-fraction machinery
-    `multileg_intermediate_curves()` already uses for its fixed-count
-    T-33%/T-67% slices — rather than a second, independently-derived
-    reprice path. `expiry_value`/`spot` are left completely untouched;
+    Reuses `_accumulate_leg_slice()` — the SAME pricing
+    `multileg_intermediate_curves()` uses — rather than a second,
+    independently-derived reprice path. `expiry_value`/`spot` are left completely untouched;
     only `today_value` is replaced.
 
     `S_grid` is rebuilt with the EXACT same `np.linspace(...)` call
@@ -263,8 +262,16 @@ def _strategy_apply_as_of_days_override(
         float(l.get("entry_price") or 0) * int(l.get("qty") or 0)
         for l in resolved_legs
     )
+    # The same calendar time passes for every leg: `elapsed` of the NEAR
+    # expiry. A far leg (calendar / diagonal) keeps the rest of its life, as
+    # `expiry_value` prices it, so both curves coincide at as_of_days=0.
+    passed_T = elapsed * current_dte_days / 365.0
+    aged_legs = [
+        {**l, "T_years": max(0.0, float(l.get("T_years") or 0) - passed_T)}
+        for l in resolved_legs
+    ]
     slice_arr = _accumulate_leg_slice(
-        resolved_legs, S_grid, elapsed, DEFAULT_RISK_FREE,
+        aged_legs, S_grid, 0.0, DEFAULT_RISK_FREE,
     ) - total_cost
     for _i, _pt in enumerate(curve):
         if _i < len(slice_arr):

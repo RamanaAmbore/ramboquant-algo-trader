@@ -86,7 +86,7 @@ def test_scan_legs_without_an_open_row_are_listed_as_no_order():
 @pytest.mark.parametrize("delta,phase", [(timedelta(minutes=-9), "urgent"),
                                          (timedelta(minutes=6), "post")])
 async def test_both_reports_list_rejected_and_unstaged_legs(records, delta, phase):
-    async def scan(exchange):
+    async def scan(exchange, day):
         return [_pos(CE), _pos(PE, residual=-3)] if exchange == "MCX" else []
     assert await _run(CLOSE + delta, [_row(1, "REJECTED")], scan) == [f"terminal:{phase}:MCX"]
     body, title = records[0]["body"], records[0]["title"]
@@ -97,7 +97,7 @@ async def test_both_reports_list_rejected_and_unstaged_legs(records, delta, phas
 
 @pytest.mark.asyncio
 async def test_a_filled_row_with_residual_left_in_the_scan_is_still_listed(records):
-    async def scan(exchange):
+    async def scan(exchange, day):
         return [_pos(CE, residual=1)] if exchange == "MCX" else []
     assert await _run(CLOSE - timedelta(minutes=9), [_row(1, "FILLED")], scan) == ["terminal:urgent:MCX"]
     assert f"SELL 1 of 1 {CE}" in records[0]["body"]
@@ -105,7 +105,7 @@ async def test_a_filled_row_with_residual_left_in_the_scan_is_still_listed(recor
 
 @pytest.mark.asyncio
 async def test_a_failed_scan_keeps_the_row_list_and_says_so(records):
-    async def scan(exchange):
+    async def scan(exchange, day):
         raise RuntimeError("positions down")
     assert await _run(CLOSE - timedelta(minutes=9), [_row(1, "REJECTED")], scan) == ["terminal:urgent:MCX"]
     assert "[REJECTED]" in records[0]["body"] and "Position scan failed" in records[0]["body"]
@@ -115,7 +115,7 @@ async def test_a_failed_scan_keeps_the_row_list_and_says_so(records):
 async def test_nothing_open_and_nothing_scanned_is_quiet_and_no_scan_outside_a_window(records):
     calls = []
 
-    async def scan(exchange):
+    async def scan(exchange, day):
         calls.append(exchange)
         return []
     assert await _run(CLOSE - timedelta(minutes=9), [_row(1, "FILLED")], scan) == []
@@ -139,4 +139,4 @@ async def test_the_watch_loop_passes_the_scan_and_dev_never_scans():
     assert seen["scan"] is tl.prod_scan
     with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
             patch("backend.api.algo.expiry_deadman._scan_legs", side_effect=AssertionError("scanned")):
-        assert await tl.prod_scan("MCX") == []
+        assert await tl.prod_scan("MCX", CLOSE.date()) == []

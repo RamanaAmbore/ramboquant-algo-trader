@@ -111,7 +111,7 @@ class TestPerformMarketRefreshOnce:
 
         fake_resp = MagicMock(content="fresh", cycle_date="2026-09-26")
 
-        with patch.object(bg, "_run", new=AsyncMock(return_value=fake_resp)), \
+        with patch.object(bg, "_run_content", new=AsyncMock(return_value=fake_resp)), \
              patch.object(bg, "_save_market_to_db", new=AsyncMock()) as mock_save, \
              patch("backend.api.cache.put") as mock_put, \
              patch("backend.api.routes.ws.broadcast") as mock_broadcast:
@@ -139,7 +139,7 @@ class TestPerformMarketRefreshOnce:
         def _fake_put(key, value, ttl_seconds):
             call_order.append("put")
 
-        with patch.object(bg, "_run", new=AsyncMock(return_value=fake_resp)), \
+        with patch.object(bg, "_run_content", new=AsyncMock(return_value=fake_resp)), \
              patch.object(bg, "_save_market_to_db", side_effect=_fake_save), \
              patch("backend.api.cache.put", side_effect=_fake_put), \
              patch("backend.api.routes.ws.broadcast"):
@@ -154,7 +154,7 @@ class TestPerformMarketRefreshOnce:
     async def test_gemini_empty_returns_false_no_save(self):
         from backend.api import background as bg
 
-        with patch.object(bg, "_run", new=AsyncMock(return_value=None)), \
+        with patch.object(bg, "_run_content", new=AsyncMock(return_value=None)), \
              patch.object(bg, "_save_market_to_db", new=AsyncMock()) as mock_save:
             ok = await bg._perform_market_refresh_once()
 
@@ -165,7 +165,7 @@ class TestPerformMarketRefreshOnce:
     async def test_fetch_exception_returns_false(self):
         from backend.api import background as bg
 
-        with patch.object(bg, "_run", new=AsyncMock(side_effect=RuntimeError("boom"))):
+        with patch.object(bg, "_run_content", new=AsyncMock(side_effect=RuntimeError("boom"))):
             ok = await bg._perform_market_refresh_once()
 
         assert ok is False
@@ -182,7 +182,7 @@ class TestPerformMarketRefreshOnce:
         from backend.api import background as bg
 
         fake_resp = MagicMock(content="fresh", cycle_date="2026-09-26")
-        with patch.object(bg, "_run", new=AsyncMock(return_value=fake_resp)), \
+        with patch.object(bg, "_run_content", new=AsyncMock(return_value=fake_resp)), \
              patch.object(bg, "_save_market_to_db", new=AsyncMock(side_effect=RuntimeError("db down"))), \
              patch("backend.api.cache.put") as mock_put, \
              patch("backend.api.routes.ws.broadcast"):

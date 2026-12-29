@@ -382,3 +382,11 @@ Read these before touching this area; the sections below hold the full mechanism
 
   A special session close (`exchange_schedule` date row) shifts every row by the same amount.
 - *Netting pairs the deep ITM legs first (#124, 2026-12-26)*: `ExpiryEngine._net_commodity_group` walks options, and `_best_opt_partner` picks the partner, by ITM depth DESC (CE `(spot-strike)/strike`, PE `(strike-spot)/strike`, sign of the position ignored), ties on |theta| then |qty| (`backend/api/algo/expiry_net_priority.py`); never |theta| first, which netted near-the-money legs first and left the deep ones to close. Pair validity (4 option rules, 4 futures offsets, devolvement future, NTM exclusion) is unchanged. The Expiry-close tab renders the backend close plan (`GET /api/expiry/close-plan`), so there is no frontend netting copy to keep in step. Test: `backend/tests/test_expiry_net_deep_itm_first_2026_12_26.py`.
+
+
+**The terminal check scans the close's own day (2026-12-29, #157)** — the post-close window of a late MCX
+close starts after midnight. `expiry_terminal_check_once` passes the close's `day` through `prod_scan` and
+`_scan_legs` to `ExpiryEngine.scan_positions(expiry_day)`, which also uses it to pick the underlying future.
+- Invariant: any step that can run after the close takes its expiry day from the close (or from
+  `session_date_of`), never from the calendar date. Callers that only run before the close keep the default.
+- Tests: [test_expiry_terminal_close_day_157.py](../../backend/tests/test_expiry_terminal_close_day_157.py).
