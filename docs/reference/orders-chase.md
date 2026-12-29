@@ -346,3 +346,5 @@ Smaller items of #56 (one commit each, tests `*_2026_12_26.py`):
 Release / Cancel sit on the Held orders box, on each HELD order card and in the card window ([HeldRowActions.svelte](../../frontend/src/lib/order/HeldRowActions.svelte); the card and window confirm first). On /orders, full screen makes the activity card the overlay (Held orders, then the order book); `OrderBook`'s own `.fs-card-on` must not be a second fixed layer there, or it covers the box. Test: `frontend/e2e/held_release_cards.spec.js`.
 - Invariant: a failed `/held/` load shows a notice, never an empty box that reads as "nothing held".
 - Invariant: a HELD row always has a visible Release and Cancel. Release re-reads the live position (uncached per-account read) and refuses or resolves a flat, flipped or stale position; it does not look at other working close orders.
+
+- A live order sent as a close that the position no longer backs is refused with 409 (`orders_place._ticket_refuse_stale_close`); a chase fill announces itself like a postback (`chase_terminal._ch_announce_fill`).

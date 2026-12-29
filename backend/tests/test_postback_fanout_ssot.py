@@ -24,6 +24,13 @@ from unittest.mock import patch, MagicMock
 import pytest
 
 from backend.api.routes.orders import _postback_broadcast_fanout
+from backend.api.routes.orders_close_guard import _FILL_REPORTED
+
+
+@pytest.fixture(autouse=True)
+def _fresh_fill_ids():
+    """One fill event per order id: the tests here reuse ids."""
+    _FILL_REPORTED.clear()
 
 
 ROUTES_FILE = Path(__file__).resolve().parent.parent / "api" / "routes" / "orders.py"

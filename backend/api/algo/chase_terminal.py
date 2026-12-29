@@ -233,6 +233,8 @@ async def _chase_terminal_update_db(
                         # symbol-addressable immediately.
                         from backend.api.routes.orders import _subscribe_filled_pairs
                         await _subscribe_filled_pairs([(row.symbol, row.exchange)])
+                        from backend.api.routes.orders_close_guard import announce_fill
+                        announce_fill(row)
             # Snapshot AFTER the optional mutation + commit so the
             # downstream attach paths read post-commit values.
             _row_snap = _c._chase_snapshot_algo_row(row, broker_order_id)

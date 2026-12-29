@@ -24,6 +24,7 @@ from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.api.routes import orders_row_notify as _orn
+from backend.api.routes.orders_close_guard import refuse_stale_close
 from backend.shared.exchanges import FO_EXCHANGES
 
 logger = get_logger(__name__)
@@ -2137,16 +2138,9 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     account = _ticket_validate_account(data)
     await _validate_trader_account_scope(account, request)
 
-    # The Dhan-MCX-GTT-capability gate and the wing_premium_pct /
-    # wing_max_spread_pct override-value guards were removed (Bracket/
-    # Template-GTT removal, T3.1, 2026-11). All three existed only to
-    # protect a template attach that will now never happen —
-    # `template_id` and every override field are silently dropped before
-    # persist (see `_ticket_persist_live_algo_order`), never persisted
-    # or acted on. Refusing an otherwise-ordinary order because the
-    # frontend still auto-stamps one of these fields (it does, until the
-    # frontend sub-sprint lands) would block a real, valid order for no
-    # reason.
+    # `template_id` and the override fields are dropped before persist
+    # (Bracket/Template-GTT removal, T3.1); they never block an order.
+    await refuse_stale_close(data, account, sym, side, qty)
     await _ticket_enforce_lot_and_fat_finger(data, account, sym, qty, lot_size)
 
     if data.strategy_id:

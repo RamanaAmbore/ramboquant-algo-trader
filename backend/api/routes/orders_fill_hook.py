@@ -13,3 +13,6 @@ def on_row_filled(filled_rows: list) -> None:
         _pb_dispatch_take_profit_and_template(filled_rows)
     except Exception as e:
         logger.warning(f"on_row_filled failed: {e}")
+    from backend.api.routes.orders_close_guard import announce_fill
+    for row in filled_rows:
+        announce_fill(row)

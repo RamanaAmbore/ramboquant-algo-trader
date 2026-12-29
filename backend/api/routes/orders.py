@@ -115,6 +115,7 @@ from backend.api.routes.orders_postback import (  # noqa: E402
 )
 
 import time as _time  # used by _postback_broadcast_fanout for ts fields
+from backend.api.routes.orders_close_guard import first_fill_report
 
 
 def _refuse_broker_mutation_on_dev(what: str) -> None:
@@ -454,7 +455,7 @@ def _rco_broadcast_position_filled(
     """
     try:
         _qty_int = int(qty or 0)
-        if _qty_int > 0:
+        if _qty_int > 0 and first_fill_report(order_id):
             _side_sign = 1 if (txn or "").upper() == "BUY" else -1
             broadcast(json.dumps({
                 "event": "position_filled",
