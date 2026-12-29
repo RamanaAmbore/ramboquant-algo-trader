@@ -332,6 +332,7 @@
      style={_acctColor ? `--acct-color: ${_acctColor};` : ''}
      class:cand-disabled={!enabled}
      class:cand-closed={isClosed}
+     data-split={c._splitTag}
      class:cand-draft={isDraft}
      class:cand-draft-selected={isDraft && draftSelected}
      class:cand-eq={c.kind === 'eq'}
@@ -549,17 +550,6 @@
                     : `Market value ₹${_marketValChip.toFixed(0)} ÷ ${c.proxy_for} spot ₹${_spotForChip.toFixed(0)} ≈ ${_effQtyChip.toFixed(2)} ${c.proxy_for}-equivalent${_targetLot > 0 ? ` ≈ ${_targetLots.toFixed(2)} ${c.proxy_for} lot${_targetLots === 1 ? '' : 's'} (lot=${_targetLot})` : ''}${_regSuffix}`)
                 : `Proxy of ${c.proxy_for} — waiting on live ${c.proxy_for} spot${_regSuffix}`}>PROXY{_targetLot > 0 && _effQtyChip > 0 ? ` ${_targetLots.toFixed(2)}×` : ''}{_hasBeta ? ` β${_betaChip.toFixed(2)}` : ''}{_regErrChip ? ' ⚠' : (_regStaleHi ? ' ◷' : '')}</span>
       {/if}
-    {/if}
-    {#if c._splitTag === 'closed'}
-      <!-- Split-row tag: this row represents the portion of
-           the overnight position that was CLOSED today.
-           The sibling row (without the tag) represents
-           what's still OPEN after the round-trip. -->
-      <span class="cand-split-tag cand-split-closed"
-            title="Closed portion of an intraday round-trip on this leg">CLOSED</span>
-    {:else if c._splitTag === 'open'}
-      <span class="cand-split-tag cand-split-open"
-            title="Currently open portion after today's close-and-reopen">OPEN</span>
     {/if}
     {#if c._provisional}
       <!-- Provisional (~) chip — fill received from broker event but the
@@ -1297,9 +1287,8 @@
      text colour alone; background tints added visual noise at row density. */
 
   /* ── Split-row tags ───────────────────────────────────────────────── */
-  /* Split-row tags — small chip beside the symbol, indicates whether
-     this row is the closed half or the open half of a close-and-
-     reopen sequence today. */
+  /* Small chip beside the symbol (STOCK / PROXY / ~ / D). A closed row is
+     told apart by the dimmed cand-closed scheme, not by a label. */
   .cand-split-tag {
     display: inline-block;
     margin-left: 0.35rem;
@@ -1310,16 +1299,6 @@
     border-radius: 2px;
     font-family: var(--font-numeric);
     vertical-align: middle;
-  }
-  .cand-split-closed {
-    color: var(--c-short);
-    background: var(--algo-red-bg);
-    border: 1px solid var(--algo-red-45);
-  }
-  .cand-split-open {
-    color: var(--c-long);
-    background: var(--algo-green-bg);
-    border: 1px solid var(--algo-green-45);
   }
   /* Provisional (~) and draft-store (D) chips — amber palette signals
      "non-confirmed / awaiting settlement". Both chips use the same

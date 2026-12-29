@@ -1488,6 +1488,10 @@
   background-color: var(--algo-amber-bg-hover) !important;
 }
 
+/* A closed (flat) position row is dimmed, as in the derivatives legs grid; the
+   pinned cells stay opaque so scrolled values never show through them. */
+.ag-center-cols-container .ag-row.pos-closed .ag-cell { opacity: 0.45; }
+
 /* Watchlist / holdings / underlying tints — mirror the pos-long /
    pos-short symbol-cell pattern but in green / amber / violet so the
    unified watchlist grid uses the same idiom as the positions page. */

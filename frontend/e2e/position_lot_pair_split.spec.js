@@ -339,10 +339,14 @@ test.describe('Lot-pairing split — Derivatives Legs grid', () => {
       await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
     });
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
-    const closedRow = page.locator('.cand-row:has(.cand-split-closed)');
-    const openRow = page.locator('.cand-row:has(.cand-split-open)');
+    const closedRow = page.locator('.cand-row[data-split="closed"]');
+    const openRow = page.locator('.cand-row[data-split="open"]');
     await expect(closedRow).toHaveCount(1, { timeout: TIMEOUT });
     await expect(openRow).toHaveCount(1, { timeout: TIMEOUT });
+    // No OPEN / CLOSED label on any row; the closed one is told apart by its dimmed scheme.
+    await expect(page.locator('.cand-row', { hasText: /OPEN|CLOSED/ })).toHaveCount(0);
+    await expect(closedRow).toHaveClass(/cand-closed/);
+    await expect(openRow).not.toHaveClass(/cand-closed/);
     const closedCheck = closedRow.locator('input[type="checkbox"]');
     const openCheck = openRow.locator('input[type="checkbox"]');
     await expect(closedCheck).toBeChecked();

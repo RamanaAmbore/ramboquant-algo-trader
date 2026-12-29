@@ -26,6 +26,8 @@ export function createBucketGrid(el, columnDefs, emptyMsg, pinnedBottom = [], ex
       `<span style="font-size: var(--fs-md);color:var(--c-muted)">${emptyMsg}</span>`,
     domLayout: 'normal',
     getRowClass,
+    // Re-evaluated on every data change, unlike getRowClass.
+    rowClassRules: { 'pos-closed': (p) => !!p.data?.src?.p && !p.data._isTotal && !Number(p.data.qty_pos) },
     // Keep underlyings + their options together as a block during
     // column sort. The TOTAL row + pinned-bottom rows ride
     // outside this since they're rendered via pinnedBottomRowData

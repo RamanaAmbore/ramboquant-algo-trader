@@ -1728,6 +1728,7 @@
       onFilterChanged: () => _applyPinnedTotal(positionsSummaryGrid, _lastPositionsSummaryTotal),
     });
     positionsAllGrid     = makeGrid(positionsAllEl,     positionsCols, [], (r) => openOrderTicket(r, 'positions'), {
+      rowClassRules: { 'pos-closed': (p) => p.data?.product != null && p.data.quantity === 0 },
       // 2026-10-17 fix (found via self-audit while fixing the same bug
       // class in MarketPulse — see `_pairGroupPostSort`): used to call
       // `pairGroupSort(params.nodes)` BEFORE `postSortGroups2Level`,
