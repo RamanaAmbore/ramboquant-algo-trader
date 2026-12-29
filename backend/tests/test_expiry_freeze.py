@@ -257,7 +257,9 @@ def test_live_row_at_boundary_is_past_freeze():
     from backend.api.algo.expiry_freeze import is_live_row_past_freeze_window
 
     now_ist = datetime(2026, 9, 28, 8, 0, 1, tzinfo=_IST)
-    with _patch_holidays(set()), _patch_no_special_sessions():
+    with _patch_holidays(set()), _patch_no_special_sessions(), \
+         patch("backend.api.algo.instruments_warm._is_warm", return_value=True):
+        # list loaded, expired contract no longer in it
         result = asyncio.run(
             is_live_row_past_freeze_window("GOLDM26SEP148000PE", "MCX", now_ist)
         )
@@ -591,23 +593,19 @@ def test_live_row_gold_option_dropped_after_real_expiry_and_boundary():
     assert result is True
 
 
-def test_live_row_gold_option_cache_miss_falls_back_to_approximation():
-    """On a genuine cache miss (peek_stale has nothing cached, e.g. a
-    cold process), the function falls back to the pre-existing
-    symbol-text approximation unchanged — same fail-safe posture as the
-    FUT branch's `_mcx_future_real_expiry` fallback."""
+def test_live_row_gold_option_kept_when_no_contract_list():
+    """With no contract list at all the guess (25th) is not proof the
+    contract (listed to the 31st) expired: the row stays."""
     from backend.api.algo.expiry_freeze import is_live_row_past_freeze_window
 
     now_ist = datetime(2026, 12, 29, 8, 0, 1, tzinfo=_IST)  # past approx + boundary
     with patch("backend.api.cache.peek_stale", return_value=None), \
-         _patch_holidays(set()), _patch_no_special_sessions():
+         _patch_holidays(set()), _patch_no_special_sessions(), \
+         patch("backend.api.algo.instruments_warm.warm_instruments_on_miss", new=AsyncMock()):
         result = asyncio.run(
             is_live_row_past_freeze_window(_GOLD_OPT_SYMBOL, "MCX", now_ist)
         )
-    assert result is True, (
-        "on a cold instruments cache this must fall back to the "
-        "approximate expiry, matching pre-fix behaviour exactly"
-    )
+    assert result is False
 
 
 def test_expiry_if_closed_on_own_expiry_day_uses_real_expiry_for_options():

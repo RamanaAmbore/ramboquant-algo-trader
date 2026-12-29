@@ -435,6 +435,21 @@ async def _mcx_future_real_expiry(symbol: str) -> Optional[str]:
     return None
 
 
+_UNKNOWN = object()
+
+
+async def _warmed_real_expiry(symbol: str, exchange: "str | None"):
+    """The listed expiry after loading a cold instruments cache (right after a
+    restart), None when the loaded list does not have the symbol, `_UNKNOWN`
+    when there is no list to ask."""
+    from backend.api.algo import instruments_warm
+    from backend.api.algo.grammar import _real_expiry_date_for_symbol
+    await instruments_warm.warm_instruments_on_miss([{"exchange": exchange or "MCX"}])
+    if not instruments_warm._is_warm():
+        return _UNKNOWN
+    return _real_expiry_date_for_symbol(symbol)
+
+
 async def is_live_row_past_freeze_window(
     symbol: str, exchange: "str | None", now_ist: datetime,
 ) -> bool:
@@ -513,6 +528,13 @@ async def is_live_row_past_freeze_window(
     expiry: date = real_expiry_iso or parsed["expiry"]
     if expiry >= now_ist.date():
         return False
+    if real_expiry_iso is None and parsed.get("kind") == "opt":
+        real_expiry_iso = await _warmed_real_expiry(symbol, exchange)
+        if real_expiry_iso is _UNKNOWN:  # no contract list: never hide a row on a guess
+            return False
+        expiry = real_expiry_iso or parsed["expiry"]
+        if expiry >= now_ist.date():
+            return False
     # Only reached when the (possibly-approximate) expiry already looks
     # like it's in the past — i.e. only on the branch that can actually
     # drop a row. Every currently-valid contract keeps the no-I/O fast

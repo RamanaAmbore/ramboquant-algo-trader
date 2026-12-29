@@ -172,6 +172,7 @@ def _empty_frozen_candidates_session():
     return mock_session
 
 
+@patch("backend.api.algo.instruments_warm._is_warm", lambda: True)  # list loaded, expired contract gone
 @pytest.mark.asyncio
 async def test_not_expiry_row_excluded_when_contract_independently_expired_past_freeze():
     """2026-09-29 second GOLDM finding (account ZJ6294): the row's own
