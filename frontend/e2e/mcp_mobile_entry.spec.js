@@ -111,6 +111,20 @@ test.describe('the ask-and-reply card goes full screen and back', () => {
     await expect.poll(async () => (await reply.boundingBox()).height).toBeGreaterThan(height * 0.44);
   });
 
+  test('backgrounds are the same in normal and full screen', async ({ page }) => {
+    await page.locator(ENTRY).fill('q');
+    await page.getByRole('button', { name: 'Send', exact: true }).click();
+    const c = card(page, 'MCP chat');
+    await expect(c.locator('.lab-chat-reply')).toContainText('Answer line');
+    const paint = () => c.evaluate((el) => [el, el.querySelector('textarea'), el.querySelector('.lab-chat-reply')]
+      .map((n) => { const s = getComputedStyle(n); return `${s.backgroundColor} ${s.backgroundImage}`; }));
+    const normal = await paint();
+    await c.getByRole('button', { name: 'Expand Ask Claude to fullscreen' }).click();
+    await expect(c).toHaveClass(/fs-card-on/);
+    expect(await paint()).toEqual(normal);
+    expect(normal[0]).toContain('gradient');
+  });
+
   test('in full screen the reply fills the height that is left', async ({ page }) => {
     await page.route('**/api/research/chat', (r) => r.fulfill(json({ reply: 'Short answer', duration_ms: 1 })));
     await page.locator(ENTRY).fill('q');
