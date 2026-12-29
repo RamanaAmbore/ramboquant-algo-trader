@@ -3330,9 +3330,10 @@
 .fs-card-on { display: flex !important; flex-direction: column; }
 .fs-card-on > * { flex-shrink: 0; }
 /* Opaque: a dimmed or translucent card let the page show through. The
-   public performance cards keep their cream theme. */
+   public performance cards keep their cream theme; .lab-card is already an
+   opaque gradient and must look the same in both sizes. */
 .fs-card-on { opacity: 1 !important; }
-.fs-card-on:not(.perf-grid-card) { background-color: var(--card-stop-base) !important; }
+.fs-card-on:not(.perf-grid-card):not(.lab-card) { background-color: var(--card-stop-base) !important; }
 .fs-card-on .fs-pass {
   display: flex !important;
   flex-direction: column !important;

@@ -139,8 +139,8 @@ const CARDS = [
   { id: 'pulse-holdings', setup: pulse, card: '.mp-bucket-holdings', parts: '.bucket-grid' },
   { id: 'orders-book', setup: orders, card: '.ob-root', before: '.bucket-card-activity', parts: '.ob-scroll' },
   { id: 'market-cycle', setup: health, card: '[data-testid="market-cycle-card"]', parts: '.mc-days' },
-  { id: 'mcp-entry', setup: (p) => mcp(p), card: 'section[aria-label="MCP chat"]', parts: '.lab-chat-input, .lab-chat-actions' },
-  { id: 'mcp-reply', setup: mcpReply, card: 'section[aria-label="MCP chat"]', parts: '.lab-chat-input, .lab-chat-reply' },
+  { id: 'mcp-entry', ownSurface: true, setup: (p) => mcp(p), card: 'section[aria-label="MCP chat"]', parts: '.lab-chat-input, .lab-chat-actions' },
+  { id: 'mcp-reply', ownSurface: true, setup: mcpReply, card: 'section[aria-label="MCP chat"]', parts: '.lab-chat-input, .lab-chat-reply' },
   { id: 'sim-charts', setup: (p) => sandbox(p, 'sim'), card: '.sim-card:has(.sim-charts)', parts: '.sim-charts .price-chart', tall: '.chart-svg' },
   { id: 'replay-charts', setup: (p) => sandbox(p, 'replay'), card: '.sim-card:has(.replay-charts)', parts: '.replay-charts .price-chart', tall: '.chart-svg' },
   { id: 'deriv-payoff', setup: derivatives, card: '.opt-payoff', parts: '.payoff-chart > *', tall: '.payoff-svg-stack' },
@@ -251,7 +251,7 @@ test.describe('full screen fills the space @desktop-only', () => {
         assertFills(m, surface.id);
         const paint = await card.evaluate((el) => [getComputedStyle(el).opacity, getComputedStyle(el).backgroundColor]);
         expect(paint[0], `${surface.id}: opacity`).toBe('1');
-        expect(paint[1], `${surface.id}: opaque surface`).toMatch(/^rgb\(/);
+        if (!surface.ownSurface) expect(paint[1], `${surface.id}: opaque surface`).toMatch(/^rgb\(/);
         if (surface.tall) {
           const share = (await card.locator(surface.tall).first().boundingBox()).height / m.card[1];
           expect(share, `${surface.id}: drawing height share`).toBeGreaterThan(0.6);
