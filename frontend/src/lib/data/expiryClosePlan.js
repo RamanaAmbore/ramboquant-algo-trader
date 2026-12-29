@@ -12,6 +12,7 @@
  */
 
 import { maskAccountIdsInText, compareAccountsBy } from '$lib/account.js';
+import { consolidateLotSplitPieces } from '$lib/data/lotPairSplit.js';
 
 /** Band sort order — close first, then netted, then the no-action rows. */
 const BAND_ORDER = { close: 0, netted: 1, otm: 2 };
@@ -131,6 +132,35 @@ export function planBookSignature(candidates) {
     .join(',');
 }
 
+/** Row amounts that belong to a quantity: a split row carries its share only. */
+const SHARE_FIELDS = ['pnl', 'realised', 'unrealised', 'day_change_val', 'day_pnl',
+  'prev_settlement_pnl', 'overnight_quantity', 'model_day_pnl'];
+
+/**
+ * Give each display piece of one leg its share of the joined row's amounts,
+ * so the pieces add up to the row (the last piece takes the remainder). A
+ * future used only in part keeps only the used share.
+ * @param {any[]} pieces @param {any} base joined candidate row
+ */
+function _shareAmounts(pieces, base) {
+  const whole = Number(base.qty) || 0;
+  if (!base.__joined || !whole) return;
+  const shown = pieces.reduce((s, p) => s + p._residualQty, 0);
+  const used = {};
+  pieces.forEach((p, i) => {
+    if (p._residualQty === whole) return;
+    const frac = p._residualQty / whole;
+    const last = i === pieces.length - 1 && shown === whole;
+    for (const f of SHARE_FIELDS) {
+      if (base[f] == null) continue;
+      const total = Number(base[f]) || 0;
+      p[f] = last ? total - (used[f] || 0) : total * frac;
+      used[f] = (used[f] || 0) + p[f];
+    }
+    p._lotFraction = frac;
+  });
+}
+
 /** Contract size of a plan leg (contracts per lot); null when lots is unknown. */
 function _lotSize(leg, base) {
   const lots = Math.abs(Number(leg.lots) || 0);
@@ -171,9 +201,8 @@ function _legRows(leg, base, seg) {
     _band: band,
     _reason: planReason(leg, band, shown),
     _residualQty: shown,
-    ...(lotSize && (shown !== qty || common._planUnjoined)
-      ? { lots: Math.round(Math.abs(shown) / lotSize) * (shown < 0 ? -1 : 1) }
-      : (!lotSize && common._planUnjoined ? { lots: null } : {})),
+    ...(shown === Number(base.qty) && !common._planUnjoined ? {}
+      : { lots: lotSize ? Math.round(Math.abs(shown) / lotSize) * (shown < 0 ? -1 : 1) : null }),
     ...extra,
   });
   if (leg.pair_id) {
@@ -185,10 +214,11 @@ function _legRows(leg, base, seg) {
           : (leg.reason || 'Netted — broker settles at expiry') });
     }
     if (resid !== 0) piece('close', resid, {});
-    return out;
+  } else {
+    const band = planBand(leg);
+    piece(band, band === 'close' && resid !== 0 ? resid : qty, {});
   }
-  const band = planBand(leg);
-  piece(band, band === 'close' && resid !== 0 ? resid : qty, {});
+  _shareAmounts(out, base);
   return out;
 }
 
@@ -216,7 +246,8 @@ export function planRowComparator(a, b, orderMap) {
  */
 export function planToBandRows(plan, candidates, orderMap) {
   const result = { equity: /** @type {any[]} */ ([]), commodity: /** @type {any[]} */ ([]) };
-  const idx = _indexCandidates(candidates);
+  // The Legs grid splits one position into lot pieces; a plan leg is the whole.
+  const idx = _indexCandidates(consolidateLotSplitPieces(candidates || []));
   for (const ex of plan?.exchanges || []) {
     const seg = ex.exchange === 'MCX' ? 'commodity' : 'equity';
     const target = seg === 'commodity' ? result.commodity : result.equity;

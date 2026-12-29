@@ -245,3 +245,36 @@ describe('closed positions (#171)', () => {
     expect(planBookSignature([row({ qty: 0 }), row({ leg_key: 'j', qty: 5 })])).not.toBe(a);
   });
 });
+
+describe('split rows carry their share of the leg (audit 2026-12-30)', () => {
+  const leg = { id: 'k', leg_key: 'k', account: 'ZG####', symbol: 'GOLD27MAR60000CE', option_type: 'CE',
+    qty: -600, lots: -6, pair_id: 'MCX-N1', residual_qty: -300, needs_close: true, moneyness: 'ITM' };
+  const piece = (qty, pnl, extra = {}) => ({ leg_key: 'k', account: 'ZG0000', symbol: leg.symbol, source: 'live',
+    qty, pnl, realised: 0, unrealised: pnl, prev_settlement_pnl: pnl / 2, lots: qty / 100, ...extra });
+  const rowsFor = (candidates, /** @type {any} */ planLeg = leg) =>
+    planToBandRows({ exchanges: [{ exchange: 'MCX', legs: [planLeg] }] }, candidates).commodity;
+  const sum = (rows, f) => rows.reduce((s, r) => s + r[f], 0);
+
+  it('splits lots, P&L and the day baseline between the netted and close rows', () => {
+    const rows = rowsFor([piece(-600, 900)]);
+    expect(rows.map(r => [r._band, r._residualQty, r.lots])).toEqual([['close', -300, -3], ['netted', -300, -3]]);
+    for (const f of ['pnl', 'unrealised']) expect(sum(rows, f)).toBe(900);
+    expect(sum(rows, 'prev_settlement_pnl')).toBe(450);
+    expect(rows.map(r => r._lotFraction)).toEqual([0.5, 0.5]);
+  });
+
+  it('joins the whole leg when the Legs grid holds it as lot pieces', () => {
+    const lot = { _isLotSplit: true, _storeKey: 'sk' };
+    const rows = rowsFor([piece(-450, 600, { ...lot, _lotFraction: 0.75 }),
+      piece(-150, 300, { ...lot, _lotFraction: 0.25 })]);
+    expect(sum(rows, 'pnl')).toBe(900);
+    expect(rows.map(r => r.lots)).toEqual([-3, -3]);
+  });
+
+  it('a future used only in part shows the used lots and the used share', () => {
+    const fut = { id: 'k', leg_key: 'k', account: 'ZG####', symbol: 'GOLDM27MARFUT', option_type: 'FUT',
+      qty: -20, lots: -2, position_qty: -60, pair_id: 'MCX-N1', residual_qty: 0, needs_close: false };
+    const [row] = rowsFor([piece(-60, 900, { symbol: fut.symbol, lots: -6 })], fut);
+    expect([row._residualQty, row.lots, row.pnl]).toEqual([-20, -2, 300]);
+  });
+});

@@ -26,6 +26,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
+EXPIRED_REASON = "Contract expired {day}: nothing to close. Check the position at the broker."
 FUTURE_REASON = "Future: the expiry engine does not close futures. Check by hand."
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -42,6 +43,22 @@ def _home(underlying: str) -> str:
     return "MCX" if is_mcx_underlying(underlying) else "NFO"
 
 
+def _has_closed(day, exchange: str, now_utc: datetime) -> bool:
+    """True when `day`'s session of `exchange` is over: today's expiry counts
+    until the close, then it is as expired as yesterday's."""
+    from backend.api.algo.expiry import _resolve_exchange_close_utc
+    today = now_utc.astimezone(_IST).date()
+    if day != today:
+        return day < today
+    return now_utc >= _resolve_exchange_close_utc(exchange, day)
+
+
+def _mark_expired(legs) -> None:
+    for p in legs:
+        p.moneyness, p.needs_close, p.residual_qty = "EXPIRED", False, 0
+        p.close_reason = EXPIRED_REASON.format(day=p.expiry.isoformat())
+
+
 def _scan_sync(root: str, dates: tuple[str, ...]):
     """(engine, [(option legs, futures) per expiry], idle-future candidates),
     each expiry classified as if it were today."""
@@ -51,13 +68,19 @@ def _scan_sync(root: str, dates: tuple[str, ...]):
     futures = [f for f in engine._fetch_future_positions() if f.underlying == root]
     options = [p for p in held if p.underlying == root and p.expiry
                and (not dates or p.expiry.isoformat() in dates)]
-    if options:
-        ltps = engine._fetch_underlying_ltps(options)
-        for p in options:
-            p.underlying_ltp = ltps.get(p.underlying, 0)
+    now_utc = datetime.now(timezone.utc)
     groups = []
     for day in sorted({p.expiry for p in options}):
         legs = [p for p in options if p.expiry == day]
+        if _has_closed(day, _home(root), now_utc):
+            _mark_expired(legs)
+            groups.append((legs, []))
+            continue
+        # Priced as on its own expiry day: a later expiry devolves into a later future.
+        engine._scan_day = day
+        ltps = engine._fetch_underlying_ltps(legs)
+        for p in legs:
+            p.underlying_ltp = ltps.get(p.underlying, 0)
         # Fresh copies: netting records on the future, and each expiry is its own "today".
         partners = [replace(f) for f in futures]
         engine.classify_prepared(legs, partners, ref=datetime.combine(day, NSE_OPEN, tzinfo=_IST))

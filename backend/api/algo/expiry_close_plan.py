@@ -72,8 +72,10 @@ def _depth_pct(p):
 
 
 def _reason(p, paired: bool, residual: int) -> tuple[str, str]:
-    """(text, code). Code: ITM | ITM+buffer | NTM | netted | UNKNOWN | ATM | OTM."""
+    """(text, code). Code: ITM | ITM+buffer | NTM | netted | UNKNOWN | ATM | OTM | expired."""
     money = p.moneyness or "UNKNOWN"
+    if money == "EXPIRED":
+        return p.close_reason, "expired"
     if p.needs_close:
         return (p.close_reason or f"{money}: close before expiry"), money
     if paired and residual == 0:
@@ -155,6 +157,22 @@ def build_exchange_plan(exchange: str, positions, *, rows=(), close_utc=None, no
             "minutes_to_close": mins, "status": status, "note": note, "pairs": pairs, "legs": legs}
 
 
+def _frame_lots(engine) -> dict[str, int]:
+    """symbol -> contract size from the position frames. Kite's MCX instrument
+    record says lot_size 1; the frames carry the real one (GOLD 100, GOLDM 10)."""
+    table: dict[str, int] = {}
+    for df in getattr(engine, "_position_frames", None) or []:
+        if not {"lot_size", "tradingsymbol"} <= set(getattr(df, "columns", ())):
+            continue
+        for symbol, size in zip(df["tradingsymbol"], df["lot_size"]):
+            try:
+                if int(size) > 0:
+                    table[symbol] = int(size)
+            except (TypeError, ValueError):
+                pass
+    return table
+
+
 def _lot_lookup(engine):
     table: dict[str, int] = {}
     for items in (getattr(engine, "_instruments_cache", None) or {}).values():
@@ -164,6 +182,7 @@ def _lot_lookup(engine):
                     table[inst["tradingsymbol"]] = int(inst.get("lot_size") or 0)
                 except (TypeError, ValueError):
                     pass
+    table.update(_frame_lots(engine))
     return lambda symbol: table.get(symbol) or None
 
 
