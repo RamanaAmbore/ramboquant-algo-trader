@@ -192,6 +192,8 @@ class PositionRow(msgspec.Struct):
     day_sell_quantity:  int   = 0
     day_buy_value:      float = 0.0
     day_sell_value:     float = 0.0
+    # Broker m2m of a closed-hours row (NAV carried-futures term).
+    m2m: Optional[float] = None
     # Entry lot count for a CLOSED (quantity == 0) F&O position — Kite
     # zeroes the lot count along with average_price once net quantity
     # hits zero, so the frontend cannot derive it from quantity/lot_size

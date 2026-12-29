@@ -755,18 +755,32 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
                       AND db.captured_at < :prev_batch_cutoff
                     ORDER BY db.account, db.symbol, db.captured_at DESC
                 ),
+                settle_batch AS (
+                    -- prior SESSION's settlement LTP per symbol (Day P&L reference)
+                    SELECT DISTINCT ON (db.account, db.symbol)
+                        db.account, db.symbol, db.ltp AS settle_ltp
+                    FROM daily_book db
+                    JOIN latest_batch lb ON db.account = lb.account
+                    WHERE db.kind = 'positions' AND db.qty != 0
+                      AND db.ltp IS NOT NULL AND db.ltp > 0
+                      AND db.captured_at < lb.cutoff_ts
+                      AND db.captured_at >= lb.cutoff_ts - INTERVAL '7 days'
+                    ORDER BY db.account, db.symbol, db.captured_at DESC
+                ),
                 {_BASELINE_PNL_CTE_SQL}
                 SELECT db.account, db.symbol, db.exchange, db.qty, db.avg_cost,
                        db.ltp, db.day_pnl, db.total_pnl, db.payload_json,
                        db.captured_at, db.prev_close AS previous_close,
                        pb.prev_ltp, pf.total_pnl AS prev_settlement_pnl, db.prev_close_backup,
                        pf.kind AS prev_settlement_kind, pf.qty AS prev_settlement_qty,
-                       db.lot_size AS row_lot_size
+                       db.lot_size AS row_lot_size, sb.settle_ltp
                 FROM daily_book db
                 JOIN latest_batch lb
                   ON db.account = lb.account AND db.captured_at = lb.max_at
                 LEFT JOIN prev_batch pb
                   ON pb.account = db.account AND pb.symbol = db.symbol
+                LEFT JOIN settle_batch sb
+                  ON sb.account = db.account AND sb.symbol = db.symbol
                 LEFT JOIN pnl_final pf
                   ON pf.account = db.account AND pf.symbol = db.symbol
                 WHERE db.kind = 'positions'

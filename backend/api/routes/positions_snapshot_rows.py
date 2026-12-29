@@ -8,7 +8,11 @@ from __future__ import annotations
 
 import json as _json
 
+from backend.api.algo.pnl_math import decomposed_intraday_pnl
 from backend.api.schemas import PositionRow
+from backend.shared.helpers.ramboq_logger import get_logger
+
+logger = get_logger(__name__)
 
 
 # ---------------------------------------------------------------------------
@@ -111,14 +115,18 @@ def _payload_qty_unit_factor(exchange, qty, payload_json, lot_size) -> float:
     price-move term (GOLD27FEBFUT -200: -171,496 instead of +254,600; 2026-12-18
     MCX close, firm Day P&L swung ~7.3L negative).
 
-    Only commodity exchanges are scaled. The unit is read from the row itself
-    (`|qty| / |payload quantity|` when that is a whole number >= 2); a row with a
-    zero payload quantity (closed) falls back to the stored `lot_size`. Anything
-    ambiguous returns 1.0 (the previous behaviour).
+    Only commodity exchanges are scaled. A payload `multiplier` above 1 is the
+    unit, the writer's own rule (`_positions_qty_fields`): `qty` can be newer
+    than the preserved payload, so their ratio is not a unit. Without one, the
+    ratio `|qty| / |payload quantity|` (whole, >= 2) or, for a zero payload
+    quantity, the stored `lot_size` is used; ambiguous returns 1.0.
     """
     from backend.shared.exchanges import is_commodity_exchange
     if not is_commodity_exchange(exchange):
         return 1.0
+    mult = _parse_payload_num(payload_json, "multiplier")
+    if mult and mult > 1:
+        return float(mult)
     pq = _parse_payload_num(payload_json, "quantity")
     if pq:
         ratio = abs(float(qty or 0)) / abs(pq)
@@ -451,6 +459,31 @@ def _snapshot_overnight_contracts(payload_json, effective_qty, exchange, row_lot
     return oq
 
 
+def _payload_day_trades(payload_json, qty, exchange, row_lot_size, symbol,
+                        product, prev_settlement_kind, ltp, prev_close):
+    """(oq, bq, bv, sv, sq) in contracts for the exact Day P&L (the row's `avg` is
+    blended once traded). None, keeping the total-based formula, when: the payload
+    lacks the split or it does not add up to `qty` (preserved from an earlier write
+    than the qty column); a CNC sale of a holding (its carry is not in
+    overnight_quantity); no ltp; or a carried quantity with no previous close."""
+    if product == "CNC" or prev_settlement_kind == "holdings" or not ltp or float(ltp) <= 0:
+        return None
+    nums = [_parse_payload_num(payload_json, k) for k in (
+        "overnight_quantity", "day_buy_quantity", "day_buy_value",
+        "day_sell_value", "day_sell_quantity")]
+    if any(n is None for n in nums):
+        return None
+    oq, bq, bv, sv, sq = nums
+    if (bq and not bv) or (sq and not sv):
+        return None
+    f = _payload_qty_unit_factor(exchange, qty, payload_json, row_lot_size)
+    oq, bq, sq = oq * f, bq * f, sq * f
+    if abs(oq + bq - sq - float(qty or 0)) > 1e-6:
+        logger.warning("[POSITIONS] %s: stored intraday split does not match qty", symbol)
+        return None
+    return None if oq and not prev_close else (oq, bq, bv, sv, sq)
+
+
 def _should_rebase_snapshot_baseline(prev_pnl_val, payload_json, oq, prev_close,
                                      prev_settlement_kind, computed_day_pnl) -> bool:
     """True for a CARRIED row with a resolved baseline, a real prior close and the
@@ -462,6 +495,11 @@ def _should_rebase_snapshot_baseline(prev_pnl_val, payload_json, oq, prev_close,
         and prev_settlement_kind != "holdings"
         and computed_day_pnl is not None
     )
+
+
+def _positive_or(value, fallback):
+    """`value` when it is a positive number, else `fallback`."""
+    return value if value and float(value) > 0 else fallback
 
 
 def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
@@ -480,13 +518,15 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
 
     Extracted from ``_positions_snapshot`` to reduce that function's CC.
     """
+    # Pad the optional tail columns (kind, qty, lot_size, settle_ltp) with None.
+    cols = tuple(raw_row) + (None,) * (18 - len(raw_row))
     (account, symbol, exchange, qty, avg_cost, ltp,
      day_pnl, total_pnl, payload_json, _captured_at, previous_close,
-     prev_ltp, prev_settlement_pnl) = raw_row[:13]
-    previous_close_backup = raw_row[13] if len(raw_row) > 13 else None
-    prev_settlement_kind = raw_row[14] if len(raw_row) > 14 else None
-    prev_settlement_qty = raw_row[15] if len(raw_row) > 15 else None
-    row_lot_size = raw_row[16] if len(raw_row) > 16 else None
+     prev_ltp, prev_settlement_pnl, previous_close_backup,
+     prev_settlement_kind, prev_settlement_qty, row_lot_size, settle_ltp) = cols[:18]
+    # Prior session's settlement LTP: the Day P&L reference (CLAUDE.md "Critical
+    # math guards"). The stored prev_close is the broker's close, a fallback only.
+    previous_close = _positive_or(settle_ltp, previous_close)
 
     extras = extract_snapshot_extras(payload_json)
     # daily_book.qty is already in CONTRACTS — _positions_qty_fields converted
@@ -525,17 +565,23 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
     _oq = _snapshot_overnight_contracts(payload_json, effective_qty, exchange, row_lot_size)
 
     computed_day_pnl = _compute_snapshot_day_pnl(actual_previous_close, _total, _avg, _oq, day_pnl)
+    trades = _payload_day_trades(payload_json, effective_qty, exchange, row_lot_size, symbol,
+                                 _product, prev_settlement_kind, ltp, actual_previous_close)
+    if trades:
+        computed_day_pnl = decomposed_intraday_pnl(
+            trades[0], float(ltp), actual_previous_close or 0.0, *trades[1:])
     # 2026-12-16 cross-session fix: the stored baseline (yesterday's total_pnl)
     # includes yesterday's REALISED amount that Kite's next-day pnl no longer
     # carries, so `total - base` is off by exactly that amount. The universal
     # formula above is exact against the settlement price, so the baseline the
     # baseline-diff SSOT subtracts is re-derived from it (carried rows only;
     # holdings-pro-rated baselines and rows without a prior close untouched).
-    if _should_rebase_snapshot_baseline(prev_pnl_val, payload_json, _oq, actual_previous_close,
-                                        prev_settlement_kind, computed_day_pnl):
+    if (trades and prev_pnl_val is not None) or _should_rebase_snapshot_baseline(
+            prev_pnl_val, payload_json, _oq, actual_previous_close,
+            prev_settlement_kind, computed_day_pnl):
         prev_pnl_val = _total - float(computed_day_pnl)
 
-    return build_snapshot_position_row(
+    row = build_snapshot_position_row(
         account, symbol, exchange, effective_qty, avg_cost, ltp,
         computed_day_pnl, total_pnl, extras,
         previous_close=actual_previous_close,
@@ -543,3 +589,6 @@ def build_row_from_snapshot_raw(raw_row: tuple) -> PositionRow:
         product=_product,
         overnight_quantity=int(_oq),
     )
+    # NAV's carried-futures term is the broker's own m2m (same basis as its cash).
+    row.m2m = _parse_payload_num(payload_json, "m2m") if trades else None
+    return row

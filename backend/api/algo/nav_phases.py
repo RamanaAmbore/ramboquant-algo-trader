@@ -315,6 +315,10 @@ async def _fetch_positions_from_snapshot(
                 # enriched, snapshot-persisted substitute).
                 "overnight_quantity": getattr(r, "overnight_quantity", 0) or 0,
                 "day_change_val": getattr(r, "day_change_val", None),
+                # Broker m2m when the stored split is sound, else day P&L
+                # (never None in a float column, which pandas turns into NaN).
+                "m2m": getattr(r, "day_change_val", None)
+                       if getattr(r, "m2m", None) is None else r.m2m,
             }
             for r in rows
         ])
