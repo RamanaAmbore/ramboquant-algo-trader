@@ -90,9 +90,11 @@ async def _snapshot_close(exchange: str, event_type: str) -> None:
         from backend.api.algo.market_lifecycle import market_lifecycle
         # GAP-72: a restart replay runs hours after the close, when the
         # broker's day bucket may have dropped closed positions; it must
-        # pass market_open=False so the orphan prune never runs.
+        # pass market_open=False so the orphan prune never runs. It does not
+        # force other, still-open exchanges to end-of-day (#172).
         replay = market_lifecycle.is_replay_close(exchange)
-        result = await snapshot_daily_book(settled=settled, market_open=not replay)
+        result = await snapshot_daily_book(  # #172: force_eod off
+            settled=settled, market_open=not replay, force_eod=False)
         if result.get("errors"):  # GAP-03: never report a failed capture as success
             from backend.api.algo.snapshot_failure_alert import report_failure
             report_failure(f"{exchange}:{event_type}", result["errors"])

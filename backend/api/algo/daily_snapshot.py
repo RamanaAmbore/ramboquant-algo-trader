@@ -191,7 +191,7 @@ def _holdings_rows(
                 float(r.get("close_price") or r.get("prev_close"))
                 if (r.get("close_price") or r.get("prev_close")) else None
             ),
-            "payload_json":   _row_payload_with_extras(r, ltp_val, settled),
+            "payload_json":   _row_payload_with_extras(r, ltp_val, settled and not mid_session),
         })
     if skipped:
         logger.warning(
@@ -249,7 +249,7 @@ def _positions_rows(
             qty_contracts, lots_val, lot_size_val,
             ltp_val, day_pnl,
             oq_raw, avg_px, pos_close_ref,
-            settled, multiplier,
+            settled and not mid_session, multiplier,
         ))
     if skipped:
         logger.warning(
@@ -785,7 +785,8 @@ async def _prune_and_mark_positions(
 
 async def snapshot_daily_book(target_date: Optional[date] = None,
                               *, settled: bool = False, market_open: bool = True,
-                              accounts: Optional[list[str]] = None) -> dict:
+                              accounts: Optional[list[str]] = None,
+                              force_eod: bool = True) -> dict:
     """
     Capture every loaded account's holdings + positions + trades for
     target_date (defaults to today IST). Upserts into daily_book.
@@ -816,6 +817,7 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
     startups to ensure snapshots capture non-NULL ltp even if called during
     normal session hours (e.g. 09:15–15:30 IST on a holiday).
 
+    ``force_eod=False`` (#172 replay): ``market_open=False`` only stops the prune.
     Returns:
         {
             "accounts":       <list of account codes processed>,
@@ -869,6 +871,7 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
     # this function's existing fail-soft convention (see the per-broker
     # try/except below).
     _scope = set(accounts) if accounts is not None else None
+    rows_open = market_open or not force_eod
 
     loop = asyncio.get_running_loop()
     totals = {"holdings_rows": 0, "positions_rows": 0, "trades_rows": 0,
@@ -894,8 +897,8 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
             )
 
             errors.extend(raw.get("fetch_errors") or [])  # GAP-03
-            h_rows = _holdings_rows(account,  target_date, raw["holdings"],       now_ist, settled=settled, market_open=market_open)
-            p_rows = _positions_rows(account, target_date, raw["positions"] or [], now_ist, settled=settled, market_open=market_open)
+            h_rows = _holdings_rows(account,  target_date, raw["holdings"],       now_ist, settled=settled, market_open=rows_open)
+            p_rows = _positions_rows(account, target_date, raw["positions"] or [], now_ist, settled=settled, market_open=rows_open)
             t_rows = _trades_rows(account,    target_date, raw["trades"])
             f_rows = _funds_rows(account,     target_date, raw["funds"])
             from backend.api.algo.daily_snapshot_alerts import alert_zero_row_snapshot

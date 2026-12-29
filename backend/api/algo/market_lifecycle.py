@@ -237,6 +237,12 @@ class MarketLifecycle:
                 )
                 continue
 
+            # #172: an exchange seen open was not closed across the restart, so
+            # its coming close is a live one. Hydration flags every exchange with
+            # an unmatched "open"; a mid-session restart must not keep the flag.
+            if is_open_now:
+                self._replay_close.discard(exch_lower)
+
             prev_open = self._open_state.get(exch_lower)
             # Cold start — first poll seeds state without firing a
             # transition (otherwise every reboot would falsely emit
@@ -251,7 +257,6 @@ class MarketLifecycle:
             if is_open_now and not prev_open:
                 self._open_state[exch_lower] = True
                 self._settled_fired[exch_lower] = False
-                self._replay_close.discard(exch_lower)
                 event_key = f"{exch_lower}:open"
                 ran, failed = await self._dispatch(event_key, exch_lower, "open")
                 fired.append({

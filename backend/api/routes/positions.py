@@ -811,6 +811,8 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     # precedence) — no separate Python-side patch needed.
     rows: list[PositionRow] = [build_row_from_snapshot_raw(r) for r in raw_rows]
     rows = _tag_expiry_frozen_estimates(rows, _frozen_keys)
+    from backend.api.routes.positions_session_close import with_session_close  # #172
+    rows = await with_session_close(rows, {(r[0], r[1]): r[9] for r in raw_rows})
     rows = _auto_pair_positions(rows)
     rows = _auto_pair_same_side_hedges(rows)
     try:

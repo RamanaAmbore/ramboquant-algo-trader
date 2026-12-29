@@ -191,7 +191,8 @@ async def test_close_then_settled_uses_same_handler():
 
     calls: list[dict] = []
 
-    async def _fake_snap(*, settled: bool = False, market_open: bool = True):
+    async def _fake_snap(*, settled: bool = False, market_open: bool = True,
+                         force_eod: bool = True):
         calls.append({"settled": settled})
         return {
             "accounts": ["ZG0790"], "holdings_rows": 1,
