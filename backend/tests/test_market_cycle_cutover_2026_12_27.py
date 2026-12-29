@@ -55,6 +55,9 @@ async def test_first_boot_over_legacy_markers_repeats_nothing_and_alerts_nothing
     eng, purge = await _first_boot(hour, idle=idle)
     # after 22:00 the syncs are recorded missed, without an alert (#138)
     quiet = {"pnl_kite", "pnl_dhan"} if hour >= 22 else set()
+    # #134: a start-up never warms the sparklines; a warm past its window is recorded
+    # missed, without an alert
+    quiet |= {"sparkline_warm_nonmcx", "sparkline_warm_mcx"}
     states = {k: r.status for (d, k), r in eng.store.rows.items() if d == DAY and k not in quiet}
     assert not {"failed", "missed"} & set(states.values()), states
     assert all(r.alerted_at is None for (_, k), r in eng.store.rows.items() if k not in quiet)

@@ -71,8 +71,11 @@ async def test_a_task_without_a_limit_is_unchanged():
 def test_the_content_maintenance_and_reset_stage_tasks_declare_a_limit():
     tasks = cyc.engine().cycle.tasks
     maint = {k for k, t in tasks.items() if t.stage == "0200-all-maint"}
-    reset = {k for k, t in tasks.items() if t.stage == "0800-all-open"}
-    assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT) | maint | reset
+    reset = {k for k, t in tasks.items() if t.stage == "0800-all-open"} - {
+        "instruments", "chain_instruments"}
+    session = {"ticker_connect", "sparkline_warm_nonmcx", "sparkline_warm_mcx",
+               "sparkline_warm_night"}
+    assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT) | maint | reset | session
     assert {tasks[k].limit_s for k in CONTENT} == {900}
 
 

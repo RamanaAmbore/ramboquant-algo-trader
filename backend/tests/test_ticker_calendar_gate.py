@@ -8,11 +8,11 @@ calendar refresh).
 Covers:
   - `_ticker_calendar_verdict()` — the tri-state (open/closed/unknown)
     calendar decision, fail-safe-to-OPEN on any lookup error.
-  - `_ds_tick_ticker_restart()` — a confirmed-open day connects at 08:00
+  - the cycle's `ticker_connect` — a confirmed-open day connects at 08:00
     unchanged; a confirmed-closed day never connects and shows `idle`;
     a same-day special session appearing later is picked up by the
     recheck loop within the 08:00-23:30 window.
-  - `_sg_recover_ticker_connect()` — SessionGuard cold-start catch-up: a
+  - `ticker_connect` after a restart — SessionGuard cold-start catch-up: a
     server restart after 08:00 on an open day connects immediately.
   - `get_ticker_calendar_status()` / `ticker_connected_today()` —
     staleness handling for the health-route idle badge and the
@@ -24,11 +24,13 @@ Covers:
 from __future__ import annotations
 
 import asyncio
-from datetime import date, datetime, time as dtime
+from datetime import date, datetime, time as dtime, timedelta
 from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+
+from backend.tests.market_cycle_helpers import ticker_engine, ticker_pass
 
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -195,7 +197,7 @@ async def test_verdict_outer_exception_fails_safe_to_unknown():
 
 
 # ---------------------------------------------------------------------------
-# _ds_tick_ticker_restart — the main-loop 08:00-23:30 tick
+# the market cycle's `ticker_connect` task, 08:00 to the window end
 # ---------------------------------------------------------------------------
 
 async def test_tick_connects_on_confirmed_open_day_unchanged():
@@ -206,7 +208,7 @@ async def test_tick_connects_on_confirmed_open_day_unchanged():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(now, today)
+        await ticker_pass(now)
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == today
@@ -227,7 +229,7 @@ async def test_tick_never_connects_on_confirmed_closed_day_and_marks_idle():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_CLOSED), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(now, today)
+        await ticker_pass(now)
 
     m_restart.assert_not_called()
     assert bg._ticker_restart_done_global is None
@@ -247,7 +249,7 @@ async def test_tick_outside_0800_2330_window_is_noop():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called outside the window"),
     ):
-        await bg._ds_tick_ticker_restart(now, today)
+        await ticker_pass(now)
 
     assert bg._ticker_restart_done_global is None
 
@@ -264,7 +266,7 @@ async def test_recheck_loop_picks_up_late_special_session_within_window():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_CLOSED), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(first_tick, today)
+        await ticker_pass(first_tick)
     m_restart.assert_not_called()
     assert bg._TICKER_CALENDAR_STATE["idle"] is True
 
@@ -274,7 +276,7 @@ async def test_recheck_loop_picks_up_late_special_session_within_window():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart2:
-        await bg._ds_tick_ticker_restart(second_tick, today)
+        await ticker_pass(second_tick)
 
     m_restart2.assert_called_once()
     assert bg._ticker_restart_done_global == today
@@ -282,24 +284,18 @@ async def test_recheck_loop_picks_up_late_special_session_within_window():
 
 
 async def test_recheck_loop_throttled_within_interval():
-    """Two closed-day ticks within `_TICKER_RECHECK_INTERVAL_S` of each
-    other must only hit the DB-backed verdict computation once —
-    `_ticker_calendar_verdict` raises on the second call to prove it was
-    never invoked again."""
+    """Two closed-day passes within five minutes of each other compute the calendar
+    verdict once."""
     import backend.api.background as bg
 
-    today = date(2026, 10, 17)
     now = datetime(2026, 10, 17, 8, 5, tzinfo=_IST)
+    server = ticker_engine()
 
-    with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_CLOSED):
-        await bg._ds_tick_ticker_restart(now, today)
-
-    with patch(
-        "backend.api.background._ticker_calendar_verdict",
-        new_callable=AsyncMock,
-        side_effect=AssertionError("must not re-query within the throttle window"),
-    ):
-        await bg._ds_tick_ticker_restart(now, today)  # same instant — well within throttle
+    with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock,
+               return_value=bg._CAL_CLOSED) as verdict:
+        await ticker_pass(now, server)
+        await ticker_pass(now + timedelta(minutes=4), server)
+    verdict.assert_awaited_once()
 
 
 async def test_tick_noop_once_already_connected_today():
@@ -317,11 +313,11 @@ async def test_tick_noop_once_already_connected_today():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called — already connected today"),
     ):
-        await bg._ds_tick_ticker_restart(now, today)
+        await ticker_pass(now)
 
 
 # ---------------------------------------------------------------------------
-# _sg_recover_ticker_connect — SessionGuard cold-start catch-up
+# a server that starts inside (or before) the window
 # ---------------------------------------------------------------------------
 
 async def test_session_guard_catchup_connects_immediately_after_0800_restart():
@@ -335,7 +331,7 @@ async def test_session_guard_catchup_connects_immediately_after_0800_restart():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._sg_recover_ticker_connect(now_t, today)
+        await ticker_pass(datetime.combine(today, now_t, tzinfo=_IST))
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == today
@@ -352,7 +348,7 @@ async def test_session_guard_catchup_skips_before_0800():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called before 08:00"),
     ):
-        await bg._sg_recover_ticker_connect(now_t, today)
+        await ticker_pass(datetime.combine(today, now_t, tzinfo=_IST))
 
     assert bg._ticker_restart_done_global is None
 
@@ -370,7 +366,7 @@ async def test_session_guard_catchup_noop_when_already_connected():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called — already connected"),
     ):
-        await bg._sg_recover_ticker_connect(dtime(14, 0), today)
+        await ticker_pass(datetime.combine(today, dtime(14, 0), tzinfo=_IST))
 
 
 # ---------------------------------------------------------------------------
@@ -555,7 +551,7 @@ async def test_start_kite_ticker_early_boot_does_not_suppress_0800_restart():
     day connects immediately (unchanged — `_start_kite_ticker` has
     always run at any time of day), but must NOT seed
     `_ticker_restart_done_global` — otherwise the later 08:00 fresh-token
-    restart (`_ds_tick_ticker_restart`'s whole original purpose: binding
+    restart (`ticker_connect`'s whole original purpose: binding
     to the token `_task_holiday_refresh` rotates at 05:30) would be
     silently skipped for the rest of the day."""
     import backend.api.app as app_mod
@@ -582,7 +578,7 @@ async def test_start_kite_ticker_early_boot_does_not_suppress_0800_restart():
     now_0800 = datetime(2026, 10, 19, 8, 0, tzinfo=_IST)
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(now_0800, date(2026, 10, 19))
+        await ticker_pass(now_0800)
     m_restart.assert_called_once()
 
 
@@ -964,7 +960,7 @@ async def test_0800_connect_tick_still_fires_after_overnight_idle_mark():
     now_0800 = datetime(2026, 10, 17, 8, 0, tzinfo=_IST)
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(now_0800, today)
+        await ticker_pass(now_0800)
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == today

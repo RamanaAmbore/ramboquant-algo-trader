@@ -44,6 +44,8 @@ USES_CONTENT_NEWS = _FEED
 USES_CONTENT_OUTLOOK = _GENAI
 USES_CONTENT_DIGEST: "tuple[str, ...]" = ()         # publishes the non-AI digest and alerts
 USES_MARKET_STATUS = ("market.extra_trading_days", "execution.dev_active")
+USES_TICKER_CONNECT = ("market.extra_trading_days", "execution.dev_active")
+USES_SPARKLINE_WARM = ("execution.dev_active",)
 USES_PRICE_SNAPSHOT = ("market.extra_trading_days", "market_lifecycle.settled_offset_min")
 USES_MONTHLY_STATEMENT = ("notifications.monthly_statement_email", "execution.dev_active")
 USES_APP_MESSAGES_PRUNE = ("execution.dev_active",)
@@ -65,7 +67,8 @@ _MAINT = (USES_MONTHLY_STATEMENT + USES_APP_MESSAGES_PRUNE + USES_HEDGE_REGRESSI
           + USES_PURGE_ADMIN_EMAIL + USES_PERF_SNAPSHOT + USES_PURGE_PERF)
 _CYCLE = tuple(dict.fromkeys(USES_CALENDAR_REFRESH + USES_CONTENT_MARKET + USES_CONTENT_NEWS
                              + USES_CONTENT_OUTLOOK + USES_CONTENT_DIGEST + USES_MARKET_STATUS
-                             + USES_PRICE_SNAPSHOT + _MAINT))
+                             + USES_PRICE_SNAPSHOT + USES_TICKER_CONNECT + USES_SPARKLINE_WARM
+                             + _MAINT))
 
 # name -> (classification, keys)
 PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
@@ -75,7 +78,6 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-trade-fill-poll": (RESTART, ("polling.trade_fill_poll_seconds",)),
     "bg-agent-close-auto-release": (RESTART, ("hold.agent_close_auto_release_poll_seconds",)),
     "bg-performance": (RETIME, ("performance.refresh_interval",)),
-    "bg-expiry": (RETIME, ("algo.expiry_check_time",)),
     "bg-visitor-log": (RETIME, ("visitors.report_time_ist",)),
     # the engine never restarts (that would cancel running tasks and sends); it wakes and
     # restarts only the tasks whose `uses` holds a changed key
@@ -85,7 +87,6 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-instruments": (READ, ()),
     "bg-chain-instruments": (READ, ()),
     "bg-daily-snapshot": (READ, ()),
-    "bg-sparkline-warm": (READ, ("execution.dev_active",)),
     "bg-ticker-watchdog": (READ, ("execution.dev_active",)),
     "bg-settings-reload": (READ, ()),          # the watcher itself
     "bg-trade-fill-reconcile": (READ, ()),

@@ -46,9 +46,11 @@ IDLE_GATED = {"monthly_statement", "app_messages_prune"}
 
 
 def maint_cycle():
-    """The process cycle reduced to the maintenance tasks."""
+    """The process cycle reduced to the maintenance tasks (the night sparkline warm in the
+    same stage is a session task, tested in test_market_cycle_session_2026_12_29.py)."""
     cycle = copy.copy(mc.engine().cycle)
-    cycle.tasks = {k: t for k, t in cycle.tasks.items() if t.stage == "0200-all-maint"}
+    cycle.tasks = {k: t for k, t in cycle.tasks.items()
+                   if t.stage == "0200-all-maint" and k != "sparkline_warm_night"}
     return cycle
 
 

@@ -53,7 +53,7 @@ def test_session_guard_has_recovery_steps():
     from backend.api.background import _session_guard
     src = inspect.getsource(_session_guard)
 
-    recovery_steps = ["NonMcxClose", "McxClose", "TickerConnect"]
+    recovery_steps = ["NonMcxClose", "McxClose"]     # ticker connect: cycle task (#134)
     for step in recovery_steps:
         assert step in src, f"{step} recovery step must be present in _session_guard"
 

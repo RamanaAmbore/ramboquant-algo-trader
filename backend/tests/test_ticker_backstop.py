@@ -11,7 +11,7 @@ next healthy performance cycle (up to 30+ min away).
 
 Fix: _snapshot_book_symbols() queries daily_book (DB-persisted, 7-day
 window) and returns (tradingsymbol, exchange) pairs that survive any
-broker outage.  Both _task_sparkline_warm._collect_symbols() and
+broker outage.  Both _sparkline_warm_once._collect_symbols() and
 _task_performance phase 2 union these pairs into the subscription universe.
 
 Five quality dimensions (feedback_test_dimensions.md):
@@ -269,9 +269,9 @@ def test_collect_symbols_calls_snapshot_helper():
 
     After the CC-reduction refactor, the delegating call moved into the
     module-level helper _sparkline_collect_snapshot which is called from
-    _collect_symbols (nested inside _task_sparkline_warm).  Verify both:
+    _collect_symbols (nested inside _sparkline_warm_once).  Verify both:
       1. _sparkline_collect_snapshot calls _snapshot_book_symbols.
-      2. _task_sparkline_warm (or its nested _collect_symbols) calls
+      2. _sparkline_warm_once (or its nested _collect_symbols) calls
          _sparkline_collect_snapshot.
     """
     import backend.api.background as bg
@@ -282,9 +282,9 @@ def test_collect_symbols_calls_snapshot_helper():
         "_sparkline_collect_snapshot must call _snapshot_book_symbols"
     )
 
-    warm_src = inspect.getsource(bg._task_sparkline_warm)
+    warm_src = inspect.getsource(bg._sparkline_warm_once)
     assert "_sparkline_collect_snapshot" in warm_src, (
-        "_task_sparkline_warm must call _sparkline_collect_snapshot "
+        "_sparkline_warm_once must call _sparkline_collect_snapshot "
         "(not contain an inline daily_book SQL query)"
     )
 

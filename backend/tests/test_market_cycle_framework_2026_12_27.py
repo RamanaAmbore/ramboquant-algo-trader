@@ -452,7 +452,8 @@ async def test_catchup_values_carry_the_retry_boot_interrupt_and_late_rules():
     got = {k.name: (k.late, k.boot, k.on_interrupt) for k in CATCHUPS}
     assert got == {"always": (True, True, "retry"), "never_repeat": (False, False, "fail"),
                    "in_window": (False, False, "retry"), "late_once": (True, False, "retry"),
-                   "five_tries": (False, False, "retry"), "once": (False, False, "retry")}
+                   "five_tries": (False, False, "retry"), "once": (False, False, "retry"),
+                   "connect": (False, False, "retry")}
     assert ALWAYS.timeout_s is None          # the legacy content and calendar loops had none
     assert all(t.catchup in CATCHUPS for t in mc.engine().cycle.tasks.values())
 

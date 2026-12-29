@@ -1,12 +1,13 @@
 """Shared fixtures of the market-cycle tests: injected clock, MemoryStore, synthetic
 registry, and a drain of the tasks one reconcile pass started."""
 import asyncio
+import copy
 import dataclasses
 import logging
 from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time as dtime, timedelta
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 from backend.api.algo import market_cycle as mc
@@ -161,6 +162,11 @@ def sync_patchers() -> list:
     return [patch(ps + "_run_pnl_sync_step", AsyncMock(return_value=True)),
             patch(ps + "_check_tradebook_month_coverage_gap", AsyncMock()),
             patch(ps + "_check_pnl_sync_staleness", AsyncMock()),
+            # session tasks (#134): no real ticker connect, warm or instrument download
+            patch("backend.api.background_tasks.session_cycle._snapshot_restart_ticker", MagicMock()),
+            patch("backend.api.background_tasks.warm_tasks._sparkline_warm_once", AsyncMock()),
+            patch("backend.api.background_tasks.data_refresh._warm_instruments", AsyncMock(return_value=True)),
+            patch("backend.api.background_tasks.data_refresh._warm_chain_instruments", AsyncMock(return_value=True)),
             patch("backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
                   AsyncMock())]
 
@@ -171,3 +177,16 @@ def no_real_sync():
         for p in sync_patchers():
             stack.enter_context(p)
         yield
+
+
+def ticker_engine():
+    """A server running only the cycle's `ticker_connect` task."""
+    cycle = copy.copy(mc.engine().cycle)
+    cycle.tasks = {"ticker_connect": cycle.tasks["ticker_connect"]}
+    return make_engine(cycle, clock=Clock(), store=MemoryStore())
+
+
+async def ticker_pass(now, engine=None):
+    """One pass of `ticker_connect` at `now` (a fresh server unless `engine` is given)."""
+    with patch.object(market_cycle_calendar, "refresh_schedule", AsyncMock()):
+        await tick(engine or ticker_engine(), now)

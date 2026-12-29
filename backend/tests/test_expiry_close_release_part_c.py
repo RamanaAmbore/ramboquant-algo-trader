@@ -28,9 +28,8 @@ fail" pass. Covers every function this plan changed:
     regression.
   - `background._agent_close_auto_release_sweep_once()`'s widened
     category set.
-  - `_task_expiry_check` no longer calls `engine.run()` (source-level
-    guard — the scheduling loop itself has its own pre-existing test
-    coverage in `test_background_helpers.py`, untouched by this plan).
+  - the retired morning expiry-check loop stays gone (it must never call
+    `engine.run()` again).
   - THE MANDATORY END-TO-END TEST: the real `expiry-day-itm-auto-close`
     condition → the real `close_positions()` → a real HELD `AlgoOrder`
     row (real sqlite DB) with both `agent_id` and `auto_release_at`
@@ -1737,7 +1736,7 @@ class TestAgentCloseAutoReleaseSweepWidenedCategories:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-# _task_expiry_check no longer calls engine.run() — source-level guard
+# the retired morning expiry check
 # ═══════════════════════════════════════════════════════════════════════
 
 class TestExpiryContextShimsCarryNow:
@@ -1824,34 +1823,11 @@ class TestExpiryContextShimsCarryNow:
 
 
 class TestTaskExpiryCheckRetiresEngineRun:
-    def test_source_has_no_engine_run_call(self):
-        """Checks for the real CALL statement (`await engine.run()`),
-        not a bare substring — this function's own docstring legitimately
-        mentions "engine.run()" in prose explaining why it was removed."""
-        import inspect
+    def test_the_morning_expiry_check_loop_is_gone(self):
+        """It only logged (its close call and its broker scan were removed 2026-11); the
+        close action is owned by `expiry-day-itm-auto-close` alone."""
         from backend.api import background as bg
-        src = inspect.getsource(bg._task_expiry_check)
-        assert "await engine.run()" not in src, (
-            "_task_expiry_check must never call engine.run() — the real "
-            "close action is owned exclusively by expiry-day-itm-auto-close"
-        )
-
-    def test_no_broker_call_or_dead_broadcast_remains(self):
-        """Audit finding #16 (2026-11-24): the morning detection scan's
-        own broker round-trip (positions fetch) and its zero-consumer
-        broadcast are both removed now too — not just the close action.
-        Real detection is owned by expiry-day-preclose-alert and the
-        morning-preview agents, which never need a second broker call."""
-        import inspect
-        from backend.api import background as bg
-        src = inspect.getsource(bg._task_expiry_check)
-        assert "engine = ExpiryEngine" not in src, (
-            "_task_expiry_check must no longer construct an ExpiryEngine at all "
-            "(the docstring's own historical mention of the OLD call shape, in "
-            "prose, is fine and deliberately not checked here)"
-        )
-        assert "_fetch_option_positions" not in src
-        assert "_broadcast_event" not in src
+        assert not hasattr(bg, "_task_expiry_check")
 
     def test_expiry_day_detected_event_has_no_remaining_emit_call_site(self):
         """Confirms the broadcast itself is gone, not merely unread —

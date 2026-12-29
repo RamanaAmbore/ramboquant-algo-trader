@@ -133,11 +133,11 @@ def test_a_country_row_reaches_the_same_services_as_its_key(monkeypatch):
     monkeypatch.setattr(settings_live, "_SUBSCRIBERS", [])
     monkeypatch.setattr(settings_live, "_VERSIONS", {})
     monkeypatch.setattr(settings_live, "PROCESSES",
-                        {"svc": (settings_live.RESTART, ("algo.expiry_check_time",))})
-    settings_live.subscribe(("algo.expiry_check_time",), hits.append)
-    settings_live.notify({"algo.xx.expiry_check_time"})
+                        {"svc": (settings_live.RESTART, ("market_lifecycle.settled_offset_min",))})
+    settings_live.subscribe(("market_lifecycle.settled_offset_min",), hits.append)
+    settings_live.notify({"market_lifecycle.xx.settled_offset_min"})
     assert settings_live.started("svc") == 1
-    assert hits == [{"algo.xx.expiry_check_time"}]
+    assert hits == [{"market_lifecycle.xx.settled_offset_min"}]
 
 
 @pytest.mark.asyncio

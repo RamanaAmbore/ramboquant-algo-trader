@@ -34,25 +34,6 @@ def test_html_inr(val, expected):
     assert bg._html_inr(val) == expected
 
 
-# ── _bg_parse_expiry_check_time ──────────────────────────────────────────
-@pytest.mark.parametrize("raw,expected", [
-    ("09:20", (9, 20)),
-    ("0:5", (0, 5)),
-    ("23:59", (23, 59)),
-    ("24:00", (9, 20)),
-    ("10:60", (9, 20)),
-    ("garbage", (9, 20)),
-    ("", (9, 20)),
-    ("a:b", (9, 20)),
-])
-def test_parse_expiry_check_time(raw, expected):
-    assert bg._bg_parse_expiry_check_time(raw) == expected
-
-
-def test_parse_expiry_check_time_none_falls_back():
-    assert bg._bg_parse_expiry_check_time(None) == (9, 20)  # type: ignore[arg-type]
-
-
 # ── _bg_extract_ltp_from_resp ────────────────────────────────────────────
 def test_extract_ltp_from_resp_branches():
     resp = {

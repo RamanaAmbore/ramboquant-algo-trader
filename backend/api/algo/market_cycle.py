@@ -465,7 +465,28 @@ class Engine:
             if at in self._granted or at in self._live():
                 continue
             await self._grant(at, rows, now, "restart: one new attempt")
+            await self._reopen(at, rows, now)
             self._granted.add(at)             # after the write: a failed one is retried
+
+    async def _reopen(self, at: tuple, rows: dict, now: datetime) -> None:
+        """A `per_process` task done by the old process is run again by this one, in the
+        current cycle date and inside its window only."""
+        row = rows[at]
+        task = self.cycle.tasks.get(row.task)
+        if (task is None or not task.per_process or row.status != "done"
+                or row.cycle_date != self.cycle.cycle_date(now)
+                or now > window_of(self.cycle, task, row)
+                or await probe_done(task, row) is not False):
+            return
+        values = {"status": "pending", "attempts": 0, "interruptions": 0, "detail": None,
+                  "updated_at": now}
+        if await self.store.update(*at, values, expect_status="done"):
+            rows[at] = replace(row, **values)
+            mlog.log_transition(rows[at], "done", "restart: this process has not done it yet")
+
+    def _slots_used(self) -> int:
+        return sum(1 for _, key in self._live()
+                   if not getattr(self.cycle.tasks.get(key), "slotless", False))
 
     async def _grant_changed(self, rows: dict, now: datetime, changed: set) -> None:
         """As a restart, for the changed tasks only, and again on every later save."""
@@ -497,7 +518,7 @@ class Engine:
             await self._record(row, rows, verdict.values, ctx.now)
             return False
         times = {k: verdict.values[k] for k in ("trigger_at", "window_end_at")}
-        if len(self._live()) >= MAX_CONCURRENT:
+        if not task.slotless and self._slots_used() >= MAX_CONCURRENT:
             await self._record(row, rows, {"status": "waiting", "wait_reason": "capacity",
                                            **times}, ctx.now)
             return False

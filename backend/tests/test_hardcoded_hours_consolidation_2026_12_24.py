@@ -52,7 +52,6 @@ def test_seed_defaults_come_from_constants():
     from backend.shared.helpers.settings import SEEDS
     from backend.shared.helpers.claude_market_seeds import CLAUDE_MARKET_SEEDS
     d = {r[1]: r[3] for r in list(SEEDS) + list(CLAUDE_MARKET_SEEDS)}
-    assert d["algo.expiry_check_time"] == mt.EXPIRY_CHECK_DEFAULT_STR == "09:20"
     assert d["market.claude_wait_until_ist"] == mt.CLAUDE_WAIT_DEFAULT_STR == "06:45"
 
 

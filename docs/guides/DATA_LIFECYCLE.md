@@ -385,11 +385,11 @@ Frontend shows em-dash / "as of HH:MM" hint when stale=True.
 |---|---|---|---|
 | 00:00 | Calendar rollover | snapshot_gate | today_ist_midnight boundary updates; prev_batch CTE window shifts |
 | 00:15 | MCX settlement snapshot | `_task_daily_snapshot` [background.py:1822](backend/api/background.py#L1822) | daily_book rows for MCX symbols written; trade-date = yesterday |
-| 00:30 | Sparkline warm (midnight) | `_task_sparkline_warm` [background.py:3224](backend/api/background.py#L3224) | ohlcv_store + intraday_store pre-filled; SSE universe tokens registered |
+| 00:30 | Sparkline warm (midnight) | `_sparkline_warm_once` (market cycle) | ohlcv_store + intraday_store pre-filled; SSE universe tokens registered |
 | 09:00 | MCX market open | segment gate | MCX positions/quotes go live; closed_hours_or_broker() serves broker |
-| 09:00 | MCX sparkline warm | `_task_sparkline_warm` | MCX commodity universe re-registered with ticker |
+| 09:00 | MCX sparkline warm | `_sparkline_warm_once` | MCX commodity universe re-registered with ticker |
 | 09:15 | NSE market open | segment gate | NSE/NFO positions/holdings/quotes go live |
-| 09:15 | NSE sparkline warm | `_task_sparkline_warm` | NSE equity universe re-registered; previous_close frozen in daily_book |
+| 09:15 | NSE sparkline warm | `_sparkline_warm_once` | NSE equity universe re-registered; previous_close frozen in daily_book |
 | ~09:16 | previous_close frozen | daily_book UPSERT COALESCE | First snapshot write; Kite close_price = yesterday's settlement is frozen |
 | 15:30 | NSE/NFO market close | snapshot_gate | NSE/NFO positions/holdings route → snapshot path; MCX still live |
 | 16:00 | NAV snapshot write | `_task_nav_compute` [background.py:1208](backend/api/background.py#L1208) | nav_daily row upserted; /api/nav/latest returns today's frozen NAV |
@@ -416,8 +416,8 @@ Frontend shows em-dash / "as of HH:MM" hint when stale=True.
 | `daily_book` table | PostgreSQL | Perpetual (idempotent upsert) | snapshot_daily_book() at 16:15/00:15 IST | _positions_snapshot(), _holdings_snapshot(), NAV | Primary data store for closed-hours positions/holdings |
 | Stale-live cache | In-process dict (120s TTL) | 120s | Successful broker fetch [snapshot_gate.py:66](backend/api/helpers/snapshot_gate.py#L66) | closed_hours_or_broker() on broker failure | Returned as "stale-live" on transient outage; prevents live↔snapshot flicker |
 | `nav_daily` table | PostgreSQL | 1 row per trade-date | write_nav_snapshot() at 16:00 IST | /api/nav/latest, /api/nav/me fallback | Only source for closed-hours NAV |
-| `ohlcv_store` | In-process dict | Today (IST date key) | `_task_sparkline_warm` (past daily bars) | /api/quotes/sparkline | Pre-filled at 00:30/09:00/09:15 IST; stale but readable |
-| `intraday_store` | In-process dict | Today (IST date key) | `_task_sparkline_warm` (30-min intraday bars) | /api/quotes/sparkline | Pre-filled at market opens; closed hours use yesterday's bars |
+| `ohlcv_store` | In-process dict | Today (IST date key) | `_sparkline_warm_once` (past daily bars) | /api/quotes/sparkline | Pre-filled at 00:30/09:00/09:15 IST; stale but readable |
+| `intraday_store` | In-process dict | Today (IST date key) | `_sparkline_warm_once` (30-min intraday bars) | /api/quotes/sparkline | Pre-filled at market opens; closed hours use yesterday's bars |
 | Token map | In-process dict (IST day) | Calendar day | `_get_today_token_map()` → broker.instruments() | subscribe_with_sym(), batch_quote | Stable once populated; refreshes at midnight IST rollover |
 | `daily_book` sparkline rows | PostgreSQL `daily_book` (kind='sparkline') | Perpetual (idempotent upsert) | `snapshot_sparkline()` at close + close_settled | `/api/quotes/sparkline` closed-hours fallback | Primary fallback for closed-hours sparklines |
 | `sparklinesStore` | Frontend in-memory (Svelte store) | 1 day | `/api/quotes/sparkline` response | MarketPulse.svelte sparkline cells | Stale-while-valid; per-symbol variation-based merge |
@@ -473,7 +473,7 @@ payload_json: {"points": [{"t": "YYYY-MM-DD", "ltp": float}, ...], "settled": bo
 
 ### 12.4 Sparkline Warm
 
-`_task_sparkline_warm()` (`background.py:3224`) fires at: service startup · 00:30 IST · 09:00 IST (MCX open) · 09:15 IST (NSE open).
+The market cycle's `sparkline_warm_*` tasks (`_sparkline_warm_once`) run at 00:30 IST and at each gate open.
 
 Steps:
 1. Build symbol universe (5 sources above; book symbols always included, movers fill up to 300-symbol ceiling)
@@ -518,9 +518,9 @@ Steps:
 
 | Time (IST) | Event | Component | Operator impact |
 |---|---|---|---|
-| 00:30 | Midnight warm | `_task_sparkline_warm` | `ohlcv_store` + `intraday_store` pre-filled; universe tokens registered |
-| 09:00 | MCX open warm | `_task_sparkline_warm` | MCX commodity universe added |
-| 09:15 | NSE open warm | `_task_sparkline_warm` | NSE equity universe added; sparkline cache ready before first request |
+| 00:30 | Midnight warm | `_sparkline_warm_once` | `ohlcv_store` + `intraday_store` pre-filled; universe tokens registered |
+| 09:00 | MCX open warm | `_sparkline_warm_once` | MCX commodity universe added |
+| 09:15 | NSE open warm | `_sparkline_warm_once` | NSE equity universe added; sparkline cache ready before first request |
 | 15:30 | NSE close | `snapshot_sparkline(settled=False)` | 5-day bar series written to `daily_book`; closed-hours sparklines served from DB |
 | ~15:45 | NSE close_settled | `snapshot_sparkline(settled=True)` | Re-upsert with adjusted settlement close; `settled=true` |
 | 23:30 | MCX close | `snapshot_sparkline` (both passes) | MCX commodity sparklines written |

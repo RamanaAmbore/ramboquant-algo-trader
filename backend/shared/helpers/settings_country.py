@@ -16,7 +16,7 @@ DEFAULT_COUNTRY = "IN"
 COUNTRY_SCOPED: "frozenset[str]" = frozenset(_EXPIRY + (
     "market.extra_trading_days", "market.bellwether_symbols",
     "market.claude_primary_enabled", "market.claude_wait_until_ist",
-    "market_lifecycle.settled_offset_min", "algo.expiry_check_time",
+    "market_lifecycle.settled_offset_min",
     "performance.open_summary_offset_min", "performance.close_summary_offset_min",
     "alerts.baseline_offset_min",          # minutes after the session start
     "alerts.suppress_delta_abs",           # an amount of money in the home currency

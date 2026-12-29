@@ -74,8 +74,7 @@ async def test_restart_reuses_persisted_dump_and_skips_download(monkeypatch):
             raise asyncio.CancelledError
     monkeypatch.setattr(dr.asyncio, "sleep", fake_sleep)
     try:
-        with pytest.raises(asyncio.CancelledError):
-            await dr._task_instruments()
+        await dr._task_instruments()          # one-shot: returns after the start-up load
         assert _store["instruments"][1].count == 2
         fetch.assert_not_called()
     finally:

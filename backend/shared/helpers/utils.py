@@ -210,7 +210,7 @@ def is_engine_idle() -> bool:
     running.
 
     Used by background tasks (_task_performance, _task_close,
-    _task_sparkline_warm, _task_ticker_watchdog) and the KiteTicker
+    the sparkline warm, _task_ticker_watchdog) and the KiteTicker
     auto-start gate to stop dev environments from hammering broker
     APIs when no operator is actively trading.
 

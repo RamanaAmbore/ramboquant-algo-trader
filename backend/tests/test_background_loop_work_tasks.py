@@ -3,7 +3,7 @@ work per wake (statements, hedge-proxy regression, perf snapshot, session
 guard, broker fetch), using fakes for DB / broker / clock.
 
 Not covered here (need a frozen exchange clock + full broker/DB harness):
-`_task_performance`'s body and `_task_sparkline_warm`'s segment-boundary
+`_task_performance`'s body and the sparkline warm's segment-boundary
 firing — see the report / NOTE in test_sparkline_warm_startup below.
 """
 from __future__ import annotations
@@ -309,7 +309,7 @@ async def test_perf_snapshot_insert_error_is_raised():
 # ── _session_guard ─────────────────────────────────────────────────────────
 
 _SG_STEPS = ["_sg_recover_nonmcx_close",
-             "_sg_recover_mcx_close", "_sg_recover_ticker_connect"]
+             "_sg_recover_mcx_close"]
 
 
 def _sg_patches(market_day=True, boom=None):
@@ -327,7 +327,7 @@ def _sg_patches(market_day=True, boom=None):
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("boom", [None, "_sg_recover_nonmcx_close", "_sg_recover_ticker_connect"])
+@pytest.mark.parametrize("boom", [None, "_sg_recover_nonmcx_close", "_sg_recover_mcx_close"])
 async def test_session_guard_runs_every_recovery_step_once_even_if_one_fails(boom):
     from contextlib import ExitStack
     ps, mocks = _sg_patches(boom=boom)
@@ -420,20 +420,3 @@ async def test_perf_fetch_all_override_failure_keeps_unmodified_summary():
             AsyncMock(side_effect=RuntimeError("snapshot down"))))
         h, hs, *_ = await perf_refresh._perf_fetch_all_broker_data()
     assert hs["s"].tolist() == ["orig"]                # summary untouched on failure
-
-
-# ── _task_sparkline_warm (startup path only) ───────────────────────────────
-
-
-@pytest.mark.asyncio
-async def test_sparkline_warm_does_not_warm_at_startup_and_sleeps_to_next_boundary():
-    """NOTE: boundary firing needs a frozen clock + segment fixtures; the
-    startup invariant (no cold-start warm: OOM guard) is covered here."""
-    calls: list = []
-    warm = AsyncMock()
-    with patch.object(asyncio, "sleep", fake_sleep(1, calls)), \
-            patch("backend.api.routes.quote.warm_sparkline_cache", warm):
-        with pytest.raises(asyncio.CancelledError):
-            await warm_tasks._task_sparkline_warm({})
-    warm.assert_not_awaited()
-    assert calls and calls[0] >= 1

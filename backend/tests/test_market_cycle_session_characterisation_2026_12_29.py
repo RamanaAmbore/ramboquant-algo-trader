@@ -1,9 +1,11 @@
 """S7 (#134): when the ticker connects, the instrument dumps download and the sparklines warm.
 Written and first run against the legacy schedulers (SessionGuard, the 30 s tick and the
-sleep-until loops); only the adapters (`*Server`) change when the market cycle takes over."""
+sleep-until loops); only the adapters (the fixtures' patches and the `*Server` classes)
+changed when the market cycle took over."""
 from __future__ import annotations
 
 import asyncio
+import copy
 from contextlib import ExitStack
 from datetime import date, datetime, time as dtime, timedelta
 from types import SimpleNamespace
@@ -12,10 +14,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_calendar as cal
 from backend.api.background_tasks import data_refresh as dr
+from backend.api.background_tasks import market_status as ms
 from backend.api.background_tasks import session_cycle as sc
 from backend.api.background_tasks import warm_tasks as wt
 from backend.shared.helpers import date_time_utils as dtu
+from backend.tests.market_cycle_helpers import Clock, MemoryStore, make_engine, tick
 
 pytestmark = pytest.mark.asyncio
 
@@ -32,6 +38,36 @@ def every_minute(start, end):
     while start <= end:
         yield start
         start += timedelta(minutes=1)
+
+
+def process(*keys):
+    """The declared cycle reduced to `keys`."""
+    cycle = copy.copy(mc.engine().cycle)
+    cycle.tasks = {k: cycle.tasks[k] for k in keys}
+    return cycle
+
+
+@pytest.fixture(autouse=True)
+def no_engine_alert():
+    """None of these schedules raises a CRITICAL."""
+    raised: list = []
+    with patch.object(mc.mlog, "alert", lambda row, **k: raised.append((row.task, k))):
+        yield
+    assert raised == []
+
+
+class Server:
+    keys: tuple = ()
+
+    def __init__(self, world):
+        self.world, self.booted = world, False
+        # one run table per world: a new server is a restart over the same rows
+        self.engine = make_engine(process(*self.keys), clock=Clock(), store=world.store)
+
+    async def drive(self, now):
+        self.world.clock.now = now
+        boot, self.booted = not self.booted, True
+        await tick(self.engine, now, boot=boot, passes=2)
 
 
 class _Stop(BaseException):
@@ -66,6 +102,7 @@ class TickerWorld:
     def __init__(self):
         self.clock = VirtualTime(at(MON, 7))
         self.connects: list = []
+        self.store = MemoryStore()
         self.verdict = sc._CAL_OPEN
 
     async def verdict_of(self, _today):
@@ -92,26 +129,21 @@ def ticker():
                                lambda: w.connects.append(w.clock.now)),
                   patch.object(sc, "_ticker_window_end", lambda _d: dtime(23, 30)),
                   patch.object(sc, "timestamp_indian", w.clock),
-                  patch.object(sc._time, "time", lambda: w.clock.now.timestamp())):
+                  patch.object(sc._time, "time", lambda: w.clock.now.timestamp()),
+                  patch.object(cal, "refresh_schedule", AsyncMock())):
             stack.enter_context(p)
         w.new_process()
         yield w
     sc._ticker_restart_done_global, sc._TICKER_CALENDAR_STATE = saved
 
 
-class TickerServer:
-    """One server process: SessionGuard at start, then the 30 s tick."""
+class TickerServer(Server):
+    """One server process: the market cycle's `ticker_connect` task."""
+    keys = ("ticker_connect",)
 
     def __init__(self, world):
-        self.world, self.booted = world, False
+        super().__init__(world)
         world.new_process()
-
-    async def drive(self, now):
-        self.world.clock.now = now
-        if not self.booted:
-            self.booted = True
-            await sc._sg_recover_ticker_connect(now.time(), now.date())
-        await sc._ds_tick_ticker_restart(now, now.date())
 
     async def run(self, start, end):
         for now in every_minute(start, end):
@@ -192,6 +224,7 @@ class Dumps:
         self.full: list = []          # download times
         self.chain: list = []         # chain (re)builds from the warm full cache
         self.file = None              # the persisted dump of `GAP-53`
+        self.store = MemoryStore()
 
     async def run_blocking(self, fn, *a):
         return fn(*a)
@@ -230,7 +263,8 @@ def dumps():
                   patch.object(ri, "InstrumentsResponse", SimpleNamespace),
                   patch.object(ifc, "load_today", w.load_today),
                   patch.object(ifc, "save", w.save),
-                  patch.object(ifc, "install_chain", MagicMock())):
+                  patch.object(ifc, "install_chain", MagicMock()),
+                  patch.object(cal, "refresh_schedule", AsyncMock())):
             stack.enter_context(p)
         cache._store.pop("instruments", None)
         cache._store.pop("instruments_chain", None)
@@ -239,19 +273,25 @@ def dumps():
     cache._store.update(saved)
 
 
-class InstrumentServer:
-    """One server process running the full-dump task from `start` until `end`."""
-
+class InstrumentServer(Server):
+    """One server process: the start-up load, then the daily `instruments` task."""
+    keys = ("instruments",)
     body = staticmethod(lambda: dr._task_instruments())
 
     def __init__(self, world):
-        self.world = world
+        super().__init__(world)
         from backend.api import cache
         cache._store.pop("instruments", None)
+        dr._INSTALLED_AT.clear()
+        dr._HYDRATED.clear()
 
     async def run(self, start, end):
-        self.world.clock.now, self.world.clock.end = start, end
-        await self.world.clock.run(self.body)
+        self.world.clock.now, self.world.clock.end = start, None
+        await self.world.clock.run(self.body)          # the start-up load
+        loaded = self.world.clock.now
+        for now in every_minute(start, end):
+            if now >= loaded:
+                await self.drive(now)
 
 
 @pytest.mark.parametrize("day", [MON, SAT])
@@ -277,14 +317,15 @@ async def test_a_restart_reuses_todays_persisted_dump(dumps):
 
 
 class ChainServer(InstrumentServer):
+    keys = ("chain_instruments",)
     body = staticmethod(lambda: dr._task_chain_instruments())
 
 
 async def test_the_chain_is_rebuilt_from_the_full_dump_at_start_and_0802(dumps):
     from backend.api import cache
+    server = ChainServer(dumps)
+    dr._HYDRATED.add("full")
     cache._store["instruments"] = (at(TUE, 23).timestamp(), _dump(MON))
-    server = ChainServer.__new__(ChainServer)
-    server.world = dumps
     await server.run(at(MON, 7), at(TUE, 9))
     assert [t.replace(second=0) for t in dumps.chain] == [at(MON, 7), at(MON, 8, 2), at(TUE, 8, 2)]
 
@@ -295,6 +336,7 @@ class Warms:
         self.clock = VirtualTime(at(MON, 7))
         self.times: list = []
         self.idle = False
+        self.store = MemoryStore()
 
     async def warm(self, symbols, days=5):
         self.times.append(self.clock.now)
@@ -311,7 +353,8 @@ def warms():
     tk = MagicMock()
     tk.has_sym.return_value = True
     with ExitStack() as stack:
-        for p in (patch.object(wt, "_get_segments", lambda: segments),
+        for p in (patch.object(ms, "_get_segments", lambda: segments),
+                  patch.object(cal, "refresh_schedule", AsyncMock()),
                   patch.object(wt, "timestamp_indian", w.clock),
                   patch.object(quote, "warm_sparkline_cache", w.warm),
                   patch.object(quote, "_qt_read_instr_store_tier1", lambda _d: {}),
@@ -326,13 +369,13 @@ def warms():
         yield w
 
 
-class WarmServer:
-    def __init__(self, world):
-        self.world = world
+class WarmServer(Server):
+    """One server process: the three `sparkline_warm_*` tasks."""
+    keys = ("sparkline_warm_nonmcx", "sparkline_warm_mcx", "sparkline_warm_night")
 
     async def run(self, start, end):
-        self.world.clock.now, self.world.clock.end = start, end
-        await self.world.clock.run(lambda: wt._task_sparkline_warm({}))
+        for now in every_minute(start, end):
+            await self.drive(now)
 
 
 async def test_warms_at_0030_and_at_each_gate_open(warms):

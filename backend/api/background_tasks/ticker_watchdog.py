@@ -359,7 +359,7 @@ async def _watchdog_cutover_heal_loop(get_ticker, interval_s: float) -> None:
     which the fail-safe-to-connect design keeps narrow and bounded to
     days with no real trading anyway). `ticker_connected_today()` flips
     True the instant any of the three connect call sites (app.py startup,
-    SessionGuard catch-up, or the main loop's own recheck tick) actually
+    market cycle's `ticker_connect` task) actually
     connects, so this loop resumes healing within one `interval_s` cycle.
     """
     from backend.shared.helpers.utils import is_engine_idle

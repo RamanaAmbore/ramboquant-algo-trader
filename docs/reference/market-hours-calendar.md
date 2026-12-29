@@ -170,8 +170,8 @@ Full incident history: CLAUDE_HISTORY.md.
   within the YAML-driven order-placement gate (`_segment_is_open()`/`_ae_segment_flags()`, via
   `resolve_dst_aware_sessions()`), within `expiry.py`'s `_compute_theta()` and
   `_parse_segment_close_times()`, and within `background.py`'s ticker connectivity window
-  (`_ticker_window_end()`, feeding `get_ticker_calendar_status()`, `_ds_tick_ticker_restart()` and
-  `_sg_recover_ticker_connect()`, plus the display-only `_snapshot_stop_ticker()` reason string),
+  (`_ticker_window_end()`, feeding `get_ticker_calendar_status()`, the market cycle's
+  `ticker_connect` task, plus the display-only `_snapshot_stop_ticker()` reason string),
   MCX's non-agri close time is resolved from the real US DST calendar — never a flat hardcoded
   value. A cross-midnight snapshot/settlement trigger inside `exchange_clock.py`,
   `_sg_recover_mcx_snapshot`, and `_run_nav_compute_once` is always resolved against its OWN

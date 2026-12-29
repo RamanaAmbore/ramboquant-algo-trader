@@ -415,7 +415,7 @@ async def _start_kite_ticker() -> None:
             return
         # This function runs at EVERY process start, any time of day —
         # a boot well before 08:00 must NOT suppress the later 08:00
-        # fresh-token restart (`background._ds_tick_ticker_restart`'s own
+        # fresh-token restart (the market cycle's `ticker_connect`
         # purpose). Only seed the shared "today is done" sentinel when
         # this connect itself lands inside the normal [08:00, 23:30)
         # window; an earlier connect still marks `connected=True` (so the

@@ -32,8 +32,9 @@ DAY_END = _t(23, 59)
 # Daily holiday refresh and the market-status report that follows it.
 HOLIDAY_REFRESH = _t(5, 30)
 MARKET_STATUS_REPORT_DELAY_MIN = 5
-# Default of `algo.expiry_check_time` (settings) and of `market.claude_wait_until_ist`.
-EXPIRY_CHECK_DEFAULT = _t(9, 20)
+# The nightly sparkline warm: after the date rolls, before anyone looks.
+SPARKLINE_NIGHT_WARM = _t(0, 30)
+# Default of `market.claude_wait_until_ist`.
 CLAUDE_WAIT_DEFAULT = _t(6, 45)
 # Post-midnight guards (GAP-85). ASSUMPTION: the latest settlement snapshot
 # (MCX winter close 23:55 + 15 min = 00:10) lands before this time, so a
@@ -47,7 +48,6 @@ def hhmm(t: _t) -> str:
 
 NSE_OPEN_STR = hhmm(NSE_OPEN)
 NSE_CLOSE_STR = hhmm(NSE_CLOSE)
-EXPIRY_CHECK_DEFAULT_STR = hhmm(EXPIRY_CHECK_DEFAULT)
 CLAUDE_WAIT_DEFAULT_STR = hhmm(CLAUDE_WAIT_DEFAULT)
 HOLIDAY_REFRESH_STR = hhmm(HOLIDAY_REFRESH)
 

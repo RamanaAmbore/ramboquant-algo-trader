@@ -130,7 +130,6 @@ from backend.api.background_tasks.perf_refresh import (  # noqa: F401
     _preload_db_lkg_cache, _task_performance,
 )
 from backend.api.background_tasks.post_market import (  # noqa: F401
-    _bg_parse_expiry_check_time, _task_expiry_check,
     _bg_compute_and_send_statement, _bg_statement_audit,
     _send_one_monthly_statement, _monthly_statement_html, _html_inr, _run_close_once,
     _NAV_FORCE_GRACE, _run_nav_compute_once,
@@ -143,7 +142,7 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
     _snapshot_fire, _snapshot_unsub_nonmcx, _snapshot_stop_ticker, _snapshot_restart_ticker,
     _build_settlement_map, _pcf_transition, _pcf_marker_date, _pcf_mark_done, _pcf_eod_already_fired_today,
     _sg_recover_nonmcx_close,
-    _sg_recover_mcx_close, _sg_recover_ticker_connect,
+    _sg_recover_mcx_close,
     _session_guard, _mcx_eod_close_boundary_ist, _preload_snapshot_sentinels,
     _ds_tick_nonmcx_unsub,
     _ticker_window_end, _ds_tick_mcx_stop, _edb_marker_date, _edb_mark_done,
@@ -151,12 +150,13 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
     _TICKER_RECHECK_INTERVAL_S, _ticker_calendar_mark, ticker_connected_today,
     get_ticker_calendar_status, _ticker_calendar_verdict, _calendar_segments, _TICKER_CALENDAR_CLOSED_REASON,
     _ticker_calendar_decide_and_act, _ticker_calendar_refresh_idle_status,
-    _ds_tick_ticker_restart, _sweep_stale_drafts, 
+    _sweep_stale_drafts, 
     _run_draft_sweep, _msr_marker_date, _msr_mark_done, _market_status_window_end,
     _market_status_agent_is_active, _task_daily_snapshot,
 )
 from backend.api.background_tasks.data_refresh import (  # noqa: F401
     _task_instruments, _task_chain_instruments, _hr_marker_date, _hr_mark_done,
+    _install_instruments, _warm_instruments, _install_chain, _warm_chain_instruments,
     _hedge_proxy_regression_once,
 )
 from backend.api.background_tasks.ops_tasks import (  # noqa: F401
@@ -179,7 +179,7 @@ from backend.api.background_tasks.warm_tasks import (  # noqa: F401
     _snapshot_book_symbols, _sparkline_collect_watchlist,
     _sparkline_collect_holdings_cached, _sparkline_collect_holdings_live,
     _sparkline_collect_positions, _sparkline_collect_snapshot, _sparkline_collect_movers,
-    _task_sparkline_warm, _bg_resolve_watchlist_sym, _backfill_collect_watchlist,
+    _sparkline_warm_once, _sparkline_lock, _bg_resolve_watchlist_sym, _backfill_collect_watchlist,
     _bg_append_book_symbols, _backfill_collect_holdings, _backfill_collect_positions,
     _backfill_collect_movers, _backfill_apply_cap, _backfill_run_ohlcv,
     _backfill_run_intraday, _task_warm_backfill,
@@ -279,12 +279,11 @@ async def on_startup(app) -> None:
         (_market_task := asyncio.create_task(_task_market(state), name="bg-market")),
         asyncio.create_task(_supervised(_task_news_keepwarm,                   name="bg-news-keepwarm"),   name="bg-news-keepwarm"),
         asyncio.create_task(_supervised(lambda: _task_performance(state),      name="bg-performance"),     name="bg-performance"),
-        asyncio.create_task(_supervised(_task_expiry_check,                    name="bg-expiry"),          name="bg-expiry"),
-        asyncio.create_task(_supervised(_task_instruments,                     name="bg-instruments"),     name="bg-instruments"),
-        asyncio.create_task(_supervised(_task_chain_instruments,               name="bg-chain-instruments"), name="bg-chain-instruments"),
+        # One-shot start-up loads (NOT _supervised); the daily dumps are market cycle tasks.
+        asyncio.create_task(_task_instruments(),                                name="bg-instruments"),
+        asyncio.create_task(_task_chain_instruments(),                          name="bg-chain-instruments"),
         asyncio.create_task(_supervised(_task_daily_snapshot,                  name="bg-daily-snapshot"),  name="bg-daily-snapshot"),
         asyncio.create_task(_supervised(_task_visitor_log_daily,               name="bg-visitor-log"),     name="bg-visitor-log"),
-        asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
         *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
         spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
@@ -346,7 +345,7 @@ async def on_startup(app) -> None:
                             name="bg-paper-chase")
     )
     logger.info("Background: all tasks started (market, performance, post-market-cron, "
-                "expiry, instruments, daily-snapshot, visitor-log, sparkline-warm, "
+                "instruments, daily-snapshot, visitor-log, "
                 "ticker-watchdog, paper-chase)")
 
 
@@ -403,7 +402,6 @@ _STATE_OWNER = {
     '_MARKET_STATUS_CACHE_DATE': _bt_market_status,
     '_PERF_KICK_EVENT': _bt_perf_refresh,
     '_TICKER_CALENDAR_STATE': _bt_session_cycle,
-    '_expiry_last_run_date': _bt_post_market,
     '_intraday_equity': _bt_perf_refresh,
     '_intraday_equity_date': _bt_perf_refresh,
     '_snapshot_fired_today': _bt_session_cycle,

@@ -3,10 +3,10 @@
 See backend/api/background.py for the facade that re-exports every name."""
 
 import asyncio
+import weakref
 from datetime import timedelta
 import pandas as pd
 from backend.shared.helpers.date_time_utils import timestamp_indian
-from backend.api.background_tasks.market_status import _get_segments
 from backend.api.background_tasks._common import logger
 
 
@@ -195,11 +195,18 @@ def _sparkline_collect_movers(seen: set, pairs: list) -> None:
         logger.warning(f"sparkline warm: mover universe collect failed: {e}")
 
 
-async def _task_sparkline_warm(state: dict) -> None:
+_SPARKLINE_LOCKS: "weakref.WeakKeyDictionary" = weakref.WeakKeyDictionary()   # per loop
+
+
+def _sparkline_lock() -> asyncio.Lock:
+    return _SPARKLINE_LOCKS.setdefault(asyncio.get_running_loop(), asyncio.Lock())
+
+
+async def _sparkline_warm_once(label: str) -> int:
     """
-    Pre-populate the sparkline past-close cache at startup and at each
-    market segment open so the operator's first Pulse load is free of
-    historical_data calls.
+    Pre-populate the sparkline past-close cache so the operator's first Pulse
+    load is free of historical_data calls; returns the symbols cached. Run by the
+    market cycle's `sparkline_warm_*` tasks: at 00:30 IST and at each gate open.
 
     Symbol universe (capped at 300, deduped):
       1. All distinct tradingsymbols in watchlist_items (DB query).
@@ -213,12 +220,6 @@ async def _task_sparkline_warm(state: dict) -> None:
     Positions and holdings come from the same in-process broker call used
     by _task_performance — no extra Kite session or rate-limit budget is
     consumed. Errors (DB unavailable, broker unloaded) skip silently.
-
-    Schedule:
-      • Immediately at app startup (async, before sleeping).
-      • Once per market-segment open (NSE 09:15 IST, MCX 09:00 IST).
-        Waits for the earliest next-open boundary, fires, then waits for
-        the next one. One warm per open boundary per day.
     """
     from backend.api.routes.quote import warm_sparkline_cache
 
@@ -332,26 +333,26 @@ async def _task_sparkline_warm(state: dict) -> None:
             logger.warning(f"sparkline warm: ticker universe registration failed: {e}")
             return 0
 
-    async def _do_warm(label: str) -> int:
-        logger.info(f"sparkline warm: starting ({label})")
-        # OOM guard: instruments_store Tier 1 must be warm before calling
-        # warm_sparkline_cache. When Tier 1 is cold, _qt_warm_build_token_map
-        # falls through to _qt_broker_token_map (Tier 3: 6-exchange sequential
-        # broker download, 5-6GB peak RSS) → OOM kill. Skip the warm and return
-        # 0 so the retry loop can decide whether to attempt again. Tier 1 is
-        # populated when a user visits the options chain or when instruments_store
-        # is seeded from DB after a prior-run write-back.
-        try:
-            from backend.api.routes.quote import _qt_read_instr_store_tier1
-            today_str = timestamp_indian().strftime("%Y-%m-%d")
-            if _qt_read_instr_store_tier1(today_str) is None:
-                logger.info(
-                    f"sparkline warm: {label} — instruments_store Tier 1 cold, "
-                    "deferring to avoid OOM"
-                )
-                return 0
-        except Exception:
-            pass
+    logger.info(f"sparkline warm: starting ({label})")
+    # OOM guard: instruments_store Tier 1 must be warm before calling
+    # warm_sparkline_cache. When Tier 1 is cold, _qt_warm_build_token_map
+    # falls through to _qt_broker_token_map (Tier 3: 6-exchange sequential
+    # broker download, 5-6GB peak RSS) → OOM kill. Skip the warm; Tier 1 is
+    # populated when a user visits the options chain or when instruments_store
+    # is seeded from DB after a prior-run write-back.
+    try:
+        from backend.api.routes.quote import _qt_read_instr_store_tier1
+        today_str = timestamp_indian().strftime("%Y-%m-%d")
+        if _qt_read_instr_store_tier1(today_str) is None:
+            logger.info(
+                f"sparkline warm: {label} — instruments_store Tier 1 cold, "
+                "deferring to avoid OOM"
+            )
+            return 0
+    except Exception:
+        pass
+    # one at a time: both gates open at the same minute
+    async with _sparkline_lock():
         try:
             symbols = await _collect_symbols()
             # Register all universe symbols in the ticker's sym→token map
@@ -366,142 +367,6 @@ async def _task_sparkline_warm(state: dict) -> None:
         except Exception as e:
             logger.error(f"sparkline warm: {label} failed: {e}")
             return 0
-
-    async def _do_warm_with_retry(label: str) -> None:
-        """Startup variant — if the first warm cycle returns 0 symbols
-        (broker not loaded yet, DB unavailable, full rate-limit storm),
-        schedule one retry after 60 s. Without this, a transient startup
-        failure leaves the cache cold until the next segment-open boundary
-        (up to ~12 hours away on a weekend deploy) and the first operator
-        page-load pays the full cold-miss cost for every sparkline."""
-        count = await _do_warm(label)
-        if count > 0:
-            return
-        logger.warning(
-            f"sparkline warm: {label} produced 0 cached symbols — "
-            "retrying in 60s"
-        )
-        await asyncio.sleep(60)
-        retry = await _do_warm(f"{label}-retry")
-        if retry == 0:
-            logger.warning(
-                f"sparkline warm: {label}-retry also produced 0 cached "
-                "symbols — leaving cache cold until next boundary"
-            )
-
-    # Startup warm removed 2026-08-12: fire-and-forget _do_warm_with_retry at T+0
-    # triggered _qt_broker_token_map (6-exchange sequential broker download,
-    # 5-6GB peak RSS) → OOM kill loop before on_startup completed and port bound.
-    # Sparklines warm lazily: _do_warm guards on instruments_store Tier 1 so
-    # the broker download only fires after a user visit populates the cache
-    # from DB, never at raw process startup.
-    logger.info("sparkline warm: startup warm disabled (OOM guard)")
-
-    # ── Then at each market-segment open boundary + daily IST midnight ───────
-    #
-    # Three boundary types per day:
-    #   - 00:30 IST  "midnight"   — fires right after the date rolls so the
-    #                                next operator glance (overnight, pre-
-    #                                market, weekend) reads from a hot
-    #                                cache. Without this, the cache evicts
-    #                                at midnight and stays empty until the
-    #                                09:00 MCX-open warm — every
-    #                                /api/quotes/sparkline call between
-    #                                those hours triggers ~30-100 lazy
-    #                                per-symbol historical_data fetches.
-    #                                The 30-minute offset gives Kite a few
-    #                                minutes to settle yesterday's final
-    #                                daily aggregate (last bar reliably
-    #                                shows YESTERDAY's close, not today
-    #                                pre-market).
-    #   - 09:00 IST  "commodity"  — MCX session open
-    #   - 09:15 IST  "equity"     — NSE session open
-    #
-    # All three trigger warm_sparkline_cache which pre-fills ohlcv_store
-    # (past daily closes) and intraday_store (today's 30-min bars) via the
-    # persistence pipeline.
-    segments = _get_segments()
-    seg_warm_dates: dict[str, date | None] = {s['name']: None for s in segments}
-    midnight_warm_date: date | None = None
-
-    _MIDNIGHT_HH, _MIDNIGHT_MM = 0, 30
-
-    while True:
-        # Re-read segments on every loop iteration so config changes land.
-        segments = _get_segments()
-        now  = timestamp_indian()
-        today = now.date()
-
-        # Find the soonest next-warm boundary — earliest of all segment
-        # opens AND the daily 00:30 IST midnight boundary. A boundary
-        # fires once per day when the clock crosses it.
-        next_fire: datetime | None = None
-        for seg in segments:
-            open_dt = now.replace(
-                hour=seg['hours_start'].hour,
-                minute=seg['hours_start'].minute,
-                second=0, microsecond=0,
-            )
-            if now >= open_dt:
-                open_dt = open_dt + timedelta(days=1)
-            if next_fire is None or open_dt < next_fire:
-                next_fire = open_dt
-
-        midnight_dt = now.replace(
-            hour=_MIDNIGHT_HH, minute=_MIDNIGHT_MM,
-            second=0, microsecond=0,
-        )
-        if now >= midnight_dt:
-            midnight_dt = midnight_dt + timedelta(days=1)
-        if next_fire is None or midnight_dt < next_fire:
-            next_fire = midnight_dt
-
-        if next_fire is None:
-            # No segments configured AND no midnight — sleep and retry.
-            await asyncio.sleep(3600)
-            continue
-
-        sleep_s = (next_fire - now).total_seconds()
-        logger.info(
-            f"sparkline warm: sleeping {sleep_s / 3600:.1f}h until "
-            f"next boundary at {next_fire.strftime('%H:%M')} IST"
-        )
-        await asyncio.sleep(max(sleep_s, 1))
-
-        # Identify which boundary(ies) just fired. Warm once per
-        # boundary per IST date.
-        now   = timestamp_indian()
-        today = now.date()
-
-        # Daily midnight warm — only fires once per IST date and only
-        # after 00:30. Doesn't depend on segments being configured.
-        midnight_dt_now = now.replace(
-            hour=_MIDNIGHT_HH, minute=_MIDNIGHT_MM,
-            second=0, microsecond=0,
-        )
-        if now >= midnight_dt_now and midnight_warm_date != today:
-            midnight_warm_date = today
-            from backend.shared.helpers.utils import is_engine_idle
-            if is_engine_idle():
-                logger.info("sparkline warm: skipped daily-midnight — engine idle (dev)")
-            else:
-                await _do_warm("daily-midnight")
-
-        # Per-segment opens — warm once per segment per IST date.
-        for seg in segments:
-            if seg_warm_dates[seg['name']] == today:
-                continue
-            open_dt = now.replace(
-                hour=seg['hours_start'].hour,
-                minute=seg['hours_start'].minute,
-                second=0, microsecond=0,
-            )
-            if now >= open_dt:
-                seg_warm_dates[seg['name']] = today
-                if is_engine_idle():
-                    logger.info(f"sparkline warm: skipped {seg['name']}-open — engine idle (dev)")
-                    continue
-                await _do_warm(f"{seg['name']}-open")
 
 
 async def _bg_resolve_watchlist_sym(
@@ -715,7 +580,7 @@ async def _task_warm_backfill() -> None:
     except Exception:
         pass
 
-    # Build the same symbol universe as _task_sparkline_warm (300-symbol cap).
+    # Build the same symbol universe as _sparkline_warm_once (300-symbol cap).
     symbols: list[tuple[str, str]] = []
     seen: set[tuple[str, str]] = set()
 

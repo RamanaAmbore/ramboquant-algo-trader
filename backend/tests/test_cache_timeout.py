@@ -201,31 +201,18 @@ async def test_put_expires_after_ttl_and_falls_through_to_fetcher():
 
 
 def test_sparkline_startup_warm_is_disabled():
-    """Guard: _task_sparkline_warm must NOT fire asyncio.create_task at startup.
+    """Guard: nothing warms the sparklines at process start.
 
-    The T+0 startup warm calls _qt_broker_token_map which downloads all 6 sparkline
-    exchanges' instruments (NSE, NFO, BSE, BFO, MCX, CDS) sequentially. With NFO
-    having 300K+ rows, this peaks at 5-6GB RSS → OOM kill before port 8000 binds.
-
-    _do_warm now guards on instruments_store Tier 1 — it returns 0 immediately if
-    Tier 1 is cold, preventing the Tier 3 broker download at any call site.
-    Sparklines warm lazily once a user visit populates instruments_store from DB.
-
-    Root cause of 2026-08-12 OOM kill loop. Fix: remove the fire-and-forget
-    asyncio.create_task at startup; rely on the _do_warm Tier 1 guard for all
-    subsequent warm attempts (segment open, midnight boundary).
+    A T+0 warm downloaded all 6 sparkline exchanges' instruments before port 8000 bound
+    (5-6GB RSS, OOM kill loop 2026-08-12). The warms are market cycle tasks at 00:30 and
+    at each gate open, and `_sparkline_warm_once` returns at once while the
+    instruments_store Tier 1 is cold.
     """
-    import re
-    src = BG_SOURCE.read_text()
-    m = re.search(r'async def _task_sparkline_warm\b.*?(?=\nasync def |\Z)', src, re.DOTALL)
-    assert m is not None, "_task_sparkline_warm not found in background.py"
-    body = m.group(0)
-    assert 'asyncio.create_task(_do_warm_with_retry("startup"))' not in body, (
-        "_task_sparkline_warm must NOT fire asyncio.create_task(_do_warm_with_retry) "
-        "at startup — the T+0 6-exchange instruments download peaks at 5-6GB RSS "
-        "and OOM-kills the process before port 8000 binds (2026-08-12 incident). "
-        "_do_warm now guards on instruments_store Tier 1; startup warm is disabled."
-    )
+    import inspect
+    from backend.api import background as bg
+    from backend.api.background_tasks import warm_tasks
+    assert "_sparkline_warm_once" not in inspect.getsource(bg.on_startup)
+    assert "_qt_read_instr_store_tier1" in inspect.getsource(warm_tasks._sparkline_warm_once)
 
 
 # ---------------------------------------------------------------------------

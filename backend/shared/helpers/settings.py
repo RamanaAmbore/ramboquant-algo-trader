@@ -548,12 +548,8 @@ SEEDS: list[tuple] = [
     # one reader was the now-fully-dead legacy `ExpiryEngine.run()`
     # loop. `_prune_retired_keys()` drops the already-seeded row on the
     # next boot.
-    ("algo",        "algo.expiry_check_time",       "string", _mt.EXPIRY_CHECK_DEFAULT_STR,
-     "Wall-clock IST time-of-day (HH:MM) when the bg-expiry task "
-     "wakes to scan for expiring positions. Default 09:20 = market "
-     "open + 5 min. Change to e.g. '15:00' for an EOD-only close "
-     "window. Applies to prod only (dev skips bg-expiry entirely).",
-     "HH:MM", {}),
+    # `algo.expiry_check_time` removed (#134): its one reader, the `bg-expiry`
+    # loop, only logged a line. `_prune_retired_keys()` drops the seeded row.
 
     # execution.paper_trading_mode + execution.shadow_mode are owned by
     # /api/admin/execution/mode (navbar combobox) — single source of
@@ -573,7 +569,7 @@ SEEDS: list[tuple] = [
 
     # execution.dev_active — engine kill-switch on non-main branches.
     # When False (default on dev), background tasks (_task_performance,
-    # _task_close, _task_sparkline_warm, _task_ticker_watchdog) and the
+    # _task_close, the sparkline warm, _task_ticker_watchdog) and the
     # KiteTicker WebSocket all stay idle — no broker hits, no live LTPs,
     # no agent fires. The navbar mode dropdown flips it to True when the
     # operator picks PAPER / SIM / REPLAY. Prod (main branch) IGNORES this

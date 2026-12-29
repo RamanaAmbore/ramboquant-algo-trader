@@ -518,37 +518,6 @@ def _sg_recover_mcx_close(now_t: dtime, today: date) -> None:
     _ticker_stop_done_global = stop_date
 
 
-async def _sg_recover_ticker_connect(now_t: dtime, today: date) -> None:
-    """f. TickerConnect: cold-start catch-up (2026-10-24, Part 2 item 4) —
-    a server starting after 08:00 IST on a calendar-confirmed-open day
-    connects the KiteTicker immediately rather than waiting for the next
-    in-window 30s tick. Backstop only — `_start_kite_ticker()` (app.py,
-    runs earlier in the on_startup chain, any time of day) already
-    performs the same calendar-gated connect using the sparkline
-    broker's own credential-resolution path; this step re-tries via
-    `_snapshot_restart_ticker()`'s DIFFERENT credential path
-    (`Connections().conn`, the first live Kite account found) when that
-    one deferred (e.g. the sparkline account's token wasn't ready yet).
-    `_ticker_restart_done_global` is checked (cheap, no DB) before any
-    of this runs, so a successful `_start_kite_ticker()` connect makes
-    this step an instant no-op.
-
-    Window upper bound is `_ticker_window_end(today)` (2026-11 DST fix)
-    — 23:30 for most of the year, 23:55 during the US-winter non-agri
-    window — same resolver `get_ticker_calendar_status()` and
-    `_ds_tick_ticker_restart()` already use, so this backstop never
-    disagrees with either of them about when the connect window ends.
-    """
-    if not (_mt.SESSION_RESET <= now_t < _ticker_window_end(today)):
-        return
-    if _ticker_restart_done_global == today:
-        return
-    await _ticker_calendar_decide_and_act(
-        today, _snapshot_restart_ticker,
-        label="SessionGuard cold-start catch-up", throttle=False,
-    )
-
-
 async def _session_guard() -> None:
     """Run at server startup to recover timed events missed during downtime.
 
@@ -584,12 +553,6 @@ async def _session_guard() -> None:
         _sg_recover_mcx_close(now_t, today)
     except Exception as _exc:
         logger.warning("SessionGuard: McxClose failed — %s", _exc)
-
-    # ── d. TickerConnect ───────────────────────────────────────────────────────
-    try:
-        await _sg_recover_ticker_connect(now_t, today)
-    except Exception as _exc:
-        logger.warning("SessionGuard: TickerConnect failed — %s", _exc)
 
     # ── market-day check ───────────────────────────────────────────────────────
     if not _is_market_day_today():
@@ -949,12 +912,11 @@ async def _ds_tick_expiry_devolve_backfill(now: datetime, today: date, done_ref:
 # Calendar-gated ticker connect (2026-10-24) — stop connecting to the
 # broker WebSocket at all on a day nothing will trade, while never
 # missing a genuinely open day (including a same-day special session
-# discovered after the 05:30 calendar refresh). Three call sites share
+# discovered after the 05:30 calendar refresh). Two call sites share
 # this machinery: `_start_kite_ticker()` (app.py, true process startup,
-# any time of day), `_sg_recover_ticker_connect()` (SessionGuard
-# cold-start catch-up), and `_ds_tick_ticker_restart()` (the main loop's
-# own 08:00-23:30 tick, which also serves as the closed-day recheck
-# loop). Fail-safe direction, per explicit operator instruction: any
+# any time of day) and the market cycle's `ticker_connect` task
+# (08:00 to the window end, asked again every 5 min on a closed day).
+# Fail-safe direction, per explicit operator instruction: any
 # DB/config uncertainty during the check still connects — a wasted
 # connection attempt is far cheaper than missing a real trading day.
 # Only a cleanly-resolved CLOSED verdict (every configured segment
@@ -1013,8 +975,8 @@ def _ticker_calendar_mark(
     `_start_kite_ticker()` (app.py) runs at every process start, any time
     of day, including well before 08:00. If an early connect there seeded
     the sentinel unconditionally, the 08:00 fresh-token restart
-    (`_ds_tick_ticker_restart`'s whole original purpose — binding the
-    ticker to the token `_task_holiday_refresh` rotates at 05:30) would
+    (the `ticker_connect` task's purpose — binding the
+    ticker to the token `calendar_refresh` rotates at 05:30) would
     be silently skipped for the rest of the day. `seed_restart_sentinel`
     lets that one caller mark `connected=True` (so the watchdog still
     runs real checks) WITHOUT blocking the later in-window restart.
@@ -1238,10 +1200,9 @@ _TICKER_CALENDAR_CLOSED_REASON = (
 
 
 async def _ticker_calendar_decide_and_act(
-    today: date, do_connect, *, label: str, throttle: bool,
+    today: date, do_connect, *, label: str,
 ) -> bool:
-    """Shared decision+action body for the SessionGuard cold-start
-    catch-up and the main-loop 08:00-23:30 tick (app.py's
+    """Decision+action body of the market cycle's `ticker_connect` task (app.py's
     `_start_kite_ticker()` has its own inline copy of this logic — see
     its docstring — since its connect step branches on conn-service vs
     direct mode with different success semantics).
@@ -1250,10 +1211,6 @@ async def _ticker_calendar_decide_and_act(
     OPEN/UNKNOWN (fail-safe), marks the shared idle/connected status
     either way, and returns True iff it connected.
     """
-    st = _TICKER_CALENDAR_STATE
-    if throttle and st.get("date") == today and st.get("idle"):
-        if _time.time() - float(st.get("checked_at") or 0.0) < _TICKER_RECHECK_INTERVAL_S:
-            return False
     verdict = await _ticker_calendar_verdict(today)
     if verdict == _CAL_CLOSED:
         _ticker_calendar_mark(
@@ -1297,7 +1254,7 @@ async def _ticker_calendar_refresh_idle_status(today: date) -> None:
     "trading day, not yet connected" is a legitimately different
     state from "closed day, deliberately idle", and only the three
     real connect call sites (`_start_kite_ticker`,
-    `_sg_recover_ticker_connect`, `_ds_tick_ticker_restart`) may mark
+    the `ticker_connect` task) may mark
     either of those; conflating them here would show a misleading
     "idle" badge on a trading day that simply hasn't reached its
     connect window yet.
@@ -1328,56 +1285,13 @@ async def _ticker_calendar_refresh_idle_status(today: date) -> None:
     if verdict != _CAL_CLOSED:
         # OPEN/UNKNOWN outside the connect window — never mark state
         # here. The real connect call sites own that decision once
-        # the window opens (or SessionGuard's cold-start catch-up
+        # the window opens (the `ticker_connect` task
         # fires for a restart after 08:00).
         return
     _ticker_calendar_mark(
         today, connected=False, idle=True,
         reason=_TICKER_CALENDAR_CLOSED_REASON,
     )
-
-
-async def _ds_tick_ticker_restart(now: datetime, today: date) -> None:
-    """Restart KiteTicker once per trading day, calendar-gated (2026-10-24)
-    instead of connecting unconditionally every day.
-
-    Runs across the full active window [08:00, window_end) IST — widened
-    from the original [08:00, 09:00) — so a confirmed-closed verdict keeps
-    re-checking `market_special_sessions` for a same-day special session
-    for the rest of the window (the "closed-day recheck loop", item 5).
-    `window_end` is `_ticker_window_end(today)` (2026-11 DST fix) — 23:30
-    for most of the year, 23:55 during the US-winter non-agri window.
-    `_ticker_restart_done_global` (seeded by `_start_kite_ticker()` at
-    true process startup or `_sg_recover_ticker_connect()`'s SessionGuard
-    cold-start catch-up, same pattern as `_ticker_stop_done_global`)
-    ensures whichever of the three call sites connects first blocks the
-    others for the rest of the day.
-
-    This is the FIRST-connect path for the day, not a continuous
-    mid-session disconnect/reconnect mechanism — `_ticker_calendar_mark()`
-    seeds `_ticker_restart_done_global` the moment `do_connect()` is
-    called (regardless of whether that connect attempt itself actually
-    succeeds), so after the first in-window tick that doesn't hit a
-    CLOSED verdict, this function is a no-op for the rest of the day.
-    A ticker that drops mid-session is recovered by the separate,
-    continuously-running `_task_ticker_watchdog`, not here. The practical
-    effect of widening `window_end` to 23:55 in winter is: (a) the
-    closed-day recheck loop (a same-day special session discovered late)
-    keeps running for the extra ~25 minutes instead of going silent at
-    23:30, and (b) on a day that genuinely never connected (calendar
-    verdict stayed CLOSED, or every earlier in-window tick was skipped —
-    e.g. a cold process start after 23:30), the FIRST tick that can still
-    attempt a connect is no longer refused 25 minutes early.
-    """
-    global _ticker_restart_done_global
-    if _ticker_restart_done_global == today:
-        return
-    if not (_mt.SESSION_RESET <= now.time() < _ticker_window_end(today)):
-        return
-    if await _ticker_calendar_decide_and_act(
-        today, _snapshot_restart_ticker, label="08:00-23:30 tick", throttle=True,
-    ):
-        _ticker_restart_done_global = today
 
 
 async def _sweep_stale_drafts() -> int:
@@ -1548,8 +1462,8 @@ async def _task_daily_snapshot() -> None:
 
     # ── ticker lifecycle dedup sentinels ──────────────────────────────
     # _unsub_nonmcx_done_global, _ticker_stop_done_global, and (2026-10-24)
-    # _ticker_restart_done_global are module-scope so _session_guard /
-    # _start_kite_ticker (app.py) can seed them at startup and the loop
+    # _ticker_restart_done_global are module-scope so _session_guard
+    # can seed them at startup and the loop
     # respects any already-executed recovery/connect steps.
     # Mutable [None] boxes allow helpers to update the sentinel in-place.
     global _unsub_nonmcx_done_global, _ticker_stop_done_global
@@ -1576,5 +1490,4 @@ async def _task_daily_snapshot() -> None:
 
         await _ds_tick_nonmcx_unsub(now, today)
         _ds_tick_mcx_stop(now, today)
-        await _ds_tick_ticker_restart(now, today)
         await _ds_tick_expiry_devolve_backfill(now, today, _expiry_devolve_backfill_done)

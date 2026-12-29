@@ -10,7 +10,7 @@ non-agri close time"):
      real close is 23:55 IST, so the badge read "idle" for up to ~25
      minutes while MCX genuinely still traded. DISPLAY-ONLY.
 
-  2. `_ds_tick_ticker_restart()` — the main-loop tick that performs the
+  2. `ticker_connect` (market cycle) — the pass that performs the
      day's FIRST KiteTicker connect (cold start, or the closed-day
      recheck loop discovering a same-day special session) capped its
      own window at the same hardcoded 23:30. A first-connect attempt
@@ -19,7 +19,7 @@ non-agri close time"):
      disconnect/reconnect mechanism; that is `_task_ticker_watchdog`'s
      job, unaffected by either hardcode.
 
-  3. `_sg_recover_ticker_connect()` — SessionGuard's cold-start catch-up
+  3. `ticker_connect` after a restart — SessionGuard's cold-start catch-up
      (a server restart after 08:00 on a calendar-confirmed-open day
      connects the KiteTicker immediately rather than waiting for the
      next in-window 30s tick) carried the identical hardcoded 23:30
@@ -51,6 +51,8 @@ from unittest.mock import AsyncMock, MagicMock, patch
 from zoneinfo import ZoneInfo
 
 import pytest
+
+from backend.tests.market_cycle_helpers import ticker_pass
 
 _IST = ZoneInfo("Asia/Kolkata")
 
@@ -206,7 +208,7 @@ def test_broker_health_badge_dst_season_reason_string_is_byte_identical_to_pre_f
     )
 
 
-# ── 3. _ds_tick_ticker_restart — the day's first-connect tick ──────────
+# ── 3. ticker_connect — the day's first connect ────────────────────────
 
 
 async def test_restart_tick_connects_at_2340_during_winter_window():
@@ -219,7 +221,7 @@ async def test_restart_tick_connects_at_2340_during_winter_window():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(now, _WINTER_DATE)
+        await ticker_pass(now)
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == _WINTER_DATE
@@ -237,7 +239,7 @@ async def test_restart_tick_noop_at_2356_past_the_real_winter_close():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called outside the real window"),
     ):
-        await bg._ds_tick_ticker_restart(now, _WINTER_DATE)
+        await ticker_pass(now)
 
     assert bg._ticker_restart_done_global is None
 
@@ -255,7 +257,7 @@ async def test_restart_tick_dst_season_2340_still_noop_unchanged():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called outside the DST-season window"),
     ):
-        await bg._ds_tick_ticker_restart(now, _DST_DATE)
+        await ticker_pass(now)
 
     assert bg._ticker_restart_done_global is None
 
@@ -269,13 +271,13 @@ async def test_restart_tick_dst_season_2329_still_connects_unchanged():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._ds_tick_ticker_restart(now, _DST_DATE)
+        await ticker_pass(now)
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == _DST_DATE
 
 
-# ── 4. _sg_recover_ticker_connect — SessionGuard cold-start catch-up ───
+# ── 4. ticker_connect on a server started late in the day ──────────────
 
 
 async def test_session_guard_catchup_connects_at_2340_during_winter_window():
@@ -289,7 +291,7 @@ async def test_session_guard_catchup_connects_at_2340_during_winter_window():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._sg_recover_ticker_connect(now_t, _WINTER_DATE)
+        await ticker_pass(datetime.combine(_WINTER_DATE, now_t, tzinfo=_IST))
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == _WINTER_DATE
@@ -307,7 +309,7 @@ async def test_session_guard_catchup_noop_at_2356_past_the_real_winter_close():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called outside the real window"),
     ):
-        await bg._sg_recover_ticker_connect(now_t, _WINTER_DATE)
+        await ticker_pass(datetime.combine(_WINTER_DATE, now_t, tzinfo=_IST))
 
     assert bg._ticker_restart_done_global is None
 
@@ -324,7 +326,7 @@ async def test_session_guard_catchup_dst_season_2340_still_noop_unchanged():
         new_callable=AsyncMock,
         side_effect=AssertionError("must not be called outside the DST-season window"),
     ):
-        await bg._sg_recover_ticker_connect(now_t, _DST_DATE)
+        await ticker_pass(datetime.combine(_DST_DATE, now_t, tzinfo=_IST))
 
     assert bg._ticker_restart_done_global is None
 
@@ -338,7 +340,7 @@ async def test_session_guard_catchup_dst_season_2329_still_connects_unchanged():
 
     with patch("backend.api.background._ticker_calendar_verdict", new_callable=AsyncMock, return_value=bg._CAL_OPEN), \
          patch("backend.api.background._snapshot_restart_ticker") as m_restart:
-        await bg._sg_recover_ticker_connect(now_t, _DST_DATE)
+        await ticker_pass(datetime.combine(_DST_DATE, now_t, tzinfo=_IST))
 
     m_restart.assert_called_once()
     assert bg._ticker_restart_done_global == _DST_DATE

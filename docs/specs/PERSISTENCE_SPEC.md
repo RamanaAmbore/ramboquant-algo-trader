@@ -310,7 +310,7 @@ module docstring.
 
 **Warm task schedule** (self-healing checkpoints):
 
-- `_task_sparkline_warm` — Startup, 00:30 IST, segment opens
+- `_sparkline_warm_once` (market cycle `sparkline_warm_*`) — 00:30 IST, segment opens
 - `warm_sparkline_cache` — Startup, 08:30 IST
 - `_task_market_holidays` — Daily 04:00 IST (retry until 08:00)
 - `backfill_ohlcv_daily` — Via `POST /api/admin/persistence/backfill` (not standalone)

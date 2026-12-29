@@ -513,7 +513,7 @@ MarketPulse reduced from 7 distinct cadences to 4:
 
 | Task | Schedule |
 |---|---|
-| `_task_sparkline_warm` | Startup, 00:30 IST, segment opens |
+| `_sparkline_warm_once` (market cycle `sparkline_warm_*`) | 00:30 IST, segment opens |
 | `warm_sparkline_cache` | Startup, 08:30 IST |
 | `backfill_ohlcv_daily` | Via `POST /api/admin/persistence/backfill` (not standalone script) |
 | Ticker universe registration | Startup + segment opens + daily_book union (past 7d) |
@@ -2092,7 +2092,7 @@ Missing data falls back to flat line or blank.
   column separation across all six grids regardless of symbol category (pinned vs winning/losing).
 
 **Fetch schedule**:
-- Startup + 00:30 IST + segment opens → `_task_sparkline_warm` backend task
+- 00:30 IST + segment opens → market cycle `sparkline_warm_*` tasks (`_sparkline_warm_once`)
 - Every 60 s during market hours → `_TICK_SPARK` frontend poller (mover symbols after refresh)
 - Every 5 min closed hours → `_stopClosedSparkPoll` failsafe poller
 - Chunked in 100-symbol batches via `fetchSparklines(pairs, 5)` from backend
@@ -2116,7 +2116,7 @@ Missing data falls back to flat line or blank.
 Rationale: broker rate-limited calls return `[ltp, ltp]` flat lines; prefer cached real curve 
 rather than flattening the chart on the poll after a rate-limit hit.
 
-**Ticker subscription DB backstop** — `_task_sparkline_warm` unions `daily_book` past 7 days 
+**Ticker subscription DB backstop** — `_sparkline_warm_once` unions `daily_book` past 7 days 
 with live positions/holdings to ensure symbols survive conn_service restart or broker outage. 
 No gap in sparkline rendering when the connection recovers.
 

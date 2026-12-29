@@ -26,8 +26,10 @@ def test_missing_expired_empty_or_yesterdays_entry_still_warms():
 
 def test_startup_warm_is_gated_and_daily_warm_is_not():
     import inspect
+    from backend.api.algo import market_cycle_session
     from backend.api.background_tasks import data_refresh
     src = inspect.getsource(data_refresh._task_instruments)
     assert "_instruments_warm_fresh(_store.get(\"instruments\"))" in src
-    # the 08:00 loop still warms unconditionally
-    assert src.rstrip().endswith("await _warm()")
+    # the 08:00 task downloads whatever the cache holds: no freshness gate
+    daily = inspect.getsource(market_cycle_session)
+    assert "_warm_instruments" in daily and "_instruments_warm_fresh" not in daily

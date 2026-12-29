@@ -3,7 +3,7 @@
 See backend/api/background.py for the facade that re-exports every name."""
 
 import asyncio
-from datetime import date, datetime, timedelta, time as dtime
+from datetime import date, timedelta
 from typing import Optional
 import pandas as pd
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
@@ -19,125 +19,6 @@ from backend.api.background_tasks._common import _run, logger
 from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.api.helpers.post_market_markers import CLOSE_KEY, NAV_KEY, active_close_window, mark_done, marker_is
 from backend.shared.helpers import market_times as _mt
-
-
-# Tracks the last date _task_expiry_check successfully ran its engine pass.
-# Prevents restart-after-09:20 from skipping today entirely by detecting
-# that we have not yet run on today's date.
-_expiry_last_run_date: "date | None" = None
-
-
-# ---------------------------------------------------------------------------
-# Litestar lifecycle hooks
-# ---------------------------------------------------------------------------
-
-def _bg_parse_expiry_check_time(cfg_time: str) -> tuple[int, int]:
-    """Parse 'HH:MM' string → (hh, mm). Falls back to (9, 20) on bad input."""
-    try:
-        hh_s, mm_s = cfg_time.split(":", 1)
-        hh, mm = int(hh_s), int(mm_s)
-        if not (0 <= hh < 24 and 0 <= mm < 60):
-            raise ValueError("out of range")
-        return hh, mm
-    except Exception:
-        logger.warning(f"Background: algo.expiry_check_time={cfg_time!r} invalid, defaulting to 09:20")
-        return 9, 20
-
-
-async def _task_expiry_check() -> None:
-    """Check once daily at 09:20 IST whether today is an expiry day.
-
-    2026-11-23 fix (Part C): this task NO LONGER calls `engine.run()` —
-    the one actual close action, confirmed by grep, flagged by the
-    commit that retires this call, and by CLAUDE.md's own "Expiry
-    pre-close alert + auto-close" entry. It used to construct its own
-    `ExpiryEngine` with no `agent_id` (`ExpiryEngine(on_event=...)`,
-    no `agent_id=` kwarg), so any HELD row it staged could never be
-    auto-released by `_task_agent_close_auto_release` (which requires
-    a real `agent_id` to check the kill switch) — an unreleasable hold
-    that sat forever until an operator noticed and clicked Release by
-    hand. The real close path is now owned exclusively by the agent
-    engine's `expiry-day-itm-auto-close` (`_action_live_expiry_auto_
-    close`, `actions_live.py`), which always passes a real `agent_id`
-    and wires a concrete auto-release deadline. `close_positions()`
-    itself also now refuses outright to stage a HELD row with no
-    `agent_id` (defense in depth — see its own docstring), so even a
-    FUTURE caller that reintroduces this exact mistake is refused
-    rather than silently reproducing the bug.
-
-    2026-11-24 fix (audit finding #16): the morning detection scan
-    itself is now removed too. It made a real daily broker round-trip
-    (positions + instruments) solely to log/broadcast
-    `expiry_day_detected` — confirmed via grep (and pinned by
-    `test_expiry_day_detected_has_zero_consumers`) to have zero
-    consumers in frontend or backend. Against this project's own
-    closed-window/unnecessary-broker-call discipline, that cost was
-    never justified by the information it produced: "do I hold
-    anything expiring today" is already reported, far more usefully
-    (with moneyness/position breakdown), by `expiry-day-preclose-
-    alert` and the two morning-preview agents, which run on real
-    agent-engine cycles rather than a second, independent broker call.
-    This task is kept (not deleted outright) purely as the scheduling
-    skeleton + prod-only safety gate, in case a future cheap, non-
-    broker-touching daily check wants this time slot.
-
-    SAFETY GATE — prod only. expiry.py → chase.py::_place_order calls
-    broker.place_order() (via chase_order(), which itself aborts on a
-    non-prod branch — chase.py:3713). This task-level gate additionally
-    stops a non-prod run from running the expiry close path at all.
-    Without it dev would race prod to close the same
-    Kite-account positions tomorrow (both environments share
-    secrets.yaml::kite_accounts). The bg-expiry task itself runs on
-    both, but exits immediately on non-main branches.
-    """
-    from backend.shared.helpers.utils import is_prod_branch
-    if not is_prod_branch():
-        logger.info("Background: bg-expiry inert on non-main branch "
-                    "(expiry close orders are prod-only — see CLAUDE.md)")
-        while not is_prod_branch():
-            await asyncio.sleep(300)
-        return
-
-    from backend.shared.helpers.settings import get_string
-    from backend.shared.helpers.settings_live import keys_of, wait_or_change
-    global _expiry_last_run_date
-    while True:
-        now = timestamp_indian()
-        today = now.date()
-        # Schedule for algo.expiry_check_time IST daily (default 09:20).
-        # Operator can update via /admin/settings (e.g. "15:00" for an
-        # EOD-only close window) — re-read each loop so changes apply
-        # on the next cycle without a service restart.
-        cfg_time = get_string("algo.expiry_check_time", _mt.EXPIRY_CHECK_DEFAULT_STR) or _mt.EXPIRY_CHECK_DEFAULT_STR
-        hh, mm = _bg_parse_expiry_check_time(cfg_time)
-        check_time = now.replace(hour=hh, minute=mm, second=0, microsecond=0)
-        if now >= check_time:
-            if _expiry_last_run_date != today:
-                delay_s = 0.0  # past scheduled time but haven't run today — fire immediately
-            else:
-                check_time += timedelta(days=1)
-                delay_s = max(0.0, (check_time - now).total_seconds())
-        else:
-            delay_s = max(0.0, (check_time - now).total_seconds())
-        if delay_s:
-            logger.info(f"Background: expiry check sleeping {delay_s/3600:.1f}h until {check_time.strftime('%H:%M')} IST")
-            if await wait_or_change(delay_s, *keys_of("bg-expiry")):
-                continue  # recompute the target from the saved time
-
-        try:
-            # 2026-11-24 fix (audit finding #16): no broker call here
-            # any more — see this function's own docstring. Real
-            # detection/alerting is owned by the expiry-day-{mcx,nse}-
-            # preclose-alert pair (exchange-pure split 2026-11-26) and
-            # the morning-preview agents, which already run on the
-            # agent engine's own cycle.
-            logger.info("Background: daily expiry-check tick — no broker call; "
-                        "see expiry-day-mcx-preclose-alert / expiry-day-nse-preclose-alert "
-                        "for real-time status")
-            today = timestamp_indian().date()
-            _expiry_last_run_date = today
-        except Exception as e:
-            logger.error(f"Background: expiry check failed: {e}")
 
 
 async def _bg_compute_and_send_statement(

@@ -1386,7 +1386,7 @@ async def _qt_warm_build_token_map(
 async def warm_sparkline_cache(symbols: list[tuple[str, str]], days: int = 5) -> int:
     """Pre-warm ohlcv_store + intraday_store for the given (tradingsymbol, exchange) pairs.
 
-    Called by _task_sparkline_warm at market open and app startup.
+    Called by _sparkline_warm_once (market cycle sparkline tasks).
     Returns the count of symbols where at least daily data was loaded.
     """
     global _spark_warm_symbols, _spark_warm_at

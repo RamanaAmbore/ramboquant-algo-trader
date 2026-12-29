@@ -226,8 +226,9 @@ class World:
         store = MemoryStore(CLOCK)
         store.rows = self.rows
         cycle = copy.copy(cyc.engine().cycle)     # the close-price (#141) and maintenance
-        cycle.tasks = {k: t for k, t in cycle.tasks.items()     # (#136) tasks have their own
-                       if not k.startswith("price_") and t.stage != "0200-all-maint"}
+        cycle.tasks = {k: t for k, t in cycle.tasks.items()     # (#136) and session (#134)
+                       if not k.startswith("price_") and t.stage != "0200-all-maint"
+                       and not t.slotless}                      # tasks have their own
         self.eng = make_engine(cycle, clock=CLOCK, store=store)
         return self.eng
 

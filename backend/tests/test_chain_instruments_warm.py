@@ -1,12 +1,12 @@
 """
-Tests for _task_chain_instruments._warm() fast path + fallback,
-and _task_instruments._warm() chain-rebuild side-effect.
+Tests for _task_chain_instruments fast path + fallback,
+and _task_instruments chain-rebuild side-effect.
 
 SSOT: chain expiries index is built from the full instruments cache when warm
       (fast path), falling back to broker only when the cache is cold.
 Perf: fast path makes zero broker calls (_run not called).
 Stale: chain store is populated whether warm path or broker path runs.
-Reuse: _task_instruments._warm() rebuilds chain store as a free filter.
+Reuse: _task_instruments rebuilds chain store as a free filter.
 UX: log lines distinguish fast path ("built from instruments cache") from
     broker fallback ("broker fetch").
 """
@@ -93,9 +93,8 @@ async def test_chain_instruments_warm_fast_path():
          patch("backend.api.background._run", mock_run), \
          patch("asyncio.sleep", side_effect=_make_cancelling_sleep(cancel_after=2)):
 
-        with pytest.raises((asyncio.CancelledError, asyncio.TimeoutError)):
-            from backend.api import background as _bg
-            await _bg._task_chain_instruments()
+        from backend.api import background as _bg
+        await _bg._task_chain_instruments()                      # one-shot: returns after the load
 
     # _run must NOT have been called (fast path)
     mock_run.assert_not_called()
@@ -145,9 +144,8 @@ async def test_chain_instruments_warm_fallback_broker():
          patch("backend.api.background._run", mock_run), \
          patch("asyncio.sleep", side_effect=_make_cancelling_sleep(cancel_after=2)):
 
-        with pytest.raises((asyncio.CancelledError, asyncio.TimeoutError)):
-            from backend.api import background as _bg
-            await _bg._task_chain_instruments()
+        from backend.api import background as _bg
+        await _bg._task_chain_instruments()                      # one-shot: returns after the load
 
     # _run MUST have been called (fallback path)
     assert mock_run.called, "_run must be called when instruments cache is cold"
@@ -162,12 +160,12 @@ async def test_chain_instruments_warm_fallback_broker():
 
 
 # ---------------------------------------------------------------------------
-# Test 3 — _task_instruments._warm() rebuilds chain as a side-effect
+# Test 3 — _task_instruments rebuilds chain as a side-effect
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
 async def test_task_instruments_warm_rebuilds_chain():
-    """_task_instruments._warm() must populate instruments_chain from the full dump."""
+    """_task_instruments must populate instruments_chain from the full dump."""
     nfo_items = [
         _make_instrument(f"NIFTY25SEP2500{i}CE", "NFO", "CE", x=_FUTURE_EXPIRY, k=float(25000 + i * 100))
         for i in range(5)
@@ -188,12 +186,11 @@ async def test_task_instruments_warm_rebuilds_chain():
     with patch("backend.api.background._run", mock_run), \
          patch("asyncio.sleep", side_effect=_make_cancelling_sleep(cancel_after=2)):
 
-        with pytest.raises((asyncio.CancelledError, asyncio.TimeoutError)):
-            from backend.api import background as _bg
-            await _bg._task_instruments()
+        from backend.api import background as _bg
+        await _bg._task_instruments()                      # one-shot: returns after the load
 
     # Full instruments store has all 7 items
-    assert "instruments" in cache_store, "instruments must be set after _task_instruments._warm()"
+    assert "instruments" in cache_store, "instruments must be set after _task_instruments"
     _, full_cached = cache_store["instruments"]
     assert full_cached.count == 7, f"Expected 7 items in instruments store, got {full_cached.count}"
 

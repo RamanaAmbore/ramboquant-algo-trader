@@ -100,7 +100,9 @@ LATE_ONCE = Catchup("late_once", 1, 300, 300, late=True)                       #
 # the P&L sync: attempts are counted for the day, a restart grants no new one
 FIVE_TRIES = Catchup("five_tries", 5, 1800, None)                          # 30 min apart
 ONCE = Catchup("once", 1, 1800, None)                                      # one attempt
-CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE, FIVE_TRIES, ONCE)
+# the ticker: in its window; "not applicable" (closed day) is asked again every 5 minutes
+CONNECT = Catchup("connect", 1, 300, None)
+CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE, FIVE_TRIES, ONCE, CONNECT)
 
 
 # -- run contract --------------------------------------------------------------
@@ -146,6 +148,11 @@ class Task:
     covered: Optional[Callable[[Any, dict, datetime], Awaitable[Optional[bool]]]] = None
     # time limit of one attempt (over `catchup.timeout_s`): cut, alerted as running too long
     limit_s: Optional[float] = None
+    # the work lives in this process (a connection): a `done` row whose probe is False is
+    # reopened by a start pass while its window is open
+    per_process: bool = False
+    # takes no run slot and waits for none: what had its own loop and must start on time
+    slotless: bool = False
 
 
 @dataclass(eq=False)

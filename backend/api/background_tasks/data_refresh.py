@@ -10,131 +10,136 @@ from datetime import date, datetime, timedelta, timezone
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks._common import _run, _run_content, logger
 
-async def _task_instruments() -> None:
-    """Warm the Kite instrument cache once at startup and daily at 08:00 IST."""
+# Read by the market cycle's daily dump tasks (`algo/market_cycle_session.py`).
+_INSTALLED_AT: dict = {}      # "full" / "chain" -> when this process last installed it
+_HYDRATED: set = set()        # "full" / "chain": the start-up load is over
+
+
+def _install_instruments(result) -> None:
+    from backend.api.cache import _store
+    _store["instruments"] = (_time.monotonic() + 86400, result)
+    _INSTALLED_AT["full"] = timestamp_indian()
+
+
+async def _warm_instruments() -> bool:
+    """Download the full dump, install it and persist it. False: it failed (logged)."""
     from backend.api.routes.instruments import _fetch_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH
     from backend.api.cache import _store
-    import time as _time
+    from backend.api.persistence import instruments_file_cache as _ifc
+    try:
+        result = await _run(_fetch_instruments)
+        _install_instruments(result)
+        await _run(_ifc.save, result)  # GAP-53: survive a restart
+        logger.info(f"Background: instruments cache warmed ({result.count} rows)")
+        _ifc.install_chain(_store, result, _CHAIN_EXCH, logger)
+        return True
+    except Exception as e:
+        logger.error(f"Background: instruments warm failed: {e}")
+        return False
 
+
+async def _task_instruments() -> None:
+    """Load the Kite instrument cache once at startup. The daily 08:00 IST refresh is the
+    market cycle's `instruments` task."""
+    from backend.api.routes.instruments import CHAIN_EXCHANGES as _CHAIN_EXCH
+    from backend.api.cache import _store
     from backend.api.persistence import instruments_file_cache as _ifc
 
-    def _install(result):
-        _store["instruments"] = (_time.monotonic() + 86400, result)
+    try:
+        # 120 s delay: the sparkline warm's _qt_broker_token_map download (6 exchanges)
+        # must finish first; overlapping the two downloads is a double-NFO-peak OOM
+        # (2026-07-25, expiry day, 300K+ NFO rows).
+        # GAP-53: a dump persisted for today is reused on restart (instruments_file_cache).
+        _persisted = await _run(_ifc.load_today)
+        if _persisted is not None:
+            _install_instruments(_persisted)
+            _ifc.install_chain(_store, _persisted, _CHAIN_EXCH, logger)
+            logger.info(f"Background: instruments restored from file cache ({_persisted.count} rows)")
+        await asyncio.sleep(120)
+        if not _instruments_warm_fresh(_store.get("instruments")):  # GAP-53
+            await _warm_instruments()
+    finally:
+        _HYDRATED.add("full")
 
-    async def _warm():
-        try:
-            result = await _run(_fetch_instruments)
-            _install(result)
-            await _run(_ifc.save, result)  # GAP-53: survive a restart
-            logger.info(f"Background: instruments cache warmed ({result.count} rows)")
-            _ifc.install_chain(_store, result, _CHAIN_EXCH, logger)
-        except Exception as e:
-            logger.error(f"Background: instruments warm failed: {e}")
 
-    # 120 s delay: _task_sparkline_warm's _qt_broker_token_map download (6 exchanges)
-    # must finish first; overlapping the two downloads is a double-NFO-peak OOM
-    # (2026-07-25, expiry day, 300K+ NFO rows).
-    # GAP-53: a dump persisted for today is reused on restart (instruments_file_cache).
-    _persisted = await _run(_ifc.load_today)
-    if _persisted is not None:
-        _install(_persisted)
-        _ifc.install_chain(_store, _persisted, _CHAIN_EXCH, logger)
-        logger.info(f"Background: instruments restored from file cache ({_persisted.count} rows)")
-    await asyncio.sleep(120)
-    if not _instruments_warm_fresh(_store.get("instruments")):  # GAP-53
-        await _warm()
+def _install_chain(result, items) -> dict:
+    from backend.api.cache import _store
+    from backend.api.routes.instruments import _build_expiries_index
+    _store["instruments_chain"] = (_time.monotonic() + 86400, result)
+    exp_idx = _build_expiries_index(items)
+    _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
+    _INSTALLED_AT["chain"] = timestamp_indian()
+    return exp_idx
 
-    while True:
-        now = timestamp_indian()
-        # Refresh at 08:00 IST daily (Kite master updates ~07:30)
-        next_warm = now.replace(hour=8, minute=0, second=0, microsecond=0)
-        if now >= next_warm:
-            next_warm += timedelta(days=1)
-        sleep_s = (next_warm - now).total_seconds()
-        logger.info(f"Background: instruments task sleeping {sleep_s/3600:.1f}h until next warm")
-        await asyncio.sleep(sleep_s)
-        await _warm()
+
+async def _warm_chain_instruments() -> bool:
+    """NFO + MCX instruments: from the full dump when it is cached, else from the broker.
+    False: nothing was installed."""
+    from backend.api.routes.instruments import (
+        _fetch_chain_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH, InstrumentsResponse as _IR)
+    # Fast path: build from existing full instruments cache — no broker call.
+    _full = _cache_peek_chain("instruments")
+    if _full is not None:
+        _chain_items = [i for i in _full.items if i.e in _CHAIN_EXCH]
+        logger.info("[bg-chain-instruments] instruments cache has %d total rows, %d NFO+MCX", len(_full.items), len(_chain_items))
+        if _chain_items:
+            exp_idx = _install_chain(
+                _IR(cycle_date=_full.cycle_date, count=len(_chain_items), items=_chain_items),
+                _chain_items)
+            logger.info(
+                "[bg-chain-instruments] built from instruments cache: %d NFO+MCX, %d underlyings — %s",
+                len(_chain_items), len(exp_idx),
+                {k: v for k, v in list(exp_idx.items())[:8]},
+            )
+            return True
+        logger.warning("[bg-chain-instruments] instruments cache warm but no NFO+MCX rows — falling back to broker")
+    # Fallback: download NFO+MCX from broker (T+10–220s before instruments warms).
+    try:
+        result = await _run(_fetch_chain_instruments)
+        if result is None:
+            return False
+        exp_idx = _install_chain(result, result.items)
+        logger.info(
+            "[bg-chain-instruments] broker fetch: %d NFO+MCX, %d underlyings — %s",
+            result.count, len(exp_idx),
+            {k: v for k, v in list(exp_idx.items())[:8]},
+        )
+        return True
+    except Exception as exc:
+        logger.warning(f"[bg-chain-instruments] fetch failed: {exc}")
+        return False
 
 
 async def _task_chain_instruments() -> None:
-    """Warm NFO+MCX instruments cache at T+30s, then refresh daily at 08:02 IST.
+    """Load the NFO+MCX instruments cache at startup (T+10s). The daily 08:02 IST refresh
+    is the market cycle's `chain_instruments` task.
 
     Loads only NFO + MCX instruments (~35K rows) instead of the full 156K
     row dump, keeping memory pressure low and chain-quotes scans fast.
-    Intentionally starts 30s after startup (well before _task_instruments at
-    T+120s) so chain-quotes becomes responsive quickly after a restart.
+    Starts well before _task_instruments at T+120s so chain-quotes becomes
+    responsive quickly after a restart.
 
     No timeout_seconds — OOM invariant from 2026-07-25 bans timeouts on
-    instrument downloads. The while True loop is mandatory — supervised
-    tasks must park, not return (returning triggers _supervised tight loop).
+    instrument downloads.
     """
-    from backend.api.cache import _store
-    from backend.api.routes.instruments import _fetch_chain_instruments, CHAIN_EXCHANGES as _CHAIN_EXCH
+    try:
+        await asyncio.sleep(10)
 
-    async def _warm():
-        from backend.api.routes.instruments import _build_expiries_index, InstrumentsResponse as _IR
-        # Fast path: build from existing full instruments cache — no broker call.
-        _full = _cache_peek_chain("instruments")
-        if _full is not None:
-            _chain_items = [i for i in _full.items if i.e in _CHAIN_EXCH]
-            logger.info("[bg-chain-instruments] instruments cache has %d total rows, %d NFO+MCX", len(_full.items), len(_chain_items))
-            if _chain_items:
-                _store["instruments_chain"] = (_time.monotonic() + 86400,
-                    _IR(cycle_date=_full.cycle_date, count=len(_chain_items), items=_chain_items))
-                exp_idx = _build_expiries_index(_chain_items)
-                _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
-                logger.info(
-                    "[bg-chain-instruments] built from instruments cache: %d NFO+MCX, %d underlyings — %s",
-                    len(_chain_items), len(exp_idx),
-                    {k: v for k, v in list(exp_idx.items())[:8]},
-                )
-                return
-            else:
-                logger.warning("[bg-chain-instruments] instruments cache warm but no NFO+MCX rows — falling back to broker")
-        # Fallback: download NFO+MCX from broker (T+10–220s before instruments warms).
-        try:
-            result = await _run(_fetch_chain_instruments)
-            if result is not None:
-                _store["instruments_chain"] = (_time.monotonic() + 86400, result)
-                exp_idx = _build_expiries_index(result.items)
-                _store["instruments_chain_expiries"] = (_time.monotonic() + 86400, exp_idx)
-                logger.info(
-                    "[bg-chain-instruments] broker fetch: %d NFO+MCX, %d underlyings — %s",
-                    result.count, len(exp_idx),
-                    {k: v for k, v in list(exp_idx.items())[:8]},
-                )
-        except Exception as exc:
-            logger.warning(f"[bg-chain-instruments] fetch failed: {exc}")
-
-    await asyncio.sleep(10)
-
-    # Retry with backoff if Kite accounts aren't available yet — conn_service
-    # may take ~90s after a deployment restart to restore tokens. Retries at
-    # T+40s, T+100s, T+220s before giving up and waiting until 08:02 IST.
-    await _warm()
-    for _retry_delay in (30, 60, 120):
-        if _cache_peek_chain("instruments_chain") is not None:
-            break
-        logger.info(
-            "[bg-chain-instruments] cache cold after warm, retrying in %ds (conn_service may still be starting)",
-            _retry_delay,
-        )
-        await asyncio.sleep(_retry_delay)
-        await _warm()
-
-    while True:
-        now = timestamp_indian()
-        # Refresh at 08:02 IST daily (2 minutes after Kite master at 08:00)
-        next_run = now.replace(hour=8, minute=2, second=0, microsecond=0)
-        if next_run <= now:
-            next_run += timedelta(days=1)
-        sleep_s = (next_run - now).total_seconds()
-        logger.info(
-            f"[bg-chain-instruments] sleeping {sleep_s/3600:.1f}h until next warm"
-        )
-        await asyncio.sleep(sleep_s)
-        await _warm()
-
+        # Retry with backoff if Kite accounts aren't available yet — conn_service
+        # may take ~90s after a deployment restart to restore tokens. Retries at
+        # T+40s, T+100s, T+220s.
+        await _warm_chain_instruments()
+        for _retry_delay in (30, 60, 120):
+            if _cache_peek_chain("instruments_chain") is not None:
+                break
+            logger.info(
+                "[bg-chain-instruments] cache cold after warm, retrying in %ds (conn_service may still be starting)",
+                _retry_delay,
+            )
+            await asyncio.sleep(_retry_delay)
+            await _warm_chain_instruments()
+    finally:
+        _HYDRATED.add("chain")
 
 async def _hr_marker_date() -> "date | None":
     """The date the day's calendar refresh last completed (written by the market

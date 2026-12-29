@@ -125,7 +125,8 @@ async def test_which_tasks_retry_on_boot():
         "calendar_refresh", "content_market", "content_news", "content_outlook", "content_digest",
         "price_fill",
         "prev_close_marker", "draft_sweep"} | closes | {              # #141: close prices; #136: maintenance
-        k for k, a in acts.items() if a.stage == maint.maint.key}
+        k for k, a in acts.items()
+        if a.stage == maint.maint.key and k != "sparkline_warm_night"}   # a warm is `once`
 
 
 async def test_a_hung_store_call_ends_the_pass(monkeypatch):

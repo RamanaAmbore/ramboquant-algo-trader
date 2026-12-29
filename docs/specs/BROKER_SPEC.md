@@ -396,14 +396,12 @@ under the lock.
 
 **File**: `backend/api/background.py` — `_task_instruments`
 
-`_task_instruments` has a 120-second startup delay (`await asyncio.sleep(120)` before 
-the first warm run). 
+`_task_instruments` is the one-shot start-up load; it waits 120 s before the first
+download. The daily 08:00 IST refresh is the market cycle's `instruments` task, which
+never runs beside the start-up load (market-cycle-framework.md section R).
 
-**Reason**: `_task_sparkline_warm` runs at startup and downloads 6 exchanges sequentially 
-via `_qt_broker_token_map()`. Without the delay, `_task_instruments` starts its own 
-5-exchange download concurrently, causing a double-NFO peak on expiry days (NFO has 
-300K+ rows → ~400-500MB per parse). The 120s stagger ensures the sparkline warm finishes 
-before instruments begins its cycle.
+**Reason**: a second 6-exchange download running at the same time is a double-NFO memory
+peak on expiry days (NFO has 300K+ rows, ~400-500MB per parse).
 
 ### Chain Instruments Background Task — NFO/MCX Dedicated Fetch
 
@@ -411,7 +409,7 @@ before instruments begins its cycle.
 
 A dedicated background task (`bg-chain-instruments`) fetches NFO and MCX contract data exclusively for the option-chain tab. 
 
-**Schedule**: T+30s (first run 30s after startup) → then daily at 08:02 IST
+**Schedule**: T+10s after startup (one-shot), then the market cycle's `chain_instruments` task daily at 08:02 IST
 
 **Scope**: NFO (NSE derivatives) and MCX (commodity futures/options) only; excludes NSE/BSE/CDS to avoid peak memory usage
 
@@ -2786,15 +2784,8 @@ on the main process.
   off, and always sleeps before any return
 - `_task_warm_backfill`: already-fired guard → `await asyncio.sleep(86400); return`
 - `_task_warm_backfill`: empty symbol universe → `await asyncio.sleep(3600); return`
-- `_task_expiry_check`: non-prod branch → `while not is_prod_branch(): await asyncio.sleep(300); return`
 
-### Expiry Task Restart-Blindness Fix (commit cbbe0f23)
-
-**Module-level sentinel**: `backend/api/background.py:_expiry_last_run_date` tracks whether 
-expiry engine has run today. On service restart, `_task_expiry_check` now fires immediately 
-if current time > 09:20 IST and sentinel is None (hasn't run today), then sets sentinel after 
-successful engine completion. Prevents expiry-close loop from being skipped on restart after 
-market open.
+### Expiry engine re-scan
 
 **Expiry engine re-scan loop** (commit cbbe0f23): `ExpiryEngine.run()` in `backend/api/algo/expiry.py` 
 now loops after initial `_run_nfo_close()` — sleeps `_rescan_min` (default 30) minutes between scans, 

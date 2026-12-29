@@ -410,7 +410,7 @@ Overrides A to K.
 
 **Layout.** `market_cycle.py` (the engine), `market_cycle_types.py` (declaration and `catchup` values), `market_cycle_stages.py` (stages and the task modules), one tasks file per stage (`market_cycle_start.py`), plus `_store`, `_log`, `_calendar`. Adding a task touches only its stage's file.
 
-**Declaration.** `@start.task(key, days=, catchup=, uses=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `uses` (required, `()` if none) lists the setting keys the task reads; saving one gives that task what a restart would give it ([live-settings.md](live-settings.md)). `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered, limit_s.
+**Declaration.** `@start.task(key, days=, catchup=, uses=, needs=, done=, at=, until=, after=, gate=, prod_only=)`. `days` (required): `every_day`, `nse_open`, `mcx_open`, `either_open` (NSE or MCX), `cds_open`. `uses` (required, `()` if none) lists the setting keys the task reads; saving one gives that task what a restart would give it ([live-settings.md](live-settings.md)). `done` is the evidence that the work happened, not a rule. The only overrides are at, until, after, gate, prod_only, covered, limit_s, per_process, slotless.
 
 | catchup | Attempts, interval, timeout | Late start | New attempt per restart | Cut by a restart | Engine idle |
 |---|---|---|---|---|---|
@@ -545,3 +545,34 @@ Overrides A to P for these tasks. Code: `algo/market_cycle_pnl.py`; tests:
 - **Deleted:** `_task_holiday_refresh` (`bg-holiday-refresh`), `_spawn_daily_pnl_sync`,
   `_daily_pnl_sync_cycle`, the restart-resume and cycle marker, `wait_for_session_roll`.
 
+
+## R. Session-open tasks as built (#134, 2026-12-29, decision-by-claude)
+
+Overrides A to Q for these tasks. Code: `algo/market_cycle_session.py`; tests:
+`test_market_cycle_session_characterisation_2026_12_29.py` (written against the old
+schedulers first), `test_market_cycle_session_2026_12_29.py`.
+
+| Task | Stage, time | Catch-up | Window | Limit |
+|---|---|---|---|---|
+| `ticker_connect` | 0800-all-open, 08:00 | `connect` (closed day asked every 5 min) | ticker window end | 120 s |
+| `sparkline_warm_nonmcx`, `_mcx` | 0800-all-open, the gate's open | `once` | 10 min | 1800 s |
+| `sparkline_warm_night` | 0200-all-maint, 00:30 | `once` | 10 min | 1800 s |
+| `instruments` | 0800-all-open, 08:00 | `once` | end of day | none |
+| `chain_instruments` | 0800-all-open, 08:02 | `once` | end of day | none |
+
+- **All `every_day`, prod and dev, and `slotless`** (each had its own loop: none waits for a
+  run slot or holds one).
+- **Ticker.** The ticker's own calendar verdict stays in the body (it connects when the
+  calendar is unreadable), so the day rule is not `nse_open` / `mcx_open`. The connection
+  lives in the process: `per_process` reopens a `done` row on a start pass inside the window.
+  `_start_kite_ticker` (start-up, any hour) is unchanged and counts from 08:00.
+- **Sparklines** are not warmed by a restart (start-up warm stays off, OOM guard). A gate with
+  no session today is not warmed.
+- **Instruments.** The start-up loads stay one-shot and staggered (T+10 s chain, T+120 s
+  full). The daily tasks wait for them and take a load made after their trigger as the day's.
+  No time limit and no retry: a cut would leave the download thread running beside a second one.
+- **Alerts.** A missed task, a warm cut by a restart and a failed dump (already logged) raise
+  no engine alert.
+- **Deleted:** `_ds_tick_ticker_restart`, `_sg_recover_ticker_connect`, the sleep loops of
+  `_task_sparkline_warm` / `_task_instruments` / `_task_chain_instruments`,
+  `_task_expiry_check` and the setting `algo.expiry_check_time`.
