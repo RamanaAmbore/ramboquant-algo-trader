@@ -118,8 +118,8 @@ def _report_at(d: date) -> datetime:
     """`visitors.report_time_ist` on the date (default: MCX close + 5 min). A 00:xx time
     is the next morning: it reports the day that just closed."""
     from backend.shared.helpers.date_time_utils import mcx_report_clock
-    from backend.shared.helpers.settings import get_string
-    raw = get_string("visitors.report_time_ist", "auto")
+    from backend.shared.helpers.settings import get_string, seed_default
+    raw = get_string("visitors.report_time_ist", seed_default("visitors.report_time_ist"))
     try:
         hh, mm = mcx_report_clock(raw, d)
     except (ValueError, AttributeError) as e:
