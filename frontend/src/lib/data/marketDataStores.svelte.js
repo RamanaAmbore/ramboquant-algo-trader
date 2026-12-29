@@ -42,6 +42,7 @@ import {
   FO_STOCK_UNDERLYINGS,
 } from '$lib/data/indexConstituents';
 import { mergeSymbolBatch } from './symbolStore.svelte.js';
+import { fundsTotalOf } from './fundsAggregate.js';
 import { cachedDelete } from './persistentCache.js';
 import { browser } from '$app/environment';
 import { marketAwareInterval, visibleInterval, lastRefreshAt } from '$lib/stores';
@@ -445,15 +446,24 @@ export const holdingsStore = createDataStore({
  * an extra summation step. Consumers here (PositionStrip, NavCard) sum
  * per-account rows themselves — strip TOTAL to avoid double-counting.
  */
+/** The backend TOTAL row of the last /funds payload that had account rows (#76); null before any. */
+let _fundsTotal = $state.raw(/** @type {any} */ (null));
+export function getFundsTotalRow() { return _fundsTotal; }
+
 export const fundsStore = createDataStore({
   key:     'md.funds',
   fetcher: fetchFunds,
   ttl:     TTL.minute,
   meta:    _bookStaleMeta,
   /** @param {any} r */
-  parse:   (r) => (r?.rows ?? []).filter(
-    (/** @type {any} */ x) => x && x.account && x.account !== 'TOTAL'
-  ),
+  parse:   (r) => {
+    const rows = (r?.rows ?? []).filter(
+      (/** @type {any} */ x) => x && x.account && x.account !== 'TOTAL'
+    );
+    // Only with account rows, so it stays in step with the empty-degraded guard that keeps old rows.
+    if (rows.length) _fundsTotal = fundsTotalOf(r.rows);
+    return rows;
+  },
 });
 
 // ── Orders ────────────────────────────────────────────────────────────────

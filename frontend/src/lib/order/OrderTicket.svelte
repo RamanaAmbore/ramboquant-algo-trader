@@ -58,7 +58,8 @@
   import { createLatestGuard } from './latestGuard.js';
   import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
   import { resolveRequestQty, isFoInstrument, lotsFromContracts } from './lotQty.js';
-  import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { fundsStore, getFundsTotalRow } from '$lib/data/marketDataStores.svelte.js';
+  import { crossAccountFunds } from '$lib/data/fundsAggregate.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { getDefaultAccount } from '$lib/data/accounts';
   import { accountDisplayOrder, sortAccountsBy, isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
@@ -1646,7 +1647,7 @@
   });
   // Pick the funds row to surface in the pill. Order:
   //   1. exact match on the currently-picked account (most useful)
-  //   2. summed totals across every loaded fund row (fallback when
+  //   2. the backend TOTAL row across every account (fallback when
   //      the operator hasn't picked an account yet, or when /accounts
   //      hasn't resolved so the picker is empty)
   //   3. null — funds payload empty (401 / 403 / fetch failure)
@@ -1667,29 +1668,8 @@
       // number as if it were a live read.
       if (match) return match;
     }
-    // Cross-account TOTAL fallback — sums whatever `_funds` holds as-is,
-    // no exclusion of stale accounts (same "sum what's already there"
-    // principle as portfolioStore's fundsAggregate.js helpers). `_funds`
-    // is seeded `fundsStore.value ?? []` and only ever reassigned when
-    // the store's value is non-null (see the $effect above), so an empty
-    // array here already means "no funds data at all" — the `!_funds.length`
-    // guard above already returns null for that case; no additional
-    // null-guard needed in this branch.
-    let cash = 0, am = 0, um = 0, col = 0, lc = 0;
-    let stale = false;
-    for (const f of _funds) {
-      cash += Number(f?.cash || 0);
-      am   += Number(f?.avail_margin || 0);
-      um   += Number(f?.used_margin  || 0);
-      col  += Number(f?.collateral   || 0);
-      lc   += Number(/** @type {any} */ (f)?.live_cash || 0);
-      if (f?.account_stale === true) stale = true;
-    }
-    return {
-      account:      'TOTAL',
-      cash, avail_margin: am, used_margin: um, collateral: col, live_cash: lc,
-      account_stale: stale,
-    };
+    // No account picked: the backend TOTAL row (#76), stale if any account row is.
+    return crossAccountFunds(_funds, getFundsTotalRow());
   });
 
   // Account list shown by the picker — caller's `accounts` prop

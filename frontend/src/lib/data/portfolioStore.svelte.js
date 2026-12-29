@@ -18,7 +18,7 @@
 import { browser } from '$app/environment';
 import { untrack } from 'svelte';
 import { symbolTickCount, getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
-import { positionsStore, pulseHoldingsStore, fundsStore } from '$lib/data/marketDataStores.svelte.js';
+import { positionsStore, pulseHoldingsStore, fundsStore, getFundsTotalRow } from '$lib/data/marketDataStores.svelte.js';
 import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDayPnl, modelDayPnlHasGap, positionPrevMv, holdingDayPnl, holdingPrevMv, positionsLifetimePnlByAccount, resolveExpPnlTotal } from '$lib/data/nav.js';
 import { debugLog } from '$lib/debug/debugLog.js';
 import { getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
@@ -562,6 +562,12 @@ const _fundsAgg = $derived.by(() => {
     fundsResult.total.avail_margin += avail_margin;
     fundsResult.total.used_margin  += used_margin;
     fundsResult.total.collateral   += collateral;
+  }
+  // #76: margin and collateral come from the backend TOTAL row; live_cash has no backend
+  // equivalent of liveCashOf's per-account fallback, so it stays summed.
+  const total = getFundsTotalRow();
+  for (const k of /** @type {const} */ (['avail_margin', 'used_margin', 'collateral'])) {
+    if (total?.[k] != null) fundsResult.total[k] = Number(total[k]);
   }
   fundsResult.total.totalMargin = fundsResult.total.used_margin + fundsResult.total.avail_margin;
   fundsResult.total.utilPct = fundsRowUtilPct({
@@ -1153,7 +1159,7 @@ const _todaysClosedRealized = $derived.by(() => {
 const _marginAvail = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment above.
   const fundRows = fundsStore.value;
-  return sumMarginAvail(fundRows);
+  return sumMarginAvail(fundRows, getFundsTotalRow());
 });
 
 // Margin total (used + available = full capacity) across all accounts.
@@ -1161,7 +1167,7 @@ const _marginAvail = $derived.by(() => {
 const _marginTotal = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment above.
   const fundRows = fundsStore.value;
-  return sumMarginTotal(fundRows);
+  return sumMarginTotal(fundRows, getFundsTotalRow());
 });
 
 // Per-account previous-session market value for positions — the SAME

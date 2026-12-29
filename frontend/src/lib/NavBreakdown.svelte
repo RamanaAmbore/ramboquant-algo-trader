@@ -40,7 +40,7 @@
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
-  import { fundsStore, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
   import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
@@ -52,7 +52,7 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
-  import { liveCashOf, fundsRowUtilPct, fundsRowTotalMargin } from '$lib/data/fundsAggregate.js';
+  import { liveCashOf, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
 
   /** @type {{
    *   accountFilter?: string[],
@@ -336,8 +336,9 @@
   });
 
   const _mTotal = $derived.by(() => {
-    const availMargin = _mByAcct.reduce((s, r) => s + r.availMargin, 0);
-    const usedMargin  = _mByAcct.reduce((s, r) => s + r.usedMargin, 0);
+    const t = totalForScope(getFundsTotalRow(), _funds, _scopedAccounts); // #76: backend TOTAL when in scope
+    const availMargin = Number(t?.avail_margin ?? _mByAcct.reduce((s, r) => s + r.availMargin, 0));
+    const usedMargin  = Number(t?.used_margin  ?? _mByAcct.reduce((s, r) => s + r.usedMargin, 0));
     const totalMargin = availMargin + usedMargin;
     const utilPct     = fundsRowUtilPct({ avail_margin: availMargin, used_margin: usedMargin });
     const liveCash    = _mByAcct.reduce((s, r) => s + r.liveCash, 0);
@@ -381,7 +382,7 @@
 
   const _cTotal = $derived.by(() => ({
     liveCash:   _cByAcct.reduce((s, r) => s + r.liveCash, 0),
-    collateral: _cByAcct.reduce((s, r) => s + r.collateral, 0),
+    collateral: Number(totalForScope(getFundsTotalRow(), _funds, _scopedAccounts)?.collateral ?? _cByAcct.reduce((s, r) => s + r.collateral, 0)),
     totalCash:  _cByAcct.reduce((s, r) => s + r.totalCash, 0),
   }));
 

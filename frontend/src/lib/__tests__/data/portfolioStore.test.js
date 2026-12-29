@@ -2130,14 +2130,14 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
     const start = portfolioStoreSrc.indexOf('const _marginAvail = $derived.by(() => {');
     const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
     const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/return sumMarginAvail\(fundRows\);/);
+    expect(body).toMatch(/return sumMarginAvail\(fundRows, getFundsTotalRow\(\)\);/);
   });
 
   it('_marginTotal delegates to sumMarginTotal(fundRows)', () => {
     const start = portfolioStoreSrc.indexOf('const _marginTotal = $derived.by(() => {');
     const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
     const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/return sumMarginTotal\(fundRows\);/);
+    expect(body).toMatch(/return sumMarginTotal\(fundRows, getFundsTotalRow\(\)\);/);
   });
 });
 
