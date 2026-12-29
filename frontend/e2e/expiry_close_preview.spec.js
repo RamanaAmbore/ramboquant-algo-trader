@@ -20,7 +20,7 @@ const EXPIRY = '2027-03-30';
 const leg = (o) => ({
   account: 'Z1####', underlying: 'NIFTY', option_type: 'PE', expiry: EXPIRY, lots: null,
   moneyness: 'ITM', depth_pct: 1, pair_id: null, residual_qty: 0, needs_close: false,
-  reason: '', order_status: null, ...o,
+  reason: '', order_status: null, ...o, leg_key: o.id,
 });
 
 const LEGS = [
@@ -39,13 +39,12 @@ async function _mock(page, plan, { byExpiry, extra = [] } = {}) {
     if (!plan) return r.fulfill({ status: 500, contentType: 'application/json', body: '{"detail":"boom"}' });
     return r.fulfill(json(byExpiry ? byExpiry(seen.at(-1).get('expiry')) : plan));
   });
-  await page.route('**/api/positions**', (r) => r.fulfill(json({ ...rows, rows: [{
-    tradingsymbol: OPT, symbol: OPT, exchange: 'NFO', quantity: -50, opening_quantity: -50,
-    overnight_quantity: -50, average_price: 200, last_price: 210, close_price: 195, pnl: -500,
-    day_change_val: -50, account: 'ZG0790', source: 'live', leg_key: 'a' },
-    ...extra.map((x) => ({ tradingsymbol: x.symbol, symbol: x.symbol, exchange: 'NFO', quantity: -50,
-      average_price: 100, last_price: 100, close_price: 100, pnl: 0, account: 'ZG0790', source: 'live',
-      leg_key: 'n' }))] })));
+  // The grid lists only legs the broker book holds, so the book carries every plan leg.
+  await page.route('**/api/positions**', (r) => r.fulfill(json({ ...rows, rows: [
+    ...LEGS, ...extra.map((x) => ({ id: 'n', symbol: x.symbol, qty: -50 })),
+  ].map((l) => ({ tradingsymbol: l.symbol, symbol: l.symbol, exchange: 'NFO', quantity: l.qty,
+    opening_quantity: l.qty, overnight_quantity: l.qty, average_price: 200, last_price: 210,
+    close_price: 195, pnl: -500, day_change_val: -50, account: 'ZG0790', source: 'live', leg_key: l.id })) })));
   await page.route('**/api/instruments**', (r) => r.fulfill(json({ cycle_date: '2027-03-01', count: 1,
     items: [{ symbol: OPT, expiry: EXPIRY }, ...extra].map((x) => (
       { s: x.symbol, e: 'NFO', t: 'PE', ls: 50, ts: 0.05, u: 'NIFTY', x: x.expiry, k: 25000 })) })));

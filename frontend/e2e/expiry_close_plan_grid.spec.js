@@ -23,7 +23,7 @@ const NFO_SYM = 'NIFTY26DEC25000PE';
 const leg = (o) => ({
   id: 'L', account: 'Z1####', symbol: 'X', underlying: 'CRUDEOIL', option_type: 'CE', strike: 1,
   expiry: '2026-12-28', qty: 0, lots: 0, moneyness: 'ITM', depth_pct: 1, pair_id: null,
-  residual_qty: 0, needs_close: false, reason: '', order_status: null, ...o,
+  residual_qty: 0, needs_close: false, reason: '', order_status: null, ...o, leg_key: o.leg_key ?? o.id,
 });
 
 const PLAN = {
@@ -68,7 +68,10 @@ async function _mock(page, counters) {
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   await page.route('**/api/expiry/close-plan**', (r) => { counters.plan++; r.fulfill(json(PLAN)); });
   await page.route('**/api/positions**', (r) => r.fulfill(json({
-    rows: [_row(), _row(ACCOUNT2, KEY2, -100, 215.0)], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null })));
+    // The grid lists only legs the broker book holds, so the book carries every plan leg.
+    rows: PLAN.exchanges.flatMap((ex) => ex.legs.map((l) => ({
+      ..._row(l.account === 'Z2####' ? ACCOUNT2 : ACCOUNT, l.leg_key, l.qty, l.leg_key === KEY2 ? 215.0 : 210.0),
+      tradingsymbol: l.symbol, symbol: l.symbol, exchange: ex.exchange }))), summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null })));
   await page.route('**/api/instruments**', (r) => r.fulfill(json({
     cycle_date: '2026-12-26', count: 1,
     items: [{ s: NFO_SYM, e: 'NFO', t: 'PE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-12-29', k: 25000 }] })));
