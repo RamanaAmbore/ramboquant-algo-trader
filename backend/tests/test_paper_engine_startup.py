@@ -293,7 +293,6 @@ def _patch_all_bg_tasks():
         "_task_visitor_log_daily",
         "_task_sparkline_warm",
         "_task_ticker_watchdog",
-        "_task_holiday_refresh",
         "_task_post_market_cron",  # the real NAV schedule (calls _run_nav_compute_once)
         "_task_market_lifecycle",
         "_task_closed_hours_refresh",

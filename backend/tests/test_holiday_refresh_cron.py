@@ -288,6 +288,6 @@ def test_task_token_refresh_removed_from_startup():
     assert "_task_token_refresh" not in tasks_section, (
         "_task_token_refresh must not be scheduled in app.state.bg_tasks"
     )
-    assert "_task_holiday_refresh" in tasks_section, (
-        "_task_holiday_refresh must be scheduled in app.state.bg_tasks"
+    assert "_start_market_cycle_tasks" in tasks_section, (
+        "the market cycle (calendar refresh and the daily P&L sync) must be scheduled"
     )
