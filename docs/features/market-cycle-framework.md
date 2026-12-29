@@ -482,3 +482,24 @@ Overrides A to N for this stage. Code: `algo/market_cycle_maint.py`; test: `test
 | 04:05 | `purge_perf_snapshots` | own loop, also at boot |
 
 Not moved: the 00:30 sparkline warm, and NAV, close summary and strategy snapshot in the post-market cron.
+
+
+## P. Stage `0800-all-open` as built (#133, 2026-12-29, decision-by-claude)
+
+Overrides A to O for this stage. Code: `algo/market_cycle_open.py`; tests:
+`test_market_cycle_open_characterisation_2026_12_29.py`, `test_market_cycle_open_2026_12_29.py`.
+
+- **Window.** `SESSION_RESET` to midnight of the cycle date; after it the day is dropped quietly.
+- **`prev_close_marker`** (`nse_open`, ALWAYS; done = `task_markers.prev_close_fix_date` >= date).
+  Writes no price. A late run after today's close snapshot marks without a transition.
+- **`draft_sweep`** (`nse_open`, ALWAYS, needs the marker). Runs once per day; the run record,
+  not process memory, holds that, so a restart no longer sweeps again. A raised error is retried;
+  `_sweep_stale_drafts` still swallows a failed query and counts as done, as before.
+- **No `price_reset` task.** The 08:00 rule (price = previous close until the open, per
+  exchange) is applied when rows are read: `helpers/price_for` (watched, quotes, movers) and the
+  pre-open pin of positions / holdings. Server caches on those routes expire within 30 s.
+- **P&L sync** is unchanged (#138): it polls the marker.
+- **Ordering.** The marker waits for a free slot (3 tasks at once) behind earlier-stage tasks
+  still running after a late restart. SessionGuard used to write it before any task started.
+- **Deleted:** `_sg_recover_close_reset`, `_ds_tick_prev_close_fix` (the NSE-open-time tick),
+  `_ds_tick_draft_sweep`, `_draft_sweep_is_trading_day`.

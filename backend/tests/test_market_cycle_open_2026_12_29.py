@@ -1,0 +1,125 @@
+"""S5 (#133): stage "0800-all-open" in the market cycle. Restarts, failures, the P&L gate
+that reads the marker, and the wait behind long earlier tasks. Real engine and task
+declarations over a MemoryStore; only I/O is replaced."""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import replace
+from datetime import timedelta
+from unittest.mock import AsyncMock, patch
+
+import pytest
+
+from backend.api.algo import market_cycle as mc
+from backend.api.background_tasks import pnl_sync_guard as guard
+from backend.api.background_tasks import session_cycle as sc
+from backend.tests.market_cycle_helpers import Clock, drain, make_engine, minutes, row, tick
+from backend.tests.test_market_cycle_open_characterisation_2026_12_29 import (  # noqa: F401
+    KEY, MON, SAT, XMAS, Process, at, open_cycle, world)
+
+pytestmark = pytest.mark.asyncio
+
+
+def test_the_stage_declaration():
+    cycle = mc.engine().cycle
+    tasks = {k: t for k, t in cycle.tasks.items() if t.stage == "0800-all-open"}
+    assert list(tasks) == ["prev_close_marker", "draft_sweep"]
+    assert tasks["draft_sweep"].needs == ("prev_close_marker",)
+    assert {t.days for t in tasks.values()} == {"nse_open"}
+    assert cycle.stages["0800-all-open"].at(MON) == at(MON, 8)
+    assert cycle.marker("prev_close_marker") == KEY
+    assert list(cycle.stages)[:2] == ["0530-all-start", "0800-all-open"]
+    cycle.finalize()
+
+
+@pytest.mark.parametrize("minute", list(minutes(at(MON, 7, 55), at(MON, 8, 5))))
+async def test_a_restart_at_any_minute_runs_each_once(world, minute):
+    first = Process(world)
+    await first.drive(at(MON, 7))
+    for now in minutes(at(MON, 7, 55), minute):
+        await first.drive(now)
+    second = Process(world)
+    for now in minutes(minute, at(MON, 8, 6)):
+        await second.drive(now)
+    assert world.sweeps == 1 and world.markers[KEY] == MON.isoformat()
+
+
+async def test_a_sweep_cut_by_a_shutdown_runs_again_after_the_restart(world):
+    hang = asyncio.Event()
+
+    async def stuck():
+        await hang.wait()
+
+    with patch.object(sc, "_sweep_stale_drafts", stuck):
+        eng = Process(world).engine
+        eng.clock.now = at(MON, 8)
+        await eng.self_heal(at(MON, 8))
+        await drain(eng)
+        await eng.reconcile(at(MON, 8, 1))
+        await asyncio.sleep(0)
+        handle = eng.handles[(MON, "draft_sweep")]
+        handle.cancel()
+        await asyncio.gather(handle, return_exceptions=True)
+    await Process(world).drive(at(MON, 8, 2))
+    assert world.sweeps == 1 and world.store.rows[(MON, "draft_sweep")].status == "done"
+
+
+async def test_a_failed_sweep_is_retried_and_recorded(world):
+    server = Process(world)
+    with patch.object(sc, "_sweep_stale_drafts", AsyncMock(side_effect=RuntimeError("down"))):
+        await server.drive(at(MON, 8))
+    assert row(server.engine, "draft_sweep", MON).status == "waiting"
+    await server.drive(at(MON, 8, 31))
+    assert row(server.engine, "draft_sweep", MON).status == "done" and world.sweeps == 1
+
+
+async def test_the_sweep_waits_for_the_marker(world):
+    server = Process(world)
+    with patch.object(sc, "_pcf_mark_done", AsyncMock(side_effect=RuntimeError("db"))):
+        await server.drive(at(MON, 8))
+    assert world.sweeps == 0 and KEY not in world.markers
+    await server.drive(at(MON, 8, 31))
+    assert world.sweeps == 1
+
+
+async def test_nothing_is_written_after_midnight_for_a_missed_day(world):
+    await Process(world).drive(at(MON + timedelta(days=1), 0, 30))
+    assert KEY not in world.markers and world.sweeps == 0
+
+
+async def test_the_pnl_sync_gate_opens_only_after_the_marker_task(world):
+    assert await guard.session_roll_gate(at(MON, 8)) == "wait"
+    await Process(world).drive(at(MON, 8))
+    assert await guard.session_roll_gate(at(MON, 8, 1)) == "go"
+
+
+@pytest.mark.parametrize("day", [SAT, XMAS])
+async def test_the_pnl_sync_gate_never_opens_on_a_closed_day(world, day):
+    await Process(world).drive(at(day, 12))
+    assert await guard.session_roll_gate(at(day, 12)) == "wait"
+    assert world.store.rows[(day, "prev_close_marker")].status == "skipped"
+
+
+async def test_after_a_late_restart_the_marker_waits_for_a_free_slot(world):
+    """The engine runs 3 tasks at once and the earlier stage goes first. SessionGuard wrote
+    the marker before any task started; the cycle writes it when a slot is free."""
+    release = asyncio.Event()
+
+    async def slow(ctx):
+        await release.wait()
+
+    cycle = open_cycle()
+    full = mc.engine().cycle
+    for key in ("calendar_refresh", "content_news", "price_fill"):
+        cycle.tasks[key] = replace(full.tasks[key], run=slow, done=None, gate=None,
+                                   prod_only=False, covered=None, needs=(), after=())
+    eng = make_engine(cycle, clock=Clock(), store=world.store)
+    eng.clock.now = at(MON, 10)
+    await eng.self_heal(at(MON, 10))
+    marker = row(eng, "prev_close_marker", MON)
+    assert (marker.status, marker.wait_reason) == ("waiting", "capacity")
+    assert KEY not in world.markers
+    release.set()
+    await drain(eng)
+    await tick(eng, at(MON, 10, 1), passes=3)
+    assert world.markers[KEY] == MON.isoformat()

@@ -366,7 +366,8 @@ async def test_ticker_calendar_and_draft_sweep_follow_edits(world, monkeypatch, 
         _edit(world[0], _row(day, is_open=edit == "open"))
         _edit(world[0], _row(day, gate="MCX", exchanges=["MCX"], is_open=edit == "open"))
     assert await sc._ticker_calendar_verdict(day) == getattr(sc, f"_CAL_{verdict.upper()}")
-    assert await sc._draft_sweep_is_trading_day(day) is (verdict == "open")
+    from backend.api.algo import market_cycle_calendar as cal
+    assert await cal.market_day(day, "NSE") == (cal.OPEN if verdict == "open" else cal.CLOSED)
 
 
 async def test_teardown_waits_for_a_later_close_or_evening_special(world):

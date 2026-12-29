@@ -1,8 +1,10 @@
 """S5 (#133): what the 08:00 close reset (prev-close marker) and the draft sweep do, when.
 Written and first run against the legacy schedulers (SessionGuard at startup and the 30 s
-tick); only `drive` and `year_verdicts` change when the market cycle takes over."""
+tick); only the adapters (`world`, `Process`, `year_verdicts`) changed when the market
+cycle took over, plus the sweep count after a restart."""
 from __future__ import annotations
 
+import copy
 from contextlib import ExitStack
 from datetime import date, datetime, time as dtime, timedelta
 from unittest.mock import AsyncMock, patch
@@ -10,8 +12,14 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_calendar as cal
+from backend.api.algo import market_cycle_start as mcs
+from backend.api.algo.market_cycle_types import CLOSED, OPEN
 from backend.api.background_tasks import session_cycle as sc
+from backend.api.helpers import exchange_clock as ec
 from backend.shared.helpers import settings
+from backend.tests.market_cycle_helpers import Clock, MemoryStore, make_engine, tick
 from backend.tests.test_market_status_resolver_2026_12_28 import (  # noqa: F401
     _row, world as calendar_world)
 
@@ -33,6 +41,7 @@ class World:
 
     def __init__(self):
         self.markers, self.sweeps, self.eod = {}, 0, False
+        self.store = MemoryStore()
 
     async def set_string(self, key, value, **_):
         self.markers[key] = value
@@ -49,32 +58,41 @@ def world():
     async def eod(_today):
         return w.eod
 
+    async def marker(key):
+        return w.markers.get(key)
+
+    async def market_day(d, _exchange):
+        return CLOSED if d.weekday() > 4 or d == XMAS else OPEN
+
     with ExitStack() as stack:
         for p in (patch.object(settings, "get_string", lambda k, d="": w.markers.get(k, d)),
                   patch.object(settings, "set_string", w.set_string),
                   patch.object(sc, "_pcf_eod_already_fired_today", eod),
                   patch.object(sc, "_sweep_stale_drafts", w.sweep),
-                  patch.object(sc, "day_override", lambda *a: None),
-                  patch.object(sc.exchange_clock, "refresh", AsyncMock()),
-                  patch.object(sc.exchange_clock, "get_nse_open_time", lambda: dtime(8, 0)),
-                  patch("backend.brokers.broker_apis.fetch_holidays", lambda e: {XMAS})):
+                  patch.object(mcs, "marker_fresh", marker),
+                  patch.object(cal, "market_day", market_day),
+                  patch.object(cal, "refresh_schedule", AsyncMock())):
             stack.enter_context(p)
         yield w
 
 
+def open_cycle():
+    """The process cycle reduced to the 0800 tasks."""
+    cycle = copy.copy(mc.engine().cycle)
+    cycle.tasks = {k: t for k, t in cycle.tasks.items() if t.stage == "0800-all-open"}
+    return cycle
+
+
 class Process:
-    """One server process: `drive(now)` is what runs at that instant."""
+    """One server process over the shared run table: `drive(now)` is one pass."""
 
     def __init__(self, world):
-        self.world, self.booted = world, False
-        self.marked, self.swept = [None], [None]
+        self.engine = make_engine(open_cycle(), clock=Clock(), store=world.store)
+        self.booted = False
 
     async def drive(self, now):
-        if not self.booted:
-            self.booted = True
-            await sc._sg_recover_close_reset(now, now.time())
-        await sc._ds_tick_prev_close_fix(now, now.date(), self.marked)
-        await sc._ds_tick_draft_sweep(now, now.date(), self.swept)
+        boot, self.booted = not self.booted, True
+        await tick(self.engine, now, boot=boot, passes=3)
 
 
 @pytest.mark.parametrize("now", [at(MON, 8), at(MON, 10, 30), at(MON, 23, 59)])
@@ -135,7 +153,7 @@ async def test_a_restart_after_0800_leaves_the_marker_alone(world):
 async def test_how_often_the_sweep_runs_across_a_restart(world):
     await Process(world).drive(at(MON, 8))
     await Process(world).drive(at(MON, 11))
-    assert world.sweeps == 2            # legacy: the done flag lived in the process
+    assert world.sweeps == 1            # was 2: the run record now outlives the process
 
 
 # -- which days: a whole year, the market-day answer both ways ---------------------
@@ -147,7 +165,8 @@ EXTRA_DAY = date(2027, 7, 3)              # market.extra_trading_days, a Saturda
 
 
 async def year_verdicts(days):
-    return {d: await sc._draft_sweep_is_trading_day(d) for d in days}
+    await ec.refresh()
+    return {d: await cal.market_day(d, "NSE") == cal.OPEN for d in days}
 
 
 async def test_the_market_days_of_a_year(calendar_world, monkeypatch):

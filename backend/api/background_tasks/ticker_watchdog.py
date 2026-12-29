@@ -119,7 +119,7 @@ async def _watchdog_handle_recovery(ticker: object, status: dict) -> None:
     (`_render_deploy_sync`/`format_notification_header()`, called by the
     renderer, never by this producer) — duplicating both. The body now
     carries only the actual message content, matching the established
-    `_ds_tick_draft_sweep` precedent (its body also carries no
+    `_run_draft_sweep` precedent (its body also carries no
     branch_tag — verified: `format_notification_header()` itself has no
     branch concept at all; only `dispatch_payload()`'s separate
     rich-alert/summary flow computes one). A non-main branch therefore
@@ -198,7 +198,7 @@ def _bg_build_degraded_msg(
     (`_render_deploy_sync`/`format_notification_header()`, called by the
     renderer, never by this producer) — duplicating both. The body now
     carries only the actual message content, matching the established
-    `_ds_tick_draft_sweep` precedent (its body also carries no
+    `_run_draft_sweep` precedent (its body also carries no
     branch_tag — verified: `format_notification_header()` itself has no
     branch concept at all; only `dispatch_payload()`'s separate
     rich-alert/summary flow computes one). A non-main branch therefore

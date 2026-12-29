@@ -2,7 +2,6 @@
 Tests for _session_guard() recovery logic in backend/api/background.py.
 
 Covers startup recovery path for missed timed events during server downtime:
-  a. CloseReset (≥ 08:00) — prev_close new-session transition
   b. NonMcxClose (≥ NON-MCX close_time) — gate flip + non-MCX unsub
   c. NonMcxSnapshot (≥ NON-MCX snapshot_time) — EOD daily_book write
   d. McxClose (≥ MCX close_time) — gate flip + ticker stop
@@ -66,20 +65,9 @@ def test_session_guard_has_recovery_steps():
     from backend.api.background import _session_guard
     src = inspect.getsource(_session_guard)
 
-    recovery_steps = ["CloseReset", "NonMcxClose", "McxClose", "TickerConnect"]
+    recovery_steps = ["NonMcxClose", "McxClose", "TickerConnect"]
     for step in recovery_steps:
         assert step in src, f"{step} recovery step must be present in _session_guard"
-
-
-def test_session_guard_calls_fix_daily_book_prev_close():
-    """CloseReset recovery must call fix_daily_book_prev_close.
-
-    After the CC refactor the call lives in _sg_recover_close_reset; check the
-    module source so the test remains valid regardless of delegation depth.
-    """
-    assert "fix_daily_book_prev_close" in _SRC, (
-        "CloseReset recovery must call fix_daily_book_prev_close"
-    )
 
 
 def test_session_guard_checks_market_day_at_end():

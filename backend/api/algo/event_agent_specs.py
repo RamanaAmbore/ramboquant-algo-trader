@@ -569,7 +569,7 @@ DRAFT_SWEEP_AGENT = {
     "name": "Draft sweep",
     "description": "Notifies how many stale draft orders were cleared "
                     "by the 08:00 IST market-open sweep.",
-    # 2026-11 alert-agent audit fix — `background.py:_ds_tick_draft_
+    # 2026-11 alert-agent audit fix — `background.py:_run_draft_
     # sweep()` used to call `alert_utils._send_telegram_info()`
     # directly, bypassing this file's log-then-dispatch pipeline
     # entirely (no agent, no routing). Standalone dedicated agent — its

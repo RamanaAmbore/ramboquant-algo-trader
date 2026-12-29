@@ -19,7 +19,8 @@ async def test_transition_marks_without_fetch_or_update():
 def test_callers_do_not_reach_the_rewriting_job():
     import inspect
     from backend.api.background_tasks import session_cycle as sc
-    for fn in (sc._sg_recover_close_reset, sc._ds_tick_prev_close_fix):
-        src = inspect.getsource(fn)
+    from backend.api.algo import market_cycle_open as mco
+    for fn in (mco.prev_close_marker, sc._pcf_transition):
+        src = inspect.getsource(fn).split('"""')[-1]
         assert "fix_daily_book_prev_close" not in src
         assert "_build_settlement_map" not in src

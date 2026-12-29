@@ -250,7 +250,7 @@ _PER_SLUG_OVERRIDES: dict[str, list[dict]] = {
         {"channel": "telegram", "enabled": True},
         {"channel": "ntfy", "enabled": True},
     ],
-    # 2026-11 alert-agent audit fix — `background.py:_ds_tick_draft_
+    # 2026-11 alert-agent audit fix — `background.py:_run_draft_
     # sweep()` used to call `alert_utils._send_telegram_info()`
     # directly. `telegram_info`-only, matching the old direct call's
     # own channel exactly — same "good news, FYI only" shape as

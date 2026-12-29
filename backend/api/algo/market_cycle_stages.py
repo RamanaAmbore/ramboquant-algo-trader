@@ -3,7 +3,7 @@ country (ISO 3166-1 alpha-2); only IN exists.
 
 A stage name (`<usual time>-<market>-<event>`) is a fixed label: the run time comes from
 `at` and the calendar (an MCX close may run at 23:55), so never parse it; stages run in
-declaration order. Planned, declared by the sprint that gives them tasks: "0800-all-open".
+declaration order.
 `cycle_date` is the IST date on which "0530-all-start" triggers."""
 from datetime import date, datetime, timedelta
 
@@ -23,6 +23,7 @@ MARKERS = {
     "calendar_refresh": "task_markers.holiday_refresh_date",
     "market_status_report": "task_markers.market_status_report_date",
     "content_giveup": "task_markers.daily_content_giveup_alert_date",
+    "prev_close_marker": "task_markers.prev_close_fix_date",     # the P&L sync gate reads it
 }
 
 CYCLE = Cycle("market", code="IN", tz=INDIAN_TIMEZONE, calendar=market_cycle_calendar,
@@ -35,6 +36,10 @@ start = CYCLE.stage(
     at=CYCLE.at(lambda: _mt.holiday_refresh_time()),
     until=CYCLE.at(lambda: _mt.SESSION_RESET),
 )
+
+# the 08:00 session reset; nothing may write the day's marker after midnight
+all_open = CYCLE.stage("0800-all-open", at=CYCLE.at(lambda: _mt.SESSION_RESET),
+                       until=CYCLE.end_of_day(0))
 
 
 def _close_of(market: str):
@@ -58,4 +63,5 @@ mcx_close = CYCLE.stage("2330-mcx-close", at=_close_of("MCX"), until=_NEXT_RESET
 maint = CYCLE.stage("0200-all-maint", at=next_day(CYCLE.at(lambda: _mt.POST_MIDNIGHT_GUARD)),
                     until=CYCLE.end_of_day(1), defer=True)
 
-TASK_MODULES = ("market_cycle_start", "market_cycle_close", "market_cycle_maint")
+TASK_MODULES = ("market_cycle_start", "market_cycle_open", "market_cycle_close",
+                "market_cycle_maint")

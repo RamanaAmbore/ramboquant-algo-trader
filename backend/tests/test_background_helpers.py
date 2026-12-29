@@ -403,119 +403,33 @@ async def test_pcf_marker_round_trip():
         assert await _pcf_marker_date() == date(2026, 10, 20)
 
 
-@pytest.mark.asyncio
-async def test_sg_recover_close_reset_skips_when_already_run_today():
-    """restart-after-08:00-already-done does not re-run: a restart whose
-    SessionGuard sees the shared marker already set for today must NOT
-    call fix_daily_book_prev_close again (the confirmed live stomp bug —
-    it unconditionally reset daily_book.ltp back to the morning
-    settlement price on every restart after 08:00, pre-fix)."""
+async def _run_prev_close_marker(day, hour, *, has_row):
+    """The cycle task's body on real markers; returns (store, settlement fetch, rewrite)."""
     from backend.api import background as bg
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 10, 0, tzinfo=ist)  # well past 08:00
-    await store.set_string("task_markers.prev_close_fix_date", now.date().isoformat())
-
-    with p1, p2, \
-         patch("backend.api.background._build_settlement_map", new_callable=AsyncMock) as m_build, \
-         patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-        await bg._sg_recover_close_reset(now, now.time())
-
-    m_build.assert_not_awaited()
-    m_fix.assert_not_awaited()
-
-
-@pytest.mark.asyncio
-async def test_sg_recover_close_reset_runs_and_marks_when_not_done():
-    """Complement: marker absent for today → runs once and marks done."""
-    from backend.api import background as bg
+    from backend.api.algo import market_cycle_open as mco
+    from backend.api.algo.market_cycle_types import Ctx
     from datetime import datetime, timezone, timedelta
 
     store = _FakeMarkerStore()
     p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 8, 5, tzinfo=ist)
-
+    now = datetime(day.year, day.month, day.day, hour, 0,
+                   tzinfo=timezone(timedelta(hours=5, minutes=30)))
     with p1, p2, \
-         patch("backend.api.database.async_session", _FakeExistsSession(has_row=False)), \
-         patch("backend.api.background._build_settlement_map", new_callable=AsyncMock, return_value={}) as m_build, \
-         patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-        await bg._sg_recover_close_reset(now, now.time())
-
-    m_build.assert_not_awaited()  # GAP-02: no broker fetch, no UPDATE
-    m_fix.assert_not_awaited()
-    assert store.values["task_markers.prev_close_fix_date"] == now.date().isoformat()
-
-
-@pytest.mark.asyncio
-async def test_ds_tick_prev_close_fix_does_not_restomp_ltp_after_restart():
-    """THE confirmed live stomp bug, reproduced and fixed: once the fix
-    has run today via ONE call site (here: SessionGuard, simulated by
-    pre-seeding the shared marker), a restart that resets the main daily-
-    snapshot loop's own LOCAL `_prev_close_fix_done` sentinel back to
-    `[None]` (exactly what happens on every process restart) must NOT
-    cause `_ds_tick_prev_close_fix` to re-run and stomp daily_book.ltp
-    back to the morning settlement price a second time.
-
-    This test fails against the pre-fix code (no marker check existed —
-    the local `done_ref[0] == today` check was the ONLY guard, and a
-    restart always resets that local box to [None])."""
-    from backend.api import background as bg
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 9, 0, tzinfo=ist)  # well past NSE open
-
-    # Simulate: the fix already ran TODAY via the other call site.
-    await store.set_string("task_markers.prev_close_fix_date", now.date().isoformat())
-    # Simulate a process restart: the loop's local sentinel is reset to [None].
-    done_ref = [None]
-
-    with p1, p2, \
-         patch.object(bg.exchange_clock, "get_nse_open_time", return_value=dtime(8, 0)), \
+         patch("backend.api.database.async_session", _FakeExistsSession(has_row=has_row)), \
          patch("backend.api.background._build_settlement_map", new_callable=AsyncMock) as m_build, \
          patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-        await bg._ds_tick_prev_close_fix(now, now.date(), done_ref)
-
-    m_build.assert_not_awaited()
-    m_fix.assert_not_awaited(), (
-        "fix_daily_book_prev_close must not re-run — daily_book.ltp would "
-        "be stomped back to the morning settlement price a second time"
-    )
-    # The local sentinel is still re-seeded so this tick stops re-checking the DB.
-    assert done_ref[0] == now.date()
+        await mco.prev_close_marker(Ctx(day, now))
+    return store, m_build, m_fix
 
 
 @pytest.mark.asyncio
-async def test_ds_tick_prev_close_fix_runs_and_marks_shared_marker():
-    """Complement: no marker anywhere yet → the loop's tick runs the fix
-    and writes the SHARED marker (not just its own local sentinel), so a
-    LATER SessionGuard restart on the same day also sees it as done."""
-    from backend.api import background as bg
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 9, 0, tzinfo=ist)
-    done_ref = [None]
-
-    with p1, p2, \
-         patch.object(bg.exchange_clock, "get_nse_open_time", return_value=dtime(8, 0)), \
-         patch("backend.api.database.async_session", _FakeExistsSession(has_row=False)), \
-         patch("backend.api.background._build_settlement_map", new_callable=AsyncMock, return_value={}) as m_build, \
-         patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-        await bg._ds_tick_prev_close_fix(now, now.date(), done_ref)
-
+async def test_prev_close_marker_marks_without_fetch_or_rewrite():
+    from datetime import date
+    day = date(2026, 10, 20)
+    store, m_build, m_fix = await _run_prev_close_marker(day, 8, has_row=False)
     m_build.assert_not_awaited()  # GAP-02: no broker fetch, no UPDATE
     m_fix.assert_not_awaited()
-    assert done_ref[0] == now.date()
-    assert store.values["task_markers.prev_close_fix_date"] == now.date().isoformat()
+    assert store.values["task_markers.prev_close_fix_date"] == day.isoformat()
 
 
 # ---------------------------------------------------------------------------
@@ -633,109 +547,11 @@ async def test_pcf_eod_already_fired_today_db_failure_degrades_to_false():
 
 
 @pytest.mark.asyncio
-async def test_sg_recover_close_reset_skips_when_eod_already_fired_late_catchup():
-    """THE confirmed gap: 08:00 missed (no marker set), restart at 16:00
-    lands AFTER NSE's own 15:45 EOD snapshot already posted a fresh,
-    correct ltp (_snapshot_fired_today["NON-MCX"] set for today). The
-    catch-up path must skip fix_daily_book_prev_close entirely — running
-    it now would stomp that fresher EOD ltp back to the morning
-    settlement reference price. Fails against the pre-fix code (no such
-    check existed; it would have run unconditionally)."""
-    from backend.api import background as bg
-    from datetime import datetime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 16, 0, tzinfo=ist)  # restart at 16:00
-    today = now.date()
-
-    # 08:00 was missed: marker never set. EOD already fired for NON-MCX
-    # at 15:45 (simulates NSE's own fresh, correct ltp already landed).
-    bg._snapshot_fired_today["NON-MCX"] = today
-    bg._snapshot_fired_today["MCX"] = None
-    try:
-        with p1, p2, \
-             patch("backend.api.background._build_settlement_map", new_callable=AsyncMock) as m_build, \
-             patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-            await bg._sg_recover_close_reset(now, now.time())
-
-        m_build.assert_not_awaited()
-        m_fix.assert_not_awaited(), (
-            "fix_daily_book_prev_close must not run — it would stomp "
-            "today's fresher EOD ltp back to the morning settlement price"
-        )
-        # Marked done so this doesn't keep re-checking for the rest of the day.
-        assert store.values["task_markers.prev_close_fix_date"] == today.isoformat()
-    finally:
-        bg._snapshot_fired_today["NON-MCX"] = None
-        bg._snapshot_fired_today["MCX"] = None
-
-
-@pytest.mark.asyncio
-async def test_ds_tick_prev_close_fix_skips_when_eod_already_fired_late_catchup():
-    """Same gap, the main daily-snapshot loop's own tick call site."""
-    from backend.api import background as bg
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 16, 0, tzinfo=ist)
-    today = now.date()
-    done_ref = [None]
-
-    bg._snapshot_fired_today["MCX"] = today  # MCX EOD already fired
-    bg._snapshot_fired_today["NON-MCX"] = None
-    try:
-        with p1, p2, \
-             patch.object(bg.exchange_clock, "get_nse_open_time", return_value=dtime(8, 0)), \
-             patch("backend.api.background._build_settlement_map", new_callable=AsyncMock) as m_build, \
-             patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-            await bg._ds_tick_prev_close_fix(now, today, done_ref)
-
-        m_build.assert_not_awaited()
-        m_fix.assert_not_awaited()
-        assert done_ref[0] == today
-        assert store.values["task_markers.prev_close_fix_date"] == today.isoformat()
-    finally:
-        bg._snapshot_fired_today["NON-MCX"] = None
-        bg._snapshot_fired_today["MCX"] = None
-
-
-@pytest.mark.asyncio
-async def test_sg_recover_close_reset_eod_snapshot_ltp_survives_late_catchup():
-    """End-to-end narrative version of the same gap, phrased exactly as
-    the reported sequence: 08:00 missed -> EOD snapshot fires at 15:45
-    with a distinct, correct ltp -> process restarts at 16:00, triggering
-    catch-up -> assert the EOD snapshot's ltp is never touched by the
-    catch-up path (fix_daily_book_prev_close, the only function capable
-    of overwriting ltp here, is never invoked)."""
-    from backend.api import background as bg
-    from datetime import datetime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    today_date = datetime(2026, 10, 20, tzinfo=ist).date()
-
-    # EOD snapshot fired at 15:45 with a distinct, correct ltp (narrative
-    # only — this test proves the BEHAVIOUR, not the data: the real
-    # daily_book row isn't modelled here at all; the assertion below is
-    # that fix_daily_book_prev_close, the ONLY writer in this whole
-    # codebase capable of overwriting `ltp` on this path, is never
-    # invoked, which is sufficient on its own to guarantee no row's ltp
-    # changes as a result of this call).
-    bg._snapshot_fired_today["NON-MCX"] = today_date
-    bg._snapshot_fired_today["MCX"] = None
-    try:
-        restart_now = datetime(2026, 10, 20, 16, 0, tzinfo=ist)  # 08:00 missed, restart at 16:00
-        with p1, p2, \
-             patch("backend.api.background._build_settlement_map", new_callable=AsyncMock), \
-             patch("backend.api.background.fix_daily_book_prev_close", new_callable=AsyncMock) as m_fix:
-            await bg._sg_recover_close_reset(restart_now, restart_now.time())
-
-        m_fix.assert_not_awaited()
-    finally:
-        bg._snapshot_fired_today["NON-MCX"] = None
-        bg._snapshot_fired_today["MCX"] = None
+async def test_prev_close_marker_after_the_eod_snapshot_marks_and_rewrites_nothing():
+    """08:00 missed, today's rows already written (restart at 16:00): mark, never touch ltp."""
+    from datetime import date
+    day = date(2026, 10, 20)
+    store, m_build, m_fix = await _run_prev_close_marker(day, 16, has_row=True)
+    m_build.assert_not_awaited()
+    m_fix.assert_not_awaited()
+    assert store.values["task_markers.prev_close_fix_date"] == day.isoformat()

@@ -371,24 +371,8 @@ async def _build_settlement_map() -> "dict[tuple[str, str], float]":
 
 
 async def _pcf_marker_date() -> "date | None":
-    """DB-backed 'did today's prev-close-fix already run' marker.
-
-    Shared by `_sg_recover_close_reset` (startup SessionGuard) and
-    `_ds_tick_prev_close_fix` (the main `_task_daily_snapshot` loop's own
-    30s tick) so whichever runs first on a given IST calendar day blocks
-    the other from re-running later that same day — fixing a confirmed
-    live bug: `_sg_recover_close_reset` previously ran unconditionally on
-    every restart with `now_t >= 08:00` (no "already ran" check, no upper
-    bound), and `fix_daily_book_prev_close`'s settlement-map UPDATE
-    unconditionally sets `prev_close = ltp = close_price` for every
-    today-dated holdings/positions row — so ANY restart after 08:00
-    silently stomped `daily_book.ltp` back to the morning's settlement
-    reference price, erasing that day's price movement. The loop's own
-    local sentinel (`_prev_close_fix_done`, reset to `None` on every
-    restart) could ALSO independently double-fire this same fix via the
-    other call site — a single shared DB marker, consulted by both, is
-    required; fixing only one leaves the double-fire possible via the
-    other."""
+    """The 08:00 close-reset marker of the day, written by the market cycle's
+    `prev_close_marker` task and read by the P&L sync gate (`pnl_sync_guard`)."""
     from backend.shared.helpers.settings import get_string
     raw = get_string("task_markers.prev_close_fix_date", "")
     if not raw:
@@ -405,11 +389,8 @@ async def _pcf_mark_done(today: date) -> None:
         "task_markers.prev_close_fix_date", today.isoformat(),
         category="task_markers",
         description=(
-            "Last IST date fix_daily_book_prev_close's 08:00 new-session "
-            "transition ran. Restart-safety marker consulted by both "
-            "_sg_recover_close_reset and _ds_tick_prev_close_fix so a "
-            "restart after 08:00 never re-runs (and re-stomps "
-            "daily_book.ltp) for a day that already completed."
+            "Last IST date of the 08:00 session reset (market cycle task "
+            "prev_close_marker); the daily P&L sync waits for it."
         ),
     )
 
@@ -500,28 +481,6 @@ async def _pcf_eod_already_fired_today(today: date) -> bool:
         return False
 
 
-async def _sg_recover_close_reset(now: datetime, now_t: dtime) -> None:
-    """a. CloseReset: prev_close new-session transition at ≥ 08:00 IST."""
-    if now_t < _mt.SESSION_RESET:
-        return
-    today = now.date()
-    if not await _draft_sweep_is_trading_day(today):
-        return  # the close reset is the schedule's SSOT: market-open days only (2026-12-27)
-    if await _pcf_marker_date() == today:
-        logger.info("SessionGuard: CloseReset already ran today — skip (restart-safe)")
-        return
-    if await _pcf_eod_already_fired_today(today):
-        logger.warning(
-            "SessionGuard: CloseReset SKIPPED — today's EOD snapshot "
-            "already fired; the 08:00 morning transition was missed and "
-            "running it now would stomp the fresher EOD ltp back to the "
-            "morning settlement price. Marking done without running."
-        )
-        await _pcf_mark_done(today)
-        return
-    await _pcf_transition(today)
-
-
 async def _sg_recover_nonmcx_close(now_t: dtime, today: date) -> None:
     """b. NonMcxClose: non-MCX unsub at ≥ NON-MCX close_time + 1 min."""
     global _unsub_nonmcx_done_global
@@ -597,7 +556,6 @@ async def _session_guard() -> None:
     the broker REST API (Kite returns correct settled prices regardless of
     how many times called). Recovers these events in time order:
 
-      a. CloseReset     (≥ 08:00 IST) — prev_close new-session transition
       b. NonMcxClose    (≥ NON-MCX close_time) — gate flip + non-MCX unsub
       c. McxClose       (≥ MCX close_time) — gate flip + ticker stop
 
@@ -615,12 +573,6 @@ async def _session_guard() -> None:
     now = timestamp_indian()
     now_t = now.time()
     today = now.date()
-    # ── a. CloseReset ──────────────────────────────────────────────────────────
-    try:
-        await _sg_recover_close_reset(now, now_t)
-    except Exception as _exc:
-        logger.warning("SessionGuard: CloseReset failed — %s", _exc)
-
     # ── b. NonMcxClose ─────────────────────────────────────────────────────────
     try:
         await _sg_recover_nonmcx_close(now_t, today)
@@ -775,45 +727,6 @@ async def _preload_snapshot_sentinels() -> None:
             logger.info("[STARTUP] snapshot sentinels restored from daily_book: %s", _snapshot_fired_today)
     except Exception as exc:
         logger.warning("[STARTUP] sentinel restore failed (non-fatal): %s", exc)
-
-
-async def _ds_tick_prev_close_fix(now: datetime, today: date, done_ref: list) -> None:
-    """Fires once per day at session open: update prev_close to new-session baseline.
-
-    done_ref is a mutable [Optional[date]] box so the helper can update the
-    sentinel without needing to return a value.
-
-    Also consults the shared DB-backed `_pcf_marker_date()` marker (see its
-    docstring) — `_sg_recover_close_reset` (SessionGuard, startup-only) and
-    this tick (every 30s, all day) both gate on the SAME marker so whichever
-    runs first on a given IST day blocks the other for the rest of that day.
-    """
-    # Window is dynamic: [nse_open_time, inf); 08:00 default when uncached.
-    open_t = exchange_clock.get_nse_open_time()
-    if open_t is None or now.time() < open_t or done_ref[0] == today:
-        return
-    if not await _draft_sweep_is_trading_day(today):
-        return  # weekend: get_nse_open_time() falls back to 08:00 there; no reset, no marker
-    if await _pcf_marker_date() == today:
-        # Already run today via the other call site (SessionGuard at
-        # startup, or an earlier tick before a mid-day restart) — just
-        # seed the local sentinel so this tick stops re-checking the DB.
-        done_ref[0] = today
-        return
-    if await _pcf_eod_already_fired_today(today):
-        # 08:00 was missed entirely and this tick landed AFTER today's own
-        # EOD snapshot already fired — running the morning transition now
-        # would stomp the fresher EOD ltp back to the morning settlement
-        # price. See _pcf_eod_already_fired_today's docstring.
-        logger.warning(
-            "Background: prev_close new-session transition SKIPPED — "
-            "today's EOD snapshot already fired (08:00 run was missed)."
-        )
-        await _pcf_mark_done(today)
-        done_ref[0] = today
-        return
-    await _pcf_transition(today)
-    done_ref[0] = today
 
 
 async def _ds_tick_nonmcx_unsub(now: datetime, today: date) -> None:
@@ -1020,7 +933,7 @@ async def _ds_tick_expiry_devolve_backfill(now: datetime, today: date, done_ref:
         # just seed the local sentinel so this tick stops re-checking the DB.
         done_ref[0] = fire_date
         return
-    # Mark BEFORE running — mirrors `_ds_tick_draft_sweep`'s own rule: a
+    # Mark BEFORE running: a
     # mid-run exception must not retry on every subsequent 30s tick for
     # the rest of the day.
     done_ref[0] = fire_date
@@ -1516,75 +1429,18 @@ async def _sweep_stale_drafts() -> int:
     return swept
 
 
-async def _draft_sweep_is_trading_day(today: date) -> bool:
-    """Calendar-only trading-day check for the draft sweep (Item 2,
-    2026-10-22). Deliberately NOT `exchange_clock.get_nse_open_time()` —
-    that function's `load_today_open_time()` falls back to
-    `_TODAY_NSE_OPEN = time(8, 0)` (NOT None) whenever
-    `_effective_gate_rows("NON-MCX")` returns an empty list, which is
-    exactly what happens on a plain weekend with no explicit
-    `exchange_schedule` override row — so `get_nse_open_time()` only
-    returns None for an explicit holiday override row, never for a bare
-    Saturday/Sunday. Using it here would have fired the sweep every
-    Saturday/Sunday 08:00 and swept Friday's still-fresh drafts a full
-    two days early.
+async def _run_draft_sweep() -> None:
+    """Sweep stale draft AlgoOrder rows (Item 2, 2026-10-22); the body of the cycle's
+    `draft_sweep` task, which decides when (08:00 IST on NSE market days). Drafts created
+    after today's own 08:00 boundary are not swept.
 
-    Uses the authoritative `is_trading_day()` SSOT instead, called WITHOUT
-    `exchange=`/`now=` so it never probes the broker — pure calendar
-    (weekday + holiday set + `extra_trading_days` operator overrides).
+    Lightweight notification only: when N > 0, one tagged log record, which the seeded
+    `draft-sweep-alert` agent (`event_agents.py`, `generic_notice` renderer) sends on the
+    `telegram_info` channel via `alert_routing.py`'s per-slug override. `source_type` /
+    `source_name` are a literal process name (operator SSOT instruction, 2026-11-06).
+    A failure raises: the run record shows it and the cycle retries.
     """
-    from backend.shared.helpers.date_time_utils import is_trading_day
-    await exchange_clock.refresh()
-    if (hit := day_override(today, "NSE")) is not None:  # #142: date row, special session
-        return hit
-    try:
-        from backend.brokers.broker_apis import fetch_holidays
-        holidays = fetch_holidays("NSE")
-    except Exception:
-        holidays = set()
-    return is_trading_day(today, holidays)
-
-
-async def _ds_tick_draft_sweep(now: datetime, today: date, done_ref: list) -> None:
-    """Fires once per trading day at 08:00 IST: sweep stale draft
-    AlgoOrder rows (Item 2, 2026-10-22). See `_draft_sweep_is_trading_day`
-    for why the gate is calendar-based rather than `exchange_clock`-based.
-    Silently no-ops on a non-trading day; the next trading day's own
-    firing naturally sweeps anything created since (drafts created the
-    same day this tick fires are NOT swept — their `created_at` is after
-    today's own 08:00 boundary).
-
-    Lightweight notification only (per plan — "keep this lightweight, do
-    not build new UI"): logs + an info-tier Telegram line when N > 0, so
-    an operator with notifications on sees "N draft(s) cleared at market
-    open" rather than a silent disappearance.
-
-    2026-11 alert-agent audit fix — this used to call
-    `alert_utils._send_telegram_info()` directly, bypassing the
-    log-then-dispatch architecture every other alert in this codebase
-    uses (no tags, no `alert_event`, no seeded agent, no routing-table
-    entry). Now logs a single tagged record instead — a new seeded
-    `draft-sweep-alert` agent (`event_agents.py`, `generic_notice`
-    renderer, same shape as `GTT_ORPHAN_CANCELLED_AGENT`/
-    `VISITOR_REPORT_AGENT`) picks it up and sends it on the dedicated
-    `telegram_info` channel via `alert_routing.py`'s per-slug override —
-    the exact channel the old direct call used. `source_type`/
-    `source_name` follow the 2026-11-06 operator SSOT instruction: a
-    literal process name, not a fake-agent lookup — this scheduled
-    sweep has no known trigger.
-    """
-    if now.time() < _mt.SESSION_RESET or done_ref[0] == today:
-        return
-    if not await _draft_sweep_is_trading_day(today):
-        return
-    # Mark done BEFORE the sweep so a mid-sweep exception can't retry on
-    # every subsequent 30s tick for the rest of the day.
-    done_ref[0] = today
-    try:
-        n = await _sweep_stale_drafts()
-    except Exception as e:
-        logger.warning(f"[DRAFT-SWEEP] failed: {e}")
-        return
+    n = await _sweep_stale_drafts()
     if n > 0:
         body = f"{n} draft(s) cleared at market open (created before today's session)."
         logger.info(
@@ -1703,8 +1559,6 @@ async def _task_daily_snapshot() -> None:
     # recovery path needed).
     # Mutable [None] boxes allow helpers to update the sentinel in-place.
     global _unsub_nonmcx_done_global, _ticker_stop_done_global
-    _prev_close_fix_done: list = [None]   # mutable box: Optional[date]
-    _draft_sweep_done: list    = [None]   # mutable box: Optional[date] — Item 2, 2026-10-22
     _expiry_devolve_backfill_done: list = [None]   # mutable box: Optional[date] — 2026-11-28
 
     _POLL_INTERVAL_S = 30
@@ -1726,9 +1580,7 @@ async def _task_daily_snapshot() -> None:
         # idempotent for same-label same-day calls).
         await _snapshot_probe_nse_mcx()
 
-        await _ds_tick_prev_close_fix(now, today, _prev_close_fix_done)
         await _ds_tick_nonmcx_unsub(now, today)
         _ds_tick_mcx_stop(now, today)
         await _ds_tick_ticker_restart(now, today)
-        await _ds_tick_draft_sweep(now, today, _draft_sweep_done)
         await _ds_tick_expiry_devolve_backfill(now, today, _expiry_devolve_backfill_done)

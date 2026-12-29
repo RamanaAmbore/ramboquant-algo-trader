@@ -48,15 +48,12 @@ The [scripts/check_stale_snapshots.py](../../scripts/check_stale_snapshots.py) f
 
 **Market daily window** — 08:00–23:31 IST. Ticker stops at 23:31; closed window 23:31→08:00 IST —
 routes serve the `daily_book` snapshot only. Settlement snapshots (NON-MCX 15:45, MCX 23:45) write
-`ltp` and never touch `prev_close`. The 08:00 job `fix_daily_book_prev_close()`
-([`daily_snapshot.py:1166`](../../backend/api/algo/daily_snapshot.py#L1166), scheduled from
-`_ds_tick_prev_close_fix` at [`background.py:3463`](../../backend/api/background.py#L3463)) no longer sets
-`prev_close` in normal operation: its UPDATE ([`daily_snapshot.py:1239-1250`](../../backend/api/algo/daily_snapshot.py#L1239))
-matches zero rows, because snapshots written 00:00–07:59 belong to the prior session
-([`expiry_freeze.py:180`](../../backend/api/algo/expiry_freeze.py#L180)). Its live role is catch-up, gated by
-`_pcf_marker_date()` ([`background.py:3133`](../../backend/api/background.py#L3133)) and
-`_sg_recover_close_reset()` ([`background.py:3177`](../../backend/api/background.py#L3177)).
-Since 2026-12-24 (#25 GAP-02/GAP-59) the 08:00 transition (`_pcf_transition`) is a deliberate no-op: no broker settlement fetch, no `daily_book` UPDATE, only the marker is written; the prior session's `daily_book.ltp` stays the canonical prev_close. `fix_daily_book_prev_close()` is no longer called by the loop or SessionGuard.
+`ltp` and never touch `prev_close`. The 08:00 reset is the market cycle's `0800-all-open` stage
+(`algo/market_cycle_open.py`, NSE market days): `prev_close_marker`, then `draft_sweep`.
+`_pcf_transition` is a deliberate no-op (#25 GAP-02/GAP-59): no broker fetch, no `daily_book`
+UPDATE, only the marker `task_markers.prev_close_fix_date`, which the daily P&L sync waits for.
+The prior session's `daily_book.ltp` stays the canonical prev_close.
+`fix_daily_book_prev_close()` has no production caller.
 Invariant: a late 08:00 catch-up must never overwrite that day's EOD `ltp`; `_pcf_eod_already_fired_today(today)` enforces this, with a DB-existence fallback on `kind IN ('holdings','positions')`.
 Full incident history: CLAUDE_HISTORY.md.
 
