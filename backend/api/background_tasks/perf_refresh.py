@@ -1042,6 +1042,8 @@ async def _perf_run_agent_engine(
             "alert_state": alert_state,
             "segments":    segments,
         }
+        from backend.api.algo.instruments_warm import warm_instruments_on_miss
+        await warm_instruments_on_miss(position_rows)  # #122: expiry gates need real dates
         await run_cycle(agent_context, broadcast_fn=_broadcast_event)
     except Exception as ae:
         logger.error(f"Background: agent engine failed: {ae}")

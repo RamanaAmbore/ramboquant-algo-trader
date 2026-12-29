@@ -2457,6 +2457,8 @@ async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
     )
 
     shim = _al_expiry_context_shim(context)
+    from backend.api.algo.instruments_warm import warm_instruments_on_miss
+    await warm_instruments_on_miss((context or {}).get("position_rows"))  # #122: before the gate
     exchanges_in_window = _expiry_preclose_exchanges(shim, None, CLOSE_LEAD_MINUTES)
     requested_exchange = (params or {}).get("exchange")
     if requested_exchange:
