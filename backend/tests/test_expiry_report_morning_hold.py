@@ -209,11 +209,13 @@ async def test_a_failed_send_is_kept_and_retried(world):
     await _check(_ist(29, 0, 0), [_row()])
     world.marker = date(2026, 12, 29)
     await hold.deliver_due(_ist(29, 5, 36))
-    with patch.object(hold, "send_expiry_action_alert", return_value=False):
-        await hold.deliver_due(_ist(29, 5, 37))
-    assert '"delivered": false' in world.store[MCX_KEY]
+    from backend.shared.helpers.alert_utils import _DISPATCH_LOGGER as lg   # the fake
+    ok, lg.critical.side_effect = lg.critical.side_effect, RuntimeError("log pipeline down")
+    await hold.deliver_due(_ist(29, 5, 37))
+    assert '"delivered": false' in world.store[MCX_KEY] and world.records == []
+    lg.critical.side_effect = ok
     await hold.deliver_due(_ist(29, 5, 38))
-    assert len(world.records) == 1
+    assert len(world.records) == 1 and '"delivered": true' in world.store[MCX_KEY]
 
 
 @pytest.mark.asyncio

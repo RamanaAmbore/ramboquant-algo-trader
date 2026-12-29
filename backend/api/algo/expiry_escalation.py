@@ -63,5 +63,6 @@ def send_expiry_action_alert(title: str, body: str, *, episode: str,
         )
         return True
     except Exception as e:  # an alert failure must not break the close cycle
+        _SENT.pop(episode, None)     # not sent: the next pass may try again
         logger.error(f"[EXPIRY-ACTION] alert failed for episode {episode}: {e}")
         return False
