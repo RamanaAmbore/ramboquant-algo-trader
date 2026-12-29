@@ -167,7 +167,7 @@ Full history: CLAUDE_HISTORY.md.
 
 **Order submission gated on market depth; chase classifies recoverable vs non-recoverable failures (2026-10)** — Submit stays
 disabled until the active strike's own depth has loaded: `OrderTicket.svelte` resets `_lastQuote` on each strike change and derives `_depthPending`, which SymbolPanel's shared Submit mirrors. In chase, `_ch_is_recoverable_error()` ([chase.py](../../backend/api/algo/chase.py)) aborts only on `BrokerInputError` / `BrokerCapabilityError` / `BrokerAuthError`; other failures retry (cap `_MAX_CHASE_ERRORS = 3`), and rate-limit errors back off `_CH_RATE_LIMIT_BACKOFF_SECONDS = 30`. A broker REJECTED poll is re-checked by `_ch_rejection_is_recoverable()`; a price-shaped reason returns `"rejected_continue"`, handled like `"cancelled_continue"`.
-Invariant: margin, RMS, risk and permission rejections are never recoverable, even when the message also mentions price; `_CH_NON_RECOVERABLE_REJECTION_HINTS` is checked first.
+Invariant: margin, insufficient-funds, RMS, risk and permission rejections are never recoverable, even when the message also mentions price; `_CH_NON_RECOVERABLE_REJECTION_HINTS` is checked first.
 Full history: CLAUDE_HISTORY.md.
 
 
@@ -307,7 +307,7 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Chase correctness*: restart and abort paths never guess broker fate. The circuit breaker counts only real rejections.
 - *Multi-leg basket submit must not close the SymbolPanel modal*: a `SymbolPanel` host's `onSubmit` must never assume "called once" — basket submits call it N times, and closing on the first call truncates the UI mid-placement even when every leg succeeds.
 - *Qty +/- stepper on a staged basket pill removes the leg at z*: a route that reduces a staged leg to zero removes it. No staged leg sits at qty 0 with its minus disabled.
-- *Order submission gated on market depth; chase classifies rec*: margin, RMS, risk and permission rejections are never recoverable, even when the message also mentions price; `_CH_NON_RECOVERABLE_REJECTION_HINTS` is checked first.
+- *Order submission gated on market depth; chase classifies rec*: margin, insufficient-funds, RMS, risk and permission rejections are never recoverable, even when the message also mentions price; `_CH_NON_RECOVERABLE_REJECTION_HINTS` is checked first.
 - *Fan-out actions (`cancel_all_orders`, `chase_close_positions*: omitting role/user entirely is a complete no-op — every already-saved agent using `scope='total'`/`'account'` behaves identically to before this change.
 - *Verified-intent propagation*: a claimed `intent="close"` must be verified ONCE and propagated, never re-read raw downstream.
 - *Dhan/Groww margin-shortfall gate was structurally inert; clo*: an absent margin field is `None`, never `0`. A margin gate that reads `0` for missing data is not a gate. Dhan/Groww stay log-only until the operator flips the setting after confirming real …

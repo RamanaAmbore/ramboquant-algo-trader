@@ -133,7 +133,8 @@ _CH_RECOVERABLE_REJECTION_HINTS = ("price", "circuit", "tick", "range", "stale",
 # must never match a recoverable hint even if its message also happens
 # to mention "price" or "range" (e.g. "margin shortfall for this price
 # range"). Checked first so it always wins over the recoverable list.
-_CH_NON_RECOVERABLE_REJECTION_HINTS = ("margin", "rms", "risk", "permission", "blocked")
+# "insufficient fund": some brokers say only "Insufficient funds" (#168).
+_CH_NON_RECOVERABLE_REJECTION_HINTS = ("margin", "rms", "risk", "permission", "blocked", "insufficient fund")
 
 
 def _ch_is_recoverable_error(exc: Exception) -> bool:
@@ -144,7 +145,7 @@ def _ch_is_recoverable_error(exc: Exception) -> bool:
     1. Message-hint override — operator instruction (2026-10): "margin
        errors are not recoverable". If `str(exc)` matches any of
        `_CH_NON_RECOVERABLE_REJECTION_HINTS` (margin/rms/risk/permission/
-       blocked), the exception is non-recoverable regardless of its type —
+       blocked/insufficient fund), the exception is non-recoverable regardless of its type —
        even a plain untyped `Exception("margin shortfall")` must be
        refused, mirroring `_ch_rejection_is_recoverable`'s handling of the
        same wording on a broker status-poll rejection.

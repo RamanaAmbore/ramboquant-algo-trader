@@ -9,7 +9,9 @@ import pytest
 
 import backend.api.algo.chase as chase
 from backend.api.routes import orders_helpers as oh
-from backend.brokers.errors import BrokerError, BrokerNetworkError
+from backend.api.routes import orders_row_notify as orn
+from backend.brokers.errors import (BrokerError, BrokerNetworkError,
+                                    BrokerOrderError, BrokerRateLimitError)
 
 _MARGIN = "Insufficient funds. Required margin is 100.00"
 
@@ -216,3 +218,31 @@ def test_no_id_lookup_only_for_an_idless_rejected_row(kw):
          patch("backend.api.routes.ws.broadcast"):
         orn.notify_row_closed(_row(**kw))
     spawn.assert_not_called()
+
+
+# ── bare "Insufficient funds" wording is a refusal too ───────────────
+_BARE = "Insufficient funds"
+
+
+@pytest.mark.parametrize("exc", [Exception(_BARE), BrokerError(_BARE), BrokerOrderError(_BARE)])
+def test_bare_insufficient_funds_is_a_definitive_refusal(exc):
+    assert orn._is_definitive_refusal(exc) is True
+    assert chase._ch_rejection_is_recoverable(f"{_BARE} at this price") is False
+
+
+@pytest.mark.parametrize("exc", [
+    TimeoutError(_BARE), BrokerNetworkError(_BARE), BrokerRateLimitError(_BARE),
+    ConnectionError("connection reset"), RuntimeError("unexpected response"),
+])
+def test_timeouts_network_and_unclassified_errors_are_not_refusals(exc):
+    assert orn._is_definitive_refusal(exc) is False
+
+
+@pytest.mark.asyncio
+async def test_bare_insufficient_funds_marks_the_open_row_rejected():
+    row = _row()
+    with patch("backend.api.database.async_session", return_value=_session(row)), \
+         patch.object(orn, "notify_row_closed") as notify:
+        await orn.reject_refused_row(7, BrokerOrderError(f"ZZ0000.place_order failed: {_BARE}"))
+    assert row.status == "REJECTED"
+    notify.assert_called_once_with(row)
