@@ -5,9 +5,10 @@
   // `/api/simulator/status`. Payoff diagram, Greeks, risk metrics, POP,
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
+  import { todayCurveOffset, liveDteDays } from '$lib/data/dteSlider.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
-  import { MCX_UNDERLYINGS as _MCX_UNDERLYINGS, downloadBlob } from '$lib/data/derivativesPageHelpers.js';
+  import { downloadBlob } from '$lib/data/derivativesPageHelpers.js';
   import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
@@ -5658,29 +5659,13 @@
     spanSigmas:         strategy?.span_sigmas,
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
+    expiry:             strategy?.expiry, underlying: strategy?.underlying,
     ivProxy:            strategy?.iv_proxy, decision:           _offsetDecision,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
-    // Suspended while the what-if DTE slider is non-default. `chartPnlOffset`
-    // reconciles the chart's THEORETICAL today curve to the broker's REAL
-    // reported P&L at the real current spot/time — `chartTheoreticalAtSpot`
-    // (its own input) reads `_mergedPayoff`, which is sourced from
-    // `strategy.payoff` and therefore carries the WHAT-IF `today_value`
-    // curve whenever `_asOfDays != null`. Applying that offset unchanged
-    // would distort BOTH the drawn "today" curve/dart (via `adjustedPayoff`
-    // inside OptionsPayoff.svelte) and the "Model P&L" stat row by
-    // (candidatesActualPnl − the what-if curve's own value at the real
-    // poll spot) — a number with no meaning for a hypothetical future
-    // date, and one that would appear the instant the slider moves on
-    // any account with a closed leg or theoretical-vs-LTP drift (the
-    // exact, common case `realizedPnl != 0` already exists to cover).
-    // Zeroing it here leaves the what-if curve exactly as the backend
-    // returned it (confirmed mathematically offset-invariant for "Mark
-    // P&L" regardless of this value — see OptionsPayoff.svelte's own
-    // `(curveAtSpot.today_value - realizedPnl)` readout) and hides the
-    // "Model P&L" row (its `{#if realizedPnl !== 0}` guard) rather than
-    // showing a distorted reconciliation figure.
-    realizedPnl:        _asOfDays == null ? chartPnlOffset : 0,
+    // What-if (slider off the real DTE): calibration is dropped, realised P&L
+    // stays on both curves — see todayCurveOffset().
+    realizedPnl:        todayCurveOffset(_asOfDays, chartPnlOffset, _expiryPnlOffset),
     expiryPnlOffset:    _expiryPnlOffset,
     legSymbols:         (strategy?.legs ?? []).map(/** @param {{symbol:string}} l */ l => l.symbol),
     spotAnchor:         strategy?.spot_anchor_contract
@@ -6195,7 +6180,7 @@
         intermediateCurves={payoffDisplay?.intermediateCurves ?? []}
         spanSigmas={payoffDisplay?.spanSigmas}
         spanPct={payoffDisplay?.spanPct}
-        dte={payoffDisplay?.dte}
+        dte={liveDteDays(payoffDisplay?.expiry, payoffDisplay?.underlying, _staleCheckNow, payoffDisplay?.dte)}
         ivProxy={payoffDisplay?.ivProxy}
         legCount={payoffDisplay ? payoffDisplay.legCount : (legs.length + _equityLegs.length)}
         multiExpiry={payoffDisplay?.multiExpiry ?? false}

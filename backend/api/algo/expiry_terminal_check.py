@@ -108,7 +108,8 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
                                      close_resolver=None, scan=None) -> list[str]:
     """One pass. Returns the episode keys alerted this pass. No DB read
     and no scan outside a phase window, so it is cheap on the 30 s loop.
-    `scan(exchange)` gives the legs that still need closing (None = rows only)."""
+    `scan(exchange, day)` gives the legs expiring on the close's `day` that still
+    need closing (None = rows only)."""
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
@@ -132,7 +133,7 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
             rows = await fetch_rows(now_utc)
         legs = open_legs(rows, exchange)
         from backend.api.algo.expiry_terminal_legs import scan_or_note, unstaged_scan_legs
-        scanned, note = await scan_or_note(scan, exchange)  # D4: union with a fresh scan
+        scanned, note = await scan_or_note(scan, exchange, day)  # D4 union; #157: the close's day
         legs = legs + unstaged_scan_legs(scanned, legs)
         if not legs:
             continue

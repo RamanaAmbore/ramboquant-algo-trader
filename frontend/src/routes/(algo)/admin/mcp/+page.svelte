@@ -24,7 +24,7 @@
   import {
     fetchResearchThreads, fetchResearchThread,
     deleteResearchThread, fetchResearchDrafts,
-    mintConfirmToken, fetchResearchAudit, postResearchChat,
+    mintConfirmToken, fetchResearchAudit,
     draftTokenFromPrompt,
   } from '$lib/api';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -37,6 +37,7 @@
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
+  import McpChat from '$lib/McpChat.svelte';
 
   /** @type {any[]} */
   let threads     = $state([]);
@@ -215,36 +216,6 @@
     } catch (_) { /* SSR / window unavailable */ }
   });
   onDestroy(() => teardown?.());
-
-  // ── Chat panel — one-shot request box (POST /api/research/chat) ─────────
-  // No history in v1: the last reply stays visible until the next one
-  // arrives. Errors keep the previous reply on screen.
-  let chatText    = $state('');
-  let chatReply   = $state('');
-  let chatError   = $state('');
-  let chatInfo    = $state(false);   // 503 = Claude not configured → neutral style
-  let chatPending = $state(false);
-
-  async function sendChat() {
-    const msg = chatText.trim();
-    if (!msg || chatPending) return;
-    chatPending = true;
-    chatError = '';
-    chatInfo = false;
-    try {
-      const res = await postResearchChat(msg);
-      chatReply = res?.reply ?? '';
-    } catch (/** @type {any} */ e) {
-      if (e?.name === 'AbortError') {
-        chatError = 'Timed out waiting for Claude.';
-      } else {
-        chatError = e?.detail || e?.message || 'Request failed.';
-      }
-      chatInfo = e?.status === 503;
-    } finally {
-      chatPending = false;
-    }
-  }
 
   // ── Author tab — draft a new DSL token from a prompt (Wave 3) ───────
   // Hard safety boundary: this is a READ-ONLY draft request. The response
@@ -559,32 +530,7 @@
 {:else}
 
 {#if _canChat}
-<section class="lab-card lab-chat" aria-label="MCP chat">
-  <textarea class="lab-chat-input"
-            bind:value={chatText}
-            maxlength="4000"
-            rows="3"
-            placeholder="Ask about positions, orders, or research. Read-only: order actions need a confirm token minted below."
-            disabled={chatPending}></textarea>
-  <div class="lab-chat-actions">
-    <button class="copy-btn lab-chat-send" type="button"
-            onclick={sendChat}
-            disabled={chatPending || chatText.trim() === ''}>Send</button>
-    {#if chatPending}
-      <span class="lab-chat-thinking">Thinking…</span>
-    {/if}
-  </div>
-  {#if chatError}
-    <div class="lab-chat-msg" class:lab-chat-info={chatInfo} class:lab-chat-error={!chatInfo} role="alert">{chatError}</div>
-  {/if}
-  {#if chatReply}
-    <!-- claude -p replies come back as markdown prose (bold, bullets,
-         headers) — renderMarkdownLite escapes the raw text FIRST, then
-         layers markdown syntax on top, so {@html} here can never render
-         a literal tag from the reply as a real element. -->
-    <div class="lab-chat-reply">{@html renderMarkdownLite(chatReply)}</div>
-  {/if}
-</section>
+  <McpChat />
 {/if}
 
 <div class="lab-tabs-wrap">
@@ -1073,8 +1019,8 @@
      EmptyState component (slice AE). */
 
   /* ── Chat panel ───────────────────────────────────────────────── */
-  .lab-chat { margin-top: 0.6rem; display: flex; flex-direction: column; gap: 0.5rem; }
-  .lab-chat-input {
+  /* :global — shared with $lib/McpChat.svelte, which this page mounts. */
+  :global(.lab-chat-input) {
     background: rgba(0, 0, 0, 0.3);
     border: 1px solid var(--slate-25);
     border-radius: 0.25rem;
@@ -1088,34 +1034,34 @@
     min-height: 3.5rem;
     box-sizing: border-box;
   }
-  .lab-chat-input:focus { outline: none; border-color: rgba(251, 191, 36, 0.6); }
-  .lab-chat-input:disabled { opacity: 0.6; }
-  .lab-chat-actions { display: flex; align-items: center; gap: 0.7rem; }
-  .lab-chat-send { margin-top: 0; }
-  .lab-chat-send:disabled { opacity: 0.45; cursor: not-allowed; }
-  .lab-chat-thinking {
+  :global(.lab-chat-input:focus) { outline: none; border-color: rgba(251, 191, 36, 0.6); }
+  :global(.lab-chat-input:disabled) { opacity: 0.6; }
+  :global(.lab-chat-actions) { display: flex; align-items: center; gap: 0.7rem; }
+  :global(.lab-chat-send) { margin-top: 0; }
+  :global(.lab-chat-send:disabled) { opacity: 0.45; cursor: not-allowed; }
+  :global(.lab-chat-thinking) {
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
     font-weight: 700;
     color: var(--algo-amber);
   }
-  .lab-chat-msg {
+  :global(.lab-chat-msg) {
     padding: 0.4rem 0.6rem;
     border-radius: 0.35rem;
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
   }
-  .lab-chat-error {
+  :global(.lab-chat-error) {
     background: var(--algo-red-bg);
     border: 1px solid rgba(248, 113, 113, 0.32);
     color: var(--c-short);
   }
-  .lab-chat-info {
+  :global(.lab-chat-info) {
     background: var(--algo-sky-bg);
     border: 1px solid var(--algo-sky-border-soft);
     color: var(--algo-sky-text);
   }
-  .lab-chat-reply {
+  :global(.lab-chat-reply) {
     margin: 0;
     padding: 0.5rem 0.7rem;
     background: rgba(0, 0, 0, 0.35);
@@ -1131,39 +1077,39 @@
   }
   /* Rendered markdown prose (renderMarkdownLite) — shared between the
      chat reply above and the saved-thesis body (.thr-thesis-body). */
-  .lab-chat-reply :global(p),
+  :global(.lab-chat-reply p),
   .thr-thesis-body :global(p) {
     margin: 0 0 0.5rem;
   }
-  .lab-chat-reply :global(p:last-child),
+  :global(.lab-chat-reply p:last-child),
   .thr-thesis-body :global(p:last-child) {
     margin-bottom: 0;
   }
-  .lab-chat-reply :global(.md-heading),
+  :global(.lab-chat-reply .md-heading),
   .thr-thesis-body :global(.md-heading) {
     margin: 0.7rem 0 0.35rem;
     font-weight: 700;
     color: var(--algo-cyan-text);
   }
-  .lab-chat-reply :global(.md-heading:first-child),
+  :global(.lab-chat-reply .md-heading:first-child),
   .thr-thesis-body :global(.md-heading:first-child) {
     margin-top: 0;
   }
-  .lab-chat-reply :global(ul),
-  .lab-chat-reply :global(ol),
+  :global(.lab-chat-reply ul),
+  :global(.lab-chat-reply ol),
   .thr-thesis-body :global(ul),
   .thr-thesis-body :global(ol) {
     margin: 0 0 0.5rem;
     padding-left: 1.3rem;
   }
-  .lab-chat-reply :global(code),
+  :global(.lab-chat-reply code),
   .thr-thesis-body :global(code) {
     font-family: var(--font-numeric);
     background: var(--white-08);
     padding: 0.05rem 0.3rem;
     border-radius: 0.2rem;
   }
-  .lab-chat-reply :global(.md-code-block),
+  :global(.lab-chat-reply .md-code-block),
   .thr-thesis-body :global(.md-code-block) {
     margin: 0 0 0.5rem;
     padding: 0.5rem;
@@ -1171,7 +1117,7 @@
     border-radius: 0.3rem;
     overflow-x: auto;
   }
-  .lab-chat-reply :global(.md-code-block code),
+  :global(.lab-chat-reply .md-code-block code),
   .thr-thesis-body :global(.md-code-block code) {
     background: transparent;
     padding: 0;
@@ -1645,7 +1591,7 @@
     margin-top: 0.6rem;
     position: relative;
   }
-  .lab-card {
+  :global(.lab-card) {
     background: rgba(15, 25, 45, 0.4);
     border: 1px solid var(--slate-18);
     border-radius: 0.5rem;
@@ -1684,7 +1630,7 @@
     overflow-x: auto;
     white-space: pre-wrap;
   }
-  .copy-btn {
+  :global(.copy-btn) {
     margin-top: 0.4rem;
     padding: 0.25rem 0.7rem;
     background: var(--algo-amber-12);
@@ -1696,7 +1642,7 @@
     font-weight: 700;
     cursor: pointer;
   }
-  .copy-btn:hover { background: var(--algo-amber-bg-strong); }
+  :global(.copy-btn:hover) { background: var(--algo-amber-bg-strong); }
 
   /* JWT shortcut — show the session token + a "Copy export line"
      button so the operator skips the curl + jq dance. */

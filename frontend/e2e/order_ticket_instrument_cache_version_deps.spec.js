@@ -81,7 +81,6 @@ const BLOCKS_READING_INSTRUMENTS_CACHE = [
   '_resolvedExchange',
   'exchangeOptions',
   '_tickSize',
-  '_dte',
   '_strike',
   '_optType',
   // 2026-12-14 store-derivation audit fix — _chainChip reads

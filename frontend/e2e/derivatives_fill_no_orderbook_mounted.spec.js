@@ -133,7 +133,7 @@ async function _mockCommonEndpoints(page, state) {
   // untouched. The layout re-arms its interval once this response lands.
   // Fixture settings: only the cadence row matters here, so the response is a
   // fixed one-row list instead of a fetch of the live settings book.
-  await page.route('**/api/admin/settings**', (route) => {
+  await page.route('**/api/settings/polling**', (route) => {
     if (route.request().method() !== 'GET') return route.fallback();
     state.settingsServed = true;
     return route.fulfill({

@@ -128,15 +128,11 @@ test.describe('LogPanel Alerts tab on /automation', () => {
     // Strip view_audit from the /whoami response so the SAME admin
     // account renders as if it lacked the capability — avoids needing
     // a separate partner/risk-role fixture account.
-    await page.route('**/api/auth/whoami', async (route) => {
-      const resp = await route.fetch();
-      let json;
-      try { json = await resp.json(); } catch { json = null; }
-      if (json && Array.isArray(json.caps)) {
-        json.caps = json.caps.filter((c) => c !== 'view_audit');
-      }
-      await route.fulfill({ response: resp, json: json ?? undefined });
-    });
+    const { capsForRole } = await import('../src/lib/rbac.js');
+    await page.route('**/api/auth/whoami', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify({ role: 'admin', caps: capsForRole('admin').filter((c) => c !== 'view_audit') }),
+    }));
 
     await loginAsAdmin(page);
 

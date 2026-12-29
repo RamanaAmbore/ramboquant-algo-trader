@@ -23,6 +23,7 @@ import json
 from litestar import WebSocket, websocket as ws_handler
 from litestar.exceptions import WebSocketDisconnect
 
+from backend.api.middleware.viewer_payload import redact_text
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -34,24 +35,16 @@ _connection_queues: set[asyncio.Queue] = set()
 
 # Queues of sockets that proved a valid JWT (first frame `auth <jwt>`).
 # Producers broadcast REAL account ids; a queue NOT in this set belongs to an
-# anonymous/demo visitor and gets `account` masked at send time (operator rule
+# anonymous/demo visitor and gets the frame redacted at send time (operator rule
 # 2026-12-24, issue #33: mask only when the caller is not signed in).
 _signed_in_queues: set[asyncio.Queue] = set()
 
 
 def mask_ws_message(message: str) -> str:
-    """Mask the `account` field of a broadcast JSON frame (a comma-joined list
-    is masked part by part). Non-JSON frames and frames without `account`
-    pass through byte-identical."""
-    try:
-        data = json.loads(message)
-    except (TypeError, ValueError):
-        return message
-    if not isinstance(data, dict) or not isinstance(data.get("account"), str):
-        return message
-    from backend.shared.helpers.utils import mask_account
-    data["account"] = ",".join(mask_account(a) for a in data["account"].split(",") if a)
-    return json.dumps(data)
+    """A broadcast frame as a limited viewer may see it: account and client
+    ids masked anywhere in it, raw broker payloads dropped. A frame with
+    nothing to hide passes through byte-identical."""
+    return redact_text(message)
 
 
 def _frame_for(queue: asyncio.Queue, message: str) -> str:

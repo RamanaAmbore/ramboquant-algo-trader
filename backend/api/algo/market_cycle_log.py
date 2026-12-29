@@ -48,7 +48,8 @@ def log_transition(row: Any, from_state: str, detail: "str | None" = None) -> No
                 extra=_extra(row, from_state=from_state))
 
 
-def alert(row: Any, *, detail: str, blocks: list, max_attempts: int) -> None:
+def alert(row: Any, *, detail: str, blocks: list, max_attempts: int,
+          event: str = "market_cycle_task_failed", what: "str | None" = None) -> None:
     if blocks:
         detail = f"{detail}; blocks={','.join(blocks)}"
     msg = fmt_task(row, detail)
@@ -56,8 +57,8 @@ def alert(row: Any, *, detail: str, blocks: list, max_attempts: int) -> None:
         "[MARKET-CYCLE] %s", msg,
         extra={
             "tags": ["alert", "market_cycle"],
-            "alert_event": "market_cycle_task_failed",
-            "title": f"Market cycle: {row.task} {row.status}",
+            "alert_event": event,
+            "title": f"Market cycle: {row.task} {what or row.status}",
             "body": msg,
             "source_type": "process",
             "source_name": "Market cycle",

@@ -761,6 +761,8 @@ export const deleteExchangeSchedule  = (/** @type {number} */ id) =>
 // ── Settings (admin) ────────────────────────────────────────────────────
 export const fetchSettings     = (country = '') =>
   _get(`/admin/settings/${countryQuery(country)}`, { auth: true });
+/** polling.* rows only, readable by every books-visible role (#91). */
+export const fetchPollingSettings = () => _get('/settings/polling/', { auth: true });
 export const fetchSettingCountries = () => _get('/admin/settings/countries', { auth: true });
 export const fetchSetting      = (key) => _get(`/admin/settings/${encodeURIComponent(key)}`, { auth: true });
 export const updateSetting     = (key, value, country = '') =>

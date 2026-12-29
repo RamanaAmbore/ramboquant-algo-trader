@@ -23,7 +23,8 @@
       (showSearch false — no grid to search). Operator request: give
       the CLI panel the same card chrome every other operator-action
       card has.
-    NOT adopted on pages without actionable grids — /admin/mcp, etc.
+    /admin/mcp (McpChat.svelte) — entry + reply cards: Fullscreen on
+      both, Download on the reply.
 
   Operator: "have search, expand/contract, full screen card as a
   reusable code".

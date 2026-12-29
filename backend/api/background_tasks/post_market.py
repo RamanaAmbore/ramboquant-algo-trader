@@ -847,6 +847,7 @@ async def _run_monthly_statement_once(state: dict) -> None:
     from backend.api.database import async_session as _async_session
     from backend.api.models import MonthlyStatement, User
     from backend.shared.helpers.utils import is_enabled
+    from backend.shared.helpers.tasks import spawn_retained
 
     now   = timestamp_indian()
     today = now.date()
@@ -900,7 +901,11 @@ async def _run_monthly_statement_once(state: dict) -> None:
         )
         sent_ok = 0
         for user in pending:
-            await _send_one_monthly_statement(user, period_year, period_month)
+            # shielded: a cut (time limit) never splits a send from the row that
+            # records it, so the retry cannot email this LP again
+            await asyncio.shield(spawn_retained(
+                _send_one_monthly_statement(user, period_year, period_month),
+                name="monthly-statement-send"))
             sent_ok += 1
             await asyncio.sleep(1)
         logger.info(f"Background[cron]: monthly statement done ({sent_ok}/{len(pending)} sent)")

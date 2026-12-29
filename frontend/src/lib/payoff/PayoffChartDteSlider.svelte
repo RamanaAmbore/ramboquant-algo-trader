@@ -12,6 +12,7 @@
   let { refreshing, _dteIsWhatIf, _dteSliderValue, _dteMax, _resetDte, _onDteSliderInput } = $props();
 
   import { onDestroy, untrack } from 'svelte';
+  import { fixedFmt } from '$lib/format';
   import { dteSpinReduce, DTE_SPIN_IDLE, DTE_SPIN_GRACE_MS } from './dteSpinState.js';
 
   // Spinner shows only for a refresh THIS control triggered (slider input or
@@ -65,14 +66,14 @@
         </span>
       {/if}
       {#if _dteIsWhatIf}
-        <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {_dteSliderValue} DTE</span>
+        <span class="payoff-dte-mode payoff-dte-mode-whatif">WHAT-IF · {fixedFmt(_dteSliderValue, 1)} DTE</span>
       {:else}
-        <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {_dteSliderValue} DTE</span>
+        <span class="payoff-dte-mode payoff-dte-mode-live">LIVE · {fixedFmt(_dteSliderValue, 1)} DTE</span>
       {/if}
       </span>
     </div>
     <input type="range" class="payoff-dte-slider"
-           min="0" max={_dteMax} step="1"
+           min="0" max={_dteMax} step="0.1"
            value={_dteSliderValue}
            oninput={(e) => { _arm(); _onDteSliderInput(e); }}
            aria-label="What-if days to expiry — simulate time decay" />

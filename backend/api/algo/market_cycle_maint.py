@@ -5,7 +5,10 @@ so the run record shows it and the cycle retries.
 The tasks are independent (no `needs` / `after`): one failing or waiting task never holds
 another. `_after(n)` keeps the old order and clock times (n minutes after 02:00); a restart
 that missed them runs them at once. Every purge deletes by a date condition, so a day that
-was missed altogether is covered by the next pass."""
+was missed altogether is covered by the next pass.
+
+Every task has a time limit (#143): a hung one would hold one of the run slots for good.
+A cut is alerted as running too long and retried like a failure."""
 from __future__ import annotations
 
 from backend.api.algo.market_cycle_stages import CYCLE, maint
@@ -18,6 +21,8 @@ from backend.shared.helpers.settings_registry import (
     USES_SIM_CLEANUP)
 
 _MORNING = next_day(CYCLE.at(lambda: _mt.SESSION_RESET))
+LIMIT_S = 900                  # purges and other short DB work
+LONG_LIMIT_S = 3600            # sends / broker calls / subprocesses with their own timeouts
 
 
 def _after(minutes: int):
@@ -25,6 +30,7 @@ def _after(minutes: int):
 
 
 def _task(key: str, minutes: int, uses: tuple, **overrides):
+    overrides.setdefault("limit_s", LIMIT_S)
     return maint.task(key, days=EVERY_DAY, catchup=ALWAYS, uses=uses, at=_after(minutes),
                       **overrides)
 
@@ -40,7 +46,8 @@ async def _engine_active(ctx: Ctx) -> bool:
     return not is_engine_idle()
 
 
-@_task("monthly_statement", 0, USES_MONTHLY_STATEMENT, gate=_engine_active)
+@_task("monthly_statement", 0, USES_MONTHLY_STATEMENT, gate=_engine_active,
+       limit_s=LONG_LIMIT_S)
 async def monthly_statement(ctx: Ctx) -> None:
     """The prior calendar month of the wall clock; one row per LP makes a re-run safe."""
     state: dict = {}
@@ -54,7 +61,7 @@ async def app_messages_prune(ctx: Ctx) -> None:
     await _bt("post_market")._prune_app_messages_once()
 
 
-@_task("hedge_proxy_regression", 30, USES_HEDGE_REGRESSION)
+@_task("hedge_proxy_regression", 30, USES_HEDGE_REGRESSION, limit_s=LONG_LIMIT_S)
 async def hedge_proxy_regression(ctx: Ctx) -> None:
     await _bt("data_refresh")._hedge_proxy_regression_once()
 
@@ -117,7 +124,7 @@ async def market_cycle_prune(ctx: Ctx) -> None:
 
 # Runs radon and optionally Playwright: caught up only until the next morning's reset,
 # never during market hours.
-@_task("perf_snapshot", 120, USES_PERF_SNAPSHOT, until=_MORNING)
+@_task("perf_snapshot", 120, USES_PERF_SNAPSHOT, until=_MORNING, limit_s=LONG_LIMIT_S)
 async def perf_snapshot(ctx: Ctx) -> None:
     await _bt("perf_snapshot")._perf_snapshot_once()
 

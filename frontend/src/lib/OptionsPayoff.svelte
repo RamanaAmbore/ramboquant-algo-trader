@@ -758,7 +758,7 @@
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import { curveBreakevens } from '$lib/payoff/payoffDecisionStats.js';
   import {
-    defaultDteSliderValue, dteSliderMax, hasDteSliderRange,
+    ceilDte, dteSliderMax, hasDteSliderRange,
     resolveAsOfDaysForChange, resolveSliderDisplayValue,
   } from '$lib/data/dteSlider.js';
 
@@ -771,82 +771,59 @@
   // so the SAME `pathToday`/`curveAtSpot`/dart rendering above is
   // reused unchanged — no new curve-drawing code.
   //
-  // Hidden entirely unless the caller wires `onAsOfDaysChange` AND the
-  // strategy has at least one whole day of real DTE left — otherwise
-  // the slider would offer a single, inert [0,0] position (an expiry-
-  // day-afternoon strategy, or no strategy loaded yet).
-  const _dteMax = $derived(dteSliderMax(dte));
-  const _showDteSlider = $derived(!!onAsOfDaysChange && hasDteSliderRange(dte));
+  // `dte` is the LIVE fractional DTE (the caller ticks it). Hidden unless the
+  // caller wires `onAsOfDaysChange` and time remains (or a what-if is held).
+  const _dteLive = $derived(ceilDte(dte) ?? 0);
+  const _dteMax = $derived(dteSliderMax(dte, asOfDays));
+  const _showDteSlider = $derived(!!onAsOfDaysChange && (hasDteSliderRange(dte) || asOfDays != null));
 
-  /** @type {number} */
-  let _dteSliderValue = $state(0);
-  // Plain (non-reactive) flag — mutated synchronously by the input
-  // handler, read inside the resync effect's own untrack() block below.
-  // Same "plain closure var read via untrack" technique _pinnedX/
-  // _yHyst/_lastZoomSig already use elsewhere in this file: while the
-  // operator is mid-drag, a routine `dte` tick (periodic refetch) must
-  // not yank the slider back to the live default out from under their
-  // thumb.
-  let _dteDragging = false;
+  // Value under the operator's thumb until the debounced commit; null = none.
+  let _dtePending = $state(/** @type {number|null} */ (null));
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _dteDebounceTimer = null;
-
-  // Resync the displayed value from the caller's committed `asOfDays`
-  // (controlled prop — `null` after a reset, or the caller's own
-  // periodic `dte` update while `asOfDays` stays null) whenever either
-  // changes. `untrack()` on the write side only — `asOfDays`/`dte` are
-  // read OUTSIDE untrack so this effect still reruns when either moves.
-  $effect(() => {
-    const extAsOfDays = asOfDays;
-    const d = dte;
-    untrack(() => {
-      if (_dteDragging) return;
-      _dteSliderValue = resolveSliderDisplayValue(extAsOfDays, d);
-    });
-  });
+  const _dteSliderValue = $derived(_dtePending ?? resolveSliderDisplayValue(asOfDays, dte));
 
   function _onDteSliderInput(/** @type {Event} */ e) {
     const target = /** @type {HTMLInputElement} */ (e.currentTarget);
-    const val = Number(target.value);
+    let val = Number(target.value);
     if (!Number.isFinite(val)) return;
-    _dteSliderValue = val;
-    _dteDragging = true;
+    val = Math.min(Math.round(val * 10) / 10, _dteLive);  // never more time than is left
+    target.value = String(val);
+    _dtePending = val;
     if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
     _dteDebounceTimer = setTimeout(() => {
-      _dteDragging = false;
       _dteDebounceTimer = null;
+      _dtePending = null;
       onAsOfDaysChange?.(resolveAsOfDaysForChange(val, dte));
     }, 200);
   }
 
-  // Reset the slider straight back to the real (live) DTE — same `null`
-  // "real DTE" convention resolveAsOfDaysForChange()'s own equality
-  // check produces when the slider is dragged back to its default
-  // position, just reached directly instead of via the track. Cancels
-  // any in-flight debounce so a pending drag-release commit can never
-  // overwrite this reset a moment later, and updates the displayed
-  // value immediately (same instant-feedback pattern the input handler
-  // above already uses) rather than waiting on the resync effect.
+  // Back to live. Cancels a pending drag commit so it cannot overwrite this.
   function _resetDte() {
-    if (_dteDebounceTimer) {
-      clearTimeout(_dteDebounceTimer);
-      _dteDebounceTimer = null;
-    }
-    _dteDragging = false;
-    _dteSliderValue = defaultDteSliderValue(dte) ?? 0;
+    if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
+    _dteDebounceTimer = null;
+    _dtePending = null;
     onAsOfDaysChange?.(null);
   }
+
+  // Crossing the contract close: the slider goes away, so drop any what-if and
+  // refetch the at-expiry curve (polling is paused once markets are closed).
+  let _dteHadTime = false;
+  $effect(() => {
+    const has = hasDteSliderRange(dte);
+    const known = dte != null;
+    untrack(() => {
+      if (_dteHadTime && known && !has) _resetDte();
+      _dteHadTime = has;
+    });
+  });
 
   onDestroy(() => {
     if (_dteDebounceTimer) clearTimeout(_dteDebounceTimer);
   });
 
-  // True whenever the slider sits away from the real-DTE default —
-  // drives the WHAT-IF/LIVE mode pill, same visual role as
-  // ReplayScrubber's own LIVE/SCRUB pill. Updates immediately on input
-  // (before the debounced emit fires) so the operator gets instant
-  // visual feedback that they're viewing a hypothetical curve.
-  const _dteIsWhatIf = $derived(_dteSliderValue !== (defaultDteSliderValue(dte) ?? 0));
+  // WHAT-IF from the first input until Reset, even if live drifts onto the pick.
+  const _dteIsWhatIf = $derived(_dtePending != null ? _dtePending < _dteLive : asOfDays != null);
 
   const _pulse = createChartRefreshPulse();
   // B1 fix — fire the full-chart cyan pulse ONLY when the leg
@@ -1190,12 +1167,14 @@
   const _dayPillShown = $derived(dayPnl != null && spot > sMin && spot < sMax);
   const _spotOutOfView = $derived(!(spot >= sMin && spot <= sMax));
   // Pre-adjustment lifetime ("Market P&L") — identical to the pill's expMarketV.
-  const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - realizedPnl : null);
+  // What-if has no adjustment to back out: Market = Model = the drawn curve.
+  const _labelAdj = $derived(asOfDays != null ? 0 : realizedPnl);
+  const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - _labelAdj : null);
   const _DAY_MARKET_TEXT = "Today's mark-to-market change on enabled basket positions (baseline-diff Day P&amp;L, live-tick-adjusted). Compare to the PositionStrip's P∆ chip — they match exactly when the basket covers every open position.";
   const _DAY_MODEL_TEXT = "Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Market Pulse Positions \"Model P&amp;L\" column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this never does).";
   const _EXP_MODEL_TEXT = "Market P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot.";
   const _EXP_EXP_TEXT = "Strategy P&amp;L at expiry for the current spot — the same backend-computed curve value the expiry marker (dart) is plotted at, plus any locked-in realised P&amp;L from closed/expired legs (ADJ).";
-  const _expMarketText = $derived(realizedPnl !== 0
+  const _expMarketText = $derived(_labelAdj !== 0
     ? "Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L shows the adjusted figure that matches the dashboard exactly and the chart's own curve."
     : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L pill for that.");
   // Pill hit targets: HTML buttons over the click-through foreground SVG.
@@ -1398,7 +1377,7 @@
     <PayoffChartStats bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
       {legCount} {spot} {spotState} {spotPct} {prevClose} {spotAnchor}
       {dayPnl} {modelDayPnl} {_spotOutOfView} {_spotInDataRange} {curveAtSpot}
-      {realizedPnl} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
+      realizedPnl={_labelAdj} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
 
     <!--
       SVG stack wrapper — both SVGs sit absolute inside a
@@ -1834,7 +1813,7 @@
       {/if}
 
       <PayoffChartPills {spot} {sMin} {sMax} {spotX} {height} {PAD_T} {PAD_B}
-        {curveAtSpot} {realizedPnl} {dayPnl} {modelDayPnl} {bePins} {xOf}
+        {curveAtSpot} realizedPnl={_labelAdj} {dayPnl} {modelDayPnl} {bePins} {xOf}
         {fmtExpPnlPillLabel} {fmtDayPnlPillLabel} />
     </svg>
     <!-- Pill click targets (2026-12-20). The foreground SVG is

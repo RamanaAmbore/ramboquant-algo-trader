@@ -395,7 +395,7 @@ class TestPerformOutlookRefreshOnce:
         from backend.api import background as bg
 
         with patch.object(bg, "_todays_market_report_content", new=AsyncMock(return_value=None)), \
-             patch.object(bg, "_run", new=AsyncMock()) as mock_run:
+             patch.object(bg, "_run_content", new=AsyncMock()) as mock_run:
             ok = await bg._perform_outlook_refresh_once()
 
         assert ok is False
@@ -410,7 +410,7 @@ class TestPerformOutlookRefreshOnce:
 
         with patch.object(bg, "_todays_market_report_content", new=AsyncMock(return_value="report text")), \
              patch("backend.api.routes.news._build_news_response_from_db", new=_boom), \
-             patch.object(bg, "_run", new=AsyncMock(return_value="generated outlook")) as mock_run, \
+             patch.object(bg, "_run_content", new=AsyncMock(return_value="generated outlook")) as mock_run, \
              patch.object(bg, "_save_outlook_to_db", new=AsyncMock()), \
              patch("backend.api.cache.put"):
             ok = await bg._perform_outlook_refresh_once()
@@ -428,7 +428,7 @@ class TestPerformOutlookRefreshOnce:
         with patch.object(bg, "_todays_market_report_content", new=AsyncMock(return_value="report text")), \
              patch("backend.api.routes.news._build_news_response_from_db",
                    new=AsyncMock(return_value=NewsResponse(items=[], refreshed_at="now"))), \
-             patch.object(bg, "_run", new=AsyncMock(return_value=None)), \
+             patch.object(bg, "_run_content", new=AsyncMock(return_value=None)), \
              patch.object(bg, "_save_outlook_to_db", new=AsyncMock()) as mock_save:
             ok = await bg._perform_outlook_refresh_once()
 
@@ -448,7 +448,7 @@ class TestPerformOutlookRefreshOnce:
         with patch.object(bg, "_todays_market_report_content", new=AsyncMock(return_value="report text")), \
              patch("backend.api.routes.news._build_news_response_from_db",
                    new=AsyncMock(return_value=news_resp)), \
-             patch.object(bg, "_run", new=AsyncMock(return_value="generated outlook text")) as mock_run, \
+             patch.object(bg, "_run_content", new=AsyncMock(return_value="generated outlook text")) as mock_run, \
              patch.object(bg, "_save_outlook_to_db", new=AsyncMock()) as mock_save, \
              patch("backend.api.cache.put") as mock_put:
             ok = await bg._perform_outlook_refresh_once()
@@ -477,7 +477,7 @@ class TestPerformOutlookRefreshOnce:
         with patch.object(bg, "_todays_market_report_content", new=AsyncMock(return_value="report text")), \
              patch("backend.api.routes.news._build_news_response_from_db",
                    new=AsyncMock(return_value=NewsResponse(items=[], refreshed_at="now"))), \
-             patch.object(bg, "_run", new=AsyncMock(return_value="generated outlook")), \
+             patch.object(bg, "_run_content", new=AsyncMock(return_value="generated outlook")), \
              patch.object(bg, "_save_outlook_to_db", new=AsyncMock(side_effect=RuntimeError("boom"))), \
              patch("backend.api.cache.put"):
             ok = await bg._perform_outlook_refresh_once()

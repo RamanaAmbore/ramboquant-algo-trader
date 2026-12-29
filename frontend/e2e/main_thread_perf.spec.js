@@ -207,12 +207,12 @@ async function seedAuth(page, jwt) {
 async function pinEnvironment(page) {
   await mockMarketStatus(page, { nse_open: true, mcx_open: true });
   await blockLiveTicks(page);
-  // The layout fetches /api/admin/settings after load and applies
+  // The layout fetches /api/settings/polling after load and applies
   // polling.idle_timeout_min to the hibernation threshold. An unmocked live
   // response landing after a test sets its own threshold would overwrite it
   // (back to the 5-min default), so the settings feed is pinned to the
   // in-code defaults (an empty list is the documented fallback).
-  await page.route('**/api/admin/settings**', (route) => route.fulfill({
+  await page.route(/\/api\/(admin\/settings|settings\/polling)/, (route) => route.fulfill({
     status: 200, contentType: 'application/json', body: JSON.stringify([]),
   }));
   await page.route('**/api/auth/whoami', (route) => route.fulfill({

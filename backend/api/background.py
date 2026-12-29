@@ -76,7 +76,7 @@ from backend.api.background_tasks import retention as _bt_retention
 from backend.api.background_tasks import lifecycle as _bt_lifecycle
 from backend.api.background_tasks import perf_snapshot as _bt_perf_snapshot
 
-from backend.api.background_tasks._common import logger, _executor, _run, _cancel_and_wait  # noqa: F401
+from backend.api.background_tasks._common import logger, _executor, _run, _run_content, _cancel_and_wait  # noqa: F401
 from backend.api.background_tasks.market_status import (  # noqa: F401
     _get_segments, _yaml_segment_for_gate, _default_seg_state, _fetch_special_sessions_safe,
     _market_status_resolve_lock, _msc_marker_date, _msc_mark_done,

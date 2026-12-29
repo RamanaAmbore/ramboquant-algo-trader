@@ -4,7 +4,7 @@ import asyncio
 from datetime import date
 from backend.shared.helpers.date_time_utils import timestamp_indian, timestamp_display
 from backend.shared.helpers.utils import get_cycle_date
-from backend.api.background_tasks._common import _run, logger
+from backend.api.background_tasks._common import _run_content, logger
 from backend.api.background_tasks.claude_market import claude_gate_active
 
 
@@ -357,9 +357,9 @@ async def _perform_market_refresh_once() -> bool:
         backup_ctx = await _market_backup_context()
         if backup_ctx:
             import functools
-            result = await _run(functools.partial(fetch_fresh, backup_context=backup_ctx))
+            result = await _run_content(functools.partial(fetch_fresh, backup_context=backup_ctx))
         else:
-            result = await _run(fetch_fresh)
+            result = await _run_content(fetch_fresh)
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] market fetch raised: {e}")
         return False
@@ -532,7 +532,7 @@ async def _perform_outlook_refresh_once() -> bool:
         headlines = []
 
     try:
-        content = await _run(genai_api.get_market_outlook, market_content, headlines, await _market_backup_context())
+        content = await _run_content(genai_api.get_market_outlook, market_content, headlines, await _market_backup_context())
     except Exception as e:
         logger.error(f"[DAILY-CONTENT] outlook fetch raised: {e}")
         return False
