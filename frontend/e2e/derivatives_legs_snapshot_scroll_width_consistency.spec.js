@@ -302,7 +302,7 @@ test.describe('Derivatives Legs/Snapshot grids — horizontal scroll width is co
     expect(at360.cand, '.cand-grid must still overflow a narrow viewport (unchanged scroll-trigger floor)').toBeGreaterThan(scroll360.cand);
   });
 
-  test('source: .cand-grid/.cand-grid-no-state numeric tracks use minmax(max-content, 1fr), never a bare px floor (2026-12-02 audit fix)', () => {
+  test('source: .cand-grid numeric tracks use minmax(max-content, 1fr), never a bare px floor (2026-12-02 audit fix)', () => {
     // CORRECTION, same day as the test above — `.cand-grid`'s own
     // 2026-12-01 width-fill fix used `minmax(floor-px, 1fr)` instead of
     // `.byund-grid`'s `minmax(max-content, 1fr)`. With a bare px floor,
@@ -315,10 +315,8 @@ test.describe('Derivatives Legs/Snapshot grids — horizontal scroll width is co
     // width, so no column can ever be squeezed below what it needs.
     const src = readFileSync(PAGE_SOURCE_PATH, 'utf-8');
 
-    for (const ruleName of ['.cand-grid', '.cand-grid.cand-grid-no-state']) {
-      const startNeedle = ruleName === '.cand-grid'
-        ? '.cand-grid {\n    display: grid;'
-        : '.cand-grid.cand-grid-no-state {\n    grid-template-columns:';
+    for (const ruleName of ['.cand-grid']) {
+      const startNeedle = '.cand-grid {\n    display: grid;';
       const start = src.indexOf(startNeedle);
       expect(start, `${ruleName} rule not found`).toBeGreaterThan(-1);
       const end = src.indexOf('\n  }', start);

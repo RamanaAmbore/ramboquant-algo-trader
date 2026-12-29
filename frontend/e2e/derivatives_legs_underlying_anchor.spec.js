@@ -167,9 +167,7 @@ test.describe('Derivatives Legs grid — underlying-anchor row (sync with Positi
     await loginAsAdmin(page);
     await _mockEndpoints(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-    // Switch to 'Paired' — the St-column track (and this test's positional
-    // span index below) only holds on 'Paired'/'Exp Close'; the new default
-    // 'legs' view drops that track entirely (2026-11 amendment above).
+    // 'Paired' has the two extra plan columns; the index below comes from its header.
     await _switchToPaired(page);
 
     const totalRow = page.locator('.cand-row.cand-row-total');
@@ -196,27 +194,15 @@ test.describe('Derivatives Legs grid — underlying-anchor row (sync with Positi
     await expect(cb).toBeEnabled();
   });
 
-  test('the anchor row\'s St column shows "X" (2026-10-18, operator: "make st as x, with similar coding like o")', async ({ page }) => {
+  test('the anchor row has no St cell on any view (issue 179)', async ({ page }) => {
     await loginAsAdmin(page);
     await _mockEndpoints(page);
     await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-    // 'Paired' keeps the St-column track/badge this test asserts; the new
-    // default 'legs' view removes it entirely (2026-11 amendment above).
-    await _switchToPaired(page);
 
     const anchor = page.locator('.cand-body-rows > .cand-row-underlying-anchor');
     await expect(anchor).toBeVisible({ timeout: 15_000 });
-    const stCell = anchor.locator('.cand-state-cell');
-    await expect(stCell).toHaveCount(1);
-    await expect(stCell).toHaveText('X');
-  });
-
-  test('the anchor row\'s St column is REMOVED from layout (not merely blank) on the new default \'legs\' view (2026-11 operator correction)', async ({ page }) => {
-    await loginAsAdmin(page);
-    await _mockEndpoints(page);
-    await page.goto(DERIV_URL, { waitUntil: 'domcontentloaded' });
-
-    const anchor = page.locator('.cand-body-rows > .cand-row-underlying-anchor');
+    await expect(anchor.locator('.cand-state-cell')).toHaveCount(0);
+    await _switchToPaired(page);
     await expect(anchor).toBeVisible({ timeout: 15_000 });
     await expect(anchor.locator('.cand-state-cell')).toHaveCount(0);
   });

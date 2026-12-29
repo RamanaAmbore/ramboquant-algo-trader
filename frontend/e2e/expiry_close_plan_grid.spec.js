@@ -6,7 +6,7 @@
  *
  * Quality dimensions: SSOT (rows come from the plan only), Perf (one plan
  * request on load), Stale (no browser-classifier text), Reuse (same mock idiom
- * as derivatives_leg_coherence), UX (tints, reasons, order chip, mobile fit).
+ * as derivatives_leg_coherence), UX (pair tint, covered / to close, mobile fit).
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
@@ -100,42 +100,39 @@ test.describe('Expiry-close grid renders the backend plan', () => {
     await _openExpClose(page);
 
     const rows = page.locator('.cand-grid .cand-row:not(.cand-row-total)');
-    // 4 commodity rows (split leg = netted piece + close piece) + 4 equity rows (two accounts share NFO_SYM).
-    await expect(page.locator('.cand-row[data-expiry-reason]')).toHaveCount(8, { timeout: 10_000 });
+    // 3 commodity legs + 4 equity legs (two accounts share NFO_SYM), one row each.
+    await expect(rows).toHaveCount(7, { timeout: 10_000 });
+    const bySym = (sym) => rows.and(page.locator(`[data-symbol="${sym}"]`));
+    const nums = async (loc) => [await loc.locator('.cand-covered').textContent(),
+      await loc.locator('.cand-to-close').textContent()];
 
-    // MCX: both netted legs share one pair tint, the residual piece is a close row.
-    const mcxNetted = page.locator('.cand-row.expiry-band-netted[data-pair-tint]');
-    await expect(mcxNetted).toHaveCount(2);
-    await expect(mcxNetted.nth(0)).toHaveAttribute('data-pair-tint', '0');
-    await expect(mcxNetted.nth(1)).toHaveAttribute('data-pair-tint', '0');
-    await expect(mcxNetted.and(page.locator('[data-symbol="CRUDEOIL26DEC5800CE"]'))).toHaveCount(1);
-    await expect(mcxNetted.nth(0)).toHaveAttribute('data-expiry-reason', /Netted \(split -300/);
-    const resid = page.locator('.cand-row.expiry-band-close').and(page.locator('[data-symbol=CRUDEOIL26DEC5800CE]'));
-    await expect(resid).toHaveCount(1);
-    await expect(resid).toHaveAttribute('data-expiry-reason', /residual qty -100/);
+    // MCX: the netted pair shares one tint; the partly netted leg is ONE row.
+    const tinted = page.locator('.cand-row[data-pair-tint="0"]');
+    await expect(tinted).toHaveCount(2);
+    expect(await nums(bySym('CRUDEOIL26DEC5800CE'))).toEqual(['2', '1']);
+    expect(await nums(bySym('CRUDEOIL26DEC5900CE'))).toEqual(['2', '0']);
+    expect(await nums(bySym('CRUDEOIL26DEC6500PE'))).toEqual(['0', '0']);
 
-    // NFO: no netted rows at all; ITM and ITM+buffer both need a close; NTM does not.
-    const both = page.locator('.cand-row.expiry-band-close').and(page.locator(`[data-symbol="${NFO_SYM}"]`));
-    await expect(both).toHaveCount(2);
+    // NFO: nothing is netted; ITM and ITM+buffer need a close; NTM does not.
     // Two accounts, same symbol: each plan leg joins ITS OWN position row by leg_key
     // (masked Z1/Z2 vs real ZG ids can never join on account); a joined row shows the REAL account.
-    const nfoItm = both.filter({ hasText: ACCOUNT });
-    const nfoItm2 = both.filter({ hasText: ACCOUNT2 });
-    await expect(nfoItm).toHaveCount(1);
-    await expect(nfoItm2).toHaveCount(1);
-    await expect(nfoItm.locator('.expiry-ord-open')).toHaveText('open');
-    await expect(nfoItm2.locator('.expiry-ord-operator_cancelled')).toHaveText('op-cancelled');
+    const nfoItm = bySym(NFO_SYM).filter({ hasText: ACCOUNT });
+    const nfoItm2 = bySym(NFO_SYM).filter({ hasText: ACCOUNT2 });
+    expect(await nums(nfoItm)).toEqual(['0', '1']);
+    expect(await nums(nfoItm2)).toEqual(['0', '2']);
+    expect(await nums(bySym('NIFTY26DEC25500PE'))).toEqual(['0', '1']);
+    expect(await nums(bySym('NIFTY26DEC24000PE'))).toEqual(['0', '0']);
     // A non-ok exchange renders a notice, not a silent empty grid.
     await expect(page.locator('.cand-plan-notice[data-plan-status="unavailable"]')).toContainText('BFO');
-    const buf = page.locator('.cand-row.expiry-band-close').and(page.locator('[data-symbol=NIFTY26DEC25500PE]'));
-    await expect(buf).toHaveAttribute('data-moneyness', 'ITM+buffer');
-    await expect(buf).toHaveAttribute('data-expiry-reason', /ITM\+buffer/);
-    const ntm = page.locator('.cand-row.expiry-band-otm').and(page.locator('[data-symbol=NIFTY26DEC24000PE]'));
-    await expect(ntm).toHaveAttribute('data-moneyness', 'NTM');
-    await expect(page.locator('.cand-row.expiry-band-netted[data-symbol^="NIFTY"]')).toHaveCount(0);
+
+    // No band headers, id chips, order status or reason text in the grid.
+    await expect(page.locator('.expiry-band-header, .expiry-id-chip, .expiry-ord, [data-expiry-reason]')).toHaveCount(0);
+    for (const text of await rows.allTextContents()) {
+      expect(text).not.toMatch(/netted|op-cancelled|held|settlement risk/i);
+    }
 
     // An unjoined plan leg (no position row) still renders; the joined one keeps its live LTP.
-    await expect(page.locator('.cand-row').and(page.locator('[data-symbol=CRUDEOIL26DEC6500PE]'))).toHaveCount(1);
+    await expect(bySym('CRUDEOIL26DEC6500PE')).toHaveCount(1);
     await expect(nfoItm).toContainText('215.00');
 
     // Stale: no browser-classifier wording, no horizontal page overflow, one plan fetch on load.
@@ -143,6 +140,5 @@ test.describe('Expiry-close grid renders the backend plan', () => {
     const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
     expect(overflow).toBeLessThanOrEqual(2);
     expect(counters.plan).toBeGreaterThanOrEqual(1);
-    expect(await rows.count()).toBeGreaterThan(0);
   });
 });

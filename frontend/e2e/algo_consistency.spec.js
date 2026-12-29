@@ -1419,7 +1419,7 @@ test.describe('algo consistency — whisper cell hairline (source)', () => {
       'utf-8'
     );
     expect(src, 'must reuse the shared --sep-color token, not a new literal')
-      .toMatch(/\.cand-row\s*>\s*span:not\(\.cand-pin-cb\):not\(\.cand-state-cell\):not\(\.cand-sym-acct\):not\(\.cand-chg-sep\):not\(\.cand-acct-cell\):not\(:last-child\)\s*\{\s*border-right:\s*1px solid var\(--sep-color\);/);
+      .toMatch(/\.cand-row\s*>\s*span:not\(\.cand-pin-cb\):not\(\.cand-sym-acct\):not\(\.cand-chg-sep\):not\(\.cand-acct-cell\):not\(:last-child\)\s*\{\s*border-right:\s*1px solid var\(--sep-color\);/);
     // Regression fence — .leg-ltp must NOT be excluded (that was the bug:
     // it left the LTP→Chg% boundary with no divider at all).
     expect(src).not.toMatch(/:not\(\.leg-ltp\)/);
@@ -2191,13 +2191,11 @@ test.describe('algo consistency — Monitor-group font-size audit (source)', () 
     expect(src).not.toContain('match Pulse Positions ~0.625rem');
   });
 
-  test('CandidateLegRow.svelte .cand-state-cell / .cand-row use var(--fs-*), not the old 9px/0.72rem literals', () => {
+  test('CandidateLegRow.svelte .cand-row uses var(--fs-*), not the old 9px/0.72rem literals', () => {
     const src = fs.readFileSync(path.join(process.cwd(), 'src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte'), 'utf-8');
-    const stateM = src.match(/\.cand-state-cell\s*\{([^}]*)\}/);
     const rowM = src.match(/\.cand-row\s*\{([^}]*)\}/);
-    expect(stateM, '.cand-state-cell rule not found').not.toBeNull();
     expect(rowM, '.cand-row rule not found').not.toBeNull();
-    expect(stateM[1]).toMatch(/font-size:\s*var\(--fs-xs\)/);
+    expect(src).not.toMatch(/font-size:\s*(9px|0\.72rem)/);
     expect(rowM[1]).toMatch(/font-size:\s*var\(--fs-lg\)/);
   });
 

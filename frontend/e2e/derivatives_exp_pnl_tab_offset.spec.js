@@ -151,7 +151,7 @@ test.describe('Payoff Exp P&L is the same on every Legs view (#167)', () => {
     }
 
     await view(page, /^Exp Close/);
-    await expect(page.locator('.cand-row[data-expiry-reason]')).toHaveCount(1, { timeout: 10_000 });
+    await expect(page.locator('.cand-row[data-symbol]')).toHaveCount(1, { timeout: 10_000 });
     await expect.poll(() => chartExpPnl(page)).toBe(onLegs);
     expect(money(await snapshotExp(page).textContent())).toBeCloseTo(EXPECTED, -3);
     expect(money(await navExp(page).textContent())).toBeCloseTo(EXPECTED, -3);

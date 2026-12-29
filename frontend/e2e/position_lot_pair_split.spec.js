@@ -144,7 +144,7 @@ async function mockPositions(/** @type {import('@playwright/test').Page} */ page
 // `paired`-state badge in the grid, which also includes the two
 // counterparty rows' own single-row P1/P2 badges) keeps the check as
 // precise as the old `.badge-lotsplit`-count assertion was.
-const SPLIT_SYM = 'NIFTY26JUN24000CE';
+const SPLIT_SYM = 'NIFTY26JUN24000CE'; // one derivatives row per position (issue 179)
 const P1_ROW_ID = `${SPLIT_SYM}::${ACCT}::P1__pos`;
 const P2_ROW_ID = `${SPLIT_SYM}::${ACCT}::P2__pos`;
 
@@ -197,62 +197,33 @@ test.describe('Lot-pairing split — MarketPulse Positions grid', () => {
 });
 
 test.describe('Lot-pairing split — Derivatives Legs grid', () => {
-  test('(d) Legs grid has no redundant chip; St-column badges show correct paired state for the split leg', async ({ page }) => {
+  test('(d) Paired shows the split position as one row with no St badge or chip', async ({ page }) => {
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
-    // St-column badges only render on 'Paired' (2026-11 correction — see
-    // `_switchDerivToPaired` above); the new default 'legs' view removes
-    // the St cell from layout entirely.
     await _switchDerivToPaired(page);
-    // Redundant chip removed (2026-10).
-    await expect(page.locator('.cand-lotsplit-tag')).toHaveCount(0);
-    // 4 `paired` St badges: the split leg's two pieces (P1, P2) plus the
-    // two single-row counterparty legs (24500CE -> P1, 24600CE -> P2).
-    const paired = page.locator('.cand-state-badge-btn[data-pos-state="paired"]');
-    await expect(paired).toHaveCount(4, { timeout: TIMEOUT });
-    const texts = (await paired.allTextContents()).map((t) => t.trim()).sort();
-    expect(texts).toEqual(['P1', 'P1', 'P2', 'P2']);
+    const split = page.locator(`.cand-row[data-symbol="${SPLIT_SYM}"]`);
+    await expect(split).toHaveCount(1, { timeout: TIMEOUT });
+    await expect(page.locator('.cand-lotsplit-tag, .cand-state-badge-btn, .cand-state-hdr')).toHaveCount(0);
   });
 
-  test('(e) toggling one split piece\'s checkbox does not toggle its sibling piece (enKey collision regression)', async ({ page }) => {
-    // Regression guard for the `enKey(c)` composite key in +page.svelte —
-    // before the fix it was `${account}|${symbol}` only, so the two
-    // lot-split display rows of 24000CE (P1, P2) shared ONE enabledSymbols
-    // entry: unchecking P1's checkbox silently unchecked P2's too (reported
-    // as "when you select one row in legs, it selects... an additional
-    // row"). `data-lot-piece` on `.cand-row` (CandidateLegRow.svelte)
-    // disambiguates the two rows for this test — only split pieces carry
-    // it, so it unambiguously targets P1 vs P2 of the SAME symbol.
+  test('(e) the merged row\'s checkbox toggles its own position only', async ({ page }) => {
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
-    // Lot-pair pieces (P1/P2) only exist on the 'Paired' view; the default
-    // 'Legs' view (2026-11) groups by account with no CE/PE pairing.
     await _switchDerivToPaired(page);
-    const p1Row = page.locator('.cand-row[data-lot-piece="P1"]');
-    const p2Row = page.locator('.cand-row[data-lot-piece="P2"]');
-    await expect(p1Row).toHaveCount(1, { timeout: TIMEOUT });
-    await expect(p2Row).toHaveCount(1, { timeout: TIMEOUT });
-    const p1Check = p1Row.locator('input[type="checkbox"]');
-    const p2Check = p2Row.locator('input[type="checkbox"]');
-    await expect(p1Check).toBeChecked();
-    await expect(p2Check).toBeChecked();
-
-    await p1Check.uncheck();
-    await expect(p1Check).not.toBeChecked();
-    await expect(p2Check).toBeChecked();
-
-    await p2Check.uncheck();
-    await expect(p1Check).not.toBeChecked();
-    await expect(p2Check).not.toBeChecked();
+    const split = page.locator(`.cand-row[data-symbol="${SPLIT_SYM}"] input[type="checkbox"]`);
+    const other = page.locator('.cand-row[data-symbol="NIFTY26JUN24500CE"] input[type="checkbox"]');
+    await expect(split).toBeChecked({ timeout: TIMEOUT });
+    await split.uncheck();
+    await expect(split).not.toBeChecked();
+    await expect(other).toBeChecked();
+    await split.check();
+    await expect(split).toBeChecked();
   });
 
-  test('(f) St column header is horizontally centered, matching the centered body badge', async ({ page }) => {
+  test('(f) Paired carries Covered and To close columns', async ({ page }) => {
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
-    // The St header only renders on 'Paired'/'Exp Close' (2026-11
-    // correction — see `_switchDerivToPaired` above).
     await _switchDerivToPaired(page);
-    const hdr = page.locator('.cand-headrow .cand-state-hdr');
-    await expect(hdr).toHaveCount(1, { timeout: TIMEOUT });
-    const textAlign = await hdr.evaluate((el) => getComputedStyle(el).textAlign);
-    expect(textAlign).toBe('center');
+    for (const label of [/^Covered$/, /^To close$/]) {
+      await expect(page.locator('.cand-headrow > span', { hasText: label })).toHaveCount(1, { timeout: TIMEOUT });
+    }
   });
 
   test('(h) payoff checkbox is centered within its own grid column, not flush to the card edge', async ({ page }) => {

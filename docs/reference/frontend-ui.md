@@ -168,7 +168,12 @@ Full history: CLAUDE_HISTORY.md.
 **Frontend request-generation guard against out-of-order fetches (2026-09-28, commit aae9fd03)** — `createDataStore` in `frontend/src/lib/data/dataStore.svelte.js` now carries a generation/request-ID on every fetch and discards responses from older generations. A slower older fetch could previously clobber a faster newer one's result, leaving stale data displayed as current. Invariant: response consumer always rejects any payload with gen_id < current_gen_id before applying to store state.
 
 
-**Position state badge system (2026-10-16)** — `positionStateBadge(row)` ([positionStateBadge.js](../../frontend/src/lib/data/positionStateBadge.js)) is the St-column SSOT on MarketPulse Positions and the derivatives Legs grid; priority is auto-paired > orphan. The Legs data pipeline (`expiryPnl.js:buildPositionRowFromBroker()`) must pass `has_gtt`, `pair_group_key` and `is_orphan` through, since a field whitelist once blanked the glyph. `pairGroupSort.js` keys on `${account}|${pair_group_key}`. The two auto-pairing algorithms (`_auto_pair_positions` vs `_classify_mcx_group`) are separate decisions.
+**Paired and Exp Close views (issue 179)** — Both show open positions only, one row per position, with no band headers, id chips, order status, reason text, tags or St column. Pairing and numbers come from the server close plan (`planToBandRows` / `planToPairedRows`, [expiryClosePlan.js](../../frontend/src/lib/data/expiryClosePlan.js)), per account; a netting pair stays contiguous (future last) and shares one left tint.
+- `Covered` / `To close` are lots. A leg the plan does not cover, has unknown moneyness, or is re-planning (it or a pair partner changed) shows "—", never 0.
+- An Exp Close row click closes the to-close quantity; a Paired row click closes the whole position.
+- Paired excludes drafts, closed rows and equity holdings. Test: `frontend/e2e/derivatives_exp_pairs.spec.js`.
+
+**Position state badge system (2026-10-16)** — `positionStateBadge(row)` ([positionStateBadge.js](../../frontend/src/lib/data/positionStateBadge.js)) is the St-column SSOT on MarketPulse Positions (no derivatives Legs view has a St column, issue 179); priority is auto-paired > orphan. The Legs data pipeline (`expiryPnl.js:buildPositionRowFromBroker()`) must pass `has_gtt`, `pair_group_key` and `is_orphan` through, since a field whitelist once blanked the glyph. `pairGroupSort.js` keys on `${account}|${pair_group_key}`. The two auto-pairing algorithms (`_auto_pair_positions` vs `_classify_mcx_group`) are separate decisions.
 Invariant, still in force for chase: it does not consult `pair_group_key` for any execution decision. `AlgoOrder.parent_order_id` remains the only order-level pairing signal execution paths read.
 Full history (includes the removed manual-pin feature): CLAUDE_HISTORY.md.
 
@@ -197,24 +202,21 @@ Invariant: never let an account/pair sort run before a block-anchor computation 
 Full history: CLAUDE_HISTORY.md.
 
 **Hand-rolled-grid column sort SSOT — `columnSort.js` / `columnSort.svelte.js` (2026-11)** — `cycleSortState` and
-`applyColumnSort` ([columnSort.js](../../frontend/src/lib/data/columnSort.js)) are the reusable sort SSOT for any hand-rolled grid, sharing ag-Grid's `SORT_CYCLE` (`algoGridUtils.js`). On the derivatives Legs grid the column sort replaces the pair-group call at the same structural point inside `composeDisplayedCandidates()` ([candidateRowComposition.js](../../frontend/src/lib/data/candidateRowComposition.js)), and the drafts-last reshuffle still runs after it. Leg accessors read the same pure helpers as the rendered cells (`derivativesMath.js` `legLiveLtp` / `legChgPct` / `legCost`; `lotsForRow.js` `legLotsValue`). Checkbox, St and EV columns are unsortable; Exp Close headers are inert.
+`applyColumnSort` ([columnSort.js](../../frontend/src/lib/data/columnSort.js)) are the reusable sort SSOT for any hand-rolled grid, sharing ag-Grid's `SORT_CYCLE` (`algoGridUtils.js`). On the derivatives Legs grid the column sort replaces the pair-group call at the same structural point inside `composeDisplayedCandidates()` ([candidateRowComposition.js](../../frontend/src/lib/data/candidateRowComposition.js)), and the drafts-last reshuffle still runs after it. Leg accessors read the same pure helpers as the rendered cells (`derivativesMath.js` `legLiveLtp` / `legChgPct` / `legCost`; `lotsForRow.js` `legLotsValue`). Checkbox, Covered, To close and EV columns are unsortable; Exp Close headers are inert.
 Invariant: an account/pair-group sort composition's "no explicit sort" path must stay byte-identical to its pre-column-sort behaviour; a new explicit sort mode only ever REPLACES the default clustering call at the same structural point, never wraps or reorders around it.
 Full history: CLAUDE_HISTORY.md.
 
-**Derivatives Legs view is a three-mode dropdown (2026-11-18, commit `efe3dd67`)** — Legs (the default: grouped by account, no CE/PE pairing), Paired (the old CE/PE auto-pairing) and Exp Close. Legs uses `sortRowsByAccountOnly()` ([pairGroupSort.js:199](../../frontend/src/lib/data/pairGroupSort.js#L199)), selected inside `composeDisplayedCandidates()` ([candidateRowComposition.js:49](../../frontend/src/lib/data/candidateRowComposition.js#L49)). The underlying-anchor row guard tests `legsTab === 'expiry'`.
+**Derivatives Legs view is a three-mode dropdown (2026-11-18, commit `efe3dd67`)** — Legs (the default: grouped by account, no pairing), Paired (grouped by the server plan's netting pairs, issue 179) and Exp Close. Legs uses `sortRowsByAccountOnly()` ([pairGroupSort.js:199](../../frontend/src/lib/data/pairGroupSort.js#L199)), selected inside `composeDisplayedCandidates()` ([candidateRowComposition.js:49](../../frontend/src/lib/data/candidateRowComposition.js#L49)). The underlying-anchor row guard tests `legsTab === 'expiry'`.
 Invariant: each mode's no-explicit-sort path is a pure grouping choice. An active column sort still overrides it at the same structural point.
 Full history: CLAUDE_HISTORY.md.
 
-**Derivatives Legs grid — St column hidden on the unpaired Legs view; Greeks and Risk as CSS grids (2026-11-18)** — St
-(pairing state) is hidden on `legsTab === 'legs'`: each row type guards its St cell with `{#if legsTab !== 'legs'}`
-([`+page.svelte:5731`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5731>), [`:5924`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5924>),
-[`:6077`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L6077>), [`CandidateLegRow.svelte:378`](<../../frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte#L378>)).
-`class:cand-grid-no-state` ([`+page.svelte:5690`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5690>)) selects the track list
-`.cand-grid.cand-grid-no-state` ([`+page.svelte:7945`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7945>)), which drops the 28px St track.
+**Derivatives Legs grid tracks; Greeks and Risk as CSS grids** — No view has a St column (issue 179). One `.cand-grid`
+track list serves all views; `.cand-grid-pairs` (Paired, Exp Close) fills the `--cand-plan-tracks` slot with the two plan
+columns.
 Greeks (`.opt-kv-greeks`, [`+page.svelte:7105`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7105>)) and Risk (`.opt-kv-risk`,
 [`+page.svelte:7170`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7170>), `.kv-pair` `display: contents` at [`:7199`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7199>)) are CSS grids. Test: `derivatives_legs_paired_expclose_dropdown.spec.js` (track count).
 Invariant: a `.cand-grid` row-type template must emit exactly one DOM child per grid track. Adding or
-removing a column, such as St, requires updating every row type's markup and its matching
+removing a column requires updating every row type's markup and its matching
 `grid-template-columns` block in lockstep. A guard added to one row type alone silently mis-aligns the
 grid.
 **Derivatives Legs grid — trader-flow column order + decision columns (2026-12-20)** — columns read in a trader's flow, pinned
@@ -497,6 +499,7 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
 
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
+- *Paired / Exp Close (issue 179)*: covered and to-close lots come only from the server close plan; an unknown or re-planning leg shows "—", never 0.
 - *Cross-account aggregates must not freeze on single-account d*: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
 - *Module-level fetch caches must never cache a failure as a tr*: a module-level "fetch once, cache forever" pattern must distinguish "fetch failed" from "fetch succeeded with nothing" — only the latter is a valid, cacheable answer.
 - *Single arbitrated value per field, enforced in `symbolStore`*: a `symbolStore` consumer never reads a `day_change`/`day_change_pct` that was not derived from the `ltp`/`close` pair the store currently holds. A REST `ltp` is never permanently locked out …

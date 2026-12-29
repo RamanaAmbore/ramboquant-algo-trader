@@ -66,15 +66,11 @@ test('SSOT: cand-row-long/short hover uses neutral cyan, not direction tint', ()
   expect(src.includes('rgba(251,146,60,0.16)'), 'old short hover tint removed').toBe(false);
 });
 
-test('SSOT: expiry-band-netted base has no background-color fill', () => {
-  const rule = ruleBody(rowSrc(), '.cand-row.expiry-band-netted {');
-  expect(rule, 'expiry-band-netted base rule must exist').not.toBeNull();
-  // The odd-row stripe shows through, so the rule sets no background at all.
-  expect(/background(-color)?\s*:/.test(rule), 'expiry-band-netted base must not fill').toBe(false);
-  expect(rule.includes('rgba(125, 145, 184, 0.08)'), 'old slate-blue fill must be gone').toBe(false);
+test('SSOT: no netted or OTM band rules remain (issue 179)', () => {
+  expect(rowSrc()).not.toMatch(/expiry-band-(netted|otm)/);
 });
 
-test('SSOT: all expiry-band-netted pair-tint selectors are left bars with no fill', () => {
+test('SSOT: all pair-tint selectors are left bars with no fill', () => {
   const src = rowSrc();
   for (let i = 0; i <= 4; i++) {
     const block = ruleBody(src, `[data-pair-tint="${i}"]`);
@@ -104,8 +100,8 @@ test('SSOT: direction cue still present via cand-sym-acct right border', () => {
 test('Stale: no double-inset box-shadow on cand-row-long/short', () => {
   const src = rowSrc();
   expect(src.includes('inset -3px'), 'no double inset -3px bar anywhere in the row component').toBe(false);
-  // The combined band selectors keep the single left bar only.
-  const comb = ruleBody(src, '.cand-row.expiry-band-close.cand-row-long,');
+  // The close band adds no bar of its own; the pair tint is the only left bar.
+  const comb = ruleBody(src, '.cand-row.expiry-band-close {');
   expect(comb, 'combined close rule').not.toBeNull();
   expect(comb.includes('inset -'), 'no right inset bar').toBe(false);
 });
