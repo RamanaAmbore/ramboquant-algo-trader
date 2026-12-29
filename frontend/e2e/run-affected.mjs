@@ -10,7 +10,8 @@
 //   - spec added by the change (absent at base) => must pass, a failure blocks
 // Base results are cached per spec per base commit in .claude/last_e2e_base_cache.json.
 // Result goes to .claude/last_e2e_run.json keyed by `git rev-parse HEAD:frontend`;
-// status is 'pass' iff new_failures is empty. Pure logic lives in e2e/gate-compare.mjs.
+// status is 'pass' iff new_failures is empty AND at least one test executed (a main pass that ran
+// nothing, e.g. a global-setup sign-in failure, records 'fail'). Pure logic lives in e2e/gate-compare.mjs.
 //
 // Speed (2026-12-21): the main pass uses a short per-test timeout (E2E_MAIN_TIMEOUT_MS, default 40s);
 // solo retries and base runs use the full 90s (E2E_FULL_TIMEOUT_MS) with --max-failures=1 per spec.
@@ -25,7 +26,7 @@ import net from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
 import {
-  RETRIES, STRICT_RE, gateTimeouts, formatTiming, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, classifyBaseRun, checkAuthState, planReclassify, bypassBaseCache, mergeBaseCache, buildRecord,
+  RETRIES, STRICT_RE, gateTimeouts, formatTiming, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures, classifyBaseRun, executedCount, unreportedSpecs, soloOutcome, checkAuthState, planReclassify, bypassBaseCache, mergeBaseCache, buildRecord,
 } from './gate-compare.mjs';
 import { planResources } from './gate-resources.mjs';
 import { runGateFlow } from './gate-flow.mjs';
@@ -202,7 +203,7 @@ async function retryOne(fe, port, spec, tag, phase = 'retry') {
   for (let i = 0; i < RETRIES; i++) {
     console.log(`e2e-affected: re-running ${spec} alone (${i + 1}/${RETRIES})`);
     const r = await runPw(fe, port, [spec], { workers: 1, tag: `${tag}_retry`, timeoutMs: TO.fullMs, maxFailures: 1, phase });
-    outcomes.push(r.failedSpecs.length ? 'fail' : 'pass');
+    outcomes.push(soloOutcome(r));
     if (outcomes.at(-1) === 'pass') break;
   }
   return resolveRetries(outcomes);
@@ -272,7 +273,13 @@ const cur = reclass ? null : await startVite(FE, 'cur');
 const tMain = Date.now();
 const first = reclass ? { counts: reclass.saved.counts || {}, failedSpecs: reclass.failed } : await runPw(FE, cur.port, specs, { workers: WORKERS, tag: 'cur', timeoutMs: TO.mainMs });
 timing.mainSec = (Date.now() - tMain) / 1000;
-const firstFailed = first.failedSpecs;
+if (!reclass && !executedCount(first)) {
+  console.error('e2e-affected: FAIL — no test executed (global setup / sign-in failed, or Playwright died)');
+  cur.stop();
+  record({ frontend_tree: treeHash, head, base, status: 'fail', reason: 'no-tests-ran', new_failures: [], preexisting_failures: [], flaky_recovered: [], ts: new Date().toISOString() });
+  process.exit(6);
+}
+const firstFailed = reclass ? first.failedSpecs : [...new Set([...first.failedSpecs, ...unreportedSpecs(first, specs)])].sort();
 const selftest = !reclass && process.env.E2E_GATE_SELFTEST ? process.env.E2E_GATE_SELFTEST.split(',') : [];
 
 // ---- phase 2: base verdicts first (cached per base hash), solo retries only for specs that pass at base

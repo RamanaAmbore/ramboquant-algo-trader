@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   isStrictPath, strictSpecs, parsePlaywrightJson, resolveRetries, classifyFailures,
-  mergeBaseCache, buildRecord, classifyBaseRun, checkAuthState, jwtExpMs, planReclassify, bypassBaseCache, pruneQueue, updateQueue, summarizeNightly, renderLogEntry, firstErrorLine,
+  mergeBaseCache, buildRecord, classifyBaseRun, checkAuthState, jwtExpMs, planReclassify, executedCount, unreportedSpecs, soloOutcome, bypassBaseCache, pruneQueue, updateQueue, summarizeNightly, renderLogEntry, firstErrorLine,
 } from '../../../e2e/gate-compare.mjs';
 
 const t = (file, project, status, msg) => ({
@@ -209,5 +209,31 @@ describe('--reclassify guards', () => {
     expect(out.b1).toEqual({ 'e2e/other.spec.js': 'fail' });
     expect(out.b2).toEqual(cache.b2);
     expect(cache.b1['e2e/p.spec.js']).toBe('pass');
+  });
+});
+
+describe('a run that executed nothing is never a pass (#159)', () => {
+  const dead = parsePlaywrightJson({ suites: [], errors: [{ message: 'Auth failed 401' }] });
+  const unstarted = parsePlaywrightJson({ suites: [t('a.spec.js', 'chromium-desktop', 'skipped')] });
+
+  it('counts only executed tests', () => {
+    expect(executedCount(dead)).toBe(0);
+    expect(executedCount(unstarted)).toBe(0);
+    expect(executedCount(parsePlaywrightJson(report))).toBe(4);
+  });
+  it('a solo re-run passes only when something ran and nothing failed', () => {
+    expect(soloOutcome(dead)).toBe('fail');
+    expect(soloOutcome(unstarted)).toBe('fail');
+    expect(soloOutcome({ ...parsePlaywrightJson({ suites: [t('a.spec.js', 'chromium-desktop', 'expected')] }), crashed: true })).toBe('fail');
+    expect(soloOutcome(parsePlaywrightJson({ suites: [t('a.spec.js', 'chromium-desktop', 'expected')] }))).toBe('pass');
+  });
+  it('a spec missing from a report with load errors counts as failed', () => {
+    const partial = parsePlaywrightJson({ suites: [t('a.spec.js', 'chromium-desktop', 'expected')], errors: [{ message: 'SyntaxError' }] });
+    expect(unreportedSpecs(partial, ['e2e/a.spec.js', 'e2e/z.spec.js'])).toEqual(['e2e/z.spec.js']);
+    expect(unreportedSpecs({ ...partial, setupError: false }, ['e2e/z.spec.js'])).toEqual([]);
+  });
+  it('a record without spec verdicts cannot be reclassified into a pass', () => {
+    const record = { frontend_tree: 't', base: 'b', status: 'fail', reason: 'no-tests-ran', new_failures: [] };
+    expect(planReclassify({ record, currentTree: 't' }).ok).toBe(false);
   });
 });

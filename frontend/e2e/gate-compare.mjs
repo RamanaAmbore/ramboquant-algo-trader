@@ -78,6 +78,23 @@ export function parsePlaywrightJson(report) {
   return { results, counts, failedSpecs: failingSpecs(results), setupError };
 }
 
+/** Tests that actually executed; skipped (also: never started) ones do not count. */
+export function executedCount(parsed) {
+  return (parsed?.results || []).filter((r) => r.status !== 'skipped').length;
+}
+
+/** Requested specs a run with report-level errors never reported at all (load error): not a pass. */
+export function unreportedSpecs(parsed, requested) {
+  if (!parsed?.setupError) return [];
+  const seen = new Set((parsed.results || []).map((r) => r.spec));
+  return requested.filter((s) => !seen.has(s));
+}
+
+/** A solo re-run passes only if at least one test executed and none failed. */
+export function soloOutcome(run) {
+  return !run.crashed && !run.failedSpecs.length && executedCount(run) > 0 ? 'pass' : 'fail';
+}
+
 /** First meaningful line of an error message, ANSI stripped. */
 export function firstErrorLine(msg) {
   const clean = String(msg || '').replace(/\u001b\[[0-9;]*m/g, '');
@@ -277,6 +294,7 @@ export function planReclassify({ record, currentTree }) {
     return { ok: false, reason: `record is for frontend tree ${String(record.frontend_tree).slice(0, 10)}, current is ${String(currentTree).slice(0, 10)}; re-run the full gate instead` };
   }
   if (!record.base) return { ok: false, reason: 'record has no base commit' };
+  if (record.reason) return { ok: false, reason: `record failed with '${record.reason}', it holds no spec verdicts; re-run the full gate` };
   const failed = [...new Set([...(record.new_failures || []), ...(record.preexisting_failures || [])])].sort();
   return { ok: true, failed, base: record.base, flakyRecovered: record.flaky_recovered || [], strict: new Set(record.strict_specs || []) };
 }
