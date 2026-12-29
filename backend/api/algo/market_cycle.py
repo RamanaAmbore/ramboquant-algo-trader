@@ -17,7 +17,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Any, Optional
 
 from backend.api.algo import market_cycle_log as mlog
-from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore, Row
+from backend.api.algo.market_cycle_store import HARD_TERMINAL, DbStore, Row, reset_values
 from backend.api.algo.market_cycle_types import (
     CLOSED, EVERY_DAY, MAX_INTERRUPTIONS, OPEN, UNKNOWN, Ctx, Cycle, FinalFailure,
     NotApplicableNow, Task, set_zone)
@@ -478,8 +478,8 @@ class Engine:
                 or now > window_of(self.cycle, task, row)
                 or await probe_done(task, row) is not False):
             return
-        values = {"status": "pending", "attempts": 0, "interruptions": 0, "detail": None,
-                  "updated_at": now}
+        # as an operator reset: the new run is alerted and retried on its own record
+        values = {**reset_values(now), "detail": None}
         if await self.store.update(*at, values, expect_status="done"):
             rows[at] = replace(row, **values)
             mlog.log_transition(rows[at], "done", "restart: this process has not done it yet")

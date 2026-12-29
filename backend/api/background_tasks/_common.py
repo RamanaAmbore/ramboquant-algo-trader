@@ -3,6 +3,7 @@
 See backend/api/background.py for the facade that re-exports every name."""
 
 import asyncio
+import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -31,7 +32,9 @@ async def _run_content(fn, *args):
     the broker pool's above or a later attempt's (#143)."""
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ramboq-content")
     try:
-        return await asyncio.get_running_loop().run_in_executor(pool, fn, *args)
+        # context copied, as `asyncio.to_thread` does
+        run = contextvars.copy_context().run
+        return await asyncio.get_running_loop().run_in_executor(pool, run, fn, *args)
     finally:
         pool.shutdown(wait=False)
 

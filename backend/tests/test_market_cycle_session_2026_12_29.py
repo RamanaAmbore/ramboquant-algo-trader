@@ -10,11 +10,12 @@ from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
+from sqlalchemy.ext.asyncio import async_sessionmaker
 
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_session as mses
-from backend.api.algo.market_cycle_store import Row
+from backend.api.algo.market_cycle_store import DbStore, Row
 from backend.api.algo.market_cycle_types import CONNECT, EVERY_DAY, NotApplicableNow
 from backend.api.background_tasks import data_refresh as dr
 from backend.api.background_tasks import session_cycle as sc
@@ -22,6 +23,7 @@ from backend.tests.market_cycle_helpers import (
     Clock, MemoryStore, catchup, cycle_with, declare_task, drain, make_engine, row, tick, when)
 from backend.tests.test_market_cycle_session_characterisation_2026_12_29 import (  # noqa: F401
     MON, TUE, TickerServer, at, process, ticker)
+from backend.tests.test_market_cycle_country_2026_12_28 import db, pg_url  # noqa: F401
 
 pytestmark = pytest.mark.asyncio
 
@@ -147,6 +149,33 @@ async def test_a_missed_warm_is_quiet():
     run = AsyncMock()
     eng, raised = await _night(run, at(MON, 12), at(TUE, 1))
     assert raised == [] and run.await_count == 0
+
+
+async def test_a_first_start_in_the_day_raises_no_alert_for_the_gate_warms():
+    eng = make_engine(process("sparkline_warm_nonmcx", "sparkline_warm_mcx"), clock=Clock(),
+                      store=MemoryStore())
+    raised = []
+    with patch.object(cal, "refresh_schedule", AsyncMock()), \
+         patch.object(mc.mlog, "alert", lambda r, **k: raised.append(r.task)):
+        await tick(eng, at(MON, 14), boot=True, passes=3)
+    assert {row(eng, k, MON).status for k in ("sparkline_warm_nonmcx", "sparkline_warm_mcx")} == {"missed"}
+    assert raised == []
+
+
+async def test_the_reopen_of_a_done_connect_works_on_the_database_store(db):
+    store = DbStore(async_sessionmaker(db, expire_on_commit=False), code="IN")
+    await store.ensure(MON, [("ticker_connect", "0800-all-open")])
+    await store.update(MON, "ticker_connect", {
+        "status": "done", "attempts": 1, "trigger_at": at(MON, 8), "last_started_at": at(MON, 8),
+        "last_success_at": at(MON, 8), "alerted_at": at(MON, 8), "last_error": "earlier"})
+    eng = mc.Engine(process("ticker_connect"), store, spacing_s=0)
+    rows = await store.load([MON])
+    with patch.object(sc, "_ticker_restart_done_global", None):
+        await eng._reopen((MON, "ticker_connect"), rows, at(MON, 9))
+    got = (await store.load([MON]))[(MON, "ticker_connect")]
+    assert (got.status, got.attempts, got.alerted_at, got.last_error) == ("pending", 0, None, None)
+    assert await store.claim(MON, "ticker_connect", max_attempts=1, seen_attempts=0,
+                             trigger_at=at(MON, 8), now=at(MON, 9)) == 1
 
 
 async def test_a_gate_without_a_session_today_is_not_warmed():
