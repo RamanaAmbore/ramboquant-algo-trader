@@ -223,9 +223,14 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
 
   /** Wait until the strip has rendered a real (non-placeholder) slot-1 value. */
   async function waitForSlot1Value(slot1) {
+    // "₹0.00" is what the slot shows before the book has loaded (the fixture's day
+    // P&L is not zero): wait for the real value, then require it to stay.
     await expect.poll(async () => ((await slot1.textContent())?.trim() ?? ''), { timeout: 30_000 })
-      .not.toMatch(/^(—|)$/);
-    return (await slot1.textContent())?.trim() ?? '';
+      .not.toMatch(/^(—|₹0\.00|)$/);
+    const value = (await slot1.textContent())?.trim() ?? '';
+    await slot1.page().waitForTimeout(2_000);
+    await expect(slot1).toHaveText(value);
+    return value;
   }
 
   test('P slot 1 stays equal to baseline after /admin/derivatives opens', async ({ page }) => {
