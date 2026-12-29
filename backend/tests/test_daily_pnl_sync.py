@@ -1,41 +1,15 @@
 """
-Tests for the 2026-12-01 daily P&L/tradebook/ledger incremental sync —
-piggybacked onto the existing 05:30 IST wake-up `_task_holiday_refresh`
-already uses, via the identical fire-and-forget spawn shape
-`_spawn_daily_content_refresh` established (2026-09 scheduling redesign).
-
-Covers:
-  - `_run_pnl_sync_step` — success, non-zero exit, timeout (kill + log),
-    launch failure. Never raises in any case.
-  - `_daily_pnl_sync_cycle` — runs all three steps in order; one step's
-    failure never blocks the next.
-  - `_spawn_daily_pnl_sync` — double-spawn guard; prod-only gate.
-  - Source-level: called from `_hr_run_once`, alongside
-    `_spawn_daily_content_refresh`, BEFORE `_do_all()`.
-
-Five quality dimensions:
-  SSOT         — one shared wake-up trigger (source-level check pins it's
-                 the SAME moment `_spawn_daily_content_refresh` uses, not
-                 a second independent clock)
-  Correctness  — subprocess launched with the exact venv python + argv
-                 for each of the three steps, in order
-  Reachability — spawn guard actually prevents a second concurrent task;
-                 prod-only gate actually skips on a non-prod branch
-  Reuse       — subprocess pattern mirrors `_task_perf_snapshot`'s own
-                 established `asyncio.create_subprocess_exec` usage
-  UX          — one step's crash/timeout never blocks the remaining steps
+Daily P&L/tradebook/ledger sync: the subprocess step wrapper, the three step commands
+and the tradebook month-coverage gap check. When the steps run is the market cycle's
+(`test_market_cycle_pnl_characterisation_2026_12_29.py`).
 """
 from __future__ import annotations
 
-from backend.tests.bg_source import BG_SOURCE
 import asyncio
 import pathlib
 
 import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
-
-
-_BG_PATH = BG_SOURCE
 
 
 def _fake_proc(returncode=0, stdout=b"", stderr=b""):
@@ -115,292 +89,28 @@ class TestRunPnlSyncStep:
         assert ok is False
 
 
-class TestDailyPnlSyncCycle:
-    @pytest.mark.asyncio
-    async def test_runs_kite_then_baseline_then_dhan_sync_then_dhan_derive_on_clean_success(self):
-        """2026-12-11 restructure: Kite attempt 1 succeeds, so the retry
-        loop never engages and the baseline reconcile runs exactly once."""
-        from backend.api import background as bg
+@pytest.mark.asyncio
+async def test_each_step_runs_its_script_with_its_own_timeout():
+    from backend.api import background as bg
+    from backend.api.background_tasks import pnl_sync as ps
 
-        calls = []
+    calls = []
 
-        async def _fake_step(label, argv, *, root, timeout_s=None):
-            calls.append((label, argv, timeout_s))
-            return True
+    async def _fake_step(label, argv, *, root, timeout_s=None):
+        calls.append((argv[1:], timeout_s))
+        return True
 
-        with patch.object(bg, "_run_pnl_sync_step", _fake_step), \
-             patch(
-                 "backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                 AsyncMock(),
-             ) as mock_reconcile, \
-             patch.object(bg.asyncio, "sleep", AsyncMock()) as mock_sleep:
-            await bg._daily_pnl_sync_cycle()
-
-        assert len(calls) == 3
-        # Step 1: Kite --mode sync, with the longer one-time-catch-up
-        # timeout (2026-12-04 — the default 900s killed its first-ever
-        # clean run mid-progress).
-        assert "kite_console_pnl_sync" in " ".join(calls[0][1])
-        assert "sync" in calls[0][1]
-        assert calls[0][2] == bg._PNL_SYNC_KITE_STEP_TIMEOUT_S
-        # Step 2: Dhan bare invocation (incremental default), default timeout.
-        assert "dhan_pnl_sync" in " ".join(calls[1][1])
-        assert "--mode" not in calls[1][1]
-        assert calls[1][2] == bg._PNL_SYNC_STEP_TIMEOUT_S
-        # Step 3: Dhan derive-pnl --write, default timeout.
-        assert "dhan_pnl_sync" in " ".join(calls[2][1])
-        assert "derive-pnl" in calls[2][1]
-        assert "--write" in calls[2][1]
-        assert calls[2][2] == bg._PNL_SYNC_STEP_TIMEOUT_S
-        mock_reconcile.assert_awaited_once()
-        mock_sleep.assert_not_awaited()
-
-    @pytest.mark.asyncio
-    async def test_gap_check_runs_once_after_baseline_reconcile(self):
-        """2026-12-13 fix — `_check_tradebook_month_coverage_gap()` is
-        wired into the cycle, inside its own try/except, after the
-        baseline reconcile step."""
-        from backend.api import background as bg
-
-        async def _fake_step(label, argv, *, root, timeout_s=None):
-            return True
-
-        with patch.object(bg, "_run_pnl_sync_step", _fake_step), \
-             patch(
-                 "backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                 AsyncMock(),
-             ), \
-             patch.object(bg, "_check_tradebook_month_coverage_gap", AsyncMock()) as mock_gap:
-            await bg._daily_pnl_sync_cycle()
-        mock_gap.assert_awaited_once()
-
-    @pytest.mark.asyncio
-    async def test_gap_check_crash_never_blocks_the_dhan_steps(self):
-        """A crash inside the gap check must never abort the cycle or
-        block the Dhan steps that run after it — mirrors the same
-        posture `_run_baseline_reconcile()`'s own outer try/except has."""
-        from backend.api import background as bg
-
-        calls = []
-
-        async def _fake_step(label, argv, *, root, timeout_s=None):
-            calls.append(label)
-            return True
-
-        async def _boom():
-            raise RuntimeError("simulated gap-check crash")
-
-        with patch.object(bg, "_run_pnl_sync_step", _fake_step), \
-             patch(
-                 "backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                 AsyncMock(),
-             ), \
-             patch.object(bg, "_check_tradebook_month_coverage_gap", _boom), \
-             patch.object(bg.logger, "critical") as mock_crit:
-            await bg._daily_pnl_sync_cycle()
-        # All three subprocess steps still ran despite the gap-check crash.
-        assert len(calls) == 3
-        assert any("gap check crashed" in str(c.args[0]) for c in mock_crit.call_args_list)
-
-    @pytest.mark.asyncio
-    async def test_one_step_crashing_never_blocks_the_remaining_steps(self):
-        from backend.api import background as bg
-
-        calls = []
-
-        async def _flaky_step(label, argv, *, root, timeout_s=None):
-            calls.append(label)
-            if "kite" in label:
-                raise RuntimeError("simulated crash inside step 1")
-            return True
-
-        with patch.object(bg, "_run_pnl_sync_step", _flaky_step):
-            # _daily_pnl_sync_cycle itself does not swallow a step's raise
-            # (that's _spawn_daily_pnl_sync's `_guarded()` wrapper's job,
-            # tested below) -- but confirm the loop structure is a plain
-            # sequential await, not a short-circuiting gather, by checking
-            # a real bug class: this test documents that ONE step's own
-            # code should never raise in practice (see TestRunPnlSyncStep
-            # above - _run_pnl_sync_step itself never raises). If it ever
-            # did anyway, the cycle-level guard in _spawn_daily_pnl_sync
-            # is the real safety net.
-            with pytest.raises(RuntimeError):
-                await bg._daily_pnl_sync_cycle()
-        assert calls == ["kite sync (P&L + tradebook + ledger)"]
-
-    @pytest.mark.asyncio
-    async def test_kite_fails_attempt_1_succeeds_attempt_2_retries_once_and_reruns_baseline(self):
-        """2026-12-11 — the core new behavior: a failed Kite attempt 1
-        retries (after a 30-min sleep) and, on success, the baseline
-        reconcile runs a SECOND time to pick up what the retry unblocked.
-        Dhan's two steps must run before the retry sleep, not after —
-        the key regression guard for 'Dhan never waits on Kite retries'."""
-        from backend.api import background as bg
-
-        calls = []
-        kite_attempts = {"n": 0}
-
-        async def _fake_step(label, argv, *, root, timeout_s=None):
-            if "kite_console_pnl_sync" in " ".join(argv):
-                kite_attempts["n"] += 1
-                calls.append(f"kite#{kite_attempts['n']}")
-                return kite_attempts["n"] >= 2
-            calls.append(label)
-            return True
-
-        with patch.object(bg, "_run_pnl_sync_step", _fake_step), \
-             patch(
-                 "backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                 AsyncMock(),
-             ) as mock_reconcile, \
-             patch.object(bg.asyncio, "sleep", AsyncMock()) as mock_sleep:
-            await bg._daily_pnl_sync_cycle()
-
-        # Order: kite#1 (fails) -> baseline -> both dhan steps -> sleep -> kite#2 (succeeds) -> baseline again.
-        assert calls[0] == "kite#1"
-        assert "dhan sync (tradebook + ledger, incremental default)" in calls
-        assert "dhan derive-pnl (FIFO P&L from the tradebook just synced)" in calls
-        assert calls.index("dhan sync (tradebook + ledger, incremental default)") < calls.index("kite#2")
-        assert calls.index("dhan derive-pnl (FIFO P&L from the tradebook just synced)") < calls.index("kite#2")
-        assert calls[-1] == "kite#2"
-        mock_sleep.assert_awaited_once_with(bg._PNL_SYNC_KITE_RETRY_INTERVAL_S)
-        assert mock_reconcile.await_count == 2
-
-    @pytest.mark.asyncio
-    async def test_kite_exhausts_all_attempts_baseline_not_rerun_no_regression_in_dhan(self):
-        from backend.api import background as bg
-
-        kite_calls = []
-
-        async def _fake_step(label, argv, *, root, timeout_s=None):
-            if "kite_console_pnl_sync" in " ".join(argv):
-                kite_calls.append(1)
-                return False
-            return True
-
-        with patch.object(bg, "_run_pnl_sync_step", _fake_step), \
-             patch(
-                 "backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                 AsyncMock(),
-             ) as mock_reconcile, \
-             patch.object(bg.asyncio, "sleep", AsyncMock()) as mock_sleep, \
-             patch.object(bg.logger, "critical") as mock_crit:
-            await bg._daily_pnl_sync_cycle()
-
-        assert len(kite_calls) == bg._PNL_SYNC_KITE_MAX_ATTEMPTS
-        assert mock_sleep.await_count == bg._PNL_SYNC_KITE_MAX_ATTEMPTS - 1
-        mock_reconcile.assert_awaited_once()  # not re-run — no retry ever succeeded
-        assert any("giving up until tomorrow" in str(c.args[0]) for c in mock_crit.call_args_list)
-
-    @pytest.mark.asyncio
-    async def test_retry_stops_at_an_ist_date_rollover_never_crosses_into_a_new_day(self):
-        from backend.api import background as bg
-
-        kite_calls = []
-
-        async def _fake_step(label, argv, *, root, timeout_s=None):
-            if "kite_console_pnl_sync" in " ".join(argv):
-                kite_calls.append(1)
-                return False
-            return True
-
-        day1 = bg.timestamp_indian().date()
-        day2 = day1 + bg.timedelta(days=1)
-        # cycle_start_date reads day1; every subsequent check (inside the
-        # retry loop) reads day2 — simulating the clock rolling past IST
-        # midnight before the first retry would fire.
-        date_sequence = iter([day1] + [day2] * 10)
-
-        class _FakeNow:
-            def date(self):
-                return next(date_sequence)
-
-        with patch.object(bg, "_run_pnl_sync_step", _fake_step), \
-             patch(
-                 "backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                 AsyncMock(),
-             ) as mock_reconcile, \
-             patch.object(bg, "timestamp_indian", return_value=_FakeNow()), \
-             patch.object(bg.asyncio, "sleep", AsyncMock()) as mock_sleep, \
-             patch.object(bg.logger, "warning") as mock_warn:
-            await bg._daily_pnl_sync_cycle()
-
-        # Only the original attempt-1 call — the rollover check fires
-        # before any retry attempt or sleep.
-        assert len(kite_calls) == 1
-        mock_sleep.assert_not_awaited()
-        mock_reconcile.assert_awaited_once()  # no retry succeeded, so no re-run
-        assert any("new IST day" in str(c.args[0]) for c in mock_warn.call_args_list)
-
-
-class TestSpawnDailyPnlSync:
-    def test_prod_only_gate_skips_on_non_prod(self):
-        from backend.api import background as bg
-
-        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=False):
-            bg._PNL_SYNC_TASK = None
-            bg._spawn_daily_pnl_sync()
-        assert bg._PNL_SYNC_TASK is None
-
-    def test_double_spawn_guard_skips_when_already_in_flight(self):
-        from backend.api import background as bg
-
-        fake_task = MagicMock()
-        fake_task.done.return_value = False
-        bg._PNL_SYNC_TASK = fake_task
-
-        with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True):
-            with patch("asyncio.create_task") as mock_create:
-                bg._spawn_daily_pnl_sync()
-        mock_create.assert_not_called()
-        bg._PNL_SYNC_TASK = None
-
-
-class TestSourceWiring:
-    def test_the_daily_loop_spawns_the_pnl_sync_at_boot_and_on_each_wake_up(self):
-        """The 05:30 loop keeps both P&L spawn sites (behaviour: see
-        test_market_cycle_characterisation_2026_12_27.py)."""
-        src = _BG_PATH.read_text(encoding="utf-8")
-        body = src[src.index("async def _task_holiday_refresh"):]
-        body = body[:body.index("\nasync def ", 10)]
-        assert body.count("_spawn_daily_pnl_sync()") == 2
-        assert "_pnl_sync_resume_after_restart(" in body
-
-    def test_pnl_sync_steps_use_an_ordered_list_not_hardcoded_calls(self):
-        """Operator: 'in future for Groww too' -- pin that the Dhan step
-        list is a plain, extensible ordered list, not independent
-        hardcoded subprocess calls, so adding a future Groww sync script
-        is a one-line addition. 2026-12-11 — the Kite step moved out of
-        this list (it now has its own retry-loop call sites, not a plain
-        loop iteration), so this only pins the Dhan pair; bounded to the
-        whole function body (next top-level `def`), not a fixed char
-        offset, since the 2026-12-11 restructure moved the Dhan block
-        further down than any prior fixed window assumed."""
-        src = _BG_PATH.read_text(encoding="utf-8")
-        cycle_start = src.index("async def _daily_pnl_sync_cycle(")
-        next_def_idx = src.index("\ndef _spawn_daily_pnl_sync", cycle_start)
-        cycle_body = src[cycle_start:next_def_idx]
-        assert "steps = [" in cycle_body
-        # 2026-12-04 — each step tuple grew a third element (its own
-        # timeout_s) once the Kite step needed a longer one-time budget;
-        # the "plain extensible ordered list" shape itself is unchanged.
-        assert "for label, argv, timeout_s in steps:" in cycle_body
-
-    def test_kite_step_never_calls_write_nav_snapshot(self):
-        """2026-12-11 — a NAV re-trigger after a successful Kite retry
-        was considered and deliberately DROPPED (see the plan's own
-        rationale: `_task_nav_compute`, the writer this would have
-        targeted, is dead code never scheduled; the real nightly writer
-        at ~23:45 IST already does its own idempotent overwrite with real
-        EOD data regardless, and an extra mid-morning write risks making
-        that evening writer skip its own understated-data fallback).
-        Pinned here so a future edit doesn't silently re-add the risk
-        without re-deriving it."""
-        src = _BG_PATH.read_text(encoding="utf-8")
-        cycle_start = src.index("async def _daily_pnl_sync_cycle(")
-        next_def_idx = src.index("\ndef _spawn_daily_pnl_sync", cycle_start)
-        cycle_body = src[cycle_start:next_def_idx]
-        assert "write_nav_snapshot" not in cycle_body
+    with patch.object(ps, "_run_pnl_sync_step", _fake_step):
+        assert await bg._run_kite_sync_step()
+        assert await bg._run_dhan_sync_step()
+        assert await bg._run_dhan_derive_step()
+    assert calls == [
+        (["-m", "scripts.kite_console_pnl_sync", "--mode", "sync"],
+         bg._PNL_SYNC_KITE_STEP_TIMEOUT_S),
+        (["-m", "scripts.dhan_pnl_sync"], bg._PNL_SYNC_STEP_TIMEOUT_S),
+        (["-m", "scripts.dhan_pnl_sync", "--mode", "derive-pnl", "--write"],
+         bg._PNL_SYNC_STEP_TIMEOUT_S),
+    ]
 
 
 # ---------------------------------------------------------------------------

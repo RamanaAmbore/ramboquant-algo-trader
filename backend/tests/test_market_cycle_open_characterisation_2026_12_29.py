@@ -77,9 +77,9 @@ def world():
 
 
 def open_cycle():
-    """The process cycle reduced to the 0800 tasks."""
+    """The process cycle reduced to the two 08:00 reset tasks."""
     cycle = copy.copy(mc.engine().cycle)
-    cycle.tasks = {k: t for k, t in cycle.tasks.items() if t.stage == "0800-all-open"}
+    cycle.tasks = {k: cycle.tasks[k] for k in ("prev_close_marker", "draft_sweep")}
     return cycle
 
 

@@ -3,8 +3,10 @@ registry, and a drain of the tasks one reconcile pass started."""
 import asyncio
 import dataclasses
 import logging
+from contextlib import ExitStack, contextmanager
 from dataclasses import replace
 from datetime import date, datetime, time as dtime, timedelta
+from unittest.mock import AsyncMock, patch
 from zoneinfo import ZoneInfo
 
 from backend.api.algo import market_cycle as mc
@@ -150,3 +152,22 @@ def minutes(start, end, step=1):
     while t <= end:
         yield t
         t += timedelta(minutes=step)
+
+
+def sync_patchers() -> list:
+    """For harnesses that run the real registry as prod: the P&L chain must never launch
+    the real sync scripts."""
+    ps = "backend.api.background_tasks.pnl_sync."
+    return [patch(ps + "_run_pnl_sync_step", AsyncMock(return_value=True)),
+            patch(ps + "_check_tradebook_month_coverage_gap", AsyncMock()),
+            patch(ps + "_check_pnl_sync_staleness", AsyncMock()),
+            patch("backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
+                  AsyncMock())]
+
+
+@contextmanager
+def no_real_sync():
+    with ExitStack() as stack:
+        for p in sync_patchers():
+            stack.enter_context(p)
+        yield

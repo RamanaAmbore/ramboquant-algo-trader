@@ -97,7 +97,10 @@ ALWAYS = Catchup("always", 40, 1800, None, late=True, boot=True)         # run l
 NEVER_REPEAT = Catchup("never_repeat", 3, 300, 300, on_interrupt="fail")  # at most once, never late
 IN_WINDOW = Catchup("in_window", 3, 300, 300)                              # only in its window, else missed
 LATE_ONCE = Catchup("late_once", 1, 300, 300, late=True)                       # limited attempts, by the day's end
-CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE)
+# the P&L sync: attempts are counted for the day, a restart grants no new one
+FIVE_TRIES = Catchup("five_tries", 5, 1800, None)                          # 30 min apart
+ONCE = Catchup("once", 1, 1800, None)                                      # one attempt
+CATCHUPS = (ALWAYS, NEVER_REPEAT, IN_WINDOW, LATE_ONCE, FIVE_TRIES, ONCE)
 
 
 # -- run contract --------------------------------------------------------------

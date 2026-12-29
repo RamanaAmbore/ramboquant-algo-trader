@@ -17,8 +17,8 @@ from backend.tests.market_cycle_helpers import DAY, make_engine, row, tick, when
 
 def reset_cycle(limit_s):
     cycle = copy.copy(mc.engine().cycle)
-    cycle.tasks = {k: dataclasses.replace(t, limit_s=limit_s) for k, t in cycle.tasks.items()
-                   if t.stage == "0800-all-open"}
+    cycle.tasks = {k: dataclasses.replace(cycle.tasks[k], limit_s=limit_s)
+                   for k in ("prev_close_marker", "draft_sweep")}
     return cycle
 
 

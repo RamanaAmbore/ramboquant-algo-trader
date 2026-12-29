@@ -25,7 +25,6 @@ EXPECTED_REGISTRY = [
     ("bg-visitor-log", "bg-visitor-log", "_task_visitor_log_daily"),
     ("bg-sparkline-warm", "bg-sparkline-warm", "_task_sparkline_warm"),
     ("bg-ticker-watchdog", "bg-ticker-watchdog", "_task_ticker_watchdog"),
-    ("bg-holiday-refresh", "bg-holiday-refresh", "_task_holiday_refresh"),
     ("bg-market-cycle", "bg-market-cycle", "run_market_cycle"),
     ("bg-settings-reload", "bg-settings-reload", "reload_forever"),
     ("bg-trade-fill-poll", "bg-trade-fill-poll", "_task_trade_fill_poll"),

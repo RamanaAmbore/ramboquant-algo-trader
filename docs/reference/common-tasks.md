@@ -17,7 +17,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15.
 | Change deploy routing | `webhook/dispatch.sh` |
 | Add an exchange, or change an exchange's segment / F&O / commodity classification | `backend/shared/exchanges.py` (`_REGISTRY` row), then `python scripts/generate_exchange_artifacts.py` (regenerates `frontend/src/lib/generated/exchanges.json` and the 3 exchange enums in `agent_grammar.yaml`); `backend/tests/test_exchange_artifacts_drift.py` and `test_exchanges_registry.py` must pass |
 | Change Kite Console sync timeouts, fresh-page-per-group, or the staggered CSV wait | `scripts/kite_console_pnl_sync.py`: `refresh_page()` (~L480), `navigate_to_reports()` nav-timeout vs 5xx classification (~L750), `_CSV_EXPORT_STALENESS_WAIT_BASE_S` / `_CAP_S` (~L2632), `applies_staggered_wait` gate in `trigger_download()` (~L1133) |
-| Change the Kite Console sync's same-day retry count/interval | `backend/api/background.py`: `_PNL_SYNC_KITE_MAX_ATTEMPTS` / `_PNL_SYNC_KITE_RETRY_INTERVAL_S` (~L1204-1216), retry loop in `_daily_pnl_sync_cycle()` |
+| Change the Kite Console sync's same-day retry count/interval or the daily P&L chain | `FIVE_TRIES` in `backend/api/algo/market_cycle_types.py`; tasks in `backend/api/algo/market_cycle_pnl.py`; step commands and timeouts in `backend/api/background_tasks/pnl_sync.py` |
 | Change tab title / SEO | `frontend/src/app.html` + per-route `<svelte:head>` |
 | Change footer | `backend/config/frontend_config.yaml` |
 | Change loss threshold | `/agents` page → edit `loss-*` agent condition |

@@ -331,62 +331,7 @@ def _patch_marker_store(store: "_FakeMarkerStore"):
     )
 
 
-# ---- _hr_needs_catchup (pure decision) -------------------------------------
-
-def test_hr_needs_catchup_true_after_target_with_no_marker():
-    """Restart-after-05:30 with no marker yet for today → catch up now."""
-    from backend.api.background import _hr_needs_catchup
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 6, 0, tzinfo=ist)  # past 05:30
-    assert _hr_needs_catchup(now, None, dtime(5, 30)) is True
-
-
-def test_hr_needs_catchup_false_when_already_run_today():
-    """Marker already set for today's date → no catch-up (runs once)."""
-    from backend.api.background import _hr_needs_catchup
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 6, 0, tzinfo=ist)
-    assert _hr_needs_catchup(now, now.date(), dtime(5, 30)) is False
-
-
-def test_hr_needs_catchup_false_before_target_time():
-    """Restart BEFORE today's scheduled slot — not due yet, no catch-up."""
-    from backend.api.background import _hr_needs_catchup
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 3, 0, tzinfo=ist)  # before 05:30
-    assert _hr_needs_catchup(now, None, dtime(5, 30)) is False
-
-
-@pytest.mark.asyncio
-async def test_hr_marker_round_trip_catches_up_once():
-    """Full round trip: no marker → catch-up needed; after marking done,
-    a second restart later the same day does NOT need to catch up again."""
-    from backend.api.background import (
-        _hr_needs_catchup, _hr_marker_date, _hr_mark_done,
-    )
-    from datetime import datetime, time as dtime, timezone, timedelta
-
-    store = _FakeMarkerStore()
-    p1, p2 = _patch_marker_store(store)
-    ist = timezone(timedelta(hours=5, minutes=30))
-    now = datetime(2026, 10, 20, 6, 0, tzinfo=ist)
-
-    with p1, p2:
-        assert await _hr_marker_date() is None
-        assert _hr_needs_catchup(now, await _hr_marker_date(), dtime(5, 30)) is True
-
-        await _hr_mark_done(now.date())
-
-        # A second restart later the same IST day must not catch up again.
-        now2 = now + timedelta(hours=2)
-        assert _hr_needs_catchup(now2, await _hr_marker_date(), dtime(5, 30)) is False
-
+# ---- the calendar-refresh done marker --------------------------------------
 
 # ---- _pcf_marker_date / _pcf_mark_done (prev-close-fix shared marker) ------
 
@@ -555,3 +500,15 @@ async def test_prev_close_marker_after_the_eod_snapshot_marks_and_rewrites_nothi
     m_build.assert_not_awaited()
     m_fix.assert_not_awaited()
     assert store.values["task_markers.prev_close_fix_date"] == day.isoformat()
+
+
+@pytest.mark.asyncio
+async def test_hr_marker_round_trip():
+    from datetime import date
+    from backend.api.background import _hr_marker_date, _hr_mark_done
+
+    p1, p2 = _patch_marker_store(_FakeMarkerStore())
+    with p1, p2:
+        assert await _hr_marker_date() is None
+        await _hr_mark_done(date(2026, 10, 20))
+        assert await _hr_marker_date() == date(2026, 10, 20)

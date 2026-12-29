@@ -21,55 +21,6 @@ from backend.tests.market_cycle_helpers import in_cycle, DAY, Clock, make_engine
 pytestmark = pytest.mark.asyncio
 
 
-class _Stop(BaseException):
-    pass
-
-
-# -- P&L sync: 05:30 spawn and resume after restart ---------------------------
-async def drive_holiday_loop(now, marker, *, wakes=0):
-    """Start the daily loop at `now`; allow `wakes` wake-ups, then stop it."""
-    spawn, resume = MagicMock(), AsyncMock(return_value=False)
-    left = [wakes]
-
-    async def sleep(_s):
-        if not left[0]:
-            raise _Stop
-        left[0] -= 1
-
-    with patch.object(dr, "timestamp_indian", return_value=now), \
-         patch.object(dr, "_hr_marker_date", AsyncMock(return_value=marker)), \
-         patch.object(dr, "_spawn_daily_pnl_sync", spawn), \
-         patch.object(dr, "_pnl_sync_resume_after_restart", resume), \
-         patch.object(dr.asyncio, "sleep", sleep):
-        try:
-            await dr._task_holiday_refresh()
-        except _Stop:
-            pass
-    return spawn.call_count, resume.await_count
-
-
-@pytest.mark.parametrize("hour,marker,expected", [
-    (6, None, (1, 0)),        # today's wake-up missed: run it now
-    (14, None, (1, 0)),
-    (10, DAY, (0, 1)),        # marker written (by anyone): only the resume check
-    (4, None, (0, 1)),        # before 05:30: nothing to catch up
-])
-async def test_pnl_spawn_or_resume_at_boot(hour, marker, expected):
-    assert await drive_holiday_loop(when(hour), marker) == expected
-
-
-async def test_pnl_spawns_at_every_daily_wake_up():
-    assert await drive_holiday_loop(when(10), DAY, wakes=2) == (2, 1)
-
-
-async def test_resume_predicate_needs_the_calendar_marker_and_an_unfinished_cycle():
-    from backend.api.background_tasks.pnl_sync import _pnl_sync_needs_resume
-    from datetime import time, timedelta
-    old = DAY - timedelta(days=1)
-    assert _pnl_sync_needs_resume(when(7), DAY, old, time(5, 30))
-    assert not _pnl_sync_needs_resume(when(7), DAY, DAY, time(5, 30))
-
-
 # -- startup cache hydration ---------------------------------------------------
 async def test_market_cache_is_hydrated_at_startup():
     from backend.api import cache

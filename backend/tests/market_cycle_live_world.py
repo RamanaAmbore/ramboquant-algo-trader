@@ -31,7 +31,8 @@ from backend.api.routes import instruments  # noqa: F401
 from backend.api.models_market_history import MarketOutlookHistory, MarketReportHistory
 from backend.api.routes import market, news, watchlist, ws  # noqa: F401
 from backend.shared.helpers import alert_utils, date_time_utils, genai_api, settings
-from backend.tests.market_cycle_helpers import DAY, Clock, MemoryStore, make_engine, when
+from backend.tests.market_cycle_helpers import (
+    DAY, Clock, MemoryStore, make_engine, sync_patchers, when)
 
 CLOCK = Clock(when(5))
 TABLES = [m.__table__ for m in (models.Setting, models.Agent, models.MarketReport,
@@ -191,6 +192,7 @@ class World:
             # sends, environment
             P(ws, "broadcast", MagicMock()),
             P(news, "is_enabled", return_value=True),
+            *sync_patchers(),               # the P&L chain
             P(cyc, "_is_prod", return_value=True),
             patch("backend.shared.helpers.utils.is_engine_idle", return_value=False),
             P(cal, "refresh_schedule", AsyncMock()),

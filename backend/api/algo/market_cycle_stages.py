@@ -63,5 +63,6 @@ mcx_close = CYCLE.stage("2330-mcx-close", at=_close_of("MCX"), until=_NEXT_RESET
 maint = CYCLE.stage("0200-all-maint", at=next_day(CYCLE.at(lambda: _mt.POST_MIDNIGHT_GUARD)),
                     until=CYCLE.end_of_day(1), defer=True)
 
-TASK_MODULES = ("market_cycle_start", "market_cycle_open", "market_cycle_close",
+TASK_MODULES = ("market_cycle_start", "market_cycle_open", "market_cycle_pnl",
+                "market_cycle_close",
                 "market_cycle_maint")

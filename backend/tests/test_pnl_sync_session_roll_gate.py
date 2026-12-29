@@ -45,58 +45,6 @@ async def test_gate_matrix(h, m, trading, marker, want):
 
 
 @pytest.mark.asyncio
-async def test_restart_at_0600_does_not_run_cycle_until_marker():
-    cycle = AsyncMock()
-    clock = [_at(6, 0)]
-    marker = [None]
-    sleeps = []
-
-    async def sleep(_):
-        cycle.assert_not_awaited()
-        sleeps.append(clock[0])
-        clock[0] = _at(8, 5)
-        marker[0] = _D if len(sleeps) > 1 else None
-
-    with patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=True), \
-         patch("backend.api.background_tasks.session_cycle._pcf_marker_date",
-               AsyncMock(side_effect=lambda: marker[0])):
-        assert await g.wait_for_session_roll(lambda: clock[0], sleep=sleep) is True
-    assert len(sleeps) == 2 and sleeps[0] == _at(6, 0)  # 06:00 and 08:05(no marker) waited
-
-
-@pytest.mark.asyncio
-async def test_day_rollover_while_waiting_skips():
-    cycle = AsyncMock()
-    clock = [_at(21, 0)]
-    async def sleep(_):
-        clock[0] = _at(0, 5, d=22)
-    with patch("backend.api.helpers.exchange_clock.is_trading_day_today", return_value=True), \
-         patch("backend.api.background_tasks.session_cycle._pcf_marker_date",
-               AsyncMock(return_value=None)):
-        # 21:00 with no marker keeps waiting; the day rolling over ends it without a refresh
-        assert await g.wait_for_session_roll(lambda: clock[0], sleep=sleep) is False
-        clock[0] = _at(23, 0)
-        await g.run_after_session_roll(cycle, lambda: clock[0])
-    cycle.assert_not_awaited()  # >= 22:00 deadline: skipped
-
-
-@pytest.mark.asyncio
-async def test_non_trading_day_never_runs_the_cycle_without_a_close_reset():
-    """Weekend/holiday: the close reset (marker) never lands, so the Kite, Dhan
-    and Groww refresh never starts and there is no calendar check to keep."""
-    cycle = AsyncMock()
-    clock = [_at(5, 30)]
-
-    async def sleep(_):
-        clock[0] = _at(0, 5, d=22) if clock[0].hour == 23 else clock[0].replace(hour=clock[0].hour + 6)
-
-    with patch("backend.api.background_tasks.session_cycle._pcf_marker_date",
-               AsyncMock(return_value=None)):
-        assert await g.wait_for_session_roll(lambda: clock[0], sleep=sleep) is False
-    cycle.assert_not_awaited()
-
-
-@pytest.mark.asyncio
 async def test_an_unreadable_marker_waits_it_does_not_release():
     clock = [_at(9, 0)]
     with patch("backend.api.background_tasks.session_cycle._pcf_marker_date",

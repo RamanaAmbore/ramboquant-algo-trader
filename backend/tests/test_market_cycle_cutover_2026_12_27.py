@@ -14,7 +14,8 @@ from backend.api.algo import market_cycle_start as ds
 from backend.api.algo import market_cycle as ev
 from backend.api.algo.market_cycle_store import DbStore
 from backend.api.background_tasks import market_content
-from backend.tests.market_cycle_helpers import DAY, Clock, MemoryStore, drain, make_engine, when
+from backend.tests.market_cycle_helpers import (
+    DAY, Clock, MemoryStore, drain, make_engine, no_real_sync, when)
 
 pytestmark = pytest.mark.asyncio
 
@@ -22,7 +23,9 @@ async def _first_boot(hour, *, idle=False):
     """A first deploy at `hour`: every legacy marker of the day set, empty run table."""
     send, fetch, outlook, news, purge, cal_pass, giveup = (AsyncMock() for _ in range(7))
     eng = make_engine(mc.engine().cycle, clock=Clock(when(hour)))
-    with patch.object(ev, "_is_prod", return_value=True), \
+    # the P&L chain has no done marker: on a first day it runs (the scripts skip what is
+    # current); here it must never launch them for real
+    with no_real_sync(), patch.object(ev, "_is_prod", return_value=True), \
          patch.object(cal, "refresh_schedule", AsyncMock()), \
          patch.object(cal, "market_day", AsyncMock(return_value="open")), \
          patch.object(ds, "marker_date", AsyncMock(return_value=DAY)), \
@@ -50,9 +53,11 @@ async def _first_boot(hour, *, idle=False):
 @pytest.mark.parametrize("hour,idle", [(6, False), (14, False), (23, False), (14, True)])
 async def test_first_boot_over_legacy_markers_repeats_nothing_and_alerts_nothing(hour, idle):
     eng, purge = await _first_boot(hour, idle=idle)
-    states = {k: r.status for (d, k), r in eng.store.rows.items() if d == DAY}
+    # after 22:00 the syncs are recorded missed, without an alert (#138)
+    quiet = {"pnl_kite", "pnl_dhan"} if hour >= 22 else set()
+    states = {k: r.status for (d, k), r in eng.store.rows.items() if d == DAY and k not in quiet}
     assert not {"failed", "missed"} & set(states.values()), states
-    assert all(r.alerted_at is None for r in eng.store.rows.values())
+    assert all(r.alerted_at is None for (_, k), r in eng.store.rows.items() if k not in quiet)
     assert (DAY - timedelta(days=1), "calendar_refresh") not in eng.store.rows
     purge.assert_awaited_once()          # no done probe: its own marker makes it a no-op
 

@@ -108,32 +108,6 @@ def test_weekdays_after_half_open_span():
     assert bg._weekdays_after(date(2026, 12, 21), mon) == 0   # b < a
 
 
-def test_pnl_sync_needs_resume_predicate():
-    today = date(2026, 12, 18)
-    now = datetime(2026, 12, 18, 6, 0)
-    target = dtime(5, 30)
-    yday = today - timedelta(days=1)
-    assert bg._pnl_sync_needs_resume(now, today, yday, target) is True
-    # absent cycle marker never resumes
-    assert bg._pnl_sync_needs_resume(now, today, None, target) is False
-    # cycle already finished today
-    assert bg._pnl_sync_needs_resume(now, today, today, target) is False
-    # wake-up has not run today
-    assert bg._pnl_sync_needs_resume(now, yday, yday, target) is False
-    # before the wake-up time
-    assert bg._pnl_sync_needs_resume(datetime(2026, 12, 18, 5, 0), today, yday, target) is False
-
-
-# ── holiday refresh catch-up ─────────────────────────────────────────────
-def test_hr_needs_catchup():
-    now = datetime(2026, 12, 18, 6, 0)
-    t = dtime(5, 30)
-    assert bg._hr_needs_catchup(now, None, t) is True
-    assert bg._hr_needs_catchup(now, date(2026, 12, 17), t) is True
-    assert bg._hr_needs_catchup(now, date(2026, 12, 18), t) is False
-    assert bg._hr_needs_catchup(datetime(2026, 12, 18, 5, 0), None, t) is False
-
-
 # ── deploy sync decision ─────────────────────────────────────────────────
 def test_deploy_sync_decision_full_state_machine():
     t0 = datetime(2026, 12, 18, 10, 0)

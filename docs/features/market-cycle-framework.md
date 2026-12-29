@@ -514,3 +514,32 @@ Overrides A to O for this stage. Code: `algo/market_cycle_open.py`; tests:
 - **Time limits** (#143 pattern): both tasks are cut after 300 s, alerted as running too long and
   retried 30 min later, so one hung marker attempt delays the P&L sync by about 35 min instead of
   for good.
+
+## Q. The P&L chain as built (#138, 2026-12-29, decision-by-claude)
+
+Overrides A to P for these tasks. Code: `algo/market_cycle_pnl.py`; tests:
+`test_market_cycle_pnl_characterisation_2026_12_29.py` (written against the old scheduler first).
+
+| Task | Needs / after | Catch-up | Time limit |
+|---|---|---|---|
+| `pnl_kite` | marker | `five_tries`, not started at or after 22:00 | 3000 s |
+| `entry_baseline` | `pnl_kite` | `once` | 1800 s |
+| `pnl_dhan` | marker | `once`, not started at or after 22:00 | 1200 s |
+| `pnl_dhan_derive` | `pnl_dhan` | `once` | 1200 s |
+| `tradebook_gap_check` | marker; after `pnl_kite` | `once` | 900 s |
+| `pnl_sync_done` | marker; after `pnl_kite`, `pnl_dhan` | `once` | 900 s |
+
+- **All** are `nse_open`, prod only, with no `boot` grant: a restart continues the day's count.
+- **No `done` probe.** The Kite MTD marker also advances when only the pnl report failed, so a probe
+  on it would cancel that retry; the scripts read their markers fresh and exit before any login when
+  nothing is due. The staleness watchdog reads the marker from the database, never the settings cache.
+- **Alerts.** Exhausted Kite attempts raise the engine's CRITICAL (replaces the old "giving up" line).
+  A Dhan step logs its own. A sync that never started is quiet, as before.
+- **Changed from the old cycle:** `entry_baseline` and derive-pnl no longer run when their source
+  failed; Kite and Dhan may run at the same time; no retry after 22:00 (was: until midnight); on a
+  first start after 22:00 the two read-only checks still run.
+- **Cut-over.** There is no migration of the old cycle-done marker: a deploy after 08:00 on a market
+  day runs the chain once more that day. Deploy before 08:00 or on a closed day to avoid it.
+- **Deleted:** `_task_holiday_refresh` (`bg-holiday-refresh`), `_spawn_daily_pnl_sync`,
+  `_daily_pnl_sync_cycle`, the restart-resume and cycle marker, `wait_for_session_roll`.
+

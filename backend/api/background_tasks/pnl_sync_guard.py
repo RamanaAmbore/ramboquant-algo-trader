@@ -1,25 +1,14 @@
-"""Restart/lifecycle guards for the daily P&L sync cycle (kept out of
-pnl_sync.py, which is at its file-size cap).
+"""Guards for the daily P&L sync (kept out of pnl_sync.py, which is near its size cap).
 
-* `cycle_done_on(day)` — the cycle's own done marker (`_PNL_SYNC_CYCLE_MARKER_KEY`,
-  written only when a cycle FINISHES) already equals `day`. A restart that lands
-  inside the 05:30-08:00 holiday-refresh window (whose own marker is written only
-  at the end of `_do_all()`, which can retry until 08:00) must not re-run a cycle
-  that already finished today: each re-run is a Kite Console Playwright login.
-* `PNL_SYNC_RESUME_DEADLINE` — a restart-resume never begins after this IST time,
-  so a multi-hour Kite retry sequence is not started late in the day only to be
-  abandoned at the day rollover.
-* `wait_for_session_roll()` — the cycle never starts before the current
-  session's 08:00 IST roll (the prev-close-fix marker `_pcf_marker_date()`
-  == today). Before it, the positions Day P&L still carries yesterday's
-  realized profit; importing the same profit into realized P&L (NAV) would
-  count it twice. The close reset is the ONLY trigger (2026-12-27): it runs on
-  market-open days only, so weekends and holidays never start the Kite, Dhan or
-  Groww refresh and no separate calendar check exists. A day whose marker never
-  lands runs no refresh (the close reset's own failure is the alert) until the
-  `PNL_SYNC_RESUME_DEADLINE` day-end skip.
+* `session_roll_gate` / `cli_session_roll_refusal` — no sync before the current
+  session's 08:00 IST roll (the prev-close marker `_pcf_marker_date()` == today):
+  until then the positions Day P&L still carries yesterday's realized profit, and
+  importing it into realized P&L (NAV) would count it twice. The background run
+  is ordered after the marker by the market cycle (`algo/market_cycle_pnl`); this
+  gate protects an operator's CLI run.
+* `PNL_SYNC_RESUME_DEADLINE` — no source sync starts at or after this IST time.
 * `kill_and_reap(proc)` — terminate a child subprocess and reap it (no orphan
-  Playwright/Chromium when the owning task is cancelled on shutdown).
+  Playwright/Chromium when the owning task is cancelled).
 """
 import asyncio
 from datetime import date, time as dtime
@@ -27,7 +16,6 @@ from backend.shared.helpers import market_times as _mt
 
 PNL_SYNC_RESUME_DEADLINE = dtime(22, 0)
 PNL_SYNC_GATE_EARLIEST = _mt.SESSION_RESET
-PNL_SYNC_GATE_POLL_S = 60
 
 
 async def session_roll_gate(now) -> str:
@@ -48,28 +36,12 @@ async def session_roll_gate(now) -> str:
     return "wait"
 
 
-async def wait_for_session_roll(now_fn, sleep=asyncio.sleep) -> bool:
-    """Block until the sync may start. False = the IST day rolled while
-    waiting (caller skips; the next day's wake-up owns it)."""
-    start = now_fn().date()
-    while True:
-        now = now_fn()
-        if now.date() != start:
-            return False
-        verdict = await session_roll_gate(now)
-        if verdict == "go":
-            return True
-        if verdict == "fallback":
-            return False
-        await sleep(PNL_SYNC_GATE_POLL_S)
-
-
 async def cli_session_roll_refusal(now_fn=None) -> "str | None":
     """Refusal text when an operator CLI P&L sync is started before the session
     roll (GAP-22): a run before the 08:00 prev-close marker imports yesterday's
     realized profit that positions Day P&L still carries, double counting it in
     NAV. None = go. `PNL_SYNC_SKIP_SESSION_ROLL_GATE=1` is the explicit override;
-    the fallback verdict (marker never landed) is allowed, as in the background."""
+    the fallback verdict (past the day's deadline) is allowed."""
     import os
     if os.environ.get("PNL_SYNC_SKIP_SESSION_ROLL_GATE") == "1":
         return None
@@ -82,15 +54,6 @@ async def cli_session_roll_refusal(now_fn=None) -> "str | None":
             "PNL_SYNC_SKIP_SESSION_ROLL_GATE=1 to override.")
 
 
-def cycle_done_on(day: date) -> bool:
-    from backend.api.background_tasks.pnl_sync import _PNL_SYNC_CYCLE_MARKER_KEY
-    from backend.shared.helpers.settings import get_string
-    try:
-        return get_string(_PNL_SYNC_CYCLE_MARKER_KEY, "") == day.isoformat()
-    except Exception:
-        return False  # unknown marker never blocks a sync
-
-
 async def kill_and_reap(proc) -> None:
     try:
         proc.kill()
@@ -101,12 +64,3 @@ async def kill_and_reap(proc) -> None:
     except BaseException:  # noqa: BLE001 - reaping is best-effort, even mid-cancel
         pass
 
-
-async def run_after_session_roll(cycle, now_fn) -> None:
-    """Run `cycle()` once the session-roll gate opens; skip if the day rolled."""
-    if not await wait_for_session_roll(now_fn):
-        import logging
-        logging.getLogger(__name__).info(
-            "[PNL-SYNC] no close reset today (weekend, holiday or not yet run) -- no refresh today")
-        return
-    await cycle()

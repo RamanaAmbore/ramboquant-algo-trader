@@ -6,12 +6,8 @@ import asyncio
 import time as _time
 from backend.api.cache import peek as _cache_peek_chain
 from backend.api.persistence.instruments_warm_policy import warm_fresh as _instruments_warm_fresh
-from datetime import date, datetime, timedelta, time as dtime, timezone
+from datetime import date, datetime, timedelta, timezone
 from backend.shared.helpers.date_time_utils import timestamp_indian
-from backend.api.background_tasks.pnl_sync import (
-    _pnl_sync_resume_after_restart,
-    _spawn_daily_pnl_sync,
-)
 from backend.api.background_tasks._common import _run, _run_content, logger
 
 async def _task_instruments() -> None:
@@ -141,19 +137,8 @@ async def _task_chain_instruments() -> None:
 
 
 async def _hr_marker_date() -> "date | None":
-    """DB-backed 'did today's holiday-refresh cron already run' marker.
-
-    Restart-safety fix (2026-10-20): `_task_holiday_refresh`'s loop was
-    previously a pure wall-clock sleep-until-next-05:30 cycle with no DB
-    check at all. A restart landing AFTER 05:30 silently skipped that
-    whole day's calendar refresh with no catch-up — masked most days by
-    the Tier-3 DB holiday cache serving yesterday's data, but a same-day
-    calendar change (e.g. an ad-hoc SEBI special-session announcement)
-    would be missed entirely until the NEXT day's 05:30 wake-up. Module-
-    level (not nested in `_task_holiday_refresh`) so it — and the
-    catch-up decision below — are independently unit-testable without
-    driving the task's own infinite loop.
-    """
+    """The date the day's calendar refresh last completed (written by the market
+    cycle's `calendar_refresh`), None when never or unreadable."""
     from backend.shared.helpers.settings import get_string
     raw = get_string("task_markers.holiday_refresh_date", "")
     if not raw:
@@ -169,54 +154,10 @@ async def _hr_mark_done(d: date) -> None:
         "task_markers.holiday_refresh_date", d.isoformat(),
         category="task_markers",
         description=(
-            "Last IST date the 05:30 holiday-refresh cron completed "
-            "(restart-safety marker — gates both the restart catch-up "
-            "check and the normal scheduled wake-up)."
+            "Last IST date the 05:30 holiday-refresh completed "
+            "(done marker of the market cycle's calendar_refresh)."
         ),
     )
-
-
-def _hr_needs_catchup(now_ist: datetime, marker_date: "date | None",
-                       target_time: dtime) -> bool:
-    """Pure decision: should a just-started process run the holiday
-    refresh immediately instead of waiting for the next scheduled slot?
-
-    True only when today's scheduled time has already passed AND today's
-    run hasn't happened yet per the marker. Split out as a pure function
-    (no I/O) so the restart-catch-up behaviour is directly testable."""
-    return now_ist.time() >= target_time and marker_date != now_ist.date()
-
-
-async def _task_holiday_refresh() -> None:
-    """05:30 IST wake-up (``holiday_refresh_time``) for the daily P&L sync only; the
-    calendar, content and status report of that hour belong to the market cycle's
-    ``0530-all-start`` stage, which writes the marker read here.
-
-    At boot: the day's marker missing after 05:30 -> spawn the sync; otherwise
-    re-spawn it only when today's cycle never finished.
-    """
-    from backend.shared.helpers.market_times import holiday_refresh_time
-
-    now = timestamp_indian()
-    at = holiday_refresh_time()
-    target = dtime(at.hour, at.minute)
-    if _hr_needs_catchup(now, await _hr_marker_date(), target):
-        _spawn_daily_pnl_sync()
-    else:
-        try:
-            await _pnl_sync_resume_after_restart(now, await _hr_marker_date(), target)
-        except Exception as e:
-            logger.warning(f"[PNL-SYNC] resume-after-restart check failed: {e}")
-
-    while True:
-        now = timestamp_indian()
-        at = holiday_refresh_time()
-        nxt = now.replace(hour=at.hour, minute=at.minute, second=0, microsecond=0)
-        if nxt <= now:
-            nxt += timedelta(days=1)
-        logger.info(f"Background: next P&L sync wake-up {nxt.strftime('%H:%M')} IST")
-        await asyncio.sleep((nxt - now).total_seconds())
-        _spawn_daily_pnl_sync()
 
 
 async def _hedge_proxy_regression_once() -> None:

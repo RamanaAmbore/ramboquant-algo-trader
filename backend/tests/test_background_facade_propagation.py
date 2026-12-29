@@ -165,15 +165,15 @@ def test_rebindable_state_is_owned_by_one_module_and_not_copied(name):
 
 
 def test_state_write_through_and_read_back_after_owner_rebinds():
-    owner = bg._STATE_OWNER["_PNL_SYNC_TASK"]
-    prev = owner._PNL_SYNC_TASK
+    owner = bg._STATE_OWNER["_ticker_stop_done_global"]
+    prev = owner._ticker_stop_done_global
     try:
-        bg._PNL_SYNC_TASK = "A"
-        assert owner._PNL_SYNC_TASK == "A"
-        owner._PNL_SYNC_TASK = "B"          # the owner rebinds (as a spawner would)
-        assert bg._PNL_SYNC_TASK == "B"     # the facade never goes stale
+        bg._ticker_stop_done_global = "A"
+        assert owner._ticker_stop_done_global == "A"
+        owner._ticker_stop_done_global = "B"          # the owner rebinds (as a spawner would)
+        assert bg._ticker_stop_done_global == "B"     # the facade never goes stale
     finally:
-        owner._PNL_SYNC_TASK = prev
+        owner._ticker_stop_done_global = prev
 
 
 def test_all_modules_share_the_original_logger_name():

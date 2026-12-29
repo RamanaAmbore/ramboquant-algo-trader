@@ -87,7 +87,6 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "bg-daily-snapshot": (READ, ()),
     "bg-sparkline-warm": (READ, ("execution.dev_active",)),
     "bg-ticker-watchdog": (READ, ("execution.dev_active",)),
-    "bg-holiday-refresh": (READ, ()),
     "bg-settings-reload": (READ, ()),          # the watcher itself
     "bg-trade-fill-reconcile": (READ, ()),
     "bg-expiry-watch": (READ, _EXPIRY),

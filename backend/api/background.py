@@ -19,7 +19,7 @@ Two tasks are started on Litestar startup:
                          visitor on a live Gemini call). The daily proactive
                          refresh itself no longer runs on its own clock —
                          see the market cycle stage `0530-all-start`, at the
-                         same 05:30 IST wake-up as _task_holiday_refresh.
+                         same 05:30 IST wake-up as the calendar refresh.
 
 All tasks are cancelled cleanly on Litestar shutdown.
 
@@ -107,14 +107,12 @@ from backend.api.background_tasks.market_content import (  # noqa: F401
     _dc_retention_purge_step, _dc_giveup, _task_news_keepwarm, _news_keepwarm_once,
 )
 from backend.api.background_tasks.pnl_sync import (  # noqa: F401
-    _PNL_SYNC_STEP_TIMEOUT_S, _PNL_SYNC_KITE_STEP_TIMEOUT_S, _PNL_SYNC_KITE_MAX_ATTEMPTS,
-    _PNL_SYNC_KITE_RETRY_INTERVAL_S, _run_pnl_sync_step, _PNL_GAP_CHECK_LOOKBACK_DAYS,
-    _PNL_GAP_SYNC_SEGMENT_FOR_BUCKET, _pnl_gap_resolve_window, _pnl_gap_kite_accounts,
-    _pnl_gap_active_months, _pnl_gap_tradebook_months, _pnl_gap_alert_one,
-    _pnl_gap_emit_alerts, _check_tradebook_month_coverage_gap, _PNL_SYNC_CYCLE_MARKER_KEY,
-    _PNL_SYNC_STALE_DAYS, _weekdays_after, _pnl_sync_needs_resume,
-    _check_pnl_sync_staleness, _pnl_sync_finish, _pnl_sync_resume_after_restart,
-    _daily_pnl_sync_cycle, _spawn_daily_pnl_sync,
+    _PNL_SYNC_STEP_TIMEOUT_S, _PNL_SYNC_KITE_STEP_TIMEOUT_S, _run_pnl_sync_step,
+    _PNL_GAP_CHECK_LOOKBACK_DAYS, _PNL_GAP_SYNC_SEGMENT_FOR_BUCKET, _pnl_gap_resolve_window,
+    _pnl_gap_kite_accounts, _pnl_gap_active_months, _pnl_gap_tradebook_months,
+    _pnl_gap_alert_one, _pnl_gap_emit_alerts, _check_tradebook_month_coverage_gap,
+    _PNL_SYNC_STALE_DAYS, _weekdays_after, _check_pnl_sync_staleness,
+    _run_kite_sync_step, _run_dhan_sync_step, _run_dhan_derive_step, _python,
 )
 from backend.api.background_tasks.perf_refresh import (  # noqa: F401
     kick_performance, _perf_probe_open_segments, _perf_fetch_all_broker_data,
@@ -159,7 +157,7 @@ from backend.api.background_tasks.session_cycle import (  # noqa: F401
 )
 from backend.api.background_tasks.data_refresh import (  # noqa: F401
     _task_instruments, _task_chain_instruments, _hr_marker_date, _hr_mark_done,
-    _hr_needs_catchup, _task_holiday_refresh, _hedge_proxy_regression_once,
+    _hedge_proxy_regression_once,
 )
 from backend.api.background_tasks.ops_tasks import (  # noqa: F401
     _sim_cleanup_once, _mcp_audit_cleanup_once, _visitor_report_send_telegram_today,
@@ -288,7 +286,6 @@ async def on_startup(app) -> None:
         asyncio.create_task(_supervised(_task_visitor_log_daily,               name="bg-visitor-log"),     name="bg-visitor-log"),
         asyncio.create_task(_supervised(lambda: _task_sparkline_warm(state),   name="bg-sparkline-warm"),  name="bg-sparkline-warm"),
         asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
-        asyncio.create_task(_supervised(_task_holiday_refresh,                 name="bg-holiday-refresh"), name="bg-holiday-refresh"),
         *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
         spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
         # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
@@ -405,7 +402,6 @@ _STATE_OWNER = {
     '_MARKET_STATUS_CACHE': _bt_market_status,
     '_MARKET_STATUS_CACHE_DATE': _bt_market_status,
     '_PERF_KICK_EVENT': _bt_perf_refresh,
-    '_PNL_SYNC_TASK': _bt_pnl_sync,
     '_TICKER_CALENDAR_STATE': _bt_session_cycle,
     '_expiry_last_run_date': _bt_post_market,
     '_intraday_equity': _bt_perf_refresh,

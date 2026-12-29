@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+## Hard rules: when the daily sync runs (#138)
+
+- The market cycle runs it (`algo/market_cycle_pnl`, stage `0800-all-open`, NSE market days, prod only). There is no other scheduler; the 05:30 spawn, the gate polling and the cycle-done marker are gone, and history below that names them is history.
+- Nothing starts before the 08:00 previous-close marker (NAV double count). `cli_session_roll_refusal` keeps the same rule for CLI runs.
+- Kite: 5 attempts, 30 min apart, none started at or after 22:00; the count is durable, so a restart never repeats an exhausted Console login. Dhan: one attempt.
+- `entry_baseline` needs a successful Kite sync and `pnl_dhan_derive` a successful Dhan sync; the tradebook gap check and the staleness watchdog run after Kite settles, failed or not.
+
 **Kite Console P&L, tradebook and ledger backfill — Playwright over the Kite web Console (2026-11-27)** —**Kite Console P&L, tradebook and ledger backfill — Playwright over the Kite web Console (2026-11-27)** —
 Kite Connect has no historical trade or P&L report, so [scripts/kite_console_pnl_sync.py](../../scripts/kite_console_pnl_sync.py)
 drives the Kite Console web UI offline. It must never place orders. It runs standalone (outside

@@ -68,7 +68,7 @@ async def test_a_task_without_a_limit_is_unchanged():
     assert row(eng, "slow").last_error == "timeout after 0.05s" and not overruns(cap)
 
 
-def test_the_content_maintenance_and_reset_tasks_declare_a_limit():
+def test_the_content_maintenance_and_reset_stage_tasks_declare_a_limit():
     tasks = cyc.engine().cycle.tasks
     maint = {k for k, t in tasks.items() if t.stage == "0200-all-maint"}
     reset = {k for k, t in tasks.items() if t.stage == "0800-all-open"}

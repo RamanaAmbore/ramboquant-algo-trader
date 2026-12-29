@@ -23,7 +23,7 @@ REAL_SWEEP = sc._sweep_stale_drafts       # before any fixture patches it
 def test_the_stage_declaration():
     cycle = mc.engine().cycle
     tasks = {k: t for k, t in cycle.tasks.items() if t.stage == "0800-all-open"}
-    assert list(tasks) == ["prev_close_marker", "draft_sweep"]
+    assert list(tasks)[:2] == ["prev_close_marker", "draft_sweep"]
     assert tasks["draft_sweep"].needs == ("prev_close_marker",)
     assert {t.days for t in tasks.values()} == {"nse_open"}
     assert cycle.stages["0800-all-open"].at(MON) == at(MON, 8)

@@ -7,7 +7,7 @@ Pins the robustness fixes found against real prod evidence:
   * Dhan marker never skips a gap or regresses,
   * an EMPTY ledger pull never deletes stored rows,
   * single-instance flock for the Console scraper,
-  * cycle restart-resume predicate + staleness watchdog + done marker.
+  * the staleness watchdog.
 """
 from __future__ import annotations
 
@@ -242,55 +242,6 @@ class TestDhanMarkerMayAdvance:
         mark.assert_not_awaited()
 
 
-# --------------------------------------------------------------------------
-# Cycle: restart resume predicate, staleness watchdog, done marker
-# --------------------------------------------------------------------------
-class TestRestartResumePredicate:
-    T = dtime(5, 30)
-
-    def _now(self, h=9, m=0):
-        return datetime(2026, 12, 16, h, m)
-
-    def test_interrupted_cycle_resumes(self):
-        from backend.api import background as bg
-        assert bg._pnl_sync_needs_resume(
-            self._now(), date(2026, 12, 16), date(2026, 12, 15), self.T) is True
-
-    def test_finished_today_does_not_resume(self):
-        from backend.api import background as bg
-        assert bg._pnl_sync_needs_resume(
-            self._now(), date(2026, 12, 16), date(2026, 12, 16), self.T) is False
-
-    def test_no_cycle_marker_ever_does_not_resume(self):
-        from backend.api import background as bg
-        assert bg._pnl_sync_needs_resume(
-            self._now(), date(2026, 12, 16), None, self.T) is False
-
-    def test_wakeup_not_yet_run_defers_to_hr_catchup(self):
-        from backend.api import background as bg
-        assert bg._pnl_sync_needs_resume(
-            self._now(), date(2026, 12, 15), date(2026, 12, 15), self.T) is False
-
-    def test_before_target_time_does_not_resume(self):
-        from backend.api import background as bg
-        assert bg._pnl_sync_needs_resume(
-            self._now(4, 0), date(2026, 12, 16), date(2026, 12, 15), self.T) is False
-
-    @pytest.mark.asyncio
-    async def test_resume_hook_spawns_only_when_needed(self):
-        from backend.api import background as bg
-        with patch("backend.shared.helpers.settings.get_string", return_value="2026-12-15"), \
-             patch.object(bg, "_spawn_daily_pnl_sync") as spawn:
-            assert await bg._pnl_sync_resume_after_restart(
-                self._now(), date(2026, 12, 16), self.T) is True
-            spawn.assert_called_once()
-        with patch("backend.shared.helpers.settings.get_string", return_value="2026-12-16"), \
-             patch.object(bg, "_spawn_daily_pnl_sync") as spawn:
-            assert await bg._pnl_sync_resume_after_restart(
-                self._now(), date(2026, 12, 16), self.T) is False
-            spawn.assert_not_called()
-
-
 class TestStalenessWatchdog:
     async def _run(self, synced, expected, caplog):
         from backend.api import background as bg
@@ -329,59 +280,6 @@ class TestStalenessWatchdog:
     @pytest.mark.asyncio
     async def test_missing_marker_is_quiet(self, caplog):
         assert await self._run(None, date(2026, 12, 14), caplog) == []
-
-
-class TestCycleWritesDoneMarker:
-    @pytest.mark.asyncio
-    async def test_finish_checks_staleness_then_writes_marker(self):
-        from backend.api import background as bg
-        with patch.object(bg, "_check_pnl_sync_staleness", AsyncMock()) as chk, \
-             patch("backend.shared.helpers.settings.set_string", AsyncMock()) as setter:
-            await bg._pnl_sync_finish(date(2026, 12, 16))
-        chk.assert_awaited_once()
-        assert setter.await_args.args[:2] == (bg._PNL_SYNC_CYCLE_MARKER_KEY, "2026-12-16")
-
-    @pytest.mark.asyncio
-    async def test_every_cycle_exit_calls_finish(self):
-        from backend.api import background as bg
-
-        async def ok(label, argv, *, root, timeout_s=None):
-            return True
-
-        async def bad(label, argv, *, root, timeout_s=None):
-            return "dhan" in label  # kite always fails
-
-        for step, expect in ((ok, 1), (bad, 1)):
-            with patch.object(bg, "_run_pnl_sync_step", step), \
-                 patch("backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                       AsyncMock()), \
-                 patch.object(bg, "_check_tradebook_month_coverage_gap", AsyncMock()), \
-                 patch.object(bg.asyncio, "sleep", AsyncMock()), \
-                 patch.object(bg, "_pnl_sync_finish", AsyncMock()) as fin:
-                await bg._daily_pnl_sync_cycle()
-            assert fin.await_count == expect
-
-    @pytest.mark.asyncio
-    async def test_cancel_leaves_marker_unwritten(self):
-        """A shutdown CancelledError mid-retry must not mark the cycle done."""
-        import asyncio
-        from backend.api import background as bg
-
-        async def bad(label, argv, *, root, timeout_s=None):
-            return "dhan" in label
-
-        async def cancel(*_a, **_k):
-            raise asyncio.CancelledError()
-
-        with patch.object(bg, "_run_pnl_sync_step", bad), \
-             patch("backend.api.algo.entry_baseline_reconcile.run_entry_baseline_reconciliation",
-                   AsyncMock()), \
-             patch.object(bg, "_check_tradebook_month_coverage_gap", AsyncMock()), \
-             patch.object(bg.asyncio, "sleep", cancel), \
-             patch.object(bg, "_pnl_sync_finish", AsyncMock()) as fin:
-            with pytest.raises(asyncio.CancelledError):
-                await bg._daily_pnl_sync_cycle()
-        fin.assert_not_awaited()
 
 
 class TestGapAlertCarriesSinceHint:
