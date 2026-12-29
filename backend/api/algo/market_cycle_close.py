@@ -1,7 +1,11 @@
 """Close-price tasks (#141): per exchange family `price_close_*` at the close,
 `price_settle_*` from close+15, and the daily `price_fill` for sessions still missing
 prices or a close write of the held book (weekends, holidays, restarts). Every body refuses to store after 08:00 of that
-exchange's next open day (`price_capture`)."""
+exchange's next open day (`price_capture`).
+
+Every task has a time limit (#160, the #143 pattern): a hung one would hold one of the run
+slots and keep the 08:00 marker waiting. A cut is alerted as running too long and retried;
+every write is one idempotent commit, and the held-book write is never split."""
 from __future__ import annotations
 
 from backend.api.algo import price_capture as pc
@@ -16,6 +20,8 @@ from backend.shared.helpers.settings_registry import USES_PRICE_SNAPSHOT
 _DAYS = {"NSE": NSE_OPEN, "NFO": NSE_OPEN, "CDS": CDS_OPEN, "MCX": MCX_OPEN}
 _STAGES = {"NSE": nse_close, "NFO": nfo_close, "CDS": cds_close, "MCX": mcx_close}
 _NEXT_MORNING = next_day(CYCLE.at(lambda: _mt.SESSION_RESET))
+LIMIT_S = 900                  # one family's close: quote batches and price writes
+LONG_LIMIT_S = 1800            # held book and sparklines too (`price_fill`: every family)
 
 
 def _settle_offset() -> int:
@@ -34,12 +40,12 @@ def _declare(market: str) -> None:
     name = market.lower()
 
     @stage.task(f"price_close_{name}", days=_DAYS[market], catchup=ALWAYS,
-                uses=USES_PRICE_SNAPSHOT)
+                uses=USES_PRICE_SNAPSHOT, limit_s=LIMIT_S)
     async def price_close(ctx: Ctx) -> None:
         await pc.capture(market, ctx.cycle_date)
 
     @stage.task(f"price_settle_{name}", days=_DAYS[market], catchup=ALWAYS,
-                uses=USES_PRICE_SNAPSHOT, at=offset(stage.at, _settle_offset))
+                uses=USES_PRICE_SNAPSHOT, at=offset(stage.at, _settle_offset), limit_s=LONG_LIMIT_S)
     async def price_settle(ctx: Ctx) -> None:
         await pc.settle_session(market, ctx.cycle_date, refetch=True)
         await _sparkline(ctx.cycle_date)
@@ -50,7 +56,7 @@ for _market in ps.MARKETS:
 
 
 @start.task("price_fill", days=EVERY_DAY, catchup=ALWAYS, uses=USES_PRICE_SNAPSHOT,
-            until=_NEXT_MORNING)
+            until=_NEXT_MORNING, limit_s=LONG_LIMIT_S)
 async def price_fill(ctx: Ctx) -> None:
     """The last session of each exchange family: whatever is still unpriced or has no
     book rows. One family's failure does not stop the others."""

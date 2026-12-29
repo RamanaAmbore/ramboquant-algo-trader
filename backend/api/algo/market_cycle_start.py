@@ -22,6 +22,8 @@ _QUOTA = "Gemini quota blocked today"
 _MARK_TRIES, _MARK_TIMEOUT_S, _MARK_PAUSE_S = 3, 10.0, 2.0
 # one content attempt: well past a slow AI call with its retries and backup provider (#143)
 _CONTENT_LIMIT_S = 900
+# NSE feed reads, the status prime and one broker login per account (#160)
+_CALENDAR_LIMIT_S = 900
 # the legacy loops made a last pass at ~08:00, so the window closes after it
 _LAST_PASS = offset(CYCLE.at(lambda: _mt.SESSION_RESET), lambda: 30)
 
@@ -148,7 +150,7 @@ async def _digest_gate(ctx: Ctx) -> bool:
 
 
 @start.task("calendar_refresh", days=EVERY_DAY, catchup=ALWAYS, done=_calendar_done, until=_LAST_PASS,
-            uses=USES_CALENDAR_REFRESH)
+            uses=USES_CALENDAR_REFRESH, limit_s=_CALENDAR_LIMIT_S)
 async def calendar_refresh(ctx: Ctx) -> None:
     """One round of the legacy 05:30 wake-up body (`holiday_calendar`)."""
     from backend.api.background_tasks.holiday_calendar import calendar_refresh_pass

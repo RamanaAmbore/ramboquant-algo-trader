@@ -26,7 +26,7 @@ async def _run(fn, *args):
 
 
 async def _run_content(fn, *args):
-    """AI market / outlook calls: one throwaway thread per call. A cut (timed-out) call
+    """Calls a time limit may cut (AI, price quotes, broker logins): one throwaway thread per call. A cut (timed-out) call
     leaves its thread running; in a shared pool repeated hangs would use up every worker,
     the broker pool's above or a later attempt's (#143)."""
     pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="ramboq-content")

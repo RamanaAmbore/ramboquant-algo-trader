@@ -11,10 +11,12 @@ from datetime import date, datetime, timedelta
 from sqlalchemy import func, select, text
 
 from backend.api.algo import price_session as ps
+from backend.api.background_tasks._common import _run_content
 from backend.api.database import async_session
 from backend.api.models import DailyBook
 from backend.api.persistence import price_snapshot_store as store
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.tasks import spawn_retained
 
 logger = get_logger(__name__)
 
@@ -143,7 +145,7 @@ async def fetch_prices(pairs: "set[tuple[str, str]]", *,
     try:
         broker = get_market_data_broker()
         for i in range(0, len(keys), _CHUNK):
-            answered.update(await asyncio.to_thread(broker.quote, keys[i:i + _CHUNK]) or {})
+            answered.update(await _run_content(broker.quote, keys[i:i + _CHUNK]) or {})
     except Exception as e:
         raise FetchFailed(f"quote failed: {type(e).__name__}: {e}", _positive(answered)) from e
     if keys and not answered and not allow_empty:
@@ -286,8 +288,10 @@ async def complete_held_book(market: str, session: date) -> None:
     accounts = await _accounts_to_write(market, session, session_date_of(now) == session)
     if not accounts:
         return
-    result = await snapshot_daily_book(target_date=session, market_open=False,
-                                       accounts=accounts)
+    # shielded: a time-limit cut never splits an account's rows from its orphan pruning
+    result = await asyncio.shield(spawn_retained(
+        snapshot_daily_book(target_date=session, market_open=False, accounts=accounts),
+        name="price-held-book"))
     if result.get("errors"):
         raise FetchFailed(f"held book: {result['errors'][0]}")
 

@@ -13,7 +13,7 @@ from backend.shared.env_flags import conn_service_enabled
 from backend.api.helpers import exchange_clock
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks.market_status import _resolve_market_status_today
-from backend.api.background_tasks._common import logger
+from backend.api.background_tasks._common import _run_content, logger
 from backend.api.background_tasks.data_refresh import _hr_marker_date, _hr_mark_done  # noqa: F401
 from backend.shared.helpers.utils import config as _cfg
 
@@ -255,7 +255,7 @@ async def calendar_refresh_pass(day: date) -> dict:
         await _resolve_market_status_today(force=True)
     except Exception as e:
         logger.warning(f"Background: market-status cache pre-warm failed: {e}")
-    await asyncio.to_thread(_refresh_tokens)
+    await _run_content(_refresh_tokens)     # a hung login keeps only its own thread
     from backend.api.background_tasks.holiday_refresh_util import refresh_complete
     if refresh_complete(outcomes):  # GAP-36: a give-up is retried, not marked done
         await _hr_mark_done(day)

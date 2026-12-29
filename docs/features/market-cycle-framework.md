@@ -576,3 +576,8 @@ schedulers first), `test_market_cycle_session_2026_12_29.py`.
 - **Deleted:** `_ds_tick_ticker_restart`, `_sg_recover_ticker_connect`, the sleep loops of
   `_task_sparkline_warm` / `_task_instruments` / `_task_chain_instruments`,
   `_task_expiry_check` and the setting `algo.expiry_check_time`.
+
+**Time limits added with S7 (#160, #143 pattern):** `price_close_*` 900 s, `price_settle_*` and
+`price_fill` 1800 s, `calendar_refresh` 900 s. A cut is alerted as running too long and retried
+like a failure. Price quotes and the broker token refresh run on their own throwaway thread;
+the held-book write is shielded, so a cut never splits it.
