@@ -283,3 +283,30 @@ test.describe('full screen fills the space @desktop-only', () => {
     }
   }
 });
+
+test.describe('orders full screen keeps held orders reachable @desktop-only', () => {
+  for (const [w, h] of SIZES) {
+    test(`held card and order list at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      // orders() registers its own **/api/orders/** route, so re-register the held one on top.
+      await orders(page);
+      await page.route('**/api/orders/held/', json({ held: [
+        { id: 1, side: 'SELL', qty: 25, symbol: 'NIFTY26DEC25000CE', account: 'ZG0790', hold: '{"category":"expiry_close"}' },
+      ] }));
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      const held = page.locator('.held-card');
+      await expect(held).toBeVisible({ timeout: 30_000 });
+      await expandIn('.ob-root')(page);
+      await page.waitForTimeout(800);
+      const release = held.getByRole('button', { name: 'Release', exact: true }).first();
+      await release.scrollIntoViewIfNeeded();
+      const hit = await release.evaluate((el) => {
+        const r = el.getBoundingClientRect();
+        return el.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+      });
+      expect(hit, 'held order Release button is not covered').toBe(true);
+      const m = await measure(page.locator('section.bucket-card-activity'), '.ob-root');
+      assertFills(m, 'orders section with held rows');
+    });
+  }
+});

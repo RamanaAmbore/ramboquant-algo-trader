@@ -3356,6 +3356,18 @@
    top offset would be applied a second time. */
 .canonical-modal-panel .fs-card-on { inset: 0 !important; }
 
+/* A card inside a full-screen card (the order book inside the /orders
+   section) stays in flow and takes the room left, so its siblings (held
+   orders) are not covered. */
+.fs-card-on .fs-card-on {
+  position: relative !important;
+  inset: auto !important;
+  flex: 1 1 0 !important;
+  min-height: var(--fs-fill-min, 320px) !important;
+  box-shadow: none !important;
+  animation: none !important;
+}
+
 /* In FULLSCREEN mode the card controls (Refresh, Search, Download,
    DefaultSize) stay inside their CardHeader bar and
    remain visible via sticky positioning. (Collapse button removed
