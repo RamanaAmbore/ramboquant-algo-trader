@@ -1043,7 +1043,7 @@
     <section class="sim-card">
       <div class="sim-section-label">Positions summary</div>
       {#if summaryPositions.length}
-        <table class="sim-summary-grid">
+        <table data-colw="sim.positions" class="sim-summary-grid">
           <thead><tr><th>Account</th><th class="sim-num">Value</th><th class="sim-num">P&amp;L</th><th class="sim-num">Day P&amp;L</th></tr></thead>
           <tbody>
             {#each summaryPositions as row (row.account)}
@@ -1069,7 +1069,7 @@
     {#if summaryHoldings.length}
       <section class="sim-card">
         <div class="sim-section-label">Holdings summary</div>
-        <table class="sim-summary-grid">
+        <table data-colw="sim.holdings" class="sim-summary-grid">
           <thead><tr><th>Account</th><th class="sim-num">Value</th><th class="sim-num">P&amp;L</th><th class="sim-num">Day P&amp;L</th></tr></thead>
           <tbody>
             {#each summaryHoldings as row (row.account)}
@@ -1093,7 +1093,7 @@
   <section class="sim-card">
     <div class="sim-section-label">Past simulations</div>
   {#if pastIterations.length}
-    <table class="sim-summary-grid sim-past-grid">
+    <table data-colw="sim.past" class="sim-summary-grid sim-past-grid">
       <thead><tr><th>Slug</th><th>Regime</th><th>Started</th><th>End</th><th class="sim-num">Fees</th><th class="sim-num">Net P&amp;L</th><th></th></tr></thead>
       <tbody>
         {#each pastIterations as it (it.id)}
@@ -1492,13 +1492,13 @@
       positions on top of the seeded book.
     </div>
   {:else}
-    <div class="custom-pos-grid">
+    <div class="custom-pos-grid" data-colw="sim.custom">
       <div class="custom-pos-headrow">
-        <span>Symbol</span>
-        <span>Qty</span>
-        <span>LTP</span>
-        <span>Account</span>
-        <span></span>
+        <span data-col="symbol">Symbol</span>
+        <span data-col="qty">Qty</span>
+        <span data-col="ltp">LTP</span>
+        <span data-col="account">Account</span>
+        <span data-col="del"></span>
       </div>
       {#each customRows as _row, i (i)}
         <div class="custom-pos-row">
@@ -2331,7 +2331,7 @@
   .custom-pos-headrow,
   .custom-pos-row {
     display: grid;
-    grid-template-columns: minmax(0,2fr) minmax(0,1fr) minmax(0,1fr) minmax(0,1fr) auto;
+    grid-template-columns: var(--cw-symbol, minmax(0,2fr)) var(--cw-qty, minmax(0,1fr)) var(--cw-ltp, minmax(0,1fr)) var(--cw-account, minmax(0,1fr)) var(--cw-del, auto);
     gap: 0.35rem;
     align-items: center;
   }

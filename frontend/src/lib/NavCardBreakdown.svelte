@@ -47,7 +47,7 @@
 <script>
   import { untrack } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
-  import { mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
+  import { mkBaseGridOpts, syncGridRowHeightVar, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
   import { portal } from '$lib/portal';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -108,13 +108,13 @@
     untrack(() => {
       _grid = createGrid(el, {
         ...mkBaseGridOpts(),
-        columnDefs: columns,
+        columnDefs: liftMaxWidth(columns),
         rowData: rows,
         domLayout: 'autoHeight',
         pinnedBottomRowData: total ? [total] : [],
         getRowClass: (p) => (p.data?.account === 'TOTAL' || p.data?.account === 'Unattributed') ? 'totals-row' : '',
       });
-      syncGridRowHeightVar(el);
+      syncGridRowHeightVar(el, _grid);
     });
     return () => {
       try { _grid?.destroy(); } catch (_e) { /* already gone */ }
@@ -199,7 +199,7 @@
         {/snippet}
       </CardHeader>
       <div class="ncb-body">
-        <div class="ag-theme-quartz {theme === 'cream' ? 'ag-theme-ramboq' : 'ag-theme-algo'} ncb-ag" bind:this={_el}></div>
+        <div class="ag-theme-quartz {theme === 'cream' ? 'ag-theme-ramboq' : 'ag-theme-algo'} ncb-ag" bind:this={_el} data-colw="nav-card"></div>
         {#if caption}
           <div class="ncb-caption"><span>{caption}</span></div>
         {/if}

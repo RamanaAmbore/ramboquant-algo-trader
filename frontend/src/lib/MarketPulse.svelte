@@ -3790,10 +3790,10 @@
   {#if showSummary}
     <!-- Positions Summary — per-account Day P&L + P&L. -->
     <div class="mp-section-label">Positions Summary</div>
-    <div bind:this={positionsSummaryEl} class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
+    <div bind:this={positionsSummaryEl} data-colw="pulse.positions-summary" class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
     <!-- Holdings Summary — per-account Day P&L + P&L + Cur Val. -->
     <div class="mp-section-label">Holdings Summary</div>
-    <div bind:this={holdingsSummaryEl} class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
+    <div bind:this={holdingsSummaryEl} data-colw="pulse.holdings-summary" class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
   {/if}
 
   {#if showFunds}
@@ -3801,7 +3801,7 @@
          Collateral. Shared cash/margin context between Positions
          and Holdings summaries above. -->
     <div class="mp-section-label">Funds</div>
-    <div bind:this={fundsEl} class="ag-theme-quartz ag-theme-algo funds-grid mb-2"></div>
+    <div bind:this={fundsEl} data-colw="pulse.funds" class="ag-theme-quartz ag-theme-algo funds-grid mb-2"></div>
   {/if}
 
   {#if showSymbolsGrid}
@@ -3949,10 +3949,10 @@
                bind:this lands before mountGrid() runs. CSS hides the
                inactive one — switching tabs is a paint-only flip,
                no remount. -->
-          <div bind:this={gridPinnedEl}
+          <div bind:this={gridPinnedEl} data-colw="pulse.pinned"
                class="ag-theme-quartz ag-theme-algo bucket-grid"
                class:mp-grid-hidden={topTab !== 'pinned'}></div>
-          <div bind:this={gridWatchEl}
+          <div bind:this={gridWatchEl} data-colw="pulse.watch"
                class="ag-theme-quartz ag-theme-algo bucket-grid"
                class:mp-grid-hidden={typeof topTab !== 'number'}></div>
         </section>
@@ -3980,7 +3980,7 @@
                 </div>
               {/snippet}
             </CardHeader>
-            <div bind:this={gridWinEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+            <div bind:this={gridWinEl} data-colw="pulse.winners" class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
           </section>
         {/if}
         {#if showLosers}
@@ -4007,7 +4007,7 @@
                 </div>
               {/snippet}
             </CardHeader>
-            <div bind:this={gridLoseEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+            <div bind:this={gridLoseEl} data-colw="pulse.losers" class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
           </section>
         {/if}
       </div>
@@ -4078,7 +4078,7 @@
               {/if}
             {/snippet}
           </CardHeader>
-          <div bind:this={gridPositionsEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+          <div bind:this={gridPositionsEl} data-colw="pulse.positions" class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
         </section>
         <section class="mp-bucket-wrap mp-bucket-holdings"
                  class:fs-card-on={_fsHoldings}
@@ -4103,7 +4103,7 @@
               {/if}
             {/snippet}
           </CardHeader>
-          <div bind:this={gridHoldingsEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+          <div bind:this={gridHoldingsEl} data-colw="pulse.holdings" class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
         </section>
       </div>
     </div>

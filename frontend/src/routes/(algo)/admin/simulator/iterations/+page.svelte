@@ -114,7 +114,7 @@
         </span>
       </div>
       <div class="iter-scroll">
-      <table class="algo-table iter-table">
+      <table data-colw="sim.iterations" class="algo-table iter-table">
         <thead>
           <tr>
             <th>#</th>

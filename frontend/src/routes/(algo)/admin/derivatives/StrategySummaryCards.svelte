@@ -56,32 +56,32 @@
                rows: the 5 `.kv-k` labels fill row 1, the 5 `.kv-v` values
                fill row 2, each value landing in the same column track as
                its own header. -->
-          <div class="opt-kv opt-kv-greeks algo-grid-chrome">
-            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.delta} role="button" tabindex="0"
+          <div class="opt-kv opt-kv-greeks algo-grid-chrome" data-colw="derivatives.greeks">
+            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.delta} data-col="delta" role="button" tabindex="0"
                   aria-expanded={_sumHintOpen.delta}
                   onclick={() => { _sumHintOpen.delta = !_sumHintOpen.delta; }}
                   onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.delta = !_sumHintOpen.delta)}>Δ
               <InfoHint popup hideButton id="sum-hint-delta" anchor={_sumHintAnchor.delta} bind:open={_sumHintOpen.delta}
                 panel title="Delta (Δ)" text="Delta — net directional exposure. +50 ≈ ₹50 gained per ₹1 spot rise. Includes +qty for enabled equity-holding legs." /></span>
-            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.gamma} role="button" tabindex="0"
+            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.gamma} data-col="gamma" role="button" tabindex="0"
                   aria-expanded={_sumHintOpen.gamma}
                   onclick={() => { _sumHintOpen.gamma = !_sumHintOpen.gamma; }}
                   onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.gamma = !_sumHintOpen.gamma)}>Γ
               <InfoHint popup hideButton id="sum-hint-gamma" anchor={_sumHintAnchor.gamma} bind:open={_sumHintOpen.gamma}
                 panel title="Gamma (Γ)" text="Gamma — rate-of-change of delta as spot moves. High Γ = position is becoming more/less directional quickly." /></span>
-            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.theta} role="button" tabindex="0"
+            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.theta} data-col="theta" role="button" tabindex="0"
                   aria-expanded={_sumHintOpen.theta}
                   onclick={() => { _sumHintOpen.theta = !_sumHintOpen.theta; }}
                   onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.theta = !_sumHintOpen.theta)}>Θ
               <InfoHint popup hideButton id="sum-hint-theta" anchor={_sumHintAnchor.theta} bind:open={_sumHintOpen.theta}
                 panel title="Theta (Θ)" text="Theta — daily decay in rupees. Positive when net short premium. A Θ of −5 = position loses ₹5/day from time decay alone." /></span>
-            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.vega} role="button" tabindex="0"
+            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.vega} data-col="vega" role="button" tabindex="0"
                   aria-expanded={_sumHintOpen.vega}
                   onclick={() => { _sumHintOpen.vega = !_sumHintOpen.vega; }}
                   onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.vega = !_sumHintOpen.vega)}>𝒱
               <InfoHint popup hideButton id="sum-hint-vega" anchor={_sumHintAnchor.vega} bind:open={_sumHintOpen.vega}
                 panel title="Vega (𝒱)" text="Vega — P&L change per 1% IV move. Positive = long volatility (benefits from IV expansion)." /></span>
-            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.rho} role="button" tabindex="0"
+            <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.rho} data-col="rho" role="button" tabindex="0"
                   aria-expanded={_sumHintOpen.rho}
                   onclick={() => { _sumHintOpen.rho = !_sumHintOpen.rho; }}
                   onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.rho = !_sumHintOpen.rho)}>ρ
@@ -120,13 +120,13 @@
                1fr)` overflow-safety invariant (a long value, e.g. 3
                breakevens, must force the grid to scroll, never silently
                clip — see the overflow-x:auto comment below). -->
-          <div class="opt-kv opt-kv-risk algo-grid-chrome">
-            <span class="kv-risk-colhdr" role="columnheader">Metric</span>
-            <span class="kv-risk-colhdr" role="columnheader">Value</span>
-            <span class="kv-risk-colhdr" role="columnheader">Metric</span>
-            <span class="kv-risk-colhdr" role="columnheader">Value</span>
-            <span class="kv-risk-colhdr" role="columnheader">Metric</span>
-            <span class="kv-risk-colhdr" role="columnheader">Value</span>
+          <div class="opt-kv opt-kv-risk algo-grid-chrome" data-colw="derivatives.risk">
+            <span class="kv-risk-colhdr" data-col="m1" role="columnheader">Metric</span>
+            <span class="kv-risk-colhdr" data-col="v1" role="columnheader">Value</span>
+            <span class="kv-risk-colhdr" data-col="m2" role="columnheader">Metric</span>
+            <span class="kv-risk-colhdr" data-col="v2" role="columnheader">Value</span>
+            <span class="kv-risk-colhdr" data-col="m3" role="columnheader">Metric</span>
+            <span class="kv-risk-colhdr" data-col="v3" role="columnheader">Value</span>
             <div class="kv-pair">
               <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.rr} role="button" tabindex="0"
                     aria-expanded={_sumHintOpen.rr}
@@ -358,7 +358,7 @@
      `.kv-k-greek` rule (also used by Risk & EV's labels) is untouched. */
   .opt-kv-greeks {
     display: grid;
-    grid-template-columns: repeat(5, minmax(max-content, 1fr));
+    grid-template-columns: var(--cw-delta, minmax(max-content, 1fr)) var(--cw-gamma, minmax(max-content, 1fr)) var(--cw-theta, minmax(max-content, 1fr)) var(--cw-vega, minmax(max-content, 1fr)) var(--cw-rho, minmax(max-content, 1fr));
     column-gap: 0.55rem;
     row-gap: 0.3rem;
     /* Mobile (<600px): 5 real columns can't all fit a 320-375px card.
@@ -543,7 +543,7 @@
      1fr))` at the wide breakpoint keeps that invariant per pair. */
   .opt-kv-risk {
     display: grid;
-    grid-template-columns: max-content minmax(max-content, 1fr) max-content minmax(max-content, 1fr);
+    grid-template-columns: var(--cw-m1, max-content) var(--cw-v1, minmax(max-content, 1fr)) var(--cw-m2, max-content) var(--cw-v2, minmax(max-content, 1fr));
     column-gap: 0.6rem;
     row-gap: 0.3rem;
     /* Same defensive overflow handling as `.opt-kv-greeks` above — the
@@ -577,7 +577,7 @@
      ≥1180px breakpoint the Payoff+Legs row uses. */
   @media (min-width: 1180px) {
     .opt-kv-risk {
-      grid-template-columns: repeat(3, max-content minmax(max-content, 1fr));
+      grid-template-columns: var(--cw-m1, max-content) var(--cw-v1, minmax(max-content, 1fr)) var(--cw-m2, max-content) var(--cw-v2, minmax(max-content, 1fr)) var(--cw-m3, max-content) var(--cw-v3, minmax(max-content, 1fr));
     }
   }
   .opt-kv-risk .kv-pair {

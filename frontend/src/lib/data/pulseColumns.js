@@ -223,7 +223,7 @@ export function mkSparkCol({ sparkRenderer }) {
     field: 'tradingsymbol', headerName: '5d', width: 44, minWidth: 44,
     maxWidth: 48, colId: 'sparkline',
     cellRenderer: (p) => (p.data?._isTotal) ? '' : sparkRenderer(p),
-    sortable: false, resizable: false,
+    sortable: false,
     cellClass: 'spark-cell',
     headerClass: 'ag-header-cell-spark',
   };
@@ -647,7 +647,7 @@ export function mkRightColDefs({
     { headerName: 'St', field: 'pair_group_key', colId: 'pos_state',
       hide: false,
       width: 28, minWidth: 28, maxWidth: 28,
-      pinned: 'left', resizable: false, sortable: false, suppressMovable: true,
+      pinned: 'left', sortable: false, suppressMovable: true,
       // Body badge is flex-centered (.ag-cell-pair-state in app.css); the
       // header label had no matching override and sat left-aligned in
       // the 28px track (operator: "st header also should be centered

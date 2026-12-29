@@ -5945,16 +5945,16 @@
         <span class="opt-section-meta">({drafts.length}) — hypothetical positions; appear in Candidates when their symbol matches the underlying</span>
       {/snippet}
     </CardHeader>
-    <div class="leg-grid">
+    <div class="leg-grid" data-colw="derivatives.drafts">
       <div class="leg-headrow">
-        <span>Symbol</span>
-        <span>Qty</span>
-        <span>Avg cost</span>
-        <span>LTP</span>
-        <span>Source</span>
+        <span data-col="symbol">Symbol</span>
+        <span data-col="qty">Qty</span>
+        <span data-col="avg">Avg cost</span>
+        <span data-col="ltp">LTP</span>
+        <span data-col="source">Source</span>
         <!-- Blank spacer keeps this header's 6-column grid aligned with
              each draft row's trailing .leg-del column below. -->
-        <span></span>
+        <span data-col="del"></span>
       </div>
       {#each drafts as _d, i (drafts[i].id)}
         <div class="leg-row">
@@ -6347,7 +6347,7 @@
       <div class="cand-scroll algo-grid-chrome fs-content-fill"
            bind:clientWidth={_candScrollW}
            style="--fs-chrome-h: 4.5rem; --cand-vw: {_candScrollW}px; --pin-left-symbol: {_pinLeftSymbol}px; --pin-left-account: {_pinLeftAccount}px;">
-        <div class="cand-grid" class:cand-grid-no-state={legsTab === 'legs'}>
+        <div class="cand-grid" data-colw="derivatives.legs" class:cand-grid-no-state={legsTab === 'legs'}>
           <!-- Header row checkbox = master toggle. Checked when
                EVERY candidate is on; unchecked when none; the
                middle "indeterminate" state is rendered via the JS
@@ -6418,7 +6418,7 @@
             <span class="cand-sym-acct grid-pin-sticky grid-pin-bg" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   bind:clientWidth={_pinSymbolHeaderW}
                   aria-sort={candSort.ariaSort('symbol')}
-                  onclick={() => _toggleCandSort('symbol')}
+                  data-col="symbol" onclick={() => _toggleCandSort('symbol')}
                   onkeydown={(e) => _candSortKeydown(e, 'symbol')}>
               Symbol{@render _candSortGlyph('symbol')}
             </span>
@@ -6432,113 +6432,113 @@
                  `.cand-grid`/`.cand-grid-no-state` track lists. -->
             <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('acct')}
-                  onclick={() => _toggleCandSort('acct')}
+                  data-col="acct" onclick={() => _toggleCandSort('acct')}
                   onkeydown={(e) => _candSortKeydown(e, 'acct')}>
               Acct{@render _candSortGlyph('acct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('ltp')}
-                  onclick={() => _toggleCandSort('ltp')}
+                  data-col="ltp" onclick={() => _toggleCandSort('ltp')}
                   onkeydown={(e) => _candSortKeydown(e, 'ltp')}>
               LTP{@render _candSortGlyph('ltp')}
             </span>
             <span class="num cand-chg-sep-hdr" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('chg')}
-                  onclick={() => _toggleCandSort('chg')}
+                  data-col="chg" onclick={() => _toggleCandSort('chg')}
                   onkeydown={(e) => _candSortKeydown(e, 'chg')}>
               Chg %{@render _candSortGlyph('chg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('qty')}
-                  onclick={() => _toggleCandSort('qty')}
+                  data-col="qty" onclick={() => _toggleCandSort('qty')}
                   onkeydown={(e) => _candSortKeydown(e, 'qty')}>
               Qty{@render _candSortGlyph('qty')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Qty in F&O lot units. Option / futures positions use the contract's own lot; other rows show 0."
                   aria-sort={candSort.ariaSort('lots')}
-                  onclick={() => _toggleCandSort('lots')}
+                  data-col="lots" onclick={() => _toggleCandSort('lots')}
                   onkeydown={(e) => _candSortKeydown(e, 'lots')}>
               Lots{@render _candSortGlyph('lots')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Quantity carried overnight from yesterday's session close."
                   aria-sort={candSort.ariaSort('onQty')}
-                  onclick={() => _toggleCandSort('onQty')}
+                  data-col="onQty" onclick={() => _toggleCandSort('onQty')}
                   onkeydown={(e) => _candSortKeydown(e, 'onQty')}>
               O/N Qty{@render _candSortGlyph('onQty')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('avg')}
-                  onclick={() => _toggleCandSort('avg')}
+                  data-col="avg" onclick={() => _toggleCandSort('avg')}
                   onkeydown={(e) => _candSortKeydown(e, 'avg')}>
               Avg{@render _candSortGlyph('avg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('pclose')}
-                  onclick={() => _toggleCandSort('pclose')}
+                  data-col="pclose" onclick={() => _toggleCandSort('pclose')}
                   onkeydown={(e) => _candSortKeydown(e, 'pclose')}>
               P.Close{@render _candSortGlyph('pclose')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Model-derived fair value (frozen-vol Black-Scholes/Black-76 reprice) — options and futures only."
                   aria-sort={candSort.ariaSort('modelPrice')}
-                  onclick={() => _toggleCandSort('modelPrice')}
+                  data-col="modelPrice" onclick={() => _toggleCandSort('modelPrice')}
                   onkeydown={(e) => _candSortKeydown(e, 'modelPrice')}>
               Model{@render _candSortGlyph('modelPrice')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Today's change in P&L (broker-agnostic split formula). Sum across all rows = strip's P∆ chip."
                   aria-sort={candSort.ariaSort('dayPnl')}
-                  onclick={() => _toggleCandSort('dayPnl')}
+                  data-col="dayPnl" onclick={() => _toggleCandSort('dayPnl')}
                   onkeydown={(e) => _candSortKeydown(e, 'dayPnl')}>
               Day P&amp;L{@render _candSortGlyph('dayPnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Cumulative P&L on the position (lifetime, broker-reported). Sum across all rows = strip's P chip."
                   aria-sort={candSort.ariaSort('pnl')}
-                  onclick={() => _toggleCandSort('pnl')}
+                  data-col="pnl" onclick={() => _toggleCandSort('pnl')}
                   onkeydown={(e) => _candSortKeydown(e, 'pnl')}>
               P&amp;L{@render _candSortGlyph('pnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="P&L as a % of cost basis (avg × qty)."
                   aria-sort={candSort.ariaSort('pnlPct')}
-                  onclick={() => _toggleCandSort('pnlPct')}
+                  data-col="pnlPct" onclick={() => _toggleCandSort('pnlPct')}
                   onkeydown={(e) => _candSortKeydown(e, 'pnlPct')}>
               P&amp;L %{@render _candSortGlyph('pnlPct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="P&L if every contract expired RIGHT NOW at the current underlying spot — intrinsic value minus cost basis. Futures + equity track spot 1:1, so this matches their P&L. Options strip out time value and show only intrinsic settlement."
                   aria-sort={candSort.ariaSort('expPnl')}
-                  onclick={() => _toggleCandSort('expPnl')}
+                  data-col="expPnl" onclick={() => _toggleCandSort('expPnl')}
                   onkeydown={(e) => _candSortKeydown(e, 'expPnl')}>
               Exp P&amp;L{@render _candSortGlyph('expPnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Lifetime P&L as a % of theoretical Exp P&L — how much of the eventual payoff has been captured so far."
                   aria-sort={candSort.ariaSort('captPct')}
-                  onclick={() => _toggleCandSort('captPct')}
+                  data-col="captPct" onclick={() => _toggleCandSort('captPct')}
                   onkeydown={(e) => _candSortKeydown(e, 'captPct')}>
               Capt %{@render _candSortGlyph('captPct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Extrinsic value in P&L terms — Exp P&amp;L minus (ltp−avg)×qty. Positive = time value still in the option premium."
                   aria-sort={candSort.ariaSort('extrinsic')}
-                  onclick={() => _toggleCandSort('extrinsic')}
+                  data-col="extrinsic" onclick={() => _toggleCandSort('extrinsic')}
                   onkeydown={(e) => _candSortKeydown(e, 'extrinsic')}>
               Extrinsic{@render _candSortGlyph('extrinsic')}
             </span>
             <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Cash to exit now at the current LTP (debit-positive): + = cost to buy back a short, − = proceeds from selling out a long."
                   aria-sort={candSort.ariaSort('closeCost')}
-                  onclick={() => _toggleCandSort('closeCost')}
+                  data-col="closeCost" onclick={() => _toggleCandSort('closeCost')}
                   onkeydown={(e) => _candSortKeydown(e, 'closeCost')}>
               Close cost{@render _candSortGlyph('closeCost')}
             </span>
             <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('thetaYield')}
-                  onclick={() => _toggleCandSort('thetaYield')}
+                  data-col="thetaYield" onclick={() => _toggleCandSort('thetaYield')}
                   onkeydown={(e) => _candSortKeydown(e, 'thetaYield')}>
               Θ yield{@render _candSortGlyph('thetaYield')}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -6549,41 +6549,41 @@
             <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Distance from spot to the strike in standard deviations: |S−K| / (S·IV·√(DTE/365)). Hover a cell for the % distance."
                   aria-sort={candSort.ariaSort('distSigma')}
-                  onclick={() => _toggleCandSort('distSigma')}
+                  data-col="distSigma" onclick={() => _toggleCandSort('distSigma')}
                   onkeydown={(e) => _candSortKeydown(e, 'distSigma')}>
               Dist σ{@render _candSortGlyph('distSigma')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('iv')}
-                  onclick={() => _toggleCandSort('iv')}
+                  data-col="iv" onclick={() => _toggleCandSort('iv')}
                   onkeydown={(e) => _candSortKeydown(e, 'iv')}>
               IV{@render _candSortGlyph('iv')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('delta')}
-                  onclick={() => _toggleCandSort('delta')}
+                  data-col="delta" onclick={() => _toggleCandSort('delta')}
                   onkeydown={(e) => _candSortKeydown(e, 'delta')}>
               Δ{@render _candSortGlyph('delta')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('gamma')}
-                  onclick={() => _toggleCandSort('gamma')}
+                  data-col="gamma" onclick={() => _toggleCandSort('gamma')}
                   onkeydown={(e) => _candSortKeydown(e, 'gamma')}>
               Γ{@render _candSortGlyph('gamma')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('theta')}
-                  onclick={() => _toggleCandSort('theta')}
+                  data-col="theta" onclick={() => _toggleCandSort('theta')}
                   onkeydown={(e) => _candSortKeydown(e, 'theta')}>
               Θ{@render _candSortGlyph('theta')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('vega')}
-                  onclick={() => _toggleCandSort('vega')}
+                  data-col="vega" onclick={() => _toggleCandSort('vega')}
                   onkeydown={(e) => _candSortKeydown(e, 'vega')}>
               𝒱{@render _candSortGlyph('vega')}
             </span>
-            <span class="num"
+            <span class="num" data-col="ev"
                   title="Expected value — probability-weighted average payoff. Per-leg EV requires backend support and shows '—' today; the TOTAL footer carries the strategy-level EV.">
               EV
             </span>
@@ -6980,7 +6980,7 @@
     <div class="byund-scroll algo-grid-chrome"
          bind:clientWidth={_byundScrollW}
          style="--byund-vw: {_byundScrollW}px;">
-      <div class="byund-grid">
+      <div class="byund-grid" data-colw="derivatives.snapshot">
         <div class="byund-headrow">
           <!-- Underlying — pinned identity column (2026-11-28, operator:
                "pin the Snapshot grid's Underlying column too, same
@@ -6992,17 +6992,17 @@
                checkbox/St equivalent), so no per-cell `--pin-left`
                override is needed, unlike the Legs grid's Account
                column. -->
-          <span class="byund-und grid-pin-sticky grid-pin-divider">Underlying</span>
-          <span class="num" title="Live underlying LTP. Indices use the spot price; MCX commodities use the nearest-future LTP (no tradeable spot).">LTP</span>
-          <span class="num" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
-          <span class="num" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
-          <span class="num" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
-          <span class="num" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
-          <span class="num" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
-          <span class="num" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
-          <span class="num">Legs</span>
-          <span class="num" title="Sum of contract-qty across option + future legs.">F&amp;O qty</span>
-          <span class="num"
+          <span class="byund-und grid-pin-sticky grid-pin-divider" data-col="und">Underlying</span>
+          <span class="num" data-col="ltp" title="Live underlying LTP. Indices use the spot price; MCX commodities use the nearest-future LTP (no tradeable spot).">LTP</span>
+          <span class="num" data-col="chg" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
+          <span class="num" data-col="pclose" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
+          <span class="num" data-col="daypnl" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
+          <span class="num" data-col="pnl" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
+          <span class="num" data-col="exppnl" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
+          <span class="num" data-col="extrinsic" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
+          <span class="num" data-col="legs">Legs</span>
+          <span class="num" data-col="fnoqty" title="Sum of contract-qty across option + future legs.">F&amp;O qty</span>
+          <span class="num" data-col="ev"
                 title="Expected value — probability-weighted average payoff at expiry. Shown for the currently-selected underlying when a strategy is loaded (uses the same merged EV as the Payoff overlay); other rows show Exp P&L as a proxy since no per-underlying EV exists without a loaded strategy for that root. TOTAL sums exactly these per-row values.">
             EV
           </span>
@@ -7647,7 +7647,7 @@
   .leg-headrow,
   .leg-row {
     display: grid;
-    grid-template-columns: minmax(0, 2.2fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) auto;
+    grid-template-columns: var(--cw-symbol, minmax(0, 2.2fr)) var(--cw-qty, minmax(0, 0.9fr)) var(--cw-avg, minmax(0, 1fr)) var(--cw-ltp, minmax(0, 1fr)) var(--cw-source, minmax(0, 0.8fr)) var(--cw-del, auto);
     gap: 0.35rem;
     align-items: center;
   }
@@ -8053,17 +8053,17 @@
        below, for the identical reason and the identical tradeoff this
        grid's sizing was deliberately unified with on 2026-11-30. */
     grid-template-columns:
-      minmax(3.5rem, max-content) /* underlying — pinned identity column, never stretches */
-      minmax(max-content, 1fr)            /* Spot */
-      minmax(max-content, 1fr)            /* Day % */
-      minmax(max-content, 1fr)            /* Prev Close */
-      minmax(max-content, 1fr)            /* Day P&L */
-      minmax(max-content, 1fr)            /* P&L */
-      minmax(max-content, 1fr)            /* Exp P&L */
-      minmax(max-content, 1fr)            /* Extrinsic */
-      minmax(2.5rem, max-content) /* Legs — narrow integer, never stretches (2026-09-28 fix) */
-      minmax(2.5rem, max-content) /* F&O qty — narrow integer, never stretches (2026-09-28 fix) */
-      minmax(max-content, 1fr);            /* EV */
+      var(--cw-und, minmax(3.5rem, max-content)) /* underlying — pinned identity column, never stretches */
+      var(--cw-ltp, minmax(max-content, 1fr))            /* Spot */
+      var(--cw-chg, minmax(max-content, 1fr))            /* Day % */
+      var(--cw-pclose, minmax(max-content, 1fr))            /* Prev Close */
+      var(--cw-daypnl, minmax(max-content, 1fr))            /* Day P&L */
+      var(--cw-pnl, minmax(max-content, 1fr))            /* P&L */
+      var(--cw-exppnl, minmax(max-content, 1fr))            /* Exp P&L */
+      var(--cw-extrinsic, minmax(max-content, 1fr))            /* Extrinsic */
+      var(--cw-legs, minmax(2.5rem, max-content)) /* Legs — narrow integer, never stretches (2026-09-28 fix) */
+      var(--cw-fnoqty, minmax(2.5rem, max-content)) /* F&O qty — narrow integer, never stretches (2026-09-28 fix) */
+      var(--cw-ev, minmax(max-content, 1fr));            /* EV */
     width: 100%;
     min-width: max-content;
     font-family: var(--font-numeric);
@@ -8626,7 +8626,7 @@
      breakpoint); below it the 3 cells are display:none and their tracks vanish. */
   .cand-grid { --cand-dec-tracks: ; }
   @media (min-width: 1180px) {
-    .cand-grid { --cand-dec-tracks: minmax(max-content, 1fr) minmax(max-content, 1fr) minmax(max-content, 1fr); }
+    .cand-grid { --cand-dec-tracks: var(--cw-closeCost, minmax(max-content, 1fr)) var(--cw-thetaYield, minmax(max-content, 1fr)) var(--cw-distSigma, minmax(max-content, 1fr)); }
   }
   @media not all and (min-width: 1180px) {
     :global(.cand-grid .cand-wide-col),
@@ -8670,7 +8670,7 @@
        via formatSymbol(). Operator no longer needs a separate column;
        saves ~58 px of horizontal real estate per row. */
     grid-template-columns:
-      minmax(28px, max-content)            /* checkbox — fixed-ish width so
+      var(--cw-cb, minmax(28px, max-content))            /* checkbox — fixed-ish width so
                                                justify-self:center (CandidateLegRow.svelte)
                                                has real room to center within; `auto` sized
                                                to the checkbox's own content, leaving it
@@ -8678,13 +8678,13 @@
                                                of visually centered (operator: "each
                                                checkbox data row should be centered
                                                vertically and horizontally in legs") */
-      28px                                 /* pos state (GTT / paired / orphan) — the
+      var(--cw-st, 28px)                                 /* pos state (GTT / paired / orphan) — the
                                                state badge button itself is clickable
                                                (opens the pin/unpin picker, which also
                                                carries the "what does this mean" text —
                                                no separate "i" trigger) */
-      minmax(max-content, max-content)     /* symbol (hyphenated, carries expiry) — pinned, never stretches */
-      minmax(max-content, max-content)     /* account — relocated here 2026-11-28
+      var(--cw-symbol, minmax(max-content, max-content))     /* symbol (hyphenated, carries expiry) — pinned, never stretches */
+      var(--cw-acct, minmax(max-content, max-content))     /* account — relocated here 2026-11-28
                                                (operator: "add account column right
                                                after symbol, pin symbol + account
                                                like pulse's fixed columns"); was the
@@ -8692,27 +8692,27 @@
                                                `_pinLeftSymbol`/`_pinLeftAccount`
                                                above for the sticky-left math this
                                                move enables. Pinned, never stretches. */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
-      minmax(max-content, 1fr)            /* qty */
-      minmax(max-content, 1fr)            /* lots */
-      minmax(max-content, 1fr)            /* O/N qty - overnight carry */
-      minmax(max-content, 1fr)            /* avg (cost basis) */
-      minmax(max-content, 1fr)            /* prev close */
-      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
-      minmax(max-content, 1fr)            /* day pnl - today */
-      minmax(max-content, 1fr)            /* pnl - cumulative */
-      minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
-      minmax(max-content, 1fr)            /* exp pnl @ current spot */
-      minmax(max-content, 1fr)            /* capt % - pnl as % of exp pnl */
-      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) */
+      var(--cw-ltp, minmax(max-content, 1fr))            /* ltp */
+      var(--cw-chg, minmax(max-content, 1fr))            /* chg % */
+      var(--cw-qty, minmax(max-content, 1fr))            /* qty */
+      var(--cw-lots, minmax(max-content, 1fr))            /* lots */
+      var(--cw-onQty, minmax(max-content, 1fr))            /* O/N qty - overnight carry */
+      var(--cw-avg, minmax(max-content, 1fr))            /* avg (cost basis) */
+      var(--cw-pclose, minmax(max-content, 1fr))            /* prev close */
+      var(--cw-modelPrice, minmax(max-content, 1fr))            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
+      var(--cw-dayPnl, minmax(max-content, 1fr))            /* day pnl - today */
+      var(--cw-pnl, minmax(max-content, 1fr))            /* pnl - cumulative */
+      var(--cw-pnlPct, minmax(max-content, 1fr))            /* pnl % - lifetime P&L as % of cost basis */
+      var(--cw-expPnl, minmax(max-content, 1fr))            /* exp pnl @ current spot */
+      var(--cw-captPct, minmax(max-content, 1fr))            /* capt % - pnl as % of exp pnl */
+      var(--cw-extrinsic, minmax(max-content, 1fr))            /* extrinsic (time value in P&L terms) */
       var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
-      minmax(max-content, 1fr)            /* iv */
-      minmax(max-content, 1fr)            /* delta */
-      minmax(max-content, 1fr)            /* gamma */
-      minmax(max-content, 1fr)            /* theta */
-      minmax(max-content, 1fr)            /* vega */
-      minmax(max-content, 1fr);            /* ev */
+      var(--cw-iv, minmax(max-content, 1fr))            /* iv */
+      var(--cw-delta, minmax(max-content, 1fr))            /* delta */
+      var(--cw-gamma, minmax(max-content, 1fr))            /* gamma */
+      var(--cw-theta, minmax(max-content, 1fr))            /* theta */
+      var(--cw-vega, minmax(max-content, 1fr))            /* vega */
+      var(--cw-ev, minmax(max-content, 1fr));            /* ev */
     column-gap: 0.35rem;
     width: 100%;
     min-width: max-content;
@@ -8727,33 +8727,33 @@
      track-count assertion (derivatives_legs_paired_expclose_dropdown.spec.js). */
   .cand-grid.cand-grid-no-state {
     grid-template-columns:
-      minmax(28px, max-content)            /* checkbox */
-      minmax(max-content, max-content)     /* symbol (hyphenated, carries expiry) */
-      minmax(max-content, max-content)     /* account — relocated here 2026-11-28,
+      var(--cw-cb, minmax(28px, max-content))            /* checkbox */
+      var(--cw-symbol, minmax(max-content, max-content))     /* symbol (hyphenated, carries expiry) */
+      var(--cw-acct, minmax(max-content, max-content))     /* account — relocated here 2026-11-28,
                                                same move as `.cand-grid` above; KEEP
                                                IN SYNC with it (St track dropped,
                                                every other track unchanged). */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
-      minmax(max-content, 1fr)            /* qty */
-      minmax(max-content, 1fr)            /* lots */
-      minmax(max-content, 1fr)            /* O/N qty - overnight carry */
-      minmax(max-content, 1fr)            /* avg (cost basis) */
-      minmax(max-content, 1fr)            /* prev close */
-      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
-      minmax(max-content, 1fr)            /* day pnl - today */
-      minmax(max-content, 1fr)            /* pnl - cumulative */
-      minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
-      minmax(max-content, 1fr)            /* exp pnl @ current spot */
-      minmax(max-content, 1fr)            /* capt % - pnl as % of exp pnl */
-      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) */
+      var(--cw-ltp, minmax(max-content, 1fr))            /* ltp */
+      var(--cw-chg, minmax(max-content, 1fr))            /* chg % */
+      var(--cw-qty, minmax(max-content, 1fr))            /* qty */
+      var(--cw-lots, minmax(max-content, 1fr))            /* lots */
+      var(--cw-onQty, minmax(max-content, 1fr))            /* O/N qty - overnight carry */
+      var(--cw-avg, minmax(max-content, 1fr))            /* avg (cost basis) */
+      var(--cw-pclose, minmax(max-content, 1fr))            /* prev close */
+      var(--cw-modelPrice, minmax(max-content, 1fr))            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
+      var(--cw-dayPnl, minmax(max-content, 1fr))            /* day pnl - today */
+      var(--cw-pnl, minmax(max-content, 1fr))            /* pnl - cumulative */
+      var(--cw-pnlPct, minmax(max-content, 1fr))            /* pnl % - lifetime P&L as % of cost basis */
+      var(--cw-expPnl, minmax(max-content, 1fr))            /* exp pnl @ current spot */
+      var(--cw-captPct, minmax(max-content, 1fr))            /* capt % - pnl as % of exp pnl */
+      var(--cw-extrinsic, minmax(max-content, 1fr))            /* extrinsic (time value in P&L terms) */
       var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
-      minmax(max-content, 1fr)            /* iv */
-      minmax(max-content, 1fr)            /* delta */
-      minmax(max-content, 1fr)            /* gamma */
-      minmax(max-content, 1fr)            /* theta */
-      minmax(max-content, 1fr)            /* vega */
-      minmax(max-content, 1fr);            /* ev */
+      var(--cw-iv, minmax(max-content, 1fr))            /* iv */
+      var(--cw-delta, minmax(max-content, 1fr))            /* delta */
+      var(--cw-gamma, minmax(max-content, 1fr))            /* gamma */
+      var(--cw-theta, minmax(max-content, 1fr))            /* theta */
+      var(--cw-vega, minmax(max-content, 1fr))            /* vega */
+      var(--cw-ev, minmax(max-content, 1fr));            /* ev */
   }
 
   /* Pinned identity columns — checkbox + St (when present) + Symbol +

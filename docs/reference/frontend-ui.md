@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+**Column widths are user-adjustable on every grid** — A new grid needs a stable `data-colw="<id>"` on its container. Code: `lib/data/columnWidths.js` (store, ag-Grid) and `lib/actions/resizableColumns.js` (tables, CSS grids; applied once on `<body>` by the root layout).
+- ag-Grid: pass the grid to `syncGridRowHeightVar(el, grid)` or call `attachColumnWidths(grid, el)`.
+- `<table>`: the attribute is enough (first thead row is the header).
+- CSS grid: header cells carry `data-col="k"` and the track is written `var(--cw-k, <default>)`.
+- Only resized columns are stored (`rbq.colw.<id>`). Double-click a header edge resets one column; the card "Default size" button (shown in fullscreen) resets the grids in that card. Escape does not.
+- A Vitest (`__tests__/data/columnWidths.test.js`) fails on an unwired `<table>` or `createGrid`.
+
 **Days to expiry has two conventions, no third (#68, #149)** — Labels (Chain expiry chip, chart front-month chip) show whole IST calendar days via `calendarDaysToExpiry()` (`dateFormat.js`): 0 only on expiry day. Math (Legs Dist σ; the payoff stat is backend-computed) uses fractional days to the contract's own close via `resolveExpiryCloseDateTime()` (`data/mcxCloseTime.js`). Never floor 24h blocks to a close time and never assume 15:30.
 
 **Polling cadence comes from `/api/settings/polling` (#91)** — The layout reads `polling.*` through `fetchPollingSettings()`; `/api/admin/settings` is 403 for trader and partner sessions. `pulse.tick_interval_ms` is not in that endpoint, so those sessions keep the Pulse default tick.

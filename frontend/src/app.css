@@ -4528,3 +4528,36 @@ button:not(:disabled):active,
 .er-err     { color: var(--c-short); }
 .er-pending { color: var(--c-sky); }
 .er-other   { color: var(--text-muted); }
+
+/* ── User-resizable columns ($lib/actions/resizableColumns.js) ───────────
+   Handle is created by the action, so it is styled globally. */
+.colw-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 8px;
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+  z-index: 3;
+}
+.colw-handle:hover,
+.colw-handle:active {
+  background: linear-gradient(to left, var(--c-info) 0 2px, transparent 2px);
+}
+@media (pointer: coarse) {
+  .colw-handle,
+  [data-colw] .ag-header-cell-resize { width: 14px; }
+}
+/* A narrowed column clips its content instead of painting over its
+   neighbour. Active only once a user has resized something. */
+table[data-colw-active] > * > tr > :is(th, td),
+[data-colw-active] [data-col],
+[data-colw-active] :is(.cand-row, .cand-row-underlying-anchor, .byund-row, .byund-row-total, .sl-row, .cc-row, .leg-row, .custom-pos-row) > :not(.cand-state-cell) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ...but never clip a cell while a popup inside it is open. */
+[data-colw-active] :is(th, td, span):has([aria-expanded='true']) { overflow: visible !important; }

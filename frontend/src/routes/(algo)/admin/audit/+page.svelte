@@ -329,7 +329,7 @@
   />
 {:else}
 <div class="algo-table-wrap algo-grid-chrome content-fade-in">
-  <table class="algo-table audit-table">
+  <table data-colw="audit" class="algo-table audit-table">
     <thead>
       <tr>
         <th class="grid-sticky-header-bg">Time (IST)</th>

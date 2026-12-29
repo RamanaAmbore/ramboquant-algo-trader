@@ -356,7 +356,7 @@
   <section class="sim-section">
     <h3>Agent Fires ({results.length})</h3>
     <div class="sim-table-wrap">
-      <table class="sim-table">
+      <table data-colw="replay.events" class="sim-table">
         <thead>
           <tr><th>Tick</th><th>Time</th><th>Agent</th><th>Event</th><th>Detail</th></tr>
         </thead>
@@ -381,7 +381,7 @@
   <section class="sim-section">
     <h3>Replay Orders ({orders.length})</h3>
     <div class="sim-table-wrap">
-      <table class="sim-table">
+      <table data-colw="replay.orders" class="sim-table">
         <thead>
           <tr><th>ID</th><th>Symbol</th><th>Side</th><th>Qty</th><th>Price</th><th>Status</th><th>Detail</th></tr>
         </thead>

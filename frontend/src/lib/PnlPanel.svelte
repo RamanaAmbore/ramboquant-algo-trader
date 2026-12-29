@@ -159,7 +159,7 @@
   </div>
 {:else}
   <div class="pnl-table-wrap">
-    <table class="pnl-table">
+    <table data-colw="pnl.agents" class="pnl-table">
       <thead>
         <tr>
           <th class="th-left" onclick={() => setSort('agent')}

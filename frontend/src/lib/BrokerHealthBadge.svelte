@@ -18,7 +18,7 @@
    */
   import { onDestroy } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
-  import { mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
+  import { mkBaseGridOpts, syncGridRowHeightVar, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   import { brokerHealthStore, openActivityModal, refreshBrokerHealth } from '$lib/stores';
   ModuleRegistry.registerModules([AllCommunityModule]);
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
@@ -320,13 +320,13 @@
     _longPressTeardown?.destroy();
     _gridApi = createGrid(_gridEl, {
       ...mkBaseGridOpts(),
-      columnDefs: _colDefs,
+      columnDefs: liftMaxWidth(_colDefs),
       rowData: accounts,
       domLayout: 'autoHeight',
       suppressCellFocus: true,
       onRowClicked: _onRowClicked,
     });
-    syncGridRowHeightVar(_gridEl);
+    syncGridRowHeightVar(_gridEl, _gridApi);
     // Direct function call (not `use:longPress`) — this is plain DOM,
     // not a template element Svelte controls; see the comment above.
     _longPressTeardown = longPress(_gridEl, _onRowContextOrLongPress);
@@ -365,7 +365,7 @@
       </div>
     {/if}
     <div class="bh-modal-body">
-      <div bind:this={_gridEl} class="ag-theme-quartz ag-theme-algo bh-ag-grid"></div>
+      <div bind:this={_gridEl} data-colw="broker-health" class="ag-theme-quartz ag-theme-algo bh-ag-grid"></div>
     </div>
     <div class="bh-modal-footer">
       <span class="bh-footer-note">Polls every 30 s · Auth state from broker API calls</span>

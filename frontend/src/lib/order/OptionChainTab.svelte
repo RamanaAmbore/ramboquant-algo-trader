@@ -1670,7 +1670,7 @@
              later collapses. -->
         <div class="oct-empty chain-fetching-overlay">Fetching live prices…</div>
       {/if}
-      <table class="chain-grid">
+      <table data-colw="chain" class="chain-grid">
         <colgroup>
           <col class="chain-col-ce" />
           <col class="chain-col-strike" />
@@ -1678,9 +1678,9 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="chain-th-ce">CE{#if _chainClosed}<span class="chain-th-closed" data-testid="chain-closed-label"> · last LTP</span>{/if}</th>
-            <th class="chain-th-strike">Strike</th>
-            <th class="chain-th-pe">PE{#if _chainClosed}<span class="chain-th-closed"> · last LTP</span>{/if}</th>
+            <th class="chain-th-ce" data-col="ce">CE{#if _chainClosed}<span class="chain-th-closed" data-testid="chain-closed-label"> · last LTP</span>{/if}</th>
+            <th class="chain-th-strike" data-col="strike">Strike</th>
+            <th class="chain-th-pe" data-col="pe">PE{#if _chainClosed}<span class="chain-th-closed"> · last LTP</span>{/if}</th>
           </tr>
         </thead>
         <tbody>

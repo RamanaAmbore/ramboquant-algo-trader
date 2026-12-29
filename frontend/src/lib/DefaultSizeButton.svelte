@@ -23,6 +23,7 @@
 -->
 <script>
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
+  import { resetColumnWidthsWithin } from '$lib/data/columnWidths.js';
 
   let {
     /** Bindable fullscreen state — set to false on click. */
@@ -151,6 +152,7 @@
     class="default-btn algo-icon-btn"
     onclick={(e) => {
       e.stopPropagation();
+      resetColumnWidthsWithin(e.currentTarget.closest('.fs-card-on'));
       isFullscreen = false;
     }}
     aria-label={`Restore ${label} to default size`}

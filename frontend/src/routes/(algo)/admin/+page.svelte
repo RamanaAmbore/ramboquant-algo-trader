@@ -1180,7 +1180,7 @@
           <div class="ip-modal-empty">No tokens minted yet.</div>
         {:else}
           <div class="ip-modal-tbl-wrap">
-            <table class="algo-table ip-modal-tbl">
+            <table data-colw="users.tokens" class="algo-table ip-modal-tbl">
               <thead>
                 <tr>
                   <th>Token</th>
@@ -1328,7 +1328,7 @@
           <div class="ip-modal-empty">No events logged yet.</div>
         {:else}
           <div class="ip-modal-tbl-wrap">
-            <table class="algo-table ip-modal-tbl">
+            <table data-colw="users.ledger" class="algo-table ip-modal-tbl">
               <thead>
                 <tr>
                   <th>Date</th>

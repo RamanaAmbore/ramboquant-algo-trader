@@ -247,12 +247,12 @@
       <span class="ot-depth-closed-val">{q && q.ltp > 0 ? priceFmt(q.ltp) : '—'}</span>
     </div>
   {:else}
-  <div class="ot-depth-grid">
+  <div class="ot-depth-grid" data-colw="order.depth">
     <div class="ot-depth-header-bg" aria-hidden="true"></div>
-    <span class="ot-depth-label">Bid qty</span>
-    <span class="ot-depth-label">Bid</span>
-    <span class="ot-depth-label">Ask</span>
-    <span class="ot-depth-label">Ask qty</span>
+    <span class="ot-depth-label" data-col="bidqty">Bid qty</span>
+    <span class="ot-depth-label" data-col="bid">Bid</span>
+    <span class="ot-depth-label" data-col="ask">Ask</span>
+    <span class="ot-depth-label" data-col="askqty">Ask qty</span>
     {#each buyRows as b, i (i)}
       {@const a = sellRows[i]}
       {@const isLastRow = i === buyRows.length - 1}
@@ -420,7 +420,7 @@
        typical price/qty values without truncation — while max-content
        still lets a genuinely longer value grow the column rather than
        clip. */
-    grid-template-columns: repeat(4, minmax(3.4rem, max-content));
+    grid-template-columns: var(--cw-bidqty, minmax(3.4rem, max-content)) var(--cw-bid, minmax(3.4rem, max-content)) var(--cw-ask, minmax(3.4rem, max-content)) var(--cw-askqty, minmax(3.4rem, max-content));
     justify-content: center;
     /* Column-gap widened 0.4rem -> 0.9rem (2026-09-30, operator: "the
        columns are too close. keep them away to accommodate the

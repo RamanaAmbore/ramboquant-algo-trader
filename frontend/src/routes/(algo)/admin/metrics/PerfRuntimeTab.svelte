@@ -641,7 +641,7 @@
   {#if allHotspots.length > 0}
     <section class="perf-section">
       <h2 class="perf-h2">Top 10 hotspots (by cyclomatic complexity)</h2>
-      <table class="algo-table perf-hotspot-table" aria-label="Hotspot functions">
+      <table data-colw="metrics.hotspots" class="algo-table perf-hotspot-table" aria-label="Hotspot functions">
         <thead>
           <tr>
             <th>Function</th>

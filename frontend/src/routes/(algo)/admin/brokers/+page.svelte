@@ -650,7 +650,7 @@
     />
   {:else}
     <div class="brokers-scroll algo-grid-chrome content-fade-in">
-    <table class="algo-table brokers-table">
+    <table data-colw="brokers" class="algo-table brokers-table">
       <thead>
         <tr>
           <th>Account</th>
@@ -946,7 +946,7 @@
     {:else if !connLoading && connEvents.length === 0}
       <div class="conn-empty">No events found for the selected filters.</div>
     {:else}
-      <table class="algo-table conn-table">
+      <table data-colw="brokers.events" class="algo-table conn-table">
         <thead>
           <tr>
             <th>Time (IST)</th>

@@ -38,7 +38,7 @@
   import { moneyCompact } from '$lib/data/moneyFmt';
   import { aggCompact } from '$lib/format';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
-  import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt } from '$lib/data/algoGridUtils.js';
+  import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
   import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
@@ -608,26 +608,26 @@
   // Grid creation — lazy, one per slot.
   $effect(() => {
     if (activeSlot !== 'P' || !_pEl || _pGrid) return;
-    _pGrid = createGrid(_pEl, { ...mkBaseGridOpts(), columnDefs: _pCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_pEl);
+    _pGrid = createGrid(_pEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_pCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_pEl, _pGrid);
     untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'M' || !_mEl || _mGrid) return;
-    _mGrid = createGrid(_mEl, { ...mkBaseGridOpts(), columnDefs: _mCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_mEl);
+    _mGrid = createGrid(_mEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_mCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_mEl, _mGrid);
     untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'C' || !_cEl || _cGrid) return;
-    _cGrid = createGrid(_cEl, { ...mkBaseGridOpts(), columnDefs: _cCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_cEl);
+    _cGrid = createGrid(_cEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_cCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_cEl, _cGrid);
     untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'H' || !_hEl || _hGrid) return;
-    _hGrid = createGrid(_hEl, { ...mkBaseGridOpts(), columnDefs: _hCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_hEl);
+    _hGrid = createGrid(_hEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_hCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_hEl, _hGrid);
     untrack(() => { _gridTick++; });
   });
 
@@ -784,10 +784,10 @@
 
 {#if _hasData}
   <div class="nav-bd-wrap">
-    {#if activeSlot === 'P'}<div bind:this={_pEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    {#if activeSlot === 'M'}<div bind:this={_mEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    {#if activeSlot === 'C'}<div bind:this={_cEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    {#if activeSlot === 'H'}<div bind:this={_hEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'P'}<div bind:this={_pEl} data-colw="navstrip.pnl" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'M'}<div bind:this={_mEl} data-colw="navstrip.margin" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'C'}<div bind:this={_cEl} data-colw="navstrip.cash" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'H'}<div bind:this={_hEl} data-colw="navstrip.holdings" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
     <!-- Caption — slot-specific formula footnote so the operator
          glances and knows what each column means without hovering. -->
     <div class="nav-bd-caption">

@@ -4,6 +4,7 @@
 // openContextMenu) so nothing here closes over Svelte state.
 import { createGrid } from 'ag-grid-community';
 import { mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
+import { liftMaxWidth } from '$lib/data/columnWidths.js';
 import {
   PULSE_DEFAULT_COL_DEF, PULSE_SORTING_ORDER,
   pulseRowId, summaryRowId, postSortGroups,
@@ -16,7 +17,7 @@ import {
 export function createBucketGrid(el, columnDefs, emptyMsg, pinnedBottom = [], extraOpts = {}, { getRowClass, onRowClicked, openContextMenu }) {
   const grid = createGrid(el, {
     theme: 'legacy',
-    columnDefs,
+    columnDefs: liftMaxWidth(columnDefs),
     rowData: [],
     pinnedBottomRowData: pinnedBottom,
     getRowId: pulseRowId,
@@ -77,7 +78,7 @@ export function createBucketGrid(el, columnDefs, emptyMsg, pinnedBottom = [], ex
     },
     ...extraOpts,
   });
-  syncGridRowHeightVar(el);
+  syncGridRowHeightVar(el, grid);
   return grid;
 }
 
@@ -90,7 +91,7 @@ export function createBucketGrid(el, columnDefs, emptyMsg, pinnedBottom = [], ex
 export function createSummaryGrid(el, columnDefs) {
   const grid = createGrid(el, {
     theme: 'legacy',
-    columnDefs,
+    columnDefs: liftMaxWidth(columnDefs),
     rowData: [],
     getRowId: summaryRowId,
     defaultColDef: PULSE_DEFAULT_COL_DEF,
@@ -102,6 +103,6 @@ export function createSummaryGrid(el, columnDefs) {
     // above rather than spreading the whole object, for the same reason.
     headerHeight: mkBaseGridOpts().headerHeight,
   });
-  syncGridRowHeightVar(el);
+  syncGridRowHeightVar(el, grid);
   return grid;
 }
