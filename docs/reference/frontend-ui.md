@@ -271,6 +271,8 @@ Holdings (`.legend-toggle`) moved out of the bottom `.payoff-legend` row. Draft 
 
 **Dart-vs-number second computation, fixed (2026-10-23).** A local per-leg Exp P&L sum (`_chartExpPnlAtSpot`) diverged from the backend curve for multi-month MCX baskets, calendar spreads and futures legs, and is deleted. `OptionsPayoff.svelte` now renders `fmtMoney(curveAtSpot.expiry_value)`, the same value that draws the dart. Test: `frontend/e2e/derivatives_payoff_dart_number_parity.spec.js`. Chart value = marker position, always, now enforced structurally (one value, one reader). Full history: CLAUDE_HISTORY.md.
 
+**Curve offsets use the curve's leg set (#167)** — `_expiryPnlOffset` iterates `candidatePositions` (the set the backend curve and `chartPnlOffset` are built from), not `_legsTotalsBase`, which follows the Legs view: Exp Close holds only expiring plan legs. Invariant (operator rule): the Legs view (Legs, Paired, Exp Close) and its search box have no effect on anything the payoff chart shows; only the grid and its TOTAL row follow them. No chart input may read `legsTab`, `_legsTotalsBase`, `displayedCandidates`, `expiryCloseAnalysis` or `_filterLegs`. Test: `frontend/e2e/derivatives_exp_pnl_tab_offset.spec.js`.
+
 **Exp P&L session-boundary fix (2026-09-27, commit 8b47be7b)** — `isExpiredHeldContract()` in [expiryPnl.js](../../frontend/src/lib/data/expiryPnl.js) compares a held F&O leg's expiry against `tradingSessionDateIST()` (08:00 IST boundary), not `todayIST()`, so every Exp P&L consumer stays theoretical mark-to-spot through the overnight window.
 Invariant: Exp P&L session boundary is always derived from the trading-session-date convention, matching `_SESSION_ANCHOR_CUTOFF_TS_SQL` and the Day P&L / nav rules elsewhere in CLAUDE.md. Full history: CLAUDE_HISTORY.md.
 
@@ -508,6 +510,7 @@ Read these before touching this area; the sections below hold the full mechanism
 - *6D-audit fix batch*: a masked account string is only safe as a filter key when it is provably unique — i.e., the account is registered via `register_accounts()`. An unregistered account's mask must never be …
 - *Payoff-clip chart parity with the live Payoff chart*: the payoff-clip's position overlay shows exactly the leg(s) that caused a given frame's transition, never the full currently-held book; the payoff curve itself always reflects the full …
 - *Payoff chart Holdings and Draft toggles relocated to the can*: the two toggles render only in the canvas corner. The bottom legend keeps its Today, Day, Exp P&L, Breakeven and Spot chips, and no toggle overlaps the zoom pill.
+- *Curve offsets use the curve's leg set (#167)*: a payoff curve offset never reads a view- or tab-scoped row set.
 - *Exp P&L session-boundary fix*: Exp P&L session boundary is always derived from the trading-session-date convention, matching `_SESSION_ANCHOR_CUTOFF_TS_SQL` and the Day P&L / nav rules elsewhere in CLAUDE.md.
 - *Derivatives frontend parity*: the derivatives views agree on one session boundary, one F&O classifier, and one anchor contract.
 - *Navbar currency selector*: a currency switch never changes a non-money value (Volume, OI, percentage) or a backend-generated string. A missing rate shows ₹ with a `*` marker, never a fabricated converted number. A …

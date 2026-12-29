@@ -3311,9 +3311,9 @@
    *  For closed legs (qty=0): use c.realised || c.pnl — Kite returns
    *  realised=0 for options settled at expiry and puts the P&L in c.pnl.
    *  For open legs: c.realised only (c.pnl includes unrealised MTM). */
-  // Reads _legsTotalsBase (unaffected by the Legs search box — see its
-  // own comment) so the curve's offset stays stable while the operator
-  // types in the search box (§5).
+  // Reads candidatePositions, the SAME leg set the curve is built from, never
+  // _legsTotalsBase: that follows the Legs view, and Exp Close lists only the
+  // expiring plan legs, which drops booked closed pieces (issue 167).
   // 2026-09 audit fix (Defect 1/2 follow-up — supersedes an interim
   // design that keyed on the BROADER `_expired` tag): `_expiredFrozen`-
   // tagged legs get their OWN branch below, added via
@@ -3333,7 +3333,7 @@
   // value belongs in the offset.
   const _expiryPnlOffset = $derived.by(() => {
     let s = 0;
-    for (const c of _legsTotalsBase) {
+    for (const c of candidatePositions) {
       if (!_isLegEnabled(c) || c.kind === 'eq') continue;
       if (c._expiredFrozen) {
         s += expiredLegFrozenPnl(c);

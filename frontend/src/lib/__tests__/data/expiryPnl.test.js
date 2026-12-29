@@ -954,3 +954,40 @@ describe('buildPositionRowFromBroker — model_day_pnl passthrough (2026-12-15)'
     expect(buildPositionRowFromBroker({ ...base, model_day_pnl: NaN }, 'live').model_day_pnl).toBeNull();
   });
 });
+
+describe('partly bought back, then sold again the same day (#167)', () => {
+  // Short future: 140 carried at 150000, 70 bought back at 151000, then 20
+  // sold at 151600. Broker average = VWAP of all sell-side fills.
+  const AVG = (140 * 150000 + 20 * 151600) / 160;
+  const LTP = 151200;
+  const pnl = (140 * 150000 + 20 * 151600) - 70 * 151000 - 90 * LTP;
+  const row = (account) => ({
+    tradingsymbol: 'GOLDM27JANFUT', account, quantity: -90, overnight_quantity: -140,
+    day_buy_quantity: 70, day_buy_value: 70 * 151000,
+    day_sell_quantity: 20, day_sell_value: 20 * 151600,
+    average_price: AVG, last_price: LTP, pnl, realised: 0, unrealised: pnl,
+  });
+
+  it('keeps the booked part on the closed piece and the pieces sum to pnl at LTP', () => {
+    const pieces = splitClosedReopened(buildPositionRowFromBroker(row('ZG0001'), 'live'));
+    expect(pieces.map(p => [p._splitTag, p.qty])).toEqual([['closed', 0], ['open', -90]]);
+    expect(pieces[0].realised).toBeCloseTo((AVG - 151000) * 70, 6);
+    expect(positionExpPnl(row('ZG0001'), 'fut', LTP)).toBeCloseTo(pnl, 6);
+  });
+
+  it('two accounts holding the same symbol each carry their own booked part', () => {
+    const total = ['ZG0001', 'ZG0002'].reduce((s, a) => s + positionExpPnl(row(a), 'fut', LTP), 0);
+    expect(total).toBeCloseTo(2 * pnl, 6);
+  });
+
+  it('a live row (day fields, realised 0) and a stored row (no day fields) value the same', () => {
+    const open = { tradingsymbol: 'GOLDM27JANFUT', account: 'ZG0001', quantity: -70, average_price: 150000, last_price: LTP };
+    const booked = (150000 - 151000) * 70;
+    const total = booked + (150000 - LTP) * 70;
+    const live = { ...open, overnight_quantity: -140, day_buy_quantity: 70, day_buy_value: 70 * 151000,
+      day_sell_quantity: 0, day_sell_value: 0, pnl: total, realised: 0, unrealised: total };
+    const stored = { ...open, overnight_quantity: -140, pnl: total, realised: booked, unrealised: total - booked };
+    expect(positionExpPnl(live, 'fut', LTP)).toBeCloseTo(total, 6);
+    expect(positionExpPnl(stored, 'fut', LTP)).toBeCloseTo(total, 6);
+  });
+});

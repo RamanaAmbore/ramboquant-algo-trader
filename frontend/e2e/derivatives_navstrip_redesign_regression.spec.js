@@ -190,11 +190,17 @@ test.describe('§2/§5 static regression guards', () => {
     expect(content).toMatch(/const _legsExpPnlTotal = \$derived\.by\(\(\) => _sumEnabledLegsExpPnl\(_legExpPnlLive\)\)/);
     const legsExpIdx = content.indexOf('function _sumEnabledLegsExpPnl(');
     const offsetIdx  = content.indexOf('const _expiryPnlOffset = $derived.by');
-    for (const idx of [legsDayIdx, legsExpIdx, offsetIdx]) {
+    for (const idx of [legsDayIdx, legsExpIdx]) {
       expect(idx).toBeGreaterThan(-1);
       const body = content.slice(idx, idx + 400);
       expect(body).toContain('_legsTotalsBase');
     }
+    // The curve offset reads the curve's own leg set (also search-unfiltered),
+    // never the view-scoped _legsTotalsBase (#167).
+    expect(offsetIdx).toBeGreaterThan(-1);
+    const offsetBody = content.slice(offsetIdx, offsetIdx + 400);
+    expect(offsetBody).toContain('for (const c of candidatePositions)');
+    expect(offsetBody).not.toContain('_legsTotalsBase');
   });
 
   test('_rowEvFor gates the live-EV branch on !_strategyStale (item-5 fix — no stale EV during a root switch)', () => {
