@@ -10,7 +10,7 @@ vi.mock('$lib/stores', () => ({
   authStore: { getToken: vi.fn(() => null), logout: vi.fn() },
 }));
 
-import { fetchPositions, fetchActiveChases, batchQuote } from '$lib/api';
+import { fetchPositions, fetchActiveChases, batchQuote, dropBookReuse } from '$lib/api';
 
 const ok = (body) => ({
   ok: true, status: 200, statusText: 'OK', json: async () => body, headers: { get: () => null },
@@ -35,6 +35,18 @@ describe('cold-load de-duplication', () => {
     vi.setSystemTime(Date.now() + 2000);
     await fetchPositions();
     expect(fetchSpy).toHaveBeenCalledTimes(3);
+  });
+
+  it('dropBookReuse() makes the next book fetch a new request, also over an older in-flight one', async () => {
+    dropBookReuse(); // clear what earlier tests settled
+    await fetchPositions();
+    dropBookReuse();
+    const old = fetchPositions();
+    expect(fetchSpy).toHaveBeenCalledTimes(2);
+    dropBookReuse();
+    const next = fetchPositions();
+    expect(fetchSpy).toHaveBeenCalledTimes(3);
+    await Promise.all([old, next]);
   });
 
   it('shares one in-flight chases request', async () => {

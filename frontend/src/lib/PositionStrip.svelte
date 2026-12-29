@@ -19,6 +19,7 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isSlotFreshAfterTransition } from '$lib/data/navStripFreeze.js';
   import { bookChanged } from '$lib/data/bookChanged';
+  import { dropBookReuse } from '$lib/api';
   import { buildUnderlyingSpotPairs } from '$lib/data/resolveUnderlying';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
   import { decomposeSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol';
@@ -359,6 +360,7 @@
     if (_bookChangedSnap <= 0) return;
     untrack(() => {
       _dataChangedTick++; // immediate visual flash on fill
+      dropBookReuse();
       _load();
     });
   });
@@ -632,7 +634,7 @@
       }
       cachedDelete('strip.frozen');
       _openTransitionAt = Date.now();
-      untrack(() => { _load(); });
+      untrack(() => { dropBookReuse(); _load(); });
     }
     _prevMktOpen  = open;
     _prevExecMode = _execMode;

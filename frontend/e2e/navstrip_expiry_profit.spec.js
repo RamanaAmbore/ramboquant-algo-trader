@@ -385,3 +385,25 @@ test.describe('Mobile layout — P pill fits', () => {
     }
   });
 });
+
+test.describe('Slot 1 — market-open transition reloads the book at once', () => {
+  test('clock says closed, status says open: P slot 1 fills without waiting for the next poll', async ({ page }) => {
+    await loginAsAdmin(page);
+    await mockGroupCBookEnv(page);
+    // Book poller at 60s: only the transition's own reload can fill the slot in time.
+    await page.route('**/api/settings/polling**', (route) => route.fulfill({
+      status: 200, contentType: 'application/json',
+      body: JSON.stringify([{ key: 'polling.book_live_ms', value: 60000 }]),
+    }));
+    const night = new Date(Date.now() + 5.5 * 3600_000); // IST wall clock in UTC fields
+    while (night.getUTCDay() === 0 || night.getUTCDay() === 6) night.setUTCDate(night.getUTCDate() - 1);
+    night.setUTCHours(-4, -30, 0, 0); // 02:00 IST of that weekday
+    await page.clock.install({ time: night });
+    const booked = page.waitForResponse((r) => r.url().includes('/api/positions/'));
+    await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
+    const slot = page.locator('.ps-agg').filter({ has: page.locator('.ps-agg-k.ps-k-p') }).locator('.ps-agg-v').first();
+    await booked;
+    // Without the transition reload the next book poll is at least 5s away.
+    await expect(slot).toHaveText(/6K/, { timeout: 3_000 });
+  });
+});

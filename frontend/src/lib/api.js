@@ -429,10 +429,20 @@ function _getBookShared(path, fresh) {
       p = mine;
       _bookInflight.set(key, mine);
       const drop = () => { if (_bookInflight.get(key) === mine) _bookInflight.delete(key); };
-      mine.then((r) => { drop(); if (r != null) _bookSettled.set(key, { p: Promise.resolve(r), t: Date.now() }); }, drop);
+      mine.then((r) => {
+        const current = _bookInflight.get(key) === mine; // false after dropBookReuse()
+        drop();
+        if (current && r != null) _bookSettled.set(key, { p: Promise.resolve(r), t: Date.now() });
+      }, drop);
     }
   }
   return p.then((r) => (r && typeof r === 'object' && typeof structuredClone === 'function' ? structuredClone(r) : r));
+}
+/** Call on an event that changes the book (order fill, market open) before
+ *  reloading: the next fetch must be a request sent after the event. */
+export function dropBookReuse() {
+  _bookInflight.clear();
+  _bookSettled.clear();
 }
 export const fetchHoldings  = ({ fresh = false, skipLtp = false } = {}) =>
   _getBookShared(`/holdings/${_bookQs(fresh, skipLtp)}`, fresh);
