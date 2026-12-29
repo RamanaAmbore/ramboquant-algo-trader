@@ -221,11 +221,11 @@ async function openTicketWithPrefill(page, prefill) {
   // build, which must fail here rather than skip the colour assertions.
   expect(hooksReady, 'window.__stores test hooks present in this build').toBe(true);
 
-  const positionsResponse = page.waitForResponse((r) => r.url().includes('/api/positions/'));
+  // load() resolves with the rows parsed. No waitForResponse: a forced load can join
+  // an in-flight book request (api.js shares them), so no new response may arrive.
   await page.evaluate(() =>
     /** @type {any} */ (window).__stores.positionsStore.load({ force: true }),
   );
-  await positionsResponse;
 
   await page.evaluate((p) => {
     /** @type {any} */ (window).__stores.openOrderTicketModal(p);

@@ -262,6 +262,10 @@ test.describe('Derivatives — Payoff overlay: live-tick flash (pre-existing, un
   test('the LTP/CHG% stat-row values flash (tf-up/tf-down) on a live spot tick', async ({ page }) => {
     await loginAsAdmin(page);
 
+    // Ticks and flashes only apply inside market hours: fix the date to a weekday
+    // session so the test does not depend on when it runs.
+    await page.clock.setFixedTime(new Date('2026-12-29T11:00:00+05:30'));
+
     const state = { spot: 25100, calls: 0, tickLtp: null };
     await _armCommonRoutes(page, state);
     await page.route('**/api/options/strategy-analytics**', async (route) => {

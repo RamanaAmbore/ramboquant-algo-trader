@@ -119,11 +119,11 @@ async function openTicketWithPrefill(page, prefill) {
   expect(hooksReady, 'window.__stores test hooks present').toBe(true);
 
   // Force the positions store to pull the mocked held-long feed.
-  const positionsResponse = page.waitForResponse((r) => r.url().includes('/api/positions/'));
+  // load() resolves with the rows parsed. No waitForResponse: a forced load can join
+  // an in-flight book request (api.js shares them), so no new response may arrive.
   await page.evaluate(() =>
     /** @type {any} */ (window).__stores.positionsStore.load({ force: true }),
   );
-  await positionsResponse;
 
   await page.evaluate((p) => {
     /** @type {any} */ (window).__stores.openOrderTicketModal(p);
