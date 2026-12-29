@@ -308,7 +308,7 @@ async def test_perf_snapshot_insert_error_is_raised():
 
 # ── _session_guard ─────────────────────────────────────────────────────────
 
-_SG_STEPS = ["_sg_recover_close_reset", "_sg_recover_nonmcx_close",
+_SG_STEPS = ["_sg_recover_nonmcx_close",
              "_sg_recover_mcx_close", "_sg_recover_ticker_connect"]
 
 

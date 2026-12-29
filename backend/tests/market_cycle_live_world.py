@@ -18,6 +18,7 @@ from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_asyn
 from sqlalchemy.ext.compiler import compiles
 from sqlalchemy.pool import NullPool
 
+from backend.api.algo.market_cycle_types import OPEN
 from backend.api import cache, database, models
 from backend.api.algo import market_cycle as cyc
 from backend.api.algo import market_cycle_calendar as cal
@@ -192,6 +193,7 @@ class World:
             P(cyc, "_is_prod", return_value=True),
             patch("backend.shared.helpers.utils.is_engine_idle", return_value=False),
             P(cal, "refresh_schedule", AsyncMock()),
+            P(cal, "market_day", AsyncMock(return_value=OPEN)),     # 0800-all-open runs
             # one body at a time: SQLite has a single writer, PostgreSQL does not
             P(cyc, "MAX_CONCURRENT", 1),
             P(cyc.mlog, "log_transition"),

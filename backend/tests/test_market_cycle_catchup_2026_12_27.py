@@ -117,12 +117,14 @@ async def test_content_past_its_calendar_date_is_recorded_quietly():
 async def test_which_tasks_retry_on_boot():
     import backend.api.algo.market_cycle_close  # noqa: F401  registers the price tasks
     import backend.api.algo.market_cycle_maint as maint  # noqa: F401
+    import backend.api.algo.market_cycle_open  # noqa: F401
     acts = ds.start.cycle.tasks
     closes = {f"price_{kind}_{m}" for kind in ("close", "settle")
               for m in ("nse", "nfo", "cds", "mcx")}
     assert {k for k, a in acts.items() if a.catchup.boot} == {
         "calendar_refresh", "content_market", "content_news", "content_outlook", "content_digest",
-        "price_fill"} | closes | {              # #141: close prices; #136: maintenance
+        "price_fill",
+        "prev_close_marker", "draft_sweep"} | closes | {              # #141: close prices; #136: maintenance
         k for k, a in acts.items() if a.stage == maint.maint.key}
 
 

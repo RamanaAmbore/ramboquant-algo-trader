@@ -8,7 +8,7 @@ pytestmark = pytest.mark.asyncio
 
 ALL_DONE = {k: "done" for k in ("calendar_refresh", "content_market", "content_news",
                                 "content_outlook", "content_digest",
-                                "market_status_report")}
+                                "market_status_report", "prev_close_marker", "draft_sweep")}
 
 
 async def test_healthy_day_publishes_everything_and_sends_only_the_status_report(tmp_path):

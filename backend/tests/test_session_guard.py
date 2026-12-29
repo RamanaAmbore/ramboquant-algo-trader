@@ -47,18 +47,6 @@ def test_session_guard_imports_exchange_clock_functions():
     )
 
 
-def test_session_guard_uses_time_comparisons_not_magic():
-    """_session_guard recovery logic must use time objects, not hardcoded magic numbers.
-
-    After the CC refactor the actual guard logic lives in _sg_recover_* helpers;
-    inspect those helpers collectively (all are in the module source).
-    """
-    # Module source contains all the helper logic — check there
-    assert "dtime(8, 0)" in _SRC or "time(8, 0)" in _SRC, (
-        "Should reference time(8, 0) for 08:00 check in session-guard helpers"
-    )
-
-
 def test_session_guard_has_recovery_steps():
     """_session_guard source must reference each recovery step (the snapshot writes
     moved to the market cycle's close-price tasks, #141)."""
