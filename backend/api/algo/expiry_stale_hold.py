@@ -31,6 +31,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 logger = get_logger(__name__)
 
 SUPERSEDED_MARK = "system-cancelled: superseded by close cycle"
+WITHDRAWN_MARK = "system-cancelled: the position no longer needs this close"
 
 
 def shrunk_quantity(side: str, held_qty: int, net: int) -> int | None:
@@ -140,3 +141,100 @@ async def supersede_stale_rows(rows, legs, cycle: int, close_utc: datetime, *,
         except Exception as e:
             logger.error(f"[EXPIRY-CYCLE] order {r.id}: could not supersede stale row: {e}")
     return done
+
+
+def _held_needs(engine) -> "dict[tuple, int] | None":
+    """(account, symbol, side) -> quantity still to close; 0 for a flat symbol.
+    None when nothing may be withdrawn: a position frame is not a fresh broker
+    read. An account with a leg of unknown moneyness, and a symbol the scan did
+    not classify, are absent (unknown is never "not needed")."""
+    from backend.api.algo.expiry_frame_flags import degraded_frames
+    frames = getattr(engine, "_position_frames", None) or []
+    if not frames or degraded_frames(frames):
+        return None
+    legs = list(engine.state.positions or [])
+    unknown = {p.account for p in legs if p.moneyness == "UNKNOWN"}
+    needs: dict[tuple, int] = {}
+    for df in frames:
+        if df.empty:
+            continue
+        for account, symbol, qty in zip(df["account"], df["tradingsymbol"], df["quantity"]):
+            if int(qty) == 0 and account not in unknown:
+                needs[(account, symbol, "BUY")] = needs[(account, symbol, "SELL")] = 0
+    for p in legs:
+        if p.account in unknown:
+            continue
+        residual = int(p.residual_qty) if p.needs_close else 0
+        if not p.needs_close and p.moneyness in ("OTM", "ATM") and p.quantity:
+            # Still open, only the price moved: a waiting close on that side stays.
+            needs[(p.account, p.tradingsymbol, "BUY" if p.quantity > 0 else "SELL")] = 0
+            continue
+        needs[(p.account, p.tradingsymbol, "SELL")] = max(residual, 0)
+        needs[(p.account, p.tradingsymbol, "BUY")] = max(-residual, 0)
+    return needs
+
+
+async def _resize_held(row_id: int, quantity: int, note: str) -> bool:
+    """Guarded like `_system_cancel`: only a HELD row never sent to the broker."""
+    from sqlalchemy import func, update
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    async with async_session() as s:
+        res = await s.execute(
+            update(AlgoOrder)
+            .where(AlgoOrder.id == row_id, AlgoOrder.status == "HELD",
+                   func.coalesce(AlgoOrder.broker_order_id, "") == "")
+            .values(quantity=quantity,
+                    detail=func.concat(func.coalesce(AlgoOrder.detail, ""), f" · {note}")))
+        await s.commit()
+    return bool(res.rowcount)
+
+
+def _unsent_close_holds(rows, exchanges) -> list:
+    """HELD expiry closes never sent to the broker, newest first."""
+    held = [r for r in rows if (r.status or "").upper() == "HELD" and not r.broker_order_id
+            and (r.exchange or "").upper() in exchanges and is_expiry_close_row(r)]
+    return sorted(held, key=lambda r: r.id, reverse=True)
+
+
+async def withdraw_unneeded_holds(engine, rows, exchanges, *, cancel=None, resize=None) -> list[int]:
+    """Bring the waiting (HELD) closes in line with the plan just derived from
+    the live positions: cancel what is not needed, cut what is too large, per
+    account. Returns the ids changed. Never raises."""
+    changed: list[int] = []
+    try:
+        needs = _held_needs(engine)
+        for row in _unsent_close_holds(rows, exchanges) if needs is not None else []:
+            key = (row.account, row.symbol, row.transaction_type)
+            if key not in needs:
+                continue
+            left = needs[key]
+            needs[key] = max(left - int(row.quantity), 0)
+            if left == 0:
+                done = await (cancel or _system_cancel)(row.id, "HELD", WITHDRAWN_MARK)
+            elif left < int(row.quantity):
+                done = await (resize or _resize_held)(
+                    row.id, left, f"quantity cut {row.quantity} to {left} (position changed)")
+            else:
+                continue
+            if done:
+                changed.append(row.id)
+                logger.warning(f"[EXPIRY-HOLD] order {row.id} {row.symbol}: held close "
+                               f"{row.quantity}, now needed {left}")
+    except Exception as e:
+        logger.error(f"[EXPIRY-HOLD] held closes not reconciled: {e}")
+    return changed
+
+
+async def reconcile_held_closes(agent, engine, exchanges) -> list[int]:
+    """`withdraw_unneeded_holds` over this session's close rows."""
+    from datetime import timezone
+    from backend.api.algo.expiry_cycles import _fetch_agent_rows, _stage_lock
+    since = datetime.now(timezone.utc).replace(hour=0, minute=0, second=0, microsecond=0)
+    try:
+        async with _stage_lock():
+            rows = await _fetch_agent_rows(getattr(agent, "id", None), since)
+            return await withdraw_unneeded_holds(engine, rows, set(exchanges))
+    except Exception as e:
+        logger.error(f"[EXPIRY-HOLD] held closes not reconciled: {e}")
+        return []

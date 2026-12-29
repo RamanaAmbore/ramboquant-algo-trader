@@ -397,3 +397,9 @@ close starts after midnight. `expiry_terminal_check_once` passes the close's `da
 ## Exp Close drops closed positions at once (#171)
 
 The grid drops a plan leg as soon as every live position row for its `leg_key` is at zero quantity, and reloads the plan whenever a live quantity changes (`planBookSignature`), besides the 30 s poll. `cache.invalidate("positions")` also drops the cached plan. No matching position row means unknown, never closed. Tests: `exp_close_drops_closed_positions.spec.js`, `expiryClosePlan.test.js`, `test_close_plan_cache_follows_positions_171.py`.
+
+## Exp Close audit (2026-12-30)
+
+Lots come from the position frame (`expiry_close_plan._frame_lots`), a split leg shares its amounts between its rows, and the preview lists an expired contract as expired. Full list: [../audits/EXP_CLOSE_AUDIT_2026-12-30.md](../audits/EXP_CLOSE_AUDIT_2026-12-30.md).
+
+- HELD expiry closes follow the live book: each auto-close fire withdraws or cuts those never sent to the broker (`expiry_stale_hold.reconcile_held_closes`), and never on a stale or unreadable position read.

@@ -199,9 +199,13 @@ def schedule_problems() -> list[str]:
 
 def legs_staged_in_cycle(rows, cycle: int, close_utc: datetime) -> set[tuple]:
     """(account, symbol, side) of every leg that already has a row staged in
-    this cycle, whatever became of it (filled, unfilled, cancelled)."""
+    this cycle, whatever became of it (filled, unfilled, cancelled). A hold
+    withdrawn because the position changed does not count: the leg is staged
+    again if it needs a close again."""
+    from backend.api.algo.expiry_stale_hold import WITHDRAWN_MARK
     return {(r.account, r.symbol, r.transaction_type) for r in rows
-            if cycle_of_instant(r.created_at, close_utc) == cycle}
+            if cycle_of_instant(r.created_at, close_utc) == cycle
+            and WITHDRAWN_MARK not in (getattr(r, "detail", None) or "")}
 
 
 async def _fetch_agent_rows(agent_id, since_utc: datetime) -> list:

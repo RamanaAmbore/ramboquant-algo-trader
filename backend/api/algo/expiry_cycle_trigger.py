@@ -131,6 +131,8 @@ async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=
         legs, expiring = await scan(engine, agent, shim, exchange)
         _LAST_RUN[exchange] = now_utc
         out[exchange] = None
+        from backend.api.algo.expiry_stale_hold import reconcile_held_closes
+        await reconcile_held_closes(agent, engine, [exchange])  # also when nothing is left
         if not expiring:
             _IDLE_UNTIL[exchange] = now_utc + IDLE_INTERVAL
         if not legs:
