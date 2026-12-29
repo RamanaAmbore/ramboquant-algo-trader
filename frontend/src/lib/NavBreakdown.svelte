@@ -53,7 +53,6 @@
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
   import { liveCashOf, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
-
   /** @type {{
    *   accountFilter?: string[],
    *   activeSlot?: 'P'|'M'|'C'|'H',
