@@ -197,10 +197,14 @@ test('crosshair consistency: dashboard PnlAnalysis renders the vertical crosshai
   const appeared = await svg.waitFor({ state: 'visible', timeout: TIMEOUT }).then(() => true).catch(() => false);
   expect(appeared, 'PnlAnalysis benchmark SVG not rendered — no benchmark data locally').toBe(true);
 
-  const line = await sweepHover(page, svg);
-  expect(line, 'No hover-crosshair appeared — PnlAnalysis has no benchmark dates to hover').toBeTruthy();
-
-  await expectCanonicalCrosshairStyle(line);
+  // The benchmark chart re-renders as its series land, which detaches the hover
+  // line (computed style then reads ""): hover and read as one retried step.
+  await expect(async () => {
+    await page.mouse.move(0, 0);
+    const line = await sweepHover(page, svg);
+    expect(line, 'No hover-crosshair appeared — PnlAnalysis has no benchmark dates to hover').toBeTruthy();
+    await expectCanonicalCrosshairStyle(line);
+  }).toPass({ timeout: 20_000 });
   // PnlAnalysis passes showDot={false} — its hover readout is the hov-tip.
   await expect(svg.locator('g.chart-crosshair circle')).toHaveCount(0);
 });
