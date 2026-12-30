@@ -35,9 +35,7 @@
 
   function signOut() {
     authStore.logout();
-    // Full load, not goto: the book stores keep unmasked rows in memory and a
-    // signed-out visitor must never be painted from them (issue 187).
-    window.location.assign('/about');
+    window.location.assign('/about'); // full load: drops the book rows held in memory
   }
 
   const baseLinks = [

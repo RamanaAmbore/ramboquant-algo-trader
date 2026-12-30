@@ -3206,8 +3206,7 @@
       // fall back to 0 for every leg fed through this array — the exact
       // bug that shipped undetected in commit 07e3198a; see
       // sumExpiredFrozenLegsPnl's own call-site in _clientPayoffStub).
-      const next = buildPageLegs(candidatePositions, _isLegEnabled);
-      if (!sameLegs(legs, next)) legs = next;
+      const next = buildPageLegs(candidatePositions, _isLegEnabled); if (!sameLegs(legs, next)) legs = next;
     });
   });
 
