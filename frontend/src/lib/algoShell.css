@@ -52,19 +52,6 @@
     border-left-color: var(--c-action);
   }
 
-/* Ghost variant — demo Sign In button. De-emphasised so Sign In
-     recedes as a secondary affordance. */
-  .algo-nav-btn.algo-nav-btn-ghost {
-    color: rgba(180, 200, 230, 0.40);
-    font-weight: 400;
-  }
-
-.algo-nav-btn.algo-nav-btn-ghost:hover {
-    background: rgba(180, 200, 230, 0.06);
-    color: rgba(180, 200, 230, 0.75);
-    border-left-color: transparent;
-  }
-
 .algo-nav-btn-active {
     background: var(--algo-amber-15);
     color: var(--c-action);
@@ -230,18 +217,6 @@
   .page-header > button {
     flex-shrink: 0;
     white-space: nowrap;
-  }
-
-.page-header .onb-wrap + .anb-wrap {
-    margin-left: -0.2rem;
-  }
-
-/* When the row genuinely can't fit (mobile-portrait at narrowest)
-     keep the bells as a paired unit at the END of whatever line they
-     land on, instead of wrapping the agent bell alone. */
-  .page-header .onb-wrap,
-  .page-header .anb-wrap {
-    flex-shrink: 0;
   }
 
 /* Every algo page gets the full-width amber underline that dashboard
