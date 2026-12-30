@@ -1266,6 +1266,19 @@ describe('mkDeltaCol — TOTAL row renders empty string (Fix 5)', () => {
 // ---------------------------------------------------------------------------
 
 describe('cur_val valueGetter — null when no live tick (stale-masking fix)', () => {
+  // The getter reads the tick only while the exchange is open, so the clock is
+  // pinned: Wednesday 30 Sept 2026, 11:00 IST (open) / 20:00 IST (closed).
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-30T05:30:00Z')); });
+  afterEach(() => { vi.useRealTimers(); });
+
+  it('after the close returns the polled value, not the tick', () => {
+    vi.setSystemTime(new Date('2026-09-30T14:30:00Z'));
+    const col = getCurValCol(() => ({ RELIANCE: 2500 }));
+    const data = { qty_hold: 10, tradingsymbol: 'RELIANCE', quote_symbol: '', cur_val: 9999 };
+    expect(col.valueGetter({ data })).toBe(9999);
+    expect(col.valueGetter({ data: { ...data, _cur_val_fallback: 8888 } })).toBe(8888);
+  });
+
   function getCurValCol(getLiveLtpSnap) {
     const opts = { ...makeOpts(), getLiveLtpSnap };
     const cols = mkRightColDefs(opts);

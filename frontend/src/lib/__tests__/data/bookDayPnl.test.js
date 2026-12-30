@@ -3,12 +3,19 @@
  * sumRows / totalsBy). Replaces the holdingsDayPnlStore / positionsDayPnlStore
  * files, which tested local copies of stores removed by #187.
  */
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { selectHolding, selectPosition, sumRows, totalsBy } from '$lib/data/bookRows.js';
 // The cold-start guard reads portfolioStore itself (its rune module cannot be
 // imported under Vitest).
 // @ts-ignore — Vite raw-import suffix has no TS module declaration here.
 import portfolioStoreSrc from '$lib/data/portfolioStore.svelte.js?raw';
+
+// Rows take the tick only while their exchange is open, so the clock is pinned.
+// Wednesday 30 Sept 2026: 11:00 IST is inside the session, 20:00 IST after it.
+const OPEN_AT = new Date('2026-09-30T05:30:00Z');
+const CLOSED_AT = new Date('2026-09-30T14:30:00Z');
+beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(OPEN_AT); });
+afterEach(() => { vi.useRealTimers(); });
 
 const hold = (o = {}) => ({ account: 'A1', tradingsymbol: 'RELIANCE', quantity: 10, opening_quantity: 10,
   average_price: 2400, prev_close: 2500, last_price: 2510, day_change_val: 100, pnl: 1100, ...o });
@@ -35,6 +42,13 @@ describe('holdings Day P&L: (ltp - prev_close) x remaining quantity', () => {
     expect(day(hold({ close_price: 1, ohlc: { close: 2 } }), 2520)).toBeCloseTo(200));
 });
 
+describe('holdings Day P&L after the close: the tick is ignored', () => {
+  beforeEach(() => { vi.setSystemTime(CLOSED_AT); });
+  it('uses the polled last_price', () => expect(day(hold(), 2520)).toBeCloseTo(100));
+  it('no prev_close: the broker figure, unmoved', () =>
+    expect(day(hold({ prev_close: 0, day_change_val: 150 }), 2520)).toBe(150));
+});
+
 const pos = (o = {}) => ({ account: 'A1', tradingsymbol: 'NIFTY26DECFUT', quantity: 10, overnight_quantity: 10,
   average_price: 1000, last_price: 1010, prev_close: 1000, pnl: 100, prev_settlement_pnl: 0, ...o });
 
@@ -51,12 +65,14 @@ describe('positions Day P&L: poll-only baseline diff', () => {
 });
 
 describe('totals over selected rows', () => {
-  const rows = [
+  // Built inside the test: the rows must be selected under the pinned clock.
+  const build = () => [
     selectHolding(hold(), 2520),
     selectHolding(hold({ account: 'A2', quantity: 3 }), 2510),
     selectHolding(hold({ tradingsymbol: 'HDFC', prev_close: 3000, last_price: 2970, quantity: 5 })),
   ];
   it('sum of the rows, and by account', () => {
+    const rows = build();
     expect(sumRows(rows).day_pnl).toBeCloseTo(200 + 30 - 150);
     expect(totalsBy(rows).A1.day_pnl).toBeCloseTo(50);
     expect(totalsBy(rows).A2.day_pnl).toBeCloseTo(30);
