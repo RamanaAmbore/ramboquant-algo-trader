@@ -93,20 +93,21 @@ async function mcpReply(page) {
   await expect(page.locator('.lab-chat-reply')).toBeVisible();
 }
 
-async function sandbox(page, tab) {
+async function sandbox(page, tab, names = ['NIFTY']) {
   await login(page);
   await mockMarketStatus(page);
   await blockLiveTicks(page);
   await mockSimApi(page);
-  const chart = { symbol: 'NIFTY', ticks: Array.from({ length: 30 }, (_, i) => ({ ts: new Date(Date.UTC(2026, 11, 28, 4, i)).toISOString(), ltp: 25000 + i * 5 })), events: [], orders: [] };
+  const chartOf = (symbol) => ({ symbol, ticks: Array.from({ length: 30 }, (_, i) => ({ ts: new Date(Date.UTC(2026, 11, 28, 4, i)).toISOString(), ltp: 25000 + i * 5 })), events: [], orders: [] });
+  const charts = names.map(chartOf);
   await page.route('**/api/simulator/status**', json({ active: true, run_active: true, enabled: true,
-    underlyings: { NIFTY: 25000 }, positions: [], summary_positions: [], summary_holdings: [] }));
+    underlyings: Object.fromEntries(names.map((n) => [n, 25000])), positions: [], summary_positions: [], summary_holdings: [] }));
   await page.route('**/api/replay/status**', json({ active: false }));
   await page.route('**/api/replay/results**', json([]));
   await page.route('**/api/replay/orders**', json([]));
-  await page.route(/\/api\/charts\/symbols/, json({ symbols: ['NIFTY'], items: [{ symbol: 'NIFTY', kind: 'underlying', underlying: null }] }));
-  await page.route(/\/api\/charts\/(price-history\/batch|batch)/, json({ charts: [chart] }));
-  await page.route(/\/api\/charts\/price-history\?/, json(chart));
+  await page.route(/\/api\/charts\/symbols/, json({ symbols: names, items: names.map((n) => ({ symbol: n, kind: 'underlying', underlying: null })) }));
+  await page.route(/\/api\/charts\/(price-history\/batch|batch)/, json({ charts }));
+  await page.route(/\/api\/charts\/price-history\?/, json(charts[0]));
   await page.goto(`/admin/execution?tab=${tab}`, { waitUntil: 'domcontentloaded' });
 }
 
@@ -208,6 +209,51 @@ function measure(card, parts) {
   }, parts);
 }
 
+/**
+ * Tallest horizontal band of the card with nothing in it, in px. Content is
+ * grid / table rows, drawings, controls and text; a tall row counts as content.
+ */
+function emptyBand(card) {
+  return card.evaluate((el) => {
+    const c = el.getBoundingClientRect();
+    const top = c.top + el.clientTop;
+    const bottom = top + el.clientHeight;
+    const INK = '.order-cli-err, .ag-overlay-no-rows-wrapper, .ag-row, .ag-header, tr, .log-row, .lp-conn-row, .order-card, .lab-chat-reply, .byund-row > span, .cand-body-rows > div, .cand-body-rows > div > span, svg, canvas, img, input, textarea, select, button, [data-fs-ink]';
+    const spans = [];
+    for (const n of el.querySelectorAll('*')) {
+      const own = n.matches(INK) || [...n.childNodes].some((t) => t.nodeType === 3 && t.textContent.trim());
+      if (!own) continue;
+      const r = n.getBoundingClientRect();
+      const s = getComputedStyle(n);
+      if (r.width < 2 || r.height < 2 || s.visibility === 'hidden' || s.opacity === '0') continue;
+      // Clip to every scrolling / hidden ancestor, so off-screen rows do not count.
+      let a = Math.max(r.top, top);
+      let b = Math.min(r.bottom, bottom);
+      for (let p = n.parentElement; p && p !== el; p = p.parentElement) {
+        if (getComputedStyle(p).overflowY === 'visible') continue;
+        const q = p.getBoundingClientRect();
+        a = Math.max(a, q.top);
+        b = Math.min(b, q.bottom);
+      }
+      if (b > a) spans.push([a, b, `${n.tagName.toLowerCase()}.${String(n.className?.baseVal ?? n.className).split(' ')[0]}`]);
+    }
+    spans.sort((x, y) => x[0] - y[0]);
+    let reach = top;
+    let worst = { px: 0, after: 'top', before: '' };
+    let last = 'top';
+    for (const [a, b, name] of [...spans, [bottom, bottom, 'bottom']]) {
+      if (a - reach > worst.px) worst = { px: Math.round(a - reach), after: last, before: name };
+      if (b > reach) { reach = b; last = name; }
+    }
+    return worst;
+  });
+}
+
+/** Largest band allowed: card padding, a chip row gap, a control margin. */
+const BAND_MAX = 32;
+const assertNoBand = (band, label) => expect(band.px,
+  `${label}: empty band between ${band.after} and ${band.before}`).toBeLessThanOrEqual(BAND_MAX);
+
 const rectOf = async (loc) => {
   const r = await loc.boundingBox();
   return r && [Math.round(r.width), Math.round(r.height)];
@@ -246,9 +292,11 @@ test.describe('full screen fills the space @desktop-only', () => {
         await expect(card).toHaveClass(/fs-card-on/);
         await page.waitForTimeout(800);
         const m = await measure(card, surface.parts);
-        await report(surface.id, w, h, m);
+        const band = await emptyBand(card);
+        await report(surface.id, w, h, { ...m, band });
         if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/${surface.id}-${w}.png` });
         assertFills(m, surface.id);
+        assertNoBand(band, surface.id);
         const paint = await card.evaluate((el) => [getComputedStyle(el).opacity, getComputedStyle(el).backgroundColor]);
         expect(paint[0], `${surface.id}: opacity`).toBe('1');
         if (!surface.ownSurface) expect(paint[1], `${surface.id}: opaque surface`).toMatch(/^rgb\(/);
@@ -276,9 +324,11 @@ test.describe('full screen fills the space @desktop-only', () => {
         await expect(card).toBeVisible({ timeout: 30_000 });
         await page.waitForTimeout(2000);
         const m = await measure(card, surface.parts);
-        await report(surface.id, w, h, m);
+        const band = await emptyBand(card);
+        await report(surface.id, w, h, { ...m, band });
         if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/${surface.id}-${w}.png` });
         assertFills(m, surface.id);
+        assertNoBand(band, surface.id);
       });
     }
   }
@@ -308,5 +358,113 @@ test.describe('orders full screen keeps held orders reachable @desktop-only', ()
       const m = await measure(page.locator('section.bucket-card-activity'), '.ob-root');
       assertFills(m, 'orders section with held rows');
     });
+  }
+});
+
+/** Height of the first scrolling grid row, px. */
+const rowHeight = (card) => card.locator('.ag-center-cols-container .ag-row').first()
+  .evaluate((el) => Math.round(el.getBoundingClientRect().height));
+
+/** Measure and report one state of a card; no empty band allowed. */
+async function noBand(card, id, w, h) {
+  const band = await emptyBand(card);
+  await report(id, w, h, { band });
+  if (process.env.FS_SHOTS) await card.page().screenshot({ path: `${process.env.FS_SHOTS}/${id}-${w}.png` });
+  assertNoBand(band, id);
+}
+
+test.describe('full screen with little or no content @desktop-only', () => {
+  const GRIDS = [
+    { id: 'gainers', card: '.mp-bucket-winners' },
+    { id: 'holdings', card: '.mp-bucket-holdings' },
+  ];
+  for (const [w, h] of SIZES) {
+    for (const g of GRIDS) {
+      test(`${g.id}: one row, no rows, restored at ${w}x${h}`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        await pulse(page);
+        const card = page.locator(g.card).first();
+        await expect(card.locator('.ag-center-cols-container .ag-row').first()).toBeVisible({ timeout: 30_000 });
+        const base = await rowHeight(card);
+        await expandIn(g.card)(page);
+        await card.getByRole('button', { name: /symbol filter$/ }).click();
+        const box = card.getByRole('textbox', { name: /by symbol$/ });
+        const rows = card.locator('.ag-center-cols-container .ag-row');
+        // The longest symbol in view matches only itself.
+        const symbols = await card.locator('.ag-pinned-left-cols-container [col-id="tradingsymbol"], [col-id="tradingsymbol"].ag-cell')
+          .allInnerTexts();
+        const one = symbols.map((t) => t.trim().split(/\s+/)[0]).sort((a, b) => b.length - a.length)[0];
+        await box.fill(one);
+        await expect(rows).toHaveCount(1);
+        await expect.poll(() => rowHeight(card), { message: 'the single row grows' }).toBeGreaterThan(base * 3);
+        await noBand(card, `${g.id}-one-row`, w, h);
+        await box.fill('ZZZZ');
+        await expect(rows).toHaveCount(0);
+        // No rows to grow: the grid body itself keeps the whole card.
+        assertFills(await measure(card, '.bucket-grid'), `${g.id} with no rows`);
+        await box.fill(one);
+        await page.keyboard.press('Tab');
+        await card.getByRole('button', { name: /^Restore .* to default size$/ }).click();
+        await expect(card).not.toHaveClass(/fs-card-on/);
+        await expect.poll(() => rowHeight(card), { message: 'row height restored' }).toBe(base);
+      });
+    }
+
+    test(`order book with no orders at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await orders(page);
+      await page.route(/\/api\/orders\/(algo\/recent)?(\?|$)/, json([]));
+      await page.route('**/api/orders/', json({ rows: [] }));
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expandIn('.ob-root')(page);
+      await page.waitForTimeout(800);
+      await noBand(page.locator('.ob-root').first(), 'orders-empty', w, h);
+    });
+
+    test(`every activity log tab at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await shell(page);
+      await page.keyboard.press('h');
+      const panel = page.locator('.alm-panel');
+      await expect(panel).toBeVisible({ timeout: 30_000 });
+      const tabs = panel.getByRole('tab');
+      await expect(tabs.first()).toBeVisible();
+      const count = await tabs.count();
+      expect(count, 'log tabs').toBeGreaterThanOrEqual(5);
+      for (let i = 0; i < count; i++) {
+        const name = (await tabs.nth(i).innerText()).trim().split(/\s+/)[0];
+        await tabs.nth(i).click();
+        await page.waitForTimeout(800);
+        await noBand(panel, `log-${name}`, w, h);
+      }
+    });
+
+    test(`order ticket tabs at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await page.route('**/api/admin/grammar/tokens**', json([]));
+      await ticketSheet(page);
+      const panel = page.locator('.canonical-modal-panel').first();
+      for (const name of ['CHART', 'CLI', 'TICKET']) {
+        await panel.getByRole('tab', { name: new RegExp(`^${name}$`, 'i') }).click();
+        await page.waitForTimeout(800);
+        await noBand(panel, `ticket-${name}`, w, h);
+      }
+    });
+
+    for (const tab of ['sim', 'replay']) {
+      test(`${tab} with three charts shares the height at ${w}x${h}`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        const names = ['BANKNIFTY', 'FINNIFTY', 'NIFTY'];
+        await sandbox(page, tab, names);
+        const sel = `.sim-card:has(.${tab}-charts)`;
+        await expect(page.locator(`.${tab}-charts .price-chart`)).toHaveCount(3, { timeout: 30_000 });
+        await expandIn(sel)(page);
+        await page.waitForTimeout(800);
+        const card = page.locator(sel).first();
+        await noBand(card, `${tab}-three`, w, h);
+        const heights = await card.locator('.price-chart').evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+        expect(Math.max(...heights) - Math.min(...heights), 'charts share the height').toBeLessThanOrEqual(8);
+      });
+    }
   }
 });

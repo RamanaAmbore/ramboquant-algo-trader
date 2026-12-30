@@ -2296,7 +2296,7 @@
     <div class="oes-click-catcher" aria-hidden="true"
          style="top:{_navGapTop}px; height:{_navGapHeight}px"></div>
   {/if}
-  <div class={inline ? 'oes-modal oes-modal-inline' : 'canonical-modal-panel oes-modal'}
+  <div class={inline ? 'oes-modal oes-modal-inline' : 'canonical-modal-panel oes-modal fs-sheet'}
        role="presentation"
        bind:this={_modalEl}
        onclick={inline ? undefined : (e) => e.stopPropagation()}>
@@ -2679,7 +2679,7 @@
          alongside Chain and Ticket; the in-tab account+symbol inputs
          duplicated the modal header's. /console keeps its own
          command-line surface for shell-style usage. -->
-    <div class="oes-body">
+    <div class="oes-body" class:oes-body-fit={_activeTab === 'ticket'}>
       <!-- OrderTicket is ALWAYS MOUNTED so its margin-preflight $effect
            keeps computing in the background. When the Chain tab is
            active, we hide the ticket body via inline `display: none`
@@ -2767,7 +2767,7 @@
               compact={true}
               showHeader={false} />
           {:else}
-            <p class="oes-chart-placeholder">Select a symbol to view chart</p>
+            <p class="oes-chart-placeholder fs-empty">Select a symbol to view chart</p>
           {/if}
         </div>
       {/if}
@@ -3848,6 +3848,10 @@
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
   }
+  /* Full sheet, Ticket tab: the form is as tall as it needs and the order
+     book below takes the rest, so no empty band sits under the ticket. */
+  .fs-sheet .oes-body-fit:has(~ .oes-bottom-panel) { flex: 0 1 auto; }
+  .fs-sheet .oes-body-fit ~ .oes-bottom-panel { flex: 1 1 13rem; }
   /* Bottom body fills the bottom-panel's fixed slot; LogPanel inside
      manages its own internal scroll for the active tab. */
   .oes-bottom-body {

@@ -1,4 +1,5 @@
 <script>
+  import { halfRows } from '$lib/data/fullscreenFit.js';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { todayIST, ymdIST, parseBrokerTs } from '$lib/dateFormat.js';
   import { parseLogLineTime, parseLogLineDate, logTime, formatDualTz, executionMode, visibleInterval, withGuard } from '$lib/stores';
@@ -2164,7 +2165,7 @@
        activity card), source chip suppressed since the Activity header
        already carries the filter chips and a duplicate per-row source
        pill clutters the flow. Single shared component — no fork. -->
-  <div class="log-panel log-news-panel {heightClass}">
+  <div class="log-panel log-news-panel fs-column {heightClass}">
     <NewsList
       limit={50}
       showRefreshTime={true}
@@ -2210,7 +2211,7 @@
   <HeldRows rows={orderRows} onDone={_loadOrders} />
   <div class="lp-order-scroll {heightClass}">
     {#if _derivedOrderEvents.length}
-      <div class="log-panel log-rows {multiColumn ? 'lp-multicol' : ''}">
+      <div class="log-panel log-rows fs-rows fs-rows-in {multiColumn ? 'lp-multicol' : ''}" use:halfRows>
         {#each _derivedOrderEvents as evt (evt.id)}
           {@const _evtLv = _orderEvtCls(evt.kind) === 'log-row-error' ? 'e' : _orderEvtCls(evt.kind) === 'log-row-warn' ? 'w' : (_orderEvtCls(evt.kind) === 'log-row-ok' || _orderEvtCls(evt.kind) === 'log-row-info') ? 'i' : 'd'}
           <div class="log-row {_orderEvtCls(evt.kind)}">
@@ -2222,7 +2223,7 @@
         {/each}
       </div>
     {:else}
-      <div class="log-debug py-2 text-left">No orders today.</div>
+      <div class="log-debug py-2 text-left fs-empty">No orders today.</div>
     {/if}
   </div>
 {:else}
@@ -2269,7 +2270,7 @@
      branches match either, so it fell through to the bare {:else}
      (the "system" empty-state), appending "No system entries yet."
      underneath the real News/Order content. -->
-<div class="log-panel log-rows {heightClass} {multiColumn && logTab !== 'order' ? 'lp-multicol' : ''}">
+<div class="log-panel log-rows fs-rows {heightClass} {multiColumn && logTab !== 'order' ? 'lp-multicol' : ''}" use:halfRows>
   {#if logTab === 'console'}
     {@html _terminalHtmlDerived}
   {:else if logTab === 'agent'}

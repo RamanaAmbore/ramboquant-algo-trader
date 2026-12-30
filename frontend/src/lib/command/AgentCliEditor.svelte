@@ -930,8 +930,8 @@
   });
 </script>
 
-<div class="agent-cli-editor">
-  <div class="agent-cli-input-wrap">
+<div class="agent-cli-editor fs-pass">
+  <div class="agent-cli-input-wrap fs-pass">
     <textarea
       bind:this={textareaEl}
       bind:value
@@ -941,7 +941,7 @@
       onfocus={() => { _focused = true; _updateCursor(); }}
       onblur={() => { _focused = false; _clickDescResult = null; _clickDescSource = null; }}
       onkeydown={handleKeydown}
-      class="agent-cli-textarea field-input font-mono text-[length:var(--fs-sm)]"
+      class="agent-cli-textarea fs-fill field-input font-mono text-[length:var(--fs-sm)]"
       rows="6"
       spellcheck="false"
       {placeholder}

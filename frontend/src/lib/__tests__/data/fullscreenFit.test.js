@@ -2,7 +2,9 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { fitColumnsWhileFullscreen } from '$lib/data/fullscreenFit.js';
+import {
+  fitColumnsWhileFullscreen, stretchedRowHeights, stretchRowsWhileFullscreen,
+} from '$lib/data/fullscreenFit.js';
 
 beforeAll(() => {
   vi.stubGlobal('requestAnimationFrame', (fn) => { fn(); return 1; });
@@ -108,5 +110,74 @@ describe('full-screen sizing is implemented by the shared classes', () => {
     const offenders = files.filter(({ src }) =>
       /fs-card-on[^{}]*\{[^}]*(?<![-\w])(min-|max-)?height:\s*calc\(100d?vh/.test(src)).map(({ f }) => f);
     expect(offenders).toEqual([]);
+  });
+});
+
+describe('stretchedRowHeights', () => {
+  it('shares the room between few rows, spreading the remainder', () => {
+    expect(stretchedRowHeights(3, 26, 302)).toEqual([101, 101, 100]);
+    expect(stretchedRowHeights(1, 26, 600)).toEqual([600]);
+  });
+  it('leaves base heights when rows fill the room or there are none', () => {
+    expect(stretchedRowHeights(40, 26, 600)).toBeNull();
+    expect(stretchedRowHeights(0, 26, 600)).toBeNull();
+    expect(stretchedRowHeights(2, 0, 600)).toBeNull();
+  });
+});
+
+describe('stretchRowsWhileFullscreen', () => {
+  const setup = (layout) => {
+    const nodes = [0, 1].map(() => ({ rowHeight: 26, setRowHeight(h) { this.rowHeight = h; } }));
+    let count = 2;
+    const listeners = {};
+    const options = { domLayout: layout, rowHeight: 26 };
+    const api = {
+      isDestroyed: () => false,
+      getGridOption: (k) => options[k],
+      setGridOption: (k, v) => { options[k] = v; },
+      getDisplayedRowCount: () => count,
+      getDisplayedRowAtIndex: (i) => nodes[i],
+      addEventListener: (n, f) => { listeners[n] = f; },
+      removeEventListener: (n) => { delete listeners[n]; },
+      onRowHeightChanged: () => {},
+      resetRowHeights: () => nodes.forEach((n) => { n.rowHeight = 26; }),
+    };
+    const classes = new Set();
+    const el = {
+      querySelector: () => ({ clientHeight: 400 }),
+      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
+      style: { getPropertyValue: () => '', setProperty: () => {}, removeProperty: () => {} },
+    };
+    return { api, el, nodes, options, listeners, setCount: (n) => { count = n; } };
+  };
+  // The node environment has no animation frames.
+  beforeEach(() => {
+    vi.stubGlobal('requestAnimationFrame', (f) => setTimeout(f, 0));
+    vi.stubGlobal('cancelAnimationFrame', (id) => clearTimeout(id));
+  });
+  const frame = () => new Promise((r) => setTimeout(r, 1));
+
+  it('grows rows and restores rows and layout', async () => {
+    const t = setup('autoHeight');
+    const undo = stretchRowsWhileFullscreen(t.api, t.el);
+    await frame();
+    expect(t.options.domLayout).toBe('normal');
+    expect(t.nodes.map((n) => n.rowHeight)).toEqual([200, 200]);
+    expect(t.el.classList.contains('fs-rows-tall')).toBe(true);
+    undo();
+    expect(t.nodes.map((n) => n.rowHeight)).toEqual([26, 26]);
+    expect(t.options.domLayout).toBe('autoHeight');
+    expect(t.el.classList.contains('fs-rows-tall')).toBe(false);
+    expect(t.listeners).toEqual({});
+  });
+
+  it('goes back to base heights when a refresh brings many rows', async () => {
+    const t = setup('normal');
+    stretchRowsWhileFullscreen(t.api, t.el);
+    await frame();
+    t.setCount(100);
+    t.listeners.modelUpdated();
+    await frame();
+    expect(t.nodes[0].rowHeight).toBe(26);
   });
 });

@@ -513,7 +513,8 @@
    *  area) + a 2px border allowance.
    *  @param {number} rowCount */
   function _capHoldingsBreakdownHeight(rowCount) {
-    if (!holdingsAllGrid || !holdingsAllEl) return;
+    // Full screen owns the layout: the grid takes the card's height there.
+    if (!holdingsAllGrid || !holdingsAllEl || _fsHoldingsDetail) return;
     try {
       const capped = rowCount > _HOLDINGS_BREAKDOWN_CAP_ROWS;
       const nextLayout = capped ? 'normal' : 'autoHeight';

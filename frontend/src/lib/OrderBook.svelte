@@ -607,7 +607,7 @@
   </div>
 <div class="ob-scroll fs-fill">
   {#if filteredOrderRows.length}
-    <div class="oc-book-grid">
+    <div class="oc-book-grid fs-rows fs-rows-in">
       {#each filteredOrderRows as o (o.order_id ?? o.id)}
         {@const _oKey = String(o.order_id || o.id || '')}
         <OrderCard order={o}
@@ -667,7 +667,7 @@
       {/if}
     </div>
   {:else}
-    <div class="log-debug py-2 text-center">
+    <div class="log-debug py-2 text-center fs-empty">
       {#if _loading}
         Loading…
       {:else if orderRows.length > 0}

@@ -24,6 +24,7 @@
 <script>
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
   import { resetColumnWidthsWithin } from '$lib/data/columnWidths.js';
+  import { fitCardWhileFullscreen } from '$lib/data/fullscreenFit.js';
 
   let {
     /** Bindable fullscreen state — set to false on click. */
@@ -55,6 +56,11 @@
   //     (SymbolSearchInput is already migrated onto the same coordinator)
   /** @type {string | null} */
   let _layerId = null;
+  /** @type {HTMLButtonElement | null} */
+  let _button = $state(null);
+
+  // Grids in the card share its width and height while it is full screen.
+  $effect(() => fitCardWhileFullscreen(_button?.closest('.fs-card-on')));
 
   $effect(() => {
     _layerId = pushLayer(() => { isFullscreen = false; });
@@ -148,6 +154,7 @@
      Click restores to default inline size + un-collapses in one move. -->
 {#if isFullscreen}
   <button
+    bind:this={_button}
     type="button"
     class="default-btn algo-icon-btn"
     onclick={(e) => {

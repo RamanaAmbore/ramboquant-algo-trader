@@ -540,9 +540,12 @@ One mechanism, in `app.css` next to `.fs-card-on`:
 - `.fs-pass`: every wrapper between the card and a `.fs-fill` element. A missing one silently stops the fill.
 - `.fs-split`: a stack of equal panels sharing the height (simulator and replay charts).
 - The card itself is forced opaque, and a card opened inside a sheet modal fills the sheet.
-- ag-Grid widths: `fitColumnsWhileFullscreen()` (`data/fullscreenFit.js`) only stretches underfilled columns (never icon columns or ones the user sized) and on exit restores the stored widths, else the defaults (wired in MarketPulse). It never swaps column definitions.
-- Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL.
-- Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812).
+- No empty band: the elements grow with the height (#178). `.fs-sheet` marks an always-full sheet (Activity log, Order entry) so the same classes apply there.
+- `.fs-rows` (+ `.fs-rows-in` inside a separate scroll box): a list, card grid or CSS-grid table whose rows share the height when few and scroll when many. `.fs-empty` is an empty-state placeholder; `.fs-column` a scroll panel whose list takes the height left. A two-column log uses the `halfRows` action.
+- ag-Grid: `fitCardWhileFullscreen()` (`data/fullscreenFit.js`, started by `DefaultSizeButton`) covers every grid wired through `attachColumnWidths`. Columns stretch when underfilled (never icon columns or ones the user sized); rows grow when they underfill, with no upper cap (one row takes the whole body); an auto-height grid switches to normal layout. Exit restores all three.
+- With a search filter that matches nothing there are no rows to grow; the empty grid body keeps the card.
+- Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL, the Performance page cards (their full-screen buttons are off: its only mount passes `showGridControls={false}`).
+- Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812; empty-band check).
 
 ## UI primitives (Sprint 2 phase A, 2026-12-17)
 

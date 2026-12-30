@@ -6980,7 +6980,7 @@
     <div class="byund-scroll fs-fill algo-grid-chrome"
          bind:clientWidth={_byundScrollW}
          style="--byund-vw: {_byundScrollW}px;">
-      <div class="byund-grid" data-colw="derivatives.snapshot">
+      <div class="byund-grid fs-rows fs-rows-in" data-colw="derivatives.snapshot">
         <div class="byund-headrow">
           <!-- Underlying — pinned identity column (2026-11-28, operator:
                "pin the Snapshot grid's Underlying column too, same
@@ -8365,8 +8365,10 @@
     min-height: 100%;
     grid-template-rows: auto 1fr auto;
   }
+  /* Leg rows share the height when they are few (head and TOTAL stay natural). */
   :global(.opt-legs-card.fs-card-on) .cand-body-rows {
-    align-content: start;
+    align-content: stretch;
+    grid-auto-rows: minmax(max-content, 1fr);
   }
 
   /* Chrome delegated to .algo-grid-chrome class on the element.

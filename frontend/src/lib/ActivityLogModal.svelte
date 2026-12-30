@@ -71,7 +71,7 @@
 <div class="canonical-modal-overlay" style="z-index:var(--z-command)"
      role="dialog" aria-modal="true" aria-label="Activity log"
      use:portal>
-  <div class="canonical-modal-panel alm-panel" bind:this={_modalEl}>
+  <div class="canonical-modal-panel alm-panel fs-sheet" bind:this={_modalEl}>
     <div class="alm-body">
       <!-- ChaseCard — surfaces OPEN algo_orders across paper/live/shadow.
            idle-hide CSS in ChaseCard suppresses it when empty, so this

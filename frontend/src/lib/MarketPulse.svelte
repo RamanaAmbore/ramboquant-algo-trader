@@ -17,7 +17,6 @@
   import { createPulseTicketActions } from '$lib/data/pulseTicketActions.js';
   import { buildPulseColumnSets } from '$lib/data/pulseColumnSets.js';
   import { createBucketGrid, createSummaryGrid } from '$lib/data/pulseGridBuild.js';
-  import { fitColumnsWhileFullscreen } from '$lib/data/fullscreenFit.js';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
@@ -1308,17 +1307,6 @@
   let _fsLosers     = $state(false);
   let _fsPositions  = $state(false);
   let _fsHoldings   = $state(false);
-
-  // Full screen: stretch the grid's columns over the whole card; undone on exit.
-  $effect(() => {
-    const open = [
-      _fsPinWatch && [gridPinned, gridPinnedEl], _fsPinWatch && [gridWatch, gridWatchEl],
-      _fsWinners && [gridWin, gridWinEl], _fsLosers && [gridLose, gridLoseEl],
-      _fsPositions && [gridPositions, gridPositionsEl], _fsHoldings && [gridHoldings, gridHoldingsEl],
-    ].filter(Boolean);
-    const undo = untrack(() => open.map(([api, el]) => fitColumnsWhileFullscreen(api, el)));
-    return () => untrack(() => undo.forEach((restore) => restore()));
-  });
 
   let positionsSummaryReady  = $state(false);
   let holdingsSummaryReady   = $state(false);

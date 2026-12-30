@@ -118,6 +118,11 @@ export function restoreColumnWidths(api, el) {
   if (el?.dataset?.colw) applyStored(api, el, el.dataset.colw);
 }
 
+/** Grid container -> ag-Grid api, so full screen can reach any grid from its card. */
+const gridApis = new WeakMap();
+/** @param {Element} el */
+export const gridApiFor = (el) => gridApis.get(el);
+
 /**
  * Persist + restore user column widths for one ag-Grid instance.
  * Data refreshes never touch widths; a columnDefs reset re-applies them.
@@ -126,6 +131,7 @@ export function restoreColumnWidths(api, el) {
  * @returns {any} the same api
  */
 export function attachColumnWidths(api, el) {
+  if (el && api) gridApis.set(el, api);
   const id = el?.dataset?.colw;
   if (!id || !api?.addEventListener) return api;
 
