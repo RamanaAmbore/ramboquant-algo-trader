@@ -13,6 +13,8 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 /** Remove HTML, block and line comments so only executable code is scanned. */
 function stripComments(src) {
   return src
@@ -22,7 +24,7 @@ function stripComments(src) {
 }
 
 const PAGE_PATH =
-  '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+  REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
 
 test.describe('Derivatives payoff — no draft-visibility toggle (simplified)', () => {
   test('1: showDraftInPayoff identifier no longer exists in the derivatives page', () => {

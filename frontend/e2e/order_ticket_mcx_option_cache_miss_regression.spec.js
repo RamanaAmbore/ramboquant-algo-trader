@@ -55,6 +55,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 const GOLD_CE_SYMBOL = 'GOLD26OCT142000CE';
@@ -97,7 +99,7 @@ async function _mockInstrumentsOptionMiss(page) {
 test.describe('OrderTicket — MCX option instruments-cache-miss exchange resolution (2026-10-23 regression)', () => {
   test('source: exchangeOptions cache-miss branch rescues CE/PE via root future, not just FUT', () => {
     const orderTicket = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte',
+      REPO + '/frontend/src/lib/order/OrderTicket.svelte',
       'utf-8',
     );
     const idx = orderTicket.indexOf('const exchangeOptions = $derived.by');

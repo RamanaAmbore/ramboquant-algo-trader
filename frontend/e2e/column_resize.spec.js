@@ -59,8 +59,13 @@ async function mockApi(page, state) {
 const widthOf = async (loc) => Math.round((await loc.boundingBox()).width);
 const stored = (page, id) => page.evaluate((k) => JSON.parse(localStorage.getItem(`rbq.colw.${k}`) || '{}'), id);
 
+/** Scroll the handle to the right end of its scroller: at phone width the
+ *  pinned columns cover most of it, and a handle under them is (rightly) not
+ *  grabbable. */
+const reveal = (loc) => loc.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'end' }));
+
 async function drag(page, handle, dx) {
-  await handle.scrollIntoViewIfNeeded();
+  await reveal(handle);
   const b = await handle.boundingBox();
   const x = b.x + b.width / 2;
   const y = b.y + b.height / 2;
@@ -107,7 +112,7 @@ async function exercise(page, state, { header, handle, gridId, key, sortState })
   await expect(header).toBeVisible({ timeout: 30_000 });
   await expect.poll(() => widthOf(header)).toBe(resized);
 
-  await handle.scrollIntoViewIfNeeded();
+  await reveal(handle);
   await handle.dblclick();
   await expect.poll(async () => (await stored(page, gridId))[key]).toBeUndefined();
   await expect.poll(() => widthOf(header)).toBeLessThan(resized - 20);

@@ -24,6 +24,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 test.setTimeout(60000);
 
 test.describe('Order ticket duplicate-submit guard', () => {
@@ -34,7 +36,7 @@ test.describe('Order ticket duplicate-submit guard', () => {
   // ── Test 1: Source scan — OrderTicket has submitting guard ─────────────
   test('1-SSOT: OrderTicket.svelte has submitting guard logic', () => {
     // Read OrderTicket.svelte source.
-    const orderTicketPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte';
+    const orderTicketPath = REPO + '/frontend/src/lib/order/OrderTicket.svelte';
     let source = '';
     source = readFileSync(orderTicketPath, 'utf-8');
 
@@ -56,7 +58,7 @@ test.describe('Order ticket duplicate-submit guard', () => {
   // ── Test 2: Source scan — submit handler prevents Escape during submission ─
   test('2-Perf: Submit handler guards Escape key during submission', () => {
     // Read OrderTicket.svelte source.
-    const orderTicketPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte';
+    const orderTicketPath = REPO + '/frontend/src/lib/order/OrderTicket.svelte';
     let source = '';
     source = readFileSync(orderTicketPath, 'utf-8');
 
@@ -74,7 +76,7 @@ test.describe('Order ticket duplicate-submit guard', () => {
   // ── Test 3: Source-scan — OrderTicket component exists ──────────────────
   test('3-UX: OrderTicket component exists and is imported', () => {
     // Read the OrderTicket source directly to verify it has the guard logic.
-    const orderTicketPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OrderTicket.svelte';
+    const orderTicketPath = REPO + '/frontend/src/lib/order/OrderTicket.svelte';
     let source = '';
     source = readFileSync(orderTicketPath, 'utf-8');
 

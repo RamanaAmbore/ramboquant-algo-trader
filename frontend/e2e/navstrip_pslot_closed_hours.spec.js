@@ -26,7 +26,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const STRIP_PATH = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const STRIP_PATH = REPO + '/frontend/src/lib/PositionStrip.svelte';
 
 test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
   // ── Test 1: freeze $effect guard pattern ──────────────────────────────────
@@ -76,7 +78,7 @@ test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
   // ── Test 4: (algo) layout still mounts PositionStrip ──────────────────────
   test('4-UX: (algo) layout renders PositionStrip', () => {
     const layoutPath =
-      '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/+layout.svelte';
+      REPO + '/frontend/src/routes/(algo)/+layout.svelte';
     const source = readFileSync(layoutPath, 'utf-8');
 
     expect(source, '(algo) layout should import PositionStrip').toContain('PositionStrip');

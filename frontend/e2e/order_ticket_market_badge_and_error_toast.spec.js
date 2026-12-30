@@ -92,8 +92,10 @@ import { mockTicketEnv, pickSideAndQty, submitUntilSent } from './fixtures/ticke
 import { mockChainEnv } from './fixtures/chainEnv.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
+const ROOT = REPO + '/frontend/src/lib';
 
 // Deterministic instrument master: the contracts these tests used to type (NIFTY26OCTFUT,
 // CRUDEOIL26NOVFUT) expire, after which the picker has nothing to suggest.

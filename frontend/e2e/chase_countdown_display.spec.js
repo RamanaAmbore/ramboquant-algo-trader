@@ -28,6 +28,9 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
+import { defaultTracks } from './fixtures/colwSource.js';
+
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
 
 test.setTimeout(60000);
 
@@ -39,7 +42,7 @@ test.describe('Chase countdown display', () => {
   // ── Test 1: Source-scan — orders page imports ChaseCard component ────────
   test('1-SSOT: Orders page imports ChaseCard component', () => {
     // Read the orders page source.
-    const ordersPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/orders/+page.svelte';
+    const ordersPagePath = REPO + '/frontend/src/routes/(algo)/orders/+page.svelte';
     let source = '';
     source = readFileSync(ordersPagePath, 'utf-8');
 
@@ -56,7 +59,7 @@ test.describe('Chase countdown display', () => {
   // ── Test 2: Source-scan — ChaseCard exposes timing fields ────────────────
   test('2-UX: ChaseCard component displays timing field references', () => {
     // Read the ChaseCard.svelte file from disk.
-    const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
+    const chaseCardPath = REPO + '/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
     source = readFileSync(chaseCardPath, 'utf-8');
 
@@ -78,7 +81,7 @@ test.describe('Chase countdown display', () => {
   // ── Test 3: Source-scan — ChaseCard.svelte references next_attempt_at ────
   test('3-Stale: ChaseCard.svelte source contains next_attempt_at', () => {
     // Read the ChaseCard.svelte file from disk.
-    const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
+    const chaseCardPath = REPO + '/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
     source = readFileSync(chaseCardPath, 'utf-8');
 
@@ -107,10 +110,10 @@ test.describe('Chase countdown display', () => {
     // for "999s") in BOTH the default and .cc-compact grid templates,
     // the same "locked min so it always fits" convention the kill
     // button's own column already used.
-    const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
+    const chaseCardPath = REPO + '/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
     source = readFileSync(chaseCardPath, 'utf-8');
-    const ageTracks = source.match(/minmax\([^)]*\)\s*\/\*\s*age[^*]*\*\//g) || [];
+    const ageTracks = defaultTracks(source).match(/minmax\([^)]*\)\s*\/\*\s*age[^*]*\*\//g) || [];
     expect(ageTracks.length, 'expected one age-column track in each of .cc-row and .cc-compact .cc-row').toBe(2);
     for (const track of ageTracks) {
       expect(track, `age column track must not use a 0 minimum: ${track}`).not.toMatch(/minmax\(0,/);
@@ -123,7 +126,7 @@ test.describe('Chase countdown display', () => {
     // --fs-2xs (8px), the smallest token in the whole --fs-* scale,
     // smaller even than its own "Next" column header. Operator: "I
     // want to see the value clearly." Bumped to --fs-sm + bold.
-    const chaseCardPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/ChaseCard.svelte';
+    const chaseCardPath = REPO + '/frontend/src/lib/order/ChaseCard.svelte';
     let source = '';
     source = readFileSync(chaseCardPath, 'utf-8');
     const countdownRule = (source.match(/\.cc-countdown\s*\{[^}]*\}/) || [])[0] || '';

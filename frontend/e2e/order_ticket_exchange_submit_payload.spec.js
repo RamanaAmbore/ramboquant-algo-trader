@@ -92,8 +92,10 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
+const ROOT = REPO + '/frontend/src/lib';
 
 async function mockPaperMode(page) {
   await page.route('**/api/admin/execution/mode', async (route) => {

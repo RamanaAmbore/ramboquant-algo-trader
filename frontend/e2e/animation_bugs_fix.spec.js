@@ -30,6 +30,8 @@ import { test, expect } from '@playwright/test';
 import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const TIMEOUT = 30_000;
 
 // ── 3-Stale: Source-level checks (no browser needed) ─────────────────────────
@@ -40,7 +42,7 @@ test.describe('Animation bug fixes — source-level guards', () => {
   // .cell-freshness-pulse utility with its rainbow-fade keyframe + reduced-motion guard.
   test('3-Stale A3/A4: freshness pulse utility + rainbow-fade keyframe exist in app.css', () => {
     const css = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/app.css',
+      REPO + '/frontend/src/app.css',
       'utf-8',
     );
     expect(css, 'app.css must define @keyframes rainbow-fade').toContain('@keyframes rainbow-fade');
@@ -54,7 +56,7 @@ test.describe('Animation bug fixes — source-level guards', () => {
   // PositionStrip: the dead shimmer/tickBus scaffolding must stay removed
   test('3-Stale A3/A4: PositionStrip has no dead shimmer / tickBus wiring', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte',
+      REPO + '/frontend/src/lib/PositionStrip.svelte',
       'utf-8',
     );
     expect(src).not.toContain('_shimmer.notify');
@@ -66,7 +68,7 @@ test.describe('Animation bug fixes — source-level guards', () => {
   // from all grids); pulseColumns must not read a TOTAL: flash key.
   test('3-Stale A5: pulseColumns has no TOTAL: flash key (TOTAL rows do not flash)', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/pulseColumns.js',
+      REPO + '/frontend/src/lib/data/pulseColumns.js',
       'utf-8',
     );
     expect(src).not.toContain('classOf(`TOTAL:${field}`)');
@@ -75,7 +77,7 @@ test.describe('Animation bug fixes — source-level guards', () => {
 
   test('3-Stale A5: MarketPulse does not call _mpFlash.update for TOTAL rows', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/lib/MarketPulse.svelte',
+      REPO + '/frontend/src/lib/MarketPulse.svelte',
       'utf-8',
     );
     expect(src).not.toMatch(/_mpFlash\.update\('TOTAL:/);
@@ -85,7 +87,7 @@ test.describe('Animation bug fixes — source-level guards', () => {
 
   test('3-Stale A6: dashboard never feeds _dashFlash TOTAL keys (no TOTAL flash)', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/dashboard/+page.svelte',
+      REPO + '/frontend/src/routes/(algo)/dashboard/+page.svelte',
       'utf-8',
     );
     // anchored at line start so the explanatory comment mentioning it is ignored

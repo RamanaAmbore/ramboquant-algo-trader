@@ -33,6 +33,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 test.setTimeout(60000);
 
 test.describe('Holdings NavStrip sync SSOT', () => {
@@ -43,7 +45,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
   // ── Test 1: Source-scan — pulseHoldingsStore polled in _tickBookPollers ──
   test('1-SSOT: marketDataStores pulseHoldingsStore included in _tickBookPollers', () => {
     // Read marketDataStores.svelte.js source.
-    const marketDataStoresPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/marketDataStores.svelte.js';
+    const marketDataStoresPath = REPO + '/frontend/src/lib/data/marketDataStores.svelte.js';
     let source = '';
     source = readFileSync(marketDataStoresPath, 'utf-8');
 
@@ -72,7 +74,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
   // ── Test 2: Source-scan — PositionStrip derives from pulseHoldingsStore ──
   test('2-SSOT: PositionStrip derives _liveHoldingsToday from pulseHoldingsStore', () => {
     // Read PositionStrip.svelte source.
-    const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
+    const positionStripPath = REPO + '/frontend/src/lib/PositionStrip.svelte';
     let source = '';
     source = readFileSync(positionStripPath, 'utf-8');
 
@@ -96,7 +98,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
   // ── Test 3: Source-scan — dispHoldingsToday rendered in PositionStrip ──
   test('3-UX: PositionStrip renders dispHoldingsToday in template', () => {
     // Read PositionStrip.svelte source.
-    const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
+    const positionStripPath = REPO + '/frontend/src/lib/PositionStrip.svelte';
     let source = '';
     source = readFileSync(positionStripPath, 'utf-8');
 
@@ -125,7 +127,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
 
   // ── Test 4: Source-scan — _liveHoldingsToday uses close_price formula ────
   test('4-Stale: _liveHoldingsToday in PositionStrip uses close_price (holdings formula)', () => {
-    const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
+    const positionStripPath = REPO + '/frontend/src/lib/PositionStrip.svelte';
     let source = '';
     source = readFileSync(positionStripPath, 'utf-8');
 
@@ -133,7 +135,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     // portfolioStore (_holdTier2 -> nav.js holdingDayPnl, prev_close basis).
     expect(source, 'inline _liveHoldingsToday must stay deleted').not.toContain('const _liveHoldingsToday');
     expect(source).toContain('portfolioAggregates.liveHoldingsTotal');
-    const storePath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/portfolioStore.svelte.js';
+    const storePath = REPO + '/frontend/src/lib/data/portfolioStore.svelte.js';
     const store = readFileSync(storePath, 'utf-8');
     const t1 = store.indexOf('const _holdTier1');
     const t2 = store.indexOf('const _holdTier3');
@@ -147,13 +149,13 @@ test.describe('Holdings NavStrip sync SSOT', () => {
 
   // ── Test 5: Source-scan — _livePositionsToday uses close_price formula, no market gate ──
   test('5-Stale: _livePositionsToday in PositionStrip uses close_price and has no isMarketOpen gate on LTP', () => {
-    const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
+    const positionStripPath = REPO + '/frontend/src/lib/PositionStrip.svelte';
     let source = '';
     source = readFileSync(positionStripPath, 'utf-8');
 
     expect(source, 'inline _livePositionsToday must stay deleted').not.toContain('const _livePositionsToday');
     expect(source).toContain('portfolioAggregates.livePositionsPnl');
-    const storePath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/portfolioStore.svelte.js';
+    const storePath = REPO + '/frontend/src/lib/data/portfolioStore.svelte.js';
     const store = readFileSync(storePath, 'utf-8');
     const t1 = store.indexOf('const _posTier2');
     expect(t1, '_posTier2 must exist').toBeGreaterThan(-1);

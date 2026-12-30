@@ -66,6 +66,7 @@ import { fileURLToPath } from 'node:url';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockDerivativesApi, blockLiveTicks, DEFAULT_SYM } from './fixtures/derivMock.js';
+import { defaultTracks } from './fixtures/colwSource.js';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -77,12 +78,13 @@ const SUMMARY_PATH = path.resolve(__dirname, '..', 'src/routes/(algo)/admin/deri
 
 test.describe('Static source checks — Greeks/Risk restructure shape', () => {
   const src = readFileSync(PAGE_PATH, 'utf8') + '\n' + readFileSync(SUMMARY_PATH, 'utf8');
+  const tracks = defaultTracks(src);
 
-  const greeksStart = src.indexOf('<div class="opt-kv opt-kv-greeks algo-grid-chrome">');
+  const greeksStart = src.indexOf('<div class="opt-kv opt-kv-greeks algo-grid-chrome" data-colw="derivatives.greeks">');
   const greeksEnd = src.indexOf('Risk &amp; expected value', greeksStart);
   const greeksBlock = src.slice(greeksStart, greeksEnd);
 
-  const riskStart = src.indexOf('<div class="opt-kv opt-kv-risk algo-grid-chrome">');
+  const riskStart = src.indexOf('<div class="opt-kv opt-kv-risk algo-grid-chrome" data-colw="derivatives.risk">');
   // Bounded by the closing of the aside (next sibling after the Risk
   // card's own closing </div></div>) — "</aside>" is the reliable anchor.
   const riskEnd = src.indexOf('</aside>', riskStart);
@@ -92,8 +94,8 @@ test.describe('Static source checks — Greeks/Risk restructure shape', () => {
     expect(greeksStart, 'opt-kv-greeks block must exist').toBeGreaterThan(-1);
     expect(riskStart, 'opt-kv-risk block must exist').toBeGreaterThan(-1);
     // indexOf from AFTER this block's start must find no second occurrence.
-    expect(src.indexOf('<div class="opt-kv opt-kv-greeks algo-grid-chrome">', greeksStart + 1)).toBe(-1);
-    expect(src.indexOf('<div class="opt-kv opt-kv-risk algo-grid-chrome">', riskStart + 1)).toBe(-1);
+    expect(src.indexOf('<div class="opt-kv opt-kv-greeks algo-grid-chrome" data-colw="derivatives.greeks">', greeksStart + 1)).toBe(-1);
+    expect(src.indexOf('<div class="opt-kv opt-kv-risk algo-grid-chrome" data-colw="derivatives.risk">', riskStart + 1)).toBe(-1);
   });
 
   test('Greeks block has no .kv-pair wrapper left (flat header-row + value-row children)', () => {
@@ -130,10 +132,10 @@ test.describe('Static source checks — Greeks/Risk restructure shape', () => {
   });
 
   test('Greeks grid CSS: 5-column grid with overflow-x:auto (no flex-wrap mobile fallback remains)', () => {
-    const cssMatch = src.match(/\.opt-kv-greeks\s*\{([^}]*)\}/);
+    const cssMatch = tracks.match(/\.opt-kv-greeks\s*\{([^}]*)\}/);
     expect(cssMatch, '.opt-kv-greeks rule must exist').not.toBeNull();
     const body = cssMatch[1];
-    expect(body).toMatch(/grid-template-columns:\s*repeat\(5,/);
+    expect(body).toMatch(/grid-template-columns:\s*(minmax\(max-content,\s*1fr\)\s*){5};/);
     expect(body).toMatch(/overflow-x:\s*auto/);
     expect(body).toMatch(/flex:\s*1/);
     expect(body).toMatch(/align-content:\s*center/);
@@ -165,7 +167,7 @@ test.describe('Static source checks — Greeks/Risk restructure shape', () => {
   });
 
   test('Risk grid CSS: 4-track default grid, widening to 6-track at >=1180px, with a matching header-cell toggle (2026-11-19)', () => {
-    const cssMatch = src.match(/\.opt-kv-risk\s*\{([^}]*)\}/);
+    const cssMatch = tracks.match(/\.opt-kv-risk\s*\{([^}]*)\}/);
     expect(cssMatch, '.opt-kv-risk rule must exist').not.toBeNull();
     const body = cssMatch[1];
     expect(body).toMatch(/display:\s*grid/);
@@ -184,12 +186,12 @@ test.describe('Static source checks — Greeks/Risk restructure shape', () => {
     // 2026-11-19: a real >=1180px widening override MUST exist (reverses
     // the 2026-11-18 "no responsive override" decision for this card
     // only), widening to 6 tracks (3 metric|value pairs in one row).
-    const mediaMatch = src.match(
+    const mediaMatch = tracks.match(
       /@media \(min-width:\s*1180px\)\s*\{\s*\.opt-kv-risk\s*\{([^}]*)\}/
     );
     expect(mediaMatch, '>=1180px .opt-kv-risk widening override must exist').not.toBeNull();
     expect(mediaMatch[1]).toMatch(
-      /grid-template-columns:\s*repeat\(3,\s*max-content\s+minmax\(max-content,\s*1fr\)\)/
+      /grid-template-columns:\s*(max-content\s+minmax\(max-content,\s*1fr\)\s*){3};?\s*$/
     );
     // The same breakpoint must toggle the 3rd pair's own 2 header cells
     // (nth-child 5/6) from hidden (default) to visible (>=1180px).

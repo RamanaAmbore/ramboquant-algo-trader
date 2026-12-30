@@ -49,7 +49,9 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const ROOT = REPO + '/frontend/src/lib';
 const CHAIN_PATH    = `${ROOT}/order/OptionChainTab.svelte`;
 const SHELL_PATH     = `${ROOT}/SymbolPanel.svelte`;
 const GATE_LIB_PATH  = `${ROOT}/data/spreadGate.js`;

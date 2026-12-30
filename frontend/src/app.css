@@ -4615,18 +4615,24 @@ button:not(:disabled):active,
   top: 0;
   right: 0;
   bottom: 0;
-  width: 8px;
+  /* never more than 30% of the column: the header's own tap target (sort,
+     tooltip label) must stay reachable on a narrow column. */
+  width: min(8px, 30%);
   cursor: col-resize;
   touch-action: none;
   user-select: none;
-  z-index: 3;
 }
 .colw-handle:hover,
 .colw-handle:active {
   background: linear-gradient(to left, var(--c-info) 0 2px, transparent 2px);
 }
+/* A header's own control (tooltip label, sort button) wins over the handle,
+   which stays draggable above and below it. The handle is the header's first
+   child, so a positioned control paints over it without a stacking context
+   (which would trap that control's popup). */
+:where(table[data-colw] > thead th) :where([role='button'], button, a) { position: relative; }
 @media (pointer: coarse) {
-  .colw-handle,
+  .colw-handle { width: min(14px, 30%); }
   [data-colw] .ag-header-cell-resize { width: 14px; }
 }
 /* A narrowed column clips its content instead of painting over its

@@ -27,6 +27,8 @@ import { readFileSync } from 'fs';
 import { fileURLToPath } from 'url';
 import { dirname } from 'path';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 test.setTimeout(60000);
 
 test.describe('Derivatives positions fresh load', () => {
@@ -54,7 +56,7 @@ test.describe('Derivatives positions fresh load', () => {
   // ── Test 2: Source-check — positionsStore.load called with fresh param ──
   test('2-Perf: positionsStore.load() called with fresh parameter', () => {
     // Read the derivatives page source to verify the fresh param is used.
-    const derivativesPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivativesPagePath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     let source = '';
     source = readFileSync(derivativesPagePath, 'utf-8');
 
@@ -69,7 +71,7 @@ test.describe('Derivatives positions fresh load', () => {
   // ── Test 3: Source-scan — no broken .load() calls in derivatives page ────
   test('3-Stale: Derivatives page does not use broken positionsStore.load() pattern', () => {
     // Read the derivatives page source code.
-    const derivativesPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivativesPagePath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     let source = '';
     source = readFileSync(derivativesPagePath, 'utf-8');
 
@@ -99,7 +101,7 @@ test.describe('Derivatives positions fresh load', () => {
   // 5 s book-poller cycle instead of refreshing immediately once the
   // backend confirms a genuinely fresh positions read after a fill.
   test('4-SSOT: derivatives page socket handler reacts to positions_refreshed', () => {
-    const derivativesPagePath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivativesPagePath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     let source = '';
     source = readFileSync(derivativesPagePath, 'utf-8');
 

@@ -17,6 +17,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
 /**
@@ -277,7 +279,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
 test.describe('positions_refreshed cache-bust — MarketPulse + PerformancePage', () => {
   test('MarketPulse: loadPulse({force:true}) on positions_refreshed also passes fresh:true', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/lib/MarketPulse.svelte',
+      REPO + '/frontend/src/lib/MarketPulse.svelte',
       'utf-8'
     );
     // The positions_refreshed branch must call loadPulse with BOTH force
@@ -306,7 +308,7 @@ test.describe('positions_refreshed cache-bust — MarketPulse + PerformancePage'
 
   test('PerformancePage: loadAll() on positions_refreshed passes fresh:true', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/lib/PerformancePage.svelte',
+      REPO + '/frontend/src/lib/PerformancePage.svelte',
       'utf-8'
     );
     const branchMatch = src.match(/event\s*===\s*['"]positions_refreshed['"][\s\S]{0,700}/);

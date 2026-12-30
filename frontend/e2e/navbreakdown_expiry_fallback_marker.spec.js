@@ -22,10 +22,12 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const NAV_BREAKDOWN_PATH =
-  '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+  REPO + '/frontend/src/lib/NavBreakdown.svelte';
 const NAV_JS_PATH =
-  '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/nav.js';
+  REPO + '/frontend/src/lib/data/nav.js';
 
 test.describe('NavBreakdown Expiry P&L fallback marker (2026-12-14)', () => {
   test('nav.js exports a pure resolveExpiryPnlForAccount helper that returns {value, isFallback}', () => {

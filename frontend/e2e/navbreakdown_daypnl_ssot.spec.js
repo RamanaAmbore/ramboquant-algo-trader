@@ -23,8 +23,10 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const NAV_BREAKDOWN_PATH =
-  '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+  REPO + '/frontend/src/lib/NavBreakdown.svelte';
 
 test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
   // ── Test 1: SSOT — NavBreakdown imports positionsDayPnlStore ─────────────
@@ -163,7 +165,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
   });
 
   test('the misleading "matches NavStrip pill values" colour-convention comment is corrected', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/algoGridUtils.js';
+    const path = REPO + '/frontend/src/lib/data/algoGridUtils.js';
     let source = '';
     source = readFileSync(path, 'utf-8');
     // The old, wrong claim ("Color convention matches NavStrip pill
@@ -184,7 +186,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
 // "Theoretical Day P&L" to "Day Model P&L" 2026-12-03 (same metric).
 test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () => {
   const NAV_BREAKDOWN_PATH =
-    '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+    REPO + '/frontend/src/lib/NavBreakdown.svelte';
 
   test('_pCols has a model column, numeric-formatted like its siblings', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');

@@ -120,7 +120,7 @@ export function resizableColumns(node) {
       apply();
     });
     handle.addEventListener('pointerdown', (e) => startDrag(e, handle, th));
-    th.appendChild(handle);
+    th.prepend(handle); // first: the header's own controls paint above it
   }
 
   function startDrag(e, handle, th) {

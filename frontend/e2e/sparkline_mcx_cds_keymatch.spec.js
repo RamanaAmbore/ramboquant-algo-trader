@@ -28,6 +28,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockEmptyBooks, mockWatchlistApi, PINNED_LIST } from './fixtures/watchlistMock.js';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const ROWS = [
   { id: 'crudeoil-bare', tradingsymbol: 'CRUDEOIL', exchange: 'MCX', resolved: 'CRUDEOIL26JUNFUT' },
   { id: 'usdinr-bare',   tradingsymbol: 'USDINR',   exchange: 'CDS',  resolved: 'USDINR26JUNFUT' },
@@ -105,7 +107,7 @@ test('Stale — batch_sparkline source dual-writes orig_to_resolved', async () =
   const candidates = [
     join(process.cwd(), 'backend/api/routes/quote.py'),
     join(process.cwd(), '../backend/api/routes/quote.py'),
-    '/Users/ramanambore/projects/ramboq/backend/api/routes/quote.py',
+    REPO + '/backend/api/routes/quote.py',
   ];
 
   const src_path = candidates.find(p => existsSync(p));
@@ -143,7 +145,7 @@ test('Reuse — _mergeSparkSeries stale-better guard still in marketDataStores',
   const candidates = [
     join(process.cwd(), 'src/lib/data/marketDataStores.svelte.js'),
     join(process.cwd(), 'frontend/src/lib/data/marketDataStores.svelte.js'),
-    '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/marketDataStores.svelte.js',
+    REPO + '/frontend/src/lib/data/marketDataStores.svelte.js',
   ];
 
   const src_path = candidates.find(p => existsSync(p));

@@ -32,6 +32,8 @@ import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 import { loginAsAdmin } from './fixtures/auth.js';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const _NOW_SEC = Math.floor(Date.now() / 1000);
 const _ACTIVE_CHASE = {
   id: 601, account: 'T1', transaction_type: 'BUY', quantity: 50,
@@ -204,7 +206,7 @@ test.describe('Order button — chase drawer gesture, indicator, and click isola
 
   test('source: /orders embeds its own <ChaseCard> directly, independent of PageHeaderActions — why no fallback trigger is needed there', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/orders/+page.svelte',
+      REPO + '/frontend/src/routes/(algo)/orders/+page.svelte',
       'utf-8',
     );
     expect(src).toContain("import ChaseCard from '$lib/order/ChaseCard.svelte'");

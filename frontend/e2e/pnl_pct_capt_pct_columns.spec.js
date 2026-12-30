@@ -141,7 +141,7 @@ test('UX: header order is P&L → P&L % → Exp P&L → Capt % → Extrinsic (tr
   expect(captPctIdx).toBeLessThan(extrIdx);
 });
 
-test('SSOT: grid-template-columns carries exactly 27 tracks (24 base + 3 wide-only decision columns)', () => {
+test('SSOT: grid-template-columns carries exactly 26 tracks (23 base + 3 wide-only decision columns), +2 plan tracks in Paired / Exp Close', () => {
   const src = fs.readFileSync(PAGE_SRC_PATH, 'utf8');
   const idx = src.indexOf('.cand-grid {\n    display: grid;');
   expect(idx, 'main .cand-grid rule (with display:grid) must exist').toBeGreaterThan(0);
@@ -151,14 +151,17 @@ test('SSOT: grid-template-columns carries exactly 27 tracks (24 base + 3 wide-on
   // semicolon ("...has real room to center within; `auto` sized...").
   const declEnd = src.indexOf('column-gap:', declIdx);
   const decl = src.slice(declIdx, declEnd);
-  const trackCount = (decl.match(/minmax\(/g) || []).length + (decl.match(/^\s*28px\s/m) ? 1 : 0)
-    + (decl.includes('var(--cand-dec-tracks, )') ? 3 : 0); // 3 wide-only decision tracks (>=1180px)
-  // Count every `minmax(` occurrence plus the one bare `28px` literal track
-  // (pos-state column) — matches the hand-authored comment list exactly.
+  const trackCount = (decl.match(/minmax\(/g) || []).length + (decl.includes('var(--cand-dec-tracks, )') ? 3 : 0); // 3 wide-only decision tracks (>=1180px)
+  // Every `minmax(` occurrence is one track (the pos-state `28px` track was
+  // removed with the St column, #179).
+  expect(decl.includes('var(--cand-plan-tracks, )'), 'plan-track slot must be present').toBe(true);
+  const plan = /\.cand-grid\.cand-grid-pairs\s*\{\s*--cand-plan-tracks:([^}]*)\}/.exec(src);
+  expect(plan, 'pairs-view plan tracks rule').not.toBeNull();
+  expect((plan[1].match(/minmax\(/g) || []).length, 'Covered + To close tracks').toBe(2);
   expect(decl.includes('/* pnl % - lifetime P&L as % of cost basis */'), 'pnl % track comment must be present').toBe(true);
   expect(decl.includes('/* capt % - pnl as % of exp pnl */'), 'capt % track comment must be present').toBe(true);
   expect(decl.includes('/* model price (2026-12-03)'), 'model price track comment must be present').toBe(true);
-  expect(trackCount, `expected 27 grid tracks, found ${trackCount}`).toBe(27);
+  expect(trackCount, `expected 26 grid tracks, found ${trackCount}`).toBe(26);
 });
 
 // ── 2. Live/mocked-browser assertions — Derivatives Legs grid ──────────────

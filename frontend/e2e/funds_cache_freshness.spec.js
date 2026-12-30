@@ -29,6 +29,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 test.setTimeout(60000);
 
 test.describe('Funds cache freshness', () => {
@@ -39,7 +41,7 @@ test.describe('Funds cache freshness', () => {
   // ── Test 1: Source-scan — PositionStrip or NavStrip displays funds ──────
   test('1-SSOT: PositionStrip includes funds/cash display', () => {
     // Read PositionStrip.svelte source.
-    const positionStripPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/PositionStrip.svelte';
+    const positionStripPath = REPO + '/frontend/src/lib/PositionStrip.svelte';
     let source = '';
     source = readFileSync(positionStripPath, 'utf-8');
 
@@ -53,7 +55,7 @@ test.describe('Funds cache freshness', () => {
   // ── Test 2: Backend invalidates funds cache on order fill ──────────────
   test('2-Stale: Backend invalidates funds in _rco_invalidate_terminal_caches', () => {
     // Read the backend orders.py route file.
-    const ordersRoutePath = '/Users/ramanambore/projects/ramboq/backend/api/routes/orders.py';
+    const ordersRoutePath = REPO + '/backend/api/routes/orders.py';
     let source = '';
     source = readFileSync(ordersRoutePath, 'utf-8');
 
@@ -73,7 +75,7 @@ test.describe('Funds cache freshness', () => {
   // ── Test 3: Frontend has /api/funds endpoint call ──────────────────────
   test('3-SSOT: Frontend api.js includes /api/funds endpoint', () => {
     // Read the frontend api.js file.
-    const apijsPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/api.js';
+    const apijsPath = REPO + '/frontend/src/lib/api.js';
     let source = '';
     source = readFileSync(apijsPath, 'utf-8');
 
@@ -88,7 +90,7 @@ test.describe('Funds cache freshness', () => {
   // ── Test 4: Frontend market data stores fetch funds ────────────────────
   test('4-SSOT: marketDataStores.svelte.js includes fundsStore', () => {
     // Read the marketDataStores file.
-    const marketDataPath = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/marketDataStores.svelte.js';
+    const marketDataPath = REPO + '/frontend/src/lib/data/marketDataStores.svelte.js';
     let source = '';
     source = readFileSync(marketDataPath, 'utf-8');
 

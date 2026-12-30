@@ -30,7 +30,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const OPTION_CHAIN_PATH = '/Users/ramanambore/projects/ramboq/frontend/src/lib/order/OptionChainTab.svelte';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const OPTION_CHAIN_PATH = REPO + '/frontend/src/lib/order/OptionChainTab.svelte';
 
 test.describe('OptionChainTab — market-gate removal + loading/error state', () => {
   let source = '';

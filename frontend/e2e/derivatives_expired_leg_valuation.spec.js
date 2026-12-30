@@ -27,8 +27,10 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const PAGE_PATH = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
-const PAGELOAD_PATH = '/Users/ramanambore/projects/ramboq/frontend/src/lib/derivatives/pageLoad.js';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const PAGE_PATH = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+const PAGELOAD_PATH = REPO + '/frontend/src/lib/derivatives/pageLoad.js';
 
 function readSrc(path) {
   return readFileSync(path, 'utf-8');
@@ -82,7 +84,7 @@ test.describe('derivatives +page.svelte — three live valuation sites key on _e
     // valuation rule can no longer diverge between chart and grid.
     const src = readSrc(PAGE_PATH);
     expect(src).not.toContain('const _chartExpPnlAtSpot');
-    const payoff = readSrc('/Users/ramanambore/projects/ramboq/frontend/src/lib/OptionsPayoff.svelte');
+    const payoff = readSrc(REPO + '/frontend/src/lib/OptionsPayoff.svelte');
     expect(payoff).toContain('curveAtSpot.expiry_value');
   });
 

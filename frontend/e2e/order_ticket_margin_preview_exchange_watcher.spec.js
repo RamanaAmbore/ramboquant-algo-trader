@@ -31,7 +31,9 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const ROOT = '/Users/ramanambore/projects/ramboq/frontend/src/lib';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const ROOT = REPO + '/frontend/src/lib';
 
 test.describe('Order Ticket — margin-preview watcher list includes resolved exchange', () => {
   test('source: the margin-preview $effect watcher list tracks _exchange and _resolvedExchange', () => {
