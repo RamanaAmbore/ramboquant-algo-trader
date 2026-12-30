@@ -121,6 +121,8 @@ test.describe('Polish Round 7 — controls, timestamps, activity, chase, tables,
       await page.goto(path, { waitUntil: 'domcontentloaded' });
       const strip = page.locator('.algo-tabs-strip').first();
       await expect(strip).toBeVisible({ timeout: 20_000 });
+      // Alerts is capability-gated and appears after the role caps load.
+      await expect(strip.locator('button', { hasText: 'Alerts' })).toBeVisible({ timeout: 20_000 });
       return (await strip.locator('button').allTextContents()).map((t) => t.trim()).filter(Boolean);
     };
     const onActivity = await tabLabels('/activity');
