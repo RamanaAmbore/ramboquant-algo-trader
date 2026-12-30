@@ -75,20 +75,18 @@ _ROW_FIELDS = ("id", "account", "symbol", "exchange", "transaction_type", "quant
 def _read_book() -> tuple[dict, set]:
     """({(account, symbol): net quantity}, accounts whose positions were read fresh).
     An account is fresh only when an unflagged frame naming it came back."""
-    from backend.api.algo.expiry_frame_flags import FLAGS
+    from backend.api.algo.expiry_frame_flags import account_states
     from backend.brokers import broker_apis
     qty: dict = {}
-    fresh: set = set()
-    for df in broker_apis.fetch_positions(force_refresh=True):
-        if any(df.attrs.get(flag) for flag in FLAGS):
-            continue
-        if df.attrs.get("account"):
-            fresh.add(df.attrs["account"])
+    dfs = broker_apis.fetch_positions(force_refresh=True)
+    states = account_states(dfs)
+    fresh = {a for a, flags in states if not flags} - {a for a, flags in states if flags}
+    for df in dfs:
         if df.empty:
             continue
         for account, symbol, quantity in zip(df["account"], df["tradingsymbol"], df["quantity"]):
-            fresh.add(account)
-            qty[(account, symbol)] = qty.get((account, symbol), 0) + int(quantity or 0)
+            if account in fresh:
+                qty[(account, symbol)] = qty.get((account, symbol), 0) + int(quantity or 0)
     return qty, fresh
 
 
@@ -101,11 +99,15 @@ async def prod_live() -> "tuple[dict, set] | None":
     return await asyncio.to_thread(_read_book)
 
 
-def _still_open(row, qty: dict):
-    """The row with `quantity - filled_quantity` set to what the live position still
-    needs on this side; None when the position is closed or reversed."""
+def _still_open(row, qty: dict, needs: "dict | None"):
+    """The row with `quantity - filled_quantity` set to what still needs closing:
+    the held quantity on this side, cut to the residual after netting. None when
+    the position is closed, reversed or netted."""
     have = qty.get((row.account, row.symbol), 0)
     left = -have if row.transaction_type == "BUY" else have
+    cap = (needs or {}).get((row.account, row.symbol, row.transaction_type))
+    if cap is not None:
+        left = min(left, cap)
     if left <= 0:
         return None
     values = {f: getattr(row, f, None) for f in _ROW_FIELDS}
@@ -114,27 +116,38 @@ def _still_open(row, qty: dict):
     return SimpleNamespace(**values)
 
 
-async def live_or_note(live, rows: list) -> tuple[list, str]:
-    """(rows whose position is still open, note). A row of an account that could not be
-    read stays as the order says, and the note names the account."""
+async def live_or_note(live, rows: list, *, needs: "dict | None" = None,
+                       drop_unread: bool = False) -> tuple[list, str]:
+    """(legs the book still holds and that netting leaves to close, note naming the
+    accounts not read). `drop_unread` (after the close): a leg of an unread account is
+    never claimed open. Before the close it stays as the order says."""
     if live is None or not rows:
         return rows, ""
     try:
         book = await live()
     except Exception as e:
         logger.error(f"[EXPIRY-TERMINAL] live positions unreadable: {e}")
-        return rows, "Live positions unreadable: this list is from order rows only. Check the book."
+        book = ({}, set())
     if book is None:
         return rows, ""
     qty, fresh = book
-    kept = [r if r.account not in fresh else _still_open(r, qty) for r in rows]
+    kept = [_still_open(r, qty, needs) if r.account in fresh
+            else (None if drop_unread else r) for r in rows]
     unread = sorted({r.account for r in rows} - fresh)
     note = ""
     if unread:
         from backend.shared.helpers.utils import mask_account
-        note = ("Live positions not confirmed for " + ", ".join(map(mask_account, unread))
-                + ": their legs are from order rows. Check the book.")
+        tail = ("nothing is claimed about their legs" if drop_unread
+                else "their legs are from order rows")
+        note = (f"Positions could not be read for {', '.join(map(mask_account, unread))}: "
+                f"{tail}. Check the book.")
     return [r for r in kept if r is not None], note
+
+
+class ScanLegs(list):
+    """Legs to close, plus `needs`: (account, symbol, side) -> quantity left after
+    netting (the close plan's own netting)."""
+    needs: "dict | None" = None
 
 
 async def prod_scan(exchange: str, expiry_day) -> list:
@@ -143,8 +156,13 @@ async def prod_scan(exchange: str, expiry_day) -> list:
     from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
         return []
+    from backend.api.algo.expiry import ExpiryEngine
     from backend.api.algo.expiry_deadman import _scan_legs
-    return await _scan_legs(exchange, expiry_day)
+    from backend.api.algo.expiry_stale_hold import _held_needs
+    engine = ExpiryEngine()
+    legs = ScanLegs(await _scan_legs(exchange, expiry_day, engine=engine))
+    legs.needs = _held_needs(engine, strict=False)
+    return legs
 
 
 async def scan_or_note(scan, exchange: str, expiry_day) -> tuple[list, str]:
@@ -153,7 +171,8 @@ async def scan_or_note(scan, exchange: str, expiry_day) -> tuple[list, str]:
     if scan is None:
         return [], ""
     try:
-        return list(await scan(exchange, expiry_day)), ""
+        legs = await scan(exchange, expiry_day)
+        return (legs if isinstance(legs, ScanLegs) else list(legs)), ""
     except Exception as e:
         logger.error(f"[EXPIRY-TERMINAL] {exchange}: position scan failed: {e}")
         return [], "Position scan failed: this list is from order rows only. Check the book."

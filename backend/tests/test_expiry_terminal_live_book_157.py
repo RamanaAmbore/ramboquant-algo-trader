@@ -75,9 +75,10 @@ async def test_a_position_larger_than_the_order_is_reported_in_full():
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("book", [({}, set()), RuntimeError("down")])
-async def test_an_unread_account_keeps_its_order_rows_with_a_note(book):
+async def test_an_unread_account_is_named_and_none_of_its_legs_is_claimed_open(book):
     sent, text = await _run([_row(1, CLOSED, 100)], book)
-    assert sent and f"BUY 100 of 100 {CLOSED}" in text and "Check the book" in text
+    assert sent == ["terminal:post:MCX"] and "could not be read" in text and "Check the book" in text
+    assert CLOSED not in text and "left open" not in text
 
 
 def test_book_read_counts_only_accounts_with_a_fresh_frame():

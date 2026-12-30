@@ -21,15 +21,29 @@ logger = get_logger(__name__)
 FLAGS = ("stale", "fetch_failed", "circuit_open", "interval_skipped")
 
 
-def degraded_frames(dfs) -> list[tuple[str, list[str]]]:
-    """(account, flags set) for every frame that is not a fresh broker read."""
+def account_states(dfs) -> list[tuple[str, list[str]]]:
+    """(account, flags set; empty = fresh) of every account read. The zero-arg
+    `fetch_positions()` returns ONE concatenated frame whose per-account marks
+    live in `attrs["_per_account_signal"]` (an account holding nothing has no
+    rows, only its entry there)."""
     out: list[tuple[str, list[str]]] = []
     for df in dfs or []:
         attrs = getattr(df, "attrs", None) or {}
-        flags = [f for f in FLAGS if attrs.get(f)]
-        if flags:
-            out.append((str(attrs.get("account") or "unknown account"), flags))
-    return sorted(out)
+        signal = attrs.get("_per_account_signal")
+        for marks in signal if signal is not None else [attrs]:
+            flags = [f for f in FLAGS if marks.get(f)]
+            account = marks.get("account")
+            if account or flags:
+                out.append((str(account or "unknown account"), flags))
+        if signal is None and not attrs.get("account") and "account" in getattr(df, "columns", ()):
+            flags = [f for f in FLAGS if attrs.get(f)]
+            out.extend((str(a), flags) for a in df["account"].unique())
+    return out
+
+
+def degraded_frames(dfs) -> list[tuple[str, list[str]]]:
+    """(account, flags set) for every account that is not a fresh broker read."""
+    return sorted((account, flags) for account, flags in account_states(dfs) if flags)
 
 
 def report_degraded_position_frames(agent, engine, shim, exchanges) -> list:

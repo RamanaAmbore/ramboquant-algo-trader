@@ -394,6 +394,14 @@ close starts after midnight. `expiry_terminal_check_once` passes the close's `da
   `session_date_of`), never from the calendar date. Callers that only run before the close keep the default.
 - Tests: [test_expiry_terminal_close_day_157.py](../../backend/tests/test_expiry_terminal_close_day_157.py).
 
+## Report from the book; no HELD order after the close (#181)
+
+- The "legs left open" report lists a leg only while the broker book holds it and the close-plan netting leaves it to close (quantity capped). Order rows only annotate it. After the close an account whose book was not read is named and none of its legs is listed; the T-10 urgent alert still lists its order rows.
+- Cycle 2 cancels every unsent cycle 1 HELD close of the exchange before staging, whether or not the leg is staged again (`supersede_earlier_cycle_holds`).
+- No HELD row without a broker order id survives its exchange's close (`expiry_held_sweep.py`, every watch pass): all hold categories, cancelled when a close has passed since staging or the loaded schedule says closed. A row with a broker order id is never touched.
+- Per-account read marks of `fetch_positions()` live in `attrs["_per_account_signal"]` of the one concatenated frame: read them through `expiry_frame_flags.account_states`.
+- Tests: `backend/tests/test_expiry_held_closed_market_181.py`.
+
 ## Exp Close drops closed positions at once (#171)
 
 The grid drops a plan leg as soon as every live position row for its `leg_key` is at zero quantity, and reloads the plan whenever a live quantity changes (`planBookSignature`), besides the 30 s poll. `cache.invalidate("positions")` also drops the cached plan. No matching position row means unknown, never closed. Tests: `exp_close_drops_closed_positions.spec.js`, `expiryClosePlan.test.js`, `test_close_plan_cache_follows_positions_171.py`.

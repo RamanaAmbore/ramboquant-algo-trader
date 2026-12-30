@@ -143,14 +143,49 @@ async def supersede_stale_rows(rows, legs, cycle: int, close_utc: datetime, *,
     return done
 
 
-def _held_needs(engine) -> "dict[tuple, int] | None":
+async def _cancel_and_note(row_id: int, note: str, cancel=None) -> bool:
+    """`_system_cancel` of a HELD row plus its order event."""
+    if not await (cancel or _system_cancel)(row_id, "HELD", note):
+        return False
+    try:
+        from backend.api.algo.order_events import write_event
+        await write_event(row_id, "cancelled", note, {"actor": "system"})
+    except Exception as e:
+        logger.warning(f"[EXPIRY-HOLD] order {row_id}: cancel event not written: {e}")
+    return True
+
+
+async def supersede_earlier_cycle_holds(agent, exchange: str, cycle: int, close_utc: datetime, *,
+                                        fetch_rows=None, cancel=None) -> list[int]:
+    """When `cycle` runs, every unsent HELD close of `exchange` staged before
+    it is cancelled, whether or not the leg is staged again. Never raises."""
+    from backend.api.algo.expiry_cycles import _fetch_agent_rows, cycle_of_instant
+    from backend.shared.helpers.session_anchor import session_anchor
+    done: list[int] = []
+    try:
+        rows = await (fetch_rows or _fetch_agent_rows)(
+            getattr(agent, "id", None), session_anchor(close_utc))
+        for r in _unsent_close_holds(rows, {exchange}):
+            if (cycle_of_instant(r.created_at, close_utc) or 0) >= cycle:
+                continue
+            note = f"{SUPERSEDED_MARK} {cycle} (was HELD)"
+            if await _cancel_and_note(r.id, note, cancel):
+                done.append(r.id)
+                r.status = "CANCELLED"   # the caller's rows follow the DB
+                logger.warning(f"[EXPIRY-CYCLE] order {r.id} {r.symbol}: {note}")
+    except Exception as e:
+        logger.error(f"[EXPIRY-CYCLE] {exchange}: earlier holds not superseded: {e}")
+    return done
+
+
+def _held_needs(engine, *, strict: bool = True) -> "dict[tuple, int] | None":
     """(account, symbol, side) -> quantity still to close; 0 for a flat symbol.
     None when nothing may be withdrawn: a position frame is not a fresh broker
-    read. An account with a leg of unknown moneyness, and a symbol the scan did
+    read (`strict=False`, the report: the caller drops those accounts itself). An account with a leg of unknown moneyness, and a symbol the scan did
     not classify, are absent (unknown is never "not needed")."""
     from backend.api.algo.expiry_frame_flags import degraded_frames
     frames = getattr(engine, "_position_frames", None) or []
-    if not frames or degraded_frames(frames):
+    if not frames or (strict and degraded_frames(frames)):
         return None
     legs = list(engine.state.positions or [])
     unknown = {p.account for p in legs if p.moneyness == "UNKNOWN"}

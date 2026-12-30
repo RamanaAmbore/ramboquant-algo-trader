@@ -13,9 +13,11 @@ leg's exchange (`expiry_cycle_offsets`):
 The urgent alert goes out at once. The post report is checked at close + M but
 delivered after the next morning's market status (`expiry_report_hold`).
 
-Rows are the expiry auto-close agents' own `AlgoOrder` rows of this
-session; only the newest row per leg counts, so a leg re-staged and then
-filled is not reported. Read-only: no order is placed or changed here.
+A leg is listed only while the broker book holds it and netting leaves it to
+close; the expiry agents' `AlgoOrder` rows of this session only annotate it
+(newest row per leg). After the close an account whose book was not read is
+named and none of its legs is listed. Read-only: no order is placed or changed
+here.
 """
 
 from __future__ import annotations
@@ -84,6 +86,9 @@ def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, s
         head = (f"Not closed before the market shut{at}. An in-the-money leg will be "
                 "settled, devolved or assigned by the exchange. Check the book:")
     lines = [head]
+    if not legs:      # only unread accounts: say that, claim nothing open
+        title = f"{exchange} expiry: positions not read after the close{of_day}"
+        lines = []
     for r in legs:
         left = int(r.quantity or 0) - int(r.filled_quantity or 0)
         ref = f"order #{r.id}" if r.id is not None else "nothing staged"
@@ -145,10 +150,12 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         legs = open_legs(rows, exchange)
         from backend.api.algo.expiry_terminal_legs import (
             live_or_note, scan_or_note, unstaged_scan_legs)
-        legs, live_note = await live_or_note(live, legs)   # #157: the book, not the order row
         scanned, note = await scan_or_note(scan, exchange, day)  # D4 union; #157: the close's day
         legs = legs + unstaged_scan_legs(scanned, legs)
-        if not legs:
+        # #157/#181: the book and its netting decide, not the order rows
+        legs, live_note = await live_or_note(
+            live, legs, needs=getattr(scanned, "needs", None), drop_unread=phase == "post")
+        if not legs and not (live_note and phase == "post"):
             continue
         title, body = render_legs(legs, phase, exchange, close_utc)
         body = "\n".join(part for part in (body, note, live_note) if part)
