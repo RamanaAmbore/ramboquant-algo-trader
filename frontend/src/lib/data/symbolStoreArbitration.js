@@ -70,29 +70,77 @@
  * inventing a new one.
  */
 
-import { startOfTodayIST } from '$lib/dateFormat.js';
+import { tradingSessionDateIST } from '$lib/dateFormat.js';
 import exchangeRegistry from '$lib/generated/exchanges.json';
 import { exchangeRank } from '$lib/data/exchangeSegment.js';
 
 /**
- * Day-memoized session boundary (epoch-ms of 00:00 IST "today"). Cheap to
- * call on every SSE tick / poll write — only recomputes (and re-invokes the
- * Intl formatter chain in `startOfTodayIST()`) when the wall clock has
- * crossed out of the cached [boundary, boundary + 24h) window, in either
- * direction (a clock stepped backward — e.g. in tests — must also
- * recompute, not just a forward rollover).
+ * Session boundary: epoch-ms of 08:00 IST of the trading session `now` belongs
+ * to (CLAUDE.md "Market daily window"). Between 00:00 and 08:00 IST the previous
+ * day's session is still the current one.
  *
- * @returns {number} epoch-ms of today's 00:00 IST boundary
+ * @param {number} [now]
+ * @returns {number}
  */
-let _cachedBoundary = 0;
-let _cachedBoundaryEnd = 0; // exclusive upper bound: _cachedBoundary + 24h
-export function sessionBoundaryMs() {
-  const now = Date.now();
-  if (_cachedBoundary === 0 || now < _cachedBoundary || now >= _cachedBoundaryEnd) {
-    _cachedBoundary = startOfTodayIST();
-    _cachedBoundaryEnd = _cachedBoundary + 24 * 60 * 60 * 1000;
+export function sessionBoundaryMs(now = Date.now()) {
+  return Date.parse(`${tradingSessionDateIST(now)}T08:00:00+05:30`);
+}
+
+/**
+ * Rank of a book row's `prev_close` as "the last completed settlement", higher
+ * wins: explicit settlement stamp (`prev_close_at`, not on the wire yet), then
+ * not flagged stale/estimated by the backend, then carried overnight (a contract
+ * re-opened after a gap has overnight_quantity 0 and may carry its own old row).
+ *
+ * @param {any} row - position or holding row
+ * @returns {number}
+ */
+export function settlementRank(row) {
+  const stamp = Date.parse(row?.prev_close_at ?? '') || 0;
+  const fresh = row?.price_estimated === true ? 0 : 2;
+  const carried = row?.overnight_quantity == null || Number(row.overnight_quantity) !== 0 ? 1 : 0;
+  return stamp * 4 + fresh + carried;
+}
+
+/**
+ * ONE settlement close per symbol across accounts. Equal ranks resolve by
+ * account name, so the result never depends on row order.
+ *
+ * @param {any[]} rows
+ * @returns {Map<string, {close: number, rank: number, account: string}>}
+ */
+export function pickSettlementRows(rows) {
+  /** @type {Map<string, {close: number, rank: number, account: string}>} */
+  const out = new Map();
+  for (const r of rows || []) {
+    const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
+    const close = Number(r?.prev_close);
+    if (!sym || !(close > 0)) continue;
+    const rank = settlementRank(r);
+    const account = String(r?.account ?? '');
+    const cur = out.get(sym);
+    if (!cur || rank > cur.rank || (rank === cur.rank && account < cur.account)) {
+      out.set(sym, { close, rank, account });
+    }
   }
-  return _cachedBoundary;
+  return out;
+}
+
+/**
+ * Drop a `close` that was not written in the current session (mutates). Used on
+ * cache hydration: yesterday's previous close is not today's.
+ *
+ * @param {Record<string, any>} snap
+ * @param {number} boundaryMs
+ */
+export function blankPriorSessionClose(snap, boundaryMs) {
+  if (snap.close == null || Number(snap.close_ts) >= boundaryMs) return;
+  delete snap.close;
+  delete snap.close_source;
+  delete snap.close_ts;
+  delete snap.close_rank;
+  delete snap.day_change;
+  delete snap.day_change_pct;
 }
 
 /**
@@ -326,7 +374,7 @@ export function recomputeDayChange(ltp, close) {
  *
  * @param {Record<string, any> | null | undefined} prev - current stored snapshot, or null/undefined for a brand-new symbol
  * @param {Record<string, any> | null | undefined} fields - fields to merge; null/undefined values are skipped
- * @param {{ ltp_ts?: number, snapshot_ts?: number, closeSource?: string } | null | undefined} ts
+ * @param {{ ltp_ts?: number, snapshot_ts?: number, closeSource?: string, closeRank?: number } | null | undefined} ts
  * @param {{ now: number, boundaryMs?: number, exchangeOpen?: boolean }} ctx
  * @returns {{ next: Record<string, any>, changed: boolean }}
  */
@@ -336,6 +384,7 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
   const ltp_ts      = Number(ts?.ltp_ts      ?? now);
   const snapshot_ts = Number(ts?.snapshot_ts ?? now);
   const closeSource = ts?.closeSource;
+  const closeRank = Number(ts?.closeRank ?? 0);
 
   /** @type {Record<string, any>} */
   const next = prev ? { ...prev } : { ltp_ts: 0, snapshot_ts: 0, touched_at: 0 };
@@ -414,7 +463,19 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
       continue; // ltp fully handled — skip the generic numeric tail below
     }
 
-    if (next[k] === v) continue;  // no-op (non-ltp numeric fields)
+    if (k === 'close') {
+      const current = effectiveStoredLtpTs(next.close_ts, boundaryMs) > 0;
+      const samePriority = closeSourcePriority(closeSource) === closeSourcePriority(next.close_source);
+      const storedRank = current ? Number(next.close_rank ?? 0) : 0;
+      if (next.close === v) {
+        // Re-confirmed: re-stamp a prior-session value (else it is blanked on
+        // the next hydrate and loses its priority) or upgrade its authority.
+        const upgrade = closeSourcePriority(closeSource) > closeSourcePriority(next.close_source) || closeRank > storedRank;
+        if (current && !upgrade) continue;
+      } else if (current && samePriority && closeRank < storedRank) {
+        continue; // an older settlement (another account's row) never replaces a newer one
+      }
+    } else if (next[k] === v) continue;  // no-op (non-ltp numeric fields)
 
     // Price-zero guard (unchanged from the pre-extraction implementation —
     // see symbolStore.svelte.js's own historical comment on this rule).
@@ -422,8 +483,11 @@ export function computeSymbolMerge(prev, fields, ts, ctx) {
 
     next[k] = v;
     if (k === 'close') {
+      const keepRank = effectiveStoredLtpTs(prev?.close_ts, boundaryMs) > 0 && prev?.close === v
+        ? Number(prev?.close_rank ?? 0) : 0;
       next.close_source = closeSource;
       next.close_ts = snapshot_ts;
+      if (closeRank || keepRank || next.close_rank != null) next.close_rank = Math.max(closeRank, keepRank);
     }
     changed = true;
   }

@@ -1,10 +1,16 @@
 {
   "files": {
     "MarketPulse.svelte": {
-      "bareCePe": 1
+      "bareCePe": 1,
+      "rawCloseRead": 1,
+      "rawChangeRead": 8
     },
     "OptionsPayoff.svelte": {
-      "localHelperCopy": 1
+      "localHelperCopy": 1,
+      "rawChangeRead": 1
+    },
+    "PerformancePage.svelte": {
+      "rawChangeRead": 2
     },
     "PositionStrip.svelte": {
       "localHelperCopy": 1
@@ -15,24 +21,77 @@
     "account.js": {
       "localHelperCopy": 1
     },
+    "data/candidateMetricsSummary.js": {
+      "rawCloseRead": 1
+    },
+    "data/derivativesMath.js": {
+      "rawCloseRead": 1
+    },
+    "data/draftRowMerge.js": {
+      "rawChangeRead": 1,
+      "storeCloseRead": 1
+    },
+    "data/expiryPnl.js": {
+      "rawCloseRead": 2,
+      "rawChangeRead": 2
+    },
     "data/lotPairSplit.js": {
       "bareCePe": 1
     },
+    "data/moverShape.js": {
+      "rawCloseRead": 4
+    },
+    "data/nav.js": {
+      "rawCloseRead": 3
+    },
     "data/portfolioStore.svelte.js": {
-      "bareCePe": 2
+      "bareCePe": 2,
+      "rawCloseRead": 2
+    },
+    "data/pulseColumns.js": {
+      "rawChangeRead": 5
+    },
+    "data/pulseDerivations.js": {
+      "rawChangeRead": 4
+    },
+    "data/pulsePinning.js": {
+      "rawChangeRead": 2
     },
     "data/pulseUnified.js": {
-      "bareCePe": 1
+      "bareCePe": 1,
+      "rawCloseRead": 9,
+      "rawChangeRead": 24,
+      "storeCloseRead": 3
     },
     "dateFormat.js": {
       "localHelperCopy": 1
     },
+    "derivatives/pageLoad.js": {
+      "rawCloseRead": 2
+    },
+    "execution/SimulatorPanel.svelte": {
+      "rawCloseRead": 1
+    },
+    "order/OrderDepth.svelte": {
+      "rawCloseRead": 1,
+      "storeCloseRead": 1
+    },
     "order/OrderTicket.svelte": {
-      "bareCePe": 2
+      "bareCePe": 2,
+      "rawChangeRead": 1
     },
     "routes/(algo)/admin/derivatives/+page.svelte": {
       "bareCePe": 1,
-      "localHelperCopy": 1
+      "localHelperCopy": 1,
+      "rawCloseRead": 10,
+      "rawChangeRead": 3,
+      "storeCloseRead": 2
+    },
+    "routes/(algo)/admin/derivatives/CandidateLegRow.svelte": {
+      "rawCloseRead": 2
+    },
+    "routes/(algo)/dashboard/+page.svelte": {
+      "rawChangeRead": 8
     },
     "routes/investor/[token]/+page.svelte": {
       "localHelperCopy": 1

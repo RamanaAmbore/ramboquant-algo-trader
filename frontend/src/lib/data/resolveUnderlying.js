@@ -1,6 +1,7 @@
 import { resolveVirtual } from './rootOf.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
+import { pickSettlementRows, sessionBoundaryMs, closeSourcePriority } from './symbolStoreArbitration.js';
 import { MCX_COMMODITIES, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES, CDS_CURRENCIES } from './underlyingRoots.js';
 
 /**
@@ -193,12 +194,8 @@ export function resolveUnderlyingTradingsymbol(root, findNearestFut) {
 export function resolveUnderlyingPrevClose(rows, resolvedTs, kiteClose) {
   const ts = String(resolvedTs || '').toUpperCase();
   if (ts) {
-    for (const r of rows || []) {
-      const sym = String(r?.symbol || r?.tradingsymbol || '').toUpperCase();
-      if (sym !== ts) continue;
-      const pc = Number(r?.prev_close);
-      if (pc > 0) return { value: pc, source: 'held' };
-    }
+    const held = pickSettlementRows(rows || []).get(ts);
+    if (held) return { value: held.close, source: 'held' };
   }
   const kc = Number(kiteClose);
   if (kc > 0) return { value: kc, source: 'kite' };
@@ -286,25 +283,20 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
   return { ltp, close, pct, resolvedTs, exchange };
 }
 
+/** Sortable month of a futures tradingsymbol ("GOLD27FEBFUT" -> 2701). */
+function _futMonthKey(/** @type {string} */ sym) {
+  const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$/.exec(sym);
+  return m ? Number(m[1]) * 100 + 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(m[2]) / 3 : Infinity;
+}
+
 /**
- * Pick the real anchor contract for a HELD underlying — "first non-null
- * anchor wins" among the underlying's own held position/holding rows.
- *
- * SIMPLIFICATION, flagged explicitly (2026-12-01): the backend's
- * `_strategy_pick_spot_anchor()` (backend/api/routes/options.py) applies a
- * modal-expiry, option-preferred, front-month tie-break when MULTIPLE held
- * rows for the same root carry genuinely different real expiries (rare —
- * e.g. two GOLD option months held simultaneously). This function does NOT
- * re-implement that tie-break; it takes the first row (in iteration order)
- * that carries a non-null `underlying_anchor_contract`. Acceptable because
- * the common case — one real expiry held per root at a time — is exact,
- * and the rare mixed-expiry case degrades to "one of the real anchors",
- * never the WRONG (naive front-month) answer the fix replaces.
+ * The anchor contract of a HELD underlying, by the same rule as the backend's
+ * payoff anchor (`_strategy_pick_spot_anchor`): the anchor carrying the most
+ * held contracts, the nearest month on a tie. Never depends on row order.
+ * Open rows count; closed rows only when nothing is open.
  *
  * @param {string} root
- * @param {any[]} rows - combined positions + holdings rows (raw broker
- *   shape or the normalised buildPositionRowFromBroker shape — both carry
- *   `tradingsymbol`/`symbol` and `underlying_anchor_contract`)
+ * @param {any[]} rows - combined positions + holdings rows
  * @param {(sym: string) => { root: string|null }} decomposeSym
  * @returns {string|null} uppercased anchor tradingsymbol, or null when no
  *   held row for this root carries one
@@ -312,15 +304,23 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
 export function pickHeldAnchorContract(root, rows, decomposeSym) {
   const r = String(root || '').toUpperCase();
   if (!r || !rows || !decomposeSym) return null;
+  /** @type {Map<string, Set<string>>} */
+  const open = new Map();
+  /** @type {Map<string, Set<string>>} */
+  const closed = new Map();
   for (const row of rows) {
     const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
-    if (!sym) continue;
-    const anchor = row?.underlying_anchor_contract;
-    if (!anchor) continue;
-    const rowRoot = String(decomposeSym(sym)?.root || '').toUpperCase();
-    if (rowRoot === r) return String(anchor).toUpperCase();
+    const anchor = String(row?.underlying_anchor_contract || '').toUpperCase();
+    if (!sym || !anchor) continue;
+    if (String(decomposeSym(sym)?.root || '').toUpperCase() !== r) continue;
+    const q = row.quantity ?? row.qty;
+    const into = q != null && Number(q) === 0 ? closed : open;
+    if (!into.has(anchor)) into.set(anchor, new Set());
+    into.get(anchor)?.add(sym);
   }
-  return null;
+  const pool = [...(open.size ? open : closed)];
+  pool.sort(([a, x], [b, y]) => (y.size - x.size) || (_futMonthKey(a) - _futMonthKey(b)) || a.localeCompare(b));
+  return pool[0]?.[0] ?? null;
 }
 
 /**
@@ -859,4 +859,81 @@ export function buildUnderlyingSpotPairs({ roots, anchors = [], findNearestFutur
     });
   }
   return out;
+}
+
+/**
+ * Contract representing `root`, the one rule for grids and payoff:
+ * index / equity -> spot symbol; commodity / currency -> the held anchor (of
+ * `expiryIso` when given), else the future settling that expiry, else
+ * front-month. Null when the expiry has no listed future.
+ */
+function _underlyingContract(/** @type {string} */ r, /** @type {string|null|undefined} */ expiryIso, /** @type {any} */ d) {
+  const isMcx = MCX_ALL_ROOTS.has(r);
+  if (isMcx || CDS_CURRENCIES.has(r)) {
+    const rows = expiryIso ? filterHeldRowsByExpiryIso(d.rows, d.getInst, expiryIso) : d.rows;
+    const held = pickHeldAnchorContract(r, rows, d.decomposeSymbol);
+    if (held) return held;
+    if (expiryIso) {
+      const futs = d.listFutures?.(r) ?? [];
+      const need = isMcx
+        ? mcxUnderlyingFutureForExpiry(r, expiryIso, d.listFutures)
+        : (futs.find((/** @type {any} */ f) => f.x >= expiryIso)?.s ?? null);
+      if (need) return String(need).toUpperCase();
+      if (futs.length) return null;
+    }
+  }
+  return resolveUnderlyingTradingsymbol(r, d.findNearestFuture);
+}
+
+/**
+ * Pure core of `underlyingQuote` (underlyingSpotStore.svelte.js).
+ *
+ * ltp: the contract's tick, else its batch quote, else the held row's
+ * `underlying_ltp`. prevClose: the book-sourced settlement of that contract;
+ * the quote close only when there is none, tagged `basis: 'quote'`. Both must
+ * belong to the current session. chgPct is computed from the returned pair.
+ *
+ * @param {string} root
+ * @param {{ expiryIso?: string|null }} opts
+ * @param {any} d - { rows, quotes, getSnap, findNearestFuture, listFutures, getInst, decomposeSymbol, now? }
+ * @returns {{ contract: string|null, ltp: number|null, prevClose: number|null,
+ *   chgPct: number|null, basis: 'settlement'|'quote'|null, asOf: number|null }}
+ */
+export function buildUnderlyingQuote(root, opts, d) {
+  const r = String(root || '').toUpperCase();
+  const contract = r ? _underlyingContract(r, opts?.expiryIso, d) : null;
+  if (!contract) return { contract: null, ltp: null, prevClose: null, chgPct: null, basis: null, asOf: null };
+  const now = d.now ?? Date.now();
+  const boundary = sessionBoundaryMs(now);
+  const front = resolveUnderlyingTradingsymbol(r, d.findNearestFuture);
+  const snap = d.getSnap(contract);
+  // Batch-cache entry fetched for THIS contract.
+  const cached = [d.quotes?.[`${contract}__ANCHOR`], d.quotes?.[r]].find((q, i) =>
+    q && (q.quote_key ? q.quote_key.endsWith(`:${contract}`) : (i === 0 || contract === front)));
+
+  let ltp = /** @type {number|null} */ (null);
+  let asOf = /** @type {number|null} */ (null);
+  const take = (/** @type {any} */ v, /** @type {any} */ at) => {
+    if (ltp == null && Number(v) > 0) { ltp = Number(v); asOf = Number(at) > 0 ? Number(at) : null; }
+  };
+  take(snap?.ltp, snap?.ltp_written_at);
+  // The root alias ticks with the front-month contract.
+  if (contract === front && r !== contract) take(d.getSnap(r)?.ltp, d.getSnap(r)?.ltp_written_at);
+  if (cached && !(Number(cached.ltp_at) > 0 && now - cached.ltp_at > STALE_READ_MAX_MS)) take(cached.ltp, cached.ltp_at);
+  take((d.rows || []).find((/** @type {any} */ row) =>
+    String(row?.underlying_anchor_contract || '').toUpperCase() === contract && Number(row?.underlying_ltp) > 0)?.underlying_ltp, null);
+
+  let prevClose = null;
+  /** @type {'settlement'|'quote'|null} */
+  let basis = null;
+  if (Number(snap?.close) > 0 && Number(snap?.close_ts) >= boundary) {
+    prevClose = Number(snap.close);
+    basis = closeSourcePriority(snap.close_source) === closeSourcePriority('position') ? 'settlement' : 'quote';
+  } else if (Number(cached?.prev_close) > 0 && Number(cached?.close_at) >= boundary) {
+    prevClose = Number(cached.prev_close);
+    basis = 'quote';
+  }
+  const px = /** @type {number|null} */ (ltp);
+  const chgPct = px != null && prevClose != null ? ((px - prevClose) / prevClose) * 100 : null;
+  return { contract, ltp, prevClose, chgPct, basis, asOf };
 }

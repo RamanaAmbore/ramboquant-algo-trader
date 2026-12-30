@@ -14,11 +14,13 @@
  */
 
 import { batchQuote } from '$lib/api.js';
-import { publishPulseQuotes } from '$lib/data/marketDataStores.svelte.js';
-import { applyUnderlyingTickLtp, buildUnderlyingQuoteUpdateWithMeta } from '$lib/data/underlyingQuoteUtils.js';
-import { getSnapshot } from '$lib/data/symbolStore.svelte.js';
-import { resolveUnderlyingTradingsymbol, pickUnderlyingSpot } from '$lib/data/resolveUnderlying.js';
-import { findNearestFuture } from '$lib/data/instruments.js';
+import { publishPulseQuotes, positionsStore, holdingsStore } from '$lib/data/marketDataStores.svelte.js';
+import { applyUnderlyingTickLtp, buildUnderlyingQuoteUpdateWithMeta, blankPriorSessionQuote } from '$lib/data/underlyingQuoteUtils.js';
+import { getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
+import { sessionBoundaryMs } from '$lib/data/symbolStoreArbitration.js';
+import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
+import { resolveUnderlyingTradingsymbol, pickUnderlyingSpot, buildUnderlyingQuote } from '$lib/data/resolveUnderlying.js';
+import { findNearestFuture, listFutures, getInstrument } from '$lib/data/instruments.js';
 import { cachedRead, cachedWrite, cachedDelete, TTL } from '$lib/data/persistentCache.js';
 
 /**
@@ -122,6 +124,25 @@ export function getUnderlyingSpot(root, anchorTs) {
 }
 
 /**
+ * THE underlying quote for grids and payoff: contract, price, previous close and
+ * change % all describe the same contract. Pure read, safe in `$derived`
+ * (callers also track `$instrumentsCacheVersion`). A non-front-month contract
+ * only has a batch quote when it is listed in `buildUnderlyingSpotPairs` anchors.
+ *
+ * @param {string} root
+ * @param {{ expiryIso?: string|null, rows?: any[] }} [opts] - `rows` overrides
+ *   the live positions + holdings used to choose the contract.
+ */
+export function underlyingQuote(root, opts = {}) {
+  return buildUnderlyingQuote(root, opts, {
+    rows: opts.rows ?? [...(positionsStore.value ?? []), ...(holdingsStore.value ?? [])],
+    quotes: _quotes,
+    getSnap: liveSnap,
+    findNearestFuture, listFutures, getInst: getInstrument, decomposeSymbol,
+  });
+}
+
+/**
  * Read-only handle to the reactive quote map. Use `.value` to access the
  * current snapshot — mirrors the dataStore pattern used elsewhere.
  */
@@ -170,7 +191,7 @@ export async function loadUnderlyingSpots(pairs) {
       const v = cached?.value;
       if (v && typeof v === 'object') {
         if (!_didHydrate) _hydrated = { ..._quotes };
-        _hydrated[p.root] = v;
+        _hydrated[p.root] = blankPriorSessionQuote(v, sessionBoundaryMs());
         _didHydrate = true;
         if (cached.stale) {
           _anyStale = true;

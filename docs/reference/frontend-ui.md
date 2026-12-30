@@ -497,6 +497,7 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
 
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
+- *One underlying quote (#186/#187)*: grids and payoff read `underlyingQuote(root, {expiryIso?})` (`underlyingSpotStore.svelte.js`); contract, price, previous close and change % come from that one object. The previous close is one settlement value per contract (`pickSettlementRows`), never the last account's row, and never one written before the 08:00 IST session boundary. `derivationSsotGuards` counts raw quote/close field reads outside the owner modules; counts only go down.
 - *Cross-account aggregates must not freeze on single-account d*: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
 - *Module-level fetch caches must never cache a failure as a tr*: a module-level "fetch once, cache forever" pattern must distinguish "fetch failed" from "fetch succeeded with nothing" — only the latter is a valid, cacheable answer.
 - *Single arbitrated value per field, enforced in `symbolStore`*: a `symbolStore` consumer never reads a `day_change`/`day_change_pct` that was not derived from the `ltp`/`close` pair the store currently holds. A REST `ltp` is never permanently locked out …

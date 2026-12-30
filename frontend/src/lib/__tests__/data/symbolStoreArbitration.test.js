@@ -38,60 +38,39 @@ import {
   isDemotedExchangeWrite,
 } from '$lib/data/symbolStoreArbitration.js';
 
-// IST offset: UTC+05:30. 00:00 IST == 18:30 UTC the previous day.
-// "23:59 IST on day D" == "18:29 UTC on day D" (D's 00:00 IST boundary
-// is 18:30 UTC on day D-1; crossing to day D+1's 00:00 IST boundary
-// happens at 18:30 UTC on day D).
+// The session boundary is 08:00 IST == 02:30 UTC of the same day.
 
 describe('sessionBoundaryMs — day-rollover correctness', () => {
   afterEach(() => {
     vi.useRealTimers();
   });
 
-  it('returns 00:00 IST of the current IST day', () => {
-    // 2026-09-24T10:00:00Z == 2026-09-24T15:30:00+05:30 IST (mid-session).
+  it('returns 08:00 IST of the current session day', () => {
+    // 2026-09-24T10:00:00Z == 15:30 IST (mid-session).
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-24T10:00:00.000Z'));
-    const boundary = sessionBoundaryMs();
-    // 00:00 IST on 2026-09-24 == 2026-09-23T18:30:00.000Z
-    expect(boundary).toBe(Date.parse('2026-09-23T18:30:00.000Z'));
+    expect(sessionBoundaryMs()).toBe(Date.parse('2026-09-24T02:30:00.000Z'));
   });
 
-  it('crosses the boundary forward: 23:59 IST -> 00:01 IST bumps to the new day', () => {
+  it('keeps the previous session until 08:00 IST, not midnight', () => {
     vi.useFakeTimers();
-    // 23:59 IST on 2026-09-23 == 18:29 UTC on 2026-09-23.
-    vi.setSystemTime(new Date('2026-09-23T18:29:00.000Z'));
-    const before = sessionBoundaryMs();
-    expect(before).toBe(Date.parse('2026-09-22T18:30:00.000Z'));
-
-    // 00:01 IST on 2026-09-24 == 18:31 UTC on 2026-09-23. The boundary
-    // for 2026-09-24 is 18:30 UTC on 2026-09-23.
+    // 00:01 IST on 2026-09-24.
     vi.setSystemTime(new Date('2026-09-23T18:31:00.000Z'));
-    const after = sessionBoundaryMs();
-    expect(after).toBe(Date.parse('2026-09-23T18:30:00.000Z'));
-    expect(after).toBeGreaterThan(before);
+    const before = sessionBoundaryMs();
+    expect(before).toBe(Date.parse('2026-09-23T02:30:00.000Z'));
+    // 08:01 IST on 2026-09-24.
+    vi.setSystemTime(new Date('2026-09-24T02:31:00.000Z'));
+    expect(sessionBoundaryMs()).toBe(Date.parse('2026-09-24T02:30:00.000Z'));
   });
 
-  it('recomputes when the clock steps BACKWARD across a boundary (e.g. test/mocked clock)', () => {
+  it('follows a clock stepped backward', () => {
     vi.useFakeTimers();
     vi.setSystemTime(new Date('2026-09-24T10:00:00.000Z'));
     const forward = sessionBoundaryMs();
-
-    // Step back a full day.
     vi.setSystemTime(new Date('2026-09-22T10:00:00.000Z'));
     const backward = sessionBoundaryMs();
-
     expect(backward).toBeLessThan(forward);
-    expect(backward).toBe(Date.parse('2026-09-21T18:30:00.000Z'));
-  });
-
-  it('memoizes within the same IST day (does not drift within [boundary, boundary+24h))', () => {
-    vi.useFakeTimers();
-    vi.setSystemTime(new Date('2026-09-24T01:00:00.000Z')); // 2026-09-24T06:30 IST
-    const a = sessionBoundaryMs();
-    vi.setSystemTime(new Date('2026-09-24T15:00:00.000Z')); // 2026-09-24T20:30 IST — same IST day
-    const b = sessionBoundaryMs();
-    expect(a).toBe(b);
+    expect(backward).toBe(Date.parse('2026-09-22T02:30:00.000Z'));
   });
 });
 
