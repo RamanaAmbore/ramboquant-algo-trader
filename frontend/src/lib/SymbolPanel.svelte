@@ -1225,14 +1225,14 @@
   });
 
   // The one message line, additive to the figures. Priority: submit result,
-  // ticket error, preview / market notice, unconfirmed order, lost draft.
+  // ticket error, unconfirmed order, preview / market notice, lost draft.
   // (Success stays in the ticket body.)
   const _status = $derived.by(() => {
     if (_stickyResultMsg) return { kind: 'sticky', level: _stickyResultLevel || 'ok', text: _stickyResultMsg, title: _stickyResultMsg };
     const t = basketLegs.length === 0 && _activeTab === 'ticket' ? _ticketState : null;
     if (t?.error) return { kind: 'notice', level: 'err', text: t.error, title: t.errorFull || t.error, cls: 'ot-err', full: t.errorFull };
-    if (_modalNotice) return { kind: 'notice', level: _modalNotice.level, text: _modalNotice.text, title: _modalNotice.detail || _modalNotice.text };
     if (t?.pendingText) return { kind: 'notice', level: 'warn', text: `⏳ ${t.pendingText}`, title: t.pendingText, cls: 'ot-pending' };
+    if (_modalNotice) return { kind: 'notice', level: _modalNotice.level, text: _modalNotice.text, title: _modalNotice.detail || _modalNotice.text };
     if (t?.draftMissing) return { kind: 'notice', level: 'warn', text: 'Draft gone — submit places a live order', title: 'Draft no longer exists — submitting will place a live order.', cls: 'ot-warn-draft-missing' };
     return null;
   });

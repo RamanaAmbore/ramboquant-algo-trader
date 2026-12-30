@@ -46,7 +46,14 @@ test.setTimeout(90_000);
 test.describe('D3 — submit timeout renders "still processing", never a false success', () => {
   test.use({ viewport: { width: 1400, height: 900 } });
 
-  test('a ticket POST that never resolves shows the pending banner, not ✓', async ({ page }) => {
+  // The action bar has one message line. A closed-exchange notice must not take
+  // it from "Still processing", so both sides of the market clock are pinned
+  // (setFixedTime moves Date only; the 15s timer still runs).
+  for (const [when, iso] of [
+    ['market open', '2026-12-30T11:00:00+05:30'],
+    ['market closed', '2026-12-30T20:00:00+05:30'],
+  ]) test(`a ticket POST that never resolves shows the pending banner, not ✓ (${when})`, async ({ page }) => {
+    await page.clock.setFixedTime(new Date(iso));
     // Hang the route indefinitely — never call route.fulfill/continue.
     // Combined with api.js's real 15s internal timeout, submit() will
     // eventually observe a TimeoutError. Waiting the full 15s in a spec
