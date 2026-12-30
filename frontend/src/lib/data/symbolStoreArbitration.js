@@ -22,7 +22,7 @@
  * MCX-only window, illiquid contract, failed subscribe) then shows
  * yesterday's last price indefinitely, with no recovery short of a reload.
  * Fix (session-boundary gate): gate the comparison on the trading-session
- * boundary (00:00 IST today), not raw timestamp ordering. A stored
+ * boundary (08:00 IST, see sessionBoundaryMs), not raw timestamp ordering. A stored
  * `ltp_ts` from *before* today's session start is treated as 0
  * (unstamped) for comparison purposes only — the stored value itself is
  * never mutated, so it remains valid for display/pruning until something
@@ -70,21 +70,31 @@
  * inventing a new one.
  */
 
-import { tradingSessionDateIST } from '$lib/dateFormat.js';
+import { tradingSessionDateIST, lastWeekdayIsoBefore } from '$lib/dateFormat.js';
 import exchangeRegistry from '$lib/generated/exchanges.json';
 import { exchangeRank } from '$lib/data/exchangeSegment.js';
 
 /**
- * Session boundary: epoch-ms of 08:00 IST of the trading session `now` belongs
- * to (CLAUDE.md "Market daily window"). Between 00:00 and 08:00 IST the previous
- * day's session is still the current one.
+ * Session boundary: epoch-ms of 08:00 IST of the latest weekday session that has
+ * opened (CLAUDE.md "Market daily window"). Before 08:00 IST, and all weekend,
+ * the previous session is still current. Weekday holidays are not known here.
+ * Memoized per 08:00-to-08:00 window: this runs on every tick write.
  *
  * @param {number} [now]
  * @returns {number}
  */
 export function sessionBoundaryMs(now = Date.now()) {
-  return Date.parse(`${tradingSessionDateIST(now)}T08:00:00+05:30`);
+  if (now < _windowStart || now >= _windowStart + 86_400_000) {
+    let day = tradingSessionDateIST(now);
+    _windowStart = Date.parse(`${day}T08:00:00+05:30`);
+    const dow = new Date(`${day}T00:00:00Z`).getUTCDay();
+    if (dow === 0 || dow === 6) day = lastWeekdayIsoBefore(day);
+    _boundary = Date.parse(`${day}T08:00:00+05:30`);
+  }
+  return _boundary;
 }
+let _windowStart = Infinity;
+let _boundary = 0;
 
 /**
  * Rank of a book row's `prev_close` as "the last completed settlement", higher

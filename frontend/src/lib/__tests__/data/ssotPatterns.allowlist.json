@@ -1,4 +1,11 @@
 {
+  "rules": [
+    "bareCePe",
+    "localHelperCopy",
+    "rawCloseRead",
+    "rawChangeRead",
+    "storeCloseRead"
+  ],
   "files": {
     "MarketPulse.svelte": {
       "bareCePe": 1,

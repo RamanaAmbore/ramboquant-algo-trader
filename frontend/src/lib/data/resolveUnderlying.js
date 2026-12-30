@@ -290,10 +290,10 @@ function _futMonthKey(/** @type {string} */ sym) {
 }
 
 /**
- * The anchor contract of a HELD underlying, by the same rule as the backend's
- * payoff anchor (`_strategy_pick_spot_anchor`): the anchor carrying the most
- * held contracts, the nearest month on a tie. Never depends on row order.
- * Open rows count; closed rows only when nothing is open.
+ * The anchor contract of a HELD underlying, by the backend's payoff rule
+ * (`_strategy_pick_spot_anchor`): the contract month with the most held legs,
+ * the nearest on a tie, mapped to that month's anchor. Never depends on row
+ * order. Open rows count; closed rows only when nothing is open.
  *
  * @param {string} root
  * @param {any[]} rows - combined positions + holdings rows
@@ -304,23 +304,28 @@ function _futMonthKey(/** @type {string} */ sym) {
 export function pickHeldAnchorContract(root, rows, decomposeSym) {
   const r = String(root || '').toUpperCase();
   if (!r || !rows || !decomposeSym) return null;
-  /** @type {Map<string, Set<string>>} */
-  const open = new Map();
-  /** @type {Map<string, Set<string>>} */
-  const closed = new Map();
+  /** @typedef {{ syms: Set<string>, anchor: string }} Month */
+  const open = /** @type {Map<string, Month>} */ (new Map());
+  const closed = /** @type {Map<string, Month>} */ (new Map());
+  const nearer = (/** @type {string} */ a, /** @type {string} */ b) =>
+    (_futMonthKey(a) - _futMonthKey(b)) || a.localeCompare(b);
   for (const row of rows) {
     const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
     const anchor = String(row?.underlying_anchor_contract || '').toUpperCase();
     if (!sym || !anchor) continue;
-    if (String(decomposeSym(sym)?.root || '').toUpperCase() !== r) continue;
+    const parts = /** @type {{ root: string|null, month?: string|null }} */ (decomposeSym(sym));
+    if (String(parts?.root || '').toUpperCase() !== r) continue;
     const q = row.quantity ?? row.qty;
     const into = q != null && Number(q) === 0 ? closed : open;
-    if (!into.has(anchor)) into.set(anchor, new Set());
-    into.get(anchor)?.add(sym);
+    const key = parts.month || anchor;
+    const m = into.get(key) ?? { syms: new Set(), anchor };
+    m.syms.add(sym);
+    if (nearer(anchor, m.anchor) < 0) m.anchor = anchor;
+    into.set(key, m);
   }
-  const pool = [...(open.size ? open : closed)];
-  pool.sort(([a, x], [b, y]) => (y.size - x.size) || (_futMonthKey(a) - _futMonthKey(b)) || a.localeCompare(b));
-  return pool[0]?.[0] ?? null;
+  const pool = [...(open.size ? open : closed).values()];
+  pool.sort((a, b) => (b.syms.size - a.syms.size) || nearer(a.anchor, b.anchor));
+  return pool[0]?.anchor ?? null;
 }
 
 /**
@@ -462,10 +467,8 @@ export function resolveChainHeaderChip(root, rows, decomposeSym, findNearestFut,
  * specific target symbol, before handing the result to
  * `pickHeldAnchorContract`/`resolveChainHeaderChip`.
  *
- * `pickHeldAnchorContract`'s own docstring accepts "first non-null anchor
- * wins" (root-only matching, ignoring month) as a deliberate simplification
- * for a ROOT-LEVEL caller (e.g. SymbolPanel's Chain-tab header chip, which
- * has no single contract in view — it's browsing a whole root/expiry chain).
+ * `pickHeldAnchorContract` matches on root only (all held months), which
+ * suits a ROOT-LEVEL caller (e.g. SymbolPanel's Chain-tab header chip).
  *
  * A single-contract caller (e.g. an order ticket, open for ONE specific
  * symbol) has more context than that and must use it: two different real

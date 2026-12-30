@@ -115,6 +115,22 @@ describe('prior-session close', () => {
     expect(sessionBoundaryMs(ist('2026-12-30T08:00:00'))).toBe(BOUNDARY);
   });
 
+  it('the Friday session stays current over the weekend, until Monday 08:00', () => {
+    const fri = ist('2027-01-01T15:00:00');
+    for (const at of ['2027-01-02T11:00:00', '2027-01-03T20:00:00', '2027-01-04T07:59:00']) {
+      const boundary = sessionBoundaryMs(ist(at));
+      expect(boundary).toBe(ist('2027-01-01T08:00:00'));
+      const snap = /** @type {any} */ ({ close: 1, close_ts: fri });
+      blankPriorSessionClose(snap, boundary);
+      expect(snap.close).toBe(1);
+      expect(blankPriorSessionQuote({ prev_close: 9, close_at: fri }, boundary).prev_close).toBe(9);
+      const q = buildUnderlyingQuote('GOLD', {}, deps({ rows: [JAN], now: ist(at),
+        snaps: { GOLD27FEBFUT: { ltp: 2, close: 1, close_ts: fri, close_source: 'position' } } }));
+      expect(q.prevClose).toBe(1);
+    }
+    expect(sessionBoundaryMs(ist('2027-01-04T08:00:00'))).toBe(ist('2027-01-04T08:00:00'));
+  });
+
   it('is blanked on hydrate, ltp kept', () => {
     const snap = /** @type {any} */ ({ ltp: 123000, close: 125800, close_source: 'position', close_ts: YESTERDAY, day_change: -2800, day_change_pct: -2.2 });
     blankPriorSessionClose(snap, BOUNDARY);
@@ -186,6 +202,15 @@ describe('one contract rule, two expiries held', () => {
   it('most held legs wins, as the payoff anchor does', () => {
     const rows = [JAN, MAR, { ...MAR, tradingsymbol: 'GOLD27MAR160000CE' }];
     expect(pickHeldAnchorContract('GOLD', rows, decomposeSymbol)).toBe('GOLD27APRFUT');
+  });
+
+  it('counts legs per expiry month, not per shared anchor', () => {
+    const rows = [
+      { tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD27FEBFUT' },
+      JAN, MAR, { ...MAR, tradingsymbol: 'GOLD27MAR160000CE' },
+    ];
+    expect(pickHeldAnchorContract('GOLD', rows, decomposeSymbol)).toBe('GOLD27APRFUT');
+    expect(pickHeldAnchorContract('GOLD', [...rows].reverse(), decomposeSymbol)).toBe('GOLD27APRFUT');
   });
 
   it('an expiry selects that expiry, held or not', () => {

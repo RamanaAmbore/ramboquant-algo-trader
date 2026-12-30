@@ -147,7 +147,7 @@ if (/** @type {any} */ (process.env).UPDATE_SSOT_ALLOWLIST === '1') {
   /** @type {Record<string, Record<string, number>>} */
   const next = {};
   // A rule absent from the whole allow-list is being seeded; after that it only shrinks.
-  const seeded = new Set(Object.values(/** @type {any} */ (ssotAllow).files ?? {}).flatMap((c) => Object.keys(/** @type {any} */ (c))));
+  const seeded = new Set(/** @type {any} */ (ssotAllow).rules ?? []);
   for (const [f, c] of Object.entries(ssotCurrent)) {
     for (const [rule, n] of Object.entries(c)) {
       const before = /** @type {any} */ (ssotAllow).files?.[f]?.[rule];
@@ -155,7 +155,7 @@ if (/** @type {any} */ (process.env).UPDATE_SSOT_ALLOWLIST === '1') {
       if (n > 0) (next[f] ??= {})[rule] = n;
     }
   }
-  writeFileSync(fileURLToPath(new URL('./ssotPatterns.allowlist.json', import.meta.url)), JSON.stringify({ files: next }, null, 2) + '\n');
+  writeFileSync(fileURLToPath(new URL('./ssotPatterns.allowlist.json', import.meta.url)), JSON.stringify({ rules: Object.keys(ALL_RULES), files: next }, null, 2) + '\n');
 }
 
 describe('SSOT pattern ratchet (counts may only go down)', () => {
@@ -169,6 +169,9 @@ describe('SSOT pattern ratchet (counts may only go down)', () => {
       expect(over, `new ${rule} offender — use the shared SSOT helper (underlyingQuote / decomposeSymbol / format) instead`).toEqual([]);
     });
   }
+  it('every rule is recorded as seeded, so a rule at zero cannot be re-seeded', () => {
+    expect(/** @type {any} */ (ssotAllow).rules).toEqual(Object.keys(ALL_RULES));
+  });
   it('the counter detects the patterns it guards (sanity)', () => {
     expect(ssotCounts("const x = /(CE|PE)$/.test(s); s.endsWith('PE'); function fmtMoney(v){}")).toMatchObject({ bareCePe: 2, localHelperCopy: 1 });
     expect(ssotCounts("r.prev_close; q?.ohlc?.close; row.day_pct; liveSnap(s)?.close")).toMatchObject({ rawCloseRead: 2, rawChangeRead: 1, storeCloseRead: 1 });
