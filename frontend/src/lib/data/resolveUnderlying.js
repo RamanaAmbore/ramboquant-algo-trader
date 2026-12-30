@@ -226,10 +226,12 @@ export function resolveUnderlyingPrevClose(rows, resolvedTs, kiteClose) {
  *   underlyingQuotes: Record<string, any>,
  *   findNearestFuture: ((u: string) => any) | null,
  *   decomposeSymbol?: ((sym: string) => { root: string|null }) | null,
- * }} opts
+ *   contract?: string|null,
+ * }} opts `contract` pins the contract to show (the strategy's pricing future,
+ *   issue 186); like a held anchor it never falls back to the front-month quote.
  * @returns {{ ltp: number|null, close: number|null, pct: number|null, resolvedTs: string, exchange: string }}
  */
-export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, undLive, underlyingQuotes, findNearestFuture, decomposeSymbol }) {
+export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, undLive, underlyingQuotes, findNearestFuture, decomposeSymbol, contract = null }) {
   const _q = underlyingQuotes?.[underlying];
   const _live = undLive?.[underlying];
   const resolved = resolveUnderlying(underlying, findNearestFuture);
@@ -245,7 +247,8 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
   // THAT contract instead of the naive front-month resolution below.
   // `decomposeSymbol` is optional (omitted callers keep the exact prior
   // front-month-only behaviour — see this function's own Vitest suite).
-  const resolvedTs = decomposeSymbol
+  const pinned = String(contract || '').toUpperCase();
+  const resolvedTs = pinned ? pinned : decomposeSymbol
     ? resolveDisplayUnderlyingTs(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol, findNearestFuture)
     : (resolved?.tradingsymbol ?? resolveUnderlyingTradingsymbol(underlying, findNearestFuture));
   // 2026-12-11 fix: `exchange` must describe the SAME contract `resolvedTs`
@@ -279,8 +282,9 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
   // derivatives/+page.svelte) has nothing yet, `ltp`/`kiteClose` stay null —
   // a genuine "no tick on the real anchor yet" state (loading/unavailable
   // for the caller to surface), never a silent substitution.
-  const ltp = _live ? _live.ltp : (!heldAnchor && _q ? Number(_q.ltp) : null);
-  const kiteClose = _live ? _live.close : (!heldAnchor && _q ? Number(_q.prev_close) : null);
+  const frontQuoteOk = !heldAnchor && !pinned && _q;
+  const ltp = _live ? _live.ltp : (frontQuoteOk ? Number(_q.ltp) : null);
+  const kiteClose = _live ? _live.close : (frontQuoteOk ? Number(_q.prev_close) : null);
   const close = resolveUnderlyingPrevClose([...(positions || []), ...(holdings || [])], resolvedTs, kiteClose).value;
   const pct = (ltp != null && close != null && close > 0) ? ((ltp - close) / close) * 100 : null;
   return { ltp, close, pct, resolvedTs, exchange };

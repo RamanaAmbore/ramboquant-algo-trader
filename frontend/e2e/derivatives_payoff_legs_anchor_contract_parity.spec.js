@@ -98,13 +98,13 @@ function _ceRow() {
   };
 }
 
-async function _setup(page, { extraRows = [], quoted = true, heldLtp = STRATEGY_SPOT_FALLBACK } = {}) {
+async function _setup(page, { extraRows = [], quoted = true, heldLtp = STRATEGY_SPOT_FALLBACK, optionAnchor = REAL_ANCHOR_FUT } = {}) {
   await loginAsAdmin(page);
     // Pin the browser clock to a weekday inside NSE+MCX hours: the app's per-exchange gate
     // (quoteStream's market watcher) closes the live SSE stream whenever BOTH markets are
     // closed, so a tick-driven spec is only deterministic at a market-open instant.
     await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
-  const rows = [{ ..._ceRow(), underlying_ltp: heldLtp }, ...extraRows];
+  const rows = [{ ..._ceRow(), underlying_ltp: heldLtp, underlying_anchor_contract: optionAnchor }, ...extraRows];
   // Broker quote close: the anchor's own, and a decoy on the front month.
   await page.route('**/api/quote/batch**', (route) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: !quoted ? [] : [
@@ -216,9 +216,13 @@ test.describe('Derivatives — overlay Chg % equals the grids (#186)', () => {
   for (const c of [
     { name: 'anchor future held', extraRows: () => [_futRow()], basis: HELD_PREV_CLOSE },
     { name: 'anchor future not held', extraRows: () => [], basis: ANCHOR_QUOTE_CLOSE },
+    // The held rows name no anchor, or another one: the strategy's pricing
+    // future is still the one contract all three show.
+    { name: 'only the anchor future held, option names no anchor', extraRows: () => [_futRow()], basis: HELD_PREV_CLOSE, optionAnchor: null },
+    { name: 'held option anchored on another month', extraRows: () => [], basis: ANCHOR_QUOTE_CLOSE, optionAnchor: 'GOLD26APRFUT' },
   ]) {
     test(`${c.name}: identical LTP and Chg % on all three`, async ({ page }) => {
-      await _setup(page, { extraRows: c.extraRows() });
+      await _setup(page, { extraRows: c.extraRows(), ...('optionAnchor' in c ? { optionAnchor: c.optionAnchor } : {}) });
       const want = Number((((ANCHOR_TICK_LTP - c.basis) / c.basis) * 100).toFixed(2));
       const overlay = page.locator('.payoff-stats .ps-row .ps-v');
       const anchorRow = page.locator('.cand-row-underlying-anchor').first();

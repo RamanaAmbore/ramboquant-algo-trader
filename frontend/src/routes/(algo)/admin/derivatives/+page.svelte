@@ -1015,11 +1015,27 @@
    *  "GOLD-27NOV26-FUT"), so it can never collide with this anchor's
    *  label again. This anchor stays unconditional (still gated only on
    *  "at least one real CE/PE present", same as before). */
+  /** The future the current strategy prices off, for the selected underlying
+   *  ('' when none). Overlay, legs anchor row and Snapshot row all show THIS
+   *  contract (issue 186), whatever the held rows name. */
+  const _stratAnchorTs = $derived.by(() => {
+    void $instrumentsCacheVersion;
+    if (String(strategy?.underlying || '').toUpperCase() !== selectedUnderlying.toUpperCase()) return '';
+    const a = String(strategy?.spot_anchor_contract || '').toUpperCase();
+    return a && getInstrument(a)?.t === 'FUT' ? a : '';
+  });
+
+  /** The contract that stands for `root` on this page. */
+  function _displayTs(root, rows) {
+    return (_stratAnchorTs && root === selectedUnderlying) ? _stratAnchorTs
+      : resolveDisplayUnderlyingTs(root, rows, decomposeSymbol, findNearestFuture);
+  }
+
   /** The selected underlying's {ltp, close, resolvedTs}: the legs grid's anchor
    *  row and the payoff overlay both read this one value (issue 186). */
   const _selSpot = $derived.by(() => resolveUnderlyingSpotTriple(selectedUnderlying, {
     positions, holdings, undLive: _undLive, underlyingQuotes: _underlyingQuotes, findNearestFuture,
-    decomposeSymbol,
+    decomposeSymbol, contract: _stratAnchorTs,
   }));
 
   const legsUnderlyingAnchor = $derived.by(() => {
@@ -2564,7 +2580,8 @@
     const _combinedRows = /** @type {any[]} */ ([...positions, ...holdings]);
     for (const { root } of _underlyingQuoteKeys) {
       const frontMonthTs = resolveUnderlyingTradingsymbol(root, findNearestFuture);
-      const ts = resolveDisplayUnderlyingTs(root, _combinedRows, decomposeSymbol, findNearestFuture);
+      const ts = _displayTs(root, _combinedRows);
+      const _pinned = !!_stratAnchorTs && root === selectedUnderlying;
       const snap = liveSnap(ts);
       const v = snap?.ltp;
       if (v > 0) {
@@ -2583,11 +2600,19 @@
         const heldRow = _combinedRows.find((r) => {
           const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
           if (!sym || !r?.underlying_anchor_contract) return false;
+          if (_pinned && String(r.underlying_anchor_contract).toUpperCase() !== ts) return false;
           return String(decomposeSymbol(sym)?.root || '').toUpperCase() === root;
         });
         const heldLtp = Number(heldRow?.underlying_ltp);
         if (heldLtp > 0) {
           m[root] = { ltp: heldLtp, close: null };
+          continue;
+        }
+        // The strategy's own anchor price is for this very contract: use it
+        // before anything that names another one.
+        if (_pinned && Number(strategy?.spot) > 0) {
+          const _c = Number(snap?.close) || Number(strategy?.spot_prev_close);
+          m[root] = { ltp: Number(strategy.spot), close: _c > 0 ? _c : null };
           continue;
         }
         // Held underlying_ltp unusable too (rare) — fall through to the
@@ -2702,11 +2727,12 @@
     // those EXPLICIT, clearly-labeled tiers (kiteClose) unchanged when the
     // underlying isn't held — no attempt to synthesize a daily_book row
     // for a pure index / unheld future in this pass.
-    const _resolvedTs = untrack(() => resolveDisplayUnderlyingTs(sel, [...positions, ...holdings], decomposeSymbol, findNearestFuture));
+    const _pinned = _stratAnchorTs; // tracked
+    const _resolvedTs = untrack(() => _displayTs(sel, [...positions, ...holdings]));
     // Tier 1: front-month live close (same source as Snapshot's P.Close column).
     const _liveClose = _undLive[sel]?.close;
     // Tier 2: front-month batchQuote-cached close.
-    const _qClose = untrack(() => _underlyingQuotes[sel]?.prev_close);
+    const _qClose = _pinned ? null : untrack(() => _underlyingQuotes[sel]?.prev_close);
     // Tier 3: backend-resolved anchor close — only when strategy is current
     // for this underlying (avoids leaking a stale root's close during a
     // root-switch window).
@@ -6808,7 +6834,7 @@
         // (resolveDisplayUnderlyingTs) instead of the naive front-month
         // symbol, so the CSV export agrees with the on-screen row, the
         // Legs anchor row and the Payoff overlay for the same underlying.
-        const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
+        const _resolvedUndTs = _displayTs(g.underlying, [...positions, ...holdings]);
         const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value;
         const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null;
         // Day P&L / lifetime P&L already filtered by matchAccount/matchStrategy
@@ -6920,7 +6946,7 @@
                symbol — same resolver the Legs anchor row, the CSV export
                and the Payoff overlay's marker now share, so this row can
                never disagree with any of them for the same underlying. -->
-          {@const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture)}
+          {@const _resolvedUndTs = _displayTs(g.underlying, [...positions, ...holdings])}
           {@const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value}
           {@const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null}
           <!-- Filter consistency (§5, tightened item-3 round 4): Day P&L /
