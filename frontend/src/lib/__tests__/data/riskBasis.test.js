@@ -77,3 +77,31 @@ describe('payoff snapshot is independent of the tick', () => {
     }
   });
 });
+
+// Two-expiry book. Figures from the backend's multileg_pop / expected_value with
+// T = T_yrs_shared (the farthest option expiry, 30 days), sigma 0.2, r 0.07.
+describe('two-expiry book: EV and POP use the farthest expiry, as the backend does', () => {
+  const nowMs = Date.parse('2026-12-01T15:30:00+05:30');
+  const curve = [];
+  for (let s = 20000; s <= 30000; s += 25) curve.push({ spot: s, expiry_value: Math.abs(s - 25000) <= 500 ? 1000 : -1000 });
+  const strategy = {
+    underlying: 'NIFTY', expiry: '2026-12-02', days_to_expiry: 1, spot: 25000, iv_proxy: 0.2, multi_expiry: true,
+    legs: [{ symbol: 'NEAR', opt_type: 'CE' }, { symbol: 'FAR', opt_type: 'PE' }, { symbol: 'HEDGE', opt_type: 'FUT' }],
+  };
+  const x = { NEAR: '2026-12-02', FAR: '2026-12-31', HEDGE: '2027-03-25' };
+  const basisWith = (/** @type {any} */ expiryOf) => riskBasis({ strategy, current: true, spot: 25000, nowMs, expiryOf });
+
+  it('matches the backend', () => {
+    const basis = basisWith((/** @type {keyof typeof x} */ s) => x[s]);
+    expect(basis.dte).toBeCloseTo(30, 6);
+    const { ev, pop } = evPopOnBasis(curve, basis);
+    expect(ev).toBeCloseTo(-441.85, 1);
+    expect(pop).toBeCloseTo(0.2785822, 5);
+  });
+
+  it('keeps the server figures, not the near expiry, when the far expiry is unknown', () => {
+    const basis = basisWith(() => undefined);
+    expect(basis.dte).toBeNull();
+    expect(evPopOnBasis(curve, basis, { ev: 1, pop: 0.5 })).toEqual({ ev: 1, pop: 0.5 });
+  });
+});

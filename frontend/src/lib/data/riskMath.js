@@ -80,14 +80,27 @@ export function riskDrift(underlying) {
 }
 
 /**
- * The ONE spot and fractional days-to-expiry for EV, POP and sigma: the live
- * anchor spot while the strategy is current for the selection, else the
- * strategy's own spot; DTE from the clock to the nearest expiry's close.
- * @param {{ strategy: any, current: boolean, spot?: number|null, nowMs: number }} p
+ * The ONE spot and fractional days-to-expiry for EV and POP: the live anchor
+ * spot while the strategy is current for the selection, else the strategy's own
+ * spot; DTE from the clock to the close of the FARTHEST option expiry, the
+ * backend's horizon (`strategy.expiry` is the nearest). `dte` is null when a
+ * multi-expiry book's far expiry cannot be resolved, so the server figures stand.
+ * @param {{ strategy: any, current: boolean, spot?: number|null, nowMs: number,
+ *           expiryOf?: (symbol: string) => string|null|undefined }} p
  */
-export function riskBasis({ strategy, current, spot, nowMs }) {
+export function riskBasis({ strategy, current, spot, nowMs, expiryOf }) {
   const S = current && Number(spot) > 0 ? Number(spot) : Number(strategy?.spot || 0);
-  const d = strategy ? liveDteDays(strategy.expiry, strategy.underlying, nowMs, strategy.days_to_expiry) : null;
+  const near = String(strategy?.expiry || '');
+  let far = near;
+  // A single-expiry response already names the only option expiry.
+  for (const l of strategy?.multi_expiry ? strategy.legs ?? [] : []) {
+    const x = l?.opt_type === 'FUT' ? '' : String(expiryOf?.(l?.symbol) || '');
+    if (x > far) far = x;
+  }
+  const unresolved = !!strategy?.multi_expiry && far === near;
+  const d = strategy && !unresolved
+    ? liveDteDays(far, strategy.underlying, nowMs, far === near ? strategy.days_to_expiry : null)
+    : null;
   return { S, dte: d == null ? null : Number(d), sigma: Number(strategy?.iv_proxy || 0), drift: riskDrift(strategy?.underlying) };
 }
 

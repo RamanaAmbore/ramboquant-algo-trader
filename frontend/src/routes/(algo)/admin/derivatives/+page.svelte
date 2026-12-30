@@ -3511,7 +3511,7 @@
   // fractional days-to-expiry (riskMath.riskBasis), the same pair the chart
   // overlay shows. Backend figures stand in only when spot or IV is missing.
   let _staleCheckNow = $state(Date.now());
-  const _risk = $derived(riskBasis({ strategy, current: _strategyCurrent && !_strategyStale, spot: payoffSpot, nowMs: _staleCheckNow }));
+  const _risk = $derived(riskBasis({ strategy, current: _strategyCurrent && !_strategyStale, spot: payoffSpot, nowMs: _staleCheckNow, expiryOf: (s) => getInstrument(s)?.x }));
   const _evPop = $derived(evPopOnBasis(_mergedPayoff, _risk, strategy?.risk ?? {}));
   /** Spot + clock for the Legs grid's Dist σ: cells and sort read the same. */
   const _legRisk = $derived({ root: strategy?.underlying, expiry: strategy?.expiry, spot: _strategyCurrent && !_strategyStale ? payoffSpot : null, nowMs: _staleCheckNow });
