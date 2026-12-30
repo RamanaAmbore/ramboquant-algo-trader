@@ -523,6 +523,8 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Frontend showed months-old futures prices on a closed weeken*: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an entry cached before the stamp existed is judged by its own `ltp_ts` against the session …
 - *Payoff what-if DTE slider*: a what-if (`as_of_days`) response is never cached on either side (backend leg-curve cache bypass, frontend `_saveCache` guard) and never carries over to another underlying or a reload.
 - *Exchange rank, header chips, ticket exchange, closed lots (2026-12-15)*: exchange precedence is one function (`exchangeRank`), a header chip never shows a front-month price under a different real underlying contract, a ticket never submits with an unresolved exchange, and a closed position displays the size that was actually closed.
+- *One lot-size rule (#187)*: `lotSizeFor(symbol, row?)` (`data/instruments.js`; pure form `lotSizeFrom(inst, row)` in `data/lotSize.js`) is cache `ls`, else `row.lot_size`, else 0. 0 means unknown: block or show unknown, never assume 1. F&O submit sizing (`resolveRequestQty`) stays cache-only.
+- *One funds element (#187)*: `portfolioStore.funds` (`buildFunds` in `data/fundsAggregate.js`) holds cash (`liveCashOf`), margins, collateral, utilisation and `account_stale`, per account and total; `total` is null before the first poll. A degraded poll is shown and flagged stale, never frozen or zeroed.
 
 ## UI primitives (Sprint 2 phase A, 2026-12-17)
 

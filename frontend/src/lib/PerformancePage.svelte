@@ -580,6 +580,7 @@
   // TODO: pnl-gain/pnl-loss classes here vs cell-pos/cell-neg in pulseColumns.js
   //   — requires CSS audit before renaming; classes may have rules in different files.
   const numFmt = ({ value }) => value == null ? '' : priceFmt(value);
+  const prevCloseFmt = ({ value }) => value > 0 ? priceFmt(value) : ''; // backend 0 = unknown
   // Theme-aware P&L colors — actual colors live in app.css keyed to the grid theme.
   // Include 'ag-right-aligned-cell' because user-provided cellClass overrides the
   // class AG Grid adds via type: 'numericColumn'.
@@ -654,8 +655,8 @@
       return 'ag-right-aligned-cell';
     }
     const avg  = params.data?.average_price;
-    const ltp  = params.data?.last_price ?? params.data?.close_price;
-    const prev = params.data?.close_price;
+    const prev = params.data?.prev_close > 0 ? params.data.prev_close : null; // 0 = unknown
+    const ltp  = params.data?.last_price ?? prev;
     if (ltp == null) return 'ag-right-aligned-cell';
     const cls = ['ag-right-aligned-cell'];
     // LTP flash on the LTP cell itself — poll-diff only (2026-10-19 fix).
@@ -848,7 +849,7 @@
     { field: 'day_change_percentage', headerName: 'Chg %',    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'quantity',              headerName: 'Qty',      width: 52, type: 'numericColumn', headerClass: numericHdr },
     { field: 'average_price',         headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
-    { field: 'close_price',           headerName: 'P.Close', width: 78, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'prev_close',            headerName: 'P.Close', width: 78, valueFormatter: prevCloseFmt, type: 'numericColumn', headerClass: numericHdr },
     { field: 'day_change_val',        headerName: 'Day P&L',  width: 78, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',      width: 78, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl_percentage',        headerName: 'P&L %',    width: 60, valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
@@ -1020,7 +1021,7 @@
       valueGetter: (p) => (p.data ? positionDisplayQty(p.data) : p.data?.quantity),
       headerTooltip: 'Net quantity in contracts. A closed F&O position shows the contracts that were closed (matches Lots).' },
     { field: 'average_price',        headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
-    { field: 'close_price',          headerName: 'P.Close', width: 78, valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'prev_close',           headerName: 'P.Close', width: 78, valueFormatter: prevCloseFmt, type: 'numericColumn', headerClass: numericHdr },
     // baseDayPnlForPosition (baseline-diff formula) — must match the TOTAL
     // row below (positionsTotalsRow → store-sourced day total) so
     // individual rows sum to the pinned TOTAL directly above/below them.

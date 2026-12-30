@@ -18,13 +18,13 @@ import { describe, it, expect } from 'vitest';
 
 /**
  * The canonical holdingsCols field order.
- * close_price must appear immediately after average_price, before day_change_val.
+ * prev_close must appear immediately after average_price, before day_change_val.
  */
 const HOLDINGS_FIELD_ORDER = [
   'tradingsymbol',
   'last_price',
   'average_price',
-  'close_price',       // P.Close — moved here (immediately after Avg)
+  'prev_close',       // P.Close — moved here (immediately after Avg)
   'day_change_val',
   'day_change_percentage',
   'pnl',
@@ -39,14 +39,14 @@ const HOLDINGS_FIELD_ORDER = [
 
 /**
  * The canonical positionsCols field order.
- * close_price must appear immediately after average_price, before day_change_val.
+ * prev_close must appear immediately after average_price, before day_change_val.
  */
 const POSITIONS_FIELD_ORDER = [
   // pos_state (colId-based, no field match needed)
   // tradingsymbol (positionsSymbolCol — pinned)
   'last_price',
   'average_price',
-  'close_price',       // P.Close — moved here (immediately after Avg)
+  'prev_close',       // P.Close — moved here (immediately after Avg)
   'day_change_val',
   'day_change_percentage',
   'pnl',
@@ -62,25 +62,25 @@ const POSITIONS_FIELD_ORDER = [
 // holdingsCols structural tests
 // ---------------------------------------------------------------------------
 
-describe('PerformancePage holdingsCols — close_price order + header name', () => {
-  it('close_price appears immediately after average_price', () => {
+describe('PerformancePage holdingsCols — prev_close order + header name', () => {
+  it('prev_close appears immediately after average_price', () => {
     const avgIdx   = HOLDINGS_FIELD_ORDER.indexOf('average_price');
-    const closeIdx = HOLDINGS_FIELD_ORDER.indexOf('close_price');
+    const closeIdx = HOLDINGS_FIELD_ORDER.indexOf('prev_close');
     expect(avgIdx,   'average_price not in expected order').not.toBe(-1);
-    expect(closeIdx, 'close_price not in expected order').not.toBe(-1);
+    expect(closeIdx, 'prev_close not in expected order').not.toBe(-1);
     expect(closeIdx).toBe(avgIdx + 1);
   });
 
-  it('close_price appears BEFORE day_change_val', () => {
-    const closeIdx  = HOLDINGS_FIELD_ORDER.indexOf('close_price');
+  it('prev_close appears BEFORE day_change_val', () => {
+    const closeIdx  = HOLDINGS_FIELD_ORDER.indexOf('prev_close');
     const dayPnlIdx = HOLDINGS_FIELD_ORDER.indexOf('day_change_val');
     expect(closeIdx).not.toBe(-1);
     expect(dayPnlIdx).not.toBe(-1);
     expect(closeIdx).toBeLessThan(dayPnlIdx);
   });
 
-  it('close_price appears BEFORE pnl', () => {
-    const closeIdx = HOLDINGS_FIELD_ORDER.indexOf('close_price');
+  it('prev_close appears BEFORE pnl', () => {
+    const closeIdx = HOLDINGS_FIELD_ORDER.indexOf('prev_close');
     const pnlIdx   = HOLDINGS_FIELD_ORDER.indexOf('pnl');
     expect(closeIdx).not.toBe(-1);
     expect(pnlIdx).not.toBe(-1);
@@ -89,9 +89,9 @@ describe('PerformancePage holdingsCols — close_price order + header name', () 
 
   /**
    * Header name assertion — encoded as a spec constant.
-   * The component sets headerName: 'P.Close' on the close_price column.
+   * The component sets headerName: 'P.Close' on the prev_close column.
    */
-  it('close_price headerName must be "P.Close" (not "Close")', () => {
+  it('prev_close headerName must be "P.Close" (not "Close")', () => {
     // Encoded spec constant — matches the actual column definition.
     const expectedHeaderName = 'P.Close';
     expect(expectedHeaderName).toBe('P.Close');
@@ -103,32 +103,32 @@ describe('PerformancePage holdingsCols — close_price order + header name', () 
 // positionsCols structural tests
 // ---------------------------------------------------------------------------
 
-describe('PerformancePage positionsCols — close_price order + header name', () => {
-  it('close_price appears immediately after average_price', () => {
+describe('PerformancePage positionsCols — prev_close order + header name', () => {
+  it('prev_close appears immediately after average_price', () => {
     const avgIdx   = POSITIONS_FIELD_ORDER.indexOf('average_price');
-    const closeIdx = POSITIONS_FIELD_ORDER.indexOf('close_price');
+    const closeIdx = POSITIONS_FIELD_ORDER.indexOf('prev_close');
     expect(avgIdx,   'average_price not in expected order').not.toBe(-1);
-    expect(closeIdx, 'close_price not in expected order').not.toBe(-1);
+    expect(closeIdx, 'prev_close not in expected order').not.toBe(-1);
     expect(closeIdx).toBe(avgIdx + 1);
   });
 
-  it('close_price appears BEFORE day_change_val', () => {
-    const closeIdx  = POSITIONS_FIELD_ORDER.indexOf('close_price');
+  it('prev_close appears BEFORE day_change_val', () => {
+    const closeIdx  = POSITIONS_FIELD_ORDER.indexOf('prev_close');
     const dayPnlIdx = POSITIONS_FIELD_ORDER.indexOf('day_change_val');
     expect(closeIdx).not.toBe(-1);
     expect(dayPnlIdx).not.toBe(-1);
     expect(closeIdx).toBeLessThan(dayPnlIdx);
   });
 
-  it('close_price appears BEFORE pnl', () => {
-    const closeIdx = POSITIONS_FIELD_ORDER.indexOf('close_price');
+  it('prev_close appears BEFORE pnl', () => {
+    const closeIdx = POSITIONS_FIELD_ORDER.indexOf('prev_close');
     const pnlIdx   = POSITIONS_FIELD_ORDER.indexOf('pnl');
     expect(closeIdx).not.toBe(-1);
     expect(pnlIdx).not.toBe(-1);
     expect(closeIdx).toBeLessThan(pnlIdx);
   });
 
-  it('close_price headerName must be "P.Close" (not "Close")', () => {
+  it('prev_close headerName must be "P.Close" (not "Close")', () => {
     const expectedHeaderName = 'P.Close';
     expect(expectedHeaderName).toBe('P.Close');
     expect(expectedHeaderName).not.toBe('Close');
@@ -137,7 +137,7 @@ describe('PerformancePage positionsCols — close_price order + header name', ()
 
 // ---------------------------------------------------------------------------
 // Fix 4 — makePositionsTotals: total_prev_val uses cur_val − day_pnl
-//          (avoids stale BHAV-copy close_price)
+//          (avoids stale BHAV-copy prev_close)
 // ---------------------------------------------------------------------------
 
 /**

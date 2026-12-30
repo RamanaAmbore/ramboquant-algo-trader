@@ -90,10 +90,8 @@ describe('portfolioAggregates — every $derived.by block has NO redundant void-
     '_livePositionsPnl',
     '_liveHoldingsTotal',
     '_liveHoldingsValue',
-    '_liveCashTotal',
+    '_fundsAgg',
     '_longOptionsCashPaid',
-    '_marginAvail',
-    '_marginTotal',
   ];
 
   /**
@@ -123,10 +121,8 @@ describe('portfolioAggregates — every $derived.by block has NO redundant void-
     _livePositionsPnl:   { store: 'positionsStore',      var: 'posRows' },
     _liveHoldingsTotal:  { store: 'pulseHoldingsStore',  var: 'holdRows' },
     _liveHoldingsValue:  { store: 'pulseHoldingsStore',  var: 'holdRows' },
-    _liveCashTotal:      { store: 'fundsStore',          var: 'fundRows' },
+    _fundsAgg:           { store: 'fundsStore',          var: 'fundRows' },
     _longOptionsCashPaid:{ store: 'positionsStore',      var: 'posRows' },
-    _marginAvail:        { store: 'fundsStore',          var: 'fundRows' },
-    _marginTotal:        { store: 'fundsStore',          var: 'fundRows' },
   };
 
   for (const name of NAMES) {
@@ -172,13 +168,14 @@ describe('portfolioAggregates — _portfolio partial fallback (§2)', () => {
     // last known-good full snapshot.
     expect(src).toMatch(/const posFresh\s*=\s*_posAgg\s*&&\s*!posDegraded;/);
     expect(src).toMatch(/const holdFresh\s*=\s*_holdAgg\s*&&\s*!holdDegraded;/);
-    expect(src).toMatch(/const fundsFresh\s*=\s*_fundsAgg\s*&&\s*!fundsDegraded;/);
+    // issue 187: funds are exempt - a degraded funds poll is shown (flagged stale), never frozen/zeroed.
+    expect(src).not.toMatch(/fundsDegraded/);
     // 2026-09 Commit 2 completion (+ Commit 6 for holdings): the
     // early-return body now also forces `positions.fresh`/`holdings.fresh`
     // to false before returning `_last` — this is the simultaneous-outage
     // path (all three degraded at once), so a stale `fresh: true` baked
     // in during the last live cycle must not leak through untouched.
-    expect(src).toMatch(/if \(!posFresh && !holdFresh && !fundsFresh\) \{/);
+    expect(src).toMatch(/if \(!posFresh && !holdFresh && !_fundsAgg\) \{/);
     expect(src).toMatch(/if \(_last\?\.positions\?\.fresh \|\| _last\?\.holdings\?\.fresh\) \{/);
     expect(src).toMatch(/positions: _last\.positions \? \{ \.\.\._last\.positions, fresh: false \} : _last\.positions,/);
     expect(src).toMatch(/holdings:\s*_last\.holdings\s*\? \{ \.\.\._last\.holdings,\s*fresh: false \} : _last\.holdings,/);
@@ -187,7 +184,6 @@ describe('portfolioAggregates — _portfolio partial fallback (§2)', () => {
   it('each slice\'s degraded flag is sourced from its own store\'s reactive .meta.degraded', () => {
     expect(src).toMatch(/const posDegraded\s*=\s*positionsStore\.meta\?\.degraded === true;/);
     expect(src).toMatch(/const holdDegraded\s*=\s*pulseHoldingsStore\.meta\?\.degraded === true;/);
-    expect(src).toMatch(/const fundsDegraded\s*=\s*fundsStore\.meta\?\.degraded === true;/);
   });
 
   it('positions/holdings/funds each independently fall back to their own last-known or empty slice when not fresh', () => {
@@ -204,7 +200,7 @@ describe('portfolioAggregates — _portfolio partial fallback (§2)', () => {
     expect(src).toMatch(/holdings: \{/);
     expect(src).toMatch(/\.\.\.\(holdFresh \? _holdAgg : \(_last\?\.holdings \?\? _EMPTY_HOLDINGS\)\),/);
     expect(src).toMatch(/fresh: holdFresh,/);
-    expect(src).toMatch(/funds:\s*fundsFresh \? _fundsAgg\s*: \(_last\?\.funds\s*\?\? _EMPTY_FUNDS\)/);
+    expect(src).toMatch(/funds:\s*_fundsAgg \?\? _last\?\.funds \?\? _EMPTY_FUNDS/);
   });
 });
 

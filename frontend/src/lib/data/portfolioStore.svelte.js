@@ -28,7 +28,7 @@ import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
 import { targetsForProxy, getProxyRow } from '$lib/data/hedgeProxies.js';
 import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
 import { isFOSymbol, isOptionSymbol } from '$lib/data/derivativesMath.js';
-import { sumMarginAvail, sumMarginTotal, sumLiveCashTotal, liveCashOf, fundsRowUtilPct, fundsRowTotalMargin } from '$lib/data/fundsAggregate.js';
+import { buildFunds } from '$lib/data/fundsAggregate.js';
 
 // ── 4 Hz throttle (250ms debounce on symbolTickCount) ───────────────────────
 // Same pattern as positionsDerivedStore / holdingsDayPnlStore.
@@ -536,45 +536,12 @@ const _byRootHoldings = $derived.by(() => {
 });
 
 // ── Funds aggregate ────────────────────────────────────────────────────────
+// buildFunds (fundsAggregate.js) is the one funds element; null until a funds
+// poll has landed. A degraded poll is still shown (stale rows are summed and
+// flagged `account_stale`), never frozen or zeroed.
 const _fundsAgg = $derived.by(() => {
   const fundRows = fundsStore.value;
-  if (!fundRows) return null;
-  const fundsResult = {
-    total: { live_cash: 0, avail_margin: 0, used_margin: 0, totalMargin: 0, utilPct: 0, collateral: 0 },
-    byAccount: /** @type {Record<string,any>} */ ({}),
-  };
-  for (const f of fundRows) {
-    const acct = String(f?.account || '').toUpperCase();
-    if (!acct || acct === 'TOTAL') continue;
-    // 2026-12 Wave 2 Fix 8/9: both delegate to the shared fundsAggregate.js
-    // helpers — `liveCashOf` (was `live_cash ?? cash ?? 0`, a DIFFERENT
-    // fallback rule than the one NavBreakdown.svelte already hand-copied
-    // independently; see that helper's own doc) and `fundsRowUtilPct`
-    // (was already ×100 here — unchanged in value, just de-duplicated).
-    const live_cash    = liveCashOf(f);
-    const avail_margin = Number(f?.avail_margin ?? 0);
-    const used_margin  = Number(f?.used_margin  ?? 0);
-    const collateral   = Number(f?.collateral   ?? 0);
-    const totalMargin  = fundsRowTotalMargin(f);
-    const utilPct      = fundsRowUtilPct(f);
-    fundsResult.byAccount[acct] = { live_cash, avail_margin, used_margin, collateral, totalMargin, utilPct };
-    fundsResult.total.live_cash    += live_cash;
-    fundsResult.total.avail_margin += avail_margin;
-    fundsResult.total.used_margin  += used_margin;
-    fundsResult.total.collateral   += collateral;
-  }
-  // #76: margin and collateral come from the backend TOTAL row; live_cash has no backend
-  // equivalent of liveCashOf's per-account fallback, so it stays summed.
-  const total = getFundsTotalRow();
-  for (const k of /** @type {const} */ (['avail_margin', 'used_margin', 'collateral'])) {
-    if (total?.[k] != null) fundsResult.total[k] = Number(total[k]);
-  }
-  fundsResult.total.totalMargin = fundsResult.total.used_margin + fundsResult.total.avail_margin;
-  fundsResult.total.utilPct = fundsRowUtilPct({
-    avail_margin: fundsResult.total.avail_margin,
-    used_margin:  fundsResult.total.used_margin,
-  });
-  return fundsResult;
+  return buildFunds(fundRows, getFundsTotalRow());
 });
 
 // ── Default shapes returned when deps are null (SWR fallback) ────────────────
@@ -603,7 +570,8 @@ const _EMPTY_POSITIONS = {
 // total: null (real-money fix, 2026-10) — same cold-start-only null
 // convention as _EMPTY_POSITIONS.total.day_pnl above.
 const _EMPTY_HOLDINGS = { total: null, byKey: {}, byAccount: {}, chg_pct: null, chgPctByKey: {}, rows: [], fresh: false };
-const _EMPTY_FUNDS    = { total: { live_cash: 0, avail_margin: 0, used_margin: 0, totalMargin: 0, utilPct: 0, collateral: 0 }, byAccount: {} };
+// total: null = no funds poll yet (unknown, not 0).
+const _EMPTY_FUNDS    = { total: null, byAccount: {} };
 
 // ── Final collector ────────────────────────────────────────────────────────
 // Partial fallback: as soon as ANY of positions/holdings/funds has landed,
@@ -615,7 +583,7 @@ const _EMPTY_FUNDS    = { total: { live_cash: 0, avail_margin: 0, used_margin: 0
 //
 // Real-money guard (2026-09): a slice is ALSO treated as "not landed" when
 // its source store is tagged degraded (positionsStore.meta.degraded /
-// pulseHoldingsStore.meta.degraded / fundsStore.meta.degraded — see
+// pulseHoldingsStore.meta.degraded — funds are exempt, see _fundsAgg; see
 // marketDataStores.svelte.js's _bookStaleMeta + dataStore.svelte.js's
 // extractStaleMeta). Without this, a partially-degraded response (some
 // accounts substituted, others empty) would still produce a non-null
@@ -627,11 +595,9 @@ const _EMPTY_FUNDS    = { total: { live_cash: 0, avail_margin: 0, used_margin: 0
 const _portfolio = $derived.by(() => {
   const posDegraded   = positionsStore.meta?.degraded === true;
   const holdDegraded  = pulseHoldingsStore.meta?.degraded === true;
-  const fundsDegraded = fundsStore.meta?.degraded === true;
   const posFresh   = _posAgg   && !posDegraded;
   const holdFresh  = _holdAgg  && !holdDegraded;
-  const fundsFresh = _fundsAgg && !fundsDegraded;
-  if (!posFresh && !holdFresh && !fundsFresh) {
+  if (!posFresh && !holdFresh && !_fundsAgg) {
     // 2026-09 Commit 2 completion (advisor-reviewed fix): this is the
     // simultaneous-outage path (all three degraded at once — the common
     // case when the conn-service itself goes down, not a rare edge case)
@@ -691,7 +657,7 @@ const _portfolio = $derived.by(() => {
       ...(holdFresh ? _holdAgg : (_last?.holdings ?? _EMPTY_HOLDINGS)),
       fresh: holdFresh,
     },
-    funds:    fundsFresh ? _fundsAgg  : (_last?.funds    ?? _EMPTY_FUNDS),
+    funds:    _fundsAgg ?? _last?.funds ?? _EMPTY_FUNDS,
   };
   return _last;
 });
@@ -767,7 +733,7 @@ export const portfolioStore = {
   get holdings() { return _portfolio?.holdings ?? _EMPTY_HOLDINGS; },
 
   // ── Funds ─────────────────────────────────────────────────────────────────
-  /** { total: {live_cash,avail_margin,used_margin,...}, byAccount: Record<string,{...}> } */
+  /** buildFunds() shape: { total: FundsEntry|null, byAccount: Record<string,FundsEntry> } */
   get funds() { return _portfolio?.funds ?? _EMPTY_FUNDS; },
 };
 
@@ -986,11 +952,7 @@ const _liveHoldingsValue = $derived.by(() => {
 // — see fundsAggregate.js's sumLiveCashTotal + its file-header incident
 // writeup. Returns null (genuinely unknown) only when no poll has ever
 // landed; PositionStrip renders that as `—`, never `₹0`.
-const _liveCashTotal = $derived.by(() => {
-  // Tracked read — see _livePositionsPnl's comment above.
-  const fundRows = fundsStore.value;
-  return sumLiveCashTotal(fundRows);
-});
+const _liveCashTotal = $derived(_fundsAgg?.total.live_cash ?? null);
 
 // Cash debited on currently-held long options.
 // For each long CE/PE row: avg × lot_size × (qty / lot_size) = avg × qty.
@@ -1156,19 +1118,10 @@ const _todaysClosedRealized = $derived.by(() => {
 // Real-money fix (2026-09): see _liveCashTotal's comment above — sums
 // whatever fundRows actually holds (fundsAggregate.js's sumMarginAvail)
 // instead of freezing the whole total on any single degraded account.
-const _marginAvail = $derived.by(() => {
-  // Tracked read — see _livePositionsPnl's comment above.
-  const fundRows = fundsStore.value;
-  return sumMarginAvail(fundRows, getFundsTotalRow());
-});
+const _marginAvail = $derived(_fundsAgg?.total.avail_margin ?? null);
 
 // Margin total (used + available = full capacity) across all accounts.
-// Real-money fix (2026-09): same shape as _marginAvail above.
-const _marginTotal = $derived.by(() => {
-  // Tracked read — see _livePositionsPnl's comment above.
-  const fundRows = fundsStore.value;
-  return sumMarginTotal(fundRows, getFundsTotalRow());
-});
+const _marginTotal = $derived(_fundsAgg?.total.totalMargin ?? null);
 
 // Per-account previous-session market value for positions — the SAME
 // `positionPrevMv()` (nav.js) formula `_posTier2`'s own `prev_mv` field

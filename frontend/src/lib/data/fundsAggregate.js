@@ -235,3 +235,67 @@ export function fundsRowTotalMargin(f) {
   if (_isNum(f?.total_margin)) return f.total_margin;
   return Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
 }
+
+/**
+ * @typedef {{cash: number, live_cash: number, avail_margin: number, used_margin: number,
+ *            collateral: number, totalMargin: number, utilPct: number, account_stale: boolean}} FundsEntry
+ */
+
+/**
+ * THE funds element (issue 187): one entry per account plus the total, published as
+ * `portfolioStore.funds`. `cash` is `liveCashOf` (`live_cash` is the same figure,
+ * kept for existing readers). Total margins come from the backend TOTAL row when
+ * present, else the sum of the rows; a stale account is still summed and flags
+ * the total stale.
+ *
+ * @param {any[] | null | undefined} fundRows
+ * @param {any | null} [backendTotal]
+ * @returns {{total: FundsEntry, byAccount: Record<string, FundsEntry>} | null}
+ *   null when no funds poll has ever landed (unknown, not 0)
+ */
+export function buildFunds(fundRows, backendTotal = null) {
+  if (!fundRows?.length) return null;
+  const byAccount = /** @type {Record<string, FundsEntry>} */ ({});
+  let used = 0, collateral = 0, stale = false;
+  for (const f of fundRows) {
+    const acct = String(f?.account || '').toUpperCase();
+    if (!acct || acct === 'TOTAL') continue;
+    const cash = liveCashOf(f);
+    const e = {
+      cash, live_cash: cash,
+      avail_margin: Number(f?.avail_margin ?? 0),
+      used_margin:  Number(f?.used_margin  ?? 0),
+      collateral:   Number(f?.collateral   ?? 0),
+      totalMargin:  fundsRowTotalMargin(f),
+      utilPct:      fundsRowUtilPct(f),
+      account_stale: f?.account_stale === true,
+    };
+    byAccount[acct] = e;
+    used += e.used_margin;
+    collateral += e.collateral;
+    stale = stale || e.account_stale;
+  }
+  const bt = backendTotal;
+  const cash = sumLiveCashTotal(fundRows) ?? 0;
+  const avail_margin = sumMarginAvail(fundRows, bt) ?? 0;
+  const used_margin = bt?.used_margin != null ? Number(bt.used_margin) : used;
+  const total = {
+    cash, live_cash: cash, avail_margin, used_margin,
+    collateral: bt?.collateral != null ? Number(bt.collateral) : collateral,
+    totalMargin: sumMarginTotal(fundRows, bt) ?? 0,
+    utilPct: fundsRowUtilPct({ avail_margin, used_margin, util_pct: bt?.util_pct }),
+    account_stale: stale,
+  };
+  return { total, byAccount };
+}
+
+/**
+ * The entry for one account, or for 'TOTAL'; null when not loaded / not found.
+ * @param {{total: any, byAccount: Record<string, any>} | null | undefined} funds
+ * @param {string | null | undefined} account
+ */
+export function fundsFor(funds, account) {
+  const acct = String(account || '').toUpperCase();
+  if (!funds || !acct) return null;
+  return (acct === 'TOTAL' ? funds.total : funds.byAccount?.[acct]) ?? null;
+}

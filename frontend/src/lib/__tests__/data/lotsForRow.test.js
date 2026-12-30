@@ -364,3 +364,16 @@ describe('legLotsValue — closed leg uses the closed lots', () => {
     expect(legLotsValue({ kind: 'opt', symbol: 'NIFTY26DEC25000CE', qty: 150 }, null)).toBe(2);
   });
 });
+
+describe('lotsForRow — unknown lot size (issue 187)', () => {
+  it('an open F&O row with no known lot size is null (unknown), not 0 lots', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 0 });
+    expect(lotsForRow({ tradingsymbol: 'NIFTY26JAN24000CE', quantity: 150 })).toBeNull();
+    expect(fmtLots(null)).toBe('');
+  });
+
+  it('uses the row lot_size when the cache has none', () => {
+    _getInstrument.mockReturnValue({ t: 'CE', ls: 0 });
+    expect(lotsForRow({ tradingsymbol: 'NIFTY26JAN24000CE', quantity: 150, lot_size: 75 })).toBe(2);
+  });
+});

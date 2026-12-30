@@ -17,7 +17,7 @@
   import ChaseCard from '$lib/order/ChaseCard.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import ActivityLogModal from '$lib/ActivityLogModal.svelte';
-  import { loadInstruments, getInstrument } from '$lib/data/instruments';
+  import { loadInstruments, getInstrument, lotSizeFor } from '$lib/data/instruments';
   import {
     loadAccounts,
     resolveSymbol, resolveAccount,
@@ -238,7 +238,7 @@
       action:    'modify',
       orderId:   String(o.order_id || ''),
       qty:       Number(o.quantity) || 0,
-      lotSize:   getInstrument(String(o.tradingsymbol || '').toUpperCase())?.ls ?? 1,
+      lotSize:   lotSizeFor(o.tradingsymbol, o),
       orderType: o.order_type || 'LIMIT',
       price:     o.price > 0 ? o.price : undefined,
       trigger:   o.trigger_price > 0 ? o.trigger_price : undefined,
@@ -255,7 +255,7 @@
   function _openDraftTicket(/** @type {any} */ draft) {
     const sym  = String(draft.symbol || '').toUpperCase();
     const inst = getInstrument(sym);
-    const lot  = Number(inst?.ls || 1);
+    const lot  = lotSizeFor(sym, draft); // 0 = unknown (issue 187)
     const absQty = Math.abs(Number(draft.qty || 0));
     const side = (draft.transaction_type === 'SELL' || Number(draft.qty || 0) < 0)
       ? 'SELL' : 'BUY';
