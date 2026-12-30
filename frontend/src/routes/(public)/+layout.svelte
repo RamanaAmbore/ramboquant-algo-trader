@@ -3,7 +3,7 @@
   import { onMount } from 'svelte';
   import { goto, onNavigate, afterNavigate, preloadCode } from '$app/navigation';
   import { page } from '$app/state';
-  import { authStore } from '$lib/stores';
+  import { authStore } from '$lib/stores'; import { sealCache } from '$lib/data/persistentCache.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ImpersonationBanner from '$lib/ImpersonationBanner.svelte';
   import NavigationIndicator from '$lib/NavigationIndicator.svelte';
@@ -34,7 +34,7 @@
   }
 
   function signOut() {
-    authStore.logout();
+    authStore.logout(); sealCache(); // no pending cache write may outlive the sweep
     window.location.assign('/about'); // full load: drops the book rows held in memory
   }
 

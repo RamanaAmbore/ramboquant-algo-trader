@@ -161,3 +161,31 @@ describe('cachedRead — { allowStale: true } (cold-start hydration)', () => {
     expect(r?.value).toEqual({ rows: [2] });
   });
 });
+
+describe('sealCache: sign-out leaves nothing for the reload to hydrate', () => {
+  it('drops pending and later writes and sweeps the stored entries', async () => {
+    vi.useFakeTimers();
+    vi.resetModules(); // sealing is one-way for a document
+    // The shared mock has no key()/length, which the sweep walks.
+    const data = /** @type {Record<string, string>} */ ({});
+    vi.stubGlobal('localStorage', {
+      getItem: (/** @type {string} */ k) => data[k] ?? null,
+      setItem: (/** @type {string} */ k, /** @type {string} */ v) => { data[k] = v; },
+      removeItem: (/** @type {string} */ k) => { delete data[k]; },
+      key: (/** @type {number} */ i) => Object.keys(data)[i] ?? null,
+      get length() { return Object.keys(data).length; },
+    });
+    const c = await import('$lib/data/persistentCache.js');
+    c.cachedWrite('t.seal.old', [1]);
+    vi.advanceTimersByTime(250);
+    c.cachedWrite('t.seal.pending', [2]); // debounce still running at sign-out
+    c.sealCache();
+    c.cachedWrite('t.seal.late', [3]); // a response landing before unload
+    vi.advanceTimersByTime(1000);
+    for (const k of ['t.seal.old', 't.seal.pending', 't.seal.late']) {
+      expect(localStorage.getItem(`rbq.cache.${k}`)).toBeNull();
+      expect(c.cachedRead(k)).toBeNull();
+    }
+    vi.unstubAllGlobals();
+  });
+});

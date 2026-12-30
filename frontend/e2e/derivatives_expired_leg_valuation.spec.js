@@ -56,7 +56,11 @@ test.describe('derivatives +page.svelte — hasFNO wiring (Defect 1 blocker #1)'
 test.describe('derivatives +page.svelte — legs mapping uses buildPageLegs (Defect 1)', () => {
   test('legs is assigned via buildPageLegs, not an inline stripped mapping', () => {
     const src = readSrc(PAGE_PATH);
-    expect(src).toContain('legs = buildPageLegs(candidatePositions, _isLegEnabled)');
+    // #187: republished only when the legs differ (equity price ticks ignored).
+    expect(src).toContain('const next = buildPageLegs(candidatePositions, _isLegEnabled)');
+    expect(src).toContain('if (!sameLegs(legs, next)) legs = next;');
+    // An expired F&O leg's frozen figures still republish.
+    expect(readSrc(PAGELOAD_PATH)).toContain("(l.kind === 'eq' ? [l.symbol, l.qty, l.avg_cost, l.source] : l)");
     // The old bug: an inline `.map()` that dropped pnl/realised/unrealised.
     // Must not reappear as a competing/duplicate mapping.
     expect(src).not.toMatch(/legs\s*=\s*candidatePositions\s*\n?\s*\.filter/);

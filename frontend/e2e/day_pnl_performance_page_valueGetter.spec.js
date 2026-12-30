@@ -3,16 +3,16 @@
  *
  * Regression guard for PerformancePage Day P&L column (2026-09-24):
  * The `day_change_val` column now uses a valueGetter that applies
- * baseDayPnlForPosition() per row (except TOTAL, which passes through
+ * the selector Day P&L (bookRows.js, #187) per row (TOTAL passes through
  * its own precomputed value). Individual rows must sum to the pinned
  * TOTAL row shown in the same grid.
  *
  * Quality dimensions:
- *   SSOT   — valueGetter calls baseDayPnlForPosition(p.data) per row;
+ *   SSOT   — rows carry bookRows' baseDayPnlForPosition result;
  *            TOTAL row detected via _isTotal || tradingsymbol === 'TOTAL'
  *   Perf   — ag-Grid valueGetter lightweight (no API calls)
  *   Stale  — TOTAL row aggregation matches sum of per-row baseline diffs
- *   Reuse  — same baseDayPnlForPosition formula as derivatives/dashboard
+ *   Reuse  — same selector as derivatives/dashboard
  *   UX     — position rows sum to TOTAL directly above/below them
  */
 
@@ -29,13 +29,20 @@ const PERF_SRC = path.resolve(
 
 // ── Static source checks ──────────────────────────────────────────────────────
 
-test('SSOT: PerformancePage imports baseDayPnlForPosition from $lib/data/nav', () => {
+test('SSOT: PerformancePage rows carry the selector Day P&L (baseDayPnlForPosition via bookRows)', () => {
   const src = fs.readFileSync(PERF_SRC, 'utf8');
+  const book = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/data/bookRows.js'), 'utf8');
 
+  // #187: the page no longer applies the formula itself; it maps the store's
+  // selected rows, and bookRows.js is the one place the formula is applied.
   expect(
-    /import\s*\{[^}]*\bbaseDayPnlForPosition\b[^}]*\}\s*from\s*'\$lib\/data\/nav'/.test(src),
-    'PerformancePage.svelte must import baseDayPnlForPosition from $lib/data/nav'
+    /import\s*\{[^}]*\bgridPositionRow\b[^}]*\}\s*from\s*'\$lib\/data\/bookRows\.js'/.test(src),
+    'PerformancePage.svelte must import gridPositionRow from bookRows'
   ).toBe(true);
+  expect(src).toContain('portfolioStore.positions.rows.map(gridPositionRow)');
+  expect(book, 'selectPosition applies the SSOT formula to the raw row').toContain('const day = baseDayPnlForPosition(r);');
+  expect(book).toContain('_day_pnl: day,');
+  expect(book, 'the grid row shows the selected figure').toContain('day_change_val: r._day_pnl,');
 });
 
 test('SSOT: PerformancePage day_change_val column has valueGetter calling baseDayPnlForPosition', () => {
@@ -54,10 +61,10 @@ test('SSOT: PerformancePage day_change_val column has valueGetter calling baseDa
     'day_change_val column must have a valueGetter'
   ).toBe(true);
 
-  // valueGetter must call baseDayPnlForPosition for non-TOTAL rows
+  // Regular rows show the selected figure; no second computation here.
   expect(
-    /baseDayPnlForPosition\((p\.data|d)\)/.test(colBody),
-    'valueGetter must call baseDayPnlForPosition for regular rows'
+    colBody.includes('return isBaselineGap(d) ? null : d?.day_change_val;'),
+    'valueGetter must show the selector Day P&L for regular rows'
   ).toBe(true);
 
   // A baseline-gap row renders "—" (null), never the lifetime-P&L substitute

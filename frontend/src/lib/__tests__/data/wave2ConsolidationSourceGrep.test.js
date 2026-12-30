@@ -114,7 +114,8 @@ describe('MarketPulse.svelte — Wave 2 Fix 3/4/6 shared-helper reads', () => {
     expect(start).toBeGreaterThan(-1);
     const end = marketPulseSrc.indexOf('\n    return { hDayPnl', start);
     const block = marketPulseSrc.slice(start, end);
-    expect(block).toMatch(/Number\(r\._cur_val_fallback \|\| 0\)/);
+    // #187: the fallback lives in bookRows.holdingRowValue (behaviour in bookRows.test.js).
+    expect(block).toMatch(/hCurVal \+= holdingRowValue\(r, Number\(r\.ltp\) \|\| 0\)/);
   });
 
   it('summary grids are summaryRows over the store rows (same rows as the grids)', () => {

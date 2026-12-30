@@ -1,10 +1,10 @@
 // #187 P2 — one per-row selector for the book. Every surface's row builder must
 // equal it. Fixture: two accounts on one contract, a short option, a position
 // opened today, a stale-baseline row, and one stock held in two accounts.
-import { describe, it, expect } from 'vitest';
+import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   lifetimePnl, selectPosition, selectHolding, selectPositions, selectHoldings,
-  sumRows, totalsBy, gridPositionRow, gridHoldingRow, summaryRows, moverRows, liveRowPnl,
+  sumRows, totalsBy, holdingRowValue, gridPositionRow, gridHoldingRow, summaryRows, moverRows, liveRowPnl,
 } from '$lib/data/bookRows.js';
 import { isOpenedToday, baseDayPnlForPosition, positionPrevMv, holdingDayPnl } from '$lib/data/nav.js';
 import { positionsTotalsRow, holdingsTotalsRow } from '$lib/data/positionsTotals.js';
@@ -12,6 +12,15 @@ import { mergePositionRows, mergeHoldingRows } from '$lib/data/pulseUnified.js';
 import { rollupByUnderlying } from '$lib/data/derivativesMath.js';
 import { buildPagePositionRows, buildPageHoldingRows, sameLegs } from '$lib/derivatives/pageLoad.js';
 import { splitPairedLots } from '$lib/data/lotPairSplit.js';
+
+// The session gate is the only clock dependency: open unless a case closes it.
+const closed = vi.hoisted(() => new Set());
+vi.mock('$lib/marketHours.js', async (orig) => ({
+  .../** @type {any} */ (await orig()),
+  // Like the real gate, an empty exchange is closed.
+  segmentOpenForExchange: (/** @type {string} */ exch) => !!exch && !closed.has(exch),
+}));
+beforeEach(() => closed.clear());
 
 const pos = (o) => ({
   account: 'AA1', tradingsymbol: 'NIFTY26DEC24000CE', exchange: 'NFO', product: 'NRML',
@@ -248,3 +257,75 @@ describe('sameLegs: a tick on a held stock does not re-publish the strategy legs
     expect(sameLegs([eq], [eq, opt])).toBe(false);
   });
 });
+
+describe('closed exchange: a leftover tick never moves the settled row', () => {
+  const settled = hold({ prev_close: 110, last_price: 110, average_price: 100, day_change_val: 500, pnl: 100 });
+
+  it('holding keeps the settled day figure, lifetime and value', () => {
+    closed.add('NSE');
+    const s = selectHolding(settled, 109.5);
+    expect(s._day_pnl).toBe(500);
+    expect(s._live_ltp).toBe(110);
+    expect(s._live_pnl).toBe(100);
+    expect(s._cur_val).toBe(1100);
+  });
+
+  it('holding after the close: (settlement - prev_close) x qty, not the tick', () => {
+    closed.add('NSE');
+    expect(selectHolding(hold({}), 1510)._day_pnl).toBe(100);
+  });
+
+  it('position lifetime and the derivatives row stay on the polled figure', () => {
+    closed.add('NFO');
+    expect(selectPosition(pos({}), 121)._live_pnl).toBe(1000);
+    expect(selectPosition(pos({}), 121)._live_ltp).toBe(120);
+    expect(liveRowPnl({ source: 'live', exchange: 'NFO', qty: 50, ltp: 120, pnl: 1000 }, 121)).toBe(1000);
+  });
+
+  it('the gate is per row: MCX ticks while NSE is closed', () => {
+    closed.add('NSE');
+    expect(selectPosition(pos({ exchange: 'MCX' }), 121)._live_pnl).toBe(1050);
+    expect(selectHolding(hold({}), 1510)._live_ltp).toBe(1500);
+  });
+
+  it('a holding with no exchange is gated as NSE', () => {
+    closed.add('NSE');
+    expect(selectHolding(hold({ exchange: undefined }), 1510)._live_ltp).toBe(1500);
+  });
+
+  it('Pulse merge rows go through the same gate', () => {
+    closed.add('NSE');
+    const byKey = {};
+    mergeHoldingRows(byKey, [settled], true, {}, { snapOf: () => ({ ltp: 109.5, ltp_ts: 1 }), getInst: () => null, isMarketOpen: () => false });
+    expect(Object.values(byKey)[0].day_pnl).toBe(500);
+  });
+});
+
+describe('sameLegs: an expired F&O leg still republishes', () => {
+  it('pnl or realised changes are seen', () => {
+    const leg = { symbol: 'NIFTY25DEC24000CE', kind: 'ce', qty: 0, pnl: 100, realised: 100, _expired: true };
+    expect(sameLegs([leg], [{ ...leg }])).toBe(true);
+    expect(sameLegs([leg], [{ ...leg, pnl: 101 }])).toBe(false);
+    expect(sameLegs([leg], [{ ...leg, realised: 90 }])).toBe(false);
+  });
+});
+
+describe('rows keep their exchange through the builders, so they still tick', () => {
+  it('a derivatives leg built from a book row goes 1000 to 1050', () => {
+    const [leg] = buildPagePositionRows([pos({})]);
+    expect(leg.exchange).toBe('NFO');
+    expect(liveRowPnl(leg, 121)).toBe(1050);
+    for (const piece of splitPairedLots([{ ...leg }])) expect(piece.exchange).toBe('NFO');
+  });
+});
+
+describe('Pulse holdings value uses the same gate', () => {
+  const row = { exchange: 'NSE', qty_hold: 10, _cur_val_fallback: 1100 };
+  it('open: LTP x shares; closed or no LTP: the settled value', () => {
+    expect(holdingRowValue(row, 109.5)).toBe(1095);
+    expect(holdingRowValue(row, 0)).toBe(1100);
+    closed.add('NSE');
+    expect(holdingRowValue(row, 109.5)).toBe(1100);
+  });
+});
+

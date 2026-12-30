@@ -101,7 +101,7 @@
   import InfoHint from '$lib/InfoHint.svelte';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
-  import { summaryRows, sumRows } from '$lib/data/bookRows.js';
+  import { summaryRows, sumRows, holdingRowValue } from '$lib/data/bookRows.js';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
@@ -3616,18 +3616,8 @@
       if (r.src?.h) {
         hDayPnl += Number(r.day_pnl) || 0;
         hPnl    += Number(r.pnl)     || 0;
-        // Cur Val: qty_hold × ltp, falling back to the merged row's own
-        // broker cur_val accumulator (pulseUnified.js's `_cur_val_fallback`,
-        // Σ r.cur_val across every leg merged into this row) when `r.ltp`
-        // hasn't resolved yet. 2026-12 Wave 2 Fix 4: was a bare
-        // `qty_hold × (ltp || 0)` with no fallback at all, silently
-        // contributing 0 for a row with no live LTP yet.
-        const heldQty = Number(r.qty_hold) || 0;
-        const ltp     = Number(r.ltp) || 0;
-        const cv = (ltp > 0 && heldQty !== 0)
-          ? heldQty * ltp
-          : Number(r._cur_val_fallback || 0);
-        hCurVal += cv;
+        // Cur Val: shown LTP x shares while open, else the selector's settled value.
+        hCurVal += holdingRowValue(r, Number(r.ltp) || 0);
         hCount++;
       }
       if (r.src?.p) {
