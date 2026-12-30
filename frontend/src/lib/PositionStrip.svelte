@@ -975,7 +975,7 @@
           {/snippet}
         </CardHeader>
         <div class="ps-bd-body">
-          <NavBreakdown bind:hint={_bdHint} activeSlot={_breakdown.slot} expiryByAcct={positionsDerivedStore.expiryByAcct} />
+          <NavBreakdown activeSlot={_breakdown.slot} bind:hint={_bdHint} expiryByAcct={positionsDerivedStore.expiryByAcct} />
         </div>
       </div>
     </div>

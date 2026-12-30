@@ -77,16 +77,16 @@ test.describe('Static source checks — InfoHint trigger sites use cursor:pointe
 
   // Sites with NO InfoHint import at all — these only ever had a native
   // `title=` affordance, so `cursor: help` remains correct.
-  test('PnlAnalysis.svelte / LogPanel.svelte .log-pf / brokers .test-result / automation .lifespan-chip keep cursor:help (native title, no InfoHint)', () => {
+  test('PnlAnalysis.svelte / LogPanel.svelte .log-pf / brokers .test-result / automation .lifespan-chip keep cursor:help (native title, no InfoHint on them)', () => {
     const pnl = readFile('src/lib/PnlAnalysis.svelte');
-    expect(pnl).not.toMatch(/InfoHint/);
+    expect(pnl).not.toMatch(/class="kv"[^>]*>\s*<InfoHint/);
     expect(pnl).toMatch(/\.kv\s*\{[^}]*cursor:\s*help;/);
 
     const logPanel = readFile('src/lib/LogPanel.svelte');
     expect(logPanel).toMatch(/:global\(\.log-pf\)\s*\{[^}]*cursor:\s*help;/);
 
     const brokers = readFile('src/routes/(algo)/admin/brokers/+page.svelte');
-    expect(brokers).not.toMatch(/InfoHint/);
+    expect(brokers).not.toMatch(/test-result[^>]*>\s*<InfoHint/);
     expect(brokers).toMatch(/\.test-result\s*\{[^}]*cursor:\s*help;/);
 
     // automation/+page.svelte DOES import InfoHint elsewhere (agent-field

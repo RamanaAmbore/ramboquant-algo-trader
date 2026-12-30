@@ -131,7 +131,7 @@ test.describe('Static source checks — PnlAnalysis.svelte (.pnl-tbl)', () => {
   });
 
   test('Symbol tab: Total P&L / Day P&L / Rows headers carry .num', () => {
-    expect(content).toMatch(/<tr><th>Symbol<\/th><th>Segment<\/th><th class="num">Total P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
+    expect(content).toMatch(/<tr><th>Symbol <InfoHint [^>]*\/><\/th><th>Segment<\/th><th class="num">Total P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
   });
 
   test('Daily tab: Total P&L / Day P&L headers carry .num', () => {
