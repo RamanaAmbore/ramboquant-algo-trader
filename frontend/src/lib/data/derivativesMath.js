@@ -611,6 +611,24 @@ export function curveBasisEqValue(eq, curveSpot, valueSpot, getProxyRow) {
 // ─────────────────────────────────────────────────────────────────────────────
 
 /**
+ * A draft leg's P&L for the payoff chart offset (#129). Draft rows carry no
+ * broker `pnl`, so it is (analytics ltp - entry) * qty. Entry is the draft's
+ * own avg_cost: the analytics leg is keyed by symbol and may carry a real
+ * position's cost. 0 when entry or price is missing, or when the price is only
+ * the backend's avg_cost stand-in; null for any other row (use its own `pnl`).
+ *
+ * @param {{source?: string, qty?: number, avg_cost?: number|string|null}} c
+ * @param {{ltp?: number|null, ltp_source?: string, avg_cost?: number|null}|undefined} lg
+ * @returns {number|null}
+ */
+export function draftLegPnl(c, lg) {
+  if (c?.source !== 'draft') return null;
+  const entry = Number(c.avg_cost || 0);
+  const ltp = lg?.ltp_source === 'avg_cost' ? 0 : Number(lg?.ltp || 0);
+  return entry > 0 && ltp > 0 ? (ltp - entry) * Number(c.qty || 0) : 0;
+}
+
+/**
  * Draft-inclusion gate for the derivatives page's per-underlying payoff
  * draft toggle. Pure — extracted from `_isLegEnabled`'s inline body so it
  * has a unit-testable surface (that function also folds in the operator's

@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -943,5 +943,39 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
 
   it('a closed equity leg (sold today) restores opening_qty, the equity-side sibling of the F&O lots restoration', () => {
     expect(legDisplayQty({ kind: 'eq', qty: 0, opening_qty: 100, symbol: 'RELIANCE' })).toBe(100);
+  });
+});
+
+// ─────────────────────────────────────────────────────────────────────────────
+// draftLegPnl — a draft leg's P&L for the payoff chart offset (#129)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('draftLegPnl', () => {
+  const draft = { source: 'draft', qty: 75, avg_cost: 25000, ltp: null };
+
+  it('is (analytics ltp - entry) * qty for a long draft', () => {
+    expect(draftLegPnl(draft, { ltp: 25200, ltp_source: 'live' })).toBe(15000);
+  });
+
+  it('is signed for a short draft', () => {
+    expect(draftLegPnl({ ...draft, qty: -75 }, { ltp: 25200, ltp_source: 'live' })).toBe(-15000);
+  });
+
+  it('takes entry from the draft row, never from the symbol-keyed analytics leg', () => {
+    expect(draftLegPnl(draft, { ltp: 25200, avg_cost: 100 })).toBe(15000);
+    expect(draftLegPnl({ ...draft, avg_cost: null }, { ltp: 25200, avg_cost: 100 })).toBe(0);
+  });
+
+  it('is 0 when entry or price is missing, or the price is the avg_cost stand-in', () => {
+    expect(draftLegPnl({ ...draft, avg_cost: '' }, { ltp: 25200 })).toBe(0);
+    expect(draftLegPnl(draft, undefined)).toBe(0);
+    expect(draftLegPnl(draft, { ltp: null })).toBe(0);
+    expect(draftLegPnl(draft, { ltp: 24000, ltp_source: 'avg_cost' })).toBe(0);
+  });
+
+  it('is null for every non-draft row', () => {
+    for (const source of ['live', 'sim', 'provisional', 'draft_store', undefined]) {
+      expect(draftLegPnl({ ...draft, source }, { ltp: 25200 })).toBeNull();
+    }
   });
 });

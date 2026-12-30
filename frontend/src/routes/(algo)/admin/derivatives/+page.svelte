@@ -103,7 +103,7 @@
   import {
     buildAcctMatcher, buildStrategyMatcher,
     rollupByUnderlying, perRootReduce, interpAt, legPnlTotal,
-    equityLinearLeg, isDraftLegIncluded,
+    equityLinearLeg, isDraftLegIncluded, draftLegPnl,
   } from '$lib/data/derivativesMath.js';
   import {
     isFOSymbol, buildExpiryMatcher, buildCandidatePositions,
@@ -2304,7 +2304,7 @@
       } else if (c._expired) {
         continue;
       } else {
-        s += Number(c.pnl || 0);
+        s += draftLegPnl(c, legAnalyticsBySymbol[c.symbol]) ?? Number(c.pnl || 0);
       }
     }
     return s;
