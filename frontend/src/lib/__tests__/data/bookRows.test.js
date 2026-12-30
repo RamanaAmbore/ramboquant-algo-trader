@@ -10,7 +10,7 @@ import { isOpenedToday, baseDayPnlForPosition, positionPrevMv, holdingDayPnl } f
 import { positionsTotalsRow, holdingsTotalsRow } from '$lib/data/positionsTotals.js';
 import { mergePositionRows, mergeHoldingRows } from '$lib/data/pulseUnified.js';
 import { rollupByUnderlying } from '$lib/data/derivativesMath.js';
-import { buildPagePositionRows, buildPageHoldingRows } from '$lib/derivatives/pageLoad.js';
+import { buildPagePositionRows, buildPageHoldingRows, sameLegs } from '$lib/derivatives/pageLoad.js';
 import { splitPairedLots } from '$lib/data/lotPairSplit.js';
 
 const pos = (o) => ({
@@ -235,5 +235,16 @@ describe('parity through the real page builders, split rows included', () => {
     const g = rollup(buildPagePositionRows([pos({ tradingsymbol: 'INFY26DECFUT' })]), rows, 400).find((x) => x.underlying === 'INFY');
     expect(g.qty_eq).toBe(14); // 10 + 4 held, not the 25 opening
     expect(g.day_with - g.day_without).toBeCloseTo(sumRows(selH).day_pnl, 9);
+  });
+});
+
+describe('sameLegs: a tick on a held stock does not re-publish the strategy legs', () => {
+  const eq = { kind: 'eq', symbol: 'INFY', qty: 10, avg_cost: 1500, source: 'live', ltp: 1500, pnl: 0 };
+  const opt = { kind: 'opt', symbol: 'X', qty: 50, avg_cost: 1, source: 'live', ltp: 2, pnl: 3 };
+  it('ignores equity price fields only', () => {
+    expect(sameLegs([eq, opt], [{ ...eq, ltp: 1510, pnl: 100 }, opt])).toBe(true);
+    expect(sameLegs([eq, opt], [{ ...eq, qty: 9 }, opt])).toBe(false);
+    expect(sameLegs([eq, opt], [eq, { ...opt, ltp: 4 }])).toBe(false);
+    expect(sameLegs([eq], [eq, opt])).toBe(false);
   });
 });

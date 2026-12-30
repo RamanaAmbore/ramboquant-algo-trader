@@ -41,6 +41,7 @@
   import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
   import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { sumRows } from '$lib/data/bookRows.js';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { acctStyleVars } from '$lib/account';
@@ -286,13 +287,12 @@
     // portfolioStore.positions.total.day_pnl is the SSOT for NavStrip P:1 day P&L (pulse-authoritative
     // when MarketPulse is mounted, SSE-throttled otherwise). Reading it here keeps
     // the TOTAL row in sync with NavStrip P:1 regardless of which path wrote it.
-    // NOTE: portfolioStore.positions.total.day_pnl is a global total — it does NOT scope to
-    // accountFilter. If this component is ever rendered with a non-empty accountFilter,
-    // the TOTAL dayPnl will reflect all accounts, not just the filtered subset.
-    // Per-account rows use portfolioStore.positions.byAccount (live-LTP-aware). This
-    // is acceptable for the current NavStrip use-case (no filter) but would need a
-    // filtered variant if a filtered NavBreakdown needs strict TOTAL consistency.
-    dayPnl:      portfolioStore.positions.total.day_pnl,
+    // Under an account filter (dashboard) the TOTAL sums the same accounts as
+    // the rows above it, so it matches the Lifetime column's scope.
+    dayPnl:      portfolioStore.positions.total.day_pnl == null || !accountFilter?.length
+      ? portfolioStore.positions.total.day_pnl
+      : sumRows(portfolioStore.positions.rows, (r) =>
+        _scopedAccounts.some((a) => a.toUpperCase() === String(r?.account || '').toUpperCase())).day_pnl,
     lifetimePnl: _pByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
     expiryPnl:   _pByAcct.reduce((s, r) => s + (r.expiryPnl ?? 0), 0),
     // True when ANY contributing account's Expiry P&L used the raw-pnl

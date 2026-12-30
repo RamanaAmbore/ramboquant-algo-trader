@@ -112,7 +112,7 @@
     buildPageHoldingRows, storeRowKey, liveStoreExpPnl,
     buildCleanLegs, computeLegsKey, didUnderlyingChange, hasEnabledFOLegs,
     synthCacheKey, synthEquityOnlyStrategy, isRootPositionsTrusted,
-    buildPageLegs, sumExpiredFrozenLegsPnl, resolveAnchorPollSpot,
+    sameLegs, buildPageLegs, sumExpiredFrozenLegsPnl, resolveAnchorPollSpot,
   } from '$lib/derivatives/pageLoad.js';
   import CandidateLegRow from './CandidateLegRow.svelte';
   import StrategySummaryCards from './StrategySummaryCards.svelte';
@@ -3206,7 +3206,8 @@
       // fall back to 0 for every leg fed through this array — the exact
       // bug that shipped undetected in commit 07e3198a; see
       // sumExpiredFrozenLegsPnl's own call-site in _clientPayoffStub).
-      legs = buildPageLegs(candidatePositions, _isLegEnabled);
+      const next = buildPageLegs(candidatePositions, _isLegEnabled);
+      if (!sameLegs(legs, next)) legs = next;
     });
   });
 

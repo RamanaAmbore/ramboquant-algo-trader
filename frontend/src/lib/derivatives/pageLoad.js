@@ -1115,3 +1115,16 @@ export function synthEquityOnlyStrategy(eqs, underlying, targetSpot, targetPrevC
     aggregate_greeks: { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 },
   };
 }
+
+/**
+ * True when two legs arrays differ at most in an equity leg's price fields.
+ * Holdings are tick-live; equity legs never reach the strategy request, so a
+ * tick must not re-publish `legs`.
+ * @param {any[]} a
+ * @param {any[]} b
+ */
+export function sameLegs(a, b) {
+  const sig = (/** @type {any[]} */ legs) => JSON.stringify(legs.map((l) =>
+    (l.kind === 'eq' ? [l.symbol, l.qty, l.avg_cost, l.source] : l)));
+  return sig(a) === sig(b);
+}
