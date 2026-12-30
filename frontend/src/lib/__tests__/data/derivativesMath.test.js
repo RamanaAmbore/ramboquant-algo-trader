@@ -485,16 +485,11 @@ describe('interpAt', () => {
 // available — a per-row cell reading a cross-account/cross-split aggregate
 // diverges from the Legs TOTAL row, which sums row-own `c.pnl` directly.
 //
-// The FIRST fix attempt over-corrected: it made the CELL always compute a
-// live-price formula, which ticks on every price update while the TOTAL
-// still sums the poll-time `c.pnl` field — the two would diverge on every
-// tick. The revised fix: non-residual rows read `c.pnl` directly (matching
-// the TOTAL by construction); ONLY `_residualQty`-carrying rows (Expiry-tab
-// MCX netting-pass synthetic rows) keep the original live-formula-first
-// behavior, since those never had a reliable standalone `pnl` to prefer.
+// Rows read `c.pnl` directly (matching the TOTAL by construction); the
+// live-price formula is only the fallback for a row with no `pnl`.
 // ============================================================================
 
-describe('legPnlDisplay — non-residual rows read c.pnl directly (agrees with legPnlTotal by construction)', () => {
+describe('legPnlDisplay — rows read c.pnl directly (agrees with legPnlTotal by construction)', () => {
   it('two accounts holding the SAME symbol: each row reads its OWN c.pnl (already the correct per-row/per-account value from splitClosedReopened), never a shared cross-account aggregate', () => {
     // Two rows for the same symbol, different accounts — each carries its
     // OWN distinct `pnl` (as produced by buildCandidatePositions/
@@ -517,18 +512,18 @@ describe('legPnlDisplay — non-residual rows read c.pnl directly (agrees with l
     const closedPnl = legPnlDisplay(closedRow, null, null, 0);
     const openPnl   = legPnlDisplay(openRow, 130, 100, 5);
     expect(closedPnl).toBe(500);
-    expect(openPnl).toBe(200); // reads c.pnl directly — the live formula is NOT used for non-residual rows
+    expect(openPnl).toBe(200); // reads c.pnl directly — the live formula is NOT used when pnl is present
     expect(closedPnl + openPnl).toBe(legPnlTotal([closedRow, openRow]));
   });
 
-  it('non-residual row: c.pnl wins even when ltp/cost/displayQty would produce a DIFFERENT live-formula number', () => {
+  it('c.pnl wins even when ltp/cost/displayQty would produce a DIFFERENT live-formula number', () => {
     // Deliberately mismatched inputs to prove the live formula is NOT taken
-    // for a non-residual row, even when it's fully computable.
+    // for the row, even when it's fully computable.
     const c = { pnl: 42, realised: 999 };
     expect(legPnlDisplay(c, 110, 100, 10)).toBe(42);
   });
 
-  it('falls back to the live-price formula only when c.pnl is null/absent (non-residual row with no pnl field at all)', () => {
+  it('falls back to the live-price formula only when c.pnl is null/absent (row with no pnl field at all)', () => {
     const c = { realised: 20 };
     expect(legPnlDisplay(c, 110, 100, 10)).toBe(120); // (110-100)*10 + 20
   });
@@ -538,33 +533,12 @@ describe('legPnlDisplay — non-residual rows read c.pnl directly (agrees with l
   });
 });
 
-describe('legPnlDisplay — residual rows (Expiry-tab MCX netting pass) keep the ORIGINAL live-formula-first behavior, unchanged', () => {
-  it('uses (ltp - cost) * displayQty + realised even when c.pnl is present, for a residual row', () => {
-    const c = { pnl: 999, realised: 20 }; // pnl deliberately wrong/stale — must be ignored for residual rows
-    expect(legPnlDisplay(c, 110, 100, 10, false, /* isResidual */ true)).toBe(120); // (10*10) + 20
-  });
-
-  it('falls back to c.pnl when ltp is a synthesised avg_cost fallback price (no real market price yet)', () => {
-    const c = { pnl: 42, realised: 20 };
-    expect(legPnlDisplay(c, 100, 100, 10, /* ltpFromFallback */ true, /* isResidual */ true)).toBe(42);
-  });
-
-  it('falls back to c.pnl when ltp or cost is null', () => {
-    expect(legPnlDisplay({ pnl: 42 }, null, 100, 10, false, true)).toBe(42);
-    expect(legPnlDisplay({ pnl: 42 }, 100, null, 10, false, true)).toBe(42);
-  });
-
-  it('returns null when neither the live-price formula nor c.pnl is usable', () => {
-    expect(legPnlDisplay({}, null, null, 0, false, true)).toBeNull();
-  });
-});
-
 describe('legPnlTotal', () => {
   it('sums row-own c.pnl across rows, treating missing pnl as 0', () => {
     expect(legPnlTotal([{ pnl: 100 }, { pnl: 250 }, {}])).toBe(350);
   });
 
-  it('matches Σ(legPnlDisplay(row)) for a mixed set of non-residual rows — the cell and TOTAL agree by construction', () => {
+  it('matches Σ(legPnlDisplay(row)) for a mixed set of rows — the cell and TOTAL agree by construction', () => {
     const rows = [
       { pnl: 100 },
       { pnl: -50 },
@@ -969,9 +943,5 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
 
   it('a closed equity leg (sold today) restores opening_qty, the equity-side sibling of the F&O lots restoration', () => {
     expect(legDisplayQty({ kind: 'eq', qty: 0, opening_qty: 100, symbol: 'RELIANCE' })).toBe(100);
-  });
-
-  it('_residualQty (expiry-tab MCX netting) always wins over either restoration path', () => {
-    expect(legDisplayQty({ kind: 'opt', qty: 0, lots: 2, _residualQty: 5, symbol: 'NIFTY26DEC25000CE' })).toBe(5);
   });
 });

@@ -118,14 +118,12 @@ test('SSOT: TOTAL row amber bg preserved (canonical rollup anchor)', () => {
   expect(css).toMatch(/--algo-amber-22:\s*var\(--algo-amber-bg-strong\)/);
 });
 
-test('SSOT: legacy equity-close / commodity-close aliases have transparent background', () => {
+test('SSOT: legacy equity-close / commodity-close aliases are gone (issue 179)', () => {
   const src = rowSrc();
-  const eq = ruleBody(src, '.cand-row.cand-row-equity-close {');
-  expect(eq, 'cand-row-equity-close rule must exist').not.toBeNull();
-  expect(eq.includes('background-color: transparent')).toBe(true);
-  const com = ruleBody(src, '.cand-row.cand-row-commodity-close {');
-  expect(com, 'cand-row-commodity-close rule must exist').not.toBeNull();
-  expect(com.includes('background-color: transparent')).toBe(true);
+  expect(src, 'no equity-close rule or class directive').not.toContain('cand-row-equity-close');
+  expect(src, 'no commodity-close rule or class directive').not.toContain('cand-row-commodity-close');
+  expect(src, 'the row reads no _expiryStatus').not.toContain('_expiryStatus');
+  expect(pageSrc(), 'the page stamps no _expiryStatus').not.toContain('_expiryStatus');
 });
 
 // ── Browser-level contrast assertions ──────────────────────────────────────

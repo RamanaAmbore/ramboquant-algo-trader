@@ -93,7 +93,7 @@ const DIVERGENT_FIXTURE = [
 ];
 
 describe("composeDisplayedCandidates — null-sort path, mode: 'legs' (new unpaired, account-grouped view)", () => {
-  it('equals sortRowsByAccountOnly(rows) followed by the drafts-last reshuffle, NOT sortRowsByPairGroup(rows)', () => {
+  it('equals sortRowsByAccountOnly(rows) followed by the drafts-last reshuffle, NOT the paired order', () => {
     const out = composeDisplayedCandidates(FIXTURE, {
       mode: 'legs',
       sortState: { column: null, direction: null },
@@ -155,7 +155,7 @@ describe("composeDisplayedCandidates — null-sort path, mode: 'legs' (new unpai
     })).not.toThrow();
   });
 
-  it('an active column sort still overrides sortRowsByAccountOnly, same as it overrides sortRowsByPairGroup', () => {
+  it('an active column sort still overrides sortRowsByAccountOnly, same as it overrides the paired order', () => {
     const columnSpecs = { symbol: spec('text', (c) => c.symbol) };
     const out = composeDisplayedCandidates(FIXTURE, {
       mode: 'legs',

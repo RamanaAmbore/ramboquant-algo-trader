@@ -813,7 +813,7 @@
   // AlgoTabs strip) — 'legs' shows the full candidate set, unpaired,
   // grouped by account only (`sortRowsByAccountOnly`, no CE/PE
   // clustering); 'paired' shows the SAME candidate set, CE/PE
-  // auto-paired (`sortRowsByPairGroup` — this is the old default
+  // paired from the close plan (this replaced the old default
   // 'legs' behavior, relabeled, not removed); 'expiry' shows positions
   // identified for close before expiry day (equity rules: every ITM
   // contract; commodity rules: only unhedged ITM legs where CE qty +
@@ -3118,7 +3118,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
       },
     },
     // pnlPct/captPct reuse the exact same pnl/cost/qty accessor chain the
@@ -3133,7 +3133,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
         return legPnlPct(pnl, cost, qty);
       },
     },
@@ -3146,7 +3146,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
         return legCaptPct(pnl, _legExpPnlLive(c));
       },
     },

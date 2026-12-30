@@ -10,7 +10,7 @@
  *     (`sortRowsByAccountOnly`): root → tier → strike ASC → CE/PE →
  *     symbol.
  *   - 'paired' — today's CE/PE auto-pair-grouped view, relabeled
- *     (`sortRowsByPairGroup`), stable within a pair group — i.e. it
+ *     (close-plan pair order), stable within a pair group — i.e. it
  *     does NOT re-sort members of the same pair group by strike.
  *   - 'expiry' — Exp Close, unchanged.
  *
@@ -24,11 +24,11 @@
  * Five quality dimensions:
  *  1. SSOT   — asserts the real rendered DOM order, driven by the real
  *              `composeDisplayedCandidates`/`sortRowsByAccountOnly`/
- *              `sortRowsByPairGroup` functions — no reimplementation.
+ *              plan-ordering functions — no reimplementation.
  *  2. Perf   — no extra polling; page's normal load + one dropdown
  *              interaction per mode switch.
  *  3. Stale  — regression guard: if the dropdown wiring regresses to
- *              mode 'legs' always calling `sortRowsByPairGroup` (or
+ *              mode 'legs' always using the paired order (or
  *              vice versa), this fixture's divergence makes the test
  *              fail loudly, not silently pass.
  *  4. Reuse  — reuses the proven `_mockCommonEndpoints` shape from
@@ -251,7 +251,7 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     const decisionTracks = (page.viewportSize()?.width ?? 0) >= 1180 ? 3 : 0;
 
     for (const [name, spans, tracks, planCols] of /** @type {const} */ ([
-      [/^Legs/, 26, 23, 0], [/^Paired/, 28, 25, 1], [/^Exp Close/, 28, 25, 1]])) {
+      [/^(✓ )?Legs/, 26, 23, 0], [/^(✓ )?Paired/, 28, 25, 1], [/^(✓ )?Exp Close/, 28, 25, 1]])) {
       await trigger.click();
       await page.getByRole('option', { name }).click();
       await expect(trigger).toHaveText(name);

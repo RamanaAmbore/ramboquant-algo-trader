@@ -142,7 +142,7 @@
   const pnl = $derived(
     _provisionalNoTickYet
       ? null
-      : legPnlDisplay(c._provisional ? { ...c, pnl: null } : c, ltp, cost, displayQty, _ltpFromFallback, c._residualQty != null)
+      : legPnlDisplay(c._provisional ? { ...c, pnl: null } : c, ltp, cost, displayQty, _ltpFromFallback)
   );
 
   // pnlPct — P&L as a % of cost basis (avg × qty). Same ratio Pulse's
@@ -521,8 +521,7 @@
      SAME selector — see `.cand-row`'s own comment above), composited
      over an always-opaque navy floor. Known residual, not fully
      covered: a few rarer nested row states in this file (draft,
-     disabled, equity/commodity-close, the expiry-band-netted per-pair
-     tints) don't themselves set a `background-color` — they rely on the
+     disabled, the per-pair tints) don't themselves set a `background-color` — they rely on the
      stripe/default already covered here — so they are not separately
      enumerated; verify before relying on a pinned cell's look in one of
      those specific combinations.
@@ -751,7 +750,7 @@
   /* ── Direction cue — long/short ───────────────────────────────────── */
   /* Long / short direction cue — encoded solely via the
      .cand-sym-acct::after right-border (green/red 2px). No row
-     background-color or inset bars so the band-tint (expiry-band-*)
+     background-color or inset bars so the close-band tint (expiry-band-close)
      and account tint on the symbol cell are the only background
      layers on the row. Hover falls through to the neutral .cand-row:hover.
      No background-color set so row-tint-odd alternating stripe shows through. */

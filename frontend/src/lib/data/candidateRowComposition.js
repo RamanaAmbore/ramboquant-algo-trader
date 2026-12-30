@@ -24,8 +24,8 @@
  *
  *   mode === 'legs' — the new unpaired, account-grouped view: when no
  *     explicit column sort is active, `sortRowsByAccountOnly` runs at
- *     the identical structural point `sortRowsByPairGroup` occupies for
- *     'paired'. An active column sort replaces it the same way.
+ *     the point where 'paired' keeps the incoming plan order. An
+ *     active column sort replaces it the same way.
  *
  *     'legs' ALSO runs `consolidateLotSplitPieces` (lotPairSplit.js)
  *     BEFORE either sort path, one row per account+symbol, and puts
