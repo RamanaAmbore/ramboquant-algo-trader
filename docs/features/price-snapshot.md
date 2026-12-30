@@ -170,3 +170,17 @@ the stored prices) and the midnight day boundary in `symbolStoreArbitration.js` 
 `price_estimated` now reaches the symbol store from the quote and mover publishers; the drawn
 `*` was not checked in a browser. `frontend/e2e/pulse_movers_preopen_side.spec.js` passed (mocked
 APIs, desktop and mobile-portrait, 2026-12-29, after the workshop merge).
+
+## 9. One price reader (#187)
+
+- `helpers/price_for.resolve` is the only source of a displayed price and previous close. Watchlist,
+  batch quote, single quote, movers (and the `symbols.*` agents), option spot, chain and strategy
+  closed legs read it. A new reader calls it; the broker `ohlc.close` reads are counted by a
+  shrink-only rule in `tests/test_ssot_guards.py`.
+- A `daily_book` row's session comes from `captured_at` on its exchange's calendar. A row captured
+  while the exchange traded, an exited row (qty 0) and a row whose `ltp` is flagged
+  (`payload_json.snapshot_extras.ltp_source`: `broker_close`, `exit_vwap`) are never a price.
+- Order for a session: book row, `price_snapshot`, older value marked `*`, broker close marked `*`.
+  Q6 stands: a held row with no price, or a session with no book at all, keeps the older
+  `daily_book.ltp` before the snapshot.
+- The sparkline writer skips a series whose newest bar is older than its symbol's session.

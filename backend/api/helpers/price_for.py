@@ -155,21 +155,34 @@ async def _book_rows(symbols: list, floor: date) -> list:
         return result.all()
 
 
+async def _book_days(floor: date) -> list:
+    """Every exchange and day a book was written for, exited rows included."""
+    async with async_session() as s:
+        result = await s.execute(text("""
+            SELECT exchange, date, MAX(captured_at) FROM daily_book
+            WHERE kind IN ('positions', 'holdings') AND date >= :floor AND ltp > 0
+            GROUP BY exchange, date
+        """), {"floor": floor})
+        return result.all()
+
+
 def _as_date(value) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
 
 
-def _view(now_phase: Phase, snap: dict, book: dict, unpriced: set) -> "View | None":
+def _view(now_phase: Phase, snap: dict, book: dict, unpriced: set,
+          written: set) -> "View | None":
     """One symbol's stored values; `snap` / `book`: {session: price}."""
     kind, session = now_phase.kind, now_phase.session
     if kind == "closed":
         price = book.get(session) or snap.get(session)    # never an older one: live instead
-        prev, stale = (fb.value_at(now_phase.previous, book, unpriced, snap)
+        prev, stale = (fb.value_at(now_phase.previous, book, unpriced, snap,
+                                   now_phase.previous in written)
                        if now_phase.previous else (None, False))
         if price is None and prev is None:
             return None
         return View(kind, price, prev, False, stale)
-    value, stale = fb.value_at(session, book, unpriced, snap)
+    value, stale = fb.value_at(session, book, unpriced, snap, session in written)
     if value is None:
         return None
     if kind == "flat":
@@ -190,10 +203,12 @@ async def views(pairs: "set[tuple[str, str]]", now: "datetime | None" = None) ->
     floor = now.date() - timedelta(days=_OLDER_DAYS + 5)
     snap = await _snapshot_rows(symbols, floor)
     book, unpriced = await fb.book_by_session(await _book_rows(symbols, floor))
+    written = await fb.written_sessions(await _book_days(floor))
     out = {}
     for pair in wanted:
-        found = _view(phases[ps.market_of(pair[0])], snap.get(pair, {}), book.get(pair, {}),
-                      unpriced.get(pair, set()))
+        market = ps.market_of(pair[0])
+        found = _view(phases[market], snap.get(pair, {}), book.get(pair, {}),
+                      unpriced.get(pair, set()), {d for m, d in written if m == market})
         if found:
             out[pair] = found
     return out

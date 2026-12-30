@@ -96,3 +96,19 @@ async def test_an_unknown_calendar_answers_nothing(stored, monkeypatch):
     monkeypatch.setattr(cal, "market_day", unknown)
     pf._phases.clear()
     assert await pf.resolve({PAIR: (120.0, 90.0)}, at(MON, 10)) == {}
+
+
+async def test_a_missed_book_write_keeps_the_older_book_price(stored):
+    """Q6 (not approved): with no book at all for the session, the stored snapshot never
+    replaces a held symbol's older `daily_book.ltp`."""
+    await stored.book(SYM, session=THU, ltp=101)
+    await store.write({PAIR: 108.0}, FRI, settled=True)
+    assert await _shown(stored, at(MON, 10)) == (120.0, 101.0, True)
+
+
+async def test_a_contract_not_in_a_written_book_takes_the_stored_close(stored):
+    """Held long ago, bought again today: Friday's book exists without it."""
+    await stored.book(SYM, session=THU, ltp=101)
+    await stored.book("OTHER", session=FRI, ltp=5)
+    await store.write({PAIR: 108.0}, FRI, settled=True)
+    assert await _shown(stored, at(MON, 10)) == (120.0, 108.0, False)

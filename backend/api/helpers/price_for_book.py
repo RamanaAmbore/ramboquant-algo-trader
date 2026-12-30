@@ -66,15 +66,30 @@ async def book_by_session(rows: list) -> "tuple[dict, dict]":
     return prices, unpriced
 
 
-def value_at(session: date, book: dict, unpriced: set, snap: dict
+async def written_sessions(rows: list) -> set:
+    """`rows`: (exchange, date, newest captured_at). The (market, session) a book was
+    written for."""
+    seen: dict = {}
+    out: set = set()
+    for exchange, day, captured in rows:
+        market = ps.market_of(exchange)
+        stamp = _as_stamp(captured)
+        session = market and (await _session_of(market, stamp, seen) if stamp else _as_date(day))
+        if session:
+            out.add((market, session))
+    return out
+
+
+def value_at(session: date, book: dict, unpriced: set, snap: dict, written: bool
              ) -> "tuple[float | None, bool]":
     """(value, older than the session) of one symbol: its book row, else the stored close
-    of `price_snapshot`, else the newest older one. A held row without a price keeps the
-    older book value first."""
+    of `price_snapshot`, else the newest older one. A held row without a price, or a
+    session with no book written at all, keeps the older book value first (the stored
+    close never replaces a held symbol's `daily_book.ltp`)."""
     if session in book:
         return book[session], False
     older_book = [d for d in book if d < session]
-    if session in unpriced and older_book:
+    if older_book and (session in unpriced or not written):
         return book[max(older_book)], True
     if session in snap:
         return snap[session], False
