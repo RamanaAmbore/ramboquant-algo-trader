@@ -17,8 +17,7 @@
  *   - derivatives/+page.svelte's _legExpPnlDisplay(c, spot)
  * expiryPnl.js is a plain .js module (no Svelte runes), so it imports
  * cleanly into Vitest without the local-mirror workaround
- * positionsDerivedStore.test.js / portfolioStore.test.js still use for
- * their $state/$derived-heavy modules.
+ * portfolioStore.test.js still uses for its $state/$derived-heavy module.
  *
  * Five quality dimensions:
  *   1. SSOT   — imports and exercises the actual shared exported function,
