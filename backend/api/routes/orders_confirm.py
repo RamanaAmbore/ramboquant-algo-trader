@@ -1,13 +1,14 @@
 """Fat-finger confirmation for orders a person places.
 
-Refuses (409 `needs_confirmation`) a live manual order that repeats a recent or
-still-open one, or an opening option order whose bid/ask spread is too wide,
+Refuses (409 `needs_confirmation`) a live manual order that repeats the manual
+order placed just before it (same account, symbol and side), or an opening option order whose bid/ask spread is too wide,
 until the request carries the matching confirm flag. Agent and chase orders do
 not come through these routes.
 """
 from __future__ import annotations
 
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
+from zoneinfo import ZoneInfo
 
 from litestar.exceptions import HTTPException
 
@@ -17,39 +18,38 @@ from backend.shared.helpers.utils import mask_account
 
 logger = get_logger(__name__)
 
-REPEAT_WINDOW = timedelta(minutes=2)          # after a fill
 _NOT_AT_BROKER = ("HELD", "DRAFT")
+_DID_NOTHING = ("REJECTED", "CANCELLED", "UNFILLED")   # placing it again is no duplicate
 
 
-async def _matching_orders(account: str, symbol: str, side: str) -> list:
-    """Live orders of the same account, symbol and side: still open, or filled
-    within REPEAT_WINDOW."""
-    from sqlalchemy import and_, or_, select
+async def _previous_order():
+    """The live order a person placed last today (IST), whatever it was for.
+    Positions, agent orders and older orders are never compared."""
+    from sqlalchemy import or_, select
+    from backend.api.algo.agent_engine import get_agent_id_by_slug
     from backend.api.database import async_session
-    from backend.api.models import ALGO_ORDER_FINAL_STATUSES, AlgoOrder
-    closed = tuple(ALGO_ORDER_FINAL_STATUSES) + _NOT_AT_BROKER
-    since = datetime.now(timezone.utc) - REPEAT_WINDOW
+    from backend.api.models import AlgoOrder
+    manual = await get_agent_id_by_slug("manual")
+    today = datetime.now(ZoneInfo("Asia/Kolkata")).replace(hour=0, minute=0, second=0, microsecond=0)
     async with async_session() as s:
-        return list((await s.execute(select(AlgoOrder).where(
-            AlgoOrder.account == account, AlgoOrder.symbol == symbol,
-            AlgoOrder.transaction_type == side, AlgoOrder.mode == "live",
-            or_(AlgoOrder.status.not_in(closed),
-                and_(AlgoOrder.status == "FILLED", AlgoOrder.filled_at >= since)),
-        ).order_by(AlgoOrder.id.desc()).limit(5))).scalars().all())
+        return (await s.execute(select(AlgoOrder).where(
+            AlgoOrder.mode == "live", AlgoOrder.engine == "live",
+            AlgoOrder.status.not_in(_NOT_AT_BROKER), AlgoOrder.created_at >= today,
+            or_(AlgoOrder.agent_id.is_(None), AlgoOrder.agent_id == manual),
+        ).order_by(AlgoOrder.id.desc()).limit(1))).scalars().first()
 
 
 async def repeat_warning(account: str, symbol: str, side: str) -> str | None:
     head = f"Repeat order: {side} {symbol}, account {mask_account(account)}"
     try:
-        rows = await _matching_orders(account, symbol, side)
+        prev = await _previous_order()
     except Exception as e:
         logger.warning(f"[CONFIRM] repeat check failed: {e}")
         return f"{head}: earlier orders could not be checked."
-    if not rows:
+    if (prev is None or prev.status in _DID_NOTHING
+            or (prev.account, prev.symbol, prev.transaction_type) != (account, symbol, side)):
         return None
-    seen = ", ".join(f"qty {r.quantity} {'filled just now' if r.status == 'FILLED' else 'still open'}"
-                     for r in rows)
-    return f"{head} already has {seen}."
+    return f"{head} is the same as the order placed just before (qty {prev.quantity})."
 
 
 async def spread_warning(symbol: str, exchange: str, max_pct: float | None = None) -> str | None:
