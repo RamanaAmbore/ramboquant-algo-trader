@@ -7,8 +7,11 @@
 - open: the live price over the stored previous close (never the broker close field).
 
 A held symbol's previous close stays `daily_book.ltp` (the protected rule), so a watched
-row agrees with the positions/holdings row. Other symbols read `price_snapshot`. With
-nothing stored, or an unknown calendar, the row keeps the broker values."""
+row agrees with the positions/holdings row; which book row counts for a session is in
+`price_for_book`. Other symbols read `price_snapshot`. An older value or the broker's is
+flagged estimated; with an unknown calendar the row keeps the broker values.
+
+`resolve` is the one reader: no other module derives a price or previous close."""
 from __future__ import annotations
 
 import time
@@ -21,6 +24,7 @@ from sqlalchemy import bindparam, text
 from backend.api.algo import price_session as ps
 from backend.api.algo.market_cycle_types import OPEN, UNKNOWN
 from backend.api.database import async_session
+from backend.api.helpers import price_for_book as fb
 from backend.api.helpers.day_change import day_change
 from backend.api.persistence import price_snapshot_store as store
 from backend.shared.helpers import market_times as _mt
@@ -47,6 +51,7 @@ class View:
     price: "float | None" = None        # stored price of the session
     prev_close: "float | None" = None
     estimated: bool = False             # `price` is older than the session
+    prev_estimated: bool = False        # `prev_close` is older than its session
 
 
 def clock() -> datetime:
@@ -135,56 +140,41 @@ async def _snapshot_rows(symbols: list, floor: date) -> dict:
     return out
 
 
-async def _held_rows(symbols: list, floor: date) -> dict:
-    """(exchange, symbol) -> {session: ltp} for symbols in the newest book."""
-    out: dict = {}
+async def _book_rows(symbols: list, floor: date) -> list:
+    """Priced-or-held book rows: qty 0 (exit VWAP) is never read."""
     async with async_session() as s:
         result = await s.execute(text("""
-            SELECT exchange, symbol, date, ltp FROM daily_book
+            SELECT exchange, symbol, date, ltp, captured_at,
+                   CASE WHEN payload_json LIKE :flag THEN 1 ELSE 0 END
+            FROM daily_book
             WHERE kind IN ('positions', 'holdings') AND date >= :floor AND symbol IN :syms
-              AND symbol IN (
-                SELECT symbol FROM daily_book
-                WHERE kind IN ('positions', 'holdings') AND date = (
-                    SELECT MAX(date) FROM daily_book WHERE kind IN ('positions', 'holdings')))
+              AND COALESCE(qty, 0) <> 0
             ORDER BY captured_at
-        """).bindparams(bindparam("syms", expanding=True)), {"floor": floor, "syms": symbols})
-        for exchange, symbol, session, ltp in result.all():
-            days = out.setdefault((exchange, symbol), {})
-            if ltp and float(ltp) > 0:
-                days[_as_date(session)] = float(ltp)     # later capture wins
-    return out
+        """).bindparams(bindparam("syms", expanding=True)),
+            {"floor": floor, "syms": symbols, "flag": fb.LTP_SOURCE_LIKE})
+        return result.all()
 
 
 def _as_date(value) -> date:
     return value if isinstance(value, date) else date.fromisoformat(str(value)[:10])
 
 
-def _newest(prices: dict, upto: date) -> "tuple[date | None, float | None]":
-    days = [d for d in prices if d <= upto]
-    return (max(days), prices[max(days)]) if days else (None, None)
-
-
-def _view(now_phase: Phase, snap: dict, held: "dict | None") -> "View | None":
-    """`snap` / `held`: {session: price} of one symbol; `held` None when not held."""
+def _view(now_phase: Phase, snap: dict, book: dict, unpriced: set) -> "View | None":
+    """One symbol's stored values; `snap` / `book`: {session: price}."""
     kind, session = now_phase.kind, now_phase.session
-    merged = {**snap, **(held or {})}               # daily_book wins for its sessions
-    day, price = _newest(merged, session)
-    if kind == "closed" and day != session:
-        price = None        # not stored yet: the live (closing) value, never an older one
-    if held is not None:
-        before = session - timedelta(days=1) if kind == "closed" else session
-        prev = _newest(held, before)[1]
-    else:
-        prev = merged.get(now_phase.previous if kind == "closed" else session)
-    if kind == "flat":
-        # not held: the last stored price is the previous close, older ones estimated
-        value = prev if held is not None else price
-        if value is None:
+    if kind == "closed":
+        price = book.get(session) or snap.get(session)    # never an older one: live instead
+        prev, stale = (fb.value_at(now_phase.previous, book, unpriced, snap)
+                       if now_phase.previous else (None, False))
+        if price is None and prev is None:
             return None
-        return View(kind, value, value, held is None and day != session)
-    if price is None and prev is None:
+        return View(kind, price, prev, False, stale)
+    value, stale = fb.value_at(session, book, unpriced, snap)
+    if value is None:
         return None
-    return View(kind, price, prev, price is not None and day != session)
+    if kind == "flat":
+        return View(kind, value, value, stale, stale)
+    return View(kind, None, value, False, stale)
 
 
 async def views(pairs: "set[tuple[str, str]]", now: "datetime | None" = None) -> dict:
@@ -199,24 +189,46 @@ async def views(pairs: "set[tuple[str, str]]", now: "datetime | None" = None) ->
     symbols = sorted({s for _, s in wanted})
     floor = now.date() - timedelta(days=_OLDER_DAYS + 5)
     snap = await _snapshot_rows(symbols, floor)
-    held = await _held_rows(symbols, floor)
+    book, unpriced = await fb.book_by_session(await _book_rows(symbols, floor))
     out = {}
     for pair in wanted:
-        found = _view(phases[ps.market_of(pair[0])], snap.get(pair, {}), held.get(pair))
+        found = _view(phases[ps.market_of(pair[0])], snap.get(pair, {}), book.get(pair, {}),
+                      unpriced.get(pair, set()))
         if found:
             out[pair] = found
     return out
 
 
 def apply(view: View, ltp: float, close: "float | None") -> "tuple[float, float | None, bool]":
-    """(ltp, previous close, estimated) a row shows, given its live values."""
-    prev = view.prev_close or close
-    if view.kind == "closed":
-        return view.price or ltp, prev, view.estimated
+    """(ltp, previous close, estimated) a row shows, given its live values. A previous
+    close taken from the broker because nothing is stored is flagged."""
     if view.kind == "flat":
         return view.price, view.prev_close, view.estimated
-    estimated = view.kind == "indicative" and bool(ltp) and ltp != prev
-    return ltp or (prev or 0.0), prev, estimated
+    prev = view.prev_close or close
+    flagged = view.prev_estimated if view.prev_close else bool(close)
+    if view.kind == "closed":
+        return view.price or ltp, prev, view.estimated or flagged
+    indicative = view.kind == "indicative" and bool(ltp) and ltp != prev
+    return ltp or (prev or 0.0), prev, indicative or flagged
+
+
+async def resolve(live: "dict[tuple[str, str], tuple]", now: "datetime | None" = None) -> dict:
+    """The one price reader: (exchange, symbol) -> live (ltp, broker close) in,
+    (price, previous close, estimated, phase kind) out. A pair of a market whose phase is
+    unknown is left out (the caller keeps its values)."""
+    now = (now or clock()).astimezone(INDIAN_TIMEZONE)
+    found = await views(set(live), now)
+    out = {}
+    for pair, (ltp, close) in live.items():
+        view = found.get(pair)
+        if view:
+            out[pair] = (*apply(view, ltp, close), view.kind)
+            continue
+        market = ps.market_of(pair[0])
+        now_phase = market and await phase(market, now)
+        if now_phase:
+            out[pair] = (ltp, close, bool(close), now_phase.kind)
+    return out
 
 
 # -- rows ----------------------------------------------------------------------------
@@ -245,11 +257,11 @@ async def overlay(rows: list, pairs: list, *, ltp: str, close: str,
     with nothing stored may be stored from them (rows marked stale never are). Never raises: on any error the rows are returned as given."""
     try:
         now = now or clock()
-        known = {p for p in pairs if p}
-        found = await views(known, now)
+        live = {p: (getattr(r, ltp), getattr(r, close)) for r, p in zip(rows, pairs) if p}
         if remember:                        # stale: cached or substituted, not a quote
             await _remember({p: float(getattr(r, ltp) or 0.0) for r, p in zip(rows, pairs)
                              if p and not getattr(r, "stale", False)}, now)
+        found = await resolve(live, now)      # after `_remember`: it may store a close
         return [_replaced(r, found[p], ltp, close) if p in found else r
                 for r, p in zip(rows, pairs)]
     except Exception as e:
@@ -257,13 +269,13 @@ async def overlay(rows: list, pairs: list, *, ltp: str, close: str,
         return rows
 
 
-def _replaced(row, view: View, ltp: str, close: str):
-    price, prev, estimated = apply(view, getattr(row, ltp), getattr(row, close))
+def _replaced(row, shown: tuple, ltp: str, close: str):
+    price, prev, estimated, kind = shown
     change, pct = day_change(price, prev)
     values = {ltp: price, close: prev, "change_pct": pct}
     fields = row.__struct_fields__
     for name, value in (("change", change), ("price_estimated", estimated),
-                        ("current_price", price), ("is_animating", view.kind == "open")):
+                        ("current_price", price), ("is_animating", kind == "open")):
         if name in fields:
             values[name] = value
     return msgspec.structs.replace(row, **values)

@@ -69,8 +69,9 @@ async def test_a_missing_session_keeps_the_older_price_marked(stored):
     assert await _shown(stored, at(MON, 8, 30)) == (100.0, 100.0, 0.0, True)
 
 
-async def test_nothing_stored_keeps_the_broker_values(stored):
-    assert await _shown(stored, at(MON, 8, 30), pair=("NSE", "NEW")) == (120.0, 90.0, 0.0, False)
+async def test_nothing_stored_keeps_the_broker_values_and_flags_them(stored):
+    """#187: the broker close is the last resort and is marked estimated."""
+    assert await _shown(stored, at(MON, 8, 30), pair=("NSE", "NEW")) == (120.0, 90.0, 30.0, True)
 
 
 @pytest.mark.parametrize("now,kept", [(at(SAT, 3), True), (at(MON, 8, 30), False)])
