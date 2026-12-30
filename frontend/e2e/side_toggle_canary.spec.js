@@ -26,6 +26,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 const TIMEOUT = 30_000;
+// Each test waits for the ticket to mount. A fixed sleep followed by count()
+// (which does not wait) failed whenever the page compiled or loaded slowly.
 
 test.describe('SideToggle component extraction canary', () => {
   test.beforeEach(async ({ page }) => {
@@ -57,136 +59,110 @@ test.describe('SideToggle component extraction canary', () => {
 
   test('SideToggle renders both BUY and SELL buttons (when visible)', async ({ page }) => {
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
 
     // The SideToggle renders when OrderTicket is mounted (happens via
     // PageHeaderActions when /orders loads or when operator clicks Order button).
     // We check if the component exists anywhere on the page.
     const sidToggles = page.locator('.ot-side-toggle-compact');
-    const count = await sidToggles.count({ timeout: 3000 }).catch(() => 0);
+    await expect(sidToggles.first(), 'OrderTicket not auto-rendered on /orders').toBeVisible({ timeout: TIMEOUT });
 
-    if (count > 0) {
-      // Component found — verify button structure
-      const firstToggle = sidToggles.first();
-      const buttons = firstToggle.locator('button');
-      const btnCount = await buttons.count();
+    // Component found — verify button structure
+    const firstToggle = sidToggles.first();
+    const buttons = firstToggle.locator('button');
+    const btnCount = await buttons.count();
 
-      // Should have 2 buttons
-      expect(btnCount).toBe(2);
+    // Should have 2 buttons
+    expect(btnCount).toBe(2);
 
-      // Verify text labels contain BUY and SELL
-      const allText = await firstToggle.textContent();
-      expect(allText).toContain('BUY');
-      expect(allText).toContain('SELL');
-    } else {
-      // The ticket must be mounted on /orders; absence is a failure.
-      expect(count, 'OrderTicket not auto-rendered on /orders; would require user interaction to trigger').toBeGreaterThan(0);
-    }
+    // Verify text labels contain BUY and SELL
+    const allText = await firstToggle.textContent();
+    expect(allText).toContain('BUY');
+    expect(allText).toContain('SELL');
   });
 
   test('Side buttons have aria-pressed when rendered', async ({ page }) => {
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
 
     const sidToggles = page.locator('.ot-side-toggle-compact');
-    const count = await sidToggles.count({ timeout: 3000 }).catch(() => 0);
+    await expect(sidToggles.first(), 'OrderTicket not auto-rendered on /orders').toBeVisible({ timeout: TIMEOUT });
 
-    if (count > 0) {
-      const buttons = sidToggles.first().locator('button');
-      const btnCount = await buttons.count();
+    const buttons = sidToggles.first().locator('button');
+    const btnCount = await buttons.count();
 
-      for (let i = 0; i < btnCount; i++) {
-        const btn = buttons.nth(i);
-        const hasAttr = await btn.evaluate((el) => el.hasAttribute('aria-pressed'));
-        expect(hasAttr).toBe(true);
-      }
-    } else {
-      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
+    for (let i = 0; i < btnCount; i++) {
+      const btn = buttons.nth(i);
+      const hasAttr = await btn.evaluate((el) => el.hasAttribute('aria-pressed'));
+      expect(hasAttr).toBe(true);
     }
   });
 
   test('Side buttons toggle aria-pressed on click (when rendered)', async ({ page }) => {
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
 
     const sidToggles = page.locator('.ot-side-toggle-compact');
-    const count = await sidToggles.count({ timeout: 3000 }).catch(() => 0);
+    await expect(sidToggles.first(), 'OrderTicket not auto-rendered on /orders').toBeVisible({ timeout: TIMEOUT });
 
-    if (count > 0) {
-      const toggle = sidToggles.first();
-      const buyBtn = toggle.locator('button').nth(0);
-      const sellBtn = toggle.locator('button').nth(1);
+    const toggle = sidToggles.first();
+    const buyBtn = toggle.locator('button').nth(0);
+    const sellBtn = toggle.locator('button').nth(1);
 
-      // Get initial state
-      const buyInitial = await buyBtn.getAttribute('aria-pressed');
-      const sellInitial = await sellBtn.getAttribute('aria-pressed');
+    // Get initial state
+    const buyInitial = await buyBtn.getAttribute('aria-pressed');
+    const sellInitial = await sellBtn.getAttribute('aria-pressed');
 
-      // A blank ticket (no symbol yet) may start with NEITHER side selected; both attributes
-      // must still be present as explicit 'true'/'false' so assistive tech reads a real state.
-      expect(['true', 'false']).toContain(buyInitial);
-      expect(['true', 'false']).toContain(sellInitial);
+    // A blank ticket (no symbol yet) may start with NEITHER side selected; both attributes
+    // must still be present as explicit 'true'/'false' so assistive tech reads a real state.
+    expect(['true', 'false']).toContain(buyInitial);
+    expect(['true', 'false']).toContain(sellInitial);
 
-      // A blank ticket (no symbol) renders BUY/SELL disabled — nothing to
-      // click; the explicit aria-pressed state asserted above is the guard.
-      if (await buyBtn.isDisabled()) return;
+    // A blank ticket (no symbol) renders BUY/SELL disabled — nothing to
+    // click; the explicit aria-pressed state asserted above is the guard.
+    if (await buyBtn.isDisabled()) return;
 
-      // Click to toggle
-      if (buyInitial === 'true') {
-        await sellBtn.click();
-        await page.waitForTimeout(100);
-        const sellAfter = await sellBtn.getAttribute('aria-pressed');
-        expect(sellAfter).toBe('true');
-      } else {
-        await buyBtn.click();
-        await page.waitForTimeout(100);
-        const buyAfter = await buyBtn.getAttribute('aria-pressed');
-        expect(buyAfter).toBe('true');
-      }
+    // Click to toggle
+    if (buyInitial === 'true') {
+      await sellBtn.click();
+      await page.waitForTimeout(100);
+      const sellAfter = await sellBtn.getAttribute('aria-pressed');
+      expect(sellAfter).toBe('true');
     } else {
-      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
+      await buyBtn.click();
+      await page.waitForTimeout(100);
+      const buyAfter = await buyBtn.getAttribute('aria-pressed');
+      expect(buyAfter).toBe('true');
     }
   });
 
   test('Desktop viewport: SideToggle and buttons fit layout', async ({ page }) => {
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
 
     const sidToggles = page.locator('.ot-side-toggle-compact');
-    const count = await sidToggles.count({ timeout: 3000 }).catch(() => 0);
+    await expect(sidToggles.first(), 'OrderTicket not auto-rendered on /orders').toBeVisible({ timeout: TIMEOUT });
 
-    if (count > 0) {
-      const toggle = sidToggles.first();
-      const box = await toggle.boundingBox();
+    const toggle = sidToggles.first();
+    const box = await toggle.boundingBox();
 
-      expect(box).not.toBeNull();
-      expect(box?.width).toBeGreaterThan(0);
-      expect(box?.height).toBeGreaterThan(0);
+    expect(box).not.toBeNull();
+    expect(box?.width).toBeGreaterThan(0);
+    expect(box?.height).toBeGreaterThan(0);
 
-      // Buttons should not overflow horizontally
-      expect(box?.width).toBeLessThan(400);
-    } else {
-      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
-    }
+    // Buttons should not overflow horizontally
+    expect(box?.width).toBeLessThan(400);
   });
 
   test('Mobile viewport: SideToggle fits 360px width', async ({ page }) => {
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
-    await page.waitForTimeout(500);
 
     const sidToggles = page.locator('.ot-side-toggle-compact');
-    const count = await sidToggles.count({ timeout: 3000 }).catch(() => 0);
+    await expect(sidToggles.first(), 'OrderTicket not auto-rendered on /orders').toBeVisible({ timeout: TIMEOUT });
 
-    if (count > 0) {
-      const toggle = sidToggles.first();
-      const box = await toggle.boundingBox();
+    const toggle = sidToggles.first();
+    const box = await toggle.boundingBox();
 
-      expect(box).not.toBeNull();
-      if (box) {
-        expect(box.width).toBeLessThan(360);
-        expect(box.height).toBeGreaterThan(0);
-      }
-    } else {
-      expect(count, 'SideToggle not rendered on this page state').toBeGreaterThan(0);
+    expect(box).not.toBeNull();
+    if (box) {
+      expect(box.width).toBeLessThan(360);
+      expect(box.height).toBeGreaterThan(0);
     }
   });
 });
