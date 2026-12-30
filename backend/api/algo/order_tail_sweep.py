@@ -10,6 +10,7 @@ import time
 from datetime import datetime, timezone
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger("backend.api.algo.order_poll")
 
@@ -80,7 +81,7 @@ async def tail_sweep_once(limit: int = 50) -> int:
             "status": status,
             "average_price": float(st.get("average_price", 0) or 0),
             "filled_quantity": _ch_reverse_translate_mcx_filled(
-                ChaseConfig(exchange=r.exchange or "NFO"), r.symbol, r.account,
+                ChaseConfig(exchange=exch_or_default(r.exchange)), r.symbol, r.account,
                 int(st.get("filled_quantity", 0) or 0)),
         }}
         if await reconcile_row_and_followup(r, snap, source="tail-sweep") is not None:

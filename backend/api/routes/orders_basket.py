@@ -26,7 +26,7 @@ from litestar.exceptions import HTTPException
 
 from backend.api.routes.orders_close_guard import stale_leg_close
 from backend.api.routes.orders_confirm import confirm_basket
-from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
+from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange, exch_or_default
 from backend.api.schemas import (
     BasketGroup,
     BasketGroupResult,
@@ -550,7 +550,7 @@ async def basket_order_handler(
             sym = leg.tradingsymbol.upper().strip()
             side = leg.transaction_type.upper()
             input_qty = int(leg.quantity or 0)   # LOTS for F&O, shares for equity
-            exch = (leg.exchange or "NFO").upper()
+            exch = exch_or_default(leg.exchange).upper()
 
             # Basic validation per leg.
             if not sym or input_qty <= 0 or side not in _TXN_TYPES or exch not in _EXCHANGES:
@@ -1090,7 +1090,7 @@ async def basket_order_handler(
             _FO = FO_EXCHANGES
             _disp_payload = []
             for leg in grp.legs:
-                _d_exch = (leg.exchange or "NFO").upper()
+                _d_exch = exch_or_default(leg.exchange).upper()
                 _d_sym  = leg.tradingsymbol.upper()
                 _d_input = int(leg.quantity or 0)   # lots (F&O) or shares (equity)
                 _d_lot  = await _disp_get_lot_size(_d_exch, _d_sym)

@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS
-from backend.shared.exchanges import is_commodity_exchange
+from backend.shared.exchanges import is_commodity_exchange, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 from litestar.exceptions import HTTPException
 import asyncio
@@ -189,7 +189,7 @@ def _ticket_check_mcx_size_cap(
     NCO specifically this close exemption is the ONLY size guard (G2 above
     exempts MCX/NCO unconditionally), so trusting an unverified claim here
     would have been a complete bypass of this cap (2026-09-27 audit)."""
-    _ticket_exch = (data.exchange or "NFO")
+    _ticket_exch = exch_or_default(data.exchange)
     if not is_commodity_exchange(_ticket_exch):
         return
     if (getattr(data, "intent", None) or "").lower() == "close":
@@ -236,7 +236,7 @@ def _opp_paper_write_placed_event(
             f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
             payload={
                 "account": account, "price": data.price,
-                "exchange": data.exchange or "NFO",
+                "exchange": exch_or_default(data.exchange),
                 "source": "ticket",
             },
         ))
@@ -253,7 +253,7 @@ def _opp_paper_record_manual_event(
         spawn_retained(record_manual_event(
             outcome="action_success", source=data.source or "ticket",
             account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
+            exchange=exch_or_default(data.exchange), side=side,
             qty=qty, mode="paper", order_id=str(algo_order_id),
         ))
     except Exception:
@@ -275,7 +275,7 @@ def _opp_shadow_write_placed_event(
             f"{'@₹' + f'{data.price:.2f}' if data.price is not None else '@MARKET'}",
             payload={
                 "account": account, "price": data.price,
-                "exchange": data.exchange or "NFO",
+                "exchange": exch_or_default(data.exchange),
                 "source": "ticket",
             },
         ))

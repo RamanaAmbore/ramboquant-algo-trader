@@ -11,6 +11,7 @@ from backend.api.routes.orders_helpers import _EXCHANGES
 from backend.api.routes.orders_helpers import _TXN_TYPES
 from backend.shared.helpers.ramboq_logger import get_logger
 from litestar.exceptions import HTTPException
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger("backend.api.routes.orders")
 
@@ -111,6 +112,6 @@ def _draft_validate_input(data) -> None:
         raise HTTPException(status_code=400, detail="transaction_type must be BUY or SELL")
     if int(data.quantity or 0) <= 0:
         raise HTTPException(status_code=400, detail="quantity must be > 0")
-    exch = (data.exchange or "NFO").upper()
+    exch = exch_or_default(data.exchange).upper()
     if exch not in _EXCHANGES:
         raise HTTPException(status_code=400, detail=f"exchange must be one of {sorted(_EXCHANGES)}")

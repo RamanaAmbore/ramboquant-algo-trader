@@ -11,6 +11,7 @@ from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.helpers.ramboq_logger import get_logger
 from litestar.exceptions import HTTPException
 import asyncio
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger("backend.api.routes.orders_place")
 
@@ -34,7 +35,7 @@ async def _ticket_record_preflight_block(
         async with async_session() as _s:
             _row = AlgoOrder(
                 account=account, symbol=sym,
-                exchange=(data.exchange or "NFO"),
+                exchange=exch_or_default(data.exchange),
                 transaction_type=side, quantity=qty,
                 initial_price=(float(data.price)
                                if data.price is not None else None),
@@ -88,7 +89,7 @@ def _opl_send_failure_alert(account: str, sym: str, data, side: str,
         from backend.shared.helpers.alert_utils import send_order_failure_alert
         send_order_failure_alert(
             account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
+            exchange=exch_or_default(data.exchange), side=side,
             qty=qty, mode="live", source="ticket",
             error=kite_msg,
         )
@@ -121,7 +122,7 @@ def _opl_record_manual_failure(account: str, sym: str, data, side: str,
         spawn_retained(record_manual_event(
             outcome="action_failure", source=data.source or "ticket",
             account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
+            exchange=exch_or_default(data.exchange), side=side,
             qty=qty, mode="live", error=masked_kite_msg,
         ))
     except Exception:
@@ -158,7 +159,7 @@ async def _opp_paper_persist_row(
     try:
         async with async_session() as s:
             row = AlgoOrder(
-                account=account, symbol=sym, exchange=(data.exchange or "NFO"),
+                account=account, symbol=sym, exchange=exch_or_default(data.exchange),
                 transaction_type=side, quantity=qty,
                 initial_price=(float(data.price) if data.price is not None else None),
                 status="OPEN", engine="paper", mode="paper",
@@ -205,7 +206,7 @@ def _opp_paper_register_chase(
                 "qty":           qty,
                 "limit_price":   float(data.price),
                 "initial_price": float(data.price),
-                "exchange":      (data.exchange or "NFO"),
+                "exchange":      exch_or_default(data.exchange),
                 "agent_slug":    "manual-ticket",
                 "action_type":   "place_order",
                 "chase_agg":     agg,
@@ -246,7 +247,7 @@ async def _opp_shadow_persist_row(
     try:
         async with async_session() as s:
             row = AlgoOrder(
-                account=account, symbol=sym, exchange=(data.exchange or "NFO"),
+                account=account, symbol=sym, exchange=exch_or_default(data.exchange),
                 transaction_type=side, quantity=qty,
                 initial_price=(float(data.price) if data.price is not None else None),
                 status="OPEN", engine="shadow", mode="shadow",

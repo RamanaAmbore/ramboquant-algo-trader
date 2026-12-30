@@ -19,6 +19,7 @@ import uuid
 from typing import Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger(__name__)
 
@@ -50,7 +51,7 @@ class ShadowTradeEngine:
         side = str(resolved["side"])
         qty = int(resolved["qty"] or 0)
         price = resolved.get("price")
-        exchange = resolved.get("exchange") or "NFO"
+        exchange = exch_or_default(resolved.get("exchange"))
         product = resolved.get("product") or "NRML"
 
         # Build the exact payload that kite.place_order would receive.

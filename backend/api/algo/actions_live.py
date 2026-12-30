@@ -15,6 +15,7 @@ import asyncio
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import run_preflight, diagnose_live_failure
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger(__name__)
 
@@ -283,7 +284,7 @@ def _al_place_resolve_params(
         _AgentShim(),
         str(params.get("account") or ""),
         str(params.get("symbol") or ""),
-        str(params.get("exchange") or "NFO"),
+        exch_or_default(params.get("exchange")),
         str(params.get("transaction_type") or params.get("side") or "SELL"),
         int(params.get("quantity") or params.get("qty") or 0),
         params.get("price"),
@@ -724,7 +725,7 @@ async def _al_prepare_hedge_leg(
 
     from backend.api.routes.orders_helpers import _live_chase_config
     hedge_cfg = _live_chase_config(aggressiveness, product=product)
-    hedge_cfg.exchange = exchange or "NFO"
+    hedge_cfg.exchange = exch_or_default(exchange)
     return oid, hedge_cfg
 
 
@@ -1048,7 +1049,7 @@ async def _action_place_order(agent, context: dict, params: dict):
         params.get("chase_level") or params.get("chase_aggressiveness") or "med"
     ).lower()
     cfg = _live_chase_config(aggressiveness, product=product)
-    cfg.exchange = exchange or "NFO"
+    cfg.exchange = exch_or_default(exchange)
 
     # 2026-11-28 correctness fix (audit finding on the 2026-11-27 P2 #3
     # reorder): the close-intent guard half of hedge resolution MUST
@@ -1262,7 +1263,7 @@ def _al_close_resolve_params(
     """
     account  = str(params.get("account") or "")
     symbol   = str(params.get("symbol") or params.get("tradingsymbol") or "")
-    exchange = str(params.get("exchange") or "NFO")
+    exchange = exch_or_default(params.get("exchange"))
     qty_raw  = params.get("quantity")
     if qty_raw is None:
         qty_raw = params.get("qty")
@@ -2161,7 +2162,7 @@ async def _chase_build_tasks(
     for p in rows:
         acct     = str(p.get("account", ""))
         symbol   = str(p.get("tradingsymbol", ""))
-        exchange = str(p.get("exchange") or "NFO")
+        exchange = exch_or_default(p.get("exchange"))
         qty_held = int(p.get("quantity") or 0)
         side     = "SELL" if qty_held > 0 else "BUY"
         qty      = abs(qty_held)

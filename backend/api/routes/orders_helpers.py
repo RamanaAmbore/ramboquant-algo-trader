@@ -20,7 +20,7 @@ from typing import Optional
 import msgspec
 from litestar.exceptions import HTTPException
 
-from backend.shared.exchanges import is_commodity_exchange
+from backend.shared.exchanges import is_commodity_exchange, exch_or_default
 from backend.api.schemas import OrderRow, OrdersResponse
 from backend.shared.exchanges import ALL_EXCHANGES
 from backend.shared.helpers.date_time_utils import timestamp_display
@@ -380,7 +380,7 @@ async def _start_live_chase(account: str, symbol: str, exchange: str,
     cfg = _live_chase_config(aggressiveness, intent=intent,
                              product=product, variety=variety,
                              validity=validity)
-    cfg.exchange = exchange or "NFO"
+    cfg.exchange = exch_or_default(exchange)
 
     loop = asyncio.get_running_loop()
     fut: asyncio.Future = loop.create_future()

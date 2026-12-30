@@ -18,6 +18,7 @@ from datetime import datetime, timedelta, timezone
 from litestar.exceptions import HTTPException
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger(__name__)
 
@@ -112,7 +113,7 @@ async def create_draft_once(data, request):
 
     sym = data.symbol.upper().strip()
     side = data.transaction_type.upper()
-    exch = (data.exchange or "NFO").upper()
+    exch = exch_or_default(data.exchange).upper()
     acct = (data.account or "").strip()
     price = float(data.price) if data.price is not None else None
 

@@ -20,7 +20,7 @@ from typing import Optional
 from litestar.exceptions import HTTPException
 
 from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
-from backend.shared.exchanges import is_commodity_exchange
+from backend.shared.exchanges import is_commodity_exchange, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.api.routes import orders_row_notify as _orn
@@ -1245,7 +1245,7 @@ async def _ticket_validate_input(data, request) -> tuple[str, str, int, int]:
     side = (data.side or "").upper()
     sym = (data.tradingsymbol or "").upper().strip()
     input_qty = int(data.quantity or 0)
-    exch = (data.exchange or "NFO")
+    exch = exch_or_default(data.exchange)
     contracts, lot_size = await _resolve_fno_qty(data, exch, sym, input_qty)
 
     return side, sym, contracts, lot_size
@@ -1389,7 +1389,7 @@ async def _ticket_gate_market_hours_and_align_price(data, sym: str) -> None:
     )
     from backend.api.routes.orders_helpers import _align_price_to_tick
 
-    target_exchange = data.exchange or "NFO"
+    target_exchange = exch_or_default(data.exchange)
     # Pre-warm the special-sessions cache from THIS async context before
     # the sync _build_now_ctx() call below (2026-10-20 fix) — closes the
     # cold-cache gap for this call site specifically.
@@ -1398,7 +1398,7 @@ async def _ticket_gate_market_hours_and_align_price(data, sym: str) -> None:
         raise HTTPException(status_code=409,
             detail=_ticket_closed_market_detail(target_exchange, sym))
 
-    _exch_for_snap = (data.exchange or "NFO")
+    _exch_for_snap = exch_or_default(data.exchange)
     data.price         = await _align_price_to_tick(_exch_for_snap, sym, data.price)
     data.trigger_price = await _align_price_to_tick(_exch_for_snap, sym, data.trigger_price)
 
@@ -1422,7 +1422,7 @@ async def _ticket_check_mcx_lot_cache(
         "expected _ticket_validate_input to have resolved lot_size. "
         f"exchange={data.exchange} sym={sym} side={side} lots={qty}."
     )
-    if not is_commodity_exchange((data.exchange or "NFO")):
+    if not is_commodity_exchange(exch_or_default(data.exchange)):
         return 0
     if lot_size <= 0:
         # Should be unreachable — validate_input raises 503 first — but
@@ -1449,7 +1449,7 @@ async def _ticket_run_preflight(data, account: str, sym: str, side: str, qty: in
     from backend.api.algo.actions import run_preflight as _run_preflight
     try:
         _pf = await _run_preflight(account, {
-            "exchange":         (data.exchange or "NFO"),
+            "exchange":         exch_or_default(data.exchange),
             "tradingsymbol":    sym,
             "quantity":         qty,
             "order_type":       (data.order_type or "LIMIT"),
@@ -1532,7 +1532,7 @@ async def _ticket_persist_live_algo_order(
         async with async_session() as _s_pre:
             _live_row = AlgoOrder(
                 account=account, symbol=sym,
-                exchange=(data.exchange or "NFO"),
+                exchange=exch_or_default(data.exchange),
                 transaction_type=side, quantity=qty,
                 initial_price=(float(data.price)
                                if data.price is not None else None),
@@ -1585,7 +1585,7 @@ async def _ticket_place_or_chase_live(
         order_id = await _start_live_chase(
             account=account,
             symbol=sym,
-            exchange=(data.exchange or "NFO"),
+            exchange=exch_or_default(data.exchange),
             transaction_type=side,
             quantity=qty,
             aggressiveness=(data.chase_aggressiveness or "low"),
@@ -1606,11 +1606,11 @@ async def _ticket_place_or_chase_live(
     else:
         broker = _broker_for(account)
         _kq_ticket = broker.translate_qty(
-            data.exchange or "NFO", qty, ls_for_translate)
+            exch_or_default(data.exchange), qty, ls_for_translate)
         order_id = await asyncio.to_thread(broker.place_order,
             intent=getattr(data, "intent", None),
             variety=(data.variety or "regular"),
-            exchange=(data.exchange or "NFO"),
+            exchange=exch_or_default(data.exchange),
             tradingsymbol=sym,
             transaction_type=side,
             quantity=_kq_ticket,
@@ -1697,7 +1697,7 @@ async def _ticket_handle_live_place_error(
     # else below (diagnosis, logging, alert, HTTPException) is unchanged.
     _is_confirm_timeout = isinstance(e, ChaseConfirmTimeout)
     diag_order = {
-        "exchange": data.exchange or "NFO",
+        "exchange": exch_or_default(data.exchange),
         "symbol":   sym,
         "side":     side,
         "qty":      qty,
@@ -1736,7 +1736,7 @@ async def _ticket_handle_live_place_error(
         diag = "diagnosis unavailable"
     logger.error(
         f"[LIVE-TICKET] place_order failed for {masked_acct} "
-        f"{(data.exchange or 'NFO')}/{sym} {(data.product or 'NRML')} "
+        f"{exch_or_default(data.exchange)}/{sym} {(data.product or 'NRML')} "
         f"{side} {qty} {order_type}"
         f"{f' @{data.price}' if data.price else ''}: "
         f"{kite_msg} | diag: {diag}"
@@ -1867,7 +1867,7 @@ async def _opp_live_handle_success(
         spawn_retained(record_manual_event(
             outcome="action_success", source=data.source or "ticket",
             account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
+            exchange=exch_or_default(data.exchange), side=side,
             qty=qty, mode="live", order_id=str(order_id),
         ))
     except Exception:
@@ -1912,7 +1912,7 @@ async def _opp_live_handle_success(
             # (same as the sibling call above) — subscribing is idempotent
             # and harmless even if the order never fills.
             spawn_retained(
-                _subscribe_filled_pairs([(sym, data.exchange or "NFO")])
+                _subscribe_filled_pairs([(sym, exch_or_default(data.exchange))])
             )
     except Exception:
         pass
@@ -2083,7 +2083,7 @@ async def _ticket_place_shadow(data, request, account: str, sym: str, side: str,
         spawn_retained(record_manual_event(
             outcome="action_success", source=data.source or "ticket",
             account=account, symbol=sym,
-            exchange=(data.exchange or "NFO"), side=side,
+            exchange=exch_or_default(data.exchange), side=side,
             qty=qty, mode="shadow", order_id=str(algo_order_id),
         ))
     except Exception:
@@ -2150,7 +2150,7 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
             strategy_id=int(data.strategy_id),
             account=account,
             tradingsymbol=sym,
-            exchange=(data.exchange or "NFO"),
+            exchange=exch_or_default(data.exchange),
             side_kite=side,
             quantity=qty,
             price_hint=(float(data.price)

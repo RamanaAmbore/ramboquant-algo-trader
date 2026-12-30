@@ -31,6 +31,7 @@ from typing import Callable, Optional
 
 from backend.api.algo.quote import QuoteSource
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger(__name__)
 
@@ -766,7 +767,7 @@ class PaperTradeEngine:
         algo_order_id = order.get("algo_order_id")
         account = str(order.get("account") or "").strip().upper()
         symbol  = str(order.get("symbol")  or "").strip().upper()
-        exchange = str(order.get("exchange") or "NFO").strip().upper()
+        exchange = exch_or_default(order.get("exchange")).strip().upper()
         side    = str(order.get("side") or "BUY").upper()
         qty     = int(order.get("qty") or 0)
         is_close = bool(order.get("is_close_intent"))

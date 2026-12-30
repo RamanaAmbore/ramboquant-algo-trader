@@ -4,7 +4,7 @@ Extracted from actions.py.
 """
 
 from backend.api.algo.expiry_close_cycle_action import paper_call_due as _cycle_due  # #127
-from backend.shared.exchanges import COMMODITY_EXCHANGES
+from backend.shared.exchanges import COMMODITY_EXCHANGES, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -186,7 +186,7 @@ async def _write_sim_order(agent, action_type: str, resolved: dict):
     side     = resolved["side"]
     qty      = int(resolved["qty"] or 0)
     price    = resolved.get("price")
-    exchange = resolved.get("exchange") or "NFO"
+    exchange = exch_or_default(resolved.get("exchange"))
 
     # Human-readable print-style line — shows up as logger.warning AND as
     # the AlgoOrder.detail column AND inside the tick_log entry so the
@@ -239,7 +239,7 @@ async def _sim_chase_close(agent, action_type: str, params: dict) -> None:
             "side":     side,
             "qty":      abs(qty_held),
             "price":    price,
-            "exchange": str(p.get("exchange") or "NFO"),
+            "exchange": exch_or_default(p.get("exchange")),
         })
 
 
@@ -371,7 +371,7 @@ async def _sim_place_or_close(agent, action_type: str, params: dict) -> None:
         "side":     side,
         "qty":      qty,
         "price":    price,
-        "exchange": str(params.get("exchange") or "NFO"),
+        "exchange": exch_or_default(params.get("exchange")),
     })
     # Template attach for sim-mode action fires (fanning TP/SL GTTs +
     # wing into SimGttBook) was removed (Bracket/Template-GTT removal,
@@ -662,7 +662,7 @@ async def _replay_paper_trade(agent, action_type: str, params: dict, context: di
     # see `_sim_resolve_qty`'s docstring for the full rationale.
     qty = int(params.get("quantity") or params.get("qty") or 0)
     limit_price = params.get("price")
-    exchange = str(params.get("exchange") or "NFO")
+    exchange = exch_or_default(params.get("exchange"))
 
     qty_ok, vol_note = _replay_volume_check(symbol, qty, exchange)
     if not qty_ok:
@@ -755,7 +755,7 @@ async def _shadow_trade(agent, action_type: str, params: dict, context: dict):
             "side": side,
             "qty": qty,
             "price": price,
-            "exchange": str(params.get("exchange") or "NFO"),
+            "exchange": exch_or_default(params.get("exchange")),
             "product": str(params.get("product") or "NRML"),
         },
     )
