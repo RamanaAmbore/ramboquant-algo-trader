@@ -24,6 +24,7 @@ import {
   resolveAnchorToTradeable,
   resolveUnderlyingTradingsymbol,
   pickUnderlyingSpot,
+  resolvePayoffBasis,
   resolveUnderlyingPrevClose,
   buildUndLiveFallbackEntry,
   resolveUnderlyingSpotTriple,
@@ -1250,5 +1251,48 @@ describe('resolvePayoffSpotState', () => {
     expect(resolvePayoffSpotState({
       spot: undefined, hasStrategy: true, strategyStale: false,
     })).toBe('unavailable');
+  });
+});
+
+describe('resolvePayoffBasis — overlay LTP / CHG% share the grids\' values (#186)', () => {
+  const opts = (rows, undLive) => ({ positions: rows, holdings: [], undLive, underlyingQuotes: {}, findNearestFuture: null, decomposeSymbol });
+  const option = { symbol: 'GOLD26DEC125000CE', underlying_anchor_contract: 'GOLD26FEBFUT' };
+  const future = { symbol: 'GOLD26FEBFUT', prev_close: 150000 };
+
+  const both = (rows) => {
+    const grid = resolveUnderlyingSpotTriple('GOLD', opts(rows, { GOLD: { ltp: 151500, close: 148000 } }));
+    const overlay = resolvePayoffBasis({ grid, rows, anchor: 'GOLD26FEBFUT', anchorSpot: 1, anchorQuoteClose: 148000, stratClose: 146000 });
+    return { grid, overlay };
+  };
+
+  it('held anchor future: overlay equals the grid, on the held settlement basis', () => {
+    const { grid, overlay } = both([option, future]);
+    expect(overlay).toEqual({ spot: grid.ltp, prevClose: grid.close });
+    expect(overlay.prevClose).toBe(150000);
+  });
+
+  it('anchor future not held: overlay equals the grid, on the quote close', () => {
+    const { grid, overlay } = both([option]);
+    expect(overlay).toEqual({ spot: grid.ltp, prevClose: grid.close });
+    expect(overlay.prevClose).toBe(148000);
+  });
+
+  it('a strategy anchor other than the grid contract keeps its own contract\'s basis', () => {
+    const grid = { ltp: 151500, close: 150000, resolvedTs: 'GOLD26FEBFUT' };
+    const rows = [future, { symbol: 'GOLD26APRFUT', prev_close: 152000 }];
+    const args = { grid, anchor: 'GOLD26APRFUT', anchorSpot: 153000, anchorQuoteClose: 149000 };
+    expect(resolvePayoffBasis({ ...args, rows })).toEqual({ spot: 153000, prevClose: 152000 });
+    expect(resolvePayoffBasis({ ...args, rows: [future] })).toEqual({ spot: 153000, prevClose: 149000 });
+  });
+
+  it('same contract: a price with no close in the grids gets no close in the overlay', () => {
+    const grid = { ltp: 151500, close: null, resolvedTs: 'GOLD26FEBFUT' };
+    expect(resolvePayoffBasis({ grid, anchor: 'GOLD26FEBFUT', stratClose: 146000 })).toEqual({ spot: 151500, prevClose: null });
+    expect(resolvePayoffBasis({ grid: { ...grid, ltp: null }, anchor: 'GOLD26FEBFUT', stratClose: 146000 }))
+      .toEqual({ spot: null, prevClose: 146000 });
+  });
+
+  it('returns nulls, never zeros, when nothing is known', () => {
+    expect(resolvePayoffBasis({ grid: null, anchor: '', rows: [] })).toEqual({ spot: null, prevClose: null });
   });
 });

@@ -57,7 +57,7 @@
     findNearestFuture, hasFNO,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
+  import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState, resolvePayoffBasis } from '$lib/data/resolveUnderlying';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { setStaleExtras, clearStaleExtras } from '$lib/data/staleSignal.js';
   import { derivStaleReasons } from '$lib/derivatives/staleReasons.js';
@@ -1015,13 +1015,17 @@
    *  "GOLD-27NOV26-FUT"), so it can never collide with this anchor's
    *  label again. This anchor stays unconditional (still gated only on
    *  "at least one real CE/PE present", same as before). */
+  /** The selected underlying's {ltp, close, resolvedTs}: the legs grid's anchor
+   *  row and the payoff overlay both read this one value (#186). */
+  const _selSpot = $derived.by(() => resolveUnderlyingSpotTriple(selectedUnderlying, {
+    positions, holdings, undLive: _undLive, underlyingQuotes: _underlyingQuotes, findNearestFuture,
+    decomposeSymbol,
+  }));
+
   const legsUnderlyingAnchor = $derived.by(() => {
     if (legsTab === 'expiry' || !selectedUnderlying) return null;
     if (!candidatePositions.some(c => c.kind === 'opt')) return null;
-    const { ltp, close, pct, resolvedTs, exchange } = resolveUnderlyingSpotTriple(selectedUnderlying, {
-      positions, holdings, undLive: _undLive, underlyingQuotes: _underlyingQuotes, findNearestFuture,
-      decomposeSymbol,
-    });
+    const { ltp, close, pct, resolvedTs, exchange } = _selSpot;
     return { underlying: selectedUnderlying, resolvedTs, exchange, ltp, close, pct, _isUnderlyingAnchor: true };
   });
 
@@ -2494,51 +2498,28 @@
   // contract or it won't sit where the curve says it should. A contango
   // MCX far-month strategy would otherwise show the marker at the
   // front-month price while the curve is priced on the anchor.
+  /** Overlay spot + prev close while the strategy is current for the selection,
+   *  else null (cold start / underlying switch). */
+  const _payoffBasis = $derived.by(() => {
+    if (String(strategy?.underlying || '').toUpperCase() !== selectedUnderlying.toUpperCase()) return null;
+    const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
+    return resolvePayoffBasis({
+      grid: _selSpot,
+      anchor,
+      rows: [...positions, ...holdings],
+      anchorSpot: anchor ? resolveAnchorContractSpot(anchor, strategy?.spot, (s) => liveSnap(s)?.ltp) : null,
+      anchorQuoteClose: anchor ? liveSnap(anchor)?.close : null,
+      stratClose: strategy?.spot_prev_close,
+    });
+  });
+
+  // Without a basis spot: the backend's own anchor-priced strategy.spot, then
+  // front-month (cold start), so the marker is never blank.
   const payoffSpot = $derived.by(() => {
-    const stratUnd = String(strategy?.underlying || '').toUpperCase();
-    if (stratUnd && stratUnd === selectedUnderlying) {
-      // Tier 1: live tick on the exact anchor contract (MCX/CDS — the
-      // strategy's own matching-expiry future).
-      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      if (anchor) {
-        // Tier 1+2 extracted (2026-12-01, operator: "whatever you show in
-        // payoff layover for underlying price, show it in position legs
-        // of derivatives too and snapshot and other places... consistent
-        // across") into resolveAnchorContractSpot — the SAME shared
-        // tier-chain the Legs anchor row / Snapshot grid / NavStrip / Pulse
-        // now call via resolveUnderlyingSpotTriple/computeRootSpotCache, so
-        // every surface prices an anchor contract through IDENTICAL logic.
-        // Pure refactor: behaviour here is byte-for-byte unchanged from the
-        // inline tier1(liveSnap)+tier2(strategy.spot) this replaces.
-        const v = resolveAnchorContractSpot(anchor, strategy?.spot, (s) => liveSnap(s)?.ltp);
-        if (v != null) return v;
-      } else {
-        // Tier 1b (C2 fix): NSE underlyings have no anchor future — the
-        // backend prices strategy.spot off the cash/index ticker
-        // (underlying_ltp_key: NIFTY→"NIFTY 50", stock→"NSE:<sym>"), the
-        // exact same ticker `resolveUnderlyingTradingsymbol` resolves to
-        // for an index/stock root (verified: both map to the SAME cash
-        // ticker, not a future — the b1b946a8 basis-mismatch class does
-        // NOT apply here). Reuse liveSpot's own Tier-1 lookup (`_undLive`,
-        // same live-tick source, same resolved symbol) instead of
-        // falling straight to the 5s-refetch-stepped strategy.spot below
-        // — without this the overlay LTP/CHG% "stepped" once per 5s
-        // refetch instead of ticking live like the rest of the page.
-        const _selLtp = _undLive[selectedUnderlying]?.ltp;
-        if (_selLtp > 0) return _selLtp;
-        // Tier 2 (no-anchor fallthrough): backend's own resolved value for
-        // this strategy — already anchor-priced
-        // (backend/api/routes/options.py:_resolve_spot). Reached only when
-        // Tier 1b has no live tick yet (cold store). Kept inline (not
-        // routed through resolveAnchorContractSpot) since there's no
-        // anchor symbol to try here — see that function's own docstring.
-        const s = Number(strategy?.spot || 0);
-        if (s > 0) return s;
-      }
-    }
-    // Tier 3: no strategy loaded yet for this underlying (cold start) —
-    // fall back to front-month so the marker isn't blank.
-    return liveSpot;
+    if (!_payoffBasis) return liveSpot;
+    if (_payoffBasis.spot != null) return _payoffBasis.spot;
+    const s = Number(strategy?.spot || 0);
+    return s > 0 ? s : liveSpot;
   });
 
   // Per-underlying live {ltp, close} map for the by-underlying Snapshot
@@ -2744,37 +2725,10 @@
     return value;
   });
 
-  // payoffPrevClose — matches payoffSpot's contract basis (the strategy's
-  // anchor contract) so the Payoff overlay's own SPOT chip Chg% isn't
-  // computed by mixing an anchor-contract LTP against a front-month close.
-  //
-  // Tier 1b (D2 fix, 2026-09): mirrors payoffSpot's own Tier 1b exactly —
-  // when there's no anchor future, use `_undLive[sel]?.close` (the SAME
-  // SSOT payoffSpot's Tier 1b and the Snapshot grid's P.Close column use)
-  // BEFORE falling through to `strategy.spot_prev_close`. Without this the
-  // two derived were asymmetric: payoffSpot already had this tier (added
-  // earlier this session) but payoffPrevClose didn't, so a real anchor-less
-  // spot (e.g. a correctly D1-fixed proxy-hedge shell) could still pair
-  // with a WRONG prev-close still carried on `strategy.spot_prev_close`
-  // (e.g. the proxy ETF's own prev_close) — producing a nonsensical CHG%
-  // even after D1 lands. Confirmed root cause of the GOLDM incident's
-  // +122,012.77% CHG% alongside D1.
-  const payoffPrevClose = $derived.by(() => {
-    const sel = selectedUnderlying;
-    const stratUnd = String(strategy?.underlying || '').toUpperCase();
-    if (stratUnd === String(sel).toUpperCase()) {
-      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      if (anchor) {
-        const c = liveSnap(anchor)?.close;
-        if (c != null && c > 0) return c;
-      } else {
-        const _c = _undLive[sel]?.close;
-        if (_c != null && _c > 0) return _c;
-      }
-      if ((strategy?.spot_prev_close ?? 0) > 0) return strategy.spot_prev_close;
-    }
-    return _prevClose;
-  });
+  // payoffPrevClose — the same basis as payoffSpot (resolvePayoffBasis): the
+  // grids' settlement prev_close for the same contract, never a broker quote
+  // close that bypasses the held row (#186).
+  const payoffPrevClose = $derived(_payoffBasis ? _payoffBasis.prevClose : _prevClose);
 
   // Live-adjusted: incorporate SSE-tick price moves on top of the broker
   // snapshot day_change_val. Without this, the DAY row in the payoff

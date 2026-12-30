@@ -345,6 +345,35 @@ export function resolveDisplayUnderlyingTs(root, rows, decomposeSym, findNearest
 }
 
 /**
+ * Spot and previous close for the Payoff overlay (#186). When the strategy
+ * prices off the same contract the grids show (`grid.resolvedTs`), or off no
+ * anchor at all, the overlay takes the grids' own values, so LTP and CHG% are
+ * identical by construction. A different anchor contract (another option
+ * month) keeps its own basis: that contract's held `prev_close`, else its
+ * quote close, else the strategy's.
+ *
+ * @param {{
+ *   grid: {ltp?: number|null, close?: number|null, resolvedTs?: string}|null,
+ *   anchor?: string|null, rows?: any[], anchorSpot?: number|null,
+ *   anchorQuoteClose?: number|null, stratClose?: number|null,
+ * }} opts
+ * @returns {{ spot: number|null, prevClose: number|null }} null = not known
+ */
+export function resolvePayoffBasis({ grid, anchor, rows, anchorSpot, anchorQuoteClose, stratClose }) {
+  const pos = (v) => (Number(v) > 0 ? Number(v) : null);
+  const a = String(anchor || '').toUpperCase();
+  if (!a || a === String(grid?.resolvedTs || '').toUpperCase()) {
+    // The strategy's close stands in only while the grids show nothing at all.
+    const spot = pos(grid?.ltp);
+    return { spot, prevClose: pos(grid?.close) ?? (spot == null ? pos(stratClose) : null) };
+  }
+  return {
+    spot: pos(anchorSpot),
+    prevClose: resolveUnderlyingPrevClose(rows, a, pos(anchorQuoteClose) ?? pos(stratClose)).value,
+  };
+}
+
+/**
  * Resolve a live-tick-first spot value for an underlying's pricing ANCHOR
  * contract — the shared Tier-1/Tier-2 core of the Payoff overlay's own
  * `payoffSpot` $derived.by (derivatives/+page.svelte). Extracted (2026-12-01,

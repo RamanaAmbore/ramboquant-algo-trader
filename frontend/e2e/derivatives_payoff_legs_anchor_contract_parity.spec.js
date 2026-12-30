@@ -73,6 +73,16 @@ const FRONT_MONTH_FUT = 'GOLD26DECFUT';   // naive (WRONG) resolution
 const REAL_ANCHOR_FUT = 'GOLD26FEBFUT';   // real settlement-cycle anchor
 const ANCHOR_TICK_LTP = 149800;           // Tier 1: live tick on the real anchor
 const STRATEGY_SPOT_FALLBACK = 148000;    // Tier 2: distinct decoy value
+const ANCHOR_QUOTE_CLOSE = 148800;        // broker quote close (bypassed when held)
+const HELD_PREV_CLOSE = 150000;           // held row's settlement prev_close (#186)
+
+function _futRow() {
+  return {
+    ..._ceRow(), tradingsymbol: REAL_ANCHOR_FUT, symbol: REAL_ANCHOR_FUT, strike: undefined,
+    underlying_anchor_contract: null, underlying_ltp: null,
+    average_price: 149000, last_price: ANCHOR_TICK_LTP, prev_close: HELD_PREV_CLOSE,
+  };
+}
 
 function _ceRow() {
   return {
@@ -88,13 +98,20 @@ function _ceRow() {
   };
 }
 
-async function _setup(page) {
+async function _setup(page, { extraRows = [], quoted = true, heldLtp = STRATEGY_SPOT_FALLBACK } = {}) {
   await loginAsAdmin(page);
     // Pin the browser clock to a weekday inside NSE+MCX hours: the app's per-exchange gate
     // (quoteStream's market watcher) closes the live SSE stream whenever BOTH markets are
     // closed, so a tick-driven spec is only deterministic at a market-open instant.
     await page.clock.setFixedTime(new Date('2026-12-16T11:00:00+05:30'));
-  const rows = [_ceRow()];
+  const rows = [{ ..._ceRow(), underlying_ltp: heldLtp }, ...extraRows];
+  // Broker quote close: the anchor's own, and a decoy on the front month.
+  await page.route('**/api/quote/batch**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ items: !quoted ? [] : [
+      { exchange: 'MCX', tradingsymbol: REAL_ANCHOR_FUT, ltp: ANCHOR_TICK_LTP, close: ANCHOR_QUOTE_CLOSE },
+      { exchange: 'MCX', tradingsymbol: FRONT_MONTH_FUT, ltp: 144000, close: 143000 },
+    ] }) });
+  });
   const instruments = [
     { s: OPTION_SYM, e: 'MCX', t: 'CE', ls: 1, ts: 1, u: UNDERLYING, x: '2026-12-29', k: 150000 },
     { s: FRONT_MONTH_FUT, e: 'MCX', t: 'FUT', ls: 1, ts: 1, u: UNDERLYING, x: '2026-12-31' },
@@ -151,7 +168,7 @@ async function _setup(page) {
   // strategy.spot decoy value instead of this tick.
   await page.route('**/api/quotes/stream', (route) => {
     const frame = `event: tick\ndata: ${JSON.stringify({ sym: REAL_ANCHOR_FUT, ltp: ANCHOR_TICK_LTP })}\n\n`;
-    route.fulfill({ status: 200, contentType: 'text/event-stream', body: frame });
+    route.fulfill({ status: 200, contentType: 'text/event-stream', body: quoted ? frame : 'event: heartbeat\ndata: {}\n\n' });
   });
   await page.goto(`/admin/derivatives?u=${UNDERLYING}`, { waitUntil: 'domcontentloaded', timeout: 30_000 });
   await expect(page.locator('#opt-legs-view')).toBeVisible({ timeout: 20_000 });
@@ -189,5 +206,41 @@ test.describe('Derivatives — Payoff overlay / Legs anchor row price consistenc
     // Neither must have silently regressed to the Tier-2 decoy value.
     expect(payoffSpotVal).not.toBeCloseTo(STRATEGY_SPOT_FALLBACK, 0);
     expect(anchorLtpVal).not.toBeCloseTo(STRATEGY_SPOT_FALLBACK, 0);
+  });
+});
+
+// #186: overlay, Snapshot grid and Legs grid show one LTP and one Chg % — the
+// held settlement basis when the anchor future is held, the anchor's quote
+// close when it is not.
+test.describe('Derivatives — overlay Chg % equals the grids (#186)', () => {
+  for (const c of [
+    { name: 'anchor future held', extraRows: () => [_futRow()], basis: HELD_PREV_CLOSE },
+    { name: 'anchor future not held', extraRows: () => [], basis: ANCHOR_QUOTE_CLOSE },
+  ]) {
+    test(`${c.name}: identical LTP and Chg % on all three`, async ({ page }) => {
+      await _setup(page, { extraRows: c.extraRows() });
+      const want = Number((((ANCHOR_TICK_LTP - c.basis) / c.basis) * 100).toFixed(2));
+      const overlay = page.locator('.payoff-stats .ps-row .ps-v');
+      const anchorRow = page.locator('.cand-row-underlying-anchor').first();
+      const snapRow = page.locator('.byund-row', { has: page.locator('.byund-und', { hasText: /^GOLD$/ }) }).first();
+      const read = async () => ({
+        overlay: [_num(await overlay.nth(0).textContent()), _num(await overlay.nth(1).textContent())],
+        legs: [_num(await anchorRow.locator('.tf-cell').first().textContent()), _num(await anchorRow.locator('.cand-anchor-chg-sep').textContent())],
+        snapshot: [_num(await snapRow.locator('span.num').nth(0).textContent()), _num(await snapRow.locator('.byund-chg-sep').textContent())],
+      });
+      const same = [ANCHOR_TICK_LTP, want];
+      await expect.poll(read, { timeout: 20_000 }).toEqual({ overlay: same, legs: same, snapshot: same });
+    });
+  }
+
+  test('anchor with no tick or quote: overlay shows the grids\' price and no Chg %', async ({ page }) => {
+    const POLL_LTP = 147900; // held row's underlying_ltp, distinct from strategy.spot
+    await _setup(page, { quoted: false, heldLtp: POLL_LTP });
+    const overlay = page.locator('.payoff-stats .ps-row .ps-v');
+    const anchorRow = page.locator('.cand-row-underlying-anchor').first();
+    await expect.poll(async () => _num(await overlay.nth(0).textContent()), { timeout: 20_000 }).toBe(POLL_LTP);
+    await expect.poll(async () => _num(await anchorRow.locator('.tf-cell').first().textContent())).toBe(POLL_LTP);
+    await expect(anchorRow.locator('.cand-anchor-chg-sep')).toHaveText('—');
+    await expect(page.locator('.payoff-stats .ps-k', { hasText: 'Chg %' })).toHaveCount(0);
   });
 });
