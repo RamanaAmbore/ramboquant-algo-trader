@@ -89,7 +89,7 @@
       Refreshed at {_newsRefresh}
     </div>
   {/if}
-  <ul class="newslist" class:newslist-no-src={!showSource} style:--newslist-cols={columns}>
+  <ul class="newslist fs-rows" class:newslist-no-src={!showSource} style:--newslist-cols={columns}>
     {#each _news.slice(0, limit) as item}
       <li class="newslist-row">
         <span class="newslist-time" title={item.timestamp || ''}>
@@ -108,7 +108,7 @@
     {/each}
   </ul>
 {:else if !_loading && emptyMessage}
-  <div class="newslist-empty">{emptyMessage}</div>
+  <div class="newslist-empty fs-empty">{emptyMessage}</div>
 {/if}
 
 <style>

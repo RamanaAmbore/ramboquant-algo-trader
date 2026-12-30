@@ -205,7 +205,7 @@
       {/snippet}
     </CardHeader>
     <div class="strat-table-wrap algo-grid-chrome">
-      <table class="algo-table strat-table">
+      <table data-colw="strategy.lots" class="algo-table strat-table">
         <thead>
           <tr>
             <th>Opened (IST)</th>

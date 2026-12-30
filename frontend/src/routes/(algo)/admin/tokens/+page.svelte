@@ -388,7 +388,7 @@
   />
 {:else}
   <div class="algo-status-card p-0 overflow-hidden content-fade-in" data-status="inactive">
-    <table class="algo-table">
+    <table data-colw="grammar.tokens" class="algo-table">
       <thead>
         <tr>
           <th class="text-left py-1.5 px-2">Kind</th>

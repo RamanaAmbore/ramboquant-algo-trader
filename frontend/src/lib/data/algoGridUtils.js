@@ -12,6 +12,8 @@
  */
 
 import { priceFmt, pctFmt, aggCompact } from '$lib/format';
+import { attachColumnWidths, liftMaxWidth } from './columnWidths.js';
+export { attachColumnWidths, liftMaxWidth };
 
 /** True when the viewport is narrow (≤720px) at module evaluation time.
  *  Used to set rowHeight so CSS and JS stay in sync on mobile. */
@@ -211,11 +213,16 @@ export function pinColumnsThrough(colDefs, throughField) {
  *
  * Usage:
  *   const grid = createGrid(el, mkBaseGridOpts());
- *   syncGridRowHeightVar(el);
+ *   syncGridRowHeightVar(el, grid);
+ *
+ * Passing the grid also persists user column widths under the container's
+ * `data-colw` id.
  *
  * @param {HTMLElement} gridEl - The grid container element (passed to createGrid)
+ * @param {any} [api] - the ag-Grid api
  */
-export function syncGridRowHeightVar(gridEl) {
+export function syncGridRowHeightVar(gridEl, api) {
+  if (api) attachColumnWidths(api, gridEl);
   const rowH = _isMobile ? 34 : 26;
   gridEl.style.setProperty('--ag-row-height', `${rowH}px`);
 }

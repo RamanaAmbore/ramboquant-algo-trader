@@ -2616,8 +2616,7 @@
   /* W/L grid — explicit height so ag-Grid (domLayout: 'normal')
      measures + scrolls internally. Earlier max-height + overflow:auto
      on the wrapper with autoHeight on the grid caused ag-Grid to
-     mis-measure and render an invisible header. Fullscreen mode
-     fills the modal via flex:1 + min-height. */
+     mis-measure and render an invisible header. */
   .dash-wl-grid {
     width: 100%;
     height: 18rem;
@@ -2634,15 +2633,6 @@
     height: 3.5rem;
     cursor: default;
   }
-  .fs-card-on .dash-wl-grid {
-    flex: 1;
-    height: auto;
-    min-height: calc(100vh - 14rem);
-    min-height: calc(100dvh - 14rem);
-  }
-  .fs-card-on .dash-wl-grid.is-empty {
-    min-height: 3.5rem;
-  }
 
   /* Util-% gradient bands — pnl-gain (green, low util) and pnl-loss
      (red, dangerous util) already live in the algo theme; util-warn
@@ -2658,8 +2648,7 @@
   }
 
   /* Scrollable rows container — default-size cards cap the visible
-     height so 10 rows don't bloat the card; fullscreen mode lifts
-     the cap to fill the modal. Custom scrollbar matches the algo
+     height so 10 rows don't bloat the card. Custom scrollbar matches the algo
      palette (muted slate, amber on hover). */
   .wl-rows {
     display: flex;
@@ -2679,12 +2668,6 @@
   }
   .wl-rows::-webkit-scrollbar-thumb:hover {
     background: var(--algo-amber-border);
-  }
-  /* Fullscreen mode lifts the height cap so the operator can scan
-     the full top-10 (or top-50 in the future) without scrolling. */
-  .fs-card-on .wl-rows {
-    max-height: calc(100vh - 12rem);
-    max-height: calc(100dvh - 12rem);
   }
   .wl-row {
     display: flex;

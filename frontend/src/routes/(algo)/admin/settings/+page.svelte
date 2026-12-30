@@ -781,7 +781,7 @@
     {/if}
     {#if proxies.length}
       <div class="overflow-x-auto mb-2">
-        <table class="algo-table">
+        <table data-colw="settings.proxies" class="algo-table">
           <thead class="opacity-70">
             <tr><th class="text-left p-1">Proxy</th>
                 <th class="text-left p-1">Target</th>
@@ -866,7 +866,7 @@
     </div>
     {#if scheduleDefaults.length}
       <div class="overflow-x-auto mb-3">
-        <table class="algo-table">
+        <table data-colw="settings.schedule" class="algo-table">
           <thead class="opacity-70">
             <tr>
               <th class="text-left p-1">Gate</th>
@@ -923,7 +923,7 @@
     </div>
     {#if scheduleOverrides.length}
       <div class="overflow-x-auto mb-2">
-        <table class="algo-table">
+        <table data-colw="settings.sessions" class="algo-table">
           <thead class="opacity-70">
             <tr>
               <th class="text-left p-1">Gate</th>

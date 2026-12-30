@@ -709,7 +709,7 @@
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.segment" class="pnl-tbl">
             <thead>
               <tr><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
@@ -733,7 +733,7 @@
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.account" class="pnl-tbl">
             <thead>
               <tr><th>Account</th><th>Segment</th><th>Kind</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
@@ -758,7 +758,7 @@
       {:else}
         <p class="tab-hint">Top by |total P&L|, max 50.</p>
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.symbol" class="pnl-tbl">
             <thead>
               <tr><th>Symbol</th><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
@@ -781,7 +781,7 @@
         <p class="empty-hint">No daily data in range.</p>
       {:else}
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.date" class="pnl-tbl">
             <thead>
               <tr><th>Date</th><th class="num">Total P&L</th><th class="num">Day P&L</th></tr>
             </thead>
@@ -875,7 +875,7 @@
       </div>
       {#if csvResult.sample?.length}
         <div class="tbl-wrap" style="margin-top:0.5rem">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.detail" class="pnl-tbl">
             <thead>
               <tr><th>Symbol</th><th>Segment</th><th class="num">Qty</th><th class="num">Total P&L</th></tr>
             </thead>

@@ -2951,16 +2951,6 @@
     flex: 0 0 auto;
   }
 
-  /* Fullscreen card override — chart fills most of viewport */
-  :global(.fs-card-on) .cw-chart-container {
-    min-height: calc(100vh - 14rem) !important;
-  }
-  @media (max-width: 600px) {
-    :global(.fs-card-on) .cw-chart-container {
-      min-height: calc(100vh - 12rem) !important;
-    }
-  }
-
   /* In-flight chart-load lock — applied to the symbol picker bar and
      the controls row while `_histLoading` is true. CSS
      `pointer-events: none` covers child elements that don't accept

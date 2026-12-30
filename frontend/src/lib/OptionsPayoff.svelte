@@ -1282,14 +1282,14 @@
   {/if}
 {/snippet}
 
-<div class="payoff-chart algo-chart-frame" style="--chart-h: {height}px">
+<div class="payoff-chart algo-chart-frame fs-pass" style="--chart-h: {height}px">
   {#if (legCount ?? 0) === 0 && !payoff.length}
     <!-- No legs selected — chart has nothing to plot. Tell the
          operator instead of leaving a stale "Resolving spot…" message
          that implied an in-flight fetch when there's actually nothing
          to fetch. -->
     {@render toggleStack()}
-    <div class="payoff-empty">
+    <div class="payoff-empty fs-fill">
       Pick legs to see payoff.
     </div>
   {:else if loading && (!payoff.length || spot == null)}
@@ -1302,7 +1302,7 @@
          caller only ever sets true during the genuine first-load window
          (never during a routine underlying switch once anything has
          loaded this session — see `spotState` for that case). -->
-    <div class="payoff-empty">
+    <div class="payoff-empty fs-fill">
       Resolving spot…
     </div>
   {:else if !payoff.length && spotState === 'error'}
@@ -1311,7 +1311,7 @@
          not keep saying "Resolving spot…" forever; the backend retries
          on its own 5s cadence, this is just telling the operator why
          nothing has rendered yet. -->
-    <div class="payoff-empty payoff-empty-error" data-testid="payoff-spot-state-error">
+    <div class="payoff-empty fs-fill payoff-empty-error" data-testid="payoff-spot-state-error">
       Spot price unavailable — retrying automatically.
     </div>
   {:else if !payoff.length && spotState === 'loading'}
@@ -1321,12 +1321,12 @@
          loaded for SOME underlying earlier) while THIS underlying's own
          first fetch is still in flight/stale. Without this the operator
          sees the generic, inaccurate "No payoff data." below. -->
-    <div class="payoff-empty" data-testid="payoff-spot-state-loading">
+    <div class="payoff-empty fs-fill" data-testid="payoff-spot-state-loading">
       Resolving spot…
     </div>
   {:else if !payoff.length}
     {@render toggleStack()}
-    <div class="payoff-empty">
+    <div class="payoff-empty fs-fill">
       No payoff data.
     </div>
   {:else}
@@ -1390,7 +1390,7 @@
       different effective widths — the garble the operator was
       seeing was the fg curve drifting off the bg coordinate grid.
     -->
-    <div class="payoff-svg-stack {_pulse.classOf('payoff')}" class:payoff-snap={_snapTransition}>
+    <div class="payoff-svg-stack fs-fill {_pulse.classOf('payoff')}" class:payoff-snap={_snapTransition}>
     <!-- Top-right Holdings/Draft toggle stack (iteration 3 relocation; see toggleStack snippet). -->
     {@render toggleStack()}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -1932,19 +1932,7 @@
     position: relative;
     width: 100%;
     height: var(--chart-h, 280px);
-  }
-  /* Fullscreen card → chart fills the viewport. The parent card has
-     `.fs-card-on` (position: fixed; inset: 2rem); take everything
-     minus the card header (~5rem) + a comfortable bottom pad for
-     stats + legend. */
-  :global(.fs-card-on) .payoff-svg-stack {
-    height: calc(100vh - 12rem) !important;
-    min-height: 360px;
-  }
-  @media (max-width: 600px) {
-    :global(.fs-card-on) .payoff-svg-stack {
-      height: calc(100vh - 9rem) !important;
-    }
+    --fs-fill-min: 360px;
   }
   .payoff-svg {
     position: absolute;

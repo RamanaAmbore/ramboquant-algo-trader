@@ -648,7 +648,7 @@
         action={{ label: 'Pick a thread →', onClick: () => { activeTab = 'research'; } }}
       />
     {:else}
-      <table class="algo-table drafts-table">
+      <table data-colw="mcp.drafts" class="algo-table drafts-table">
         <thead>
           <tr>
             <th>Source</th>
@@ -730,7 +730,7 @@
         icon="inbox"
       />
     {:else}
-      <table class="algo-table research-table">
+      <table data-colw="mcp.research" class="algo-table research-table">
         <thead>
           <tr>
             <th>When</th>
@@ -986,7 +986,7 @@
     <article class="lab-card">
       <h2>3. Available tools (Phase 1)</h2>
       <p>The MCP server exposes these research tools. <code>save_agent_draft</code> is the only write — it creates an INACTIVE Agent in paper-mode (cannot activate or place orders). Phase 3 adds gated trade tools (place_order with per-call confirm token).</p>
-      <table class="algo-table tools-table">
+      <table data-colw="mcp.tools" class="algo-table tools-table">
         <thead><tr><th>Tool</th><th>Purpose</th></tr></thead>
         <tbody>
           {#each TOOLS as t (t.name)}

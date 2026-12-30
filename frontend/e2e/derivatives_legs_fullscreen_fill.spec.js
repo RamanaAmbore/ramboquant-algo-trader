@@ -8,8 +8,8 @@
  * Root causes fixed (both in
  * `frontend/src/routes/(algo)/admin/derivatives/+page.svelte`):
  *   1. A stale `:global(.fs-card-on) .cand-scroll { max-height: calc(100vh
- *      - 28rem) !important; }` rule predated the shared `.fs-content-fill`
- *      mechanism and silently capped `.cand-scroll` far below the real
+ *      - 28rem) !important; }` rule predated the shared full-screen
+ *      fill mechanism and silently capped `.cand-scroll` far below the real
  *      available height. Removed.
  *   2. Even with (1) fixed, `.cand-grid` only grew to its own content's
  *      natural height inside the now-correctly-tall `.cand-scroll`,
@@ -33,8 +33,9 @@
  *   4. Reusable — same authOnce() helper idiom as the sibling
  *                 payoff_fullscreen_chrome.spec.js.
  *   5. UX       — non-fullscreen sizing is unchanged (no grid-template-rows
- *                 leak outside `.fs-card-on`); sparse (1-row) leg lists
- *                 don't get comedically stretched rows (align-content:start).
+ *                 leak outside `.fs-card-on`); sparse (1-2 row) leg lists
+ *                 share the free height between their rows (#178; replaces
+ *                 the earlier natural-row-height rule).
  *
  * Run (--workers=1 — see waitForLayoutSettled's comment; this repo's sibling
  * specs use the same convention to avoid 9-way default-parallelism
@@ -167,10 +168,11 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
 
   test('fullscreen fill + TOTAL-pin rules are present in source', () => {
     const src = derivsSource();
-    expect(src, 'opt-legs-card.fs-card-on flex-column rule must exist')
-      .toContain('.opt-legs-card.fs-card-on)');
-    expect(src, '.cand-scroll must grow via flex:1 1 0 in fullscreen')
-      .toContain('flex: 1 1 0');
+    expect(src, '.cand-scroll must use the shared full-screen fill class')
+      .toContain('cand-scroll algo-grid-chrome fs-fill');
+    expect(fs.readFileSync(path.resolve(DERIV_PAGE, '../../../../../app.css'), 'utf8'),
+      'the shared .fs-fill rule must grow the element')
+      .toContain(':is(.fs-card-on, .fs-sheet) .fs-fill {\n  flex: 1 1 0 !important;');
     expect(src, '.cand-grid must use the 3-row pin-TOTAL-to-bottom template')
       .toContain('grid-template-rows: auto 1fr auto');
     expect(src, '.cand-body-rows wrapper must exist (groups rows for the 1fr track)')
@@ -267,8 +269,8 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
     }
   });
 
-  // ── Sparse leg list — rows must not stretch to fill the 1fr track ───────────
-  test('a short leg list keeps natural row height (align-content:start)', async ({ page }) => {
+  // ── Sparse leg list — rows share the free height (#178) ─────────────────────
+  test('a short leg list grows its rows to fill the body track', async ({ page }) => {
     await authOnce(page);
     await page.goto('/admin/derivatives');
     await page.waitForLoadState('domcontentloaded');
@@ -308,9 +310,15 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
     });
     console.log(`[legs_fs_fill/sparse] row heights: ${JSON.stringify(rowHeights)}`);
 
+    // Body rows include the underlying anchor row, which is not a `.cand-row`.
+    const track = await page.locator('.opt-legs-card.fs-card-on .cand-body-rows').evaluate((el) => ({
+      height: el.getBoundingClientRect().height,
+      used: [...el.children].reduce((sum, c) => sum + c.getBoundingClientRect().height, 0),
+    }));
     for (const h of rowHeights) {
-      expect(h, `leg row height ${h}px must stay natural (<= 60px), not stretch to fill the 1fr track`).toBeLessThanOrEqual(60);
+      expect(h, `leg row height ${h}px must grow past its natural height`).toBeGreaterThan(60);
     }
+    expect(track.height - track.used, 'rows leave no empty band in the body track').toBeLessThanOrEqual(8);
 
     const defaultBtn = page.locator('.default-btn').first();
     if (await defaultBtn.isVisible().catch(() => false)) {

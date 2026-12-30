@@ -1,6 +1,6 @@
 <script>
   import { onMount, onDestroy, tick, untrack } from 'svelte';
-  import { resolveRowExchange } from '$lib/data/rowExchange.js';
+  import { resolveRowExchange } from '$lib/data/rowExchange.js'; import { attachColumnWidths, liftMaxWidth } from '$lib/data/columnWidths.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { acctColor } from '$lib/account';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -513,7 +513,8 @@
    *  area) + a 2px border allowance.
    *  @param {number} rowCount */
   function _capHoldingsBreakdownHeight(rowCount) {
-    if (!holdingsAllGrid || !holdingsAllEl) return;
+    // Full screen owns the layout: the grid takes the card's height there.
+    if (!holdingsAllGrid || !holdingsAllEl || _fsHoldingsDetail) return;
     try {
       const capped = rowCount > _HOLDINGS_BREAKDOWN_CAP_ROWS;
       const nextLayout = capped ? 'normal' : 'autoHeight';
@@ -969,7 +970,7 @@
     { headerName: 'St', field: 'pair_group_key', colId: 'pos_state',
       hide: true,
       width: 38, minWidth: 38, maxWidth: 38,
-      pinned: 'left', resizable: false, sortable: false, suppressMovable: true,
+      pinned: 'left', sortable: false, suppressMovable: true,
       headerTooltip: 'Position state: Paired (P1/P2 cyan) · Orphan (◇ amber) · GTT (green)',
       // Shared priority logic (GTT > auto-paired > orphan) lives in
       // positionStateBadge.js — converted from an independent copy
@@ -1204,14 +1205,14 @@
     // stuck at its static 22px literal. Set both inline, from the same
     // _rowH value, so they can never diverge on any breakpoint.
     el.style.setProperty('--ag-header-height', `${_rowH}px`);
-    return _createGrid(el, {
+    return attachColumnWidths(_createGrid(el, {
       // ag-Grid v33 changed the default theme to the Theming-API
       // (themeQuartz). Pinning to 'legacy' keeps the existing CSS-file
       // theming we've built up (ag-theme-ramboq + ag-theme-algo) so we
       // don't have to migrate the palette + density rules to the new
       // API right now.
       theme: 'legacy',
-      columnDefs: colDefs,
+      columnDefs: liftMaxWidth(colDefs),
       rowData,
       // Row identity for in-place updates — without this, ag-Grid
       // tears down every <div> row on every setGridOption('rowData')
@@ -1269,7 +1270,7 @@
         _openPerfCtxMenu(sym, exch, me.clientX, me.clientY);
       },
       ...extraOpts,
-    });
+    }), el);
   }
 
   /**
@@ -2297,7 +2298,7 @@
   });
 
   $effect(() => {
-    try { histPnlGrid?.setGridOption('columnDefs', _histColDefs); } catch (_) {}
+    try { histPnlGrid?.setGridOption('columnDefs', liftMaxWidth(_histColDefs)); } catch (_) {}
   });
 
   $effect(() => {
@@ -2441,11 +2442,11 @@
 {#if !_agGridReady}
   <div class="perf-grid-loading" role="status" aria-live="polite">Loading grid…</div>
 {/if}
-<div bind:this={navEl}    class="ag-theme-quartz {theme} mb-2 w-full" class:hidden={fundsNavTab !== 'nav'}></div>
+<div bind:this={navEl} data-colw="perf.nav"    class="ag-theme-quartz {theme} mb-2 w-full fs-fill" class:hidden={fundsNavTab !== 'nav'}></div>
 {#if fundsNavTab === 'nav'}
   <p class="perf-nav-caption" data-testid="perf-nav-caption">NAV = Cash (net of premium) + Open options MV + Holdings Value. Open options MV is a market value (negative for short options), not a P&amp;L — compare P&amp;L on the positions grid.</p>
 {/if}
-<div bind:this={fundsEl}  class="ag-theme-quartz {theme} mb-2 w-full" class:hidden={fundsNavTab !== 'funds'}></div>
+<div bind:this={fundsEl} data-colw="perf.funds"  class="ag-theme-quartz {theme} mb-2 w-full fs-fill" class:hidden={fundsNavTab !== 'funds'}></div>
 
 <!-- Tabs — Positions / Holdings. No account picker here; the page-
      level picker above scopes both tabs uniformly. -->
@@ -2490,7 +2491,7 @@
   {#if !_agGridReady}
     <div class="perf-grid-loading" role="status" aria-live="polite">Loading grid…</div>
   {/if}
-  <div bind:this={positionsSummaryEl} class="ag-theme-quartz {theme} mb-2 w-full"></div>
+  <div bind:this={positionsSummaryEl} data-colw="perf.positions-summary" class="ag-theme-quartz {theme} mb-2 w-full fs-fill"></div>
 </section>
 
 <section class="perf-grid-card"
@@ -2507,7 +2508,7 @@
   {#if !_agGridReady}
     <div class="perf-grid-loading" role="status" aria-live="polite">Loading grid…</div>
   {/if}
-  <div bind:this={holdingsSummaryEl} class="ag-theme-quartz {theme} mb-2 w-full"></div>
+  <div bind:this={holdingsSummaryEl} data-colw="perf.holdings-summary" class="ag-theme-quartz {theme} mb-2 w-full fs-fill"></div>
 </section>
 
 <!-- Fund Balances section retired here — moved into the Funds & NAV
@@ -2527,7 +2528,7 @@
     showControls={showGridControls}
     onDownload={() => positionsAllGrid?.exportDataAsCsv({ fileName: 'positions.csv' })}
   />
-  <div bind:this={positionsAllEl} class="ag-theme-quartz {theme} w-full" data-testid="positions-breakdown-grid"></div>
+  <div bind:this={positionsAllEl} data-colw="perf.positions" class="ag-theme-quartz {theme} w-full fs-fill" data-testid="positions-breakdown-grid"></div>
 </section>
 
 <section class="perf-grid-card"
@@ -2541,7 +2542,7 @@
     showControls={showGridControls}
     onDownload={() => holdingsAllGrid?.exportDataAsCsv({ fileName: 'holdings.csv' })}
   />
-  <div bind:this={holdingsAllEl} class="ag-theme-quartz {theme} w-full" data-testid="holdings-breakdown-grid"></div>
+  <div bind:this={holdingsAllEl} data-colw="perf.holdings" class="ag-theme-quartz {theme} w-full fs-fill" data-testid="holdings-breakdown-grid"></div>
 </section>
 
 <!-- Historical Performance — flat Account×Month realized-P&L table
@@ -2600,8 +2601,8 @@
          ag-theme-quartz {theme} is the EXACT class the Breakdown grids
          below use — same cream `.ag-theme-ramboq` border/header/cell/
          totals-row CSS, reused verbatim rather than re-implemented. -->
-    <div bind:this={histPnlEl}
-         class="ag-theme-quartz {theme} w-full"
+    <div bind:this={histPnlEl} data-colw="perf.history-pnl"
+         class="ag-theme-quartz {theme} w-full fs-fill"
          class:hidden={_histRows.length === 0}
          data-testid="hist-pnl-grid"></div>
   </section>
@@ -2842,21 +2843,6 @@
   }
 
   .hidden { display: none; }
-
-  /* Summary / Breakdown grid cards — each wraps a CardHeader (title +
-     canonical Search/Fullscreen/Download cluster) + one ag-Grid.
-     Fullscreen promotes the ag-Grid to fill the viewport, mirroring
-     MarketPulse's `.mp-bucket-wrap.fs-card-on .bucket-grid` and
-     admin/derivatives' equivalent rules. */
-  .perf-grid-card.fs-card-on .ag-theme-quartz {
-    height: calc(100vh - 8rem) !important;
-    min-height: 320px !important;
-  }
-  @media (max-width: 600px) {
-    .perf-grid-card.fs-card-on .ag-theme-quartz {
-      height: calc(100vh - 6rem) !important;
-    }
-  }
 
   /* ── Page banners ────────────────────────────────────────────────
      Two flavours, both palette-aware:

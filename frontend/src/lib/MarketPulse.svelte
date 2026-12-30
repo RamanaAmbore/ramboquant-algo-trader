@@ -3790,10 +3790,10 @@
   {#if showSummary}
     <!-- Positions Summary — per-account Day P&L + P&L. -->
     <div class="mp-section-label">Positions Summary</div>
-    <div bind:this={positionsSummaryEl} class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
+    <div bind:this={positionsSummaryEl} data-colw="pulse.positions-summary" class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
     <!-- Holdings Summary — per-account Day P&L + P&L + Cur Val. -->
     <div class="mp-section-label">Holdings Summary</div>
-    <div bind:this={holdingsSummaryEl} class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
+    <div bind:this={holdingsSummaryEl} data-colw="pulse.holdings-summary" class="ag-theme-quartz ag-theme-algo summary-grid mb-2"></div>
   {/if}
 
   {#if showFunds}
@@ -3801,7 +3801,7 @@
          Collateral. Shared cash/margin context between Positions
          and Holdings summaries above. -->
     <div class="mp-section-label">Funds</div>
-    <div bind:this={fundsEl} class="ag-theme-quartz ag-theme-algo funds-grid mb-2"></div>
+    <div bind:this={fundsEl} data-colw="pulse.funds" class="ag-theme-quartz ag-theme-algo funds-grid mb-2"></div>
   {/if}
 
   {#if showSymbolsGrid}
@@ -3949,11 +3949,11 @@
                bind:this lands before mountGrid() runs. CSS hides the
                inactive one — switching tabs is a paint-only flip,
                no remount. -->
-          <div bind:this={gridPinnedEl}
-               class="ag-theme-quartz ag-theme-algo bucket-grid"
+          <div bind:this={gridPinnedEl} data-colw="pulse.pinned"
+               class="ag-theme-quartz ag-theme-algo bucket-grid fs-fill"
                class:mp-grid-hidden={topTab !== 'pinned'}></div>
-          <div bind:this={gridWatchEl}
-               class="ag-theme-quartz ag-theme-algo bucket-grid"
+          <div bind:this={gridWatchEl} data-colw="pulse.watch"
+               class="ag-theme-quartz ag-theme-algo bucket-grid fs-fill"
                class:mp-grid-hidden={typeof topTab !== 'number'}></div>
         </section>
         {#if showWinners}
@@ -3980,7 +3980,7 @@
                 </div>
               {/snippet}
             </CardHeader>
-            <div bind:this={gridWinEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+            <div bind:this={gridWinEl} data-colw="pulse.winners" class="ag-theme-quartz ag-theme-algo bucket-grid fs-fill"></div>
           </section>
         {/if}
         {#if showLosers}
@@ -4007,7 +4007,7 @@
                 </div>
               {/snippet}
             </CardHeader>
-            <div bind:this={gridLoseEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+            <div bind:this={gridLoseEl} data-colw="pulse.losers" class="ag-theme-quartz ag-theme-algo bucket-grid fs-fill"></div>
           </section>
         {/if}
       </div>
@@ -4078,7 +4078,7 @@
               {/if}
             {/snippet}
           </CardHeader>
-          <div bind:this={gridPositionsEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+          <div bind:this={gridPositionsEl} data-colw="pulse.positions" class="ag-theme-quartz ag-theme-algo bucket-grid fs-fill"></div>
         </section>
         <section class="mp-bucket-wrap mp-bucket-holdings"
                  class:fs-card-on={_fsHoldings}
@@ -4103,7 +4103,7 @@
               {/if}
             {/snippet}
           </CardHeader>
-          <div bind:this={gridHoldingsEl} class="ag-theme-quartz ag-theme-algo bucket-grid"></div>
+          <div bind:this={gridHoldingsEl} data-colw="pulse.holdings" class="ag-theme-quartz ag-theme-algo bucket-grid fs-fill"></div>
         </section>
       </div>
     </div>
@@ -4296,26 +4296,11 @@
      message (line-height ~14 px + ~14 px vertical padding) without
      truncating. 4.2 rem ≈ 67 px leaves a comfortable 5-6 px breathing
      room below the message. Operator gets the saved space for the
-     next non-empty card; fullscreen rule below still lifts the card
-     to the viewport surface when maximised. */
+     next non-empty card; full screen uses the shared .fs-fill rule. */
   .mp-bucket-wrap.is-empty:not(.fs-card-on) .bucket-grid {
     height: 4.2rem !important;
     min-height: 4.2rem !important;
   }
-  /* Fullscreen card promotes the bucket-grid to fill the viewport
-     minus the card's inset + header height. ag-Grid's ResizeObserver
-     re-measures on the next paint so rows fill the new height. */
-  .mp-bucket-wrap.fs-card-on .bucket-grid {
-    height: calc(100vh - 8rem) !important;
-    min-height: 320px !important;
-    flex: 1 1 auto;
-  }
-  @media (max-width: 600px) {
-    .mp-bucket-wrap.fs-card-on .bucket-grid {
-      height: calc(100vh - 6rem) !important;
-    }
-  }
-
   /* Desktop split — two grids side-by-side in a flex row, each
      filling 50% with its own scrollbar. Mobile drops to a column so
      the grids stack one above the other (left on top of right). The

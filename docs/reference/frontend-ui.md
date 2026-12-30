@@ -2,6 +2,13 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+**Column widths are user-adjustable on every grid** — A new grid needs a stable `data-colw="<id>"` on its container. Code: `lib/data/columnWidths.js` (store, ag-Grid) and `lib/actions/resizableColumns.js` (tables, CSS grids; applied once on `<body>` by the root layout).
+- ag-Grid: pass the grid to `syncGridRowHeightVar(el, grid)` or call `attachColumnWidths(grid, el)`.
+- `<table>`: the attribute is enough (first thead row is the header).
+- CSS grid: header cells carry `data-col="k"` and the track is written `var(--cw-k, <default>)`.
+- Only resized columns are stored (`rbq.colw.<id>`). Double-click a header edge resets one column; the card "Default size" button (shown in fullscreen) resets the grids in that card. Escape does not.
+- A Vitest (`__tests__/data/columnWidths.test.js`) fails on an unwired `<table>` or `createGrid`.
+
 **Days to expiry has two conventions, no third (#68, #149)** — Labels (Chain expiry chip, chart front-month chip) show whole IST calendar days via `calendarDaysToExpiry()` (`dateFormat.js`): 0 only on expiry day. Math (Legs Dist σ; the payoff stat is backend-computed) uses fractional days to the contract's own close via `resolveExpiryCloseDateTime()` (`data/mcxCloseTime.js`). Never floor 24h blocks to a close time and never assume 15:30.
 
 **Polling cadence comes from `/api/settings/polling` (#91)** — The layout reads `polling.*` through `fetchPollingSettings()`; `/api/admin/settings` is 403 for trader and partner sessions. `pulse.tick_interval_ms` is not in that endpoint, so those sessions keep the Pulse default tick.
@@ -523,6 +530,22 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Frontend showed months-old futures prices on a closed weeken*: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an entry cached before the stamp existed is judged by its own `ltp_ts` against the session …
 - *Payoff what-if DTE slider*: a what-if (`as_of_days`) response is never cached on either side (backend leg-curve cache bypass, frontend `_saveCache` guard) and never carries over to another underlying or a reload.
 - *Exchange rank, header chips, ticket exchange, closed lots (2026-12-15)*: exchange precedence is one function (`exchangeRank`), a header chip never shows a front-month price under a different real underlying contract, a ticket never submits with an unresolved exchange, and a closed position displays the size that was actually closed.
+- *Full screen fills the card (2026-12-30)*: a full-screen card uses `.fs-card-on` plus the shared fill classes; no component sizes itself from the viewport height (guarded by `data/fullscreenFit.test.js`). See "Full screen" below.
+
+## Full screen
+
+One mechanism, in `app.css` next to `.fs-card-on`:
+
+- `.fs-fill`: the element that takes the remaining height (grid, chart, list). Floor `--fs-fill-min` (default 240px); the card scrolls below that.
+- `.fs-pass`: every wrapper between the card and a `.fs-fill` element. A missing one silently stops the fill.
+- `.fs-split`: a stack of equal panels sharing the height (simulator and replay charts).
+- The card itself is forced opaque, and a card opened inside a sheet modal fills the sheet.
+- No empty band: the elements grow with the height (#178). `.fs-sheet` marks an always-full sheet (Activity log, Order entry) so the same classes apply there.
+- `.fs-rows` (+ `.fs-rows-in` inside a separate scroll box): a list, card grid or CSS-grid table whose rows share the height when few and scroll when many. `.fs-empty` is an empty-state placeholder; `.fs-column` a scroll panel whose list takes the height left.
+- ag-Grid: `fitCardWhileFullscreen()` (`data/fullscreenFit.js`, started by `DefaultSizeButton`) covers every grid wired through `attachColumnWidths`. Columns stretch when underfilled (never icon columns or ones the user sized); rows grow when they underfill, with no upper cap (one row takes the whole body); an auto-height grid switches to normal layout. Exit restores all three.
+- With a search filter that matches nothing there are no rows to grow; the empty grid body keeps the card.
+- Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL, the Performance page cards (their full-screen buttons are off: its only mount passes `showGridControls={false}`).
+- Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812; empty-band check).
 
 ## UI primitives (Sprint 2 phase A, 2026-12-17)
 

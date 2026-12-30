@@ -52,7 +52,7 @@
     buildRealizedPnlParams, normalizeRealizedPnlRows, sumRealizedPnl,
   } from '$lib/data/realizedPnlHistory.js';
   import { buildRecentMonthOptions, monthKeyToDateRange, currentMonthKey } from '$lib/data/recentMonths.js';
-  import { mkBaseGridOpts, agAggFmt, agNumFmt, NUMERIC_HDR } from '$lib/data/algoGridUtils.js';
+  import { mkBaseGridOpts, agAggFmt, agNumFmt, NUMERIC_HDR, attachColumnWidths, liftMaxWidth } from '$lib/data/algoGridUtils.js';
 
   /** @typedef {{
    *   id:number, created_at:string, account:string, symbol:string,
@@ -351,13 +351,13 @@
   /** @param {HTMLElement} el @param {any[]} colDefs @param {object} [extraOpts] */
   function _makeGrid(el, colDefs, extraOpts = {}) {
     if (!_createGrid) throw new Error('ag-Grid not yet loaded');
-    return _createGrid(el, mkBaseGridOpts({
-      columnDefs: colDefs,
+    return attachColumnWidths(_createGrid(el, mkBaseGridOpts({
+      columnDefs: liftMaxWidth(colDefs),
       rowData: [],
       overlayNoRowsTemplate: '<span style="font-size: var(--fs-md);color:var(--c-muted)">—</span>',
       domLayout: 'autoHeight',
       ...extraOpts,
-    }));
+    })), el);
   }
 
   const _TB_COLS = [
@@ -640,7 +640,7 @@
     <EmptyState title="No orders match" hint="Try adjusting the date range or clearing filters." icon="search" />
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && orderRows.length === 0 ? 'none' : undefined}>
-    <table class="algo-table hist-table">
+    <table data-colw="history.orders" class="algo-table hist-table">
       <thead>
         <tr>
           <th>Time (IST)</th>
@@ -699,7 +699,7 @@
     <EmptyState title="No trades match" hint="Try adjusting the date range or filters." icon="search" />
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && tradeRows.length === 0 ? 'none' : undefined}>
-    <table class="algo-table hist-table">
+    <table data-colw="history.positions" class="algo-table hist-table">
       <thead>
         <tr>
           <th>Date</th>
@@ -760,7 +760,7 @@
     <EmptyState title="No funds rows" hint="No data in this date range. Use Pull ledger to backfill Dhan, or wait for the daily capture." icon="chart" />
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && fundsRows.length === 0 ? 'none' : undefined}>
-    <table class="algo-table hist-table">
+    <table data-colw="history.funds" class="algo-table hist-table">
       <thead>
         <tr>
           <th>Date</th>
@@ -807,7 +807,7 @@
     <EmptyState title="No realized P&L rows match" hint="Try widening the expiry range or clearing filters." icon="search" />
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && pnlRows.length === 0 ? 'none' : undefined}>
-    <table class="algo-table hist-table">
+    <table data-colw="history.realized" class="algo-table hist-table">
       <thead>
         <tr>
           <th>Account</th>
@@ -869,7 +869,7 @@
     <EmptyState title="No tradebook fills match" hint="Try a different account, month, or segment." icon="search" />
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && tradebookRows.length === 0 ? 'none' : undefined}>
-    <div bind:this={tbEl} class="ag-theme-quartz ag-theme-algo w-full"></div>
+    <div bind:this={tbEl} data-colw="history.trial-balance" class="ag-theme-quartz ag-theme-algo w-full"></div>
   </div>
 {/if}
 
@@ -909,7 +909,7 @@
     <div class="hist-ledger-note">Net Balance is an account-wide running total — narrowing by Segment makes it jump between rows.</div>
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && ledgerRows.length === 0 ? 'none' : undefined}>
-    <div bind:this={lgEl} class="ag-theme-quartz ag-theme-algo w-full"></div>
+    <div bind:this={lgEl} data-colw="history.ledger" class="ag-theme-quartz ag-theme-algo w-full"></div>
   </div>
 {/if}
 
