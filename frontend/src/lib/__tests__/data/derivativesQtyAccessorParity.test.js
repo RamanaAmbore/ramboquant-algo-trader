@@ -19,6 +19,6 @@ describe('Legs Qty sort/export accessor agrees with the cell for a closed piece'
   });
   it('pnl accessor chain gets the same qty the cell passes (legPnlDisplay is qty-insensitive when row pnl is set)', () => {
     const q = legDisplayQty(closed);
-    expect(legPnlDisplay(closed, 10, 8, q, false, false)).toBe(1200);
+    expect(legPnlDisplay(closed, 10, 8, q, false)).toBe(1200);
   });
 });

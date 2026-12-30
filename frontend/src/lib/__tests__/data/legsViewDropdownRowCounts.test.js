@@ -26,19 +26,12 @@ import { describe, it, expect } from 'vitest';
 import pageSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
 
 describe('derivatives +page.svelte — Legs/Paired dropdown row-count labels', () => {
-  it('_legsViewCount and _pairedViewCount are each computed via composeDisplayedCandidates with their own mode', () => {
+  it('each count comes from its own view rows, through the same filters as the grid', () => {
     expect(pageSrc).toMatch(
-      /const _legsViewCount = \$derived\.by\(\(\) =>\s*\n\s*composeDisplayedCandidates\(_filteredLegCandidateRows, \{\s*\n\s*mode: 'legs',/
+      /const _legsViewCount = \$derived\.by\(\(\) =>\s*\n\s*composeDisplayedCandidates\(_applyLegFilters\(candidatePositions\), \{\s*\n\s*mode: 'legs',/
     );
-    expect(pageSrc).toMatch(
-      /const _pairedViewCount = \$derived\.by\(\(\) =>\s*\n\s*composeDisplayedCandidates\(_filteredLegCandidateRows, \{\s*\n\s*mode: 'paired',/
-    );
-  });
-
-  it('_filteredLegCandidateRows derives from _applyLegFilters(candidatePositions) — the same filter steps displayedCandidates itself uses', () => {
-    expect(pageSrc).toMatch(
-      /const _filteredLegCandidateRows = \$derived\.by\(\(\) => _applyLegFilters\(candidatePositions\)\)/
-    );
+    expect(pageSrc).toMatch(/const _pairedViewCount = \$derived\(_applyLegFilters\(pairedRows\)\.length\);/);
+    expect(pageSrc).toMatch(/composeDisplayedCandidates\(_applyLegFilters\(_viewRows\), \{/);
   });
 
   it("the dropdown options array reads _legsViewCount/_pairedViewCount for the Legs/Paired labels, never displayedCandidates.length", () => {

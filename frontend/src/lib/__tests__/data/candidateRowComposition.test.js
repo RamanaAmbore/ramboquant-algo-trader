@@ -6,19 +6,11 @@
  *
  * Five quality dimensions:
  *  1. SSOT  — tests the real `composeDisplayedCandidates`, and the
- *             null-sort case against the real `sortRowsByPairGroup`
- *             ('paired' mode) / `sortRowsByAccountOnly` ('legs' mode)
- *             (no re-derivation of either's sort key rules).
+ *             'legs' null-sort case against the real `sortRowsByAccountOnly`;
+ *             'paired' keeps the plan order (#179).
  *  2. Perf  — asserts `applyColumnSort` is never invoked when
  *             direction == null (via a spy columnSpecs accessor).
- *  3. Stale — CRITICAL regression guard: CLAUDE.md documents two prior
- *             live incidents from corrupting pair-group block ordering
- *             when composed with a column/account sort. The null-sort
- *             fixture below deliberately orders two draft rows OUT of
- *             their post-pair-sort relative order in the raw input, so
- *             a "partition drafts first, keep their original order"
- *             regression (the literal first-draft plan's own proposed
- *             mechanism, rejected for this exact reason) would fail it.
+ *  3. Stale — 'paired' must not re-group by `pair_group_key` (#179).
  *  4. Reuse — exercises the real exported function only.
  *  5. UX    — the Exp Close tab is proven completely unaffected by any
  *             candSort state, matching the "header clicks stay inert on
@@ -35,7 +27,7 @@
 
 import { describe, it, expect } from 'vitest';
 import { composeDisplayedCandidates } from '$lib/data/candidateRowComposition.js';
-import { sortRowsByPairGroup, sortRowsByAccountOnly } from '$lib/data/pairGroupSort.js';
+import { sortRowsByAccountOnly } from '$lib/data/pairGroupSort.js';
 import { splitPairedLots } from '$lib/data/lotPairSplit.js';
 
 function row(symbol, account, extra = {}) {
@@ -66,43 +58,15 @@ const FIXTURE = [
   row('NIFTY26JUN22000CE', 'ZJ6294'),                                    // 5 orphan (no pair_group_key)
 ];
 
-describe("composeDisplayedCandidates — null-sort path, mode: 'paired' (CRITICAL byte-identical invariant)", () => {
-  it('equals sortRowsByPairGroup(rows) followed by the drafts-last reshuffle — the literal pre-column-sort code', () => {
+describe("composeDisplayedCandidates — null-sort path, mode: 'paired' (rows arrive grouped from the plan)", () => {
+  it('keeps the given order exactly, never re-grouping by pair_group_key', () => {
     const out = composeDisplayedCandidates(FIXTURE, {
       mode: 'paired',
       sortState: { column: null, direction: null },
       columnSpecs: {},
     });
-
-    // Literal reference — the exact two lines +page.svelte ran before
-    // the column-sort feature existed.
-    const ref = sortRowsByPairGroup(FIXTURE);
-    const refOrdered = ref.filter((c) => c.source !== 'draft').concat(ref.filter((c) => c.source === 'draft'));
-
-    expect(out.map((r) => r.symbol + '|' + r.account)).toEqual(
-      refOrdered.map((r) => r.symbol + '|' + r.account)
-    );
-  });
-
-  it('drafts sort into their PAIR-GROUP order (by account), not their raw array order — proves sort-then-partition, not partition-then-sort', () => {
-    const out = composeDisplayedCandidates(FIXTURE, {
-      mode: 'paired',
-      sortState: { column: null, direction: null },
-      columnSpecs: {},
-    });
-
-    // Hand-computed expected order (see the file's own module docstring
-    // for the full derivation): account ZG0790 sorts before ZJ6294, so
-    // DRAFT1 (ZG0790) must come before DRAFT2 (ZJ6294) even though
-    // DRAFT2 appears FIRST in the raw fixture array.
-    expect(out.map((r) => r.symbol)).toEqual([
-      'NIFTY26JUNFUT',
-      'NIFTY26JUN22000CE', // ZG0790, P1
-      'BANKNIFTY26JUN45000PE', // ZJ6294, P2
-      'NIFTY26JUN22000CE', // ZJ6294, orphan
-      'DRAFT1',
-      'DRAFT2',
-    ]);
+    expect(out.map((r) => r.symbol + '|' + r.account)).toEqual(FIXTURE.map((r) => r.symbol + '|' + r.account));
+    expect(out.map((r) => r._ord)).toEqual([0, 1, 2, 3, 4, 5]);
   });
 
   it('never calls applyColumnSort (and thus never evaluates a columnSpecs accessor) when direction is null', () => {
@@ -129,7 +93,7 @@ const DIVERGENT_FIXTURE = [
 ];
 
 describe("composeDisplayedCandidates — null-sort path, mode: 'legs' (new unpaired, account-grouped view)", () => {
-  it('equals sortRowsByAccountOnly(rows) followed by the drafts-last reshuffle, NOT sortRowsByPairGroup(rows)', () => {
+  it('equals sortRowsByAccountOnly(rows) followed by the drafts-last reshuffle, NOT the paired order', () => {
     const out = composeDisplayedCandidates(FIXTURE, {
       mode: 'legs',
       sortState: { column: null, direction: null },
@@ -144,7 +108,7 @@ describe("composeDisplayedCandidates — null-sort path, mode: 'legs' (new unpai
     );
   });
 
-  it("genuinely runs a DIFFERENT ordering function than 'paired' — strike-ASC order, not pair_group_key order", () => {
+  it("genuinely orders differently from 'paired' — strike-ASC, not the incoming pair order", () => {
     const legsOut = composeDisplayedCandidates(DIVERGENT_FIXTURE, {
       mode: 'legs',
       sortState: { column: null, direction: null },
@@ -156,8 +120,7 @@ describe("composeDisplayedCandidates — null-sort path, mode: 'legs' (new unpai
       columnSpecs: {},
     });
 
-    // 'paired' clusters by pair_group_key: P1 (23000 CE) before P2
-    // (22000 PE).
+    // 'paired' keeps the incoming order.
     expect(pairedOut.map((r) => r.symbol)).toEqual([
       'NIFTY26JUN23000CE',
       'NIFTY26JUN22000PE',
@@ -192,7 +155,7 @@ describe("composeDisplayedCandidates — null-sort path, mode: 'legs' (new unpai
     })).not.toThrow();
   });
 
-  it('an active column sort still overrides sortRowsByAccountOnly, same as it overrides sortRowsByPairGroup', () => {
+  it('an active column sort still overrides sortRowsByAccountOnly, same as it overrides the paired order', () => {
     const columnSpecs = { symbol: spec('text', (c) => c.symbol) };
     const out = composeDisplayedCandidates(FIXTURE, {
       mode: 'legs',
@@ -265,11 +228,19 @@ describe("composeDisplayedCandidates — mode: 'legs' consolidates lot-split pie
 });
 
 describe('composeDisplayedCandidates — active column sort', () => {
+  it("'paired' honours an active column sort", () => {
+    const out = composeDisplayedCandidates(DIVERGENT_FIXTURE, {
+      mode: 'paired', sortState: { column: 'symbol', direction: 'asc' },
+      columnSpecs: { symbol: spec('text', (c) => c.symbol) },
+    });
+    expect(out.map((r) => r.symbol)).toEqual(['NIFTY26JUN22000PE', 'NIFTY26JUN23000CE']);
+  });
+
   const columnSpecs = { symbol: spec('text', (c) => c.symbol) };
 
   it('column-sorts the real rows, and drafts still render last unconditionally', () => {
     const out = composeDisplayedCandidates(FIXTURE, {
-      mode: 'paired',
+      mode: 'legs',
       sortState: { column: 'symbol', direction: 'asc' },
       columnSpecs,
     });
@@ -289,7 +260,7 @@ describe('composeDisplayedCandidates — active column sort', () => {
 
   it('descending sort reverses real-row order; drafts are still last', () => {
     const out = composeDisplayedCandidates(FIXTURE, {
-      mode: 'paired',
+      mode: 'legs',
       sortState: { column: 'symbol', direction: 'desc' },
       columnSpecs,
     });

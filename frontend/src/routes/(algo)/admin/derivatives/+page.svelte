@@ -65,7 +65,6 @@
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
   import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
-  import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
   import { todayIST, isCurrentTradingSession } from '$lib/dateFormat.js';
@@ -99,12 +98,12 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { planToBandRows, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
+  import { planToBandRows, planToPairedRows, planCloseCount, planToCloseTotal, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
     rollupByUnderlying, perRootReduce, interpAt, legPnlTotal,
-    equityLinearLeg, isDraftLegIncluded,
+    equityLinearLeg, isDraftLegIncluded, draftLegPnl,
   } from '$lib/data/derivativesMath.js';
   import {
     isFOSymbol, buildExpiryMatcher, buildCandidatePositions,
@@ -814,7 +813,7 @@
   // AlgoTabs strip) — 'legs' shows the full candidate set, unpaired,
   // grouped by account only (`sortRowsByAccountOnly`, no CE/PE
   // clustering); 'paired' shows the SAME candidate set, CE/PE
-  // auto-paired (`sortRowsByPairGroup` — this is the old default
+  // paired from the close plan (this replaced the old default
   // 'legs' behavior, relabeled, not removed); 'expiry' shows positions
   // identified for close before expiry day (equity rules: every ITM
   // contract; commodity rules: only unhedged ITM legs where CE qty +
@@ -838,9 +837,6 @@
   // exchange, so detecting segment from the symbol is more robust
   // than reading c.exchange. Add new MCX names here as needed.
 
-  // Hoisted — used in the {#each} template; defining inside {#if} would
-  // allocate a new object on every render cycle.
-  const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'OUT OF THE MONEY' };
 
   // Band sort order — shared by both equity + commodity sort comparators.
   // Expiry-close PREVIEW (issues 126, 146): the BACKEND decides netting,
@@ -875,19 +871,17 @@
   const _closePlanBookSig = $derived.by(() => planBookSignature(candidatePositions));
   const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions, positionsStore.meta.fetchFailed ? [] : positions, _derivOrderMap));
   const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
-  // expiryCloseTotal counts only the 'close' band rows — those
-  // are the ones that need operator action before expiry.
-  const expiryCloseTotal = $derived(
-    expiryCloseAnalysis.equity.filter(r => r._band === 'close').length +
-    expiryCloseAnalysis.commodity.filter(r => r._band === 'close').length
-  );
+  // Rows that still need a manual close before expiry.
+  const expiryCloseTotal = $derived(planCloseCount(expiryCloseAnalysis));
+  const expiryCloseRows = $derived([...expiryCloseAnalysis.equity, ...expiryCloseAnalysis.commodity]);
+  // Paired view: open positions only, grouped by the plan's pairs (issue 179).
+  // The plan is of the live book, so sim rows take no pairs or numbers from it.
+  const pairedRows = $derived.by(() => planToPairedRows(
+    simActive ? { equity: [], commodity: [] } : expiryCloseAnalysis, candidatePositions, _derivOrderMap));
 
   // Rows surfaced inside the Legs card's grid. When legsTab='legs'
   // the operator sees the full candidate set in its natural order.
-  // When 'expiry', we pull rows from expiryCloseAnalysis directly so
-  // the theta-DESC ordering survives the trip to the rendered grid.
-  // All three bands (close / netted / otm) are surfaced; _expiryStatus
-  // encodes both segment and band so the CSS tint applies correctly.
+  // 'paired' and 'expiry' list the plan-derived rows instead.
   // Header symbol filter — bound by <GridSearchButton> in the Legs
   // card header. Empty = no filter; otherwise case-insensitive
   // substring match against the row's symbol field.
@@ -918,7 +912,7 @@
   // measurement covers all of them, the same precedent `_candScrollW`
   // above already set for `--cand-vw`.
   let _pinSymbolHeaderW = $state(0);
-  const _pinLeftSymbol = $derived(legsTab === 'legs' ? 28 : 56);
+  const _pinLeftSymbol = 28;
   const _pinLeftAccount = $derived(_pinLeftSymbol + _pinSymbolHeaderW);
   // Legs/Candidates grid column-sort — shared SSOT (columnSort.svelte.js),
   // matching the Pulse grids' own ag-Grid 3-state click cycle. See
@@ -959,46 +953,20 @@
     return rows;
   }
 
-  /** Filtered (holdings-toggle + search-text) candidatePositions — the
-   *  shared base for BOTH the 'legs' and 'paired' modes (never 'expiry',
-   *  which builds its own row set from `expiryCloseAnalysis`). Reused by
-   *  `displayedCandidates` itself and by `_legsViewCount`/
-   *  `_pairedViewCount` below, so the dropdown's own row-count labels can
-   *  never disagree with what each mode would actually render. */
-  const _filteredLegCandidateRows = $derived.by(() => _applyLegFilters(candidatePositions));
+  /** Each view's rows BEFORE the search box and the holdings toggle. One
+   *  list per view, shared by the grid, the TOTAL row and the dropdown
+   *  counts so they cannot disagree. */
+  const _viewRows = $derived.by(() => legsTab === 'expiry' ? expiryCloseRows
+    : legsTab === 'paired' ? pairedRows : candidatePositions);
 
-  const displayedCandidates = $derived.by(() => {
-    if (legsTab === 'expiry') {
-      let rows = [];
-      for (const r of expiryCloseAnalysis.equity)
-        rows.push({ ...r, _expiryStatus: `equity-${r._band}` });
-      for (const r of expiryCloseAnalysis.commodity)
-        rows.push({ ...r, _expiryStatus: `commodity-${r._band}` });
-      rows = _applyLegFilters(rows);
-      return composeDisplayedCandidates(rows, {
-        mode: 'expiry',
-        sortState: { column: candSort.column, direction: candSort.direction },
-        columnSpecs: CAND_COLUMN_SPECS,
-      });
-    }
-    // Composition (column-sort plan, Section E; widened 2026-11 to the
-    // 3-mode Legs/Paired/Exp Close contract) — pulled into
-    // candidateRowComposition.js so the exact composition order (stamp
-    // `_ord` → mode-specific-or-column-sort real+draft rows together →
-    // drafts-last reshuffle) is Vitest-testable directly, not via a
-    // hand-mirrored copy. CRITICAL invariant, see that module's own
-    // header comment: when no column sort is active
-    // (`candSort.direction == null`), 'legs'/'paired' are each
-    // BYTE-IDENTICAL to their own respective pre-column-sort sort
-    // function — CLAUDE.md documents two prior live incidents from
-    // corrupting this exact pair-group block ordering.
-    return composeDisplayedCandidates(_filteredLegCandidateRows, {
-      mode: legsTab,
-      sortState: { column: candSort.column, direction: candSort.direction },
-      columnSpecs: CAND_COLUMN_SPECS,
-      orderMap: _derivOrderMap,
-    });
-  });
+  // Composition order lives in candidateRowComposition.js (Vitest-tested):
+  // stamp `_ord`, then the view's own order or the column sort.
+  const displayedCandidates = $derived.by(() => composeDisplayedCandidates(_applyLegFilters(_viewRows), {
+    mode: legsTab,
+    sortState: { column: candSort.column, direction: candSort.direction },
+    columnSpecs: CAND_COLUMN_SPECS,
+    orderMap: _derivOrderMap,
+  }));
 
   /** Each dropdown option's OWN row count, independent of which mode is
    *  currently active (2026-11 fix — before `consolidateLotSplitPieces`
@@ -1009,15 +977,11 @@
    *  computed with a null sortState — row COUNT never depends on sort
    *  order, so this never needs to read `candSort`/`CAND_COLUMN_SPECS`. */
   const _legsViewCount = $derived.by(() =>
-    composeDisplayedCandidates(_filteredLegCandidateRows, {
+    composeDisplayedCandidates(_applyLegFilters(candidatePositions), {
       mode: 'legs', sortState: { column: null, direction: null }, columnSpecs: {},
     }).length
   );
-  const _pairedViewCount = $derived.by(() =>
-    composeDisplayedCandidates(_filteredLegCandidateRows, {
-      mode: 'paired', sortState: { column: null, direction: null }, columnSpecs: {},
-    }).length
-  );
+  const _pairedViewCount = $derived(_applyLegFilters(pairedRows).length);
 
   /** Underlying-anchor row for the Legs grid — shows the selected
    *  underlying's own spot/LTP even though it isn't itself a held
@@ -1071,22 +1035,8 @@
    *  since those are intentional scope changes the operator expects
    *  totals to reflect (operator: "when [holdings] is off, legs should
    *  not show holdings rows. the totals should reflect that"). */
-  const _legsTotalsBase = $derived.by(() => {
-    let rows;
-    if (legsTab !== 'expiry') {
-      rows = candidatePositions;
-    } else {
-      rows = [];
-      for (const r of expiryCloseAnalysis.equity)
-        rows.push({ ...r, _expiryStatus: `equity-${r._band}` });
-      for (const r of expiryCloseAnalysis.commodity)
-        rows.push({ ...r, _expiryStatus: `commodity-${r._band}` });
-    }
-    if (!_includeHoldings) {
-      rows = rows.filter(c => c.kind !== 'eq');
-    }
-    return rows;
-  });
+  const _legsTotalsBase = $derived.by(() =>
+    _includeHoldings ? _viewRows : _viewRows.filter(c => c.kind !== 'eq'));
 
   /** Whole-book snapshot grouped by parsed underlying root. Operator:
    *  "The underlying snapshot should show all totals for all
@@ -2184,7 +2134,7 @@
   // drafts whose symbol matches the underlying prefix. Source is a
   // per-row property (badge in the panel), not a mode-level filter.
   // Three sources appear in order: real → provisional (~) → draft store (D).
-  /** @type {{symbol:string,account:string,qty:number,opening_qty?:number,avg_cost:number|null,ltp:number|null,prev_close?:number|null,pnl?:number,realised?:number,unrealised?:number,day_change_val?:number,underlying_ltp?:number,source:string,kind:string,exchange?:string,draftId?:number,draft_account?:string,_expiryStatus?:string,proxy_for?:string,proxy_kind?:string,_provisional?:boolean,_draft_store?:boolean,_expired?:boolean,_expiredFrozen?:boolean}[]} */
+  /** @type {{symbol:string,account:string,qty:number,opening_qty?:number,avg_cost:number|null,ltp:number|null,prev_close?:number|null,pnl?:number,realised?:number,unrealised?:number,day_change_val?:number,underlying_ltp?:number,source:string,kind:string,exchange?:string,draftId?:number,draft_account?:string,proxy_for?:string,proxy_kind?:string,_provisional?:boolean,_draft_store?:boolean,_expired?:boolean,_expiredFrozen?:boolean}[]} */
   const candidatePositions = $derived.by(() => {
     if (!selectedUnderlying) return [];
     void instrumentsReady;  // re-derive when instruments cache warms (cold start drops MCX open positions)
@@ -2354,7 +2304,7 @@
       } else if (c._expired) {
         continue;
       } else {
-        s += Number(c.pnl || 0);
+        s += draftLegPnl(c, legAnalyticsBySymbol[c.symbol]) ?? Number(c.pnl || 0);
       }
     }
     return s;
@@ -3168,7 +3118,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
       },
     },
     // pnlPct/captPct reuse the exact same pnl/cost/qty accessor chain the
@@ -3183,7 +3133,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
         return legPnlPct(pnl, cost, qty);
       },
     },
@@ -3196,7 +3146,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
         return legCaptPct(pnl, _legExpPnlLive(c));
       },
     },
@@ -4153,19 +4103,16 @@
    *  doesn't double-fire as a close. */
   async function closePosition(/** @type {any} */ c) {
     if (!c?.symbol || c.source === 'draft' || c._replanning) return;
-    // Effective qty for the close ticket. When the row came from the
-    // Close tab's netting pass, `_residualQty` carries the un-netted
-    // remainder — that's what actually needs closing, not the gross
-    // position. Falls back to c.qty for ordinary Legs-tab rows.
-    // A plain Legs row may merge product legs of one account; seed the close
-    // from exactly one account+product leg of the live book, never the merged
-    // total. A Close-tab residual (`_residualQty`) is already the exact piece.
-    const _seed = c._residualQty == null && c.account
+    // Effective qty for the close ticket. An Exp Close row with lots still to
+    // close (`_toCloseQty`, from the server plan) closes exactly that.
+    // Otherwise seed from exactly one account+product leg of the live book,
+    // never a merged total.
+    const _seed = !c._toCloseQty && c.account
       ? resolveCloseSeed({ symbol: String(c.symbol || ''), account: String(c.account), product: c.product,
           signedQty: Number(c.qty || 0), positionRows: portfolioStore.positions.rows })
       : null;
-    const effectiveSignedQty = c._residualQty != null
-      ? Number(c._residualQty)
+    const effectiveSignedQty = c._toCloseQty
+      ? Number(c._toCloseQty)
       : (_seed && _seed.currentQty ? _seed.currentQty : Number(c.qty || 0));
     const qty = Math.abs(effectiveSignedQty);
     if (!qty) return;       // already closed (or fully netted)
@@ -6258,6 +6205,10 @@
           { header: 'Exchange',  key: 'exchange' },
           { header: 'Account',   key: 'account' },
           { header: 'Qty',       key: 'qty' },
+          ...(legsTab === 'legs' ? [] : [
+            { header: 'Covered lots',  key: '_covered', format: (v) => v == null ? '' : String(v) },
+            { header: 'To close lots', key: '_toClose', format: (v) => v == null ? '' : String(v) },
+          ]),
           { header: 'Avg',       key: 'avg_cost',        format: (v) => v == null ? '' : String(v) },
           { header: 'LTP',       key: 'ltp',             format: (v) => v == null ? '' : String(v) },
           // 2026-12 Wave 2 Fix 10(b) audit: investigated, left as "Day P&L"
@@ -6347,7 +6298,7 @@
       <div class="cand-scroll algo-grid-chrome fs-fill"
            bind:clientWidth={_candScrollW}
            style="--cand-vw: {_candScrollW}px; --pin-left-symbol: {_pinLeftSymbol}px; --pin-left-account: {_pinLeftAccount}px;">
-        <div class="cand-grid" data-colw="derivatives.legs" class:cand-grid-no-state={legsTab === 'legs'}>
+        <div class="cand-grid" data-colw="derivatives.legs" class:cand-grid-pairs={legsTab !== 'legs'}>
           <!-- Header row checkbox = master toggle. Checked when
                EVERY candidate is on; unchecked when none; the
                middle "indeterminate" state is rendered via the JS
@@ -6390,18 +6341,6 @@
                      bind:this={allCandidatesEl}
                      onclick={(e) => { e.stopPropagation(); toggleAllCandidates(); }} />
             </span>
-            <!-- State column header — matches second grid-template-columns track (28px).
-                 Not sortable. Removed from layout entirely (not just blanked) on the
-                 unpaired 'legs' view — that view's entire point is to show positions
-                 WITHOUT CE/PE pairing, so a pairing-state column there is meaningless.
-                 `.cand-grid-no-state` (below) drops the matching 28px track from the
-                 parent grid at the same time this header cell is removed, so the
-                 remaining columns reflow with no empty gap. Stays visible on 'paired'
-                 and on 'expiry' (the track stays, but each row's own cell renders
-                 empty — CandidateLegRow.svelte's own decision). -->
-            {#if legsTab !== 'legs'}
-              <span class="cand-state-hdr grid-pin-sticky grid-pin-bg" title="Position state: GTT (green) / Paired (cyan) / Orphan (amber)">St</span>
-            {/if}
             <!-- Column-sort headers (2026-11, column-sort plan) —
                  role="columnheader" (not "button" — ag-Grid's own a11y
                  convention, and avoids the "aria-sort unsupported on
@@ -6429,7 +6368,7 @@
                  same `acct` sort key — only its position in the DOM/track
                  order moved, in lockstep with the leg row, underlying-
                  anchor row and TOTAL row cells below, and with BOTH
-                 `.cand-grid`/`.cand-grid-no-state` track lists. -->
+                 `.cand-grid` track lists. -->
             <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('acct')}
                   data-col="acct" onclick={() => _toggleCandSort('acct')}
@@ -6461,6 +6400,10 @@
                   onkeydown={(e) => _candSortKeydown(e, 'lots')}>
               Lots{@render _candSortGlyph('lots')}
             </span>
+            {#if legsTab !== 'legs'}
+              <span class="num" data-col="covered" title="Lots covered by the netting pair (server close plan). — means not known.">Covered</span>
+              <span class="num" data-col="toClose" title="Lots still to close (server close plan). — means not known.">To close</span>
+            {/if}
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Quantity carried overnight from yesterday's session close."
                   aria-sort={candSort.ariaSort('onQty')}
@@ -6618,17 +6561,6 @@
                  unchecked since there's nothing real to toggle). See
                  `legsUnderlyingAnchor`'s own comment above for why it's
                  still excluded from displayedCandidates/candidatePositions. -->
-            {@const _anchorBadge = positionStateBadge(legsUnderlyingAnchor)}
-            <!-- St-cell composite background (2026-11-29 audit fix, P1) —
-                 same bug/fix as CandidateLegRow.svelte's own `_stateCellBg`
-                 (leg rows): this cell's `style:background` directive used
-                 to bind directly to `_anchorBadge.bg`, which REPLACED the
-                 `.grid-pin-bg` class's opaque composite with the badge's
-                 own low-alpha colour, instead of layering on top of it —
-                 see that file's comment for the full rationale. This
-                 row's badge is always truthy (its state is always
-                 'anchor'), so no null-fallback branch is needed. -->
-            {@const _anchorStateCellBg = `linear-gradient(${_anchorBadge.bg}, ${_anchorBadge.bg}), linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)), var(--grid-pin-bg-base, #1d2a44)`}
             {@const _anchorDir = legsUnderlyingAnchor.pct > 0 ? 'up' : legsUnderlyingAnchor.pct < 0 ? 'down' : null}
             {@const _anchorClickable = _anchorIsTradable(legsUnderlyingAnchor)}
             <!-- Clickable (2026-12-03, operator: clicking a virtual-root
@@ -6659,17 +6591,6 @@
                 <input type="checkbox" checked disabled
                   title="Always included — underlying reference, not a strategy leg" />
               </span>
-              <!-- St cell removed from layout on the unpaired 'legs' view — this
-                   row never renders on 'expiry' (see `legsUnderlyingAnchor`'s own
-                   gate above), so the only other mode it can appear in is
-                   'paired', where the badge still shows. -->
-              {#if legsTab !== 'legs'}
-                <span class="cand-state-cell grid-pin-sticky grid-pin-bg"
-                  style:background={_anchorStateCellBg}
-                  style:color={_anchorBadge.color}>
-                  <span class="cand-state-badge-btn" data-pos-state={_anchorBadge.state} title={_anchorBadge.tooltip}>{_anchorBadge.glyph}</span>
-                </span>
-              {/if}
               <!-- 2026-12-11 fix (operator: "I want to see it as virtual
                    like before... rows with actual future positions can
                    show them resolved, that is not any issue") — this row
@@ -6686,6 +6607,10 @@
               <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
+              {#if legsTab !== 'legs'}
+                <span class="num"></span><!-- covered -->
+                <span class="num"></span><!-- to close -->
+              {/if}
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
               <span class="num">{legsUnderlyingAnchor.close != null ? priceFmt(legsUnderlyingAnchor.close) : '—'}</span>
@@ -6707,21 +6632,19 @@
               <span class="num"></span><!-- ev -->
             </div>
           {/if}
-          {#if legsTab === 'expiry' && expiryPlanNotices.length}
+          {#if legsTab !== 'legs' && expiryPlanNotices.length}
             {#each expiryPlanNotices as n (n.exchange)}
               <div class="cand-plan-notice cand-plan-notice-{n.status}" role="status" data-plan-status={n.status}>{n.text}</div>
             {/each}
           {/if}
-          {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairId ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
+          {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairKey ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
             <CandidateLegRow
               {c}
               ci={_ci}
               stripe={_ci % 2 === 0 ? 'row-tint-odd' : 'row-tint-even'}
-              prevBand={displayedCandidates[_ci - 1]?._band ?? null}
-              bandCount={displayedCandidates.filter(r => r._band === c._band && r._segment === c._segment).length}
               {legsTab}
               legAnalytics={legAnalyticsBySymbol[c.symbol]}
-              pendingQty={$openOrderQtyBySymbol[c.symbol] ?? 0}
+              pendingQty={legsTab === 'legs' ? ($openOrderQtyBySymbol[c.symbol] ?? 0) : 0}
               enabled={_isLegEnabled(c)}
               checked={_isLegChecked(c)}
               dayPnl={_candDayPnl(c)}
@@ -6845,19 +6768,17 @@
             {@const _tg = _mergedGreeks ?? strategy?.aggregate_greeks ?? { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }}
             <div class="cand-row cand-row-total">
               <span class="cand-pin-cb grid-pin-sticky grid-pin-bg"></span>
-              <!-- Checkbox-track filler above; this is the state-track filler —
-                   removed from layout on 'legs' in lockstep with the header's
-                   and every leg row's own St cell, so the TOTAL row's tracks
-                   keep matching the parent grid's. -->
-              {#if legsTab !== 'legs'}
-                <span class="cand-pin-state grid-pin-sticky grid-pin-bg"></span>
-              {/if}
               <span class="cand-total-label grid-pin-sticky grid-pin-bg">TOTAL</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not meaningful across a mixed-account TOTAL, blank -->
               <span class="num"></span><!-- ltp -->
               <span class="num"></span><!-- chg % -->
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
+              {#if legsTab !== 'legs'}
+                {@const _toCloseTotal = planToCloseTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)))}
+                <span class="num"></span><!-- covered — a sum would count both sides of a pair -->
+                <span class="num cand-to-close" title="Lots still to close across the checked rows.">{_toCloseTotal == null ? '—' : fmtLots(_toCloseTotal)}</span>
+              {/if}
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
               <span class="num"></span><!-- P.Close -->
@@ -6867,7 +6788,7 @@
                 {aggCompact(_legsDayPnlTotal)}
               </span>
               <span class="num tf-cell cand-pnl {_totalPnl > 0 ? 'cell-pos' : _totalPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-                    title="Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts">
+                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
                 {aggCompact(_totalPnl)}
               </span>
               <span class="num"></span><!-- P&L % — not a meaningful sum across differing cost bases -->
@@ -8049,7 +7970,7 @@
        actually grow into that space; `min-width: max-content` keeps the
        pre-existing floor so it still shrinks no further than its real
        content and the horizontal scrollbar still appears exactly when
-       it should. Same change applied to `.cand-grid`/`.cand-grid-no-state`
+       it should. Same change applied to `.cand-grid`
        below, for the identical reason and the identical tradeoff this
        grid's sizing was deliberately unified with on 2026-11-30. */
     grid-template-columns:
@@ -8595,7 +8516,9 @@
 
   /* Decision columns (Close cost, Θ yield, Dist σ) exist only at >=1180px (the Greeks/Risk
      breakpoint); below it the 3 cells are display:none and their tracks vanish. */
-  .cand-grid { --cand-dec-tracks: ; }
+  .cand-grid { --cand-dec-tracks: ; --cand-plan-tracks: ; }
+  /* Covered + To close (Paired and Exp Close only, #179). */
+  .cand-grid.cand-grid-pairs { --cand-plan-tracks: var(--cw-covered, minmax(max-content, 1fr)) var(--cw-toClose, minmax(max-content, 1fr)); }
   @media (min-width: 1180px) {
     .cand-grid { --cand-dec-tracks: var(--cw-closeCost, minmax(max-content, 1fr)) var(--cw-thetaYield, minmax(max-content, 1fr)) var(--cw-distSigma, minmax(max-content, 1fr)); }
   }
@@ -8649,11 +8572,6 @@
                                                of visually centered (operator: "each
                                                checkbox data row should be centered
                                                vertically and horizontally in legs") */
-      var(--cw-st, 28px)                                 /* pos state (GTT / paired / orphan) — the
-                                               state badge button itself is clickable
-                                               (opens the pin/unpin picker, which also
-                                               carries the "what does this mean" text —
-                                               no separate "i" trigger) */
       var(--cw-symbol, minmax(max-content, max-content))     /* symbol (hyphenated, carries expiry) — pinned, never stretches */
       var(--cw-acct, minmax(max-content, max-content))     /* account — relocated here 2026-11-28
                                                (operator: "add account column right
@@ -8667,6 +8585,7 @@
       var(--cw-chg, minmax(max-content, 1fr))            /* chg % */
       var(--cw-qty, minmax(max-content, 1fr))            /* qty */
       var(--cw-lots, minmax(max-content, 1fr))            /* lots */
+      var(--cand-plan-tracks, )            /* covered + to close (issue 179) */
       var(--cw-onQty, minmax(max-content, 1fr))            /* O/N qty - overnight carry */
       var(--cw-avg, minmax(max-content, 1fr))            /* avg (cost basis) */
       var(--cw-pclose, minmax(max-content, 1fr))            /* prev close */
@@ -8688,45 +8607,6 @@
     width: 100%;
     min-width: max-content;
   }
-  /* St-column track removed entirely on the unpaired 'legs' view — see
-     `legsTab === 'legs'` guards on `.cand-state-hdr`/`.cand-state-cell`
-     above. Byte-identical to `.cand-grid` above MINUS the 28px pos-state
-     track — every other track keeps its exact sizing, so columns reflow
-     left by one slot with no leftover gap. KEEP THIS LIST IN SYNC with
-     `.cand-grid` above (one comment line removed, nothing else changed);
-     the markup side of this pairing is guarded by a Playwright
-     track-count assertion (derivatives_legs_paired_expclose_dropdown.spec.js). */
-  .cand-grid.cand-grid-no-state {
-    grid-template-columns:
-      var(--cw-cb, minmax(28px, max-content))            /* checkbox */
-      var(--cw-symbol, minmax(max-content, max-content))     /* symbol (hyphenated, carries expiry) */
-      var(--cw-acct, minmax(max-content, max-content))     /* account — relocated here 2026-11-28,
-                                               same move as `.cand-grid` above; KEEP
-                                               IN SYNC with it (St track dropped,
-                                               every other track unchanged). */
-      var(--cw-ltp, minmax(max-content, 1fr))            /* ltp */
-      var(--cw-chg, minmax(max-content, 1fr))            /* chg % */
-      var(--cw-qty, minmax(max-content, 1fr))            /* qty */
-      var(--cw-lots, minmax(max-content, 1fr))            /* lots */
-      var(--cw-onQty, minmax(max-content, 1fr))            /* O/N qty - overnight carry */
-      var(--cw-avg, minmax(max-content, 1fr))            /* avg (cost basis) */
-      var(--cw-pclose, minmax(max-content, 1fr))            /* prev close */
-      var(--cw-modelPrice, minmax(max-content, 1fr))            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
-      var(--cw-dayPnl, minmax(max-content, 1fr))            /* day pnl - today */
-      var(--cw-pnl, minmax(max-content, 1fr))            /* pnl - cumulative */
-      var(--cw-pnlPct, minmax(max-content, 1fr))            /* pnl % - lifetime P&L as % of cost basis */
-      var(--cw-expPnl, minmax(max-content, 1fr))            /* exp pnl @ current spot */
-      var(--cw-captPct, minmax(max-content, 1fr))            /* capt % - pnl as % of exp pnl */
-      var(--cw-extrinsic, minmax(max-content, 1fr))            /* extrinsic (time value in P&L terms) */
-      var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
-      var(--cw-iv, minmax(max-content, 1fr))            /* iv */
-      var(--cw-delta, minmax(max-content, 1fr))            /* delta */
-      var(--cw-gamma, minmax(max-content, 1fr))            /* gamma */
-      var(--cw-theta, minmax(max-content, 1fr))            /* theta */
-      var(--cw-vega, minmax(max-content, 1fr))            /* vega */
-      var(--cw-ev, minmax(max-content, 1fr));            /* ev */
-  }
-
   /* Pinned identity columns — checkbox + St (when present) + Symbol +
      Account stay fixed while the numeric columns scroll horizontally
      underneath them (2026-11-28, operator: "pin symbol/account like
@@ -8831,11 +8711,6 @@
     display: flex;
     align-items: center;
     justify-content: center;
-  }
-  .cand-headrow > .cand-state-hdr,
-  .cand-row-underlying-anchor > .cand-state-cell,
-  .cand-row-total > .cand-pin-state {
-    --pin-left: 28px;
   }
   .cand-headrow > .cand-sym-acct,
   .cand-row-underlying-anchor > .cand-anchor-label,
@@ -9035,7 +8910,7 @@
        SUPERSEDED same commit (8230a46b5) — the 31px WAS this row's true
        content height, not a `min-height` floor/parity problem at all:
        its markup carried one extra orphan `<span class="num">` beyond
-       the 22 column tracks `.cand-grid-no-state` defines, so CSS Grid
+       the 22 column tracks `.cand-grid` defines, so CSS Grid
        auto-placement silently split this row's content across TWO
        implicit row tracks instead of one. Once that orphan span was
        removed (same commit), this row is back to exactly one row
@@ -9103,47 +8978,6 @@
     height: 0.9rem;
     margin: 0;
     opacity: 0.75;
-  }
-  /* St-column badge cell + inner button-shaped glyph — same layout as
-     CandidateLegRow.svelte's own `.cand-state-cell`/`.cand-state-badge-btn`
-     (a different component's scoped class, so it can't be reused
-     directly here — see that file's class list). Colors come inline
-     from `positionStateBadge.js` via style:background/color in the
-     markup, matching every other badge state ("make st as x, with
-     similar coding like o" — the inner glyph wrapper matches P1/P2's
-     own structure; not a real `<button>` since this row has no click
-     behavior to offer). */
-  .cand-row-underlying-anchor .cand-state-badge-btn {
-    width: 100%;
-    height: 100%;
-    min-height: 1.2rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font: inherit;
-    letter-spacing: inherit;
-    color: inherit;
-  }
-  .cand-row-underlying-anchor .cand-state-cell {
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    text-align: center;
-    letter-spacing: 0.02em;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 2px;
-    min-height: 1.2rem;
-  }
-  /* The bare "X" glyph visually reads lighter than real rows' two-
-     character "P1"/"P2" labels at the identical font-size/weight as
-     .cand-state-cell above, since it has less glyph mass filling the
-     same badge width. Bump only this glyph's own weight (not the
-     shared cell's font-size, which stayed byte-identical to real rows
-     — a size bump there previously had an unintended knock-on visual
-     effect on the row). */
-  .cand-row-underlying-anchor .cand-state-badge-btn {
-    font-weight: 900;
   }
   /* .cand-anchor-label — no explicit font-weight (2026-10-19 fix): real
      leg rows' symbol text (.sym-main, CandidateLegRow.svelte) has no
@@ -9318,15 +9152,6 @@
      trade panels) so digits in different rows line up cleanly under
      each column header. The .cand-row > .num portion moved to
      CandidateLegRow.svelte. */
-  /* State column header ("St") — body cell (.cand-state-cell in
-     CandidateLegRow.svelte) is flex-centered; the header label had no
-     matching override so it sat left-aligned in the 28px track while
-     the badge glyph below it was centered (operator: "st header also
-     should be centered horizontally"). */
-  .cand-state-hdr {
-    text-align: center;
-    justify-self: center;
-  }
   /* `justify-self: end` REMOVED (2026-12-09 fix) — it shrink-wrapped
      this header cell to its own content width and floated that
      narrower box against the track's right edge, instead of

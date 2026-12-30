@@ -7,8 +7,6 @@
   // Props:
   //   c              — candidate leg object
   //   ci             — iteration index from the parent {#each}
-  //   prevBand       — band value of the previous row (null if first)
-  //   bandCount      — count of rows sharing c._band + c._segment (for band header)
   //   legsTab        — 'legs' | 'paired' | 'expiry'
   //   legAnalytics   — analytics object for c.symbol (legAnalyticsBySymbol[c.symbol])
   //   enabled        — result of _isLegEnabled(c) computed by parent — the
@@ -31,7 +29,6 @@
   //   onOpenChartTicket(c)  — fired for non-actionable rows (opens Chart tab)
   //   onContextMenu(c, ev)  — parent sets _ctxMenu from right-click / long-press
 
-  import { ORDER_STATUS_LABEL } from '$lib/data/expiryClosePlan.js';
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import { withEstMark, estTip, resolveEstimated } from '$lib/data/priceEstimate.js';
   import { formatSymbol }           from '$lib/data/decomposeSymbol';
@@ -42,18 +39,12 @@
   import { priceFmt, pctFmt, aggCompact, ltpDayClass, qtyFmt } from '$lib/format';
   import { longPress }              from '$lib/actions/longPress.js';
   import { legPnlDisplay, legIsClosed, legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
-  import { positionStateBadge }     from '$lib/data/positionStateBadge.js';
-  import InfoHint                   from '$lib/InfoHint.svelte';
   import { legDecisionMetrics, fmtSigma, fmtYield } from '$lib/data/legsDecisionColumns.js';
-
-  const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'NO CLOSE NEEDED' };
 
   /**
    * @type {{
    *   c: any,
    *   ci: number,
-   *   prevBand: string | null,
-   *   bandCount: number,
    *   legsTab: 'legs' | 'paired' | 'expiry',
    *   legAnalytics: any,
    *   enabled: boolean,
@@ -78,8 +69,6 @@
   let {
     c,
     ci,
-    prevBand,
-    bandCount,
     legsTab,
     legAnalytics: lg,
     enabled,
@@ -153,7 +142,7 @@
   const pnl = $derived(
     _provisionalNoTickYet
       ? null
-      : legPnlDisplay(c._provisional ? { ...c, pnl: null } : c, ltp, cost, displayQty, _ltpFromFallback, c._residualQty != null)
+      : legPnlDisplay(c._provisional ? { ...c, pnl: null } : c, ltp, cost, displayQty, _ltpFromFallback)
   );
 
   // pnlPct — P&L as a % of cost basis (avg × qty). Same ratio Pulse's
@@ -166,38 +155,6 @@
   // SAME prop value the Exp P&L cell below renders, so this can never
   // disagree with what's on screen.
   const captPct = $derived(legCaptPct(pnl, _expPnlLeg));
-
-  // Shared priority logic (GTT > auto-paired > orphan) — see
-  // positionStateBadge.js. Null state renders no badge/button at all
-  // (e.g. a draft row, which never carries real position-state fields).
-  const _stateBadge = $derived(positionStateBadge(c));
-
-  // St-cell composite background (2026-11-29 audit fix, P1) — the badge
-  // colour (an --algo-*-bg token at 12-14% alpha) used to be set via
-  // Svelte's `style:background` directly, which — being an inline style —
-  // always wins over the `.grid-pin-bg` CLASS the cell also carries. That
-  // let the badge's own low-alpha colour become the cell's ENTIRE
-  // background while scrolled, instead of sitting on top of the opaque
-  // composite every other pinned cell gets: ~86% of whatever scrolled
-  // under the cell showed straight through. Composed as the same
-  // two-layer-opaque-over-opaque idiom `.cand-sym-acct` already uses
-  // below (badge tint, then `--row-bg`, then the opaque floor) — only
-  // when there's a real badge to show; otherwise null, so the cell falls
-  // through to `.grid-pin-bg`'s own (already opaque, row-aware) composite
-  // unchanged, same as the Exp Close tab's blanked St cell.
-  const _stateCellBg = $derived(
-    (legsTab !== 'expiry' && _stateBadge.bg)
-      ? `linear-gradient(${_stateBadge.bg}, ${_stateBadge.bg}), linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)), var(--grid-pin-bg-base, #1d2a44)`
-      : null
-  );
-
-  // Click-to-show-meaning popup for the state badge (2026-10, replaces
-  // the retired manual position-pin picker flow) — same InfoHint pattern
-  // already used below for the Exp Close tab's band-label/id-chip buttons:
-  // a local $state anchor+open pair, bind:this on the trigger button,
-  // InfoHint with `popup hideButton`, `anchor`, `bind:open`, `text=`.
-  let _stateInfoAnchor = $state(/** @type {HTMLElement | null} */ (null));
-  let _stateInfoOpen = $state(false);
 
   const dir        = $derived(displayQty < 0 ? 'short' : displayQty > 0 ? 'long' : 'flat');
   const isClosable = $derived(!isClosed && c.source !== 'draft');
@@ -223,59 +180,6 @@
   // Cumulative day % for flash tier — uses the SSOT _chgPct, falls back to 1 (middle tier).
   const _legDayPct = $derived(_chgPct != null ? Math.abs(_chgPct) : 1);
 
-  // Band-header visibility — show when this row is first of its band in expiry view.
-  const _showBandHeader = $derived(
-    legsTab === 'expiry' && !!c._band && (ci === 0 || prevBand !== c._band)
-  );
-
-  // Click-to-show-meaning tooltips for the Exp Close tab (2026-10-17,
-  // operator: "the only thing in exp close to add is making c1, c2
-  // labels info tips like p1, p2, etc. Also the labels netted, to be
-  // closed text to act as tooltips" — "the info is different for mcx
-  // and non-mcx symbols"). Both plain-text labels (band label, id chip)
-  // are NOT otherwise interactive, so per the house tooltip convention
-  // they are the click target themselves — no separate "(i)" icon.
-  //
-  // Band label (NETTED / ITM ON EXPIRY / OUT OF THE MONEY) — generic
-  // per band, but 'close'/'otm' explanations differ for MCX (commodity)
-  // vs non-MCX (equity) since the underlying risk is different
-  // (physical delivery vs unhedged-residual settlement). 'netted' is
-  // MCX-only in practice (the backend plan never nets NFO).
-  let _bandInfoAnchor = $state(/** @type {HTMLElement | null} */ (null));
-  let _bandInfoOpen = $state(false);
-  const _bandInfoText = $derived.by(() => {
-    const isMcx = c._segment === 'commodity';
-    if (c._band === 'close') {
-      return isMcx
-        ? 'Unhedged ITM commodity position — no offsetting leg to net against. Close manually before expiry; otherwise it settles at expiry pricing.'
-        : 'ITM equity option — physical settlement risk. Close manually before expiry to avoid a delivery obligation.';
-    }
-    if (c._band === 'netted') {
-      return 'MCX ITM positions that offset each other (opposite-side legs of comparable value) — the broker nets these automatically at settlement. No manual action needed.';
-    }
-    if (c._band === 'otm') {
-      return isMcx
-        ? 'Commodity option outside the close rules (OTM, ATM or NTM) — no close needed. The backend close plan decides.'
-        : 'Equity option outside the close rules (OTM, ATM or NTM) — no close needed. The backend close plan decides.';
-    }
-    return '';
-  });
-
-  // Id chip (C1/C2 close-sequence, N1/N2 netted-pair) — content leads
-  // with what the id itself means, then the row's own `_reason` (already
-  // MCX/non-MCX-aware from the backend close plan).
-  let _closeIdInfoAnchor = $state(/** @type {HTMLElement | null} */ (null));
-  let _closeIdInfoOpen = $state(false);
-  const _closeIdInfoText = $derived.by(() => {
-    if (c._band === 'close' && c._closeId) {
-      return `${c._closeId} — sequential id for positions that need manual close action before expiry. ${c._reason || ''}`.trim();
-    }
-    if (c._band === 'netted' && c._pairId) {
-      return `${c._pairId} — this MCX position is netted against its paired opposite leg. ${c._reason || ''}`.trim();
-    }
-    return '';
-  });
-
   // Row click handler — shared logic for onclick + onkeydown.
   function _handleRowActivate() {
     if (isDraft)         onExecuteDraft(c);
@@ -283,33 +187,6 @@
     else                 onOpenChartTicket(c);
   }
 </script>
-
-<!-- Band section header injected before the row when this is the first of its band. -->
-{#if _showBandHeader}
-  <div class="expiry-band-header expiry-band-header-{c._band}"
-       aria-label="{BAND_LABELS[c._band] ?? c._band} — {c._segment}">
-    <!-- Pinned pill (grid-pin-sticky) stays visible beside the pinned Symbol/Account cells while the row scrolls. -->
-    <span class="expiry-band-pill grid-pin-sticky">
-      <span class="expiry-band-dot" aria-hidden="true">
-        {#if c._band === 'close'}●{:else if c._band === 'netted'}⊗{:else}○{/if}
-      </span>
-      <button type="button" class="expiry-band-label"
-        bind:this={_bandInfoAnchor}
-        aria-label="What does {BAND_LABELS[c._band] ?? c._band} mean?"
-        aria-expanded={_bandInfoOpen}
-        onclick={(e) => { e.stopPropagation(); _bandInfoOpen = !_bandInfoOpen; }}
-        onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _bandInfoOpen = !_bandInfoOpen; } }}>{BAND_LABELS[c._band] ?? c._band}</button>
-      <InfoHint popup hideButton id={`expiry-band-info-${c.key ?? c.symbol ?? ''}-${c._band}`}
-        anchor={_bandInfoAnchor} bind:open={_bandInfoOpen}
-        panel title={BAND_LABELS[c._band] ?? c._band} text={_bandInfoText} />
-      <span class="expiry-band-count">{bandCount}</span>
-    </span>
-    {#if c._band === 'close'}<span class="expiry-band-hint">action required before expiry</span>
-    {:else if c._band === 'netted'}<span class="expiry-band-hint">broker nets at settlement — no action needed</span>
-    {:else if c._band === 'otm'}<span class="expiry-band-hint">no close needed — monitor only</span>
-    {/if}
-  </div>
-{/if}
 
 <!-- Row-level right-click (2026-10 round 2, draft rows only, see
      `oncontextmenu` below; action changed 2026-10-22 context-menu
@@ -337,23 +214,17 @@
      class:cand-draft-selected={isDraft && draftSelected}
      class:cand-eq={c.kind === 'eq'}
      class:expiry-band-close={legsTab === 'expiry' && c._band === 'close'}
-     class:expiry-band-netted={legsTab === 'expiry' && c._band === 'netted'}
-     class:expiry-band-otm={legsTab === 'expiry' && c._band === 'otm'}
-     data-pair-tint={legsTab === 'expiry' && c._band === 'netted' ? (c._pairTint ?? 0) : null}
-     data-expiry-reason={legsTab === 'expiry' ? (c._reason ?? null) : null}
-     data-moneyness={legsTab === 'expiry' ? (c._moneyness ?? null) : null}
-     data-symbol={legsTab === 'expiry' ? (c.symbol ?? null) : null}
+     data-pair-tint={legsTab !== 'legs' ? (c._pairTint ?? null) : null}
+     data-symbol={c.symbol ?? null}
      data-lot-piece={c.lot_piece_label || null}
      data-draft-id={isDraft ? (c.draftId ?? null) : null}
-     class:cand-row-equity-close={c._expiryStatus === 'equity-close'}
-     class:cand-row-commodity-close={c._expiryStatus === 'commodity-close'}
      role="button"
      tabindex="0"
      oncontextmenu={isDraft ? (ev) => { ev.preventDefault(); onContextMenu(c, ev); } : null}
      title={isDraft
        ? `Click to promote this draft to a real order. Right-click or long-press for more options.`
        : isClosable
-         ? `Close ${Math.abs(displayQty)} ${c.symbol} — SymbolPanel on Ticket tab`
+         ? `Close ${Math.abs(c._toCloseQty || displayQty)} ${c.symbol} — SymbolPanel on Ticket tab`
          : `${c.symbol} — open SymbolPanel on Chart tab`}
      onclick={_handleRowActivate}
      onkeydown={(e) => {
@@ -384,75 +255,6 @@
              onToggleEnabled(c, checked);
            }} />
   </span>
-  <!-- Position state indicator — second column (38px state track).
-       Three states: GTT (green) / Auto-paired (cyan) / Orphan (amber
-       diamond). Null state (e.g. a draft row) renders an empty cell, no
-       button. Maps to the second grid-template-columns track. Real
-       <button> (not onclick on a styled span) so mouse AND touch
-       activate it; stopPropagation on BOTH click and keydown so it
-       never falls through to the row's own onclick/onkeydown
-       row-activation handlers (Enter on a focused button bubbles a
-       keydown to the row before the button's own synthetic click
-       fires). -->
-  <!-- The St-column auto-pair badge (P1/P2/GTT/orphan) is suppressed on
-       the Exp Close tab (2026-10-17, operator: "exp close is also
-       changed to p1, p2, this has to be reverted... needs to be taken
-       to the state it has c1, c2, the netting, in the money, out of
-       money, mcx and non-mcx functionality"). Exp Close already has its
-       OWN, more specific identity system for this row — the
-       `.expiry-id-chip` below (C1/C2 for the close-action band, N1/N2
-       for netted pairs) — showing the unrelated auto-pair P1/P2 label
-       in the same row at the same time duplicated/conflicted with that
-       system. Paired tab is unaffected — the badge still renders there
-       exactly as before (this is the OLD "Legs" behavior, relabeled).
-
-       The whole cell is removed from layout — not merely blanked — on
-       the unpaired 'legs' view (2026-11 operator correction, reversing
-       the earlier "keep St visible on all 3 views" decision): that
-       view's entire point is to show positions WITHOUT CE/PE pairing,
-       so a pairing-state column there is meaningless. The matching
-       28px track is dropped from the parent `.cand-grid` at the same
-       time, via `.cand-grid-no-state` (+page.svelte) — every row type
-       (header, underlying-anchor, this row, TOTAL) drops this one cell
-       together so the subgrid tracks stay in sync; see +page.svelte's
-       own `legsTab === 'legs'` guards on the header/anchor/TOTAL cells
-       for the other three. On Exp Close, the track and this cell both
-       stay in the DOM — only the content below is blanked, unchanged
-       from the 2026-10-17 decision. -->
-  {#if legsTab !== 'legs'}
-    <span class="cand-state-cell grid-pin-sticky grid-pin-bg"
-      style:background={_stateCellBg}
-      style:color={legsTab === 'expiry' ? null : (_stateBadge.color || null)}
-      style:border={legsTab === 'expiry' ? null : (_stateBadge.border || null)}>
-      {#if legsTab !== 'expiry'}
-        {#if _stateBadge.state != null}
-          <!-- Single click target (2026-10-17, operator: "we don't need i
-               for tool tip... clicking on this cell should not interfear
-               with clicking symbol or other elements of the row") — shows
-               this badge's generic "what does this state mean" text
-               (`_stateBadge.tooltip`) via InfoHint instead of a separate
-               "(i)" icon/tooltip, same pattern as the Exp Close tab's
-               band-label/id-chip buttons below. stopPropagation on BOTH
-               click and keydown so it never falls through to the row's
-               own onclick/onkeydown row-activation handler. -->
-          <button type="button" class="cand-state-badge-btn"
-            bind:this={_stateInfoAnchor}
-            data-pos-state={_stateBadge.state}
-            title={_stateBadge.tooltip}
-            aria-expanded={_stateInfoOpen}
-            onclick={(e) => { e.stopPropagation(); _stateInfoOpen = !_stateInfoOpen; }}
-            onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _stateInfoOpen = !_stateInfoOpen; } }}>
-            {_stateBadge.glyph}
-          </button>
-          <InfoHint popup hideButton id={`cand-state-info-${c.key ?? c.symbol ?? ''}-${ci}`}
-            anchor={_stateInfoAnchor} bind:open={_stateInfoOpen}
-            panel title="Position state" text={_stateBadge.tooltip} />
-        {:else}
-          {_stateBadge.glyph}
-        {/if}
-      {/if}
-    </span>
-  {/if}
   <!-- svelte-ignore a11y_interactive_supports_focus -->
   <!-- svelte-ignore a11y_no_static_element_interactions -->
   <!-- Context-menu is a secondary affordance (right-click / long-press).
@@ -502,7 +304,8 @@
          row's own real symbol via `formatSymbol()`, which was already
          the only branch that could ever execute. -->
     <span class="sym-main {_optClass}">{formatSymbol(c.symbol)}</span>
-    {#if c.kind === 'eq'}
+    <!-- No tags or chips in Paired / Exp Close (issue 179). -->
+    {#if legsTab === 'legs' && c.kind === 'eq'}
       <!-- Equity-holding leg tag — operator scanning the
            Candidates panel sees at a glance which row is
            the cash-stock layer behind the option strategy. -->
@@ -551,13 +354,13 @@
                 : `Proxy of ${c.proxy_for} — waiting on live ${c.proxy_for} spot${_regSuffix}`}>PROXY{_targetLot > 0 && _effQtyChip > 0 ? ` ${_targetLots.toFixed(2)}×` : ''}{_hasBeta ? ` β${_betaChip.toFixed(2)}` : ''}{_regErrChip ? ' ⚠' : (_regStaleHi ? ' ◷' : '')}</span>
       {/if}
     {/if}
-    {#if c._provisional}
+    {#if legsTab === 'legs' && c._provisional}
       <!-- Provisional (~) chip — fill received from broker event but the
            broker positions API has not yet reflected this position.
            Amber tint signals "non-confirmed, awaiting book refresh". -->
       <span class="cand-split-tag cand-provisional-tag"
             title="Provisional — fill event received; waiting for broker book to refresh">~</span>
-    {:else if c._draft_store}
+    {:else if legsTab === 'legs' && c._draft_store}
       <!-- Draft store (D) chip — operator-added hypothetical from the
            draft positions store. Amber tint matches the ~ chip as
            both are "non-confirmed" rows for the payoff toggle. -->
@@ -585,29 +388,6 @@
                 e.stopPropagation();
                 if (c.draftId != null) onRemoveDraft(c.draftId);
               }}>×</button>
-    {/if}
-    {#if legsTab === 'expiry' && c._band}
-      {#if c._band === 'close' && c._closeId}
-        <button type="button" class="expiry-id-chip expiry-id-close"
-          bind:this={_closeIdInfoAnchor}
-          title={c._reason}
-          aria-label="What does {c._closeId} mean?"
-          aria-expanded={_closeIdInfoOpen}
-          onclick={(e) => { e.stopPropagation(); _closeIdInfoOpen = !_closeIdInfoOpen; }}
-          onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _closeIdInfoOpen = !_closeIdInfoOpen; } }}>{c._closeId}</button>
-      {:else if c._band === 'netted' && c._pairId}
-        <button type="button" class="expiry-id-chip expiry-id-netted"
-          bind:this={_closeIdInfoAnchor}
-          title={c._reason ?? ''}
-          aria-label="What does {c._pairId} mean?"
-          aria-expanded={_closeIdInfoOpen}
-          onclick={(e) => { e.stopPropagation(); _closeIdInfoOpen = !_closeIdInfoOpen; }}
-          onkeydown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); _closeIdInfoOpen = !_closeIdInfoOpen; } }}>{c._pairId}</button>
-      {/if}
-      <InfoHint popup hideButton id={`expiry-id-info-${c.key ?? c.symbol ?? ''}`}
-        anchor={_closeIdInfoAnchor} bind:open={_closeIdInfoOpen}
-        panel title={c._closeId ?? c._pairId ?? ''} text={_closeIdInfoText} />
-      {#if c._orderStatus}<span class="expiry-ord expiry-ord-{c._orderStatus.toLowerCase()}" data-order-status={c._orderStatus} title="Close order {c._orderStatus}">{ORDER_STATUS_LABEL[c._orderStatus] ?? c._orderStatus.toLowerCase().replace('_', '-')}</span>{/if}
     {/if}
   </span>
   <!-- Account — relocated here (2026-11-28, operator: "add account column
@@ -652,6 +432,10 @@
     </span>
   {:else}
     <span class="num">{fmtLots(legLotsValue(c, strategy))}</span>
+  {/if}
+  {#if legsTab !== 'legs'}
+    <span class="num cand-covered">{c._covered == null ? '—' : fmtLots(c._covered)}</span>
+    <span class="num cand-to-close" class:cell-to-close={c._toClose > 0}>{c._toClose == null ? '—' : fmtLots(c._toClose)}</span>
   {/if}
   <span class="num cell-muted" title="Quantity carried overnight from yesterday's session close.">
     {c.overnight_quantity ? qtyFmt(c.overnight_quantity) : (c.opening_qty ? qtyFmt(c.opening_qty) : '—')}
@@ -737,8 +521,7 @@
      SAME selector — see `.cand-row`'s own comment above), composited
      over an always-opaque navy floor. Known residual, not fully
      covered: a few rarer nested row states in this file (draft,
-     disabled, equity/commodity-close, the expiry-band-netted per-pair
-     tints) don't themselves set a `background-color` — they rely on the
+     disabled, the per-pair tints) don't themselves set a `background-color` — they rely on the
      stripe/default already covered here — so they are not separately
      enumerated; verify before relying on a pinned cell's look in one of
      those specific combinations.
@@ -773,56 +556,6 @@
   .cand-acct-cell {
     --pin-left: var(--pin-left-account, 56px);
   }
-  /* ── Position state indicator — first column (38px) ─────────────── */
-  .cand-state-cell {
-    --pin-left: 28px;
-    /* Opaque, row-tint-aware fallback base (2026-11-28 pinned-column
-       fix) — `.grid-pin-bg` (app.css) supplies this composite every
-       other pinned cell uses. CORRECTION (2026-11-29, audit finding
-       #2): the prior version of this comment claimed a real badge's
-       own colour was "unaffected" because the inline `style:background`
-       always wins over this class — true about which colour shows, but
-       wrong about opacity. The inline style REPLACED this composite
-       entirely rather than layering on top of it, so a badge's own
-       low-alpha colour (12-14%) became the cell's ENTIRE background —
-       ~86% of whatever scrolled underneath showed straight through.
-       `_stateCellBg` (the script section above) now composes the same
-       badge colour AS the identity-tint top layer of this exact
-       composite (badge tint → --row-bg → opaque floor), so a real
-       badge still shows its own colour but can never drop the opaque
-       floor beneath it. */
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    text-align: center;
-    letter-spacing: 0.02em;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 2px;
-    min-height: 1.2rem;
-  }
-  /* State badge button — fills the state-cell track, transparent so the
-     cell's own background/color/border (set inline from
-     positionStateBadge.js) show through unchanged from the pre-button
-     plain-text rendering. Real <button> for mouse+touch+keyboard. */
-  .cand-state-badge-btn {
-    width: 100%;
-    height: 100%;
-    min-height: 1.2rem;
-    padding: 0;
-    border: none;
-    background: transparent;
-    color: inherit;
-    font: inherit;
-    letter-spacing: inherit;
-    cursor: pointer;
-    touch-action: manipulation;
-  }
-  .cand-state-badge-btn:hover,
-  .cand-state-badge-btn:focus-visible {
-    background: var(--white-10);
-  }
-
   /* 2026-09-28 audit fix — Svelte scoped CSS is per-component: a rule
      defined in the PARENT (+page.svelte) never reaches elements rendered
      by a CHILD component's own template, since the compiled selector
@@ -941,7 +674,7 @@
      "TOTAL row stays a distinct stratum" outcome as ag-Grid's own
      `.ag-row.totals-row` border-right:0, without needing a duplicate
      override here. */
-  .cand-row > span:not(.cand-pin-cb):not(.cand-state-cell):not(.cand-sym-acct):not(.cand-chg-sep):not(.cand-acct-cell):not(:last-child) {
+  .cand-row > span:not(.cand-pin-cb):not(.cand-sym-acct):not(.cand-chg-sep):not(.cand-acct-cell):not(:last-child) {
     border-right: 1px solid var(--sep-color);
   }
 
@@ -1001,7 +734,7 @@
      dimmed-row visual cue entirely on the non-pinned numeric cells, which
      is already clearly visible on its own; a closed row's pinned cells
      now stay exactly as opaque as an open row's. */
-  .cand-row.cand-closed > :not(.cand-pin-cb):not(.cand-state-cell):not(.cand-sym-acct):not(.cand-acct-cell) {
+  .cand-row.cand-closed > :not(.cand-pin-cb):not(.cand-sym-acct):not(.cand-acct-cell) {
     opacity: 0.45;
   }
   /* 2026-11-29 audit finding #5 — this state's own real background
@@ -1017,7 +750,7 @@
   /* ── Direction cue — long/short ───────────────────────────────────── */
   /* Long / short direction cue — encoded solely via the
      .cand-sym-acct::after right-border (green/red 2px). No row
-     background-color or inset bars so the band-tint (expiry-band-*)
+     background-color or inset bars so the close-band tint (expiry-band-close)
      and account tint on the symbol cell are the only background
      layers on the row. Hover falls through to the neutral .cand-row:hover.
      No background-color set so row-tint-odd alternating stripe shows through. */
@@ -1348,257 +1081,19 @@
     border-color: var(--algo-red-border);
   }
 
-  /* ── Expiry tab — three-band row tints ───────────────────────────── */
-  /* Band semantics:
-       close  → amber accent — operator action required
-       netted → slate/cool — broker settles, no action needed
-       otm    → faded/muted — expires worthless, monitor only
-     Legacy cand-row-equity-close / cand-row-commodity-close are kept
-     so the existing _expiryStatus-based class assignments still work;
-     the new band classes are the canonical path going forward. */
+  /* ── Pair tint and to-close (Paired and Exp Close) ───────────────── */
+  /* Each netting pair gets one of 5 LEFT inset bars so the operator can see
+     which rows cancel each other. */
+  .cand-row.cand-row[data-pair-tint="0"] { box-shadow: inset 2px 0 0 rgba(125, 211, 252, 0.75); }  /* sky */
+  .cand-row.cand-row[data-pair-tint="1"] { box-shadow: inset 2px 0 0 rgba(168, 85, 247, 0.75); }   /* violet */
+  .cand-row.cand-row[data-pair-tint="2"] { box-shadow: inset 2px 0 0 rgba(45, 212, 191, 0.75); }   /* teal */
+  .cand-row.cand-row[data-pair-tint="3"] { box-shadow: inset 2px 0 0 rgba(244, 114, 182, 0.75); }  /* pink */
+  .cand-row.cand-row[data-pair-tint="4"] { box-shadow: inset 2px 0 0 rgba(132, 204, 22, 0.75); }   /* lime */
   .cand-row.expiry-band-close {
     background-color: var(--algo-amber-bg-soft);
     --row-bg: var(--algo-amber-bg-soft);
-    box-shadow: inset 2px 0 0 var(--algo-amber-65);
   }
-  .cand-row.expiry-band-netted {
-    /* No background-color: let row-tint-odd alternating stripe show through. */
-    box-shadow: inset 2px 0 0 var(--algo-muted-border);
-  }
-  /* Per-pair tint — each pair of opposite positions inside the
-     NETTED band gets one of 5 alternating LEFT inset bars so the
-     operator can visually map "this row cancels that one".
-     No background-color set: row-tint-odd stripe shows on alternating rows.
-     Bar alpha raised to 0.75 so the colour cue is legible without
-     a background fill. */
-  .cand-row.expiry-band-netted[data-pair-tint="0"] {
-    box-shadow: inset 2px 0 0 rgba(125, 211, 252, 0.75);  /* sky */
-  }
-  .cand-row.expiry-band-netted[data-pair-tint="1"] {
-    box-shadow: inset 2px 0 0 rgba(168, 85, 247, 0.75);   /* violet */
-  }
-  .cand-row.expiry-band-netted[data-pair-tint="2"] {
-    box-shadow: inset 2px 0 0 rgba(45, 212, 191, 0.75);   /* teal */
-  }
-  .cand-row.expiry-band-netted[data-pair-tint="3"] {
-    box-shadow: inset 2px 0 0 rgba(244, 114, 182, 0.75);  /* pink */
-  }
-  .cand-row.expiry-band-netted[data-pair-tint="4"] {
-    box-shadow: inset 2px 0 0 rgba(132, 204, 22, 0.75);   /* lime */
-  }
-  .cand-row.expiry-band-otm {
-    /* No background-color: let row-tint-odd alternating stripe show through. */
-    box-shadow: none;
-    opacity: 0.55;
-  }
-  /* In the Exp Close tab direction is already communicated by the
-     cand-sym-acct::after right-border on the symbol cell. Strip the
-     double-side (left+right) inset bars from cand-row-long/short so
-     they don't stack on top of band tints and create clutter.
-     Combined selectors (3 classes) outrank cand-row-long/short alone,
-     so no !important needed. Band background wins; box-shadow reduces
-     to single-left (inherited from band rule). */
-  .cand-row.expiry-band-close.cand-row-long,
-  .cand-row.expiry-band-close.cand-row-short {
-    background-color: var(--algo-amber-bg-soft);
-    --row-bg: var(--algo-amber-bg-soft);
-    box-shadow: inset 2px 0 0 var(--algo-amber-65);
-  }
-  .cand-row.expiry-band-netted.cand-row-long,
-  .cand-row.expiry-band-netted.cand-row-short {
-    /* No background-color: let row-tint-odd show through on alternating rows. */
-    box-shadow: inset 2px 0 0 var(--algo-muted-border);
-  }
-  .cand-row.expiry-band-otm.cand-row-long,
-  .cand-row.expiry-band-otm.cand-row-short {
-    /* No background-color: let row-tint-odd show through on alternating rows. */
-    box-shadow: none;
-  }
-  .cand-row.expiry-band-close.cand-row-long:hover,
-  .cand-row.expiry-band-close.cand-row-short:hover {
-    background-color: var(--algo-amber-bg-soft);
-    --row-bg: var(--algo-amber-bg-soft);
-  }
-  .cand-row.expiry-band-netted.cand-row-long:hover,
-  .cand-row.expiry-band-netted.cand-row-short:hover {
-    background-color: var(--algo-cyan-05);
-  }
-  /* Legacy band aliases — keep while _expiryStatus still references them.
-     Background stripped so they no longer override expiry-band-close amber;
-     box-shadow kept as a minimal fallback cue in the (unlikely) case the
-     band class is absent. In practice every equity-close / commodity-close
-     row in the Exp Close tab also carries expiry-band-close which owns the
-     amber-soft background and amber left bar. */
-  .cand-row.cand-row-equity-close {
-    background-color: transparent;
-    box-shadow: inset 2px 0 0 var(--algo-red-text-dim);
-  }
-  .cand-row.cand-row-commodity-close {
-    background-color: transparent;
-    box-shadow: inset 2px 0 0 var(--algo-amber-50);
-  }
-
-  /* ── Expiry band section header ───────────────────────────────────── */
-  /* Band section header — full-width row containing the section
-     identity pill + a muted hint to the right. The pill itself
-     does the heavy visual work; the row chrome stays minimal. */
-  .expiry-band-header {
-    grid-column: 1 / -1;
-    display: flex;
-    align-items: center;
-    gap: 0.55rem;
-    padding: 0.55rem 0.45rem 0.4rem;
-    margin-top: 0.6rem;
-    /* A3 (2026-09 audit) — stale rgba(200,216,240,α); alpha preserved. */
-    border-bottom: 1px solid color-mix(in srgb, var(--algo-slate) 8%, transparent);
-    /* Opaque background floor (2026-11-29 audit fix #9) — this header
-       had no background of its own at all, so after the `0aceb8185`
-       fix gave every `.cand-row` sibling an opaque flat `var(--card-stop-mid)`
-       floor, this row alone kept showing `.cand-scroll`/`.opt-legs-
-       card`'s ambient top-to-bottom gradient behind it instead —
-       visually inconsistent with the rows immediately above/below it.
-       Full-width, not sticky — unlike the pill above, the plain flat
-       colour here is identical everywhere along this row, so it needs
-       no --row-bg/grid-pin-bg composite of its own. */
-    background: var(--grid-pin-bg-base, var(--card-stop-mid));
-  }
-  .expiry-band-header:first-of-type,
-  .expiry-band-header-close:first-child {
-    margin-top: 0;
-  }
-  /* Section pill — colored background + border + leading dot glyph
-     + label + count badge, all as a single inline-flex chunk so
-     the section identity reads at a glance. Each band gets its
-     own palette via the modifier rules below. */
-  .expiry-band-pill {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.4rem;
-    padding: 0.32rem 0.7rem 0.32rem 0.55rem;
-    border-radius: 9999px;
-    font-family: var(--font-numeric);
-    line-height: 1;
-    border: 1px solid transparent;
-  }
-  .expiry-band-dot {
-    font-size: var(--fs-lg);
-    line-height: 1;
-    flex-shrink: 0;
-  }
-  .expiry-band-label {
-    /* 2026-10-17 — now a <button> (click-to-show-meaning tooltip,
-       operator: "the labels netted, to be closed text to act as
-       tooltips") — button-reset so it still reads as plain pill text,
-       not a generic form control. */
-    background: transparent;
-    border: none;
-    padding: 0;
-    margin: 0;
-    font: inherit;
-    color: inherit;
-    cursor: pointer;
-    font-size: var(--fs-sm);
-    font-weight: 800;
-    letter-spacing: 0.12em;
-    text-transform: uppercase;
-  }
-  .expiry-band-label:hover,
-  .expiry-band-label:focus-visible {
-    text-decoration: underline;
-  }
-  .expiry-band-count {
-    font-family: var(--font-numeric);
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    padding: 0.12rem 0.45rem;
-    border-radius: 9999px;
-    line-height: 1;
-    font-variant-numeric: tabular-nums;
-  }
-  .expiry-band-hint {
-    font-size: var(--fs-xs);
-    opacity: 0.55;
-    font-style: italic;
-    color: var(--c-muted);
-  }
-  /* TO CLOSE — amber pill, glowing. Highest-attention band:
-     these positions need broker action before expiry. */
-  .expiry-band-header-close .expiry-band-pill {
-    background: var(--algo-amber-bg-strong);
-    border-color: var(--algo-amber-border);
-    color: var(--c-action);
-    box-shadow: 0 0 6px var(--algo-amber-border-soft);
-  }
-  .expiry-band-header-close .expiry-band-count {
-    background: var(--algo-amber-border-soft);
-    color: var(--algo-orange-text);
-    border: 1px solid var(--algo-amber-border);
-  }
-  /* NETTED — slate pill, balanced. Mid-attention band: positions
-     cancel each other at settlement, operator should see the pair
-     structure but no action needed. */
-  .expiry-band-header-netted .expiry-band-pill {
-    background: var(--slate-18);
-    border-color: rgba(126, 151, 184, 0.42);
-    color: var(--algo-slate);
-  }
-  .expiry-band-header-netted .expiry-band-count {
-    background: var(--slate-30);
-    color: var(--algo-slate);
-    border: 1px solid rgba(126, 151, 184, 0.45);
-  }
-  /* OUT OF THE MONEY — muted pill, lowest visual weight.
-     Traceability only; these expire worthless. */
-  .expiry-band-header-otm .expiry-band-pill {
-    background: var(--slate-10);
-    border-color: rgba(126, 151, 184, 0.28);
-    color: var(--c-muted);
-  }
-  .expiry-band-header-otm .expiry-band-count {
-    background: var(--algo-muted-bg-strong);
-    color: var(--c-muted);
-    border: 1px solid rgba(126, 151, 184, 0.35);
-  }
-
-  /* ── Expiry ID chip (inside symbol cell) ─────────────────────────── */
-  /* Tag chip inside the symbol cell — #N1 / #C1. */
-  .expiry-id-chip {
-    /* 2026-10-17 — now a <button> (click-to-show-meaning tooltip,
-       operator: "making c1, c2 labels info tips like p1, p2, etc.") —
-       box-model unchanged; only the default button chrome is reset. */
-    display: inline-flex;
-    align-items: center;
-    padding: 0.05rem 0.3rem;
-    margin-left: 0.25rem;
-    margin-top: 0; margin-right: 0; margin-bottom: 0;
-    border-radius: 3px;
-    font-family: var(--font-numeric);
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    letter-spacing: 0.05em;
-    line-height: 1;
-    vertical-align: middle;
-    cursor: pointer;
-  }
-  .expiry-id-chip:hover,
-  .expiry-id-chip:focus-visible {
-    filter: brightness(1.25);
-  }
-  .expiry-id-close {
-    background: var(--algo-amber-bg-strong);
-    color: var(--c-action);
-    border: 1px solid var(--algo-amber-border-soft);
-  }
-  .expiry-id-netted {
-    background: rgba(126, 151, 184, 0.15);
-    color: var(--algo-dim);
-    border: 1px solid var(--slate-30);
-  }
-  .expiry-ord { margin-left: 0.25rem; padding: 0.05rem 0.3rem; font-size: var(--fs-xs); border: 1px solid var(--slate-30); color: var(--algo-dim); }
-  .expiry-ord-filled { color: var(--algo-green); }
-  .expiry-ord-rejected, .expiry-ord-cancelled, .expiry-ord-operator_cancelled { color: var(--algo-red); }
-  .expiry-ord-unfilled { color: var(--algo-amber); }
-  .expiry-ord-open, .expiry-ord-held { color: var(--algo-amber); }
+  .cand-row > span.cell-to-close { color: var(--c-action); font-weight: 700; }
   .cand-chg-sep {
     box-shadow: inset -1px 0 0 0 var(--slate-40);
   }

@@ -9,7 +9,7 @@
  *  2. Perf   — n/a (pure array sort, no I/O); covered implicitly by the
  *              function's O(n log n) sort with no repeated re-parsing.
  *  3. Stale  — regression guard: this view must NEVER cluster by
- *              `pair_group_key` (that's `sortRowsByPairGroup`'s job);
+ *              `pair_group_key` (that's the Paired view's job);
  *              a fixture with pair_group_key set is included to prove
  *              it is ignored.
  *  4. Reuse  — exercises `decomposeSymbol`-derived root/tier/strike/

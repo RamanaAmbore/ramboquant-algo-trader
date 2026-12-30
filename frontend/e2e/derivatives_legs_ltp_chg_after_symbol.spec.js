@@ -79,9 +79,9 @@ test.describe('Derivatives Legs: LTP then Chg % right after Symbol', () => {
     expect(over).toBeLessThanOrEqual(1);
   });
 
-  test('source: tracks ltp/chg precede qty in both lists; styling uses tokens only', () => {
+  test('source: tracks ltp/chg precede qty; styling uses tokens only', () => {
     const page = readFileSync(join(DIR, '+page.svelte'), 'utf-8');
-    for (const marker of ['.cand-grid {\n    display: grid;', '.cand-grid.cand-grid-no-state {']) {
+    for (const marker of ['.cand-grid {\n    display: grid;']) {
       const start = page.indexOf('grid-template-columns:', page.indexOf(marker));
       const slice = page.slice(start, start + 2500);
       const a = slice.indexOf('/* account'), l = slice.indexOf('/* ltp */'), c = slice.indexOf('/* chg %'), q = slice.indexOf('/* qty */');

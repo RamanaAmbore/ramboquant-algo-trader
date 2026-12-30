@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest';
-import { pairGroupSort, sortRowsByPairGroup, pairGroupOrderKey } from '../../data/pairGroupSort.js';
+import { pairGroupSort, pairGroupOrderKey } from '../../data/pairGroupSort.js';
 import { positionStateBadge } from '../../data/positionStateBadge.js';
 
 /**
@@ -167,7 +167,7 @@ describe('pairGroupSort — account-first ordering (2026-10-17 fix)', () => {
 });
 
 // ---------------------------------------------------------------------------
-// pairGroupSort / sortRowsByPairGroup — tier-aware ordering (2026-10-17
+// pairGroupSort — tier-aware ordering (2026-10-17
 // same-day follow-up fix): the underlying/future sorts ABOVE its own
 // options within an account's cluster. Before this fix, a lone future
 // (which almost always has no pair_group_key, since it can only
@@ -251,24 +251,6 @@ describe('pairGroupSort — underlying/future sorts above its own options (2026-
     // relative order — the future's presence doesn't split the pair.
     expect(nodes[1]).toBe(p1b);
     expect(nodes[2]).toBe(p1a);
-  });
-});
-
-describe('sortRowsByPairGroup — underlying/future sorts above its own options (2026-10-17)', () => {
-  function row(symbol, pair_group_key = null, account = 'ACC1') {
-    return { symbol, pair_group_key, account };
-  }
-
-  it('a lone future leg sorts BEFORE P1/orphan option legs in the same account', () => {
-    const fut    = row('CRUDEOIL25JUNFUT', null, 'ACC_A');
-    const p1     = row('CRUDEOIL25JUN8000CE', 'P1', 'ACC_A');
-    const orphan = row('CRUDEOIL25JUN9000CE', null, 'ACC_A');
-
-    const sorted = sortRowsByPairGroup([orphan, p1, fut]);
-
-    expect(sorted.map(r => r.symbol)).toEqual([
-      'CRUDEOIL25JUNFUT', 'CRUDEOIL25JUN8000CE', 'CRUDEOIL25JUN9000CE',
-    ]);
   });
 });
 
@@ -358,94 +340,5 @@ describe('positionStateBadge — priority order (via the real shared helper)', (
   it('returns null state for null/undefined data', () => {
     expect(positionStateBadge(null).state).toBeNull();
     expect(positionStateBadge(undefined).state).toBeNull();
-  });
-});
-
-// ---------------------------------------------------------------------------
-// sortRowsByPairGroup — pure-array variant for the derivatives Legs grid
-// (hand-rolled {#each}, not ag-Grid IRowNode[]). Restores the grouping
-// that was removed as dead code in commit 56712d19 (the data never
-// reached this page's pipeline before the 2026-10 whitelist fix).
-// ---------------------------------------------------------------------------
-
-describe('sortRowsByPairGroup — array variant, group ordering', () => {
-  function row(symbol, pair_group_key = null, account = 'ACC1') {
-    return { symbol, pair_group_key, account };
-  }
-
-  it('places P1 rows before P2 rows before orphan (no key) rows', () => {
-    const orphan = row('NIFTY25JUN24000PE', null);
-    const p2     = row('NIFTY25JUN25000CE', 'P2');
-    const p1     = row('NIFTY25JUN24500CE', 'P1');
-
-    const sorted = sortRowsByPairGroup([orphan, p2, p1]);
-
-    expect(sorted[0]).toBe(p1);
-    expect(sorted[1]).toBe(p2);
-    expect(sorted[2]).toBe(orphan);
-  });
-
-  it('preserves original index order within a group (stable sort)', () => {
-    const first  = row('FIRST',  'P1');
-    const second = row('SECOND', 'P1');
-    const third  = row('THIRD',  'P1');
-    const orphan = row('ORPH',   null);
-
-    const sorted = sortRowsByPairGroup([orphan, first, second, third]);
-
-    expect(sorted[0]).toBe(first);
-    expect(sorted[1]).toBe(second);
-    expect(sorted[2]).toBe(third);
-    expect(sorted[3]).toBe(orphan);
-  });
-
-  it('does not mutate the input array', () => {
-    const input = [row('A', null), row('B', 'P1')];
-    const inputCopy = [...input];
-    sortRowsByPairGroup(input);
-    expect(input).toEqual(inputCopy);
-  });
-
-  it('returns [] for empty/null/undefined input without throwing', () => {
-    expect(sortRowsByPairGroup([])).toEqual([]);
-    expect(sortRowsByPairGroup(null)).toEqual([]);
-    expect(sortRowsByPairGroup(undefined)).toEqual([]);
-  });
-
-  it('keys on account+pair_group_key, so two accounts\' unrelated "P1" groups do not interleave', () => {
-    const acc1p1a = row('ACC1_LEG_A', 'P1', 'ACC1');
-    const acc1p1b = row('ACC1_LEG_B', 'P1', 'ACC1');
-    const acc2p1a = row('ACC2_LEG_A', 'P1', 'ACC2');
-    const acc2p1b = row('ACC2_LEG_B', 'P1', 'ACC2');
-
-    // Interleaved input across accounts.
-    const sorted = sortRowsByPairGroup([acc1p1a, acc2p1a, acc1p1b, acc2p1b]);
-
-    // ACC1's P1 pair stays adjacent; ACC2's P1 pair stays adjacent — the
-    // two groups are NOT merged into one four-row block.
-    const acc1Idx = [sorted.indexOf(acc1p1a), sorted.indexOf(acc1p1b)].sort();
-    const acc2Idx = [sorted.indexOf(acc2p1a), sorted.indexOf(acc2p1b)].sort();
-    expect(acc1Idx[1] - acc1Idx[0]).toBe(1); // adjacent
-    expect(acc2Idx[1] - acc2Idx[0]).toBe(1); // adjacent
-  });
-
-  it("an account's own orphan leg sorts to the end of THAT account's cluster, not the global end of the grid (2026-10-17 fix)", () => {
-    const accAPaired = row('A_PAIRED', 'P1', 'ACC_A');
-    const accAOrphan = row('A_ORPHAN', null, 'ACC_A');
-    const accBPaired = row('B_PAIRED', 'P2', 'ACC_B'); // global numbering, different account
-
-    const sorted = sortRowsByPairGroup([accBPaired, accAOrphan, accAPaired]);
-
-    expect(sorted.map(r => r.symbol)).toEqual(['A_PAIRED', 'A_ORPHAN', 'B_PAIRED']);
-  });
-
-  it('two accounts each with only an orphan leg do not clump together — each sorts within its own account position', () => {
-    const accAPaired = row('A_PAIRED', 'P1', 'ACC_A');
-    const accAOrphan = row('A_ORPHAN', null, 'ACC_A');
-    const accBOrphan = row('B_ORPHAN', null, 'ACC_B');
-
-    const sorted = sortRowsByPairGroup([accBOrphan, accAOrphan, accAPaired]);
-
-    expect(sorted.map(r => r.symbol)).toEqual(['A_PAIRED', 'A_ORPHAN', 'B_ORPHAN']);
   });
 });

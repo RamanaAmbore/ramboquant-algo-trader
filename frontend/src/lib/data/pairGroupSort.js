@@ -122,55 +122,11 @@ export function pairGroupSort(rowNodes, orderMap) {
     cmp(key(a), key(b)) || (idx.get(a) ?? 0) - (idx.get(b) ?? 0)); // stable within group
 }
 
-/**
- * sortRowsByPairGroup(rows) — pure-array variant of pairGroupSort for
- * contexts that don't go through ag-Grid's postSortRows (e.g. the
- * derivatives Legs grid, a hand-rolled {#each} list over plain row
- * objects, not IRowNode[]). Returns a NEW array; does not mutate the
- * input. Same group-first, stable-within-group semantics as
- * pairGroupSort.
- *
- * Sort key: account (display order, #79), then `${tier}|${pair_group_key ?? "ZZZZ_orphan"}` —
- * `account` is ALWAYS the primary segment, for both paired AND orphan
- * rows (2026-10-17, operator: "the positions and legs sort order should
- * be on account and then pairs, unpaired showing the last within the
- * account"). Previously the orphan branch used a bare global
- * `'ZZZZ_orphan'` constant with no account segment at all — every
- * account's unpaired rows collapsed to the exact same key and clumped
- * together at the very end of the WHOLE list, instead of each
- * account's own orphans sorting to the end of THAT account's own
- * cluster. The derivatives Legs grid can show rows from MULTIPLE
- * accounts at once (the account multi-select filter), and the backend's
- * P1/P2/... numbering is now GLOBALLY sequential (not reset per group —
- * see `_auto_pair_positions`), so two different accounts' pair labels
- * are already guaranteed distinct; the account segment here is what
- * keeps one account's rows from interleaving with another's regardless.
- * The `tier` segment (same-day follow-up fix, `pairGroupOrderKey()`
- * above) puts a lone future/underlying row ahead of its own options
- * within that account's cluster, instead of it falling into
- * "ZZZZ_orphan" and sorting last.
- * Only applied to the `pair_group_key` auto-pairing case (not
- * `pin_group_key`) per the operator's explicit scoping.
- *
- * @param {any[]} rows — plain row objects carrying `account`/`pair_group_key`
- * @param {Record<string, number>} [orderMap] account display order
- * @returns {any[]}
- */
-export function sortRowsByPairGroup(rows, orderMap) {
-  if (!rows || rows.length === 0) return rows ?? [];
-  const key = (r) => /** @type {[string, string]} */ ([_rowAccount(r), pairGroupOrderKey(r)]);
-  const cmp = _pairCmp(orderMap);
-  return rows
-    .map((r, i) => ({ r, i }))
-    .sort((a, b) => cmp(key(a.r), key(b.r)) || a.i - b.i) // stable within group
-    .map(x => x.r);
-}
-
 // Tier rank used ONLY by sortRowsByAccountOnly below — mirrors
 // pulseUnified.js's own `_TIER_RANK` exactly (spot/eq/idx before fut
 // before opt), NOT `_rowTier()`'s 2-tier (opt vs everything-else)
-// scheme used by pairGroupOrderKey/sortRowsByPairGroup above. The two
-// tier schemes deliberately differ: sortRowsByPairGroup groups by
+// scheme used by pairGroupOrderKey/pairGroupSort above. The two
+// tier schemes deliberately differ: pairGroupSort groups by
 // `pair_group_key` first, so a lone future only needs to rank "above
 // options" in general; sortRowsByAccountOnly has no pair-group
 // clustering at all, so a future must rank strictly between the
@@ -188,8 +144,7 @@ const _ACCOUNT_ONLY_OPT_TYPE_RANK = { CE: 0, PE: 1 };
  * grid's unpaired "Legs" view (2026-11, operator: convert the 2-option
  * Legs/Exp-Close AlgoTabs strip into a 3-option Legs/Paired/Exp Close
  * dropdown — "Legs" becomes the new unpaired default, "Paired" is
- * today's CE/PE auto-paired view relabeled, via `sortRowsByPairGroup`
- * above). Groups rows by account ONLY — NO CE/PE pair-group clustering
+ * ordered by the close plan). Groups rows by account ONLY — NO CE/PE pair-group clustering
  * at all, which is the entire point of this view: every leg renders in
  * a flat, account-grouped list instead of being clustered by its
  * `pair_group_key`.

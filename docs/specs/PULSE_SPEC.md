@@ -1478,8 +1478,8 @@ buttons on a mover row or uses the UI to set a custom group ranking:
 **Pair-group sort restoration with account-scoped composition (Oct 2026, commits 
 09ec8c6f, 929a772c, 2bd4b3dc)** — The sort adjacency system now preserves underlying-block 
 grouping while applying account-then-pair ordering within each block. 
-`pairGroupSort.js:sortRowsByPairGroup()` (Derivatives Legs grid) applies sort key 
-`${account}|${pair_group_key}` to keep auto-paired legs adjacent by account scope. 
+The derivatives Paired view orders legs from the server close plan (issue 179). 
+
 `_pairGroupPostSort()` (MarketPulse Positions grid) composes underlying-block preservation 
 with account-then-pair ordering applied only WITHIN each block (never across blocks), and 
 the `pairGroupSort.js` orphan branch is now account-scoped (previously a bare global key 
