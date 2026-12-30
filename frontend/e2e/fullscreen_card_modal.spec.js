@@ -129,6 +129,11 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     // handler lives on the sibling .fs-backdrop-catch plate (DefaultSizeButton.svelte).
     const catcher = page.locator('.fs-backdrop-catch').first();
     await expect(catcher, 'the backdrop click plate must render').toBeVisible({ timeout: 5_000 });
+    // The card scales in (fs-pop-in). Mid-animation the edge points still hit the
+    // plate, but the grown card covers them by the time the click lands, so let it
+    // settle before hit-testing.
+    await page.locator('.fs-card-on').first().evaluate(
+      (el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     // A real pointer click on the plate, away from the card and the navbar. The
     // plate is a continuously animating fixed layer, so an element click would
     // wait on its stability forever. Pick the first edge point that hits the plate.
