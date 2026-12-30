@@ -167,8 +167,4 @@
     color: var(--c-muted);
     font-size: var(--fs-md);
   }
-
-  /* Subtitle row shown below the AlgoTabs strip; describes the active
-     tab's data source so operators know what "Scenario" vs "Backtest"
-     means without hovering. */
 </style>

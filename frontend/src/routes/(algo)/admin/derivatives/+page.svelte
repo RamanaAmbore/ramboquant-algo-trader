@@ -5878,7 +5878,9 @@
         placeholder={'Pick underlying…'} />
     </div>
     {#if _positionsLoaded && !underlyingChoicesFromBook.length && !holdings.length}
-      <div class="opt-und-hint"><InfoHint popup text="No F&O positions — showing popular." /></div>
+      <div class="opt-und-hint">
+        No F&O positions — showing popular.
+      </div>
     {/if}
   </div>
   <div class="opt-field">

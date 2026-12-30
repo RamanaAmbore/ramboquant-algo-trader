@@ -26,6 +26,7 @@ const HINT_ONLY = [
   'Net Balance is an account-wide running total',
   'Forensic trail of every MCP-initiated',
   'Encryption: secrets are Fernet-encrypted',
+  'Statements cover closed months only',
   'Showing the last {',
   'Showing the last $',
 ];

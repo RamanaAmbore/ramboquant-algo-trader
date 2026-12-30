@@ -34,7 +34,7 @@
   // SVG viewBox geometry — shared by the template and the hover handler.
   const NAV_W = 760;
   const NAV_H = 260;
-  const NAV_PAD = { l: 60, r: 12, t: 12, b: 24 };
+  const NAV_PAD = { l: 60, r: 12, t: 30, b: 24 };   // t clears the EOD badge
 
   /**
    * @typedef {Object} Props

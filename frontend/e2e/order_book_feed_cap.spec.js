@@ -53,6 +53,5 @@ test('a short algo feed shows no cap note', async ({ page }) => {
   await page.goto('/orders');
   await expect(page.locator('.ob-root')).toBeVisible();
   await expect(page.locator('.ob-count')).toHaveText('5');
-  await page.locator('.ob-root .card-header .info-btn').first().click();
-  await expect(page.locator('.info-popout')).not.toContainText('Showing the last');
+  await expect(page.locator('.ob-root .card-header .info-btn')).toHaveCount(0);
 });

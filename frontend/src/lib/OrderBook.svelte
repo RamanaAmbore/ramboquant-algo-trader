@@ -581,7 +581,7 @@
 >
   {#snippet left()}
     <span class="ob-count">{filteredOrderRows.length}{$algoFeedCapped > 0 ? '+' : ''}</span>
-    <InfoHint popup text={`${filteredOrderRows.length} order${filteredOrderRows.length !== 1 ? 's' : ''}${$algoFeedCapped > 0 ? ` · Showing the last ${$algoFeedCapped} algo orders; older ones are not listed.` : ''}`} />
+    {#if $algoFeedCapped > 0}<InfoHint popup text={`Showing the last ${$algoFeedCapped} algo orders; older ones are not listed.`} />{/if}
   {/snippet}
 </CardHeader>
 <OrderBookNotice rows={orderRows} />

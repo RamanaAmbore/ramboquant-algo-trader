@@ -705,7 +705,7 @@
       // explicit "Day" prefix the compact NavStrip pill dropped.
       // 2026-12-14 fix: on mobile, hover tooltips (the grid column's own
       // headerTooltip) don't work on touch, so the `*` marker's meaning
-      // is also spelled out here — visible without hovering — but only
+      // is also spelled out here (the parent's InfoHint, a tap) — but only
       // when the marker is actually showing on-screen for THIS render
       // (`_pTotal.expiryIsFallback`), so the caption doesn't reference a
       // symbol that isn't present when every account's Expiry P&L is the
