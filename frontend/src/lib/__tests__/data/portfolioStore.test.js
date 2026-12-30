@@ -2132,7 +2132,7 @@ describe('portfolioStore.svelte.js — Wave 2 consolidation source-grep guards',
     expect(portfolioStoreSrc).not.toMatch(/const prev_mv = |const day_pnl = /);
     expect(bookRowsSrc).toMatch(/const prevMv = positionPrevMv\(r\);/);
     expect(bookRowsSrc).toMatch(/const prevMv = holdingPrevMv\(h\);/);
-    expect(bookRowsSrc).toMatch(/holdingDayPnl\(h\)/);
+    expect(bookRowsSrc).toMatch(/holdingDayPnl\(h, live\)/);
   });
 
   it('_longOptionsCashPaidByAccount classifies via isOptionSymbol(sym), never a bare endsWith', () => {

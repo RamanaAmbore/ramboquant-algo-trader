@@ -295,7 +295,8 @@ export function rollupByUnderlying({
     if (!matchAccount(h.account)) continue;
     const sym = String(h.symbol || h.tradingsymbol || '').toUpperCase();
     if (!sym) continue;
-    const qty = Number(h.opening_qty ?? h.opening_quantity ?? h.quantity ?? h.qty) || 0;
+    // Remaining shares only: sold ones are accounted in positions.
+    const qty = Number(h.qty ?? h.quantity) || 0;
     const pnl = Number(h.pnl) || 0;
     // This row's own selector figure (never a per-symbol cross-account sum,
     // which would count a stock held in two accounts twice).

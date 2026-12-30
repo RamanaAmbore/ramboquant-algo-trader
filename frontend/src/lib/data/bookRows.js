@@ -94,7 +94,7 @@ export function selectHolding(h, tick = null) {
   // A CNC holding's lifetime P&L is all unrealised: (tick - avg) x remaining qty.
   const avg = _pos(h?.average_price);
   const pnl = live != null && avg != null && qty !== 0 ? (live - avg) * qty : _n(h?.pnl);
-  const day = holdingDayPnl(h) + (live != null && last != null ? (live - last) * qty : 0);
+  const day = holdingDayPnl(h, live);
   const prevMv = holdingPrevMv(h);
   const ltp = live ?? last;
   // Value: tick x qty, else last_price x qty, else the broker's cur_val

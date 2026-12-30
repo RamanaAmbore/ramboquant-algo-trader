@@ -495,18 +495,21 @@ export function resolveExpiryPnlForAccount(acct, expiryByAcct, fallbackByAcct) {
  * there claiming exact parity.
  *
  * @param {{ last_price?: number|null, prev_close?: number|null, quantity?: number|null, day_change_val?: number|null }} h
+ * @param {number|null} [live] tick ltp; the polled last_price when null
  * @returns {number}
  */
-export function holdingDayPnl(h) {
-  const ltp       = Number(h?.last_price ?? 0);
+export function holdingDayPnl(h, live = null) {
+  const last      = Number(h?.last_price ?? 0);
+  const ltp       = live ?? last;
   const prevClose = Number(h?.prev_close) || 0;
   const qty       = Number(h?.quantity ?? 0);
   const dcv       = Number(h?.day_change_val) || 0;
-  if (prevClose <= 0) return dcv;
-  if (ltp > 0 && qty !== 0 && Math.abs(ltp - prevClose) > 0.005) {
-    return (ltp - prevClose) * qty;
-  }
-  return dcv;
+  // No prev close: the broker figure, moved by the tick since the poll.
+  if (prevClose <= 0) return live != null && last > 0 ? dcv + (live - last) * qty : dcv;
+  // The broker figure stands only while the LTP and the polled price both sit
+  // on prev_close (post-settlement); otherwise (ltp - prev_close) x qty.
+  const moved = Math.abs(ltp - prevClose) > 0.005 || (last > 0 && Math.abs(last - prevClose) > 0.005);
+  return ltp > 0 && qty !== 0 && moved ? (ltp - prevClose) * qty : dcv;
 }
 
 /**

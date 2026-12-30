@@ -109,6 +109,8 @@ const ALL_SRC = import.meta.glob(
 export const SSOT_RULES = {
   // symbol-kind classification belongs to decomposeSymbol.js (isOptionSymbol / isFutureSymbol)
   bareCePe: /\/\(CE\|PE\)\$\/|\/CE\$\/|\/PE\$\/|endsWith\(['"](?:CE|PE)['"]\)/g,
+  // book totals come from bookRows sumRows/totalsBy (#187), not a local reduce
+  localBookReduce: /\.reduce\(\s*\([^)]*\)\s*=>[^;\n]*\??\.(?:_?day_pnl|_?live_pnl|pnl|day_change_val)\b/g,
   // money/date helpers have one home each
   localHelperCopy: /\b(?:function|const)\s+(?:_fmtInr|todayIST|isRealAcct|fmtMoney)\b/g,
 };
@@ -197,6 +199,7 @@ describe('one book, one fetch, one row selector (#187 P2)', () => {
     expect(found.length).toBe(surfaces.length);
     for (const [f, code] of found) {
       expect(code, `${f} fetches the book itself`).not.toMatch(/\bfetch(?:Positions|Holdings)\s*\(/);
+      if (f.endsWith('PerformancePage.svelte')) expect(code).not.toMatch(/\bfetchFunds\s*\(/);
     }
   });
 

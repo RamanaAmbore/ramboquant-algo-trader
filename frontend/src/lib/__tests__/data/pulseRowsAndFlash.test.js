@@ -601,10 +601,10 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
     expect(row.day_pnl).not.toBeCloseTo(500, 1);
   });
 
-  it('post-settlement: |pollHold-holdClose|<=0.005 → uses day_change_val, then moves with the tick like value and lifetime', () => {
+  it('post-settlement: |pollHold-holdClose|<=0.005 → the tick has moved off prev_close, so (tick - prev_close) x qty', () => {
     // At NSE settlement pollHold≈close (within 0.005) — formula gives ~0 instead of real dcv.
-    // Day P&L, value and lifetime share one LTP: the tick (2900) adds its
-    // move from the polled last_price on top of the polled day figure.
+    // Day P&L, value and lifetime share one LTP: the tick (2900). The broker
+    // day_change_val only stands while tick and poll both sit on prev_close.
     // last_price=2850.001, holdClose=2850 → diff=0.001 ≤ 0.005 → use day_change_val=350
     const snapMap = { RELIANCE: { ltp: 2900 } };
     const byKey = {};
@@ -617,7 +617,7 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
     );
     const row = Object.values(byKey)[0];
     // formula: (2850.001 - 2850) * 10 = 0.01 — wrong; dcv=350 is correct
-    expect(row.day_pnl).toBeCloseTo(350 + (2900 - 2850.001) * 10, 1);
+    expect(row.day_pnl).toBeCloseTo((2900 - 2850) * 10, 1);
     expect(row.day_pnl).not.toBeCloseTo(0.01, 1);
   });
 

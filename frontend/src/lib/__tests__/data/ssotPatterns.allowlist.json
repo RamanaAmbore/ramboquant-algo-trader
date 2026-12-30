@@ -1,6 +1,7 @@
 {
   "rules": [
     "bareCePe",
+    "localBookReduce",
     "localHelperCopy",
     "rawCloseRead",
     "rawChangeRead",
@@ -19,6 +20,9 @@
     "PerformancePage.svelte": {
       "rawChangeRead": 2
     },
+    "PnlAnalysis.svelte": {
+      "localBookReduce": 2
+    },
     "PositionStrip.svelte": {
       "localHelperCopy": 1
     },
@@ -32,6 +36,7 @@
       "rawCloseRead": 1
     },
     "data/derivativesMath.js": {
+      "localBookReduce": 1,
       "rawCloseRead": 1
     },
     "data/draftRowMerge.js": {
@@ -53,20 +58,20 @@
     },
     "data/portfolioStore.svelte.js": {
       "bareCePe": 2,
-      "rawCloseRead": 2
+      "rawCloseRead": 1
     },
     "data/pulseColumns.js": {
       "rawChangeRead": 5
     },
     "data/pulseDerivations.js": {
-      "rawChangeRead": 4
+      "rawChangeRead": 2
     },
     "data/pulsePinning.js": {
       "rawChangeRead": 2
     },
     "data/pulseUnified.js": {
       "bareCePe": 1,
-      "rawCloseRead": 9,
+      "rawCloseRead": 6,
       "rawChangeRead": 24,
       "storeCloseRead": 3
     },
@@ -96,7 +101,7 @@
       "rawCloseRead": 2
     },
     "routes/(algo)/dashboard/+page.svelte": {
-      "rawChangeRead": 8
+      "rawChangeRead": 4
     },
     "routes/investor/[token]/+page.svelte": {
       "localHelperCopy": 1

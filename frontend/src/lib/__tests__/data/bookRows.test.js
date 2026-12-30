@@ -10,6 +10,8 @@ import { isOpenedToday, baseDayPnlForPosition, positionPrevMv, holdingDayPnl } f
 import { positionsTotalsRow, holdingsTotalsRow } from '$lib/data/positionsTotals.js';
 import { mergePositionRows, mergeHoldingRows } from '$lib/data/pulseUnified.js';
 import { rollupByUnderlying } from '$lib/data/derivativesMath.js';
+import { buildPagePositionRows, buildPageHoldingRows } from '$lib/derivatives/pageLoad.js';
+import { splitPairedLots } from '$lib/data/lotPairSplit.js';
 
 const pos = (o) => ({
   account: 'AA1', tradingsymbol: 'NIFTY26DEC24000CE', exchange: 'NFO', product: 'NRML',
@@ -67,6 +69,14 @@ describe('selector', () => {
     expect(h._cur_val).toBe(15100);
     expect(h._qty).toBe(10);
     expect(h._prev_mv).toBe(14900);
+  });
+  it('holding day P&L is (tick - prev_close) x qty, whatever the polled price', () => {
+    const flatPoll = hold({ prev_close: 2850, last_price: 2850.001, day_change_val: 350 });
+    expect(selectHolding(flatPoll, 2900)._day_pnl).toBeCloseTo(500, 9);
+    expect(selectHolding(hold({ prev_close: 100, last_price: 0, day_change_val: 7 }), 106)._day_pnl).toBe(60);
+    expect(selectHolding(hold({ prev_close: 100, last_price: 105, day_change_val: 50 }), 100)._day_pnl).toBe(0);
+    // post-settlement: both on prev_close, the broker figure stands
+    expect(selectHolding(hold({ prev_close: 100, last_price: 100, day_change_val: 7 }), 100)._day_pnl).toBe(7);
   });
   it('no tick: the polled figures, unchanged', () => {
     expect(selectPosition(POS[0])._live_pnl).toBe(1000);
@@ -168,5 +178,55 @@ describe('parity: every surface row equals the selector', () => {
     for (const extra of [{ source: 'sim' }, { source: 'live', kind: 'eq' }, { source: 'live', _provisional: true }]) {
       expect(liveRowPnl({ pnl: 5, qty: 10, ltp: 1, ...extra }, 100)).toBe(5);
     }
+  });
+});
+
+const rollup = (positions, holdings = [], lot = 0) => rollupByUnderlying({
+  positions, holdings, wantedSource: 'live',
+  matchAccount: () => true, matchStrategy: () => true, filterQ: '',
+  decomposeSymbol: (s) => ({ root: /^[A-Z]+/.exec(s)[0] }),
+  targetsForProxy: () => [], getOptionUnderlyingLot: () => lot,
+  baseDayPnlForPosition, pnlOf: (c) => liveRowPnl(c, tickOf(c.symbol)),
+});
+
+describe('parity through the real page builders, split rows included', () => {
+  // Carried 50, sold 20 and re-bought 30 today.
+  const reopened = pos({
+    quantity: 60, day_sell_quantity: 20, day_sell_value: 2300, day_buy_quantity: 30, day_buy_value: 3450,
+    pnl: 1100, unrealised: 1100,
+  });
+  const parent = selectPosition(reopened, tickOf(reopened.tradingsymbol));
+
+  it('derivatives: closed/reopened pieces sum to the parent selector figure', () => {
+    const rows = buildPagePositionRows([reopened]);
+    expect(rows.length).toBeGreaterThan(1);
+    expect(sum(rows, (c) => liveRowPnl(c, tickOf(c.symbol)))).toBeCloseTo(parent._live_pnl, 6);
+  });
+
+  it('derivatives: the whole fixture book through buildPagePositionRows', () => {
+    const rows = buildPagePositionRows(POS);
+    expect(sum(rows, (c) => liveRowPnl(c, tickOf(c.symbol)))).toBeCloseTo(sumRows(sel).pnl, 6);
+    const nifty = rollup(rows).find((g) => g.underlying === 'NIFTY');
+    const want = sumRows(sel, (r) => r.tradingsymbol.startsWith('NIFTY'));
+    expect(nifty.pnl_without).toBeCloseTo(want.pnl, 6);
+  });
+
+  it('Pulse: lot-paired pieces sum to the parent selector figure', () => {
+    const short = pos({ tradingsymbol: 'NIFTY26DEC25500CE', quantity: -20, overnight_quantity: -20, average_price: 50, last_price: 40, pnl: 200, unrealised: 200 });
+    const book = [POS[0], short];
+    const pieces = splitPairedLots(book);
+    expect(pieces.length).toBeGreaterThan(book.length);
+    const want = sumRows(selectPositions(book, tickOf));
+    const got = sumRows(selectPositions(pieces, tickOf));
+    expect(got.pnl).toBeCloseTo(want.pnl, 6);
+    expect(got.day_pnl).toBeCloseTo(want.day_pnl, 6);
+  });
+
+  it('derivatives equity rows: selector figures, remaining quantity only', () => {
+    const rows = buildPageHoldingRows(selH.map((h) => ({ ...h, _day_pnl: h._day_pnl })));
+    expect(sum(rows, (r) => r.pnl)).toBeCloseTo(sumRows(selH).pnl, 9);
+    const g = rollup(buildPagePositionRows([pos({ tradingsymbol: 'INFY26DECFUT' })]), rows, 400).find((x) => x.underlying === 'INFY');
+    expect(g.qty_eq).toBe(14); // 10 + 4 held, not the 25 opening
+    expect(g.day_with - g.day_without).toBeCloseTo(sumRows(selH).day_pnl, 9);
   });
 });
