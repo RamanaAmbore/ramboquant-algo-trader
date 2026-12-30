@@ -43,6 +43,8 @@ authStore.subscribe((a) => {
     _res.mine.clear();
     _res.byAccount.clear();
     _res.history.clear();
+    // A swap to another identity (impersonation) does not reload: refill the watched slice now, not at the next poll.
+    if (token) queueMicrotask(() => { if (_watchers.mine?.refs) navStore.loadMine(); });
   }
   _token = token;
   _role = a?.user?.role ?? '';

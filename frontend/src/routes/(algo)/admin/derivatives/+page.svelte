@@ -3520,7 +3520,10 @@
   const _offsetDecision = $derived(decisionWithOffset({
     maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _evPop.pop, ev: _evPop.ev,
   }, _expiryPnlOffset, _mergedPayoff, _risk.S, _risk.dte ?? 0, _risk.sigma, (c, S, T, v) => _multilegPopOnCurve(c, S, T, v, _risk.drift)));
-  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetDecision.maxProfit, max_loss: _offsetDecision.maxLoss, breakevens: _offsetDecision.breakevens ?? _mergedRiskRaw.breakevens } : _mergedRiskRaw);
+  // Curve-only half (no spot or clock), so a tick never rebuilds the risk object or the snapshot.
+  const _offsetCurve = $derived(decisionWithOffset({ maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: null, ev: null },
+    _expiryPnlOffset, _mergedPayoff, 0, 0, 0, () => null));
+  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetCurve.maxProfit, max_loss: _offsetCurve.maxLoss, breakevens: _offsetCurve.breakevens ?? _mergedRiskRaw.breakevens } : _mergedRiskRaw);
   const _mergedEv = $derived(_offsetDecision.ev);
   const _mergedPop = $derived(_offsetDecision.pop);
   /** EV as % of the option |net cost| (the backend's own `ev_pct` identity). */
@@ -5234,7 +5237,7 @@
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
     expiry:             strategy?.expiry, underlying: strategy?.underlying,
-    ivProxy:            strategy?.iv_proxy, decision:           _offsetDecision,
+    ivProxy:            strategy?.iv_proxy,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
     // What-if (slider off the real DTE): calibration is dropped, realised P&L
@@ -5268,7 +5271,7 @@
     const asOfDaysAtCapture = _asOfDays;
     untrack(() => {
       if (isCurrent && root && asOfDaysAtCapture == null) {
-        _payoffSnapshotByRoot = { ..._payoffSnapshotByRoot, [root]: snap };
+        _payoffSnapshotByRoot = { ..._payoffSnapshotByRoot, [root]: { ...snap, decision: _offsetDecision } };
       }
     });
   });
@@ -5775,7 +5778,7 @@
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}
         spotState={_payoffSpotState}
-        decision={payoffDisplay?.decision ?? null}
+        decision={strategy && !_strategyStale ? _offsetDecision : (payoffDisplay?.decision ?? null)}
         height={320} />
     </div>
   </div>

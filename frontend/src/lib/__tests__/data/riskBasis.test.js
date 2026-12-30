@@ -64,3 +64,16 @@ describe('Legs Dist σ uses the live spot', () => {
     expect(legLiveSpot({ symbol: 'CRUDEOIL26DEC6000CE' }, { root: 'CRUDEOIL', expiry: '2099-01-01', spot: 6000 })).toBeNull();
   });
 });
+
+// @ts-ignore - Vite raw-import suffix.
+import page from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
+describe('payoff snapshot is independent of the tick', () => {
+  it('the snapshot block and the merged risk read no live-spot figure', () => {
+    const snap = page.slice(page.indexOf('const _payoffSnapshot = $derived'), page.indexOf('let _payoffSnapshotByRoot'));
+    const risk = page.slice(page.indexOf('const _offsetCurve'), page.indexOf('const _mergedEv ='));
+    for (const block of [snap, risk]) {
+      expect(block.length).toBeGreaterThan(50);
+      expect(block).not.toMatch(/_offsetDecision|_evPop|_risk\b|payoffSpot/);
+    }
+  });
+});

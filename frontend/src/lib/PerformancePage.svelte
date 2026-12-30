@@ -1537,8 +1537,8 @@
     // NAV grid source: navStore keeps the last good breakdown on a failed
     // fetch. `errors` are the understated legs (already masked server-side).
     const nb = navStore.byAccount;
-    rawNavByAccount = nb?.rows ?? rawNavByAccount ?? [];
-    if (nb) navErrors = Array.isArray(nb.errors) ? nb.errors : [];
+    rawNavByAccount = nb?.rows ?? [];
+    navErrors = Array.isArray(nb?.errors) ? nb.errors : [];
     accounts = _accountsFromBook();
     // Symbol-list derivation + reconcileSymbols() retired alongside
     // the dropdown — CardHeader's Search control handles filtering

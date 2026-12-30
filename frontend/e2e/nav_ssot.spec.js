@@ -63,12 +63,15 @@ test('a partner sees only their share, never the firm panel', async ({ page }) =
 });
 
 test('investor portal reads its slice and history through the store', async ({ page }) => {
+  const book = /** @type {string[]} */ ([]);
+  page.on('request', (r) => { if (/\/api\/(positions|holdings|funds)/.test(r.url())) book.push(r.url()); });
   await mockAll(page);
   await page.route('**/api/investor/tok1/slice', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
     display_name: 'LP One', share_pct: 5, contribution: 100000, firm_nav: 10_000_000, nav_share: 500000, pnl: 400000,
     pnl_pct: 4, day_delta_share: 1000, day_delta_share_pct: 0.002, as_of_date: '2026-12-01' }) }));
   await page.goto(`${BASE}/investor/tok1`, { waitUntil: 'domcontentloaded' });
   await expect(page.locator('.ip-hero-main .ip-hero-val')).toContainText('5.00 L', { timeout: 30_000 });
+  expect(book, 'the public portal fetches no book data').toEqual([]);
 });
 
 test('a revoked investor link shows the server message', async ({ page }) => {
