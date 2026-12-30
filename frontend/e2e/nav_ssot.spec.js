@@ -62,6 +62,21 @@ test('a partner sees only their share, never the firm panel', async ({ page }) =
   await expect(page.locator('.nav-panel-label', { hasText: 'FIRM NAV' })).toHaveCount(0);
 });
 
+test('swapping identity refills the share slice at once, not at the next poll', async ({ page }) => {
+  await mockAll(page, { user: { username: 'admin1', role: 'admin' } });
+  let mine = 0;
+  page.on('request', (r) => { if (r.url().includes('/api/auth/me/nav')) mine += 1; });
+  await page.goto(`${BASE}/performance`, { waitUntil: 'domcontentloaded' });
+  await expect(page.locator('.nav-panel-label', { hasText: 'YOUR SHARE' })).toBeVisible({ timeout: 30_000 });
+  const before = mine;
+  await page.evaluate(async () => {
+    // @ts-ignore
+    const m = await import('/src/lib/stores.js');
+    m.authStore.startImpersonation('other-token', { username: 'partner1', role: 'partner' });
+  });
+  await expect.poll(() => mine, { timeout: 8_000 }).toBeGreaterThan(before);
+});
+
 test('investor portal reads its slice and history through the store', async ({ page }) => {
   const book = /** @type {string[]} */ ([]);
   page.on('request', (r) => { if (/\/api\/(positions|holdings|funds)/.test(r.url())) book.push(r.url()); });
