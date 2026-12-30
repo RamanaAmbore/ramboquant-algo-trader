@@ -40,11 +40,11 @@ def test_close_window_summer_normal_runs_full_window():
 
 
 # ── _run_close_once harness ──────────────────────────────────────────────────
-def _run_close(now, seg, state=None, marker=""):
+def _run_close(now, seg, state=None, marker="", positions=None, send=None, override=None):
     from backend.api.background import _run_close_once, _default_seg_state
     state = state if state is not None else {"close_seg_state": _default_seg_state()}
     df = pd.DataFrame()
-    send = MagicMock()
+    send = send if send is not None else MagicMock()
     fetch_h = MagicMock(return_value=(df, df))
 
     async def _mock_run(fn, *a):
@@ -58,9 +58,11 @@ def _run_close(now, seg, state=None, marker=""):
         patch("backend.api.background.timestamp_display", return_value="x"),
         patch("backend.api.background._run", side_effect=_mock_run),
         patch("backend.api.background._fetch_holdings_direct", fetch_h),
-        patch("backend.api.background._fetch_positions_direct", return_value=(df, df)),
+        patch("backend.api.background._fetch_positions_direct",
+              return_value=(df if positions is None else positions, df)),
         patch("backend.api.background._fetch_margins_direct", return_value=df),
-        patch("backend.api.routes.positions._override_stale_close_from_snapshot", new=AsyncMock()),
+        patch("backend.api.routes.positions._override_stale_close_from_snapshot",
+              new=override or AsyncMock()),
         patch("backend.api.background._rebuild_positions_summary", return_value=df),
         patch("backend.shared.helpers.alert_utils.send_summary", send),
         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),

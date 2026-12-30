@@ -338,8 +338,8 @@ async def _run_close_once(state: dict) -> None:
                     # live /api/positions route or the performance-refresh
                     # NavStrip rollup on the same underlying data.
                     try:
-                        from backend.api.routes.positions import _override_stale_close_from_snapshot
-                        await _override_stale_close_from_snapshot(df_p)
+                        from backend.api.routes.positions import _patch_raw_positions
+                        df_p = await _patch_raw_positions(df_p)   # #187
                         sum_p = _rebuild_positions_summary(df_p)
                     except Exception as _poe:
                         logger.warning(
