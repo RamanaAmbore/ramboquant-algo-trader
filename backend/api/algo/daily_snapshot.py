@@ -29,7 +29,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 from backend.api.algo.daily_snapshot_rows import (  # noqa: F401
     _INTRADAY_FIELDS,
-    _closed_position_exit_ltp,
+    _closed_position_exit_ltp, fallback_ltp_source,
     _extract_snapshot_extras,
     _funds_rows,
     _is_zero_payload_row,
@@ -191,7 +191,7 @@ def _holdings_rows(
                 float(r.get("close_price") or r.get("prev_close"))
                 if (r.get("close_price") or r.get("prev_close")) else None
             ),
-            "payload_json":   _row_payload_with_extras(r, ltp_val, settled and not mid_session),
+            "payload_json": _row_payload_with_extras(r, ltp_val, settled and not mid_session, fallback_ltp_source(r, ltp_val)),
         })
     if skipped:
         logger.warning(

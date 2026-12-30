@@ -32,6 +32,12 @@ _NEW_SETTLED = "(EXCLUDED.payload_json LIKE '%\"settled\": true%')"
 _PROTECT = (f"({_OLD_SETTLED} AND (NOT COALESCE({_NEW_SETTLED}, FALSE) "
             f"OR EXCLUDED.captured_at < daily_book.captured_at))")
 
+# #187: a flagged broker close never replaces a real price already stored for the date.
+_FLAG = """'%"ltp_source": "broker_close"%'"""
+_KEEP_REAL = (f"(COALESCE(EXCLUDED.payload_json LIKE {_FLAG}, FALSE) "
+              f"AND COALESCE(daily_book.ltp, 0) > 0 "
+              f"AND NOT COALESCE(daily_book.payload_json LIKE {_FLAG}, FALSE))")
+
 # GAP-10: a NULL / zero stored value is filled by any later write that carries one.
 _PC_FILL = "(daily_book.prev_close IS NULL OR daily_book.prev_close <= 0)"
 # GAP-10: a stored non-settlement ('broker') value is replaced only by a settlement one.
@@ -71,12 +77,12 @@ _UPSERT_SQL = text(f"""
         lot_size       = EXCLUDED.lot_size,
         avg_cost       = EXCLUDED.avg_cost,
         ltp            = CASE
-                           WHEN {_PROTECT} THEN daily_book.ltp
+                           WHEN {_PROTECT} OR {_KEEP_REAL} THEN daily_book.ltp
                            WHEN daily_book.qty = 0 AND daily_book.ltp IS NOT NULL
                                THEN daily_book.ltp
                            ELSE COALESCE(NULLIF(EXCLUDED.ltp, 0), daily_book.ltp)
                          END,
-        day_pnl        = CASE WHEN {_PROTECT} THEN daily_book.day_pnl ELSE
+        day_pnl        = CASE WHEN {_PROTECT} OR {_KEEP_REAL} THEN daily_book.day_pnl ELSE
                          CASE WHEN EXCLUDED.ltp IS NOT NULL THEN COALESCE(EXCLUDED.day_pnl, daily_book.day_pnl) ELSE daily_book.day_pnl END
                          END,
         total_pnl      = CASE
@@ -94,7 +100,7 @@ _UPSERT_SQL = text(f"""
                                  ELSE daily_book.prev_close_source
                          END,
         prev_close_backup = COALESCE(daily_book.prev_close_backup, daily_book.prev_close),
-        payload_json   = CASE WHEN {_PROTECT} THEN daily_book.payload_json ELSE
+        payload_json   = CASE WHEN {_PROTECT} OR {_KEEP_REAL} THEN daily_book.payload_json ELSE
                          CASE WHEN EXCLUDED.ltp IS NOT NULL THEN EXCLUDED.payload_json ELSE daily_book.payload_json END
                          END,
         captured_at    = CASE

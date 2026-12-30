@@ -648,6 +648,8 @@ async def _close_from_db(underlying: str) -> Optional[float]:
                 _sa_text(
                     "SELECT ltp FROM daily_book "
                     "WHERE kind = 'holdings' AND symbol = :sym AND ltp > 0 "
+                    "AND COALESCE(qty, 0) <> 0 "
+                    "AND COALESCE(payload_json, '') NOT LIKE '%\"ltp_source\": %' "
                     "ORDER BY captured_at DESC LIMIT 1"
                 ),
                 {"sym": underlying},

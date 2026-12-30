@@ -462,7 +462,8 @@ async def _strategy_snapshot_quote_fallback(need_quote: dict) -> dict:
                     "SELECT DISTINCT ON (symbol) symbol, ltp "
                     "FROM daily_book "
                     "WHERE symbol = ANY(:syms) AND kind IN ('positions', 'holdings') "
-                    "AND ltp IS NOT NULL AND ltp > 0 "
+                    "AND ltp IS NOT NULL AND ltp > 0 AND COALESCE(qty, 0) <> 0 "
+                    "AND COALESCE(payload_json, '') NOT LIKE '%\"ltp_source\": %' "
                     "ORDER BY symbol, captured_at DESC"
                 ),
                 {"syms": symbols},
