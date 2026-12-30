@@ -28,6 +28,7 @@ from backend.api.schemas import HoldingsResponse, HoldingRow, HoldingsSummaryRow
 from backend.brokers import broker_apis
 from backend.shared.helpers.date_time_utils import timestamp_display
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.session_anchor import session_anchor_sql
 from backend.shared.helpers.utils import mask_account
 
 logger = get_logger(__name__)
@@ -40,6 +41,26 @@ _IST = ZoneInfo("Asia/Kolkata")
 # ---------------------------------------------------------------------------
 
 from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte
+
+def _settle_batch_cte() -> str:
+    """`settle_batch`: per (account, symbol), the stored LTP of the session before
+    the one `latest_batch` was captured in (08:00 IST anchor of that batch), 7-day
+    lookback. This is the closed-hours Day P&L reference (CLAUDE.md "Critical math
+    guards"); `daily_book.prev_close` is the broker's close (#172)."""
+    anchor = session_anchor_sql("lb.max_at")
+    return f"""settle_batch AS (
+        SELECT DISTINCT ON (db.account, db.symbol)
+               db.account, db.symbol, db.ltp AS settle_ltp
+        FROM daily_book db
+        JOIN latest_batch lb
+          ON db.account = lb.account
+        WHERE db.kind = 'holdings'
+          AND db.ltp IS NOT NULL AND db.ltp > 0
+          AND db.captured_at < {anchor}
+          AND db.captured_at >= {anchor} - INTERVAL '7 days'
+        ORDER BY db.account, db.symbol, db.captured_at DESC
+    )"""
+
 
 _HOLDINGS_SNAPSHOT_SQL = f"""
     WITH {_latest_batch_cte(kind_sql="= 'holdings'", cutoff_param="snapshot_cutoff")},
@@ -54,15 +75,18 @@ _HOLDINGS_SNAPSHOT_SQL = f"""
           AND db.captured_at < lb.max_at
           AND db.captured_at >= lb.max_at - INTERVAL '7 days'
         ORDER BY db.account, db.symbol, db.captured_at DESC
-    )
+    ),
+    {_settle_batch_cte()}
     SELECT db.account, db.symbol, db.exchange, db.qty, db.avg_cost,
            db.ltp, db.prev_close, db.day_pnl, db.total_pnl, db.captured_at,
-           pb.prev_ltp, db.prev_close_backup
+           pb.prev_ltp, db.prev_close_backup, sb.settle_ltp
     FROM daily_book db
     JOIN latest_batch lb
       ON db.account = lb.account AND db.captured_at = lb.max_at
     LEFT JOIN prev_batch pb
       ON db.account = pb.account AND db.symbol = pb.symbol
+    LEFT JOIN settle_batch sb
+      ON db.account = sb.account AND db.symbol = sb.symbol
     WHERE db.kind = 'holdings'
       AND (db.ltp IS NULL OR db.ltp > 0)
     ORDER BY db.account, db.symbol
@@ -125,7 +149,8 @@ def _compute_holding_day_change(
     prev_ltp_f: "float | None",
     qty_i: int,
 ) -> float:
-    """Return day_change_val for a holdings snapshot row.
+    """Day_change_val for a holdings row that has NO prior-session settlement
+    LTP (with one, the callers use (ltp - settlement) x qty, #172).
 
     Priority:
       1. Stored EOD day_pnl when non-zero — Kite's authoritative session value.
@@ -152,6 +177,7 @@ def _build_holding_row_from_snapshot(raw_row) -> tuple[HoldingRow, float, float,
     (account, symbol, exchange, qty, avg_cost, ltp, prev_close,
      day_pnl, total_pnl, _captured_at, prev_ltp) = raw_row[:11]
     prev_close_backup = raw_row[11] if len(raw_row) > 11 else None
+    settle_f = float(raw_row[12] or 0.0) if len(raw_row) > 12 else 0.0
 
     avg_cost_f    = float(avg_cost)    if avg_cost    is not None else 0.0
     ltp_f         = float(ltp)         if ltp         is not None else 0.0
@@ -183,6 +209,12 @@ def _build_holding_row_from_snapshot(raw_row) -> tuple[HoldingRow, float, float,
     # intraday buys/sells). Only recompute from prices when day_pnl_f == 0
     # (null or genuinely zero — e.g. symbol held flat all day).
     day_change_val = _compute_holding_day_change(day_pnl_f, ltp_f, prev_close_f, prev_ltp_f, qty_i)
+    # #172: with a prior-session settlement LTP, Day P&L is recomputed from it (the
+    # stored day_pnl came from the broker's close). A flat day is a real 0, so
+    # _resolve_previous_close's "close == ltp is corruption" rule does not apply.
+    if settle_f > 0 and ltp_f > 0:
+        prev_close_f = settle_f
+        day_change_val = (ltp_f - settle_f) * qty_i
     # day_change_percentage: day_change_val / |prev_close × qty| × 100
     # Use yesterday's close price as the denominator (NOT LTP, which would
     # understate the move). Fallback to avg_cost when prev_close is
@@ -596,11 +628,13 @@ def _hold_tag_open_row(r, _msc) -> object:
     )
 
 
-def _hold_tag_closed_row(r, snap_data, _msc) -> object:
+def _hold_tag_closed_row(r, snap_data, _msc, settle: "float | None" = None) -> object:
     """Tag a single holding row when its exchange is closed.
 
     snap_data is either a (ltp, day_pnl) tuple (from latest_snapshot_ltp_map)
-    or None when no snapshot exists for this row.
+    or None when no snapshot exists for this row. `settle` is the settlement LTP of
+    the session before that snapshot's (#172); not `r.prev_close`, which on a
+    weekend or holiday is the snapshot's own price.
     """
     snap_ltp     = snap_data[0] if isinstance(snap_data, tuple) else snap_data
     snap_day_pnl = snap_data[1] if isinstance(snap_data, tuple) else None
@@ -629,11 +663,37 @@ def _hold_tag_closed_row(r, snap_data, _msc) -> object:
         replace_kwargs["last_price"] = snap_price
         replace_kwargs["cur_val"] = snap_price * qty
         dcv = _compute_holding_day_change(snap_day_pnl or 0.0, snap_price, close_px, None, qty)
+        denom_qty = qty
+        if settle and settle > 0:
+            # Remaining quantity only: sold shares are accounted in positions.
+            denom_qty = int(getattr(r, "quantity", 0) or 0)
+            close_px = float(settle)
+            dcv = (snap_price - close_px) * denom_qty
+            replace_kwargs["prev_close"] = close_px
         replace_kwargs["day_change_val"] = dcv
-        replace_kwargs["day_change"] = dcv / qty if qty != 0 else 0.0
-        denom = abs(close_px * qty)
+        replace_kwargs["day_change"] = dcv / denom_qty if denom_qty != 0 else 0.0
+        denom = abs(close_px * denom_qty)
         replace_kwargs["day_change_percentage"] = (dcv / denom * 100) if denom else None
     return _msc.structs.replace(r, **replace_kwargs)
+
+
+async def _snapshot_settlement_map() -> "dict[tuple[str, str], float]":
+    """(account, symbol) -> settlement LTP of the session before the newest holdings
+    batch (the batch `latest_snapshot_ltp_map("holdings")` reads). {} on failure."""
+    from backend.api.database import async_session
+    from sqlalchemy import text as _sql_text
+    sql = f"""
+        WITH {_latest_batch_cte(kind_sql="= 'holdings'")},
+        {_settle_batch_cte()}
+        SELECT account, symbol, settle_ltp FROM settle_batch
+    """
+    try:
+        async with async_session() as session:
+            result = await session.execute(_sql_text(sql))
+            return {(str(a), str(s)): float(v) for a, s, v in result.all()}
+    except Exception as exc:  # noqa: BLE001
+        logger.warning(f"holdings settlement lookup failed: {exc}")
+        return {}
 
 
 async def _overlay_snapshot_for_closed_exchanges(rows: list) -> list:
@@ -663,6 +723,7 @@ async def _overlay_snapshot_for_closed_exchanges(rows: list) -> list:
         return [_hold_tag_open_row(r, _msc) for r in rows]
 
     snap_map = await latest_snapshot_ltp_map("holdings")
+    settle_map = await _snapshot_settlement_map()
     out = []
     for r in rows:
         exch = getattr(r, "exchange", "")
@@ -670,7 +731,7 @@ async def _overlay_snapshot_for_closed_exchanges(rows: list) -> list:
             out.append(_hold_tag_open_row(r, _msc))
         else:
             key = (getattr(r, "account", ""), getattr(r, "tradingsymbol", ""))
-            out.append(_hold_tag_closed_row(r, snap_map.get(key), _msc))
+            out.append(_hold_tag_closed_row(r, snap_map.get(key), _msc, settle_map.get(key)))
     return out
 
 
