@@ -10,6 +10,10 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Labels: "Chg %" is a price change; day P&L over previous value is "Day %".
 - Guards: `derivationSsotGuards.test.js`; parity across surfaces: `bookRows.test.js`.
 
+**One NAV source (#187)** — NAV figures come from `navStore` ([navStore.svelte.js](../../frontend/src/lib/data/navStore.svelte.js)); only it (and `api.js`) calls the NAV endpoints, and the server stays the authority for NAV formulas. Formulas and the Day % rule: [nav-pnl.md](nav-pnl.md) "One NAV store".
+
+**One spot and one days-to-expiry for risk figures (#187)** — EV, POP, the σ band, BE distance and Dist σ use the live anchor spot (the strategy's own spot only while it is stale for the selection) and fractional days to the contract's close: `riskBasis()` / `evPopOnBasis()` ([riskMath.js](../../frontend/src/lib/data/riskMath.js)), `legLiveSpot()` ([legsDecisionColumns.js](../../frontend/src/lib/data/legsDecisionColumns.js)). `risk.pop` / `risk.ev` from the response stand in only when spot or IV is missing; past expiry both show "—". MCX drift is 0, as in the backend.
+
 **No static help or count text in the UI (operator, standing)** — Explanations, how-to sentences, formula footnotes, chart captions and row/order counts ("N bars", "showing N of M", "N saved") never take a line or footer of their own.
 - Put the text behind the shared `InfoHint` (`popup`; the default mode expands inline) on the card title, column header or count badge. In a `CardHeader` it goes in the `left` snippet. A `title` attribute alone is only for desktop-only extras, since touch cannot reach it. Delete text that carries no information.
 - A bare number badge may stay; its words go in the hint. A truncated list marks the badge (`300+`) and says what is missing in the hint.

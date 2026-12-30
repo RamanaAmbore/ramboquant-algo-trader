@@ -281,6 +281,15 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Payoff overlay "Day Mdl P&L" (2026-12-15)*: it is never derived from the actual Day P&L (`modelDayPnlStrict`); with no model value it is hidden, not shown equal to Day P&L.
 - *Closed-hours funds gate (2026-12-15)*: while closed in a different trading session, neither the funds route (including `?fresh=1`) nor NAV makes a live margins call; the leg is served from cache or marked understated.
 
+## One NAV store (#187, 2026-12-30)
+
+- `navStore` holds `firm` (`/auth/firm-nav`), `mine` (`/auth/me/nav`), `byAccount`, `history` and `investor`; per-identity slices are dropped on every token change.
+- **NAV day % = firm Day P&L / firm NAV** (`navDayPct`). Firm Day P&L is one element, `navStore.dayPnl` (`firmDayPnlOf`): the live book (positions + holdings), except that the server's `firm_day_pnl` stands in for a trader (scoped book), a sim/paper book, or before both legs have landed.
+- The dashboard hero percent is a different figure, Day P&L over previous market value, and is labelled "DAY % (MV)".
+- A viewer's share Day P&L is `navStore.dayPnl × share_pct`. Partner, trader and risk see only their share; the firm panel is for anonymous, admin and designated.
+- The investor portal's "Today's move" is unit-based against the prior snapshot and is not the NAV day %.
+- Guards: `derivationSsotGuards.test.js` ("one NAV source"), `navSsot.test.js`, `e2e/nav_ssot.spec.js`.
+
 ## Realized history vs current-session Day P&L (2026-12-20)
 
 `broker_pnl_history` rows are aggregated per symbol-month (no trade date), so NAV cannot drop "current-session" rows individually. The overlap with positions Day P&L is prevented upstream: the Console sync only imports after the 08:00 IST session roll (see pnl-sync-kite-dhan.md), and `_rpp_resolve_account_total` uses history OR history plus today's `realised` leg, never both for the same coverage. Tests: `test_nav_realized_no_session_overlap.py`.
