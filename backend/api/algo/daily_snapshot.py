@@ -57,7 +57,7 @@ from backend.api.algo.daily_snapshot_fetch import (  # noqa: F401
 )
 from backend.api.algo.daily_snapshot_misc import (  # noqa: F401
     _snap_all_filtered,
-    _snap_bars_to_points,
+    _snap_bars_to_points, stale_series,
     _snap_broadcast_book_changed,
 )
 
@@ -1431,7 +1431,7 @@ async def snapshot_sparkline(*, settled: bool = False,
     rows: list[dict] = []
     for sym, exch, bars in results:
         points = _snap_bars_to_points(bars)
-        if not points:
+        if not points or await stale_series(points, exch, now_ist, target_date):
             continue
         rows.append({
             "date":         target_date,

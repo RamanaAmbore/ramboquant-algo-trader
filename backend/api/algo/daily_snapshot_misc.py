@@ -117,3 +117,13 @@ def _snap_bars_to_points(bars: list) -> list[dict]:
         except Exception:
             continue
     return points
+
+
+async def stale_series(points: list, exchange: str, now, target_date: date) -> bool:
+    """True when the newest bar is older than the newest completed session of its exchange
+    (never later than `target_date`). An unknown calendar or undated bar is not stale."""
+    from backend.api.algo import price_session as ps
+    market = ps.market_of(exchange)
+    session = market and await ps.last_session(market, now)
+    newest = str((points[-1] or {}).get("t") or "")[:10]
+    return bool(session and newest) and newest < min(session, target_date).isoformat()
