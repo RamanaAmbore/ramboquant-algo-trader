@@ -148,10 +148,22 @@ async def test_open_quotes_and_real_depth_are_left_alone(book):
     assert (await wrap.with_stored_quote(failed, "NSE", "INFY")) is failed
 
 
-async def test_a_broker_close_standing_for_the_spot_has_no_previous_close(book):
-    book.now = STATES["open"]
-    got = await wrap.stored_spot("INFY", (WRONG, "close", WRONG, None))
-    assert got == (WRONG, "close", None, None)
+@pytest.mark.parametrize("state", ["open", "pre_open"])
+@pytest.mark.parametrize("source", ["close", "close-db"])
+async def test_a_previous_close_standing_for_the_spot_shows_no_move(book, source, state):
+    book.now = STATES[state]
+    price, _, prev, _ = await wrap.stored_spot("INFY", (WRONG, source, WRONG, None))
+    assert prev is None and price
+
+
+@pytest.mark.parametrize("source", ["close", "close-db"])
+async def test_with_an_unknown_calendar_it_still_has_no_previous_close(book, monkeypatch, source):
+    monkeypatch.setattr(pf, "resolve", AsyncMock(return_value={}))
+    got = await wrap.stored_spot("INFY", (WRONG, source, WRONG, None))
+    assert got == (WRONG, source, None, None)
+
+
+async def test_an_override_spot_is_left_alone(book):
     assert await wrap.stored_spot("INFY", (5.0, "override", None, None)) == (
         5.0, "override", None, None)
 
@@ -163,6 +175,35 @@ async def test_a_close_price_is_never_cached_as_a_spot():
 
 
 async def test_the_spot_cache_does_not_outlive_its_session():
-    from backend.shared.helpers.session_anchor import seconds_to_reset
+    from backend.api.helpers.price_for_wrap import seconds_to_reset
     assert seconds_to_reset(at(FRI, 7)) == 3600
     assert seconds_to_reset(at(FRI, 9)) == 23 * 3600
+
+
+@pytest.mark.parametrize("case", CASES)
+async def test_closed_analytics_leg_and_broker_quote_dict_show_the_session_price(book, case):
+    """`/analytics` leg, chain snapshot and MCX scale futures."""
+    from backend.api.routes.options_quote_helpers import _ltp_broker_quote
+    exchange, symbol, _, last, _ = CASES[case]
+    book.now = STATES["closed"]
+    key = f"{exchange}:{symbol}"
+    got = await wrap.with_stored_quotes({key: {"last_price": WRONG}}, [key])
+    assert got[key]["last_price"] == last
+    if exchange == "MCX":
+        option = "GOLD26DEC100000CE"
+        await store.write({("MCX", option): 42.0}, FRI, settled=True)
+        assert await _ltp_broker_quote(option) == (42.0, "close")
+
+
+async def test_the_closed_positions_row_agrees_with_the_quote_rows(book, monkeypatch):
+    """A row from the book batch written before Friday's close takes the same price and
+    previous close. The grid's open-state query is PostgreSQL SQL and is not covered here."""
+    from backend.api.routes import positions_session_close as psc
+    from backend.api.schemas import PositionRow
+    book.now = STATES["closed"]
+    row = PositionRow(account="A1", tradingsymbol="INFY", exchange="NSE", product="NRML",
+                      quantity=5, average_price=90.0, pnl=55.0, last_price=101.0,
+                      prev_close=WRONG)
+    [out] = await psc.with_session_close([row], {("A1", "INFY"): at(THU, 15, 45)})
+    assert (out.last_price, out.prev_close) == (111.0, 101.0)
+    assert out.day_change_percentage == pytest.approx((111.0 - 101.0) / 101.0 * 100.0)

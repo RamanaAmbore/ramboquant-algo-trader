@@ -115,6 +115,7 @@ The browser day boundary is midnight IST (`symbolStoreArbitration.js:89`), not 0
 No live run, no server or DB check. Frontend behaviour is code read. The `:line` cites for route branches are code read unless tagged. SessionGuard, replay and startup tests stub the clock, DB and writers; calendar rows are stubbed, so holiday handling in `exchange_clock` is not exercised here.
 
 ## 8. As built
+(#187, section 9: a broker previous close shown because nothing is stored is now marked `*`.)
 Decisions: Q2, Q3, Q4 yes. Q1 and Q6 not approved: a full outage keeps the broker previous close
 unmarked, and a held symbol's previous close is still only `daily_book.ltp` (an older one when the
 last session has none). Q5: the new front-month contract is fetched; its previous close stays the
@@ -183,4 +184,5 @@ APIs, desktop and mobile-portrait, 2026-12-29, after the workshop merge).
 - Order for a session: book row, `price_snapshot`, older value marked `*`, broker close marked `*`.
   Q6 stands: a held row with no price, or a session with no book at all, keeps the older
   `daily_book.ltp` before the snapshot.
-- The sparkline writer skips a series whose newest bar is older than its symbol's session.
+- A sparkline series ends at its symbol's session: today's daily bar is normally not in
+  `ohlcv_daily`, so the stored session price is appended; with none, the series is not written.

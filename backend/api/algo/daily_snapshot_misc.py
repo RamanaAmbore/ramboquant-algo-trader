@@ -119,11 +119,24 @@ def _snap_bars_to_points(bars: list) -> list[dict]:
     return points
 
 
-async def stale_series(points: list, exchange: str, now, target_date: date) -> bool:
-    """True when the newest bar is older than the newest completed session of its exchange
-    (never later than `target_date`). An unknown calendar or undated bar is not stale."""
+async def session_series(points: list, symbol: str, exchange: str, now,
+                         target_date: date) -> "list | None":
+    """`points` ending at the symbol's session (its newest completed one, never later than
+    `target_date`). Daily bars seldom hold that day yet, so the missing end is the stored
+    price of the session; None (write nothing) when there is none. An unknown calendar or
+    an undated bar passes unchanged."""
     from backend.api.algo import price_session as ps
+    from backend.api.persistence import price_snapshot_store as store
     market = ps.market_of(exchange)
     session = market and await ps.last_session(market, now)
     newest = str((points[-1] or {}).get("t") or "")[:10]
-    return bool(session and newest) and newest < min(session, target_date).isoformat()
+    if not (session and newest):
+        return points
+    session = min(session, target_date)
+    if newest >= session.isoformat():
+        return points
+    price = await store.price_of(exchange, symbol, session)
+    if price:
+        return [*points, {"t": session.isoformat(), "ltp": price}]
+    logger.info(f"sparkline {exchange}:{symbol}: no price of {session} yet, not written")
+    return None

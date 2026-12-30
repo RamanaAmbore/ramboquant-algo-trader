@@ -112,3 +112,11 @@ async def test_a_contract_not_in_a_written_book_takes_the_stored_close(stored):
     await stored.book("OTHER", session=FRI, ltp=5)
     await store.write({PAIR: 108.0}, FRI, settled=True)
     assert await _shown(stored, at(MON, 10)) == (120.0, 108.0, False)
+
+
+@pytest.mark.parametrize("hm", [(8, 5), (9, 5)])
+async def test_a_capture_between_0800_and_the_open_is_no_settlement(stored, hm):
+    """The protected cut: only captures before 08:00 (or after the close) settle."""
+    await stored.book(SYM, session=FRI, ltp=111)
+    await stored.book(SYM, session=MON, ltp=119, account="A2", captured=at(MON, *hm))
+    assert (await _shown(stored, at(MON, 10)))[1] == 111.0

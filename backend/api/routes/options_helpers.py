@@ -31,6 +31,7 @@ from __future__ import annotations
 import asyncio
 import threading as _threading
 from datetime import date, datetime, timedelta
+from backend.api.helpers.price_for_wrap import with_stored_quotes
 from backend.api.helpers.quote_gateway import gateway_quote
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional, TYPE_CHECKING
@@ -889,7 +890,7 @@ async def _chain_snapshot_batch_quote(
             logger.warning(
                 "chain-snapshot quote() failed for %s/%s: %s", und, exp, exc,
             )
-    return quote_resp, key_meta
+    return await with_stored_quotes(quote_resp, keys), key_meta
 
 
 def _chain_snapshot_best_depth(book: list) -> Optional[float]:

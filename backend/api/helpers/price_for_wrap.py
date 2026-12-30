@@ -4,12 +4,15 @@ the price / previous close with the stored ones; a failed lookup leaves it as bu
 from __future__ import annotations
 
 import functools
+from datetime import datetime, timedelta
 
 import msgspec
 
 from backend.api.algo.derivatives import is_mcx_underlying, underlying_ltp_key
 from backend.api.helpers import price_for
+from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.session_anchor import session_anchor
 
 logger = get_logger(__name__)
 
@@ -32,8 +35,9 @@ async def stored_spot(underlying: str, found: tuple) -> tuple:
     spot, source, prev, anchor = found
     if source in _NOT_MARKET:
         return found
-    if source == "close-db":
-        prev = None                                 # that value is the price itself
+    standin = source in ("close", "close-db")       # a previous close serving as the price
+    if standin:
+        prev = None
     try:
         pair = ((("MCX" if is_mcx_underlying(underlying) else "NFO"), anchor.upper())
                 if anchor else price_for.pair_of(underlying_ltp_key(underlying)))
@@ -44,9 +48,24 @@ async def stored_spot(underlying: str, found: tuple) -> tuple:
     if not shown:
         return (spot, source, prev, anchor)
     price, prev, _, kind = shown
-    if source == "close" and kind == "open":
-        prev = None
+    if standin and kind in ("open", "indicative"):
+        prev = None                                 # no current price: no move to show
     return (price or spot, source, prev, anchor)
+
+
+def seconds_to_reset(ref: "datetime | None" = None) -> float:
+    """Seconds until the next session reset: how long a price of this session may be kept."""
+    ref = ref or datetime.now(INDIAN_TIMEZONE)
+    return (session_anchor(ref) + timedelta(days=1) - ref).total_seconds()
+
+
+async def with_stored_quotes(quote_resp: dict, keys) -> dict:
+    """A broker quote dict (`EXCH:SYM` -> quote) with `last_price` replaced by the stored
+    price for every key whose exchange is closed."""
+    pairs = {key: price_for.pair_of(key) for key in keys}
+    prices = await closed_prices(set(pairs.values()))
+    return {**quote_resp, **{key: {**(quote_resp.get(key) or {}), "last_price": prices[pair]}
+                             for key, pair in pairs.items() if pair in prices}}
 
 
 def with_stored_spot(resolve_spot):

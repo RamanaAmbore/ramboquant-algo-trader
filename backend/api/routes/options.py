@@ -81,7 +81,7 @@ from backend.api.routes.options_quote_helpers import (  # noqa: F401,E402  (no-b
     _best_depth_price,
     _depth_mid,
     _ltp_from_quote,
-    _prev_close_from_quote, with_stored_chain, with_stored_spot, seconds_to_reset,
+    _prev_close_from_quote, with_stored_chain, with_stored_spot, seconds_to_reset, with_stored_quotes,
     _leg_expiry_iso,
     _ltp_sim_lookup,
     _ltp_broker_quote,
@@ -648,8 +648,7 @@ async def _close_from_db(underlying: str) -> Optional[float]:
                 _sa_text(
                     "SELECT ltp FROM daily_book "
                     "WHERE kind = 'holdings' AND symbol = :sym AND ltp > 0 "
-                    "AND COALESCE(qty, 0) <> 0 "
-                    "AND COALESCE(payload_json, '') NOT LIKE '%\"ltp_source\": %' "
+                    "AND COALESCE(qty, 0) <> 0 AND COALESCE(payload_json, '') NOT LIKE '%\"ltp_source\": %' "
                     "ORDER BY captured_at DESC LIMIT 1"
                 ),
                 {"sym": underlying},
@@ -979,7 +978,8 @@ async def _mcx_batch_quote_futures(
                 f"MCX per-leg futures batch quote failed: {_e}; "
                 "falling back to scale_ratio=1 for all legs"
             )
-    _mcx_populate_from_quote_resp(underlying, month_to_fut_sym, month_to_cached, _fut_quote_resp)
+    _mcx_populate_from_quote_resp(underlying, month_to_fut_sym, month_to_cached, await with_stored_quotes(
+        _fut_quote_resp, [f"MCX:{s}" for s in month_to_fut_sym.values() if s]))
 
 
 def _mcx_populate_from_quote_resp(

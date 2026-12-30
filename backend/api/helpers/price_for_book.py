@@ -10,6 +10,7 @@ from datetime import date, datetime
 
 from backend.api.algo import price_session as ps
 from backend.api.algo.market_cycle_types import OPEN
+from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE
 
 LTP_SOURCE_LIKE = '%"ltp_source": %'      # `payload_json.snapshot_extras`, flagged rows only
@@ -29,10 +30,12 @@ def _as_stamp(value) -> "datetime | None":
 
 
 async def _session_of(market: str, stamp: datetime, seen: dict) -> "date | None":
-    """The session a capture at `stamp` settles; None when the exchange was trading."""
+    """The session a capture at `stamp` settles; None between 08:00 and the close of an open
+    day (the protected `captured_at < 08:00` cut: a pre-open or intraday price is no
+    settlement)."""
     day = stamp.date()
     hours = ps.calendar.hours(day, market)
-    part = ("before" if hours.open is None or stamp.time() < hours.open
+    part = ("before" if stamp.time() < _mt.SESSION_RESET
             else "trading" if hours.close is None or stamp.time() < hours.close else "after")
     key = (market, day, part)
     if key not in seen:
