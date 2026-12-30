@@ -937,9 +937,9 @@ class TestFetchOrderingAndCoexistence:
         import backend.api.routes.positions as _mod
         return inspect.getsource(_mod._fetch)
 
-    def test_close_override_before_polars_summary(self):
+    def test_close_override_before_summary(self):
         """_override_stale_close_from_snapshot runs (inside _patch_raw_positions)
-        before _build_polars_summary is called in _fetch() — so the summary's
+        before build_summary_from_rows is called in _fetch() — so the summary's
         day_change_percentage denominator uses the patched close price."""
         patch_src = self._patch_src()
         fetch_src = self._fetch_src()
@@ -950,14 +950,14 @@ class TestFetchOrderingAndCoexistence:
             "_override_stale_close_from_snapshot must appear in _patch_raw_positions()"
         )
 
-        # _patch_raw_positions is called before _build_polars_summary in _fetch
+        # _patch_raw_positions is called before build_summary_from_rows in _fetch
         idx_patch_call = fetch_src.find("_patch_raw_positions")
-        idx_summary = fetch_src.find("_build_polars_summary")
+        idx_summary = fetch_src.find("build_summary_from_rows")
         assert idx_patch_call != -1, "_patch_raw_positions must be called inside _fetch()"
-        assert idx_summary != -1, "_build_polars_summary must be called inside _fetch()"
+        assert idx_summary != -1, "build_summary_from_rows must be called inside _fetch()"
         assert idx_patch_call < idx_summary, (
             "_patch_raw_positions (char %d) must appear BEFORE "
-            "_build_polars_summary (char %d) in _fetch()" % (idx_patch_call, idx_summary)
+            "build_summary_from_rows (char %d) in _fetch()" % (idx_patch_call, idx_summary)
         )
 
     def test_close_override_before_case1_backstop(self):

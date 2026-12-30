@@ -658,15 +658,9 @@ def _hold_tag_closed_row(r, snap_data, _msc, settle: "float | None" = None) -> o
 
 
 async def _overlay_snapshot_for_closed_exchanges(rows: list) -> list:
-    """Per-exchange close-snapshot overlay for holdings rows under the
-    unified animation model (Jul 2026 refactor). Delegates the per-row
-    triad decision to `price_resolver.resolve_current_price` so
-    positions + holdings + movers all share ONE branch matrix.
-
-    Holdings-specific concern: cur_val is derived from ltp × qty
-    (unlike positions where broker owns pnl). When the snapshot LTP
-    wins, we recompute cur_val to match — otherwise the frontend TOTAL
-    row rolls up stale broker cur_val against fresh snapshot LTP.
+    """Per-exchange close-snapshot overlay for holdings rows. The per-row
+    decision is `price_resolver.resolve_current_price` (shared with positions
+    and movers). cur_val is ltp × qty here, so it is recomputed with the LTP.
     """
     if not rows:
         return rows
@@ -684,7 +678,9 @@ async def _overlay_snapshot_for_closed_exchanges(rows: list) -> list:
         return [_hold_tag_open_row(r, _msc) for r in rows]
 
     snap_map = await latest_snapshot_ltp_map("holdings")
-    settle_map = await _snapshot_settlement_map()
+    stale: set = set()
+    settle_map = await _snapshot_settlement_map("holdings", stale)
+    snap_map = {k: v for k, v in snap_map.items() if k not in stale}
     out = []
     for r in rows:
         exch = getattr(r, "exchange", "")
@@ -1057,7 +1053,9 @@ class HoldingsController(Controller):
                     )
                 _new_rows = _apply_pending_open_tag_holdings(_new_rows)
                 import msgspec as _msc
-                return _msc.structs.replace(_resp, rows=_new_rows)
+                return _msc.structs.replace(   # #187: TOTAL includes the overlay
+                    _resp, rows=_new_rows,
+                    summary=_rebuild_holdings_summary_from_rows(_new_rows))
 
             # ── Route selector ──────────────────────────────────────────────
             # ?skip_ltp=1 — RefreshButton's both-closed click: broker path

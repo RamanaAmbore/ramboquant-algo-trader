@@ -192,17 +192,27 @@ def test_own_reference_queries_skip_flat_rows():
     """A flat row stores the exit VWAP as ltp (daily_snapshot writer)."""
     import inspect
     from backend.api.routes import positions_snapshot_close as sc
-    for fn in (sc._fetch_snapshot_close_map, pos._fetch_ref_close_map,
-               pos._apply_second_pass_fallback):
+    from backend.api.routes.holdings_settlement import _settle_batch_cte
+    assert "qty != 0" in _settle_batch_cte("positions")
+    for fn in (sc._fetch_snapshot_close_map, pos._apply_second_pass_fallback):
         assert "qty <> 0" in inspect.getsource(fn), fn.__name__
 
 
 @pytest.mark.asyncio
-async def test_closed_hours_reference_map_is_bounded_the_same_way():
-    db = _DB(own=[("B", SYM, 125800.0, OLD)], peers=[("MCX", SYM, 123710.0, FRESH)])
-    with patch("backend.api.database.async_session", db):
-        out = await pos._fetch_ref_close_map([("B", SYM)], "positions", {("B", SYM): "MCX"})
-    assert out == {("B", SYM): 123710.0}
+async def test_closed_exchange_settlement_map_is_bounded_the_same_way():
+    """The overlay's map (batch of 29 Dec) replaces an account's 11-day-old row."""
+    from backend.api.routes import holdings_settlement as hs
+
+    class _M(_DB):
+        async def execute(self, stmt, params=None):
+            if "sb.settle_ltp" in str(stmt):
+                return _Result([("B", SYM, "MCX", 125800.0, OLD, FRESH)])
+            return await super().execute(stmt, params)
+
+    with patch("backend.api.database.async_session",
+               _M(peers=[("MCX", SYM, 123710.0, datetime(2026, 12, 29, 0, 9, tzinfo=IST))])), \
+         patch.object(sp, "last_completed_session", lambda ex, now=None: date(2026, 12, 28)):
+        assert await hs._snapshot_settlement_map("positions") == {("B", SYM): 123710.0}
 
 
 def test_peer_lookup_skips_flat_rows():

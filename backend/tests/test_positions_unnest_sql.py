@@ -1,8 +1,6 @@
 """Coverage tests for backend/api/routes/positions.py — UNNEST SQL parameter handling.
 
 Targets:
-  UN-1   _fetch_ref_close_map uses UNNEST for IN-list filtering
-  UN-2   _fetch_ref_close_map passes (account, symbol) tuples correctly
   UN-3   _fetch_gtt_set executes without column-name errors
   UN-4   Both functions handle empty input gracefully
   UN-5   Query structure uses DISTINCT ON for correct ordering
@@ -19,49 +17,6 @@ from __future__ import annotations
 import pytest
 import pytest_asyncio
 from unittest.mock import AsyncMock, MagicMock, patch
-
-
-class TestFetchRefCloseMapUnnestParams:
-    """_fetch_ref_close_map uses UNNEST for correct parameter binding."""
-
-    @pytest.mark.asyncio
-    async def test_fetch_ref_close_map_empty_input(self):
-        """Empty closed_pairs should return empty dict without DB hit."""
-        from backend.api.routes.positions import _fetch_ref_close_map
-
-        closed_pairs = []
-
-        # With empty input, should return {} without executing
-        result = await _fetch_ref_close_map(closed_pairs, "positions")
-
-        assert result == {}, (
-            f"Expected empty dict for empty input, got {result}"
-        )
-
-    @pytest.mark.asyncio
-    async def test_fetch_ref_close_map_returns_dict(self):
-        """Result should be a dict mapping (account, symbol) to ltp value."""
-        from backend.api.routes.positions import _fetch_ref_close_map
-
-        # Don't use closed_pairs so it returns empty without DB query
-        result = await _fetch_ref_close_map([], "positions")
-
-        assert isinstance(result, dict), (
-            f"Expected dict result, got {type(result)}"
-        )
-
-    @pytest.mark.asyncio
-    async def test_fetch_ref_close_map_filters_zero_ltp(self):
-        """Function should filter zero/negative LTP values in the SQL query."""
-        from backend.api.routes.positions import _fetch_ref_close_map
-        import inspect
-
-        # Read the function source to verify the query filters ltp > 0
-        source = inspect.getsource(_fetch_ref_close_map)
-
-        assert "ltp > 0" in source or "ltp IS NOT NULL" in source, (
-            f"Expected ltp filter in _fetch_ref_close_map source, got: {source[:300]}"
-        )
 
 
 class TestFetchGttSet:

@@ -256,7 +256,7 @@ async def test_overlay_snapshot_patches_day_change_for_closed_nfo_row():
     nfo_row = _make_position_row(
         tradingsymbol="NIFTY26AUG24500CE",
         exchange="NFO",
-        quantity=50,
+        quantity=50, overnight_quantity=50,
         last_price=150.0,
         day_change_val=0.0,       # stale broker value
         day_change_percentage=0.0,
@@ -281,14 +281,14 @@ async def test_overlay_snapshot_patches_day_change_for_closed_nfo_row():
     # Values are now (ltp, day_pnl) tuples, not flat floats.
     snap_map = {("ZG0001", "NIFTY26AUG24500CE"): (150.0, 400.0)}
 
-    # ref_close_map returned by _fetch_ref_close_map for closed pairs.
+    # ref_close_map returned by _snapshot_settlement_map for closed pairs.
     ref_close_map = {("ZG0001", "NIFTY26AUG24500CE"): ref_close_for_nfo}
 
     with patch.object(_pos_mod, "is_exchange_closed_now",
                       side_effect=_exchange_closed_mock), \
          patch.object(_pos_mod, "latest_snapshot_ltp_map",
                       new=AsyncMock(return_value=snap_map)), \
-         patch.object(_pos_mod, "_fetch_ref_close_map",
+         patch.object(_pos_mod, "_snapshot_settlement_map",
                       new=AsyncMock(return_value=ref_close_map)):
         result = await _pos_mod._overlay_snapshot_for_closed_exchanges(
             [nfo_row, mcx_row], kind="positions"
@@ -342,7 +342,7 @@ async def test_overlay_snapshot_no_ref_close_leaves_day_change_unchanged():
                       side_effect=_exchange_closed_mock), \
          patch.object(_pos_mod, "latest_snapshot_ltp_map",
                       new=AsyncMock(return_value={})), \
-         patch.object(_pos_mod, "_fetch_ref_close_map",
+         patch.object(_pos_mod, "_snapshot_settlement_map",
                       new=AsyncMock(return_value={})):  # no ref close found
         result = await _pos_mod._overlay_snapshot_for_closed_exchanges(
             [row], kind="positions"
@@ -358,7 +358,7 @@ async def test_overlay_snapshot_no_ref_close_leaves_day_change_unchanged():
 
 @pytest.mark.asyncio
 async def test_overlay_snapshot_holdings_path_skips_ref_close_query():
-    """For kind='holdings', _fetch_ref_close_map must not be called
+    """For kind='holdings', _snapshot_settlement_map must not be called
     (holdings overlay does not patch day P&L via this path)."""
     from backend.api.routes import positions as _pos_mod
     from backend.api.schemas import HoldingRow
@@ -395,12 +395,12 @@ async def test_overlay_snapshot_holdings_path_skips_ref_close_query():
                       side_effect=_exchange_closed_mock), \
          patch.object(_pos_mod, "latest_snapshot_ltp_map",
                       new=AsyncMock(return_value={})), \
-         patch.object(_pos_mod, "_fetch_ref_close_map",
+         patch.object(_pos_mod, "_snapshot_settlement_map",
                       new=_fail_if_called):
         await _pos_mod._overlay_snapshot_for_closed_exchanges([row], kind="holdings")
 
     assert not fetch_ref_called, (
-        "_fetch_ref_close_map must not be called for kind='holdings' — "
+        "_snapshot_settlement_map must not be called for kind='holdings' — "
         "holdings day P&L is already patched by _override_stale_close_for_holdings"
     )
 

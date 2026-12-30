@@ -21,8 +21,10 @@ from backend.api.cache import get_or_fetch, invalidate
 from backend.api.helpers.ltp_patch import apply_ltp_patch, positions_policy
 from backend.api.helpers.price_resolver import resolve_current_price
 from backend.api.helpers.settlement_peer import (
-    apply_to_frame, bound_snapshot_rows, use_last_session_price,
+    apply_to_frame, bound_snapshot_rows,
 )
+from backend.api.routes.holdings_settlement import _snapshot_settlement_map
+from backend.api.routes.positions_closed_overlay import closed_day_fields
 from backend.api.helpers.snapshot_gate import (
     _any_segment_open, closed_hours_or_broker, is_exchange_closed_now,
     latest_snapshot_ltp_map,
@@ -946,69 +948,6 @@ def _replace_row_price(r, live_ltp: float, exchange_open: bool, snap_ltp: "float
     return _msc.structs.replace(r, **replace_kwargs)
 
 
-async def _fetch_ref_close_map(
-    closed_pairs: list[tuple[str, str]],
-    kind: str,
-    exchange_of: "dict[tuple[str, str], str] | None" = None,
-) -> dict[tuple[str, str], float]:
-    """Query daily_book for the prior-session settlement LTP for the given
-    (account, symbol) pairs.  Only called for rows whose exchange is
-    currently closed, to avoid DB hits for live MCX rows.
-
-    Uses the same cutoff as `_override_stale_close_from_snapshot`:
-    `settlement_cutoff_for("NON-MCX")`, the last PASSED 08:00 IST boundary
-    (yesterday's 08:00 between 00:00 and 08:00 IST — NOT today's future
-    08:00), so the reference price is the true prior-session settlement LTP,
-    not any mid-session or same-session value.
-
-    Returns {} on error so callers fall through to the existing broker value.
-    """
-    if not closed_pairs:
-        return {}
-
-    from backend.api.database import async_session
-    from sqlalchemy import text as _sql_text
-    from backend.api.helpers.exchange_clock import settlement_cutoff_for
-
-    cutoff = await settlement_cutoff_for("NON-MCX")
-
-    out: dict[tuple[str, str], float] = {}
-    # Split pairs into two parallel arrays for asyncpg-compatible UNNEST binding.
-    # (account, symbol) IN :pairs fails asyncpg with tuple-of-tuples — UNNEST avoids it.
-    accts = [p[0] for p in closed_pairs]
-    syms  = [p[1] for p in closed_pairs]
-    params: dict = {"kind": kind, "cutoff": cutoff, "accts": accts, "syms": syms}
-    try:
-        async with async_session() as session:
-            result = await session.execute(_sql_text("""
-                SELECT DISTINCT ON (account, symbol)
-                       account, symbol, ltp AS ref_close, captured_at
-                FROM daily_book
-                WHERE kind = :kind
-                  AND qty <> 0
-                  AND ltp IS NOT NULL AND ltp > 0
-                  AND captured_at < :cutoff
-                  AND (account, symbol) IN (
-                      SELECT a, s FROM UNNEST(CAST(:accts AS text[]), CAST(:syms AS text[])) AS t(a, s)
-                  )
-                ORDER BY account, symbol, captured_at DESC
-            """), params)
-            ref_at: dict = {}
-            for _r in result.all():
-                account, symbol, ref_close = _r[:3]
-                v = float(ref_close) if ref_close is not None else 0.0
-                if v > 0:
-                    out[(str(account), str(symbol))] = v
-                    if len(_r) > 3:
-                        ref_at[(str(account), str(symbol))] = _r[3]
-    except Exception as exc:
-        logger.warning(f"_fetch_ref_close_map({kind}) failed: {exc}")
-        return out
-    if exchange_of:
-        await use_last_session_price(out, ref_at, exchange_of, cutoff)
-    return out
-
-
 def _row_is_settled_flat(row) -> bool:
     """Case 3: flat intraday row (qty==0) — settled regardless of exchange state."""
     try:
@@ -1026,7 +965,7 @@ def _exchange_closed_cached(exchange: str, cache: dict[str, bool]) -> bool:
 
 
 async def _process_overlay_row(r, kind: str, snap_map: dict, ref_close_map: dict,
-                               exchange_closed: dict) -> object:
+                               exchange_closed: dict, unowned: frozenset = frozenset()) -> object:
     """Resolve price/source/animation for one row under the closed-exchange overlay.
 
     Handles the three cases: flat (settled), open exchange (live), closed exchange
@@ -1047,28 +986,9 @@ async def _process_overlay_row(r, kind: str, snap_map: dict, ref_close_map: dict
     snap_ltp     = snap_val[0] if isinstance(snap_val, tuple) else snap_val
     snap_day_pnl = snap_val[1] if isinstance(snap_val, tuple) else None
     replaced = _replace_row_price(r, broker_ltp, exchange_open=False, snap_ltp=snap_ltp)
-    if kind == "positions":
-        ref_close = ref_close_map.get(key, 0.0)
-        if snap_ltp is not None:
-            snap_ltp_f = float(snap_ltp)
-            qty = int(getattr(r, "quantity", 0) or 0)
-            if snap_day_pnl is not None and snap_day_pnl != 0.0:
-                dcv = snap_day_pnl
-            elif ref_close > 0:
-                dcv = (snap_ltp_f - ref_close) * qty
-            else:
-                dcv = None
-            if dcv is not None:
-                prev_val = abs(ref_close * qty) if (ref_close > 0 and qty) else 0.0
-                dcp = (dcv / prev_val * 100.0) if prev_val else 0.0
-                # R4 (2026-12-16): only overwrite prev_close with a REAL prior
-                # settlement. A row opened today has no ref_close; stamping 0.0
-                # would erase the row's own prev_close and make the frontend's
-                # prev_mv/Chg% denominator fall to null.
-                _kw = {"prev_close": ref_close} if ref_close > 0 else {}
-                replaced = _msc.structs.replace(
-                    replaced, day_change_val=dcv, day_change_percentage=dcp, **_kw,
-                )
+    if kind == "positions" and snap_ltp is not None:
+        replaced = _msc.structs.replace(replaced, **closed_day_fields(
+            replaced, float(snap_ltp), snap_day_pnl, ref_close_map.get(key, 0.0), key in unowned))
     return replaced
 
 
@@ -1109,23 +1029,19 @@ async def _overlay_snapshot_for_closed_exchanges(rows: list, *, kind: str) -> li
     exchange_closed: dict[str, bool] = {}
     snap_map = await latest_snapshot_ltp_map(kind)
 
-    closed_pairs: list[tuple[str, str]] = [
-        (str(getattr(r, "account", "")), str(getattr(r, "tradingsymbol", "")))
-        for r in rows
-        if _exchange_closed_cached(getattr(r, "exchange", ""), exchange_closed)
-        and not _row_is_settled_flat(r)
-    ]
     ref_close_map: dict[tuple[str, str], float] = {}
-    if kind == "positions" and closed_pairs:
-        exch = {(str(getattr(r, "account", "")), str(getattr(r, "tradingsymbol", ""))):
-                getattr(r, "exchange", "") for r in rows}
-        ref_close_map = await _fetch_ref_close_map(
-            closed_pairs, kind, {k: exch[k] for k in closed_pairs})
+    unowned: set = set()
+    if kind == "positions" and any(
+            _exchange_closed_cached(getattr(r, "exchange", ""), exchange_closed)
+            and not _row_is_settled_flat(r) for r in rows):
+        stale: set = set()
+        ref_close_map = await _snapshot_settlement_map("positions", stale, unowned)
+        snap_map = {k: v for k, v in snap_map.items() if k not in stale}
 
     out = []
     for r in rows:
         out.append(await _process_overlay_row(
-            r, kind, snap_map, ref_close_map, exchange_closed,
+            r, kind, snap_map, ref_close_map, exchange_closed, unowned,
         ))
     return out
 
@@ -1320,8 +1236,6 @@ async def _fetch(force_refresh: bool = False) -> PositionsResponse:
 
     row_cols = [c for c in _ROW_COLS if c in df.columns]
     df_rows = df.select(row_cols)
-    summary_df = _build_polars_summary(df)
-    symbol_summary_df = _build_polars_symbol_summary(df)
 
     rows = [_dict_to_position_row(r) for r in df_rows.to_dicts()]
 
@@ -1379,8 +1293,9 @@ async def _fetch(force_refresh: bool = False) -> PositionsResponse:
             {str(getattr(r, "exchange", "")).upper() for r in rows}
         )
     rows = _apply_pending_open_tag(rows)
-    summary = _polars_df_to_structs(PositionsSummaryRow, summary_df)
-    symbol_summary = _polars_df_to_structs(PositionsSymbolSummaryRow, symbol_summary_df)
+    # #187: built from the served rows, so TOTAL includes the overlay.
+    summary = build_summary_from_rows(rows)
+    symbol_summary = build_symbol_summary_from_rows(rows)
     stale_accts = sorted(
         {r.account for r in rows if r.account_stale} | _stale_flagged_accounts
     )
