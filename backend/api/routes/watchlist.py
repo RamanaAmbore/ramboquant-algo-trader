@@ -30,7 +30,7 @@ from backend.api.auth_guard import jwt_guard, auth_or_demo_guard
 # _demo_watchlist_items (imported lazily there). The Markets watchlist
 # is no longer seeded for real users — see _ensure_default_watchlists.
 from backend.api.database import async_session
-from backend.api.routes.watchlist_stored import _last_nse_session_iso, _movers_with_stored_prices, _stored_quotes  # noqa: E501,F401
+from backend.api.routes.watchlist_stored import _last_nse_session_iso, _movers_with_stored_prices, _on_stored_prices, _stored_quotes  # noqa: E501,F401
 from backend.api.models import User, Watchlist, WatchlistItem, MoversSnapshot
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -1223,6 +1223,7 @@ def _movers_build_live_rows(
 
 
 
+@_on_stored_prices
 async def _get_movers_rows(is_demo: bool) -> "MoversResponse":
     """Full winners/losers movers computation — extracted verbatim from
     `WatchlistController.get_movers`'s body (Sprint G) so a non-HTTP caller
@@ -1574,9 +1575,8 @@ class WatchlistController(Controller):
         Sprint G — body extracted verbatim into module-level `_get_movers_rows`
         so `background._perf_build_symbols_rows` (the `symbols.*` gainers/
         losers kinds) can reuse this EXACT computation without an HTTP
-        request object. This method is now a thin wrapper.
-        """
-        return await _movers_with_stored_prices(await _get_movers_rows(getattr(request.state, "is_demo", False)))
+        request object. This method is now a thin wrapper."""
+        return await _get_movers_rows(getattr(request.state, "is_demo", False))
 
     # ── Items ─────────────────────────────────────────────────────────
 

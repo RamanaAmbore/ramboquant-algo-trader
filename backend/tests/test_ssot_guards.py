@@ -33,6 +33,10 @@ RULES = {
     "except_pass": (("backend/",), re.compile(r"except Exception(?: as \w+)?:\s*\n\s*pass\b")),
     # fire-and-forget tasks must be retained (spawn_retained)
     "bare_create_task": (("backend/",), re.compile(r"asyncio\.create_task\(")),
+    # (#187) a broker's previous close: routes read price and previous close from
+    # helpers/price_for.py, never from a new `ohlc["close"]` read
+    "ohlc_close": (("backend/api/",), re.compile(
+        r"""ohlc\w*[^\n]{0,20}?(?:\.get\(\s*|\[\s*)['"]close['"]|\bclose_or_(?:none|zero)\(""")),
 }
 EXEMPT = ("backend/shared/exchanges.py", "backend/shared/helpers/tasks.py")
 
@@ -74,7 +78,7 @@ def test_no_new_ssot_offenders(rule):
 
 def test_counter_detects_each_rule():
     src = "x = date.today()\ndetail=str(e)\nt=('NFO','MCX')\ntry:\n    a()\nexcept Exception:\n    pass\nasyncio.create_task(f())\n"
-    assert count_source(src) == {"naive_now": 1, "detail_str_e": 1, "exchange_tuple": 1, "except_pass": 1, "bare_create_task": 1}
+    assert count_source(src) == {"naive_now": 1, "detail_str_e": 1, "exchange_tuple": 1, "except_pass": 1, "bare_create_task": 1, "ohlc_close": 0}
 
 
 def test_allowlist_is_shrink_only_and_never_adds():
@@ -90,3 +94,11 @@ def test_exchange_rule_catches_set_list_and_frozenset_forms():
                 "z = frozenset({'NFO', 'BFO', 'NSE'})", "w = ('NSE', 'NFO', 'BSE', 'BFO')"):
         assert count_source(src)["exchange_tuple"] == 1, src
     assert count_source("t = ('NSE', 'BSE')")["exchange_tuple"] == 0  # a pair is not an exchange set
+
+
+def test_ohlc_close_rule_catches_every_read_form():
+    """#187: shrink-only count of broker previous-close reads."""
+    for src in ('ohlc.get("close")', 'out[sym]["ohlc"]["close"]', '(q.get("ohlc") or {}).get("close")',
+                "_ohlc['close']", "x = close_or_zero(q)"):
+        assert count_source(src)["ohlc_close"] == 1, src
+    assert count_source('bar.get("close")')["ohlc_close"] == 0
