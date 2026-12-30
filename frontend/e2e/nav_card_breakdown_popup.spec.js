@@ -495,7 +495,7 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
     sym.mergeSymbolUpdate('TCS', { ltp: 150 });
     // @ts-ignore
     const md = await import('/src/lib/data/marketDataStores.svelte.js');
-    md.pulseHoldingsStore.load({ fresh: true });
+    md.holdingsStore.load({ fresh: true });
   });
   // live leg: (150-100)*10 = 500. unrealizedTotal = positions(5000-2000=3000) + 500 = 3500.
   const expectedStr = await _aggCompactStr(page, 3500);
@@ -506,7 +506,7 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
       await page.evaluate(async () => {
         // @ts-ignore
         const md = await import('/src/lib/data/marketDataStores.svelte.js');
-        await md.pulseHoldingsStore.load({ fresh: true });
+        await md.holdingsStore.load({ fresh: true });
       });
     }
     return ((await unrealized.textContent()) || '').includes(expectedStr);

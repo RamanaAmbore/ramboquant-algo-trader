@@ -29,7 +29,7 @@
  *     between /admin/derivatives and /pulse — there is no "prior page's
  *     value lingering" scenario because there is no per-page instance.
  *   - P slot 1 (`dispPositionsToday`) reads exclusively from
- *     `positionsDayPnlStore.total` (→ `portfolioStore.positions.total.day_pnl`,
+ *     `portfolioStore.positions.total.day_pnl` (→ `portfolioStore.positions.total.day_pnl`,
  *     built from `baseDayPnlForPosition` summed over ALL live position rows).
  *     The derivatives page never writes to it, so there is nothing for it to
  *     go stale FROM.
@@ -154,11 +154,11 @@ test.describe('Code-level guards — Bug 2 (Day P&L swallow-zero, post-snapshotT
 
   test('dispPositionsToday (P slot 1) freeze/thaw effect does not blindly overwrite with a transient 0 (swallow-zero guard)', () => {
     // This is the CURRENT equivalent of the old `?? 0` bug: a momentary
-    // 0/null read from positionsDayPnlStore.total must not immediately zero
+    // 0/null read from portfolioStore.positions.total.day_pnl must not immediately zero
     // out the displayed value while positions are known to be non-empty (or
     // the store is degraded/mid-reload).
     const src = fs.readFileSync(STRIP_SRC, 'utf8');
-    expect(src).toContain('const newPTotal = positionsDayPnlStore.total;');
+    expect(src).toContain('const newPTotal = portfolioStore.positions.total.day_pnl;');
     // 2026-10 null-vs-zero redesign: a real number (incl. a true 0) is
     // taken as-is; null means "unknown" and only a confirmed-empty landed
     // poll collapses to 0, otherwise the pill renders — (null), never 0.

@@ -32,64 +32,20 @@ const MP_SRC = path.resolve(
 
 // ── Static source checks ──────────────────────────────────────────────────────
 
-test('SSOT: MarketPulse positionsSummaryData reads day_pnl from positionsDayPnlStore.byAccount', () => {
+test('SSOT: MarketPulse summary rows are summaryRows over the store rows', () => {
   const src = fs.readFileSync(MP_SRC, 'utf8');
-
-  // Locate positionsSummaryData $derived.by block
-  const blockStart = src.indexOf('const positionsSummaryData = $derived.by(');
-  expect(blockStart, 'positionsSummaryData $derived.by block must exist').toBeGreaterThan(0);
-
-  const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  // The row mapping moved (no behaviour change) to data/pulseDerivations.js
-  // buildPositionsSummaryRows; MarketPulse's $derived hands the stores in.
-  const derivSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/data/pulseDerivations.js'), 'utf8');
-  const fnStart = derivSrc.indexOf('export function buildPositionsSummaryRows(');
-  expect(fnStart, 'buildPositionsSummaryRows must exist').toBeGreaterThan(-1);
-  const blockBody = src.slice(blockStart, blockEnd) + derivSrc.slice(fnStart, derivSrc.indexOf('\n}', fnStart));
-
-  // Must read from positionsDayPnlStore.byAccount with an uppercased
-  // account key. 2026-12 Wave 2 Fix 6 extracted `const acctKey =
-  // String(r.account).toUpperCase();` as a shared local (reused for the
-  // day_prev_val lookup below too), so the literal inline expression no
-  // longer appears verbatim — check the extraction + both lookup sites.
-  expect(
-    blockBody.includes("const acctKey = String(r.account).toUpperCase();"),
-    'positionsSummaryData must extract an uppercased acctKey local'
-  ).toBe(true);
-  expect(
-    blockBody.includes('positionsDayPnlStore.byAccount[acctKey]'),
-    'positionsSummaryData must source day_pnl from positionsDayPnlStore.byAccount[acctKey]'
-  ).toBe(true);
-
-  // Must use dayChangePct to recompute percentage
-  expect(
-    blockBody.includes('dayChangePct(day_pnl, day_prev_val)'),
-    'day_change_percentage must be computed via dayChangePct(day_pnl, day_prev_val)'
-  ).toBe(true);
-
-  // 2026-12 Wave 2 Fix 6: day_prev_val is now sourced from
-  // portfolioAggregates.prevMvByAccount (portfolioStore.svelte.js's own
-  // positionPrevMv() formula) — the SAME denominator-defining store the
-  // day_pnl numerator above already comes from — not the backend's own
-  // `r.day_prev_val` pass-through, which could disagree with the
-  // store's own prev_mv convention on an edge case (e.g. a brand-new
-  // intraday position).
-  expect(
-    blockBody.includes('portfolioAggregates.prevMvByAccount?.[acctKey]'),
-    'positionsSummaryData must source day_prev_val from portfolioAggregates.prevMvByAccount[acctKey]'
-  ).toBe(true);
-  expect(
-    blockBody.includes('Number(r.day_prev_val)'),
-    'positionsSummaryData must NOT read day_prev_val from the backend r.day_prev_val pass-through any more'
-  ).toBe(false);
-
-  // Must NOT use backend day_change_val directly for day_pnl
-  const hasBkndDayVal = blockBody.includes('r.day_change_val');
-  expect(
-    hasBkndDayVal,
-    'positionsSummaryData must NOT read day_pnl from backend r.day_change_val'
-  ).toBe(false);
+  const rowsSrc = fs.readFileSync(path.resolve(process.cwd(), 'src/lib/data/bookRows.js'), 'utf8');
+  const start = rowsSrc.indexOf('export function summaryRows(');
+  expect(start, 'summaryRows must exist').toBeGreaterThan(-1);
+  const block = rowsSrc.slice(start, rowsSrc.indexOf('\n}', start));
+  expect(src.includes('summaryRows(portfolioStore.positions.rows'), 'positions summary comes from the store rows').toBe(true);
+  expect(src.includes('summaryRows(portfolioStore.holdings.rows'), 'holdings summary comes from the store rows').toBe(true);
+  expect(block.includes('totalsBy(rows, keep'), 'per-account rows come from totalsBy').toBe(true);
+  expect(block.includes('day_change_percentage: t.dayPct'), 'Day % is the total of day P&L over previous value').toBe(true);
+  expect(block.includes('day_prev_val: t.prev_mv'), 'previous value comes from the same rows').toBe(true);
+  expect(block.includes('r.day_change_val'), 'no backend summary day figure').toBe(false);
 });
+
 
 test('SSOT: MarketPulse imports dayChangePct from $lib/data/nav', () => {
   const src = fs.readFileSync(MP_SRC, 'utf8');
@@ -100,14 +56,11 @@ test('SSOT: MarketPulse imports dayChangePct from $lib/data/nav', () => {
   ).toBe(true);
 });
 
-test('SSOT: MarketPulse imports positionsDayPnlStore', () => {
+test('SSOT: MarketPulse imports portfolioStore', () => {
   const src = fs.readFileSync(MP_SRC, 'utf8');
-
-  expect(
-    src.includes('positionsDayPnlStore'),
-    'MarketPulse.svelte must import and use positionsDayPnlStore'
-  ).toBe(true);
+  expect(src.includes("from '$lib/data/portfolioStore.svelte.js'"), 'MarketPulse.svelte must read portfolioStore').toBe(true);
 });
+
 
 // ── Live UI checks ────────────────────────────────────────────────────────────
 

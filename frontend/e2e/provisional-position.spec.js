@@ -2,7 +2,7 @@
  * provisional-position.spec.js — WebSocket position_filled event handling
  *
  * When a `position_filled` event arrives from /ws/performance, the PerformancePage
- * applies an optimistic patch to the positions grid immediately (within one frame).
+ * reloads the book with fresh=1; the grid shows the shared store's rows (no local patch).
  * When `positions_refreshed` arrives, stale provisional rows disappear.
  *
  * Key scenarios:
@@ -91,7 +91,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
     // The grid should show the patched row
     // (In a real scenario, the WS connection would trigger _applyFillDelta;
     // for unit-style testing, we rely on the live positions fetch after position_filled)
-    const gridRows = page.locator('.ag-center-cols-container .ag-row');
+    const gridRows = page.locator('.ag-center-cols-container .ag-row:has([col-id="quantity"])');
     const rowCount = await gridRows.count();
 
     // After position_filled, at least one row should be in the grid
@@ -132,7 +132,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
     await page.goto('/performance', { waitUntil: 'domcontentloaded' });
     await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
-    const gridRows = page.locator('.ag-center-cols-container .ag-row');
+    const gridRows = page.locator('.ag-center-cols-container .ag-row:has([col-id="quantity"])');
     await expect(gridRows, 'the empty book must show no rows before the fill').toHaveCount(0);
 
     // The fill lands on the positions book; the refetch then shows exactly one row for it.
@@ -167,7 +167,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
     });
 
     await refreshPositions(page);
-    await expect(page.locator('.ag-center-cols-container .ag-row'), 'two fills on two symbols must give two rows').toHaveCount(2);
+    await expect(page.locator('.ag-center-cols-container .ag-row:has([col-id="quantity"])'), 'two fills on two symbols must give two rows').toHaveCount(2);
   });
 
   test('4. position_filled for existing symbol updates qty in place (no duplicate)', async ({ page }) => {
@@ -201,7 +201,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
     await page.goto('/performance');
     await page.waitForSelector('.ag-root', { timeout: 10_000 });
 
-    const gridRows = page.locator('.ag-center-cols-container .ag-row');
+    const gridRows = page.locator('.ag-center-cols-container .ag-row:has([col-id="quantity"])');
     await expect(gridRows).toHaveCount(1);
 
     qty = 2;
@@ -225,7 +225,7 @@ test.describe('Provisional Position — WebSocket position_filled events', () =>
 
     // An empty book keeps the grid mounted and renders no data row.
     await expect(page.locator('.ag-root').first(), 'the positions grid stays mounted on an empty book').toBeVisible();
-    await expect(page.locator('.ag-center-cols-container .ag-row')).toHaveCount(0);
+    await expect(page.locator('.ag-center-cols-container .ag-row:has([col-id="quantity"])')).toHaveCount(0);
   });
 
   test('6. Positions grid columns include Qty and Lots (for F&O contracts)', async ({ page }) => {
@@ -297,12 +297,12 @@ test.describe('positions_refreshed cache-bust — MarketPulse + PerformancePage'
     const fnMatch = src.match(/async function loadPulse\s*\([\s\S]{0,2000}/);
     expect(fnMatch, 'loadPulse function should exist').not.toBeNull();
     expect(
-      /pulsePositionsStore\.load\s*\(\s*\{\s*skipLtp,\s*fresh\s*\}/.test(fnMatch[0]),
-      'loadPulse should thread fresh into pulsePositionsStore.load()'
+      /positionsStore\.load\s*\(\s*\{\s*skipLtp,\s*fresh\s*\}/.test(fnMatch[0]),
+      'loadPulse should thread fresh into positionsStore.load()'
     ).toBe(true);
     expect(
-      /pulseHoldingsStore\.load\s*\(\s*\{\s*skipLtp,\s*fresh\s*\}/.test(fnMatch[0]),
-      'loadPulse should thread fresh into pulseHoldingsStore.load()'
+      /holdingsStore\.load\s*\(\s*\{\s*skipLtp,\s*fresh\s*\}/.test(fnMatch[0]),
+      'loadPulse should thread fresh into holdingsStore.load()'
     ).toBe(true);
   });
 
@@ -318,10 +318,11 @@ test.describe('positions_refreshed cache-bust — MarketPulse + PerformancePage'
       'positions_refreshed branch should call loadAll({ fresh: true })'
     ).toBe(true);
 
-    // loadAll itself must thread fresh into fetchPositions/fetchHoldings/fetchFunds.
-    const fnMatch = src.match(/async function loadAll\s*\([\s\S]{0,600}/);
+    // loadAll itself must thread fresh into the positions/holdings/funds stores.
+    const fnMatch = src.match(/async function loadAll\s*\([\s\S]{0,900}/);
     expect(fnMatch, 'loadAll function should exist').not.toBeNull();
-    expect(/fetchPositions\s*\(\s*\{\s*fresh\s*\}\s*\)/.test(fnMatch[0])).toBe(true);
-    expect(/fetchHoldings\s*\(\s*\{\s*fresh\s*\}\s*\)/.test(fnMatch[0])).toBe(true);
+    expect(/fundsStore\.load\(\s*\{\s*fresh\s*\}/.test(fnMatch[0])).toBe(true);
+    expect(/positionsStore\.load\(\s*\{\s*fresh\s*\}/.test(fnMatch[0])).toBe(true);
+    expect(/holdingsStore\.load\(\s*\{\s*fresh\s*\}/.test(fnMatch[0])).toBe(true);
   });
 });

@@ -1,14 +1,14 @@
 /**
  * holdings_navstrip_ssot.spec.js
  *
- * Verifies that `pulseHoldingsStore` is included in `_tickBookPollers()` so
+ * Verifies that `holdingsStore` is included in `_tickBookPollers()` so
  * NavStrip H:1 (`dispHoldingsToday`) stays in sync with Pulse Holdings TOTAL
  * during closed hours.
  *
  * The patch ensures holdings data remains fresh in the NavStrip across session boundaries:
  *   - Old: NavStrip holdings could stale if not polled with other tick subscriptions
- *   - New: pulseHoldingsStore.load() is called in _tickBookPollers polling cycle
- *   - Guard: dispHoldingsToday is derived from pulseHoldingsStore and rendered in PositionStrip
+ *   - New: holdingsStore.load() is called in _tickBookPollers polling cycle
+ *   - Guard: dispHoldingsToday is derived from holdingsStore and rendered in PositionStrip
  *
  * Also verifies the formula-parity fix (2026-08-11):
  *   - _liveHoldingsToday uses (ltp - close_price) × qty — same as holdings in mergeHoldingRows
@@ -16,8 +16,8 @@
  *   - Neither _livePositionsToday nor mergePositionRows day_pnl path has an isMarketOpen gate
  *
  * Five quality dimensions:
- *  1. SSOT    — frontend SSOT: pulseHoldingsStore is polled in _tickBookPollers
- *  2. SSOT    — PositionStrip derives _liveHoldingsToday from pulseHoldingsStore
+ *  1. SSOT    — frontend SSOT: holdingsStore is polled in _tickBookPollers
+ *  2. SSOT    — PositionStrip derives _liveHoldingsToday from holdingsStore
  *  3. UX      — dispHoldingsToday is rendered in PositionStrip template
  *  4. Stale   — _liveHoldingsToday and _livePositionsToday use close_price formula
  *  5. Stale   — no isMarketOpen gate on LTP in the day P&L paths
@@ -42,8 +42,8 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     await loginAsAdmin(page);
   });
 
-  // ── Test 1: Source-scan — pulseHoldingsStore polled in _tickBookPollers ──
-  test('1-SSOT: marketDataStores pulseHoldingsStore included in _tickBookPollers', () => {
+  // ── Test 1: Source-scan — holdingsStore polled in _tickBookPollers ──
+  test('1-SSOT: marketDataStores holdingsStore included in _tickBookPollers', () => {
     // Read marketDataStores.svelte.js source.
     const marketDataStoresPath = REPO + '/frontend/src/lib/data/marketDataStores.svelte.js';
     let source = '';
@@ -54,7 +54,7 @@ test.describe('Holdings NavStrip sync SSOT', () => {
 
     // Assertion 2: _tickBookPollers delegates to _loadBookOnce (its closed-hours gate
     // lives in _tickBookPollers; the actual loads live in _loadBookOnce), and
-    // _loadBookOnce must load pulseHoldingsStore alongside the other book stores.
+    // _loadBookOnce must load holdingsStore alongside the other book stores.
     const tickIdx = source.indexOf('async function _tickBookPollers');
     expect(tickIdx, '_tickBookPollers function should be found').toBeGreaterThan(-1);
     const tickBody = source.slice(tickIdx, source.indexOf('\n}\n', tickIdx));
@@ -62,35 +62,35 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     const loadIdx = source.indexOf('async function _loadBookOnce');
     expect(loadIdx, '_loadBookOnce function should be found').toBeGreaterThan(-1);
     const loadBody = source.slice(loadIdx, source.indexOf('\n}\n', loadIdx));
-    expect(/pulseHoldingsStore\.load\(/.test(loadBody),
-      '_loadBookOnce should include pulseHoldingsStore.load() call').toBe(true);
+    expect(/holdingsStore\.load\(/.test(loadBody),
+      '_loadBookOnce should include holdingsStore.load() call').toBe(true);
 
-    // Assertion 3: pulseHoldingsStore must be defined or imported in the file
-    expect(source, 'marketDataStores should reference pulseHoldingsStore').toContain('pulseHoldingsStore');
+    // Assertion 3: holdingsStore must be defined or imported in the file
+    expect(source, 'marketDataStores should reference holdingsStore').toContain('holdingsStore');
 
-    console.log('[holdings_navstrip_ssot] 1-SSOT pulseHoldingsStore polling verified');
+    console.log('[holdings_navstrip_ssot] 1-SSOT holdingsStore polling verified');
   });
 
-  // ── Test 2: Source-scan — PositionStrip derives from pulseHoldingsStore ──
-  test('2-SSOT: PositionStrip derives _liveHoldingsToday from pulseHoldingsStore', () => {
+  // ── Test 2: Source-scan — PositionStrip derives from holdingsStore ──
+  test('2-SSOT: PositionStrip derives _liveHoldingsToday from holdingsStore', () => {
     // Read PositionStrip.svelte source.
     const positionStripPath = REPO + '/frontend/src/lib/PositionStrip.svelte';
     let source = '';
     source = readFileSync(positionStripPath, 'utf-8');
 
-    // Assertion 1: PositionStrip must reference pulseHoldingsStore or holdings variable
-    const hasHoldingsRef = /pulseHoldingsStore|holdings|\$derived.*holdings/.test(source);
-    expect(hasHoldingsRef, 'PositionStrip should reference pulseHoldingsStore or holdings').toBe(true);
+    // Assertion 1: PositionStrip must reference holdingsStore or holdings variable
+    const hasHoldingsRef = /holdingsStore|holdings|\$derived.*holdings/.test(source);
+    expect(hasHoldingsRef, 'PositionStrip should reference holdingsStore or holdings').toBe(true);
 
     // Assertion 2: the day delta is rendered from the aggregate-derived _liveHoldingsTotal
     expect(source, 'PositionStrip should have _liveHoldingsTotal derived').toContain('_liveHoldingsTotal');
 
     // Assertion 3: the H-slot day delta is derived from the shared aggregate store
-    // (portfolioAggregates, itself built on pulseHoldingsStore.value), not an inline copy.
+    // (portfolioAggregates, itself built on holdingsStore.value), not an inline copy.
     const hasLiveHoldingsDerived = /const\s+_liveHoldingsTotal\s*=\s*\$derived\(portfolioAggregates\.liveHoldingsTotal\)/.test(source);
     expect(hasLiveHoldingsDerived, 'PositionStrip should derive _liveHoldingsTotal from portfolioAggregates').toBe(true);
-    expect(/let\s+holdings\s*=\s*\$state\(pulseHoldingsStore\.value/.test(source),
-      'PositionStrip holdings must seed from pulseHoldingsStore.value').toBe(true);
+    expect(/let\s+holdings\s*=\s*\$state\(holdingsStore\.value/.test(source),
+      'PositionStrip holdings must seed from holdingsStore.value').toBe(true);
 
     console.log('[holdings_navstrip_ssot] 2-SSOT _liveHoldingsToday derivation verified');
   });
@@ -138,11 +138,13 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     const storePath = REPO + '/frontend/src/lib/data/portfolioStore.svelte.js';
     const store = readFileSync(storePath, 'utf-8');
     const t1 = store.indexOf('const _holdTier1');
-    const t2 = store.indexOf('const _holdTier3');
+    const t2 = store.indexOf('const _holdAgg');
     expect(t1, '_holdTier1 must exist').toBeGreaterThan(-1);
     const block = store.slice(t1, t2);
-    expect(block, 'holdings tiers should use prev_close (settlement basis)').toContain('prev_close');
-    expect(block, 'holdings tiers delegate to the shared holdingDayPnl').toContain('holdingDayPnl(');
+    const nav = readFileSync(REPO + '/frontend/src/lib/data/nav.js', 'utf-8');
+    const fn = nav.slice(nav.indexOf('export function holdingDayPnl('));
+    expect(fn.slice(0, fn.indexOf('\n}')), 'holdings day P&L should use prev_close (settlement basis)').toContain('prev_close');
+    expect(block, 'the holdings tier delegates to the shared selector').toContain('selectHolding(');
 
     console.log('[holdings_navstrip_ssot] 4-Stale _liveHoldingsToday close_price formula verified');
   });
@@ -157,11 +159,11 @@ test.describe('Holdings NavStrip sync SSOT', () => {
     expect(source).toContain('portfolioAggregates.livePositionsPnl');
     const storePath = REPO + '/frontend/src/lib/data/portfolioStore.svelte.js';
     const store = readFileSync(storePath, 'utf-8');
-    const t1 = store.indexOf('const _posTier2');
-    expect(t1, '_posTier2 must exist').toBeGreaterThan(-1);
+    const t1 = store.indexOf('const _posTier1');
+    expect(t1, '_posTier1 must exist').toBeGreaterThan(-1);
     const block = store.slice(t1, store.indexOf('const _posTier3', t1));
     // Positions day P&L is the baseline-diff SSOT (no per-tick market-open gate on LTP).
-    expect(block, 'positions tier should use baseDayPnlForPosition').toContain('baseDayPnlForPosition(');
+    expect(block, 'positions tier should use baseDayPnlForPosition').toContain('selectPosition(');
     expect(block, 'positions tier should not gate LTP on market-open').not.toMatch(/_mktOpen\s*\?.*ltp|isNseOpen.*ltp|ltp.*_mktOpen/);
 
     console.log('[holdings_navstrip_ssot] 5-Stale _livePositionsToday close_price formula verified, no market-open gate');

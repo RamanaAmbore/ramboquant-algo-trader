@@ -5,7 +5,7 @@
  * against zero-flash when the tab returns from hibernation or at market close.
  *
  * Zero-flash fix (two parts):
- *  1. Freeze $effect guard: when positionsDayPnlStore.total === 0 but positions
+ *  1. Freeze $effect guard: when portfolioStore.positions.total.day_pnl === 0 but positions
  *     still exist, keep the previous dispPositionsToday (don't overwrite to 0).
  *     Only clear to 0 when the positions array is genuinely empty.
  *  2. Shimmer guard: skip the bottom-border animation burst when
@@ -44,7 +44,7 @@ test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
 
     // Must NOT have the old "length > 0 OR total !== 0" pattern that wrote 0 on tab return
     expect(source, 'old OR-guard pattern must be removed')
-      .not.toMatch(/positions\.length > 0 \|\| positionsDayPnlStore\.total !== 0/);
+      .not.toMatch(/positions\.length > 0 \|\| portfolioStore\.positions\.total\.day_pnl !== 0/);
 
     console.log('[navstrip_pslot_closed_hours] freeze $effect guard pattern verified');
   });
@@ -54,10 +54,10 @@ test.describe('NavStrip P-slot / HD∆ zero-flash guard', () => {
     const source = readFileSync(STRIP_PATH, 'utf-8');
 
     expect(source, 'freeze $effect must guard holdings with holdings.length === 0 && !degraded')
-      .toMatch(/else if \(holdings\.length === 0 && !pulseHoldingsStore\.meta\?\.degraded && pulseHoldingsStore\.value != null\)\s*\{\s*dispHoldingsToday = 0;/);
+      .toMatch(/else if \(holdings\.length === 0 && !holdingsStore\.meta\?\.degraded && holdingsStore\.value != null\)\s*\{\s*dispHoldingsToday = 0;/);
 
     expect(source, 'old OR-guard pattern for holdings must be removed')
-      .not.toMatch(/holdings\.length > 0 \|\| holdingsDayPnlStore\.total !== 0/);
+      .not.toMatch(/holdings\.length > 0 \|\| portfolioStore\.holdings\.total !== 0/);
 
     console.log('[navstrip_pslot_closed_hours] holdings guard pattern verified');
   });

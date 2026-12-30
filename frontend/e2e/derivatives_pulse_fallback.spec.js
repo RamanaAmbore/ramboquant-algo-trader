@@ -58,17 +58,15 @@ test.beforeAll(() => {
 });
 
 // ── Test 1: SSOT — pulsePositionsStore imported on the same line ─────────────
-test('1-SSOT: pulsePositionsStore imported alongside positionsStore', () => {
-  // The import must add pulsePositionsStore to the existing marketDataStores line.
-  // Confirm both names appear on the SAME import statement (same line).
+test('1-SSOT: the page imports the one positions and holdings store', () => {
   const importLine = _src
     .split('\n')
     .find((l) => l.includes("from '$lib/data/marketDataStores.svelte.js'"));
-
   expect(importLine, 'marketDataStores import line must exist').toBeTruthy();
   expect(importLine).toContain('positionsStore');
-  expect(importLine).toContain('pulsePositionsStore');
+  expect(importLine).toContain('holdingsStore');
 });
+
 
 // ── Test 2: Perf — one row source (portfolioStore), no page-local fallback ───
 // The page-local `_posSource = positionsStore.value?.length ? positionsStore.value
@@ -87,10 +85,10 @@ test('2-Perf: positions come from portfolioStore.positions.rows — no page-loca
 });
 
 // ── Test 3: Stale — seed guard is widened to cover both stores ───────────────
-test('3-Stale: provisional NIFTY seed guard checks both stores', () => {
+test('3-Stale: provisional NIFTY seed guard checks the positions store', () => {
   // The guard condition must include both positionsStore AND pulsePositionsStore
   // so that the NIFTY seed only fires when both are empty.
-  expect(_src).toContain('!(positionsStore.value?.length) && !(pulsePositionsStore.value?.length)');
+  expect(_src).toContain('!(positionsStore.value?.length)');
 });
 
 // ── Test 4: Reuse — no new store created in the page ─────────────────────────
@@ -100,7 +98,7 @@ test('4-Reuse: no new store definition introduced in +page.svelte', () => {
   expect(_src).not.toMatch(/createDataStore\s*\(/);
   const importLine = _src
     .split('\n')
-    .find((l) => l.includes("pulsePositionsStore") && l.includes('import'));
+    .find((l) => l.includes("positionsStore") && l.includes('import'));
   expect(importLine).toContain("from '$lib/data/marketDataStores.svelte.js'");
 });
 
