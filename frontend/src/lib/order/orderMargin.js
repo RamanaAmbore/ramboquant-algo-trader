@@ -7,6 +7,7 @@ import { createLatestGuard } from './latestGuard.js';
 import { marginChipMode } from './orderTicketSubmit.js';
 import { heldQtyFor } from '$lib/data/spreadGate';
 import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+import { liveCashOf } from '$lib/data/fundsAggregate.js';
 
 const WORD = { cash_cost: 'cost', cash_released: 'cash release', margin_released: 'margin release', margin_required: 'margin' };
 
@@ -33,11 +34,23 @@ function sentence(/** @type {MarginView['state']} */ state, /** @type {string} *
  * @param {{computing?: boolean, reason?: string|null, error?: string|null,
  *          cashFlowKind?: string, required?: number|null, available?: number|null,
  *          estCredit?: number|null, shortfall?: number|null, closeNote?: string|null,
- *          compact?: boolean}} a
+ *          compact?: boolean, draft?: boolean, draftAmount?: number|null}} a
  * @returns {MarginView}
  */
 export function marginView(a) {
   const kind = a.cashFlowKind || 'margin_required';
+  // A draft makes no broker call: premium / cash orders show price x quantity,
+  // margin orders say that no check is made.
+  if (a.draft) {
+    const amount = num(a.draftAmount);
+    if ((kind !== 'cash_cost' && kind !== 'cash_released') || amount === null || !(amount > 0)) {
+      return sentence('idle', 'Draft: no margin check');
+    }
+    const key = kind === 'cash_cost' ? 'Est. cost' : 'Est. credit';
+    return { state: 'value', tone: 'neutral', note: null,
+      parts: [{ key, val: fundsFmt(amount, !!a.compact) }],
+      title: `Draft estimate (price x quantity) ₹${aggFmt(amount)}; no margin check` };
+  }
   if (a.reason) return sentence('idle', a.reason);
   if (a.computing) return sentence('computing', `Computing ${WORD[kind] || 'margin'}…`);
   const required = num(a.required);
@@ -93,10 +106,11 @@ export function marginView(a) {
 /** Contracts, side, option kind and close/open class of one staged leg. */
 export function legFacts(/** @type {any} */ leg, /** @type {string} */ account, /** @type {any[]} */ positionRows) {
   const sym = String(leg.sym || '').toUpperCase();
-  const lotSize = Number(leg.lotSize) || 1;
   const lots = Math.max(1, Number(leg.lots) || 1);
-  const contracts = lots * lotSize;
   const kind = isOptionSymbol(sym) ? sym.slice(-2) : isFutureSymbol(sym) ? 'FUT' : 'EQ';
+  // An F&O lot size that is not known stays 0: no contract count, never 1.
+  const lotSize = Number(leg.lotSize) || (kind === 'EQ' ? 1 : 0);
+  const contracts = lots * lotSize;
   const isEquity = lotSize <= 1 && kind === 'EQ';
   const held = isEquity ? 0 : heldQtyFor(sym, account, positionRows || []);
   const cashFlowKind = marginChipMode({ isEquity, kind, side: leg.side, currentQty: held, orderQty: contracts });
@@ -195,13 +209,17 @@ export function buildBasketRequest(a) {
   });
   const cls = basketClass(rows);
   const reason = a.demo ? 'Sign in to see margin'
-    : a.draft ? 'Draft: no margin check'
+    : a.draft ? 'draft'
     : rows.some((r) => !r.account) ? 'Pick an account for margin'
     : rows.some((r) => !a.lotCheck(r.leg).ok) ? 'Lot size not resolved yet'
     : rows.some((r) => !(r.price > 0)) ? 'Set a limit price for margin'
     : '';
-  /** @type {{cls: typeof cls, reason: string, single?: any, groups?: any[]}} */
+  /** @type {{cls: typeof cls, reason: string, draftAmount?: number|null, single?: any, groups?: any[]}} */
   const req = { cls, reason };
+  if (reason === 'draft') {
+    req.draftAmount = rows.every((r) => r.price > 0 && r.facts.contracts > 0)
+      ? rows.reduce((s, r) => s + r.price * r.facts.contracts, 0) : null;
+  }
   if (reason) return req;
   if (rows.length === 1) {
     const { leg, account, price, facts } = rows[0];
@@ -241,9 +259,10 @@ export function basketView(req, state, fundsRows, compact = false) {
   const isCash = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
   const availableFor = (/** @type {string} */ account) => {
     const r = (fundsRows || []).find((x) => x.account === account);
-    return num(isCash ? (r?.live_cash ?? r?.cash) : r?.avail_margin);
+    return !r ? null : isCash ? liveCashOf(r) : num(r.avail_margin);
   };
   const base = { cashFlowKind, estCredit, compact };
+  if (req.reason === 'draft') return { view: marginView({ ...base, draft: true, draftAmount: req.draftAmount }), rows: [] };
   if (req.reason) return { view: marginView({ ...base, reason: req.reason }), rows: [] };
   if (state.phase !== 'ready') return { view: marginView({ ...base, computing: true }), rows: [] };
   if (state.error) return { view: marginView({ ...base, error: state.error }), rows: [] };

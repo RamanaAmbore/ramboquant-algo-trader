@@ -4,6 +4,7 @@ import {
   buildBasketRequest, basketView, createPreviewRunner,
 } from '../../order/orderMargin.js';
 import { formatSubmitSummary } from '../../order/orderTicketSubmit.js';
+import { resolveCashAvailable } from '../../order/modalNotice.js';
 
 const text = (v) => v.parts.map((p) => p.text ?? `${p.key} ${p.val}`).join(' · ');
 
@@ -81,7 +82,7 @@ describe('basket request and view', () => {
     expect(buildBasketRequest(args([{ ...CE, limit: 0 }])).reason).toBe('Set a limit price for margin');
     expect(buildBasketRequest(args([CE], { accountOf: () => '' })).reason).toBe('Pick an account for margin');
     expect(buildBasketRequest(args([CE], { lotCheck: () => ({ ok: false }) })).reason).toBe('Lot size not resolved yet');
-    expect(buildBasketRequest(args([CE], { draft: true })).reason).toBe('Draft: no margin check');
+    expect(buildBasketRequest(args([CE], { draft: true })).reason).toBe('draft');
     expect(buildBasketRequest(args([]))).toBeNull();
   });
   it('classifies a close against the held position', () => {
@@ -140,5 +141,30 @@ describe('createPreviewRunner', () => {
 describe('order line', () => {
   it('never invents "1 lot" when lots are unset', () => {
     expect(formatSubmitSummary({ side: 'BUY', symbol: 'GOLDM26DECFUT', lots: 0, isFO: true })).toBe('BUY GOLDM26DECFUT');
+  });
+});
+
+describe('draft figures (no broker call)', () => {
+  it('shows price x quantity for premium orders and says so for margin orders', () => {
+    const buy = marginView({ draft: true, cashFlowKind: 'cash_cost', draftAmount: 7500 });
+    expect(buy.state).toBe('value');
+    expect(buy.parts).toEqual([{ key: 'Est. cost', val: '7,500' }]);
+    expect(marginView({ draft: true, cashFlowKind: 'margin_required', draftAmount: 7500 }).parts).toEqual([{ text: 'Draft: no margin check' }]);
+    expect(marginView({ draft: true, cashFlowKind: 'cash_cost', draftAmount: 0 }).state).toBe('idle');
+  });
+});
+
+describe('unknown lot size', () => {
+  it('counts no contracts for an F&O leg and keeps equity in shares', () => {
+    const fo = legFacts({ sym: 'NIFTY25DECFUT', side: 'BUY', lots: 2, lotSize: 0 }, 'ZG0790', []);
+    expect(fo.contracts).toBe(0);
+    expect(legFacts({ sym: 'RELIANCE', side: 'BUY', lots: 5, lotSize: 0 }, 'ZG0790', []).contracts).toBe(5);
+  });
+});
+
+describe('cash figure', () => {
+  it('follows the NavStrip rule: live cash unless it is 0', () => {
+    expect(resolveCashAvailable({ cash: 100000, liveCash: 2000, fundsAccount: 'ZG0790' })).toBe(2000);
+    expect(resolveCashAvailable({ cash: 100000, liveCash: 0, fundsAccount: 'ZG0790' })).toBe(100000);
   });
 });

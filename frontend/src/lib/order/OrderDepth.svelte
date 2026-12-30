@@ -19,6 +19,7 @@
   /** @type {{
    *   symbol: string,
    *   exchange?: string,
+   *   closeLtp?: number|null,
    *   onQuote?: (q: any, polledSymbol?: string, polledExchange?: string) => void,
    *   refreshKey?: number,
    *   paused?: boolean,
@@ -27,7 +28,7 @@
   // `marketClosed` (issue #24): the host says this contract's exchange is closed.
   // Polling continues (the quote still feeds the ticket's price + submit gating)
   // but no bid/ask ladder is drawn - a closed book is stale; only the last LTP.
-  let { symbol, exchange = 'NFO', onQuote = null, refreshKey = 0, paused = false, marketClosed = false } = $props();
+  let { symbol, exchange = 'NFO', onQuote = null, refreshKey = 0, paused = false, marketClosed = false, closeLtp = null } = $props();
 
   /** @type {{ ltp: number, bid: number|null, ask: number|null, depth_buy: any[], depth_sell: any[], depth_total_buy?: number|null, depth_total_sell?: number|null, oi?: number|null, volume?: number|null, ohlc?: { close?: number } | null } | null} */
   let q = $state(null);
@@ -244,7 +245,7 @@
     <div class="ot-depth-closed" data-testid="depth-closed"
          title="Market closed - no live depth. The last traded price is used.">
       <span class="ot-depth-closed-lbl">Market closed · last LTP</span>
-      <span class="ot-depth-closed-val">{q && q.ltp > 0 ? priceFmt(q.ltp) : '—'}</span>
+      <span class="ot-depth-closed-val">{Number(closeLtp ?? q?.ltp) > 0 ? priceFmt(Number(closeLtp ?? q?.ltp)) : '—'}</span>
     </div>
   {:else}
   <div class="ot-depth-grid" data-colw="order.depth">

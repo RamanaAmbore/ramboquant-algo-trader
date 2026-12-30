@@ -45,7 +45,8 @@
   import TicketSymbolBlock from './TicketSymbolBlock.svelte';
   import TicketUnderlyingSpot from './TicketUnderlyingSpot.svelte';
   import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
-  import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder } from '$lib/api';
+  import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder, batchQuote } from '$lib/api';
+  import { fetchClosePrice } from '$lib/data/closePrice.js';
   import {
     buildModifyPayload,
     buildOnSubmitPayload,
@@ -58,7 +59,7 @@
   } from './orderTicketSubmit.js';
   import { createLatestGuard } from './latestGuard.js';
   import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
-  import { resolveRequestQty, isFoInstrument, lotsFromContracts } from './lotQty.js';
+  import { resolveRequestQty, isFoInstrument, lotsFromContracts, LOT_UNRESOLVED_MSG } from './lotQty.js';
   import { fundsStore, getFundsTotalRow } from '$lib/data/marketDataStores.svelte.js';
   import { crossAccountFunds } from '$lib/data/fundsAggregate.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -1379,6 +1380,7 @@
     // stale" by design for its own caller) AND not stale. Otherwise
     // `_lastQuote.ltp` (this ticket's own poll) is the fallback.
     const storeLtp = untrack(() => {
+      if (_closeLtp !== null) return _closeLtp;
       const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
       const snap = sym ? liveSnap(sym) : null;
       return (snap?.ltp && snap.ltp_ts > 0 && !isTimestampStale(snap.ltp_ts, Date.now())) ? snap.ltp : null;
@@ -1406,6 +1408,7 @@
       ask: q.ask ?? null,
       ltp: q.ltp ?? null,
     } : null;
+    if (_closeLtp !== null) _lastQuote = { bid: null, ask: null, ltp: _closeLtp };
     _autoFillFromQuote();
   }
   // Re-fill when the operator flips BUY ⇄ SELL or changes order
@@ -1601,6 +1604,24 @@
   function _recomputeMktOpen() {
     _isOpen = _mktOpenForExchange(_resolveMktExchange());
   }
+  // Exchange closed: the stored close snapshot prices the LTP, limit and draft.
+  let _snapClose = $state(/** @type {{key: string, ltp: number}|null} */ (null));
+  const _snapKey = $derived(`${_effExchange}:${String(_resolvedSymbol || symbol || '').toUpperCase()}`);
+  const _closeLtp = $derived(!_isOpen && _snapClose?.key === _snapKey ? _snapClose.ltp : null);
+  $effect(() => {
+    const key = _snapKey;
+    const exch = _effExchange;
+    const sym = String(_resolvedSymbol || symbol || '');
+    if (_isOpen || action === 'modify' || !exch || !sym) return;
+    let live = true;
+    untrack(() => fetchClosePrice(exch, sym, batchQuote)).then((ltp) => {
+      if (!live || ltp === null) return;
+      _snapClose = { key, ltp };
+      _lastQuote = { bid: null, ask: null, ltp };
+      _autoFillFromQuote();
+    });
+    return () => { live = false; };
+  });
   $effect(() => {
     // Re-evaluate whenever the depth quote fires (onDepthQuote bumps
     // _lastQuote) or on a fresh render. This alone doesn't catch a
@@ -2041,7 +2062,7 @@
       exchange:   _effExchange,
       account:    _account,
       lots:       Math.max(1, Number(_lots) || 1),
-      lotSize:    Number(_lotSize) || 1,
+      lotSize:    Number(_lotSize) || (isEquity ? 1 : 0),
       product:    _product,
       limit:      showLimit ? Number(_roundToTick(_price)) || 0 : 0,
       chaseAgg:   showLimit && _chase ? _chaseAgg : 'low',
@@ -2295,6 +2316,9 @@
       side: _side,
       // Why no preview can be shown yet (the bar never leaves the slot blank).
       blockedReason: _marginBlockedReason,
+      // Draft: price x quantity for the cost estimate (no broker call).
+      draft: draftMode || _mode === 'draft',
+      draftAmount: (Number(_price) || Number(_lastQuote?.ltp) || 0) * (Number(_qty) || 0),
       // Surfacing _type lets the shell hide chase pills for MARKET
       // and SL-M (operator: "chase needs to be active for limit or
       // stop limit. stop limit market does not need chase").
@@ -2304,7 +2328,6 @@
   // One plain sentence for "no figure can be computed yet", or ''.
   const _marginBlockedReason = $derived.by(() => {
     if (_isDemo) return 'Sign in to see margin';
-    if (draftMode || _mode === 'draft') return 'Draft: no margin check';
     if (!_side) return 'Pick BUY or SELL';
     if (!(_resolvedSymbol || symbol)) return 'Pick a symbol';
     if (!_account) return 'Pick an account for margin';
@@ -2500,16 +2523,17 @@
       const sym = String(_resolvedSymbol || symbol || '').toUpperCase();
       if (!sym) { submitErr = 'Symbol required'; return; }
       if (!_effExchange) { submitErr = 'Exchange not resolved'; return; }
-      const signedQty = _side === 'BUY'
-        ? Math.abs(_qty || _lots * Math.max(_lotSize, 1))
-        : -Math.abs(_qty || _lots * Math.max(_lotSize, 1));
+      if (!(_rowLotSize >= 1) && !(_lotSize > 1)) { submitErr = LOT_UNRESOLVED_MSG; return; }
+      const size = Math.abs(_qty || _lots * _lotSize);
+      if (!(size > 0)) { submitErr = LOT_UNRESOLVED_MSG; return; }
+      const signedQty = _side === 'BUY' ? size : -size;
       submitting = true; submitErr = ''; submitErrFull = '';
       try {
         // #24: live LTP open / last LTP closed (data/draftPricing.js); `_price`
         // (routinely '' for a draft) is the last resort; unresolved stays null.
         const _dp = resolveDraftPrice({
-          snap:      liveSnap(sym),
-          quoteLtp:  _lastQuote?.ltp ?? null,
+          snap:      _closeLtp !== null ? null : liveSnap(sym),
+          quoteLtp:  _closeLtp ?? _lastQuote?.ltp ?? null,
           limit:     _price,
           marketOpen: _isOpen,
         });
@@ -3237,6 +3261,7 @@
       refreshKey={refreshKey + _internalRefreshKey}
       paused={suspended || !_effExchange}
       marketClosed={!!_effExchange && !_isOpen}
+      closeLtp={_closeLtp}
       onQuote={onDepthQuote} />
 
     <!-- Chase row — only relevant when *placing* a new order.

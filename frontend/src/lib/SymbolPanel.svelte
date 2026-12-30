@@ -31,7 +31,8 @@
   import { ORDER_TABS } from '$lib/order/tabs.js';
   import { formatSubmitLabel, resolveChipCashFlowKind } from '$lib/order/orderTicketSubmit.js';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
-  import { placeBasket, fetchBasketMargin, previewOrderMargin, fetchLiveStatus } from '$lib/api';
+  import { placeBasket, fetchBasketMargin, previewOrderMargin, fetchLiveStatus, batchQuote } from '$lib/api';
+  import { fetchClosePrice } from '$lib/data/closePrice.js';
   import { marginView, buildBasketRequest, basketView, createPreviewRunner } from '$lib/order/orderMargin.js';
   import { formatSymbol } from '$lib/data/decomposeSymbol.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
@@ -1150,6 +1151,8 @@
       cashFlowKind,
       compact: _compact,
       reason: _chipMeta?.blockedReason,
+      draft: _chipMeta?.draft,
+      draftAmount: _chipMeta?.draftAmount,
       computing: _modalMarginLoading || !_modalMargin,
       error: _modalMargin?.error || (d.margin_check_inconclusive ? 'margin check unavailable' : null),
       required: d.basket_margin_used,
@@ -1194,9 +1197,9 @@
   const _orderLine = $derived.by(() => {
     if (basketLegs.length === 1) {
       const l = basketLegs[0];
-      const ls = Number(l.lotSize) || 1;
+      const ls = Number(l.lotSize) || 0;
       const lots = Number(l.lots) || 1;
-      const size = ls > 1 ? `${lots} lot${lots === 1 ? '' : 's'}` : String(lots);
+      const size = ls !== 1 ? `${lots} lot${lots === 1 ? '' : 's'}` : String(lots);
       const price = Number(l.limit) > 0 ? ` @ ${Number(l.limit)}` : '';
       return `${l.side} ${size} ${_shortSym(String(l.sym || '').toUpperCase())}${price}`;
     }
@@ -1450,12 +1453,17 @@
       for (const leg of draftLegs) {
         try {
           // #24: live LTP open / last LTP closed; `leg.limit` is the last resort.
-          const dp = resolveDraftPrice({
+          const marketOpen = segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase());
+          let dp = resolveDraftPrice({
             snap:       liveSnap(String(leg.sym || '').toUpperCase()),
             quoteLtp:   leg.ltp ?? null,
             limit:      leg.limit,
-            marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
+            marketOpen,
           });
+          // A leg with no price of its own (futures) takes the close snapshot.
+          if (dp.price == null && !marketOpen) {
+            dp = resolveDraftPrice({ marketOpen, quoteLtp: await fetchClosePrice(leg.exchange || 'NFO', leg.sym, batchQuote) });
+          }
           draftNotes.push(dp.source);
           const px = dp.price;
           const signedQty = ((Number(leg.lots) || 1) * (Number(leg.lotSize) || 1))
@@ -2681,6 +2689,7 @@
              when routed through onSubmitBasket. -->
         <OptionChainTab
           bind:this={_chainTabRef}
+          headerSpot={_chainChip.ltp}
           symbol={_localSymbol}
           account={_sharedAccount || account}
           onAccountChange={_onAccountChange}
