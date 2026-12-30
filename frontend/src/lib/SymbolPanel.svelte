@@ -1202,7 +1202,9 @@
   });
 
   // The one order line: side, lots, symbol and price of what Submit will send.
-  const _shortSym = (/** @type {string} */ sym) => (_compact ? formatSymbol(sym) : sym);
+  // A working order being modified keeps its exact tradingsymbol on phones too:
+  // the header picker truncates it, so this line is where the contract is read.
+  const _shortSym = (/** @type {string} */ sym) => (_compact && !_isModifyTicket ? formatSymbol(sym) : sym);
   const _orderLine = $derived.by(() => {
     if (basketLegs.length === 1) {
       const l = basketLegs[0];
