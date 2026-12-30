@@ -349,9 +349,8 @@
     return unsub;
   });
 
-  // bookChanged subscription — reload immediately on order fill instead
-  // of waiting up to 5s for the next book-poller tick. mirrors the
-  // pattern used in derivatives/+page.svelte and PerformancePage.svelte.
+  // bookChanged subscription — reload on order fill, not on the next poll tick
+  // (same pattern as derivatives/+page.svelte and PerformancePage.svelte).
   let _bookChangedSnap = $state(0);
   const _unsubBookChanged = bookChanged.subscribe(v => { _bookChangedSnap = v; });
   onDestroy(() => { _unsubBookChanged(); });
@@ -360,8 +359,7 @@
     if (_bookChangedSnap <= 0) return;
     untrack(() => {
       _dataChangedTick++; // immediate visual flash on fill
-      dropBookReuse();
-      _load();
+      dropBookReuse(); _load();
     });
   });
 
