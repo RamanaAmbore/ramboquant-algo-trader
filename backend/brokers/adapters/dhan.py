@@ -65,7 +65,6 @@ from backend.brokers.adapters.dhan_symbols import (  # noqa: F401
     _DHAN_OPT_RE_NDAY,
     _DHAN_FUT_RE,
     _DHAN_FUT_RE_NDAY,
-    _MCX_ROOT_RE,
     _mcx_root_symbol,
     _dhan_format_strike,
     _dhan_to_kite_symbol,

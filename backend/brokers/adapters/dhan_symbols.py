@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import re as _re
 
+from backend.api.algo.derivatives_symbols import symbol_root
 from backend.brokers.errors import BrokerInputError
 from backend.shared.exchanges import CURRENCY_HOURS_EXCHANGES
 
@@ -54,30 +55,25 @@ _DHAN_SEGMENT_TO_EXCHANGE: dict[str, str] = {
 #   _DHAN_OPT_RE_NDAY — "ROOT-MonYYYY-STRIKE-CE|PE"   (new equity options)
 #   _DHAN_FUT_RE      — "ROOT-DDMonYYYY-FUT"           (both old and new)
 _DHAN_OPT_RE = _re.compile(
-    r"^([A-Z]+)-(\d{1,2})([A-Z]{3})(\d{4})-(\d+(?:\.\d+)?)-(CE|PE)$"
+    r"^([A-Z&]+)-(\d{1,2})([A-Z]{3})(\d{4})-(\d+(?:\.\d+)?)-(CE|PE)$"
 )
 _DHAN_OPT_RE_NDAY = _re.compile(
-    r"^([A-Z]+)-([A-Z]{3})(\d{4})-(\d+(?:\.\d+)?)-(CE|PE)$"
+    r"^([A-Z&]+)-([A-Z]{3})(\d{4})-(\d+(?:\.\d+)?)-(CE|PE)$"
 )
-_DHAN_FUT_RE = _re.compile(r"^([A-Z]+)-(\d{1,2})([A-Z]{3})(\d{4})-FUT$")
+_DHAN_FUT_RE = _re.compile(r"^([A-Z&]+)-(\d{1,2})([A-Z]{3})(\d{4})-FUT$")
 # Futures without day prefix (defensive; not observed but safe to handle)
-_DHAN_FUT_RE_NDAY = _re.compile(r"^([A-Z]+)-([A-Z]{3})(\d{4})-FUT$")
-
-# Matches the ROOT prefix of an already-Kite-form F&O symbol
-# ("CRUDEOIL26DECFUT", "GOLDM26DEC72000CE") — everything before the
-# 2-digit year. Used only for `_DHAN_LOT_BY_MCX_ROOT` resolution; see
-# that dict's own comment for why this is the root-fallback key, not
-# `_MCX_LOT_OVERRIDES`.
-_MCX_ROOT_RE = _re.compile(r"^([A-Z]+)\d")
-
+_DHAN_FUT_RE_NDAY = _re.compile(r"^([A-Z&]+)-([A-Z]{3})(\d{4})-FUT$")
 
 def _mcx_root_symbol(kite_tradingsymbol: str) -> str:
     """Extract the MCX commodity root from an already-Kite-form F&O
-    tradingsymbol. Returns "" when the string doesn't match the
-    expected ROOT+digit shape (e.g. empty, or a non-F&O symbol) —
-    callers must treat an empty root as unresolved, never a wildcard."""
-    m = _MCX_ROOT_RE.match((kite_tradingsymbol or "").upper())
-    return m.group(1) if m else ""
+    tradingsymbol ("CRUDEOIL26DECFUT" -> "CRUDEOIL"), using the shared
+    root grammar. Used only for `_DHAN_LOT_BY_MCX_ROOT` resolution. Returns
+    "" when the root is not followed by a digit (e.g. empty, or a non-F&O
+    symbol); callers must treat an empty root as unresolved, never a
+    wildcard."""
+    sym = (kite_tradingsymbol or "").upper()
+    root = symbol_root(sym)
+    return root if root and sym[len(root):][:1].isdigit() else ""
 
 
 def _dhan_format_strike(strike: str) -> str:
