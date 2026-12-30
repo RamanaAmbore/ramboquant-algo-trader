@@ -8,7 +8,9 @@ also clears rows stranded by a restart. Nothing is sent to the broker. A
 released row is no longer HELD, so the cancel cannot touch it, and a cancelled
 row cannot be released.
 
-A schedule that is not loaded is never a close; neither is a restart.
+A schedule that is not loaded is never a close (the sweep does nothing), neither
+is a restart, and on a weekday nothing between the session reset (08:00 IST) and
+the exchange's own close counts as closed, whatever a gate says.
 """
 
 from __future__ import annotations
@@ -55,12 +57,16 @@ def passed_close(row, now_utc: datetime, close_of=session_close_utc) -> "date | 
     return None
 
 
-async def closed_now(exchange: str, symbol: str) -> bool:
-    """The release gate's verdict, but only on a loaded schedule."""
+async def closed_now(exchange: str, symbol: str, now_utc: datetime,
+                     close_of=session_close_utc) -> bool:
+    """Outside the session hours of `exchange` AND the release gate says closed."""
     from backend.api.algo.order_release_gate import closed_exchange_reason
-    from backend.api.helpers import exchange_clock
-    await exchange_clock.refresh()
-    if not exchange_clock._CACHE:
+    from backend.shared.helpers import market_times as _mt
+    now = now_utc.astimezone(IST)
+    close = close_of(exchange, now.date())
+    if close is None:
+        return False      # an exchange with no known session is never "closed"
+    if now.weekday() < 5 and now.time() >= _mt.SESSION_RESET and now_utc < close:
         return False
     return await closed_exchange_reason(exchange, symbol) is not None
 
@@ -79,7 +85,7 @@ async def _reason(row, now_utc: datetime, close_of, closed) -> str | None:
     day = passed_close(row, now_utc, close_of)
     if day is not None:
         return f"{CLOSED_MARK} ({row.exchange} close of {day:%d %b} passed)"
-    if await closed(row.exchange, row.symbol):
+    if await closed(row.exchange, row.symbol, now_utc, close_of):
         return f"{CLOSED_MARK} ({row.exchange} is closed)"
     return None
 
@@ -88,8 +94,12 @@ async def sweep_held_rows(now_utc: datetime | None = None, *, fetch_rows=None, c
                           close_of=session_close_utc, closed=closed_now) -> list[int]:
     """One pass; returns the ids cancelled. One bad row never stops the rest."""
     from backend.api.algo.expiry_stale_hold import _cancel_and_note
+    from backend.api.helpers import exchange_clock
     now_utc = now_utc or datetime.now(timezone.utc)
+    await exchange_clock.refresh()
     done: list[int] = []
+    if not exchange_clock._CACHE:
+        return done
     for row in await (fetch_rows or _fetch_held_rows)():
         if row.status != "HELD" or row.broker_order_id:
             continue

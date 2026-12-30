@@ -41,7 +41,7 @@ async def _run(rows, book):
     async def _fetch(_now):
         return rows
 
-    async def _live():
+    async def _live(accounts=()):
         if isinstance(book, Exception):
             raise book
         return book

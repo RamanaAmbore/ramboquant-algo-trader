@@ -55,14 +55,24 @@ def _frames(held, failed=()):
     for acct, legs in held.items():
         df = pd.DataFrame([{"account": acct, "tradingsymbol": s, "quantity": q, "product": "NRML",
                             "exchange": "MCX"} for s, q in legs.items()])
-        df.attrs["account"] = acct
-        frames.append(df)
+        if legs:
+            df.attrs["account"] = acct
+        frames.append(df)      # a flat account: an empty frame with no mark at all
     for acct in failed:
         df = pd.DataFrame()
         df.attrs.update(account=acct, fetch_failed=True)
         frames.append(df)
     with patch.object(broker_apis, "backfill_market_data", lambda df: None):
         return broker_apis._apply_backfill_to_list(frames)
+
+
+def _own(account, held, failed):
+    """The single-account read: its own raw frame, marks on the frame."""
+    df = pd.DataFrame([{"account": account, "tradingsymbol": s, "quantity": q}
+                       for s, q in held.get(account, {}).items()])
+    if account in failed:
+        df.attrs["fetch_failed"] = True
+    return df
 
 
 async def _report(rows, held, failed=(), *, broken=False, scan=True):
@@ -72,9 +82,11 @@ async def _report(rows, held, failed=(), *, broken=False, scan=True):
     now = _ist(30, 0, 0)
     frames = _frames(held, failed)
 
-    def _fetch(*a, force_refresh=False, **k):
-        if broken and force_refresh:
+    def _fetch(*a, force_refresh=False, account=None, **k):
+        if broken and (force_refresh or account):
             raise RuntimeError("down")
+        if account:
+            return [_own(account, held, failed)]
         return frames
 
     async def _rows(_now):
@@ -128,11 +140,53 @@ async def test_a_failed_book_read_claims_nothing_open():
     assert LEG not in text and "left open" not in text
 
 
-def test_an_account_holding_nothing_counts_as_read():
-    with patch.object(broker_apis, "fetch_positions",
-                      lambda **k: _frames({A1: {LEG: 2}, A2: {}}, failed=["DH0003"])):
-        qty, fresh = tl._read_book()
-    assert qty == {(A1, LEG): 2} and fresh == {A1, A2}
+@pytest.mark.parametrize("flags,read", [({}, True), ({"interval_skipped": True}, False),
+                                        ({"fetch_failed": True}, False)])
+def test_a_flat_account_is_read_on_its_own(flags, read):
+    def _fetch(*a, account=None, **k):
+        if not account:
+            return _frames({A1: {LEG: 2}, A2: {}})
+        df = pd.DataFrame()
+        df.attrs.update(flags)
+        return [df]
+    with patch.object(broker_apis, "fetch_positions", _fetch):
+        qty, fresh = tl._read_book({A1, A2})
+    assert qty == {(A1, LEG): 2} and fresh == ({A1, A2} if read else {A1})
+
+
+OTM = "GOLD26DEC135000CE"
+
+
+@pytest.mark.asyncio
+async def test_an_out_of_the_money_leg_is_not_reported_after_the_close():
+    from backend.tests.test_expiry_terminal_close_day_157 import _opt
+    with patch.dict(INSTRUMENTS, {"MCX": INSTRUMENTS["MCX"] + [_opt(OTM, "GOLD", 135000, 29)]}):
+        assert await _report([_row(sym=OTM)], {A1: {OTM: 2}}) == ([], "")
+
+
+def test_before_the_close_an_out_of_the_money_leg_stays_listed():
+    legs = tl.ScanLegs()
+    key = (A1, OTM, "SELL")
+    legs.needs, legs.unneeded = {key: 0}, frozenset([key])
+    assert tl.report_needs(legs, "urgent") == {} and tl.report_needs(legs, "post") == {key: 0}
+
+
+def test_a_stale_scan_frame_never_caps_a_leg_to_zero():
+    stale = pd.DataFrame()
+    stale.attrs.update(account=A1, stale=True)
+    leg = SimpleNamespace(account=A1, tradingsymbol=LEG, moneyness="ITM", needs_close=False,
+                          residual_qty=0, quantity=2)
+    engine = SimpleNamespace(_position_frames=[stale], state=SimpleNamespace(positions=[leg]))
+    assert tl._leg_needs(engine) == ({}, frozenset())
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scan_says_netting_was_not_applied():
+    async def _boom(exchange, day):
+        raise RuntimeError("down")
+    with patch.object(tl, "prod_scan", _boom):
+        _, text = await _report([_row()], {A1: {LEG: 2}})
+    assert "netting could not be applied" in text and f"SELL 2 of 2 {LEG}" in text
 
 
 # -- no HELD order once the market is closed -----------------------------------
@@ -142,9 +196,12 @@ def _close_of(exchange, day):
                             tzinfo=IST).astimezone(timezone.utc)
 
 
-async def _sweep(rows, now, *, is_closed=False, wins=True):
+async def _sweep(rows, now, *, is_closed=False, wins=True, schedule=True):
+    from backend.api.helpers import exchange_clock
     cancel = AsyncMock(return_value=wins)
-    with patch("backend.api.algo.order_events.write_event", AsyncMock()) as ev:
+    with patch("backend.api.algo.order_events.write_event", AsyncMock()) as ev, \
+            patch.object(exchange_clock, "refresh", AsyncMock()), \
+            patch.object(exchange_clock, "_CACHE", [object()] if schedule else []):
         done = await sweep.sweep_held_rows(
             now, fetch_rows=AsyncMock(return_value=rows), cancel=cancel, close_of=_close_of,
             closed=AsyncMock(return_value=is_closed))
@@ -192,16 +249,23 @@ async def test_a_release_that_wins_the_race_keeps_its_row():
 
 
 @pytest.mark.asyncio
-async def test_a_data_gap_or_restart_is_not_a_close(monkeypatch):
-    from backend.api.helpers import exchange_clock
-    monkeypatch.setattr(exchange_clock, "refresh", AsyncMock())
-    monkeypatch.setattr(exchange_clock, "_CACHE", [])
+async def test_without_a_loaded_schedule_nothing_is_cleared():
+    done, cancel, _ = await _sweep([_row(created=_ist(24, 22))], _ist(29, 10), is_closed=True,
+                                   schedule=False)
+    assert done == [] and not cancel.await_count
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("exchange,now,closed", [
+    ("MCX", _ist(29, 8, 30), False), ("MCX", _ist(29, 23, 40), False),
+    ("NFO", _ist(29, 15, 40), False), ("MCX", _ist(29, 7, 0), True),
+    ("NFO", _ist(29, 16, 0), True), ("MCX", _ist(27, 12, 0), True),
+])
+async def test_a_gate_saying_closed_counts_only_outside_the_session(exchange, now, closed):
     gate = AsyncMock(return_value="closed")
     with patch("backend.api.algo.order_release_gate.closed_exchange_reason", gate):
-        assert await sweep.closed_now("MCX", LEG) is False
-        monkeypatch.setattr(exchange_clock, "_CACHE", [object()])
-        assert await sweep.closed_now("MCX", LEG) is True
-    assert (await _sweep([_row()], _ist(29, 22, 50)))[0] == []
+        assert await sweep.closed_now(exchange, LEG, now.astimezone(timezone.utc),
+                                      close_of=_close_of) is closed
 
 
 def test_a_special_session_close_wins(monkeypatch):
@@ -288,3 +352,20 @@ async def test_the_trigger_clears_cycle_1_even_with_nothing_left_to_stage(mins, 
         supersede.assert_awaited_once_with(agent, "MCX", 2, CLOSE)
     else:
         assert not supersede.await_count
+
+
+@pytest.mark.asyncio
+async def test_a_failed_scan_keeps_the_cycle_1_holds():
+    from backend.api.algo import expiry_cycle_trigger as trig
+    trig.reset_trigger()
+    supersede = AsyncMock()
+    agent = SimpleNamespace(id=7, slug="x", status="active", trade_mode="live")
+    state = SimpleNamespace(agents={"MCX": agent, "NFO": None}, halt=False, sim_active=False)
+    with patch.object(sh, "reconcile_held_closes", AsyncMock()):
+        await trig.expiry_cycle_trigger_once(
+            CLOSE - timedelta(minutes=25), is_prod=lambda: True,
+            close_resolver=lambda e, d: CLOSE, load_state=AsyncMock(return_value=state),
+            make_engine=lambda a: None, scan=AsyncMock(return_value=(None, True)),
+            alert=AsyncMock(), supersede=supersede)
+    trig.reset_trigger()
+    assert not supersede.await_count

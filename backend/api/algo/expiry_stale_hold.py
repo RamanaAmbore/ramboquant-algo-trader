@@ -178,14 +178,14 @@ async def supersede_earlier_cycle_holds(agent, exchange: str, cycle: int, close_
     return done
 
 
-def _held_needs(engine, *, strict: bool = True) -> "dict[tuple, int] | None":
+def _held_needs(engine) -> "dict[tuple, int] | None":
     """(account, symbol, side) -> quantity still to close; 0 for a flat symbol.
     None when nothing may be withdrawn: a position frame is not a fresh broker
-    read (`strict=False`, the report: the caller drops those accounts itself). An account with a leg of unknown moneyness, and a symbol the scan did
+    read. An account with a leg of unknown moneyness, and a symbol the scan did
     not classify, are absent (unknown is never "not needed")."""
     from backend.api.algo.expiry_frame_flags import degraded_frames
     frames = getattr(engine, "_position_frames", None) or []
-    if not frames or (strict and degraded_frames(frames)):
+    if not frames or degraded_frames(frames):
         return None
     legs = list(engine.state.positions or [])
     unknown = {p.account for p in legs if p.moneyness == "UNKNOWN"}

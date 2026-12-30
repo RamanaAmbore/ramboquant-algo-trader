@@ -149,12 +149,15 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
             rows = await fetch_rows(now_utc)
         legs = open_legs(rows, exchange)
         from backend.api.algo.expiry_terminal_legs import (
-            live_or_note, scan_or_note, unstaged_scan_legs)
+            live_or_note, report_needs, scan_or_note, unstaged_scan_legs)
         scanned, note = await scan_or_note(scan, exchange, day)  # D4 union; #157: the close's day
         legs = legs + unstaged_scan_legs(scanned, legs)
         # #157/#181: the book and its netting decide, not the order rows
         legs, live_note = await live_or_note(
-            live, legs, needs=getattr(scanned, "needs", None), drop_unread=phase == "post")
+            live, legs, needs=report_needs(scanned, phase), drop_unread=phase == "post")
+        if note and live is not None and phase == "post":
+            note = ("Position scan failed: netting could not be applied, legs are order rows "
+                    "capped to the book. Check the book.")
         if not legs and not (live_note and phase == "post"):
             continue
         title, body = render_legs(legs, phase, exchange, close_utc)

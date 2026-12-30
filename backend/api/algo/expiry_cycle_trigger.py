@@ -134,13 +134,14 @@ async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=
             _LAST_RUN[exchange] = now_utc
             continue
         agent = state.agents[exchange]
-        if current_cycle(mins) == 2:      # also when nothing is left to stage
-            await _clear_cycle1(agent, exchange, close_utc, supersede)
         shim = SimpleNamespace(now=ist_now, segment_flags={}, position_rows=[])
         engine = make_engine(agent)
         legs, expiring = await scan(engine, agent, shim, exchange)
         _LAST_RUN[exchange] = now_utc
         out[exchange] = None
+        # after a good scan only (a failed one keeps the holds), also with nothing left
+        if legs is not None and current_cycle(mins) == 2:
+            await _clear_cycle1(agent, exchange, close_utc, supersede)
         from backend.api.algo.expiry_stale_hold import reconcile_held_closes
         await reconcile_held_closes(agent, engine, [exchange])  # also when nothing is left
         if not expiring:

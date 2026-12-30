@@ -72,9 +72,32 @@ _ROW_FIELDS = ("id", "account", "symbol", "exchange", "transaction_type", "quant
                "filled_quantity", "status", "detail", "broker_order_id", "created_at")
 
 
-def _read_book() -> tuple[dict, set]:
+def _confirm_account(account: str) -> "dict | None":
+    """{symbol: quantity} from the account's own uncached read, or None when it is
+    not a good one. The combined frame cannot vouch for an account holding nothing
+    (its empty frame carries no account mark)."""
+    from backend.api.algo.order_release import _positions_data_unreliable
+    from backend.brokers import broker_apis
+    try:
+        dfs = broker_apis.fetch_positions(account=account)
+    except Exception as e:
+        logger.warning(f"[EXPIRY-TERMINAL] positions of one account not read: {e}")
+        return None
+    if not dfs or _positions_data_unreliable(dfs):
+        return None
+    held: dict = {}
+    for df in dfs:
+        if df.empty:
+            continue
+        for symbol, quantity in zip(df["tradingsymbol"], df["quantity"]):
+            held[symbol] = held.get(symbol, 0) + int(quantity or 0)
+    return held
+
+
+def _read_book(accounts=()) -> tuple[dict, set]:
     """({(account, symbol): net quantity}, accounts whose positions were read fresh).
-    An account is fresh only when an unflagged frame naming it came back."""
+    An account is fresh when an unflagged mark names it, or (of `accounts`) when
+    its own read is good."""
     from backend.api.algo.expiry_frame_flags import account_states
     from backend.brokers import broker_apis
     qty: dict = {}
@@ -87,16 +110,22 @@ def _read_book() -> tuple[dict, set]:
         for account, symbol, quantity in zip(df["account"], df["tradingsymbol"], df["quantity"]):
             if account in fresh:
                 qty[(account, symbol)] = qty.get((account, symbol), 0) + int(quantity or 0)
+    for account in set(accounts) - fresh:
+        held = _confirm_account(account)
+        if held is None:
+            continue
+        fresh.add(account)
+        qty.update({(account, symbol): q for symbol, q in held.items()})
     return qty, fresh
 
 
-async def prod_live() -> "tuple[dict, set] | None":
+async def prod_live(accounts=()) -> "tuple[dict, set] | None":
     """The broker positions now. Prod only, like `prod_scan`."""
     from backend.shared.helpers.utils import is_prod_branch
     if not is_prod_branch():
         return None
     import asyncio
-    return await asyncio.to_thread(_read_book)
+    return await asyncio.to_thread(_read_book, accounts)
 
 
 def _still_open(row, qty: dict, needs: "dict | None"):
@@ -124,7 +153,7 @@ async def live_or_note(live, rows: list, *, needs: "dict | None" = None,
     if live is None or not rows:
         return rows, ""
     try:
-        book = await live()
+        book = await live({r.account for r in rows})
     except Exception as e:
         logger.error(f"[EXPIRY-TERMINAL] live positions unreadable: {e}")
         book = ({}, set())
@@ -145,9 +174,40 @@ async def live_or_note(live, rows: list, *, needs: "dict | None" = None,
 
 
 class ScanLegs(list):
-    """Legs to close, plus `needs`: (account, symbol, side) -> quantity left after
-    netting (the close plan's own netting)."""
+    """Legs to close, plus `needs`: (account, symbol, side) -> quantity the scan's
+    netting leaves to close, and `unneeded`: the keys that are 0 only because the
+    leg is out of the money (it can move back in before the close)."""
     needs: "dict | None" = None
+    unneeded: frozenset = frozenset()
+
+
+def _leg_needs(engine) -> tuple[dict, frozenset]:
+    """`needs` and `unneeded` of the legs the scan classified. A leg of unknown
+    moneyness, or of an account whose scan frame is not a fresh read, is absent:
+    only the book caps it."""
+    from backend.api.algo.expiry_frame_flags import degraded_frames
+    bad = {a for a, _ in degraded_frames(getattr(engine, "_position_frames", None))}
+    needs: dict = {}
+    otm: set = set()
+    for p in engine.state.positions or []:
+        if p.account in bad or p.moneyness == "UNKNOWN":
+            continue
+        residual = int(p.residual_qty) if p.needs_close else 0
+        for side, left in (("SELL", residual), ("BUY", -residual)):
+            key = (p.account, p.tradingsymbol, side)
+            needs[key] = needs.get(key, 0) + max(left, 0)
+        if not p.needs_close and p.moneyness in ("OTM", "ATM"):
+            otm.add((p.account, p.tradingsymbol, "SELL" if p.quantity > 0 else "BUY"))
+    return needs, frozenset(otm)
+
+
+def report_needs(scanned, phase: str) -> "dict | None":
+    """The netting caps of this phase. Before the close an out-of-the-money leg is
+    still listed."""
+    needs = getattr(scanned, "needs", None)
+    if needs is None or phase == "post":
+        return needs
+    return {k: v for k, v in needs.items() if k not in scanned.unneeded}
 
 
 async def prod_scan(exchange: str, expiry_day) -> list:
@@ -158,10 +218,9 @@ async def prod_scan(exchange: str, expiry_day) -> list:
         return []
     from backend.api.algo.expiry import ExpiryEngine
     from backend.api.algo.expiry_deadman import _scan_legs
-    from backend.api.algo.expiry_stale_hold import _held_needs
     engine = ExpiryEngine()
     legs = ScanLegs(await _scan_legs(exchange, expiry_day, engine=engine))
-    legs.needs = _held_needs(engine, strict=False)
+    legs.needs, legs.unneeded = _leg_needs(engine)
     return legs
 
 
