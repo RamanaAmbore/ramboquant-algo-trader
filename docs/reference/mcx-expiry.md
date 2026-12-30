@@ -398,7 +398,7 @@ close starts after midnight. `expiry_terminal_check_once` passes the close's `da
 
 - The "legs left open" report lists a leg only while the broker book holds it and the close-plan netting leaves it to close (quantity capped). Order rows only annotate it. After the close an account whose book was not read is named and none of its legs is listed; the T-10 urgent alert still lists its order rows.
 - Cycle 2 cancels every unsent cycle 1 HELD close of the exchange before staging, whether or not the leg is staged again (`supersede_earlier_cycle_holds`).
-- No HELD row without a broker order id survives its exchange's close (`expiry_held_sweep.py`, every watch pass): all hold categories, cancelled when a close has passed since staging, or outside session hours when the release gate says closed. Nothing is cleared while the schedule is not loaded. A row with a broker order id is never touched.
+- No HELD row survives its exchange's close (`expiry_held_sweep.py`, every watch pass): all hold categories, cancelled when a close has passed since staging, or outside session hours when the release gate says closed. Nothing is cleared while the schedule is not loaded. A row with a broker order id (rejection hold) is cleared, by the sweep and by cycle 2, only when the broker says that order is REJECTED, CANCELLED or EXPIRED; otherwise it is kept and listed in the post-close message.
 - Per-account read marks of `fetch_positions()` live in `attrs["_per_account_signal"]` of the one concatenated frame: read them through `expiry_frame_flags.account_states`.
 - Tests: `backend/tests/test_expiry_held_closed_market_181.py`.
 

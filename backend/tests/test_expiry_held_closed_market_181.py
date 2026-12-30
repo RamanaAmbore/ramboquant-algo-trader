@@ -196,7 +196,8 @@ def _close_of(exchange, day):
                             tzinfo=IST).astimezone(timezone.utc)
 
 
-async def _sweep(rows, now, *, is_closed=False, wins=True, schedule=True):
+async def _sweep(rows, now, *, is_closed=False, wins=True, schedule=True, state=""):
+    sweep._KEPT_AT.clear()
     from backend.api.helpers import exchange_clock
     cancel = AsyncMock(return_value=wins)
     with patch("backend.api.algo.order_events.write_event", AsyncMock()) as ev, \
@@ -204,7 +205,7 @@ async def _sweep(rows, now, *, is_closed=False, wins=True, schedule=True):
             patch.object(exchange_clock, "_CACHE", [object()] if schedule else []):
         done = await sweep.sweep_held_rows(
             now, fetch_rows=AsyncMock(return_value=rows), cancel=cancel, close_of=_close_of,
-            closed=AsyncMock(return_value=is_closed))
+            closed=AsyncMock(return_value=is_closed), state_of=AsyncMock(return_value=state))
     return done, cancel, ev
 
 
@@ -236,7 +237,7 @@ async def test_any_hold_staged_after_close_is_cleared_while_closed(detail):
 
 
 @pytest.mark.asyncio
-async def test_a_placed_or_released_row_is_never_touched():
+async def test_a_released_row_and_an_unconfirmed_broker_order_are_never_touched():
     rows = [_row(1, broker="B7"), _row(2, status="OPEN")]
     done, cancel, _ = await _sweep(rows, _ist(31, 10), is_closed=True)
     assert done == [] and not cancel.await_count
@@ -369,3 +370,68 @@ async def test_a_failed_scan_keeps_the_cycle_1_holds():
             alert=AsyncMock(), supersede=supersede)
     trig.reset_trigger()
     assert not supersede.await_count
+
+
+# -- rejection holds: cleared only when the broker order is dead ----------------
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,cleared", [
+    ("REJECTED", True), ("CANCELLED", True), ("EXPIRED", True),
+    ("OPEN", False), ("TRIGGER PENDING", False), ("COMPLETE", False), ("", False),
+])
+async def test_the_close_sweep_clears_a_rejection_hold_only_when_dead(state, cleared):
+    done, cancel, _ = await _sweep([_row(broker="B7")], _ist(30, 1), state=state)
+    assert done == ([1] if cleared else [])
+    if cleared:
+        assert cancel.await_args.args[3] == "B7"       # guarded on the verified order id
+    else:
+        assert not cancel.await_count
+
+
+@pytest.mark.asyncio
+async def test_an_unreadable_broker_status_is_not_a_dead_order():
+    with patch("backend.api.algo.chase._run", AsyncMock(side_effect=TimeoutError("slow"))):
+        state = await sh.broker_order_state(_row(broker="B7"))
+    assert state == "" and not sh.is_dead_order(state)
+    with patch("backend.api.algo.chase._run", AsyncMock(return_value={"status": "rejected"})):
+        assert await sh.broker_order_state(_row(broker="B7")) == "REJECTED"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("state,cleared", [("REJECTED", True), ("OPEN", False), ("", False)])
+async def test_cycle_2_clears_a_rejection_hold_only_when_dead(state, cleared):
+    cancel = AsyncMock(return_value=True)
+    with patch("backend.api.algo.order_events.write_event", AsyncMock()):
+        done = await sh.supersede_earlier_cycle_holds(
+            SimpleNamespace(id=7), "MCX", 2, CLOSE,
+            fetch_rows=AsyncMock(return_value=[_row(1, broker="B7")]), cancel=cancel,
+            state_of=AsyncMock(return_value=state))
+    assert done == ([1] if cleared else [])
+    assert cancel.await_count == int(cleared)
+
+
+async def _kept(rows, state):
+    return await sweep.kept_note("MCX", fetch_rows=AsyncMock(return_value=rows),
+                                 state_of=AsyncMock(return_value=state))
+
+
+@pytest.mark.asyncio
+async def test_kept_note_names_only_orders_that_may_be_live():
+    rows = [_row(1, broker="B7"), _row(2), _row(3, broker="B8", exchange="NFO")]
+    note = await _kept(rows, "OPEN")
+    assert "order #1: broker order OPEN" in note and "#2" not in note and "#3" not in note
+    assert "ZG0001" not in note
+    assert await _kept(rows, "REJECTED") == ""
+
+
+@pytest.mark.asyncio
+async def test_the_post_close_message_reports_a_kept_hold_even_with_no_open_leg():
+    async def _none(_now):
+        return []
+    with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as lg:
+        sent = await tc.expiry_terminal_check_once(
+            CLOSE + timedelta(minutes=6), fetch_rows=_none, close_resolver=_resolver((23, 55)),
+            held_note=lambda exchange: _kept([_row(9, broker="B7")], ""))
+        await morning()
+    text = "\n".join(str(c.args[0]) for c in lg.critical.call_args_list)
+    assert sent == ["terminal:post:MCX"]
+    assert "held order(s) not cleared" in text and "order #9: broker order state not readable" in text

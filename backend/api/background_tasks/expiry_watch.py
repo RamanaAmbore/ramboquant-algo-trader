@@ -27,7 +27,8 @@ async def expiry_watch_once() -> None:
     try:
         from backend.api.algo.expiry_terminal_legs import prod_live, prod_scan
         # D4: rows unioned with a fresh scan; #157: rows checked against the live book
-        await expiry_terminal_check_once(scan=prod_scan, live=prod_live)
+        from backend.api.algo.expiry_held_sweep import kept_note
+        await expiry_terminal_check_once(scan=prod_scan, live=prod_live, held_note=kept_note)
     except Exception as exc:
         logger.error(f"[EXPIRY-WATCH] terminal check failed: {exc}")
     try:  # no order stays HELD once its market has closed (also clears stranded rows)

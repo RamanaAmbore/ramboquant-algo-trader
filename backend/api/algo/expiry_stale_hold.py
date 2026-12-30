@@ -26,6 +26,7 @@ from __future__ import annotations
 from datetime import datetime
 
 from backend.api.algo.expiry_close_resume import is_expiry_close_row
+from backend.shared.order_limits import BROKER_TERMINAL_STATUSES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -109,9 +110,9 @@ def stale_rows(rows, legs, cycle: int, close_utc: datetime) -> list:
     return out
 
 
-async def _system_cancel(row_id: int, status: str, note: str) -> bool:
-    """Guarded: only a row still in `status` (and never placed) is cancelled,
-    so a release that won the race keeps its row."""
+async def _system_cancel(row_id: int, status: str, note: str, broker_id: str = "") -> bool:
+    """Guarded: only a row still in `status` with this broker order id (empty:
+    never placed) is cancelled, so a release that won the race keeps its row."""
     from sqlalchemy import func, update
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
@@ -119,7 +120,7 @@ async def _system_cancel(row_id: int, status: str, note: str) -> bool:
         res = await s.execute(
             update(AlgoOrder)
             .where(AlgoOrder.id == row_id, AlgoOrder.status == status,
-                   func.coalesce(AlgoOrder.broker_order_id, "") == "")
+                   func.coalesce(AlgoOrder.broker_order_id, "") == broker_id)
             .values(status="CANCELLED", hold_json=None,
                     detail=func.concat(func.coalesce(AlgoOrder.detail, ""), f" · {note}")))
         await s.commit()
@@ -143,9 +144,27 @@ async def supersede_stale_rows(rows, legs, cycle: int, close_utc: datetime, *,
     return done
 
 
-async def _cancel_and_note(row_id: int, note: str, cancel=None) -> bool:
+async def broker_order_state(row) -> str:
+    """Broker status of the row's recorded order (read only); "" when not readable."""
+    try:
+        from backend.api.algo.chase import _order_status, _run
+        st = await _run(_order_status, row.account, str(row.broker_order_id)) or {}
+        return str(st.get("status") or "").upper()
+    except Exception as e:
+        logger.warning(f"[EXPIRY-HOLD] order {row.id}: broker order status not read: {e}")
+        return ""
+
+
+def is_dead_order(state: str) -> bool:
+    """The broker order ended without filling: it can never trade again. An
+    unreadable, working or completed order is not dead."""
+    return state in BROKER_TERMINAL_STATUSES - {"COMPLETE"}
+
+
+async def _cancel_and_note(row_id: int, note: str, cancel=None, broker_id: str = "") -> bool:
     """`_system_cancel` of a HELD row plus its order event."""
-    if not await (cancel or _system_cancel)(row_id, "HELD", note):
+    extra = (broker_id,) if broker_id else ()
+    if not await (cancel or _system_cancel)(row_id, "HELD", note, *extra):
         return False
     try:
         from backend.api.algo.order_events import write_event
@@ -156,20 +175,28 @@ async def _cancel_and_note(row_id: int, note: str, cancel=None) -> bool:
 
 
 async def supersede_earlier_cycle_holds(agent, exchange: str, cycle: int, close_utc: datetime, *,
-                                        fetch_rows=None, cancel=None) -> list[int]:
-    """When `cycle` runs, every unsent HELD close of `exchange` staged before
-    it is cancelled, whether or not the leg is staged again. Never raises."""
+                                        fetch_rows=None, cancel=None,
+                                        state_of=None) -> list[int]:
+    """When `cycle` runs, every HELD close of `exchange` staged before it is
+    cancelled, whether or not the leg is staged again; one whose broker order may
+    still be live is kept. `rows` are the close agents' own. Never raises."""
     from backend.api.algo.expiry_cycles import _fetch_agent_rows, cycle_of_instant
     from backend.shared.helpers.session_anchor import session_anchor
     done: list[int] = []
     try:
         rows = await (fetch_rows or _fetch_agent_rows)(
             getattr(agent, "id", None), session_anchor(close_utc))
-        for r in _unsent_close_holds(rows, {exchange}):
-            if (cycle_of_instant(r.created_at, close_utc) or 0) >= cycle:
+        for r in rows:
+            if (r.status or "").upper() != "HELD" or (r.exchange or "").upper() != exchange \
+                    or (cycle_of_instant(r.created_at, close_utc) or 0) >= cycle:
+                continue
+            broker_id = r.broker_order_id or ""
+            if broker_id and not is_dead_order(await (state_of or broker_order_state)(r)):
+                logger.warning(f"[EXPIRY-CYCLE] order {r.id} {r.symbol}: held close kept, "
+                               f"its broker order may still be live")
                 continue
             note = f"{SUPERSEDED_MARK} {cycle} (was HELD)"
-            if await _cancel_and_note(r.id, note, cancel):
+            if await _cancel_and_note(r.id, note, cancel, broker_id):
                 done.append(r.id)
                 r.status = "CANCELLED"   # the caller's rows follow the DB
                 logger.warning(f"[EXPIRY-CYCLE] order {r.id} {r.symbol}: {note}")

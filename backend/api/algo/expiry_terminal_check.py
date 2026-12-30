@@ -119,12 +119,13 @@ async def _fetch_session_rows(now_utc: datetime) -> list:
 async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
                                      fetch_rows=_fetch_session_rows,
                                      close_resolver=None, scan=None,
-                                     live=None) -> list[str]:
+                                     live=None, held_note=None) -> list[str]:
     """One pass. Returns the episode keys alerted this pass. No DB read
     and no scan outside a phase window, so it is cheap on the 30 s loop.
     `scan(exchange, day)` gives the legs expiring on the close's `day` that still
     need closing (None = rows only). `live()` gives the broker positions now: a row
-    whose position is closed or reversed is not reported (None = rows as they are)."""
+    whose position is closed or reversed is not reported (None = rows as they are).
+    `held_note(exchange)` adds, after the close, the HELD rows that could not be cleared."""
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
@@ -158,13 +159,26 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         if note and live is not None and phase == "post":
             note = ("Position scan failed: netting could not be applied, legs are order rows "
                     "capped to the book. Check the book.")
-        if not legs and not (live_note and phase == "post"):
+        held = await _held_lines(held_note, exchange) if phase == "post" else ""
+        if not legs and not (held or (live_note and phase == "post")):
             continue
         title, body = render_legs(legs, phase, exchange, close_utc)
-        body = "\n".join(part for part in (body, note, live_note) if part)
+        if not legs and not live_note:
+            title = f"{exchange} expiry: held order(s) not cleared after the close"
+        body = "\n".join(part for part in (body, note, live_note, held) if part)
         if await _announce(exchange, phase, title, body, close_ist, now_utc):
             sent.append(episode)
     return sent
+
+
+async def _held_lines(held_note, exchange: str) -> str:
+    if held_note is None:
+        return ""
+    try:
+        return await held_note(exchange)
+    except Exception as e:
+        logger.error(f"[EXPIRY-TERMINAL] {exchange}: held orders not read: {e}")
+        return "Held orders could not be read. Check the order book."
 
 
 async def _announce(exchange: str, phase: str, title: str, body: str,
