@@ -52,7 +52,9 @@ test.describe('MarketPulse — promote-to-real carries the draft\'s own quantity
   test('_openTicketFromDraftRow qty is derived from the draft\'s signed qty, not a bare lot default', () => {
     const src = readFileSync(MARKET_PULSE_PATH, 'utf8');
     const fn = src.match(/async function _openTicketFromDraftRow\([\s\S]*?\n  \}\n/)?.[0] ?? '';
-    expect(fn).toMatch(/qty:\s*Math\.abs\(Number\(r\.qty_pos\) \|\| 0\) \|\| lot \|\| 1,/);
+    // An unknown lot size stays 0 (never 1): the ticket blocks until resolved.
+    expect(fn).toMatch(/qty:\s*Math\.abs\(Number\(r\.qty_pos\) \|\| 0\) \|\| lot,/);
+    expect(fn).not.toMatch(/lot \|\| 1/);
     // The old unconditional "qty: lot || 1" (ignoring the draft's own
     // size entirely) must be gone.
     expect(fn).not.toMatch(/qty:\s*lot \|\| 1,/);

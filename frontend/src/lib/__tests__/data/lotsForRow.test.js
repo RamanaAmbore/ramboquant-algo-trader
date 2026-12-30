@@ -119,12 +119,21 @@ describe('lotsForRow — derivative row, `lots` absent (fallback: quantity / lot
     expect(lotsForRow(row)).toBe(1);
   });
 
-  it('returns 0 when instruments cache is completely cold (no inst) and lots absent', () => {
+  it('a cold cache F&O row with no lots and no lot_size is unknown (null), never 0', () => {
     _getInstrument.mockReturnValue(null);
-    const row = { tradingsymbol: 'CRUDEOIL25AUGFUT', quantity: 100 };
-    // itype=undefined → isDerivative=false → equity path → getOptionUnderlyingLot
+    expect(lotsForRow({ tradingsymbol: 'CRUDEOIL25AUGFUT', quantity: 100 })).toBeNull();
+    expect(lotsForRow({ tradingsymbol: 'CRUDEOIL25AUGFUT', qty_pos: -100, qty_hold: 0 })).toBeNull();
+  });
+
+  it('a cold cache F&O row uses the row lot_size', () => {
+    _getInstrument.mockReturnValue(null);
+    expect(lotsForRow({ tradingsymbol: 'CRUDEOIL25AUGFUT', quantity: -200, lot_size: 100 })).toBe(-2);
+  });
+
+  it('a cold cache cash symbol still reads 0', () => {
+    _getInstrument.mockReturnValue(null);
     _getOptionUnderlyingLot.mockReturnValue(0);
-    expect(lotsForRow(row)).toBe(0);
+    expect(lotsForRow({ tradingsymbol: 'PRINCEPIPE', quantity: 100 })).toBe(0);
   });
 
   it('uses qty_pos when present (MarketPulse unified row shape)', () => {

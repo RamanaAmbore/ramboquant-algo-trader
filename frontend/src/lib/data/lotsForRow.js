@@ -19,7 +19,7 @@
 // instantly.
 
 import { getInstrument, getOptionUnderlyingLot } from '$lib/data/instruments';
-import { legDisplayQty, legIsClosed } from '$lib/data/derivativesMath.js';
+import { legDisplayQty, legIsClosed, isFOSymbol } from '$lib/data/derivativesMath.js';
 import { lotSizeFrom } from '$lib/data/lotSize.js';
 import { closedContractsFor, closedLotsFor, closedDisplayContracts, closedEntryAvg } from '$lib/data/closedQty.js';
 
@@ -184,8 +184,11 @@ export function lotsForRow(row) {
   if (!sym) return 0;
   const inst  = getInstrument(sym);
   const itype = inst?.t;
-  const { qPos, qHold } = _normalizeQtys(row, itype);
-  const total = _computeLots(sym, itype, qPos, qHold, inst, row);
+  // Cold instruments cache: a dated F&O symbol is still a derivative, never a
+  // cash holding (which read as a false 0 lots).
+  const kind = !itype && isFOSymbol(sym) ? 'FUT' : itype;
+  const { qPos, qHold } = _normalizeQtys(row, kind);
+  const total = _computeLots(sym, kind, qPos, qHold, inst, row);
   return total == null ? null : Math.round(total * 10) / 10;
 }
 
