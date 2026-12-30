@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import Switch from '$lib/Switch.svelte';
   import { goto } from '$app/navigation';
   import { authStore } from '$lib/stores';
@@ -243,10 +244,7 @@
   <div class="algo-card mb-3" data-status="inactive">
     <div class="p-2 rounded bg-purple-500/10 border border-purple-500/30 text-[0.65rem] text-purple-200">
       <strong class="text-purple-100">Read-only in demo.</strong>
-      Browse every condition / notify / action token the engine supports.
-      The catalog drives every alerting + automation rule — see
-      <a href="/showcase" class="underline hover:text-purple-50">the tour</a>
-      for context.
+      <InfoHint popup>Browse every condition / notify / action token the engine supports. The catalog drives every alerting + automation rule — see <a href="/showcase" class="underline">the tour</a> for context.</InfoHint>
     </div>
   </div>
 {/if}
@@ -465,7 +463,7 @@
                     {#if isDemo}
                       <span class="text-[var(--c-muted)] text-[0.55rem] italic">Read-only in demo.</span>
                     {:else if t.is_system}
-                      <span class="text-[var(--c-muted)] text-[0.55rem] italic">System tokens edit only via the toggle above.</span>
+                      <span class="text-[var(--c-muted)] text-[0.55rem] italic">System token <InfoHint popup text="System tokens edit only via the toggle above." /></span>
                     {:else}
                       <button onclick={() => openEdit(t)}
                         class="text-[0.6rem] px-2 py-0.5 rounded border border-[var(--algo-amber-border)] text-[var(--c-action)] hover:bg-[var(--c-action-14)]">Edit</button>

@@ -6,6 +6,7 @@
   // zero JS bytes beyond what's already on the page.
 
   import { onDestroy, onMount, untrack } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { fetchChartPriceHistory } from '$lib/api';
   import { priceFmt } from '$lib/format';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -440,14 +441,13 @@
           {underlying}
         </span>
       {/if}
+      {#if !loading && !error}<span class="chart-status"><InfoHint popup text={`${ticks.length} ticks · ${events.length} events`} /></span>{/if}
     {/snippet}
     {#snippet right()}
       {#if loading}
         <span class="chart-status">loading…</span>
       {:else if error}
         <span class="chart-status chart-error" title={error}>error</span>
-      {:else}
-        <span class="chart-status">{ticks.length} ticks · {events.length} events</span>
       {/if}
       {#if isZoomed}
         <button type="button" class="chart-reset"

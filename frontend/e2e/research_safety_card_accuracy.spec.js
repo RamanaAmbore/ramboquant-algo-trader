@@ -66,7 +66,7 @@ test.describe('Lab Safety card — accuracy fix (static source)', () => {
 
   test('the mint-token mechanism description (card 0) and the Safety card (card 4) agree on single-use + 60s + parameter-bound', () => {
     const src = fs.readFileSync(path.join(process.cwd(), PAGE_PATH), 'utf-8');
-    const mintCardMatch = src.match(/<h2>0\. Mint a confirm token[^<]*<\/h2>([\s\S]*?)<\/p>/);
+    const mintCardMatch = src.match(/<h2>0\. Mint a confirm token[^<]*<InfoHint popup>([\s\S]*?)<\/InfoHint>/);
     expect(mintCardMatch, 'Mint-token card intro paragraph not found').not.toBeNull();
     const mintCard = mintCardMatch[1];
 

@@ -809,8 +809,7 @@
     {@const shorts = positions.filter((p) => (Number(p.quantity) || 0) < 0)}
     <div class="sim-payoff-card">
       <div class="sim-payoff-header">
-        <span class="sim-payoff-name">{underlying}</span>
-        <span class="sim-payoff-meta">{positions.length} leg{positions.length === 1 ? '' : 's'}</span>
+        <span class="sim-payoff-name" title={`${positions.length} leg${positions.length === 1 ? '' : 's'}`}>{underlying}</span>
         {#if _scrubMode && _scrubbedLtps[underlying] != null}
           {@const _scrubSpot = _scrubbedLtps[underlying]}
           <span class="sim-payoff-spot" title="Historical spot at scrubbed timestamp">
@@ -1169,7 +1168,6 @@
     {#if status.run_active}
       <span class="sim-collapsible-running">RUNNING</span>
     {/if}
-    <span class="sim-collapsible-hint">{_iterCardOpen ? 'click to hide' : 'click for multi-iteration sweep'}</span>
   </summary>
   <div class="iter-header">
     <InfoHint popup panel title="Iteration mode" text="Runs N iterations sequentially, round-robining through the picked regimes. Each iteration writes a SimIteration row that you can replay later with the same seed. Defaults pre-filled from /admin/settings." />
@@ -1479,7 +1477,6 @@
       Custom positions
       {#if customRows.length}<span class="opacity-60 font-normal ml-1">({customRows.length})</span>{/if}
     </h3>
-    <span class="sim-collapsible-hint">{_customPosOpen ? 'click to hide' : 'click to layer synthetic positions on top of the seeded book'}</span>
   </summary>
   <div class="custom-pos-header">
     <button type="button" class="sim-btn sim-btn-order"
@@ -1928,7 +1925,6 @@
     letter-spacing: 0.05em;
     font-size: var(--fs-lg);
   }
-  .sim-payoff-meta { color: var(--algo-muted); }
   .sim-payoff-spot {
     color: var(--algo-amber-text);
     font-variant-numeric: tabular-nums;

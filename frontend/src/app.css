@@ -3589,12 +3589,6 @@
   color: #fbbf24;
   border-color: rgba(251, 191, 36, 0.5);
 }
-.act-events-hint {
-  font-size: 0.56rem;
-  color: rgba(180, 200, 230, 0.65);
-  font-family: ui-monospace, monospace;
-  letter-spacing: 0.02em;
-}
 
 /* ── Canonical .algo-card — compact, padded card ─────────────────────────── */
 /* Tighter sibling of .algo-status-card. Flat — no left-edge accent. Operator

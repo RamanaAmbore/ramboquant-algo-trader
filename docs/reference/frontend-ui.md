@@ -2,6 +2,15 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+## Hard rules
+
+**No static help or count text in the UI (operator, standing)** — Explanations, how-to sentences, formula footnotes, chart captions and row/order counts ("N bars", "showing N of M", "N saved") never take a line or footer of their own.
+- Put the text behind the shared `InfoHint` (`popup`; the default mode expands inline) on the card title, column header or count badge. In a `CardHeader` it goes in the `left` snippet. A `title` attribute alone is only for desktop-only extras, since touch cannot reach it. Delete text that carries no information.
+- A bare number badge may stay; its words go in the hint. A truncated list marks the badge (`300+`) and says what is missing in the hint.
+- Never hide: errors, warnings, safety notices (market closed, stale data, mode, HALT, missing data), validation, one-time-secret notes, empty states, live values.
+- Above `--z-tooltip` (the shortcut cheat-sheet) use inline mode.
+- Guard: `lib/__tests__/noStaticHelpText.test.js` and `e2e/no_static_help.spec.js`.
+
 **Column widths are user-adjustable on every grid** — A new grid needs a stable `data-colw="<id>"` on its container. Code: `lib/data/columnWidths.js` (store, ag-Grid) and `lib/actions/resizableColumns.js` (tables, CSS grids; applied once on `<body>` by the root layout).
 - ag-Grid: pass the grid to `syncGridRowHeightVar(el, grid)` or call `attachColumnWidths(grid, el)`.
 - `<table>`: the attribute is enough (first thead row is the header).

@@ -305,8 +305,6 @@
       <span class="expiry-band-count">{bandCount}</span>
     </span>
     {#if c._band === 'close'}<span class="expiry-band-hint">action required before expiry</span>
-    {:else if c._band === 'netted'}<span class="expiry-band-hint">broker nets at settlement — no action needed</span>
-    {:else if c._band === 'otm'}<span class="expiry-band-hint">no close needed — monitor only</span>
     {/if}
   </div>
 {/if}

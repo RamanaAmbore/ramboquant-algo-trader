@@ -213,8 +213,10 @@ test('Day P&L value is clickable and opens a breakdown popup whose total matches
   // The popup's own TOTAL equals the card's already-displayed figure —
   // the exact invariant buildBreakdownRows() guarantees by construction.
   expect(panelText).toContain(expectedStr);
-  // Formula caption is present.
-  expect(panelText.toLowerCase()).toContain('day p&l');
+  // Formula footnote sits behind the header InfoHint.
+  await expect(panel.locator('.ncb-caption')).toHaveCount(0);
+  await panel.locator('.card-header .info-btn').click();
+  await expect(page.locator('.info-popout')).toContainText(/day p&l/i);
 });
 
 test('Realized value opens a breakdown popup whose total matches the card figure, built from net_account_totals', async ({ page }) => {

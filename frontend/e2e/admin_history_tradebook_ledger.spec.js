@@ -218,6 +218,7 @@ test.describe('/admin/history — Tradebook & Ledger tabs', () => {
 
     expect(mocks.getLastLedgerUrl()).toContain('segment=derivatives');
     // A segment-narrowed ledger shows the running-balance caveat note.
+    await page.locator('.hist-ledger-note .info-btn').click();
     await expect(page.getByText('Net Balance is an account-wide running total')).toBeVisible();
   });
 

@@ -1,8 +1,9 @@
 /**
  * order_book_feed_cap.spec.js (#56)
  *
- * The orders page asks for 300 algo orders (not 100) and says "Showing the last
- * 300 algo orders" when the feed comes back full. Opens /orders with mocked APIs.
+ * The orders page asks for 300 algo orders (not 100). A full feed marks the count
+ * badge with "+" and its InfoHint says "Showing the last 300 algo orders".
+ * Opens /orders with mocked APIs.
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
@@ -36,10 +37,13 @@ test('a full algo feed shows the "last 300" note and requests n=300', async ({ p
   await loginAsAdmin(page);
   await mock(page, 300, seen);
   await page.goto('/orders');
-  const note = page.locator('[data-testid="order-book-notice"] [data-kind="feed-cap"]');
-  await expect(note).toContainText('last 300 algo orders');
+  const badge = page.locator('.ob-count');
+  await expect(badge).toHaveText(/\+$/);
+  await expect(page.getByText(/Showing the last/)).toHaveCount(0);
+  await page.locator('.ob-root .card-header .info-btn').first().click();
+  await expect(page.locator('.info-popout')).toContainText('last 300 algo orders');
   expect(seen.some((u) => u.includes('n=300'))).toBe(true);
-  const box = await note.boundingBox();
+  const box = await badge.boundingBox();
   expect(box.x + box.width).toBeLessThanOrEqual((page.viewportSize()?.width ?? 0) + 1);
 });
 
@@ -48,5 +52,7 @@ test('a short algo feed shows no cap note', async ({ page }) => {
   await mock(page, 5, []);
   await page.goto('/orders');
   await expect(page.locator('.ob-root')).toBeVisible();
-  await expect(page.locator('[data-kind="feed-cap"]')).toHaveCount(0);
+  await expect(page.locator('.ob-count')).toHaveText('5');
+  await page.locator('.ob-root .card-header .info-btn').first().click();
+  await expect(page.locator('.info-popout')).not.toContainText('Showing the last');
 });

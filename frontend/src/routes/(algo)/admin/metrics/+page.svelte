@@ -308,8 +308,7 @@
           {/if}
         </svg>
         <div class="metrics-tile-meta">
-          <span>{pts.length} pts</span>
-          <span class="metrics-tile-range">
+          <span class="metrics-tile-range" title={`${pts.length} pts`}>
             {#if drawn.yMin !== undefined && drawn.yMax !== undefined && drawn.yMin !== drawn.yMax}
               {fmtNum(drawn.yMin)} → {fmtNum(drawn.yMax)}
             {/if}

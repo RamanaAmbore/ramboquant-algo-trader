@@ -18,6 +18,7 @@
    */
   import { onDestroy } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { mkBaseGridOpts, syncGridRowHeightVar, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   import { brokerHealthStore, openActivityModal, refreshBrokerHealth } from '$lib/stores';
   ModuleRegistry.registerModules([AllCommunityModule]);
@@ -347,6 +348,7 @@
   <div class="bh-overlay" role="presentation"></div>
   <div class="bh-modal algo-modal" role="dialog" aria-label="Broker auth health">
     <CardHeader modal title="Broker Auth Health">
+      {#snippet left()}<InfoHint popup text="Polls every 30 s · Auth state from broker API calls" />{/snippet}
       {#snippet right()}
         <button class="bh-close" onclick={() => open = false} aria-label="Close">×</button>
       {/snippet}
@@ -361,22 +363,22 @@
            broken connection. -->
       <div class="bh-idle-banner">
         <span class="bh-idle-banner-label">Ticker idle — market closed</span>
-        <span class="bh-idle-banner-reason">{_tickerIdleReason || 'market calendar confirms closed today'}. Accounts below read IDLE (not green/amber) — expected, not a failure.</span>
+        <span class="bh-idle-banner-reason">{_tickerIdleReason || 'market calendar confirms closed today'}</span>
+        <InfoHint popup align="right" text="Accounts below read IDLE (not green/amber) — expected, not a failure." />
       </div>
     {/if}
     <div class="bh-modal-body">
       <div bind:this={_gridEl} data-colw="broker-health" class="ag-theme-quartz ag-theme-algo bh-ag-grid"></div>
     </div>
+    {#if _pollStale}
     <div class="bh-modal-footer">
-      <span class="bh-footer-note">Polls every 30 s · Auth state from broker API calls</span>
-      {#if _pollStale}
         <!-- F10 (2026-11-20 incident) — the poll itself failed; the rows
              above are the last-good payload, not confirmed current. Small,
              non-blocking footer note only — no modal/toast, per house
              convention for this kind of status text. -->
         <span class="bh-footer-stale">⚠ health data stale since {_fmtIso(_pollStaleSince)}</span>
-      {/if}
     </div>
+    {/if}
   </div>
 {/if}
 
@@ -591,12 +593,6 @@
     display: flex;
     flex-direction: column;
     gap: 0.15rem;
-  }
-  .bh-footer-note {
-    /* Was #475569 (WCAG 1.89:1 — fails). --text-lo passes. */
-    font-size: var(--fs-xs);
-    color: var(--text-lo);
-    font-family: var(--font-numeric);
   }
   /* F10 (2026-11-20 incident) — small, non-blocking note when the store's
      own poll is failing (see `_pollStale`/`_pollStaleSince` above); amber

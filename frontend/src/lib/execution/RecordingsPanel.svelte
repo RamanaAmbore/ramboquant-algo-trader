@@ -148,7 +148,7 @@
 <section class="rec-card">
   <CardHeader title="Recordings" showControls={false} detectOverflow={false}>
     {#snippet left()}
-      <span class="rec-count">{recordings.length} saved</span>
+      <span class="rec-count" title={`${recordings.length} saved`}>{recordings.length}</span>
     {/snippet}
     {#snippet right()}
       <button type="button" class="rec-refresh" onclick={_refresh}

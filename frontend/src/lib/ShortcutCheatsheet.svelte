@@ -9,6 +9,7 @@
   operator scans by intent (navigation / actions).
 -->
 <script>
+  import InfoHint from '$lib/InfoHint.svelte';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
 
   /** @type {{ open: boolean, onClose: () => void }} */
@@ -72,6 +73,8 @@
        aria-labelledby="sc-title">
     <div class="sc-header">
       <h2 id="sc-title" class="sc-title">Keyboard shortcuts</h2>
+      <!-- inline (not popup): the popup tier sits below the cheatsheet's z-index -->
+      <InfoHint text="Letters are case-insensitive. Shortcuts pause while typing in a field — Esc defocuses. Grid shortcuts activate when a grid cell has focus." />
       <button type="button" class="sc-close"
               aria-label="Close cheat-sheet"
               onclick={onClose}>×</button>
@@ -104,10 +107,6 @@
           </div>
         {/each}
       </section>
-    </div>
-    <div class="sc-foot">
-      Letters are case-insensitive. Shortcuts pause while typing in a
-      field — Esc defocuses. Grid shortcuts activate when a grid cell has focus.
     </div>
   </div>
 {/if}
@@ -222,14 +221,6 @@
   }
   .sc-lbl { color: var(--algo-slate); }
 
-  .sc-foot {
-    padding: 0.4rem 0.7rem;
-    border-top: 1px solid var(--sep-color);
-    font-size: var(--fs-xs);
-    color: var(--algo-muted);
-    font-style: italic;
-    line-height: 1.45;
-  }
 
   @keyframes sc-fade {
     from { opacity: 0; }

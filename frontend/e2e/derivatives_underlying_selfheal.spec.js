@@ -252,7 +252,7 @@ test.describe('UX hint existence in markup', () => {
     );
     // The hint div and its condition.
     expect(src).toContain('class="opt-und-hint"');
-    expect(src).toContain('No F&O positions — showing popular.');
+    expect(src).toContain('<InfoHint popup text="No F&O positions — showing popular." />');
     // CSS for the hint exists.
     expect(src).toContain('.opt-und-hint {');
   });

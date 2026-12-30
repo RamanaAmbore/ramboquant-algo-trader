@@ -90,7 +90,8 @@ test('/strategies/[id] — Risk-adjusted metrics and P&L curve titles render thr
   await page.goto(`/strategies/${id}`, { waitUntil: 'domcontentloaded' });
   const m = page.locator('.strat-detail-metrics .card-header');
   await expect(m.locator('.ch-title')).toHaveText('Risk-adjusted metrics');
-  await expect(m.locator('.strat-metrics-meta')).toContainText('30 daily deltas');
+  await m.locator('.strat-metrics-meta .info-btn').click();
+  await expect(page.locator('.info-popout')).toContainText('30 daily deltas');
   await expect(page.locator('.strat-detail-snapshot .card-header .ch-title')).toHaveText('P&L curve');
   await expect(page.locator('.strat-detail-metrics .ch-sep, .strat-detail-snapshot .ch-sep')).toHaveCount(0);
   await expect(page.locator('.strat-detail-metrics h2.section-heading, .strat-detail-snapshot h2.section-heading')).toHaveCount(0);

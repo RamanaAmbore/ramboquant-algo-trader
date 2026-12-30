@@ -5878,9 +5878,7 @@
         placeholder={'Pick underlying…'} />
     </div>
     {#if _positionsLoaded && !underlyingChoicesFromBook.length && !holdings.length}
-      <div class="opt-und-hint">
-        No F&O positions — showing popular.
-      </div>
+      <div class="opt-und-hint"><InfoHint popup text="No F&O positions — showing popular." /></div>
     {/if}
   </div>
   <div class="opt-field">
@@ -5942,7 +5940,8 @@
          no button group (nothing to preserve beyond the text itself). -->
     <CardHeader title="Drafts" showControls={false} detectOverflow={false}>
       {#snippet left()}
-        <span class="opt-section-meta">({drafts.length}) — hypothetical positions; appear in Candidates when their symbol matches the underlying</span>
+        <span class="opt-section-meta">({drafts.length})</span>
+        <InfoHint popup text="Hypothetical positions; they appear in Candidates when their symbol matches the underlying." />
       {/snippet}
     </CardHeader>
     <div class="leg-grid" data-colw="derivatives.drafts">

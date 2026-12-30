@@ -329,7 +329,8 @@ test.describe('admin/settings — Global Switches panel (live browser)', () => {
     const row = page.locator('.settings-row', { has: page.getByText('paper_trading_mode', { exact: true }) });
     await row.waitFor({ state: 'visible', timeout: 15000 });
 
-    await expect(row.getByText('Dev-only — prod uses the HALT toggle in the navbar instead.')).toBeVisible();
+    await row.locator('.info-btn').first().click();
+    await expect(page.locator('.info-popout')).toContainText('Dev-only — prod uses the HALT toggle in the navbar instead.');
     const flipBtn = row.getByRole('button', { name: /Flip to/ });
     await expect(flipBtn).toBeDisabled();
 
