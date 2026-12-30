@@ -158,6 +158,15 @@ const SHEETS = [
   { id: 'order-ticket', setup: (p) => shell(p), key: 't', card: '.canonical-modal-panel', parts: '.oes-body, .oes-bottom-panel' },
 ];
 
+/** The order form keeps its height: the book below takes only the surplus. */
+async function ticketFormShown(panel) {
+  await expect(panel.getByRole('button', { name: 'BUY', exact: true })).toBeInViewport();
+  const [shown, needed] = await panel.locator('.oes-ticket-body').evaluate((el) => [
+    el.parentElement.clientHeight, el.scrollHeight]);
+  const tall = panel.page().viewportSize().width > 600;
+  expect(shown, 'order form height').toBeGreaterThanOrEqual(tall ? needed - 2 : 200);
+}
+
 /** Full screen card opened from inside a sheet. */
 async function ticketSheet(page) {
   await shell(page);
@@ -249,8 +258,9 @@ function emptyBand(card) {
   });
 }
 
-/** Largest band allowed: card padding, a chip row gap, a control margin. */
-const BAND_MAX = 32;
+/** Largest band allowed: card padding, a chip row gap, a control margin (the
+ * ticket has 33px from its last depth row to the footer text: padding only). */
+const BAND_MAX = 36;
 const assertNoBand = (band, label) => expect(band.px,
   `${label}: empty band between ${band.after} and ${band.before}`).toBeLessThanOrEqual(BAND_MAX);
 
@@ -329,6 +339,7 @@ test.describe('full screen fills the space @desktop-only', () => {
         if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/${surface.id}-${w}.png` });
         assertFills(m, surface.id);
         assertNoBand(band, surface.id);
+        if (surface.id === 'order-ticket') await ticketFormShown(card);
       });
     }
   }
@@ -404,6 +415,7 @@ test.describe('full screen with little or no content @desktop-only', () => {
         assertFills(await measure(card, '.bucket-grid'), `${g.id} with no rows`);
         await box.fill(one);
         await page.keyboard.press('Tab');
+        await page.waitForTimeout(500);
         await card.getByRole('button', { name: /^Restore .* to default size$/ }).click();
         await expect(card).not.toHaveClass(/fs-card-on/);
         await expect.poll(() => rowHeight(card), { message: 'row height restored' }).toBe(base);
@@ -449,6 +461,7 @@ test.describe('full screen with little or no content @desktop-only', () => {
         await page.waitForTimeout(800);
         await noBand(panel, `ticket-${name}`, w, h);
       }
+      await ticketFormShown(panel);
     });
 
     for (const tab of ['sim', 'replay']) {

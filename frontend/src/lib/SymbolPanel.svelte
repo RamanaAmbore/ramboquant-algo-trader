@@ -3850,8 +3850,12 @@
   }
   /* Full sheet, Ticket tab: the form is as tall as it needs and the order
      book below takes the rest, so no empty band sits under the ticket. */
-  .fs-sheet .oes-body-fit:has(~ .oes-bottom-panel) { flex: 0 1 auto; }
+  .fs-sheet .oes-body-fit:has(~ .oes-bottom-panel) { flex: 0 1 auto; --chain-depth-h: auto; }
+  /* Its ticket body must report its content height, not a zero basis. */
+  .fs-sheet .oes-body-fit:has(~ .oes-bottom-panel) > .oes-ticket-body { flex: 0 0 auto; }
   .fs-sheet .oes-body-fit ~ .oes-bottom-panel { flex: 1 1 13rem; }
+  /* The book here is small: its list has no floor, so the last order is reachable. */
+  .fs-sheet .oes-bottom-panel { --fs-fill-min: 0px; }
   /* Bottom body fills the bottom-panel's fixed slot; LogPanel inside
      manages its own internal scroll for the active tab. */
   .oes-bottom-body {

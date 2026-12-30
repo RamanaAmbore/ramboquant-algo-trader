@@ -820,6 +820,7 @@
      its full, untruncated label; the row itself scrolls on narrow
      viewports instead of the page. */
   .ob-status-bar {
+    flex-shrink: 0; /* the list below shrinks, never the chips */
     display: flex;
     flex-wrap: nowrap;
     gap: 0.25rem;
