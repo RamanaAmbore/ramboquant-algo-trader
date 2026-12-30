@@ -131,3 +131,12 @@ export function resolveCloseSeed(a) {
   const sq = Number(a.signedQty) || 0;
   return { qty: Math.abs(sq), currentQty: sq, product: a.product ? String(a.product) : undefined, ambiguous: false };
 }
+
+/**
+ * True when a ticket's lots must be re-seeded from its contract quantity: the
+ * lot size moved off a placeholder (0 unknown, or a host's 1) to a resolved
+ * one, including a real lot of 1. Equity stays at 0 and is never re-seeded.
+ */
+export function shouldReseedLots(/** @type {number} */ prev, /** @type {number} */ next, /** @type {boolean} */ touched) {
+  return !touched && (prev === 0 || prev === 1) && next > 0 && next !== prev;
+}

@@ -217,7 +217,8 @@ export function fundsRowTotalMargin(f) {
 
 /**
  * @typedef {{cash: number, live_cash: number, avail_margin: number, used_margin: number,
- *            collateral: number, totalMargin: number, utilPct: number, account_stale: boolean}} FundsEntry
+ *            collateral: number, totalMargin: number, utilPct: number, account_stale: boolean,
+ *            avail_known?: boolean}} FundsEntry
  */
 
 /**
@@ -243,6 +244,8 @@ export function buildFunds(fundRows, backendTotal = null) {
     const e = {
       cash, live_cash: cash,
       avail_margin: Number(f?.avail_margin ?? 0),
+      // False when the broker sent no margin figure: the 0 above is not a reading.
+      avail_known:  f?.avail_margin != null,
       used_margin:  Number(f?.used_margin  ?? 0),
       collateral:   Number(f?.collateral   ?? 0),
       totalMargin:  fundsRowTotalMargin(f),

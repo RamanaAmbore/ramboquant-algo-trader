@@ -3,6 +3,8 @@
  * else 0 (unknown). Never 1.
  */
 // @ts-ignore
+import { shouldReseedLots } from '../../order/lotQty.js';
+// @ts-ignore
 import otSrc from '../../order/OrderTicket.svelte?raw';
 // @ts-ignore
 import spSrc from '../../SymbolPanel.svelte?raw';
@@ -76,5 +78,19 @@ describe('order-sizing sites read the one lot rule', () => {
   }
   it('a basket draft needs an F&O symbol with a known lot size; a real lot of 1 drafts', () => {
     expect(spSrc).toMatch(/_sharedDraftMode && Number\(leg\.lotSize\) > 0\s*&& \(isOptionSymbol/);
+  });
+});
+
+describe('late-resolving lot size re-seeds the ticket lots', () => {
+  it('a 5-contract close whose lot resolves to 1 closes 5, not 1', () => {
+    expect(shouldReseedLots(0, 1, false)).toBe(true);
+    expect(lotsFromContracts(5, 1)).toBe(5);
+  });
+  it('0 to 75 and 1 to 75 re-seed; equity, a settled lot and a touched stepper do not', () => {
+    expect(shouldReseedLots(0, 75, false)).toBe(true);
+    expect(shouldReseedLots(1, 75, false)).toBe(true);
+    expect(shouldReseedLots(0, 0, false)).toBe(false);
+    expect(shouldReseedLots(75, 75, false)).toBe(false);
+    expect(shouldReseedLots(0, 75, true)).toBe(false);
   });
 });

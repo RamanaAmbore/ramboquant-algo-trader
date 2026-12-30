@@ -1068,7 +1068,8 @@
   /** Spot for a root outside `_undQuotes` (a proxy-hedge target): the same
    *  `underlyingQuote` rule, then a row's own last price. */
   function _rootSpot(/** @type {string} */ root) {
-    const q = underlyingQuote(root, { rows: [...positions, ...holdings] });
+    const rows = [...positions, ...holdings];
+    const q = underlyingQuote(root, root === selectedUnderlying ? { rows, ..._selQuoteOpts } : { rows });
     if (q.ltp) return q.ltp;
     // Closed-hours tail: a position / holding row OF THAT CONTRACT (or the
     // equity root itself) still carries the last session's price.
@@ -1302,6 +1303,21 @@
    *  resolveUnderlying. Indices land on the spot tradingsymbol
    *  (NSE:NIFTY 50), MCX commodities land on the nearest future,
    *  everything else lands on NSE:<root>. */
+  /** The contract each Snapshot root and the selected underlying shows: reads no
+   *  price, so the tick handler and the quote keys can use it at tick rate. */
+  const _undContracts = $derived.by(() => {
+    void $instrumentsCacheVersion;
+    const d = { rows: [...positions, ...holdings], findNearestFuture, listFutures, getInst: getInstrument, decomposeSymbol };
+    const roots = _byUnderlyingTotals.map((g) => g.underlying);
+    if (selectedUnderlying) roots.push(selectedUnderlying);
+    const m = /** @type {Record<string, string|null>} */ ({});
+    for (const root of roots) {
+      m[root] = underlyingContract(root.toUpperCase(),
+        root === selectedUnderlying ? { expiryIso: _selExpiryIso, contract: _stratAnchorTs } : undefined, d);
+    }
+    return m;
+  });
+
   const _underlyingQuoteKeys = $derived.by(() => {
     void instrumentsReady; // re-derive after instruments load so findNearestFuture resolves MCX contracts
     void $instrumentsCacheVersion;
@@ -1323,9 +1339,7 @@
       if (held) anchors.push({ anchor: held, fallbackExchange: 'MCX' });
     }
     // The contract the selected root shows (it may not be held or front-month).
-    const chosen = selectedUnderlying ? underlyingContract(selectedUnderlying.toUpperCase(),
-      { expiryIso: _selExpiryIso, contract: _stratAnchorTs },
-      { rows: [...positions, ...holdings], findNearestFuture, listFutures, getInst: getInstrument, decomposeSymbol }) : null;
+    const chosen = _undContracts[selectedUnderlying];
     if (chosen && isFutureSymbol(chosen)) anchors.push({ anchor: chosen, fallbackExchange: 'MCX' });
     const out = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     return out;
@@ -2322,9 +2336,9 @@
           // Write through the shared store so NavStrip sees per-tick patches.
           if (und in _underlyingQuotes) patchUnderlyingSpot(und, _ltp);
         }
-        for (const [und, q] of Object.entries(_undQuotes)) {
-          const front = und === root && q.contract === resolveUnderlyingTradingsymbol(und, findNearestFuture);
-          if (q.contract === root || front) flash.update(`${und}:ltp`, _ltp);
+        for (const [und, contract] of Object.entries(_undContracts)) {
+          const front = und === root && contract === resolveUnderlyingTradingsymbol(und, findNearestFuture);
+          if (contract === root || front) flash.update(`${und}:ltp`, _ltp);
         }
       }
 

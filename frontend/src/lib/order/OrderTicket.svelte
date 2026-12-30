@@ -59,7 +59,7 @@
   } from './orderTicketSubmit.js';
   import { createLatestGuard } from './latestGuard.js';
   import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
-  import { resolveRequestQty, isFoInstrument, lotsFromContracts, LOT_UNRESOLVED_MSG } from './lotQty.js';
+  import { resolveRequestQty, isFoInstrument, lotsFromContracts, shouldReseedLots, LOT_UNRESOLVED_MSG } from './lotQty.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
   import { fundsFor } from '$lib/data/fundsAggregate.js';
   import { lotSizeFrom } from '$lib/data/lotSize.js';
@@ -829,7 +829,7 @@
   // When _lotSize transitions from a PLACEHOLDER (0, or the D2-era
   // bogus 1-fallback a caller uses when the instruments cache was
   // still cold — see MarketPulse.svelte / admin/derivatives +page.svelte)
-  // to a real resolved lot size (>1), recompute _lots from the caller's
+  // to a resolved lot size (a real lot of 1 included), recompute _lots from the caller's
   // original qty prop. Skipped once the operator has manually adjusted.
   //
   // Widened 2026-09 (D2 fix): the original condition only fired on an
@@ -848,8 +848,7 @@
   // svelte-ignore state_referenced_locally
   let _prevLotSize = $state.snapshot(_lotSize);
   $effect(() => {
-    const wasPlaceholder = _prevLotSize === 0 || _prevLotSize === 1;
-    if (wasPlaceholder && _lotSize > 1 && !_lotsTouched) {
+    if (shouldReseedLots(_prevLotSize, _lotSize, _lotsTouched)) {
       _lots = lotsFromContracts(Number(qty) || _lotSize, _lotSize);
     }
     _prevLotSize = _lotSize;

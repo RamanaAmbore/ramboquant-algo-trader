@@ -169,3 +169,14 @@ describe('cash figure', () => {
     expect(resolveCashAvailable({ cash: 100000, liveCash: 0, fundsAccount: 'ZG0790' })).toBe(100000);
   });
 });
+
+describe('a funds row with no margin figure', () => {
+  it('is unknown in the action bar, never a 0 that reads as short', () => {
+    const funds = buildFunds([{ account: 'A1', avail_margin: null, cash: 10 }]);
+    expect(funds?.byAccount.A1.avail_known).toBe(false);
+    const req = /** @type {any} */ ({ cls: { cashFlowKind: 'margin_required', estCredit: null, allClosing: false }, reason: '' });
+    const { view } = basketView(req, { phase: 'ready', data: { groups: [{ account: 'A1', required: 500 }] } }, funds);
+    expect(view?.state).toBe('value');
+    expect(view?.parts.some((p) => p.key === 'Short' || p.key === 'Avail')).toBe(false);
+  });
+});

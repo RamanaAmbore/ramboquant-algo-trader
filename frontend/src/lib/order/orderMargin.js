@@ -262,7 +262,7 @@ export function basketView(req, state, funds, compact = false) {
   const isCash = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
   const availableFor = (/** @type {string} */ account) => {
     const f = fundsFor(funds, account);
-    return !f ? null : isCash ? f.cash : num(f.avail_margin);
+    return !f ? null : isCash ? f.cash : f.avail_known ? num(f.avail_margin) : null;
   };
   const base = { cashFlowKind, estCredit, compact };
   if (req.reason === 'draft') return { view: marginView({ ...base, draft: true, draftAmount: req.draftAmount }), rows: [] };

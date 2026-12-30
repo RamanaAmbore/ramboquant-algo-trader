@@ -230,7 +230,7 @@ test.describe('OrderTicket underlying-anchor resolver (2026-12-14 store-derivati
     expect(body).not.toMatch(/\(snap\?\.ltp && !isTimestampStale\(snap\.ltp_ts, Date\.now\(\)\)\) \? snap\.ltp : null;/);
     // storeLtp must be checked BEFORE _lastQuote.ltp in the pick chain.
     const storeIdx = body.indexOf('storeLtp && storeLtp > 0');
-    const lastQuoteIdx = body.indexOf('_lastQuote.ltp && _lastQuote.ltp > 0');
+    const lastQuoteIdx = body.search(/_lastQuote\??\.ltp && _lastQuote\.ltp > 0/);
     expect(storeIdx).toBeGreaterThan(-1);
     expect(lastQuoteIdx).toBeGreaterThan(-1);
     expect(storeIdx).toBeLessThan(lastQuoteIdx);
