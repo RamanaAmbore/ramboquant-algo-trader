@@ -32,6 +32,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 from backend.api.routes.strategies_ltp import (
     _fetch_ltp_map_for_symbols, _strat_fill_from_broker, _strat_fill_from_ticker,
 )
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger(__name__)
 
@@ -356,13 +357,13 @@ async def _fetch_open_lots_by_strategy(
         sym = (lot_row.symbol or "").upper()
         open_lots_by_strategy[lot_row.strategy_id].append({
             "symbol":       sym,
-            "exchange":     (lot_row.exchange or "NFO").upper(),
+            "exchange":     exch_or_default(lot_row.exchange).upper(),
             "side":         lot_row.side,
             "open_price":   float(lot_row.open_price or 0.0),
             "remaining_qty": int(lot_row.remaining_qty or 0),
         })
         if sym:
-            symbol_exchange[sym] = (lot_row.exchange or "NFO").upper()
+            symbol_exchange[sym] = exch_or_default(lot_row.exchange).upper()
     return open_lots_by_strategy, symbol_exchange
 
 

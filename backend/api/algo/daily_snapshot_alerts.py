@@ -11,6 +11,7 @@ import asyncio
 from datetime import date
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 
 logger = get_logger(__name__)
 
@@ -33,7 +34,7 @@ def held_positions_unwritten(raw_positions, p_rows, market_open: bool) -> int:
                 continue
         except (TypeError, ValueError):
             continue
-        if snapshot_mid_session(r.get("exchange") or "NFO", market_open):
+        if snapshot_mid_session(exch_or_default(r.get("exchange")), market_open):
             continue
         n += 1
     return n
@@ -92,7 +93,7 @@ async def settlement_ltp_gaps(session_date: date) -> list[tuple[str, str, str]]:
     # final ltp yet - only gaps on closed exchanges count.
     from backend.api.helpers.segment_cfg import snapshot_mid_session
     return [(r[0], r[1], r[2]) for r in rows
-            if not snapshot_mid_session(r[3] or "NFO", True)]
+            if not snapshot_mid_session(exch_or_default(r[3]), True)]
 
 
 async def alert_settlement_ltp_gaps(session_date: date) -> int:

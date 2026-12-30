@@ -54,7 +54,7 @@ from backend.api.algo.derivatives import (
     underlying_ltp_key,
 )
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.shared.exchanges import INSTRUMENT_SEARCH_EXCHANGES
+from backend.shared.exchanges import INSTRUMENT_SEARCH_EXCHANGES, exch_or_default
 
 if TYPE_CHECKING:
     from backend.api.routes.options import (
@@ -317,7 +317,7 @@ async def _historical_ohlcv_store(
     """
     from datetime import date as _date, timedelta as _td
     from backend.api.persistence.ohlcv_store import get_or_fetch_daily
-    resolved_exch = (exchange or "NFO").upper()
+    resolved_exch = exch_or_default(exchange).upper()
     to_d = timestamp_indian().date() - _td(days=1)
     from_d = to_d - _td(days=days + 5)
 
@@ -463,7 +463,7 @@ async def _historical_intraday_store(
     through to the broker loop.
     """
     from datetime import date as _date, timedelta as _td
-    resolved_exch = (exchange or "NFO").upper()
+    resolved_exch = exch_or_default(exchange).upper()
     to_d = timestamp_indian().date()
     from_d = to_d - _td(days=days)
 

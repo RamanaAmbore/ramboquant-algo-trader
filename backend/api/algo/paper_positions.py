@@ -26,6 +26,7 @@ import pandas as pd
 
 from backend.api.algo.pnl_math import naive_day_pnl
 from backend.api.helpers.price_estimate import mark_estimated_frame
+from backend.shared.exchanges import exch_or_default
 
 
 def _paper_accumulate_one_row(g: dict, r, cutoff_ts=None) -> None:
@@ -51,7 +52,7 @@ def _paper_accumulate_one_row(g: dict, r, cutoff_ts=None) -> None:
     g[side + "_qty"] += qty_filled
     g[side + "_val"] += qty_filled * fill_px
     if not g["exchange"]:
-        g["exchange"] = str(r.exchange or "NFO")
+        g["exchange"] = exch_or_default(r.exchange)
     if r.product:
         g["product"] = str(r.product)
     try:
