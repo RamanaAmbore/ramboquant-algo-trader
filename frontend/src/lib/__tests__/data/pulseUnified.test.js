@@ -33,7 +33,7 @@ import { describe, it, expect, vi } from 'vitest';
 // Tick cases assume an open session; without this they depend on the clock.
 vi.mock('$lib/marketHours.js', async (orig) => ({
   .../** @type {any} */ (await orig()),
-  segmentOpenForExchange: () => true,
+  segmentOpenForExchange: (/** @type {string} */ e) => !!e,
 }));
 // @ts-ignore -- node:fs types are not installed for svelte-check; vitest resolves it at runtime.
 import { readFileSync } from 'node:fs';

@@ -42,6 +42,18 @@ function _openTick(r, tick, exch = '') {
 }
 
 /**
+ * Market value of a merged holdings row: the shown LTP x shares while its
+ * exchange is open, else the selector's settled value.
+ * @param {any} row merged Pulse row (`qty_hold`, `_cur_val_fallback`)
+ * @param {number} ltp the row's displayed LTP, 0 when none
+ */
+export function holdingRowValue(row, ltp) {
+  const qty = Math.abs(_n(row?.qty_hold));
+  const v = _openTick(row, ltp, 'NSE');
+  return v != null && qty !== 0 ? v * qty : _n(row?._cur_val_fallback);
+}
+
+/**
  * Tick-live lifetime P&L of one row. The broker's polled `pnl` plus the price
  * move since that poll, so booked (partial-close) P&L inside `pnl` is kept.
  * @param {any} r

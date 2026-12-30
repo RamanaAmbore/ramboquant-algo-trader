@@ -4,7 +4,7 @@
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import {
   lifetimePnl, selectPosition, selectHolding, selectPositions, selectHoldings,
-  sumRows, totalsBy, gridPositionRow, gridHoldingRow, summaryRows, moverRows, liveRowPnl,
+  sumRows, totalsBy, holdingRowValue, gridPositionRow, gridHoldingRow, summaryRows, moverRows, liveRowPnl,
 } from '$lib/data/bookRows.js';
 import { isOpenedToday, baseDayPnlForPosition, positionPrevMv, holdingDayPnl } from '$lib/data/nav.js';
 import { positionsTotalsRow, holdingsTotalsRow } from '$lib/data/positionsTotals.js';
@@ -17,7 +17,8 @@ import { splitPairedLots } from '$lib/data/lotPairSplit.js';
 const closed = vi.hoisted(() => new Set());
 vi.mock('$lib/marketHours.js', async (orig) => ({
   .../** @type {any} */ (await orig()),
-  segmentOpenForExchange: (/** @type {string} */ exch) => !closed.has(exch),
+  // Like the real gate, an empty exchange is closed.
+  segmentOpenForExchange: (/** @type {string} */ exch) => !!exch && !closed.has(exch),
 }));
 beforeEach(() => closed.clear());
 
@@ -308,3 +309,23 @@ describe('sameLegs: an expired F&O leg still republishes', () => {
     expect(sameLegs([leg], [{ ...leg, realised: 90 }])).toBe(false);
   });
 });
+
+describe('rows keep their exchange through the builders, so they still tick', () => {
+  it('a derivatives leg built from a book row goes 1000 to 1050', () => {
+    const [leg] = buildPagePositionRows([pos({})]);
+    expect(leg.exchange).toBe('NFO');
+    expect(liveRowPnl(leg, 121)).toBe(1050);
+    for (const piece of splitPairedLots([{ ...leg }])) expect(piece.exchange).toBe('NFO');
+  });
+});
+
+describe('Pulse holdings value uses the same gate', () => {
+  const row = { exchange: 'NSE', qty_hold: 10, _cur_val_fallback: 1100 };
+  it('open: LTP x shares; closed or no LTP: the settled value', () => {
+    expect(holdingRowValue(row, 109.5)).toBe(1095);
+    expect(holdingRowValue(row, 0)).toBe(1100);
+    closed.add('NSE');
+    expect(holdingRowValue(row, 109.5)).toBe(1100);
+  });
+});
+
