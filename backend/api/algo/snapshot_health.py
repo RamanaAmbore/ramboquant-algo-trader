@@ -22,6 +22,7 @@ from __future__ import annotations
 
 from datetime import date, timedelta
 
+from backend.shared.exchanges import CURRENCY_HOURS_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -46,13 +47,14 @@ _EXPECTED_SQL = (f"SELECT DISTINCT account FROM daily_book WHERE kind IN {_KINDS
                  "AND date >= :lo AND date < :d")
 
 
-_CDS_SQL = """
+_CURRENCY_IN = ", ".join(f"'{e}'" for e in CURRENCY_HOURS_EXCHANGES)
+_CDS_SQL = f"""
     SELECT COUNT(*) AS n,
            SUM(CASE WHEN ltp > 0 AND prev_close > 0
                      AND ABS(prev_close - ltp) <= ltp * 0.000001 THEN 1 ELSE 0 END) AS flat,
            SUM(CASE WHEN ltp IS NULL OR ltp <= 0 THEN 1 ELSE 0 END) AS unpriced
     FROM daily_book
-    WHERE kind = 'positions' AND date = :d AND qty <> 0 AND exchange IN ('CDS', 'BCD')
+    WHERE kind = 'positions' AND date = :d AND qty <> 0 AND exchange IN ({_CURRENCY_IN})
 """
 
 

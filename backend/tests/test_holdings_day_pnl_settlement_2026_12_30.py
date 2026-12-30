@@ -95,3 +95,17 @@ async def test_settlement_lookup_failure_leaves_the_stored_value():
 
     with patch("backend.api.database.async_session", side_effect=RuntimeError("db down")):
         assert await holdings_settlement._snapshot_settlement_map() == {}
+
+
+@pytest.mark.parametrize("hh, mm, closed", [(8, 30, False), (9, 10, False), (16, 0, True)])
+def test_the_overlay_does_not_reach_nse_rows_before_the_open(hh, mm, closed):
+    """Pending-open rows (08:00-09:15) are not "closed", so the overlay never moves
+    their prev_close to the session before the snapshot's."""
+    from types import SimpleNamespace
+
+    from backend.api.helpers import exchange_clock as ec
+
+    rows = [SimpleNamespace(**{"date": None, **r}) for r in ec._SEED_ROWS]
+    now = datetime(2026, 12, 29, hh, mm, tzinfo=ec._now_ist().tzinfo)
+    with patch.object(ec, "_CACHE", rows), patch.object(ec, "_now_ist", lambda: now):
+        assert h.is_exchange_closed_now("NSE") is closed

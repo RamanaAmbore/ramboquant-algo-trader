@@ -184,10 +184,10 @@ def _build_holding_row_from_snapshot(raw_row) -> tuple[HoldingRow, float, float,
     # overwrote prev_close) or to prev_ltp from the prior snapshot batch.
     backup_f = float(prev_close_backup) if prev_close_backup else 0.0
     prev_close_f = _resolve_previous_close(prev_close_f, ltp_f, backup_f, prev_ltp_f)
-    # Priority: stored EOD day_pnl is authoritative when non-zero (it was
-    # computed by the broker at session end, so it already accounts for
-    # intraday buys/sells). Only recompute from prices when day_pnl_f == 0
-    # (null or genuinely zero — e.g. symbol held flat all day).
+    # Without a settlement LTP: stored EOD day_pnl when non-zero (computed by
+    # the broker at session end, on its own previous close), else recomputed
+    # from prices (day_pnl null or zero). With one, the block below replaces
+    # the result (#172).
     day_change_val = _compute_holding_day_change(day_pnl_f, ltp_f, prev_close_f, prev_ltp_f, qty_i)
     # #172: with a prior-session settlement LTP, Day P&L is recomputed from it (the
     # stored day_pnl came from the broker's close). A flat day is a real 0, so
@@ -299,9 +299,9 @@ async def _holdings_snapshot() -> Optional[HoldingsResponse]:
 
     Returns None when no snapshot exists or the DB query fails.
 
-    The snapshot row already carries the correct prior-session settlement LTP
-    in `daily_book.ltp` (written at EOD) and `day_pnl` (broker-computed at that
-    moment). `_build_holding_row_from_snapshot` uses these directly — calling
+    The snapshot query carries each batch's `ltp` and the prior session's
+    settlement LTP (`settle_batch`, #172), which `_build_holding_row_from_snapshot`
+    uses for Day P&L; stored `day_pnl` is only the fallback. Calling
     `_override_stale_close_for_holdings` here would re-query the DB for the same
     data and, worse, produce `(ltp - ltp) × qty = 0` day_change_val because
     both the snapshot cutoff and the override cutoff resolve to today 08:00.
