@@ -90,9 +90,7 @@
     "routes/(algo)/admin/derivatives/+page.svelte": {
       "bareCePe": 1,
       "localHelperCopy": 1,
-      "rawCloseRead": 10,
-      "rawChangeRead": 3,
-      "storeCloseRead": 2
+      "rawCloseRead": 4
     },
     "routes/(algo)/admin/derivatives/CandidateLegRow.svelte": {
       "rawCloseRead": 2

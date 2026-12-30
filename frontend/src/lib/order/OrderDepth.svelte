@@ -176,7 +176,7 @@
   // `ohlc.close` only when symbolStore has no entry yet for this exact
   // symbol (a just-picked Chain strike with no position/watchlist/pulse
   // row) — never going blank, matching this app's "never blank, fall
-  // back to a raw quote" convention elsewhere (e.g. buildUndLiveFallbackEntry).
+  // back to a raw quote" convention elsewhere (e.g. underlyingQuote).
   //
   // 2026-12-14 follow-up (same audit pass) — the first cut above had no
   // freshness check on the store's own `close`: a symbol an operator

@@ -6,7 +6,6 @@ import { describe, it, expect } from 'vitest';
 import {
   buildUnderlyingQuote,
   pickHeldAnchorContract,
-  resolveUnderlyingPrevClose,
 } from '$lib/data/resolveUnderlying.js';
 import {
   computeSymbolMerge,
@@ -25,6 +24,8 @@ import mdsSrc from '$lib/data/marketDataStores.svelte.js?raw';
 import storeSrc from '$lib/data/symbolStore.svelte.js?raw';
 // @ts-ignore
 import spotSrc from '$lib/data/underlyingSpotStore.svelte.js?raw';
+// @ts-ignore
+import pageSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
 
 const ist = (/** @type {string} */ s) => Date.parse(`${s}+05:30`);
 const NOW = ist('2026-12-30T11:00:00');
@@ -95,12 +96,6 @@ describe('two accounts on one contract', () => {
     let r = write(null, stale, 'position', NOW);
     r = write(r, good, 'position', NOW + 1000);
     expect(r.close).toBe(123710);
-  });
-
-  it('resolveUnderlyingPrevClose uses the same pick', () => {
-    for (const rows of [[stale, good], [good, stale]]) {
-      expect(resolveUnderlyingPrevClose(rows, 'GOLD27FEBFUT', null)).toEqual({ value: 123710, source: 'held' });
-    }
   });
 
   it('both book publishers send one settlement close and its rank per symbol', () => {
@@ -232,7 +227,7 @@ describe('buildUnderlyingQuote values', () => {
   it('settlement close from a book-sourced store value', () => {
     const q = buildUnderlyingQuote('GOLD', {}, deps({ rows: [JAN], snaps: { GOLD27FEBFUT: snap } }));
     expect(q).toEqual({
-      contract: 'GOLD27FEBFUT', ltp: 123000, prevClose: 123710,
+      contract: 'GOLD27FEBFUT', exchange: 'MCX', ltp: 123000, prevClose: 123710,
       chgPct: ((123000 - 123710) / 123710) * 100, basis: 'settlement', asOf: NOW,
     });
   });
@@ -259,5 +254,51 @@ describe('buildUnderlyingQuote values', () => {
   it('ltp 0 is null, never -100%', () => {
     const q = buildUnderlyingQuote('GOLD', {}, deps({ rows: [JAN], snaps: { GOLD27FEBFUT: { ...snap, ltp: 0 } } }));
     expect(q).toMatchObject({ ltp: null, chgPct: null, prevClose: 123710 });
+  });
+});
+
+describe('pinned contract: the future the strategy prices off (issue 186)', () => {
+  const snaps = {
+    GOLD27FEBFUT: { ltp: 123000, close: 123710, close_ts: BOUNDARY + 5, close_source: 'position' },
+    GOLD27APRFUT: { ltp: 125500, close: 125000, close_ts: BOUNDARY + 5, close_source: 'position' },
+  };
+
+  it('overrides the held anchor and the expiry, so every surface names one contract', () => {
+    const q = buildUnderlyingQuote('GOLD', { contract: 'GOLD27APRFUT', expiryIso: '2027-01-27' }, deps({ rows: [JAN], snaps }));
+    expect(q).toMatchObject({ contract: 'GOLD27APRFUT', exchange: 'MCX', ltp: 125500, prevClose: 125000 });
+    expect(q.chgPct).toBeCloseTo(0.4, 10);
+  });
+
+  it("the strategy's own spot / close stand in only when nothing else is known for that contract", () => {
+    const fb = { contract: 'GOLD27APRFUT', fallbackLtp: 111, fallbackClose: 100 };
+    expect(buildUnderlyingQuote('GOLD', fb, deps({ snaps }))).toMatchObject({ ltp: 125500, prevClose: 125000 });
+    expect(buildUnderlyingQuote('GOLD', fb, deps())).toMatchObject({ ltp: 111, prevClose: 100, basis: 'quote' });
+    expect(buildUnderlyingQuote('GOLD', { fallbackLtp: 111, fallbackClose: 100 }, deps({ rows: [JAN] })))
+      .toMatchObject({ contract: 'GOLD27FEBFUT', ltp: null, prevClose: null });
+  });
+
+  it("the strategy's close never pairs with a market price", () => {
+    const rows = [{ ...MAR, underlying_ltp: 122000 }];
+    expect(buildUnderlyingQuote('GOLD', { contract: 'GOLD27APRFUT', fallbackClose: 100 }, deps({ rows })))
+      .toMatchObject({ ltp: 122000, prevClose: null, chgPct: null });
+  });
+
+  it('a held row of another contract never lends its price', () => {
+    const rows = [{ ...JAN, underlying_ltp: 122000 }];
+    expect(buildUnderlyingQuote('GOLD', { contract: 'GOLD27APRFUT' }, deps({ rows })).ltp).toBeNull();
+    expect(buildUnderlyingQuote('GOLD', {}, deps({ rows })).ltp).toBe(122000);
+  });
+
+  it('a front-month equity root keeps its exchange', () => {
+    expect(buildUnderlyingQuote('NIFTY', {}, deps())).toMatchObject({ contract: 'NIFTY 50', exchange: 'NSE' });
+  });
+});
+
+describe('derivatives page wiring', () => {
+  it('grids, CSV, Legs anchor and payoff read underlyingQuote with one set of options', () => {
+    expect(pageSrc).not.toMatch(/_undLive|payoffPrevClose = \$derived\(_payoffBasis|const _prevClose\b/);
+    expect(pageSrc).toContain('underlyingQuote(root, root === selectedUnderlying ? { rows, ..._selQuoteOpts } : { rows })');
+    expect(pageSrc).toContain('expiryIso: _selExpiryIso,');
+    expect(pageSrc).toContain('void $instrumentsCacheVersion;');
   });
 });

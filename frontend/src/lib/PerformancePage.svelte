@@ -101,6 +101,7 @@
   import AlgoTabs from '$lib/AlgoTabs.svelte';
   import { accountDisplayOrder, sortAccountsBy, loadAccountOrder, compareAccountsBy } from '$lib/data/accountSort.js';
   import { mkWeightPctCol, mkDeltaCol, mkThetaCol, mkNavBreakdownCols, _tcFlashClass, ltpHeatClasses, ltpHeatVs } from '$lib/data/pulseColumns.js';
+  import { rowPrevClose } from '$lib/data/underlyingQuoteUtils.js';
   import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { postSortGroups2Level } from '$lib/data/pulseGridSetup.js';
 
@@ -657,7 +658,7 @@
       return 'ag-right-aligned-cell';
     }
     const avg  = params.data?.average_price;
-    const prev = params.data?.prev_close > 0 ? params.data.prev_close : null; // 0 = unknown
+    const prev = rowPrevClose(params.data);
     const ltp  = params.data?.last_price ?? prev;
     if (ltp == null) return 'ag-right-aligned-cell';
     const cls = ['ag-right-aligned-cell'];

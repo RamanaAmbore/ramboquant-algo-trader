@@ -15,15 +15,9 @@
  * row, the Snapshot grid row, and NavStrip/Pulse all independently
  * resolved front-month — a real but WRONG contract for this purpose.
  *
- * Fix: `resolveUnderlying.js:pickHeldAnchorContract`/
- * `resolveDisplayUnderlyingTs` resolve a held underlying's DISPLAY symbol
- * from its own position row's `underlying_anchor_contract` (first-match
- * simplification, flagged in that function's own docstring), consumed by
- * `_undLive`'s per-root loop, `resolveUnderlyingSpotTriple` (feeds the
- * Legs anchor row), the Snapshot on-screen row and its CSV export, and
- * (separately) `computeRootSpotCache`/`getUnderlyingSpot` for NavStrip/
- * Pulse. `resolveAnchorContractSpot` is the shared live-tick-first core
- * extracted from the Payoff overlay's own `payoffSpot` $derived.by.
+ * Fix: every surface reads `underlyingQuote()` (underlyingSpotStore), whose
+ * contract rule is `pickHeldAnchorContract`, overridden by the strategy's own
+ * pricing future.
  *
  * Test strategy: the position's real anchor (GOLD26FEBFUT) and the naive
  * front-month (GOLD26DECFUT) are DELIBERATELY different contracts. Only

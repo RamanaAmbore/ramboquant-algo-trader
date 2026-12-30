@@ -257,21 +257,14 @@ test.describe('SPEC 2: Off-market underlying quote load (visibleInterval)', () =
   });
 
   test('liveSpot formula depends on underlying quotes (reads from quote store)', async () => {
-    // Source audit: liveSpot is the front-month tier of the spot SSOT. Its first tier is
-    // `_undLive` — the per-root live-tick-or-batchQuote-cache map — and `_undLive` is the
-    // thing that tracks `_quoteGeneration` (the counter loadUnderlyingQuotes bumps).
+    // Source audit: liveSpot is the selected entry of `_undQuotes`, the per-root
+    // `underlyingQuote` map, whose reader of the batch-quote store is reactive.
     const src = fs.readFileSync(SRC, 'utf8');
-    expect(src.includes('const liveSpot = $derived'), 'liveSpot must be a $derived computation').toBe(true);
-
-    const liveSpotStart = src.indexOf('const liveSpot = $derived');
-    const liveSpotBlock = src.slice(liveSpotStart, src.indexOf('\n  });', liveSpotStart) + 6);
-    expect(liveSpotBlock.includes('_undLive[selectedUnderlying]?.ltp'),
-      'liveSpot must derive from the _undLive quote map (updated by loadUnderlyingQuotes)').toBe(true);
-
-    const undStart = src.indexOf('const _undLive = $derived.by(');
+    expect(src, 'liveSpot must derive from the quote map')
+      .toContain('const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);');
+    const undStart = src.indexOf('const _undQuotes = $derived.by(');
     const undBlock = src.slice(undStart, src.indexOf('\n  });', undStart) + 6);
-    expect(undBlock.includes('void _quoteGeneration;'),
-      '_undLive must always track _quoteGeneration so a batchQuote landing re-derives it').toBe(true);
+    expect(undBlock).toContain('underlyingQuote(root,');
   });
 });
 
@@ -763,11 +756,10 @@ test.describe('SPEC 8: Reactive-tracking bug fixes', () => {
       'Gap A: _sel must be captured BEFORE the first untrack() call'
     ).toBe(true);
 
-    // The spot lookup goes through the single-resolver _undLive map keyed by the captured _sel
-    // (replaces the old `_underlyingQuotes[_sel]` batchQuote read — 2026-09 Commit 4).
+    // The spot lookup goes through the quote map keyed by the captured _sel.
     expect(
-      spotBlock.includes('_undLive[_sel]?.ltp'),
-      'Gap A: spot lookup must use _sel (via _undLive), not selectedUnderlying'
+      spotBlock.includes('_undQuotes[_sel]?.ltp'),
+      'Gap A: spot lookup must use _sel (via _undQuotes), not selectedUnderlying'
     ).toBe(true);
   });
 
@@ -794,32 +786,15 @@ test.describe('SPEC 8: Reactive-tracking bug fixes', () => {
     ).toBe(true);
   });
 
-  // ── Bug 3: liveSpot always tracks _quoteGeneration ──────────────────────────────
-  test('Bug 3 — liveSpot tracks _quoteGeneration unconditionally (source audit)', async () => {
+  // ── Bug 3: the spot SSOT re-derives on every batch-quote landing, market open or not ──
+  test('Bug 3 — the spot map re-derives on quote loads with no market-open guard (source audit)', async () => {
     const src = fs.readFileSync(SRC, 'utf8');
-
-    // Find liveSpot derived
-    const liveSpotIdx = src.indexOf('const liveSpot = $derived');
-    expect(liveSpotIdx, 'liveSpot must be a $derived').toBeGreaterThan(0);
-
-    const liveSpotBlock = src.slice(liveSpotIdx, src.indexOf('\n  });', liveSpotIdx) + 6);
-
-    // Bug 3 fix: void _quoteGeneration must NOT be inside if (!isMarketOpen())
-    const hasConditionalVoid = liveSpotBlock.includes('if (!isMarketOpen()) void _quoteGeneration');
-    expect(
-      !hasConditionalVoid,
-      'Bug 3: void _quoteGeneration must NOT be conditional in liveSpot (remove the if(!isMarketOpen()) guard)'
-    ).toBe(true);
-
-    // liveSpot's Tier 1 is _undLive, which carries the unconditional `void _quoteGeneration;`
-    // (the tracking moved there with the single-spot-resolver consolidation, 2026-09 Commit 4).
-    expect(liveSpotBlock.includes('_undLive[selectedUnderlying]?.ltp'), 'liveSpot must read _undLive').toBe(true);
-    const undIdx = src.indexOf('const _undLive = $derived.by(');
+    expect(src).toContain('const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);');
+    const undIdx = src.indexOf('const _undQuotes = $derived.by(');
     const undBlock = src.slice(undIdx, src.indexOf('\n  });', undIdx) + 6);
-    expect(
-      undBlock.includes('void _quoteGeneration;') && !undBlock.includes('if (!isMarketOpen()) void _quoteGeneration'),
-      'Bug 3: the spot SSOT (_undLive) must have unconditional void _quoteGeneration'
-    ).toBe(true);
+    // `underlyingQuote` reads the reactive store directly; nothing may gate it on market hours.
+    expect(undBlock).toContain('underlyingQuote(root,');
+    expect(undBlock).not.toContain('isMarketOpen');
   });
 
   test('Bug 3 — liveSpot comment does not mention "Off-market only" (stale comment audit)', async () => {

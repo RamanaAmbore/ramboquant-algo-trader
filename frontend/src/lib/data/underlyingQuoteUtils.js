@@ -5,6 +5,11 @@
 
 import { sessionBoundaryMs } from './symbolStoreArbitration.js';
 
+/** A book row's own settlement close, or null (0 = unknown). */
+export function rowPrevClose(/** @type {any} */ row) {
+  return row?.prev_close > 0 ? row.prev_close : null;
+}
+
 /**
  * A cached entry whose `prev_close` was not fetched in the current session loses
  * it (and `day_pct`); `ltp` stays.

@@ -130,8 +130,10 @@ export function getUnderlyingSpot(root, anchorTs) {
  * only has a batch quote when it is listed in `buildUnderlyingSpotPairs` anchors.
  *
  * @param {string} root
- * @param {{ expiryIso?: string|null, rows?: any[] }} [opts] - `rows` overrides
- *   the live positions + holdings used to choose the contract.
+ * @param {{ expiryIso?: string|null, rows?: any[], contract?: string|null,
+ *   fallbackLtp?: number|null, fallbackClose?: number|null }} [opts] - `rows`
+ *   overrides the live positions + holdings used to choose the contract;
+ *   `contract` pins it (see `buildUnderlyingQuote`).
  */
 export function underlyingQuote(root, opts = {}) {
   return buildUnderlyingQuote(root, opts, {

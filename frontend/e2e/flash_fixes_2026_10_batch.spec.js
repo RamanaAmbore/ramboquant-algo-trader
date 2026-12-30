@@ -353,12 +353,12 @@ test.describe('Part B — Derivatives Legs flash architecture (source-scan regre
     expect(block).not.toMatch(/flash\.update\(`leg:\$\{k\}:chg`/);
   });
 
-  test('item 6: live-tick handler is the sole writer of leg:${k}:ltp and ${root}:ltp', async () => {
+  test('item 6: live-tick handler is the sole writer of leg:${k}:ltp and ${und}:ltp', async () => {
     // tickBus.subscribe handler block still writes both keys.
     const idx = pageSrc.indexOf('tickBus.subscribe(({ sym }) => {');
     expect(idx, 'tickBus.subscribe handler not found').toBeGreaterThan(-1);
     const block = pageSrc.slice(idx, idx + 4200);
-    expect(block).toMatch(/flash\.update\(`\$\{root\}:ltp`/);
+    expect(block).toMatch(/flash\.update\(`\$\{und\}:ltp`/);
     expect(block).toMatch(/flash\.update\(`leg:\$\{k\}:ltp`/);
   });
 

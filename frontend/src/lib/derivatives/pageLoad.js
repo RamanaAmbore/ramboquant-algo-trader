@@ -1025,7 +1025,7 @@ export function synthCacheKey(underlying, eqs, targetSpot, targetPrevClose) {
  * legs — `proxy_for: 'GOLDM'`). When any passed eq leg is a proxy for
  * `underlying`, the shell MUST price itself in the HEDGED root's own price
  * space (`targetSpot`/`targetPrevClose`, sourced by the caller from
- * `_undLive[underlying]` — the same SSOT the Snapshot grid and payoffSpot
+ * `_undQuotes[underlying]` — the same SSOT the Snapshot grid and payoffSpot
  * use) — NOT the proxy ETF's own `primary.ltp`/`primary.prev_close`, which
  * can differ from the hedged root's spot by three orders of magnitude
  * (e.g. GOLDBEES ₹124.43 vs GOLDM ₹1,50,736). Returns null rather than
@@ -1040,9 +1040,9 @@ export function synthCacheKey(underlying, eqs, targetSpot, targetPrevClose) {
  * @param {any[]} eqs       - equity leg rows (kind='eq')
  * @param {string} underlying - selectedUnderlying value
  * @param {number} [targetSpot]      - target root's own live LTP, required
- *   when any leg proxies `underlying` (from `_undLive[underlying]?.ltp`)
+ *   when any leg proxies `underlying` (from `_undQuotes[underlying]?.ltp`)
  * @param {number} [targetPrevClose] - target root's own live prev-close
- *   (from `_undLive[underlying]?.close`)
+ *   (from `_undQuotes[underlying]?.close`)
  * @returns {object|null}
  */
 export function synthEquityOnlyStrategy(eqs, underlying, targetSpot, targetPrevClose) {
