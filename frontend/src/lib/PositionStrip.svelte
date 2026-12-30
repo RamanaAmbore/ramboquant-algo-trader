@@ -380,7 +380,7 @@
     // broker without waiting for instruments. After instruments resolve,
     // _loadUnderlyingSpots() is re-run with the now-warm findNearestFuture
     // so MCX option spots (CRUDEOIL26JUNFUT etc.) land in symbolStore and
-    // _expiryProfit (positionsDerivedStore) picks them up on its next
+    // portfolioStore picks them up on its next
     // 4 Hz tick.
     //
     // Without this, the cold-cache first load calls findNearestFuture while

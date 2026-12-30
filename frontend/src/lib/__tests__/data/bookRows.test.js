@@ -86,6 +86,13 @@ describe('selector', () => {
 });
 
 describe('totals', () => {
+  it('empty or missing books give empty results, never NaN', () => {
+    for (const none of [null, undefined, []]) {
+      expect(selectPositions(none)).toEqual([]);
+      expect(sumRows(none)).toMatchObject({ day_pnl: 0, pnl: 0, prev_mv: 0, dayPct: null, count: 0 });
+      expect(totalsBy(none)).toEqual({});
+    }
+  });
   it('by account and by any filter are sums of the same rows', () => {
     const by = totalsBy(sel);
     expect(by.AA1.pnl).toBe(sum(sel.filter((r) => r.account === 'AA1'), (r) => r._live_pnl));

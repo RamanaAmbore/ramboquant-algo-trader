@@ -322,5 +322,7 @@ describe('MarketPulse.svelte — publishPulseQuotes call site builds the held-sy
 describe('one book, one fetch', () => {
   it('no second positions/holdings store exists', () => {
     expect(src).not.toMatch(/pulsePositionsStore|pulseHoldingsStore/);
+    expect(src).toContain("cachedDelete('md.pulse.positions')");
+    expect(src).toContain("cachedDelete('md.pulse.holdings')");
   });
 });

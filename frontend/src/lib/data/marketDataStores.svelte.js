@@ -65,6 +65,8 @@ import { assertSparklineResponse } from './sparklineShape.js';
 // every module init; no-op once the key is gone.
 if (browser) {
   try { cachedDelete('md.watchQuotes'); } catch { /* no-op */ }
+  // #187: the duplicate Pulse book caches have no reader left.
+  try { cachedDelete('md.pulse.positions'); cachedDelete('md.pulse.holdings'); } catch { /* no-op */ }
 }
 
 // ── BH1 dual-write helpers ─────────────────────────────────────────────
