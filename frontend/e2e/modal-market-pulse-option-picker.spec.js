@@ -48,6 +48,9 @@ async function openAddToPulseModal(page) {
 test.describe('MarketPulse option picker modal — open/close/ESC', () => {
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    // Before EXP: the picker lists unexpired contracts only, so the wall clock
+    // must not decide whether this fixture has an option chain.
+    await page.clock.setFixedTime(new Date('2026-12-28T11:00:00+05:30'));
     // Dead API proxy: the typeahead and option picker read the /api/instruments master.
     await mockPulseEnv(page, { instruments: RELIANCE_MASTER });
   });
