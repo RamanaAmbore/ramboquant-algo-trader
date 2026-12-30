@@ -297,13 +297,14 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
       new URL('../src/routes/(algo)/admin/derivatives/+page.svelte', import.meta.url), 'utf8');
     expect(pageSrc, 'Call site must pass _undLive[selectedUnderlying] to synthEquityOnlyStrategy')
       .toContain('synthEquityOnlyStrategy(enabledEqs, selectedUnderlying, _target?.ltp, _target?.close)');
-    // D2: payoffPrevClose Tier-1b symmetry fix.
-    const payoffPrevCloseBlock = pageSrc.slice(
-      pageSrc.indexOf('const payoffPrevClose'),
-      pageSrc.indexOf('const payoffPrevClose') + 1200,
-    );
-    expect(payoffPrevCloseBlock, 'payoffPrevClose missing the Tier-1b _undLive[sel]?.close fallback (D2 fix)')
-      .toContain('_undLive[sel]?.close');
+    // D2: payoffPrevClose must share payoffSpot's basis — since #186 both come
+    // from _payoffBasis, whose grid value is built from _undLive (never the
+    // proxy ETF's own close carried on strategy.spot_prev_close).
+    expect(pageSrc, 'payoffPrevClose must come from the shared payoff basis (D2)')
+      .toMatch(/const payoffPrevClose = \$derived\(_payoffBasis \? _payoffBasis\.prevClose/);
+    expect(pageSrc, 'the payoff basis must read the _undLive-backed grid value (D2)')
+      .toMatch(/const _selSpot = \$derived\.by\(\(\) => resolveUnderlyingSpotTriple\(selectedUnderlying, \{\s*positions, holdings, undLive: _undLive,/);
+    expect(pageSrc).toMatch(/resolvePayoffBasis\(\{\s*grid: _selSpot,/);
     // D3: _legExpPnlDisplay must value eq legs at the PASSED spot, not a
     // hardcoded liveSpot-only map.
     expect(pageSrc, 'D3 fix missing — _eqExpPnlByKey (hardcoded liveSpot) should be gone')

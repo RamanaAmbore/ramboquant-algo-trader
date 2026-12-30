@@ -8,6 +8,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - CSS grid: header cells carry `data-col="k"` and the track is written `var(--cw-k, <default>)`.
 - Only resized columns are stored (`rbq.colw.<id>`). Double-click a header edge resets one column; the card "Default size" button (shown in fullscreen) resets the grids in that card. Escape does not.
 - A Vitest (`__tests__/data/columnWidths.test.js`) fails on an unwired `<table>` or `createGrid`.
+- The drag handle is at most 30% of its column and is the header's first child: a header control (tooltip label, sort button) paints above it, and a handle scrolled under a pinned column cannot be grabbed.
 
 **Days to expiry has two conventions, no third (#68, #149)** — Labels (Chain expiry chip, chart front-month chip) show whole IST calendar days via `calendarDaysToExpiry()` (`dateFormat.js`): 0 only on expiry day. Math (Legs Dist σ; the payoff stat is backend-computed) uses fractional days to the contract's own close via `resolveExpiryCloseDateTime()` (`data/mcxCloseTime.js`). Never floor 24h blocks to a close time and never assume 15:30.
 
@@ -527,6 +528,7 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Exp P&L session-boundary fix*: Exp P&L session boundary is always derived from the trading-session-date convention, matching `_SESSION_ANCHOR_CUTOFF_TS_SQL` and the Day P&L / nav rules elsewhere in CLAUDE.md.
 - *Derivatives frontend parity*: the derivatives views agree on one session boundary, one F&O classifier, and one anchor contract.
 - *Navbar currency selector*: a currency switch never changes a non-money value (Volume, OI, percentage) or a backend-generated string. A missing rate shows ₹ with a `*` marker, never a fabricated converted number. A …
+- *Payoff overlay = grids (#186)*: for the same contract the overlay's LTP and Chg % are the grids' own values (`resolvePayoffBasis`): held `prev_close` first, broker quote close only when the contract is not held. A different anchor month keeps its own contract's basis.
 - *Payoff chart spot*: the Payoff chart never shows a blank for an unresolved spot without saying whether it is loading, in error, or unavailable. A price is never shown under a label that names a different …
 - *Frontend money-value SSOT consolidation; currency-switch ref*: every money figure reads one shared store value per concept. A currency switch refreshes grid cells on the currency change only, never on a live tick.
 - *NavStrip Exp P&L silent-partial-sum flicker: freeze to the l*: a partial Expiry P&L sum is never shown as a whole-book total. On a gap, the last complete total is frozen and marked stale. The anchor contract for a root never depends on row order.
