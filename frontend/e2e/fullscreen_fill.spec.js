@@ -11,7 +11,7 @@ import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
 import { mockPulseSurface } from './fixtures/pulseSurface.js';
 import { mockDerivativesApi, blockLiveTicks, optionRow, defaultStrategy } from './fixtures/derivMock.js';
-import { mockTwoAccountOrders } from './fixtures/activityAccountsMock.js';
+import { mockTwoAccountOrders, ACTIVITY_NOW_ISO } from './fixtures/activityAccountsMock.js';
 import { mockSimApi } from './fixtures/simApi.js';
 import { mockChartApis, mockChartShell } from './fixtures/chartMocks.js';
 
@@ -466,5 +466,83 @@ test.describe('full screen with little or no content @desktop-only', () => {
         expect(Math.max(...heights) - Math.min(...heights), 'charts share the height').toBeLessThanOrEqual(8);
       });
     }
+  }
+});
+
+/** `n` open orders; the 6th has a very long symbol that wraps. */
+const manyOrders = (n) => Array.from({ length: n }, (_, i) => ({
+  order_id: `LONG-${i}`, status: 'OPEN', account: 'ZG0790', exchange: 'NFO',
+  tradingsymbol: i === 5 ? `LONGSYM${'X'.repeat(300)}` : `RBQ-L${i}`,
+  transaction_type: 'BUY', quantity: 50, filled_quantity: 0, price: 100, order_type: 'LIMIT',
+  product: 'MIS', variety: 'regular', order_timestamp: ACTIVITY_NOW_ISO,
+}));
+
+/** The list scrolls to its last item, and one tall item does not inflate the rest. */
+async function longList(scroller, items, id) {
+  await expect.poll(() => items.count(), { message: `${id}: items` }).toBeGreaterThanOrEqual(30);
+  const heightsOf = () => items.evaluateAll((els) => els.map((e) => e.getBoundingClientRect().height));
+  const natural = await heightsOf();
+  await items.nth(5).evaluate((el) => { el.style.minHeight = '400px'; });
+  const grown = await heightsOf();
+  // Items not sharing the tall one's row keep exactly their own height.
+  expect(Math.abs(grown[20] - natural[20]), `${id}: a tall item does not inflate the others`).toBeLessThanOrEqual(1);
+  expect(grown[20], `${id}: natural height in a full list`).toBeLessThan(200);
+  await items.last().scrollIntoViewIfNeeded();
+  const reachable = await items.last().evaluate((el) => {
+    const r = el.getBoundingClientRect();
+    return el.contains(document.elementFromPoint(r.left + Math.min(20, r.width / 2), r.bottom - 4));
+  });
+  expect(reachable, `${id}: last item is reachable`).toBe(true);
+  expect(await scroller.evaluate((el) => el.scrollHeight > el.clientHeight), `${id}: scrolls`).toBe(true);
+}
+
+test.describe('full screen long lists scroll to the end @desktop-only', () => {
+  for (const [w, h] of SIZES) {
+    for (const where of ['orders', 'ticket']) {
+      test(`${where} order book with 40 orders at ${w}x${h}`, async ({ page }) => {
+        await page.setViewportSize({ width: w, height: h });
+        const book = async () => {
+          await page.route('**/api/orders/', json({ rows: manyOrders(40) }));
+        };
+        if (where === 'orders') {
+          await orders(page);
+          await book();
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await expandIn('.ob-root')(page);
+        } else {
+          await shell(page);
+          await book();
+          await page.reload({ waitUntil: 'domcontentloaded' });
+          await expect(page.locator('.page-header')).toBeVisible({ timeout: 30_000 });
+          await page.waitForTimeout(1500);
+          await page.keyboard.press('t');
+        }
+        const root = page.locator(where === 'orders' ? '.ob-root' : '.canonical-modal-panel .ob-root').first();
+        const scroller = root.locator('.ob-scroll');
+        await expect(scroller).toBeVisible({ timeout: 30_000 });
+        await page.waitForTimeout(1500);
+        await longList(scroller, root.locator('.oc-book-grid > *'), `${where} book`);
+        if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/long-${where}-${w}.png` });
+      });
+    }
+
+    test(`activity agents log with 80 entries at ${w}x${h}`, async ({ page }) => {
+      await page.setViewportSize({ width: w, height: h });
+      await shell(page);
+      const events = Array.from({ length: 80 }, (_, i) => ({ id: i + 1, agent_id: 1, agent_slug: 'e2e',
+        event_type: 'triggered', trigger_condition: i === 5 ? 'long words '.repeat(80) : `rule ${i}`,
+        detail: null, sim_mode: false, timestamp: ACTIVITY_NOW_ISO }));
+      await page.route('**/api/agents/events/recent**', json(events));
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.page-header')).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(1500);
+      await page.keyboard.press('h');
+      await page.locator('.alm-panel').getByRole('tab', { name: /^Agents/i }).click();
+      const scroller = page.locator('.alm-panel .log-rows');
+      await expect(scroller).toBeVisible({ timeout: 30_000 });
+      await page.waitForTimeout(1500);
+      await longList(scroller, scroller.locator('.log-row'), 'agents log');
+      if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/long-log-${w}.png` });
+    });
   }
 });

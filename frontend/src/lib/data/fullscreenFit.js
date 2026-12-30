@@ -140,16 +140,3 @@ export function fitCardWhileFullscreen(card) {
     live.clear();
   };
 }
-
-/**
- * Svelte action for a two-column `.fs-rows` list: keeps `--fs-half` (rows per
- * column) so the first column fills before the second.
- * @param {HTMLElement} node
- */
-export function halfRows(node) {
-  const set = () => node.style.setProperty('--fs-half', String(Math.max(1, Math.ceil(node.childElementCount / 2))));
-  const observer = new MutationObserver(set);
-  observer.observe(node, { childList: true });
-  set();
-  return { destroy: () => observer.disconnect() };
-}

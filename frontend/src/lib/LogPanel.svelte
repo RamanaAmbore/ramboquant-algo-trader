@@ -1,5 +1,4 @@
 <script>
-  import { halfRows } from '$lib/data/fullscreenFit.js';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { todayIST, ymdIST, parseBrokerTs } from '$lib/dateFormat.js';
   import { parseLogLineTime, parseLogLineDate, logTime, formatDualTz, executionMode, visibleInterval, withGuard } from '$lib/stores';
@@ -2211,7 +2210,7 @@
   <HeldRows rows={orderRows} onDone={_loadOrders} />
   <div class="lp-order-scroll {heightClass}">
     {#if _derivedOrderEvents.length}
-      <div class="log-panel log-rows fs-rows fs-rows-in {multiColumn ? 'lp-multicol' : ''}" use:halfRows>
+      <div class="log-panel log-rows fs-rows fs-rows-in {multiColumn ? 'lp-multicol' : ''}">
         {#each _derivedOrderEvents as evt (evt.id)}
           {@const _evtLv = _orderEvtCls(evt.kind) === 'log-row-error' ? 'e' : _orderEvtCls(evt.kind) === 'log-row-warn' ? 'w' : (_orderEvtCls(evt.kind) === 'log-row-ok' || _orderEvtCls(evt.kind) === 'log-row-info') ? 'i' : 'd'}
           <div class="log-row {_orderEvtCls(evt.kind)}">
@@ -2270,7 +2269,7 @@
      branches match either, so it fell through to the bare {:else}
      (the "system" empty-state), appending "No system entries yet."
      underneath the real News/Order content. -->
-<div class="log-panel log-rows fs-rows {heightClass} {multiColumn && logTab !== 'order' ? 'lp-multicol' : ''}" use:halfRows>
+<div class="log-panel log-rows fs-rows {heightClass} {multiColumn && logTab !== 'order' ? 'lp-multicol' : ''}">
   {#if logTab === 'console'}
     {@html _terminalHtmlDerived}
   {:else if logTab === 'agent'}
