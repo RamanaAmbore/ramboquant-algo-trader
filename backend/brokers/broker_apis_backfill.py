@@ -4,7 +4,7 @@ Moved verbatim out of broker_apis.py (facade split, no behaviour change).
 """
 from backend.brokers.broker_last_good import is_dead_quote
 import pandas as pd
-from backend.shared.exchanges import FO_EXCHANGES
+from backend.shared.exchanges import DEFAULT_FO_EXCHANGE, FO_EXCHANGES, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger('backend.brokers.broker_apis')
@@ -56,7 +56,7 @@ def _bmd_build_key_index(df):
     _exch_vals = (
         _missing_rows['exchange'].fillna('').astype(str).str.upper()
         if 'exchange' in _missing_rows.columns
-        else pd.Series('NFO', index=_missing_rows.index)
+        else pd.Series(DEFAULT_FO_EXCHANGE, index=_missing_rows.index)
     )
     _sym_vals = (
         _missing_rows['tradingsymbol'].fillna('').astype(str).str.upper()
@@ -64,7 +64,7 @@ def _bmd_build_key_index(df):
         else pd.Series('', index=_missing_rows.index)
     )
     for _exch_raw, _sym in zip(_exch_vals.tolist(), _sym_vals.tolist()):
-        _exch = _exch_raw or 'NFO'
+        _exch = exch_or_default(_exch_raw)
         if _sym:
             _k = f"{_exch}:{_sym}"
             _key_per_row.append(_k)
