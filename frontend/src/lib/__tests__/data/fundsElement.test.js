@@ -36,6 +36,12 @@ describe('buildFunds', () => {
     expect(t).toMatchObject({ avail_margin: 7, used_margin: 3, collateral: 2, totalMargin: 11, utilPct: 27, cash: 400 });
   });
 
+  it('no margin capacity gives utilisation null, not 0', () => {
+    const f = buildFunds([{ account: 'ZG0001', avail_margin: 0, used_margin: 0 }]);
+    expect(f.byAccount.ZG0001.utilPct).toBeNull();
+    expect(f.total.utilPct).toBeNull();
+  });
+
   it('fundsFor picks one account case-insensitively, or TOTAL', () => {
     const f = buildFunds([A, B]);
     expect(fundsFor(f, 'zg0001').cash).toBe(400);

@@ -7,7 +7,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import Select from '$lib/Select.svelte';
   import { aggFmt as aggFmtMargin, qtyFmt } from '$lib/format';
-  import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { isFutureSymbol, optionSide } from '$lib/data/decomposeSymbol.js';
 
   /** @type {{
    *   basketLegs: any[],
@@ -70,7 +70,7 @@
            `_chainMktExch`'s per-leg market-open badge). Keyboard
            handler is already attached; the listitem role is
            intentional for AT. -->
-      <span data-sym={leg.sym} class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{isOptionSymbol(leg.sym) ? (/PE$/i.test(leg.sym) ? 'pe' : 'ce') : isFutureSymbol(leg.sym) ? 'fut' : 'eq'}"
+      <span data-sym={leg.sym} class="oes-basket-pill oes-basket-pill-{leg.side === 'BUY' ? 'buy' : 'sell'} oes-basket-pill-type-{optionSide(leg.sym)?.toLowerCase() ?? (isFutureSymbol(leg.sym) ? 'fut' : 'eq')}"
             class:is-disabled={basketSubmitting}
             class:is-focused={_isFocused}
             role="listitem"

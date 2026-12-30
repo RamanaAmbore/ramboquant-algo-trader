@@ -157,52 +157,21 @@ export function sumLiveCashTotal(fundRows) {
 }
 
 /**
- * Margin utilisation percentage (0-100 SCALE, NOT a 0-1 fraction) for a
- * single funds row — `used_margin / (used_margin + avail_margin) × 100`.
- * Accepts either a real funds row or a synthetic `{avail_margin,
- * used_margin}` aggregate (e.g. a TOTAL row's own pre-summed legs), so
- * one function covers both the per-account and the cross-account total
- * case — callers just pass the already-summed legs for the total.
- *
- * Returns `0` (not null) when total margin capacity is non-positive — a
- * confirmed-zero-capacity account has a confirmed 0% utilisation; this
- * matches the existing convention already shipped in
- * `portfolioStore.svelte.js`'s `_fundsAgg`.
- *
- * 2026-12 Wave 2 Fix 9 consolidation: before this, `NavBreakdown.svelte`
- * and `dashboard/+page.svelte` each independently computed a 0-1
- * FRACTION under the identical field name `utilPct`/`util_pct`, neither
- * reading `portfolioStore.svelte.js`'s own `_fundsAgg.utilPct`, which is
- * ×100. NavBreakdown's grid column rendered that 0-1 fraction through
- * `agPctFmt`/`pctFmt` — which does no internal ×100 scaling of its own —
- * so a genuine 42% utilisation rendered as the literal text "0.42%" on
- * screen. Switching every caller to this one ×100 helper fixes that
- * display bug as a side effect of the consolidation.
- *
- * @param {{avail_margin?: number|null, used_margin?: number|null, util_pct?: number|null, util_pct_or_null?: number|null}} f
- * @returns {number}
- */
-export function fundsRowUtilPct(f) {
-  // #76: the backend /funds payload carries util_pct; derive only when absent (older/cached payload, synthetic aggregate).
-  if (_isNum(f?.util_pct)) return f.util_pct;
-  const avail = Number(f?.avail_margin || 0);
-  const used  = Number(f?.used_margin  || 0);
-  const total = used + avail;
-  return total > 0 ? (used / total) * 100 : 0;
-}
-
-/**
- * Same ×100 utilisation as `fundsRowUtilPct`, but `null` (grid renders "—") when the row has no positive
- * margin capacity, for grids that show an unknown rather than a confirmed 0% (PerformancePage funds grid).
- * One formula, two empty-capacity conventions; no caller re-derives used / (used + avail).
+ * Margin utilisation percentage (0-100 SCALE, NOT a 0-1 fraction) for a funds
+ * row or a synthetic `{avail_margin, used_margin}` aggregate:
+ * `used / (used + avail) × 100`. `null` (grids render "—") when there is no
+ * positive margin capacity: no margin is not a confirmed 0% utilisation.
+ * The payload `util_pct_or_null` (#76, null is a real value) wins; `util_pct`
+ * is trusted only when there is capacity.
  * @param {{avail_margin?: number|null, used_margin?: number|null, util_pct?: number|null, util_pct_or_null?: number|null}} f
  * @returns {number|null}
  */
-export function fundsRowUtilPctOrNull(f) {
-  // #76: payload util_pct_or_null (null is a real value: empty capacity); derive only when the key is absent.
+export function fundsRowUtilPct(f) {
   if (f && 'util_pct_or_null' in f && (f.util_pct_or_null === null || _isNum(f.util_pct_or_null))) return f.util_pct_or_null;
-  const total = Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
-  return total > 0 ? fundsRowUtilPct(f) : null;
+  const used  = Number(f?.used_margin || 0);
+  const total = used + Number(f?.avail_margin || 0);
+  if (!(total > 0)) return null;
+  return _isNum(f?.util_pct) ? f.util_pct : (used / total) * 100;
 }
 
 /**
@@ -217,7 +186,7 @@ export function fundsRowTotalMargin(f) {
 
 /**
  * @typedef {{cash: number, live_cash: number, avail_margin: number, used_margin: number,
- *            collateral: number, totalMargin: number, utilPct: number, account_stale: boolean,
+ *            collateral: number, totalMargin: number, utilPct: number|null, account_stale: boolean,
  *            avail_known?: boolean}} FundsEntry
  */
 

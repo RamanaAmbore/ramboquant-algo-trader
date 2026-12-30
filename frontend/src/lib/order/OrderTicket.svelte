@@ -44,7 +44,7 @@
   import TicketFundsPill from './TicketFundsPill.svelte';
   import TicketSymbolBlock from './TicketSymbolBlock.svelte';
   import TicketUnderlyingSpot from './TicketUnderlyingSpot.svelte';
-  import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol, optionSide } from '$lib/data/decomposeSymbol';
   import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder, batchQuote } from '$lib/api';
   import { fetchClosePrice } from '$lib/data/closePrice.js';
   import {
@@ -459,7 +459,7 @@
       if (inst?.t === 'CE' || inst?.t === 'PE' || inst?.t === 'FUT') return inst.t;
     }
     // Digit-anchored classifiers (never a bare /CE$/ — RELIANCE is not an option).
-    if (isOptionSymbol(s)) return decomposeSymbol(s).optType || (s.endsWith('PE') ? 'PE' : 'CE');
+    if (isOptionSymbol(s)) return decomposeSymbol(s).optType || optionSide(s);
     if (isFutureSymbol(s)) return 'FUT';
     if (symType === 'OPT') return _pickedOptType || 'CE';
     if (symType === 'FUT') return 'FUT';
@@ -1548,7 +1548,7 @@
     if (inst?.t === 'CE') return 'CE';
     if (inst?.t === 'PE') return 'PE';
     if (inst?.t === 'EQ') return null;
-    if (isOptionSymbol(sym)) return sym.endsWith('PE') ? 'PE' : 'CE';
+    if (isOptionSymbol(sym)) return optionSide(sym);
     return null;
   });
 

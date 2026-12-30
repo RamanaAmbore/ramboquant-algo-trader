@@ -25,7 +25,7 @@ import { debugLog } from '$lib/debug/debugLog.js';
 import { getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
 import { resolveExpiryAnchor, legExtrinsicDisplay, positionExpPnl, positionExpPnlPieces, isExpiredHeldContract, expiredPositionExpPnl, expiredPositionExpPnlPieces } from '$lib/data/expiryPnl.js';
 import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE as _EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
-import { decomposeSymbol } from '$lib/data/decomposeSymbol.js';
+import { decomposeSymbol, optionSide } from '$lib/data/decomposeSymbol.js';
 import { targetsForProxy, getProxyRow } from '$lib/data/hedgeProxies.js';
 import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
 import { isFOSymbol, isOptionSymbol } from '$lib/data/derivativesMath.js';
@@ -167,7 +167,7 @@ const _posTier2 = $derived.by(() => {
       // lands. Reversed from the prior priority (polled-first) so Snapshot
       // Exp P&L / Legs TOTAL converge on the same source.
       const spot   = _rootSpotCache[root] || Number(p?.underlying_ltp || 0) || 0;
-      const isCE   = isOptionSymbol(p._sym) && p._sym.endsWith('CE'), isPE = isOptionSymbol(p._sym) && p._sym.endsWith('PE');
+      const isCE   = optionSide(p._sym) === 'CE', isPE = optionSide(p._sym) === 'PE';
       const isOpt  = isCE || isPE;
       const kind   = isOpt ? 'opt' : 'fut';
       if (p._qty !== 0) {

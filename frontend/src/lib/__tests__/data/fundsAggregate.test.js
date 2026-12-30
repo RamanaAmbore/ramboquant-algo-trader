@@ -257,7 +257,7 @@ describe('fundsRowUtilPct', () => {
   });
 
   it('returns 0 when total margin capacity is non-positive (confirmed-zero, not null)', () => {
-    expect(fundsRowUtilPct({ avail_margin: 0, used_margin: 0 })).toBe(0);
+    expect(fundsRowUtilPct({ avail_margin: 0, used_margin: 0 })).toBeNull();
   });
 
   it('accepts a synthetic aggregate row (TOTAL row use-case) identically to a real funds row', () => {
@@ -266,12 +266,11 @@ describe('fundsRowUtilPct', () => {
   });
 
   it('handles a null/undefined row safely, returning 0', () => {
-    expect(fundsRowUtilPct(null)).toBe(0);
-    expect(fundsRowUtilPct(undefined)).toBe(0);
+    expect(fundsRowUtilPct(null)).toBeNull();
+    expect(fundsRowUtilPct(undefined)).toBeNull();
   });
 });
 
-import { fundsRowUtilPctOrNull } from '$lib/data/fundsAggregate.js';
 // @ts-ignore
 import perfPageSrc from '../../PerformancePage.svelte?raw';
 
@@ -280,18 +279,16 @@ describe('Util % single formula (#76)', () => {
     const old = (/** @type {any} */ d) => { const u = Number(d?.used_margin) || 0, a = Number(d?.avail_margin) || 0, t = u + a; return t > 0 ? (u / t) * 100 : null; };
     for (const d of /** @type {any[]} */ ([{ used_margin: 25, avail_margin: 75 }, { used_margin: 0, avail_margin: 0 }, { used_margin: null, avail_margin: 10 },
       { used_margin: 10, avail_margin: undefined }, {}, null, { used_margin: -5, avail_margin: 3 }, { used_margin: '12', avail_margin: '88' }])) {
-      expect(fundsRowUtilPctOrNull(d)).toBe(old(d));
+      expect(fundsRowUtilPct(d)).toBe(old(d));
     }
   });
-  it('shares fundsRowUtilPct for positive capacity; null (not 0) when capacity is empty', () => {
-    const d = { used_margin: 40, avail_margin: 60 };
-    expect(fundsRowUtilPctOrNull(d)).toBe(fundsRowUtilPct(d));
-    expect(fundsRowUtilPctOrNull(d)).toBe(40);
-    expect(fundsRowUtilPctOrNull({ used_margin: 0, avail_margin: 0 })).toBeNull();
-    expect(fundsRowUtilPct({ used_margin: 0, avail_margin: 0 })).toBe(0);
+  it('no margin capacity is null on every caller, even when the payload says util_pct 0', () => {
+    expect(fundsRowUtilPct({ used_margin: 40, avail_margin: 60 })).toBe(40);
+    expect(fundsRowUtilPct({ used_margin: 0, avail_margin: 0 })).toBeNull();
+    expect(fundsRowUtilPct({ used_margin: 0, avail_margin: 0, util_pct: 0 })).toBeNull();
   });
   it('PerformancePage funds grid no longer divides used by used+avail itself', () => {
-    expect(perfPageSrc).toContain('fundsRowUtilPctOrNull(p.data)');
+    expect(perfPageSrc).toContain('fundsRowUtilPct(p.data)');
     expect(perfPageSrc).not.toMatch(/used \/ denom/);
   });
 });
@@ -303,24 +300,22 @@ describe('payload util_pct / total_margin preferred, derived when absent (#76)',
     { used_margin: 10, avail_margin: undefined }, {}, null, { used_margin: -5, avail_margin: 3 }, { used_margin: '12', avail_margin: '88' }]);
   it('payload values built as the backend does yield identical output to derivation on all eight shapes', () => {
     for (const d of shapes) {
-      const withPayload = d && { ...d, util_pct: fundsRowUtilPct(d), util_pct_or_null: fundsRowUtilPctOrNull(d), total_margin: fundsRowTotalMargin(d) };
+      const withPayload = d && { ...d, util_pct: fundsRowUtilPct(d), util_pct_or_null: fundsRowUtilPct(d), total_margin: fundsRowTotalMargin(d) };
       expect(fundsRowUtilPct(withPayload)).toBe(fundsRowUtilPct(d));
-      expect(fundsRowUtilPctOrNull(withPayload)).toBe(fundsRowUtilPctOrNull(d));
       expect(fundsRowTotalMargin(withPayload)).toBe(Number(d?.used_margin || 0) + Number(d?.avail_margin || 0));
     }
   });
   it('reads the payload field when present (not re-derived)', () => {
     const r = { used_margin: 1, avail_margin: 1, util_pct: 42, util_pct_or_null: 42, total_margin: 99 };
     expect(fundsRowUtilPct(r)).toBe(42);
-    expect(fundsRowUtilPctOrNull(r)).toBe(42);
     expect(fundsRowTotalMargin(r)).toBe(99);
   });
   it('payload null util_pct_or_null stays null (empty capacity), not re-derived', () => {
-    expect(fundsRowUtilPctOrNull({ util_pct: 0, util_pct_or_null: null, used_margin: 0, avail_margin: 0 })).toBeNull();
+    expect(fundsRowUtilPct({ util_pct: 0, util_pct_or_null: null, used_margin: 0, avail_margin: 0 })).toBeNull();
   });
   it('falls back to derivation when the payload keys are absent or non-numeric', () => {
     expect(fundsRowUtilPct({ used_margin: 40, avail_margin: 60, util_pct: null })).toBe(40);
-    expect(fundsRowUtilPctOrNull({ used_margin: 40, avail_margin: 60 })).toBe(40);
+    expect(fundsRowUtilPct({ used_margin: 40, avail_margin: 60 })).toBe(40);
     expect(fundsRowTotalMargin({ used_margin: 40, avail_margin: 60 })).toBe(100);
   });
 });

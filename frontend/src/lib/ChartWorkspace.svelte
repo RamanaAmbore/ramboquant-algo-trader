@@ -1601,12 +1601,12 @@
   // ── Info strip ────────────────────────────────────────────────────
   const _firstClose = $derived(Number(_bars[0]?.close) || null);
   const _lastClose  = $derived(Number(_bars[_bars.length - 1]?.close) || null);
-  const _dayPct     = $derived(
+  const _rangeChgPct     = $derived(
     (_firstClose && _lastClose)
       ? ((_lastClose - _firstClose) / _firstClose) * 100
       : null
   );
-  const _dayAbs     = $derived(
+  const _rangeChg     = $derived(
     (_firstClose && _lastClose) ? (_lastClose - _firstClose) : null
   );
   const _rangeLabel = $derived(
@@ -2451,11 +2451,12 @@
     {#if _lastClose != null}
       <span class="cw-info-close">₹{priceFmt(_lastClose)}</span>
     {/if}
-    {#if _dayPct != null}
-      <span class="cw-info-pct" class:cw-pos={_dayPct >= 0} class:cw-neg={_dayPct < 0}>
-        {_dayPct >= 0 ? '+' : ''}{_dayPct.toFixed(2)}%
-        {#if _dayAbs != null}
-          ({_dayAbs >= 0 ? '+' : ''}₹{priceFmt(Math.abs(_dayAbs))})
+    {#if _rangeChgPct != null}
+      <span class="cw-info-pct" class:cw-pos={_rangeChgPct >= 0} class:cw-neg={_rangeChgPct < 0}>
+        {_rangeLabel} chg
+        {_rangeChgPct >= 0 ? '+' : ''}{_rangeChgPct.toFixed(2)}%
+        {#if _rangeChg != null}
+          ({_rangeChg >= 0 ? '+' : '−'}₹{priceFmt(Math.abs(_rangeChg))})
         {/if}
       </span>
     {/if}

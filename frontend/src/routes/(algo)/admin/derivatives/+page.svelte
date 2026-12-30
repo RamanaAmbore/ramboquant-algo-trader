@@ -63,7 +63,7 @@
   import { derivStaleReasons } from '$lib/derivatives/staleReasons.js';
   import { expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
+  import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol, optionSide } from '$lib/data/decomposeSymbol';
   import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
@@ -6671,7 +6671,7 @@
         return;
       }
       const cellKey = isOptionSymbol(sym)
-        ? _quickKeyOpt(0, sym.endsWith('CE') ? 'CE' : 'PE') + ':' + sym
+        ? _quickKeyOpt(0, optionSide(sym)) + ':' + sym
         : _quickKeyFut(sym);
       chainBasket = [...chainBasket, {
         key:      `${sideTag}|${cellKey}|${Date.now()}`,

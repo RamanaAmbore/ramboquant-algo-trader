@@ -9,7 +9,6 @@
   ],
   "files": {
     "MarketPulse.svelte": {
-      "bareCePe": 1,
       "rawCloseRead": 1,
       "rawChangeRead": 8
     },
@@ -24,12 +23,6 @@
       "localBookReduce": 2
     },
     "PositionStrip.svelte": {
-      "localHelperCopy": 1
-    },
-    "SymbolPanelBasketBar.svelte": {
-      "bareCePe": 1
-    },
-    "account.js": {
       "localHelperCopy": 1
     },
     "data/candidateMetricsSummary.js": {
@@ -47,9 +40,6 @@
       "rawCloseRead": 2,
       "rawChangeRead": 2
     },
-    "data/lotPairSplit.js": {
-      "bareCePe": 1
-    },
     "data/moverShape.js": {
       "rawCloseRead": 4
     },
@@ -57,7 +47,6 @@
       "rawCloseRead": 3
     },
     "data/portfolioStore.svelte.js": {
-      "bareCePe": 2,
       "rawCloseRead": 1
     },
     "data/pulseColumns.js": {
@@ -70,13 +59,9 @@
       "rawChangeRead": 2
     },
     "data/pulseUnified.js": {
-      "bareCePe": 1,
       "rawCloseRead": 6,
       "rawChangeRead": 24,
       "storeCloseRead": 3
-    },
-    "dateFormat.js": {
-      "localHelperCopy": 1
     },
     "derivatives/pageLoad.js": {
       "rawCloseRead": 2
@@ -89,11 +74,9 @@
       "storeCloseRead": 1
     },
     "order/OrderTicket.svelte": {
-      "bareCePe": 2,
       "rawChangeRead": 1
     },
     "routes/(algo)/admin/derivatives/+page.svelte": {
-      "bareCePe": 1,
       "localHelperCopy": 1,
       "rawCloseRead": 4
     },

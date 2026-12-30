@@ -127,6 +127,8 @@ export const QUOTE_OWNERS = [
   'data/underlyingSpotStore.svelte.js', 'data/resolveUnderlying.js', 'data/underlyingQuoteUtils.js',
   'data/symbolStore.svelte.js', 'data/symbolStoreArbitration.js', 'data/marketDataStores.svelte.js',
 ];
+// The files that DEFINE isRealAcct / todayIST are not copies of them.
+export const HELPER_OWNERS = ['account.js', 'dateFormat.js'];
 const ALL_RULES = { ...SSOT_RULES, ...QUOTE_RULES };
 
 /** @param {string} src @returns {Record<string, number>} */
@@ -142,6 +144,7 @@ const ssotCurrent = /** @type {Record<string, Record<string, number>>} */ ({});
 for (const [p, src] of Object.entries(ALL_SRC)) {
   const c = ssotCounts(/** @type {string} */ (src));
   const file = p.replace(/^(\.\.\/)+/, '');
+  if (HELPER_OWNERS.includes(file)) c.localHelperCopy = 0;
   if (QUOTE_OWNERS.includes(file)) for (const rule of Object.keys(QUOTE_RULES)) c[rule] = 0;
   if (Object.values(c).some((n) => n > 0)) ssotCurrent[file] = c;
 }

@@ -63,3 +63,12 @@ describe('symbolRoot / derivativeRoot', () => {
     expect(derivativeRoot('M&M26DECFUT')).toBe('M&M');
   });
 });
+
+import { optionSide } from '$lib/data/decomposeSymbol.js';
+describe('optionSide', () => {
+  it('names the side of a real option only', () => {
+    expect(optionSide('NIFTY26DEC25000CE')).toBe('CE');
+    expect(optionSide('crudeoil26dec6000pe')).toBe('PE');
+    for (const s of ['RELIANCE', 'BAJFINANCE', 'NIFTY26DECFUT', '', null]) expect(optionSide(s)).toBeNull();
+  });
+});

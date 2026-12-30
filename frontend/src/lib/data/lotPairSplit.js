@@ -93,7 +93,7 @@
  * Pure, synchronous, no mutation of the input array or its row objects.
  */
 
-import { decomposeSymbol } from './decomposeSymbol.js';
+import { decomposeSymbol, optionSide } from './decomposeSymbol.js';
 
 /**
  * Amount-shaped fields that must be pro-rated (proportionally, remainder-
@@ -139,13 +139,6 @@ function _rootFallback(sym) {
   return s || sym.toUpperCase();
 }
 
-/** @param {string} sym @returns {'CE'|'PE'|null} */
-function _optTypeFallback(sym) {
-  const s = sym.toUpperCase();
-  if (!/\d(CE|PE)$/.test(s)) return null; // requires a digit before the suffix — "BAJFINANCE" must not match
-  return s.endsWith('CE') ? 'CE' : 'PE';
-}
-
 /**
  * @param {string} sym
  * @returns {{root: string, optType: 'CE'|'PE'|null}}
@@ -155,7 +148,7 @@ function _rootAndOptType(sym) {
   if (d && (d.kind === 'opt' || d.kind === 'fut')) {
     return { root: d.root || sym, optType: d.optType ?? null };
   }
-  return { root: _rootFallback(sym), optType: _optTypeFallback(sym) };
+  return { root: _rootFallback(sym), optType: optionSide(sym) };
 }
 
 /**

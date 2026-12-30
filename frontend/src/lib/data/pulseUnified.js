@@ -36,7 +36,7 @@ import { draftEntryToPositionRow } from './draftRowMerge.js';
 // file's own holdings Day P&L formula against the SAME one
 // portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
 // diverge again — see that function's own doc for the prior divergence.
-import { isOptionSymbol } from './decomposeSymbol.js';
+import { isOptionSymbol, optionSide } from './decomposeSymbol.js';
 import { modelDayPnlIsGap } from './nav.js';
 import { selectPosition, selectHolding } from './bookRows.js';
 
@@ -110,7 +110,7 @@ export function parseSymbol(sym, getInst) {
     // inst.t is authoritative: an EQ row (RELIANCE, PRINCEPIPE) is never an
     // option however its ticker ends; the suffix fallback is digit-anchored.
     if (t === 'CE' || t === 'PE') optType = t;
-    else if (t !== 'EQ' && isOptionSymbol(sym)) optType = /PE$/i.test(sym) ? 'PE' : 'CE';
+    else if (t !== 'EQ' && isOptionSymbol(sym)) optType = optionSide(sym);
     const kind = optType ? 'opt' : (t === 'FUT' ? 'fut' : (t === 'EQ' ? 'eq' : null));
     return { underlying: inst.u || null, kind, strike: k, opt_type: optType, expiry: inst.x || null };
   }

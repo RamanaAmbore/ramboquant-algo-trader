@@ -20,7 +20,7 @@
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
-  import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { isOptionSymbol, isFutureSymbol, optionSide } from '$lib/data/decomposeSymbol.js';
   import { ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
     fetchWatchlists, fetchWatchlist, createWatchlist,
@@ -2947,7 +2947,7 @@
     // inst.e (the broker's authoritative value).
     const sym = String(inst.s || '').toUpperCase();
     if (String(inst.t || '').toUpperCase() === 'EQ') typeInput = 'EQ';
-    else if (isOptionSymbol(sym)) typeInput = sym.endsWith('PE') ? 'PE' : 'CE';
+    else if (isOptionSymbol(sym)) typeInput = optionSide(sym);
     else if (isFutureSymbol(sym) || inst.virtual) typeInput = 'FU';
     else                          typeInput = 'EQ';
     // Virtual roots (GOLD, GOLD_NEXT) must be added directly — they are
