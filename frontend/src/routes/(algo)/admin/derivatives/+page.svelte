@@ -1016,7 +1016,7 @@
    *  label again. This anchor stays unconditional (still gated only on
    *  "at least one real CE/PE present", same as before). */
   /** The selected underlying's {ltp, close, resolvedTs}: the legs grid's anchor
-   *  row and the payoff overlay both read this one value (#186). */
+   *  row and the payoff overlay both read this one value (issue 186). */
   const _selSpot = $derived.by(() => resolveUnderlyingSpotTriple(selectedUnderlying, {
     positions, holdings, undLive: _undLive, underlyingQuotes: _underlyingQuotes, findNearestFuture,
     decomposeSymbol,
@@ -2727,7 +2727,7 @@
 
   // payoffPrevClose — the same basis as payoffSpot (resolvePayoffBasis): the
   // grids' settlement prev_close for the same contract, never a broker quote
-  // close that bypasses the held row (#186).
+  // close that bypasses the held row (issue 186).
   const payoffPrevClose = $derived(_payoffBasis ? _payoffBasis.prevClose : _prevClose);
 
   // Live-adjusted: incorporate SSE-tick price moves on top of the broker
