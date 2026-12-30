@@ -4,6 +4,12 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 
 ## Hard rules
 
+**One book, one row selector (#187)** — Positions, holdings and funds are fetched once, by `positionsStore` / `holdingsStore` / `fundsStore`. No page or grid fetches them itself or keeps a second copy.
+- Per-row day P&L, lifetime P&L, %, qty and avg come from `selectPosition` / `selectHolding` ([bookRows.js](../../frontend/src/lib/data/bookRows.js)); totals (all, by account, by root, by filter) from `sumRows` / `totalsBy` / `summaryRows` / `moverRows`. `portfolioStore` applies the selector; surfaces read its rows. No local `reduce` over P&L.
+- Lifetime P&L and holdings Day P&L use one LTP, the symbolStore tick (polled `last_price` when there is none). Exceptions that keep the polled figure: positions Day P&L, a position opened today (so it equals its Day P&L), sim/paper books, draft and provisional legs.
+- Labels: "Chg %" is a price change; day P&L over previous value is "Day %".
+- Guards: `derivationSsotGuards.test.js`; parity across surfaces: `bookRows.test.js`.
+
 **No static help or count text in the UI (operator, standing)** — Explanations, how-to sentences, formula footnotes, chart captions and row/order counts ("N bars", "showing N of M", "N saved") never take a line or footer of their own.
 - Put the text behind the shared `InfoHint` (`popup`; the default mode expands inline) on the card title, column header or count badge. In a `CardHeader` it goes in the `left` snippet. A `title` attribute alone is only for desktop-only extras, since touch cannot reach it. Delete text that carries no information.
 - A bare number badge may stay; its words go in the hint. A truncated list marks the badge (`300+`) and says what is missing in the hint.
@@ -56,18 +62,8 @@ a bespoke copy of the apply logic) is fallback-only.
 | Underlying-anchor row fields | `_applyQuoteFields(row, snap, q)` at [`pulseUnified.js:712`](../../frontend/src/lib/data/pulseUnified.js#L712) and [`:730`](../../frontend/src/lib/data/pulseUnified.js#L730), the same entry point real rows use | None. The bespoke `_applyUnderlyingQuoteFields` is deleted |
 
 `row.close` stays live-quote-sourced for bid/ask/depth display and is deliberately not the Day P&L %
-denominator. **Two columns are headed "Chg %"**: the left grid `change_pct` column
-([`pulseColumns.js:496`](../../frontend/src/lib/data/pulseColumns.js#L496)) is the raw symbol day-change
-(no qty, live-quote-sourced by design); the right-grid `day_pnl_pct` column
-([`pulseColumns.js:643`](../../frontend/src/lib/data/pulseColumns.js#L643)) is Day P&L ÷ prev market value,
-and it is the one this fix changes. Movers keep their own poller and are not consolidated. Spec:
-PULSE_SPEC §11.3.
-Cross-reference (2026-12-08): the store-level enforcement of this rule for `close`, `ltp` and
-`day_change`/`day_change_pct` is the next entry below. The write-arbitration underneath every publisher
-is now enforced in `symbolStore`, not only by the Pulse consumers. The left-grid `change_pct` now
-reads the store-derived `day_change_pct` first, with the batch quote as fallback
-([pulseUnified.js:233](../../frontend/src/lib/data/pulseUnified.js#L233), [:270](../../frontend/src/lib/data/pulseUnified.js#L270)),
-so "live-quote-sourced" above describes the fallback, not the primary source.
+denominator. The left grid `change_pct` column is headed "Chg %" (raw symbol day change, no qty, live-quote-sourced);
+the right-grid `day_pnl_pct` column is headed "Day %" (Day P&L ÷ previous value).
 
 **Single arbitrated value per field, enforced in `symbolStore` — `ltp` staleness ratchet closed, `close` priority-ordered, `day_change`/`day_change_pct` store-derived (2026-12-08)** —
 `symbolStore` exposes one value per field to every consumer, whichever publisher wrote last. Its write

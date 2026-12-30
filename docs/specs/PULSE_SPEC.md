@@ -5,7 +5,9 @@ and data sources. Code, tests, and documentation must stay in sync with this fil
 
 **Version**: 1.30 — 2026-12-02  
 **Owner**: Platform  
-**Linked files**: `frontend/src/lib/MarketPulse.svelte` · `frontend/src/lib/data/marketDataStores.svelte.js` · `frontend/src/lib/data/positionsDayPnlStore.svelte.js` · `frontend/src/lib/data/holdingsDayPnlStore.svelte.js` · `frontend/src/app.css` · `frontend/src/lib/data/quoteStream.js` · `frontend/src/lib/data/tickStaleness.svelte.js` · `frontend/src/lib/RefreshButton.svelte` · `backend/api/background.py` · `backend/api/routes/quote.py` · `backend/api/routes/watchlist.py` · `backend/api/helpers/snapshot_gate.py` · `backend/api/algo/daily_snapshot.py` · `backend/api/routes/holdings.py`
+**Note (#187)**: references below to `positionsDayPnlStore`, `holdingsDayPnlStore`, `positionsDerivedStore` and the `pulse*Store` pair describe removed modules; §11.1 is current.
+
+**Linked files**: `frontend/src/lib/MarketPulse.svelte` · `frontend/src/lib/data/marketDataStores.svelte.js` · `frontend/src/lib/data/bookRows.js` · `frontend/src/lib/data/portfolioStore.svelte.js` · `frontend/src/app.css` · `frontend/src/lib/data/quoteStream.js` · `frontend/src/lib/data/tickStaleness.svelte.js` · `frontend/src/lib/RefreshButton.svelte` · `backend/api/background.py` · `backend/api/routes/quote.py` · `backend/api/routes/watchlist.py` · `backend/api/helpers/snapshot_gate.py` · `backend/api/algo/daily_snapshot.py` · `backend/api/routes/holdings.py`
 
 ---
 
@@ -665,51 +667,12 @@ with no live-SSE-tick dependency at all:
 **Throttle** — 4 Hz (250ms, `_LTP_PAINT_MS` constant in MarketPulse.svelte); SSE ticks can 
 fire 100/sec under load but are throttled to one paint per 250ms minimum
 
-### 11.1 Position Day P&L SSOT (`positionsDayPnlStore`)
+### 11.1 Positions and holdings figures (one selector)
 
-Module-level singleton in `frontend/src/lib/data/positionsDayPnlStore.svelte.js` is a 
-backward-compat shim that delegates to `portfolioStore.svelte.js`. It exports `{ total, 
-byKey }` where:
-- `total` — sum of all position day P&L (₹ value, real-time)
-- `byKey` — symbol-to-day_pnl map, keyed by plain uppercase tradingsymbol (no exchange prefix)
-- `setFromPulse()` — no-op as of 2026-09 (Pulse no longer overrides store)
-
-**Underlying SSOT**: Computation has moved to `portfolioStore.svelte.js`, which consolidates 
-positions, holdings, and funds into one reactive computation via `$derived.by()`. The shim 
-provides backward compatibility for existing consumers.
-
-**Consumers**:
-- **PositionStrip P pill** (nav): reads `store.total` for hero nav badge
-- **Dashboard hero** (if applicable): reads `store.total` for quick-scan P&L
-- **MarketPulse positions grid TOTAL row**: reads from store for pinned-row aggregation
-
-**Rationale**: Unified backend consolidation eliminates race conditions where separate 
-stores went null during poll refresh cycles, causing derived values to zero out.
-
-### 11.2 Holdings Day P&L SSOT (`holdingsDayPnlStore`)
-
-Module-level singleton in `frontend/src/lib/data/holdingsDayPnlStore.svelte.js` is a 
-backward-compat shim that delegates to `portfolioStore.svelte.js`. It exports `{ total, 
-byKey, byAccount, chgPctByKey }` where:
-- `total` — sum of all holdings day P&L (₹ value, real-time)
-- `byKey` — symbol-to-day_pnl map, keyed by plain uppercase tradingsymbol
-- `byAccount` — per-account holdings day P&L breakdown + `'TOTAL'` for pulse-scope aggregate
-- `chgPctByKey` — symbol-to-day_pnl_percent map
-
-**Underlying SSOT**: Computation has moved to `portfolioStore.svelte.js` (same unified 
-store as §11.1 positions). The shim provides backward compatibility for existing consumers.
-
-**Consumers**:
-- **PositionStrip H pill** (nav): reads `store.byAccount['TOTAL']` for hero nav badge
-- **Dashboard hero** (if applicable): reads `store.total` + `store.byAccount` for summary cards
-- **Pulse Holdings grid TOTAL row**: uses same store for consistency
-- **NavStrip holdings display**: reads store directly
-
-**Rationale**: Holdings day P&L previously stale when broker reset to 0 at settlement. 
-Unified store consolidation ensures consistent values across NavStrip, Dashboard, and Pulse 
-throughout closed-hours window.
-
----
+`positionsStore` / `holdingsStore` are the only fetches of the book. `bookRows.js` computes each
+row (`selectPosition`, `selectHolding`) and the totals (`sumRows`, `totalsBy`, `summaryRows`).
+`portfolioStore` applies them; Pulse grids, Pulse summaries, NavStrip, NavBreakdown, dashboard,
+Performance and derivatives read the result. Rules: [frontend-ui.md](../reference/frontend-ui.md) "Hard rules".
 
 ### 11.3 Single Arbitrated Source per Field — Chg% Denominator and Anchor Rows (2026-10-20)
 
@@ -729,10 +692,9 @@ Commits `9a983ca5` (Chg% denominator) and `8d6be90e` (anchor consolidation).
 - **Underlying-anchor rows**: `mergeUnderlyingAnchors()` calls the shared `_applyQuoteFields(row, snap,
   q)` at both sites. The `snap` argument is the symbolStore copy keyed by the anchor's resolved
   tradingsymbol. The bespoke fill-only-if-null `_applyUnderlyingQuoteFields` is deleted.
-- **Two columns are both headed "Chg %"**: the left grid `change_pct` column is the raw symbol
-  day-change with no quantity weighting, live-quote-sourced by design (see §14 Column Definitions).
-  The right-grid `day_pnl_pct` column is Day P&L ÷ prev market value and is the column this change
-  affects. Operators comparing the two should expect them to differ.
+- **"Chg %" and "Day %"**: the left grid `change_pct` column ("Chg %") is the raw symbol
+  day change with no quantity weighting, live-quote-sourced by design (see §14 Column Definitions).
+  The right-grid `day_pnl_pct` column ("Day %") is Day P&L ÷ prev market value. They differ.
   As of 2026-12-08 the left-grid `change_pct` primary source is the symbolStore-derived
   `day_change_pct` (`pulseUnified.js` lines 233 and 270); the batch quote `change_pct` is the fallback.
   The "live-quote-sourced" wording above describes that fallback.
@@ -829,8 +791,8 @@ Positions grid (`mkRightColDefs()` minus `pnl_per_share`, `inv_val`, `cur_val` �
   fallback rendering for unenriched rows. Not shown in holdings grid.
 - 5d sparkline (44px)
 - LTP (77px) — SSE tick + vs-avg/vs-prev heat; snapshot-frozen when is_animating=false
-- Chg % (64px) — `day_pnl_pct`: Day P&L ÷ prior market value (close × qty); tick-flash on poll change
-- **Lots** (52px, immediately after Chg %) — qty in F&O lot units via `lotsForRow()`; null hidden
+- Day % (64px) — `day_pnl_pct`: Day P&L ÷ prior market value (close × qty); tick-flash on poll change
+- **Lots** (52px, immediately after Day %) — qty in F&O lot units via `lotsForRow()`; null hidden
 - **Model** (68px, 2026-12-03) — `PositionRow.model_price`, the raw per-unit model-derived price;
   options and futures only. Null renders the grid's null placeholder, never 0. See §17.10.
 - Qty (56px) — net qty, aggregated across accounts; null hidden. A flat closed F&O leg shows its
