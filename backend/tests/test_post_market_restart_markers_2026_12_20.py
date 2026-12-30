@@ -40,12 +40,12 @@ def test_close_window_summer_normal_runs_full_window():
 
 
 # ── _run_close_once harness ──────────────────────────────────────────────────
-def _run_close(now, seg, state=None, marker="", positions=None, send=None, override=None):
+def _run_close(now, seg, state=None, marker="", positions=None, send=None, override=None, holdings=None):
     from backend.api.background import _run_close_once, _default_seg_state
     state = state if state is not None else {"close_seg_state": _default_seg_state()}
     df = pd.DataFrame()
     send = send if send is not None else MagicMock()
-    fetch_h = MagicMock(return_value=(df, df))
+    fetch_h = MagicMock(return_value=(df if holdings is None else holdings, df))
 
     async def _mock_run(fn, *a):
         return fn(*a)

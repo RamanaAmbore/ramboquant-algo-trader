@@ -14,6 +14,7 @@ from backend.api.background_tasks.broker_fetch import (
     _fetch_margins_direct,
     _fetch_positions_direct,
     _rebuild_positions_summary,
+    _rebuild_holdings_summary,
 )
 from backend.api.background_tasks._common import _run, logger
 from backend.api.helpers.exchange_clock import is_trading_day_today
@@ -337,6 +338,12 @@ async def _run_close_once(state: dict) -> None:
                     # this close-summary alert path never disagrees with the
                     # live /api/positions route or the performance-refresh
                     # NavStrip rollup on the same underlying data.
+                    try:   # #187: holdings against the settlement LTP, as the route
+                        from backend.api.routes.holdings import _override_stale_close_for_holdings
+                        await _override_stale_close_for_holdings(df_h)
+                        sum_h = _rebuild_holdings_summary(df_h)
+                    except Exception as _hoe:
+                        logger.warning(f"[BROKER-DAILY] close-summary holdings override failed: {_hoe}")
                     try:
                         from backend.api.routes.positions import _patch_raw_positions
                         df_p = await _patch_raw_positions(df_p)   # #187
