@@ -464,6 +464,8 @@ test('after a close + reopen of the SAME kind, the popup still live-updates on a
 });
 
 test('Unrealized popup never shows a spurious "Unattributed" row after a live LTP tick lands mid-session (advisor-reviewed fix)', async ({ page }) => {
+  // #187: a tick is used only while the exchange is open: a fixed weekday session time.
+  await page.clock.setFixedTime(new Date('2026-12-30T05:30:00Z'));
   await injectAuth(page);
   await mockAll(page);
   // average_price is required for the live-LTP branch of

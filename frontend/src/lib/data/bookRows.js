@@ -1,13 +1,13 @@
 /**
  * bookRows.js — the ONE per-row selector and totals reducer for the book
- * (positions + holdings). Pure (no runes, no stores): the caller injects the
- * symbolStore tick. portfolioStore, Pulse, dashboard, Performance,
+ * (positions + holdings). No runes, no stores: the caller injects the
+ * symbolStore tick, which is used only while the row's own exchange is open. portfolioStore, Pulse, dashboard, Performance,
  * derivatives and NavBreakdown all read these figures.
  *
  * Selected fields are added next to the raw broker fields, which are never
  * overwritten (Day P&L reads raw `pnl`, so overwriting it would feed the live
  * lifetime figure back into Day P&L):
- *   _live_ltp  tick, else the polled last_price
+ *   _live_ltp  tick (open exchange only), else the polled last_price
  *   _live_pnl  lifetime P&L, tick-live
  *   _day_pnl   positions: baseline diff, poll-only. holdings: tick-live
  *   _prev_mv   previous-session value (the Day % denominator), null if unknown
@@ -22,11 +22,24 @@ import {
   dayChangePct, isOpenedToday,
 } from './nav.js';
 import { closedEntryAvg } from './closedQty.js';
+import { segmentOpenForExchange } from '../marketHours.js';
 
 const _n = (/** @type {any} */ v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
 const _sym = (/** @type {any} */ r) => String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
 const _acct = (/** @type {any} */ r) => String(r?.account || '').toUpperCase();
 const _pos = (/** @type {any} */ v) => (v != null && Number(v) > 0 ? Number(v) : null);
+
+/**
+ * The tick a row may use: null while its exchange is closed, so a leftover SSE
+ * or quote value never moves the settled snapshot.
+ * @param {any} r
+ * @param {number|null|undefined} tick
+ * @param {string} [exch] used when the row carries no exchange
+ */
+function _openTick(r, tick, exch = '') {
+  const v = _pos(tick);
+  return v != null && segmentOpenForExchange(String(r?.exchange || exch).toUpperCase()) ? v : null;
+}
 
 /**
  * Tick-live lifetime P&L of one row. The broker's polled `pnl` plus the price
@@ -64,7 +77,7 @@ function _pnlPct(/** @type {any} */ r, /** @type {number} */ pnl) {
  * @param {number|null} [tick] symbolStore ltp; pass null for a sim/paper book
  */
 export function selectPosition(r, tick = null) {
-  const live = isOpenedToday(r) ? null : _pos(tick);
+  const live = isOpenedToday(r) ? null : _openTick(r, tick);
   const pnl = lifetimePnl(r, live);
   const day = baseDayPnlForPosition(r);
   const prevMv = positionPrevMv(r);
@@ -88,7 +101,7 @@ export function selectPosition(r, tick = null) {
  * @param {number|null} [tick] symbolStore ltp
  */
 export function selectHolding(h, tick = null) {
-  const live = _pos(tick);
+  const live = _openTick(h, tick, 'NSE');
   const qty = _n(h?.quantity);
   const last = _pos(h?.last_price);
   // A CNC holding's lifetime P&L is all unrealised: (tick - avg) x remaining qty.
@@ -262,5 +275,5 @@ export function moverRows(rows) {
  */
 export function liveRowPnl(c, tick) {
   if (c?.source !== 'live' || c?.kind === 'eq' || c?._openedToday || c?._provisional) return _n(c?.pnl);
-  return lifetimePnl(c, tick);
+  return lifetimePnl(c, _openTick(c, tick));
 }

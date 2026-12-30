@@ -12,7 +12,8 @@
  *    `_compute_snapshot_day_pnl`. The carried-row baseline is re-derived
  *    from that same settlement-anchored figure (2026-12-16 cross-session fix).
  *  - Frontend (frontend/src/lib/data/pulseUnified.js mergePositionRows): the
- *    day P&L is the SSOT `baseDayPnlForPosition(r)` per row. It does not call
+ *    day P&L is `selectPosition(r)` (bookRows.js), i.e. the SSOT
+ *    `baseDayPnlForPosition(r)` per row. It does not call
  *    livePositionDayPnl and carries no isMarketOpen() / _mktOpen gate, so a
  *    closed-hours snapshot is never zeroed by a live-LTP recompute.
  *
@@ -99,7 +100,13 @@ test.describe('Positions day P&L closed-hours SSOT', () => {
     expect(mergeStart, 'mergePositionRows must be defined in pulseUnified.js').toBeGreaterThan(-1);
     const mergeEnd = source.indexOf('export function mergeHoldingRows', mergeStart);
     const mergeBody = mergeEnd > -1 ? source.slice(mergeStart, mergeEnd) : source.slice(mergeStart, mergeStart + 2000);
-    expect(mergeBody, 'mergePositionRows day P&L must use the SSOT baseDayPnlForPosition(r)').toContain('row.day_pnl = (row.day_pnl ?? 0) + baseDayPnlForPosition(r);');
+    // #187: the figure comes from the book selector, which applies the formula to the raw row.
+    expect(mergeBody).toContain('const sel = selectPosition(r, ');
+    expect(mergeBody, 'mergePositionRows day P&L must be the selector figure').toContain('row.day_pnl = (row.day_pnl ?? 0) + sel._day_pnl;');
+    const book = readFileSync(new URL('bookRows.js', FRONTEND_DATA), 'utf-8');
+    expect(book).toContain('const day = baseDayPnlForPosition(r);');
+    // A closed exchange takes no tick, so a closed-hours snapshot stays frozen.
+    expect(book).toContain('segmentOpenForExchange(');
     expect(mergeBody, 'mergePositionRows must not call isMarketOpen()').not.toContain('isMarketOpen()');
     expect(mergeBody, 'mergePositionRows must not use _mktOpen').not.toContain('_mktOpen');
   });

@@ -29,6 +29,12 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
+// Tick cases assume an open session; without this they depend on the clock.
+vi.mock('$lib/marketHours.js', async (orig) => ({
+  .../** @type {any} */ (await orig()),
+  segmentOpenForExchange: () => true,
+}));
+
 // positionsDerivedStore + holdingsDayPnlStore are Svelte 5 reactive modules
 // (.svelte.js) — mock them so vitest doesn't process $state/$derived runes.
 vi.mock('$lib/data/positionsDerivedStore.svelte.js', () => ({

@@ -13,6 +13,8 @@ const HOLD = { account: 'ZG0001', tradingsymbol: 'INFY', exchange: 'NSE', quanti
 
 async function mockBook(page, { login = true } = {}) {
   if (login) await loginAsAdmin(page);
+  // The tick is used only while the exchange is open: a fixed weekday session time.
+  await page.clock.setFixedTime(new Date('2026-12-30T05:30:00Z'));
   await page.route('**/api/market/status', (r) => json(r, { nse_open: true, mcx_open: true, any_open: true, is_holiday: false }));
   await page.route('**/api/positions**', (r) => json(r, { source: 'live', rows: [POS], refreshed_at: new Date().toISOString() }));
   await page.route('**/api/holdings**', (r) => json(r, { source: 'live', rows: [HOLD], refreshed_at: new Date().toISOString() }));
@@ -44,6 +46,23 @@ test('@desktop-only Performance: a tick moves lifetime 1.00L to 1.05L and holdin
   for (let i = 0; i < 20; i++) await tick(page, 'INFY', 106 + (i % 2));
   await page.waitForTimeout(800);
   expect(calls, 'ticks must not trigger book fetches').toBeLessThanOrEqual(3);
+});
+
+test('@desktop-only closed exchange: a leftover tick leaves the settled figures', async ({ page }) => {
+  await mockBook(page);
+  await page.clock.setFixedTime(new Date('2026-12-27T06:00:00Z')); // a Sunday
+  await page.route('**/api/market/status', (r) => json(r, { nse_open: false, nfo_open: false, mcx_open: false, any_open: false, is_holiday: false }));
+  await page.route('**/api/holdings**', (r) => json(r, { source: 'snapshot', refreshed_at: new Date().toISOString(),
+    rows: [{ ...HOLD, prev_close: 110, close_price: 110, last_price: 110, day_change_val: 500, pnl: 20000 }] }));
+  await page.goto('/performance', { waitUntil: 'domcontentloaded' });
+  await expect(await cell(page, /NIFTY/, 'pnl')).toContainText('1.00L', { timeout: 25_000 });
+  await tick(page, 'NIFTY26DECFUT', 101);
+  await tick(page, 'INFY', 109.5);
+  await page.waitForTimeout(1500);
+  await expect(await cell(page, /NIFTY/, 'pnl')).toContainText('1.00L');
+  await page.getByRole('tab', { name: 'Holdings' }).click();
+  await expect(await cell(page, 'INFY', 'day_change_val')).toHaveText('₹500');
+  await expect(await cell(page, 'INFY', 'pnl')).toContainText('20K');
 });
 
 test('derivatives with a held stock: ticks add no strategy-analytics requests', async ({ page }) => {
@@ -87,6 +106,7 @@ test('both sign-out handlers reload the document, so no book rows stay in memory
   for (const f of ['src/routes/(public)/+layout.svelte', 'src/routes/(algo)/+layout.svelte']) {
     const fn = readFileSync(f, 'utf8').match(/function signOut\(\) \{[\s\S]*?\n {2}\}/)?.[0] ?? '';
     expect(fn, f).toContain("window.location.assign('/about')");
+    expect(fn, f).toContain('sealCache()');
   }
 });
 
