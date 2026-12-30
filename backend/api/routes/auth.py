@@ -471,13 +471,10 @@ async def _auth_nav_live_session_fallback(
         from backend.api.routes.holdings import (
             _override_stale_close_for_holdings, _pin_pending_open_holdings,
         )
-        from backend.api.routes.positions import (
-            _override_stale_close_from_snapshot, _resolve_pending_open_exchanges,
-            _pin_pending_open_rows,
-        )
+        from backend.api.routes.positions import _patch_raw_positions
         from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
         await _override_stale_close_for_holdings(df_h)
-        await _override_stale_close_from_snapshot(df_p)
+        df_p = await _patch_raw_positions(df_p)   # #187: same steps as the route
         # Item 1 (2026-10-22) — `_any_segment_open()` (this function's own
         # caller gate) is the BROAD broker-connectivity window, exactly
         # the gap the live incident exploited: this fallback can run at
@@ -492,11 +489,6 @@ async def _auth_nav_live_session_fallback(
                 {str(e).upper() for e in df_h['exchange'].dropna().unique()}
             )
             _pin_pending_open_holdings(df_h)
-        if not df_p.empty and 'exchange' in df_p.columns:
-            await prewarm_pending_open_segments(
-                {str(e).upper() for e in df_p['exchange'].dropna().unique()}
-            )
-            _pin_pending_open_rows(df_p, _resolve_pending_open_exchanges(df_p))
         sum_h = _rebuild_holdings_summary(df_h)
         sum_p = _rebuild_positions_summary(df_p)
         total_h = _auth_nav_total_row(sum_h)

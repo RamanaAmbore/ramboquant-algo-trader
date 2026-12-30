@@ -588,10 +588,8 @@ async def _hist_fetch_ledger_entries(
 
 
 async def _hist_upsert_entry(s, account: str, e: dict, now_utc: datetime) -> None:
-    """Upsert a single ledger entry dict into daily_book[kind='funds'].
-
-    Raises on insert error (caller should catch + increment skipped counter).
-    """
+    """Upsert one ledger entry into daily_book[kind='funds']; raises on error."""
+    from backend.api.algo.daily_snapshot_rows import drop_legacy_funds_row, funds_symbol
     from sqlalchemy import text as _text
     import json as _json
     seg = (e.get("segment") or "equity").lower()
@@ -600,7 +598,7 @@ async def _hist_upsert_entry(s, account: str, e: dict, now_utc: datetime) -> Non
         "account":      account,
         "segment":      seg,
         "kind":         "funds",
-        "symbol":       "__seg__",
+        "symbol":       funds_symbol(seg),
         "exchange":     seg.upper(),
         "qty":          int(e.get("debits") or 0),
         "avg_cost":     e.get("cash_available"),
@@ -610,6 +608,7 @@ async def _hist_upsert_entry(s, account: str, e: dict, now_utc: datetime) -> Non
         "payload_json": _json.dumps(e.get("payload") or {}, default=str),
         "captured_at":  now_utc,
     }
+    await drop_legacy_funds_row(s, params)
     await s.execute(_text("""
         INSERT INTO daily_book
             (date, account, segment, kind, symbol, exchange,

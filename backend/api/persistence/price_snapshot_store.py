@@ -84,6 +84,16 @@ async def stored_set(session_date: date, exchanges: "tuple[str, ...]", *,
         return _pairs(result.all())
 
 
+async def price_of(exchange: str, symbol: str, session_date: date) -> "float | None":
+    async with async_session() as s:
+        result = await s.execute(text(
+            "SELECT price FROM price_snapshot WHERE exchange = :e AND symbol = :s "
+            "AND session_date = :d AND price IS NOT NULL"),
+            {"e": exchange.upper(), "s": symbol.upper(), "d": session_date})
+        row = result.first()
+    return float(row[0]) if row else None
+
+
 async def recent_symbols(days: int = 4) -> "set[tuple[str, str]]":
     """(symbol, exchange) of the latest sessions' sets (sparkline universe)."""
     cutoff = timestamp_indian().date() - timedelta(days=days)

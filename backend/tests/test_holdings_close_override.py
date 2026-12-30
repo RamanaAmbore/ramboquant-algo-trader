@@ -443,13 +443,11 @@ class TestHoldingsCloseOverrideForHoldings:
         ):
             asyncio.run(_override_stale_close_for_holdings(df))
 
-        assert len(captured_sql) == 1, "Exactly one DB query should be issued"
+        # [0] = own-account lookup; the #186 last-session lookup follows.
         assert "holdings" in captured_sql[0].lower(), (
             f"Query must use kind='holdings', got: {captured_sql[0]}"
         )
-        assert "positions" not in captured_sql[0].lower(), (
-            "Query must NOT reference 'positions' kind"
-        )
+        assert "positions" not in captured_sql[0].lower(), "must not read 'positions'"
 
     def test_db_failure_leaves_previous_close_column_absent(self):
         """P2-B fix: DB exception must NOT zero out the prev_close column.

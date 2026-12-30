@@ -66,7 +66,7 @@ class TestPositionsSqlNoCOALESCE:
         )
 
     def test_sql_selects_daily_book_ltp_as_ref_close(self):
-        src = Path("backend/api/routes/positions.py").read_text()
+        src = Path("backend/api/routes/positions_snapshot_close.py").read_text()
         # Simplified: uses ltp AS ref_close directly (daily_book.ltp is the
         # canonical settlement LTP; the COALESCE fallback to close_price was removed).
         assert "ltp AS ref_close" in src, (

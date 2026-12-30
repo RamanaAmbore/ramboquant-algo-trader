@@ -66,7 +66,7 @@ from backend.api.routes.admin_pnl_helpers import (  # noqa: F401
     _csv_float,
     _decode_csv_bytes,
     _extract_upload_fields,
-    _pnl_build_where,
+    _pnl_build_where, _PNL_SOURCE_SQL,
     _pnl_safe_float,
     _resolve_upload_date,
     _validate_csv_headers,
@@ -193,8 +193,8 @@ async def _pnl_fetch_aggregates(
     f = _pnl_safe_float
 
     seg_rows = (await session.execute(text(f"""
-        SELECT segment, SUM(total_pnl), SUM(day_pnl), COUNT(*)
-        FROM daily_book WHERE {pnl_where}
+        SELECT segment, SUM(end_pnl), SUM(day_pnl), COUNT(*)
+        FROM {_PNL_SOURCE_SQL} WHERE {pnl_where}
         GROUP BY segment ORDER BY segment
     """), params)).fetchall()
     by_segment = [
@@ -204,8 +204,8 @@ async def _pnl_fetch_aggregates(
 
     acct_rows = (await session.execute(text(f"""
         SELECT account, segment, kind,
-               SUM(total_pnl), SUM(day_pnl), COUNT(*)
-        FROM daily_book WHERE {pnl_where}
+               SUM(end_pnl), SUM(day_pnl), COUNT(*)
+        FROM {_PNL_SOURCE_SQL} WHERE {pnl_where}
         GROUP BY account, segment, kind ORDER BY account, segment, kind
     """), params)).fetchall()
     by_account = [
@@ -215,10 +215,10 @@ async def _pnl_fetch_aggregates(
     ]
 
     sym_rows = (await session.execute(text(f"""
-        SELECT symbol, segment, SUM(total_pnl), SUM(day_pnl), COUNT(*)
-        FROM daily_book WHERE {pnl_where}
+        SELECT symbol, segment, SUM(end_pnl), SUM(day_pnl), COUNT(*)
+        FROM {_PNL_SOURCE_SQL} WHERE {pnl_where}
         GROUP BY symbol, segment
-        ORDER BY ABS(SUM(total_pnl)) DESC LIMIT 50
+        ORDER BY ABS(SUM(end_pnl)) DESC LIMIT 50
     """), params)).fetchall()
     by_symbol = [
         {"symbol": r[0], "segment": r[1],
@@ -284,9 +284,9 @@ async def _pnl_fetch_summary(
     """Fetch summary totals row."""
     f = _pnl_safe_float
     summ = (await session.execute(text(f"""
-        SELECT SUM(total_pnl), SUM(day_pnl),
+        SELECT SUM(end_pnl), SUM(day_pnl),
                COUNT(DISTINCT date), COUNT(DISTINCT account)
-        FROM daily_book WHERE {pnl_where}
+        FROM {_PNL_SOURCE_SQL} WHERE {pnl_where}
     """), params)).fetchone()
     return {
         "total_pnl":  f(summ[0]) if summ else 0.0,
