@@ -883,7 +883,7 @@ _ROW_COLS = [
     'price_estimated',
 ]
 
-_TTL = 30
+from backend.shared.helpers.cadence import POSITIONS_TTL_S as _TTL  # noqa: E402
 
 # Fields that must remain None when absent rather than being coerced to 0
 # by the general None-guard in the row-building comprehension.

@@ -161,7 +161,7 @@ def _ohlcv_trace_enabled() -> bool:
 
 _STRATEGY_ANALYTICS_CACHE: "_OrderedDict[str, tuple[float, Any]]" = _OrderedDict()
 _STRATEGY_ANALYTICS_CACHE_LOCK = _threading.Lock()
-_STRATEGY_ANALYTICS_CACHE_TTL   = 5     # seconds — matches frontend poll cadence
+from backend.shared.helpers.cadence import STRATEGY_ANALYTICS_TTL_S as _STRATEGY_ANALYTICS_CACHE_TTL  # noqa: E402
 _STRATEGY_ANALYTICS_CACHE_SIZE  = 64    # LRU cap
 
 

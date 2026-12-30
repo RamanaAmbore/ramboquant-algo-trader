@@ -30,7 +30,7 @@ from backend.shared.helpers.utils import mask_account
 logger = get_logger(__name__)
 
 SOURCE = "derived_from_order"
-_ORDERS_TTL_S = 15      # orders_helpers._ORDERS_TTL
+from backend.shared.helpers.cadence import ORDERS_TTL_S as _ORDERS_TTL_S  # noqa: E402
 
 
 def is_groww(broker_id: str) -> bool:

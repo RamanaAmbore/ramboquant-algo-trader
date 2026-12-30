@@ -361,7 +361,7 @@ _ROW_COLS = [
     'pnl_per_share',
 ]
 
-_TTL = 30  # seconds — background task invalidates on each refresh
+from backend.shared.helpers.cadence import HOLDINGS_TTL_S as _TTL  # noqa: E402
 
 
 def _override_stale_ltp_from_ticker(raw: pd.DataFrame) -> None:

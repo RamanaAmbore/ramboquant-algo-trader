@@ -27,7 +27,7 @@ from backend.shared.helpers.utils import mask_account
 
 logger = get_logger(__name__)
 
-_TTL = 30
+from backend.shared.helpers.cadence import FUNDS_TTL_S as _TTL  # noqa: E402
 _IST = ZoneInfo("Asia/Kolkata")
 
 _COL_MAP = {
