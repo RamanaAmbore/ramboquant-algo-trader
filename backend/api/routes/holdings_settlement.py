@@ -2,7 +2,7 @@
 (#172, #187)."""
 from backend.api.helpers.session_bound import is_session_day, last_completed_session
 from backend.api.helpers.settlement_peer import bound_snapshot_rows
-from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte
+from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte, price_row_sql
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.shared.helpers.session_anchor import session_anchor_sql, session_date_of
@@ -16,8 +16,6 @@ def _settle_batch_cte(kind: str = "holdings") -> str:
     lookback. This is the closed-hours Day P&L reference (CLAUDE.md "Critical math
     guards"); `daily_book.prev_close` is the broker's close (#172)."""
     anchor = session_anchor_sql("lb.max_at")
-    # a flat positions row stores the exit price, not the settlement
-    flat = "AND db.qty != 0" if kind == "positions" else ""
     return f"""settle_batch AS (
         SELECT DISTINCT ON (db.account, db.symbol)
                db.account, db.symbol, db.ltp AS settle_ltp,
@@ -25,7 +23,7 @@ def _settle_batch_cte(kind: str = "holdings") -> str:
         FROM daily_book db
         JOIN latest_batch lb
           ON db.account = lb.account
-        WHERE db.kind = '{kind}' {flat}
+        WHERE db.kind = '{kind}' AND {price_row_sql("db")}
           AND db.ltp IS NOT NULL AND db.ltp > 0
           AND db.captured_at < {anchor}
           AND db.captured_at >= {anchor} - INTERVAL '7 days'

@@ -193,9 +193,9 @@ def test_own_reference_queries_skip_flat_rows():
     import inspect
     from backend.api.routes import positions_snapshot_close as sc
     from backend.api.routes.holdings_settlement import _settle_batch_cte
-    assert "qty != 0" in _settle_batch_cte("positions")
+    assert "qty <> 0" in _settle_batch_cte("positions")
     for fn in (sc._fetch_snapshot_close_map, pos._apply_second_pass_fallback):
-        assert "qty <> 0" in inspect.getsource(fn), fn.__name__
+        assert "price_row_sql(" in inspect.getsource(fn), fn.__name__
 
 
 @pytest.mark.asyncio

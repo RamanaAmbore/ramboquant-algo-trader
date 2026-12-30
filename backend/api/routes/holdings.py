@@ -41,7 +41,7 @@ _IST = ZoneInfo("Asia/Kolkata")
 # Closed-hours snapshot helpers
 # ---------------------------------------------------------------------------
 
-from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte
+from backend.api.helpers.snapshot_sql import latest_batch_cte as _latest_batch_cte, price_row_sql
 
 _HOLDINGS_SNAPSHOT_SQL = f"""
     WITH {_latest_batch_cte(kind_sql="= 'holdings'", cutoff_param="snapshot_cutoff")},
@@ -52,7 +52,7 @@ _HOLDINGS_SNAPSHOT_SQL = f"""
         JOIN latest_batch lb
           ON db.account = lb.account
         WHERE db.kind = 'holdings'
-          AND db.ltp IS NOT NULL AND db.ltp > 0
+          AND db.ltp IS NOT NULL AND db.ltp > 0 AND {price_row_sql("db")}
           AND db.captured_at < lb.max_at
           AND db.captured_at >= lb.max_at - INTERVAL '7 days'
         ORDER BY db.account, db.symbol, db.captured_at DESC
@@ -470,13 +470,13 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
     try:
         from backend.api.database import async_session
         async with async_session() as session:
-            result = await session.execute(_sql_text("""
+            result = await session.execute(_sql_text(f"""
                     SELECT DISTINCT ON (account, symbol)
                            account, symbol,
                            ltp AS ref_close, captured_at
                     FROM daily_book
                     WHERE kind = 'holdings'
-                      AND ltp IS NOT NULL AND ltp > 0
+                      AND ltp IS NOT NULL AND ltp > 0 AND {price_row_sql()}
                       AND captured_at < :today_08
                     ORDER BY account, symbol, captured_at DESC
                 """), {"today_08": today_08})

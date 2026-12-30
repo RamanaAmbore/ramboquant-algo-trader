@@ -25,6 +25,7 @@ from backend.api.helpers.settlement_peer import (
 )
 from backend.api.routes.holdings_settlement import _snapshot_settlement_map
 from backend.api.routes.positions_closed_overlay import closed_day_fields
+from backend.api.helpers.snapshot_sql import price_row_sql
 from backend.api.helpers.snapshot_gate import (
     _any_segment_open, closed_hours_or_broker, is_exchange_closed_now,
     latest_snapshot_ltp_map,
@@ -756,7 +757,7 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
                     WHERE db.kind = 'positions'
                       AND db.captured_at < lb.max_at
                       AND db.captured_at >= lb.max_at - INTERVAL '7 days'
-                      AND db.ltp IS NOT NULL AND db.ltp > 0
+                      AND db.ltp IS NOT NULL AND db.ltp > 0 AND {price_row_sql("db")}
                       AND db.captured_at < :prev_batch_cutoff
                     ORDER BY db.account, db.symbol, db.captured_at DESC
                 ),
@@ -767,7 +768,7 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
                         db.captured_at AS settle_at
                     FROM daily_book db
                     JOIN latest_batch lb ON db.account = lb.account
-                    WHERE db.kind = 'positions' AND db.qty != 0
+                    WHERE db.kind = 'positions' AND db.qty != 0 AND {price_row_sql("db")}
                       AND db.ltp IS NOT NULL AND db.ltp > 0
                       AND db.captured_at < lb.cutoff_ts
                       AND db.captured_at >= lb.cutoff_ts - INTERVAL '7 days'
@@ -1458,12 +1459,12 @@ async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
             from backend.api.helpers.exchange_clock import settlement_cutoff_for
             cutoff = await settlement_cutoff_for("NON-MCX")
         async with async_session() as session:
-            result2 = await session.execute(_sql_text("""
+            result2 = await session.execute(_sql_text(f"""
                 SELECT DISTINCT ON (account, symbol) account, symbol, ltp AS prev_close,
                        captured_at
                 FROM daily_book
                 WHERE kind = 'positions'
-                  AND qty <> 0
+                  AND {price_row_sql()}
                   AND ltp IS NOT NULL AND ltp > 0
                   AND symbol = ANY(:syms)
                   AND captured_at < :cutoff

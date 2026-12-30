@@ -56,3 +56,12 @@ def latest_batch_cte(
         f"        GROUP BY {cols}\n"
         "    )"
     )
+
+
+def price_row_sql(alias: str = "") -> str:
+    """Predicate for a daily_book row whose `ltp` may be used as a price (#187):
+    not an exited row (qty 0 stores the exit VWAP) and not one flagged
+    `snapshot_extras.ltp_source` (a broker fallback stored as ltp)."""
+    a = f"{alias}." if alias else ""
+    return (f"{a}qty <> 0 AND ({a}payload_json IS NULL OR "
+            f"{a}payload_json NOT LIKE '%\"ltp_source\": %')")

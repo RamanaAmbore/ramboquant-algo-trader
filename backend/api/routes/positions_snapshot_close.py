@@ -7,6 +7,8 @@ logger = get_logger("backend.api.routes.positions")
 
 import pandas as pd
 
+from backend.api.helpers.snapshot_sql import price_row_sql
+
 
 # Shared CTE fragment — the batch-anchored base_pnl (yesterday's total_pnl)
 # lookup. Embedded (via string formatting, no f-string interpolation of
@@ -241,7 +243,7 @@ async def _fetch_snapshot_close_map(
                                captured_at AS ref_at
                         FROM daily_book
                         WHERE kind = 'positions'
-                          AND qty <> 0
+                          AND {price_row_sql()}
                           AND ltp IS NOT NULL AND ltp > 0
                           AND captured_at < :today_08
                         ORDER BY account, symbol, captured_at DESC
