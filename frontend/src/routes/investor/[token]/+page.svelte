@@ -17,6 +17,7 @@
   import { formatDateIST } from '$lib/dateFormat.js';
   import { navStore } from '$lib/data/navStore.svelte.js';
   import Select from '$lib/Select.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import InfoHint from '$lib/InfoHint.svelte';
 
   /** @typedef {{
@@ -104,6 +105,10 @@
     const [y, m] = selectedPeriod.split('-').map(Number);
     return `/api/investor/${token}/statement/${y}/${m}`;
   }
+
+  // History curve viewBox = its measured box (use:chartSize): 1 unit = 1 CSS px.
+  let curveW = $state(760);
+  let curveH = $state(240);
 </script>
 
 <svelte:head>
@@ -184,8 +189,8 @@
     <!-- History curve -->
     {#if history.length >= 2}
       {@const _pad = { l: 50, r: 12, t: 12, b: 24 }}
-      {@const W = 760}
-      {@const H = 260}
+      {@const W = curveW}
+      {@const H = curveH}
       {@const innerW = W - _pad.l - _pad.r}
       {@const innerH = H - _pad.t - _pad.b}
       {@const _vals = history.map(p => p.nav_share)}
@@ -198,7 +203,7 @@
       <section class="ip-chart">
         <h2 class="section-heading">Your value over time
           <InfoHint popup text={`${history.length} days`} /></h2>
-        <svg class="ip-svg" viewBox="0 0 760 260" preserveAspectRatio="none"
+        <svg class="ip-svg" viewBox="0 0 {curveW} {curveH}" use:chartSize={(w, h) => { curveW = w; curveH = h; }} preserveAspectRatio="none"
              aria-label="Investor NAV history">
           {#each [0.0, 0.25, 0.5, 0.75, 1.0] as t}
             {@const y = _pad.t + innerH * t}

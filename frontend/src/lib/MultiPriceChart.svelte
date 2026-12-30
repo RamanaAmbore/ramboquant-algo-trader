@@ -24,6 +24,7 @@
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import CardHeader from '$lib/CardHeader.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import ChartPopup from '$lib/ChartPopup.svelte';
   const { series = [], height = 240, title = '',
           emptyMsg = 'No ticks captured yet for any leg.',
@@ -53,13 +54,21 @@
   }
 
   // ── Chart geometry ─────────────────────────────────────────────────
-  const W      = 720;
+  // viewBox = the measured svg box (use:chartSize): 1 unit = 1 CSS px. The CSS
+  // box keeps the 720:height shape (never below 3/4 of height on a phone).
+  let W = $state(720);
+  let _measuredH = $state(0);
+  const H = $derived(_measuredH || height);
+  function _setSize(/** @type {number} */ w, /** @type {number} */ h) {
+    W = w; _measuredH = h;
+    hover = null;   // its pixel position is stale
+  }
   const PAD_L  = 50;
   const PAD_R  = 16;
   const PAD_T  = 8;
   const PAD_B  = 28;
   const innerW = $derived(W - PAD_L - PAD_R);
-  const innerH = $derived(height - PAD_T - PAD_B);
+  const innerH = $derived(H - PAD_T - PAD_B);
 
   // ── Build normalized series ────────────────────────────────────────
   // For each input series, derive {pctTicks: [{ts, pct, raw}]} where
@@ -254,7 +263,8 @@
     <div class="mpc-empty">{emptyMsg}</div>
   {:else}
     <div class="cp-frame">
-    <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none" class="mpc-svg"
+    <svg viewBox="0 0 {W} {H}" use:chartSize={_setSize}
+         style="aspect-ratio: 720 / {height}; min-height: {height * 0.75}px" preserveAspectRatio="none" class="mpc-svg"
          role="img" aria-label="Multi-leg premium chart"
          onpointermove={onPointerMove} onpointerleave={onPointerLeave}>
       <!-- Plot-area background tint — first child so it sits behind
@@ -272,8 +282,8 @@
 
       <!-- x-axis labels -->
       {#each xLabels as l}
-        <line class="chart-grid-line-minor" x1={l.x} x2={l.x} y1={PAD_T} y2={height - PAD_B} />
-        <text x={l.x} y={height - PAD_B + 14} text-anchor="middle"
+        <line class="chart-grid-line-minor" x1={l.x} x2={l.x} y1={PAD_T} y2={H - PAD_B} />
+        <text x={l.x} y={H - PAD_B + 14} text-anchor="middle"
               fill="var(--c-white)" font-size="11" font-weight="600">{l.label}</text>
       {/each}
 
@@ -292,7 +302,7 @@
       {#if scrubbedTs && !hover}
         {@const _stMs = Date.parse(scrubbedTs)}
         {#if Number.isFinite(_stMs)}
-          <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={height - PAD_B}
+          <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={H - PAD_B}
                 stroke="var(--algo-amber-70)" stroke-width="1.25"
                 stroke-dasharray="4 3" />
         {/if}
@@ -304,14 +314,14 @@
              and the legend already shows each leg's value at this x. -->
         <ChartCrosshair
           x={hover?.x} y={null}
-          bounds={{ top: PAD_T, bottom: height - PAD_B, left: PAD_L, right: W - PAD_R }}
+          bounds={{ top: PAD_T, bottom: H - PAD_B, left: PAD_L, right: W - PAD_R }}
           mode="vertical"
           showDot={false}
         />
       {/if}
     </svg>
     {#if hover}
-      <ChartPopup x={hover?.x} y={null} yFallback={PAD_T + 4} viewW={W} viewH={height}>
+      <ChartPopup x={hover?.x} y={null} yFallback={PAD_T + 4} viewW={W} viewH={H}>
         <div class="chart-tooltip-ts">{hover?.ts?.slice(11, 19)}</div>
         {#each normSeries as s}
           {@const row = hover?.rows?.find((r) => r.symbol === s.symbol)}

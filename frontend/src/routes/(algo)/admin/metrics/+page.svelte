@@ -698,4 +698,5 @@
     margin: 0.2rem 0 0.4rem;
     font-style: italic;
   }
+  .metrics-tile-svg path { vector-effect: non-scaling-stroke; }
 </style>

@@ -924,4 +924,6 @@
   @media (prefers-reduced-motion: reduce) {
     .perf-chart-svg path { transition: none !important; }
   }
+  /* Stretched sparkline: strokes keep their width. */
+  .perf-chart-svg path { vector-effect: non-scaling-stroke; }
 </style>

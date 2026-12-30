@@ -358,14 +358,14 @@
   // sit ABOVE both the Exp P&L and Day P&L pills with clear vertical
   // separation, not merely paint on top of them with contrast; the
   // z-order and colour work stay, this is additive). The label used
-  // to anchor at `(height - PAD_B) - 6` — just above the chart
+  // to anchor at `(H - PAD_B) - 6` — just above the chart
   // BASELINE — which is exactly the band the two pills occupy
   // (confirmed: that old anchor sat between the Exp pill's own span,
   // `[height-PAD_B-21, height-PAD_B-3]`, and the Day pill's,
   // `[height-PAD_B-48, height-PAD_B-30]`).
   // `_dayPillTop` re-derives the Day pill's own top-edge formula
-  // independently — `dayChipY = (height - PAD_B - 18 - 3) - 27`,
-  // i.e. `height - PAD_B - 48` — rather than reading it from the
+  // independently — `dayChipY = (H - PAD_B - 18 - 3) - 27`,
+  // i.e. `H - PAD_B - 48` — rather than reading it from the
   // template, since `bePins` is computed here in <script>, outside
   // that pill's own `{@const}` scope anyway (same reasoning the Day
   // pill's own comment gives for re-deriving the Exp pill's formula).
@@ -397,7 +397,7 @@
   // never follow a later `height` change.
   /** @type {Array<{be:number,label:string,pinY:number,dx:number,anchor:string}>} */
   const bePins = $derived.by(() => {
-    const dayPillTop = height - PAD_B - 48;
+    const dayPillTop = H - PAD_B - 48;
     const beGap = 10;
     const beFloor = PAD_T + 90;
     const bePinY = Math.max(dayPillTop - beGap, beFloor);
@@ -426,11 +426,21 @@
     });
   });
 
-  /** @type {{x:number,y:number,spot:number,today:number,expiry:number}|null} */
-  let hover = $state(null);
+  /** @type {{spot:number,today:number,expiry:number}|null} */
+  let _hoverPoint = $state(null);
+  const hover = $derived(_hoverPoint && {
+    ..._hoverPoint,
+    x: xOf(_hoverPoint.spot),
+    y: yOf(_hoverPoint.today ?? _hoverPoint.expiry),
+  });
 
   // ── Geometry ──────────────────────────────────────────────────────
-  const W = 720;
+  // viewBox = the measured plot box (use:chartSize): 1 unit = 1 CSS px, so
+  // text and strokes keep their size when the card grows. `height` only sets
+  // the CSS height (--chart-h); geometry reads H.
+  let W = $state(720);
+  let _measuredH = $state(0);
+  const H = $derived(_measuredH || height);
   // PAD_L widened to 36 to accommodate horizontal left-edge Y-axis labels.
   // PAD_B widened to 36 — milestone σ ticks (±1σ / ±2σ / ±2.5σ) draw a
   // stacked two-line label (colored σ-tag above the price) so the chart
@@ -443,7 +453,7 @@
   // price labels (σ row at +12/+25, BE row at +28 from baseline).
   const PAD_L = 52, PAD_R = 12, PAD_T = 14, PAD_B = 50;
   const innerW = $derived(W - PAD_L - PAD_R);
-  const innerH = $derived(height - PAD_T - PAD_B);
+  const innerH = $derived(H - PAD_T - PAD_B);
 
   // ── Zoom + pan state ──────────────────────────────────────────────
   // Operator can wheel-zoom into one strike or breakeven cluster, then
@@ -641,7 +651,7 @@
   $effect(() => {
     // Read every domain-shaping value so the effect reruns exactly when
     // one of them changes — never on a routine curve/spot/dayPnl update.
-    const sig = `${sMin}|${sMax}|${yDomain.lo}|${yDomain.hi}|${legSignature}|${pan ? JSON.stringify(pan) : ''}`;
+    const sig = `${W}x${H}|${sMin}|${sMax}|${yDomain.lo}|${yDomain.hi}|${legSignature}|${pan ? JSON.stringify(pan) : ''}`;
     untrack(() => {
       if (sig === _prevDomainSig) return;
       _prevDomainSig = sig;
@@ -662,7 +672,7 @@
     const y = yOf(level);
     // Suppress if outside the visible plot area (e.g. very deep debit strategy
     // where the cost line is off the bottom of the chart).
-    if (y < PAD_T || y > height - PAD_B) return null;
+    if (y < PAD_T || y > H - PAD_B) return null;
     return { y, level, label: netCost > 0 ? `Cost ₹${aggFmt(netCost)}` : `Credit ₹${aggFmt(-netCost)}` };
   });
 
@@ -676,7 +686,7 @@
   const dayPnlY = $derived.by(() => {
     if (dayPnl == null) return null;
     const y = yOf(dayPnl);
-    if (y < PAD_T || y > height - PAD_B) return null;
+    if (y < PAD_T || y > H - PAD_B) return null;
     return y;
   });
 
@@ -742,6 +752,7 @@
 
   import { untrack, onDestroy } from 'svelte';
   import { priceFmt, aggFmt, aggCompact } from '$lib/format';
+  import { chartSize, fitLabels, labelWidth } from '$lib/actions/chartSize.js';
   import { moneyFmt } from '$lib/data/moneyFmt';
   import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
   import { interpAt } from '$lib/data/derivativesMath.js';
@@ -983,7 +994,7 @@
   // accidentally treated as taps.
   let pinned = $state(false);
   function _dismissHover() {
-    hover = null;
+    _hoverPoint = null;
     pinned = false;
     _hoverSuppressUntil = Date.now() + 350;
   }
@@ -997,7 +1008,7 @@
   //
   // untrack() on the hover read so this $effect re-runs ONLY
   // when adjustedPayoff changes — not on every hover update.
-  // Without untrack the write below (`hover = {...}`) would
+  // Without untrack the write below (`_hoverPoint = {...}`) would
   // re-trigger the effect infinitely.
   $effect(() => {
     const src = adjustedPayoff;
@@ -1010,9 +1021,7 @@
         const d = Math.abs(p.spot - hoverSpot);
         if (d < bestDiff) { best = p; bestDiff = d; }
       }
-      hover = {
-        x:      hover.x,
-        y:      yOf(best.today_value != null ? best.today_value : best.expiry_value),
+      _hoverPoint = {
         spot:   best.spot,
         today:  best.today_value,
         expiry: best.expiry_value,
@@ -1041,8 +1050,7 @@
       const d = Math.abs(p.spot - xVal);
       if (d < bestDiff) { best = p; bestDiff = d; }
     }
-    hover = {
-      x: xOf(best.spot), y: yOf(best.today_value != null ? best.today_value : best.expiry_value),
+    _hoverPoint = {
       spot: best.spot, today: best.today_value, expiry: best.expiry_value,
     };
   }
@@ -1055,7 +1063,7 @@
       const dxPx = (e.clientX - pan.startClientX) * (W / rect.width);
       const dxVal = (dxPx / innerW) * (pan.startMax - pan.startMin);
       zoom = { xMin: pan.startMin - dxVal, xMax: pan.startMax - dxVal };
-      hover = null;
+      _hoverPoint = null;
       pinned = false;
       return;
     }
@@ -1066,7 +1074,7 @@
   // until the operator taps again (toggle behaviour, see onPointerDown).
   function onPointerLeave(/** @type {PointerEvent} */ e) {
     if (pinned) return;
-    if (e.pointerType !== 'touch') hover = null;
+    if (e.pointerType !== 'touch') _hoverPoint = null;
   }
   // Desktop click → toggle pin. Browsers only fire `click` when there's
   // no significant drag between pointerdown and pointerup, so the
@@ -1125,7 +1133,7 @@
     // Clear any residual hover tooltip on click start so the click
     // never has a popup flickering (operator: "popup appears and
     // disappears when clicking under refresh").
-    hover = null;
+    _hoverPoint = null;
     tgt.setPointerCapture?.(e.pointerId);
     pan = { startClientX: e.clientX, startMin: sMin, startMax: sMax };
   }
@@ -1179,9 +1187,9 @@
     : "Position lifetime P&amp;L at the current spot — Black-Scholes value of all open legs minus entry cost. NOT today's intraday move — use the Day P&amp;L pill for that.");
   // Pill hit targets: HTML buttons over the click-through foreground SVG.
   const _pillHitStyle = (/** @type {number} */ chipW, /** @type {number} */ chipY) =>
-    `left:${(spotX / W) * 100}%;top:${((chipY + 9) / height) * 100}%;width:max(44px, ${((chipW + 8) / W) * 100}%)`;
+    `left:${(spotX / W) * 100}%;top:${((chipY + 9) / H) * 100}%;width:max(44px, ${((chipW + 8) / W) * 100}%)`;
   const _pillAria = (/** @type {string} */ k, /** @type {string} */ v) => `${k} ${v}`;
-  const _expChipYv = $derived(height - PAD_B - 18 - 3);
+  const _expChipYv = $derived(H - PAD_B - 18 - 3);
   const _dayChipYv = $derived(_expChipYv - 27);
 
 
@@ -1247,6 +1255,15 @@
   const xTicks = $derived(
     _xTicksRaw.length > 0 ? _xTicksRaw : _stickyXTicks
   );
+
+  // Which σ ticks get a label at this width: ±1σ first, then ±2σ, ±2.5σ.
+  // The tick lines themselves are always drawn.
+  const xLabelShown = $derived(fitLabels(xTicks.map((t) => {
+    const a = t.sigma == null ? 9 : Math.abs(t.sigma);
+    const labelled = a === 1 || a === 2 || a === 2.5 || (a % 1 === 0 && a !== 0) || t.sigma == null;
+    const price = t.sigma == null ? t.label : aggFmt(Math.round(t.s));
+    return { x: xOf(t.s), w: labelled ? labelWidth(price, 10.5) : 0, rank: a === 1 ? 0 : a === 2 ? 1 : 2 };
+  })));
 </script>
 
 {#snippet toggleStack()}
@@ -1390,7 +1407,8 @@
       different effective widths — the garble the operator was
       seeing was the fg curve drifting off the bg coordinate grid.
     -->
-    <div class="payoff-svg-stack fs-fill {_pulse.classOf('payoff')}" class:payoff-snap={_snapTransition}>
+    <div class="payoff-svg-stack fs-fill {_pulse.classOf('payoff')}" class:payoff-snap={_snapTransition}
+         use:chartSize={(w, h) => { W = w; _measuredH = h; }}>
     <!-- Top-right Holdings/Draft toggle stack (iteration 3 relocation; see toggleStack snippet). -->
     {@render toggleStack()}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
@@ -1398,7 +1416,7 @@
     <!-- Payoff SVG: wheel-zoom + drag-pan + click-pin are pointer-native.
          role="application" communicates this to AT; keyboard zoom/pan is
          not practical for this chart type. -->
-    <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
+    <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none"
          class="payoff-svg" class:payoff-panning={pan !== null}
          role="application" aria-label="Option payoff diagram — wheel to zoom, drag to pan, click to pin"
          onwheel={onWheel}
@@ -1427,7 +1445,7 @@
       <!-- Profit / loss shading (under the curves so the lines pop) -->
       <path d={fillProfit} fill="var(--algo-green-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
       <path d={fillLoss}   fill="var(--algo-red-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
-      {#if decision}<PayoffDecisionLayer {decision} {spot} iv={ivProxy} {dte} {sMin} {sMax} {xOf} {yOf} left={PAD_L} right={W - PAD_R} top={PAD_T} bottom={height - PAD_B} avoidYs={_netCostY ? [_netCostY.y] : []} clipId={_clipId} />{/if}
+      {#if decision}<PayoffDecisionLayer {decision} {spot} iv={ivProxy} {dte} {sMin} {sMax} {xOf} {yOf} left={PAD_L} right={W - PAD_R} top={PAD_T} bottom={H - PAD_B} avoidYs={_netCostY ? [_netCostY.y] : []} clipId={_clipId} />{/if}
 
       <!-- Y-axis grid lines only — left-edge tick marks and faint
            numeric labels are gone; the spot-vertical chip column is
@@ -1448,7 +1466,7 @@
            Half-σ ticks (0.5, 1.5) are reference grid only.
            The center tick (0σ = spot) draws via the spot-line block below;
            skip it here to avoid overdrawing. -->
-      {#each xTicks as xt}
+      {#each xTicks as xt, xi}
         {@const wholeSigma  = xt.sigma != null && xt.sigma % 1 === 0}
         {@const isCenter    = xt.sigma === 0}
         {@const absSigma    = xt.sigma != null ? Math.abs(xt.sigma) : null}
@@ -1466,7 +1484,7 @@
                  σ bands read as a quiet risk-zone reference rather than
                  a structural axis competing with the curves / spot /
                  breakeven lines on top. -->
-            <line x1={xt.x} x2={xt.x} y1={PAD_T} y2={height - PAD_B}
+            <line x1={xt.x} x2={xt.x} y1={PAD_T} y2={H - PAD_B}
                   stroke={mColor} stroke-width="0.75"
                   stroke-dasharray="2 4" stroke-opacity="0.28"/>
           {:else}
@@ -1477,35 +1495,35 @@
                  preserved. Verified var()/color-mix() resolve correctly
                  in SVG stroke= presentation attributes (same finding as
                  ChartWorkspace.svelte's equivalent sites). -->
-            <line x1={xt.x} x2={xt.x} y1={PAD_T} y2={height - PAD_B}
+            <line x1={xt.x} x2={xt.x} y1={PAD_T} y2={H - PAD_B}
                   stroke={wholeSigma ? 'color-mix(in srgb, var(--algo-slate) 10%, transparent)' : 'color-mix(in srgb, var(--algo-slate) 6%, transparent)'}
                   stroke-width="0.75"
                   stroke-dasharray={wholeSigma ? '2 4' : '1 5'}/>
           {/if}
         {/if}
-        {#if isMilestone}
+        {#if isMilestone && xLabelShown[xi]}
           <!-- Stacked label: colored σ-tag (top) + price (bottom). The
                σ-tag inherits the milestone color so each band reads as a
                single visual unit. -->
-          <text x={xt.x} y={height - PAD_B + 12}
+          <text x={xt.x} y={H - PAD_B + 12}
                 text-anchor="middle"
                 fill={mColor}
                 font-size="10" font-weight="700"
                 style="font-family: var(--font-numeric)">
             {xt.label}
           </text>
-          <text x={xt.x} y={height - PAD_B + 25}
+          <text x={xt.x} y={H - PAD_B + 25}
                 text-anchor="middle"
                 fill={mColor}
                 font-size="10" font-weight="600"
                 style="font-family: var(--font-numeric); font-variant-numeric: tabular-nums">
             {Math.round(xt.s).toLocaleString('en-IN')}
           </text>
-        {:else if wholeSigma && !isCenter}
+        {:else if wholeSigma && !isCenter && !isMilestone && xLabelShown[xi]}
           <!-- Non-milestone whole-σ price label (only renders when
                spanSigmas > 2 so we'd see ±3σ etc; typical default
                spanSigmas=2.5 means every whole-σ is a milestone). -->
-          <text x={xt.x} y={height - PAD_B + 14}
+          <text x={xt.x} y={H - PAD_B + 14}
                 text-anchor="middle"
                 fill="var(--c-white)"
                 font-size="11" font-weight="600"
@@ -1557,7 +1575,7 @@
                grid but quieter than the bright cyan spot line so the
                eye reads spot → breakevens → σ-band in descending
                order of visual weight. -->
-          <line x1={bx} x2={bx} y1={PAD_T} y2={height - PAD_B}
+          <line x1={bx} x2={bx} y1={PAD_T} y2={H - PAD_B}
                 stroke="var(--algo-amber)" stroke-width="1.5"
                 stroke-opacity="0.65"
                 stroke-dasharray="6 3"/>
@@ -1668,13 +1686,13 @@
       {#if spot > sMin && spot < sMax}
         <!-- Halo glow — trimmed to 3 px α 0.10 per operator: "make
              the spot price line and darts less prominent". -->
-        <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
+        <line x1={spotX} x2={spotX} y1={PAD_T} y2={H - PAD_B}
               stroke="var(--algo-cyan)" stroke-width="3"
               stroke-opacity="0.10"
               pointer-events="none"/>
         <!-- Inner solid stroke — thinner + lower alpha so the
              spot line reads as a quieter reference. -->
-        <line x1={spotX} x2={spotX} y1={PAD_T} y2={height - PAD_B}
+        <line x1={spotX} x2={spotX} y1={PAD_T} y2={H - PAD_B}
               stroke="var(--algo-cyan)" stroke-width="1.25" stroke-opacity="0.65"
               pointer-events="none"/>
       {/if}
@@ -1687,7 +1705,7 @@
            Convention: TradingView / IBKR / Sensibull all use horizontal
            left-edge P&L axis labels. -->
       {#each yTicks as t}
-        {#if t.y > PAD_T + 8 && t.y < height - PAD_B - 8}
+        {#if t.y > PAD_T + 8 && t.y < H - PAD_B - 8}
           <text x={PAD_L - 6} y={t.y + 4}
                 text-anchor="end"
                 transform="rotate(-45 {PAD_L - 6} {t.y + 4})"
@@ -1744,7 +1762,7 @@
       {#if hover}
         <ChartCrosshair
           x={hover?.x} y={null}
-          bounds={{ top: PAD_T, bottom: height - PAD_B, left: PAD_L, right: W - PAD_R }}
+          bounds={{ top: PAD_T, bottom: H - PAD_B, left: PAD_L, right: W - PAD_R }}
           mode="vertical"
           showDot={false}
         />
@@ -1757,7 +1775,7 @@
          viewBox / dimensions as the bg SVG so coords align. No
          event handlers + pointer-events:none so hover / zoom /
          pan stay on the bg SVG; this layer is purely visual. -->
-    <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
+    <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none"
          class="payoff-svg-fg"
          aria-hidden="true"
          pointer-events="none">
@@ -1812,7 +1830,7 @@
                 pointer-events="none"/>
       {/if}
 
-      <PayoffChartPills {spot} {sMin} {sMax} {spotX} {height} {PAD_T} {PAD_B}
+      <PayoffChartPills {spot} {sMin} {sMax} {spotX} height={H} {PAD_T} {PAD_B}
         {curveAtSpot} realizedPnl={_labelAdj} {dayPnl} {modelDayPnl} {bePins} {xOf}
         {fmtExpPnlPillLabel} {fmtDayPnlPillLabel} />
     </svg>
@@ -1863,7 +1881,8 @@
       {@const _tx = Math.min(W - 165 - PAD_R, Math.max(PAD_L, (hover?.x ?? 0) + 10))}
       {@const _ty = Math.max(PAD_T, (hover?.y ?? 0) - 58)}
       <div class="chart-tooltip chart-tooltip-pinned payoff-hover-tooltip"
-           style="left: {(_tx / W) * 100}%; top: {(_ty / height) * 100}%;"
+           style="left: {(_tx / W) * 100}%; top: {(_ty / H) * 100}%;"
+           style:pointer-events={pinned ? null : 'none'}
            role="button" tabindex="0"
            aria-label="Close tooltip — press anywhere"
            onclick={(e) => { e.stopPropagation(); _dismissHover(); }}

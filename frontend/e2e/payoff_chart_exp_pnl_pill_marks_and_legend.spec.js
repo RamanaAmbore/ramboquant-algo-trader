@@ -693,7 +693,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     const block = src.slice(pinsIdx, pinsIdx + 1500);
 
     expect(block).not.toMatch(/const pinY = \(height - PAD_B\) - 6/);
-    expect(block).toMatch(/const dayPillTop = height - PAD_B - 48/);
+    expect(block).toMatch(/const dayPillTop = H - PAD_B - 48/);
     expect(block).toMatch(/const beGap = 10/);
     expect(block).toMatch(/const beFloor = PAD_T \+ 90/);
     expect(block).toMatch(/const bePinY = Math\.max\(dayPillTop - beGap, beFloor\)/);

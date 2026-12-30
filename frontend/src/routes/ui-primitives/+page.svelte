@@ -11,6 +11,12 @@
   import MultiPriceChart from '$lib/MultiPriceChart.svelte';
   import PriceChart from '$lib/PriceChart.svelte';
   const _pcDemo = { ticks: [{ ts: '2026-12-24T09:15:00', ltp: 100 }, { ts: '2026-12-24T09:16:00', ltp: 101 }], events: [], kind: 'underlying' }; // stable ref: an inline literal re-fires PriceChart's data effect
+  const _demoAt = (/** @type {number} */ i) => `2026-12-24T09:${String(i).padStart(2, '0')}:00`;
+  const _eqTicksDemo = Array.from({ length: 60 }, (_, i) => ({ ts: _demoAt(i), pnl: 40 * Math.sin(i / 6) }));
+  const _legsDemo = ['CE', 'PE'].map((symbol, n) => ({
+    symbol, color: n ? 'var(--c-short)' : 'var(--c-long)',
+    ticks: Array.from({ length: 60 }, (_, i) => ({ ts: _demoAt(i), ltp: 100 + (n ? -1 : 1) * i / 4 })),
+  }));
   import Pill from '$lib/Pill.svelte';
   import Switch from '$lib/Switch.svelte';
   import Notice from '$lib/Notice.svelte';
@@ -96,6 +102,10 @@
       <div data-testid="price-chart-demo">
         <PriceChart mode="sim" symbol="NIFTY 50" height={90} data={_pcDemo} />
       </div>
+    </div>
+    <div class="up-col" data-testid="chart-series-demo">
+      <EquityCurve title="Equity ticks demo" ticks={_eqTicksDemo} height={150} />
+      <MultiPriceChart title="Legs series demo" height={220} series={_legsDemo} />
     </div>
     <div class="up-row" data-testid="fire-trigger">
       <button type="button" class="algo-btn" data-testid="open-agentfire" onclick={() => (fireOpen = true)}>agent fire</button>
