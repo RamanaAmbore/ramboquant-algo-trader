@@ -15,6 +15,22 @@ def _pnl_safe_float(v: Any) -> float:
         return 0.0
 
 
+# daily_book plus `end_pnl`: total_pnl is a running figure per snapshot, so it
+# counts only at the period end (the last date in range per account and kind; a
+# flat day's `positions_empty` marker counts as a positions date). day_pnl sums.
+_PNL_SOURCE_SQL = """(
+    SELECT d.*, CASE WHEN d.date = e.end_date THEN d.total_pnl ELSE 0 END AS end_pnl
+    FROM daily_book d
+    JOIN (SELECT account, CASE kind WHEN 'positions_empty' THEN 'positions' ELSE kind END AS kind,
+                 MAX(date) AS end_date
+          FROM daily_book
+          WHERE date BETWEEN :d_from AND :d_to
+            AND kind IN ('holdings','positions','positions_empty')
+          GROUP BY 1, 2) e
+      ON e.account = d.account AND e.kind = d.kind
+) AS book"""
+
+
 def _pnl_build_where(
     seg_filter: str,
     kind_filter: str,
@@ -23,7 +39,7 @@ def _pnl_build_where(
     seg_clause  = " AND segment = :segment"  if seg_filter  != "all" else ""
     kind_clause = " AND kind = :kind"         if kind_filter != "all" else ""
     base_where  = f"date BETWEEN :d_from AND :d_to{seg_clause}{kind_clause}"
-    pnl_where   = f"{base_where} AND kind != 'trades'"
+    pnl_where   = f"{base_where} AND kind IN ('holdings','positions')"
     return base_where, pnl_where
 
 
