@@ -184,36 +184,6 @@ export function getDefaultAccount() {
   return _defaultAccount;
 }
 
-/** Operator-configured default symbol (orders.default_symbol setting).
- *  May be a bare underlying ("NIFTY" / "CRUDEOIL" / "GOLD") which the
- *  modal callers resolve to a tradeable contract, or a full tradeable
- *  symbol. Synchronous reader. */
-export function getDefaultSymbol() {
-  return _defaultSymbol;
-}
-
-/** Synchronous accounts-with-country list (see accountsListStore). */
-export function getAccountsWithCountry() {
-  return _withCountry(_accounts || []);
-}
-
 export function getAccountsSync() {
   return _accounts || [];
-}
-
-/** Suggest account IDs matching the given prefix (case-insensitive). */
-export function suggestAccounts(prefix, limit = 20) {
-  const list = _accounts || [];
-  const p = (prefix || '').toUpperCase();
-  const matches = list
-    .map(a => a.account_id)
-    .filter(id => !p || id.toUpperCase().startsWith(p));
-  return matches.slice(0, limit);
-}
-
-/** Look up an account's masked display name. */
-export function getDisplay(accountId) {
-  const list = _accounts || [];
-  const m = list.find(a => a.account_id === accountId);
-  return m ? m.display : accountId;
 }

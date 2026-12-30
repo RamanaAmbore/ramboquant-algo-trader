@@ -370,31 +370,6 @@ export function suggestTradingsymbols(prefix, limit = 50) {
   return [...virt, ...real].slice(0, limit);
 }
 
-/**
- * List underlyings that have contracts of the given type (CE/PE/FUT/EQ),
- * filtered by prefix. Returns up to `limit` sorted matches.
- */
-export function listUnderlyingsByType(type, prefix = '', limit = 20) {
-  if (!_byUnderlyingType || !_underlyingsSorted) return [];
-  const t = String(type).toUpperCase();
-  const p = String(prefix || '').toUpperCase();
-  // Predicate differs by type: EQ checks the top-level EQ instrument row;
-  // CE/PE/FUT check the `underlying|type` derivative-family index.
-  const has = (t === 'EQ')
-    ? (u) => {
-        const eq = _byTradingsymbol && _byTradingsymbol.get(u);
-        return !!(eq && eq.t === 'EQ');
-      }
-    : (u) => _byUnderlyingType.has(`${u}|${t}`);
-  const out = [];
-  for (const u of _underlyingsSorted) {
-    if (p && !u.startsWith(p)) continue;
-    if (has(u)) out.push(u);
-    if (out.length >= limit) break;
-  }
-  return out;
-}
-
 /** Look up a single tradingsymbol (exact match, case-insensitive). */
 export function getInstrument(tradingsymbol) {
   if (!_byTradingsymbol || !tradingsymbol) return null;  // blank = not found (#54)
@@ -550,17 +525,6 @@ export function getOptionUnderlyingLot(tradingsymbol) {
     return Number(futRows[0].ls || 0);
   }
   return 0;
-}
-
-/** Nearest upcoming expiry for an underlying+type. Returns YYYY-MM-DD or null. */
-export function nearestExpiry(underlying, type) {
-  const rows = listOptions(underlying, type);
-  if (rows.length === 0) return null;
-  const today = _todayIST();
-  for (const r of rows) {
-    if (r.x >= today) return r.x;
-  }
-  return rows[rows.length - 1].x;
 }
 
 /** List distinct expiries available for an underlying+type (sorted, today-onward in IST). */
