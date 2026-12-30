@@ -18,7 +18,7 @@
   /** True when the viewport is narrow (≤720px) — used for rowHeight. */
   const _isMobile = typeof window !== 'undefined' && window.innerWidth <= 720;
   import ChartModal from '$lib/ChartModal.svelte';
-  import { fetchNavByAccount } from '$lib/api';
+  import { navStore } from '$lib/data/navStore.svelte.js';
   import { createPerformanceSocket } from '$lib/ws';
   import { bookChanged } from '$lib/data/bookChanged';
   import { authStore, visibleInterval, formatDualTz } from '$lib/stores';
@@ -1533,14 +1533,11 @@
     ])], _perfOrderMap);
   }
 
-  function applyData(nb) {
-    // NAV grid source — server-computed per-account breakdown. Falls
-    // back to the previously-fetched rows on transient failure (same
-    // last-good pattern as the three fetches above).
-    rawNavByAccount      = nb?.rows ?? rawNavByAccount ?? [];
-    // `nb.errors` (understated legs, already masked server-side) were
-    // discarded before; keep them for the partial-NAV marker. A failed NAV
-    // fetch (nb null) keeps the previous list.
+  function applyData() {
+    // NAV grid source: navStore keeps the last good breakdown on a failed
+    // fetch. `errors` are the understated legs (already masked server-side).
+    const nb = navStore.byAccount;
+    rawNavByAccount = nb?.rows ?? rawNavByAccount ?? [];
     if (nb) navErrors = Array.isArray(nb.errors) ? nb.errors : [];
     accounts = _accountsFromBook();
     // Symbol-list derivation + reconcileSymbols() retired alongside
@@ -1588,13 +1585,12 @@
       // strand the RefreshButton spinner. Each result is independently
       // checked below; partial data is better than no data.
       // The stores keep last-good on failure and report it on `.error`.
-      const [, , , navRes] = await Promise.allSettled([
+      await Promise.allSettled([
         holdingsStore.load({ fresh }, { force: true }),
         positionsStore.load({ fresh }, { force: true }),
         fundsStore.load({ fresh }, { force: true }),
-        fetchNavByAccount(),
+        navStore.loadByAccount(),
       ]);
-      const nb = navRes.status === 'fulfilled' ? navRes.value : null;
       // Surface a failed positions fetch so a stale TOTAL is never mistaken
       // for live; all three failed = page-level banner.
       posFetchError = positionsStore.error ? 'Positions refresh failed' : '';
@@ -1602,7 +1598,7 @@
         throw new Error(positionsStore.error);
       }
       accounts = _accountsFromBook();
-      applyData(nb);
+      applyData();
     } catch (e) {
       error = e.message || 'Failed to load data';
     } finally { loading = false; }
@@ -2250,7 +2246,7 @@
 {#if !compactHeader}
   <!-- NAV slice card — only visible on the public /performance layout when
        the visitor is authenticated as partner, designated, or admin. Hidden
-       silently for anonymous / demo sessions (fetchMyNav → 401 → swallowed).
+       silently for anonymous / demo sessions (/me/nav → 401 → swallowed).
        Not rendered on the algo dashboard (compactHeader=true). -->
   <NavCard realizedSinceInception={_realizedTotal} unrealizedTotal={portfolioAggregates.unrealizedTotal}
            realizedNetAccountTotals={_realizedNetAccountTotals} />

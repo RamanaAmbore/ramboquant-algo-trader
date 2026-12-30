@@ -5,6 +5,7 @@
   let _navHint = $state(''), _capMHint = $state(''), _capCHint = $state(''), _eqPHint = $state(''), _eqHHint = $state('');
   import PnlAnalysis from '$lib/PnlAnalysis.svelte';
   import NavTab from '$lib/NavTab.svelte';
+  import { navStore } from '$lib/data/navStore.svelte.js';
   import NavBreakdown from '$lib/NavBreakdown.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import UnifiedLog from '$lib/UnifiedLog.svelte';
@@ -17,7 +18,7 @@
   import ActivityLogSurface from '$lib/ActivityLogSurface.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
-  import { clientTimestamp, visibleInterval, lastRefreshAt, connStatus, selectedStrategyId, strategyOpenSymbols, formatDualTz } from '$lib/stores';
+  import { clientTimestamp, visibleInterval, lastRefreshAt, connStatus, selectedStrategyId, strategyOpenSymbols } from '$lib/stores';
   import { isNseOpen, isMcxOpen, sessionOpenLabel } from '$lib/marketHours';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { bookChanged } from '$lib/data/bookChanged';
@@ -32,7 +33,6 @@
     fetchRecentAgentEvents,
     fetchIntradayEquity,
     batchQuote,
-    fetchFirmNavPublic,
   } from '$lib/api';
   import { positionsStore, holdingsStore, fundsStore, publishPulseQuotes } from '$lib/data/marketDataStores.svelte.js';
   import { liveSnap, getSnapshot } from '$lib/data/symbolStore.svelte.js';
@@ -111,9 +111,8 @@
   let _firesToday   = $state(0);
   let _paperOpen    = $state(0);
   let _heroLoadedAt = $state(/** @type {string|null} */ (null));
+  /** @type {(() => void) | undefined} */
   let _heroTeardown;
-  /** @type {() => void} */
-  let _navTeardown = () => {};
 
   // Operator-facing log declutter: default to agent_fire ONLY so the
   // expanded log is a thin chronological list of "what fired".
@@ -1011,69 +1010,10 @@
   /** @type {'all'|'error'|'warning'|'info'} */
   let _actLevelFilter       = $state('all');
 
-  // NAV header chip — LIVE firm NAV + day delta (2026-09 NAV SSOT fix).
-  // Previously read GET /api/nav/latest — the once-per-day 16:00 IST
-  // NavDaily snapshot — fetched ONCE with no polling, so the chip froze
-  // at yesterday's (or this morning's) figure for the rest of the
-  // session while /performance's NavCard showed a live-moving number.
-  // Now reads the SAME live endpoint NavCard uses for its FIRM NAV panel
-  // (`GET /api/auth/firm-nav`, backed by `compute_firm_nav()`, 30s-memoized
-  // server-side) and polls on the same 60s cadence NavCard uses, so the
-  // two surfaces can no longer show different NAV figures mid-session.
-  // `/api/auth/firm-nav` is deliberately chosen over the role-restricted
-  // `/api/auth/me/nav`: view_nav admits designated/trader/risk/admin/
-  // partner/demo, but `/me/nav` only returns the `firm_nav` field for
-  // admin/designated — using it here would blank the chip for the other
-  // four roles. `/api/nav/latest` + `NavDaily` remain the SSOT for the
-  // NAV history curve below (`fetchNavHistory` inside NavTab) — that's a
-  // legitimate separate purpose (a multi-day chart, not a live figure)
-  // and is untouched by this fix.
-  /** @type {{nav:number, as_of_date:string}|null} */
-  let _navLatest = $state(null);
-  let _navDelta     = $state(/** @type {number|null} */ (null));
-  let _navDeltaPct  = $state(/** @type {number|null} */ (null));
-  /** @type {string|null} */
-  let _navFetchError = $state(null);
-  // Degraded-but-served signal from the backend (`compute_firm_nav()`'s
-  // own `errors`/`understated` legs — see nav.py). 2026-12-01 fix: this
-  // used to be silently dropped — the chip rendered the SAME number
-  // whether `stale` was true or false, with zero visual difference, in
-  // violation of CLAUDE.md's "Staleness indicator freeze rule" ("any
-  // degraded/failed fetch must freeze to LKG ... with explicit staleness
-  // marking, never silent"). The NUMBER itself still renders (this is
-  // not an error — the backend already decided it's safe to serve,
-  // possibly frozen to last-known-good) — only the visual marker is new.
-  let _navStale = $state(false);
+  // NAV header chip lives in NavTab and reads navStore (one firm NAV, Day P&L
+  // and Day % with /performance's NavCard). The page only surfaces its fetch error.
   const _canViewNav = $derived(hasCap('view_nav', $userCaps, $userRole));
-  async function _fetchNav() {
-    if (!_canViewNav) return;
-    _navFetchError = null;
-    try {
-      const r = await fetchFirmNavPublic();
-      const nav = Number(r?.firm_nav);
-      const dayPnl = Number(r?.firm_day_pnl);
-      _navLatest = Number.isFinite(nav)
-        ? { nav, as_of_date: r?.as_of ? formatDualTz(new Date(r.as_of)) : '' }
-        : null;
-      _navDelta    = Number.isFinite(dayPnl) ? dayPnl : null;
-      // NavTab renders this via fmtPctFraction (expects a FRACTION, e.g.
-      // 0.012 for +1.2% — NOT ×100 like NavCard's own firmDayPct).
-      _navDeltaPct = (Number.isFinite(dayPnl) && nav > 0) ? dayPnl / nav : null;
-      _navStale    = r?.stale === true;
-    } catch (err) {
-      // Surface the error so the operator can act (check broker
-      // connections, etc). Leave _navLatest at last-good so the chip
-      // stays populated on transient failures.
-      _navFetchError = (err && typeof err === 'object' && 'message' in err)
-        ? String(/** @type {any} */ (err).message).slice(0, 60)
-        : 'NAV fetch failed';
-    }
-  }
-  // `_fmtNavInr` formatter retired — its sole caller (the dedicated
-  // .dash-nav-row chip) moved into NavTab as an overlay, and NavTab
-  // owns its own compact formatter (`_fmtChipInr`). The chip data
-  // (`_navLatest` / `_navDelta` / `_navDeltaPct`) is still fetched
-  // here and forwarded into <NavTab> as props.
+  const _fetchNav = () => (_canViewNav ? navStore.loadFirm().catch(() => {}) : Promise.resolve());
 
   async function loadHero() {
     try {
@@ -1155,7 +1095,7 @@
     // load completes. We compare the stored filter against the
     // currently-loaded broker accounts and reset to "all" when a
     // new broker account has appeared since the operator last set
-    // the filter. Otherwise a stale ['ZG0790','ZJ6294'] filter
+    // the filter. Otherwise a stale two-account filter
     // from before Dhan / Groww accounts were added silently keeps
     // them hidden — operator sees an empty Dhan row instead of
     // the obvious "your new account is here, click to include".
@@ -1206,12 +1146,6 @@
       () => Promise.allSettled([loadHero(), _fetchEquity()]),
       30000, 'throttle:30000',
     );
-    // NAV chip — LIVE, polled every 60s (same cadence NavCard uses on
-    // /performance for its FIRM NAV panel) since 2026-09; previously a
-    // single fetch against the once-daily 16:00 IST NavDaily snapshot,
-    // which froze the chip for the rest of the session.
-    setTimeout(() => { _fetchNav(); }, 0);
-    _navTeardown = visibleInterval(_fetchNav, 60_000);
     // loadMarketMovers retired — the Top Winners / Top Losers cards
     // moved to /pulse (where MarketPulse owns its own movers fetch).
     // Removing the dashboard poll stops the 60s batchQuote round-trip
@@ -1392,7 +1326,6 @@
 
   onDestroy(() => {
     _heroTeardown?.();
-    _navTeardown?.();
     _dashFlash.dispose();
     _wlLtpFlash.dispose();
     _winGrid?.destroy();
@@ -1424,15 +1357,9 @@
   </span>
 </div>
 
-<!-- Firm NAV chip moved (Jun 2026): no longer a dedicated row here.
-     The chip now overlays the NAV chart inside the chart card's NAV
-     tab — operator: "move nav chip as an overlay in nav chart in
-     dashboard". `_navLatest` / `_navDelta` / `_navDeltaPct` are
-     still fetched here (gated by view_nav) and forwarded into
-     <NavTab> as props so the overlay self-hides on observer
-     accounts without the cap. The chip is hidden on Intraday +
-     Performance tabs by design — those panels don't carry NAV
-     inline. -->
+<!-- Firm NAV chip: an overlay on the chart card's NAV tab (NavTab, gated by
+     view_nav, reading navStore). Hidden on Intraday + Performance tabs by
+     design; those panels don't carry NAV inline. -->
 
 
 <!-- Hero strip retired. Its six chips lived elsewhere:
@@ -1542,19 +1469,16 @@
          Intraday + Performance panels so the operator's first glance
          on the chart card is the firm's net-liq trajectory. -->
     <div class="card-body dash-nav-body" hidden={_chartTab !== 'nav'}>
-      {#if _navFetchError}
+      {#if _canViewNav && navStore.firmError}
         <!-- Chip-fetch error strip: shown when GET /api/auth/firm-nav fails; the curve still renders below. -->
         <div class="dash-nav-err" role="alert" data-testid="dash-nav-error">
           <span aria-hidden="true">⚠</span>
-          <span>NAV chip unavailable — {_navFetchError}</span>
+          <span>NAV chip unavailable — {navStore.firmError.slice(0, 60)}</span>
           <button class="dash-nav-retry" onclick={() => _fetchNav()}>Retry</button>
         </div>
       {/if}
       <NavTab
-        chipLatest={_canViewNav ? _navLatest : null}
-        chipDelta={_navDelta}
-        chipDeltaPct={_navDeltaPct}
-        chipStale={_navStale}
+        showChip={_canViewNav}
       />
     </div>
 
@@ -1604,7 +1528,7 @@
           <span class="eq-stat-scope">{_eqAccounts.length === 0 ? 'All accounts' : _eqAccounts.join(', ')}</span>
         </div>
         <div class="eq-stat">
-          <span class="eq-stat-k">TODAY %</span>
+          <span class="eq-stat-k" title="Day P&amp;L over previous market value (not NAV)">DAY % (MV)</span>
           <span class="eq-stat-v {_todayPctClass}">
             {#if _todayPct == null}—{:else}{_todayPct >= 0 ? '+' : ''}{pctFmt(_todayPct)}%{/if}
           </span>

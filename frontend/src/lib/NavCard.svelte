@@ -11,13 +11,13 @@
    *                          YOUR SHARE panel hides when share_pct === 0
    *   anonymous / 401      → card hidden (silent swallow)
    */
-  import { onMount, onDestroy, untrack } from 'svelte';
-  import { fetchMyNav, fetchFirmNavPublic } from '$lib/api';
+  import { onDestroy, untrack } from 'svelte';
+  import { navStore } from '$lib/data/navStore.svelte.js';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { authStore, visibleInterval, formatDualTz } from '$lib/stores';
+  import { authStore, formatDualTz } from '$lib/stores';
   import { priceFmt, pctFmt, aggCompact } from '$lib/format';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
-  import { combineFirmDayPnlLegs } from '$lib/data/nav.js';
+  import { navDayPct } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { buildBreakdownRows, uppercaseKeys } from '$lib/data/navCardBreakdown.js';
   import { agAggFmt, NUMERIC_HDR, agDirCellText, mkDirCellText } from '$lib/data/algoGridUtils.js';
@@ -58,85 +58,43 @@
   // support) only. Partner sees per-LP slice via /api/nav/me.
   const canSeeFirm  = $derived(role === 'designated' || role === 'admin');
 
+  // navStore is the one NAV source: firm figures come from `firm`, the
+  // viewer's slice from `mine`. Both keep their last good value on a failed poll.
+  const mine        = $derived(isLoggedIn ? navStore.mine : null);
+  const nav         = $derived(navStore.firm ?? mine);
   /** @type {'loading'|'ready'|'hidden'} */
-  let status      = $state('loading');
-  let nav         = $state(/** @type {any} */ (null));
+  const status      = $derived(nav ? 'ready' : navStore.firmError ? 'hidden' : 'loading');
 
-  // Computed display values — all derived from the `nav` state atom.
-  const sharePct    = $derived(nav ? Number(nav.share_pct ?? 0) : 0);
-  const shareNav    = $derived(nav ? Number(nav.share_nav ?? 0) : 0);
-  const shareDayPnl = $derived(nav ? Number(nav.share_day_pnl ?? 0) : 0);
-  const shareCumPnl = $derived(nav ? Number(nav.share_cum_pnl ?? 0) : 0);
-  const contribution= $derived(nav ? Number(nav.contribution ?? 0) : 0);
+  // Computed display values.
+  const sharePct    = $derived(mine ? Number(mine.share_pct ?? 0) : 0);
+  const shareNav    = $derived(mine ? Number(mine.share_nav ?? 0) : 0);
+  // Firm Day P&L and Day % are the store's single element (same as the
+  // dashboard NAV chip); the viewer's share of it is that times share_pct.
+  const firmDayPnl  = $derived(navStore.dayPnl);
+  const shareDayPnl = $derived(firmDayPnl == null ? Number(mine?.share_day_pnl ?? 0) : firmDayPnl * sharePct / 100);
+  const shareCumPnl = $derived(mine ? Number(mine.share_cum_pnl ?? 0) : 0);
+  const contribution= $derived(mine ? Number(mine.contribution ?? 0) : 0);
   const firmNav     = $derived(nav ? Number(nav.firm_nav ?? 0) : 0);
-  // firm_day_pnl from the 60s nav poll drifts up to 5 min behind the
-  // book poller (which updates at 5s cadence). Override with live store
-  // values so the FIRM NAV sub-line stays in sync with PositionStrip's
-  // P slot at sub-second latency.
-  //
-  // Real-money fix (2026-10): portfolioStore.positions.total.day_pnl/
-  // portfolioStore.holdings.total now propagate a real `null` when no poll has
-  // landed for that leg yet this session (matching the margin/cash
-  // convention). A plain `a + b` would have let JS's `null → 0` coercion
-  // silently drop one leg, producing a confidently-wrong figure.
-  // combineFirmDayPnlLegs is `null` only when BOTH legs are null;
-  // otherwise it sums whatever is known (include-not-exclude, same idiom
-  // as fundsAggregate.js's sumMarginAvail/sumMarginTotal/sumLiveCashTotal).
-  const firmDayPnl  = $derived(combineFirmDayPnlLegs(portfolioStore.positions.total.day_pnl, portfolioStore.holdings.total));
   const firmCumPnl  = $derived(nav ? Number(nav.firm_cum_pnl ?? 0) : 0);
   const _hasRealizedSplit = $derived(realizedSinceInception != null && unrealizedTotal != null);
-  const partnerCount= $derived(nav ? (nav.partner_count ?? 0) : 0);
+  const partnerCount= $derived(mine ? (mine.partner_count ?? 0) : 0);
   // `nav.as_of` arrives as a raw Python isoformat() string (e.g.
   // "2026-09-25T18:30:18.700965+00:00"). Render through the same
   // dual-timezone formatter RefreshButton/LogPanel use, never raw.
   const asOf        = $derived(nav?.as_of ? formatDualTz(new Date(nav.as_of)) : '');
 
-  // Day P&L % relative to NAV (avoids /0 when nav is fresh/zero).
-  // firmDayPct is explicitly null when firmDayPnl is null (genuinely
-  // unknown) — never computed as 0/0 or coerced from a null numerator.
-  const shareDayPct = $derived(shareNav > 0 ? (shareDayPnl / shareNav * 100) : null);
-  const firmDayPct  = $derived(firmDayPnl == null ? null : (firmNav > 0 ? (firmDayPnl / firmNav * 100) : null));
+  // Day P&L over NAV; null when unknown, never 0.
+  const shareDayPct = $derived(navDayPct(shareDayPnl, shareNav));
+  const firmDayPct  = $derived(navDayPct(firmDayPnl, firmNav));
 
   // Show YOUR SHARE panel only when the user has a stake
   const showMyShare = $derived(isLoggedIn && sharePct > 0);
-  // Show FIRM NAV panel — designated/admin via /me/nav OR ANYONE
-  // (including anonymous visitors) via the public /firm-nav route.
-  // The public endpoint returns firm-aggregate numbers only; no
-  // share/role data leaks.
-  const showFirm    = $derived(firmNav > 0);
+  // Show FIRM NAV panel — anonymous visitors, designated/admin, or a signed-in
+  // viewer whose own slice could not be read. Partner/trader/risk keep only
+  // their share.
+  const showFirm    = $derived(firmNav > 0 && (!isLoggedIn || canSeeFirm || (!mine && !!navStore.mineError)));
   // Card is visible when at least one panel should render
   const cardVisible = $derived(showMyShare || showFirm);
-
-  async function load() {
-    // Authenticated path — pulls share slice + firm aggregate (when
-    // the operator's role permits) in one request.
-    if (isLoggedIn) {
-      try {
-        const data = await fetchMyNav();
-        nav    = data;
-        status = 'ready';
-        return;
-      } catch (_) {
-        // 401 / network — fall through to the public path so the
-        // operator at least sees the firm-aggregate panel.
-      }
-    }
-    // Anonymous / fallback — public firm-aggregate only.
-    try {
-      const data = await fetchFirmNavPublic();
-      nav    = data;
-      status = 'ready';
-    } catch (_) {
-      // Only collapse the card to hidden on the FIRST-load failure
-      // (nav still null). If we already had a successful payload,
-      // keep showing it — operator gets last-good values until the
-      // next poll lands fresh data instead of the card vanishing
-      // mid-session on a transient blip.
-      if (!nav) status = 'hidden';
-    }
-  }
-
-  let stopInterval = () => {};
 
   // Tick-flash — brief directional pulse (green up / red down) on the
   // big-value rows when the 60s poll lands a different number. Matches
@@ -159,29 +117,13 @@
     });
   });
 
-  onMount(() => {
-    load();
-    stopInterval = visibleInterval(load, 60_000);
-  });
+  onDestroy(() => flash.dispose());
 
-  onDestroy(() => {
-    stopInterval();
-    flash.dispose();
-  });
-
-  // Re-fetch when auth state changes (e.g. user logs in mid-session).
-  // The $effect would otherwise fire on first mount alongside onMount,
-  // doubling the initial /api/nav/me call. Track the prior value inside
-  // the effect itself (initialized to undefined) so the first run is a
-  // no-op "remember the current value"; subsequent runs only call load()
-  // when isLoggedIn actually flips.
-  let _prevLoggedIn = /** @type {boolean | undefined} */ (undefined);
+  // Poll the slices this viewer needs; re-runs when sign-in state flips.
   $effect(() => {
-    const now = isLoggedIn;
-    if (_prevLoggedIn !== undefined && now !== _prevLoggedIn) {
-      load();
-    }
-    _prevLoggedIn = now;
+    const signedIn = isLoggedIn;
+    const stops = untrack(() => [navStore.watch('firm'), ...(signedIn ? [navStore.watch('mine')] : [])]);
+    return () => { for (const stop of stops) stop(); };
   });
 
   /** "+1.23%" / "-0.40%" — or "—" when the percent is unknown (null), never a fabricated 0%. */
@@ -306,9 +248,8 @@
 
   // Day P&L — Positions leg (portfolioStore.positions.byAccount) + Holdings
   // leg (portfolioStore.holdings.byAccount), reconciled to `firmDayPnl` (the
-  // SAME combineFirmDayPnlLegs(...) call this card's own Day P&L
-  // sub-line already uses) — never a second, independently re-derived
-  // total.
+  // SAME navStore.dayPnl this card's own Day P&L sub-line shows) — never a
+  // second, independently re-derived total.
   const _dayPnlBreakdown = $derived.by(() =>
     buildBreakdownRows(portfolioStore.positions.byAccount, portfolioStore.holdings.byAccount, firmDayPnl, { orderMap: _acctOrder }));
 
@@ -399,7 +340,7 @@
         <div class="nav-sub {pnlClass(shareDayPnl)} tabular-nums {flash.classOf('shareDayPnl')}">
           <!-- 2026-12-01 (operator) — "today" (a bare trailing word) gave
                no hint this figure already COMBINES positions + holdings
-               Day P&L (`combineFirmDayPnlLegs`/backend `firm_day_pnl`,
+               Day P&L (`navStore.dayPnl`,
                both sum both legs) -- confirmed deliberately correct,
                not a bug, in the same exchange that produced this label.
                "Day P&L" (short, leading) states the real scope clearly,

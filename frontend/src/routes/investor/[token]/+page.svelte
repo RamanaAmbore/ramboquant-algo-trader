@@ -15,6 +15,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { formatDateIST } from '$lib/dateFormat.js';
+  import { navStore } from '$lib/data/navStore.svelte.js';
   import Select from '$lib/Select.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
 
@@ -27,31 +28,17 @@
    * }} Slice */
   /** @typedef {{as_of_date:string, firm_nav:number, nav_share:number, pnl:number}} HistRow */
 
-  /** @type {Slice|null} */
-  let slice = $state(null);
-  /** @type {HistRow[]} */
-  let history = $state([]);
+  const token = $derived(/** @type {any} */ ($page.params).token);
+  // Slice + history come from navStore (keyed by token).
+  const slice = $derived(/** @type {Slice|null} */ (navStore.investor?.slice ?? null));
+  const history = $derived(/** @type {HistRow[]} */ (navStore.investor?.history ?? []));
   let loading = $state(true);
   let error = $state('');
-
-  const token = $derived(/** @type {any} */ ($page.params).token);
 
   async function load() {
     loading = true; error = '';
     try {
-      const [sRes, hRes] = await Promise.all([
-        fetch(`/api/investor/${token}/slice`),
-        fetch(`/api/investor/${token}/history?days=180`),
-      ]);
-      if (!sRes.ok) {
-        const body = await sRes.json().catch(() => ({}));
-        throw new Error(body?.detail || 'This link is no longer active.');
-      }
-      slice = await sRes.json();
-      if (hRes.ok) {
-        const h = await hRes.json();
-        history = Array.isArray(h?.rows) ? h.rows : [];
-      }
+      await navStore.loadInvestor(token);
     } catch (e) {
       error = e?.message || 'This link is no longer active.';
     } finally {

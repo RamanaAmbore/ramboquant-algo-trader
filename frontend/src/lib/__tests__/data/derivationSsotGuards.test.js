@@ -71,7 +71,8 @@ describe('2026-12 derivation audit — remaining source guards', () => {
     expect(otSrc).not.toContain("T15:30:00+05:30");
   });
   it('NavCard day-change % is null (never 0) without a NAV basis', () => {
-    expect(ncSrc).toMatch(/shareDayPct = \$derived\(shareNav > 0 \? \(shareDayPnl \/ shareNav \* 100\) : null\)/);
+    expect(ncSrc).toContain('shareDayPct = $derived(navDayPct(shareDayPnl, shareNav))');
+    expect(ncSrc).toContain('firmDayPct  = $derived(navDayPct(firmDayPnl, firmNav))');
     expect(ncSrc).toContain('function pctLabel');
     expect(ncSrc).not.toContain('Math.abs(firmDayPct ?? 0)');
   });
@@ -205,5 +206,25 @@ describe('one book, one fetch, one row selector (#187 P2)', () => {
 
   it('the lifetime tick formula lives in bookRows only', () => {
     expect(offenders(/positionsLifetimePnlByAccount|summaryTotalFromBody|buildPositionsSummaryRows|buildHoldingsSummaryRows/)).toEqual([]);
+  });
+});
+
+describe('one NAV source (#187 P3)', () => {
+  const entries = Object.entries(ALL_SRC).map(([p, src]) => [p.replace(/^(\.\.\/)+/, ''), stripComments(/** @type {string} */ (src))]);
+  const users = (/** @type {RegExp} */ re) => entries.filter(([, code]) => re.test(code)).map(([f]) => f).sort();
+
+  it('only navStore calls the NAV fetchers', () => {
+    expect(users(/\b(?:fetchFirmNavPublic|fetchMyNav|fetchNavByAccount|fetchNavHistory)\b/))
+      .toEqual(['api.js', 'data/navStore.svelte.js']);
+    expect(users(/\/api\/investor\/\$\{token\}\/(?:slice|history)/)).toEqual(['data/navResource.js']);
+  });
+
+  it('firm_day_pnl is read by navStore only; surfaces take navStore.dayPnl', () => {
+    expect(users(/\bfirm_day_pnl\b/)).toEqual(['data/navStore.svelte.js']);
+  });
+
+  it('the dashboard hero labels its market-value Day % apart from NAV day %', () => {
+    expect(dashSrc).toContain('DAY % (MV)');
+    expect(dashSrc).not.toContain('class="eq-stat-k">TODAY %');
   });
 });

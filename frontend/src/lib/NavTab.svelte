@@ -18,11 +18,11 @@
   owns the data fetch and passes it in via props.
 -->
 <script>
-  import { onMount, onDestroy } from 'svelte';
+  import { onMount, onDestroy, untrack } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { moneyFmt as _fmtInr } from '$lib/data/moneyFmt';
-  import { fetchNavHistory } from '$lib/api';
-  import { marketAwareInterval } from '$lib/stores';
+  import { navStore } from '$lib/data/navStore.svelte.js';
+  import { marketAwareInterval, formatDualTz } from '$lib/stores';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import { fmtPctFraction, fmtChipInr } from '$lib/format';
   import { withEstMark, estTip, navSessionEstimated } from '$lib/data/priceEstimate.js';
@@ -36,35 +36,24 @@
   const NAV_H = 260;
   const NAV_PAD = { l: 60, r: 12, t: 30, b: 24 };   // t clears the EOD badge
 
-  /**
-   * @typedef {Object} Props
-   * @property {{nav:number, as_of_date:string}|null} [chipLatest]
-   *   Last-computed firm NAV (for the overlay chip). null hides the chip.
-   * @property {number|null} [chipDelta]
-   *   Day Δ in INR — drives green/red tint on the chip.
-   * @property {number|null} [chipDeltaPct]
-   *   Day Δ in pct (fraction, e.g. 0.012 for +1.2%) — rendered as the
-   *   second line of the chip when present.
-   * @property {boolean} [chipStale]
-   *   True when the backend's `compute_firm_nav()` reported `stale`
-   *   (a degraded/frozen leg — see `GET /api/auth/firm-nav`'s own
-   *   `stale` field, backend/api/algo/nav.py). The number itself is
-   *   still safe to show (the backend already decided that); this only
-   *   adds a visual marker so a degraded figure is never silently
-   *   indistinguishable from a healthy one (CLAUDE.md "Staleness
-   *   indicator freeze rule" — 2026-12-01 fix).
-   */
-  /** @type {Props} */
-  let {
-    chipLatest   = null,
-    chipDelta    = null,
-    chipDeltaPct = null,
-    chipStale    = false,
-  } = $props();
+  // `showChip` — the viewer may see NAV (view_nav). The chip reads navStore:
+  // the same firm NAV, Day P&L and Day % NavCard shows.
+  /** @type {{ showChip?: boolean }} */
+  let { showChip = false } = $props();
+
+  $effect(() => (showChip ? untrack(() => navStore.watch('firm')) : undefined));
+
+  const chipLatest = $derived(showChip && navStore.firm && Number.isFinite(Number(navStore.firm.firm_nav))
+    ? { nav: Number(navStore.firm.firm_nav),
+        as_of_date: navStore.firm.as_of ? formatDualTz(new Date(navStore.firm.as_of)) : '' }
+    : null);
+  const chipDelta = $derived(navStore.dayPnl);
+  const chipDeltaPct = $derived(navStore.dayPct);
+  // Degraded-but-served (`stale` from compute_firm_nav): marked, never silent.
+  const chipStale = $derived(navStore.firm?.stale === true);
 
   /** @typedef {{ as_of_date: string, nav: number }} NavPoint */
-  /** @type {NavPoint[]} */
-  let history = $state([]);
+  const history = $derived(/** @type {NavPoint[]} */ (navStore.history));
   let lookback = $state(90);
   let loading = $state(false);
   /** @type {string|null} */
@@ -106,9 +95,8 @@
     loading = true;
     _error = null;
     try {
-      const data = await fetchNavHistory({ days: lookback, signal });
-      history = Array.isArray(data?.rows) ? data.rows : [];
-      if (history.length) _pulse.notify('nav');
+      await navStore.loadHistory({ days: lookback, signal });
+      if (navStore.history.length) _pulse.notify('nav');
     } catch (err) {
       // AbortError: either the 15s timeout fired, a superseding load()
       // replaced and aborted us, or onDestroy unmounted the component.
@@ -160,8 +148,7 @@
     // reflects any operator-triggered manual recompute; it does not
     // make the curve itself "live" — see the EOD label in the markup
     // below. The overlay CHIP (chipLatest prop, top-left) is a
-    // DIFFERENT, genuinely live figure — see the dashboard's
-    // `_fetchNav()` (polls GET /api/auth/firm-nav every 60s).
+    // DIFFERENT, genuinely live figure — navStore.firm, polled every 60s.
     _stop = marketAwareInterval(load, 60_000, 60_000);
   });
   onDestroy(() => {
@@ -171,10 +158,10 @@
     if (_ac) { _ac.abort(); _ac = null; }
   });
 
-  // Operator "*" rule: the stored nav_daily row for the chip's own date rests on
-  // an estimated price (`NavRow.price_estimated`, GET /api/nav/). The live
-  // firm-nav route does not carry the flag, so the history row is the source.
-  const _chipEst = $derived(!!chipLatest && navSessionEstimated(history, tradingSessionDateIST()));
+  // Operator "*" rule: the live figure's own `price_estimated`, or the stored
+  // nav_daily row for today, rests on an estimated price.
+  const _chipEst = $derived(!!chipLatest
+    && (!!navStore.firm?.price_estimated || navSessionEstimated(history, tradingSessionDateIST())));
 </script>
 
 <div class="nav-tab-wrap {_pulse.classOf('nav')}">
@@ -195,7 +182,7 @@
       <span class="nav-chip-val">{withEstMark(fmtChipInr(chipLatest.nav), _chipEst)}</span>
       {#if chipDeltaPct != null}
         <span class="nav-chip-delta">
-          {fmtPctFraction(chipDeltaPct, 2, true)}
+          {fmtPctFraction(chipDeltaPct / 100, 2, true)}
         </span>
       {/if}
       {#if chipStale}

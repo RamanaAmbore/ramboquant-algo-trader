@@ -171,7 +171,7 @@ async function mockAll(page) {
 async function injectAuth(page) {
   await page.addInitScript(() => {
     sessionStorage.setItem('ramboq_token', 'test-token');
-    sessionStorage.setItem('ramboq_user', JSON.stringify({ username: 'partner1', role: 'partner' }));
+    sessionStorage.setItem('ramboq_user', JSON.stringify({ username: 'admin1', role: 'admin' }));
   });
 }
 

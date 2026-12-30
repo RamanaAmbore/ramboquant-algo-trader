@@ -606,3 +606,33 @@ export function combineFirmDayPnlLegs(positionsDayPnl, holdingsDayPnl) {
   if (positionsDayPnl == null && holdingsDayPnl == null) return null;
   return (positionsDayPnl ?? 0) + (holdingsDayPnl ?? 0);
 }
+
+/**
+ * NAV day %: firm Day P&L over firm NAV, in PERCENT units (1.2 = 1.2%). The one
+ * definition behind every figure labelled "NAV" day %; the dashboard hero's
+ * market-value Day % (`dayChangePct`) is a different figure and is labelled so.
+ * `null` (never 0) when either side is unknown or NAV is not positive.
+ * @param {number|null|undefined} dayPnl
+ * @param {number|null|undefined} nav
+ * @returns {number|null}
+ */
+export function navDayPct(dayPnl, nav) {
+  if (dayPnl == null || nav == null) return null;
+  return dayChangePct(dayPnl, nav);
+}
+
+/**
+ * Firm Day P&L, the one element (#187). The live book (positions + holdings) is
+ * used while it really is the firm's book; the server's `firm_day_pnl` stands in
+ * for a trader (book scoped to assigned accounts), a sim/paper book, or before
+ * both legs have landed.
+ * @param {{ role?: string, nonLive?: boolean, positions?: number|null,
+ *   holdings?: number|null, server?: number|null }} p
+ * @returns {number|null}
+ */
+export function firmDayPnlOf({ role, nonLive, positions, holdings, server }) {
+  const srv = server == null || !Number.isFinite(Number(server)) ? null : Number(server);
+  if (role === 'trader' || nonLive) return srv;
+  if (positions != null && holdings != null) return combineFirmDayPnlLegs(positions, holdings);
+  return srv ?? combineFirmDayPnlLegs(positions, holdings);
+}
