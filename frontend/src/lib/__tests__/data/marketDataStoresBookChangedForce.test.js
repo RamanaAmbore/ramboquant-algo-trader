@@ -149,7 +149,7 @@ describe('marketDataStores.svelte.js — bookChanged forced-refresh wiring (sour
   it('_loadBookOnce threads an opts object into every store.load() call, forced only when force=true', () => {
     const block = extractFunctionBlock('_loadBookOnce');
     expect(block).toMatch(/const opts = force \? \{ ?force: true ?\} : undefined;/);
-    for (const store of ['positionsStore', 'holdingsStore', 'pulsePositionsStore', 'pulseHoldingsStore', 'fundsStore']) {
+    for (const store of ['positionsStore', 'holdingsStore', 'fundsStore']) {
       expect(block).toMatch(new RegExp(`${store}\\.load\\(opts\\)`));
     }
   });

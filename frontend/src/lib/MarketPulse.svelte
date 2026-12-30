@@ -25,7 +25,7 @@
   import {
     fetchWatchlists, fetchWatchlist, createWatchlist,
     deleteWatchlist, renameWatchlist, addWatchlistItem, removeWatchlistItem,
-    fetchPositions, fetchHoldings, fetchAccounts, batchQuote,
+    fetchAccounts, batchQuote,
     fetchWatchlistQuotes,
   } from '$lib/api';
   import { visibleInterval, marketAwareInterval, withGuard, connStatus, authStore, selectedStrategyId, strategyOpenSymbols } from '$lib/stores';
@@ -39,7 +39,6 @@
     MOVER_TABS, moverTabCounts, bestMoverTab, underlyingsWithActivePositions,
     availableSourceValues, buildShowOptions, selectedSourcesOf, activeListIdsOf, pruneSelectedShow,
     filteredExpPnlMap, expPnlForRow, bucketOf, topMoverRows,
-    buildPositionsSummaryRows, buildHoldingsSummaryRows, synthesiseSummaryTotalRow,
   } from '$lib/data/pulseDerivations.js';
   import { createPulseSymFormatter, buildSymCellHtml, buildSparkHtml, moverRowClasses, sourceRowClasses } from '$lib/data/pulseCellRenderers.js';
   import { pinRank, pinCategory, compareMainRows, annotateMainRowFlags } from '$lib/data/pulsePinning.js';
@@ -60,13 +59,10 @@
   import { bookChanged } from '$lib/data/bookChanged';
   import {
     fundsStore,
-    pulsePositionsStore, pulseHoldingsStore,
+    positionsStore, holdingsStore,
     moversStore, moversSnapshotAt, activeListsStore, sparklinesStore,
     publishWatchQuotes, publishPulseQuotes,
   } from '$lib/data/marketDataStores.svelte.js';
-  import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
-  import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
   // resolveUnderlying helpers used by loadPulse are imported via pulseLoad.js.
   import CardControls from '$lib/CardControls.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -104,7 +100,8 @@
   import AddToPulseModal from '$lib/AddToPulseModal.svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
-  import { baseDayPnlForPosition, dayChangePct } from '$lib/data/nav';
+  import { dayChangePct } from '$lib/data/nav';
+  import { summaryRows, sumRows } from '$lib/data/bookRows.js';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
@@ -184,7 +181,7 @@
   // the first selected list; updated when the operator clicks a tab
   // (set focus AND toggle inclusion in one click).
   let focusedListId = $state(/** @type {number | null} */ (null));
-  // Bridge pulsePositionsStore / pulseHoldingsStore through $effect → $state
+  // Bridge positionsStore / holdingsStore through $effect → $state
   // so that when loadPulse() resolves, the downstream unifiedRows $derived.by
   // (which runs buildUnified — a heavy computation) is scheduled by Svelte's
   // microtask queue rather than firing synchronously inside the same long task
@@ -200,8 +197,8 @@
   // before the next store update repopulated. Now we explicitly skip
   // the mirror when the store goes null and keep the prior local
   // snapshot — stale-while-revalidate at the bridge.
-  let positions = $state(/** @type {any[]} */ (pulsePositionsStore.value ?? []));
-  let holdings  = $state(/** @type {any[]} */ (pulseHoldingsStore.value  ?? []));
+  let positions = $state(/** @type {any[]} */ (positionsStore.value ?? []));
+  let holdings  = $state(/** @type {any[]} */ (holdingsStore.value  ?? []));
   // Sprint 23 (execution-mode architecture rework) — `non_live_mode`
   // ('paper'|'sim'|null) off the CURRENT positions response, bridged
   // through the exact same $effect → $state pattern as `positions`/
@@ -211,11 +208,11 @@
   // same microtask. A torn read (new rows, stale flag — or vice versa)
   // would either apply the live-tick overlay to a synthetic row for one
   // frame, or suppress it on a real row for one frame.
-  let positionsNonLiveMode = $state(/** @type {string | null} */ (pulsePositionsStore.meta?.nonLiveMode ?? null));
+  let positionsNonLiveMode = $state(/** @type {string | null} */ (positionsStore.meta?.nonLiveMode ?? null));
   $effect(() => {
-    const p = pulsePositionsStore.value;
-    const h = pulseHoldingsStore.value;
-    const m = pulsePositionsStore.meta;
+    const p = positionsStore.value;
+    const h = holdingsStore.value;
+    const m = positionsStore.meta;
     untrack(() => {
       if (p != null) positions = p;
       if (h != null) holdings  = h;
@@ -651,12 +648,12 @@
   // symbol held in accounts A and B always showed the SAME combined
   // value on every row for that symbol, regardless of which specific
   // account(s) were picked. This recomputes the same per-symbol totals
-  // from positionsDerivedStore.expPnlRows (the per-(account,symbol) raw
+  // from portfolioStore.positions.expPnlRows (the per-(account,symbol) raw
   // rows), filtered exactly like scopedPositions filters the grid rows
   // themselves, so a filtered view's Exp P&L/Extrinsic agree with what
   // qty/P&L are already correctly showing.
   const _filteredExpPnlByKey = $derived(
-    filteredExpPnlMap(positionsDerivedStore.expPnlRows, positionsAccounts));
+    filteredExpPnlMap(portfolioStore.positions.expPnlRows, positionsAccounts));
   // 2026-10 Part A follow-up: sibling of `_filteredExpPnlByKey`, keyed
   // `${account}|${symbol}` instead of bare symbol. After mergePositionRows
   // started producing one row PER ACCOUNT for a symbol held in 2+
@@ -668,7 +665,7 @@
   // itself is still correct and still used — for the TOTAL row, which
   // genuinely wants the cross-account total.
   const _filteredExpPnlByAcctKey = $derived(
-    filteredExpPnlMap(positionsDerivedStore.expPnlRows, positionsAccounts, true));
+    filteredExpPnlMap(portfolioStore.positions.expPnlRows, positionsAccounts, true));
   // Row-aware Exp P&L/Extrinsic accessor passed to mkExpPnlCol/mkExtrinsicCol
   // (pulseColumns.js) as `getExpPnlForRow`. Resolves the row's own single
   // account (leadAccount — every positions row is single-account by
@@ -783,8 +780,6 @@
   // Per-source summary rows from the backend (positions / holdings
   // endpoints return precomputed per-account totals in .summary).
   // Combined into one row-set for the summary grid above the main one.
-  let positionsSummary = $state(/** @type {any[]} */ ([]));
-  let holdingsSummary  = $state(/** @type {any[]} */ ([]));
   // Funds (per-account margins) — loaded only when showFunds is true.
   let funds = $state(fundsStore.value ?? []);
   $effect(() => {
@@ -1510,22 +1505,22 @@
     //
     // After the loadPulse-store-migration (Sprint F+, commit 50ed5e83),
     // loadPulse(force=false) no longer fetches positions on the initial
-    // mount call. On a cold start (empty localStorage) pulsePositionsStore.value
+    // mount call. On a cold start (empty localStorage) positionsStore.value
     // can still be null when the Promise.allSettled above resolves because the
     // pulse stores are populated only by MarketPulse's own load() calls.
     // Without this wait, loadSparklines() reads unifiedRows with empty positions
     // → pairs list is watchlist-only → position sparkline cells show "—" until
     // the 60 s _TICK_SPARK cadence fires.
     //
-    // pulsePositionsStore.load() is safe to call concurrently: createDataStore
+    // positionsStore.load() is safe to call concurrently: createDataStore
     // deduplicates by args so if a prior load() is still in-flight we join its
     // Promise (zero extra HTTP round-trips). If already resolved we short-circuit
     // to the cached value synchronously. After the allSettled,
-    // pulsePositionsStore.value + pulseHoldingsStore.value are guaranteed
+    // positionsStore.value + holdingsStore.value are guaranteed
     // populated (or errored — the store keeps the last-good value).
     // await tick() flushes the $effect bridge that mirrors store values into
     // the `positions` / `holdings` $state variables that unifiedRows reads.
-    await Promise.allSettled([pulsePositionsStore.load(), pulseHoldingsStore.load()]);
+    await Promise.allSettled([positionsStore.load(), holdingsStore.load()]);
     await tick();
     loadSparklines();
     // 2 s retry covers any remaining watchlist-quote race: loadQuotes
@@ -2330,106 +2325,31 @@
 
   // Per-source summary derivations for the two separate summary grids.
   // Account picker scopes the body rows; TOTAL pinned at the bottom.
+  /** Positions Day P&L total over the picked accounts (all when none); null
+   *  before the first poll. @param {string} key pipe-joined account ids */
+  function _bookDayTotal(key) {
+    if (portfolioStore.positions.total.day_pnl == null) return null;
+    const keep = new Set((key ? key.split('|') : []).map((a) => a.toUpperCase()));
+    return sumRows(portfolioStore.positions.rows,
+      keep.size ? (r) => keep.has(String(r.account || '').toUpperCase()) : undefined).day_pnl;
+  }
+
   function isTotalRow(r) { return r && r.account === 'TOTAL'; }
 
-  // Positions Summary — Day P&L + Day % + P&L per account.
-  //
-  // P&L (`pnl`, lifetime) is re-sourced from `portfolioAggregates.
-  // livePositionsPnl`/`livePositionsPnlByAccount` (2026-12-14 fix) instead
-  // of passing through backend `/api/positions`'s per-account + TOTAL
-  // summary rows' own `r.pnl` unchanged — the same per-account/TOTAL
-  // mismatch risk `day_pnl` below was already fixed for: the per-account
-  // rows used to read the backend's value while any OTHER consumer of
-  // this same figure (NavBreakdown's P-slot "P&L" column, the NavStrip P
-  // pill slot 2 total) read the store's own, independently-computed
-  // figure — two sources for one number. TOTAL is dropped when an account
-  // filter is active because it reflects every account, not the filtered
-  // subset.
-  //
-  // Day P&L is re-sourced from portfolioStore (via positionsDayPnlStore, the
-  // shim that delegates to portfolioStore.positions.byAccount/.total) so the
-  // pinned per-account rows always reconcile with the pinned TOTAL row — both
-  // draw from the exact same live-tick-adjusted aggregate, the same pattern
-  // already used for the holdings summary below. `byAccount` keys are
-  // UPPERCASE (portfolioStore normalises `String(p.account).toUpperCase()`)
-  // — match that here rather than trusting the backend row's raw casing.
-  // No backend day_change_val fallback: mixing sources here would
-  // reintroduce the exact per-account/TOTAL mismatch this fix eliminates —
-  // an account with no live position row simply has 0 Day P&L.
-  // day_change_percentage is recomputed from the re-sourced day_pnl (not
-  // passed through from the backend row) so it stays consistent with the
-  // new Day P&L value in the same row rather than reflecting the backend's
-  // now-superseded figure.
-  const positionsSummaryData = $derived.by(() => {
-    if (!showSummary || !selectedSources.includes('positions')) return [];
-    const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
-    return buildPositionsSummaryRows({
-      summary: positionsSummary,
-      filterActive,
-      includesAcct: _includesPosAcct,
-      positionsDayPnlStore,
-      portfolioAggregates,
-    });
-  });
-
-  // Holdings Summary — Day P&L + Day % + P&L + P&L % + Cur Val + Inv Val per account.
-  //
-  // Pass-through for the same reason as positions above: backend's
-  // `day_change_percentage` uses the (cur_val − day_change_val) denominator
-  // (yesterday's value), matching `PerformancePage.makeHoldingsTotals`.
-  // The frontend used to divide by `inv_val` instead, which gave a
-  // different number for the same column on the same screen.
-  //
-  // WHY `r.day_change_val` is read directly here (not via baseDayPnlForPosition):
-  // `r` is a HoldingsSummaryRow — a per-account aggregate from
-  // _build_holdings_summary() in backend/api/routes/holdings.py. Holdings do
-  // not carry `overnight_quantity` (baseDayPnlForPosition is a positions-only
-  // helper). Holdings Day P&L is broker-computed (pnl − (close − cost) × qty)
-  // and arrives already correct; no backstop override is needed or applicable.
-  const holdingsSummaryData = $derived.by(() => {
-    if (!showSummary || !selectedSources.includes('holdings')) return [];
-    const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
-    return buildHoldingsSummaryRows({
-      summary: holdingsSummary,
-      filterActive,
-      includesAcct: _includesHoldAcct,
-      dayPnlByAccount: holdingsDayPnlStore.byAccount,
-    });
-  });
-
-  // Sum body rows into a synthesised TOTAL — used when an account
-  // filter is active and the backend's all-accounts TOTAL row is
-  // therefore irrelevant.
-  //   - Holdings carry cur_val + inv_val; Day % = day_pnl/(cur_val−day_pnl),
-  //     P&L % = pnl/inv_val. Matches PerformancePage + backend.
-  //   - Positions carry day_prev_val (|close × qty| sum); Day % =
-  //     day_pnl / day_prev_val × 100. Matches backend positions.py
-  //     summary derivation cell-for-cell.
-  // Missing-field branches return null so the grid renders an em-dash
-  // rather than NaN.
-
-  const positionsSummaryBody  = $derived(
-    positionsSummaryData.filter(r => !isTotalRow(r) && _includesPosAcct(r.account))
-  );
-  const positionsSummaryTotal = $derived.by(() => {
-    const filterActive = (positionsAccounts && positionsAccounts.length > 0) || _countryNarrowed;
-    // Backend TOTAL when no filter; synthesised TOTAL across the
-    // filtered body when filter is active. Operator always sees a
-    // TOTAL row pinned at the bottom.
-    return filterActive
-      ? [synthesiseSummaryTotalRow(positionsSummaryBody)]
-      : positionsSummaryData.filter(isTotalRow);
-  });
-
-  const holdingsSummaryBody  = $derived(
-    holdingsSummaryData.filter(r => !isTotalRow(r) && _includesHoldAcct(r.account))
-  );
-  const holdingsSummaryTotal = $derived.by(() => {
-    const filterActive = (holdingsAccounts && holdingsAccounts.length > 0) || _countryNarrowed;
-    return filterActive
-      ? [synthesiseSummaryTotalRow(holdingsSummaryBody)]
-      : holdingsSummaryData.filter(isTotalRow);
-  });
+  // Summary grids: per-account selector totals over the SAME store rows as
+  // NavStrip, with TOTAL summed over exactly the accounts shown.
+  const _positionsSummary = $derived(
+    showSummary && selectedSources.includes('positions')
+      ? summaryRows(portfolioStore.positions.rows, (r) => _includesPosAcct(r.account))
+      : { body: [], total: [] });
+  const _holdingsSummary = $derived(
+    showSummary && selectedSources.includes('holdings')
+      ? summaryRows(portfolioStore.holdings.rows, (r) => _includesHoldAcct(r.account))
+      : { body: [], total: [] });
+  const positionsSummaryBody  = $derived(_positionsSummary.body);
+  const positionsSummaryTotal = $derived(_positionsSummary.total);
+  const holdingsSummaryBody   = $derived(_holdingsSummary.body);
+  const holdingsSummaryTotal  = $derived(_holdingsSummary.total);
 
   $effect(() => {
     if (!positionsSummaryReady || !positionsSummaryGrid) return;
@@ -2628,33 +2548,14 @@
   async function loadPulse(/** @type {{ force?: boolean, skipLtp?: boolean, fresh?: boolean }} */ { force = false, skipLtp = false, fresh = false } = {}) {
     try {
       if (force) {
-        // showSummary (dashboard mode) needs raw .summary from the API response;
-        // the shared store discards it. Fetch in parallel with the store loads.
         // skipLtp (Jul 2026) — RefreshButton's both-markets-closed path.
         // fresh (2026-09) — `force` only bypasses createDataStore's in-flight
-        // dedup; it does NOT bust the backend's 30s route-level TTL cache
-        // (that's `?fresh=1`, threaded through fetchPositions/fetchHoldings).
-        // Defaults false so existing force-only callers (RefreshButton, mount,
-        // bookChanged bus) keep their current behaviour unchanged.
-        const summaryP = showSummary
-          ? Promise.allSettled([
-              fetchPositions({ skipLtp, fresh }).catch(() => null),
-              fetchHoldings({ skipLtp, fresh }).catch(() => null),
-            ])
-          : Promise.resolve(null);
-
+        // dedup; `?fresh=1` busts the backend's 30s route cache.
         await Promise.allSettled([
-          pulsePositionsStore.load({ skipLtp, fresh }, { force: true }),
-          pulseHoldingsStore.load({ skipLtp, fresh }, { force: true }),
+          positionsStore.load({ skipLtp, fresh }, { force: true }),
+          holdingsStore.load({ skipLtp, fresh }, { force: true }),
         ]);
 
-        if (showSummary) {
-          const summaryResults = await summaryP;
-          const pRaw = summaryResults?.[0]?.status === 'fulfilled' ? summaryResults[0].value : null;
-          const hRaw = summaryResults?.[1]?.status === 'fulfilled' ? summaryResults[1].value : null;
-          positionsSummary = (pRaw?.summary || []).slice();
-          holdingsSummary  = (hRaw?.summary || []).slice();
-        }
         // Stamp early: primary positions + holdings data has arrived.
         // batchQuoteChunked may take additional time; this timestamp
         // ensures the RefreshButton tooltip updates as soon as the
@@ -2915,14 +2816,7 @@
     }
   });
 
-  // Positions day P&L is now the sole domain of positionsDerivedStore (4 Hz
-  // reactive compute from positionsStore + symbolTickCount). The Pulse
-  // setFromPulse() override is removed — NavStrip P reads the store directly.
-
-  // Holdings day P&L pulse-override removed (Fix 3d): holdings totals are now
-  // derived exclusively from portfolioStore._holdAgg (4 Hz via _tick gate).
-  // MarketPulse still reads holdingsDayPnlStore.byAccount for per-account rows
-  // (line ~2442) which delegaes to portfolioStore.holdings.byAccount.
+  // Positions and holdings figures come from portfolioStore (bookRows selector).
 
   // parseSymbol / parseSymbolFallback have moved to pulseUnified.js.
   // No direct callers remain in this file.
@@ -2946,7 +2840,7 @@
     // this is positions-only and must not be threaded into wlCtx/holdCtx/
     // movCtx/anchCtx/draftCtx: only the positions grid's data is swapped
     // to a synthetic book, never watchlist/holdings/movers/underlying rows.
-    const posCtx = { snapOf, getInst, baseDayPnlForPosition, nonLiveMode };
+    const posCtx = { snapOf, getInst, nonLiveMode };
     const holdCtx = { snapOf, getInst, isMarketOpen };
     const anchCtx = { getInst, snapOf };
     const movCtx  = { snapOf };
@@ -3253,6 +3147,7 @@
       getLiveLtpSnap:   () => _liveLtpSnap,
       getExpPnlForRow:  _expPnlForRow,
       getEffPosKey:     () => _effPosKey,
+      getBookDayTotal:  _bookDayTotal,
     });
 
     // Group-preserving postSortRows. After ag-Grid sorts each row

@@ -38,6 +38,7 @@
   import { getProxyRow }            from '$lib/data/hedgeProxies';
   import { priceFmt, pctFmt, aggCompact, ltpDayClass, qtyFmt } from '$lib/format';
   import { longPress }              from '$lib/actions/longPress.js';
+  import { liveRowPnl } from '$lib/data/bookRows.js';
   import { legPnlDisplay, legIsClosed, legLiveLtp, legChgPct, legDisplayQty, legCost, legPnlPct, legCaptPct } from '$lib/data/derivativesMath.js';
   import { legDecisionMetrics, fmtSigma, fmtYield } from '$lib/data/legsDecisionColumns.js';
 
@@ -142,7 +143,9 @@
   const pnl = $derived(
     _provisionalNoTickYet
       ? null
-      : legPnlDisplay(c._provisional ? { ...c, pnl: null } : c, ltp, cost, displayQty, _ltpFromFallback)
+      : legPnlDisplay(c._provisional ? { ...c, pnl: null }
+        : (c.pnl == null ? c : { ...c, pnl: liveRowPnl(c, liveSnap(String(c.symbol || '').toUpperCase())?.ltp) }),
+        ltp, cost, displayQty, _ltpFromFallback)
   );
 
   // pnlPct — P&L as a % of cost basis (avg × qty). Same ratio Pulse's

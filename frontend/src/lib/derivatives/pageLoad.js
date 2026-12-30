@@ -11,6 +11,7 @@
  *   loadPositions (cc=76), loadStrategy (cc=50), candidatePositions (cc=43).
  */
 
+import { isOpenedToday } from '$lib/data/nav.js';
 import { tradingSessionDateIST, isPastExpiryFreezeWindow } from '$lib/dateFormat.js';
 import { buildAcctMatcher, isFOSymbol } from '$lib/data/derivativesMath.js';
 import { decomposeSymbol, isFutureSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
@@ -110,13 +111,17 @@ export function buildPageHoldingRows(storeRows) {
     // F&O-shaped rows are picked up by positions, not here — same
     // exclusion the page's own pre-Commit-6 holdings loop applied
     // (portfolioStore.holdings.rows itself is not F&O-filtered: it's a
-    // raw reflection of pulseHoldingsStore.value).
+    // raw reflection of holdingsStore.value).
     if (sym && isFOSymbol(sym)) continue;
     const row = buildHoldingRowFromBroker(h);
     if (!row) continue;
     if (h?._day_pnl != null && isFinite(Number(h._day_pnl))) {
       row._storeDayPnl = Number(h._day_pnl);
     }
+    // Selector lifetime P&L and LTP (bookRows.js), so the equity leg agrees
+    // with Pulse / Performance between polls.
+    if (h?._live_pnl != null) row.pnl = h._live_pnl;
+    if (h?._live_ltp != null) row.ltp = Number(h._live_ltp);
     rows.push(row);
   }
   return rows;
@@ -329,6 +334,7 @@ export function buildPagePositionRows(storeRows, simRows = []) {
       row._storeKey     = key;
       row._pieceIndex   = i;
       row._pieceCount   = pieces.length;
+      row._openedToday  = isOpenedToday(p);
       preLot.push(row);
     });
   }

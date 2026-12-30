@@ -178,3 +178,29 @@ describe('SSOT pattern ratchet (counts may only go down)', () => {
     expect(ssotCounts('// /CE$/ in a comment\nconst ok = 1')).toMatchObject({ bareCePe: 0, localHelperCopy: 0 });
   });
 });
+
+describe('one book, one fetch, one row selector (#187 P2)', () => {
+  const entries = Object.entries(ALL_SRC).map(([p, src]) => [p.replace(/^(\.\.\/)+/, ''), stripComments(/** @type {string} */ (src))]);
+  const offenders = (/** @type {RegExp} */ re, /** @type {string[]} */ allow = []) =>
+    entries.filter(([f, code]) => !allow.includes(f) && re.test(code)).map(([f]) => f);
+
+  it('no duplicate book stores or pass-through day P&L stores come back', () => {
+    expect(offenders(/\b(?:pulsePositionsStore|pulseHoldingsStore|positionsDayPnlStore|holdingsDayPnlStore|positionsDerivedStore|dashboardPositionsSummary)\b/)).toEqual([]);
+  });
+
+  it('pages and grids take the book from the shared store, not their own fetch', () => {
+    const surfaces = [
+      'PerformancePage.svelte', 'MarketPulse.svelte', 'PositionStrip.svelte', 'NavCard.svelte', 'NavBreakdown.svelte',
+      'routes/(algo)/dashboard/+page.svelte', 'routes/(algo)/admin/derivatives/+page.svelte',
+    ];
+    const found = entries.filter(([f]) => surfaces.some((s) => f === s || f === `lib/${s}`));
+    expect(found.length).toBe(surfaces.length);
+    for (const [f, code] of found) {
+      expect(code, `${f} fetches the book itself`).not.toMatch(/\bfetch(?:Positions|Holdings)\s*\(/);
+    }
+  });
+
+  it('the lifetime tick formula lives in bookRows only', () => {
+    expect(offenders(/positionsLifetimePnlByAccount|summaryTotalFromBody|buildPositionsSummaryRows|buildHoldingsSummaryRows/)).toEqual([]);
+  });
+});

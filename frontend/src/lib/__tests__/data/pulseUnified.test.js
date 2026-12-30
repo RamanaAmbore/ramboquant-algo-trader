@@ -303,30 +303,26 @@ describe('mergeHoldingRows — holdClose guard', () => {
     expect(result.day_pnl).toBe(0);
   });
 
-  it('day_pnl is poll-only: snap (SSE-tick) ltp is ignored, only last_price/liveQ feed the formula (item-8 fix)', () => {
+  it('day_pnl uses the live tick, the same LTP as value and lifetime P&L', () => {
     const byKey = {};
     const holdingRow = makeHoldingRow({
       prev_close: 2600,
-      last_price: 2700, // poll-sourced — THIS drives day_pnl now
+      last_price: 2700, // polled; the tick below supersedes it
       quantity: 100,
     });
-    // snap.ltp: 2750 — an SSE tick diverging from last_price. Prior to the
-    // item-8 fix this drove day_pnl (liveHold preferred snap); now day_pnl
-    // is poll-only (matches portfolioStore's _holdTier1 / NavStrip H —
-    // §1's poll-only redesign) so the SSE tick has NO effect on day_pnl.
+    // snap.ltp: 2750 — day_pnl = (2750 - 2600) * 100, matching
+    // portfolioStore's selector (NavStrip H).
     const ctx = makeHoldingCtx({ TCS: { ltp: 2750 } });
 
     mergeHoldingRows(byKey, [holdingRow], true, {}, ctx);
 
     const result = byKey['TCS__hold'];
     expect(result).toBeDefined();
-    // pollHold = 2700 (last_price, NOT the 2750 snap tick), holdClose = 2600
-    // day_pnl = (2700 - 2600) * 100 = 10000
-    expect(result.day_pnl).toBe(10000);
-    expect(result.day_pnl).not.toBe(15000); // NOT the snap-driven (2750-2600)*100 result
+    expect(result.day_pnl).toBe(15000);
+    expect(result.day_pnl).not.toBe(10000); // NOT the polled last_price figure
   });
 
-  it('total P&L (row.pnl) still uses the live SSE tick — only day_pnl is poll-only', () => {
+  it('total P&L (row.pnl) uses the same live SSE tick as day_pnl', () => {
     const byKey = {};
     const holdingRow = makeHoldingRow({
       average_price: 2500,
@@ -961,7 +957,7 @@ describe('D4 — _prev_market_value uses the backend prev_close SSOT, never row.
     // backend's correct prev_close — both snap and liveQ carry it.
     const snap = { ltp: 140, close: 999 };
     mergePositionRows(byKey, [row], true, {}, {
-      snapOf: () => snap, getInst: null, baseDayPnlForPosition,
+      snapOf: () => snap, getInst: null,
     });
     finalizeRows(byKey, _finCtx());
     const out = byKey['NIFTY25AUG24000CE::ACC1__pos'];

@@ -132,7 +132,7 @@ describe.each(CELLS)('overnight %i / %s', (/** @type {any} */ oq, /** @type {any
       last_price: row.ltp, prev_close: PC, pnl: row.pnl, realised: 0, unrealised: row.pnl,
       prev_settlement_pnl: null, overnight_quantity: 0 }];
     mergePositionRows(byKey, pos, true, {}, {
-      snapOf: () => ({ ltp: LTP + 5 }), getInst: null, baseDayPnlForPosition,
+      snapOf: () => ({ ltp: LTP + 5 }), getInst: null,
     });
     const out = Object.values(byKey)[0];
     expect(out.pnl).toBeCloseTo(out.day_pnl, 6);

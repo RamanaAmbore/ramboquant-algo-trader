@@ -2,8 +2,7 @@ import { describe, it, expect } from 'vitest';
 import {
   availableSourceValues, buildShowOptions, selectedSourcesOf, activeListIdsOf, pruneSelectedShow,
   filteredExpPnlMap, expPnlForRow, bucketOf, topMoverRows, MOVER_TABS, moverTabCounts, bestMoverTab,
-  underlyingsWithActivePositions, buildPositionsSummaryRows, buildHoldingsSummaryRows,
-  synthesiseSummaryTotalRow,
+  underlyingsWithActivePositions,
 } from '../../data/pulseDerivations.js';
 
 describe('show multiselect helpers', () => {
@@ -83,38 +82,3 @@ describe('buckets and movers', () => {
   });
 });
 
-describe('summary rows', () => {
-  it('buildPositionsSummaryRows re-sources day pnl / prev mv / pnl and drops TOTAL when filtered', () => {
-    const args = {
-      summary: [{ account: 'ZG1' }, { account: 'TOTAL' }, { account: '' }],
-      filterActive: false,
-      includesAcct: () => true,
-      positionsDayPnlStore: { byAccount: { ZG1: 100 } },
-      portfolioAggregates: { prevMvByAccount: { ZG1: 1000 }, livePositionsPnl: 7, livePositionsPnlByAccount: { ZG1: 3 } },
-    };
-    const rows = buildPositionsSummaryRows(args);
-    expect(rows).toHaveLength(2);
-    expect(rows[0]).toMatchObject({ account: 'ZG1', day_pnl: 100, pnl: 3, day_prev_val: 1000 });
-    expect(rows[0].day_change_percentage).toBeCloseTo(10);
-    expect(rows[1]).toMatchObject({ account: 'TOTAL', pnl: 7, day_pnl: 0 });
-    expect(buildPositionsSummaryRows({ ...args, filterActive: true }).map(r => r.account)).toEqual(['ZG1']);
-  });
-  it('buildHoldingsSummaryRows prefers the store day pnl, falls back to the backend value', () => {
-    const rows = buildHoldingsSummaryRows({
-      summary: [{ account: 'H1', day_change_val: 5, cur_val: 110, inv_val: 90, pnl: 20, pnl_percentage: 22 },
-                { account: 'H2', day_change_val: 4, cur_val: 0 }],
-      filterActive: false, includesAcct: () => true, dayPnlByAccount: { H1: 10 },
-    });
-    expect(rows[0]).toMatchObject({ day_pnl: 10, cur_val: 110, inv_val: 90, pnl: 20, pnl_percentage: 22 });
-    expect(rows[0].day_change_percentage).toBeCloseTo(10);
-    expect(rows[1].day_pnl).toBe(4);
-  });
-  it('synthesiseSummaryTotalRow handles holdings, positions and empty shapes', () => {
-    const h = synthesiseSummaryTotalRow([{ day_pnl: 10, pnl: 20, cur_val: 110, inv_val: 90 }]);
-    expect(h.day_change_percentage).toBeCloseTo(10);
-    expect(h.pnl_percentage).toBeCloseTo((20 / 90) * 100);
-    const p = synthesiseSummaryTotalRow([{ day_pnl: 10, day_prev_val: 1000 }, { day_pnl: 10, day_prev_val: 1000 }]);
-    expect(p.day_change_percentage).toBeCloseTo(1);
-    expect(synthesiseSummaryTotalRow([])).toMatchObject({ account: 'TOTAL', day_change_percentage: null, pnl_percentage: null });
-  });
-});

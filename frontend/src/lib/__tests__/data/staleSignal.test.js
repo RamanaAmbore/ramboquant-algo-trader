@@ -101,8 +101,8 @@ describe('staleReasons reads the existing store flags and tick watchdog', () => 
     const p = staleReasons('portfolio');
     expect(p.map((r) => r.key)).toEqual(['positions', 'ticks']);
     expect(p[1].since).toBe(999);
-    // pulse scope reads the pulse stores, not the positions store
-    expect(staleReasons('pulse').map((r) => r.key)).toEqual(['ticks']);
+    // pulse reads the one book, so a failed positions store surfaces there too
+    expect(staleReasons('pulse').map((r) => r.key)).toEqual(['positions', 'ticks']);
     feeds.positionsStore.meta = {}; mocks.ticks.stale = false;
     expect(staleReasons('portfolio')).toEqual([]);
   });
@@ -119,5 +119,11 @@ describe('derivStaleReasons', () => {
     expect(derivStaleReasons({ ...base, strategy: { spot_source: 'cached' } })[0]).toMatchObject({ key: 'spot', since: null });
     expect(derivStaleReasons({ ...base, strategy: { legs: [{ ltp_source: 'cached' }] } })).toHaveLength(1);
     expect(derivStaleReasons({ ...base, spotTickStale: true, spotTickTs: 55 })[0]).toMatchObject({ key: 'spot', since: 55 });
+  });
+});
+
+describe('pulse scope reads the one book (#187)', () => {
+  it('names the positions and holdings feeds, not removed pulse copies', () => {
+    expect(STALE_SCOPES.pulse).toEqual(['positions', 'holdings', 'ticks']);
   });
 });

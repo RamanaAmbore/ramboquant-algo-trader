@@ -38,13 +38,13 @@ import positionStripSrc from '../../PositionStrip.svelte?raw';
 
 describe('PositionStrip.svelte — dispPositionsToday/dispHoldingsToday init via ?? null, not || 0 (real file)', () => {
   it('both $state inits use ?? null', () => {
-    expect(positionStripSrc).toMatch(/let dispPositionsToday = \$state\(positionsDayPnlStore\.total \?\? null\);/);
-    expect(positionStripSrc).toMatch(/let dispHoldingsToday\s*= \$state\(holdingsDayPnlStore\.total \?\? null\);/);
+    expect(positionStripSrc).toMatch(/let dispPositionsToday = \$state\(portfolioStore\.positions\.total\.day_pnl \?\? null\);/);
+    expect(positionStripSrc).toMatch(/let dispHoldingsToday\s*= \$state\(portfolioStore\.holdings\.total \?\? null\);/);
   });
 
   it('neither init uses the old || 0 coercion', () => {
-    expect(positionStripSrc).not.toMatch(/\$state\(positionsDayPnlStore\.total \|\| 0\)/);
-    expect(positionStripSrc).not.toMatch(/\$state\(holdingsDayPnlStore\.total \|\| 0\)/);
+    expect(positionStripSrc).not.toMatch(/\$state\(portfolioStore\.positions\.total\.day_pnl \|\| 0\)/);
+    expect(positionStripSrc).not.toMatch(/\$state\(portfolioStore\.holdings\.total \|\| 0\)/);
   });
 });
 
@@ -75,7 +75,7 @@ describe('PositionStrip.svelte — open-transition vs mode-switch reset is split
 
 describe('PositionStrip.svelte — post-reload branch distinguishes null (never-polled) from confirmed-empty 0 (real file)', () => {
   it('positions branch checks newPTotal != null (not !== 0)', () => {
-    expect(positionStripSrc).toMatch(/const newPTotal = positionsDayPnlStore\.total;\s*\n\s*if \(newPTotal != null\) \{/);
+    expect(positionStripSrc).toMatch(/const newPTotal = portfolioStore\.positions\.total\.day_pnl;\s*\n\s*if \(newPTotal != null\) \{/);
   });
 
   it('positions branch requires positionsStore.value != null for the confirmed-empty-0 fallback', () => {
@@ -83,7 +83,7 @@ describe('PositionStrip.svelte — post-reload branch distinguishes null (never-
   });
 
   it('positions branch falls through to null (not frozen, not a stale 0) when genuinely unknown', () => {
-    const idx = positionStripSrc.indexOf('const newPTotal = positionsDayPnlStore.total;');
+    const idx = positionStripSrc.indexOf('const newPTotal = portfolioStore.positions.total.day_pnl;');
     expect(idx, 'positions post-reload block not found').toBeGreaterThan(-1);
     const blockEnd = positionStripSrc.indexOf('\n    }', idx);
     const block = positionStripSrc.slice(idx, blockEnd);
@@ -91,9 +91,9 @@ describe('PositionStrip.svelte — post-reload branch distinguishes null (never-
   });
 
   it('holdings branch mirrors the identical null-vs-confirmed-empty-0 structure', () => {
-    expect(positionStripSrc).toMatch(/const newHTotal = holdingsDayPnlStore\.total;\s*\n\s*if \(newHTotal != null\) \{/);
-    expect(positionStripSrc).toMatch(/holdings\.length === 0 && !pulseHoldingsStore\.meta\?\.degraded && pulseHoldingsStore\.value != null/);
-    const idx = positionStripSrc.indexOf('const newHTotal = holdingsDayPnlStore.total;');
+    expect(positionStripSrc).toMatch(/const newHTotal = portfolioStore\.holdings\.total;\s*\n\s*if \(newHTotal != null\) \{/);
+    expect(positionStripSrc).toMatch(/holdings\.length === 0 && !holdingsStore\.meta\?\.degraded && holdingsStore\.value != null/);
+    const idx = positionStripSrc.indexOf('const newHTotal = portfolioStore.holdings.total;');
     const blockEnd = positionStripSrc.indexOf('\n    }', idx);
     const block = positionStripSrc.slice(idx, blockEnd);
     expect(block).toContain('dispHoldingsToday = null;');

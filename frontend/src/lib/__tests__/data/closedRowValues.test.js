@@ -59,7 +59,7 @@ export const CASES = {
 
 function pulseRow(r) {
   const byKey = {};
-  mergePositionRows(byKey, [r], true, {}, { snapOf: () => null, getInst: null, baseDayPnlForPosition });
+  mergePositionRows(byKey, [r], true, {}, { snapOf: () => null, getInst: null });
   finalizeRows(byKey, { directional, leadAccount: () => null, acctColor: () => null });
   return Object.values(byKey)[0];
 }

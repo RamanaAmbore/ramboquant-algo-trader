@@ -1652,7 +1652,7 @@ describe('day_pnl_pct column — full pipeline from mergePositionRows to the ren
       overnight_quantity: 50,
     };
     mergePositionRows(byKey, [row], true, {}, {
-      snapOf: () => null, getInst: null, baseDayPnlForPosition,
+      snapOf: () => null, getInst: null,
     });
     finalizeRows(byKey, { directional, leadAccount: () => null, acctColor: () => null });
     const out = byKey['NIFTY25AUG24000CE::ACC1__pos'];

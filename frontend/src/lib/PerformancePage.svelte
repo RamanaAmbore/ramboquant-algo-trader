@@ -18,14 +18,15 @@
   /** True when the viewport is narrow (≤720px) — used for rowHeight. */
   const _isMobile = typeof window !== 'undefined' && window.innerWidth <= 720;
   import ChartModal from '$lib/ChartModal.svelte';
-  import { fetchHoldings, fetchPositions, fetchFunds, fetchNavByAccount } from '$lib/api';
+  import { fetchNavByAccount } from '$lib/api';
   import { createPerformanceSocket } from '$lib/ws';
   import { bookChanged } from '$lib/data/bookChanged';
   import { authStore, visibleInterval, formatDualTz } from '$lib/stores';
   import {
-    positionsStore, holdingsStore, pulseHoldingsStore, fundsStore, getFillWatchIntervalMs,
+    positionsStore, holdingsStore, fundsStore, getFundsTotalRow, getFillWatchIntervalMs,
   } from '$lib/data/marketDataStores.svelte.js';
-  import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
+  import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { gridPositionRow, gridHoldingRow, summaryRows } from '$lib/data/bookRows.js';
   import { pollOrderFillWatch } from '$lib/data/orderFillPoller.js';
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
@@ -33,9 +34,8 @@
   import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
-  import { navTotalRow, aggregateDayPnlForPositions, baseDayPnlForPosition, dayChangePct, positionPrevMv, isBaselineGap, holdingDayPnl, holdingPrevMv } from '$lib/data/nav';
-  import { perfRowKey, positionsTotalsRow, holdingsTotalsRow, summaryTotalFromBody, navRowHasData } from '$lib/data/positionsTotals.js';
-  import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
+  import { navTotalRow, isBaselineGap } from '$lib/data/nav';
+  import { perfRowKey, positionsTotalsRow, holdingsTotalsRow, navRowHasData } from '$lib/data/positionsTotals.js';
   import StaleBanner from '$lib/StaleBanner.svelte';
   import { applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { groupPropFor } from '$lib/data/pulseDetached.svelte.js';
@@ -397,11 +397,11 @@
   // performance, as search button can be used for the same
   // functionality."
   let accounts        = $state([]);
-  let rawHoldings     = $state([]);
-  let rawPositions    = $state([]);
-  let rawFunds        = $state([]);
-  let rawHoldingsSummary  = $state([]);
-  let rawPositionsSummary = $state([]);
+  // The one book (portfolioStore rows / fundsStore): no page-local copy.
+  const rawHoldings  = $derived(portfolioStore.holdings.rows.map(gridHoldingRow));
+  const rawPositions = $derived(portfolioStore.positions.rows.map(gridPositionRow));
+  const rawFunds     = $derived(fundsStore.value == null ? []
+    : [...fundsStore.value, ...(getFundsTotalRow() ? [getFundsTotalRow()] : [])]);
   // Server-computed per-account NAV breakdown (GET /api/nav/by-account) —
   // SSOT: backend/api/algo/nav.py:compute_firm_nav()["by_account"]. Each
   // row: { account, nav_cash, nav_positions, holdings_mtm, nav, ... } where
@@ -820,7 +820,7 @@
     // deliberately chosen Account width on this page. Was 76/76.
     { field: 'account',               headerName: 'Account',  width: 65,  minWidth: 56,  cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
     { field: 'day_change_val',        headerName: 'Day P&L',  width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'day_change_percentage', headerName: 'Chg %',    width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: 'Day %',    width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',      width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl_percentage',        headerName: 'P&L %',    width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'cur_val',               headerName: 'Value',  width: 110, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
@@ -849,7 +849,7 @@
     // symbol... column widths across all grids... consistent."
     { field: 'tradingsymbol',         headerName: 'Symbol',   width: 186, pinned: 'left', cellClass: symFill, headerClass: symFill, cellRenderer: _symWithChartRenderer },
     { field: 'last_price',            headerName: 'LTP',      width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
-    { field: 'day_change_percentage', headerName: 'Chg %',    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: 'Day %',    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'quantity',              headerName: 'Qty',      width: 52, type: 'numericColumn', headerClass: numericHdr },
     { field: 'average_price',         headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'prev_close',            headerName: 'P.Close', width: 78, valueFormatter: prevCloseFmt, type: 'numericColumn', headerClass: numericHdr },
@@ -893,7 +893,7 @@
     // matches every other Account column on this page. Was 76.
     { field: 'account',               headerName: 'Account', width: 65,  minWidth: 56, cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
     { field: 'day_change_val',        headerName: 'Market P&L', width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'day_change_percentage', headerName: 'Chg %',   width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: 'Day %',   width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',     width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
   ], 'account');
 
@@ -996,19 +996,19 @@
     // 140 when options link active (extra room for the pill), 130 otherwise.
     positionsSymbolCol,
     { field: 'last_price',           headerName: 'LTP',       width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
-    // Row Chg % (2026-12-15, PLAN 11c) derives from the SAME per-row pair
+    // Row Day % (2026-12-15, PLAN 11c) derives from the SAME per-row pair
     // as the Market P&L cell — dayChangePct(baseDayPnl, prev market value)
     // — so the two columns can never disagree; the raw broker
     // `day_change_percentage` used a different basis. TOTAL keeps its own
     // precomputed value. A baseline-gap row shows null ('—'), matching its
     // Market P&L cell.
-    { colId: 'day_change_percentage', headerName: 'Chg %',     width: 64, valueFormatter: estFmt((p) => (p.value == null ? '—' : pctFmtGrid(p))), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
+    { colId: 'day_change_percentage', headerName: 'Day %',     width: 64, valueFormatter: estFmt((p) => (p.value == null ? '—' : pctFmtGrid(p))), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => {
         const d = p.data;
         if (!d) return null;
         if (d._isTotal || d.tradingsymbol === 'TOTAL') return d.day_change_percentage ?? null;
         if (isBaselineGap(d)) return null;
-        return dayChangePct(baseDayPnlForPosition(d), positionPrevMv(d));
+        return d.day_change_percentage ?? null;
       } },
     // Lots — option / futures positions use the contract's own lot;
     // cash equity + other non-derivative positions read 0. Shared
@@ -1025,7 +1025,7 @@
       headerTooltip: 'Net quantity in contracts. A closed F&O position shows the contracts that were closed (matches Lots).' },
     { field: 'average_price',        headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'prev_close',           headerName: 'P.Close', width: 78, valueFormatter: prevCloseFmt, type: 'numericColumn', headerClass: numericHdr },
-    // baseDayPnlForPosition (baseline-diff formula) — must match the TOTAL
+    // The selector's Day P&L (bookRows.js) — must match the TOTAL
     // row below (positionsTotalsRow → store-sourced day total) so
     // individual rows sum to the pinned TOTAL directly above/below them.
     // The pinned TOTAL row already carries its own precomputed day_change_val
@@ -1041,7 +1041,7 @@
       valueGetter: (p) => {
         const d = p.data;
         if (d?._isTotal || d?.tradingsymbol === 'TOTAL') return d.day_change_val;
-        return isBaselineGap(d) ? null : baseDayPnlForPosition(d);
+        return isBaselineGap(d) ? null : d?.day_change_val;
       },
       tooltipValueGetter: (p) => {
         const d = p.data;
@@ -1458,17 +1458,6 @@
     return { rows, total };
   }
 
-  /** Σ lifetime P&L (store map, uppercase account keys) over `eff`; all
-   *  accounts when `eff` is empty. null when the store has no value yet. */
-  function _storeLifetimePnl(/** @type {string[]} */ eff) {
-    const by = portfolioAggregates.livePositionsPnlByAccount;
-    if (!by) return null;
-    const keys = eff?.length ? eff.map((a) => String(a).toUpperCase()) : Object.keys(by);
-    let sum = 0;
-    for (const k of keys) sum += Number(by[k]) || 0;
-    return sum;
-  }
-
   /** Account-grouped summary/funds/NAV rows follow the canonical display order
    *  (accountSort.js), never the server's alphabetical order. Stable: ties
    *  keep input order. */
@@ -1483,43 +1472,18 @@
     // specific account picked we drop other accounts AND the TOTAL row.
     // Symbol filter retired — CardHeader's Search control on each
     // detail grid card handles the equivalent.
-    // Row Day P&L is the canonical holdingDayPnl (same formula as the TOTAL
-    // and portfolioStore), so the body rows always sum to the TOTAL row.
-    const hRows = rawHoldings.filter(_keepAcct)
-      .map((r) => {
-        const day = holdingDayPnl(r);
-        // Chg % is re-derived from the SAME Day P&L the row shows (over its
-        // prior-close market value) so the two cells can never disagree; the
-        // broker's pct is only the fallback when there is no prev_close.
-        return { ...r, day_change_val: day,
-                 day_change_percentage: dayChangePct(day, holdingPrevMv(r)) ?? r.day_change_percentage ?? null };
-      })
-      .sort(_closedLast);
+    const hRows = rawHoldings.filter(_keepAcct).slice().sort(_closedLast);
     const pRows = rawPositions.filter(_keepAcct).slice().sort(_closedLast);
     // Recompute total cur_val so the Weight % column always reflects
     // the currently-filtered view (per-account picks change the base).
     _holdingsTotalCurVal = hRows.reduce(
       (s, r) => s + (Number(r.cur_val) || 0), 0);
     const hTotals = holdingsTotalsRow(hRows);
-    // Positions TOTAL (PLAN 12): the Market P&L and lifetime P&L legs come
-    // from the SAME shared stores NavStrip / Pulse read, scoped to the
-    // effective account set; the local row sum is only the fallback when
-    // a store value is null (same precedent as holdingsTotalsRow).
-    const _eff = _effAccounts();
-    const pTotals = positionsTotalsRow(pRows, {
-      dayPnlTotal: positionsDayPnlStore.filteredTotal(_eff),
-      lifetimePnlTotal: _storeLifetimePnl(_eff),
-    });
-    // Split TOTAL out of summary + funds data sets and pin to the
-    // bottom — pinned-bottom rows in AG Grid are immune to sort, so
-    // the TOTAL always anchors the last row regardless of which
-    // column the operator clicks on.
-    const hSum = _splitByTotal(rawHoldingsSummary.filter(_keepAcct));
-    const pSum = _splitByTotal(rawPositionsSummary.filter(_keepAcct));
-    // PLAN 11e: an account / country filter drops the server TOTAL row —
-    // re-synthesize it from the filtered body rows so the grid keeps one.
-    if (hSum.total.length === 0) hSum.total = summaryTotalFromBody('holdings', hSum.body);
-    if (pSum.total.length === 0) pSum.total = summaryTotalFromBody('positions', pSum.body);
+    const pTotals = positionsTotalsRow(pRows);
+    // Summary grids: the same selector totals over the same rows, TOTAL
+    // pinned to the bottom (immune to sort).
+    const hSum = summaryRows(hRows);
+    const pSum = summaryRows(pRows);
     const fSplit = _splitByTotal(rawFunds.filter(_keepAcct));
     updateGrid(holdingsSummaryGrid, _byAcctOrder(hSum.body));
     _lastHoldingsSummaryTotal = hSum.total;
@@ -1560,15 +1524,16 @@
     }
   }
 
-  function applyData(h, p, f, nb) {
-    // Sleep audit Jun 2026: allSettled in loadAll can land null for
-    // any of the three fetches (transient broker failure); fall back
-    // to previously-stored rows rather than crashing on null.rows.
-    rawHoldings         = h?.rows ?? rawHoldings ?? [];
-    rawPositions        = p?.rows ?? rawPositions ?? [];
-    rawHoldingsSummary  = h?.summary ?? rawHoldingsSummary ?? [];
-    rawPositionsSummary = p?.summary ?? rawPositionsSummary ?? [];
-    rawFunds            = f?.rows ?? rawFunds ?? [];
+  /** Accounts across the three books (funds-only accounts included). */
+  function _accountsFromBook() {
+    return sortAccountsBy([...new Set([
+      ...rawHoldings.map(r => r.account),
+      ...rawPositions.map(r => r.account),
+      ...rawFunds.map(r => r.account).filter(a => a && a !== 'TOTAL'),
+    ])], _perfOrderMap);
+  }
+
+  function applyData(nb) {
     // NAV grid source — server-computed per-account breakdown. Falls
     // back to the previously-fetched rows on transient failure (same
     // last-good pattern as the three fetches above).
@@ -1577,19 +1542,7 @@
     // discarded before; keep them for the partial-NAV marker. A failed NAV
     // fetch (nb null) keeps the previous list.
     if (nb) navErrors = Array.isArray(nb.errors) ? nb.errors : [];
-    // Account picker scope includes funds-only accounts too — a Dhan
-    // account holding cash with zero open positions on a given day
-    // was silently disappearing from the picker (operator: "the
-    // performance page is not including the other accounts like
-    // algo pages"). The Funds grid was always showing those rows;
-    // the picker now matches that coverage. TOTAL is filtered out
-    // since it's an aggregate row, not a real account.
-    const allAccts = [...new Set([
-      ...rawHoldings.map(r => r.account),
-      ...rawPositions.map(r => r.account),
-      ...rawFunds.map(r => r.account).filter(a => a && a !== 'TOTAL'),
-    ])];
-    accounts = sortAccountsBy(allAccts, _perfOrderMap);
+    accounts = _accountsFromBook();
     // Symbol-list derivation + reconcileSymbols() retired alongside
     // the dropdown — CardHeader's Search control handles filtering
     // with no pre-computed picker scope.
@@ -1606,12 +1559,13 @@
     // `timestamp_display()`), so it's run through the same
     // `formatDualTz()` NavCard's own "as of" line uses, for the
     // identical dual-timezone display format everywhere.
-    const _snapshotAsOf = h?.as_of ?? p?.as_of ?? null;
+    const _snapshotAsOf = holdingsStore.meta?.asOf ?? positionsStore.meta?.asOf ?? null;
     if (_snapshotAsOf) {
       lastRefresh = formatDualTz(new Date(_snapshotAsOf));
       _lastRefreshIsSnapshot = true;
     } else {
-      lastRefresh = h?.refreshed_at ?? p?.refreshed_at ?? f?.refreshed_at ?? lastRefresh ?? '';
+      lastRefresh = holdingsStore.meta?.refreshedAt ?? positionsStore.meta?.refreshedAt
+        ?? fundsStore.meta?.refreshedAt ?? lastRefresh ?? '';
       _lastRefreshIsSnapshot = false;
     }
     applyAccountFilter();
@@ -1621,8 +1575,9 @@
     // Track account + active tab. activeTab is in here so the filter
     // re-runs on tab switch (defensive — the grids already hold the
     // right rows since applyAccountFilter runs on every data refresh).
-    selectedAccounts; activeTab; countryScope.selected; $accountsListStore;
-    applyAccountFilter();
+    selectedAccounts; activeTab; countryScope.selected; $accountsListStore; _perfOrderMap;
+    rawHoldings; rawPositions; rawFunds;
+    untrack(applyAccountFilter);
   });
 
   async function loadAll({ fresh = false } = {}) {
@@ -1632,59 +1587,22 @@
       // single hung sub-fetch (holdings, positions, or funds) can't
       // strand the RefreshButton spinner. Each result is independently
       // checked below; partial data is better than no data.
-      const results = await Promise.allSettled([
-        fetchHoldings({ fresh }),
-        fetchPositions({ fresh }),
-        fetchFunds({ fresh }),
+      // The stores keep last-good on failure and report it on `.error`.
+      const [, , , navRes] = await Promise.allSettled([
+        holdingsStore.load({ fresh }, { force: true }),
+        positionsStore.load({ fresh }, { force: true }),
+        fundsStore.load({ fresh }, { force: true }),
         fetchNavByAccount(),
       ]);
-      const h = results[0].status === 'fulfilled' ? results[0].value : null;
-      const p = results[1].status === 'fulfilled' ? results[1].value : null;
-      const f = results[2].status === 'fulfilled' ? results[2].value : null;
-      const nb = results[3].status === 'fulfilled' ? results[3].value : null;
-      const hFulfilled = results[0].status === 'fulfilled';
-      const pFulfilled = results[1].status === 'fulfilled';
-      const fFulfilled = results[2].status === 'fulfilled';
-      // A rejected positions fetch silently kept old rows before (p?.rows ??
-      // rawPositions); surface it so a stale TOTAL is never mistaken for live.
-      posFetchError = pFulfilled ? '' : 'Positions refresh failed';
-      // If ALL three failed, surface a single banner error so the
-      // operator knows the page is dark; otherwise carry on with
-      // whichever subset succeeded.
-      if (!hFulfilled && !pFulfilled && !fFulfilled) {
-        const firstErr = results.find(r => r.status === 'rejected');
-        // @ts-ignore — guarded by find above
-        throw firstErr?.reason ?? new Error('fetch failed');
+      const nb = navRes.status === 'fulfilled' ? navRes.value : null;
+      // Surface a failed positions fetch so a stale TOTAL is never mistaken
+      // for live; all three failed = page-level banner.
+      posFetchError = positionsStore.error ? 'Positions refresh failed' : '';
+      if (holdingsStore.error && positionsStore.error && fundsStore.error) {
+        throw new Error(positionsStore.error);
       }
-      // Feed the module-level singletons so PositionStrip / NavCard / dashboard
-      // benefit from this fetch without re-hitting the broker.
-      //
-      // Real-money fix (2026-09, A3 fix #4): only ingest a slice whose
-      // promise actually FULFILLED. The prior code did `p?.rows ?? []`
-      // unconditionally and called positionsStore.set(_p_rows) even when
-      // the positions fetch REJECTED (holdings/funds still succeeded) —
-      // writing `[]` straight into the shared singleton (and its
-      // localStorage mirror) and corrupting NavStrip/the Payoff chart on
-      // every other route until the next successful poll. A rejected
-      // slice's store is now left completely untouched.
-      //
-      // ingest() (not set()) runs the SAME parse()+meta()+degraded-guard
-      // pipeline the book-poller's own load() uses — it re-derives `.rows`,
-      // publishes to symbolStore, filters funds' TOTAL row, and stamps
-      // holdingsStore's as_of snapshot marker, so this direct /performance
-      // landing path stays in lockstep with every other entry point
-      // instead of duplicating (and risking drifting from) that logic here.
-      if (hFulfilled) holdingsStore.ingest(h);
-      if (pFulfilled) positionsStore.ingest(p);
-      if (fFulfilled) fundsStore.ingest(f);
-      // 2026-12-01 — also feed `pulseHoldingsStore` (the `md.pulse.holdings`
-      // key `portfolioAggregates`'s Unrealized/NavStrip-H-pill figures read
-      // from), using the SAME already-fetched `h` response — no second
-      // network round-trip. `/performance` is a public page outside the algo
-      // layout, so nothing else here would ever otherwise feed this store,
-      // leaving Unrealized's holdings leg permanently null.
-      if (hFulfilled) pulseHoldingsStore.ingest(h);
-      applyData(h, p, f, nb);
+      accounts = _accountsFromBook();
+      applyData(nb);
     } catch (e) {
       error = e.message || 'Failed to load data';
     } finally { loading = false; }
@@ -1752,24 +1670,9 @@
     fundsGrid            = makeGrid(fundsEl,             fundsCols, [], null, { rowClassRules: fundsRowClassRules });
     navGrid              = makeGrid(navEl,               navCols);
 
-    // Stale-while-revalidate: paint the grids from the module-level store
-    // cache (three-tier: memory → localStorage → broker). The stores init
-    // from localStorage synchronously at module-eval time so the grids
-    // populate before the broker fetch lands. applyData expects the full
-    // API shape ({rows, summary, refreshed_at}); wrap the store arrays back
-    // into that shape so the grid renderers work correctly.
-    {
-      const hp = holdingsStore.value;
-      const pp = positionsStore.value;
-      const fp = fundsStore.value;
-      if (hp?.length || pp?.length || fp?.length) {
-        applyData(
-          { rows: hp ?? [], summary: [] },
-          { rows: pp ?? [], summary: [] },
-          { rows: fp ?? [] },
-        );
-      }
-    }
+    // The store rows paint from the localStorage cache before the fetch lands.
+    accounts = _accountsFromBook();
+    applyAccountFilter();
 
     await loadAll();
     // Kicks off the historical Realized fetch once on mount (fire-and-forget
@@ -1794,7 +1697,6 @@
         // row replaces our optimistic patch within ~500 ms. The patch
         // is additive; if the fetch reveals different numbers (Kite
         // split the fill, partial, etc.) the fresh row overwrites.
-        _applyFillDelta(msg);
         _flashFillToast(msg);
         // Insert provisional row in the shared store so other surfaces
         // (MarketPulse, PositionStrip) react immediately.
@@ -1888,38 +1790,6 @@
     _perfBookCounter = n;
     try { loadAll({ fresh: true }); } catch (_) { /* unmounted */ }
   });
-
-  /** Optimistic position patch from a Kite postback `position_filled`
-   *  message. msg = {event, account (masked), exchange, tradingsymbol,
-   *  qty (signed), fill_price, ts, order_id}. We mutate rawPositions
-   *  in place so any reactive derivations (filter, grid feed) pick the
-   *  change up immediately; loadAll() runs in parallel to reconcile. */
-  function _applyFillDelta(msg) {
-    if (!msg || typeof msg.qty !== 'number' || !msg.tradingsymbol) return;
-    const acct = msg.account || '';
-    const sym  = msg.tradingsymbol;
-    const exch = msg.exchange || '';
-    const idx = rawPositions.findIndex(r =>
-      r.tradingsymbol === sym &&
-      r.account       === acct &&
-      (!exch || r.exchange === exch));
-    if (idx >= 0) {
-      // Existing row — apply delta to a copy so Svelte sees the
-      // reference change.
-      const next = { ...rawPositions[idx] };
-      next.quantity   = Number(next.quantity || 0) + Number(msg.qty);
-      next.last_price = Number(msg.fill_price) || next.last_price;
-      // Mark the row so the grid can flash it briefly.
-      next._just_filled = msg.ts || Date.now();
-      const copy = rawPositions.slice();
-      copy[idx] = next;
-      rawPositions = copy;
-    }
-    // No `else` add-new branch — letting the in-flight loadAll() fetch
-    // populate brand-new positions avoids inventing fields (avg_price,
-    // close_price, pnl) we can't honestly compute from a fill alone.
-    applyAccountFilter();
-  }
 
   /** Brief fill confirmation via the shared toastStore (success kind —
    *  3 s auto-dismiss, checkmark icon built in). Multiple concurrent

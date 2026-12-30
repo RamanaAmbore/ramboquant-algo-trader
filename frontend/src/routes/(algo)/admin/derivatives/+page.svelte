@@ -29,10 +29,9 @@
     fetchExpiryClosePlan,
   } from '$lib/api';
   import { has } from '$lib/rbac';
-  import { positionsStore, pulsePositionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { positionsStore, holdingsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { liveRowPnl } from '$lib/data/bookRows.js';
   import { cachedDelete } from '$lib/data/persistentCache.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
-  import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
   import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { getDraftPositions } from '$lib/data/draftPositions.svelte.js';
@@ -1037,6 +1036,11 @@
   const _legsTotalsBase = $derived.by(() =>
     _includeHoldings ? _viewRows : _viewRows.filter(c => c.kind !== 'eq'));
 
+  /** Tick-live lifetime P&L of one page row (bookRows.js). */
+  const _rowPnl = (/** @type {any} */ c) =>
+    liveRowPnl(c, liveSnap(String(c?.symbol || '').toUpperCase())?.ltp);
+  const _withLivePnl = (/** @type {any} */ c) => (c?.pnl == null ? c : { ...c, pnl: _rowPnl(c) });
+
   /** Whole-book snapshot grouped by parsed underlying root. Operator:
    *  "The underlying snapshot should show all totals for all
    *  underlying with no relation with root/symbol selector for
@@ -1061,7 +1065,7 @@
       filterQ: _filterByund,
       decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
       baseDayPnlForPosition,
-      holdingsDayPnlGet: (s, f) => holdingsDayPnlStore.get(s, f),
+      pnlOf: _rowPnl,
     });
   });
 
@@ -1435,8 +1439,8 @@
       // stays `candidatePositions`, unchanged reactivity).
       for (const c of candidates) {
         const k = `${c.account ?? ''}|${c.symbol ?? ''}`;
-        flash.update(`leg:${k}:day`, positionsDerivedStore.get(c.symbol).day_pnl);
-        flash.update(`leg:${k}:pnl`, c.pnl != null ? Number(c.pnl) : null);
+        flash.update(`leg:${k}:day`, portfolioStore.positions.byKey[String(c.symbol || '').toUpperCase()]?.day_pnl);
+        flash.update(`leg:${k}:pnl`, c.pnl != null ? _rowPnl(c) : null);
         flash.update(`leg:${k}:exp`, _legExpPnlLive(c));
         // Item 6 fix: `leg:${k}:ltp` flash-tracking now comes ONLY from
         // the live-tick handler (tickBus.subscribe below) — the poll
@@ -1500,7 +1504,7 @@
     // everywhere else via the shared isFOSymbol predicate but missed here.
     if (!isFOSymbol(sym)) return false;
     const qty = Number(p.quantity ?? p.qty) || 0;
-    const pnl = Number(p.pnl) || 0;
+    const pnl = _rowPnl(p);
     // SSOT: baseDayPnlForPosition uses daily_book settlement as base; keeps TOTAL in sync with NavStrip P1.
     const day = baseDayPnlForPosition(p);
     t.qty_fno      += qty;
@@ -1514,7 +1518,7 @@
    *  2026-09 Commit 9 correction: does NOT match the NavStrip P1 slot
    *  "exactly" as an earlier version of this docstring claimed — verified
    *  by reading PositionStrip.svelte's own P1/P2 computation
-   *  (`portfolioAggregates.livePositionsPnl` / `positionsDayPnlStore`):
+   *  (`portfolioAggregates.livePositionsPnl` / `portfolioStore.positions`):
    *  P1 deliberately sums ALL positions with NO exchange filter (equity
    *  intraday INCLUDED alongside F&O, "matching the MarketPulse positions
    *  TOTAL row" per PositionStrip's own comment) and NO account filter.
@@ -1535,7 +1539,7 @@
   /** Per-candidate Day P&L — computed per-row using baseDayPnlForPosition
    *  (poll-only — §1, no live-tick delta).
    *
-   *  positionsDayPnlStore.byKey[sym] aggregates across ALL accounts
+   *  portfolioStore.positions.byKey[sym] aggregates across ALL accounts
    *  for that symbol. candidatePositions has per-account rows so using
    *  byKey would double-count when two accounts hold the same symbol
    *  (e.g. CRUDEOIL26AUGPE5400 in two accounts → byKey returns 2×).
@@ -2807,7 +2811,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
+        return legPnlDisplay(_withLivePnl(c), ltp, cost, qty, ltpFromFallback);
       },
     },
     // pnlPct/captPct reuse the exact same pnl/cost/qty accessor chain the
@@ -2822,7 +2826,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
+        const pnl = legPnlDisplay(_withLivePnl(c), ltp, cost, qty, ltpFromFallback);
         return legPnlPct(pnl, cost, qty);
       },
     },
@@ -2835,7 +2839,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback);
+        const pnl = legPnlDisplay(_withLivePnl(c), ltp, cost, qty, ltpFromFallback);
         return legCaptPct(pnl, _legExpPnlLive(c));
       },
     },
@@ -4075,7 +4079,7 @@
    *
    *  2026-09 Commit 6 (single holdings source): seeded synchronously from
    *  `portfolioStore.holdings.rows` at component-init, same pattern as
-   *  `positions` (Commit 2 completion) — positionsStore/pulseHoldingsStore's
+   *  `positions` (Commit 2 completion) — positionsStore/holdingsStore's
    *  Tier-2 localStorage cache hydrates at module-eval time, before mount,
    *  so this already paints real data on a cold tab reopen. `_lastDervHold`
    *  (the page's own last-known-good tracker for a direct holdingsStore
@@ -4296,20 +4300,21 @@
   // `holdings` $state (post-ship audit fix, R1) — mirrors the positions
   // propagation effect immediately above. `loadPositions()` reads
   // `portfolioStore.holdings.rows` synchronously, ONE TIME, without
-  // awaiting `pulseHoldingsStore`'s own fetch (that store is loaded
+  // awaiting `holdingsStore`'s own fetch (that store is loaded
   // independently by PositionStrip.svelte's poll cadence, per Commit 6's
   // single-holdings-source design). On a cold-start race — this page's
   // `onMount` → `loadPositions()` running BEFORE PositionStrip's own
-  // pulseHoldingsStore.load() has resolved — `portfolioStore.holdings
+  // holdingsStore.load() has resolved — `portfolioStore.holdings
   // .rows` was still empty at that ONE read, and nothing ever re-derived
   // `holdings` afterward: `loadPositions()` isn't re-invoked just because
   // holdings later arrived, so `holdings` stayed `[]` for the rest of the
   // session (equity/proxy legs silently missing from candidatePositions).
   $effect(() => {
-    const rawHold = pulseHoldingsStore.value; // poll-cadence trigger
-    if (!rawHold || !_positionsLoaded) return;
+    // Selected rows: poll AND tick cadence (holdings stamp no freshness).
+    const holdRows = portfolioStore.holdings.rows;
+    if (!_positionsLoaded) return;
     untrack(() => {
-      holdings = simActive ? [] : buildPageHoldingRows(portfolioStore.holdings.rows);
+      holdings = simActive ? [] : buildPageHoldingRows(holdRows);
     });
   });
 
@@ -4367,10 +4372,10 @@
     // 2026-09 Commit 6 (single holdings source): reads
     // portfolioStore.holdings.rows instead of the page's own independent
     // holdingsStore fetch — portfolioStore's `_holdTier1` already reads
-    // pulseHoldingsStore.value, and the navbar's PositionStrip.svelte
+    // holdingsStore.value, and the navbar's PositionStrip.svelte
     // (mounted in the persistent (algo)/+layout.svelte, so it's live on
     // every algo page including this one) already calls
-    // pulseHoldingsStore.load()/holdingsStore.load() on its own poll
+    // holdingsStore.load()/holdingsStore.load() on its own poll
     // cadence — this page no longer needs its own fetch to keep the data
     // warm. `buildPageHoldingRows` threads the store's own per-holding
     // Day P&L onto each row as `_storeDayPnl` (see pageLoad.js).
@@ -5019,7 +5024,7 @@
     // NIFTY provisional seed with the correct tier-1/tier-2 entry. When the
     // store is cold, the $effect fires with an empty book and NIFTY is the
     // correct fallback — same end-state, no flash.
-    if (!selectedUnderlying && !(positionsStore.value?.length) && !(pulsePositionsStore.value?.length)
+    if (!selectedUnderlying && !(positionsStore.value?.length)
         && !_pinnedWatchlistRoots.length && !_regularWatchlistRoots.length) {
       _autoPick(POPULAR_UNDERLYINGS[0]); // 'NIFTY' provisional
     }
@@ -6420,7 +6425,7 @@
                  search box moved P&L TOTAL while Day/Exp TOTAL stayed
                  fixed, and P&L TOTAL no longer equalled the sum of the
                  rows actually visible in the grid either. -->
-            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)))}
+            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)).map(_withLivePnl))}
             {@const _closeCostTotal = sumCloseCost(_legsTotalsBase.filter(c => _isLegEnabled(c)), (c) => legCloseCost(c, _candSortLtp(c)))}
             {@const _tg = _mergedGreeks ?? strategy?.aggregate_greeks ?? { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }}
             <div class="cand-row cand-row-total">

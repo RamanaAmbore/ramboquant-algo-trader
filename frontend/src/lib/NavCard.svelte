@@ -16,8 +16,7 @@
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { authStore, visibleInterval, formatDualTz } from '$lib/stores';
   import { priceFmt, pctFmt, aggCompact } from '$lib/format';
-  import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
+  import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { combineFirmDayPnlLegs } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { buildBreakdownRows, uppercaseKeys } from '$lib/data/navCardBreakdown.js';
@@ -75,15 +74,15 @@
   // values so the FIRM NAV sub-line stays in sync with PositionStrip's
   // P slot at sub-second latency.
   //
-  // Real-money fix (2026-10): positionsDayPnlStore.total/
-  // holdingsDayPnlStore.total now propagate a real `null` when no poll has
+  // Real-money fix (2026-10): portfolioStore.positions.total.day_pnl/
+  // portfolioStore.holdings.total now propagate a real `null` when no poll has
   // landed for that leg yet this session (matching the margin/cash
   // convention). A plain `a + b` would have let JS's `null → 0` coercion
   // silently drop one leg, producing a confidently-wrong figure.
   // combineFirmDayPnlLegs is `null` only when BOTH legs are null;
   // otherwise it sums whatever is known (include-not-exclude, same idiom
   // as fundsAggregate.js's sumMarginAvail/sumMarginTotal/sumLiveCashTotal).
-  const firmDayPnl  = $derived(combineFirmDayPnlLegs(positionsDayPnlStore.total, holdingsDayPnlStore.total));
+  const firmDayPnl  = $derived(combineFirmDayPnlLegs(portfolioStore.positions.total.day_pnl, portfolioStore.holdings.total));
   const firmCumPnl  = $derived(nav ? Number(nav.firm_cum_pnl ?? 0) : 0);
   const _hasRealizedSplit = $derived(realizedSinceInception != null && unrealizedTotal != null);
   const partnerCount= $derived(nav ? (nav.partner_count ?? 0) : 0);
@@ -305,13 +304,13 @@
     ];
   }
 
-  // Day P&L — Positions leg (positionsDayPnlStore.byAccount) + Holdings
-  // leg (holdingsDayPnlStore.byAccount), reconciled to `firmDayPnl` (the
+  // Day P&L — Positions leg (portfolioStore.positions.byAccount) + Holdings
+  // leg (portfolioStore.holdings.byAccount), reconciled to `firmDayPnl` (the
   // SAME combineFirmDayPnlLegs(...) call this card's own Day P&L
   // sub-line already uses) — never a second, independently re-derived
   // total.
   const _dayPnlBreakdown = $derived.by(() =>
-    buildBreakdownRows(positionsDayPnlStore.byAccount, holdingsDayPnlStore.byAccount, firmDayPnl, { orderMap: _acctOrder }));
+    buildBreakdownRows(portfolioStore.positions.byAccount, portfolioStore.holdings.byAccount, firmDayPnl, { orderMap: _acctOrder }));
 
   // Realized — Historical net leg (server-computed, per-account,
   // `realizedNetAccountTotals` prop) + today's-already-closed leg

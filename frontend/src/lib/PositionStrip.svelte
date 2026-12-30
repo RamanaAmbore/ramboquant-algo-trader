@@ -14,10 +14,8 @@
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
   import { cachedDelete } from '$lib/data/persistentCache';
   import { isNseOpen, isMcxOpen } from '$lib/marketHours';
-  import { positionsStore, holdingsStore, pulseHoldingsStore, fundsStore, bookPollerTick } from '$lib/data/marketDataStores.svelte.js';
-  import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
-  import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
+  import { positionsStore, holdingsStore, fundsStore, bookPollerTick } from '$lib/data/marketDataStores.svelte.js';
+  import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isSlotFreshAfterTransition } from '$lib/data/navStripFreeze.js';
   import { bookChanged } from '$lib/data/bookChanged';
@@ -27,7 +25,7 @@
   import { loadUnderlyingSpots, underlyingSpotStore } from '$lib/data/underlyingSpotStore.svelte.js';
   // baseDayPnlForPosition computation lives in portfolioStore.svelte.js now (poll-only,
   // §1 redesign — no live-tick delta term; livePositionDayPnl was removed entirely, not
-  // just moved). positionsDayPnlStore is a backward-compat shim over portfolioStore.
+  // just moved).
   import NavBreakdown from '$lib/NavBreakdown.svelte';
   let _bdHint = $state('');
   import InfoHint from '$lib/InfoHint.svelte';
@@ -47,11 +45,9 @@
     const v = positionsStore.value;
     untrack(() => { if (v != null) positions = v; });
   });
-  // NavStrip H slot SSOT: read from pulseHoldingsStore (cache key md.pulse.holdings)
-  // so NavStrip and MarketPulse share the same holdings data source and never diverge.
-  let holdings = $state(pulseHoldingsStore.value ?? []);
+  let holdings = $state(holdingsStore.value ?? []);
   $effect(() => {
-    const v = pulseHoldingsStore.value;
+    const v = holdingsStore.value;
     untrack(() => { if (v != null) holdings = v; });
   });
   let funds = $state(fundsStore.value ?? []);
@@ -87,8 +83,8 @@
   // driven directly from the stores' own reactive state — always current,
   // no manual bookkeeping needed.
   // Epoch-ms snapshot of "now" at the moment of a closed→open session
-  // transition or an execution-mode switch. positionsDayPnlStore /
-  // holdingsDayPnlStore read from whatever the LAST poll returned, which
+  // transition or an execution-mode switch. portfolioStore's day
+  // totals read from whatever the LAST poll returned, which
   // right after a transition is stale (yesterday's session close, or the
   // pre-switch engine's P&L). Without this gate the reset-to-0 inside the
   // freeze effect would be immediately overwritten by that stale value.
@@ -151,12 +147,11 @@
   // without any manual counter — see the comment above _pollCycleStamp.
   const _anyDegraded = $derived(Boolean(
     positionsStore.meta?.degraded
-    || pulseHoldingsStore.meta?.degraded
     || holdingsStore.meta?.degraded
     || fundsStore.meta?.degraded
   ));
   const _anyStoreError = $derived(Boolean(
-    positionsStore.error || pulseHoldingsStore.error || holdingsStore.error || fundsStore.error
+    positionsStore.error || holdingsStore.error || fundsStore.error
   ));
   // Cold-start hydration from an EXPIRED Tier-2 snapshot (2026-12 "UI goes
   // blank on tab return" fix — dataStore.svelte.js's resolveTier2Hydration
@@ -170,7 +165,6 @@
   // Clears by itself the moment the first live response lands.
   const _anyHydratedStale = $derived(Boolean(
     positionsStore.meta?.hydratedStale
-    || pulseHoldingsStore.meta?.hydratedStale
     || holdingsStore.meta?.hydratedStale
     || fundsStore.meta?.hydratedStale
     || underlyingSpotStore.hydratedStale
@@ -189,7 +183,7 @@
   // Exp P&L (PE) pill — per-pill staleness (real-money fix, 2026-12-14).
   // Distinct from `_isStale`/`_staleSinceStr` above (whole-strip, backend-
   // tagged degraded/error/hydrated-stale): this flags the narrower case
-  // where `positionsDerivedStore.expiryTotal` itself is frozen at its last
+  // where `portfolioStore.positions.total.exp_pnl` itself is frozen at its last
   // complete value because at least one still-open F&O leg's own exp_pnl
   // couldn't be resolved THIS cycle (see portfolioStore.svelte.js's
   // `resolveExpPnlTotal` wiring / nav.js's own docstring for the full
@@ -197,9 +191,9 @@
   // `_staleSinceStr` already uses above, scoped to this one pill instead
   // of the whole strip, since a gap in this total doesn't mean every other
   // pill is also degraded.
-  const _expPnlStale = $derived(positionsDerivedStore.expiryTotalStale);
+  const _expPnlStale = $derived(portfolioStore.positions.total.exp_pnl_stale);
   const _expPnlStaleSinceStr = $derived.by(() => {
-    const ts = positionsDerivedStore.expiryTotalStaleSince;
+    const ts = portfolioStore.positions.total.exp_pnl_stale_since;
     if (!ts) return '';
     return new Date(ts).toLocaleTimeString('en-GB', {
       hour: '2-digit', minute: '2-digit', hour12: false, timeZone: 'Asia/Kolkata',
@@ -254,9 +248,6 @@
     try {
       await Promise.allSettled([
         positionsStore.load(),
-        // pulseHoldingsStore is the SSOT for the holdings array (H slot SSOT fix).
-        // holdingsStore is still loaded to preserve error tracking (_anyStoreError).
-        pulseHoldingsStore.load(),
         holdingsStore.load(),
         fundsStore.load(),
       ]);
@@ -470,7 +461,7 @@
   // Margin / cash / util / liveCash cells are also always-live —
   // they're broker balance-sheet fields without a "day" concept.
   // Initialize from whatever the underlying stores ALREADY have by the
-  // time this component first renders — positionsStore / pulseHoldingsStore
+  // time this component first renders — positionsStore / holdingsStore
   // (createDataStore) hydrate synchronously from a localStorage-backed disk
   // cache at module-eval time, before this component even mounts, so a
   // warm cache/reload often already has a real value here. Unconditionally
@@ -484,8 +475,8 @@
   // store must not be coerced away — `||` treats `0` as falsy, `??` does
   // not. `null` (no poll landed yet this session) now renders as `—` via
   // fmtMoney below, matching the margin/cash pills' existing convention.
-  let dispPositionsToday = $state(positionsDayPnlStore.total ?? null);
-  let dispHoldingsToday  = $state(holdingsDayPnlStore.total ?? null);
+  let dispPositionsToday = $state(portfolioStore.positions.total.day_pnl ?? null);
+  let dispHoldingsToday  = $state(portfolioStore.holdings.total ?? null);
   let _prevMktOpen       = isNseOpen() || isMcxOpen();
   // Initialize from the ACTUAL current mode, not a hardcoded 'idle' default.
   // executionMode is already live by the time this script runs (the store
@@ -552,10 +543,8 @@
   // 2026-12-16: an OPEN F&O leg with no model value is summed at its actual
   // Day P&L — marked with a trailing `*`, never silent.
   const _modelDayPnlGap = $derived(portfolioAggregates.modelDayPnlGap);
-  // Holdings day P&L SSOT: holdingsDayPnlStore is the module-level singleton
-  // that aggregates at 4 Hz via symbolTickCount throttle, mirroring the
-  // positionsDayPnlStore pattern. Replaces the former inline _liveHoldingsToday
-  // $derived so MarketPulse and PositionStrip share one computation path.
+  // Holdings day and lifetime P&L come from portfolioStore (bookRows selector).
+
   // Live-LTP-recomputed holdings P&L — matches MarketPulse mergeHoldingRows
   // which computes `(liveHold − avg) × qty` when a live LTP is available.
   // A recent MarketPulse fix changed the TOTAL row to use this live formula
@@ -580,7 +569,7 @@
   // Lifetime P/Hld/H mirror their live derived directly at render
   // time — they're never frozen.
   //
-  // Track positionsDayPnlStore.total / holdingsDayPnlStore.total directly
+  // Track portfolioStore.positions.total.day_pnl / portfolioStore.holdings.total directly
   // as effect dependencies (not just _mktTick + _execMode) so the
   // dispPositionsToday / dispHoldingsToday assignment fires whenever the
   // underlying poll-driven aggregate actually changes (§1: both are
@@ -595,8 +584,8 @@
   $effect(() => {
     void _mktTick;
     void _execMode;
-    void positionsDayPnlStore.total;
-    void holdingsDayPnlStore.total;
+    void portfolioStore.positions.total.day_pnl;
+    void portfolioStore.holdings.total;
     const open = isNseOpen() || isMcxOpen();
     // modeChanged, with a one-shot exclusion for the DEV boot-time
     // placeholder resolution (item-6 fix, round 4 — see _sawFirstModeChange
@@ -657,7 +646,7 @@
     // keyed off each store's own lastFetch instead of the shared
     // bookPollerTick-driven _pollCycleStamp.
     const pFresh = isSlotFreshAfterTransition(open, positionsStore.lastFetch,      _openTransitionAt);
-    const hFresh = isSlotFreshAfterTransition(open, pulseHoldingsStore.lastFetch,  _openTransitionAt);
+    const hFresh = isSlotFreshAfterTransition(open, holdingsStore.lastFetch,  _openTransitionAt);
     // Always mirror the live derived. During open hours it tracks SSE
     // ticks live; during closed hours it equals Σ snapshot.day_pnl —
     // the LAST in-session P&L per the market-close-snapshot rule. The
@@ -680,7 +669,7 @@
     // Real-money fix (2026-10): distinguish "broker confirmed genuinely
     // flat" (a real 0, render 0) from "no poll has landed yet this
     // session" (null/unknown, render — via fmtMoney). Before this fix,
-    // positionsDayPnlStore.total/holdingsDayPnlStore.total coerced null to
+    // portfolioStore.positions.total.day_pnl/portfolioStore.holdings.total coerced null to
     // 0 internally, so these two cases were indistinguishable here.
     // newPTotal/newHTotal is only null before the very first successful
     // live cycle this session — after that, portfolioStore's own
@@ -688,7 +677,7 @@
     // number forever, even while degraded — so the fallback branches
     // below are a true cold-start edge case, not a steady-state path.
     if (pFresh) {
-      const newPTotal = positionsDayPnlStore.total;
+      const newPTotal = portfolioStore.positions.total.day_pnl;
       if (newPTotal != null) {
         dispPositionsToday = newPTotal;
       } else if (positions.length === 0 && !positionsStore.meta?.degraded && positionsStore.value != null) {
@@ -702,10 +691,10 @@
       }
     }
     if (hFresh) {
-      const newHTotal = holdingsDayPnlStore.total;
+      const newHTotal = portfolioStore.holdings.total;
       if (newHTotal != null) {
         dispHoldingsToday = newHTotal;
-      } else if (holdings.length === 0 && !pulseHoldingsStore.meta?.degraded && pulseHoldingsStore.value != null) {
+      } else if (holdings.length === 0 && !holdingsStore.meta?.degraded && holdingsStore.value != null) {
         dispHoldingsToday = 0;
       } else {
         dispHoldingsToday = null;
@@ -724,7 +713,7 @@
   // Moved to portfolioAggregates (portfolioStore.svelte.js) — reads from SSOT.
   const liveCashTotal = $derived(portfolioAggregates.liveCashTotal);
 
-  // Expiry profit and per-account map now come from positionsDerivedStore
+  // Expiry profit and per-account map now come from portfolioStore
   // (the unified 4 Hz SSOT). PositionStrip no longer computes these locally.
   // Margin: available (what's deployable) and total (used + avail = full
   // capacity). Pill shows avail / total / live cash to match the operator's
@@ -766,7 +755,7 @@
     untrack(() => {
       flash.update('P',    _livePositionsPnl);
       flash.update('Pt',   _modelDayPnl);
-      flash.update('PE',   positionsDerivedStore.expiryTotal);
+      flash.update('PE',   portfolioStore.positions.total.exp_pnl);
       flash.update('M',    marginAvail);
       flash.update('Mt',   marginTotal);
       flash.update('Cash', liveCashTotal);
@@ -901,7 +890,7 @@
       title={_expPnlStale ? `Showing last-known-good — STALE@${_expPnlStaleSinceStr}` : undefined}
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
-      >{fmtMoney(positionsDerivedStore.expiryTotal)}</span
+      >{fmtMoney(portfolioStore.positions.total.exp_pnl)}</span
     >
   </span>
   <!-- Margin pill: available / total (used + avail) / available cash for
@@ -975,7 +964,7 @@
           {/snippet}
         </CardHeader>
         <div class="ps-bd-body">
-          <NavBreakdown activeSlot={_breakdown.slot} bind:hint={_bdHint} expiryByAcct={positionsDerivedStore.expiryByAcct} />
+          <NavBreakdown activeSlot={_breakdown.slot} bind:hint={_bdHint} expiryByAcct={portfolioStore.positions.expiryByAcct} />
         </div>
       </div>
     </div>

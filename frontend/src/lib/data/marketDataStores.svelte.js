@@ -349,7 +349,7 @@ export { TTL };
 // `meta` option doc for how this is consumed.
 /** @param {any} r */
 function _bookStaleMeta(r) {
-  return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null, source: r?.source ?? null };
+  return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null, source: r?.source ?? null, refreshedAt: r?.refreshed_at ?? null };
 }
 
 /**
@@ -389,42 +389,6 @@ export const positionsStore = createDataStore({
   },
 });
 
-
-/**
- * Dedicated positions store for MarketPulse / Pulse page.
- * Isolated from positionsStore so loadPulse's { skipLtp } arg doesn't create
- * a different dedup key in the shared store and race with the cross-page
- * book poller's no-arg load().
- */
-export const pulsePositionsStore = createDataStore({
-  key:     'md.pulse.positions',
-  fetcher: fetchPositions,
-  ttl:     TTL.minute,
-  meta:    _positionsStaleMeta,
-  /** @param {any} r */
-  parse:   (r) => {
-    const rows = r?.rows ?? [];
-    if (shouldPublishPositionsRows(r)) _publishPositionsRows(rows);
-    return rows;
-  },
-});
-
-/**
- * Dedicated holdings store for MarketPulse / Pulse page.
- * Isolated from holdingsStore for the same reason as pulsePositionsStore.
- */
-export const pulseHoldingsStore = createDataStore({
-  key:     'md.pulse.holdings',
-  fetcher: fetchHoldings,
-  ttl:     TTL.minute,
-  meta:    _bookStaleMeta,
-  /** @param {any} r */
-  parse:   (r) => {
-    const rows = r?.rows ?? [];
-    _publishHoldingsRows(rows);
-    return rows;
-  },
-});
 
 // ── Holdings ──────────────────────────────────────────────────────────────
 
@@ -1079,8 +1043,6 @@ async function _loadBookOnce(force = false) {
     await Promise.allSettled([
       positionsStore.load(opts),
       holdingsStore.load(opts),
-      pulsePositionsStore.load(opts),
-      pulseHoldingsStore.load(opts),
       fundsStore.load(opts),
     ]);
     // Signal completion so PositionStrip's flash animation fires at

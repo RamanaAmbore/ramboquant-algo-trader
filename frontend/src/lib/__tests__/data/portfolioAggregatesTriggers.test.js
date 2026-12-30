@@ -22,7 +22,7 @@
  * Fix (item-1 audit, original pass): the three dependency-tracking lines
  * above (`void _tick`/`void bookPollerTick.value`/`void _bookChangedTick`)
  * were already present and correct — but each block's ACTUAL store read
- * (`positionsStore.value` / `pulseHoldingsStore.value` / `fundsStore.value`)
+ * (`positionsStore.value` / `holdingsStore.value` / `fundsStore.value`)
  * was wrapped in `untrack(() => ...)`. Since `bookChanged` fires on the
  * WebSocket fill-event BEFORE the store reload lands, and nothing re-ran
  * the derived once the reload DID land (the untracked read meant Svelte
@@ -119,8 +119,8 @@ describe('portfolioAggregates — every $derived.by block has NO redundant void-
    *  read pattern that must appear (item-1 fix — see file header). */
   const STORE_READ = {
     _livePositionsPnl:   { store: 'positionsStore',      var: 'posRows' },
-    _liveHoldingsTotal:  { store: 'pulseHoldingsStore',  var: 'holdRows' },
-    _liveHoldingsValue:  { store: 'pulseHoldingsStore',  var: 'holdRows' },
+    _liveHoldingsTotal:  { store: 'holdingsStore',  var: 'holdRows' },
+    _liveHoldingsValue:  { store: 'holdingsStore',  var: 'holdRows' },
     _fundsAgg:           { store: 'fundsStore',          var: 'fundRows' },
     _longOptionsCashPaid:{ store: 'positionsStore',      var: 'posRows' },
   };
@@ -142,7 +142,9 @@ describe('portfolioAggregates — every $derived.by block has NO redundant void-
       // variable name + store avoids false-passing on some OTHER
       // untrack() call elsewhere in the same block (e.g. the per-symbol
       // getSnapshot() reads, which correctly stay wrapped).
-      const trackedPattern = new RegExp(`const ${varName} = ${store}\\.value;`);
+      const read = name === '_liveHoldingsValue' || name === '_liveHoldingsTotal' || name === '_fundsAgg' || name === '_livePositionsPnl' || name === '_longOptionsCashPaid'
+        ? `${store}\\.value` : '_(pos|hold)Tier1';
+      const trackedPattern = new RegExp(`const ${varName} = ${read};`);
       const untrackedPattern = new RegExp(`const ${varName} = untrack\\(\\(\\) => ${store}\\.value\\);`);
       expect(body, `${name} must read ${store}.value directly (tracked)`).toMatch(trackedPattern);
       expect(body, `${name} must NOT wrap ${store}.value in untrack() — that was the item-1 bug`).not.toMatch(untrackedPattern);
@@ -183,7 +185,7 @@ describe('portfolioAggregates — _portfolio partial fallback (§2)', () => {
 
   it('each slice\'s degraded flag is sourced from its own store\'s reactive .meta.degraded', () => {
     expect(src).toMatch(/const posDegraded\s*=\s*positionsStore\.meta\?\.degraded === true;/);
-    expect(src).toMatch(/const holdDegraded\s*=\s*pulseHoldingsStore\.meta\?\.degraded === true;/);
+    expect(src).toMatch(/const holdDegraded\s*=\s*holdingsStore\.meta\?\.degraded === true;/);
   });
 
   it('positions/holdings/funds each independently fall back to their own last-known or empty slice when not fresh', () => {
@@ -228,7 +230,7 @@ describe('portfolioStore.svelte.js — _lastLiveXxx sentinels init to null, not 
 
   it('each $derived.by still returns its own _lastLiveXxx sentinel on a null/degraded read (freeze-to-last-good unchanged)', () => {
     expect(src).toMatch(/if \(!posRows \|\| positionsStore\.meta\?\.degraded\) return _lastLivePositionsPnl;/);
-    expect(src).toMatch(/if \(!holdRows \|\| pulseHoldingsStore\.meta\?\.degraded\) return _lastLiveHoldingsTotal;/);
+    expect(src).toMatch(/if \(!holdRows \|\| holdingsStore\.meta\?\.degraded\) return _lastLiveHoldingsTotal;/);
   });
 });
 
@@ -299,10 +301,10 @@ function makeFreezeToLastGoodMirror() {
 // This file verifies that wiring structurally, the same `?raw` source-scan
 // technique the rest of this file already uses.
 describe('portfolioStore.svelte.js — NavCard breakdown-popup per-account maps feed their scalar siblings (2026-12-01)', () => {
-  /** @type {Record<string, { store: string, varName: string, lastVar: string }>} */
+  /** @type {Record<string, { store: string, varName: string, lastVar: string, source?: string }>} */
   const MAP_NAMES = {
-    _positionsUnrealizedByAccount:    { store: 'positionsStore',     varName: 'posRows',  lastVar: '_lastPositionsUnrealizedByAccount' },
-    _liveHoldingsTotalByAccount:      { store: 'pulseHoldingsStore', varName: 'holdRows', lastVar: '_lastLiveHoldingsTotalByAccount' },
+    _positionsUnrealizedByAccount:    { store: 'positionsStore',     varName: 'rows',    source: '_posTier1',  lastVar: '_lastPositionsUnrealizedByAccount' },
+    _liveHoldingsTotalByAccount:      { store: 'holdingsStore', varName: 'rows',    source: '_holdTier1', lastVar: '_lastLiveHoldingsTotalByAccount' },
     _todaysClosedRealizedByAccount:   { store: 'positionsStore',     varName: 'posRows',  lastVar: '_lastTodaysClosedRealizedByAccount' },
   };
 
@@ -323,11 +325,11 @@ describe('portfolioStore.svelte.js — NavCard breakdown-popup per-account maps 
     throw new Error(`unterminated block for ${name}`);
   }
 
-  for (const [name, { store, varName, lastVar }] of Object.entries(MAP_NAMES)) {
+  for (const [name, { store, varName, lastVar, source }] of Object.entries(MAP_NAMES)) {
     it(`${name} does a TRACKED read of ${store}.value and freezes to ${lastVar} on null/degraded`, () => {
       const body = extractBody(name);
       expect(body, `${name} must read ${store}.value directly (tracked)`)
-        .toMatch(new RegExp(`const ${varName} = ${store}\\.value;`));
+        .toMatch(new RegExp(`const ${varName} = ${source ?? `${store}\\.value`};`));
       expect(body, `${name} must freeze to ${lastVar} on null/degraded`)
         .toMatch(new RegExp(`if \\(!${varName} \\|\\| ${store}\\.meta\\?\\.degraded\\) return ${lastVar};`));
     });

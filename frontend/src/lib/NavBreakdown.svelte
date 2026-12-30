@@ -5,7 +5,7 @@
   immediately shows the data that matches the NavStrip pill value the
   operator just clicked:
 
-    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl,
+    P — Day Market P&L (portfolioStore.positions.total.day_pnl — matches NavStrip P:1) + Lifetime P&L (Σ pnl,
         2026-12-14: sourced from portfolioAggregates.livePositionsPnlByAccount, the SAME map the
         firm-wide P pill slot 2 total sums — no longer a locally re-derived reduce()) + Expiry P&L
         (lognormal projection; a trailing `*` on a row marks an account where this value is a raw-pnl
@@ -21,7 +21,7 @@
     C — Live Cash (live_cash ?? cash) + Total Cash (+ long-option premium). Still used by
         dashboard's Capital tab, which mounts its own standalone C panel independent of
         NavStrip — unchanged by the 2026-12 NavStrip M/C fold above.
-    H — Today MTM (holdingsDayPnlStore.byAccount) + Value (live ltp×qty) + Lifetime (Σ pnl)
+    H — Today MTM (portfolioStore.holdings.byAccount) + Value (live ltp×qty) + Lifetime (Σ pnl)
 
   TOTAL row sums the same scoped accounts and matches the NavStrip pill
   value for that slot.
@@ -40,9 +40,8 @@
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
-  import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
-  import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
+  import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { acctStyleVars } from '$lib/account';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
@@ -103,12 +102,6 @@
   $effect(() => {
     const v = holdingsStore.value;
     untrack(() => { if (v != null) _holdings = v; });
-  });
-  /** @type {any[]} */
-  let _pulseHoldings = $state(pulseHoldingsStore.value ?? []);
-  $effect(() => {
-    const v = pulseHoldingsStore.value;
-    untrack(() => { if (v != null) _pulseHoldings = v; });
   });
 
   // ── Loading-state machine ────────────────────────────────────────────
@@ -250,12 +243,12 @@
     return _scopedAccounts.map(acct => {
       const acctKey     = acct.toUpperCase();
       const rows        = _positions.filter(p => String(p.account) === acct);
-      const dayPnl      = positionsDayPnlStore.byAccount[acctKey] ?? 0;
+      const dayPnl      = portfolioStore.positions.byAccount[acctKey] ?? 0;
       // 2026-12-14 consolidation: was `rows.reduce((s, p) => s + Number(p.pnl
       // ?? 0), 0)` — an independent re-derivation from this popup's own
       // filtered row subset. Now reads `portfolioAggregates.
       // livePositionsPnlByAccount` — the SAME map `dayPnl` above already
-      // reads a sibling of (`positionsDayPnlStore.byAccount`) — so this
+      // reads a sibling of (`portfolioStore.positions.byAccount`) — so this
       // figure can never silently drift from the firm-wide P pill slot 2
       // total (`portfolioAggregates.livePositionsPnl`), which sums from the
       // identical map.
@@ -290,16 +283,16 @@
   });
 
   const _pTotal = $derived.by(() => ({
-    // positionsDayPnlStore.total is the SSOT for NavStrip P:1 day P&L (pulse-authoritative
+    // portfolioStore.positions.total.day_pnl is the SSOT for NavStrip P:1 day P&L (pulse-authoritative
     // when MarketPulse is mounted, SSE-throttled otherwise). Reading it here keeps
     // the TOTAL row in sync with NavStrip P:1 regardless of which path wrote it.
-    // NOTE: positionsDayPnlStore.total is a global total — it does NOT scope to
+    // NOTE: portfolioStore.positions.total.day_pnl is a global total — it does NOT scope to
     // accountFilter. If this component is ever rendered with a non-empty accountFilter,
     // the TOTAL dayPnl will reflect all accounts, not just the filtered subset.
-    // Per-account rows use positionsDayPnlStore.byAccount (live-LTP-aware). This
+    // Per-account rows use portfolioStore.positions.byAccount (live-LTP-aware). This
     // is acceptable for the current NavStrip use-case (no filter) but would need a
     // filtered variant if a filtered NavBreakdown needs strict TOTAL consistency.
-    dayPnl:      positionsDayPnlStore.total,
+    dayPnl:      portfolioStore.positions.total.day_pnl,
     lifetimePnl: _pByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
     expiryPnl:   _pByAcct.reduce((s, r) => s + (r.expiryPnl ?? 0), 0),
     // True when ANY contributing account's Expiry P&L used the raw-pnl
@@ -389,7 +382,7 @@
   }));
 
   // ── H slot — per-account Today MTM + Value + Lifetime from holdings ──
-  // todayMtm: holdingsDayPnlStore.byAccount — SSOT matching NavStrip H:1 (pulseHoldingsStore
+  // todayMtm: portfolioStore.holdings.byAccount — SSOT matching NavStrip H:1 (holdingsStore
   //   rows, live ltp×close formula, pulse-overridable by MarketPulse).
   // value: portfolioAggregates.liveHoldingsValueByAccount (portfolioStore.svelte.js)
   //   — the SAME three-tier fallback chain (ltp×qty -> last_price×qty ->
@@ -407,21 +400,19 @@
   const _hByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const key  = acct.toUpperCase();
-      const rows = _pulseHoldings.filter(h => String(h.account) === acct);
-      const todayMtm = holdingsDayPnlStore.byAccount[key] ?? 0;
+      const todayMtm = portfolioStore.holdings.byAccount[key] ?? 0;
       // The store's per-account value is the ONLY source — no local
       // ltp x qty / cur_val re-derivation. Unresolved (degraded / pre-load)
       // is null -> rendered as an em-dash, never a locally invented figure.
       const value = portfolioAggregates.liveHoldingsValueByAccount?.[key] ?? null;
-      const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key]
-        ?? rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
+      const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key] ?? 0;
       return { account: acct, todayMtm, value, lifetimePnl };
     });
   });
 
   const _hTotal = $derived.by(() => ({
     // TOTAL todayMtm from SSOT — matches NavStrip dispHoldingsToday exactly.
-    todayMtm:    holdingsDayPnlStore.byAccount['TOTAL'] ?? _hByAcct.reduce((s, r) => s + r.todayMtm, 0),
+    todayMtm:    portfolioStore.holdings.byAccount['TOTAL'] ?? _hByAcct.reduce((s, r) => s + r.todayMtm, 0),
     value:       _sumResolved(_hByAcct.map(r => r.value)),
     lifetimePnl: _hByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
   }));

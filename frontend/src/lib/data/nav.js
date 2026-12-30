@@ -442,45 +442,11 @@ export function positionPrevMv(p) {
   const qty = Number(p?.quantity ?? 0);
   const avg = Number(p?.average_price ?? 0);
   const oq  = Number(p?.overnight_quantity ?? 0);
-  if (prevClose != null && prevClose > 0) return prevClose * Math.abs(qty);
+  // A flat row carried from yesterday still contributes its closed Day P&L,
+  // so its previous value is what was carried: prev_close x |overnight qty|.
+  if (prevClose != null && prevClose > 0) return prevClose * Math.abs(qty || oq);
   if (oq === 0 && avg > 0) return avg * Math.abs(qty);
   return null;
-}
-
-/**
- * Lifetime P&L (Σ `pnl`) per account for a positions array — raw broker
- * `pnl`, no live-LTP delta. This is the SAME formula
- * `portfolioStore.svelte.js`'s `_livePositionsPnl` scalar (NavStrip P pill
- * slot 2 / MarketPulse TOTAL row) already sums; that scalar now sums FROM
- * this map's own values (2026-12-14 consolidation) so the firm-wide total
- * and this per-account breakdown can never silently disagree.
- *
- * Before this consolidation, NavBreakdown.svelte and MarketPulse.svelte
- * each independently re-derived this same figure — NavBreakdown via
- * `rows.reduce((s, p) => s + Number(p.pnl ?? 0), 0)` on its own filtered
- * row subset, MarketPulse via a pass-through of the backend's per-account
- * `positionsSummary` row's own `pnl` field. Both are now expected to read
- * this map (or the scalar it feeds) instead.
- *
- * Account keys are uppercased, matching every other by-account map in this
- * codebase (`prevMvByAccount`, `liveHoldingsTotalByAccount`, etc.). A row
- * with no `account` field buckets under the literal `''` key — callers
- * decide how to treat/display that (same convention as
- * `_positionsUnrealizedByAccount` in portfolioStore.svelte.js). There is
- * no `'TOTAL'` key in the returned map; sum `Object.values(...)` for the
- * firm-wide total.
- *
- * @param {Array<{account?: string|null, pnl?: number|null}>|null|undefined} rows
- * @returns {Record<string, number>}
- */
-export function positionsLifetimePnlByAccount(rows) {
-  /** @type {Record<string, number>} */
-  const by = {};
-  for (const p of (rows ?? [])) {
-    const acct = String(p?.account || '').toUpperCase();
-    by[acct] = (by[acct] ?? 0) + (Number(p?.pnl) || 0);
-  }
-  return by;
 }
 
 /**

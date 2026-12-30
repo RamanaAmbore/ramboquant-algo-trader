@@ -19,10 +19,10 @@ import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
-// rollupByUnderlying — holdingsDayPnlByKey param
+// rollupByUnderlying — per-row holdings day P&L
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
+describe('rollupByUnderlying — per-row holdings day P&L', () => {
   /**
    * Build a minimal position row for rollupByUnderlying input.
    * Symbols should be F&O (futures/options) with format UNDERLYING+EXPIRY+TYPE.
@@ -72,12 +72,10 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     return Number(p.day_change_val ?? p.day_pnl ?? 0);
   }
 
-  it('holdingsDayPnlGet (the holdingsDayPnlStore.get accessor) wins and receives day_change_val as fallback', () => {
-    const calls = [];
-    const holdings = [makeHold('TCS', 100, { day_change_val: 100 })];
+  it('uses the row own _storeDayPnl over day_change_val', () => {
     const result = rollupByUnderlying({
       positions: [makePos('TCS25SEPFUT', 50)],
-      holdings,
+      holdings: [makeHold('TCS', 100, { day_change_val: 100, _storeDayPnl: 250 })],
       wantedSource: 'live',
       matchAccount: () => true,
       matchStrategy: () => true,
@@ -89,20 +87,15 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
       targetsForProxy: () => [],
       getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlGet: (sym, fb) => { calls.push([sym, fb]); return { day_pnl: 321 }; },
     });
-    expect(calls).toEqual([['TCS', 100]]);
-    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(321);
+    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(250);
   });
 
-  it('uses holdingsDayPnlByKey[sym] when present, overrides day_change_val', () => {
-    // Holdings row with day_change_val: 100, but holdingsDayPnlByKey['TCS']: 250
-    // Expected: day_with in rollup uses 250 (from override), not 100.
-    const holdings = [makeHold('TCS', 100, { day_change_val: 100 })];
-    const positions = [makePos('TCS25SEPFUT', 50)]; // TCS future to satisfy legs_without > 0 for TCS root
+  it('a stock held in two accounts is counted once per row, never doubled', () => {
     const result = rollupByUnderlying({
-      positions,
-      holdings,
+      positions: [makePos('TCS25SEPFUT', 50)],
+      holdings: [makeHold('TCS', 100, { account: 'A', _storeDayPnl: 250 }),
+        makeHold('TCS', 40, { account: 'B', _storeDayPnl: 100 })],
       wantedSource: 'live',
       matchAccount: () => true,
       matchStrategy: () => true,
@@ -111,19 +104,34 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
         const m = /^([A-Z&]+?)\d+/.exec(sym);
         return { root: m ? m[1] : sym };
       },
-      targetsForProxy: (sym) => [],
+      targetsForProxy: () => [],
       getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: { TCS: 250 }, // Override 100 with 250
     });
-
-    const tcsGroup = result.find((g) => g.underlying === 'TCS');
-    expect(tcsGroup).toBeDefined();
-    expect(tcsGroup.day_with).toBe(250);
-    expect(tcsGroup.day_with).not.toBe(100);
+    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(350);
   });
 
-  it('falls back to day_change_val when holdingsDayPnlByKey missing the symbol', () => {
+  it('pnlOf supplies the tick-live position P&L', () => {
+    const result = rollupByUnderlying({
+      positions: [makePos('TCS25SEPFUT', 50)],
+      holdings: [],
+      wantedSource: 'live',
+      matchAccount: () => true,
+      matchStrategy: () => true,
+      filterQ: '',
+      decomposeSymbol: (sym) => {
+        const m = /^([A-Z&]+?)\d+/.exec(sym);
+        return { root: m ? m[1] : sym };
+      },
+      targetsForProxy: () => [],
+      getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
+      baseDayPnlForPosition: mockBaseDayPnlForPosition,
+      pnlOf: () => 777,
+    });
+    expect(result.find((g) => g.underlying === 'TCS').pnl_without).toBe(777);
+  });
+
+  it('falls back to day_change_val when the row has no _storeDayPnl', () => {
     // Holdings row with day_change_val: 200. holdingsDayPnlByKey: {} (empty)
     // Expected: day_with uses 200 (fallback).
     const holdings = [makeHold('INFY', 50, { day_change_val: 200 })];
@@ -142,7 +150,6 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
       targetsForProxy: (sym) => [],
       getOptionUnderlyingLot: (root) => (root === 'INFY' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: {}, // Empty map — fallback to day_change_val
     });
 
     const infyGroup = result.find((g) => g.underlying === 'INFY');
@@ -150,7 +157,7 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     expect(infyGroup.day_with).toBe(200);
   });
 
-  it('defaults to empty holdingsDayPnlByKey when param is omitted', () => {
+  it('falls back to day_change_val on a plain broker row', () => {
     // Same as above, but param is not passed — should still use day_change_val.
     const holdings = [makeHold('RELIANCE', 75, { day_change_val: 300 })];
     const positions = [makePos('RELIANCE25SEPFUT', 50)];
@@ -176,11 +183,11 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     expect(relianceGroup.day_with).toBe(300);
   });
 
-  it('holdingsDayPnlByKey = 0 for a symbol: uses 0, not day_change_val', () => {
-    // Holdings row with day_change_val: 500, but holdingsDayPnlByKey['HCLTECH']: 0
+  it('_storeDayPnl = 0: uses 0, not day_change_val', () => {
+    // Holdings row with day_change_val: 500, but _storeDayPnl: 0
     // Nullish coalescing: 0 ?? 500 → 0 (0 is not null/undefined)
     // Expected: day_with uses 0.
-    const holdings = [makeHold('HCLTECH', 60, { day_change_val: 500 })];
+    const holdings = [makeHold('HCLTECH', 60, { day_change_val: 500, _storeDayPnl: 0 })];
     const positions = [makePos('HCLTECH25SEPFUT', 50)];
     const result = rollupByUnderlying({
       positions,
@@ -196,7 +203,6 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
       targetsForProxy: (sym) => [],
       getOptionUnderlyingLot: (root) => (root === 'HCLTECH' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: { HCLTECH: 0 }, // Override with 0
     });
 
     const hlcGroup = result.find((g) => g.underlying === 'HCLTECH');
@@ -205,10 +211,10 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     expect(hlcGroup.day_with).not.toBe(500);
   });
 
-  it('multiple holdings with mixed override/fallback', () => {
+  it('multiple holdings with mixed _storeDayPnl/day_change_val', () => {
     // TCS gets override (250), INFY gets fallback (200), RELIANCE gets fallback (300).
     const holdings = [
-      makeHold('TCS', 100, { day_change_val: 100 }),
+      makeHold('TCS', 100, { day_change_val: 100, _storeDayPnl: 250 }),
       makeHold('INFY', 50, { day_change_val: 200 }),
       makeHold('RELIANCE', 75, { day_change_val: 300 }),
     ];
@@ -236,7 +242,6 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
         return 0;
       },
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: { TCS: 250 }, // Only TCS overridden
     });
 
     const tcsGroup = result.find((g) => g.underlying === 'TCS');

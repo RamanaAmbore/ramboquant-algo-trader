@@ -32,6 +32,8 @@ import { isFOSymbol } from '$lib/data/derivativesMath.js';
 // @ts-ignore — Vite raw-import suffix has no TS module declaration here.
 import portfolioStoreSrc from '$lib/data/portfolioStore.svelte.js?raw';
 // @ts-ignore
+import bookRowsSrc from '$lib/data/bookRows.js?raw';
+// @ts-ignore
 import rootSpotCacheSrc from '$lib/data/rootSpotCache.js?raw';
 import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
 
@@ -298,7 +300,7 @@ describe('portfolioStore.svelte.js — _posTier2 uses the warn-once gate (real f
   });
 
   it('_posTier2 calls warnPrevMvNullOnce, not a raw console.warn', () => {
-    const idx = src.indexOf('if (prev_mv === null && oq !== 0)');
+    const idx = src.indexOf('if (p._prev_mv === null && oq !== 0)');
     expect(idx, 'prev_mv null guard not found').toBeGreaterThan(-1);
     const line = src.slice(idx, src.indexOf('\n', idx + 1) + 80);
     expect(line).toContain('warnPrevMvNullOnce(');
@@ -2124,21 +2126,13 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
 // / nav.js / derivativesMath.js's own test files for the pure-function
 // unit tests covering each helper's real logic directly.
 describe('portfolioStore.svelte.js — Wave 2 consolidation source-grep guards', () => {
-  it('_posTier2 delegates prev_mv to positionPrevMv(p), not a locally re-derived ternary', () => {
-    const start = portfolioStoreSrc.indexOf('const _posTier2 = $derived.by(() => {');
-    expect(start).toBeGreaterThan(0);
-    const bodyEnd = portfolioStoreSrc.indexOf('const _posTier3', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/const prev_mv = positionPrevMv\(p\);/);
-  });
-
-  it('_holdTier2 delegates day_pnl to holdingDayPnl(h) and prev_mv to holdingPrevMv(h)', () => {
-    const start = portfolioStoreSrc.indexOf('const _holdTier2 = $derived(');
-    expect(start).toBeGreaterThan(0);
-    const bodyEnd = portfolioStoreSrc.indexOf('const _holdTier3', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/const prev_mv = holdingPrevMv\(h\);/);
-    expect(body).toMatch(/const day_pnl = holdingDayPnl\(h\);/);
+  it('the tiers take day_pnl and prev_mv from the bookRows selector, never a local formula', () => {
+    expect(portfolioStoreSrc).toMatch(/\.\.\.selectPosition\(p, /);
+    expect(portfolioStoreSrc).toMatch(/const sel\s*=\s*selectHolding\(h, _tickLtp\(sym\)\);/);
+    expect(portfolioStoreSrc).not.toMatch(/const prev_mv = |const day_pnl = /);
+    expect(bookRowsSrc).toMatch(/const prevMv = positionPrevMv\(r\);/);
+    expect(bookRowsSrc).toMatch(/const prevMv = holdingPrevMv\(h\);/);
+    expect(bookRowsSrc).toMatch(/holdingDayPnl\(h\)/);
   });
 
   it('_longOptionsCashPaidByAccount classifies via isOptionSymbol(sym), never a bare endsWith', () => {

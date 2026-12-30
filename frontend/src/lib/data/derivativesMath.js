@@ -226,8 +226,7 @@ export function buildStrategyMatcher(strategyId, openSymbols) {
  *   targetsForProxy: (sym: string) => string[],
  *   getOptionUnderlyingLot: (root: string) => number,
  *   baseDayPnlForPosition: (p: any) => number,
- *   holdingsDayPnlByKey?: Record<string, number>,
- *   holdingsDayPnlGet?: (sym: string, fallback: number|null) => { day_pnl: number|null },
+ *   pnlOf?: (p: any) => number,
  * }} params
  * @returns {Array<{
  *   underlying: string,
@@ -243,8 +242,7 @@ export function rollupByUnderlying({
   filterQ,
   decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
   baseDayPnlForPosition,
-  holdingsDayPnlByKey = {},
-  holdingsDayPnlGet = null,
+  pnlOf = (p) => Number(p.pnl) || 0,
 }) {
   const groups = new Map();
   const ensure = (root) => {
@@ -281,7 +279,7 @@ export function rollupByUnderlying({
     if (!root) continue;
     const g = ensure(root);
     const qty = Number(p.quantity ?? p.qty) || 0;
-    const pnl = Number(p.pnl) || 0;
+    const pnl = pnlOf(p);
     const day = baseDayPnlForPosition(p);
     g.qty_fno      += qty;
     g.legs_with++;
@@ -299,12 +297,9 @@ export function rollupByUnderlying({
     if (!sym) continue;
     const qty = Number(h.opening_qty ?? h.opening_quantity ?? h.quantity ?? h.qty) || 0;
     const pnl = Number(h.pnl) || 0;
-    // Use holdingsDayPnlByKey[sym] if present (nullish coalescing), else fallback to day_change_val.
-    // `holdingsDayPnlGet` (= holdingsDayPnlStore.get) is the preferred accessor;
-    // the plain map stays for callers/tests that pass one.
-    const day = (holdingsDayPnlGet
-      ? (holdingsDayPnlGet(sym, Number(h.day_change_val) || 0).day_pnl ?? 0)
-      : (holdingsDayPnlByKey[sym] ?? Number(h.day_change_val))) || 0;
+    // This row's own selector figure (never a per-symbol cross-account sum,
+    // which would count a stock held in two accounts twice).
+    const day = Number(h._storeDayPnl ?? h.day_change_val) || 0;
     const _targets = targetsForProxy(sym);
     const credits = _targets.length ? _targets : [sym];
     for (const root of credits) {

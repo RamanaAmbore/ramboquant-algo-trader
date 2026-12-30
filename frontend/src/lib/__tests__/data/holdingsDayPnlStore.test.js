@@ -23,14 +23,10 @@
  */
 
 import { describe, it, expect } from 'vitest';
-// Vite `?raw` import — holdingsDayPnlStore.svelte.js imports
-// portfolioStore.svelte.js, which has top-level $derived.by(...) calls and
-// can't be imported directly under this project's Vitest config (same
-// established convention as positionsDayPnlStore.test.js's own source-grep
-// guard). Grep the real shipped source so a regression (e.g. someone
-// re-adding `?? 0`) is caught without needing to import/execute it.
+// The null-propagation guard reads portfolioStore itself (its rune module
+// cannot be imported under Vitest).
 // @ts-ignore — Vite raw-import suffix has no TS module declaration here.
-import holdingsDayPnlStoreSrc from '$lib/data/holdingsDayPnlStore.svelte.js?raw';
+import portfolioStoreSrc from '$lib/data/portfolioStore.svelte.js?raw';
 
 // ── Local helper: mirrors holdingsDayPnlStore's $derived.by body ────────────
 
@@ -894,15 +890,9 @@ describe('holdingsDayPnlStore — get(sym, fallback?) accessor', () => {
 // existing `fundsAggregate.js` convention, it now propagates whatever
 // portfolioStore.holdings.total actually is.
 
-describe('holdingsDayPnlStore.svelte.js — .total null-propagation source-grep guard (real file)', () => {
-  const src = holdingsDayPnlStoreSrc;
-
-  it('the `total` getter no longer coerces with `?? 0`', () => {
-    const idx = src.indexOf('get total()');
-    expect(idx, 'get total() not found').toBeGreaterThan(-1);
-    const line = src.slice(idx, src.indexOf('\n', idx));
-    expect(line).toContain('portfolioStore.holdings.total');
-    expect(line).not.toContain('?? 0');
+describe('portfolioStore cold start — holdings day P&L is null, never 0', () => {
+  it('the empty shape carries total: null', () => {
+    expect(portfolioStoreSrc).toMatch(/const _EMPTY_HOLDINGS = \{ total: null/);
   });
 });
 

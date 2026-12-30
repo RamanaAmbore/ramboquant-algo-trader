@@ -37,7 +37,7 @@ describe('buildPulseColumnSets', () => {
   });
 
   it('day_pnl valueGetter uses the row day_pnl and the filtered store total for the pinned positions row', () => {
-    const r = buildPulseColumnSets(deps({ getEffPosKey: () => 'A|B' }));
+    const r = buildPulseColumnSets(deps({ getEffPosKey: () => 'A|B', getBookDayTotal: () => 42 }));
     const col = r.rightColDefs.find((c) => c.field === 'day_pnl');
     expect(col.valueGetter({ data: { day_pnl: 5 }, node: {} })).toBe(5);
     expect(col.valueGetter({ data: { day_pnl: 9 }, node: { rowPinned: 'bottom' } })).toBe(9);

@@ -1,10 +1,10 @@
 /**
  * portfolioStore — unified SWR (stale-while-revalidating) SSOT that absorbs
- * computation from positionsDerivedStore, holdingsDayPnlStore, and funds
+ * computation for positions, holdings and funds
  * aggregation into one reactive $derived.by().
  *
  * The SWR null-guard at the top of _portfolio prevents the 14 race-prone sites
- * where positionsStore / pulseHoldingsStore / fundsStore momentarily go null
+ * where positionsStore / holdingsStore / fundsStore momentarily go null
  * during a 5s poll refresh, which used to cause derived values (chg%, day_pnl,
  * todayMtm, exp_pnl) to zero out. When any required dep is null, the last
  * known snapshot is returned instead of computing with empty arrays.
@@ -18,8 +18,9 @@
 import { browser } from '$app/environment';
 import { untrack } from 'svelte';
 import { symbolTickCount, getSnapshot, liveSnap } from '$lib/data/symbolStore.svelte.js';
-import { positionsStore, pulseHoldingsStore, fundsStore, getFundsTotalRow } from '$lib/data/marketDataStores.svelte.js';
-import { baseDayPnlForPosition, dayChangePct, positionUnrealizedOnly, sumModelDayPnl, modelDayPnlHasGap, positionPrevMv, holdingDayPnl, holdingPrevMv, positionsLifetimePnlByAccount, resolveExpPnlTotal } from '$lib/data/nav.js';
+import { positionsStore, holdingsStore, fundsStore, getFundsTotalRow } from '$lib/data/marketDataStores.svelte.js';
+import { dayChangePct, positionUnrealizedOnly, sumModelDayPnl, modelDayPnlHasGap, positionPrevMv, resolveExpPnlTotal } from '$lib/data/nav.js';
+import { selectPosition, selectHolding, totalsBy } from '$lib/data/bookRows.js';
 import { debugLog } from '$lib/debug/debugLog.js';
 import { getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
 import { resolveExpiryAnchor, legExtrinsicDisplay, positionExpPnl, positionExpPnlPieces, isExpiredHeldContract, expiredPositionExpPnl, expiredPositionExpPnlPieces } from '$lib/data/expiryPnl.js';
@@ -31,7 +32,7 @@ import { isFOSymbol, isOptionSymbol } from '$lib/data/derivativesMath.js';
 import { buildFunds } from '$lib/data/fundsAggregate.js';
 
 // ── 4 Hz throttle (250ms debounce on symbolTickCount) ───────────────────────
-// Same pattern as positionsDerivedStore / holdingsDayPnlStore.
+// Aggregates are throttled to 4 Hz.
 let _tick = $state(0);
 /** @type {ReturnType<typeof setTimeout>|null} */
 let _tickTimer = null;
@@ -105,22 +106,25 @@ const _rootSpotCache = $derived.by(() => {
   return _rootSpotCacheLast;
 });
 
-// ── Tier 1 — raw + LTP ───────────────────────────────────────────────────────
+// ── Tier 1 — the per-row selector (bookRows.js) + aliases ───────────────────
+/** symbolStore tick for one symbol, null when none has landed. */
+const _tickLtp = (/** @type {string} */ sym) => untrack(() => getSnapshot(sym)?.ltp) ?? null;
+
 const _posTier1 = $derived.by(() => {
+  void _tick;
   const posRows = positionsStore.value;
   if (!posRows) return null;
+  // A sim/paper book is synthetic: a real tick must never paint over it.
+  const nonLive = !!positionsStore.meta?.nonLiveMode;
   return posRows.map(p => {
     const sym  = String(p?.tradingsymbol || p?.symbol || '').toUpperCase();
     return {
-      ...p,
+      ...selectPosition(p, nonLive ? null : _tickLtp(sym)),
       _sym:        sym,
-      // Poll-only LTP — positions/holdings Day P&L is purely poll-driven
-      // (5s/30s book-poll cadence); no symbolStore/liveSnap tick read here.
-      // Roots/underlyings (via _rootSpotCache below) remain tick-driven.
+      // POLLED LTP — Exp P&L / extrinsic need a poll-coherent price; the
+      // tick-live one is `_live_ltp`.
       _ltp:        Number(p?.last_price ?? 0),
       _prev_close: Number(p?.prev_close) || null,
-      _qty:        Number(p?.quantity ?? 0),
-      _avg:        Number(p?.average_price ?? 0),
       _pnl:        Number(p?.pnl ?? 0),
       _exch:       String(p?.exchange || '').toUpperCase(),
     };
@@ -139,19 +143,8 @@ const _posTier2 = $derived.by(() => {
     // excluded here while the page's own regex-based gate still included
     // it.
     const isFO = isFOSymbol(p._sym);
-    // Poll-only — no live-tick delta (§1: positions Day P&L is purely
-    // poll-driven; see baseDayPnlForPosition's baseline-diff formula).
-    const day_pnl = baseDayPnlForPosition(p);
-    // prev_mv: prev_close × |qty| for overnight positions.
-    // For new intraday positions (oq=0, no prior session close), fall back to
-    // avg_cost so chg_pct has a valid denominator (day_pnl / avg_cost × 100).
-    // Overnight positions with prev_close=0 remain null — avg_cost ≠ prior close.
-    // 2026-12 Wave 2 Fix 6: delegates to the shared `positionPrevMv` (nav.js)
-    // so PerformancePage/MarketPulse can share this EXACT formula instead of
-    // each independently re-deriving a different Day % denominator.
     const oq = Number(p?.overnight_quantity ?? 0);
-    const prev_mv = positionPrevMv(p);
-    if (prev_mv === null && oq !== 0)
+    if (p._prev_mv === null && oq !== 0)
       warnPrevMvNullOnce(p._sym, p._prev_close, oq);
 
     let exp_pnl = null, extrinsic = null;
@@ -258,7 +251,7 @@ const _posTier2 = $derived.by(() => {
       }
     }
 
-    return { ...p, _day_pnl: day_pnl, _prev_mv: prev_mv, _isFO: isFO, _exp_pnl: exp_pnl, _exp_pnl_pieces: exp_pnl_pieces, _extrinsic: extrinsic };
+    return { ...p, _isFO: isFO, _exp_pnl: exp_pnl, _exp_pnl_pieces: exp_pnl_pieces, _extrinsic: extrinsic };
   });
 });
 
@@ -332,7 +325,7 @@ const _posAgg = $derived.by(() => {
     if (!posByKey[p._sym]) posByKey[p._sym] = { day_pnl: 0, exp_pnl: null, extrinsic: null, pnl: 0, prev_mv: 0, chg_pct: null };
     const bk = posByKey[p._sym];
     bk.day_pnl += p._day_pnl;
-    bk.pnl     += p._pnl;
+    bk.pnl     += p._live_pnl;
     bk.prev_mv += p._prev_mv ?? 0;
     if (p._exp_pnl   != null) bk.exp_pnl   = (bk.exp_pnl   ?? 0) + p._exp_pnl;
     if (p._extrinsic != null) bk.extrinsic = (bk.extrinsic ?? 0) + p._extrinsic;
@@ -444,47 +437,27 @@ const _posAgg = $derived.by(() => {
 
 // ── Holdings tiers ────────────────────────────────────────────────────────────
 const _holdTier1 = $derived.by(() => {
-  const holdRows = pulseHoldingsStore.value;
+  void _tick;
+  const holdRows = holdingsStore.value;
   if (!holdRows) return null;
   return holdRows.map(h => {
     const sym  = String(h?.tradingsymbol || h?.symbol || '').toUpperCase();
+    const sel  = selectHolding(h, _tickLtp(sym));
     return {
-      ...h,
-      _sym:        sym,
-      _prev_close: Number(h?.prev_close) || null,
-      _held_qty:   Number(h?.quantity ?? 0),
-      // Poll-only LTP — see _posTier1's matching comment (§1).
-      _ltp:        Number(h?.last_price ?? 0),
-      _dcv:        Number(h?.day_change_val) || 0,
+      ...sel,
+      _sym:      sym,
+      _held_qty: sel._qty,
+      _ltp:      Number(sel._live_ltp ?? 0),
+      _chg_pct:  sel._day_pct,
     };
   });
 });
 
-// 2026-12 Wave 2 Fix 2: day_pnl delegates to the shared `holdingDayPnl`
-// (nav.js) so `pulseUnified.js`'s own holdings merge can call the
-// IDENTICAL formula instead of a separately-maintained copy that had
-// already diverged — see that function's own doc comment.
-const _holdTier2 = $derived(
-  _holdTier1?.map(h => {
-    const prev_mv = holdingPrevMv(h);
-    const day_pnl = holdingDayPnl(h);
-    return { ...h, _prev_mv: prev_mv, _day_pnl: day_pnl };
-  }) ?? null
-);
-
-const _holdTier3 = $derived(
-  _holdTier2?.map(h => ({
-    ...h,
-    _chg_pct: h._prev_mv != null && h._prev_mv > 0
-      ? h._day_pnl / h._prev_mv * 100 : null,
-  })) ?? null
-);
-
 const _holdAgg = $derived.by(() => {
-  if (!_holdTier3) return null;
+  if (!_holdTier1) return null;
   let total = 0, prev_mv = 0;
   const byKey = {}, byAccount = {}, chgPctByKey = {};
-  for (const h of _holdTier3) {
+  for (const h of _holdTier1) {
     total   += h._day_pnl ?? 0;
     prev_mv += h._prev_mv ?? 0;
     byKey[h._sym] = (byKey[h._sym] ?? 0) + (h._day_pnl ?? 0);
@@ -493,13 +466,13 @@ const _holdAgg = $derived.by(() => {
     if (acct) byAccount[acct] = (byAccount[acct] ?? 0) + (h._day_pnl ?? 0);
   }
   byAccount['TOTAL'] = total;
-  // `rows` (2026-09 Commit 6): the raw per-holding array (_holdTier3),
+  // `rows` (2026-09 Commit 6): the raw per-holding array (_holdTier1),
   // already carrying the canonical per-holding Day P&L formula
   // ((ltp − prev_close) × qty, falling back to the broker's own
   // day_change_val when prev_close is unusable — see _holdTier2) — the
   // SSOT +page.svelte's own equity/proxy Day P&L cell now reads directly
   // instead of reimplementing the same formula independently.
-  return { total, prev_mv, chg_pct: prev_mv > 0 ? dayChangePct(total, prev_mv) : null, byKey, chgPctByKey, byAccount, rows: _holdTier3 };
+  return { total, prev_mv, chg_pct: prev_mv > 0 ? dayChangePct(total, prev_mv) : null, byKey, chgPctByKey, byAccount, rows: _holdTier1 };
 });
 
 // ── Cross-hedge byRootHoldings ─────────────────────────────────────────────
@@ -528,7 +501,7 @@ const _byRootHoldings = $derived.by(() => {
         exp_pnl = (h._ltp - Number(h?.average_price ?? h?.avg_cost ?? 0)) * h._held_qty;
       }
       const r = map[target] ??= { day_pnl: 0, exp_pnl: 0, extrinsic: 0, pnl: 0 };
-      r.pnl += Number(h?.pnl ?? 0);
+      r.pnl += h._live_pnl;
       if (exp_pnl != null) r.exp_pnl += exp_pnl;
     }
   }
@@ -583,7 +556,7 @@ const _EMPTY_FUNDS    = { total: null, byAccount: {} };
 //
 // Real-money guard (2026-09): a slice is ALSO treated as "not landed" when
 // its source store is tagged degraded (positionsStore.meta.degraded /
-// pulseHoldingsStore.meta.degraded — funds are exempt, see _fundsAgg; see
+// holdingsStore.meta.degraded — funds are exempt, see _fundsAgg; see
 // marketDataStores.svelte.js's _bookStaleMeta + dataStore.svelte.js's
 // extractStaleMeta). Without this, a partially-degraded response (some
 // accounts substituted, others empty) would still produce a non-null
@@ -594,7 +567,7 @@ const _EMPTY_FUNDS    = { total: null, byAccount: {} };
 // update.
 const _portfolio = $derived.by(() => {
   const posDegraded   = positionsStore.meta?.degraded === true;
-  const holdDegraded  = pulseHoldingsStore.meta?.degraded === true;
+  const holdDegraded  = holdingsStore.meta?.degraded === true;
   const posFresh   = _posAgg   && !posDegraded;
   const holdFresh  = _holdAgg  && !holdDegraded;
   if (!posFresh && !holdFresh && !_fundsAgg) {
@@ -696,7 +669,7 @@ export const portfolioStore = {
    * `derivatives/pageLoad.js:buildPagePositionRows`, which applies the
    * F&O filter + `splitClosedReopened` display-split on top), replacing
    * the page's former independent `positionsStore.value` +
-   * `pulsePositionsStore` fallback.
+   * second-store fallback.
    *
    * `fresh` — true only on a cycle that actually recomputed `rows`/`total`/
    * etc. from a live, non-degraded fetch; false on every frozen
@@ -713,7 +686,7 @@ export const portfolioStore = {
   /**
    * { total: number, byKey: Record<string,number>, byAccount: Record<string,number>, chg_pct: number|null, chgPctByKey: Record<string,number|null>, rows, fresh }
    *
-   * `rows` (2026-09 Commit 6): the raw per-holding array (`_holdTier3`),
+   * `rows` (2026-09 Commit 6): the raw per-holding array (`_holdTier1`),
    * one entry per holding, already carrying the canonical per-holding Day
    * P&L formula ((ltp − prev_close) × qty, `_dcv` fallback when
    * prev_close is unusable) as `_day_pnl` — the SSOT
@@ -738,26 +711,8 @@ export const portfolioStore = {
 };
 
 // ── Cross-page portfolio aggregates (moved from PositionStrip) ────────────────
-// Pre-computed totals that PositionStrip reads as $derived reflectors instead
-// of re-deriving inline. Each does a TRACKED (non-untrack) read of the
-// underlying store's .value (positionsStore/pulseHoldingsStore/fundsStore),
-// so the derived re-runs whenever the poll/fill reload actually lands — the
-// store's own .value assignment already IS the poll/fill/bookChanged signal,
-// so a separate `void bookPollerTick.value; void _bookChangedTick;` pair was
-// redundant (round-3 audit, cleaned up round 4) — removed. `void _tick;`
-// (the SSE-tick throttle) was also removed — matches §1's poll-only
-// unification for positions/holdings (Day P&L already went poll-only; these
-// lifetime/value aggregates now consistently follow the same cadence rather
-// than being the one remaining tick-reactive exception). Two of these
-// (_liveHoldingsTotal/_liveHoldingsValue) still read the CURRENT live
-// getSnapshot()/liveSnap() value at each poll-triggered recompute — they
-// just no longer force a re-render on every intermediate SSE tick between
-// polls, matching every sibling position/holding aggregate. Only
-// `_rootSpotCache` above (root/underlying spot, intentionally still
-// tick-driven per §1's carve-out) keeps its own `void _tick;`. Only
-// per-symbol getSnapshot()/liveSnap() reads (raw Map lookups, not $state
-// themselves) are wrapped in untrack(), per docs/reference/frontend-ui.md's reactive-safety
-// rule.
+// Lifetime P&L and value are sums of the selected rows (bookRows.js), so they
+// are tick-live like the rows themselves and freeze on a degraded fetch.
 
 // Real-money guard (2026-09) — last-good scalar snapshots for the
 // portfolioAggregates getters below. Mirrors the `_last` object pattern
@@ -797,21 +752,20 @@ let _lastTodaysClosedRealized = /** @type {number|null} */ (null);
 // fundRows itself is null/empty (no successful poll has EVER landed).
 // See fundsAggregate.js's file header for the full incident writeup.
 
-// Per-account lifetime P&L map (2026-12-14 consolidation, "map feeds
-// scalar" — same shape as `_liveHoldingsTotalByAccount`/`_liveHoldingsTotal`
-// below). `_livePositionsPnl` (the scalar) now sums FROM this map instead
-// of re-looping `posRows` independently, so NavBreakdown's/MarketPulse's
-// per-account rows and this firm-wide P pill slot 2 total read the EXACT
-// SAME per-row computation and can never disagree. Pure per-row formula
-// lives in `positionsLifetimePnlByAccount` (nav.js) so it's Vitest-able —
-// this file has top-level $state and cannot be imported by the test
-// harness directly.
+// Per-account lifetime P&L; the firm-wide scalar below sums from this map.
 let _lastLivePositionsPnlByAccount = /** @type {Record<string, number>|null} */ (null);
+/** account -> one field of the selected-row totals. */
+const _pluck = (/** @type {any[]} */ rows, /** @type {'pnl'|'cur_val'} */ field) => {
+  /** @type {Record<string, number>} */
+  const by = {};
+  for (const [a, t] of Object.entries(totalsBy(rows))) by[a] = t[field];
+  return by;
+};
 const _livePositionsPnlByAccount = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment below.
-  const posRows = positionsStore.value;
-  if (!posRows || positionsStore.meta?.degraded) return _lastLivePositionsPnlByAccount;
-  const by = positionsLifetimePnlByAccount(posRows);
+  const rows = _posTier1;
+  if (!rows || positionsStore.meta?.degraded) return _lastLivePositionsPnlByAccount;
+  const by = _pluck(rows, 'pnl');
   _lastLivePositionsPnlByAccount = by;
   return by;
 });
@@ -846,21 +800,9 @@ const _livePositionsPnl = $derived.by(() => {
 let _lastLiveHoldingsTotalByAccount = /** @type {Record<string, number>|null} */ (null);
 const _liveHoldingsTotalByAccount = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment above.
-  const holdRows = pulseHoldingsStore.value;
-  if (!holdRows || pulseHoldingsStore.meta?.degraded) return _lastLiveHoldingsTotalByAccount;
-  /** @type {Record<string, number>} */
-  const by = {};
-  for (const h of holdRows) {
-    const acct     = String(h?.account || '').toUpperCase();
-    const sym      = String(h?.tradingsymbol || '').toUpperCase();
-    const liveHold = untrack(() => getSnapshot(sym)?.ltp);
-    const avgCost  = Number(h?.average_price || 0);
-    const qty      = Number(h?.quantity || 0);
-    const v = (liveHold != null && liveHold > 0 && avgCost > 0 && qty !== 0)
-      ? (liveHold - avgCost) * qty
-      : Number(h?.pnl || 0);
-    by[acct] = (by[acct] ?? 0) + v;
-  }
+  const rows = _holdTier1;
+  if (!rows || holdingsStore.meta?.degraded) return _lastLiveHoldingsTotalByAccount;
+  const by = _pluck(rows, 'pnl');
   _lastLiveHoldingsTotalByAccount = by;
   return by;
 });
@@ -884,8 +826,8 @@ const _liveHoldingsTotal = $derived.by(() => {
   // (duplicating the map's own identical guard) so this scalar's
   // null/degraded freeze semantics stay self-contained and readable
   // without having to trace into the map's body to understand them.
-  const holdRows = pulseHoldingsStore.value;
-  if (!holdRows || pulseHoldingsStore.meta?.degraded) return _lastLiveHoldingsTotal;
+  const holdRows = holdingsStore.value;
+  if (!holdRows || holdingsStore.meta?.degraded) return _lastLiveHoldingsTotal;
   const by = _liveHoldingsTotalByAccount;
   let s = 0;
   for (const k of Object.keys(by)) s += by[k];
@@ -906,37 +848,18 @@ const _liveHoldingsTotal = $derived.by(() => {
 let _lastLiveHoldingsValueByAccount = /** @type {Record<string, number>|null} */ (null);
 const _liveHoldingsValueByAccount = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment above.
-  const holdRows = pulseHoldingsStore.value;
-  if (!holdRows || pulseHoldingsStore.meta?.degraded) return _lastLiveHoldingsValueByAccount;
-  /** @type {Record<string, number>} */
-  const by = {};
-  let total = 0;
-  for (const h of holdRows) {
-    const sym    = String(h?.tradingsymbol || '').toUpperCase();
-    const ltp    = untrack(() => getSnapshot(sym)?.ltp);
-    const qty    = Number(h?.quantity || 0);
-    const lastPx = Number(h?.last_price || 0);
-    let v;
-    if (ltp != null && ltp > 0 && qty !== 0) {
-      v = ltp * qty;
-    } else if (lastPx > 0 && qty !== 0) {
-      v = lastPx * qty;
-    } else {
-      v = Number(h?.cur_val || 0);
-    }
-    const acct = String(h?.account || '').toUpperCase();
-    by[acct] = (by[acct] ?? 0) + v;
-    total += v;
-  }
-  by.TOTAL = total;
+  const rows = _holdTier1;
+  if (!rows || holdingsStore.meta?.degraded) return _lastLiveHoldingsValueByAccount;
+  const by = _pluck(rows, 'cur_val');
+  by.TOTAL = Object.values(by).reduce((s, v) => s + v, 0);
   _lastLiveHoldingsValueByAccount = by;
   return by;
 });
 
 const _liveHoldingsValue = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment above.
-  const holdRows = pulseHoldingsStore.value;
-  if (!holdRows || pulseHoldingsStore.meta?.degraded) return _lastLiveHoldingsValue;
+  const holdRows = holdingsStore.value;
+  if (!holdRows || holdingsStore.meta?.degraded) return _lastLiveHoldingsValue;
   const by = _liveHoldingsValueByAccount;
   _lastLiveHoldingsValue = by?.TOTAL ?? 0;
   return _lastLiveHoldingsValue;
@@ -1042,13 +965,14 @@ const _longOptionsCashPaid = $derived.by(() => {
 let _lastPositionsUnrealizedByAccount = /** @type {Record<string, number>|null} */ (null);
 const _positionsUnrealizedByAccount = $derived.by(() => {
   // Tracked read — see _livePositionsPnl's comment above.
-  const posRows = positionsStore.value;
-  if (!posRows || positionsStore.meta?.degraded) return _lastPositionsUnrealizedByAccount;
+  const rows = _posTier1;
+  if (!rows || positionsStore.meta?.degraded) return _lastPositionsUnrealizedByAccount;
   /** @type {Record<string, number>} */
   const by = {};
-  for (const p of posRows) {
+  for (const p of rows) {
     const acct = String(p?.account || '').toUpperCase();
-    by[acct] = (by[acct] ?? 0) + positionUnrealizedOnly(p);
+    // Same tick delta as lifetime P&L, on the unrealised leg.
+    by[acct] = (by[acct] ?? 0) + positionUnrealizedOnly(p) + (p._live_pnl - (Number(p.pnl) || 0));
   }
   _lastPositionsUnrealizedByAccount = by;
   return by;
@@ -1133,7 +1057,7 @@ const _marginTotal = $derived(_fundsAgg?.total.totalMargin ?? null);
 // market value" — PerformancePage derived it algebraically from
 // `cur_val − day_change` (wrong whenever a position's SIZE changed
 // intraday), MarketPulse passed through the backend's own per-account
-// `day_prev_val` (a different source than the `positionsDayPnlStore`
+// `day_prev_val` (a different source than the positions day P&L
 // numerator it was being divided into), and this store computed its own
 // `prev_close × |qty|` client-side. Exposing THIS store's own per-row
 // formula as a per-account map lets every denominator-needing consumer
@@ -1179,7 +1103,7 @@ const _prevMvByAccount = $derived.by(() => {
 // F&O leg (null `model_day_pnl`, e.g. opened or closed earlier today with
 // no baseline yet) is no longer skipped — `sumModelDayPnl` falls back to
 // that leg's own ACTUAL market Day P&L so this aggregate roughly
-// reconciles with `positionsDayPnlStore.total` (P:1) instead of silently
+// reconciles with `portfolioStore.positions.total.day_pnl` (P:1) instead of silently
 // under-reporting (operator decision, 2026-12-03; see `sumModelDayPnl`/
 // `modelDayPnlContribution` in nav.js). A non-F&O (equity) row still
 // contributes nothing — this pill is deliberately F&O-only. On every real

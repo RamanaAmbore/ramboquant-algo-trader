@@ -2,7 +2,6 @@
 // MarketPulse.svelte, no behaviour change). The component keeps every
 // $state/$derived/$effect and reactive read; these functions only take the
 // already-read values as arguments.
-import { dayChangePct } from '$lib/data/nav';
 import { leadAccount } from '$lib/account';
 
 // ── Show multiselect ────────────────────────────────────────────────
@@ -156,97 +155,6 @@ export function topMoverRows(mainRows, direction, tab, topN) {
 }
 
 // ── Summary grids ───────────────────────────────────────────────────
-/**
- * Positions Summary rows. Day P&L / prev-MV / P&L are re-sourced from the
- * portfolio store maps (UPPERCASE account keys); TOTAL is dropped when a
- * filter is active.
- * @param {{summary:any[], filterActive:boolean, includesAcct:(a:any)=>boolean,
- *   positionsDayPnlStore:any, portfolioAggregates:any}} a
- */
-export function buildPositionsSummaryRows(a) {
-  const { portfolioAggregates, positionsDayPnlStore } = a;
-  return a.summary
-    .filter(r => {
-      if (!r?.account) return false;
-      if (r.account === 'TOTAL') return !a.filterActive;
-      return a.includesAcct(r.account);
-    })
-    .map(r => {
-      const acctKey = String(r.account).toUpperCase();
-      const day_pnl = positionsDayPnlStore.byAccount[acctKey] ?? 0;
-      const day_prev_val = portfolioAggregates.prevMvByAccount?.[acctKey] ?? 0;
-      const pnl = r.account === 'TOTAL'
-        ? (portfolioAggregates.livePositionsPnl ?? 0)
-        : (portfolioAggregates.livePositionsPnlByAccount?.[acctKey] ?? 0);
-      return {
-        account: r.account,
-        day_pnl,
-        pnl,
-        day_change_percentage: dayChangePct(day_pnl, day_prev_val),
-        day_prev_val,
-      };
-    });
-}
-
-/**
- * Holdings Summary rows. Day % is recomputed from the same day_pnl the cell
- * shows so it can never disagree with Day P&L.
- * @param {{summary:any[], filterActive:boolean, includesAcct:(a:any)=>boolean,
- *   dayPnlByAccount:Record<string,number>}} a
- */
-export function buildHoldingsSummaryRows(a) {
-  return a.summary
-    .filter(r => {
-      if (!r?.account) return false;
-      if (r.account === 'TOTAL') return !a.filterActive;
-      return a.includesAcct(r.account);
-    })
-    .map(r => {
-      const day_pnl = a.dayPnlByAccount[r.account] ?? (Number(r.day_change_val) || 0);
-      const cur_val = Number(r.cur_val) || 0;
-      return {
-        account: r.account,
-        day_pnl,
-        pnl:     Number(r.pnl)            || 0,
-        cur_val,
-        inv_val: Number(r.inv_val)        || 0,
-        day_change_percentage: dayChangePct(day_pnl, cur_val - day_pnl),
-        pnl_percentage:        r.pnl_percentage        ?? null,
-      };
-    });
-}
-
-/**
- * Sum body rows into a synthesised TOTAL — used when an account filter is
- * active. Missing-field branches return null so the grid renders an em-dash.
- * @param {any[]} rows
- */
-export function synthesiseSummaryTotalRow(rows) {
-  const t = {
-    account: 'TOTAL',
-    day_pnl: 0, pnl: 0, cur_val: 0, inv_val: 0, day_prev_val: 0,
-    day_change_percentage: null, pnl_percentage: null,
-  };
-  for (const r of rows) {
-    t.day_pnl      += Number(r.day_pnl)      || 0;
-    t.pnl          += Number(r.pnl)          || 0;
-    t.cur_val      += Number(r.cur_val)      || 0;
-    t.inv_val      += Number(r.inv_val)      || 0;
-    t.day_prev_val += Number(r.day_prev_val) || 0;
-  }
-  // Holdings path — cur_val / inv_val available.
-  if (t.cur_val > 0 || t.inv_val > 0) {
-    const yest = t.cur_val - t.day_pnl;
-    t.day_change_percentage = (yest > 0) ? (t.day_pnl / yest) * 100 : null;
-    t.pnl_percentage        = (t.inv_val > 0) ? (t.pnl / t.inv_val) * 100 : null;
-  }
-  // Positions path — Σday_pnl / Σday_prev_val.
-  else if (t.day_prev_val > 0) {
-    t.day_change_percentage = dayChangePct(t.day_pnl, t.day_prev_val);
-  }
-  return t;
-}
-
 // ── Winners / Losers tabs ───────────────────────────────────────────
 export const MOVER_TABS = /** @type {const} */ (['underlying', 'large_cap', 'midcap', 'smallcap']);
 
