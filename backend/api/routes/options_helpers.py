@@ -134,7 +134,7 @@ async def _commodity_spot_4a(
         px, _src = ltp_from_quote(quote_dict)  # type: ignore[operator]
         if px is not None:
             prev = prev_close_from_quote(quote_dict)  # type: ignore[operator]
-            _fsrc = "cached" if _src == "cached" else "futures"  # stale-served never 'futures'
+            _fsrc = _src if _src in ("cached", "close") else "futures"  # not a live price
             spot_cache_put(underlying, px, _fsrc, prev, resolved_sym)  # type: ignore[operator]
             return (px, _fsrc, prev, resolved_sym, resolved_sym)
     except asyncio.TimeoutError:
@@ -167,7 +167,7 @@ async def _commodity_spot_4b(
                 if px is not None:
                     prev = prev_close_from_quote(quote_dict)  # type: ignore[operator]
                     anchor = fut_sym if is_mcx_underlying(underlying) else None
-                    _fsrc = "cached" if _src == "cached" else "futures"
+                    _fsrc = _src if _src in ("cached", "close") else "futures"
                     spot_cache_put(underlying, px, _fsrc, prev, anchor)  # type: ignore[operator]
                     return (px, _fsrc, prev, resolved_sym, anchor)
             except asyncio.TimeoutError:

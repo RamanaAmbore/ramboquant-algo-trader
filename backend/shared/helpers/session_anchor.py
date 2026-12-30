@@ -32,6 +32,12 @@ def session_anchor(ref: datetime) -> datetime:
     return datetime.combine(session_date_of(ref), _mt.SESSION_RESET, tzinfo=_IST)
 
 
+def seconds_to_reset(ref: "datetime | None" = None) -> float:
+    """Seconds until the next session reset: how long a price of this session may be kept."""
+    ref = ref or datetime.now(_IST)
+    return (session_anchor(ref) + timedelta(days=1) - ref).total_seconds()
+
+
 def session_anchor_sql(col: str = "captured_at") -> str:
     """SQL twin of `session_anchor` over timestamptz column *col*."""
     total_min = _mt.SESSION_RESET.hour * 60 + _mt.SESSION_RESET.minute

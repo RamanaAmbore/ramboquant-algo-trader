@@ -1,6 +1,7 @@
 """Stored close prices on the movers route (#141). `routes/watchlist.py` re-exports."""
 from __future__ import annotations
 
+import functools
 from datetime import datetime
 
 import msgspec
@@ -42,3 +43,12 @@ async def _movers_with_stored_prices(resp: "MoversResponse") -> "MoversResponse"
             if new.change_pct == 0 and old.change_pct != 0 else new
             for old, new in zip(resp.movers, rows)]
     return msgspec.structs.replace(resp, movers=rows)
+
+
+def _on_stored_prices(movers):
+    """Every caller of the movers computation (the route and the `symbols.*` agents) reads
+    the stored values; what it persists itself is taken before this."""
+    @functools.wraps(movers)
+    async def wrapped(is_demo: bool) -> "MoversResponse":
+        return await _movers_with_stored_prices(await movers(is_demo))
+    return wrapped

@@ -5,6 +5,7 @@ from __future__ import annotations
 import msgspec
 
 from backend.api.helpers import price_for
+from backend.api.helpers.price_for_wrap import with_stored_quote  # noqa: F401
 
 _TOKEN_EXCHANGE: dict = {}              # reverse of today's token map, for tick filtering
 _TOKEN_SOURCE: list = [None]            # the map it was built from
