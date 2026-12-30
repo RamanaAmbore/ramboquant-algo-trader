@@ -7,6 +7,7 @@ import { resolveVirtual, isVirtualRootShape } from '$lib/data/rootOf.js';
 import { symbolRoot } from '$lib/data/decomposeSymbol.js';
 import { isRealAcct } from '$lib/data/accountSort.js';
 import { resolveCloseSeed } from '$lib/order/lotQty.js';
+import { lotSizeFrom } from '$lib/data/lotSize.js';
 import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
 
 /**
@@ -91,7 +92,7 @@ export function createPulseTicketActions({
     const { symbol: _tsym, ok: _tsymOk } = await _resolveRowTicketSymbol(r);
     if (!_tsymOk) return;
     const inst = getInstrument()?.(_tsym);
-    const lot = Number(inst?.ls) || 0;
+    const lot = lotSizeFrom(inst, r);
     const side = _computeTicketSide(r);
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
@@ -146,7 +147,7 @@ export function createPulseTicketActions({
     const { symbol: _tsym, ok: _tsymOk } = await _resolveRowTicketSymbol(r);
     if (!_tsymOk) return;
     const inst = getInstrument()?.(_tsym);
-    const lot = Number(inst?.ls) || 0;
+    const lot = lotSizeFrom(inst, r);
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
     const posQty = r.src?.p ? (Number(r.qty_pos) || 0) : 0;
@@ -154,7 +155,7 @@ export function createPulseTicketActions({
       symbol:     _tsym,
       exchange:   r.exchange,
       side:       'BUY',
-      qty:        lot || 1,
+      qty:        lot, // 0 = unknown; the ticket blocks F&O until resolved (issue 187)
       lotSize:    lot,
       accounts:   getRealAccounts(),
       account:    preAccount,
@@ -180,7 +181,7 @@ export function createPulseTicketActions({
     await getInstrumentsReady();
     const sym  = String(r.tradingsymbol || '').toUpperCase();
     const inst = getInstrument()?.(sym);
-    const lot  = Number(inst?.ls) || 0;
+    const lot  = lotSizeFrom(inst, r);
     const side = Number(r.qty_pos) < 0 ? 'SELL' : 'BUY';
     const preAccount = isRealAcct(r.account) ? String(r.account) : '';
     await _ensureRealAccountsLoaded();
@@ -208,7 +209,7 @@ export function createPulseTicketActions({
       // draftEntryToPositionRow). Falls back to one lot only when the
       // draft's own qty is missing/zero. Mirrors the equivalent fix in
       // derivatives/+page.svelte's executeDraft().
-      qty:       Math.abs(Number(r.qty_pos) || 0) || lot || 1,
+      qty:       Math.abs(Number(r.qty_pos) || 0) || lot,
       lotSize:   lot,
       price:     Number.isFinite(avg) && avg > 0 ? avg : undefined,
       accounts:  getRealAccounts(),

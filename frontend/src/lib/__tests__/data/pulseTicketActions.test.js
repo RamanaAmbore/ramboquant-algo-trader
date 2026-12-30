@@ -71,4 +71,18 @@ describe('createPulseTicketActions', () => {
     await m.api._openTicketGeneric({ tradingsymbol: 'NIFTY', exchange: 'NFO', src: {} });
     expect(m.openTicket.mock.calls[0][0].lotSize).toBe(25);
   });
+
+  it('unknown lot size sends 0 (never 1) from the generic and draft openers', async () => {
+    const m = mk({ getInstrument: null });
+    await m.api._openTicketGeneric({ tradingsymbol: 'NIFTY26JANFUT', exchange: 'NFO', src: {} });
+    expect(m.openTicket.mock.calls[0][0]).toMatchObject({ qty: 0, lotSize: 0 });
+    await m.api._openTicketFromDraftRow({ tradingsymbol: 'NIFTY26JANFUT', qty_pos: 0, draftId: 1 });
+    expect(m.openTicket.mock.calls[1][0]).toMatchObject({ qty: 0, lotSize: 0 });
+  });
+
+  it('falls back to the row lot_size on a cache miss', async () => {
+    const m = mk({ getInstrument: null });
+    await m.api._openTicketGeneric({ tradingsymbol: 'NIFTY26JANFUT', exchange: 'NFO', lot_size: 75, src: {} });
+    expect(m.openTicket.mock.calls[0][0]).toMatchObject({ qty: 75, lotSize: 75 });
+  });
 });

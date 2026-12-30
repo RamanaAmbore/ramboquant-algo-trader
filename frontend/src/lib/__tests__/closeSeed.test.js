@@ -12,7 +12,7 @@ describe('lotsFromContracts / isOffLotQty', () => {
     expect(lotsFromContracts(29, 10)).toBe(2);
     expect(lotsFromContracts(-30, 10)).toBe(3);
     expect(lotsFromContracts(5, 10)).toBe(1);
-    expect(lotsFromContracts(20, 0)).toBe(1);
+    expect(lotsFromContracts(20, 0)).toBe(0);
   });
   it('flags off-lot quantities', () => {
     expect(isOffLotQty(15, 10)).toBe(true);

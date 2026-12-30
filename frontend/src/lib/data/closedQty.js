@@ -2,8 +2,8 @@
 // position should show the ACTUAL closed lots", not the whole-life entry
 // lots the backend restores on `PositionRow.lots`.
 //
-// Pure, import-free so derivativesMath.js, expiryPnl.js and lotsForRow.js
-// can all share it without an import cycle.
+// Pure (its one import, lotSize.js, is import-free) so derivativesMath.js,
+// expiryPnl.js and lotsForRow.js can all share it without an import cycle.
 //
 // Closed contracts for a position row = the matched buy/sell volume:
 //   min( max(oq,0) + day_buy , max(-oq,0) + day_sell )
@@ -27,6 +27,8 @@
 // hidden-overnight case below applies to any broker row that ships overnight_quantity = 0.) A hidden overnight close can
 // undersize this; the callers then fall back to the backend `lots`.
 
+import { lotSizeFrom } from './lotSize.js';
+
 /**
  * @param {any} r - position row (raw API, normalised broker, or unified Pulse row)
  * @returns {number} closed contracts (>= 0)
@@ -40,10 +42,9 @@ export function closedContractsFor(r) {
 }
 
 /**
- * Closed lots for a closed piece / flat row. `row.lot_size` is preferred
- * over the instruments cache so a cold cache cannot silently fall back to
- * a lot size of 1. Falls back to the backend-restored `row.lots`; null
- * when nothing is known.
+ * Closed lots for a closed piece / flat row. Lot size follows lotSize.js
+ * (cache, else `row.lot_size`, never 1). Falls back to the backend-restored
+ * `row.lots`; null when nothing is known.
  * @param {any} r
  * @param {{ls?: number}|null|undefined} inst
  * @returns {number|null}
@@ -51,7 +52,7 @@ export function closedContractsFor(r) {
 export function closedLotsFor(r, inst) {
   const stamped = r?._closedQty;
   const q = stamped != null ? Number(stamped) || 0 : closedContractsFor(r);
-  const lot = Number(r?.lot_size) || Number(inst?.ls) || 0;
+  const lot = lotSizeFrom(inst, r);
   if (q > 0 && lot > 0) return q / lot;
   return r?.lots != null ? Number(r.lots) : null;
 }

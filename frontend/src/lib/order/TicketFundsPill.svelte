@@ -1,32 +1,36 @@
 <script>
   /** Per-account funds pill (Avail margin / Cash / Used). Presentational. */
   import { aggFmt } from '$lib/format';
-  import { liveCashOf } from '$lib/data/fundsAggregate.js';
+  import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { fundsFor } from '$lib/data/fundsAggregate.js';
 
-  let { funds: _accountFunds } = $props();
+  // The prop only says WHICH account; every figure is the store's funds element (issue 187).
+  let { funds: _scope } = $props();
+  const _f = $derived(fundsFor(portfolioStore.funds, _scope.account));
+  const _money = (/** @type {number|undefined} */ v) => (v == null ? '—' : `₹${aggFmt(v)}`);
 </script>
 
-<div class="ot-funds" class:ot-funds-low={_accountFunds.avail_margin < 0}
-     class:ot-funds-stale={_accountFunds.account_stale === true}
-     title={(_accountFunds.account === 'TOTAL'
+<div class="ot-funds" class:ot-funds-low={(_f?.avail_margin ?? 0) < 0}
+     class:ot-funds-stale={_f?.account_stale === true}
+     title={(_scope.account === 'TOTAL'
        ? 'Sum across every loaded broker account'
-       : `Funds for ${_accountFunds.account}`)
-       + (_accountFunds.account_stale === true ? ' — STALE (last known-good, not a live read)' : '')}>
-  {#if _accountFunds.account === 'TOTAL'}
+       : `Funds for ${_scope.account}`)
+       + (_f?.account_stale === true ? ' — STALE (last known-good, not a live read)' : '')}>
+  {#if _scope.account === 'TOTAL'}
     <span class="ot-funds-k">Total</span>
   {/if}
-  {#if _accountFunds.account_stale === true}
+  {#if _f?.account_stale === true}
     <span class="ot-funds-k ot-funds-stale-badge">STALE</span>
   {/if}
   <span class="ot-funds-k">Avail margin</span>
-  <span class="ot-funds-v">₹{aggFmt(_accountFunds.avail_margin || 0)}</span>
+  <span class="ot-funds-v">{_money(_f?.avail_margin)}</span>
   <span class="ot-funds-sep">·</span>
   <span class="ot-funds-k">Cash</span>
-  <span class="ot-funds-v">₹{aggFmt(liveCashOf(_accountFunds))}</span>
-  {#if _accountFunds.used_margin > 0}
+  <span class="ot-funds-v">{_money(_f?.cash)}</span>
+  {#if (_f?.used_margin ?? 0) > 0}
     <span class="ot-funds-sep">·</span>
     <span class="ot-funds-k">Used</span>
-    <span class="ot-funds-v">₹{aggFmt(_accountFunds.used_margin || 0)}</span>
+    <span class="ot-funds-v">{_money(_f?.used_margin)}</span>
   {/if}
 </div>
 

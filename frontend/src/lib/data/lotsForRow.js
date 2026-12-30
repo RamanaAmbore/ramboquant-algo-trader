@@ -19,7 +19,8 @@
 // instantly.
 
 import { getInstrument, getOptionUnderlyingLot } from '$lib/data/instruments';
-import { legDisplayQty, legIsClosed } from '$lib/data/derivativesMath.js';
+import { legDisplayQty, legIsClosed, isFOSymbol } from '$lib/data/derivativesMath.js';
+import { lotSizeFrom } from '$lib/data/lotSize.js';
 import { closedContractsFor, closedLotsFor, closedDisplayContracts, closedEntryAvg } from '$lib/data/closedQty.js';
 
 export { closedContractsFor, closedLotsFor };
@@ -72,7 +73,7 @@ function _normalizeQtys(row, itype) {
  * @param {number} qHold
  * @param {any} inst
  * @param {any} row  - the original row (for the `lots` shortcut)
- * @returns {number}
+ * @returns {number|null} null = F&O row whose lot size is unknown
  */
 function _computeLots(sym, itype, qPos, qHold, inst, row) {
   // `row.lots` is set by the backend ONLY for an F&O row, so it also marks a
@@ -90,8 +91,9 @@ function _computeLots(sym, itype, qPos, qHold, inst, row) {
     // Fast path: backend-supplied lot count (available when API returns
     // the new `lots` field — avoids division and instruments-cache miss).
     if (row?.lots != null) return Number(row.lots) || 0;
-    const lot = Number(inst?.ls) || 0;
-    return (lot > 0 && qPos !== 0) ? qPos / lot : 0;
+    if (qPos === 0) return 0;
+    const lot = lotSizeFrom(inst, row);
+    return lot > 0 ? qPos / lot : null; // unknown, never a false 0 (issue 187)
   }
   const lot = getOptionUnderlyingLot(sym);
   return (lot > 0 && qHold > 0) ? qHold / lot : 0;
@@ -144,7 +146,7 @@ export function pulseDisplayQty(row, inst) {
   const closed = closedDisplayContracts(row);
   if (closed > 0) return closed;
   if (row?.lots == null) return raw;
-  const lot = Number(row?.lot_size) || Number(inst?.ls) || 0;
+  const lot = lotSizeFrom(inst, row);
   return lot > 0 ? Number(row.lots) * lot : raw;
 }
 
@@ -174,7 +176,7 @@ export function positionDisplayQty(row) {
  * the instrument type.
  *
  * @param {any} row
- * @returns {number|null} lot count, or null for TOTAL rows
+ * @returns {number|null} lot count; null for TOTAL rows and unknown lot size
  */
 export function lotsForRow(row) {
   if (!row || row._isTotal) return null;
@@ -182,9 +184,12 @@ export function lotsForRow(row) {
   if (!sym) return 0;
   const inst  = getInstrument(sym);
   const itype = inst?.t;
-  const { qPos, qHold } = _normalizeQtys(row, itype);
-  const total = _computeLots(sym, itype, qPos, qHold, inst, row);
-  return Math.round(total * 10) / 10;
+  // Cold instruments cache: a dated F&O symbol is still a derivative, never a
+  // cash holding (which read as a false 0 lots).
+  const kind = !itype && isFOSymbol(sym) ? 'FUT' : itype;
+  const { qPos, qHold } = _normalizeQtys(row, kind);
+  const total = _computeLots(sym, kind, qPos, qHold, inst, row);
+  return total == null ? null : Math.round(total * 10) / 10;
 }
 
 /**

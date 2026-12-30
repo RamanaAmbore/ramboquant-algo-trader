@@ -40,9 +40,13 @@ export function isFoInstrument(a) {
 export function resolveRequestQty(a) {
   const isFO = isFoInstrument(a);
   if (!isFO) {
-    const q = a.lots != null && a.qty == null
-      ? Math.max(1, (Number(a.lots) || 1) * (Number(a.lotSize) || 1))
-      : Number(a.qty);
+    let q = Number(a.qty);
+    if (a.lots != null && a.qty == null) {
+      // issue 187: a lots-only leg needs a known lot size; never assume 1.
+      const ls = Number(a.instrumentLs) || Number(a.lotSize) || 0;
+      if (ls < 1) return { ok: false, quantity: 0, lotSize: 0, isFO: false, error: LOT_UNRESOLVED_MSG };
+      q = Math.max(1, (Number(a.lots) || 1) * ls);
+    }
     return { ok: true, quantity: q, lotSize: Number(a.lotSize) || 0, isFO: false, error: '' };
   }
   // An F&O/commodity exchange paired with a CASH-EQUITY row (virtual root
@@ -75,14 +79,14 @@ export function resolveLegRequestQty(leg, getInstrument) {
 /**
  * Lots to seed a ticket with from a CONTRACT quantity: floor, never round, so a
  * held quantity that is not a lot multiple (15 contracts @ lot 10) can never
- * seed more than is held. Minimum 1 lot.
+ * seed more than is held. Minimum 1 lot; 0 when the lot size is unknown.
  * @param {number} contracts
  * @param {number} lotSize
  */
 export function lotsFromContracts(contracts, lotSize) {
   const ls = Number(lotSize) || 0;
   const c = Math.abs(Number(contracts) || 0);
-  if (ls <= 0) return 1;
+  if (ls <= 0) return 0;
   return Math.max(1, Math.floor(c / ls));
 }
 
