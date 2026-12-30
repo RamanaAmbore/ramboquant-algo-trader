@@ -52,9 +52,15 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     // Dimensions: SSOT (DOM truth-of-record), Perf (<500ms), UX (modal appears)
     const fsBtn = await openPulse(page);
 
-    const t0 = Date.now();
-    await fsBtn.click();
-    expect(Date.now() - t0).toBeLessThan(500);
+    // Timed inside the page: click-to-modal, without Playwright's actionability waits.
+    const elapsed = await fsBtn.evaluate((btn) => new Promise((resolve) => {
+      const t0 = performance.now();
+      const tick = () => (document.querySelector('.fs-card-on')
+        ? resolve(performance.now() - t0) : requestAnimationFrame(tick));
+      btn.click();
+      tick();
+    }));
+    expect(elapsed).toBeLessThan(500);
 
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
     await expect(page.locator('.fs-backdrop').first()).toBeVisible({ timeout: 5_000 });
