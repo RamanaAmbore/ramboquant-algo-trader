@@ -295,7 +295,7 @@ describe('closed exchange: a leftover tick never moves the settled row', () => {
   it('Pulse merge rows go through the same gate', () => {
     closed.add('NSE');
     const byKey = {};
-    mergeHoldingRows(byKey, [settled], true, {}, { snapOf: () => ({ ltp: 109.5, ltp_ts: 1 }), getInst: () => null });
+    mergeHoldingRows(byKey, [settled], true, {}, { snapOf: () => ({ ltp: 109.5, ltp_ts: 1 }), getInst: () => null, isMarketOpen: () => false });
     expect(Object.values(byKey)[0].day_pnl).toBe(500);
   });
 });
