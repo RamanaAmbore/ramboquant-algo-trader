@@ -23,6 +23,8 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Above `--z-tooltip` (the shortcut cheat-sheet) use inline mode.
 - Guard: `lib/__tests__/noStaticHelpText.test.js` and `e2e/no_static_help.spec.js`.
 
+**Order pills and cards are one size** — Every order status pill, on the order card and the chase rows, is `.algo-status-pill` (fixed width, one line; a long status gets a short label or an ellipsis, full text in `title`). Every order card reserves `.oc-actions-slot`, with or without buttons. Full screen grows the list container, never a single card or row. Spec: `e2e/order_pill_card_size.spec.js`.
+
 **Column widths are user-adjustable on every grid** — A new grid needs a stable `data-colw="<id>"` on its container. Code: `lib/data/columnWidths.js` (store, ag-Grid) and `lib/actions/resizableColumns.js` (tables, CSS grids; applied once on `<body>` by the root layout).
 - ag-Grid: pass the grid to `syncGridRowHeightVar(el, grid)` or call `attachColumnWidths(grid, el)`.
 - `<table>`: the attribute is enough (first thead row is the header).
@@ -559,9 +561,9 @@ One mechanism, in `app.css` next to `.fs-card-on`:
 - `.fs-pass`: every wrapper between the card and a `.fs-fill` element. A missing one silently stops the fill.
 - `.fs-split`: a stack of equal panels sharing the height (simulator and replay charts).
 - The card itself is forced opaque, and a card opened inside a sheet modal fills the sheet.
-- No empty band: the elements grow with the height (#178). `.fs-sheet` marks an always-full sheet (Activity log, Order entry) so the same classes apply there.
-- `.fs-rows` (+ `.fs-rows-in` inside a separate scroll box): a list, card grid or CSS-grid table whose rows share the height when few and scroll when many. `.fs-empty` is an empty-state placeholder; `.fs-column` a scroll panel whose list takes the height left.
-- ag-Grid: `fitCardWhileFullscreen()` (`data/fullscreenFit.js`, started by `DefaultSizeButton`) covers every grid wired through `attachColumnWidths`. Columns stretch when underfilled (never icon columns or ones the user sized); rows grow when they underfill, with no upper cap (one row takes the whole body); an auto-height grid switches to normal layout. Exit restores all three.
+- No empty band: containers, charts and panes grow with the height (#178); list items do not. `.fs-sheet` marks an always-full sheet (Activity log, Order entry) so the same classes apply there.
+- `.fs-rows` (+ `.fs-rows-in` inside a separate scroll box): a list, card grid or CSS-grid table. The container fills the space; rows and cards keep their natural size, packed at the top, and scroll when many. Never stretch one row or card to use up height. `.fs-empty` is an empty-state placeholder; `.fs-column` a scroll panel whose list takes the height left.
+- ag-Grid: `fitCardWhileFullscreen()` (`data/fullscreenFit.js`, started by `DefaultSizeButton`) covers every grid wired through `attachColumnWidths`. Columns stretch when underfilled (never icon columns or ones the user sized); rows keep their height; an auto-height grid switches to normal layout so the grid box fills the card. Exit restores both.
 - With a search filter that matches nothing there are no rows to grow; the empty grid body keeps the card.
 - Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL, the Performance page cards (their full-screen buttons are off: its only mount passes `showGridControls={false}`).
 - Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812; empty-band check).

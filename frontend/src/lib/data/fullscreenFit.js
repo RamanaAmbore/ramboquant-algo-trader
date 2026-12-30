@@ -1,11 +1,10 @@
 /**
  * Full screen fit, shared by every ag-Grid shown in a full-screen card.
  *
- * The grid box is sized by CSS (`.fs-fill` in app.css). Columns and rows are
- * not: ag-Grid lays them out in pixels, so a large screen left empty bands.
- * While the card is full screen, columns stretch when they underfill the grid
- * (never ones the user sized) and rows grow to share the height when they
- * underfill it. Leaving full screen puts both back.
+ * The grid box is sized by CSS (`.fs-fill` in app.css). Columns are not:
+ * ag-Grid lays them out in pixels, so a large screen left empty bands. While
+ * the card is full screen, columns stretch when they underfill the grid (never
+ * ones the user sized). Rows keep their height; the grid box fills the card.
  */
 import { gridApiFor, loadWidths, restoreColumnWidths } from './columnWidths.js';
 
@@ -49,68 +48,15 @@ export function fitColumnsWhileFullscreen(api, el) {
 }
 
 /**
- * Row heights that share `room` px between `count` rows, or null when the rows
- * already fill it (they then keep the base height and scroll).
- * @param {number} count @param {number} base @param {number} room
- */
-export function stretchedRowHeights(count, base, room) {
-  if (count <= 0 || base <= 0 || count * base >= room) return null;
-  const each = Math.floor(room / count);
-  const extra = room - each * count;
-  return Array.from({ length: count }, (_, i) => each + (i < extra ? 1 : 0));
-}
-
-/**
+ * An auto-height grid is only as tall as its rows; full screen switches it to
+ * normal layout so the grid box takes the card's height. Rows keep their size.
  * @param {any} api - ag-Grid api
- * @param {HTMLElement} el - the grid's container
  * @returns {() => void} restore
  */
-export function stretchRowsWhileFullscreen(api, el) {
-  if (!api || !el) return () => {};
-  const layout = api.getGridOption('domLayout');
-  // An auto-height grid is as tall as its rows; it takes the card's height instead.
-  if (layout === 'autoHeight') api.setGridOption('domLayout', 'normal');
-  let frame = 0;
-  let applied = false;
-
-  const reset = () => {
-    applied = false;
-    el.classList.remove('fs-rows-tall');
-    el.style.removeProperty('--fs-row-h');
-    api.resetRowHeights();
-  };
-  const apply = () => {
-    frame = 0;
-    if (api.isDestroyed()) return;
-    const room = el.querySelector('.ag-body-viewport')?.clientHeight ?? 0;
-    if (!room) return; // hidden tab
-    const base = api.getGridOption('rowHeight') || parseFloat(el.style.getPropertyValue('--ag-row-height')) || 26;
-    const count = api.getDisplayedRowCount();
-    const heights = stretchedRowHeights(count, base, room);
-    if (!heights) { if (applied) reset(); return; }
-    let changed = false;
-    heights.forEach((h, i) => {
-      const node = api.getDisplayedRowAtIndex(i);
-      if (node && node.rowHeight !== h) { node.setRowHeight(h); changed = true; }
-    });
-    applied = true;
-    el.classList.add('fs-rows-tall');
-    el.style.setProperty('--fs-row-h', `${heights[heights.length - 1]}px`);
-    if (changed) api.onRowHeightChanged();
-  };
-  const schedule = () => { frame ||= requestAnimationFrame(apply); };
-  api.addEventListener('modelUpdated', schedule);
-  api.addEventListener('gridSizeChanged', schedule);
-  schedule();
-
-  return () => {
-    cancelAnimationFrame(frame);
-    if (api.isDestroyed()) return;
-    api.removeEventListener('modelUpdated', schedule);
-    api.removeEventListener('gridSizeChanged', schedule);
-    reset();
-    if (layout === 'autoHeight') api.setGridOption('domLayout', 'autoHeight');
-  };
+export function fillGridWhileFullscreen(api) {
+  if (!api || api.getGridOption('domLayout') !== 'autoHeight') return () => {};
+  api.setGridOption('domLayout', 'normal');
+  return () => { if (!api.isDestroyed()) api.setGridOption('domLayout', 'autoHeight'); };
 }
 
 /**
@@ -127,8 +73,8 @@ export function fitCardWhileFullscreen(card) {
       if (!api || api.isDestroyed() || live.get(el)?.api === api) continue;
       live.get(el)?.undo();
       const columns = fitColumnsWhileFullscreen(api, el);
-      const rows = stretchRowsWhileFullscreen(api, el);
-      live.set(el, { api, undo: () => { rows(); columns(); } });
+      const body = fillGridWhileFullscreen(api);
+      live.set(el, { api, undo: () => { body(); columns(); } });
     }
   };
   const observer = new MutationObserver(sync);

@@ -771,14 +771,6 @@
     padding: 0.4rem 0.2rem;
   }
 
-  /* Inline Cancel/Modify/Reconcile action buttons rendered via OrderCard's
-     `actions` snippet above — Svelte's scoped CSS only reaches elements
-     a component itself renders, so LogPanel.svelte's own `.lp-oc-btn`
-     rules (where these classes were first styled) do NOT apply here.
-     Only the disabled-state rule is needed on this surface: the dev
-     live-order-mutation lock (Sprint 2) must render visibly greyed. */
-  .lp-oc-btn:disabled { opacity: var(--btn-disabled-opacity); cursor: not-allowed; }
-
   .ob-scroll :global(.oc-book-grid) {
     display: grid;
     /* minmax(0, 1fr) — NOT bare `1fr` (shorthand for minmax(auto, 1fr)).

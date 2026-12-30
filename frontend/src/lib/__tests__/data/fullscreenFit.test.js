@@ -3,7 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vites
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
 import {
-  fitColumnsWhileFullscreen, stretchedRowHeights, stretchRowsWhileFullscreen,
+  fitColumnsWhileFullscreen, fillGridWhileFullscreen,
 } from '$lib/data/fullscreenFit.js';
 
 beforeAll(() => {
@@ -113,71 +113,40 @@ describe('full-screen sizing is implemented by the shared classes', () => {
   });
 });
 
-describe('stretchedRowHeights', () => {
-  it('shares the room between few rows, spreading the remainder', () => {
-    expect(stretchedRowHeights(3, 26, 302)).toEqual([101, 101, 100]);
-    expect(stretchedRowHeights(1, 26, 600)).toEqual([600]);
-  });
-  it('leaves base heights when rows fill the room or there are none', () => {
-    expect(stretchedRowHeights(40, 26, 600)).toBeNull();
-    expect(stretchedRowHeights(0, 26, 600)).toBeNull();
-    expect(stretchedRowHeights(2, 0, 600)).toBeNull();
-  });
-});
-
-describe('stretchRowsWhileFullscreen', () => {
+describe('fillGridWhileFullscreen', () => {
   const setup = (layout) => {
-    const nodes = [0, 1].map(() => ({ rowHeight: 26, setRowHeight(h) { this.rowHeight = h; } }));
-    let count = 2;
-    const listeners = {};
-    const options = { domLayout: layout, rowHeight: 26 };
+    const options = { domLayout: layout };
+    const resized = vi.fn();
     const api = {
       isDestroyed: () => false,
       getGridOption: (k) => options[k],
       setGridOption: (k, v) => { options[k] = v; },
-      getDisplayedRowCount: () => count,
-      getDisplayedRowAtIndex: (i) => nodes[i],
-      addEventListener: (n, f) => { listeners[n] = f; },
-      removeEventListener: (n) => { delete listeners[n]; },
-      onRowHeightChanged: () => {},
-      resetRowHeights: () => nodes.forEach((n) => { n.rowHeight = 26; }),
+      getDisplayedRowAtIndex: () => ({ setRowHeight: resized }),
     };
-    const classes = new Set();
-    const el = {
-      querySelector: () => ({ clientHeight: 400 }),
-      classList: { add: (c) => classes.add(c), remove: (c) => classes.delete(c), contains: (c) => classes.has(c) },
-      style: { getPropertyValue: () => '', setProperty: () => {}, removeProperty: () => {} },
-    };
-    return { api, el, nodes, options, listeners, setCount: (n) => { count = n; } };
+    return { api, options, resized };
   };
-  // The node environment has no animation frames.
-  beforeEach(() => {
-    vi.stubGlobal('requestAnimationFrame', (f) => setTimeout(f, 0));
-    vi.stubGlobal('cancelAnimationFrame', (id) => clearTimeout(id));
-  });
-  const frame = () => new Promise((r) => setTimeout(r, 1));
 
-  it('grows rows and restores rows and layout', async () => {
+  it('gives an auto-height grid the card height and restores it, rows untouched', () => {
     const t = setup('autoHeight');
-    const undo = stretchRowsWhileFullscreen(t.api, t.el);
-    await frame();
+    const undo = fillGridWhileFullscreen(t.api);
     expect(t.options.domLayout).toBe('normal');
-    expect(t.nodes.map((n) => n.rowHeight)).toEqual([200, 200]);
-    expect(t.el.classList.contains('fs-rows-tall')).toBe(true);
+    expect(t.resized).not.toHaveBeenCalled();
     undo();
-    expect(t.nodes.map((n) => n.rowHeight)).toEqual([26, 26]);
     expect(t.options.domLayout).toBe('autoHeight');
-    expect(t.el.classList.contains('fs-rows-tall')).toBe(false);
-    expect(t.listeners).toEqual({});
   });
 
-  it('goes back to base heights when a refresh brings many rows', async () => {
+  it('leaves a normal-layout grid alone', () => {
     const t = setup('normal');
-    stretchRowsWhileFullscreen(t.api, t.el);
-    await frame();
-    t.setCount(100);
-    t.listeners.modelUpdated();
-    await frame();
-    expect(t.nodes[0].rowHeight).toBe(26);
+    fillGridWhileFullscreen(t.api)();
+    expect(t.options.domLayout).toBe('normal');
+    expect(t.resized).not.toHaveBeenCalled();
+    expect(() => fillGridWhileFullscreen(undefined)()).not.toThrow();
+  });
+
+  it('the shared stylesheet never stretches list rows or cards in full screen', () => {
+    const css = readFileSync(path.resolve('src/app.css'), 'utf8');
+    const rules = [...css.matchAll(/[^{}]*\.fs-rows\b[^{}]*\{([^}]*)\}/g)].map((m) => m[1]);
+    expect(rules.length).toBeGreaterThan(0);
+    expect(rules.filter((body) => /align-content:\s*(stretch|center)/.test(body))).toEqual([]);
   });
 });

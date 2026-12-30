@@ -2924,61 +2924,6 @@
     vertical-align: middle;
   }
 
-  /* ── Inline Cancel / Modify action strip on OPEN broker OrderCards ─── */
-  .lp-oc-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.3rem;
-    margin-top: 0.4rem;
-  }
-  .lp-oc-btn {
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    width: 1.4rem;
-    height: 1.4rem;
-    padding: 0;
-    border-radius: 3px;
-    cursor: pointer;
-    background: none;
-    transition: background 0.1s, border-color 0.1s, color 0.1s;
-    flex-shrink: 0;
-  }
-  .lp-oc-btn:disabled { opacity: 0.4; cursor: progress; }
-  /* Modify — cyan-400 palette (matches all other edit affordances) */
-  .lp-oc-modify {
-    border: 1px solid rgba(34,211,238,0.45);
-    color: var(--c-info);
-  }
-  .lp-oc-modify:hover:not(:disabled) {
-    background: var(--c-info-14);
-    border-color: rgba(103,232,249,0.65);
-    color: var(--algo-cyan-text);
-  }
-  /* Cancel — destructive --btn-sell-* family (2026-10 P1 audit fix),
-     unified with HeldOrdersCard's .held-cancel + ChaseCard's .cc-kill
-     recipe: border + resting color from the token, hover swaps only
-     the background. Was a hand-rolled rgba(248,113,113,…) recipe. */
-  .lp-oc-cancel {
-    border: 1px solid var(--btn-sell-border);
-    color: var(--c-short);
-  }
-  .lp-oc-cancel:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
-  /* Reconcile — sky-400 palette ("sync / refresh", distinct from
-     destructive red and edit cyan). Matches the /orders standalone
-     reconcile button so the affordance reads identically on both
-     surfaces. */
-  .lp-oc-reconcile {
-    border: 1px solid var(--algo-sky-border);
-    color: var(--algo-sky);
-  }
-  .lp-oc-reconcile:hover:not(:disabled) {
-    background: rgba(125,211,252,0.18);
-    border-color: rgba(186,230,253,0.85);
-    color: var(--algo-sky-text);
-  }
-
-
   /* Search input row below the tab strip */
   .lp-search-row {
     display: flex;

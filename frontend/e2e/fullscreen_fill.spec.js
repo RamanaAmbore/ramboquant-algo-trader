@@ -220,14 +220,15 @@ function measure(card, parts) {
 
 /**
  * Tallest horizontal band of the card with nothing in it, in px. Content is
- * grid / table rows, drawings, controls and text; a tall row counts as content.
+ * list and grid containers, rows, drawings, controls and text. A container that
+ * fills the card counts: its rows keep their natural height.
  */
 function emptyBand(card) {
   return card.evaluate((el) => {
     const c = el.getBoundingClientRect();
     const top = c.top + el.clientTop;
     const bottom = top + el.clientHeight;
-    const INK = '.order-cli-err, .ag-overlay-no-rows-wrapper, .ag-row, .ag-header, tr, .log-row, .lp-conn-row, .order-card, .lab-chat-reply, .byund-row > span, .cand-body-rows > div, .cand-body-rows > div > span, svg, canvas, img, input, textarea, select, button, [data-fs-ink]';
+    const INK = '.order-cli-err, .ag-overlay-no-rows-wrapper, .ag-row, .ag-header, tr, .log-row, .lp-conn-row, .order-card, .lab-chat-reply, .fs-rows, .ob-scroll, .lp-order-scroll, .byund-scroll, .ag-root-wrapper, .byund-row > span, .cand-body-rows > div, .cand-body-rows > div > span, svg, canvas, img, input, textarea, select, button, [data-fs-ink]';
     const spans = [];
     for (const n of el.querySelectorAll('*')) {
       const own = n.matches(INK) || [...n.childNodes].some((t) => t.nodeType === 3 && t.textContent.trim());
@@ -409,11 +410,11 @@ test.describe('full screen with little or no content @desktop-only', () => {
         const one = symbols.map((t) => t.trim().split(/\s+/)[0]).sort((a, b) => b.length - a.length)[0];
         await box.fill(one);
         await expect(rows).toHaveCount(1);
-        await expect.poll(() => rowHeight(card), { message: 'the single row grows' }).toBeGreaterThan(base * 3);
+        await expect.poll(() => rowHeight(card), { message: 'the single row keeps its height' }).toBe(base);
         await noBand(card, `${g.id}-one-row`, w, h);
         await box.fill('ZZZZ');
         await expect(rows).toHaveCount(0);
-        // No rows to grow: the grid body itself keeps the whole card.
+        // The grid body itself keeps the whole card.
         assertFills(await measure(card, '.bucket-grid'), `${g.id} with no rows`);
         await box.fill(one);
         await page.keyboard.press('Tab');

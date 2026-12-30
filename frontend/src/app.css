@@ -3354,25 +3354,14 @@
 /* A card opened full screen inside a sheet modal fills the sheet: the
    sheet's entry transform makes it the containing block, so the page-level
    top offset would be applied a second time. */
-/* Lists share the height: rows / cards grow when they are few, and keep their
-   natural height (scrolling) when they are many. `.fs-rows-in` is a list
-   inside a separate scroll container. `.fs-sheet` is an always-full sheet. */
+/* Lists: the container fills the space; rows and cards keep their natural
+   size, packed at the top, and scroll when there are many. Nothing stretches
+   one row or card to use up spare height. `.fs-rows-in` is a list inside a
+   separate scroll container. `.fs-sheet` is an always-full sheet. */
 :is(.fs-card-on, .fs-sheet) .fs-rows {
   display: grid !important;
-  grid-auto-rows: auto; /* auto tracks share free space, stay natural when full */
-  align-content: stretch !important;
-}
-:is(.fs-card-on, .fs-sheet) .fs-rows > * { align-content: center; }
-/* Grid written as rows of `display: contents`: header and TOTAL keep their
-   height and the cells centre in their tall row. */
-:is(.fs-card-on, .fs-sheet) .byund-grid.fs-rows {
-  grid-template-rows: max-content repeat(var(--byund-n, 1), auto) max-content; /* header, rows, TOTAL */
-}
-:is(.fs-card-on, .fs-sheet) :is(.byund-row, .cand-body-rows > div) > span { align-self: stretch; align-content: center; }
-:is(.fs-card-on, .fs-sheet) .byund-grid.fs-rows .byund-row:not(.byund-row-total) > span {
-  height: auto !important;
-  min-height: var(--grid-row-height);
-  align-items: center;
+  grid-auto-rows: max-content;
+  align-content: start !important;
 }
 :is(.fs-card-on, .fs-sheet) .fs-rows-in { min-height: 100%; }
 :is(.fs-card-on, .fs-sheet) .log-rows.fs-rows:not(.lp-multicol) { grid-template-columns: minmax(0, 1fr); }
@@ -3386,10 +3375,6 @@
 :is(.fs-card-on, .fs-sheet) .fs-column > :is(.fs-rows, .fs-empty) { flex: 1 0 auto; }
 /* An empty-state placeholder takes the whole list area. */
 :is(.fs-card-on, .fs-sheet) .fs-empty { min-height: 100%; box-sizing: border-box; display: grid; place-content: center; }
-/* Grid rows grown by fullscreenFit.js keep their text vertically centred. */
-.fs-card-on .fs-rows-tall :is(.ag-center-cols-container, .ag-pinned-left-cols-container, .ag-pinned-right-cols-container) .ag-cell {
-  line-height: calc(var(--fs-row-h) - 2px) !important;
-}
 .canonical-modal-panel .fs-card-on { inset: 0 !important; }
 
 /* A card inside a full-screen card (the order book inside the /orders
@@ -3623,19 +3608,9 @@
 .algo-status-card[data-status="held"]      { --st-fg: #c084fc; --st-bg: rgba(192,132,252,0.12); --st-border: rgba(192,132,252,0.38); }
 
 /* Shared status pill — inherits color from parent .algo-status-card[data-status].
-   Fixed width (2026-10-29, amends the 2026-10-24 min-width fix): a min-width
-   FLOOR still let a long single word (CANCELLED, REJECTED, "⚠ KILL FAILED")
-   grow past it and render wider than OPEN/FILLED in the same column —
-   operator: "cacelled/rejected has more width than others. keep all of them
-   as same width." Fixed width is now a true ceiling too; white-space:normal +
-   word-break:break-word wraps a long label onto a second row WITHIN that same
-   width instead of growing the pill or clipping. Short labels (OPEN, FILLED,
-   HELD, GTT) still render on one line and stay vertically centered via the
-   parent flex row. text-align:center keeps either row centered. Unaffected at
-   mobile widths: the pill lives in a flex row with its own `flex-shrink: 0`,
-   and the rest of that row's siblings (symbol, account) already carry
-   `min-w-0 truncate` to absorb the difference — see
-   order_card_mobile_pill_overflow.spec.js. */
+   One size for every status: fixed width, one line (a long raw broker status
+   ellipsizes; callers put the full text in `title`). `max-width` lets a narrow
+   grid column (chase rows) shrink every pill alike. */
 .algo-status-pill {
   font-size: 0.55rem;
   font-weight: 600;
@@ -3643,16 +3618,45 @@
   letter-spacing: 0.04em;
   padding: 0.15rem 0.3rem;
   border-radius: 3px;
-  white-space: normal;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.15;
   flex-shrink: 0;
   width: 5.5rem;
+  max-width: 100%;
+  box-sizing: border-box;
   text-align: center;
   color: var(--st-fg, var(--text-muted));
   background: var(--st-bg, rgba(126,151,184,0.08));
   border: 1px solid var(--st-border, rgba(126,151,184,0.25));
 }
+
+/* Order-card action strip. Every order card reserves it, with or without
+   buttons, so a working order is the same size as a finished one. */
+.oc-actions-slot { min-height: 1.75rem; margin-top: 6px; }
+.oc-actions-slot .held-actions { margin-top: 0; }
+.lp-oc-actions { display: flex; align-items: center; gap: 8px; }
+.lp-oc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  padding: 0;
+  background: transparent;
+  border: 1px solid;
+  border-radius: var(--btn-radius);
+  cursor: pointer;
+}
+.lp-oc-btn:disabled { opacity: var(--btn-disabled-opacity); cursor: not-allowed; }
+.lp-oc-modify { border-color: var(--algo-sky-border); color: var(--c-info); }
+.lp-oc-modify:hover:not(:disabled) { background: var(--c-info-14); }
+.lp-oc-cancel { border-color: var(--btn-sell-border); color: var(--c-short); }
+.lp-oc-cancel:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
+.lp-oc-reconcile { border-color: var(--algo-sky-border); color: var(--algo-sky); }
+.lp-oc-reconcile:hover:not(:disabled) { background: var(--algo-sky-bg); }
 
 /* Mode pills — green SIM/REPLAY, sky PAPER, orange SHADOW, red LIVE, dashed
    muted DRAFT. Matches the navbar MODE_COLOR (canonical map, +layout.svelte)

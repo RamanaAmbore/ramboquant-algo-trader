@@ -707,9 +707,9 @@
                distinct text labels/classes so the state is still legible. -->
           <span class="cc-col cc-col-acct cc-pending-acct" title={o.account || ''}>
             {#if o.status === 'OPEN'}
-              <span class="cc-pending-chip cc-pending-chip-pending" aria-label="Open order">OPEN</span>
+              <span class="algo-status-pill cc-pending-pill" aria-label="Open order" title="Open order">OPEN</span>
             {:else}
-              <span class="cc-pending-chip cc-pending-chip-pending" aria-label="Trigger pending">PENDING</span>
+              <span class="algo-status-pill cc-pending-pill" aria-label="Trigger pending" title="Trigger pending">TRIG</span>
             {/if}
           </span>
           <span class="cc-col cc-col-side cc-side-{(o.transaction_type || '').toLowerCase()}">
@@ -1155,21 +1155,13 @@
   }
   /* Status chip: OPEN and PENDING both amber (2026-10 P1 audit fix —
      see the template comment above for the "why", was green for OPEN). */
-  .cc-pending-chip {
-    display: inline-block;
-    font-size: var(--fs-xs);
-    padding: 0.18rem 0.42rem;
-    border-radius: 3px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
+  /* Size comes from the shared .algo-status-pill (app.css); only the colour is set here. */
+  .cc-pending-pill {
+    --st-fg: var(--c-action);
+    --st-bg: var(--algo-amber-12);
+    --st-border: var(--algo-amber-50);
   }
-  .cc-pending-chip-pending {
-    border: 1px solid var(--algo-amber-50);
-    background: var(--algo-amber-12);
-    color: var(--c-action);
-  }
+  .cc-row:not(.cc-row-h) { min-height: 32px; }
   .cc-pending-acct {
     display: flex;
     align-items: center;
