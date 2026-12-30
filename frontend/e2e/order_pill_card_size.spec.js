@@ -15,8 +15,14 @@ import { mockPulseEnv } from './fixtures/pulseEnv.js';
 const row = (i, status) => ({ order_id: `SIZE-${i}`, account: 'ZG0000001', exchange: 'NSE', tradingsymbol: 'RELIANCE',
   transaction_type: 'BUY', quantity: 10, filled_quantity: 0, price: 2500, status, order_type: 'LIMIT',
   product: 'CNC', variety: 'regular', order_timestamp: '2026-09-30 09:05:00' });
+/** The extra fields real rows carry, which add chips to their card. */
+const EXTRA = {
+  'TRIGGER PENDING': { trigger_price: 2490 },
+  COMPLETE: { average_price: 2501, filled_quantity: 10 },
+  REJECTED: { status_message: 'Insufficient funds: the required margin is not available in this account for this order. Add funds and place it again.' },
+};
 const held = { id: 71, account: 'ZG0000001', exchange: 'NSE', symbol: 'RELIANCE', transaction_type: 'BUY', quantity: 10,
-  initial_price: 2500, status: 'HELD', order_type: 'LIMIT', product: 'CNC', variety: 'regular', hold_json: JSON.stringify({ category: 'review', reason: 'review' }),
+  initial_price: 2500, status: 'HELD', hold_json: JSON.stringify({ category: 'review', reason: 'review' }),
   created_at: '2026-09-30T03:35:00Z' };
 
 /** status -> [filter chip label, has Modify/Cancel buttons] */
@@ -35,7 +41,7 @@ async function open(page, statuses) {
     if (url.includes('/orders/gtts')) return json({ gtts: [], count: 0 });
     if (url.includes('/orders/algo/recent')) return json(statuses.includes('HELD') ? [held] : []);
     if (/\/api\/orders\/?(\?.*)?$/.test(url)) {
-      return json({ rows: statuses.filter((s) => s !== 'HELD').map((s) => row(Object.keys(STATUSES).indexOf(s), s)) });
+      return json({ rows: statuses.filter((s) => s !== 'HELD').map((s) => ({ ...row(Object.keys(STATUSES).indexOf(s), s), ...EXTRA[s] })) });
     }
     return json([]);
   });
@@ -120,3 +126,35 @@ for (const [width, height] of [[1400, 900], [375, 800]]) {
     }
   });
 }
+
+test.describe('the order list takes the spare height outside full screen', () => {
+  for (const width of [1400, 375]) {
+    test(`tall ${width}px page: section reaches the footer, the card keeps its size`, async ({ page }) => {
+      await page.setViewportSize({ width, height: 1600 });
+      await open(page, ['OPEN']);
+      await chip(page, 'Open').click();
+      await expect(cards(page)).toHaveCount(1);
+      const got = await page.evaluate(() => {
+        const box = (s) => document.querySelector(s).getBoundingClientRect();
+        const section = box('.bucket-card-activity');
+        return { toFooter: box('footer').top - section.bottom, inSection: section.bottom - box('.ob-scroll').bottom,
+          list: box('.ob-scroll').height, card: box('.oc-book-grid .order-card').height };
+      });
+      const label = JSON.stringify(got);
+      expect(got.toFooter, label).toBeLessThanOrEqual(24);
+      expect(got.inSection, label).toBeLessThanOrEqual(24);
+      expect(got.list, label).toBeGreaterThan(got.card * 2);
+      expect(got.card, label).toBeLessThan(180);
+    });
+  }
+
+  test('order-ticket sheet: one OPEN card keeps its size @desktop-only', async ({ page }) => {
+    await page.setViewportSize({ width: 1400, height: 1200 });
+    await open(page, ['OPEN']);
+    await page.locator('.page-header').click();
+    await page.keyboard.press('t');
+    const card = page.locator('.canonical-modal-panel .oc-book-grid .order-card');
+    await expect(card).toHaveCount(1, { timeout: 30_000 });
+    expect((await card.boundingBox()).height).toBeLessThan(180);
+  });
+});

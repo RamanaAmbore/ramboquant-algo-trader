@@ -265,7 +265,7 @@
        order rows used to render via _orderRowHtml, so the chips read
        identically when you flip between the dedicated /orders page
        and the Activity-modal Orders tab. -->
-  <div class="flex flex-wrap items-center gap-y-1">
+  <div class="oc-chips flex flex-wrap items-center gap-y-1">
     {#if order.exchange}<span class="log-chip"><span class="log-chip-key">ex:</span>{order.exchange}</span>{/if}
     <!-- Audit fix (L-2) — pre-fix `0/50` read like an error state for
          freshly placed OPEN orders (operator parses the leading zero
@@ -342,12 +342,14 @@
       </span>
     {/if}
     {#if order.basket_tag}<span class="log-chip log-chip-basket"><span class="log-chip-key">basket:</span>{order.basket_tag}</span>{/if}
-    {#if order.status_message}<span class="log-chip"><span class="log-chip-key">note:</span>{order.status_message}</span>{/if}
-    {#if order.detail}<span class="log-chip"><span class="log-chip-key">note:</span>{order.detail}</span>{/if}
   </div>
   <div class="oc-actions-slot">
     {#if heldRowId(order)}<HeldRowActions {order} />{/if}
     {@render actions?.(order)}
+    <!-- The note shares the action strip, so a rejection reason adds no height. -->
+    {#each [order.status_message, order.detail].filter(Boolean) as note}
+      <span class="log-chip oc-note" title={note}><span class="log-chip-key">note:</span>{note}</span>
+    {/each}
   </div>
 </div>
 

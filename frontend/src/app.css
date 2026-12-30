@@ -3634,8 +3634,20 @@
 
 /* Order-card action strip. Every order card reserves it, with or without
    buttons, so a working order is the same size as a finished one. */
-.oc-actions-slot { min-height: 1.75rem; margin-top: 6px; }
-.oc-actions-slot .held-actions { margin-top: 0; }
+.oc-actions-slot { display: flex; align-items: center; gap: 8px; min-height: 1.75rem; margin-top: 6px; }
+.oc-actions-slot .oc-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  line-height: 1.2;
+}
+/* Three chip lines are reserved, so a card with few fields (held, rejected)
+   is as tall as a filled one with slippage. */
+.oc-chips { min-height: 4.1rem; align-content: flex-start; }
+.oc-actions-slot > div.held-actions { margin-top: 0; }
 .lp-oc-actions { display: flex; align-items: center; gap: 8px; }
 .lp-oc-btn {
   display: inline-flex;

@@ -7870,9 +7870,9 @@
     min-height: 100%;
     grid-template-rows: auto 1fr auto;
   }
-  /* Leg rows share the height when they are few (head and TOTAL stay natural). */
+  /* Leg rows keep their height; the free space stays below the last one. */
   :global(.opt-legs-card.fs-card-on) .cand-body-rows {
-    align-content: stretch;
+    align-content: start;
     grid-auto-rows: auto;
   }
 

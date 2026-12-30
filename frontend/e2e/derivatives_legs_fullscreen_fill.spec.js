@@ -269,8 +269,8 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
     }
   });
 
-  // ── Sparse leg list — rows share the free height (#178) ─────────────────────
-  test('a short leg list grows its rows to fill the body track', async ({ page }) => {
+  // ── Sparse leg list — the body track fills, rows keep their height (#188) ───
+  test('a short leg list keeps its row height inside a filled body track', async ({ page }) => {
     await authOnce(page);
     await page.goto('/admin/derivatives');
     await page.waitForLoadState('domcontentloaded');
@@ -316,9 +316,9 @@ test.describe('Legs grid fullscreen fill — no dead gap below TOTAL', () => {
       used: [...el.children].reduce((sum, c) => sum + c.getBoundingClientRect().height, 0),
     }));
     for (const h of rowHeights) {
-      expect(h, `leg row height ${h}px must grow past its natural height`).toBeGreaterThan(60);
+      expect(h, `leg row height ${h}px must stay at its natural height`).toBeLessThanOrEqual(40);
     }
-    expect(track.height - track.used, 'rows leave no empty band in the body track').toBeLessThanOrEqual(8);
+    expect(track.height - track.used, 'the body track takes the spare height').toBeGreaterThan(100);
 
     const defaultBtn = page.locator('.default-btn').first();
     if (await defaultBtn.isVisible().catch(() => false)) {

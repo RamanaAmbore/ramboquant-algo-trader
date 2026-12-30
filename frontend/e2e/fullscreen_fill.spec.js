@@ -228,7 +228,7 @@ function emptyBand(card) {
     const c = el.getBoundingClientRect();
     const top = c.top + el.clientTop;
     const bottom = top + el.clientHeight;
-    const INK = '.order-cli-err, .ag-overlay-no-rows-wrapper, .ag-row, .ag-header, tr, .log-row, .lp-conn-row, .order-card, .lab-chat-reply, .fs-rows, .ob-scroll, .lp-order-scroll, .byund-scroll, .ag-root-wrapper, .byund-row > span, .cand-body-rows > div, .cand-body-rows > div > span, svg, canvas, img, input, textarea, select, button, [data-fs-ink]';
+    const INK = '.order-cli-err, .ag-overlay-no-rows-wrapper, .ag-row, .ag-header, tr, .log-row, .lp-conn-row, .order-card, .lab-chat-reply, .fs-rows, .cand-body-rows, .ob-scroll, .lp-order-scroll, .byund-scroll, .ag-root-wrapper, .byund-row > span, .cand-body-rows > div, .cand-body-rows > div > span, svg, canvas, img, input, textarea, select, button, [data-fs-ink]';
     const spans = [];
     for (const n of el.querySelectorAll('*')) {
       const own = n.matches(INK) || [...n.childNodes].some((t) => t.nodeType === 3 && t.textContent.trim());
@@ -559,6 +559,30 @@ test.describe('full screen long lists scroll to the end @desktop-only', () => {
       await page.waitForTimeout(1500);
       await longList(scroller, scroller.locator('.log-row'), 'agents log');
       if (process.env.FS_SHOTS) await page.screenshot({ path: `${process.env.FS_SHOTS}/long-log-${w}.png` });
+    });
+  }
+});
+
+test.describe('full screen keeps leg rows their own height @desktop-only', () => {
+  for (const view of [null, /^Paired/]) {
+    test(`legs grid ${view ? view.source.slice(1) : 'Legs'} view`, async ({ page }) => {
+      await page.setViewportSize({ width: 1700, height: 1000 });
+      await derivatives(page);
+      const card = page.locator('.opt-legs-card').first();
+      await expect(card).toBeAttached({ timeout: 30_000 });
+      if (view) {
+        await page.locator('#opt-legs-view').click();
+        await page.getByRole('option', { name: view }).click();
+      }
+      const cell = card.locator('.cand-body-rows > div > span').first();
+      await expect(cell).toBeVisible({ timeout: 30_000 });
+      const heightOf = () => cell.evaluate((el) => Math.round(el.parentElement.getBoundingClientRect().height
+        || el.getBoundingClientRect().height));
+      await page.waitForTimeout(1500);
+      const natural = await heightOf();
+      await expandIn('.opt-legs-card')(page);
+      await expect(card).toHaveClass(/fs-card-on/);
+      await expect.poll(heightOf, { message: 'leg row keeps its height' }).toBeLessThanOrEqual(natural + 2);
     });
   }
 });
