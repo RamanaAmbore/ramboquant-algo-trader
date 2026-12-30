@@ -82,7 +82,7 @@
   import { countryScope } from '$lib/data/countryScope.svelte.js';
   import { filterAccountsByCountry, COUNTRY_ALL, accountInCountry, isCountryNarrowed } from '$lib/data/countryMath.js';
   import { accountsListStore } from '$lib/data/accounts.js';
-  import { getInstrument, loadInstruments } from '$lib/data/instruments';
+  import { getInstrument, loadInstruments, lotSizeFor } from '$lib/data/instruments';
   import { lotsForRow, fmtLots, positionDisplayQty, positionDisplayAvg } from '$lib/data/lotsForRow';
   import { page } from '$app/state';
   import { priceFmt, pctFmt, pctFmtGrid } from '$lib/format';
@@ -287,7 +287,7 @@
     await _instrumentsReady;
     const sym = String(row.tradingsymbol).toUpperCase();
     const inst = getInstrument(sym);
-    const lot  = Number(inst?.ls || 1);
+    const lot  = lotSizeFor(sym, row); // 0 = unknown: the ticket blocks, never 1
     // Exchange — instrument cache wins, then the row's own; never a guessed
     // default. '' = unresolved: the ticket resolves it itself and refuses to
     // submit while it stays unresolved.

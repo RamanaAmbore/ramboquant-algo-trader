@@ -76,9 +76,10 @@ function refDisplayQty(c) {
   const eqDisplayQty = (
     c.kind === 'eq' && Number(c.qty || 0) === 0 && Number(c.opening_qty || 0) !== 0
   ) ? Number(c.opening_qty) : null;
+  const lot = Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls) || 0;
   const foDisplayQty = (
-    c.kind !== 'eq' && Number(c.qty || 0) === 0 && c.lots != null && Number(c.lots) !== 0
-  ) ? Number(c.lots) * (Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls) || 1) : null;
+    c.kind !== 'eq' && Number(c.qty || 0) === 0 && c.lots != null && Number(c.lots) !== 0 && lot > 0
+  ) ? Number(c.lots) * lot : null;
   return eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0);
 }
 
@@ -197,10 +198,10 @@ describe('legDisplayQty — matches pre-refactor inline formula', () => {
     expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(100); // 2 lots * 50
   });
 
-  it('closed F&O leg with lots and a cold instrument cache falls back to lot size 1', () => {
+  it('closed F&O leg with lots and a cold instrument cache keeps the real qty (unknown lot size is never 1)', () => {
     _getInstrument.mockReturnValue(null);
     expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(refDisplayQty(FO_CLOSED_WITH_LOTS));
-    expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(2); // 2 lots * 1 fallback
+    expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(0);
   });
 
   it('closed eq (sold-today) leg surfaces opening_qty', () => {

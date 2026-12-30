@@ -45,7 +45,8 @@
   import { countryScope } from '$lib/data/countryScope.svelte.js';
   import { accountsListStore } from '$lib/data/accounts.js';
   import { countryForExchange, filterAccountsByCountry, COUNTRY_ALL, DEFAULT_COUNTRY } from '$lib/data/countryMath.js';
-  import { listFutures, listOptions, listExchangesForSymbol } from '$lib/data/instruments';
+  import { listFutures, listOptions, listExchangesForSymbol, lotSizeFor } from '$lib/data/instruments';
+  import { lotSizeFrom } from '$lib/data/lotSize.js';
   import { anchorQuoteKey } from '$lib/data/anchorQuoteKey.js';
   import InfoHint      from '$lib/InfoHint.svelte';
   import CardControls from '$lib/CardControls.svelte';
@@ -3784,7 +3785,7 @@
     const rowExch = String(c.exchange || '').toUpperCase();
     const resolvedSym = String(resolveVirtual(rawSym, rowExch) || '').toUpperCase() || rawSym;
     const inst = getInstrument(resolvedSym);
-    const lot  = Number(inst?.ls) || 0;
+    const lot  = lotSizeFor(resolvedSym, c);
     // 2026-12-11 fix (operator: "if an existing gold option there, if i
     // want to close it, does it go to different exchange or same
     // exchange" — a real, confirmed risk, not hypothetical). `rowExch`
@@ -3841,7 +3842,7 @@
     await loadInstruments().catch(() => {});
     const sym  = String(c.symbol).toUpperCase();
     const inst = getInstrument(sym);
-    const lot  = Number(inst?.ls || 1);
+    const lot  = lotSizeFor(sym, c); // 0 = unknown: the ticket blocks, never 1
     // 2026-11-04 fix (operator: "basically the draft position details
     // to be used to place the order in the same direction") — this used
     // to always default to 1 lot regardless of the draft's recorded
@@ -3947,7 +3948,7 @@
       symbol:     sym,
       exchange:   anchor.exchange,
       defaultTab: 'ticket',
-      lotSize:    Number(inst.ls) || 0,
+      lotSize:    lotSizeFrom(inst),
       accounts:   ticketAccounts,
       account:    _ticketAccountDefault(),
     });
@@ -6706,7 +6707,7 @@
         sym,
         exchange: payload.exchange || 'NFO',
         lots,
-        lotSize:  Number(payload.lotSize) || 1,
+        lotSize:  lotSizeFrom(getInstrument(sym), { lot_size: payload.lotSize }), // 0 = unknown: blocked
         product:  payload.product || 'NRML',
         limit:    Number(payload.limit) || 0,
         chaseAgg: /** @type {'low'|'med'|'high'} */

@@ -32,6 +32,7 @@
     listStrikes, findOption,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
+  import { lotSizeFrom } from '$lib/data/lotSize.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { parseChainQuoteRow, resolveChainQuotesPollMs, isChainSpotRefreshResponseCurrent } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -867,7 +868,7 @@
       key:      `${sideTag}|${_quickKeyOpt(String(inst.s))}|${Date.now()}`,
       side:     sideTag, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  _account,
-      lots: 1, lotSize: Number(inst.ls) || 0, product: 'NRML',
+      lots: 1, lotSize: lotSizeFrom(inst), product: 'NRML',
       limit: Number(limit) || 0, chaseAgg: 'low',
       // Last traded price from the chain row - the draft pricer's polled-LTP input.
       ltp: Number(q?.ltp) > 0 ? Number(q.ltp) : null,
@@ -959,7 +960,7 @@
       key:      `${hedgeSide}|${_quickKeyOpt(String(inst.s))}|hedge|${Date.now()}`,
       side:     hedgeSide, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  parentLeg.account,
-      lots: parentLeg.lots, lotSize: Number(inst.ls) || 0, product: parentLeg.product || 'NRML',
+      lots: parentLeg.lots, lotSize: lotSizeFrom(inst), product: parentLeg.product || 'NRML',
       limit: Number(result.price) || 0, chaseAgg: parentLeg.chaseAgg || 'low',
       strike: result.strike, optType,
       quoteArrived: true,
@@ -1099,7 +1100,7 @@
       key:      `${sideTag}|${_quickKeyFut(sym)}|${Date.now()}`,
       side:     sideTag, sym: String(sym), exchange: inst?.e || 'NFO',
       account:  _account,
-      lots: 1, lotSize: Number(lotSize || inst?.ls) || 0, product: 'NRML',
+      lots: 1, lotSize: lotSizeFrom(inst, { lot_size: lotSize }), product: 'NRML',
       limit: 0, chaseAgg: 'low',
       // productAuto — see addOptionToBasket's own comment above.
       productAuto: true,

@@ -79,27 +79,6 @@ export function totalForScope(total, fundRows, accounts) {
 }
 
 /**
- * All-accounts funds figures as one row (OrderTicket's no-account pill): the
- * backend TOTAL row, or a sum of `fundRows` while no TOTAL has been received
- * (cold start from the disk cache). The backend never marks TOTAL stale, so
- * `account_stale` always comes from the per-account rows.
- * @param {any[]} fundRows
- * @param {any | null} [total]
- */
-export function crossAccountFunds(fundRows, total = null) {
-  const rows = fundRows.filter((f) => !_isTotalRow(f));
-  const pick = (/** @type {string} */ k) => total
-    ? Number(total[k] || 0)
-    : rows.reduce((s, f) => s + Number(f?.[k] || 0), 0);
-  return {
-    account: 'TOTAL',
-    cash: pick('cash'), avail_margin: pick('avail_margin'), used_margin: pick('used_margin'),
-    collateral: pick('collateral'), live_cash: pick('live_cash'),
-    account_stale: rows.some((f) => f?.account_stale === true),
-  };
-}
-
-/**
  * All-accounts avail_margin: the backend TOTAL row's, else Σ over `fundRows`.
  * @param {any[] | null | undefined} fundRows
  * @param {any | null} [total]

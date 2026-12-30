@@ -1,3 +1,4 @@
+import { buildFunds } from '$lib/data/fundsAggregate.js';
 import { describe, it, expect, vi, afterEach } from 'vitest';
 import {
   marginView, fundsFmt, legFacts, basketClass, basketTotals,
@@ -107,12 +108,12 @@ describe('basket request and view', () => {
   });
   it('view: computing until the answer, then the figure against live cash', () => {
     const req = buildBasketRequest(args([CE]));
-    expect(basketView(req, { phase: 'computing' }, []).view.state).toBe('computing');
+    expect(basketView(req, { phase: 'computing' }, null).view.state).toBe('computing');
     const { view } = basketView(req, { phase: 'ready', data: { diagnostics: { basket_margin_used: 7500 } } },
-      [{ account: 'A1', cash: 99999, live_cash: 20000 }]);
+      buildFunds([{ account: 'A1', cash: 99999, live_cash: 20000 }]));
     expect(text(view)).toBe('Cost 7,500 · Cash 20,000');
-    expect(basketView(req, { phase: 'ready', error: 'x' }, []).view.state).toBe('unavailable');
-    const inc = basketView(req, { phase: 'ready', data: { diagnostics: { basket_margin_used: 0, margin_check_inconclusive: 'y' } } }, []);
+    expect(basketView(req, { phase: 'ready', error: 'x' }, null).view.state).toBe('unavailable');
+    const inc = basketView(req, { phase: 'ready', data: { diagnostics: { basket_margin_used: 0, margin_check_inconclusive: 'y' } } }, null);
     expect(inc.view.state).toBe('unavailable');
   });
 });

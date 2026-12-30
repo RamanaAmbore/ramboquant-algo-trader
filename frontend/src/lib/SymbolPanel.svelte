@@ -34,7 +34,7 @@
   import { placeBasket, fetchBasketMargin, previewOrderMargin, fetchLiveStatus, batchQuote } from '$lib/api';
   import { fetchClosePrice } from '$lib/data/closePrice.js';
   import { marginView, buildBasketRequest, basketView, createPreviewRunner } from '$lib/order/orderMargin.js';
-  import { formatSymbol } from '$lib/data/decomposeSymbol.js';
+  import { formatSymbol, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
   import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
   import { bookChanged } from '$lib/data/bookChanged';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
@@ -1453,8 +1453,8 @@
     // may be stale. `onSubmit` is deliberately never called for a
     // drafted leg — same as OrderTicket's own draft path.
     //
-    // CRITICAL FIX (2026-10-21) — a leg is "draftable" only when `lotSize > 1`
-    // (F&O; equity legs never draft). While `_sharedDraftMode` is on this
+    // CRITICAL FIX (2026-10-21) — a leg is "draftable" only when it is an F&O
+    // symbol with a known lot size (0 = unknown; a real lot of 1 is valid). While `_sharedDraftMode` is on this
     // function NEVER reaches `placeBasket`: every non-draftable leg (equity,
     // or F&O whose lot size has not resolved yet on a cold cache) is refused
     // and reported, and left IN the basket so the operator can retry or turn
@@ -1479,7 +1479,7 @@
           }
           draftNotes.push(dp.source);
           const px = dp.price;
-          const signedQty = ((Number(leg.lots) || 1) * (Number(leg.lotSize) || 1))
+          const signedQty = (Number(leg.lots) || 1) * Number(leg.lotSize)
             * (leg.side === 'SELL' ? -1 : 1);
           const id = await payoffDrafts.add({
             symbol:     leg.sym,
@@ -1661,7 +1661,10 @@
             mode:            basketMode2,
             side:            leg.side,
             symbol:          leg.sym,
-            quantity:        (leg.lots || 1) * (leg.lotSize || 1),
+            // Contracts of what was sent: F&O sends lots, equity shares.
+            quantity:        _legRequestQty(leg).isFO
+              ? _legRequestQty(leg).quantity * _legRequestQty(leg).lotSize
+              : _legRequestQty(leg).quantity,
             price:           Number(leg.limit),
             account:         acct,
             broker_response: { order_id: r.order_id, status: r.status },
@@ -2001,7 +2004,7 @@
     });
   });
 
-  const _basket = $derived(basketView(_basketRequest, _basketPreview, fundsStore.value ?? [], _compact));
+  const _basket = $derived(basketView(_basketRequest, _basketPreview, portfolioStore.funds, _compact));
   const _basketMarginRows = $derived(_basket.rows.length > 1 ? _basket.rows : []);
   const _marginShown = $derived(basketLegs.length > 0 ? _basket.view : _ticketMargin);
 
@@ -2192,7 +2195,8 @@
   // tab's own +Basket) are never draftable, mirroring OrderTicket's own
   // `draftMode && !isEquity` gate.
   const _isDraftableLeg = (/** @type {any} */ leg) =>
-    _sharedDraftMode && Number(leg.lotSize || 1) > 1;
+    _sharedDraftMode && Number(leg.lotSize) > 0
+      && (isOptionSymbol(String(leg.sym || '')) || isFutureSymbol(String(leg.sym || '')));
 </script>
 
 <!-- Modal overlay (omitted in inline mode — renders as flat page content). -->

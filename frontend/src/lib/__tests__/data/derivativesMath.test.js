@@ -908,17 +908,10 @@ describe('legIsClosed', () => {
 });
 
 describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT)', () => {
-  it('a closed F&O leg (qty=0, backend-restored c.lots present) returns a non-zero entry size, never a bare 0', () => {
-    // Cold/unresolved instruments cache in this Vitest environment falls
-    // back to lot_size=1 (legDisplayQty's own `|| 1` guard) — the
-    // restoration multiplier itself (c.lots * lot_size) is what this test
-    // pins, not a specific real lot_size. See lotsForRow.test.js's
-    // pulseDisplayQty suite for the lot_size-aware parity assertion
-    // against the SAME backend-restored `lots` value.
+  it('a closed F&O leg with restored lots but an unknown lot size keeps the real (zero) qty, never lots x 1', () => {
     const c = { kind: 'opt', qty: 0, lots: 2, symbol: 'NIFTY26DEC25000CE' };
-    const displayQty = legDisplayQty(c);
-    expect(displayQty).not.toBe(0);
-    expect(displayQty).toBe(2); // 2 lots * cold-cache lot_size fallback (1)
+    expect(legDisplayQty(c)).toBe(0);
+    expect(legDisplayQty({ ...c, lot_size: 75 })).toBe(150);
   });
 
   it('a closed F&O leg with NO restored lots (lots null/absent) falls back to the real (zero) qty — never fabricates a size', () => {
@@ -936,7 +929,7 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
     expect(legDisplayQty(c)).toBe(150);
   });
 
-  it('closed piece with a stamped _closedQty wins; row.lot_size beats the cold-cache `|| 1` on the lots fallback', () => {
+  it('closed piece with a stamped _closedQty wins; row.lot_size sizes the lots fallback on a cold cache', () => {
     expect(legDisplayQty({ kind: 'opt', qty: 0, lots: 2, lot_size: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(150);
     expect(legDisplayQty({ kind: 'opt', qty: 0, lots: null, _closedQty: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(75);
   });

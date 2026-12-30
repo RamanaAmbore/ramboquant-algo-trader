@@ -7,7 +7,7 @@ import { createLatestGuard } from './latestGuard.js';
 import { marginChipMode } from './orderTicketSubmit.js';
 import { heldQtyFor } from '$lib/data/spreadGate';
 import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
-import { liveCashOf } from '$lib/data/fundsAggregate.js';
+import { fundsFor } from '$lib/data/fundsAggregate.js';
 
 const WORD = { cash_cost: 'cost', cash_released: 'cash release', margin_released: 'margin release', margin_required: 'margin' };
 
@@ -254,15 +254,15 @@ export function buildBasketRequest(a) {
  * The view for a staged basket from its request and preview state.
  * @param {ReturnType<typeof buildBasketRequest>} req
  * @param {{phase: string, data?: any, error?: string}} state
- * @param {any[]} fundsRows @param {boolean} [compact]
+ * @param {Parameters<typeof fundsFor>[0]} funds `portfolioStore.funds` @param {boolean} [compact]
  */
-export function basketView(req, state, fundsRows, compact = false) {
+export function basketView(req, state, funds, compact = false) {
   if (!req) return { view: null, rows: [] };
   const { cashFlowKind, estCredit, allClosing } = req.cls;
   const isCash = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
   const availableFor = (/** @type {string} */ account) => {
-    const r = (fundsRows || []).find((x) => x.account === account);
-    return !r ? null : isCash ? liveCashOf(r) : num(r.avail_margin);
+    const f = fundsFor(funds, account);
+    return !f ? null : isCash ? f.cash : num(f.avail_margin);
   };
   const base = { cashFlowKind, estCredit, compact };
   if (req.reason === 'draft') return { view: marginView({ ...base, draft: true, draftAmount: req.draftAmount }), rows: [] };

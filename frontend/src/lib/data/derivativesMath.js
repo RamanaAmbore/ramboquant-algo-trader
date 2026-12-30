@@ -13,6 +13,7 @@
 
 import { decomposeSymbol, isFOSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
 import { getInstrument } from '$lib/data/instruments';
+import { lotSizeFrom } from '$lib/data/lotSize.js';
 import { closedDisplayContracts } from '$lib/data/closedQty.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -106,16 +107,13 @@ export function legDisplayQty(c) {
   // Closed F&O leg (PLAN A3 item 14): show the ACTUAL closed contracts
   // (piece's own `_closedQty`, or the matched day/overnight volume), not the
   // backend's whole-life entry lots. Falls back to that restored `lots` ×
-  // lot size (row.lot_size preferred over the instruments cache) when no
+  // lot size (`lotSizeFrom`: instruments cache, then row.lot_size) when no
   // closed volume is known (Groww hidden overnight, provisional/draft rows).
   const closedQ = (c.kind !== 'eq' && isClosed) ? closedDisplayContracts(c) : 0;
-  const foDisplayQty = closedQ > 0 ? closedQ : (
-    c.kind !== 'eq' && isClosed && c.lots != null && Number(c.lots) !== 0
-  ) ? Number(c.lots) * (
-        Number(c.lot_size)
-        || Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls)
-        || 1
-      ) : null;
+  const lot = (c.kind !== 'eq' && isClosed && c.lots != null && Number(c.lots) !== 0)
+    ? lotSizeFrom(getInstrument(String(c.symbol || '').toUpperCase()), c) : 0;
+  // Unknown lot size (0): keep the row's real qty, never read lots as contracts.
+  const foDisplayQty = closedQ > 0 ? closedQ : lot > 0 ? Number(c.lots) * lot : null;
   return eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0);
 }
 

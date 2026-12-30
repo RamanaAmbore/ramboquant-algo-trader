@@ -4,7 +4,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  fundsTotalOf, totalForScope, crossAccountFunds, sumMarginAvail, sumMarginTotal, sumLiveCashTotal,
+  fundsTotalOf, totalForScope, buildFunds, fundsFor, sumMarginAvail, sumMarginTotal, sumLiveCashTotal,
 } from '$lib/data/fundsAggregate.js';
 import src from '$lib/data/marketDataStores.svelte.js?raw';
 
@@ -45,12 +45,11 @@ describe('backend funds TOTAL', () => {
     expect(totalForScope(TOTAL, ROWS, ['ZG1111'])).toBeNull();
   });
 
-  it('ticket row reads TOTAL and takes STALE from the account rows', () => {
+  it('the ticket all-accounts entry reads TOTAL margins and takes STALE from the account rows', () => {
     const stale = [ROWS[0], { ...ROWS[1], account_stale: true }];
-    expect(crossAccountFunds(stale, TOTAL)).toEqual({ account: 'TOTAL', cash: 1000, avail_margin: 2000,
-      used_margin: 500, collateral: 90, live_cash: 800, account_stale: true });
-    expect(crossAccountFunds(ROWS, { ...TOTAL, cash: null }).cash).toBe(0);
-    expect(crossAccountFunds(ROWS)).toMatchObject({ cash: 400, avail_margin: 600, live_cash: 250, account_stale: false });
+    expect(fundsFor(buildFunds(stale, TOTAL), 'TOTAL')).toMatchObject({
+      avail_margin: 2000, used_margin: 500, collateral: 90, cash: 350, live_cash: 350, account_stale: true });
+    expect(fundsFor(buildFunds(ROWS), 'TOTAL')).toMatchObject({ cash: 350, avail_margin: 600, account_stale: false });
   });
 
   it('fundsStore keeps the TOTAL row when it strips it from the value', () => {

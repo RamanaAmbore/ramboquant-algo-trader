@@ -2,6 +2,18 @@
  * issue 187 — one lot-size rule: instruments-cache `ls`, else the row's `lot_size`,
  * else 0 (unknown). Never 1.
  */
+// @ts-ignore
+import otSrc from '../../order/OrderTicket.svelte?raw';
+// @ts-ignore
+import spSrc from '../../SymbolPanel.svelte?raw';
+// @ts-ignore
+import chainSrc from '../../order/OptionChainTab.svelte?raw';
+// @ts-ignore
+import perfSrc from '../../PerformancePage.svelte?raw';
+// @ts-ignore
+import derivSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
+// @ts-ignore
+import mathSrc from '$lib/data/derivativesMath.js?raw';
 import { describe, it, expect } from 'vitest';
 import { lotSizeFrom } from '$lib/data/lotSize.js';
 import { lotSizeFor, _buildIndexes } from '$lib/data/instruments.js';
@@ -46,5 +58,23 @@ describe('order sizing with an unknown lot size', () => {
   });
   it('lotsFromContracts is 0 (unknown) without a lot size', () => {
     expect(lotsFromContracts(150, 0)).toBe(0);
+  });
+});
+
+// Order-sizing sites (#187): a lot size that is not known is 0 and blocks; a
+// guessed 1 sizes an order lot_size times too large.
+describe('order-sizing sites read the one lot rule', () => {
+  const FILES = {
+    OrderTicket: otSrc, SymbolPanel: spSrc, OptionChainTab: chainSrc,
+    PerformancePage: perfSrc, derivativesPage: derivSrc, derivativesMath: mathSrc,
+  };
+  for (const [name, src] of Object.entries(FILES)) {
+    it(`${name}: uses lotSizeFor / lotSizeFrom and never falls back to 1`, () => {
+      if (name !== 'SymbolPanel') expect(src).toMatch(/lotSizeFo?r(om)?\(/);
+      expect(src).not.toMatch(/(?:\bls|lot_size|lotSize)\)?\s*(?:\|\||\?\?)\s*1\b/);
+    });
+  }
+  it('a basket draft needs an F&O symbol with a known lot size; a real lot of 1 drafts', () => {
+    expect(spSrc).toMatch(/_sharedDraftMode && Number\(leg\.lotSize\) > 0\s*&& \(isOptionSymbol/);
   });
 });

@@ -60,8 +60,9 @@
   import { createLatestGuard } from './latestGuard.js';
   import { checkIndependentSources, resolveExchangeHint, warnExchangeMismatch } from './ticketSymbolScope.js';
   import { resolveRequestQty, isFoInstrument, lotsFromContracts, LOT_UNRESOLVED_MSG } from './lotQty.js';
-  import { fundsStore, getFundsTotalRow } from '$lib/data/marketDataStores.svelte.js';
-  import { crossAccountFunds } from '$lib/data/fundsAggregate.js';
+  import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { fundsFor } from '$lib/data/fundsAggregate.js';
+  import { lotSizeFrom } from '$lib/data/lotSize.js';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import { getDefaultAccount } from '$lib/data/accounts';
   import { accountDisplayOrder, sortAccountsBy, isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
@@ -924,7 +925,7 @@
       return;
     }
     const inst = getInstrument(up);
-    const ls = Number(inst?.ls) || 0;
+    const ls = lotSizeFrom(inst);
     if (ls > 0 && ls !== _lotSize) {
       untrack(() => { _lotSize = ls; });
     }
@@ -1657,51 +1658,16 @@
   /** @type {string[]} */
   let _selfAccounts = $state([]);
 
-  // Per-account funds — used to render the "Avail margin" pill next to
-  // the account picker so the operator can see whether the chosen
-  // account has enough room to place this order. Sourced from the
-  // module-level fundsStore singleton (three-tier cache, TOTAL row
-  // pre-stripped). On mount _refetchFunds() calls fundsStore.load()
-  // which either serves from cache instantly or fires a broker fetch.
-  // Each row carries: { account, cash, avail_margin, used_margin, collateral,
-  // account_stale } — account_stale (real-money fix, 2026-09) flags a row
-  // substituted from the backend's last-known-good frame cache because the
-  // account's circuit breaker was open at fetch time (see CLAUDE.md's
-  // "Staleness indicator freeze rule").
-  /** @type {Array<{account:string, cash:number, avail_margin:number,
-   *                used_margin:number, collateral:number, account_stale?:boolean}>} */
-  // Last-known-good pattern: keep prior snapshot when fundsStore goes null
-  // mid-refresh so the margin pill never blanks during a 5s poll cycle.
-  let _funds = $state(/** @type {Array<any>} */ (fundsStore.value ?? []));
-  $effect(() => {
-    const v = fundsStore.value;
-    untrack(() => { if (v != null) _funds = v; });
-  });
-  // Pick the funds row to surface in the pill. Order:
-  //   1. exact match on the currently-picked account (most useful)
-  //   2. the backend TOTAL row across every account (fallback when
-  //      the operator hasn't picked an account yet, or when /accounts
-  //      hasn't resolved so the picker is empty)
-  //   3. null — funds payload empty (401 / 403 / fetch failure)
-  // The earlier "exact match only" rule made the pill silently
-  // disappear whenever the account picker collapsed (single-acct
-  // case OR demo session before sign-in), even though we already
-  // had per-account funds in memory. Falling back to the summed
-  // view keeps the operator informed in those edge cases.
+  // Funds for the pill, the margin bar and the chip meta: the ONE funds element
+  // (`portfolioStore.funds`, issue 187), which keeps the last good snapshot
+  // across a poll and flags `account_stale`. The picked account's entry, else
+  // the all-accounts total (no pick, or the picker has not resolved); null until
+  // a funds poll has landed (401 / 403 / fetch failure).
   const _accountFunds = $derived.by(() => {
-    if (!_funds.length) return null;
-    if (_account) {
-      const match = _funds.find(r => r.account === _account);
-      // Return the matched row AS-IS (including whatever last-known-good
-      // avail_margin/cash the backend already substituted for it) — never
-      // drop it just because it's stale. `account_stale` (already present
-      // on the raw funds row) is what the template below reads to show a
-      // stale indicator instead of silently trusting a possibly-frozen
-      // number as if it were a live read.
-      if (match) return match;
-    }
-    // No account picked: the backend TOTAL row (#76), stale if any account row is.
-    return crossAccountFunds(_funds, getFundsTotalRow());
+    const own = _account ? fundsFor(portfolioStore.funds, _account) : null;
+    if (own) return { account: _account, ...own };
+    const all = fundsFor(portfolioStore.funds, 'TOTAL');
+    return all ? { account: 'TOTAL', ...all } : null;
   });
 
   // Account list shown by the picker — caller's `accounts` prop
@@ -1895,7 +1861,7 @@
     const s = String(_resolvedSymbol || symbol || '').toUpperCase();
     return s ? getInstrument(s) : null;
   });
-  const _rowLotSize = $derived(Number(_rowInst?.ls) || 0);
+  const _rowLotSize = $derived(lotSizeFrom(_rowInst));
   const _rowInstType = $derived(String(_rowInst?.t || ''));
   /** F&O/commodity orders send LOTS; block unless the lot size is resolved from the row. */
   function _validateFoLotResolved() {
@@ -2852,8 +2818,8 @@
     // yet stays 0 (submit refuses it).
     if (_lotSize === 0 && !isEquity && symbol) {
       const inst = getInstrument(symbol.toUpperCase());
-      if (inst?.ls && Number(inst.ls) > 0) {
-        const ls = Number(inst.ls);
+      const ls = lotSizeFrom(inst);
+      if (ls > 0) {
         _lotSize = ls;
         // Seed _lots = 1 and let the $effect derive _qty.
         _lots = (qty > 0 ? lotsFromContracts(qty, ls) : 1);
