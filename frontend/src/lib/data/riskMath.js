@@ -4,6 +4,9 @@
 //   expectedValueOnCurve — trapezoid ∫ expiry_value × pdf
 //   multilegPopOnCurve — sum over contiguous profit segments
 
+import { liveDteDays } from './dteSlider.js';
+import { MCX_ALL_ROOTS } from './underlyingRoots.js';
+
 export const RISK_FREE_R = 0.07; // matches backend default
 
 export function normCdf(x) {
@@ -44,31 +47,62 @@ export function expectedValueOnCurve(curve, S, T, sigma, r = RISK_FREE_R) {
   return ev;
 }
 
+// Port of backend `multileg_pop`: profit segments split at the interpolated
+// zero crossing; a segment touching a curve edge is open-ended.
 export function multilegPopOnCurve(curve, S, T, sigma, r = RISK_FREE_R) {
   if (!curve || curve.length < 2 || S <= 0 || T <= 0 || sigma <= 0) return null;
+  const last = curve[curve.length - 1].spot;
   let pop = 0;
-  let segStart = null;
-  let segStartIdx = -1;
-  for (let i = 0; i < curve.length; i++) {
-    const v = curve[i].expiry_value;
-    if (v > 0 && segStart === null) {
-      segStart = curve[i].spot;
-      segStartIdx = i;
-    } else if (v <= 0 && segStart !== null) {
-      // Segment ended at curve[i-1]. Lower bound = 1.0 when the
-      // segment touches the curve's left edge (open-ended downward).
-      const lower = segStartIdx === 0 ? 1.0 : probAbove(S, segStart, T, sigma, r);
-      const upper = probAbove(S, curve[i - 1].spot, T, sigma, r);
-      pop += lower - upper;
-      segStart = null;
-      segStartIdx = -1;
-    }
+  let lo = curve[0].spot;
+  let profit = curve[0].expiry_value > 0;
+  const close = (/** @type {number} */ hi) => {
+    if (!profit) return;
+    const pLow  = Math.abs(lo - curve[0].spot) < 1e-6 ? 1 : probAbove(S, Math.max(0.01, lo), T, sigma, r);
+    const pHigh = Math.abs(hi - last) < 1e-6 ? 0 : probAbove(S, Math.max(0.01, hi), T, sigma, r);
+    pop += Math.max(0, pLow - pHigh);
+  };
+  for (let i = 1; i < curve.length; i++) {
+    const a = curve[i - 1], b = curve[i];
+    if ((a.expiry_value > 0) === (b.expiry_value > 0)) continue;
+    const t = a.expiry_value / (a.expiry_value - b.expiry_value);
+    const cross = a.spot + t * (b.spot - a.spot);
+    close(cross);
+    lo = cross;
+    profit = b.expiry_value > 0;
   }
-  if (segStart !== null) {
-    // Open-ended upward segment touching the curve's right edge —
-    // upper bound = 0 since P(S_T → ∞) = 0.
-    const lower = segStartIdx === 0 ? 1.0 : probAbove(S, segStart, T, sigma, r);
-    pop += lower;
-  }
+  close(last);
   return Math.max(0, Math.min(1, pop));
+}
+
+/** Drift of the underlying: an MCX "spot" is a futures price (0), else the risk-free rate (backend rule). */
+export function riskDrift(underlying) {
+  return MCX_ALL_ROOTS.has(String(underlying || '').toUpperCase()) ? 0 : RISK_FREE_R;
+}
+
+/**
+ * The ONE spot and fractional days-to-expiry for EV, POP and sigma: the live
+ * anchor spot while the strategy is current for the selection, else the
+ * strategy's own spot; DTE from the clock to the nearest expiry's close.
+ * @param {{ strategy: any, current: boolean, spot?: number|null, nowMs: number }} p
+ */
+export function riskBasis({ strategy, current, spot, nowMs }) {
+  const S = current && Number(spot) > 0 ? Number(spot) : Number(strategy?.spot || 0);
+  const d = strategy ? liveDteDays(strategy.expiry, strategy.underlying, nowMs, strategy.days_to_expiry) : null;
+  return { S, dte: d == null ? null : Number(d), sigma: Number(strategy?.iv_proxy || 0), drift: riskDrift(strategy?.underlying) };
+}
+
+/**
+ * EV and POP of an expiry curve on that basis. Past expiry both are null (not
+ * 0); with no usable spot or IV the server's figures stand in.
+ * @param {any[]|null|undefined} curve
+ * @param {{ S: number, dte: number|null, sigma: number, drift: number }} basis
+ * @param {{ ev?: number|null, pop?: number|null }} [fallback]
+ */
+export function evPopOnBasis(curve, { S, dte, sigma, drift }, fallback = {}) {
+  if (dte != null && dte <= 0) return { ev: null, pop: null };
+  const base = { ev: fallback.ev ?? null, pop: fallback.pop ?? null };
+  if (!curve || curve.length < 2 || !(S > 0) || !(sigma > 0) || !(Number(dte) > 0)) return base;
+  const T = Number(dte) / 365;
+  const ev = expectedValueOnCurve(curve, S, T, sigma, drift);
+  return { ev: Number.isFinite(ev) ? ev : base.ev, pop: multilegPopOnCurve(curve, S, T, sigma, drift) ?? base.pop };
 }

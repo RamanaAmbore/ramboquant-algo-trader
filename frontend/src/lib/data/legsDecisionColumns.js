@@ -15,7 +15,7 @@ import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js'
 import { legIsClosed, legDisplayQty } from './derivativesMath.js';
 import { resolveExpiryCloseDateTime } from './mcxCloseTime.js';
 import { segmentForExchange } from './exchangeSegment.js';
-import { isStockFoRoot, MCX_AGRI_COMMODITIES } from './underlyingRoots.js';
+import { isStockFoRoot, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES } from './underlyingRoots.js';
 
 const _MS_PER_DAY = 86_400_000;
 
@@ -125,17 +125,35 @@ function _legDte(c, nowMs) {
 }
 
 /**
+ * The page's live spot for this leg, or null to keep the row's own
+ * `underlying_ltp`: same root only, and on MCX (one futures price per month)
+ * only for the strategy's own expiry.
+ * @param {any} c row
+ * @param {{root?:string, expiry?:string, spot?:number|null}|undefined} live
+ */
+export function legLiveSpot(c, live) {
+  const spot = _num(live?.spot);
+  const root = String(live?.root || '').toUpperCase();
+  if (spot == null || spot <= 0 || !root) return null;
+  const sym = String(c?.symbol || '').toUpperCase();
+  const legRoot = String(getInstrument(sym)?.u || decomposeSymbol(sym)?.root || '').toUpperCase();
+  if (legRoot !== root) return null;
+  if (MCX_ALL_ROOTS.has(root) && _legExpiryYmd(c) !== live?.expiry) return null;
+  return spot;
+}
+
+/**
  * All three decision metrics for one leg row.
- * @param {{c:any, lg:any, ltp:number|null, nowMs?:number}} p
+ * @param {{c:any, lg:any, ltp:number|null, nowMs?:number, live?:{root?:string, expiry?:string, spot?:number|null, nowMs?:number}}} p
  * @returns {{closeCost:number|null, thetaYield:number|null, distSigma:number|null, distPct:number|null, otm:boolean|null}}
  */
-export function legDecisionMetrics({ c, lg, ltp, nowMs = Date.now() }) {
+export function legDecisionMetrics({ c, lg, ltp, live, nowMs = live?.nowMs ?? Date.now() }) {
   const none = { closeCost: null, thetaYield: null, distSigma: null, distPct: null, otm: null };
   if (!c) return none;
   let ds = null;
   if (_isOptionLeg(lg) && !legIsClosed(c)) {
     ds = distSigma({
-      spot: c.underlying_ltp,
+      spot: legLiveSpot(c, live) ?? c.underlying_ltp,
       strike: lg.strike,
       iv: lg.iv,
       dte: _legDte(c, nowMs),
@@ -159,8 +177,8 @@ export const fmtYield = (v) => (v == null || !Number.isFinite(v) ? '—' : `${fi
 /**
  * Sort specs for the three columns, in the `{type, accessor}` shape
  * `applyColumnSort` expects. `ctxOf(c)` supplies the page-level context
- * (`{lg, ltp}`) so accessors read exactly what the cells render.
- * @param {(c:any)=>{lg:any, ltp:number|null}} ctxOf
+ * (`{lg, ltp, live}`) so accessors read exactly what the cells render.
+ * @param {(c:any)=>{lg:any, ltp:number|null, live?:any}} ctxOf
  * @returns {Record<string, import('./columnSort.js').ColumnSpec>}
  */
 export function legsDecisionSortSpecs(ctxOf) {

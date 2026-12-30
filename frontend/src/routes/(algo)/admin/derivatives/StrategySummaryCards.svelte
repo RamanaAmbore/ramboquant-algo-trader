@@ -174,7 +174,7 @@
                     onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.pop = !_sumHintOpen.pop)}>POP
                 <InfoHint popup hideButton id="sum-hint-pop" anchor={_sumHintAnchor.pop} bind:open={_sumHintOpen.pop}
                   panel title="POP" text={'<b>Probability of profit</b> at expiry — sum of lognormal mass over every contiguous profitable region of the payoff curve. For range strategies (iron condors), this measures "P(spot ends inside the wings)".'} /></span>
-              <span class="kv-v tf-cell {(_mergedPop ?? strategy?.risk?.pop) > 0.6 ? 'kv-pos' : (_mergedPop ?? strategy?.risk?.pop) < 0.4 ? 'kv-neg' : ''}">{fmtPct(_mergedPop ?? strategy?.risk?.pop)}</span>
+              <span class="kv-v tf-cell {_mergedPop > 0.6 ? 'kv-pos' : _mergedPop < 0.4 ? 'kv-neg' : ''}">{fmtPct(_mergedPop)}</span>
             </div>
             <div class="kv-pair">
               <span class="kv-k kv-k-greek" bind:this={_sumHintAnchor.ev} role="button" tabindex="0"
@@ -183,7 +183,7 @@
                     onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.ev = !_sumHintOpen.ev)}>EV
                 <InfoHint popup hideButton id="sum-hint-ev" anchor={_sumHintAnchor.ev} bind:open={_sumHintOpen.ev}
                   panel title="EV" text={'<b>Expected value</b> — POP × win-magnitude − (1−POP) × loss-magnitude, integrated against the lognormal pdf of the underlying. Positive EV = edge in expectation; negative EV = no edge, even if POP is high.'} /></span>
-              <span class="kv-v tf-cell {(_mergedEv ?? strategy?.risk?.ev) > 0 ? 'kv-pos' : (_mergedEv ?? strategy?.risk?.ev) < 0 ? 'kv-neg' : ''}">{fmtMoney(_mergedEv ?? strategy?.risk?.ev)}</span>
+              <span class="kv-v tf-cell {_mergedEv > 0 ? 'kv-pos' : _mergedEv < 0 ? 'kv-neg' : ''}">{fmtMoney(_mergedEv)}</span>
             </div>
             {#if strategy?.risk?.ev_pct != null}
               <div class="kv-pair">
@@ -193,8 +193,8 @@
                       onkeydown={(e) => _sumHintKeydown(e, () => _sumHintOpen.evCost = !_sumHintOpen.evCost)}>EV / cost
                   <InfoHint popup hideButton id="sum-hint-ev-cost" anchor={_sumHintAnchor.evCost} bind:open={_sumHintOpen.evCost}
                     panel title="EV / cost" text={'<b>EV / cost</b> — EV as a percentage of |net cost|. Return-on-capital expectation. +5 % = "on average, my outlay returns 5 % of itself per cycle".'} /></span>
-                <span class="kv-v tf-cell {(_mergedEvPct ?? strategy?.risk?.ev_pct) > 0 ? 'kv-pos' : (_mergedEvPct ?? strategy?.risk?.ev_pct) < 0 ? 'kv-neg' : ''}">
-                  {pctFmt(_mergedEvPct ?? strategy?.risk?.ev_pct)}%
+                <span class="kv-v tf-cell {_mergedEvPct > 0 ? 'kv-pos' : _mergedEvPct < 0 ? 'kv-neg' : ''}">
+                  {_mergedEvPct == null ? '—' : `${pctFmt(_mergedEvPct)}%`}
                 </span>
               </div>
             {/if}

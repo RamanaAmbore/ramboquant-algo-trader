@@ -189,14 +189,16 @@ test.describe('Payoff decision overlays (2026-12-20)', () => {
     expect(((await overlay.locator('[data-testid="ps-row-maxpl"] .ps-v').textContent()) || '')).toMatch(/^\+[^/−]*8[^/−]*$/);
     await expect(row('pop')).toHaveCount(1);
     // Rows live inside the overlay grid: exactly 2 grid cells per row (no layout shift).
-    await expect(row('pop').locator('.ps-v')).toHaveText('62%');
+    // POP is computed from the plotted curve at the live spot and the clock's DTE
+    // (1.23 days), not echoed from the response's risk.pop.
+    await expect(row('pop').locator('.ps-v')).toHaveText('58%');
     // Nearest BE to spot 20000 is 19600 or 20400 (tie → first): -2.0% / +2.0%, ~0.? σ
     const bed = ((await row('bedist').locator('.ps-v').textContent()) || '');
     expect(bed).toMatch(/^[+−]2\.0% · \d\.\dσ$/);
     // SSOT: same POP as the Risk & EV header.
     const hdr = page.locator('.kv-pair', { has: page.locator('.kv-k', { hasText: /^POP/ }) }).locator('.kv-v').first();
     await expect(hdr).toBeVisible({ timeout: 10_000 });
-    expect(parseFloat(((await hdr.textContent()) || '').replace(/[^\d.]/g, ''))).toBeCloseTo(62, 0);
+    expect(parseFloat(((await hdr.textContent()) || '').replace(/[^\d.]/g, ''))).toBeCloseTo(58, 0);
     // Label is the InfoHint trigger (no extra (i) chip) and opens a tooltip.
     await row('pop').locator('.ps-k').click();
     await expect(page.locator('[role="tooltip"]').filter({ hasText: /Probability of profit/ })).toBeVisible();

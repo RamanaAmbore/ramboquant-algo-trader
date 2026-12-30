@@ -89,7 +89,7 @@
   import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { decisionWithOffset } from '$lib/payoff/payoffDecisionStats.js';
-  import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
+  import { riskBasis, evPopOnBasis, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
   import ChartModal from '$lib/ChartModal.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
@@ -2850,7 +2850,7 @@
     gamma: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.gamma ?? null },
     theta: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.theta ?? null },
     vega: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.vega ?? null },
-    ...legsDecisionSortSpecs((c) => ({ lg: legAnalyticsBySymbol[c.symbol], ltp: _candSortLtp(c) })),
+    ...legsDecisionSortSpecs((c) => ({ lg: legAnalyticsBySymbol[c.symbol], ltp: _candSortLtp(c), live: _legRisk })),
   };
 
   /** Day P&L TOTAL for the currently selected underlying across all enabled
@@ -3507,72 +3507,26 @@
     if (!g || !_allLegsAtExpiry) return g;
     return { ...g, gamma: null, theta: null, vega: null, rho: null };
   });
-  /** `strategy.risk.ev` / `.ev_pct` nulled once every leg has reached
-   *  T<=0 — same guard-zero distinction as `_baseGreeksDisplay` above.
-   *  Feed `_mergedEv` / `_mergedEvPct` below (both already fall back to
-   *  these bases whenever `dte<=0` short-circuits their own merged-curve
-   *  recompute, so no second check is needed there). */
-  const _baseEvDisplay = $derived(_allLegsAtExpiry ? null : (strategy?.risk?.ev ?? null));
-  const _baseEvPctDisplay = $derived(_allLegsAtExpiry ? null : (strategy?.risk?.ev_pct ?? null));
-
-  // Sprint D fix (audit cross-symbol #1): re-derive EV + POP over the
-  // MERGED curve when proxy/equity legs are layered. Pre-fix the chart
-  // displayed `strategy.risk.pop` and `strategy.risk.ev` directly from
-  // the backend, which only saw the option legs — so a GOLDBEES proxy
-  // hedged short straddle showed option-only POP/EV unchanged after
-  // the equity leg shifted the payoff curve.
-  //
-  // Math mirrors backend/api/algo/derivatives.py — JS port:
-  //   _normCdf  — Abramowitz & Stegun 7.1.26 approximation
-  //   _probAbove(S, K, T, σ) — P(S_T ≥ K) under risk-neutral lognormal
-  //   _expectedValueOnCurve — trapezoid ∫ expiry_value × pdf
-  //   _multilegPopOnCurve — sum over contiguous profit segments
-  /** EV recomputed over the merged curve. Falls back to the backend's
-   *  strategy.risk.ev when no eq legs are present (zero overhead) or
-   *  when prereqs are missing. */
-  const _mergedEvRaw = $derived.by(() => {
-    const baseEv = _baseEvDisplay;
-    if (_equityLegs.length === 0) return baseEv;
-    const S     = Number(strategy?.spot || 0);
-    const dte   = Number(strategy?.days_to_expiry || 0);
-    const sigma = Number(strategy?.iv_proxy || 0);
-    if (S <= 0 || dte <= 0 || sigma <= 0) return baseEv;
-    const T = dte / 365.0;
-    const ev = _expectedValueOnCurve(_mergedPayoff, S, T, sigma);
-    return Number.isFinite(ev) ? ev : baseEv;
-  });
-  /** POP recomputed over the merged curve. Same fallback shape as EV. */
-  const _mergedPopRaw = $derived.by(() => {
-    const basePop = strategy?.risk?.pop ?? null;
-    if (_equityLegs.length === 0) return basePop;
-    const S     = Number(strategy?.spot || 0);
-    const dte   = Number(strategy?.days_to_expiry || 0);
-    const sigma = Number(strategy?.iv_proxy || 0);
-    if (S <= 0 || dte <= 0 || sigma <= 0) return basePop;
-    const T = dte / 365.0;
-    const pop = _multilegPopOnCurve(_mergedPayoff, S, T, sigma);
-    return pop !== null && Number.isFinite(pop) ? pop : basePop;
-  });
+  // EV / POP are recomputed over the merged curve on ONE live spot and one
+  // fractional days-to-expiry (riskMath.riskBasis), the same pair the chart
+  // overlay shows. Backend figures stand in only when spot or IV is missing.
+  let _staleCheckNow = $state(Date.now());
+  const _risk = $derived(riskBasis({ strategy, current: _strategyCurrent && !_strategyStale, spot: payoffSpot, nowMs: _staleCheckNow }));
+  const _evPop = $derived(evPopOnBasis(_mergedPayoff, _risk, strategy?.risk ?? {}));
+  /** Spot + clock for the Legs grid's Dist σ: cells and sort read the same. */
+  const _legRisk = $derived({ root: strategy?.underlying, expiry: strategy?.expiry, spot: _strategyCurrent && !_strategyStale ? payoffSpot : null, nowMs: _staleCheckNow });
   /** SSOT (#53): Max P&L / max loss / EV / POP shifted by the expiry offset the curve is plotted with.
    *  `_mergedRisk` / `_mergedEv` / `_mergedPop` below feed every surface (chart rows, Capture, cards, R:R). */
   const _offsetDecision = $derived(decisionWithOffset({
-    maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _mergedPopRaw, ev: _mergedEvRaw,
-  }, _expiryPnlOffset, _mergedPayoff, Number(strategy?.spot || 0), Number(strategy?.days_to_expiry || 0), Number(strategy?.iv_proxy || 0), _multilegPopOnCurve));
+    maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _evPop.pop, ev: _evPop.ev,
+  }, _expiryPnlOffset, _mergedPayoff, _risk.S, _risk.dte ?? 0, _risk.sigma, (c, S, T, v) => _multilegPopOnCurve(c, S, T, v, _risk.drift)));
   const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetDecision.maxProfit, max_loss: _offsetDecision.maxLoss, breakevens: _offsetDecision.breakevens ?? _mergedRiskRaw.breakevens } : _mergedRiskRaw);
   const _mergedEv = $derived(_offsetDecision.ev);
   const _mergedPop = $derived(_offsetDecision.pop);
-  /** EV-as-pct-of-cost when eq legs are layered. Back-derives the
-   *  underlying |cost| basis from the backend's
-   *  `base.ev_pct = base.ev / |cost| × 100` identity, then rescales
-   *  with the merged EV. Returns null when prereqs are absent or the
-   *  base values can't be inverted (ev=0). */
+  /** EV as % of the option |net cost| (the backend's own `ev_pct` identity). */
   const _mergedEvPct = $derived.by(() => {
-    const baseEvPct = _baseEvPctDisplay;
-    if ((_equityLegs.length === 0 && !_expiryPnlOffset) || baseEvPct == null) return baseEvPct;
-    const baseEv = Number(strategy?.risk?.ev ?? 0);
-    const mergedEv = _mergedEv;
-    if (!baseEv || mergedEv == null) return baseEvPct;
-    return mergedEv * baseEvPct / baseEv;
+    const cost = Math.abs(Number(strategy?.net_cost) || 0);
+    return _mergedEv == null || !cost ? null : (_mergedEv / cost) * 100;
   });
 
   /** Aggregate Greeks with the equity-holding contribution layered on.
@@ -5371,7 +5325,6 @@
   // computed "age" at whatever it was when the last tick arrived instead
   // of letting it keep growing. A plain wall-clock re-check is the only
   // way to detect "nothing has arrived in a while."
-  let _staleCheckNow = $state(Date.now());
   /** @type {(() => void) | null} */
   let _staleCheckTeardown = null;
   onMount(() => {
@@ -6305,7 +6258,7 @@
               ci={_ci}
               stripe={_ci % 2 === 0 ? 'row-tint-odd' : 'row-tint-even'}
               {legsTab}
-              legAnalytics={legAnalyticsBySymbol[c.symbol]}
+              legAnalytics={legAnalyticsBySymbol[c.symbol]} live={_legRisk}
               pendingQty={legsTab === 'legs' ? ($openOrderQtyBySymbol[c.symbol] ?? 0) : 0}
               enabled={_isLegEnabled(c)}
               checked={_isLegChecked(c)}

@@ -47,7 +47,7 @@
    *   c: any,
    *   ci: number,
    *   legsTab: 'legs' | 'paired' | 'expiry',
-   *   legAnalytics: any,
+   *   legAnalytics: any, live?: any,
    *   enabled: boolean,
    *   checked?: boolean,
    *   dayPnl: number | null,
@@ -71,7 +71,7 @@
     c,
     ci,
     legsTab,
-    legAnalytics: lg,
+    legAnalytics: lg, live = undefined,
     enabled,
     checked = enabled,
     dayPnl: _dayPnl,
@@ -152,7 +152,7 @@
   // own P&L % column computes (pulseColumns.js:_pnlPctValueGetter) —
   // extracted into derivativesMath.js:legPnlPct so both surfaces agree.
   const pnlPct = $derived(legPnlPct(pnl, cost, displayQty));
-  const _dec = $derived(legDecisionMetrics({ c, lg, ltp }));
+  const _dec = $derived(legDecisionMetrics({ c, lg, ltp, live }));
   // captPct — lifetime P&L as a % of theoretical Exp P&L ("how much of
   // the eventual payoff has been captured so far"). `_expPnlLeg` is the
   // SAME prop value the Exp P&L cell below renders, so this can never

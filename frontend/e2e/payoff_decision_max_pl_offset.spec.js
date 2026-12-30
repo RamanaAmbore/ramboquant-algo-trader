@@ -173,12 +173,13 @@ test.describe('Payoff Max P&L follows the expiry offset (#53)', () => {
     // Backend peak 8000 + realised 4000 = 12K (unshifted would read 8K).
     expect(parseMoney(await row.textContent())).toBeCloseTo(8000 + OFFSET, -2);
     await expect(row).toHaveClass(/ps-pos/);  // positive Max P&L is green
-    // Risk & EV card shares the same shifted decision: EV 450 + 4000 realised (unshifted would read ~450).
+    // Risk & EV card shares the same shifted decision: EV of the plotted curve (~2K at the
+    // live spot and 1.23 days) + 4000 realised (unshifted would read ~2K).
     const evCell = page.locator('.kv-pair', { has: page.locator('.kv-k', { hasText: /^EV/ }) }).locator('.kv-v').first();
     await expect(evCell).toBeVisible({ timeout: 10_000 });
     const cardEv = parseMoney(await evCell.textContent());
-    expect(cardEv).toBeGreaterThan(3500);
-    expect(cardEv).toBeLessThan(5500);
+    expect(cardEv).toBeGreaterThan(5500);
+    expect(cardEv).toBeLessThan(6500);
     // Breakevens on the card are the zero crossings of the SHIFTED curve: the mocked curve never
     // drops below -3000, so +4000 realised leaves none (unshifted backend list: 19,600 / 20,400).
     const beCell = page.locator('.kv-pair', { has: page.locator('.kv-k', { hasText: /^Breakevens/ }) }).locator('.kv-v').first();
