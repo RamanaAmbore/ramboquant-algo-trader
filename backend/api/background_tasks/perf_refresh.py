@@ -1471,22 +1471,9 @@ async def _preload_db_lkg_cache() -> None:
     frame, corrupting any downstream per-account aggregation that assumes
     one row per account (e.g. `routes/funds.py`'s TOTAL-row sum).
 
-    KNOWN LIMITATION, confirmed live on prod (2026-11-20): `daily_book`'s
-    unique constraint is `(date, account, kind, symbol)`, and `_funds_rows`
-    writes BOTH segments under the SAME sentinel `symbol='__seg__'` — so
-    an account with both segments collapses to ONE row per day, and
-    whichever segment `_snap_fetch_funds` iterates LAST in its
-    `("equity", "commodity")` loop wins the upsert. Confirmed via direct
-    query: EVERY `kind='funds'` row in prod is `exchange='COMMODITY'` —
-    zero `EQUITY` rows exist at all, for any account, on any day
-    checked — so this EQUITY-only filter currently returns NOTHING for
-    ZG0790 (or any other account), making this fix a no-op until
-    `daily_snapshot.py`'s writer is fixed to stop colliding the two
-    segments under one symbol key. This filter is still the right choice
-    once that writer fix lands: mapping commodity figures onto an
-    equity-shaped margins frame would display WRONG numbers, which is
-    worse than showing nothing. Do not loosen this filter to "any
-    segment" as a workaround — fix the writer collision instead.
+    Before #187 both segments shared `symbol='__seg__'`, so prod rows of
+    that period are COMMODITY only; the writer now gives each segment its own.
+    Do not loosen this filter: commodity figures on an equity frame are wrong.
 
     Funds rows are also exempted from the `db.ltp IS NOT NULL` /
     stale-heuristic filter the holdings/positions branch uses below —

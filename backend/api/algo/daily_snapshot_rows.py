@@ -5,6 +5,7 @@ the facade re-exports every name below.
 """
 
 from typing import Optional
+from sqlalchemy import text
 from datetime import date
 import json
 
@@ -416,11 +417,26 @@ def _trades_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]
         })
     return rows
 
+def funds_symbol(segment: str) -> str:
+    """Sentinel symbol of a funds row. daily_book is unique on (date, account,
+    kind, symbol), so each segment needs its own; equity keeps `__seg__`."""
+    return "__seg__" if segment == "equity" else f"__seg__{segment}"
+
+
+async def drop_legacy_funds_row(session, row: dict) -> None:
+    """Remove the pre-#187 row that held a non-equity segment under `__seg__`."""
+    if row["segment"] == "equity":
+        return
+    await session.execute(text(
+        "DELETE FROM daily_book WHERE date = :date AND account = :account "
+        "AND kind = 'funds' AND symbol = '__seg__' AND segment = :segment"),
+        {k: row[k] for k in ("date", "account", "segment")})
+
+
 def _funds_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
     """Per-segment funds snapshot rows. One row per (account, segment).
-    Goes into daily_book with kind='funds', symbol='__seg__' (sentinel
-    since the table's unique constraint requires a symbol), exchange =
-    segment_label uppercased.
+    Goes into daily_book with kind='funds', symbol=funds_symbol(segment),
+    exchange = segment_label uppercased.
 
     The amount columns map to:
         qty       — utilised.debits (total cash spent today; integer ₹)
@@ -440,7 +456,7 @@ def _funds_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
             "account":      account,
             "segment":      seg_label,
             "kind":         "funds",
-            "symbol":       "__seg__",
+            "symbol":       funds_symbol(seg_label),
             "exchange":     seg_label.upper(),
             "qty":          _f_qty,
             "lots":         _f_qty,   # Funds row: no lot concept; sentinel value
