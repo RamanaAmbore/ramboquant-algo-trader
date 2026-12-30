@@ -350,3 +350,11 @@ Release / Cancel sit on the Held orders box, on each HELD order card and in the 
 - A live order sent as a close that the position no longer backs is refused with 409 (`orders_place._ticket_refuse_stale_close`); a chase fill announces itself like a postback (`chase_terminal._ch_announce_fill`).
 
 - Manual live orders need confirmation (`routes/orders_confirm.py`): a repeat of a still-open order or one filled in the last 2 minutes (same account, symbol, side), or an opening option order with a wide spread, gets 409 `needs_confirmation` until `confirm_repeat` / `confirm_spread` is sent. Ticket, basket and held release; not agents or chase re-quotes.
+
+**Order action bar — one figure, always before Submit** — `SymbolPanelFooter` is the one bar on every tab: order line, cash / margin, message, Cancel (modify), Submit; pinned (`.oes-actionbar`) with the staged legs.
+- One view shape, `lib/order/orderMargin.js` (`marginView`): `idle` (a sentence saying why), `computing`, `value`, `short` (by X), `unavailable`. Never a blank, a 0 standing in for a missing figure, or the previous figure after an input change. A message is added beside the figure, never in place of it.
+- Legs staged: the bar describes the basket (Submit places it from any tab). One leg asks `/orders/preflight` (same figures and blockers as the ticket); two or more ask `/orders/basket/margin`, with Available taken from the account's funds row.
+- Known backend gap: `/orders/basket/margin` reads Kite-shaped `final.total` only, so Dhan / Groww multi-leg answers 0 (shown as unavailable); its `available` is `initial.available.cash`, which is not the margin figure; it is admin-only (a trader's multi-leg basket reads unavailable).
+- Tests: `frontend/e2e/order_action_bar.spec.js`, `frontend/src/lib/__tests__/data/orderMargin.test.js`.
+
+**Ticket while the exchange is closed** — `fetchClosePrice` (`lib/data/closePrice.js`, the closed-gated `/quote/batch` route) prices the LTP, the default limit, the estimate and the saved draft; the depth quote's LTP is only the fallback when no price is stored. A draft asks no broker: premium orders show price x quantity, margin orders "Draft: no margin check". Unknown F&O lot size stays 0 (never 1) and Submit refuses it. Test: `frontend/e2e/closed_market_draft.spec.js`.

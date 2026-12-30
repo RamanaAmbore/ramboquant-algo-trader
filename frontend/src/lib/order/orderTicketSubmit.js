@@ -458,7 +458,8 @@ export function formatSubmitSummary(c) {
   const sym = String(c.symbol || '').toUpperCase();
   if (!c.side || !sym) return '';
   if (c.isFO) {
-    const n = Math.max(1, Number(c.lots) || 1);
+    const n = Number(c.lots) || 0;
+    if (!(n > 0)) return `${c.side} ${sym}`;   // lots unset: never invent "1 lot"
     return `${c.side} ${n} lot${n === 1 ? '' : 's'} ${sym}`;
   }
   return `${c.side} ${Number(c.qty) || 0} ${sym}`;

@@ -76,7 +76,9 @@ test.describe('OrderTicket — draft entry avg_cost never silently coerces a bla
     const src = readFileSync(ORDER_TICKET_PATH, 'utf8');
     // Issue #24: the entry price is resolved once, by data/draftPricing.js
     // (live LTP open / last LTP closed), with the price field only a last resort.
-    expect(src).toMatch(/const _dp = resolveDraftPrice\(\{[\s\S]*?limit:\s+_price,/);
+    // One helper prices both the bar's estimate and the saved draft.
+    expect(src).toMatch(/function _draftPx\(\) \{\s*return resolveDraftPrice\(\{[\s\S]*?limit:\s+_price,/);
+    expect(src).toMatch(/const _dp = _draftPx\(\);/);
     expect(src).toMatch(/avg_cost:\s+_dp\.price,/);
     expect(src).not.toMatch(/: \(_price != null \? Number\(_price\) : null\),/);
     const helper = readFileSync(new URL('../src/lib/data/draftPricing.js', import.meta.url).pathname, 'utf8');

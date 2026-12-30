@@ -1,6 +1,7 @@
 <script>
   /** Per-account funds pill (Avail margin / Cash / Used). Presentational. */
   import { aggFmt } from '$lib/format';
+  import { liveCashOf } from '$lib/data/fundsAggregate.js';
 
   let { funds: _accountFunds } = $props();
 </script>
@@ -21,7 +22,7 @@
   <span class="ot-funds-v">₹{aggFmt(_accountFunds.avail_margin || 0)}</span>
   <span class="ot-funds-sep">·</span>
   <span class="ot-funds-k">Cash</span>
-  <span class="ot-funds-v">₹{aggFmt(_accountFunds.cash || 0)}</span>
+  <span class="ot-funds-v">₹{aggFmt(liveCashOf(_accountFunds))}</span>
   {#if _accountFunds.used_margin > 0}
     <span class="ot-funds-sep">·</span>
     <span class="ot-funds-k">Used</span>

@@ -2,6 +2,8 @@
 // cash-available figure (2026-12-16 audit 1A/1C/2A). Kept out of
 // SymbolPanel.svelte so the wording and the blocker labelling are unit-tested.
 
+import { liveCashOf } from '$lib/data/fundsAggregate.js';
+
 /** Blocker codes that really are a margin/funds shortfall. */
 export const MARGIN_BLOCK_CODES = new Set(['MARGIN_SHORTFALL', 'INSUFFICIENT_FUNDS']);
 
@@ -98,6 +100,7 @@ export function buildModalNotice(a) {
  */
 export function resolveCashAvailable(meta) {
   if (!meta || meta.fundsAccount === 'TOTAL') return null;
-  if (typeof meta.liveCash === 'number') return meta.liveCash;
-  return typeof meta.cash === 'number' ? meta.cash : null;
+  if (typeof meta.liveCash !== 'number' && typeof meta.cash !== 'number') return null;
+  // Same rule as the NavStrip and the funds pill.
+  return liveCashOf({ live_cash: meta.liveCash, cash: meta.cash });
 }

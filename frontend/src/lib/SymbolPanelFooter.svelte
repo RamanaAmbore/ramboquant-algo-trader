@@ -4,18 +4,14 @@
   // the submit handler and the depth/disabled gate stay in SymbolPanel; this
   // component only renders them and calls back through `onSubmitClick`.
   import InfoHint from '$lib/InfoHint.svelte';
-  import { aggFmt as aggFmtMargin } from '$lib/format';
 
   /** @type {{
    *   _activeTab: string,
    *   _modalSide: any,
-   *   _modalNotice: any,
-   *   _stickyResultMsg: string,
-   *   _stickyResultLevel: string,
    *   basketLegs: any[],
-   *   _basketMarginRows: any[],
-   *   _marginInfo: any,
-   *   _marginPillCls: string,
+   *   _orderLine: string,
+   *   _marginShown: import('$lib/order/orderMargin.js').MarginView|null,
+   *   _status: {kind: string, level: string, text: string, title: string, cls?: string, full?: string}|null,
    *   _ticketState: any,
    *   _submitFlavor: string,
    *   _submitLabel: string,
@@ -32,13 +28,10 @@
   let {
     _activeTab,
     _modalSide,
-    _modalNotice,
-    _stickyResultMsg,
-    _stickyResultLevel,
     basketLegs,
-    _basketMarginRows,
-    _marginInfo,
-    _marginPillCls,
+    _orderLine,
+    _marginShown,
+    _status,
     _ticketState,
     _submitFlavor,
     _submitLabel,
@@ -69,28 +62,14 @@
            3. Margin info — for SPAN-collateralised orders (short
               options, futures).
          Then the button cluster sits on the right. -->
+    <!-- One order on every tab: order line, cash / margin, message, Cancel
+         (modify only), Submit. The message never replaces the figure. -->
     <div class="oes-common-row">
-      {#if _stickyResultMsg}
-        <span class="oes-sticky-result oes-sticky-result-{_stickyResultLevel || 'ok'}"
-              title={_stickyResultMsg}>
-          {_stickyResultMsg}
-        </span>
-      {:else if _modalNotice}
-        <span class="oes-notice oes-notice-{_modalNotice.level}"
-              title={_modalNotice.detail || _modalNotice.text}>
-          {_modalNotice.text}
-        </span>
-      {:else if (_activeTab === 'ticket' && !_modalSide) || (_activeTab === 'chain' && basketLegs.length === 0)}
-        <!-- Operator: "the message Place an order — pick BUY or SELL
-             above should also be displayed after cold start in chain
-             to keep it in sync with ticket. the message should be
-             displayed like a chip both the tabs. and should get
-             updates later for margin, cash related info."
-             Both tabs render a chip-styled cold prompt during their
-             own idle state — Ticket = no side picked, Chain = no
-             basket legs staged. The same slot later gets the
-             margin/cash chip the moment the operator picks a side
-             (Ticket) or stages a leg (Chain). -->
+      {#if _orderLine}
+        <span class="oes-submit-summary" data-testid="submit-summary"
+              title="Exactly what Submit will place">{_orderLine}</span>
+      {/if}
+      {#if (_activeTab === 'ticket' && !_modalSide && basketLegs.length === 0) || (_activeTab === 'chain' && basketLegs.length === 0)}
         <span class="oes-cold-prompt"
               title={_activeTab === 'chain'
                 ? 'Click +CE / +PE on a strike row to stage a basket leg'
@@ -99,133 +78,33 @@
             ? 'Place an order — pick a strike from the chain'
             : 'Place an order — pick BUY or SELL above'}
         </span>
-      {:else if _marginInfo && !(_activeTab === 'chain' && _basketMarginRows.length > 0)}
-        <!-- Margin pill is shared between Chain and Ticket so
-             the operator reads the same Required / Avail values
-             regardless of which tab is active. Operator:
-             "margin message should be common between chain and
-             order ticket". The chain-basket aggregate pill on
-             the basket-pill row above stays as a per-leg
-             breakdown; this is the single live preview.
-             Audit fix — on Chain tab with staged legs, the chip's
-             value reflects the Ticket form's stale last-entered
-             state (qty / side / price). Hide it then so the
-             basket-aggregate rows rendered above the basket bar
-             are the operator's single source of truth. -->
-
-        <!-- cashFlowKind (2026-11 real-money audit fix; duplicated-
-             logic audit follow-up) — one of 'cash_cost' |
-             'margin_required' | 'cash_released' | 'margin_released'.
-             `_marginInfo.cashFlowKind` is now ALWAYS populated
-             upstream (both the loading and resolved branches of the
-             `_marginInfo` derived resolve it via the canonical
-             `resolveChipCashFlowKind`/`marginChipMode` classifier —
-             see that derived's own comments) — the old crude
-             `isCashMode ? 'cash_cost' : 'margin_required'` fallback
-             here was a SECOND, duplicate guess that could disagree
-             with it and is no longer reachable. -->
-        {@const _cfKind = _marginInfo.cashFlowKind}
-        {@const _isCash = _cfKind === 'cash_cost' || _cfKind === 'cash_released'}
-        {@const _reqNeg = !!_marginInfo.requiredNegative}
-        {@const _estCredit = _marginInfo.estCredit}
-        <!-- Post-review correctness fix: a close order's broker
-             `required` figure is near-zero (closing commits no NEW
-             cash/margin) — it is NEVER the amount actually released.
-             Showing "Cash released: ₹0.00" or "Margin released:
-             ₹15,000" (a positive, possibly Dhan/Groww-inflated
-             requirement) under a "released" label asserts a false
-             amount. Only a genuinely negative `required` (a real
-             broker-reported credit) gets the literal 'Released ₹|x|'
-             treatment. For cash_released, `_estCredit` (this order's
-             own price × qty — the real premium coming back) stands
-             in for the broker's meaningless near-zero figure; with
-             no limit price yet, show no number at all rather than
-             guess one. For margin_released, there is no equivalent
-             simple estimate, so the pill keeps the HONEST 'Req ₹X'
-             figure and the tooltip states the direction without
-             calling that number a release amount. -->
-        {@const _noCreditYet = _cfKind === 'cash_released' && !_reqNeg && _estCredit == null}
-        {@const _reqKey = _reqNeg ? 'Released'
-          : (_cfKind === 'cash_released' && _estCredit != null) ? 'Credit'
-          : _isCash ? 'Cost' : 'Req'}
-        {@const _avlKey = _isCash ? 'Cash' : 'Avail'}
-        {@const _reqDisplayVal = _reqNeg ? Math.abs(_marginInfo.required)
-          : (_cfKind === 'cash_released' && _estCredit != null) ? _estCredit
-          : _marginInfo.required}
-        {@const _computingWord = _cfKind === 'cash_cost' ? 'cost'
-          : _cfKind === 'cash_released'   ? 'cash release'
-          : _cfKind === 'margin_released' ? 'margin release'
-          : 'margin'}
-        <!-- Tooltip text is built explicitly per case rather than one
-             generic template — the margin_released and no-estimate
-             cash_released cases must not pair a "released" verb with
-             a number that isn't actually the release amount. -->
-        {@const _tooltipText = _marginInfo.error
-          ? `Preview: ${_marginInfo.error}`
-          : _marginInfo.loading
-            ? `Computing ${_computingWord}…`
-            : _reqNeg
-              ? `${_isCash ? 'Cash released' : 'Margin released'}: ₹${aggFmtMargin(Math.abs(_marginInfo.required))} vs ${_avlKey} ₹${aggFmtMargin(_marginInfo.available ?? 0)}`
-              : _cfKind === 'cash_released' && _estCredit != null
-                ? `Cash released (est. premium): ₹${aggFmtMargin(_estCredit)} vs ${_avlKey} ₹${aggFmtMargin(_marginInfo.available ?? 0)}`
-                : _cfKind === 'cash_released'
-                  ? `Closing releases cash — set a limit price for an estimate vs ${_avlKey} ₹${aggFmtMargin(_marginInfo.available ?? 0)}`
-                  : _cfKind === 'margin_released'
-                    ? `Closing a short releases margin — broker req ₹${aggFmtMargin(_marginInfo.required)} vs ${_avlKey} ₹${aggFmtMargin(_marginInfo.available ?? 0)}`
-                    : `${_cfKind === 'cash_cost' ? 'Cash debit' : 'Margin required'}: ₹${aggFmtMargin(_reqDisplayVal)} vs ${_avlKey} ₹${aggFmtMargin(_marginInfo.available ?? 0)}`}
-        <!-- Operator: "for the margin area allocate to two rows
-             of space". Required + Available stack on two lines
-             (kept inline-grid for tight alignment). Buttons
-             below match the new pill height. -->
-        <span class="oes-margin-pill oes-margin-pill-{_marginPillCls} oes-margin-pill-stack"
-              title={_tooltipText}>
-          {#if _marginInfo.error}
-            ⚠ {_marginInfo.error}
-          {:else if _marginInfo.loading}
-            Computing {_computingWord}…
-          {:else if _noCreditYet}
-            <span class="oes-margin-pill-row">Releases cash</span>
-            {#if _marginInfo.available != null}
-              <span class="oes-margin-pill-sep">·</span>
-              <span class="oes-margin-pill-row">
-                <span class="oes-margin-pill-key">{_avlKey}</span>
-                <span class="oes-margin-pill-val">{aggFmtMargin(_marginInfo.available)}</span>
-              </span>
-            {/if}
-          {:else}
+      {:else if _marginShown}
+        <span class="oes-margin-pill oes-margin-pill-{_marginShown.tone} oes-margin-pill-stack"
+              data-state={_marginShown.state}
+              aria-live="polite"
+              title={_marginShown.title}>
+          {#each _marginShown.parts as part, i (i)}
+            {#if i > 0}<span class="oes-margin-pill-sep">·</span>{/if}
             <span class="oes-margin-pill-row">
-              <span class="oes-margin-pill-key">{_reqKey}</span>
-              <span class="oes-margin-pill-val">{aggFmtMargin(_reqDisplayVal)}</span>
+              {#if part.text}
+                {part.text}
+              {:else}
+                <span class="oes-margin-pill-key">{part.key}</span>
+                <span class="oes-margin-pill-val">{part.val}</span>
+              {/if}
             </span>
-            {#if _marginInfo.available != null}
-              <span class="oes-margin-pill-sep">·</span>
-              <span class="oes-margin-pill-row">
-                <span class="oes-margin-pill-key">{_avlKey}</span>
-                <span class="oes-margin-pill-val">{aggFmtMargin(_marginInfo.available)}</span>
-              </span>
-            {/if}
-          {/if}
+          {/each}
         </span>
-        {#if _marginInfo.closeExemptionNote}
-          <!-- Bug 3 "show both" fix (operator-confirmed) — Dhan/Groww
-               price a verified close independently of the account's
-               existing book, so the figure above may be overstated.
-               Shown ONLY when the backend sets this note (Dhan/Groww
-               verified close); never for Kite, which already nets. -->
-          <InfoHint popup text={_marginInfo.closeExemptionNote} />
+        {#if _marginShown.note}
+          <!-- Dhan / Groww price a verified close naked: say the figure may be overstated. -->
+          <InfoHint popup text={_marginShown.note} />
         {/if}
       {/if}
-      <!-- Ticket-only side preview label REMOVED (2026-09-29, operator:
-           "remove the text before order submit in order ticket") —
-           it duplicated what the Submit button's own label already
-           says (e.g. "Submit · CLOSE/BUY 90"). Side is still set via
-           the ticket body's own SideToggle (BUY/SELL pills, always
-           rendered regardless of actionsHidden — see OrderTicket.svelte's
-           ot-row-knobs); nothing functional was lost, only the
-           redundant preview text. -->
-      {#if _activeTab === 'ticket' && basketLegs.length === 0 && _ticketState.summary}
-        <span class="oes-submit-summary" data-testid="submit-summary"
-              title="Exactly what Submit will place">{_ticketState.summary}</span>
+      {#if _status}
+        <span class="{_status.kind === 'sticky' ? `oes-sticky-result oes-sticky-result-${_status.level}` : `oes-notice oes-notice-${_status.level}`} {_status.cls ?? ''}"
+              title={_status.title}>{_status.text}{#if _status.full}
+            <InfoHint text={_status.full} popup={true} panel title="Order error" align="right" />
+          {/if}</span>
       {/if}
       {#if _isModifyTicket}
         <!-- Modify mode: Cancel Order cancels the working order with the broker
@@ -237,6 +116,7 @@
           onclick={onCancelOrder}>{_ticketState.submitting ? '…' : 'Cancel Order'}</button>
       {/if}
       <button type="button" class="oes-common-submit"
+        class:oes-common-submit-neutral={_submitFlavor === 'neutral'}
         class:oes-common-submit-buy={_submitFlavor === 'buy'}
         class:oes-common-submit-sell={_submitFlavor === 'sell'}
         class:oes-common-submit-basket={basketLegs.length > 0 || _submitFlavor === 'basket'}
@@ -315,13 +195,18 @@
   .oes-common-row > .oes-notice,
   .oes-common-row > .oes-cold-prompt,
   .oes-common-row > .oes-margin-pill {
-    flex: 1 1 auto;
+    flex: 0 1 auto;
     min-width: 0;
     min-height: var(--ctl-h, 1.7rem);
     box-sizing: border-box;
     display: inline-flex;
     align-items: center;
   }
+  /* Figures are never cut: the order line and message give way first. */
+  .oes-common-row > .oes-margin-pill { flex-shrink: 0; max-width: 100%; }
+  .oes-common-row > .oes-submit-summary { min-width: 0; }
+  .oes-common-row > .oes-common-submit { flex-shrink: 0; }
+
   /* Cold-start prompt — same chip styling as the margin pill so both
      tabs read consistently during cold start. Operator: "the message
      should be displayed like a chip both the tabs." Faint slate fill
@@ -597,5 +482,68 @@
     background: rgba(148, 163, 184, 0.14);
     border-color: rgba(148, 163, 184, 0.45);
     color: var(--c-muted);
+  }
+  .oes-common-submit.oes-common-submit-neutral {
+    background: rgba(126, 151, 184, 0.12);
+    border-color: rgba(126, 151, 184, 0.45);
+    color: var(--c-muted);
+    opacity: 0.7;
+  }
+  .oes-common-submit:disabled { opacity: 0.55; cursor: not-allowed; }
+
+  /* Phones: order line, then figures beside Submit, then the message. */
+  @media (max-width: 719px) {
+    .oes-common-actions { padding: 0.3rem 0.4rem; }
+    .oes-common-row {
+      display: grid;
+      grid-template-columns: minmax(0, 1fr) auto auto;
+      gap: 0.25rem 0.35rem;
+    }
+    .oes-common-row > .oes-submit-summary {
+      grid-area: 1 / 1 / 2 / -1;
+      justify-self: start;
+      white-space: normal;
+      overflow-wrap: anywhere;
+      line-height: 1.25;
+      font-size: var(--fs-md);
+    }
+    .oes-common-row > .oes-margin-pill,
+    .oes-common-row > .oes-cold-prompt {
+      grid-area: 2 / 1;
+      flex-wrap: wrap;
+      height: auto;
+      white-space: normal;
+      row-gap: 0.1rem;
+      padding-left: 0.4rem;
+      padding-right: 0.4rem;
+    }
+    .oes-common-row > :global(.info-hint),
+    .oes-common-row > .oes-common-cancel-order { grid-area: 2 / 2; }
+    .oes-common-row > .oes-common-submit { grid-area: 2 / 3; }
+    .oes-common-row > .oes-notice,
+    .oes-common-row > .oes-sticky-result {
+      grid-area: 3 / 1 / 4 / -1;
+      display: block;
+      white-space: normal;
+      line-height: 1.25;
+    }
+    /* Advisory only: an icon on the order line (full text in the tooltip). */
+    .oes-common-row:has(> .oes-notice-info) > .oes-submit-summary { grid-area: 1 / 1 / 2 / 3; }
+    .oes-common-row > .oes-notice-info {
+      grid-area: 1 / 3;
+      position: relative;
+      width: 1.7rem;
+      overflow: hidden;
+      color: transparent;
+      white-space: nowrap;
+      min-height: 0;
+      justify-self: end;
+    }
+    .oes-common-row > .oes-notice-info::before {
+      content: 'ⓘ';
+      position: absolute;
+      left: 0.45rem;
+      color: var(--c-info);
+    }
   }
 </style>
