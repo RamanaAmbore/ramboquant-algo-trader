@@ -37,6 +37,7 @@
   import CardHeader from '$lib/CardHeader.svelte';
   import TicketDemoModal from './TicketDemoModal.svelte';
   import TicketFooterInfo from './TicketFooterInfo.svelte';
+  import { bookChanged } from '$lib/data/bookChanged';
   import TicketFooterActions from './TicketFooterActions.svelte';
   import TicketErrors from './TicketErrors.svelte';
   import TicketChaseRow from './TicketChaseRow.svelte';
@@ -122,8 +123,9 @@
    *   hostManagesEsc?: boolean,
    *   onMarginUpdate?: ((preview:any, loading:boolean, meta?: {isCashMode:boolean, cash:number|null, availMargin:number|null, usedMargin:number|null, fundsAccount:string, kind:string, side:string}) => void) | null,
    *   onValidationChange?: ((err: string) => void) | null,
-   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number, summary?: string}) => void) | null,
+   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number, summary?: string, priceText?: string, error?: string, errorFull?: string, okText?: string, pendingText?: string, draftMissing?: boolean}) => void) | null,
    *   fundsHidden?: boolean,
+   *   infoHidden?: boolean,
    *   symbolHidden?: boolean,
    *   symType?: 'ALL' | 'EQ' | 'FUT' | 'OPT',
    *   refreshKey?: number,
@@ -253,11 +255,13 @@
     // the operator's lot steppers / side flips — so its own common-
     // action Submit button label and disabled state would otherwise go
     // stale the moment the operator touches the ticket after opening it.
-    onTicketStateChange = /** @type {((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, summary?: string}) => void) | null} */ (null),
+    onTicketStateChange = /** @type {((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, summary?: string, priceText?: string, error?: string, errorFull?: string, okText?: string, pendingText?: string, draftMissing?: boolean}) => void) | null} */ (null),
     // When true, the in-ticket per-account funds line is suppressed.
     // The order modal sets this so the funds row only renders once in
     // the common action footer (visible on every tab).
     fundsHidden = false,
+    // The host's action bar is the one message line: don't repeat it in the body.
+    infoHidden = false,
     // Increments any time the host wants the ticket to refresh its
     // live data — depth ladder, margin preflight, funds. Used by the
     // order modal on tab-activation so switching FROM Chain back TO
@@ -2008,9 +2012,16 @@
       // exists to stop trusting blindly.
       currentQty: _effCurrentQty,
       summary: formatSubmitSummary({
-        side: _side, symbol: _resolvedSymbol || symbol, lots: _lots, qty: Number(_qty) || 0,
+        side: _side, symbol: _resolvedSymbol || symbol, lots: Number(_qty) > 0 ? _lots : 0, qty: Number(_qty) || 0,
         isFO: isFoInstrument({ symbol: String(_resolvedSymbol || symbol || ''), exchange: _resolvedExchange || exchange, instrumentType: _rowInstType }),
       }),
+      priceText: !_side || !(_resolvedSymbol || symbol) ? ''
+        : !showLimit ? '@ market' : Number(_price) > 0 ? `@ ${Number(_price)}` : '',
+      error: submitErr || _shownErr || '',
+      errorFull: submitErrFull || '',
+      okText: _draftOk || submitOk || '',
+      pendingText: submitPending || '',
+      draftMissing: _draftMissing,
     });
   });
 
@@ -2164,6 +2175,8 @@
   // or clear `_marginLoading` (audit 1B).
   const _marginGuard = createLatestGuard();
   let _marginKey = '';
+  // Bumped by every own submit so the figure is re-checked afterwards.
+  let _submitSeq = $state(0);
 
   // ── currentQty real-held-position fallback (2026-11 audit fix) ─────
   // See CLAUDE.md's "currentQty defaults to 0 on non-position-row ticket
@@ -2280,12 +2293,26 @@
       fundsAccount: _accountFunds ? String(_accountFunds.account || '')     : '',
       kind,
       side: _side,
+      // Why no preview can be shown yet (the bar never leaves the slot blank).
+      blockedReason: _marginBlockedReason,
       // Surfacing _type lets the shell hide chase pills for MARKET
       // and SL-M (operator: "chase needs to be active for limit or
       // stop limit. stop limit market does not need chase").
       orderType: _type,
     };
   });
+  // One plain sentence for "no figure can be computed yet", or ''.
+  const _marginBlockedReason = $derived.by(() => {
+    if (_isDemo) return 'Sign in to see margin';
+    if (draftMode || _mode === 'draft') return 'Draft: no margin check';
+    if (!_side) return 'Pick BUY or SELL';
+    if (!(_resolvedSymbol || symbol)) return 'Pick a symbol';
+    if (!_account) return 'Pick an account for margin';
+    if (!_effExchange) return 'Exchange not resolved yet';
+    if (!(Number(_qty) > 0)) return 'Enter quantity for margin';
+    return '';
+  });
+
   // Re-emit chip meta on every state change so the host chip
   // re-renders even when the margin preview itself hasn't changed
   // (e.g. operator flips BUY→SELL on an option without retyping qty).
@@ -2313,6 +2340,8 @@
       _price, _trigger, symbol, exchange, _resolvedSymbol,
       _exchange, _resolvedExchange,
       refreshKey, _internalRefreshKey,
+      // After an own submit, a fill or a book change the figure is re-checked.
+      _effCurrentQty, _rowLotSize, _submitSeq, $bookChanged,
     ];
     void _watchers;
 
@@ -2341,10 +2370,13 @@
       _marginPreview = null; _marginLoading = false; _marginKey = '';
       return;
     }
-    // A different contract/exchange/account must never keep showing the
-    // previous one's margin figures while the new preview is in flight.
+    // Any change of an order input drops the old figure at once ("computing"),
+    // so it is never shown as current. Only the price the ticket fills by itself
+    // from the moving quote refreshes quietly (typed prices are inputs).
     {
-      const k = `${_account}|${_resolvedSymbol || symbol}|${_effExchange}`;
+      const k = [_account, _resolvedSymbol || symbol, _effExchange, _side, _qty, _product, _type,
+        _variety, _trigger, _priceTouched ? _price : Number(_price) > 0, _effCurrentQty, _rowLotSize,
+        _submitSeq, $bookChanged].join('|');
       if (k !== _marginKey) { _marginKey = k; _marginPreview = null; }
     }
     // Operator: "user needs to choose [a side]. because of that margin
@@ -2362,9 +2394,9 @@
       onMarginUpdate?.(null, false, untrack(() => _chipMeta));
       return;
     }
-    _marginLoading = true;
+    _marginLoading = untrack(() => _marginPreview) == null;
     const _gen = _marginGuard.begin();
-    onMarginUpdate?.(untrack(() => _marginPreview), true, untrack(() => _chipMeta));
+    onMarginUpdate?.(untrack(() => _marginPreview), untrack(() => _marginLoading), untrack(() => _chipMeta));
     _marginTimer = setTimeout(async () => {
       let _stale = false;
       try {
@@ -2405,7 +2437,8 @@
             ? { expect_lot_size: _rowLotSize } : {}),
         };
         const _res = await previewOrderMargin(payload);
-        if (_marginGuard.isLatest(_gen)) _marginPreview = _res; else _stale = true;
+        // api.js answers null on a timeout: that is "unavailable", never blank.
+        if (_marginGuard.isLatest(_gen)) _marginPreview = _res ?? { error: 'preview timed out' }; else _stale = true;
       } catch (e) {
         if (_marginGuard.isLatest(_gen)) _marginPreview = { error: (e?.message || 'preview failed').slice(0, 60) };
         else _stale = true;
@@ -2574,6 +2607,7 @@
       } catch (e) {
         submitErr = /** @type {any} */ (e)?.message || String(e);
       } finally {
+        _submitSeq++;
         submitting = false;
       }
       return;
@@ -2758,6 +2792,7 @@
         toast.error(`Order failed — ${submitErrFull || submitErr}`.slice(0, 200), { timeoutMs: 5000 });
       }
     } finally {
+      _submitSeq++;
       submitting = false;
     }
   }
@@ -2888,7 +2923,7 @@
   // the avail-margin chip and the modal-wide funds line both reflect
   // the latest balances after a fill/cancel elsewhere.
   $effect(() => {
-    if (refreshKey > 0 || _internalRefreshKey > 0) _refetchFunds();
+    if (refreshKey > 0 || _internalRefreshKey > 0 || _submitSeq > 0 || $bookChanged > 0) _refetchFunds();
   });
 </script>
 
@@ -3233,7 +3268,9 @@
     </div>
     {/if}
 
+    {#if !infoHidden}
     <TicketErrors shownErr={_shownErr} {submitErr} {submitErrFull} draftMissing={_draftMissing} />
+    {/if}
 
     <div class="ot-footer">
       <!-- Buttons FIRST, margin preview BELOW per operator request.

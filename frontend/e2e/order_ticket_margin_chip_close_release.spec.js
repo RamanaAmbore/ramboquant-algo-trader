@@ -284,7 +284,13 @@ test.describe('Margin/cash chip — close-long releases cash, close-short releas
     // The absolute value, not the raw negative, must be shown — rounded
     // by aggFmtMargin (…81 → …46), so match loosely on the magnitude
     // rather than the exact unrounded fraction.
-    expect(text).toMatch(/5,01,04[5-9]|501,04[5-9]|50104[5-9]/);
+    // Phones show the lakh form; the exact figure stays on the pill's tooltip.
+    if ((page.viewportSize()?.width ?? 1366) < 720) {
+      expect(text).toContain('5.01L');
+      expect((await pill.getAttribute('title')) || '').toMatch(/5,01,04[5-9]|501,04[5-9]|50104[5-9]/);
+    } else {
+      expect(text).toMatch(/5,01,04[5-9]|501,04[5-9]|50104[5-9]/);
+    }
   });
 
   test('Bug 3 note renders ONLY when the backend sets close_exemption_note', async ({ page }) => {
