@@ -321,7 +321,7 @@ class TestPreviousCloseWrittenForAllRows:
         ):
             asyncio.run(_override_stale_close_for_holdings(df))
 
-        assert len(captured_sql) == 1
+        # [0] = own-account lookup; the #186 last-session lookup follows.
         sql_lower = captured_sql[0].lower()
         assert "coalesce" not in sql_lower, (
             "SQL must NOT use COALESCE — previous_close is stale BHAV-copy; use daily_book.ltp directly"

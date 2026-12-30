@@ -20,6 +20,9 @@ from backend.api.rbac import cap_guard
 from backend.api.cache import get_or_fetch, invalidate
 from backend.api.helpers.ltp_patch import apply_ltp_patch, positions_policy
 from backend.api.helpers.price_resolver import resolve_current_price
+from backend.api.helpers.settlement_peer import (
+    apply_to_frame, bound_snapshot_rows, use_last_session_price,
+)
 from backend.api.helpers.snapshot_gate import (
     _any_segment_open, closed_hours_or_broker, is_exchange_closed_now,
     latest_snapshot_ltp_map,
@@ -758,7 +761,8 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
                 settle_batch AS (
                     -- prior SESSION's settlement LTP per symbol (Day P&L reference)
                     SELECT DISTINCT ON (db.account, db.symbol)
-                        db.account, db.symbol, db.ltp AS settle_ltp
+                        db.account, db.symbol, db.ltp AS settle_ltp,
+                        db.captured_at AS settle_at
                     FROM daily_book db
                     JOIN latest_batch lb ON db.account = lb.account
                     WHERE db.kind = 'positions' AND db.qty != 0
@@ -773,7 +777,7 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
                        db.captured_at, db.prev_close AS previous_close,
                        pb.prev_ltp, pf.total_pnl AS prev_settlement_pnl, db.prev_close_backup,
                        pf.kind AS prev_settlement_kind, pf.qty AS prev_settlement_qty,
-                       db.lot_size AS row_lot_size, sb.settle_ltp
+                       db.lot_size AS row_lot_size, sb.settle_ltp, sb.settle_at
                 FROM daily_book db
                 JOIN latest_batch lb
                   ON db.account = lb.account AND db.captured_at = lb.max_at
@@ -803,6 +807,8 @@ async def _positions_snapshot() -> Optional[PositionsResponse]:
     raw_rows = await _union_and_filter_expiry_frozen_rows(raw_rows, _now_ist, _frozen_keys)
     if not raw_rows:
         return None
+
+    raw_rows = await bound_snapshot_rows(raw_rows, settle=17, settle_at=18)  # #186
 
     snap_captured_at_dt = max((r[9] for r in raw_rows if r[9] is not None), default=None)  # newest, not [0]
     snap_captured_at: str = snap_captured_at_dt.isoformat() if snap_captured_at_dt else ""
@@ -943,6 +949,7 @@ def _replace_row_price(r, live_ltp: float, exchange_open: bool, snap_ltp: "float
 async def _fetch_ref_close_map(
     closed_pairs: list[tuple[str, str]],
     kind: str,
+    exchange_of: "dict[tuple[str, str], str] | None" = None,
 ) -> dict[tuple[str, str], float]:
     """Query daily_book for the prior-session settlement LTP for the given
     (account, symbol) pairs.  Only called for rows whose exchange is
@@ -975,9 +982,10 @@ async def _fetch_ref_close_map(
         async with async_session() as session:
             result = await session.execute(_sql_text("""
                 SELECT DISTINCT ON (account, symbol)
-                       account, symbol, ltp AS ref_close
+                       account, symbol, ltp AS ref_close, captured_at
                 FROM daily_book
                 WHERE kind = :kind
+                  AND qty <> 0
                   AND ltp IS NOT NULL AND ltp > 0
                   AND captured_at < :cutoff
                   AND (account, symbol) IN (
@@ -985,12 +993,19 @@ async def _fetch_ref_close_map(
                   )
                 ORDER BY account, symbol, captured_at DESC
             """), params)
-            for account, symbol, ref_close in result.all():
+            ref_at: dict = {}
+            for _r in result.all():
+                account, symbol, ref_close = _r[:3]
                 v = float(ref_close) if ref_close is not None else 0.0
                 if v > 0:
                     out[(str(account), str(symbol))] = v
+                    if len(_r) > 3:
+                        ref_at[(str(account), str(symbol))] = _r[3]
     except Exception as exc:
         logger.warning(f"_fetch_ref_close_map({kind}) failed: {exc}")
+        return out
+    if exchange_of:
+        await use_last_session_price(out, ref_at, exchange_of, cutoff)
     return out
 
 
@@ -1102,7 +1117,10 @@ async def _overlay_snapshot_for_closed_exchanges(rows: list, *, kind: str) -> li
     ]
     ref_close_map: dict[tuple[str, str], float] = {}
     if kind == "positions" and closed_pairs:
-        ref_close_map = await _fetch_ref_close_map(closed_pairs, kind)
+        exch = {(str(getattr(r, "account", "")), str(getattr(r, "tradingsymbol", ""))):
+                getattr(r, "exchange", "") for r in rows}
+        ref_close_map = await _fetch_ref_close_map(
+            closed_pairs, kind, {k: exch[k] for k in closed_pairs})
 
     out = []
     for r in rows:
@@ -1530,6 +1548,7 @@ async def _apply_second_pass_fallback(raw: pd.DataFrame, cutoff=None) -> list:
                        captured_at
                 FROM daily_book
                 WHERE kind = 'positions'
+                  AND qty <> 0
                   AND ltp IS NOT NULL AND ltp > 0
                   AND symbol = ANY(:syms)
                   AND captured_at < :cutoff
@@ -1588,6 +1607,11 @@ async def _override_stale_close_from_snapshot(raw: pd.DataFrame) -> None:
      prev_pnl_qty_map) = await _fetch_snapshot_close_map(raw, today_ist_cutoff)
     patched_idx = _patch_close_from_snapshot_map(raw, snapshot_map)
     patched_idx2 = await _apply_second_pass_fallback(raw, today_ist_cutoff)
+    # #186: an own row missing or older than the last session takes the contract's.
+    own = dict(snapshot_map)
+    own.update({(str(raw.at[i, 'account']), str(raw.at[i, 'tradingsymbol'])):
+                float(raw.at[i, 'prev_close']) for i in patched_idx2})
+    peer_idx = await apply_to_frame(raw, own, today_ist_cutoff)
 
     # Backfill prev_settlement_pnl — yesterday's total_pnl for each position
     # that exists in the daily_book snapshot.  Rows opened today have no entry
@@ -1599,7 +1623,7 @@ async def _override_stale_close_from_snapshot(raw: pd.DataFrame) -> None:
     # PLUMBING stays a plain pass-through of the daily_book value).
     raw.attrs["_prev_pnl_kind_map"] = prev_pnl_kind_map
 
-    all_patched = patched_idx + patched_idx2
+    all_patched = list(dict.fromkeys(patched_idx + patched_idx2 + peer_idx))
     if not all_patched:
         return
 

@@ -24,6 +24,7 @@ from backend.api.helpers.snapshot_gate import (
     closed_hours_or_broker, is_exchange_closed_now, latest_snapshot_ltp_map,
 )
 from backend.api.routes.positions_helpers import _is_broker_outage, _resolve_previous_close
+from backend.api.helpers.settlement_peer import bound_snapshot_rows, use_for_frame
 from backend.api.routes.holdings_settlement import _settle_batch_cte, _snapshot_settlement_map
 from backend.api.schemas import HoldingsResponse, HoldingRow, HoldingsSummaryRow
 from backend.brokers import broker_apis
@@ -59,7 +60,7 @@ _HOLDINGS_SNAPSHOT_SQL = f"""
     {_settle_batch_cte()}
     SELECT db.account, db.symbol, db.exchange, db.qty, db.avg_cost,
            db.ltp, db.prev_close, db.day_pnl, db.total_pnl, db.captured_at,
-           pb.prev_ltp, db.prev_close_backup, sb.settle_ltp
+           pb.prev_ltp, db.prev_close_backup, sb.settle_ltp, sb.settle_at
     FROM daily_book db
     JOIN latest_batch lb
       ON db.account = lb.account AND db.captured_at = lb.max_at
@@ -116,7 +117,8 @@ async def _query_holdings_snapshot_rows():
                 _sql_text(_HOLDINGS_SNAPSHOT_SQL),
                 {"snapshot_cutoff": snapshot_cutoff},
             )
-            return result.all()
+            rows = result.all()
+        return await bound_snapshot_rows(rows, settle=12, settle_at=13)  # #186
     except Exception as exc:
         logger.warning(f"holdings snapshot query failed: {exc}")
         return None
@@ -461,12 +463,10 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
     from backend.api.helpers.exchange_clock import settlement_cutoff_for
 
     # Latest entry before today 08:00 IST = prior-session settlement LTP.
-    # No startup snapshot writes on weekends/holidays;
-    # trading-day restart snapshots (00:30–08:00 IST) capture the correct
-    # settlement LTP from the frozen tick buffer — single-query is always correct.
     today_08 = await settlement_cutoff_for("NON-MCX")
 
     snapshot_map: dict[tuple[str, str], float] = {}
+    ref_at_map: dict = {}
     try:
         from backend.api.database import async_session
         async with async_session() as session:
@@ -480,7 +480,6 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
                       AND captured_at < :today_08
                     ORDER BY account, symbol, captured_at DESC
                 """), {"today_08": today_08})
-            ref_at_map: dict = {}
             for _r in result.all():
                 account, symbol, ref_close = _r[:3]
                 v = float(ref_close) if ref_close is not None else 0.0
@@ -492,6 +491,7 @@ async def _override_stale_close_for_holdings(raw: pd.DataFrame) -> None:
         logger.warning(f"holdings daily_book close-override query failed: {e}")
         return
 
+    await use_for_frame(snapshot_map, ref_at_map, raw, today_08)  # #186
     if not snapshot_map:
         return
 

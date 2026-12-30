@@ -14,7 +14,8 @@ def _settle_batch_cte() -> str:
     anchor = session_anchor_sql("lb.max_at")
     return f"""settle_batch AS (
         SELECT DISTINCT ON (db.account, db.symbol)
-               db.account, db.symbol, db.ltp AS settle_ltp
+               db.account, db.symbol, db.ltp AS settle_ltp,
+               db.captured_at AS settle_at
         FROM daily_book db
         JOIN latest_batch lb
           ON db.account = lb.account

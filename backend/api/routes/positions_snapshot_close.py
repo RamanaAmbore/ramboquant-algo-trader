@@ -241,6 +241,7 @@ async def _fetch_snapshot_close_map(
                                captured_at AS ref_at
                         FROM daily_book
                         WHERE kind = 'positions'
+                          AND qty <> 0
                           AND ltp IS NOT NULL AND ltp > 0
                           AND captured_at < :today_08
                         ORDER BY account, symbol, captured_at DESC
