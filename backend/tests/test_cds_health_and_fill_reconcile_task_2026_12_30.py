@@ -5,6 +5,7 @@ from unittest.mock import AsyncMock, patch
 import pytest
 
 from backend.api.algo import market_cycle as mc
+from backend.api.algo import market_cycle_pnl
 from backend.api.algo import snapshot_health as sh
 from backend.api.algo import trade_fill_reconcile as rec
 
@@ -27,6 +28,7 @@ def test_cds_close_check_reads_only_currency_rows_and_alerts():
 
 def test_fill_reconcile_task_declaration():
     t = mc.engine().cycle.tasks["trade_fill_reconcile"]
+    assert t.run is market_cycle_pnl.trade_fill_reconcile
     assert (t.stage, t.days, t.catchup.name, t.after, t.needs, t.prod_only) == (
         "0800-all-open", "every_day", "always", ("pnl_kite",), (), True)
     assert t.catchup.interval_s == 1800 and not hasattr(rec, "_task_trade_fill_reconcile")

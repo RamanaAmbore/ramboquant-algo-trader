@@ -87,3 +87,11 @@ async def test_overlay_without_a_settlement_keeps_the_stored_day_pnl():
     out = await _overlay(_live_row(), {})
     assert out.day_change_val == 500.0 and out.prev_close == 2100.0
 
+
+
+@pytest.mark.asyncio
+async def test_settlement_lookup_failure_leaves_the_stored_value():
+    from backend.api.routes import holdings_settlement
+
+    with patch("backend.api.database.async_session", side_effect=RuntimeError("db down")):
+        assert await holdings_settlement._snapshot_settlement_map() == {}
