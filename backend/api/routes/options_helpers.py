@@ -37,7 +37,6 @@ from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Optional, TYPE_CHECKING
 
 from litestar.exceptions import HTTPException
-
 from backend.api.algo.derivatives import (
     DEFAULT_IV,
     DEFAULT_RISK_FREE,
