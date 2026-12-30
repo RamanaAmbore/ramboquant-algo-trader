@@ -396,6 +396,8 @@ test.describe('full screen with little or no content @desktop-only', () => {
         await pulse(page);
         const card = page.locator(g.card).first();
         await expect(card.locator('.ag-center-cols-container .ag-row').first()).toBeVisible({ timeout: 30_000 });
+        // A row just mounted can still measure 0; the baseline is its laid-out height.
+        await expect.poll(() => rowHeight(card), { message: 'first row laid out' }).toBeGreaterThan(20);
         const base = await rowHeight(card);
         await expandIn(g.card)(page);
         await card.getByRole('button', { name: /symbol filter$/ }).click();
