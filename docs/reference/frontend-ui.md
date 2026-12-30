@@ -540,7 +540,7 @@ One mechanism, in `app.css` next to `.fs-card-on`:
 - `.fs-pass`: every wrapper between the card and a `.fs-fill` element. A missing one silently stops the fill.
 - `.fs-split`: a stack of equal panels sharing the height (simulator and replay charts).
 - The card itself is forced opaque, and a card opened inside a sheet modal fills the sheet.
-- ag-Grid widths: `fitColumnsWhileFullscreen()` (`data/fullscreenFit.js`) lifts `maxWidth`, stretches underfilled columns, and restores on exit (wired in MarketPulse).
+- ag-Grid widths: `fitColumnsWhileFullscreen()` (`data/fullscreenFit.js`) only stretches underfilled columns (never icon columns or ones the user sized) and on exit restores the stored widths, else the defaults (wired in MarketPulse). It never swaps column definitions.
 - Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL.
 - Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812).
 

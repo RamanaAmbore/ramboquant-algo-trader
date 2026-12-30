@@ -92,6 +92,32 @@ export function liftMaxWidth(columnDefs) {
   });
 }
 
+function defaultState(col) {
+  const def = col.getColDef();
+  return { colId: col.getColId(), width: def.width ?? def.initialWidth ?? 200, flex: def.flex ?? null };
+}
+
+function applyStored(api, el, id) {
+  const state = [];
+  for (const [colId, width] of Object.entries(loadWidths(id))) {
+    const col = api.getColumn(colId);
+    if (!col) continue;
+    let max = MAX_COL_W;
+    if (col.getPinned?.()) {
+      const others = api.getColumns().filter((c) => c !== col && c.getPinned() && c.isVisible());
+      max = pinnedMax(el.clientWidth, others.reduce((sum, c) => sum + c.getActualWidth(), 0));
+    }
+    state.push({ colId, width: clampWidth(width, max), flex: null });
+  }
+  if (state.length) api.applyColumnState({ state });
+}
+
+/** Put every column back to the user's stored width, else its default. */
+export function restoreColumnWidths(api, el) {
+  api.applyColumnState({ state: api.getColumns().map(defaultState) });
+  if (el?.dataset?.colw) applyStored(api, el, el.dataset.colw);
+}
+
 /**
  * Persist + restore user column widths for one ag-Grid instance.
  * Data refreshes never touch widths; a columnDefs reset re-applies them.
@@ -103,34 +129,29 @@ export function attachColumnWidths(api, el) {
   const id = el?.dataset?.colw;
   if (!id || !api?.addEventListener) return api;
 
-  const apply = () => {
-    const state = [];
-    for (const [colId, width] of Object.entries(loadWidths(id))) {
-      const col = api.getColumn(colId);
-      if (!col) continue;
-      let max = MAX_COL_W;
-      if (col.getPinned?.()) {
-        const others = api.getColumns().filter((c) => c !== col && c.getPinned() && c.isVisible());
-        max = pinnedMax(el.clientWidth, others.reduce((sum, c) => sum + c.getActualWidth(), 0));
-      }
-      state.push({ colId, width: clampWidth(width, max), flex: null });
-    }
-    if (state.length) api.applyColumnState({ state });
-  };
-  const defaultState = (col) => {
-    const def = col.getColDef();
-    return { colId: col.getColId(), width: def.width ?? def.initialWidth ?? 200, flex: def.flex ?? null };
-  };
+  const apply = () => applyStored(api, el, id);
   const restore = (cols) => {
     if (!cols.length || api.isDestroyed?.()) return;
     api.applyColumnState({ state: cols.map(defaultState) });
   };
+
+  // Width when the handle was pressed: an unchanged width is a click, not a drag.
+  const pressed = new Map();
+  const onPress = (ev) => {
+    const target = /** @type {HTMLElement} */ (ev.target);
+    if (!target.closest?.('.ag-header-cell-resize')) return;
+    const colId = target.closest('.ag-header-cell')?.getAttribute('col-id');
+    const col = colId ? api.getColumn(colId) : null;
+    if (col) pressed.set(colId, col.getActualWidth());
+  };
+  el.addEventListener('pointerdown', onPress, true);
 
   api.addEventListener('columnResized', (e) => {
     if (!e.finished || e.source !== 'uiColumnResized') return;
     for (const col of e.columns ?? (e.column ? [e.column] : [])) {
       // ag-Grid delivers events late: a click on the handle (or the two of a
       // double-click) can arrive after the column is back to its default.
+      if (pressed.get(col.getColId()) === col.getActualWidth()) continue;
       const { width, flex } = defaultState(col);
       if (col.getFlex?.() || (!flex && col.getActualWidth() === width)) removeWidth(id, col.getColId());
       else saveWidth(id, col.getColId(), col.getActualWidth());
@@ -158,6 +179,7 @@ export function attachColumnWidths(api, el) {
   });
   api.addEventListener('gridPreDestroyed', () => {
     el.removeEventListener('dblclick', onDblClick, true);
+    el.removeEventListener('pointerdown', onPress, true);
     unregisterReset(el);
   });
   apply();

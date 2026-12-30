@@ -101,6 +101,15 @@ describe('attachColumnWidths', () => {
     handlers.columnResized({ finished: true, source: 'uiColumnResized', columns: [cols.qty] });
     expect(loadWidths('g')).toEqual({ qty: 130 });
   });
+  it('a click on the handle (width unchanged) stores nothing', () => {
+    const { api, el, handlers, cols } = fakeGrid();
+    const dom = {};
+    el.addEventListener = (n, fn) => { dom[n] = fn; };
+    attachColumnWidths(api, /** @type {any} */ (el));
+    dom.pointerdown({ target: { closest: (s) => (s === '.ag-header-cell' ? { getAttribute: () => 'qty' } : {}) } });
+    handlers.columnResized({ finished: true, source: 'uiColumnResized', columns: [cols.qty] });
+    expect(loadWidths('g')).toEqual({});
+  });
   it('"Default size" restores defaults and forgets the widths', () => {
     saveWidth('g', 'qty', 200);
     const { api, el, applied } = fakeGrid();

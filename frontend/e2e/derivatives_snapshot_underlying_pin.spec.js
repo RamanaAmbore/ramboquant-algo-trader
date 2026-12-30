@@ -160,7 +160,7 @@ test.describe('Derivatives Snapshot grid — Underlying column pinned (shared pr
     const src = readFileSync(PAGE_SOURCE_PATH, 'utf-8');
 
     expect(src, 'header Underlying cell must carry byund-und + both shared pin classes')
-      .toMatch(/<span class="byund-und grid-pin-sticky grid-pin-divider">Underlying<\/span>/);
+      .toMatch(/<span class="byund-und grid-pin-sticky grid-pin-divider" data-col="und">Underlying<\/span>/);
     expect(src, 'leg row Underlying cell must carry byund-und + both shared pin classes')
       .toMatch(/<span class="byund-und grid-pin-sticky grid-pin-divider">\{g\.underlying\}<\/span>/);
     // SUPERSEDED 2026-11-29 (audit finding #8): this used to assert the

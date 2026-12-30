@@ -1,8 +1,8 @@
 // @ts-nocheck - reads the source tree with node APIs
-import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
+import { describe, it, expect, beforeAll, beforeEach, afterAll, vi } from 'vitest';
 import { readFileSync, readdirSync } from 'node:fs';
 import path from 'node:path';
-import { uncapWidths, fitColumnsWhileFullscreen } from '$lib/data/fullscreenFit.js';
+import { fitColumnsWhileFullscreen } from '$lib/data/fullscreenFit.js';
 
 beforeAll(() => {
   vi.stubGlobal('requestAnimationFrame', (fn) => { fn(); return 1; });
@@ -10,65 +10,74 @@ beforeAll(() => {
 });
 afterAll(() => vi.unstubAllGlobals());
 
-const DEFS = [
-  { colId: 'icon', width: 28, maxWidth: 28 },
-  { colId: 'sym', width: 100, maxWidth: 110 },
-  { headerName: 'g', children: [{ colId: 'ltp', width: 70, maxWidth: 96 }] },
-];
+const store = new Map();
+beforeAll(() => vi.stubGlobal('localStorage', {
+  getItem: (k) => store.get(k) ?? null,
+  setItem: (k, v) => store.set(k, String(v)),
+  removeItem: (k) => store.delete(k),
+}));
+beforeEach(() => store.clear());
 
 function fakeApi(room = 800) {
-  let defs = DEFS;
-  let state = [{ colId: 'icon', width: 28 }, { colId: 'sym', width: 100, sort: 'asc' }, { colId: 'ltp', width: 70 }];
+  const defs = { icon: { width: 28 }, sym: { width: 100 }, ltp: { width: 70 } };
+  const state = Object.entries(defs).map(([colId, d]) => ({ colId, width: d.width }));
+  state[1].sort = 'asc';
   const listeners = {};
+  const cols = state.map((st) => ({
+    getColId: () => st.colId,
+    getColDef: () => defs[st.colId],
+    getPinned: () => null,
+    getActualWidth: () => st.width,
+  }));
   const api = {
-    fits: 0,
+    fits: [],
     listeners,
-    getGridOption: () => defs,
-    setGridOption: (_k, v) => { defs = v; },
-    getColumnState: () => state.map((s) => ({ ...s })),
+    state,
+    getColumn: (id) => cols.find((c) => c.getColId() === id) ?? null,
+    getColumns: () => cols,
+    getAllDisplayedColumns: () => cols,
     applyColumnState: ({ state: next }) => {
-      state = state.map((s) => ({ ...s, ...next.find((n) => n.colId === s.colId) }));
+      for (const n of next) Object.assign(state.find((s) => s.colId === n.colId), n);
     },
-    getAllDisplayedColumns: () => state.map((s) => ({ getActualWidth: () => s.width })),
-    sizeColumnsToFit: () => { api.fits += 1; state = state.map((s) => ({ ...s, width: s.width * 3 })); },
+    sizeColumnsToFit: ({ columnLimits }) => {
+      api.fits.push(columnLimits);
+      for (const s of state) s.width = Math.min(s.width * 3, columnLimits.find((l) => l.key === s.colId)?.maxWidth ?? Infinity);
+    },
     addEventListener: (e, f) => { listeners[e] = f; },
     removeEventListener: (e) => { delete listeners[e]; },
     isDestroyed: () => false,
-    defs: () => defs,
   };
-  const el = /** @type {any} */ ({ querySelector: () => ({ clientWidth: room }) });
+  const el = /** @type {any} */ ({ dataset: { colw: 'g' }, clientWidth: room, querySelector: () => ({ clientWidth: room }) });
   return { api, el };
 }
-
-describe('uncapWidths', () => {
-  it('drops maxWidth except on icon columns, including inside groups', () => {
-    const out = uncapWidths(DEFS);
-    expect(out[0].maxWidth).toBe(28);
-    expect(out[1]).not.toHaveProperty('maxWidth');
-    expect(out[2].children[0]).not.toHaveProperty('maxWidth');
-    expect(DEFS[1].maxWidth).toBe(110);
-  });
-});
+const widths = (api) => api.state.map((s) => s.width);
 
 describe('fitColumnsWhileFullscreen', () => {
-  it('stretches underfilled columns and restores definitions, widths and keeps sort', () => {
+  it('stretches underfilled columns, not icon columns, and restores defaults keeping sort', () => {
     const { api, el } = fakeApi(800);
     const restore = fitColumnsWhileFullscreen(api, el);
-    expect(api.fits).toBe(1);
-    expect(api.defs()[1]).not.toHaveProperty('maxWidth');
+    expect(widths(api)).toEqual([28, 300, 210]);
     api.listeners.gridSizeChanged();
-    expect(api.getColumnState()[1].width, 'a resize refits from the saved widths, not cumulatively').toBe(300);
+    expect(widths(api), 'a resize refits from the base widths, not cumulatively').toEqual([28, 300, 210]);
     restore();
-    expect(api.defs()).toBe(DEFS);
-    expect(api.getColumnState().map((s) => s.width)).toEqual([28, 100, 70]);
-    expect(api.getColumnState()[1].sort).toBe('asc');
+    expect(widths(api)).toEqual([28, 100, 70]);
+    expect(api.state[1].sort).toBe('asc');
     expect(api.listeners.gridSizeChanged).toBeUndefined();
+  });
+
+  it('holds a user-sized column and restores it on exit', () => {
+    store.set('rbq.colw.g', '{"sym":150}');
+    const { api, el } = fakeApi(800);
+    const restore = fitColumnsWhileFullscreen(api, el);
+    expect(widths(api)).toEqual([28, 150, 210]);
+    restore();
+    expect(widths(api)).toEqual([28, 150, 70]);
   });
 
   it('leaves columns alone when they already overflow', () => {
     const { api, el } = fakeApi(150);
     fitColumnsWhileFullscreen(api, el)();
-    expect(api.fits).toBe(0);
+    expect(api.fits).toEqual([]);
   });
 
   it('does nothing without a grid', () => {
