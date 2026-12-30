@@ -1,5 +1,5 @@
 """trade_fill_poll: the live writer of `trade_fills` (see algo/trade_fills.py; the Console
-reconcile and the Groww derived path are the other two, both started from here).
+reconcile (a market cycle task) and the Groww derived path are the other two).
 
 Polls each Kite/Dhan account's `broker.trades()` and records every new fill with
 origin attribution. Groww accounts have no trade book: their fills are DERIVED from the
@@ -142,7 +142,5 @@ async def _task_trade_fill_poll() -> None:
 
 def start_tasks(supervised) -> list:
     """Spawn the poll task (retained). `supervised` is background.py's `_supervised`."""
-    from backend.api.algo.trade_fill_reconcile import start_tasks as start_reconcile
     from backend.shared.helpers.tasks import spawn_retained
-    return [spawn_retained(supervised(_task_trade_fill_poll, name="bg-trade-fill-poll"), name="bg-trade-fill-poll"),
-            *start_reconcile(supervised)]
+    return [spawn_retained(supervised(_task_trade_fill_poll, name="bg-trade-fill-poll"), name="bg-trade-fill-poll")]

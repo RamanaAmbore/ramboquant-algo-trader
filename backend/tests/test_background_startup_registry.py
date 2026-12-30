@@ -24,7 +24,6 @@ EXPECTED_REGISTRY = [
     ("bg-market-cycle", "bg-market-cycle", "run_market_cycle"),
     ("bg-settings-reload", "bg-settings-reload", "reload_forever"),
     ("bg-trade-fill-poll", "bg-trade-fill-poll", "_task_trade_fill_poll"),
-    ("bg-trade-fill-reconcile", "bg-trade-fill-reconcile", "_task_trade_fill_reconcile"),
     ("bg-open-order-watchdog", "bg-open-order-watchdog", "_task_open_order_watchdog"),
     ("bg-order-poll", "bg-order-poll", "_task_order_poll"),
     ("bg-agent-close-auto-release", "bg-agent-close-auto-release", "_task_agent_close_auto_release"),

@@ -10,7 +10,8 @@ ALL_DONE = {k: "done" for k in ("calendar_refresh", "content_market", "content_n
                                 "content_outlook", "content_digest",
                                 "market_status_report", "prev_close_marker", "draft_sweep",
                                 "pnl_kite", "entry_baseline", "pnl_dhan", "pnl_dhan_derive",
-                                "tradebook_gap_check", "pnl_sync_done")}
+                                "tradebook_gap_check", "pnl_sync_done",
+                                "trade_fill_reconcile")}
 
 
 async def test_healthy_day_publishes_everything_and_sends_only_the_status_report(tmp_path):

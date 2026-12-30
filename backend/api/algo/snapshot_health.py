@@ -10,6 +10,10 @@ Runs after each `<exch>:close_settled` snapshot. Two checks over the session's
    session's Day P&L would read ~0 (the prev_close pin or the close capture
    went wrong).
 
+The currency (CDS) close has its own check, on its rows only (a missing account
+batch is already the NSE check's finding): prev_close ~ ltp as above, and held
+rows left without a price (the 15:46 write is mid-session for currency).
+
 Findings go through `calendar_alert` (an alert-tagged CRITICAL record); this
 module never routes channels. Pure
 evaluation is separated from the DB read so it is testable without a DB.
@@ -40,6 +44,33 @@ _FLAT_SQL = """
 _PRESENT_SQL = f"SELECT DISTINCT account FROM daily_book WHERE kind IN {_KINDS} AND date = :d"
 _EXPECTED_SQL = (f"SELECT DISTINCT account FROM daily_book WHERE kind IN {_KINDS} "
                  "AND date >= :lo AND date < :d")
+
+
+_CDS_SQL = """
+    SELECT COUNT(*) AS n,
+           SUM(CASE WHEN ltp > 0 AND prev_close > 0
+                     AND ABS(prev_close - ltp) <= ltp * 0.000001 THEN 1 ELSE 0 END) AS flat,
+           SUM(CASE WHEN ltp IS NULL OR ltp <= 0 THEN 1 ELSE 0 END) AS unpriced
+    FROM daily_book
+    WHERE kind = 'positions' AND date = :d AND qty <> 0 AND exchange IN ('CDS', 'BCD')
+"""
+
+
+def evaluate_currency(n: int, flat: int, unpriced: int) -> list[str]:
+    findings: list[str] = []
+    if unpriced:
+        findings.append(f"{unpriced}/{n} CDS position rows have no close price")
+    if n >= FLAT_RATIO_MIN_ROWS and flat / n >= FLAT_RATIO_THRESHOLD:
+        findings.append(f"{flat}/{n} CDS position rows have prev_close == ltp (Day P&L would read ~0)")
+    return findings
+
+
+async def _load_currency(session_date: date) -> tuple[int, int, int]:
+    from sqlalchemy import text
+    from backend.api.database import async_session
+    async with async_session() as s:
+        row = (await s.execute(text(_CDS_SQL), {"d": session_date})).fetchone()
+    return int(row[0] or 0), int(row[1] or 0), int(row[2] or 0)
 
 
 def _gate(exchange) -> str:
@@ -73,16 +104,16 @@ async def _load(session_date: date):
 
 async def check_close_snapshot(exchange: str, event_type: str = "close_settled") -> list[str]:
     """Lifecycle handler. Never raises; returns the findings (empty = healthy)."""
-    if exchange.lower() == "cds":
-        return []
     try:
         from backend.api.algo.expiry_freeze import session_date_of
         from backend.api.algo.snapshot_replay_guard import gate_of_exchange
         from backend.shared.helpers.date_time_utils import timestamp_indian
         sd = session_date_of(timestamp_indian())
-        gate = gate_of_exchange(exchange)
-        flat, present, expected = await _load(sd)
-        findings = evaluate(gate, flat, present, expected)
+        if exchange.lower() == "cds":
+            findings = evaluate_currency(*await _load_currency(sd))
+        else:
+            flat, present, expected = await _load(sd)
+            findings = evaluate(gate_of_exchange(exchange), flat, present, expected)
         if findings:
             from backend.api.helpers.calendar_alert import emit_calendar_alert
             emit_calendar_alert("close_snapshot_health", "Close snapshot health",

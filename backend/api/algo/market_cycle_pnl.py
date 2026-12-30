@@ -3,7 +3,7 @@ prod only):
 
     prev_close_marker -> pnl_kite
                       -> pnl_dhan -> pnl_dhan_derive
-    entry_baseline and tradebook_gap_check after pnl_kite;
+    entry_baseline, tradebook_gap_check and trade_fill_reconcile after pnl_kite;
     pnl_sync_done after pnl_kite and pnl_dhan
 
 Bodies are the existing functions of `background_tasks.pnl_sync` (one subprocess per
@@ -18,7 +18,7 @@ The source tasks are not started after `PNL_SYNC_RESUME_DEADLINE`."""
 from __future__ import annotations
 
 from backend.api.algo.market_cycle_stages import CYCLE, NSE_OPEN, all_open
-from backend.api.algo.market_cycle_types import FIVE_TRIES, ONCE, Ctx
+from backend.api.algo.market_cycle_types import ALWAYS, EVERY_DAY, FIVE_TRIES, ONCE, Ctx
 from backend.api.background_tasks.pnl_sync_guard import PNL_SYNC_RESUME_DEADLINE
 
 # over each step's own subprocess timeout (2700 s Kite, 900 s Dhan), which kills and logs first
@@ -95,3 +95,24 @@ async def tradebook_gap_check(ctx: Ctx) -> None:
 @_task("pnl_sync_done", ONCE, CHECK_LIMIT_S, after=("pnl_kite", "pnl_dhan"))
 async def pnl_sync_done(ctx: Ctx) -> None:
     await _ps()._check_pnl_sync_staleness()
+
+
+async def _engine_on(ctx: Ctx) -> bool:
+    from backend.shared.helpers.utils import is_engine_idle
+    return not is_engine_idle()
+
+
+async def _quiet(row, rows, now) -> bool:
+    return True      # the reconcile logs its own failures; it never raised an alert
+
+
+# every day (a manual Console sync on a closed day is picked up the next morning);
+# `after`: a failed Kite run can still have advanced the tradebook marker
+@all_open.task("trade_fill_reconcile", days=EVERY_DAY, catchup=ALWAYS, uses=(),
+               after=("pnl_kite",), gate=_engine_on, covered=_quiet,
+               limit_s=CHECK_LIMIT_S, prod_only=True)
+async def trade_fill_reconcile(ctx: Ctx) -> None:
+    from backend.api.algo import trade_fill_reconcile as rec
+    await rec.reconcile_if_due()
+    if await rec.reconcile_pending():     # failed, or an account could not be read
+        raise RuntimeError("trade_fills reconcile still due (see [TRADE-FILLS-RECONCILE])")

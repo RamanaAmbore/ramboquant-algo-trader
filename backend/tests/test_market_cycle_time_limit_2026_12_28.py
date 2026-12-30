@@ -78,7 +78,7 @@ def test_the_content_maintenance_and_reset_stage_tasks_declare_a_limit():
     capture = {k for k in tasks if k.startswith("price_")} | {"calendar_refresh"}   # #160
     close = {"nonmcx_unsub", "mcx_ticker_stop", "broker_daily", "visitor_log"}         # #139
     close |= {"nonmcx_snapshot", "mcx_snapshot", "nav_interim", "movers_snapshot",   # #135
-              "snapshot_health_nse", "snapshot_health_mcx", "strategy_snapshot", "nav_final",
+              "snapshot_health_nse", "snapshot_health_mcx", "snapshot_health_cds", "strategy_snapshot", "nav_final",
               "close_summary", "devolve_backfill"}
     assert {k for k, t in tasks.items() if t.limit_s} == set(CONTENT) | maint | reset | session | capture | close
     assert {tasks[k].limit_s for k in CONTENT} == {900}
