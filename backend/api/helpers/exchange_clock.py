@@ -103,8 +103,7 @@ def _row_matches_date(row: "ExchangeSchedule", for_date: date) -> bool:
     """Return True if *row* is in effect on *for_date* (date override or
     default, weekday-filtered against *for_date* itself).
 
-    This is the date-parameterised core `_row_matches_now()` delegates
-    to. Resolving a trading SESSION's own weekday must always use the
+    Resolving a trading SESSION's own weekday must always use the
     session's own calendar date — never "now's" real-clock date, which
     can differ from the session's date once a derived post-close
     trigger (see `_anchor_snapshot_datetime`) crosses midnight. See
@@ -120,11 +119,6 @@ def _row_matches_date(row: "ExchangeSchedule", for_date: date) -> bool:
         return for_date.weekday() in row.weekdays
     # No weekday filter → applies every day.
     return True
-
-
-def _row_matches_now(row: "ExchangeSchedule") -> bool:
-    """Return True if the row is in effect right now (date override or default)."""
-    return _row_matches_date(row, _now_ist().date())
 
 
 def _is_within_session(row: "ExchangeSchedule") -> bool:

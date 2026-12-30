@@ -53,31 +53,6 @@ class ReplayStartRequest(msgspec.Struct):
     force: bool = False
 
 
-class ReplayStatusResponse(msgspec.Struct):
-    active: bool
-    started_at: Optional[str]
-    tick_index: int
-    total_ticks: int
-    rate_ms: int
-    date_from: Optional[str]
-    date_to: Optional[str]
-    interval: str
-    agent_ids: Optional[list[int]]
-    symbols: list[str]
-    results_count: int
-    enabled: bool
-    branch: str
-
-
-class ReplayResultRow(msgspec.Struct):
-    tick_index: int
-    timestamp: Optional[str]
-    agent_slug: str
-    agent_name: str
-    event_type: str
-    detail: Optional[str]
-
-
 # ---------------------------------------------------------------------------
 # Controller
 # ---------------------------------------------------------------------------

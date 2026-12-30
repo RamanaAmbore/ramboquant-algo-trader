@@ -28,11 +28,6 @@ def timestamp_indian():
     return datetime.now(tz=INDIAN_TIMEZONE)
 
 
-def today_local():
-    """Returns today's date in the local timezone."""
-    return datetime.now().date()  # Uses system's local timezone
-
-
 def today_est():
     return datetime.now(tz=EST_ZONE).date()
 

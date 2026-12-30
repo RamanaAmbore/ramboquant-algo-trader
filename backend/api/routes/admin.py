@@ -24,7 +24,6 @@ from typing import Any, Optional
 
 import msgspec
 from litestar import Controller, Request, delete, get, patch, post, put
-from litestar.datastructures import UploadFile
 from litestar.enums import RequestEncodingType
 from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error

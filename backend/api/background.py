@@ -45,7 +45,6 @@ import pandas as pd
 from backend.api.database import async_session
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today, sessions_with_snapshot_time_now
-from backend.api.algo.daily_snapshot import fix_daily_book_prev_close
 from backend.brokers.client import is_cutover_on
 from backend.shared.helpers.date_time_utils import (
     timestamp_indian, is_market_open, timestamp_display, is_trading_day,
