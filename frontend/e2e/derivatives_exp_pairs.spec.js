@@ -131,6 +131,76 @@ for (const [name, pattern, hasAnchor] of /** @type {const} */ ([
   });
 }
 
+// #175 / #178: the pair columns resize and fill full screen like every other column.
+for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Exp Close', /^Exp Close/]])) {
+  test.describe(`${name} view columns`, () => {
+    const left = (loc) => loc.evaluate((el) => el.getBoundingClientRect().x + el.closest('.cand-grid').parentElement.scrollLeft);
+    const width = async (loc) => Math.round((await loc.boundingBox()).width);
+    const hdr = (page, key) => page.locator(`.cand-headrow [data-col="${key}"]`);
+
+    /** Header, a body row and TOTAL share the column's left edge and width. */
+    async function aligned(page, key, cls) {
+      // TOTAL sums To close only; its Covered track is the cell just before it.
+      const total = key === 'toClose' ? page.locator(`.cand-row-total ${cls}`)
+        : page.locator('.cand-row-total .cand-to-close').locator('xpath=preceding-sibling::*[1]');
+      for (const cell of [row(page, DEEP_PUT).locator(cls), total]) {
+        await expect.poll(async () => Math.abs((await width(cell)) - (await width(hdr(page, key))))).toBeLessThanOrEqual(1);
+        await expect.poll(async () => Math.abs((await left(cell)) - (await left(hdr(page, key))))).toBeLessThanOrEqual(1);
+      }
+    }
+
+    // Mouse drag; touch resize is covered by column_resize.spec.js.
+    test('Covered and To close drag to a new width that survives a reload @desktop-only', async ({ page }) => {
+      await open(page);
+      await view(page, pattern);
+      await expect(legRows(page)).toHaveCount(4, { timeout: 15_000 });
+      const saved = {};
+      for (const [key, cls] of [['covered', '.cand-covered'], ['toClose', '.cand-to-close']]) {
+        const handle = hdr(page, key).locator('.colw-handle');
+        await handle.evaluate((el) => el.scrollIntoView({ block: 'center', inline: 'end' }));
+        const before = await width(hdr(page, key));
+        const b = await handle.boundingBox();
+        await page.mouse.move(b.x + b.width / 2, b.y + b.height / 2);
+        await page.mouse.down();
+        await page.mouse.move(b.x + b.width / 2 + 60, b.y + b.height / 2, { steps: 6 });
+        await page.mouse.up();
+        await expect.poll(() => width(hdr(page, key))).toBeGreaterThanOrEqual(before + 55);
+        saved[key] = await width(hdr(page, key));
+        await aligned(page, key, cls);
+      }
+      await page.reload({ waitUntil: 'domcontentloaded' });
+      await expect(page.locator('.cand-grid')).toBeVisible({ timeout: 20_000 });
+      await view(page, pattern);
+      await expect(legRows(page)).toHaveCount(4, { timeout: 15_000 });
+      for (const [key, cls] of [['covered', '.cand-covered'], ['toClose', '.cand-to-close']]) {
+        await expect.poll(async () => Math.abs((await width(hdr(page, key))) - saved[key])).toBeLessThanOrEqual(1);
+        await aligned(page, key, cls);
+      }
+    });
+
+    test('full screen fills with the pair columns aligned', async ({ page, isMobile }) => {
+      await open(page);
+      await view(page, pattern);
+      await expect(legRows(page)).toHaveCount(4, { timeout: 15_000 });
+      const rowH = async () => Math.round((await row(page, DEEP_PUT).boundingBox()).height);
+      const before = await rowH();
+      const card = page.locator('.opt-legs-card').first();
+      await card.locator('[aria-label*="fullscreen" i]').first().click();
+      await expect(page.locator('.opt-legs-card.fs-card-on')).toBeVisible();
+      const gap = () => page.evaluate(() => {
+        const c = document.querySelector('.opt-legs-card.fs-card-on');
+        return c.getBoundingClientRect().bottom - c.querySelector('.cand-row-total').getBoundingClientRect().bottom;
+      });
+      if (!isMobile) {
+        await expect.poll(rowH).toBeGreaterThan(before);
+        await expect.poll(gap).toBeLessThanOrEqual(24);
+      }
+      await aligned(page, 'covered', '.cand-covered');
+      await aligned(page, 'toClose', '.cand-to-close');
+    });
+  });
+}
+
 test('Legs view has no Covered / To close columns', async ({ page }) => {
   await open(page);
   await expect(legRows(page).first()).toBeVisible({ timeout: 15_000 });
