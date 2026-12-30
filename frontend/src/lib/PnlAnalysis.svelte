@@ -1,5 +1,6 @@
 <script>
   import { onMount } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { closeSnapshotLabel } from '$lib/marketHours';
   import { todayIST, shiftYmd } from '$lib/dateFormat.js';
   import { aggCompact, fmtPctScaled } from '$lib/format.js';
@@ -569,9 +570,7 @@
         <span class="kv-val muted">—</span>
       {/if}
     </div>
-    <div class="summary-meta">
-      {data.summary?.n_dates ?? '—'}d · {data.summary?.n_accounts ?? '—'}a · {data.from_date ?? '—'} → {data.to_date ?? '—'}
-    </div>
+    <InfoHint popup text={`${data.summary?.n_dates ?? '—'} days · ${data.summary?.n_accounts ?? '—'} accounts · ${data.from_date ?? '—'} → ${data.to_date ?? '—'}`} />
   </div>
 
   <!-- Performance chart -->
@@ -709,7 +708,7 @@
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.segment" class="pnl-tbl">
             <thead>
               <tr><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
@@ -733,7 +732,7 @@
         <p class="empty-hint">No data in range.</p>
       {:else}
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.account" class="pnl-tbl">
             <thead>
               <tr><th>Account</th><th>Segment</th><th>Kind</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
@@ -756,11 +755,10 @@
       {#if visibleSymbols.length === 0}
         <p class="empty-hint">No data in range.</p>
       {:else}
-        <p class="tab-hint">Top by |total P&L|, max 50.</p>
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.symbol" class="pnl-tbl">
             <thead>
-              <tr><th>Symbol</th><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
+              <tr><th>Symbol <InfoHint popup text="Top by |total P&amp;L|, max 50." /></th><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
             <tbody>
               {#each visibleSymbols as row}
@@ -781,7 +779,7 @@
         <p class="empty-hint">No daily data in range.</p>
       {:else}
         <div class="tbl-wrap">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.date" class="pnl-tbl">
             <thead>
               <tr><th>Date</th><th class="num">Total P&L</th><th class="num">Day P&L</th></tr>
             </thead>
@@ -821,12 +819,9 @@
             ariaLabel="Backfill Kite P&L CSV" zIndex="var(--z-modal)">
   <div class="modal">
     <div class="modal-head">
-      <h2 class="modal-title">Backfill Kite P&L CSV</h2>
+      <h2 class="modal-title">Backfill Kite P&L CSV <InfoHint popup text="Export from Kite Console → Reports → P&amp;L Statement → CSV, then upload here." /></h2>
       <button class="modal-x" aria-label="Close" onclick={() => csvOpen = false}>×</button>
     </div>
-    <p class="upload-hint">
-      Export from Kite Console → Reports → P&amp;L Statement → CSV, then upload here.
-    </p>
     <div class="upload-row">
       <label class="fb-label">
         Account
@@ -875,7 +870,7 @@
       </div>
       {#if csvResult.sample?.length}
         <div class="tbl-wrap" style="margin-top:0.5rem">
-          <table class="pnl-tbl">
+          <table data-colw="analysis.detail" class="pnl-tbl">
             <thead>
               <tr><th>Symbol</th><th>Segment</th><th class="num">Qty</th><th class="num">Total P&L</th></tr>
             </thead>
@@ -1039,11 +1034,8 @@
     border-right: 1px solid var(--white-08);
     cursor: help;
   }
-  /* The 7th .kv sits before .summary-meta — drop its right border so
-     it doesn't paint a stray separator next to the meta tail.
-     :last-of-type would target .summary-meta (last <div> of any type)
-     instead of the last .kv element, hence :has(+ .summary-meta). */
-  .kv:has(+ .summary-meta) { border-right: none; }
+  /* No stray separator between the last .kv and the trailing hint. */
+  .kv:has(+ :global(.info-wrap)) { border-right: none; }
   .kv-lbl {
     font-size: var(--fs-xs);
     color: var(--algo-muted);
@@ -1061,21 +1053,12 @@
   }
   .kv-val.pos { color: var(--c-long); }
   .kv-val.neg { color: var(--c-short); }
-  .summary-meta {
-    margin-left: auto;
-    font-size: var(--fs-xs);
-    font-family: var(--font-numeric);
-    color: var(--algo-muted);
-    padding-left: 0.5rem;
-    white-space: nowrap;
-  }
   /* Mobile: drop padding, allow wrap of the meta line only. KVs stay
      on one row down to ~340px viewport. */
   @media (max-width: 640px) {
     .summary-row { padding: 0.35rem 0.4rem; }
     .kv { padding: 0 0.32rem; }
     .kv-val { font-size: var(--fs-lg); }
-    .summary-meta { width: 100%; margin-left: 0; padding-left: 0; padding-top: 0.2rem; }
   }
 
   .chart-card { padding: 0.5rem 0.75rem 0.55rem; }
@@ -1176,12 +1159,6 @@
      decoration now matches every other tab strip in the workspace
      (LogPanel, SymbolPanel, Dashboard, Derivatives, History,
      Execution, Research, MarketPulse). */
-  .tab-hint {
-    font-size: var(--fs-sm);
-    color: var(--algo-muted);
-    font-family: var(--font-numeric);
-    margin: 0 0 0.35rem;
-  }
 
   .tbl-wrap { overflow-x: auto; }
   .pnl-tbl {
@@ -1332,12 +1309,6 @@
   }
   .modal-x:hover { color: var(--c-action); background: var(--close-btn-neutral-bg-hover); }
 
-  .upload-hint {
-    font-size: var(--fs-sm);
-    color: var(--algo-muted);
-    margin: 0.3rem 0 0.5rem;
-    font-family: var(--font-numeric);
-  }
   .upload-row {
     display: flex;
     flex-wrap: wrap;

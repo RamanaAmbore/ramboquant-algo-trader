@@ -767,25 +767,36 @@ test.describe('PerformancePage — Historical Performance container', () => {
     const hitsWhileSignedIn = pnlHits;
     expect(hitsWhileSignedIn).toBeGreaterThan(0);
 
-    // Must be a real in-app <a> click (SvelteKit client-side nav), not
-    // page.goto() — a goto() is a hard reload that would start
-    // userCaps/userRole fresh regardless of whether logout() clears
-    // them, masking the exact bug this test exists to catch. The
-    // public nav renders TWO "Sign Out" controls with identical text —
+    // Sign-out is a full page load by design (#187: no book rows stay in
+    // memory). The auth fixture re-seeds the token on every load, so drop it
+    // again from here on or the reload would sign back in.
+    await page.addInitScript(() => {
+      if (sessionStorage.getItem('e2e.signedOut')) sessionStorage.removeItem('ramboq_token');
+    });
+    await page.evaluate(() => sessionStorage.setItem('e2e.signedOut', '1'));
+
+    // The public nav renders TWO "Sign Out" controls with identical text —
     // a desktop .pub-nav-btn and a hamburger-gated .pub-mobile-item —
     // only one of which is actually interactable at the current
     // viewport, so pick by visibility rather than role+name alone.
     const hamburger = page.locator('.pub-hamburger');
+    // Retried: a click before hydration is lost. Never clicks an open menu shut.
+    const openMenu = (/** @type {string} */ label) => expect(async () => {
+      const item = page.locator('.pub-mobile-item', { hasText: label });
+      if (!(await item.isVisible())) await hamburger.click();
+      await expect(item).toBeVisible({ timeout: 1000 });
+    }).toPass({ timeout: 10_000 });
     if (await hamburger.isVisible()) {
-      await hamburger.click();
+      await openMenu('Sign Out');
       await page.locator('.pub-mobile-item', { hasText: 'Sign Out' }).click();
     } else {
       await page.locator('.pub-nav-btn', { hasText: 'Sign Out' }).click();
     }
     await page.waitForURL('**/about', { timeout: 10_000 });
+    await expect(page.locator('.pub-nav-btn, .pub-mobile-item').filter({ hasText: 'Sign Out' })).toHaveCount(0);
 
     if (await hamburger.isVisible()) {
-      await hamburger.click();
+      await openMenu('Performance');
       await page.locator('.pub-mobile-item', { hasText: 'Performance' }).click();
     } else {
       await page.locator('a.pub-nav-btn', { hasText: 'Performance' }).click();

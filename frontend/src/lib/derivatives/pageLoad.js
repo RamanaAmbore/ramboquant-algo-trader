@@ -11,6 +11,7 @@
  *   loadPositions (cc=76), loadStrategy (cc=50), candidatePositions (cc=43).
  */
 
+import { isOpenedToday } from '$lib/data/nav.js';
 import { tradingSessionDateIST, isPastExpiryFreezeWindow } from '$lib/dateFormat.js';
 import { buildAcctMatcher, isFOSymbol } from '$lib/data/derivativesMath.js';
 import { decomposeSymbol, isFutureSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
@@ -110,13 +111,17 @@ export function buildPageHoldingRows(storeRows) {
     // F&O-shaped rows are picked up by positions, not here — same
     // exclusion the page's own pre-Commit-6 holdings loop applied
     // (portfolioStore.holdings.rows itself is not F&O-filtered: it's a
-    // raw reflection of pulseHoldingsStore.value).
+    // raw reflection of holdingsStore.value).
     if (sym && isFOSymbol(sym)) continue;
     const row = buildHoldingRowFromBroker(h);
     if (!row) continue;
     if (h?._day_pnl != null && isFinite(Number(h._day_pnl))) {
       row._storeDayPnl = Number(h._day_pnl);
     }
+    // Selector lifetime P&L and LTP (bookRows.js), so the equity leg agrees
+    // with Pulse / Performance between polls.
+    if (h?._live_pnl != null) row.pnl = h._live_pnl;
+    if (h?._live_ltp != null) row.ltp = Number(h._live_ltp);
     rows.push(row);
   }
   return rows;
@@ -329,6 +334,7 @@ export function buildPagePositionRows(storeRows, simRows = []) {
       row._storeKey     = key;
       row._pieceIndex   = i;
       row._pieceCount   = pieces.length;
+      row._openedToday  = isOpenedToday(p);
       preLot.push(row);
     });
   }
@@ -1025,7 +1031,7 @@ export function synthCacheKey(underlying, eqs, targetSpot, targetPrevClose) {
  * legs — `proxy_for: 'GOLDM'`). When any passed eq leg is a proxy for
  * `underlying`, the shell MUST price itself in the HEDGED root's own price
  * space (`targetSpot`/`targetPrevClose`, sourced by the caller from
- * `_undLive[underlying]` — the same SSOT the Snapshot grid and payoffSpot
+ * `_undQuotes[underlying]` — the same SSOT the Snapshot grid and payoffSpot
  * use) — NOT the proxy ETF's own `primary.ltp`/`primary.prev_close`, which
  * can differ from the hedged root's spot by three orders of magnitude
  * (e.g. GOLDBEES ₹124.43 vs GOLDM ₹1,50,736). Returns null rather than
@@ -1040,9 +1046,9 @@ export function synthCacheKey(underlying, eqs, targetSpot, targetPrevClose) {
  * @param {any[]} eqs       - equity leg rows (kind='eq')
  * @param {string} underlying - selectedUnderlying value
  * @param {number} [targetSpot]      - target root's own live LTP, required
- *   when any leg proxies `underlying` (from `_undLive[underlying]?.ltp`)
+ *   when any leg proxies `underlying` (from `_undQuotes[underlying]?.ltp`)
  * @param {number} [targetPrevClose] - target root's own live prev-close
- *   (from `_undLive[underlying]?.close`)
+ *   (from `_undQuotes[underlying]?.close`)
  * @returns {object|null}
  */
 export function synthEquityOnlyStrategy(eqs, underlying, targetSpot, targetPrevClose) {
@@ -1108,4 +1114,17 @@ export function synthEquityOnlyStrategy(eqs, underlying, targetSpot, targetPrevC
     },
     aggregate_greeks: { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 },
   };
+}
+
+/**
+ * True when two legs arrays differ at most in an equity leg's price fields.
+ * Holdings are tick-live; equity legs never reach the strategy request, so a
+ * tick must not re-publish `legs`.
+ * @param {any[]} a
+ * @param {any[]} b
+ */
+export function sameLegs(a, b) {
+  const sig = (/** @type {any[]} */ legs) => JSON.stringify(legs.map((l) =>
+    (l.kind === 'eq' ? [l.symbol, l.qty, l.avg_cost, l.source] : l)));
+  return sig(a) === sig(b);
 }

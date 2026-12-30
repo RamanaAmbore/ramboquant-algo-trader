@@ -44,11 +44,12 @@ def test_handler_alerts_with_own_wording_and_never_raises():
         raise RuntimeError("db down")
     with patch.object(sh, "_load", boom):
         assert asyncio.run(sh.check_close_snapshot("nse")) == []
-    assert asyncio.run(sh.check_close_snapshot("cds")) == []
 
 
 def test_runs_after_the_nse_and_mcx_settled_snapshots():
     from backend.api.algo import market_cycle as mc
     tasks = mc.engine().cycle.tasks
-    assert [(tasks[k].stage, tasks[k].days) for k in ("snapshot_health_nse", "snapshot_health_mcx")] == [
-        ("1530-nse-close", "nse_open"), ("2330-mcx-close", "mcx_open")]
+    keys = ("snapshot_health_nse", "snapshot_health_mcx", "snapshot_health_cds")
+    assert [(tasks[k].stage, tasks[k].days) for k in keys] == [
+        ("1530-nse-close", "nse_open"), ("2330-mcx-close", "mcx_open"),
+        ("1700-cds-close", "cds_open")]

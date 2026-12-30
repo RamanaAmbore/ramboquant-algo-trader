@@ -42,6 +42,7 @@ import {
   FO_STOCK_UNDERLYINGS,
 } from '$lib/data/indexConstituents';
 import { mergeSymbolBatch } from './symbolStore.svelte.js';
+import { pickSettlementRows } from './symbolStoreArbitration.js';
 import { fundsTotalOf } from './fundsAggregate.js';
 import { cachedDelete } from './persistentCache.js';
 import { browser } from '$app/environment';
@@ -64,6 +65,8 @@ import { assertSparklineResponse } from './sparklineShape.js';
 // every module init; no-op once the key is gone.
 if (browser) {
   try { cachedDelete('md.watchQuotes'); } catch { /* no-op */ }
+  // #187: the duplicate Pulse book caches have no reader left.
+  try { cachedDelete('md.pulse.positions'); cachedDelete('md.pulse.holdings'); } catch { /* no-op */ }
 }
 
 // ── BH1 dual-write helpers ─────────────────────────────────────────────
@@ -120,11 +123,14 @@ export function shouldPublishPositionsRows(raw) {
 function _publishPositionsRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string, closeRank?: number}}>} */
   const batch = [];
+  // One settlement close per symbol across accounts, never last-row-wins.
+  const settled = pickSettlementRows(rows);
   for (const r of rows) {
     const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
     if (!sym) continue;
+    const best = settled.get(sym);
     batch.push({
       sym,
       fields: {
@@ -133,7 +139,7 @@ function _publishPositionsRows(rows) {
         // carries `close_price`; the frozen prior-session settlement
         // price (daily_book.ltp basis) lives in `prev_close` now. See
         // backend/api/schemas.py:PositionRow.prev_close.
-        close:      r.prev_close,
+        close:      best?.close ?? r.prev_close,
         // BH6 fix: symbolStore.day_change is per-share (matches the
         // semantics of watchQuotes / pulseQuotes / movers which write
         // `q.change` = last_price − close_price). Earlier this wrote
@@ -145,7 +151,7 @@ function _publishPositionsRows(rows) {
         exchange:   r.exchange,
         price_estimated: r.price_estimated === true,
       },
-      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'position' },
+      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'position', closeRank: best?.rank },
     });
   }
   mergeSymbolBatch(batch);
@@ -155,18 +161,21 @@ function _publishPositionsRows(rows) {
 function _publishHoldingsRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string, closeRank?: number}}>} */
   const batch = [];
+  // One settlement close per symbol across accounts, never last-row-wins.
+  const settled = pickSettlementRows(rows);
   for (const r of rows) {
     const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
     if (!sym) continue;
+    const best = settled.get(sym);
     batch.push({
       sym,
       fields: {
         ltp:            r.last_price,
         // `prev_close` rename (commit 933a9a88) — HoldingRow no longer
         // carries `close_price`; see backend/api/schemas.py:HoldingRow.prev_close.
-        close:          r.prev_close,
+        close:          best?.close ?? r.prev_close,
         // BH6: holdings publisher mirrors positions — symbolStore's
         // day_change slot is per-share, not portfolio-total. Holdings
         // backend exposes both: `day_change` (per-share = ltp − close)
@@ -178,7 +187,7 @@ function _publishHoldingsRows(rows) {
         exchange:       r.exchange,
         price_estimated: r.price_estimated === true,
       },
-      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'holding' },
+      ts: { ltp_ts: 0, snapshot_ts: ts, closeSource: 'holding', closeRank: best?.rank },
     });
   }
   mergeSymbolBatch(batch);
@@ -201,7 +210,7 @@ export function publishWatchQuotes(byItemId) {
 function _publishWatchQuotes(byItemId) {
   if (!byItemId || typeof byItemId !== 'object') return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string, closeRank?: number}}>} */
   const batch = [];
   for (const q of Object.values(byItemId)) {
     const sym = String(q?.quote_symbol || q?.tradingsymbol || '').toUpperCase();
@@ -261,7 +270,7 @@ export function publishPulseQuotes(items, opts) {
   if (!Array.isArray(items) || items.length === 0) return;
   const skipClose = opts?.skipCloseSymbols instanceof Set ? opts.skipCloseSymbols : null;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string, closeRank?: number}}>} */
   const batch = [];
   for (const q of items) {
     const sym = String(q?.tradingsymbol || '').toUpperCase();
@@ -298,7 +307,7 @@ export function publishPulseQuotes(items, opts) {
 function _publishMoverRows(rows) {
   if (!Array.isArray(rows) || rows.length === 0) return;
   const ts = Date.now();
-  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string}}>} */
+  /** @type {Array<{sym: string, fields: any, ts: {ltp_ts: number, snapshot_ts: number, closeSource?: string, closeRank?: number}}>} */
   const batch = [];
   for (const r of rows) {
     const sym = String(r?.tradingsymbol || '').toUpperCase();
@@ -342,7 +351,7 @@ export { TTL };
 // `meta` option doc for how this is consumed.
 /** @param {any} r */
 function _bookStaleMeta(r) {
-  return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null, source: r?.source ?? null };
+  return { staleAccounts: r?.stale_accounts ?? [], asOf: r?.as_of ?? null, source: r?.source ?? null, refreshedAt: r?.refreshed_at ?? null };
 }
 
 /**
@@ -382,42 +391,6 @@ export const positionsStore = createDataStore({
   },
 });
 
-
-/**
- * Dedicated positions store for MarketPulse / Pulse page.
- * Isolated from positionsStore so loadPulse's { skipLtp } arg doesn't create
- * a different dedup key in the shared store and race with the cross-page
- * book poller's no-arg load().
- */
-export const pulsePositionsStore = createDataStore({
-  key:     'md.pulse.positions',
-  fetcher: fetchPositions,
-  ttl:     TTL.minute,
-  meta:    _positionsStaleMeta,
-  /** @param {any} r */
-  parse:   (r) => {
-    const rows = r?.rows ?? [];
-    if (shouldPublishPositionsRows(r)) _publishPositionsRows(rows);
-    return rows;
-  },
-});
-
-/**
- * Dedicated holdings store for MarketPulse / Pulse page.
- * Isolated from holdingsStore for the same reason as pulsePositionsStore.
- */
-export const pulseHoldingsStore = createDataStore({
-  key:     'md.pulse.holdings',
-  fetcher: fetchHoldings,
-  ttl:     TTL.minute,
-  meta:    _bookStaleMeta,
-  /** @param {any} r */
-  parse:   (r) => {
-    const rows = r?.rows ?? [];
-    _publishHoldingsRows(rows);
-    return rows;
-  },
-});
 
 // ── Holdings ──────────────────────────────────────────────────────────────
 
@@ -1072,8 +1045,6 @@ async function _loadBookOnce(force = false) {
     await Promise.allSettled([
       positionsStore.load(opts),
       holdingsStore.load(opts),
-      pulsePositionsStore.load(opts),
-      pulseHoldingsStore.load(opts),
       fundsStore.load(opts),
     ]);
     // Signal completion so PositionStrip's flash animation fires at

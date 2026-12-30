@@ -81,7 +81,7 @@ from backend.api.routes.options_quote_helpers import (  # noqa: F401,E402  (no-b
     _best_depth_price,
     _depth_mid,
     _ltp_from_quote,
-    _prev_close_from_quote,
+    _prev_close_from_quote, with_stored_chain, with_stored_spot, seconds_to_reset, with_stored_quotes,
     _leg_expiry_iso,
     _ltp_sim_lookup,
     _ltp_broker_quote,
@@ -161,7 +161,7 @@ def _ohlcv_trace_enabled() -> bool:
 
 _STRATEGY_ANALYTICS_CACHE: "_OrderedDict[str, tuple[float, Any]]" = _OrderedDict()
 _STRATEGY_ANALYTICS_CACHE_LOCK = _threading.Lock()
-_STRATEGY_ANALYTICS_CACHE_TTL   = 5     # seconds — matches frontend poll cadence
+from backend.shared.helpers.cadence import STRATEGY_ANALYTICS_TTL_S as _STRATEGY_ANALYTICS_CACHE_TTL  # noqa: E402
 _STRATEGY_ANALYTICS_CACHE_SIZE  = 64    # LRU cap
 
 
@@ -612,11 +612,11 @@ def _spot_cache_put(underlying: str, px: float, src: str,
     Keyed by (underlying, anchor) so JUN and JUL futures cache
     independently. Indices / stocks pass anchor=None and dedupe to
     a single entry per underlying."""
-    if px <= 0 or src in ("fallback", "cached"):
+    if px <= 0 or src in ("fallback", "cached", "close"):
         return
     with _LAST_KNOWN_SPOT_LOCK:
         _LAST_KNOWN_SPOT[(underlying, anchor)] = (
-            time.monotonic() + _LAST_KNOWN_SPOT_TTL,
+            time.monotonic() + min(_LAST_KNOWN_SPOT_TTL, seconds_to_reset()),
             float(px), src, prev_close, anchor,
         )
 
@@ -648,6 +648,7 @@ async def _close_from_db(underlying: str) -> Optional[float]:
                 _sa_text(
                     "SELECT ltp FROM daily_book "
                     "WHERE kind = 'holdings' AND symbol = :sym AND ltp > 0 "
+                    "AND COALESCE(qty, 0) <> 0 AND COALESCE(payload_json, '') NOT LIKE '%\"ltp_source\": %' "
                     "ORDER BY captured_at DESC LIMIT 1"
                 ),
                 {"sym": underlying},
@@ -729,6 +730,7 @@ async def _subscribe_anchor_nowait(anchor_sym: str, exchange: str) -> None:
         pass  # non-critical — background task covers within 5 min
 
 
+@with_stored_spot
 async def _resolve_spot(underlying: str, override: Optional[float],
                         *, fallback: Optional[float] = None,
                         expiry_hint: Optional[date] = None,
@@ -976,7 +978,8 @@ async def _mcx_batch_quote_futures(
                 f"MCX per-leg futures batch quote failed: {_e}; "
                 "falling back to scale_ratio=1 for all legs"
             )
-    _mcx_populate_from_quote_resp(underlying, month_to_fut_sym, month_to_cached, _fut_quote_resp)
+    _mcx_populate_from_quote_resp(underlying, month_to_fut_sym, month_to_cached, await with_stored_quotes(
+        _fut_quote_resp, [f"MCX:{s}" for s in month_to_fut_sym.values() if s]))
 
 
 def _mcx_populate_from_quote_resp(
@@ -2105,15 +2108,14 @@ class OptionsController(Controller):
                 # Return the cached response with stale=True so the frontend can
                 # show a meaningful indicator (data is from the prior session).
                 import msgspec as _ms
-                return _ms.structs.replace(_cached, stale=True)
+                return await with_stored_chain(_ms.structs.replace(_cached, stale=True))
             # In-process closed-cache miss (fresh restart, or this chain was
             # never polled with prices=True this process) — fall back to the
             # durable daily_book snapshot instead of a blanket empty grid
             # (confirmed live bug: this used to return rows=[] unconditionally
             # here, even when real frozen data existed in the DB).
-            return await _chain_quotes_closed_cache_miss_response(
-                und, exp, all_expiries, sym_by_strike
-            )
+            return await with_stored_chain(await _chain_quotes_closed_cache_miss_response(
+                und, exp, all_expiries, sym_by_strike))
 
         # Build quote keys, fire one broker.quote() call.
         quote_resp, key_meta = await _chain_quotes_batch_quote(sym_by_strike, und, exp)

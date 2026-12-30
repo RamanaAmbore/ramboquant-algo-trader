@@ -119,10 +119,15 @@ test.describe('Chain basket close-product/intent — source-scan', () => {
   });
 
   test('the multi-account margin-preview builder resolves the SAME product (preview matches enforcement)', () => {
-    const idx = panelSrc.indexOf('_basketMarginTimer = setTimeout');
+    // The preview request builder lives in order/orderMargin.js; the panel hands it the submit resolver.
+    expect(panelSrc).toMatch(/fieldsOf:\s*\(leg\) => _resolveLegSubmitFields\(leg\),/);
+    const builder = readFileSync(path.join(path.dirname(SYMBOL_PANEL_PATH), 'order/orderMargin.js'), 'utf8');
+    const idx = builder.indexOf('export function buildBasketRequest');
     expect(idx).toBeGreaterThan(-1);
-    const block = panelSrc.slice(idx, idx + 1600);
-    expect(block).toMatch(/product:\s*_resolveLegSubmitFields\(leg\)\.product,/);
+    const block = builder.slice(idx);
+    expect(block).toMatch(/const f = a\.fieldsOf\(leg\);/);
+    expect(block).toMatch(/product:\s*f\.product,/);
+    expect(block).toMatch(/product:\s*a\.fieldsOf\(leg\)\.product,/);
   });
 
   test('_resolveLegSubmitFields only resolves productAuto-tagged legs — an operator-chosen product is never overridden', () => {

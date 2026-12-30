@@ -45,7 +45,7 @@ test.describe('Static source checks — InfoHint trigger sites use cursor:pointe
     const src = readFile('src/routes/(algo)/admin/derivatives/+page.svelte') + readFile('src/routes/(algo)/admin/derivatives/StrategySummaryCards.svelte');
     // The hand-rolled `.opt-block-h` headers were replaced by CardHeader; the
     // InfoHint triggers are now the per-label `.kv-k-greek` buttons.
-    expect(src).toMatch(/<span class="kv-k kv-k-greek" bind:this=\{_sumHintAnchor\.delta\} role="button"/);
+    expect(src).toMatch(/<span class="kv-k kv-k-greek" bind:this=\{_sumHintAnchor\.delta\} data-col="delta" role="button"/);
     expect(src).toMatch(/<span class="kv-k kv-k-greek" bind:this=\{_sumHintAnchor\.rr\} role="button"/);
     expect(src).toMatch(/\.kv-k\s*\{[^}]*cursor:\s*pointer;/);
     expect(src).not.toMatch(/\.kv-k\s*\{[^}]*cursor:\s*help;/);
@@ -77,16 +77,16 @@ test.describe('Static source checks — InfoHint trigger sites use cursor:pointe
 
   // Sites with NO InfoHint import at all — these only ever had a native
   // `title=` affordance, so `cursor: help` remains correct.
-  test('PnlAnalysis.svelte / LogPanel.svelte .log-pf / brokers .test-result / automation .lifespan-chip keep cursor:help (native title, no InfoHint)', () => {
+  test('PnlAnalysis.svelte / LogPanel.svelte .log-pf / brokers .test-result / automation .lifespan-chip keep cursor:help (native title, no InfoHint on them)', () => {
     const pnl = readFile('src/lib/PnlAnalysis.svelte');
-    expect(pnl).not.toMatch(/InfoHint/);
+    expect(pnl).not.toMatch(/class="kv"[^>]*>\s*<InfoHint/);
     expect(pnl).toMatch(/\.kv\s*\{[^}]*cursor:\s*help;/);
 
     const logPanel = readFile('src/lib/LogPanel.svelte');
     expect(logPanel).toMatch(/:global\(\.log-pf\)\s*\{[^}]*cursor:\s*help;/);
 
     const brokers = readFile('src/routes/(algo)/admin/brokers/+page.svelte');
-    expect(brokers).not.toMatch(/InfoHint/);
+    expect(brokers).not.toMatch(/test-result[^>]*>\s*<InfoHint/);
     expect(brokers).toMatch(/\.test-result\s*\{[^}]*cursor:\s*help;/);
 
     // automation/+page.svelte DOES import InfoHint elsewhere (agent-field

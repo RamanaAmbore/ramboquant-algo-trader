@@ -257,21 +257,14 @@ test.describe('SPEC 2: Off-market underlying quote load (visibleInterval)', () =
   });
 
   test('liveSpot formula depends on underlying quotes (reads from quote store)', async () => {
-    // Source audit: liveSpot is the front-month tier of the spot SSOT. Its first tier is
-    // `_undLive` — the per-root live-tick-or-batchQuote-cache map — and `_undLive` is the
-    // thing that tracks `_quoteGeneration` (the counter loadUnderlyingQuotes bumps).
+    // Source audit: liveSpot is the selected entry of `_undQuotes`, the per-root
+    // `underlyingQuote` map, whose reader of the batch-quote store is reactive.
     const src = fs.readFileSync(SRC, 'utf8');
-    expect(src.includes('const liveSpot = $derived'), 'liveSpot must be a $derived computation').toBe(true);
-
-    const liveSpotStart = src.indexOf('const liveSpot = $derived');
-    const liveSpotBlock = src.slice(liveSpotStart, src.indexOf('\n  });', liveSpotStart) + 6);
-    expect(liveSpotBlock.includes('_undLive[selectedUnderlying]?.ltp'),
-      'liveSpot must derive from the _undLive quote map (updated by loadUnderlyingQuotes)').toBe(true);
-
-    const undStart = src.indexOf('const _undLive = $derived.by(');
+    expect(src, 'liveSpot must derive from the quote map')
+      .toContain('const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);');
+    const undStart = src.indexOf('const _undQuotes = $derived.by(');
     const undBlock = src.slice(undStart, src.indexOf('\n  });', undStart) + 6);
-    expect(undBlock.includes('void _quoteGeneration;'),
-      '_undLive must always track _quoteGeneration so a batchQuote landing re-derives it').toBe(true);
+    expect(undBlock).toContain('underlyingQuote(root,');
   });
 });
 
@@ -763,11 +756,10 @@ test.describe('SPEC 8: Reactive-tracking bug fixes', () => {
       'Gap A: _sel must be captured BEFORE the first untrack() call'
     ).toBe(true);
 
-    // The spot lookup goes through the single-resolver _undLive map keyed by the captured _sel
-    // (replaces the old `_underlyingQuotes[_sel]` batchQuote read — 2026-09 Commit 4).
+    // The spot lookup goes through the quote map keyed by the captured _sel.
     expect(
-      spotBlock.includes('_undLive[_sel]?.ltp'),
-      'Gap A: spot lookup must use _sel (via _undLive), not selectedUnderlying'
+      spotBlock.includes('_undQuotes[_sel]?.ltp'),
+      'Gap A: spot lookup must use _sel (via _undQuotes), not selectedUnderlying'
     ).toBe(true);
   });
 
@@ -794,32 +786,15 @@ test.describe('SPEC 8: Reactive-tracking bug fixes', () => {
     ).toBe(true);
   });
 
-  // ── Bug 3: liveSpot always tracks _quoteGeneration ──────────────────────────────
-  test('Bug 3 — liveSpot tracks _quoteGeneration unconditionally (source audit)', async () => {
+  // ── Bug 3: the spot SSOT re-derives on every batch-quote landing, market open or not ──
+  test('Bug 3 — the spot map re-derives on quote loads with no market-open guard (source audit)', async () => {
     const src = fs.readFileSync(SRC, 'utf8');
-
-    // Find liveSpot derived
-    const liveSpotIdx = src.indexOf('const liveSpot = $derived');
-    expect(liveSpotIdx, 'liveSpot must be a $derived').toBeGreaterThan(0);
-
-    const liveSpotBlock = src.slice(liveSpotIdx, src.indexOf('\n  });', liveSpotIdx) + 6);
-
-    // Bug 3 fix: void _quoteGeneration must NOT be inside if (!isMarketOpen())
-    const hasConditionalVoid = liveSpotBlock.includes('if (!isMarketOpen()) void _quoteGeneration');
-    expect(
-      !hasConditionalVoid,
-      'Bug 3: void _quoteGeneration must NOT be conditional in liveSpot (remove the if(!isMarketOpen()) guard)'
-    ).toBe(true);
-
-    // liveSpot's Tier 1 is _undLive, which carries the unconditional `void _quoteGeneration;`
-    // (the tracking moved there with the single-spot-resolver consolidation, 2026-09 Commit 4).
-    expect(liveSpotBlock.includes('_undLive[selectedUnderlying]?.ltp'), 'liveSpot must read _undLive').toBe(true);
-    const undIdx = src.indexOf('const _undLive = $derived.by(');
+    expect(src).toContain('const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);');
+    const undIdx = src.indexOf('const _undQuotes = $derived.by(');
     const undBlock = src.slice(undIdx, src.indexOf('\n  });', undIdx) + 6);
-    expect(
-      undBlock.includes('void _quoteGeneration;') && !undBlock.includes('if (!isMarketOpen()) void _quoteGeneration'),
-      'Bug 3: the spot SSOT (_undLive) must have unconditional void _quoteGeneration'
-    ).toBe(true);
+    // `underlyingQuote` reads the reactive store directly; nothing may gate it on market hours.
+    expect(undBlock).toContain('underlyingQuote(root,');
+    expect(undBlock).not.toContain('isMarketOpen');
   });
 
   test('Bug 3 — liveSpot comment does not mention "Off-market only" (stale comment audit)', async () => {
@@ -1025,49 +1000,34 @@ test.describe('SPEC 8: Reactive-tracking bug fixes', () => {
   // ── R1: holdings cold-start race (commit d4361c08) ────────────────────────────────
   //
   // loadPositions() reads portfolioStore.holdings.rows synchronously, ONE
-  // TIME, without awaiting pulseHoldingsStore's own fetch (loaded
+  // TIME, without awaiting holdingsStore's own fetch (loaded
   // independently by PositionStrip.svelte's poll cadence). On a cold-start
   // race — this page's onMount → loadPositions() running BEFORE
-  // PositionStrip's own pulseHoldingsStore.load() resolves —
+  // PositionStrip's own holdingsStore.load() resolves —
   // portfolioStore.holdings.rows was still empty at that ONE read, and
   // nothing ever re-derived `holdings` afterward, so it stayed `[]` for the
   // rest of the session (equity/proxy legs silently missing from
   // candidatePositions). Fix: a dedicated $effect mirrors the positions
   // propagation effect, re-deriving `holdings` whenever a late/refreshed
   // holdings fetch lands.
-  test('R1 — holdings propagation effect reads pulseHoldingsStore.value as its trigger and rebuilds from portfolioStore.holdings.rows (source audit)', async () => {
+  test('R1 — holdings propagation effect tracks portfolioStore.holdings.rows and rebuilds from it (source audit)', async () => {
     const src = fs.readFileSync(SRC, 'utf8');
-
-    // The effect must read pulseHoldingsStore.value OUTSIDE untrack — this
-    // is the reactive trigger that re-runs the effect on every poll-cadence
-    // holdings fetch (including a late-arriving one after cold start).
-    const triggerIdx = src.indexOf('const rawHold = pulseHoldingsStore.value;');
-    expect(triggerIdx, 'R1: effect must read pulseHoldingsStore.value as its trigger').toBeGreaterThan(0);
-
-    // untrack() must come AFTER the trigger read, not wrap it — reading
-    // pulseHoldingsStore.value INSIDE untrack would never re-run the effect
-    // when a late holdings fetch lands, reintroducing the exact cold-start
-    // race this fix closes.
+    const triggerIdx = src.indexOf('const holdRows = portfolioStore.holdings.rows;');
+    expect(triggerIdx, 'R1: effect must read portfolioStore.holdings.rows as its trigger').toBeGreaterThan(0);
     const untrackIdx = src.indexOf('untrack(() => {', triggerIdx);
     expect(untrackIdx, 'R1: untrack() must exist after the trigger read').toBeGreaterThan(triggerIdx);
-
-    // Inside that untrack block, `holdings` must be reassigned from
-    // portfolioStore.holdings.rows (the single-holdings-source SSOT, not an
-    // independent fetch this page owns).
     const blockEnd = src.indexOf('});', untrackIdx);
     const effectBlock = src.slice(triggerIdx, blockEnd);
     expect(
-      effectBlock.includes('holdings = simActive ? [] : buildPageHoldingRows(portfolioStore.holdings.rows);'),
-      'R1: the effect must rebuild `holdings` from portfolioStore.holdings.rows via buildPageHoldingRows'
+      effectBlock.includes('holdings = simActive ? [] : buildPageHoldingRows(holdRows);'),
+      'R1: the effect must rebuild `holdings` from the store rows via buildPageHoldingRows'
     ).toBe(true);
-
-    // Guarded on _positionsLoaded (first full load sets the baseline) —
-    // matches the positions propagation effect's own gate.
     expect(
-      effectBlock.includes('if (!rawHold || !_positionsLoaded) return;'),
+      effectBlock.includes('if (!_positionsLoaded) return;'),
       'R1: the effect must skip until _positionsLoaded is true'
     ).toBe(true);
   });
+
 
   // ── Combined: browser smoke ──────────────────────────────────────────────────────
   test('Bug 1+4 — after symbol switch, payoff chart becomes non-blank within 8s (browser smoke)', async ({ page }) => {

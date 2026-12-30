@@ -382,7 +382,7 @@ test('CSS tokens — dark theme on log-panel bg (#152033)', () => {
 // never near-white. effectiveBg() above was made gradient-aware to fix
 // the false positive; this fixture proves it end-to-end against a static
 // reproduction of the real DOM nesting (no backend/auth needed).
-test('computed style — bh-footer-note contrast against its real gradient paint, not the page body', async ({ page }) => {
+test('computed style — bh-footer-stale contrast against its real gradient paint, not the page body', async ({ page }) => {
   const { readFileSync } = await import('fs');
   const appCss = readFileSync(new URL('../src/app.css', import.meta.url).pathname, 'utf8');
   const badgeSrc = readFileSync(
@@ -409,7 +409,7 @@ test('computed style — bh-footer-note contrast against its real gradient paint
     <div class="bh-modal-header canonical-modal-header"><span class="bh-modal-title">Broker Auth Health</span></div>
     <div class="bh-modal-body">grid content</div>
     <div class="bh-modal-footer">
-      <span class="bh-footer-note" id="bh-note">Polls every 30 s · Auth state from broker API calls</span>
+      <span class="bh-footer-stale" id="bh-note">health data stale since 10:00</span>
     </div>
   </div>
 </body></html>`;
@@ -417,7 +417,7 @@ test('computed style — bh-footer-note contrast against its real gradient paint
   await page.setContent(html, { waitUntil: 'load' });
   const r = await domCheck(page, '#bh-note');
 
-  expect(r.ratio, `bh-footer-note ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
+  expect(r.ratio, `bh-footer-stale ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
   // Regression guard — a future change back to a backgroundColor-only walk
   // would resolve `bg` to the near-white body color instead of a gradient
   // stop; fail loudly rather than silently passing on the wrong layer.
@@ -595,12 +595,12 @@ test.describe('contrast — live DOM — desktop', () => {
     if (sharedPage) await sharedPage.context().close().catch(() => {});
   });
 
-  test('dashboard — card heading (.ch-title) and action-events hint are readable', async () => {
+  test('dashboard — card heading (.ch-title) and action-events button are readable', async () => {
     await sharedPage.goto('/dashboard', { waitUntil: 'domcontentloaded' });
     const r = await domCheck(sharedPage, '.ch-title');
     expect(r.ratio, `ch-title ${r.ratio?.toFixed(2)} fg=${r.fg} bg=${r.bg}`).toBeGreaterThanOrEqual(4.5);
-    const hint = await domCheck(sharedPage, '.act-events-hint');
-    expect(hint.ratio, `act-events-hint ${hint.ratio?.toFixed(2)} fg=${hint.fg} bg=${hint.bg}`).toBeGreaterThanOrEqual(4.5);
+    const hint = await domCheck(sharedPage, '.act-events-btn');
+    expect(hint.ratio, `act-events-btn ${hint.ratio?.toFixed(2)} fg=${hint.fg} bg=${hint.bg}`).toBeGreaterThanOrEqual(4.5);
   });
 
   test('activity — LogPanel empty-state row (.log-debug) is readable', async () => {
@@ -634,9 +634,10 @@ test.describe('contrast — live DOM — desktop', () => {
     const ts = await domCheck(sharedPage, '.bh-col-ts');
     expect(ts.ratio, `bh-col-ts ${ts.ratio?.toFixed(2)} fg=${ts.fg} bg=${ts.bg}`).toBeGreaterThanOrEqual(4.5);
 
-    // bh-footer-note
-    const footer = await domCheck(sharedPage, '.bh-footer-note');
-    expect(footer.ratio, `bh-footer-note ${footer.ratio?.toFixed(2)} fg=${footer.fg} bg=${footer.bg}`).toBeGreaterThanOrEqual(4.5);
+    // header InfoHint popout (replaced the .bh-footer-note caption)
+    await sharedPage.locator('.bh-modal .card-header .info-btn').click();
+    const footer = await domCheck(sharedPage, '.info-popout');
+    expect(footer.ratio, `bh info popout ${footer.ratio?.toFixed(2)} fg=${footer.fg} bg=${footer.bg}`).toBeGreaterThanOrEqual(4.5);
 
     // bh-modal-title (amber accent)
     const title = await domCheck(sharedPage, '.bh-modal .ch-title');
@@ -659,10 +660,10 @@ test.describe('contrast — live DOM — mobile', () => {
     if (sharedPage) await sharedPage.context().close().catch(() => {});
   });
 
-  test('dashboard — act-events-hint readable on mobile', async () => {
+  test('dashboard — act-events-btn readable on mobile', async () => {
     await sharedPage.goto('/dashboard', { waitUntil: 'domcontentloaded' });
-    const hint = await domCheck(sharedPage, '.act-events-hint');
-    expect(hint.ratio, `act-events-hint mobile ${hint.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
+    const hint = await domCheck(sharedPage, '.act-events-btn');
+    expect(hint.ratio, `act-events-btn mobile ${hint.ratio?.toFixed(2)}`).toBeGreaterThanOrEqual(4.5);
   });
 
   test('dashboard — card heading (.ch-title) readable on mobile', async () => {

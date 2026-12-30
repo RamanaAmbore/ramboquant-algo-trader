@@ -32,6 +32,7 @@
     listStrikes, findOption,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
+  import { lotSizeFrom } from '$lib/data/lotSize.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { parseChainQuoteRow, resolveChainQuotesPollMs, isChainSpotRefreshResponseCurrent } from '$lib/data/chainQuotes';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -60,6 +61,7 @@
    *   onDraftToggleChange?: (checked: boolean) => void,
    *   chaseAgg?:            'low'|'med'|'high',
    *   onChaseAggChange?:    (v: 'low'|'med'|'high') => void,
+   *   headerSpot?:          number|null,
    *   onExpiryChange?:      (sel: {root: string, expiry: string}) => void,
    * }} */
   let {
@@ -122,6 +124,7 @@
     // browsed (see resolveUnderlying.js's `filterHeldRowsByExpiryIso` and
     // SymbolPanel.svelte's `_chainChip`). Additive and optional — an
     // unbound mount (none exists today) behaves exactly as before.
+    headerSpot = /** @type {number|null} */ (null),
     onExpiryChange = /** @type {((sel: {root: string, expiry: string}) => void)|undefined} */ (undefined),
   } = $props();
 
@@ -465,7 +468,9 @@
       }).catch(() => { if (chainSpotKey !== key) return; chainSpotFetched = null; });
     });
   });
-  const chainSpot = $derived(chainSpotFetched?.spot ?? null);
+  // ATM and ITM shading use the same price as the header chip; the spot fetch
+  // only covers the moment before the chip has one.
+  const chainSpot = $derived(Number(headerSpot) > 0 ? Number(headerSpot) : (chainSpotFetched?.spot ?? null));
   const chainAtmStrike = $derived.by(() => {
     if (chainSpot == null || !chainStrikes.length) return null;
     let best = chainStrikes[0]; let bestDiff = Math.abs(best - chainSpot);
@@ -481,9 +486,14 @@
     chainAtmRowEl = node;
     return { destroy() { if (chainAtmRowEl === node) chainAtmRowEl = null; } };
   };
+  // Centre once per underlying + expiry: the ATM strike follows live ticks and
+  // must not move the +/- buttons under the cursor.
+  let _centredKey = '';
   $effect(() => {
-    void chainAtmRowEl; void chainAtmStrike;
-    if (chainAtmRowEl) {
+    void chainAtmRowEl;
+    const key = `${chainUnderlying}|${chainExpiry}`;
+    if (chainAtmRowEl && key !== _centredKey) {
+      _centredKey = key;
       queueMicrotask(() => {
         const row = chainAtmRowEl; if (!row) return;
         const wrap = row.closest('.chain-grid-wrap');
@@ -834,7 +844,7 @@
     const _cellS = _cell?.sym ? String(_cell.sym) : '';
     const _row = _cellS ? getInstrument(_cellS.toUpperCase()) : null;
     const inst = _cellS
-      ? { ...(_row || {}), s: _cellS, e: _row?.e || _cell.exchange || 'NFO', ls: _row?.ls ?? _cell.ls ?? 1 }
+      ? { ...(_row || {}), s: _cellS, e: _row?.e || _cell.exchange || 'NFO', ls: _row?.ls ?? _cell.ls ?? 0 }
       : findOption(chainUnderlying.toUpperCase(), optType, strike, chainExpiry);
     if (!inst) { basketError = 'Symbol not in instruments cache.'; return; }
     const sideTag = /** @type {'BUY'|'SELL'} */ (side === 'long' ? 'BUY' : 'SELL');
@@ -858,7 +868,7 @@
       key:      `${sideTag}|${_quickKeyOpt(String(inst.s))}|${Date.now()}`,
       side:     sideTag, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  _account,
-      lots: 1, lotSize: Number(inst.ls || 1), product: 'NRML',
+      lots: 1, lotSize: lotSizeFrom(inst), product: 'NRML',
       limit: Number(limit) || 0, chaseAgg: 'low',
       // Last traded price from the chain row - the draft pricer's polled-LTP input.
       ltp: Number(q?.ltp) > 0 ? Number(q.ltp) : null,
@@ -950,7 +960,7 @@
       key:      `${hedgeSide}|${_quickKeyOpt(String(inst.s))}|hedge|${Date.now()}`,
       side:     hedgeSide, sym: String(inst.s), exchange: inst.e || 'NFO',
       account:  parentLeg.account,
-      lots: parentLeg.lots, lotSize: Number(inst.ls || 1), product: parentLeg.product || 'NRML',
+      lots: parentLeg.lots, lotSize: lotSizeFrom(inst), product: parentLeg.product || 'NRML',
       limit: Number(result.price) || 0, chaseAgg: parentLeg.chaseAgg || 'low',
       strike: result.strike, optType,
       quoteArrived: true,
@@ -1090,7 +1100,7 @@
       key:      `${sideTag}|${_quickKeyFut(sym)}|${Date.now()}`,
       side:     sideTag, sym: String(sym), exchange: inst?.e || 'NFO',
       account:  _account,
-      lots: 1, lotSize: Number(lotSize || inst?.ls || 1), product: 'NRML',
+      lots: 1, lotSize: lotSizeFrom(inst, { lot_size: lotSize }), product: 'NRML',
       limit: 0, chaseAgg: 'low',
       // productAuto — see addOptionToBasket's own comment above.
       productAuto: true,
@@ -1670,7 +1680,7 @@
              later collapses. -->
         <div class="oct-empty chain-fetching-overlay">Fetching live prices…</div>
       {/if}
-      <table class="chain-grid">
+      <table data-colw="chain" class="chain-grid">
         <colgroup>
           <col class="chain-col-ce" />
           <col class="chain-col-strike" />
@@ -1678,9 +1688,9 @@
         </colgroup>
         <thead>
           <tr>
-            <th class="chain-th-ce">CE{#if _chainClosed}<span class="chain-th-closed" data-testid="chain-closed-label"> · last LTP</span>{/if}</th>
-            <th class="chain-th-strike">Strike</th>
-            <th class="chain-th-pe">PE{#if _chainClosed}<span class="chain-th-closed"> · last LTP</span>{/if}</th>
+            <th class="chain-th-ce" data-col="ce">CE{#if _chainClosed}<span class="chain-th-closed" data-testid="chain-closed-label"> · last LTP</span>{/if}</th>
+            <th class="chain-th-strike" data-col="strike">Strike</th>
+            <th class="chain-th-pe" data-col="pe">PE{#if _chainClosed}<span class="chain-th-closed"> · last LTP</span>{/if}</th>
           </tr>
         </thead>
         <tbody>

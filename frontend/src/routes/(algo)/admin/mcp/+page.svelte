@@ -633,13 +633,6 @@
   </div>
 {:else if activeTab === 'drafts'}
   <div class="lab-drafts">
-    <p class="lab-drafts-hint">
-      Draft agents promoted from a research thread via the
-      <code>save_agent_draft</code> MCP tool. Every draft ships
-      <b>status=inactive</b> + <b>trade_mode=paper</b> — operator's
-      next step is "Run in Simulator" on /automation. Activating a draft
-      graduates it out of this list.
-    </p>
     {#if drafts.length === 0}
       <EmptyState
         title="No draft agents yet"
@@ -648,11 +641,11 @@
         action={{ label: 'Pick a thread →', onClick: () => { activeTab = 'research'; } }}
       />
     {:else}
-      <table class="algo-table drafts-table">
+      <table data-colw="mcp.drafts" class="algo-table drafts-table">
         <thead>
           <tr>
             <th>Source</th>
-            <th>Agent</th>
+            <th>Agent <InfoHint popup>Draft agents promoted from a research thread via the <code>save_agent_draft</code> MCP tool. Every draft ships <b>status=inactive</b> + <b>trade_mode=paper</b> — operator's next step is "Run in Simulator" on /automation. Activating a draft graduates it out of this list.</InfoHint></th>
             <th>Scope</th>
             <th>Schedule</th>
             <th>Cooldown</th>
@@ -701,13 +694,13 @@
       </div>
     {/if}
     <header class="audit-head">
-      <p class="audit-hint">
+      <div class="audit-filters">
+        <InfoHint popup>
         Forensic trail of every MCP-initiated mutation. Token material is
         never persisted — args show what the LLM asked to do, not what
         authorised it. Use this to confirm post-hoc that every LLM
         action was either consciously authorised or correctly denied.
-      </p>
-      <div class="audit-filters">
+        </InfoHint>
         <label>
           <span>Since</span>
           <Select bind:value={auditFilterSince} options={AUDIT_SINCE_OPTIONS} ariaLabel="Audit time window" />
@@ -730,7 +723,7 @@
         icon="inbox"
       />
     {:else}
-      <table class="algo-table research-table">
+      <table data-colw="mcp.research" class="algo-table research-table">
         <thead>
           <tr>
             <th>When</th>
@@ -767,8 +760,8 @@
        file, deploys, or calls the Wave-2 registration endpoint. -->
   <div class="lab-author">
     <article class="lab-card author-boundary-card">
-      <h2>Author a new DSL token (draft only)</h2>
-      <p>
+      <h2>Author a new DSL token (draft only)
+        <InfoHint popup>
         Describe the token you want — a metric, scope, operator, channel,
         action, format, or template — in plain English. Claude drafts a
         candidate resolver + test, shown below as <b>read-only text</b>.
@@ -778,8 +771,7 @@
         <code>/impl</code>→<code>/ddev</code>→<code>/dprod</code> pipeline,
         and only after that deploy does the existing
         <code>POST /api/admin/grammar/tokens</code> + reload step make
-        it live.
-      </p>
+        it live.</InfoHint></h2>
       <textarea class="lab-chat-input author-prompt-input"
                 bind:value={authorPrompt}
                 maxlength="2000"
@@ -836,12 +828,12 @@
           <div class="thr-section-label">TEST_SOURCE</div>
           <pre class="code-block author-src" data-testid="author-test-source">{authorResult.draft.test_source || '(none)'}</pre>
           <button class="copy-btn" type="button" onclick={copyTokenBundle}>Copy bundle</button>
-          <p class="author-approve-hint">
+          <InfoHint popup>
             Copying marks this reviewed on your side only — it does not
             register the token. Hand the bundle to a Claude Code / human
             review session to write the files, test, deploy, then
             register it live.
-          </p>
+          </InfoHint>
         </article>
       {/if}
     {/if}
@@ -852,15 +844,14 @@
 
     <!-- ── 0. Confirm-token mint — Phase 3 ────────────────────────── -->
     <article class="lab-card">
-      <h2>0. Mint a confirm token (place_order gate)</h2>
-      <p>
+      <h2>0. Mint a confirm token (place_order gate)
+        <InfoHint popup>
         The MCP write tools (<code>place_order</code> · <code>cancel_order</code>
         · <code>modify_order</code>) refuse every request without a valid
         <b>operator-minted token</b>. Pick the action, fill the form, click
         Mint, copy the token, paste into Claude Code. Token is single-use,
         expires in 60 seconds, and is bound to <i>this exact action</i> —
-        the LLM can't swap the symbol / quantity / order id post-mint.
-      </p>
+        the LLM can't swap the symbol / quantity / order id post-mint.</InfoHint></h2>
       <div class="mint-grid">
         <label><span>Kind</span>
           <Select bind:value={mintForm.kind} options={KIND_OPTIONS} ariaLabel="Mint kind" />
@@ -932,6 +923,9 @@
           <div class="mint-token-row">
             <code class="mint-token">{mintedToken?.token}</code>
             <button class="copy-btn" type="button" onclick={() => copy(mintedToken?.token, 'token')}>Copy</button>
+            <InfoHint popup>
+            Paste into Claude Code: <code>place_order with confirm_token=<i>&lt;paste&gt;</i> + the same order details</code>.
+            </InfoHint>
             <span class="mint-countdown">
               {#if mintSecondsLeft > 0}
                 expires in {mintSecondsLeft}s
@@ -940,26 +934,19 @@
               {/if}
             </span>
           </div>
-          <p class="mint-hint">
-            Paste into Claude Code: <code>place_order with confirm_token=<i>&lt;paste&gt;</i> + the same order details</code>.
-          </p>
         </div>
       {/if}
     </article>
 
     <article class="lab-card">
-      <h2>1. Bootstrap your JWT</h2>
-      <p>The MCP server authenticates against the RamboQuant API using your JWT. The fastest path is to reuse the one you're <i>already signed in with on this page</i>:</p>
+      <h2>1. Bootstrap your JWT
+        <InfoHint popup>The MCP server authenticates against the RamboQuant API using your JWT. The fastest path is to reuse the one you're <i>already signed in with on this page</i>. Paste the export line into a shell, then launch Claude Code. JWT expires after 24 h — refresh this page + re-copy to extend.</InfoHint></h2>
       {#if exportLine}
         <pre class="code-block jwt-current">{exportLine}</pre>
         <div class="jwt-actions">
           <button class="copy-btn" type="button" onclick={() => copy(exportLine, 'export line')}>
             Copy export line
           </button>
-          <span class="jwt-note">
-            Paste into a shell, then launch Claude Code. JWT expires
-            after 24 h — refresh this page + re-copy to extend.
-          </span>
         </div>
       {:else}
         <div class="jwt-empty">
@@ -977,16 +964,16 @@
     </article>
 
     <article class="lab-card">
-      <h2>2. Register the MCP server</h2>
-      <p>Copy this snippet into <code>.mcp.json</code> at the repo root. Claude Code reads it on startup and launches the server as a subprocess. The branch is currently <b>{branchLabel(branch) || '—'}</b>; URL above points at this same host.</p>
+      <h2>2. Register the MCP server
+        <InfoHint popup>Copy this snippet into <code>.mcp.json</code> at the repo root. Claude Code reads it on startup and launches the server as a subprocess. The branch is currently <b>{branchLabel(branch) || '—'}</b>; URL above points at this same host.</InfoHint></h2>
       <pre class="code-block">{mcpJson}</pre>
       <button class="copy-btn" type="button" onclick={() => copy(mcpJson, '.mcp.json')}>Copy JSON</button>
     </article>
 
     <article class="lab-card">
-      <h2>3. Available tools (Phase 1)</h2>
-      <p>The MCP server exposes these research tools. <code>save_agent_draft</code> is the only write — it creates an INACTIVE Agent in paper-mode (cannot activate or place orders). Phase 3 adds gated trade tools (place_order with per-call confirm token).</p>
-      <table class="algo-table tools-table">
+      <h2>3. Available tools (Phase 1)
+        <InfoHint popup>The MCP server exposes these research tools. <code>save_agent_draft</code> is the only write — it creates an INACTIVE Agent in paper-mode (cannot activate or place orders). Phase 3 adds gated trade tools (place_order with per-call confirm token).</InfoHint></h2>
+      <table data-colw="mcp.tools" class="algo-table tools-table">
         <thead><tr><th>Tool</th><th>Purpose</th></tr></thead>
         <tbody>
           {#each TOOLS as t (t.name)}
@@ -1392,12 +1379,6 @@
     padding: 0.8rem;
     margin-top: 0.6rem;
   }
-  .lab-drafts-hint {
-    color: var(--algo-muted);
-    font-size: var(--fs-lg);
-    line-height: 1.5;
-    margin: 0 0 0.7rem;
-  }
   .drafts-table {
     width: 100%;
   }
@@ -1475,13 +1456,6 @@
     gap: 0.8rem;
     flex-wrap: wrap;
     margin-bottom: 0.7rem;
-  }
-  .audit-hint {
-    flex: 1 1 320px;
-    color: var(--algo-muted);
-    font-size: var(--fs-lg);
-    line-height: 1.5;
-    margin: 0;
   }
   .audit-filters {
     display: flex;
@@ -1661,11 +1635,6 @@
     flex-wrap: wrap;
     margin-top: 0.25rem;
   }
-  .jwt-note {
-    color: var(--algo-muted);
-    font-size: var(--fs-sm);
-    line-height: 1.4;
-  }
   .jwt-empty {
     padding: 0.5rem 0.7rem;
     background: var(--algo-red-pnl-bg);
@@ -1806,12 +1775,6 @@
     font-weight: 700;
   }
   .mint-expired .mint-countdown { color: var(--c-short); }
-  .mint-hint {
-    margin: 0.4rem 0 0;
-    color: var(--algo-muted);
-    font-size: var(--fs-sm);
-    line-height: 1.4;
-  }
   .safety-list {
     margin: 0; padding: 0 0 0 1.2rem;
     color: var(--algo-slate);
@@ -1878,12 +1841,6 @@
      of wrapping or overflowing the card, matching .code-block's own
      overflow-x: auto; margin-bottom separates stacked source blocks. */
   .author-src { margin-bottom: 0.6rem; }
-  .author-approve-hint {
-    margin: 0.5rem 0 0;
-    color: var(--algo-muted);
-    font-size: var(--fs-sm);
-    line-height: 1.4;
-  }
 
   /* .copy-toast removed — migrated to canonical toast system (slice AO). */
 

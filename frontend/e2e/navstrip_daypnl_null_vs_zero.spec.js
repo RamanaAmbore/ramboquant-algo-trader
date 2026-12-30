@@ -24,7 +24,7 @@
  * frontend/src/lib/__tests__/data/navStripDayPnlNullVsZero.test.js.
  *
  * Five quality dimensions:
- *  1. SSOT   — exercises the real positionsStore/pulseHoldingsStore
+ *  1. SSOT   — exercises the real positionsStore/holdingsStore
  *              singletons PositionStrip reads from, not a page-local mock.
  *  2. Perf   — single page load for the live test; static guards are
  *              synchronous file reads, no browser needed.
@@ -71,19 +71,19 @@ test.describe('NavStrip day-delta pills — open-transition vs mode-switch reset
 
   test('dispPositionsToday/dispHoldingsToday init via ?? null, not || 0', () => {
     const content = readFileSync(STRIP_FILE, 'utf8');
-    expect(content).toMatch(/let dispPositionsToday = \$state\(positionsDayPnlStore\.total \?\? null\);/);
-    expect(content).toMatch(/let dispHoldingsToday\s*= \$state\(holdingsDayPnlStore\.total \?\? null\);/);
-    expect(content).not.toMatch(/\$state\(positionsDayPnlStore\.total \|\| 0\)/);
+    expect(content).toMatch(/let dispPositionsToday = \$state\(portfolioStore\.positions\.total\.day_pnl \?\? null\);/);
+    expect(content).toMatch(/let dispHoldingsToday\s*= \$state\(portfolioStore\.holdings\.total \?\? null\);/);
+    expect(content).not.toMatch(/\$state\(portfolioStore\.positions\.total\.day_pnl \|\| 0\)/);
   });
 
   test('post-reload branch checks != null (never-polled vs confirmed-flat), not !== 0', () => {
     const content = readFileSync(STRIP_FILE, 'utf8');
-    expect(content).toMatch(/const newPTotal = positionsDayPnlStore\.total;\s*\n\s*if \(newPTotal != null\) \{/);
-    expect(content).toMatch(/const newHTotal = holdingsDayPnlStore\.total;\s*\n\s*if \(newHTotal != null\) \{/);
+    expect(content).toMatch(/const newPTotal = portfolioStore\.positions\.total\.day_pnl;\s*\n\s*if \(newPTotal != null\) \{/);
+    expect(content).toMatch(/const newHTotal = portfolioStore\.holdings\.total;\s*\n\s*if \(newHTotal != null\) \{/);
     // The confirmed-empty fallback requires the store's own .value to have
     // actually landed (not just an empty array from the pre-poll placeholder).
     expect(content).toMatch(/positionsStore\.value != null/);
-    expect(content).toMatch(/pulseHoldingsStore\.value != null/);
+    expect(content).toMatch(/holdingsStore\.value != null/);
   });
 });
 

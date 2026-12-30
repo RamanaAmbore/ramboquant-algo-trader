@@ -120,7 +120,8 @@ test.describe('NavStrip P pill — no per-slot label triggers; group popup and N
     expect(idxMarket, 'Day Market P&L must sit left of Day Model P&L').toBeLessThan(idxModel);
 
     // 4. Caption names the same two metrics, in the same order as the grid.
-    const caption = (await panel.locator('.nav-bd-caption span').textContent() ?? '').trim();
+    await panel.locator('.card-header .info-btn').click();
+    const caption = ((await page.locator('.info-popout').textContent()) ?? '').trim();
     const capMarket = caption.indexOf(DAY_MARKET);
     const capModel = caption.indexOf(DAY_MODEL);
     expect(capMarket, `caption must name "${DAY_MARKET}"`).toBeGreaterThan(-1);

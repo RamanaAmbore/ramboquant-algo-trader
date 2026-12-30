@@ -46,6 +46,8 @@ import path from 'path';
 import assert from 'assert';
 import { fileURLToPath } from 'url';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 test.setTimeout(90000);
@@ -107,7 +109,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
     // must keep delegating to the ONE shared formula rather than
     // reintroducing a second, independently-drifting copy of it — no
     // Vitest file can see this +page.svelte-local wiring.
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     expect(content).toContain('function _legExpPnlDisplay(c, spot)');
@@ -134,7 +136,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
     // level deeper than the old check expected, not disconnected. This is
     // UI wiring with no Vitest equivalent (Vitest doesn't render this
     // .svelte file); pins the CURRENT shape instead of the superseded one.
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     expect(content).toContain('expPnl={_legExpPnlLive(c)}');
@@ -145,7 +147,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
   });
 
   test('2.6-Stale: Flash update uses _legExpPnlDisplay', async () => {
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     // Find flash update calls
@@ -408,7 +410,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
   // by construction, not by two formulas that could drift apart again.
 
   test('6.3-Stale: No double-counting between fnoOpen and fnoClosed', async () => {
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     // Verify fnoOpen filters to open legs only (v != null, implicitly qty != 0)
@@ -600,7 +602,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
     // now also carrying the `_closedLifetimePnl` sign-flip fix for free. Open
     // legs still deliberately use `c.realised` alone (unchanged) — see the
     // comment directly above `_expiryPnlOffset` in +page.svelte.
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     const offStart = content.indexOf('const _expiryPnlOffset');
@@ -622,7 +624,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
     // Bug fixed: background polls set `loading` but RefreshButton watches `_refreshing` —
     // lastRefreshAt never updated during auto-poll. Fix: call lastRefreshAt.set(Date.now())
     // directly in loadPositions() on success, matching the MarketPulse pattern.
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     // Find loadPositions function body
@@ -663,7 +665,7 @@ test.describe('EXP P&L edge cases — closed legs, partial closes, realised comp
     // tests this aggregation (`_sumEnabledLegsExpPnl` is a +page.svelte-
     // local closure with no export), so there is no Vitest equivalent to
     // defer to here.
-    const derivPath = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+    const derivPath = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
     const content = readFileSync(derivPath, 'utf-8');
 
     expect(content).toContain(

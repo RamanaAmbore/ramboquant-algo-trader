@@ -6,7 +6,7 @@
  */
 import { describe, it, expect } from 'vitest';
 import {
-  planToBandRows, planNotices, planBand, ORDER_STATUS_LABEL, planReason, maskAcct, planCloseCount, REPLANNING_REASON, PLAN_BAND_LABEL, planEmptyText, planBookSignature,
+  planToBandRows, planNotices, maskAcct, planCloseCount, planEmptyText, planBookSignature,
 } from '$lib/data/expiryClosePlan.js';
 
 const leg = (o) => ({
@@ -43,41 +43,29 @@ const bookOf = (/** @type {any} */ plan) => (plan?.exchanges || []).flatMap((/**
   ({ symbol: l.symbol, account: l.account, leg_key: l.leg_key, qty: l.position_qty ?? l.qty, source: 'live' })));
 const rowsOf = (/** @type {any} */ plan) => planToBandRows(plan, [], bookOf(plan));
 
-const slim = (r) => ({ symbol: r.symbol, qty: r.qty, band: r._band, pairId: r._pairId, closeId: r._closeId,
-  tint: r._pairTint, resid: r._residualQty, reason: r._reason });
+const slim = (r) => ({ symbol: r.symbol, qty: r.qty, band: r._band, pair: r._pairKey,
+  covered: r._covered, toClose: r._toClose, tint: r._pairTint });
 
-describe('planToBandRows — characterises the legacy netting output', () => {
+describe('planToBandRows — one row per position', () => {
   const out = rowsOf(PLAN);
-  it('equity rows: ITM closes (C1), OTM is ok', () => {
+  it('equity rows: ITM to close, OTM has nothing to close', () => {
     expect(out.equity.map(slim)).toEqual([
-      { symbol: 'NIFTY26DEC25000PE', qty: -50, band: 'close', closeId: 'C1', resid: -50,
-        reason: 'ITM equity — physical settlement risk', pairId: undefined, tint: undefined },
-      { symbol: 'NIFTY26DEC24000PE', qty: -50, band: 'otm', resid: -50, reason: 'OTM by ₹500',
-        pairId: undefined, closeId: undefined, tint: undefined },
+      { symbol: 'NIFTY26DEC25000PE', qty: -50, band: 'close', pair: null, covered: 0, toClose: 1, tint: undefined },
+      { symbol: 'NIFTY26DEC24000PE', qty: -50, band: 'otm', pair: null, covered: 0, toClose: 0, tint: undefined },
     ]);
   });
-  it('commodity rows: residual close piece, netted split pair N1 tint 0, OTM last', () => {
+  it('commodity rows: a partly netted leg is one row with both numbers; pair first', () => {
     expect(out.commodity.map(slim)).toEqual([
-      { symbol: 'CRUDEOIL26DEC5800CE', qty: -300, band: 'close', closeId: 'C1', resid: -100,
-        reason: 'Unhedged ITM commodity (residual qty -100)', pairId: undefined, tint: undefined },
-      { symbol: 'CRUDEOIL26DEC5800CE', qty: -300, band: 'netted', pairId: 'N1', tint: 0, resid: -200,
-        reason: 'Netted (split -300→-200)', closeId: undefined },
-      { symbol: 'CRUDEOIL26DEC5900CE', qty: 200, band: 'netted', pairId: 'N1', tint: 0, resid: 200,
-        reason: 'Netted — broker settles at expiry', closeId: undefined },
-      { symbol: 'CRUDEOIL26DEC6000PE', qty: -100, band: 'otm', resid: -100, reason: 'OTM by ₹100',
-        pairId: undefined, closeId: undefined, tint: undefined },
+      { symbol: 'CRUDEOIL26DEC5800CE', qty: -300, band: 'close', pair: 'commodity:P-aaa', covered: 2, toClose: 1, tint: 0 },
+      { symbol: 'CRUDEOIL26DEC5900CE', qty: 200, band: 'netted', pair: 'commodity:P-aaa', covered: 2, toClose: 0, tint: 0 },
+      { symbol: 'CRUDEOIL26DEC6000PE', qty: -100, band: 'otm', pair: null, covered: 0, toClose: 0, tint: undefined },
     ]);
-  });
-  it('split pieces carry lots derived from the contract size; plan fields ride along', () => {
-    const [close, netted] = out.commodity;
-    expect(close.lots).toBe(-1);
-    expect(netted.lots).toBe(-2);
-    expect(close._moneyness).toBe('ITM');
-    expect(out.equity[0]._orderStatus).toBe('OPEN');
+    expect(out.commodity[0]._toCloseQty).toBe(-100);
+    expect(out.commodity[0].lots).toBeUndefined();
   });
 });
 
-describe('planToBandRows — join, tints, ids', () => {
+describe('planToBandRows — join and tints', () => {
   const KEY1 = 'Z1####|NFO|NIFTY26DEC25000PE|NRML';
   const KEY2 = 'Z2####|NFO|NIFTY26DEC25000PE|NRML';
   it('joins a candidate by leg_key equality, keeps its live fields and REAL account', () => {
@@ -111,7 +99,7 @@ describe('planToBandRows — join, tints, ids', () => {
   });
   it('lists no leg the book does not hold', () => {
     expect(planToBandRows(PLAN, [])).toEqual({ equity: [], commodity: [] });
-    expect(rowsOf(PLAN).commodity).toHaveLength(4);
+    expect(rowsOf(PLAN).commodity).toHaveLength(3);
   });
   it('pair tints cycle 0..4 per pair and are distinct for adjacent pairs', () => {
     const legs = [];
@@ -122,7 +110,7 @@ describe('planToBandRows — join, tints, ids', () => {
     }
     const out = rowsOf({ exchanges: [{ exchange: 'MCX', netting: true, legs, pairs }] });
     const byPair = {};
-    for (const r of out.commodity) byPair[r._pairId] = r._pairTint;
+    for (const r of out.commodity) byPair[r._pairKey] = r._pairTint;
     expect(Object.values(byPair)).toEqual([0, 1, 2, 3, 4, 0]);
   });
   it('an empty or missing plan yields empty rows', () => {
@@ -132,19 +120,8 @@ describe('planToBandRows — join, tints, ids', () => {
 });
 
 describe('helpers', () => {
-  it('planBand: pair -> netted, needs_close -> close, else ok(otm key)', () => {
-    expect(planBand({ pair_id: 'p' })).toBe('netted');
-    expect(planBand({ needs_close: true })).toBe('close');
-    expect(planBand({})).toBe('otm');
-    expect(PLAN_BAND_LABEL).toEqual({ close: 'to-close', netted: 'netted', otm: 'ok' });
-  });
-  it('reason: backend text wins; ITM+buffer fallback names the buffer', () => {
-    expect(planReason({ reason: 'x' }, 'close', 1)).toBe('x');
-    expect(planReason({ moneyness: 'ITM+buffer' }, 'close', -2)).toMatch(/^ITM\+buffer/);
-    expect(planReason({ moneyness: 'NTM' }, 'otm', 1)).toBe('NTM');
-  });
   it('maskAcct masks raw ids and leaves masked ones', () => {
-    expect(maskAcct('ZG0790')).toBe('ZG####');
+    expect(maskAcct('ZG0000')).toBe('ZG####');
     expect(maskAcct('ZG####')).toBe('ZG####');
   });
   it('planCloseCount counts close rows in both segments', () => {
@@ -170,24 +147,15 @@ describe('as-built plan fields', () => {
     expect(n[0].text).not.toContain('ZG0790');
     expect(planNotices(null)).toEqual([]);
   });
-  it('FUT offsetting leg: netted, residual 0, unjoined row shows the whole position qty and null lots', () => {
+  it('FUT offsetting leg: whole position, covers the used quantity, nothing to close', () => {
     const plan = { exchanges: [{ exchange: 'MCX', status: 'ok', legs: [
       leg({ id: 'f', leg_key: 'Z1####|MCX|CRUDEOIL26DECFUT|NRML', symbol: 'CRUDEOIL26DECFUT', option_type: 'FUT',
-        qty: 100, position_qty: 300, lots: null, moneyness: 'UNKNOWN', pair_id: 'p', residual_qty: 0 }),
+        qty: 100, position_qty: 300, lots: null, moneyness: '', pair_id: 'p', residual_qty: 0 }),
     ] }] };
     const r = rowsOf(plan).commodity[0];
-    expect(r._band).toBe('netted');
-    expect(r._optType).toBe('FUT');
-    expect(r.kind).toBe('fut');
-    expect(r.qty).toBe(300);
-    expect(r.lots).toBeNull();
-    expect(r._positionQty).toBe(300);
-    expect(r._moneyness).toBe('UNKNOWN');
-  });
-  it('UNKNOWN moneyness without reason falls back to the moneyness text; chip labels incl. OPERATOR_CANCELLED', () => {
-    expect(planReason({ moneyness: 'UNKNOWN' }, 'otm', 1)).toBe('UNKNOWN');
-    expect(ORDER_STATUS_LABEL.OPERATOR_CANCELLED).toBe('op-cancelled');
-    expect(ORDER_STATUS_LABEL.UNFILLED).toBe('unfilled');
+    expect([r._band, r.kind, r.qty]).toEqual(['netted', 'fut', 300]);
+    expect([r._covered, r._toClose]).toEqual([null, 0]);   // contract size unknown: a dash
+    expect(r.lots).toBeUndefined();
   });
   it('a joined row with unknown plan lots keeps the candidate lots', () => {
     const plan = { exchanges: [{ exchange: 'NFO', legs: [
@@ -219,7 +187,7 @@ describe('preview of the selected expiry (#146)', () => {
     const rows = planToBandRows({ exchanges: [{ exchange: 'NFO', legs: [
       leg({ id: 'f', symbol: 'NIFTY27MARFUT', option_type: 'FUT', qty: -75, position_qty: -75, moneyness: '' }),
     ] }] }, [], [{ symbol: 'NIFTY27MARFUT', account: 'ZG####', qty: -75, source: 'live' }]).equity;
-    expect(rows.map(r => [r._band, r.kind, r.qty])).toEqual([['otm', 'fut', -75]]);
+    expect(rows.map(r => [r._band, r.kind, r.qty, r._covered, r._toClose])).toEqual([['otm', 'fut', -75, 0, 0]]);
   });
 });
 
@@ -243,7 +211,7 @@ describe('closed positions (#171)', () => {
   it('a plan older than the book shows the book quantity and offers no close', () => {
     const out = planToBandRows(plan, [row({ qty: -25 })]);
     const [r] = out.equity;
-    expect([r.qty, r._band, r._replanning, r._reason]).toEqual([-25, 'otm', true, REPLANNING_REASON]);
+    expect([r.qty, r._band, r._replanning, r._covered, r._toClose]).toEqual([-25, 'otm', true, null, null]);
     expect(planCloseCount(out)).toBe(0);
   });
   it('the page filters do not decide what is in the book', () => {
@@ -260,35 +228,25 @@ describe('closed positions (#171)', () => {
   });
 });
 
-describe('split rows carry their share of the leg (audit 2026-12-30)', () => {
+describe('a leg is one row, never split (#179)', () => {
   const leg = { id: 'k', leg_key: 'k', account: 'ZG####', symbol: 'GOLD27MAR60000CE', option_type: 'CE',
     qty: -600, lots: -6, pair_id: 'MCX-N1', residual_qty: -300, needs_close: true, moneyness: 'ITM' };
   const piece = (qty, pnl, extra = {}) => ({ leg_key: 'k', account: 'ZG0000', symbol: leg.symbol, source: 'live',
-    qty, pnl, realised: 0, unrealised: pnl, prev_settlement_pnl: pnl / 2, lots: qty / 100, ...extra });
-  const rowsFor = (candidates, /** @type {any} */ planLeg = leg) =>
-    planToBandRows({ exchanges: [{ exchange: 'MCX', legs: [planLeg] }] }, candidates).commodity;
-  const sum = (rows, f) => rows.reduce((s, r) => s + r[f], 0);
+    qty, pnl, realised: 0, unrealised: pnl, lots: qty / 100, ...extra });
+  const rowsFor = (candidates) =>
+    planToBandRows({ exchanges: [{ exchange: 'MCX', legs: [leg] }] }, candidates).commodity;
 
-  it('splits lots, P&L and the day baseline between the netted and close rows', () => {
-    const rows = rowsFor([piece(-600, 900)]);
-    expect(rows.map(r => [r._band, r._residualQty, r.lots])).toEqual([['close', -300, -3], ['netted', -300, -3]]);
-    for (const f of ['pnl', 'unrealised']) expect(sum(rows, f)).toBe(900);
-    expect(sum(rows, 'prev_settlement_pnl')).toBe(450);
-    expect(rows.map(r => r._lotFraction)).toEqual([0.5, 0.5]);
+  it('keeps the whole P&L and lots on the row', () => {
+    const [r, ...more] = rowsFor([piece(-600, 900)]);
+    expect(more).toEqual([]);
+    expect([r.qty, r.lots, r.pnl, r._covered, r._toClose]).toEqual([-600, -6, 900, 3, 3]);
   });
 
   it('joins the whole leg when the Legs grid holds it as lot pieces', () => {
     const lot = { _isLotSplit: true, _storeKey: 'sk' };
-    const rows = rowsFor([piece(-450, 600, { ...lot, _lotFraction: 0.75 }),
+    const [r, ...more] = rowsFor([piece(-450, 600, { ...lot, _lotFraction: 0.75 }),
       piece(-150, 300, { ...lot, _lotFraction: 0.25 })]);
-    expect(sum(rows, 'pnl')).toBe(900);
-    expect(rows.map(r => r.lots)).toEqual([-3, -3]);
-  });
-
-  it('a future used only in part shows the used lots and the used share', () => {
-    const fut = { id: 'k', leg_key: 'k', account: 'ZG####', symbol: 'GOLDM27MARFUT', option_type: 'FUT',
-      qty: -20, lots: -2, position_qty: -60, pair_id: 'MCX-N1', residual_qty: 0, needs_close: false };
-    const [row] = rowsFor([piece(-60, 900, { symbol: fut.symbol, lots: -6 })], fut);
-    expect([row._residualQty, row.lots, row.pnl]).toEqual([-20, -2, 300]);
+    expect(more).toEqual([]);
+    expect(r.pnl).toBe(900);
   });
 });

@@ -51,7 +51,6 @@ test.describe('--sep-color token swap (slate divider, exact 0.10 literal)', () =
     ['src/lib/SymbolSearchInput.svelte', '.ssi-hint', /border-top:\s*1px solid var\(--sep-color\)/],
     ['src/lib/order/ChaseCard.svelte', '.cc-row', /border-bottom:\s*1px solid var\(--sep-color\)/],
     ['src/lib/ShortcutCheatsheet.svelte', '.sc-section-h', /border-bottom:\s*1px solid var\(--sep-color\)/],
-    ['src/lib/ShortcutCheatsheet.svelte', '.sc-foot', /border-top:\s*1px solid var\(--sep-color\)/],
     ['src/lib/LogPanel.svelte', '.lp-conn-row', /border-bottom:\s*1px solid var\(--sep-color\)/],
   ];
 

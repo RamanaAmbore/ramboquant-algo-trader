@@ -308,8 +308,7 @@
           {/if}
         </svg>
         <div class="metrics-tile-meta">
-          <span>{pts.length} pts</span>
-          <span class="metrics-tile-range">
+          <span class="metrics-tile-range" title={`${pts.length} pts`}>
             {#if drawn.yMin !== undefined && drawn.yMax !== undefined && drawn.yMin !== drawn.yMax}
               {fmtNum(drawn.yMin)} → {fmtNum(drawn.yMax)}
             {/if}
@@ -322,7 +321,7 @@
   <h2 class="metrics-h2">Snapshots ({total})</h2>
 
   <div class="algo-table-wrap">
-    <table class="algo-table metrics-table">
+    <table data-colw="metrics.releases" class="algo-table metrics-table">
       <thead>
         <tr>
           <th>Release</th>

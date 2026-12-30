@@ -159,11 +159,11 @@
   </div>
 {:else}
   <div class="pnl-table-wrap">
-    <table class="pnl-table">
+    <table data-colw="pnl.agents" class="pnl-table">
       <thead>
         <tr>
           <th class="th-left" onclick={() => setSort('agent')}
-              title="Sort by agent name">
+              title={`Sort by agent name · ${sorted.length} agent${sorted.length === 1 ? '' : 's'}`}>
             Agent{_arrow('agent')}
           </th>
           <th onclick={() => setSort('orders')} title="Total orders">
@@ -199,12 +199,6 @@
         {/each}
       </tbody>
     </table>
-  </div>
-
-  <div class="table-footer">
-    {sorted.length} agent{sorted.length === 1 ? '' : 's'} ·
-    {filterPeriod === 'today' ? 'today' : filterPeriod === 'week' ? 'last 7 days' : filterPeriod === 'month' ? 'last 30 days' : 'all time'} ·
-    {filterMode === 'all' ? 'all modes' : filterMode + ' only'}
   </div>
 {/if}
 
@@ -330,13 +324,6 @@
   .pnl-table :global(.cell-pos),
   .pnl-table :global(.cell-neg) { font-weight: 700; }
 
-  .table-footer {
-    margin-top: 0.4rem;
-    font-size: var(--fs-sm);
-    color: #4a5a70;
-    text-align: right;
-    font-family: var(--font-numeric);
-  }
   .empty-state {
     padding: 2rem;
     text-align: center;

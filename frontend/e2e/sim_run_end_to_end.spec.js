@@ -133,7 +133,9 @@ test.describe('Sim end-to-end — Option B workspace', () => {
     await replayTab.click();
     await expect(page.getByRole('tab', { name: 'Backtest', selected: true })).toBeVisible({ timeout: 4000 });
     // The Backtest explainer names the non-live historical source.
-    await expect(page.getByText('historical data', { exact: true })).toBeVisible({ timeout: 4000 });
+    // ...behind the InfoHint next to the page title.
+    await page.locator('.algo-title-group .info-btn').click();
+    await expect(page.locator('.info-popout')).toContainText('historical data', { timeout: 4000 });
   });
 
   // 5. SimulatorPanel renders: Inputs MultiSelect, Accounts MultiSelect, correlation chip.

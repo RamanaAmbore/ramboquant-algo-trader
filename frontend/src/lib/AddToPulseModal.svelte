@@ -1,5 +1,6 @@
 <script>
   import { tick } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import Select from '$lib/Select.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -248,11 +249,10 @@
             <button type="button" onclick={onCommitRename}
               disabled={!renameName.trim()}
               class="btn-primary text-[0.7rem] py-1 px-3 disabled:opacity-50">Save</button>
+            <InfoHint popup text="Enter to save · Esc to cancel · names are case-insensitive and must be unique." />
           </div>
           {#if renameError}
             <div class="search-hint" style="color:var(--c-short)">{renameError}</div>
-          {:else}
-            <div class="search-hint">Enter to save · Esc to cancel · names are case-insensitive and must be unique.</div>
           {/if}
         {/if}
         {#if targetListId === 'NEW'}
@@ -260,17 +260,8 @@
             <input bind:value={newListName}
               class="field-input text-[0.7rem] py-1 px-2 flex-1"
               placeholder="New watchlist name" autocomplete="off" />
+            <InfoHint popup text="Names are case-insensitive and must be unique. The list is created when you press Add." />
           </div>
-          <div class="search-hint">
-            Names are case-insensitive and must be unique. The list is created when you press Add.
-          </div>
-        {:else if typeof targetListId === 'number'}
-          {@const _tgtCheck = lists.find(l => l.id === targetListId)}
-          {#if _tgtCheck && !_tgtCheck.is_default}
-            <div class="search-hint">
-              Pick a different list to switch target. Click 🗑 Delete to remove "{_tgtCheck.name}".
-            </div>
-          {/if}
         {/if}
 
         {#if !isDemo}
@@ -281,7 +272,8 @@
                without picking a raw exchange code (EQ/FU/CE/PE → NSE/NFO
                internally). Typeahead picks override the type from the
                matched instrument's tradingsymbol suffix. -->
-          <div class="mp-add-section-label">Add symbol</div>
+          <div class="mp-add-section-label">Add symbol
+            <InfoHint popup text="Type ≥ 3 characters · Enter picks the first match · F&amp;O underlyings open the option chain picker" /></div>
           <div class="search-row">
             <!-- SymbolSearchInput only writes its bindable `value` prop
                  on a pick, never on every keystroke, so the wrapper's
@@ -349,9 +341,6 @@
               class="field-input text-[0.7rem] py-1 px-2 flex-1"
               placeholder="Display name (optional) — e.g. Crude oil"
               autocomplete="off" />
-          </div>
-          <div class="search-hint">
-            Type ≥ 3 characters · Enter picks the first match · F&amp;O underlyings open the option chain picker
           </div>
         {/if}
       </div>

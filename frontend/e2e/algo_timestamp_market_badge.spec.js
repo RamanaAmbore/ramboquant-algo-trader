@@ -58,9 +58,11 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
-const COMPONENT = '/Users/ramanambore/projects/ramboq/frontend/src/lib/AlgoTimestamp.svelte';
-const APP_CSS = '/Users/ramanambore/projects/ramboq/frontend/src/app.css';
+const COMPONENT = REPO + '/frontend/src/lib/AlgoTimestamp.svelte';
+const APP_CSS = REPO + '/frontend/src/app.css';
 
 /** Representative pages — one per distinct layout family, not all 24
  *  (that's redundant for a single shared component). */

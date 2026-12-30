@@ -107,8 +107,8 @@ export function isEmptyValue(v) {
  * different (non-degraded) reason a response must never be persisted.
  *
  * @param {any} raw
- * @param {((raw: any) => { staleAccounts?: string[], asOf?: string|null, nonLiveMode?: string|null, source?: string|null }) | undefined} metaFn
- * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null, source?: string|null }}
+ * @param {((raw: any) => { staleAccounts?: string[], asOf?: string|null, nonLiveMode?: string|null, source?: string|null, refreshedAt?: string|null }) | undefined} metaFn
+ * @returns {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null, source?: string|null, refreshedAt?: string|null }}
  */
 export function extractStaleMeta(raw, metaFn) {
   const m = typeof metaFn === 'function' ? (metaFn(raw) || {}) : null;
@@ -124,7 +124,8 @@ export function extractStaleMeta(raw, metaFn) {
   // `stale_accounts` substitution: amber in the UI, never written to Tier 2.
   // A plain `snapshot` (the normal closed-hours read) is NOT degraded.
   const degraded = staleAccounts.length > 0 || (typeof source === 'string' && DEGRADED_SOURCES.has(source));
-  return { degraded, staleAccounts, asOf, fetchFailed: false, hydratedStale: false, nonLiveMode, source };
+  const meta = { degraded, staleAccounts, asOf, fetchFailed: false, hydratedStale: false, nonLiveMode, source };
+  return m?.refreshedAt ? { ...meta, refreshedAt: m.refreshedAt } : meta;
 }
 
 /** Backend `source` tags that mean "not confirmed-fresh data" (see `PositionsResponse.source`). */
@@ -293,7 +294,7 @@ export function createDataStore({ key, fetcher, ttl = TTL.minute, parse = (r) =>
   // Defaults to non-degraded so stores that don't pass `meta` behave
   // exactly as before (keepStaleOnEmpty is the only guard in play).
   let _meta = $state(
-    /** @type {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null }} */
+    /** @type {{ degraded: boolean, staleAccounts: string[], asOf: string|null, fetchFailed: boolean, hydratedStale: boolean, nonLiveMode: string|null, source?: string|null, refreshedAt?: string|null }} */
     ({ degraded: false, staleAccounts: [], asOf: null, fetchFailed: false, hydratedStale: false, nonLiveMode: null })
   );
 

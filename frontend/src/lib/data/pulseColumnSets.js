@@ -8,7 +8,6 @@ import {
   mkLtpCol, mkPrevCol, mkOpenCol, mkVolCol, mkOiCol, mkAcctColTrailing,
   mkLeftColDefs, mkRightColDefs,
 } from '$lib/data/pulseColumns';
-import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
 
 /**
  * @param {Record<string, any>} d  formatters/renderers/getters supplied by MarketPulse.svelte
@@ -18,7 +17,7 @@ export function buildPulseColumnSets(d) {
   const {
     RA, numericHdr, numFmt, aggCompact, pctFmtGrid, aggFmtGrid, qtyFmt, lotsForRow, fmtLots,
     dirCellClass, pnlCellClass, symRenderer, symRendererRight, sparkRenderer,
-    getMpFlash, getLtpFlashUp, getLtpFlashDown, getLiveLtpSnap, getExpPnlForRow, getEffPosKey,
+    getMpFlash, getLtpFlashUp, getLtpFlashDown, getLiveLtpSnap, getExpPnlForRow, getEffPosKey, getBookDayTotal,
   } = d;
     // ─── Shared column shapes (built via pulseColumns.js factories) ─────
     // Accessor functions (`() => _ltpFlashUp` etc.) are mandatory for any
@@ -66,7 +65,7 @@ export function buildPulseColumnSets(d) {
       getLtpFlashDown,
       getLiveLtpSnap,
     });
-    // Patch the day_pnl column to prefer positionsDerivedStore (the 4 Hz SSOT)
+    // Patch the day_pnl column so the pinned positions TOTAL is the book's own
     // for positions rows, falling back to the row's own day_pnl (holdings).
     const _dayPnlColIdx = rightColDefs.findIndex(c => c.field === 'day_pnl');
     if (_dayPnlColIdx >= 0) {
@@ -78,7 +77,7 @@ export function buildPulseColumnSets(d) {
           // (firm-wide) regardless of the operator's account filter —
           // disagreed with the account-filtered rows above it.
           if (p.node?.rowPinned && p.data?._majorGroup === 'positions')
-            return positionsDayPnlStore.filteredTotal(getEffPosKey() ? getEffPosKey().split('|') : []) ?? p.data?.day_pnl;
+            return getBookDayTotal(getEffPosKey()) ?? p.data?.day_pnl;
           if (p.node?.rowPinned) return p.data?.day_pnl;
           // 2026-09-27 audit fix: this used to prefer
           // positionsDerivedStore.get(sym).day_pnl — a per-SYMBOL

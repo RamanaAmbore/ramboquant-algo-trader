@@ -17,7 +17,6 @@ import {
   positionPrevMv,
   holdingDayPnl,
   holdingPrevMv,
-  positionsLifetimePnlByAccount,
   resolveExpiryPnlForAccount,
   resolveExpPnlTotal,
 } from '$lib/data/nav.js';
@@ -914,53 +913,6 @@ describe('holdingDayPnl', () => {
 // figure (NavBreakdown's P-slot "P&L" column, MarketPulse's positions
 // summary `pnl` field) can never drift from the firm-wide total that sums
 // its values.
-describe('positionsLifetimePnlByAccount', () => {
-  it('sums raw pnl per uppercased account across a multi-account fixture', () => {
-    const rows = [
-      { account: 'ZG0790', pnl: 1000 },
-      { account: 'zg0790', pnl: 500 }, // lowercase must fold into the same bucket
-      { account: 'ZJ6294', pnl: -200 },
-    ];
-    expect(positionsLifetimePnlByAccount(rows)).toEqual({
-      ZG0790: 1500,
-      ZJ6294: -200,
-    });
-  });
-
-  it('a row with no account buckets under the literal empty-string key, never dropped', () => {
-    const rows = [{ account: '', pnl: 300 }, { pnl: 200 }];
-    expect(positionsLifetimePnlByAccount(rows)).toEqual({ '': 500 });
-  });
-
-  it('a non-finite/NaN pnl contributes 0, never NaN-poisons the account total', () => {
-    const rows = [
-      { account: 'ZG0790', pnl: 1000 },
-      { account: 'ZG0790', pnl: NaN },
-      { account: 'ZG0790', pnl: undefined },
-      { account: 'ZG0790', pnl: null },
-    ];
-    expect(positionsLifetimePnlByAccount(rows)).toEqual({ ZG0790: 1000 });
-  });
-
-  it('returns {} for an empty/null/undefined rows array — never throws', () => {
-    expect(positionsLifetimePnlByAccount([])).toEqual({});
-    expect(positionsLifetimePnlByAccount(null)).toEqual({});
-    expect(positionsLifetimePnlByAccount(undefined)).toEqual({});
-  });
-
-  it('the sum of every value matches a manually-computed firm-wide total for a synthetic fixture', () => {
-    const rows = [
-      { account: 'ZG0790', pnl: 12345.67 },
-      { account: 'ZJ6294', pnl: -4321.5 },
-      { account: 'D1A001', pnl: 0 },
-    ];
-    const byAccount = positionsLifetimePnlByAccount(rows);
-    const total = Object.values(byAccount).reduce((s, v) => s + v, 0);
-    expect(total).toBeCloseTo(12345.67 - 4321.5 + 0, 10);
-  });
-});
-
-// ── resolveExpiryPnlForAccount — 2026-12-14 Expiry P&L staleness marker ─────
 describe('resolveExpiryPnlForAccount', () => {
   it('prefers the authoritative expiryByAcct source when present, isFallback false', () => {
     const expiryByAcct = new Map([['ZG0790', 5000]]);

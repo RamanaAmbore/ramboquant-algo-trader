@@ -85,10 +85,18 @@ async def _scan(engine, agent, shim, exchange: str) -> tuple[list | None, bool]:
     return [p for p in legs if (p.exchange or "").upper() == exchange], bool(expiring)
 
 
+async def _clear_cycle1(agent, exchange: str, close_utc: datetime, supersede=None) -> None:
+    from backend.api.algo.expiry_cycles import _stage_lock
+    from backend.api.algo.expiry_stale_hold import supersede_earlier_cycle_holds
+    async with _stage_lock():
+        await (supersede or supersede_earlier_cycle_holds)(agent, exchange, 2, close_utc)
+
+
 async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=None,
                                     close_resolver=None, load_state=_load_state,
                                     make_engine=_make_engine, scan=_scan,
-                                    run=None, alert=None) -> dict[str, int | None]:
+                                    run=None, alert=None,
+                                    supersede=None) -> dict[str, int | None]:
     """One pass. Returns {exchange: cycle staged under, or None} for the
     exchanges it scanned this pass."""
     if is_prod is None:
@@ -131,6 +139,9 @@ async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=
         legs, expiring = await scan(engine, agent, shim, exchange)
         _LAST_RUN[exchange] = now_utc
         out[exchange] = None
+        # after a good scan only (a failed one keeps the holds), also with nothing left
+        if legs is not None and current_cycle(mins) == 2:
+            await _clear_cycle1(agent, exchange, close_utc, supersede)
         from backend.api.algo.expiry_stale_hold import reconcile_held_closes
         await reconcile_held_closes(agent, engine, [exchange])  # also when nothing is left
         if not expiring:

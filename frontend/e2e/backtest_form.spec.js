@@ -34,12 +34,12 @@ test.describe('/admin/execution — Backtest panel', () => {
 
     // 1. Wait for the Backtest tab subtitle "historical data" to confirm
     //    the Replay tab is active and ReplayPanel has mounted.
-    // The subtitle row is the active tab's header (the `.exec-tab-active`
-    // class this spec used no longer exists in src/routes/(algo)/admin/execution).
-    const activeTab = page.locator('.exec-tab-subtitle-row');
-    await expect(activeTab).toBeVisible({ timeout: 10_000 });
-    const subtitle = activeTab.locator('.exec-tab-subtitle');
-    await expect(subtitle).toContainText('historical data', { timeout: 8_000 });
+    // The per-tab subtitle sits behind the InfoHint next to the page title.
+    const titleHint = page.locator('.algo-title-group .info-btn');
+    await expect(titleHint).toBeVisible({ timeout: 10_000 });
+    await titleHint.click();
+    await expect(page.locator('.info-popout')).toContainText('historical data', { timeout: 8_000 });
+    await titleHint.click();
 
     // 2. .bt-form grid container visible.
     const btForm = page.locator('.bt-form');

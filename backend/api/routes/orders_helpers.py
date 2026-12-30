@@ -74,7 +74,7 @@ _TXN_TYPES   = {"BUY", "SELL"}
 _EXCHANGES   = set(ALL_EXCHANGES)
 _VALIDITIES  = {"DAY", "IOC"}
 
-_ORDERS_TTL  = 15   # orders refresh faster — 15 s cache
+from backend.shared.helpers.cadence import ORDERS_TTL_S as _ORDERS_TTL  # noqa: E402
 
 # ── Live-chase task registry ──────────────────────────────────────────────────
 # Keep strong references to running chase_order tasks so they are not garbage-

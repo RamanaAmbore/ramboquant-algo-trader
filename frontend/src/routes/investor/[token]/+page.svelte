@@ -15,7 +15,9 @@
   import { onMount } from 'svelte';
   import { page } from '$app/stores';
   import { formatDateIST } from '$lib/dateFormat.js';
+  import { navStore } from '$lib/data/navStore.svelte.js';
   import Select from '$lib/Select.svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
 
   /** @typedef {{
    *   display_name:string, share_pct:number, contribution:number,
@@ -26,31 +28,17 @@
    * }} Slice */
   /** @typedef {{as_of_date:string, firm_nav:number, nav_share:number, pnl:number}} HistRow */
 
-  /** @type {Slice|null} */
-  let slice = $state(null);
-  /** @type {HistRow[]} */
-  let history = $state([]);
+  const token = $derived(/** @type {any} */ ($page.params).token);
+  // Slice + history come from navStore (keyed by token).
+  const slice = $derived(/** @type {Slice|null} */ (navStore.investor?.slice ?? null));
+  const history = $derived(/** @type {HistRow[]} */ (navStore.investor?.history ?? []));
   let loading = $state(true);
   let error = $state('');
-
-  const token = $derived(/** @type {any} */ ($page.params).token);
 
   async function load() {
     loading = true; error = '';
     try {
-      const [sRes, hRes] = await Promise.all([
-        fetch(`/api/investor/${token}/slice`),
-        fetch(`/api/investor/${token}/history?days=180`),
-      ]);
-      if (!sRes.ok) {
-        const body = await sRes.json().catch(() => ({}));
-        throw new Error(body?.detail || 'This link is no longer active.');
-      }
-      slice = await sRes.json();
-      if (hRes.ok) {
-        const h = await hRes.json();
-        history = Array.isArray(h?.rows) ? h.rows : [];
-      }
+      await navStore.loadInvestor(token);
     } catch (e) {
       error = e?.message || 'This link is no longer active.';
     } finally {
@@ -209,7 +197,7 @@
       {@const path = history.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i)} ${yOf(p.nav_share)}`).join(' ')}
       <section class="ip-chart">
         <h2 class="section-heading">Your value over time
-          <span class="ip-meta">{history.length} days</span></h2>
+          <InfoHint popup text={`${history.length} days`} /></h2>
         <svg class="ip-svg" viewBox="0 0 760 260" preserveAspectRatio="none"
              aria-label="Investor NAV history">
           {#each [0.0, 0.25, 0.5, 0.75, 1.0] as t}
@@ -238,7 +226,8 @@
          the URL IS the credential; the browser's "save as" picks up
          the Content-Disposition filename. -->
     <section class="ip-statement">
-      <h2 class="section-heading">Monthly statement</h2>
+      <h2 class="section-heading">Monthly statement
+        <InfoHint popup text={'Statements cover closed months only. If no NAV snapshot was recorded in that month you\'ll see "no data" — pick a more recent month.'} /></h2>
       <div class="ip-statement-row">
         <div class="ip-statement-picker">
           <Select
@@ -255,11 +244,6 @@
            download>
           Download PDF
         </a>
-      </div>
-      <div class="ip-statement-hint">
-        Statements cover closed months only. If no NAV snapshot was
-        recorded in that month you'll see "no data" — pick a more
-        recent month.
       </div>
     </section>
 
@@ -497,13 +481,6 @@
     text-transform: uppercase;
     color: #44382a;
   }
-  .ip-meta {
-    font-weight: 500;
-    color: var(--card-as-of-text, #7a6650);
-    margin-left: 0.5rem;
-    text-transform: none;
-    letter-spacing: 0;
-  }
   .ip-svg {
     width: 100%;
     height: 240px;
@@ -548,10 +525,6 @@
   .ip-statement-btn:hover { background: #5a4010; }
   .ip-statement-btn.disabled {
     background: var(--cream-divider); color: var(--card-as-of-text, #7a6650); pointer-events: none;
-  }
-  .ip-statement-hint {
-    /* B2: 0.65rem (~10.4px) bumped to the 0.7rem floor. */
-    font-size: 0.7rem; color: var(--card-as-of-text, #7a6650); line-height: 1.5;
   }
 
   .ip-footer {

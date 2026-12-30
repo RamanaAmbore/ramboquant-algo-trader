@@ -239,7 +239,7 @@
       icon="inbox"
     />
   {:else}
-    <table class="algo-table ms-table content-fade-in">
+    <table data-colw="statements" class="algo-table ms-table content-fade-in">
       <thead>
         <tr>
           <th>LP</th>

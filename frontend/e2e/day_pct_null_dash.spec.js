@@ -9,11 +9,11 @@ test('Chg % cells: null Day % shows an em dash, real Day % shows a percent (hold
   await loginAsAdmin(page);
   await page.route('**/api/market/status', (r) => json(r, { nse_open: true, mcx_open: true, any_open: true, is_holiday: false }));
   await page.route('**/api/positions**', (r) => json(r, { source: 'live', rows: [
-    { tradingsymbol: 'REALPOS', exchange: 'NSE', last_price: 110, average_price: 100, close_price: 100, quantity: 1, pnl: 10, pnl_percentage: 10, day_change_val: 10, day_change_percentage: 10, product: 'CNC' },
+    { tradingsymbol: 'REALPOS', exchange: 'NSE', last_price: 110, average_price: 100, close_price: 100, prev_close: 100, quantity: 1, pnl: 10, pnl_percentage: 10, day_change_val: 10, day_change_percentage: 10, product: 'CNC' },
   ] }));
   await page.route('**/api/holdings**', (r) => json(r, { source: 'live', rows: [
-    { tradingsymbol: 'ZEROHOLD', exchange: 'NSE', last_price: 100, average_price: 100, close_price: 0, quantity: 5, pnl: 0, pnl_percentage: 0, day_change_val: 0, day_change_percentage: null },
-    { tradingsymbol: 'REALHOLD', exchange: 'NSE', last_price: 110, average_price: 100, close_price: 100, quantity: 5, pnl: 50, pnl_percentage: 10, day_change_val: 50, day_change_percentage: 10 },
+    { tradingsymbol: 'ZEROHOLD', exchange: 'NSE', last_price: 100, average_price: 100, close_price: 0, prev_close: 0, quantity: 5, pnl: 0, pnl_percentage: 0, day_change_val: 0, day_change_percentage: null },
+    { tradingsymbol: 'REALHOLD', exchange: 'NSE', last_price: 110, average_price: 100, close_price: 100, prev_close: 100, quantity: 5, pnl: 50, pnl_percentage: 10, day_change_val: 50, day_change_percentage: 10 },
   ] }));
   await page.goto('/performance', { waitUntil: 'domcontentloaded' });
   const chg = async (sym) => {

@@ -75,10 +75,10 @@ test.describe('NavStrip Day P&L freeze-gate regression guards', () => {
     expect(content).toMatch(
       /isSlotFreshAfterTransition\(open,\s*positionsStore\.lastFetch,\s*_openTransitionAt\)/,
     );
-    // Holdings slot keyed off pulseHoldingsStore.lastFetch — the SAME
+    // Holdings slot keyed off holdingsStore.lastFetch — the SAME
     // store portfolioStore.holdings reads from (NavStrip H slot SSOT).
     expect(content).toMatch(
-      /isSlotFreshAfterTransition\(open,\s*pulseHoldingsStore\.lastFetch,\s*_openTransitionAt\)/,
+      /isSlotFreshAfterTransition\(open,\s*holdingsStore\.lastFetch,\s*_openTransitionAt\)/,
     );
     // The transition snapshot must be a real timestamp (Date.now()), not a
     // re-derivation of the old counter-based stamp.

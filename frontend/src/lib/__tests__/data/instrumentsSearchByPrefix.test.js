@@ -42,7 +42,7 @@
  *              this wrong silently reorders or drops real search results.
  */
 
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { _buildIndexes, searchByPrefix } from '$lib/data/instruments.js';
 import { getVirtualRoots } from '$lib/data/rootOf.js';
 
@@ -171,6 +171,9 @@ describe('searchByPrefix — perf fix parity (binary search + arrival-order reco
   });
 
   it('a prefix matching a seeded virtual root puts the virtual root first, matching the oracle', async () => {
+    // The fixture future expires 29 Dec 2026; an expired one seeds no virtual root.
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(new Date('2026-12-01T05:30:00Z'));
     const items = [
       // MCX future with underlying GOLD — seeds the MCX virtual-root map
       // via seedRootMapFromInstruments() (called inside _buildIndexes).
@@ -185,5 +188,6 @@ describe('searchByPrefix — perf fix parity (binary search + arrival-order reco
 
     expect(actual).toEqual(expected);
     expect(actual[0]).toMatchObject({ s: 'GOLD', virtual: true });
+    vi.useRealTimers();
   });
 });

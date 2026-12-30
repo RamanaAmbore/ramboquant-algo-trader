@@ -14,7 +14,7 @@
  * time among the stale reasons (never a serve / now time); null when unknown.
  */
 import { writable } from 'svelte/store';
-import { positionsStore, pulsePositionsStore, pulseHoldingsStore, holdingsStore, fundsStore, ordersStore } from './marketDataStores.svelte.js';
+import { positionsStore, holdingsStore, fundsStore, ordersStore } from './marketDataStores.svelte.js';
 import { tickStaleness } from './tickStaleness.svelte.js';
 import { isNseOpen, isMcxOpen } from '../marketHours.js';
 
@@ -23,8 +23,6 @@ import { isNseOpen, isMcxOpen } from '../marketHours.js';
 /** Store-backed feeds: key -> [label, store]. */
 const FEEDS = /** @type {Record<string, [string, any]>} */ ({
   positions:      ['Positions', positionsStore],
-  pulsePositions: ['Positions', pulsePositionsStore],
-  pulseHoldings:  ['Holdings', pulseHoldingsStore],
   holdings:       ['Holdings', holdingsStore],
   funds:          ['Funds', fundsStore],
   orders:         ['Orders', ordersStore],
@@ -33,7 +31,7 @@ const FEEDS = /** @type {Record<string, [string, any]>} */ ({
 /** Which reason keys feed each scope. `ticks`, `strategy`, `spot` come from the tick watchdog / page extras. */
 export const STALE_SCOPES = /** @type {Record<string, string[]>} */ ({
   portfolio:   ['positions', 'holdings', 'funds', 'ticks'],
-  pulse:       ['pulsePositions', 'pulseHoldings', 'ticks'],
+  pulse:       ['positions', 'holdings', 'ticks'],
   derivatives: ['positions', 'holdings', 'strategy', 'spot', 'ticks'],
   orders:      ['orders', 'ticks'],
 });

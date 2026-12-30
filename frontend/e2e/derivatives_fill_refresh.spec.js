@@ -81,6 +81,8 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 test.setTimeout(60_000);
 
 const UNDERLYING   = 'TESTFO';
@@ -275,7 +277,7 @@ test.describe('Derivatives page — Legs grid + Payoff refresh on fill', () => {
 test.describe('Derivatives page — source guards', () => {
   test('Stale: legs-watcher effect refetches on a legs-signature change, not only on underlying mismatch', () => {
     const src = readFileSync(
-      '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte',
+      REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte',
       'utf-8',
     );
     // Locate the "Bug 1 fix" legs-watcher effect (tracks `legs`, calls loadStrategy()).

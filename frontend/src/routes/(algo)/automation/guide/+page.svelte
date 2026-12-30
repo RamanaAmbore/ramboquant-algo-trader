@@ -532,7 +532,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
   <section class="algo-card cg-section">
     <h2 class="section-heading">Quick reference</h2>
     <div class="algo-table-wrap">
-      <table class="algo-table cg-ref-table">
+      <table data-colw="guide.syntax" class="algo-table cg-ref-table">
         <thead>
           <tr><th>Syntax</th><th>Meaning</th></tr>
         </thead>

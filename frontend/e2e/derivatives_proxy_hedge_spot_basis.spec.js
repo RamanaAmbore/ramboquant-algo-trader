@@ -295,15 +295,14 @@ test.describe('Proxy-hedge Exp P&L / Payoff spot-basis regression (GOLDM/GOLDBEE
 
     const pageSrc = await fs.readFile(
       new URL('../src/routes/(algo)/admin/derivatives/+page.svelte', import.meta.url), 'utf8');
-    expect(pageSrc, 'Call site must pass _undLive[selectedUnderlying] to synthEquityOnlyStrategy')
+    expect(pageSrc, 'Call site must pass the selected quote to synthEquityOnlyStrategy')
       .toContain('synthEquityOnlyStrategy(enabledEqs, selectedUnderlying, _target?.ltp, _target?.close)');
-    // D2: payoffPrevClose Tier-1b symmetry fix.
-    const payoffPrevCloseBlock = pageSrc.slice(
-      pageSrc.indexOf('const payoffPrevClose'),
-      pageSrc.indexOf('const payoffPrevClose') + 1200,
-    );
-    expect(payoffPrevCloseBlock, 'payoffPrevClose missing the Tier-1b _undLive[sel]?.close fallback (D2 fix)')
-      .toContain('_undLive[sel]?.close');
+    // D2: payoffPrevClose must share payoffSpot's basis: both are read off one
+    // `underlyingQuote` of the real underlying (never the proxy ETF's own close).
+    expect(pageSrc, 'payoffSpot and payoffPrevClose must come from the same quote (D2)')
+      .toMatch(/if \(_payoffQuote\?\.ltp\) return _payoffQuote\.ltp;[\s\S]{0,600}if \(_payoffQuote\?\.prevClose\) return _payoffQuote\.prevClose;/);
+    expect(pageSrc, 'the payoff quote must be the grids\' own object (D2)')
+      .toContain('const sel = _undQuotes[selectedUnderlying];');
     // D3: _legExpPnlDisplay must value eq legs at the PASSED spot, not a
     // hardcoded liveSpot-only map.
     expect(pageSrc, 'D3 fix missing — _eqExpPnlByKey (hardcoded liveSpot) should be gone')

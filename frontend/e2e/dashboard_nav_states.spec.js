@@ -77,8 +77,8 @@ test.describe('Stale-code guard (grep)', () => {
     );
     // Old: catch (_) { /* leave at last-good */ }
     expect(src).not.toMatch(/catch\s*\(\s*_\s*\)\s*\{[^}]*leave at last-good/);
-    // New: _navFetchError must be referenced.
-    expect(src).toMatch(/_navFetchError/);
+    // The chip's fetch error is surfaced from navStore.
+    expect(src).toMatch(/navStore\.firmError/);
   });
 });
 

@@ -46,6 +46,7 @@ from decimal import Decimal
 from typing import Optional
 
 from sqlalchemy import select, and_, asc
+from backend.shared.exchanges import exch_or_default
 
 logger = logging.getLogger(__name__)
 
@@ -312,7 +313,7 @@ def _build_symbol_exchange_map(open_lots) -> dict[str, str]:
     for lot in open_lots:
         sym = (lot.symbol or "").upper()
         if sym and sym not in result:
-            result[sym] = (lot.exchange or "NFO").upper()
+            result[sym] = exch_or_default(lot.exchange).upper()
     return result
 
 

@@ -35,6 +35,6 @@ test('dashboard vs NIFTY resolves from the batch quote via symbolStore', async (
     ] }) }));
   await page.goto('/dashboard', { waitUntil: 'domcontentloaded' });
   const stat = (label) => page.locator('.eq-stat').filter({ has: page.locator('.eq-stat-k', { hasText: label }) }).locator('.eq-stat-v');
-  await expect(stat('TODAY %')).toHaveText('+10.00%', { timeout: 25_000 });
+  await expect(stat('DAY % (MV)')).toHaveText('+10.00%', { timeout: 25_000 });
   await expect(stat('vs NIFTY')).toHaveText('+9.00%', { timeout: 25_000 });
 });

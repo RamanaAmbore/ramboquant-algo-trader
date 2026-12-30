@@ -1,4 +1,5 @@
 <script>
+  import InfoHint from '$lib/InfoHint.svelte';
   import { todayIST } from '$lib/dateFormat.js'; import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { authStore } from '$lib/stores';
@@ -1005,12 +1006,9 @@
   <!-- Recipient row -->
   <div class="grid grid-cols-1 md:grid-cols-2 gap-3 mb-3">
     <div>
-      <span class="field-label">Preset recipients</span>
+      <span class="field-label">Preset recipients{emailPreset !== '' ? ` (${emailPresetCount})` : ''}</span>
       <Select ariaLabel="Recipient preset" bind:value={emailPreset}
         options={PRESET_OPTIONS} />
-      {#if emailPreset !== ''}
-        <p class="text-[0.58rem] text-[var(--c-muted)] mt-0.5 tabular-nums">{emailPresetCount} email address{emailPresetCount === 1 ? '' : 'es'}</p>
-      {/if}
     </div>
     <div>
       <span class="field-label" class:opacity-40={emailPreset !== ''}>Or pick specific</span>
@@ -1180,7 +1178,7 @@
           <div class="ip-modal-empty">No tokens minted yet.</div>
         {:else}
           <div class="ip-modal-tbl-wrap">
-            <table class="algo-table ip-modal-tbl">
+            <table data-colw="users.tokens" class="algo-table ip-modal-tbl">
               <thead>
                 <tr>
                   <th>Token</th>
@@ -1243,19 +1241,24 @@
                   onclick={previewStatement}>
             {stmtBusy ? 'Generating…' : 'Preview PDF'}
           </button>
-        </div>
-        <div class="ip-modal-fresh-hint">
-          Opens in a new tab. Latest NAV snapshot determines the
-          closing slice; log any pending subscription / redemption
-          events in the Events tab before previewing if the LP
-          joined mid-period.
+          <InfoHint popup text="Opens in a new tab. Latest NAV snapshot determines the closing slice; log any pending subscription / redemption events in the Events tab before previewing if the LP joined mid-period." />
         </div>
       </section>
       {/if}
 
       {#if portalTab === 'events'}
       <section class="ip-modal-mint">
-        <div class="ip-modal-section-head">Add event</div>
+        <div class="ip-modal-section-head">Add event
+          <InfoHint popup>
+          NAV/unit is the per-unit value at the event date.
+          <strong>Subscription:</strong> capital in, units increase.
+          <strong>Redemption:</strong> capital out, units decrease.
+          <strong>Bootstrap:</strong> a one-time seed event to
+          migrate the LP into the units model — set NAV/unit to
+          1.0 if you don't have a per-unit history yet. Events are
+          a passive journal today; the next slice flips NAV math
+          to consume them.
+          </InfoHint></div>
         <div class="ip-modal-mint-row">
           <label class="ip-modal-field">
             <span class="ip-modal-field-lbl">Type</span>
@@ -1293,16 +1296,6 @@
             {evBusy ? 'Adding…' : 'Add'}
           </button>
         </div>
-        <div class="ip-modal-fresh-hint">
-          NAV/unit is the per-unit value at the event date.
-          <strong>Subscription:</strong> capital in, units increase.
-          <strong>Redemption:</strong> capital out, units decrease.
-          <strong>Bootstrap:</strong> a one-time seed event to
-          migrate the LP into the units model — set NAV/unit to
-          1.0 if you don't have a per-unit history yet. Events are
-          a passive journal today; the next slice flips NAV math
-          to consume them.
-        </div>
       </section>
 
       <section class="ip-modal-list">
@@ -1328,7 +1321,7 @@
           <div class="ip-modal-empty">No events logged yet.</div>
         {:else}
           <div class="ip-modal-tbl-wrap">
-            <table class="algo-table ip-modal-tbl">
+            <table data-colw="users.ledger" class="algo-table ip-modal-tbl">
               <thead>
                 <tr>
                   <th>Date</th>

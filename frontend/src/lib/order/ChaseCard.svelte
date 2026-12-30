@@ -555,19 +555,19 @@
     {/snippet}
   </CardHeader>
 
-  <div class="cc-grid" role="grid">
+  <div class="cc-grid" role="grid" data-colw="chase">
     <div class="cc-row cc-row-h" role="row">
-      <span class="cc-col cc-col-acct">Account</span>
-      <span class="cc-col cc-col-side">Side</span>
-      <span class="cc-col cc-col-qty">Qty</span>
-      <span class="cc-col cc-col-sym">Symbol</span>
-      <span class="cc-col cc-col-limit">Limit</span>
-      <span class="cc-col cc-col-att">Attempts</span>
-      <span class="cc-col cc-col-age" title="Time until the next re-quote attempt">Next</span>
+      <span data-col="account" class="cc-col cc-col-acct">Account</span>
+      <span data-col="side" class="cc-col cc-col-side">Side</span>
+      <span data-col="qty" class="cc-col cc-col-qty">Qty</span>
+      <span data-col="symbol" class="cc-col cc-col-sym">Symbol</span>
+      <span data-col="limit" class="cc-col cc-col-limit">Limit</span>
+      <span data-col="attempts" class="cc-col cc-col-att">Attempts</span>
+      <span data-col="next" class="cc-col cc-col-age" title="Time until the next re-quote attempt">Next</span>
       {#if !compact}
-        <span class="cc-col cc-col-mode">Mode</span>
+        <span data-col="mode" class="cc-col cc-col-mode">Mode</span>
       {/if}
-      <span class="cc-col cc-col-actions"></span>
+      <span data-col="actions" class="cc-col cc-col-actions"></span>
     </div>
     {#each _orderedChases as row, _ci (row.id)}
       <div class="cc-row" class:cc-row-child={row.parent_order_id != null} role="row">
@@ -707,9 +707,9 @@
                distinct text labels/classes so the state is still legible. -->
           <span class="cc-col cc-col-acct cc-pending-acct" title={o.account || ''}>
             {#if o.status === 'OPEN'}
-              <span class="cc-pending-chip cc-pending-chip-pending" aria-label="Open order">OPEN</span>
+              <span class="algo-status-pill cc-pending-pill" aria-label="Open order" title="Open order">OPEN</span>
             {:else}
-              <span class="cc-pending-chip cc-pending-chip-pending" aria-label="Trigger pending">PENDING</span>
+              <span class="algo-status-pill cc-pending-pill" aria-label="Trigger pending" title="Trigger pending">TRIG</span>
             {/if}
           </span>
           <span class="cc-col cc-col-side cc-side-{(o.transaction_type || '').toLowerCase()}">
@@ -906,21 +906,21 @@
        still grows past its floor with room to spare, so nothing
        changes above ~460px. */
     grid-template-columns:
-      minmax(2.6rem, 1.4fr) /* acct  */
-      minmax(2.1rem, 0.6fr) /* side  */
-      minmax(2.1rem, 0.6fr) /* qty   */
-      minmax(4rem, 2.4fr)   /* sym   */
-      minmax(4.5rem, 1fr)   /* limit */
-      minmax(1.6rem, 0.8fr) /* att   */
+      var(--cw-account, minmax(2.6rem, 1.4fr)) /* acct  */
+      var(--cw-side, minmax(2.1rem, 0.6fr)) /* side  */
+      var(--cw-qty, minmax(2.1rem, 0.6fr)) /* qty   */
+      var(--cw-symbol, minmax(4rem, 2.4fr))   /* sym   */
+      var(--cw-limit, minmax(4.5rem, 1fr))   /* limit */
+      var(--cw-attempts, minmax(1.6rem, 0.8fr)) /* att   */
       /* 2026-10-16 fix — locked min so the countdown ("Next") stays
          legible on narrow (mobile) viewports instead of shrinking to
          an unreadable sliver under flex pressure from the other 8
          columns. Same "locked min so it always fits" rationale as the
          kill button's own minmax below. Operator: "the count time is
          not visible on mobile for chase." */
-      minmax(2.1rem, 0.6fr) /* age   */
-      minmax(2.6rem, 0.8fr) /* mode  */
-      minmax(2.6rem, auto); /* kill — locked min so the button always fits */
+      var(--cw-next, minmax(2.1rem, 0.6fr)) /* age   */
+      var(--cw-mode, minmax(2.6rem, 0.8fr)) /* mode  */
+      var(--cw-actions, minmax(2.6rem, auto)); /* kill — locked min so the button always fits */
     column-gap: 0.4rem;
     align-items: center;
     padding: 0.32rem 0;
@@ -932,10 +932,10 @@
   }
   .cc-compact .cc-row {
     grid-template-columns:
-      minmax(0, 1.4fr) minmax(0, 0.6fr) minmax(0, 0.6fr)
-      minmax(0, 2.4fr) minmax(0, 1fr) minmax(0, 0.8fr)
-      minmax(2.1rem, 0.6fr)   /* age — always shown now, locked min (2026-10-16) */
-      minmax(2.6rem, auto);
+      var(--cw-account, minmax(0, 1.4fr)) var(--cw-side, minmax(0, 0.6fr)) var(--cw-qty, minmax(0, 0.6fr))
+      var(--cw-symbol, minmax(0, 2.4fr)) var(--cw-limit, minmax(0, 1fr)) var(--cw-attempts, minmax(0, 0.8fr))
+      var(--cw-next, minmax(2.1rem, 0.6fr))   /* age — always shown now, locked min (2026-10-16) */
+      var(--cw-actions, minmax(2.6rem, auto));
   }
   /* Child rows — auto-attached legs of the parent above (typically
      the protective wing of a SELL option). Subtle violet left-rule
@@ -1155,21 +1155,13 @@
   }
   /* Status chip: OPEN and PENDING both amber (2026-10 P1 audit fix —
      see the template comment above for the "why", was green for OPEN). */
-  .cc-pending-chip {
-    display: inline-block;
-    font-size: var(--fs-xs);
-    padding: 0.18rem 0.42rem;
-    border-radius: 3px;
-    font-weight: 700;
-    letter-spacing: 0.06em;
-    text-transform: uppercase;
-    white-space: nowrap;
+  /* Size comes from the shared .algo-status-pill (app.css); only the colour is set here. */
+  .cc-pending-pill {
+    --st-fg: var(--c-action);
+    --st-bg: var(--algo-amber-12);
+    --st-border: var(--algo-amber-50);
   }
-  .cc-pending-chip-pending {
-    border: 1px solid var(--algo-amber-50);
-    background: var(--algo-amber-12);
-    color: var(--c-action);
-  }
+  .cc-row:not(.cc-row-h) { min-height: 32px; }
   .cc-pending-acct {
     display: flex;
     align-items: center;

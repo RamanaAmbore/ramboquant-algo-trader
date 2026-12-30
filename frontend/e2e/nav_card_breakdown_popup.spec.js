@@ -171,7 +171,7 @@ async function mockAll(page) {
 async function injectAuth(page) {
   await page.addInitScript(() => {
     sessionStorage.setItem('ramboq_token', 'test-token');
-    sessionStorage.setItem('ramboq_user', JSON.stringify({ username: 'partner1', role: 'partner' }));
+    sessionStorage.setItem('ramboq_user', JSON.stringify({ username: 'admin1', role: 'admin' }));
   });
 }
 
@@ -213,8 +213,10 @@ test('Day P&L value is clickable and opens a breakdown popup whose total matches
   // The popup's own TOTAL equals the card's already-displayed figure —
   // the exact invariant buildBreakdownRows() guarantees by construction.
   expect(panelText).toContain(expectedStr);
-  // Formula caption is present.
-  expect(panelText.toLowerCase()).toContain('day p&l');
+  // Formula footnote sits behind the header InfoHint.
+  await expect(panel.locator('.ncb-caption')).toHaveCount(0);
+  await panel.locator('.card-header .info-btn').click();
+  await expect(page.locator('.info-popout')).toContainText(/day p&l/i);
 });
 
 test('Realized value opens a breakdown popup whose total matches the card figure, built from net_account_totals', async ({ page }) => {
@@ -462,6 +464,8 @@ test('after a close + reopen of the SAME kind, the popup still live-updates on a
 });
 
 test('Unrealized popup never shows a spurious "Unattributed" row after a live LTP tick lands mid-session (advisor-reviewed fix)', async ({ page }) => {
+  // #187: a tick is used only while the exchange is open: a fixed weekday session time.
+  await page.clock.setFixedTime(new Date('2026-12-30T05:30:00Z'));
   await injectAuth(page);
   await mockAll(page);
   // average_price is required for the live-LTP branch of
@@ -493,7 +497,7 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
     sym.mergeSymbolUpdate('TCS', { ltp: 150 });
     // @ts-ignore
     const md = await import('/src/lib/data/marketDataStores.svelte.js');
-    md.pulseHoldingsStore.load({ fresh: true });
+    md.holdingsStore.load({ fresh: true });
   });
   // live leg: (150-100)*10 = 500. unrealizedTotal = positions(5000-2000=3000) + 500 = 3500.
   const expectedStr = await _aggCompactStr(page, 3500);
@@ -504,7 +508,7 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
       await page.evaluate(async () => {
         // @ts-ignore
         const md = await import('/src/lib/data/marketDataStores.svelte.js');
-        await md.pulseHoldingsStore.load({ fresh: true });
+        await md.holdingsStore.load({ fresh: true });
       });
     }
     return ((await unrealized.textContent()) || '').includes(expectedStr);

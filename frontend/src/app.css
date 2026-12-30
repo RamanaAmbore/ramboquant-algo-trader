@@ -3319,10 +3319,74 @@
   }
 }
 
-/* Fills available height in a fullscreen card. Set --fs-chrome-h to account for card header height. */
-.fs-card-on .fs-content-fill {
-  height: calc(100vh - 4rem - var(--fs-chrome-h, 6rem));
-  overflow-y: auto;
+/* ── Full-screen fill: the one mechanism for every full-screen card ─────
+   The card is a flex column and keeps scrolling if content cannot fit.
+     .fs-fill   the element that takes the remaining height (grid, chart,
+                list, pane). Raise or lower its floor with --fs-fill-min.
+     .fs-pass   every wrapper between the card and a .fs-fill element.
+     .fs-split  a stack of equal panels that share the height.
+   No component sets its own viewport-height calc for full screen. Grid
+   column widths: $lib/data/fullscreenFit.js. */
+.fs-card-on { display: flex !important; flex-direction: column; }
+.fs-card-on > * { flex-shrink: 0; }
+/* Opaque: a dimmed or translucent card let the page show through. The
+   public performance cards keep their cream theme; .lab-card is already an
+   opaque gradient and must look the same in both sizes. */
+.fs-card-on { opacity: 1 !important; }
+.fs-card-on:not(.perf-grid-card):not(.lab-card) { background-color: var(--card-stop-base) !important; }
+:is(.fs-card-on, .fs-sheet) .fs-pass {
+  display: flex !important;
+  flex-direction: column !important;
+  flex: 1 0 auto !important;
+  min-height: 0 !important;
+  max-width: none !important;
+}
+:is(.fs-card-on, .fs-sheet) .fs-fill {
+  flex: 1 1 0 !important;
+  height: auto !important;
+  max-height: none !important;
+  max-width: none !important;
+  min-height: var(--fs-fill-min, 240px) !important;
+}
+.fs-card-on .fs-split { display: flex !important; flex-direction: column !important; }
+.fs-card-on .fs-split > * { flex: 1 0 var(--fs-split-min, 200px) !important; }
+
+/* A card opened full screen inside a sheet modal fills the sheet: the
+   sheet's entry transform makes it the containing block, so the page-level
+   top offset would be applied a second time. */
+/* Lists: the container fills the space; rows and cards keep their natural
+   size, packed at the top, and scroll when there are many. Nothing stretches
+   one row or card to use up spare height. `.fs-rows-in` is a list inside a
+   separate scroll container. `.fs-sheet` is an always-full sheet. */
+:is(.fs-card-on, .fs-sheet) .fs-rows {
+  display: grid !important;
+  grid-auto-rows: max-content;
+  align-content: start !important;
+}
+:is(.fs-card-on, .fs-sheet) .fs-rows-in { min-height: 100%; }
+:is(.fs-card-on, .fs-sheet) .log-rows.fs-rows:not(.lp-multicol) { grid-template-columns: minmax(0, 1fr); }
+/* Narrow two-column logs are one column (their own rule is display:block). */
+@media (max-width: 900px) {
+  :is(.fs-card-on, .fs-sheet) .lp-multicol.fs-rows { grid-template-columns: minmax(0, 1fr); }
+}
+/* A scroll panel whose list or placeholder takes the height left under its
+   other children. */
+:is(.fs-card-on, .fs-sheet) .fs-column { display: flex !important; flex-direction: column; }
+:is(.fs-card-on, .fs-sheet) .fs-column > :is(.fs-rows, .fs-empty) { flex: 1 0 auto; }
+/* An empty-state placeholder takes the whole list area. */
+:is(.fs-card-on, .fs-sheet) .fs-empty { min-height: 100%; box-sizing: border-box; display: grid; place-content: center; }
+.canonical-modal-panel .fs-card-on { inset: 0 !important; }
+
+/* A card inside a full-screen card (the order book inside the /orders
+   section) stays in flow and takes the room left, so its siblings (held
+   orders) are not covered. */
+.fs-card-on .fs-card-on {
+  position: relative !important;
+  inset: auto !important;
+  flex: 1 1 0 !important;
+  min-height: var(--fs-fill-min, 320px) !important;
+  box-shadow: none !important;
+  animation: none !important;
 }
 
 /* In FULLSCREEN mode the card controls (Refresh, Search, Download,
@@ -3333,8 +3397,8 @@
    no longer applicable.)
 
    Header stickiness:
-     .card-header (a direct child of the
-     scrolling .fs-card-on container) are pinned to the top of the
+     The card's own .card-header (a direct child of the
+     scrolling .fs-card-on container) is pinned to the top of the
      scroll viewport so the control cluster never scrolls out of view.
      z-index: 1 keeps the sticky header above grid rows that would
      otherwise bleed under it during scroll.
@@ -3355,7 +3419,7 @@
 
    (The retired .opt-section-h-grid Payoff header rule is removed;
    the Payoff card header is a CardHeader.) */
-.fs-card-on .card-header {
+.fs-card-on > .card-header {
   position: sticky !important;
   top: 0 !important;
   z-index: 1 !important;
@@ -3510,12 +3574,6 @@
   color: #fbbf24;
   border-color: rgba(251, 191, 36, 0.5);
 }
-.act-events-hint {
-  font-size: 0.56rem;
-  color: rgba(180, 200, 230, 0.65);
-  font-family: ui-monospace, monospace;
-  letter-spacing: 0.02em;
-}
 
 /* ── Canonical .algo-card — compact, padded card ─────────────────────────── */
 /* Tighter sibling of .algo-status-card. Flat — no left-edge accent. Operator
@@ -3550,19 +3608,9 @@
 .algo-status-card[data-status="held"]      { --st-fg: #c084fc; --st-bg: rgba(192,132,252,0.12); --st-border: rgba(192,132,252,0.38); }
 
 /* Shared status pill — inherits color from parent .algo-status-card[data-status].
-   Fixed width (2026-10-29, amends the 2026-10-24 min-width fix): a min-width
-   FLOOR still let a long single word (CANCELLED, REJECTED, "⚠ KILL FAILED")
-   grow past it and render wider than OPEN/FILLED in the same column —
-   operator: "cacelled/rejected has more width than others. keep all of them
-   as same width." Fixed width is now a true ceiling too; white-space:normal +
-   word-break:break-word wraps a long label onto a second row WITHIN that same
-   width instead of growing the pill or clipping. Short labels (OPEN, FILLED,
-   HELD, GTT) still render on one line and stay vertically centered via the
-   parent flex row. text-align:center keeps either row centered. Unaffected at
-   mobile widths: the pill lives in a flex row with its own `flex-shrink: 0`,
-   and the rest of that row's siblings (symbol, account) already carry
-   `min-w-0 truncate` to absorb the difference — see
-   order_card_mobile_pill_overflow.spec.js. */
+   One size for every status: fixed width, one line (a long raw broker status
+   ellipsizes; callers put the full text in `title`). `max-width` lets a narrow
+   grid column (chase rows) shrink every pill alike. */
 .algo-status-pill {
   font-size: 0.55rem;
   font-weight: 600;
@@ -3570,16 +3618,57 @@
   letter-spacing: 0.04em;
   padding: 0.15rem 0.3rem;
   border-radius: 3px;
-  white-space: normal;
-  word-break: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
   line-height: 1.15;
   flex-shrink: 0;
   width: 5.5rem;
+  max-width: 100%;
+  box-sizing: border-box;
   text-align: center;
   color: var(--st-fg, var(--text-muted));
   background: var(--st-bg, rgba(126,151,184,0.08));
   border: 1px solid var(--st-border, rgba(126,151,184,0.25));
 }
+
+/* Order-card action strip. Every order card reserves it, with or without
+   buttons, so a working order is the same size as a finished one. */
+.oc-actions-slot { display: flex; align-items: center; gap: 8px; min-height: 1.75rem; margin-top: 6px; }
+.oc-actions-slot .oc-note {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  min-width: 0;
+  line-height: 1.2;
+}
+/* Three chip lines are reserved, so a card with few fields (held, rejected)
+   is as tall as a filled one with slippage. */
+.oc-chips { min-height: 4.1rem; align-content: flex-start; }
+.oc-actions-slot > div.held-actions { margin-top: 0; }
+.lp-oc-actions { display: flex; align-items: center; gap: 8px; }
+.lp-oc-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 1.75rem;
+  height: 1.75rem;
+  flex-shrink: 0;
+  padding: 0;
+  background: transparent;
+  border: 1px solid;
+  border-radius: var(--btn-radius);
+  cursor: pointer;
+}
+.lp-oc-btn:disabled { opacity: var(--btn-disabled-opacity); cursor: not-allowed; }
+.lp-oc-modify { border-color: var(--algo-sky-border); color: var(--c-info); }
+.lp-oc-modify:hover:not(:disabled) { background: var(--c-info-14); }
+.lp-oc-cancel { border-color: var(--btn-sell-border); color: var(--c-short); }
+.lp-oc-cancel:hover:not(:disabled) { background: var(--btn-sell-bg-hi); }
+.lp-oc-reconcile { border-color: var(--algo-sky-border); color: var(--algo-sky); }
+.lp-oc-reconcile:hover:not(:disabled) { background: var(--algo-sky-bg); }
 
 /* Mode pills — green SIM/REPLAY, sky PAPER, orange SHADOW, red LIVE, dashed
    muted DRAFT. Matches the navbar MODE_COLOR (canonical map, +layout.svelte)
@@ -4528,3 +4617,42 @@ button:not(:disabled):active,
 .er-err     { color: var(--c-short); }
 .er-pending { color: var(--c-sky); }
 .er-other   { color: var(--text-muted); }
+
+/* ── User-resizable columns ($lib/actions/resizableColumns.js) ───────────
+   Handle is created by the action, so it is styled globally. */
+.colw-handle {
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  /* never more than 30% of the column: the header's own tap target (sort,
+     tooltip label) must stay reachable on a narrow column. */
+  width: min(8px, 30%);
+  cursor: col-resize;
+  touch-action: none;
+  user-select: none;
+}
+.colw-handle:hover,
+.colw-handle:active {
+  background: linear-gradient(to left, var(--c-info) 0 2px, transparent 2px);
+}
+/* A header's own control (tooltip label, sort button) wins over the handle,
+   which stays draggable above and below it. The handle is the header's first
+   child, so a positioned control paints over it without a stacking context
+   (which would trap that control's popup). */
+:where(table[data-colw] > thead th) :where([role='button'], button, a) { position: relative; }
+@media (pointer: coarse) {
+  .colw-handle { width: min(14px, 30%); }
+  [data-colw] .ag-header-cell-resize { width: 14px; }
+}
+/* A narrowed column clips its content instead of painting over its
+   neighbour. Active only once a user has resized something. */
+table[data-colw-active] > * > tr > :is(th, td),
+[data-colw-active] [data-col],
+[data-colw-active] :is(.cand-row, .cand-row-underlying-anchor, .byund-row, .byund-row-total, .sl-row, .cc-row, .leg-row, .custom-pos-row) > :not(.cand-state-cell) {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* ...but never clip a cell while a popup inside it is open. */
+[data-colw-active] :is(th, td, span):has([aria-expanded='true']) { overflow: visible !important; }

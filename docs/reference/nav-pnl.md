@@ -150,10 +150,10 @@ Invariant: a pre-load placeholder that renders through a visible money pill is `
 **Performance page NAV grid and positions TOTAL read the shared stores; closed positions and flat rows handled (2026-12-15)** — Closes the 2026-12-04 "Frontend consumers" follow-up below and brings the page's TOTAL in line with NavStrip/Pulse. Pure helpers live in [positionsTotals.js](../../frontend/src/lib/data/positionsTotals.js); the page is [PerformancePage.svelte](../../frontend/src/lib/PerformancePage.svelte).
 - **NAV grid.** Reads `nav_cash`/`nav_positions`/`holdings_mtm`. Column headers are "Cash (net of premium)" and "Open options MV" (field names unchanged), and a caption states `NAV = Cash (net of premium) + Open options MV + Holdings Value`, noting that options MV is a market value (negative for short options), not a P&L. A large negative "Open options MV" is therefore not a loss. A row with no numeric data at all (`navRowHasData()` false, e.g. a never-fetched Dhan/Groww account) renders '—', not ₹0.00; the TOTAL still sums the raw rows.
 - **Partial-NAV banner.** `nb.errors` (understated legs, already masked server-side) are kept in `navErrors` and drive the `perf-nav-partial` banner ("NAV partial — N leg(s) understated"). A failed NAV fetch keeps the previous list.
-- **Positions TOTAL from store totals.** `positionsTotalsRow(rows, {dayPnlTotal, lifetimePnlTotal})` takes the Market P&L leg from `positionsDayPnlStore.filteredTotal(eff)` and the lifetime leg from `portfolioAggregates.livePositionsPnlByAccount` summed over the effective accounts; the local row sum is only the fallback when a store value is null (same precedent as `makeHoldingsTotals`). The Market P&L TOTAL tooltip footnotes how many `baseline_stale` rows it counts at lifetime P&L; those rows show '—' in their own Market P&L cell (as Pulse does).
+- **Positions TOTAL from the selector rows.** `positionsTotalsRow(rows)` is `sumRows` over the same store rows the grid shows (#187). The Market P&L TOTAL tooltip footnotes how many `baseline_stale` rows it counts at lifetime P&L; those rows show '—' in their own Market P&L cell (as Pulse does).
 - **Row identity includes `product`.** `perfRowKey()` is `account|tradingsymbol[|product]`; the backend returns one row per product, so the same symbol under MIS and NRML no longer collides in `getRowId`, the `updateGrid` key or the flash key, and the rows sum to the TOTAL.
-- **TOTAL percent rules.** TOTAL "Chg %" = `dayChangePct(TOTAL Market P&L, Σ positionPrevMv(row))`; TOTAL "P&L %" = Σ pnl of rows WITH a cost basis ÷ Σ |avg × qty| of those same rows (flat rows excluded from both sides). Both are `null` (rendered '—'), never 0, when there is no basis.
-- **Summary TOTAL under filters.** An account/country filter drops the server TOTAL row; `summaryTotalFromBody(kind, body)` re-synthesizes it from the filtered body rows.
+- **TOTAL percent rules.** TOTAL "Day %" = `dayChangePct(TOTAL Market P&L, Σ positionPrevMv(row))`; TOTAL "P&L %" = Σ pnl of rows WITH a cost basis ÷ Σ |avg × qty| of those same rows (flat rows excluded from both sides). Both are `null` (rendered '—'), never 0, when there is no basis.
+- **Summary TOTAL under filters.** `summaryRows(rows, keep)` builds the per-account body and the TOTAL from the same kept rows; the backend `summary` block is not read.
 - **Degraded and failed fetches.** `positionsStore.meta.degraded` shows the `perf-degraded-badge` banner ("Positions degraded — totals frozen at last good"). A rejected positions fetch sets `posFetchError` ("Positions refresh failed") and keeps the last rows. The page now also reloads periodically through `visibleInterval` (`max(30s, fill-watch interval)`), instead of only on mount/WS/book-changed.
 - **Not done / unverified.** The live cause of the operator's earlier "≈ -44" report was the NAV grid's "Open options MV" column (per the screenshot finding in the plan), not a P&L; no live re-check was made. The persisted `nav_daily` columns remain unreconciled (see the operator-decision bullet below).
 - Invariant: the Performance page's positions and summary TOTALs read the same store totals as NavStrip/Pulse for the same account scope, row identity includes `product`, and a TOTAL percent is `null` rather than 0 when it has no basis.
@@ -281,6 +281,15 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Payoff overlay "Day Mdl P&L" (2026-12-15)*: it is never derived from the actual Day P&L (`modelDayPnlStrict`); with no model value it is hidden, not shown equal to Day P&L.
 - *Closed-hours funds gate (2026-12-15)*: while closed in a different trading session, neither the funds route (including `?fresh=1`) nor NAV makes a live margins call; the leg is served from cache or marked understated.
 
+## One NAV store (#187, 2026-12-30)
+
+- `navStore` holds `firm` (`/auth/firm-nav`), `mine` (`/auth/me/nav`), `byAccount`, `history` and `investor`; per-identity slices are dropped on every token change.
+- **NAV day % = firm Day P&L / firm NAV** (`navDayPct`). Firm Day P&L is one element, `navStore.dayPnl` (`firmDayPnlOf`): the live book (positions + holdings), except that the server's `firm_day_pnl` stands in for a trader (scoped book), a sim/paper book, or before both legs have landed.
+- The dashboard hero percent is a different figure, Day P&L over previous market value, and is labelled "DAY % (MV)".
+- A viewer's share Day P&L is `navStore.dayPnl × share_pct`. Partner, trader and risk see only their share; the firm panel is for anonymous, admin and designated.
+- The investor portal's "Today's move" is unit-based against the prior snapshot and is not the NAV day %.
+- Guards: `derivationSsotGuards.test.js` ("one NAV source"), `navSsot.test.js`, `e2e/nav_ssot.spec.js`.
+
 ## Realized history vs current-session Day P&L (2026-12-20)
 
 `broker_pnl_history` rows are aggregated per symbol-month (no trade date), so NAV cannot drop "current-session" rows individually. The overlap with positions Day P&L is prevented upstream: the Console sync only imports after the 08:00 IST session roll (see pnl-sync-kite-dhan.md), and `_rpp_resolve_account_total` uses history OR history plus today's `realised` leg, never both for the same coverage. Tests: `test_nav_realized_no_session_overlap.py`.
@@ -297,3 +306,8 @@ Read these before touching this area; the sections below hold the full mechanism
 ## Known property: per-row Day P&L vs summary TOTAL (#37, decided 2026-12-26)
 
 A positions row's `day_change_val` is the ledger value; NavStrip and the summary TOTALs use the baseline-diff formula. They can differ (documented case: a partially closed commodity option, about 20,285). Agent loss guards, alert text and Performance body rows read the ledger value on purpose; the migration to one field was declined because it changes which number triggers guards. Revisit only if a guard misfires.
+
+**Book formulas in one place (#187, 2026-12-30)**
+- Holdings Day P&L = `(ltp − prev_close) × quantity` on the same LTP as value and lifetime P&L (`holdingDayPnl(h, tick)`, [nav.js](../../frontend/src/lib/data/nav.js)). The broker `day_change_val` stands only while both the tick and the polled price sit on `prev_close`, or when there is no `prev_close`.
+- Previous value of a flat row carried from yesterday is `prev_close × |overnight qty|`, so its closed Day P&L has a denominator.
+- Winners and losers rank positions and holdings by Day P&L, one row per symbol.

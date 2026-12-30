@@ -15,7 +15,6 @@ ALLOWED: set = {
     "algo/sim/driver.py::_iteration_scheduler",
     "algo/sim/driver.py::_run_loop",
     "algo/sim/replay_driver.py::_run_loop",
-    "algo/trade_fill_reconcile.py::_task_trade_fill_reconcile",
     "background.py::_supervised",
     "background_tasks/expiry_watch.py::_task_expiry_watch",
     "background_tasks/lifecycle.py::_task_closed_hours_refresh",

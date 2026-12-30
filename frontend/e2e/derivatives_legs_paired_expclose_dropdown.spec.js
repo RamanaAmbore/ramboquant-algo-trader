@@ -10,35 +10,25 @@
  *     (`sortRowsByAccountOnly`): root → tier → strike ASC → CE/PE →
  *     symbol.
  *   - 'paired' — today's CE/PE auto-pair-grouped view, relabeled
- *     (`sortRowsByPairGroup`), stable within a pair group — i.e. it
+ *     (close-plan pair order), stable within a pair group — i.e. it
  *     does NOT re-sort members of the same pair group by strike.
  *   - 'expiry' — Exp Close, unchanged.
  *
- * Fixture design (the divergence proof): two NIFTY CE legs, same
- * account, opposite sign — one long at the HIGHER strike (24000), one
- * short at the LOWER strike (22000), sent to the mocked
- * `/api/positions` endpoint in that (high-strike-first) order. The
- * frontend's own lot-waterfall auto-pairing (`lotPairSplit.js:
- * splitPairedLots`, grouped by (account, root, optType) — same-optType
- * CE-vs-CE netting, not a CE/PE straddle) matches these two into ONE
- * pair group regardless of which strike arrived first, so:
- *   - 'paired' preserves the ORIGINAL array order (both rows share one
- *     group key; stable sort keeps index order): 24000 CE, then
- *     22000 CE.
- *   - 'legs' sorts by strike ASC: 22000 CE, then 24000 CE — the EXACT
- *     REVERSE of 'paired' for this fixture.
- * A test that only checked row COUNTS (or a fixture where the two
- * orderings happen to coincide) would pass even if both modes ran the
- * identical sort — this fixture is deliberately built so they cannot.
+ * Fixture design (the divergence proof): two NIFTY CE legs, same account,
+ * one long at 24000 (sent first, the only one the mocked close plan says to
+ * close), one short at 22000.
+ *   - 'paired' follows the server plan (issue 179): rows with lots to close
+ *     come first, so 24000 then 22000.
+ *   - 'legs' sorts by strike ASC: 22000 then 24000, the exact reverse.
  *
  * Five quality dimensions:
  *  1. SSOT   — asserts the real rendered DOM order, driven by the real
  *              `composeDisplayedCandidates`/`sortRowsByAccountOnly`/
- *              `sortRowsByPairGroup` functions — no reimplementation.
+ *              plan-ordering functions — no reimplementation.
  *  2. Perf   — no extra polling; page's normal load + one dropdown
  *              interaction per mode switch.
  *  3. Stale  — regression guard: if the dropdown wiring regresses to
- *              mode 'legs' always calling `sortRowsByPairGroup` (or
+ *              mode 'legs' always using the paired order (or
  *              vice versa), this fixture's divergence makes the test
  *              fail loudly, not silently pass.
  *  4. Reuse  — reuses the proven `_mockCommonEndpoints` shape from
@@ -135,6 +125,17 @@ async function _mockCommonEndpoints(page, rows) {
     });
   });
 
+  // Plan: only the 24000 leg has lots to close, so Paired (plan order:
+  // something to close first) is the reverse of the Legs strike order.
+  const planLeg = (symbol, qty, close) => ({ id: symbol, account: 'ZG####', symbol, underlying: UNDERLYING,
+    option_type: 'CE', qty, lots: qty / 75, moneyness: close ? 'ITM' : 'OTM', pair_id: null,
+    residual_qty: close ? qty : 0, needs_close: close });
+  await page.route('**/api/expiry/close-plan**', (route) => {
+    route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ exchanges: [
+      { exchange: 'NFO', status: 'ok', note: '', pairs: [],
+        legs: [planLeg(SYM_HIGH, 75, true), planLeg(SYM_LOW, -75, false)] }] }) });
+  });
+
   // Quote stream — heartbeat only, no live ticks needed for this test.
   await page.route('**/api/quotes/stream', async (route) => {
     route.fulfill({ status: 200, contentType: 'text/event-stream', body: 'event: heartbeat\ndata: {}\n\n' });
@@ -189,14 +190,12 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     // returned null here, since legsTab is now 'paired', not 'legs'.
     await expect(anchor, "underlying anchor must ALSO render on the 'paired' view (confirmed regression if hidden)")
       .toBeVisible({ timeout: 10_000 });
+    // The order changes when the plan arrives, so poll it.
+    await expect.poll(async () => {
+      const order = await _rowSymbols(page);
+      return order.findIndex((x) => x.includes('24000')) - order.findIndex((x) => x.includes('22000'));
+    }, { message: "'paired': 24000 (lots to close) sorts before 22000, the reverse of 'legs'" }).toBeLessThan(0);
     const pairedOrder = await _rowSymbols(page);
-    const pairedIdx22000 = pairedOrder.findIndex((s) => s.includes('22000'));
-    const pairedIdx24000 = pairedOrder.findIndex((s) => s.includes('24000'));
-    expect(pairedIdx24000, "'paired' mode: 24000 (sent first) must sort BEFORE 22000 — the exact reverse of 'legs'")
-      .toBeLessThan(pairedIdx22000);
-
-    // The two modes must disagree on this fixture — proves 'legs' and
-    // 'paired' are genuinely different sort functions, not aliases.
     expect(legsOrder).not.toEqual(pairedOrder);
 
     // ── Mode 3: 'expiry' (Exp Close) — header sort becomes inert, and
@@ -230,29 +229,10 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
   });
 
   /**
-   * 2026-11 operator correction — reverses an earlier explicit decision
-   * (made when the 2-option AlgoTabs strip became this 3-option dropdown)
-   * to KEEP the St (pairing-state) badge visible on all 3 views, including
-   * the new unpaired 'legs' default. The St column represents AUTO-PAIRED/
-   * ORPHAN pairing state (positionStateBadge.js) — the whole point of the
-   * new 'legs' view is to show positions WITHOUT CE/PE pairing, so showing
-   * a pairing-state column there is meaningless. St is now:
-   *   - 'legs'   — REMOVED from layout entirely: no header cell, no
-   *                per-row cell, no underlying-anchor cell, no TOTAL-row
-   *                filler cell, and the matching 28px grid-template-columns
-   *                track is dropped too (not just blanked — the other
-   *                columns reflow left to fill the gap).
-   *   - 'paired' — UNCHANGED, today's existing behavior: header + per-row
-   *                badges fully render (matches the OLD pre-dropdown
-   *                "Legs" tab, byte-for-byte).
-   *   - 'expiry' — UNCHANGED, today's existing (2026-10-17) behavior: the
-   *                header cell and the 28px track both stay in the DOM,
-   *                but each row's own `.cand-state-cell` content is blank
-   *                (no badge, no background/color/border) — Exp Close has
-   *                its OWN identity system (`.expiry-id-chip`, C1/C2/N1/N2)
-   *                instead. This test documents, not changes, that behavior.
+   * issue 179 — no view has a St column; Paired and Exp Close add the
+   * Covered and To close columns, Legs does not.
    */
-  test('St column: removed from layout on legs, present on paired, present-but-empty on expiry', async ({ page }) => {
+  test('columns: no St anywhere; Covered / To close on Paired and Exp Close only', async ({ page }) => {
     await loginAsAdmin(page);
     const rows = [_ceRow(SYM_HIGH, 75, 24000), _ceRow(SYM_LOW, -75, 22000)];
     await _mockCommonEndpoints(page, rows);
@@ -263,84 +243,22 @@ test.describe('Derivatives Legs card — Legs/Paired/Exp Close dropdown', () => 
     await expect(trigger).toBeVisible({ timeout: 20_000 });
     await expect(page.locator('.cand-row:not(.cand-row-total)')).toHaveCount(2, { timeout: 20_000 });
 
-    const stHeader = page.locator('.cand-headrow .cand-state-hdr');
-    const anchor = page.locator('.cand-body-rows > .cand-row-underlying-anchor');
-    const firstRealRow = page.locator('.cand-row:not(.cand-row-total)').first();
     const totalRow = page.locator('.cand-row.cand-row-total');
     const grid = page.locator('.cand-grid');
-
-    /** Computed `grid-template-columns` track count (one length per track). */
-    async function trackCount() {
-      const gtc = await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns);
-      return gtc.trim().split(/\s+/).filter(Boolean).length;
-    }
-
-    /** Symbol-column cell x-position agrees across header/data-row/TOTAL —
-     *  proves the removed St track didn't leave the other columns
-     *  misaligned relative to each other (the exact failure mode a
-     *  track-count mismatch between `.cand-grid` and a row's own subgrid
-     *  child count would produce). */
-    async function symbolColumnAligned() {
-      const [hdrBox, rowBox, totalBox] = await Promise.all([
-        page.locator('.cand-headrow [role="columnheader"]', { hasText: 'Symbol' }).first().boundingBox(),
-        firstRealRow.locator('.cand-sym').boundingBox(),
-        totalRow.locator('.cand-total-label').boundingBox(),
-      ]);
-      expect(hdrBox, 'Symbol header box').not.toBeNull();
-      expect(rowBox, 'Symbol data-row box').not.toBeNull();
-      expect(totalBox, 'TOTAL label box').not.toBeNull();
-      expect(Math.abs(hdrBox.x - rowBox.x), `header.x=${hdrBox.x} row.x=${rowBox.x}`).toBeLessThan(1.5);
-      expect(Math.abs(hdrBox.x - totalBox.x), `header.x=${hdrBox.x} total.x=${totalBox.x}`).toBeLessThan(1.5);
-    }
-
-    // ── 'legs' (default) — St removed entirely: 23 base tracks, plus the 3
-    //    wide-only decision columns (Close cost / Θ yield / Dist σ) at
-    //    >=1180px; the 3 cells always exist in the DOM, display:none below
-    //    that breakpoint with their tracks removed in lockstep ───
+    const toCloseHdr = page.locator('.cand-headrow > span', { hasText: /^To close$/ });
+    const trackCount = async () => (await grid.evaluate((el) => getComputedStyle(el).gridTemplateColumns))
+      .trim().split(/\s+/).filter(Boolean).length;
     const decisionTracks = (page.viewportSize()?.width ?? 0) >= 1180 ? 3 : 0;
-    await expect(trigger).toHaveText(/^Legs/);
-    await expect(stHeader, "St header must not exist on 'legs'").toHaveCount(0);
-    await expect(firstRealRow.locator('.cand-state-cell'), "a leg row's St cell must not exist on 'legs'").toHaveCount(0);
-    await expect(anchor.locator('.cand-state-cell'), "the underlying-anchor's St cell must not exist on 'legs'").toHaveCount(0);
-    // TOTAL row's state-track filler `<span></span>` is indistinguishable
-    // from other unlabelled filler spans by class — assert via the total
-    // child-span COUNT instead (26 on 'legs', one fewer than 'paired'/
-    // 'expiry' below), which is the direct DOM-child analogue of the
-    // subgrid-track-count check for this one row.
-    const legsTotalSpanCount = await totalRow.locator('> span').count();
-    expect(legsTotalSpanCount, "TOTAL row span count on 'legs'").toBe(26);
-    expect(await trackCount(), "'.cand-grid' track count on 'legs'").toBe(23 + decisionTracks);
-    await symbolColumnAligned();
 
-    // ── 'paired' — St fully present (byte-identical to the OLD "Legs") ──
-    await trigger.click();
-    await page.getByRole('option', { name: /^Paired/ }).click();
-    await expect(trigger).toHaveText(/^Paired/);
-    await expect(stHeader, "St header must exist on 'paired'").toHaveCount(1);
-    await expect(firstRealRow.locator('.cand-state-badge-btn'), "a leg row's St badge must render on 'paired'")
-      .toHaveCount(1);
-    await expect(anchor.locator('.cand-state-badge-btn[data-pos-state="anchor"]'),
-      "the underlying-anchor's St badge must render on 'paired'").toHaveCount(1);
-    const pairedTotalSpanCount = await totalRow.locator('> span').count();
-    expect(pairedTotalSpanCount, "TOTAL row span count on 'paired'").toBe(27);
-    expect(await trackCount(), "'.cand-grid' track count on 'paired'").toBe(24 + decisionTracks);
-    await symbolColumnAligned();
-
-    // ── 'expiry' (Exp Close) — St header + track stay, cell content is
-    //    blank (2026-10-17 pre-existing decision, unchanged by this fix);
-    //    the underlying-anchor row never renders here (pre-existing) ────
-    await trigger.click();
-    await page.getByRole('option', { name: /^Exp Close/ }).click();
-    await expect(trigger).toHaveText(/^Exp Close/);
-    await expect(stHeader, "St header must still exist (present-but-inert) on 'expiry'").toHaveCount(1);
-    expect(await trackCount(), "'.cand-grid' track count on 'expiry'").toBe(24 + decisionTracks);
-    const expiryRow = page.locator('.cand-row:not(.cand-row-total)').first();
-    const expiryCount = await expiryRow.count();
-    if (expiryCount > 0) {
-      const expiryStCell = expiryRow.locator('.cand-state-cell');
-      await expect(expiryStCell, "Exp Close row's St cell must still exist in the DOM").toHaveCount(1);
-      await expect(expiryStCell.locator('.cand-state-badge-btn'),
-        "Exp Close row's St cell must render NO badge (2026-10-17 decision)").toHaveCount(0);
+    for (const [name, spans, tracks, planCols] of /** @type {const} */ ([
+      [/^(✓ )?Legs/, 26, 23, 0], [/^(✓ )?Paired/, 28, 25, 1], [/^(✓ )?Exp Close/, 28, 25, 1]])) {
+      await trigger.click();
+      await page.getByRole('option', { name }).click();
+      await expect(trigger).toHaveText(name);
+      await expect(page.locator('.cand-state-hdr, .cand-state-cell')).toHaveCount(0);
+      await expect(toCloseHdr).toHaveCount(planCols);
+      await expect(totalRow.locator('> span')).toHaveCount(spans);
+      await expect.poll(trackCount).toBe(tracks + decisionTracks);
     }
   });
 

@@ -240,7 +240,9 @@ async def test_close_once_applies_close_override_and_rebuilds_positions_summary(
         "_override_stale_close_from_snapshot must be called with the raw "
         "positions DataFrame from _fetch_positions_direct"
     )
-    mock_rebuild.assert_called_once_with(df_p)
+    # #187: the patch sequence returns a copy (backstop), not df_p itself.
+    mock_rebuild.assert_called_once()
+    assert mock_rebuild.call_args.args[0]['tradingsymbol'].tolist() == ['RELIANCE']
     assert state["close_seg_state"]["MCX"]["last_close"] == now.date(), (
         "close summary must complete (last_close updated) even with the "
         "override/rebuild step inserted"

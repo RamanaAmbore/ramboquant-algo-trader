@@ -5,6 +5,7 @@ the facade re-exports every name below.
 """
 
 from typing import Optional
+from sqlalchemy import text
 from datetime import date
 import json
 
@@ -57,8 +58,13 @@ def _extract_snapshot_extras(r: dict, ltp_val: float | None,
         "settled":         bool(settled),
     }
 
+def fallback_ltp_source(r: dict, ltp_val: "float | None") -> "str | None":
+    """'broker_close' when the stored ltp stands in for a missing last_price (#187)."""
+    return "broker_close" if ltp_val is not None and not r.get("last_price") else None
+
+
 def _row_payload_with_extras(r: dict, ltp_val: float | None,
-                             settled: bool) -> str:
+                             settled: bool, ltp_source: "str | None" = None) -> str:
     """Build the `payload_json` string with an embedded `snapshot_extras`
     block. Returns a JSON-encoded str. Ensures broker's raw row is still
     the top-level object (backwards compatible with any existing reader
@@ -66,6 +72,8 @@ def _row_payload_with_extras(r: dict, ltp_val: float | None,
     body = dict(r)
     try:
         body["snapshot_extras"] = _extract_snapshot_extras(r, ltp_val, settled)
+        if ltp_source:      # `ltp` is not a traded price; price readers skip the row
+            body["snapshot_extras"]["ltp_source"] = ltp_source
     except Exception:
         pass  # never let payload enrichment fail the snapshot
     return json.dumps(body, default=str)
@@ -350,8 +358,12 @@ def _positions_build_row(
     """
     from backend.api.algo.pnl_math import closed_position_entry_price, closed_position_entry_lots
 
+    ltp_source = fallback_ltp_source(r, ltp_val)
     if qty_contracts == 0:
+        traded = ltp_val
         ltp_val = _closed_position_exit_ltp(r, ltp_val, oq_raw, multiplier)
+        if ltp_val != traded:
+            ltp_source = "exit_vwap"
         avg_cost_val = closed_position_entry_price(r, avg_px or None, oq_raw, multiplier)
         entry_qty_raw = closed_position_entry_lots(r, oq_raw)
         if entry_qty_raw is not None:
@@ -386,7 +398,7 @@ def _positions_build_row(
         # field already equals realised + unrealised).
         "total_pnl":      _positions_row_total_pnl(r),
         "previous_close": previous_close_val,
-        "payload_json":   _row_payload_with_extras(r, ltp_val, settled),
+        "payload_json":   _row_payload_with_extras(r, ltp_val, settled, ltp_source),
     }
 
 def _trades_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
@@ -416,11 +428,26 @@ def _trades_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]
         })
     return rows
 
+def funds_symbol(segment: str) -> str:
+    """Sentinel symbol of a funds row. daily_book is unique on (date, account,
+    kind, symbol), so each segment needs its own; equity keeps `__seg__`."""
+    return "__seg__" if segment == "equity" else f"__seg__{segment}"
+
+
+async def drop_legacy_funds_row(session, row: dict) -> None:
+    """Remove the pre-#187 row that held a non-equity segment under `__seg__`."""
+    if row["segment"] == "equity":
+        return
+    await session.execute(text(
+        "DELETE FROM daily_book WHERE date = :date AND account = :account "
+        "AND kind = 'funds' AND symbol = '__seg__' AND segment = :segment"),
+        {k: row[k] for k in ("date", "account", "segment")})
+
+
 def _funds_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
     """Per-segment funds snapshot rows. One row per (account, segment).
-    Goes into daily_book with kind='funds', symbol='__seg__' (sentinel
-    since the table's unique constraint requires a symbol), exchange =
-    segment_label uppercased.
+    Goes into daily_book with kind='funds', symbol=funds_symbol(segment),
+    exchange = segment_label uppercased.
 
     The amount columns map to:
         qty       — utilised.debits (total cash spent today; integer ₹)
@@ -440,7 +467,7 @@ def _funds_rows(account: str, target_date: date, raw: list[dict]) -> list[dict]:
             "account":      account,
             "segment":      seg_label,
             "kind":         "funds",
-            "symbol":       "__seg__",
+            "symbol":       funds_symbol(seg_label),
             "exchange":     seg_label.upper(),
             "qty":          _f_qty,
             "lots":         _f_qty,   # Funds row: no lot concept; sentinel value

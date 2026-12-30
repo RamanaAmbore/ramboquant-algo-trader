@@ -29,7 +29,7 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 from backend.api.algo.daily_snapshot_rows import (  # noqa: F401
     _INTRADAY_FIELDS,
-    _closed_position_exit_ltp,
+    _closed_position_exit_ltp, fallback_ltp_source,
     _extract_snapshot_extras,
     _funds_rows,
     _is_zero_payload_row,
@@ -57,7 +57,7 @@ from backend.api.algo.daily_snapshot_fetch import (  # noqa: F401
 )
 from backend.api.algo.daily_snapshot_misc import (  # noqa: F401
     _snap_all_filtered,
-    _snap_bars_to_points,
+    _snap_bars_to_points, session_series,
     _snap_broadcast_book_changed,
 )
 
@@ -74,11 +74,6 @@ _local_executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="ramboq-s
 # ---------------------------------------------------------------------------
 
 from typing import Any as _Any, Callable as _Callable
-
-
-# ---------------------------------------------------------------------------
-# Segment classifier
-# ---------------------------------------------------------------------------
 
 
 # ---------------------------------------------------------------------------
@@ -191,7 +186,7 @@ def _holdings_rows(
                 float(r.get("close_price") or r.get("prev_close"))
                 if (r.get("close_price") or r.get("prev_close")) else None
             ),
-            "payload_json":   _row_payload_with_extras(r, ltp_val, settled and not mid_session),
+            "payload_json": _row_payload_with_extras(r, ltp_val, settled and not mid_session, fallback_ltp_source(r, ltp_val)),
         })
     if skipped:
         logger.warning(
@@ -1431,6 +1426,7 @@ async def snapshot_sparkline(*, settled: bool = False,
     rows: list[dict] = []
     for sym, exch, bars in results:
         points = _snap_bars_to_points(bars)
+        points = points and await session_series(points, sym, exch, now_ist, target_date)
         if not points:
             continue
         rows.append({

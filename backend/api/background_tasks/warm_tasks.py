@@ -8,6 +8,7 @@ from datetime import timedelta
 import pandas as pd
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from backend.api.background_tasks._common import logger
+from backend.shared.exchanges import exch_or_default
 
 
 async def _snapshot_book_symbols(days: int = 7) -> list[tuple[str, str]]:
@@ -146,7 +147,7 @@ def _sparkline_collect_positions(seen: set, pairs: list, cache_hit) -> None:
         if cached_p is not None and getattr(cached_p, "rows", None):
             for row in cached_p.rows:
                 sym  = str(getattr(row, "tradingsymbol", "") or "").upper().strip()
-                exch = str(getattr(row, "exchange", "") or "NFO").upper().strip()
+                exch = exch_or_default(getattr(row, "exchange", "")).upper().strip()
                 if sym:
                     key = (sym, exch)
                     if key not in seen:
@@ -161,7 +162,7 @@ def _sparkline_collect_positions(seen: set, pairs: list, cache_hit) -> None:
                 _p_exch = df_p["exchange"] if "exchange" in df_p.columns else pd.Series(["NFO"] * len(df_p))
                 for sym_raw, exch_raw in zip(df_p["tradingsymbol"], _p_exch):
                     sym  = str(sym_raw or "").upper().strip()
-                    exch = str(exch_raw or "NFO").upper().strip()
+                    exch = exch_or_default(exch_raw).upper().strip()
                     if sym:
                         key = (sym, exch)
                         if key not in seen:

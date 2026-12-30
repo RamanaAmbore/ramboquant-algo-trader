@@ -148,7 +148,7 @@ async function _setup(page) {
 }
 
 test.describe('Derivatives Legs grid — underlying-anchor row cell parity with real leg rows', () => {
-  test('source: anchor row child-span count matches the column-track count exactly (legs mode, no St)', () => {
+  test('source: anchor row child-span count matches the column-track count exactly (legs mode)', () => {
     const src = readFileSync(PAGE_SOURCE_PATH, 'utf-8');
     const anchorStart = src.indexOf('<div class="cand-row-underlying-anchor"');
     expect(anchorStart).toBeGreaterThanOrEqual(0);
@@ -161,9 +161,8 @@ test.describe('Derivatives Legs grid — underlying-anchor row cell parity with 
     const anchorBlock = src.slice(anchorStart, anchorEnd).replace(/<!--[\s\S]*?-->/g, '');
 
     // Count TOP-LEVEL `<span` opening tags, excluding the entire
-    // `{#if legsTab !== 'legs'} ... {/if}` St-cell branch (which itself
-    // contains a NESTED `<span class="cand-state-badge-btn">` that must
-    // not be double-counted as a top-level grid cell either way).
+    // `{#if legsTab !== 'legs'} ... {/if}` branch (Covered / To close,
+    // Paired only).
     const ifStart = anchorBlock.indexOf("{#if legsTab !== 'legs'}");
     const ifEnd = anchorBlock.indexOf('{/if}', ifStart) + '{/if}'.length;
     expect(ifStart).toBeGreaterThanOrEqual(0);
@@ -171,13 +170,13 @@ test.describe('Derivatives Legs grid — underlying-anchor row cell parity with 
     const outsideIf = anchorBlock.slice(0, ifStart) + anchorBlock.slice(ifEnd);
     const spanOpens = (outsideIf.match(/<span[\s>]/g) || []).length;
 
-    // `.cand-grid-no-state` (legs mode, no St) column count: checkbox,
+    // `.cand-grid` (legs mode) column count: checkbox,
     // symbol, account, ltp, chg%, lots, model price (2026-12-03, NEW),
     // qty, o/n qty, avg, prev close, day pnl, pnl, pnl%, exp pnl,
     // extrinsic, capt% (extrinsic/capt% swapped 2026-12-03), iv, delta,
     // gamma, theta, vega, ev = 23, plus 3 wide-only decision cells (close
     // cost, θ yield, dist σ — display:none below 1180px) = 26.
-    expect(spanOpens, 'anchor row (legs mode) must have exactly 26 cells (23 base + 3 wide-only decision cells), matching .cand-grid-no-state\'s tracks — not 25 (missing a cell) or 27 (an orphan element that wraps into a second implicit grid row)').toBe(26);
+    expect(spanOpens, 'anchor row (legs mode) must have exactly 26 cells (23 base + 3 wide-only decision cells), matching .cand-grid\'s tracks — not 25 (missing a cell) or 27 (an orphan element that wraps into a second implicit grid row)').toBe(26);
   });
 
   test('live: anchor row and a real leg row resolve to the IDENTICAL height (--grid-row-height, no internal row-track split)', async ({ page }) => {

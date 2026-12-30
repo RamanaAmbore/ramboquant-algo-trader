@@ -1,8 +1,11 @@
 <script>
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
+  import InfoHint from '$lib/InfoHint.svelte';
+  let _navHint = $state(''), _capMHint = $state(''), _capCHint = $state(''), _eqPHint = $state(''), _eqHHint = $state('');
   import PnlAnalysis from '$lib/PnlAnalysis.svelte';
   import NavTab from '$lib/NavTab.svelte';
+  import { navStore } from '$lib/data/navStore.svelte.js';
   import NavBreakdown from '$lib/NavBreakdown.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import UnifiedLog from '$lib/UnifiedLog.svelte';
@@ -15,7 +18,7 @@
   import ActivityLogSurface from '$lib/ActivityLogSurface.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import ChartPopup from '$lib/ChartPopup.svelte';
-  import { clientTimestamp, visibleInterval, lastRefreshAt, connStatus, selectedStrategyId, strategyOpenSymbols, formatDualTz } from '$lib/stores';
+  import { clientTimestamp, visibleInterval, lastRefreshAt, connStatus, selectedStrategyId, strategyOpenSymbols } from '$lib/stores';
   import { isNseOpen, isMcxOpen, sessionOpenLabel } from '$lib/marketHours';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { bookChanged } from '$lib/data/bookChanged';
@@ -30,13 +33,11 @@
     fetchRecentAgentEvents,
     fetchIntradayEquity,
     batchQuote,
-    fetchFirmNavPublic,
   } from '$lib/api';
   import { positionsStore, holdingsStore, fundsStore, publishPulseQuotes } from '$lib/data/marketDataStores.svelte.js';
   import { liveSnap, getSnapshot } from '$lib/data/symbolStore.svelte.js';
-  import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
-  import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
+  import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { sumRows, totalsBy, moverRows } from '$lib/data/bookRows.js';
   import { userCaps, userRole, hasCap } from '$lib/rbac';
   import { priceFmt, pctFmt, aggCompact } from '$lib/format';
   import { todayIST } from '$lib/dateFormat.js';
@@ -50,14 +51,7 @@
   } from '$lib/data/indexConstituents';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
-  import { dayChangePct, holdingPrevMv } from '$lib/data/nav';
-  import {
-    summarizePositionsForDashboard,
-    sumFilteredDayPnl,
-    sumFilteredPrevMv,
-    accumulateByAccount,
-    overrideLifetimePnlFromMap,
-  } from '$lib/data/dashboardPositionsSummary.js';
+  import { dayChangePct } from '$lib/data/nav';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
   // ag-Grid module registration — idempotent across re-mounts.
@@ -113,71 +107,12 @@
   // ── Layout shared context (paper status + open orders) ──────────────
   const algoStatus = getContext('algoStatus');
 
-  // ── Hero row state ─────────────────────────────────────────────────
-  // Derived from filtered positions + holdings so the chart stat
-  // overlay numbers (P&L TODAY / TODAY %) always match the Equity
-  // tab's Positions/Holdings Summary TOTAL row. Earlier these were
-  // `$state` computed once inside `loadHero` with ALL positions +
-  // holdings; the Equity tab uses `_accountFilter(... _eqAccounts)`
-  // for its summaries, so picking an account filter desynced the
-  // overlay from the TOTAL row. Reactive derivation closes the gap.
-  // 2026-12 perf consolidation: `_todayPnl`, `_startingNav`,
-  // `_positionsSummary` and `_livePDay` (below) each independently walked
-  // `_positions` calling `baseDayPnlForPosition`/`positionPrevMv` per row —
-  // the same per-row values recomputed up to 4× per tick. Computed ONCE
-  // here via the shared pure helper (dashboardPositionsSummary.js); the
-  // four consumers below filter/aggregate from this array instead of
-  // re-deriving. See that module's header for why this stays a LOCAL
-  // recompute-every-tick pass rather than a swap onto
-  // portfolioStore.svelte.js's aggregates (which freeze on a degraded
-  // fetch — a real behaviour change this consolidation must not introduce).
-  //
-  // Explicit tick dependency — _livePosDayPnl/baseDayPnlForPosition is
-  // poll-only (§1: no live-tick getSnapshot read at all), so this block
-  // reruns whenever positionsDerivedStore.total changes (which delegates
-  // to portfolioStore's _posAgg — itself poll-driven per §1) rather than
-  // on every _positions poll write alone. Kept as an explicit dependency
-  // for the same reason portfolioStore.svelte.js's own aggregates declare
-  // it. Centralising this one dependency here (instead of repeating it in
-  // each of the 4 consumer blocks, as before) is itself part of the
-  // consolidation — every consumer below inherits it transitively.
-  const _positionsSummarized = $derived.by(() => {
-    void positionsDerivedStore.total;
-    return summarizePositionsForDashboard(_positions);
-  });
-
-  const _todayPnl = $derived.by(() => {
-    let { dayPnl, any } = sumFilteredDayPnl(_accountFilter(_positionsSummarized, _eqAccounts));
-    for (const h of _accountFilter(_holdings, _eqAccounts)) {
-      const sym = String(h.tradingsymbol || h.symbol || '').toUpperCase();
-      const v = holdingsDayPnlStore.get(sym, Number(h.day_change_val) || 0).day_pnl ?? 0;
-      if (Number.isFinite(v)) { dayPnl += v; any = true; }
-    }
-    return any ? dayPnl : null;
-  });
-  // 2026-12 Wave 2 Fix 7: Σ `positionPrevMv(p)`/`holdingPrevMv(h)` (nav.js)
-  // — the SAME prev-market-value formulas portfolioStore.svelte.js's own
-  // `_posTier2`/`_holdTier2` use — instead of `Σ|avg×qty| + Σinv_val`
-  // (a cost-basis denominator, not a prior-market-value one). Every
-  // other Day % in the app divides by prev market value via
-  // `dayChangePct()`; this hero stat was the one exception. Kept the
-  // variable name (`_startingNav`) to minimise diff — it is no longer
-  // "starting NAV"/cost-basis in meaning, it is prev market value.
-  const _startingNav = $derived.by(() => {
-    let { prevMv, any } = sumFilteredPrevMv(_accountFilter(_positionsSummarized, _eqAccounts));
-    for (const h of _accountFilter(_holdings, _eqAccounts)) {
-      const v = holdingPrevMv(h);
-      if (v != null) { prevMv += v; any = true; }
-    }
-    return any ? prevMv : null;
-  });
   let _niftyDayPct  = $state(/** @type {number|null} */ (null));
   let _firesToday   = $state(0);
   let _paperOpen    = $state(0);
   let _heroLoadedAt = $state(/** @type {string|null} */ (null));
+  /** @type {(() => void) | undefined} */
   let _heroTeardown;
-  /** @type {() => void} */
-  let _navTeardown = () => {};
 
   // Operator-facing log declutter: default to agent_fire ONLY so the
   // expanded log is a thin chronological list of "what fired".
@@ -205,21 +140,19 @@
   // from running as one long synchronous task that freezes the RefreshButton
   // spinner mid-animation (RAIL long-task violation).
   /** @type {any[]} */
-  let _positionsRaw = $state(positionsStore.value ?? []);
+  let _positionsRaw = $state(portfolioStore.positions.rows);
   /** @type {any[]} */
-  let _holdingsRaw  = $state(holdingsStore.value  ?? []);
+  let _holdingsRaw  = $state(portfolioStore.holdings.rows);
   /** @type {any[]} */
   let _fundsRaw     = $state(fundsStore.value     ?? []);
   $effect(() => {
-    const p = positionsStore.value;
-    const h = holdingsStore.value;
+    // Selected rows: the store freezes them itself on a degraded poll.
+    const p = portfolioStore.positions.rows;
+    const h = portfolioStore.holdings.rows;
     const f = fundsStore.value;
-    // Last-known-good: only overwrite when the store has real data.
-    // A null during a mid-poll refresh must not wipe the local array —
-    // that would zero out derived grids for one frame (race-prone blank flash).
     untrack(() => {
-      if (p != null) _positionsRaw = p;
-      if (h != null) _holdingsRaw  = h;
+      _positionsRaw = p;
+      _holdingsRaw  = h;
       if (f != null) _fundsRaw     = f;
     });
   });
@@ -257,6 +190,14 @@
   // attempt re-restore before the first synchronous onMount pass
   // completes (which would race with the initial setter calls).
   let _mountRestoreDone = false;
+
+  // Hero Day P&L and its Day % basis: the selector totals over the selected
+  // store rows (positions + holdings), strategy- and account-filtered.
+  const _heroTotals = $derived(sumRows(
+    _accountFilter([..._positions, ..._holdings], _eqAccounts)));
+  const _todayPnl = $derived(_heroTotals.count ? _heroTotals.day_pnl : null);
+  // Previous-session market value (kept name): null when no row has one.
+  const _startingNav = $derived(_heroTotals.prev_mv > 0 ? _heroTotals.prev_mv : null);
 
   // Broker-registry-loaded accounts — sourced from the connStatus store
   // (polled every 15 s by the layout's startConnStatusPoller). Eliminates
@@ -321,17 +262,8 @@
     return rows.filter(r => allow.has(String(r.account || '')));
   }
 
-  // Day P&L for a single position row — poll-only (§1: positions/holdings
-  // Day P&L is purely poll-driven, no live-tick delta). This page can't
-  // delegate straight to portfolioStore.positions.byKey/.byAccount because
-  // its rows are additionally scoped by the strategy filter
-  // (_matchStrategySym) and per-card account filters (_eqAccounts) that
-  // portfolioStore has no knowledge of — so baseDayPnlForPosition is applied
-  // locally instead (via _positionsSummarized above), keeping this page's
-  // numbers in sync with the store's (both now read the same poll-only
-  // formula with no divergence risk). Formerly a thin wrapper function
-  // (`_livePosDayPnl`) called from 3 separate loops — removed once every
-  // call site moved onto the single shared `_positionsSummarized` pass.
+  // Per-row figures come from the store's selected rows; this page only adds its
+  // strategy and per-card account filters on top (totalsBy / sumRows).
 
   // Winners / Losers cards each tab through the 5 buckets
   // (underlying / midcap / smallcap / holdings / positions) instead
@@ -482,98 +414,27 @@
     return byAcct;
   }
 
-  const _positionsSummary = $derived.by(() => {
-    // Reads _positionsSummarized (above) instead of re-deriving day_pnl per
-    // row — see that block's own comment for the explicit tick dependency
-    // it carries (inherited here transitively).
-    const byAcct = _seedSummaryByAcct(_eqAccounts);
-    // Equity card uses its own _eqAccounts state — independent of
-    // the W/L cards' filters.
-    accumulateByAccount(_accountFilter(_positionsSummarized, _eqAccounts), byAcct);
-    // 2026-12-14 consolidation: `pnl` (lifetime) is re-sourced from
-    // `portfolioAggregates.livePositionsPnlByAccount` — the SAME per-account
-    // map NavBreakdown's P-slot "P&L" column and MarketPulse's Positions
-    // Summary `pnl` already read — instead of the raw `Σ r.pnl` just
-    // accumulated above, so this card's figure can never silently drift
-    // from those other two surfaces for the same account. Delegates to the
-    // shared pure helper (dashboardPositionsSummary.js) rather than an
-    // inline loop, matching accumulateByAccount's own placement.
-    //
-    // Strategy-filter guard (same precondition as the holdings `pnl`
-    // override below): `livePositionsPnlByAccount` is a WHOLE-ACCOUNT map,
-    // never narrowed by `$selectedStrategyId` the way `_positionsSummarized`
-    // (and therefore the raw accumulation above) already is. Only override
-    // in the identity case so a strategy-filtered view keeps its own
-    // strategy-scoped figure instead of silently swapping in the account's
-    // full lifetime P&L.
-    if ($selectedStrategyId == null) {
-      overrideLifetimePnlFromMap(byAcct, portfolioAggregates.livePositionsPnlByAccount);
+  /** Per-account table rows (every known account seeded) from the selector
+   *  totals, plus the TOTAL over exactly the rows behind them. */
+  function _summaryTable(/** @type {any[]} */ rows) {
+    const kept = _accountFilter(rows, _eqAccounts).filter(r => r.account);
+    const by = totalsBy(kept, undefined, (r) => String(r.account));
+    const seeded = _seedSummaryByAcct(_eqAccounts);
+    for (const [account, t] of Object.entries(by)) {
+      seeded[account] = { account, day_pnl: t.day_pnl, pnl: t.pnl, inv_val: t.inv_val, cur_val: t.cur_val };
     }
-    const rows = Object.values(byAcct);
-    return sortAccountsBy(rows.map(r => r.account), _orderMap)
-      .map(id => rows.find(r => r.account === id)).filter(Boolean);
-  });
-
-  const _holdingsSummary = $derived.by(() => {
-    const byAcct = _seedSummaryByAcct(_eqAccounts);
-    for (const r of _accountFilter(_holdings, _eqAccounts)) {
-      const a = String(r.account || '');
-      if (!a) continue;
-      if (!byAcct[a]) byAcct[a] = { account: a, day_pnl: 0, pnl: 0, inv_val: 0, cur_val: 0 };
-      byAcct[a].pnl     += Number(r.pnl) || 0;
-      byAcct[a].inv_val += Number(r.inv_val) || 0;
-      byAcct[a].cur_val += Number(r.cur_val) || 0;
-    }
-    for (const row of Object.values(byAcct)) {
-      row.day_pnl = holdingsDayPnlStore.byAccount[row.account] ?? 0;
-      // 2026-12 Wave 2 Fix 5: prefer the store's own live-tick lifetime
-      // P&L (portfolioAggregates.liveHoldingsTotalByAccount — the SAME
-      // (liveHold−avg)×qty figure feeding the NavStrip H pill) over the
-      // raw, un-ticked `Σ r.pnl` accumulated above — otherwise this
-      // summary table could show a different number than the pill
-      // between polls.
-      //
-      // Strategy-filter guard (advisor-caught): `liveHoldingsTotalByAccount`
-      // is a WHOLE-ACCOUNT map — it is never narrowed by `$selectedStrategyId`
-      // the way `_holdings` (and therefore this row's own `inv_val`/`cur_val`
-      // above) already is. Applying it while a strategy filter is active
-      // would silently swap in the account's FULL holdings P&L on a row
-      // whose other fields stay strategy-scoped — a real mismatch, not a
-      // cosmetic one (it would also distort pnl_percentage = pnl/inv_val).
-      // Only override in the identity case (no strategy filter narrowing
-      // the set), matching the day_pnl override's own documented identity
-      // precondition ("With `selectedStrategyId == null` the derivations
-      // below are identity"). The pre-existing `day_pnl` override one line
-      // above has this SAME unscoped gap — not fixed here (out of this
-      // fix's scope), flagged for a future pass.
-      if ($selectedStrategyId == null) {
-        row.pnl = portfolioAggregates.liveHoldingsTotalByAccount?.[String(row.account).toUpperCase()] ?? row.pnl;
-      }
-    }
-    const rows = Object.values(byAcct);
-    return sortAccountsBy(rows.map(r => r.account), _orderMap)
-      .map(id => rows.find(r => r.account === id)).filter(Boolean);
-  });
-
-  // Per-account TOTAL rows (sum across accounts) — pinned at the
-  // bottom of each summary table so the operator's eye lands on
-  // the firm-wide number without scrolling.
-  const _positionsTotal = $derived.by(() => {
-    const t = { account: 'TOTAL', day_pnl: 0, pnl: 0, inv_val: 0, cur_val: 0 };
-    for (const r of _positionsSummary) {
-      t.day_pnl += r.day_pnl; t.pnl += r.pnl;
-    }
-    return t;
-  });
-
-  const _holdingsTotal = $derived.by(() => {
-    const t = { account: 'TOTAL', day_pnl: 0, pnl: 0, inv_val: 0, cur_val: 0 };
-    for (const r of _holdingsSummary) {
-      t.day_pnl += r.day_pnl; t.pnl += r.pnl;
-      t.inv_val += r.inv_val; t.cur_val += r.cur_val;
-    }
-    return t;
-  });
+    const t = sumRows(kept);
+    return {
+      body: sortAccountsBy(Object.keys(seeded), _orderMap).map(id => seeded[id]).filter(Boolean),
+      total: { account: 'TOTAL', day_pnl: t.day_pnl, pnl: t.pnl, inv_val: t.inv_val, cur_val: t.cur_val },
+    };
+  }
+  const _positionsTable  = $derived(_summaryTable(_positions));
+  const _holdingsTable   = $derived(_summaryTable(_holdings));
+  const _positionsSummary = $derived(_positionsTable.body);
+  const _holdingsSummary  = $derived(_holdingsTable.body);
+  const _positionsTotal   = $derived(_positionsTable.total);
+  const _holdingsTotal    = $derived(_holdingsTable.total);
 
   // Counts shown in the tab strip — symbol count, not row count.
   // A book of 4 NIFTY contracts across 2 accounts shows as "4".
@@ -596,7 +457,7 @@
   });
 
   // Live tail point — bridges the gap between this card's "P&L TODAY"
-  // stat overlay (live, tick/poll-driven via baseDayPnlForPosition —
+  // stat overlay (live, from the selector totals —
   // see _todayPnl above) and the curve plotted below it, which only
   // gets a new point every `performance.refresh_interval` minutes
   // (default 5) from the backend's `_intraday_equity` deque
@@ -619,13 +480,13 @@
   // strategy selected the tail mixed a firm-wide lifetime P&L with a
   // strategy-scoped day P&L):
   //   h_pnl/p_pnl (lifetime) ← portfolioAggregates
-  //   h_day (today)          ← holdingsDayPnlStore.total
-  //   p_day (today)          ← positionsDerivedStore.total.day_pnl
+  //   h_day (today)          ← portfolioStore.holdings.total
+  //   p_day (today)          ← portfolioStore.positions.total.day_pnl
   const _liveTailPoint = $derived.by(() => {
     const hPnl = portfolioAggregates.liveHoldingsTotal;
     const pPnl = portfolioAggregates.livePositionsPnl;
-    const hDay = holdingsDayPnlStore.total;
-    const pDay = positionsDerivedStore.total.day_pnl;
+    const hDay = portfolioStore.holdings.total;
+    const pDay = portfolioStore.positions.total.day_pnl;
     // Null means "no successful poll has ever landed" (SSOT convention
     // — see portfolioStore.svelte.js) — skip the tail rather than show
     // a fabricated 0 that would momentarily flatten the curve.
@@ -779,93 +640,14 @@
   const _midcapRows       = $derived(_marketRows(MIDCAP_QUOTE_KEYS));
   const _smlcapRows       = $derived(_marketRows(SMLCAP_QUOTE_KEYS));
 
-  // Aggregate by symbol — dedupes the same instrument when held in
-  // multiple accounts. Without this, GMDCLTD in both ZG0790 + ZJ6294
-  // shows up twice in the Winners/Losers list. The winners/losers
-  // surface is about "which symbol moved" not "which (symbol, account)
-  // pair moved" — so collapse by symbol and sum across accounts.
-  //
-  // day_pct is a per-symbol global, not additive — it's the same
-  // (last_price - close_price) / close_price * 100 for every account
-  // holding the symbol, so we take the first non-zero value and let
-  // every other account's row confirm it. Without this, _toWlRow used
-  // to derive pct = pnl_today / inv_val (= today's rupee move / cost
-  // basis), which conflates "today's % move" with "average per-rupee-
-  // invested gain" — wildly wrong when one account holds a tiny
-  // position and another holds a huge one. Operator saw IFCI's 4.98%
-  // day move reported as 13.58% via that broken formula.
-  //
-  // LTP is a per-symbol global value too — first non-zero ltp wins.
-  function _aggregateBySymbol(rows) {
-    /** @type {Map<string, {symbol: string, pnl: number, inv_val: number, ltp: number, day_pct: number|null}>} */
-    const bySym = new Map();
-    for (const r of rows) {
-      const sym = r.symbol;
-      if (!sym) continue;
-      const cur = bySym.get(sym) ?? { symbol: sym, pnl: 0, inv_val: 0, ltp: 0, day_pct: null };
-      cur.pnl     += Number(r.pnl) || 0;
-      cur.inv_val += Number(r.inv_val) || 0;
-      if (!cur.ltp && r.ltp) cur.ltp = Number(r.ltp) || 0;
-      if (cur.day_pct == null && r.day_pct != null) {
-        cur.day_pct = Number(r.day_pct);
-      }
-      bySym.set(sym, cur);
-    }
-    return Array.from(bySym.values());
-  }
-
-  // Holdings, with optional class filter (midcap / smallcap / null=all)
-  // + per-card account filter. Aggregated by symbol so a stock held
-  // in N accounts appears as one row with summed day P&L + cost basis.
+  // Winners / losers: holdings and positions both rank by Day P&L
+  // (bookRows.moverRows), aggregated by symbol across accounts.
   function _holdingsFor(cls, accounts) {
-    /** @type {{symbol: string, pnl: number, inv_val: number, ltp: number, day_pct: number|null}[]} */
-    const raw = [];
-    for (const h of _accountFilter(_holdings, accounts)) {
-      const sym = String(h.tradingsymbol || h.symbol || '');
-      const pnl = holdingsDayPnlStore.get(sym, Number(h.day_change_val) || 0).day_pnl ?? 0;
-      if (!sym) continue;
-      if (cls) {
-        const c = classifyByIndex(sym);
-        if (c !== cls) continue;
-      }
-      raw.push({
-        symbol: sym,
-        pnl,
-        inv_val: Number(h.inv_val ?? 0),
-        ltp:     Number(h.last_price ?? h.ltp ?? 0),
-        day_pct: holdingsDayPnlStore.get(String(h.tradingsymbol || h.symbol || ''), null).chg_pct,
-      });
-    }
-    // Aggregate first, then drop zero-pnl symbols (the dedupe could
-    // resolve a +X / -X pair into 0 — still want to hide those).
-    // Tag every survivor as user-scoped so the template renders the
-    // ₹ form (vs market rows which render as %).
-    return _aggregateBySymbol(raw)
-      .filter(r => r.pnl !== 0)
-      .map(r => ({ ...r, kind: 'user' }));
+    return moverRows(_accountFilter(_holdings, accounts).filter(h =>
+      !cls || classifyByIndex(String(h.tradingsymbol || h.symbol || '')) === cls));
   }
-
-  // Positions as individual contracts, aggregated by tradingsymbol
-  // across accounts (same reason as holdings). Takes a per-card
-  // account filter so Winners + Losers cards can scope independently.
   function _positionsRowsFor(accounts) {
-    /** @type {{symbol: string, pnl: number, inv_val: number, ltp: number, day_pct: number|null}[]} */
-    const raw = [];
-    for (const p of _accountFilter(_positions, accounts)) {
-      const sym = String(p.tradingsymbol || p.symbol || '');
-      const pnl = Number(p.pnl) || 0;
-      if (!sym) continue;
-      raw.push({
-        symbol: sym,
-        pnl,
-        inv_val: 0,
-        ltp: Number(p.last_price ?? p.ltp ?? 0),
-        day_pct: positionsDerivedStore.get(p.tradingsymbol || p.symbol).chg_pct,
-      });
-    }
-    return _aggregateBySymbol(raw)
-      .filter(r => r.pnl !== 0)
-      .map(r => ({ ...r, kind: 'user' }));
+    return moverRows(_accountFilter(_positions, accounts));
   }
 
   // Eligible-rows picker — sorted by P&L, NOT sliced. Splits the
@@ -1228,69 +1010,10 @@
   /** @type {'all'|'error'|'warning'|'info'} */
   let _actLevelFilter       = $state('all');
 
-  // NAV header chip — LIVE firm NAV + day delta (2026-09 NAV SSOT fix).
-  // Previously read GET /api/nav/latest — the once-per-day 16:00 IST
-  // NavDaily snapshot — fetched ONCE with no polling, so the chip froze
-  // at yesterday's (or this morning's) figure for the rest of the
-  // session while /performance's NavCard showed a live-moving number.
-  // Now reads the SAME live endpoint NavCard uses for its FIRM NAV panel
-  // (`GET /api/auth/firm-nav`, backed by `compute_firm_nav()`, 30s-memoized
-  // server-side) and polls on the same 60s cadence NavCard uses, so the
-  // two surfaces can no longer show different NAV figures mid-session.
-  // `/api/auth/firm-nav` is deliberately chosen over the role-restricted
-  // `/api/auth/me/nav`: view_nav admits designated/trader/risk/admin/
-  // partner/demo, but `/me/nav` only returns the `firm_nav` field for
-  // admin/designated — using it here would blank the chip for the other
-  // four roles. `/api/nav/latest` + `NavDaily` remain the SSOT for the
-  // NAV history curve below (`fetchNavHistory` inside NavTab) — that's a
-  // legitimate separate purpose (a multi-day chart, not a live figure)
-  // and is untouched by this fix.
-  /** @type {{nav:number, as_of_date:string}|null} */
-  let _navLatest = $state(null);
-  let _navDelta     = $state(/** @type {number|null} */ (null));
-  let _navDeltaPct  = $state(/** @type {number|null} */ (null));
-  /** @type {string|null} */
-  let _navFetchError = $state(null);
-  // Degraded-but-served signal from the backend (`compute_firm_nav()`'s
-  // own `errors`/`understated` legs — see nav.py). 2026-12-01 fix: this
-  // used to be silently dropped — the chip rendered the SAME number
-  // whether `stale` was true or false, with zero visual difference, in
-  // violation of CLAUDE.md's "Staleness indicator freeze rule" ("any
-  // degraded/failed fetch must freeze to LKG ... with explicit staleness
-  // marking, never silent"). The NUMBER itself still renders (this is
-  // not an error — the backend already decided it's safe to serve,
-  // possibly frozen to last-known-good) — only the visual marker is new.
-  let _navStale = $state(false);
+  // NAV header chip lives in NavTab and reads navStore (one firm NAV, Day P&L
+  // and Day % with /performance's NavCard). The page only surfaces its fetch error.
   const _canViewNav = $derived(hasCap('view_nav', $userCaps, $userRole));
-  async function _fetchNav() {
-    if (!_canViewNav) return;
-    _navFetchError = null;
-    try {
-      const r = await fetchFirmNavPublic();
-      const nav = Number(r?.firm_nav);
-      const dayPnl = Number(r?.firm_day_pnl);
-      _navLatest = Number.isFinite(nav)
-        ? { nav, as_of_date: r?.as_of ? formatDualTz(new Date(r.as_of)) : '' }
-        : null;
-      _navDelta    = Number.isFinite(dayPnl) ? dayPnl : null;
-      // NavTab renders this via fmtPctFraction (expects a FRACTION, e.g.
-      // 0.012 for +1.2% — NOT ×100 like NavCard's own firmDayPct).
-      _navDeltaPct = (Number.isFinite(dayPnl) && nav > 0) ? dayPnl / nav : null;
-      _navStale    = r?.stale === true;
-    } catch (err) {
-      // Surface the error so the operator can act (check broker
-      // connections, etc). Leave _navLatest at last-good so the chip
-      // stays populated on transient failures.
-      _navFetchError = (err && typeof err === 'object' && 'message' in err)
-        ? String(/** @type {any} */ (err).message).slice(0, 60)
-        : 'NAV fetch failed';
-    }
-  }
-  // `_fmtNavInr` formatter retired — its sole caller (the dedicated
-  // .dash-nav-row chip) moved into NavTab as an overlay, and NavTab
-  // owns its own compact formatter (`_fmtChipInr`). The chip data
-  // (`_navLatest` / `_navDelta` / `_navDeltaPct`) is still fetched
-  // here and forwarded into <NavTab> as props.
+  const _fetchNav = () => (_canViewNav ? navStore.loadFirm().catch(() => {}) : Promise.resolve());
 
   async function loadHero() {
     try {
@@ -1372,7 +1095,7 @@
     // load completes. We compare the stored filter against the
     // currently-loaded broker accounts and reset to "all" when a
     // new broker account has appeared since the operator last set
-    // the filter. Otherwise a stale ['ZG0790','ZJ6294'] filter
+    // the filter. Otherwise a stale two-account filter
     // from before Dhan / Groww accounts were added silently keeps
     // them hidden — operator sees an empty Dhan row instead of
     // the obvious "your new account is here, click to include".
@@ -1423,12 +1146,6 @@
       () => Promise.allSettled([loadHero(), _fetchEquity()]),
       30000, 'throttle:30000',
     );
-    // NAV chip — LIVE, polled every 60s (same cadence NavCard uses on
-    // /performance for its FIRM NAV panel) since 2026-09; previously a
-    // single fetch against the once-daily 16:00 IST NavDaily snapshot,
-    // which froze the chip for the rest of the session.
-    setTimeout(() => { _fetchNav(); }, 0);
-    _navTeardown = visibleInterval(_fetchNav, 60_000);
     // loadMarketMovers retired — the Top Winners / Top Losers cards
     // moved to /pulse (where MarketPulse owns its own movers fetch).
     // Removing the dashboard poll stops the 60s batchQuote round-trip
@@ -1473,6 +1190,15 @@
   // algo-palette grids share the same rowHeight, sortingOrder, getRowId, etc.
   // Each createGrid call spreads mkBaseGridOpts() with grid-specific overrides
   // (columnDefs, domLayout, overlay templates, etc.).
+
+  /** User tabs show Day P&L over previous value ("Day %"); market tabs show
+   *  the symbol's price change ("Chg %"). */
+  function _setPctHeader(grid, /** @type {string} */ tab) {
+    const def = grid.getColumnDef('pct');
+    if (!def) return;
+    def.headerName = tab === 'holdings' || tab === 'positions' ? 'Day %' : 'Chg %';
+    grid.refreshHeader();
+  }
 
   // W/L grid factory — shared shape, separate instances per side.
   // Direction determines the colour of the % cell (up=green/down=red).
@@ -1551,6 +1277,7 @@
       for (const r of rows) {
         if (r.symbol && r.ltp) _wlLtpFlash?.update(`wl:${r.symbol}:ltp`, r.ltp);
       }
+      _setPctHeader(_winGrid, _winTab);
       _winGrid.setGridOption('rowData', rows);
       try { _winGrid.refreshCells({ columns: ['ltp'], force: true }); } catch (_) {}
       if (_winRefreshHandle != null) { clearTimeout(_winRefreshHandle); _winRefreshHandle = null; }
@@ -1568,6 +1295,7 @@
       for (const r of rows) {
         if (r.symbol && r.ltp) _wlLtpFlash?.update(`wl:${r.symbol}:ltp`, r.ltp);
       }
+      _setPctHeader(_losGrid, _losTab);
       _losGrid.setGridOption('rowData', rows);
       try { _losGrid.refreshCells({ columns: ['ltp'], force: true }); } catch (_) {}
       if (_losRefreshHandle != null) { clearTimeout(_losRefreshHandle); _losRefreshHandle = null; }
@@ -1598,7 +1326,6 @@
 
   onDestroy(() => {
     _heroTeardown?.();
-    _navTeardown?.();
     _dashFlash.dispose();
     _wlLtpFlash.dispose();
     _winGrid?.destroy();
@@ -1630,15 +1357,9 @@
   </span>
 </div>
 
-<!-- Firm NAV chip moved (Jun 2026): no longer a dedicated row here.
-     The chip now overlays the NAV chart inside the chart card's NAV
-     tab — operator: "move nav chip as an overlay in nav chart in
-     dashboard". `_navLatest` / `_navDelta` / `_navDeltaPct` are
-     still fetched here (gated by view_nav) and forwarded into
-     <NavTab> as props so the overlay self-hides on observer
-     accounts without the cap. The chip is hidden on Intraday +
-     Performance tabs by design — those panels don't carry NAV
-     inline. -->
+<!-- Firm NAV chip: an overlay on the chart card's NAV tab (NavTab, gated by
+     view_nav, reading navStore). Hidden on Intraday + Performance tabs by
+     design; those panels don't carry NAV inline. -->
 
 
 <!-- Hero strip retired. Its six chips lived elsewhere:
@@ -1748,19 +1469,16 @@
          Intraday + Performance panels so the operator's first glance
          on the chart card is the firm's net-liq trajectory. -->
     <div class="card-body dash-nav-body" hidden={_chartTab !== 'nav'}>
-      {#if _navFetchError}
+      {#if _canViewNav && navStore.firmError}
         <!-- Chip-fetch error strip: shown when GET /api/auth/firm-nav fails; the curve still renders below. -->
         <div class="dash-nav-err" role="alert" data-testid="dash-nav-error">
           <span aria-hidden="true">⚠</span>
-          <span>NAV chip unavailable — {_navFetchError}</span>
+          <span>NAV chip unavailable — {navStore.firmError.slice(0, 60)}</span>
           <button class="dash-nav-retry" onclick={() => _fetchNav()}>Retry</button>
         </div>
       {/if}
       <NavTab
-        chipLatest={_canViewNav ? _navLatest : null}
-        chipDelta={_navDelta}
-        chipDeltaPct={_navDeltaPct}
-        chipStale={_navStale}
+        showChip={_canViewNav}
       />
     </div>
 
@@ -1810,7 +1528,7 @@
           <span class="eq-stat-scope">{_eqAccounts.length === 0 ? 'All accounts' : _eqAccounts.join(', ')}</span>
         </div>
         <div class="eq-stat">
-          <span class="eq-stat-k">TODAY %</span>
+          <span class="eq-stat-k" title="Day P&amp;L over previous market value (not NAV)">DAY % (MV)</span>
           <span class="eq-stat-v {_todayPctClass}">
             {#if _todayPct == null}—{:else}{_todayPct >= 0 ? '+' : ''}{pctFmt(_todayPct)}%{/if}
           </span>
@@ -1977,6 +1695,7 @@
          standardization, Parts 1+3) via hideFullscreen={true}; no isCollapsed/
          isFullscreen binds remain. -->
     <CardHeader showControls={false} title="Portfolio">
+      {#snippet left()}{#if _capEqTab === 'nav'}<InfoHint popup text={_navHint} />{/if}{/snippet}
       {#snippet middle()}
         <AlgoTabs
           tabs={[
@@ -2032,23 +1751,23 @@
          decision on the tab; do not add NAV math here without explicit
          instruction. -->
     <div class="card-body" hidden={_capEqTab !== 'nav'}>
-      <NavBreakdown bind:this={_navBdRef} accountFilter={_eqAccounts} />
+      <NavBreakdown bind:this={_navBdRef} bind:hint={_navHint} accountFilter={_eqAccounts} />
     </div>
 
     <!-- Capital panel — Margin (M slot) + Cash/Funds (C slot) via NavBreakdown -->
     <div class="card-body" hidden={_capEqTab !== 'capital'}>
-      <div class="bucket-subheader">Margin Utilisation</div>
-      <NavBreakdown bind:this={_capMRef} activeSlot="M" accountFilter={_eqAccounts} />
-      <div class="bucket-subheader bucket-subheader-spaced">Cash &amp; Funds</div>
-      <NavBreakdown bind:this={_capCRef} activeSlot="C" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader">Margin Utilisation <InfoHint popup text={_capMHint} /></div>
+      <NavBreakdown bind:this={_capMRef} bind:hint={_capMHint} activeSlot="M" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader bucket-subheader-spaced">Cash &amp; Funds <InfoHint popup text={_capCHint} /></div>
+      <NavBreakdown bind:this={_capCRef} bind:hint={_capCHint} activeSlot="C" accountFilter={_eqAccounts} />
     </div>
 
     <!-- Equity panel — P&L (P slot) + Holdings (H slot) via NavBreakdown -->
     <div class="card-body" hidden={_capEqTab !== 'equity'}>
-      <div class="bucket-subheader">Positions P&amp;L</div>
-      <NavBreakdown bind:this={_eqPRef} activeSlot="P" accountFilter={_eqAccounts} />
-      <div class="bucket-subheader bucket-subheader-spaced">Holdings</div>
-      <NavBreakdown bind:this={_eqHRef} activeSlot="H" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader">Positions P&amp;L <InfoHint popup text={_eqPHint} /></div>
+      <NavBreakdown bind:this={_eqPRef} bind:hint={_eqPHint} activeSlot="P" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader bucket-subheader-spaced">Holdings <InfoHint popup text={_eqHHint} /></div>
+      <NavBreakdown bind:this={_eqHRef} bind:hint={_eqHHint} activeSlot="H" accountFilter={_eqAccounts} />
     </div>
   </section>
 </div>
@@ -2616,8 +2335,7 @@
   /* W/L grid — explicit height so ag-Grid (domLayout: 'normal')
      measures + scrolls internally. Earlier max-height + overflow:auto
      on the wrapper with autoHeight on the grid caused ag-Grid to
-     mis-measure and render an invisible header. Fullscreen mode
-     fills the modal via flex:1 + min-height. */
+     mis-measure and render an invisible header. */
   .dash-wl-grid {
     width: 100%;
     height: 18rem;
@@ -2634,15 +2352,6 @@
     height: 3.5rem;
     cursor: default;
   }
-  .fs-card-on .dash-wl-grid {
-    flex: 1;
-    height: auto;
-    min-height: calc(100vh - 14rem);
-    min-height: calc(100dvh - 14rem);
-  }
-  .fs-card-on .dash-wl-grid.is-empty {
-    min-height: 3.5rem;
-  }
 
   /* Util-% gradient bands — pnl-gain (green, low util) and pnl-loss
      (red, dangerous util) already live in the algo theme; util-warn
@@ -2658,8 +2367,7 @@
   }
 
   /* Scrollable rows container — default-size cards cap the visible
-     height so 10 rows don't bloat the card; fullscreen mode lifts
-     the cap to fill the modal. Custom scrollbar matches the algo
+     height so 10 rows don't bloat the card. Custom scrollbar matches the algo
      palette (muted slate, amber on hover). */
   .wl-rows {
     display: flex;
@@ -2679,12 +2387,6 @@
   }
   .wl-rows::-webkit-scrollbar-thumb:hover {
     background: var(--algo-amber-border);
-  }
-  /* Fullscreen mode lifts the height cap so the operator can scan
-     the full top-10 (or top-50 in the future) without scrolling. */
-  .fs-card-on .wl-rows {
-    max-height: calc(100vh - 12rem);
-    max-height: calc(100dvh - 12rem);
   }
   .wl-row {
     display: flex;

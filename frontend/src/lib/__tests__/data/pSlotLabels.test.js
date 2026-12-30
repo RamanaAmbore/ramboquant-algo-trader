@@ -69,8 +69,8 @@ describe('wave-1 UI SSOT source guards (2026-12-15)', () => {
   });
   it('dashboard live tail reads firm-wide stores for day values', () => {
     const d = read('src/routes/(algo)/dashboard/+page.svelte');
-    expect(d).toMatch(/const pDay = positionsDerivedStore\.total\.day_pnl/);
-    expect(d).toMatch(/const hDay = holdingsDayPnlStore\.total/);
+    expect(d).toMatch(/const pDay = portfolioStore\.positions\.total\.day_pnl/);
+    expect(d).toMatch(/const hDay = portfolioStore\.holdings\.total/);
     expect(d).not.toMatch(/const _livePDay|const _liveHDay/);
   });
   it('derivatives by-underlying header tooltips name the real slots (3 and 4)', () => {

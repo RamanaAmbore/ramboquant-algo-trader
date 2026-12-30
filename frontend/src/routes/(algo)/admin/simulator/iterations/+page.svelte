@@ -107,14 +107,13 @@
   {#each grouped as group (group.run_id)}
     <div class="run-card">
       <div class="run-header">
-        <span class="run-id">run #{group.run_id}</span>
-        <span class="run-meta">{group.rows.length} iteration{group.rows.length === 1 ? '' : 's'}</span>
+        <span class="run-id" title={`${group.rows.length} iteration${group.rows.length === 1 ? '' : 's'}`}>run #{group.run_id}</span>
         <span class="run-started" title={logTime(group.rows[0]?.started_at)}>
           {@html dualTsHtml(group.rows[0]?.started_at)}
         </span>
       </div>
       <div class="iter-scroll">
-      <table class="algo-table iter-table">
+      <table data-colw="sim.iterations" class="algo-table iter-table">
         <thead>
           <tr>
             <th>#</th>
@@ -190,7 +189,6 @@
     font-size: var(--fs-sm);
   }
   .run-id { color: var(--c-action); font-weight: 700; letter-spacing: 0.05em; }
-  .run-meta { color: var(--algo-slate); }
   .run-started { color: var(--algo-muted); margin-left: auto; }
 
   /* Horizontal scroll wrapper — keeps the wide stats table readable

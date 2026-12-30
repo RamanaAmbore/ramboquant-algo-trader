@@ -23,7 +23,6 @@
 // Shared utilities (also exported for unit tests):
 //   parseSymbolFallback, parseSymbol, fillSymbolMeta, makeRowFactory
 
-// baseDayPnlForPosition injected via ctx bag — see mergePositionRows ctx param.
 
 // Shared identity/qty/price shaping for a draft entry, extracted so
 // PerformancePage.svelte can reuse the exact same mapping — see
@@ -37,8 +36,9 @@ import { draftEntryToPositionRow } from './draftRowMerge.js';
 // file's own holdings Day P&L formula against the SAME one
 // portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
 // diverge again — see that function's own doc for the prior divergence.
-import { isOptionSymbol } from './decomposeSymbol.js';
-import { holdingDayPnl, modelDayPnlIsGap, isOpenedToday } from './nav.js';
+import { isOptionSymbol, optionSide } from './decomposeSymbol.js';
+import { modelDayPnlIsGap } from './nav.js';
+import { selectPosition, selectHolding } from './bookRows.js';
 
 // ── Shared constants ─────────────────────────────────────────────────────────
 
@@ -110,7 +110,7 @@ export function parseSymbol(sym, getInst) {
     // inst.t is authoritative: an EQ row (RELIANCE, PRINCEPIPE) is never an
     // option however its ticker ends; the suffix fallback is digit-anchored.
     if (t === 'CE' || t === 'PE') optType = t;
-    else if (t !== 'EQ' && isOptionSymbol(sym)) optType = /PE$/i.test(sym) ? 'PE' : 'CE';
+    else if (t !== 'EQ' && isOptionSymbol(sym)) optType = optionSide(sym);
     const kind = optType ? 'opt' : (t === 'FUT' ? 'fut' : (t === 'EQ' ? 'eq' : null));
     return { underlying: inst.u || null, kind, strike: k, opt_type: optType, expiry: inst.x || null };
   }
@@ -462,14 +462,13 @@ export function mergeWatchlistRows(byKey, actLists, ctx) {
  * @param {{
  *   snapOf: (sym: string) => any,
  *   getInst: ((s: string) => any) | null,
- *   baseDayPnlForPosition: (r: any) => number,
  *   nonLiveMode?: string | null,
  * }} ctx
  */
 export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
   if (includePos === false) return;
   const get = makeRowFactory(byKey);
-  const { snapOf, getInst, baseDayPnlForPosition, nonLiveMode = null } = ctx;
+  const { snapOf, getInst, nonLiveMode = null } = ctx;
   for (const r of pos) {
     const exch = r.exchange || 'NFO';
     const sym  = String(r.symbol || r.tradingsymbol || '').toUpperCase();
@@ -531,13 +530,10 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // every contributing leg's prior-settlement value correctly, instead
     // of a single overwritten scalar. row.close itself stays live-quote
     // sourced for bid/ask/depth display — untouched by this fix.
-    row._prevCloseSsot += (Number(r.prev_close) || 0) * Math.abs(q);
-    // A FLAT row (carried position closed today) has q == 0, so the line
-    // above contributes nothing and Chg % would blank. Yesterday's market
-    // value of what was carried is prev_close x |overnight qty|.
-    if (q === 0 && Number(r.overnight_quantity)) {
-      row._prevCloseSsot += (Number(r.prev_close) || 0) * Math.abs(Number(r.overnight_quantity));
-    }
+    // The selector (bookRows.js) is the one source of this row's Day P&L,
+    // lifetime P&L and previous value. `snap` is null for a sim/paper book.
+    const sel = selectPosition(r, nonLiveMode ? null : (snapOf(sym)?.ltp ?? null));
+    row._prevCloseSsot += sel._prev_mv ?? 0;
     // Closed-lot entry avg (closedQty.js:closedEntryAvg) — Kite zeroes
     // average_price on a flat row; derive it so Avg / P&L % are not blank.
     if (q === 0) {
@@ -651,46 +647,11 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
     // still unresolved from symbolStore/contracts-quote bag — item 2,
     // positions previously lacked this fallback entirely.
     if (row.close == null && Number(r.prev_close) > 0) row.close = Number(r.prev_close);
-    // Day P&L — poll-only (§1): baseDayPnlForPosition(r) is the baseline-diff
-    // formula (current_total_profit − prev_settlement_pnl), no live-tick
-    // delta layered on top. Positions/holdings Day P&L is purely poll-driven;
-    // roots/underlyings remain tick-driven elsewhere (unaffected by this).
-    row.day_pnl = (row.day_pnl ?? 0) + baseDayPnlForPosition(r);
-    // Total P&L (lifetime, not Day P&L) still recomputes live from the
-    // freshest LTP available — this is a distinct metric from Day P&L and
-    // is intentionally still tick-sensitive (matches the "P" lifetime pill).
-    // Sprint 23: `snap`/`liveQ` are already forced null above while
-    // nonLiveMode is set, so posLiveLtp naturally resolves to null and
-    // this recompute falls through to the broker-seed `r.pnl` branch —
-    // no separate nonLiveMode check needed here.
-    const _snapLtp   = snap?.ltp;
-    const posLiveLtp = (_snapLtp != null && Number(_snapLtp) > 0) ? Number(_snapLtp)
-                     : (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp) : null);
-    // Total P&L live recompute.
-    // Opened TODAY (no baseline, no overnight carry): lifetime IS day P&L — keep
-    // them on the SAME poll-time figure so the two columns can never differ
-    // between polls (2026-12-16 operator follow-up).
-    if (isOpenedToday(r)) {
-      row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
-    } else if (posLiveLtp != null && avg > 0 && q !== 0) {
-      // Kite reports `realised = 0` and folds a same-day partially-closed
-      // lot's booked P&L into `pnl`, while `average_price` describes only the
-      // remaining open lots. (ltp − avg) × q alone therefore drops that booked
-      // component, so the grid diverged from the NavStrip P pill (raw broker
-      // pnl) by exactly the closed-lot profit. Carry it over: the residual is
-      // broker pnl minus its own (last_price − avg) × q + realised model.
-      const _lastPx = Number(r.last_price);
-      const _hasPnl = r.pnl != null && Number.isFinite(Number(r.pnl));
-      const _bookedResidual = (_hasPnl && _lastPx > 0)
-        ? Number(r.pnl) - ((_lastPx - avg) * q + (Number(r.realised) || 0))
-        : 0;
-      row.pnl = (row.pnl ?? 0) + (posLiveLtp - avg) * q + (Number(r.realised) || 0) + _bookedResidual;
-    } else {
-      row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
-    }
-    // Mirror broker raw values for TOTAL footer parity.
-    row._broker_pnl     = (row._broker_pnl     ?? 0) + (Number(r.pnl)             || 0);
-    row._broker_day_pnl = (row._broker_day_pnl ?? 0) + baseDayPnlForPosition(r);
+    row.day_pnl = (row.day_pnl ?? 0) + sel._day_pnl;
+    row.pnl     = (row.pnl ?? 0) + sel._live_pnl;
+    // Fallbacks for the TOTAL footer.
+    row._broker_pnl     = (row._broker_pnl     ?? 0) + sel._live_pnl;
+    row._broker_day_pnl = (row._broker_day_pnl ?? 0) + sel._day_pnl;
     // Propagate provisional flag — row is _provisional only when EVERY
     // contributing account leg is provisional (i.e. no real broker row
     // has merged in yet). Once a real leg lands it clears the flag.
@@ -829,14 +790,11 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     row._avg_hold_num += (Number(r.average_price) || 0) * heldQty;
     // D4/D5 fix (2026-10-20) — holdings-leg counterpart of the positions
     // accumulator above; see mergePositionRows' matching comment.
-    row._prevCloseHoldSsot += (Number(r.prev_close) || 0) * Math.abs(heldQty);
-    // 2026-12 Wave 2 Fix 4 — broker-computed cur_val accumulator, summed
-    // across every leg merged into this row. The ONLY fallback tier
-    // `subtotals.hCurVal` (MarketPulse.svelte) has for a row whose live
-    // `row.ltp` isn't resolved yet; a merged pulse row carries no
-    // `cur_val`/`last_price` of its own to fall back through otherwise
-    // (unlike a raw per-account holding row, which does).
-    row._cur_val_fallback = (row._cur_val_fallback ?? 0) + (Number(r.cur_val) || 0);
+    const sel = selectHolding(r, snapOf(sym)?.ltp ?? null);
+    row._prevCloseHoldSsot += sel._prev_mv ?? 0;
+    // Selector market value, the only fallback `subtotals.hCurVal` has for a
+    // merged row with no `row.ltp`.
+    row._cur_val_fallback = (row._cur_val_fallback ?? 0) + sel._cur_val;
     if (r.account) row.accounts.add(String(r.account));
     // Market fields — symbolStore first, then contracts quote bag fallback.
     const snap  = snapOf(sym);
@@ -868,40 +826,14 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
     }
     if (liveQ?.volume != null) row.volume = liveQ.volume;
     if (liveQ?.oi     != null) row.oi     = liveQ.oi;
-    // Total P&L / LTP display — use snapshot LTP regardless of market-open state.
-    const liveHold = (_snapLtp != null && Number(_snapLtp) > 0) ? Number(_snapLtp)
-                   : (Number(liveQ?.ltp) > 0 ? Number(liveQ.ltp)
-                   : (Number(r.last_price) > 0 ? Number(r.last_price) : null));
-    // Day P&L specifically is poll-only (item-8 fix): unlike liveHold above,
-    // this excludes `_snapLtp` (SSE-tick-driven) so it matches
-    // portfolioStore's `_holdTier1` (NavStrip H slot — poll-only per §1),
-    // which is now poll-only by design. `positionsDerivedStore`/
-    // `holdingsDayPnlStore`'s setFromPulse overrides are confirmed no-op
-    // dead code, so this is the only place Pulse's own holdings Day P&L is
-    // computed; without this it could silently diverge from NavStrip H
-    // between polls on a live price tick.
-    //
-    // 2026-12 Wave 2 Fix 2: delegates to the shared `holdingDayPnl` (nav.js)
-    // — the IDENTICAL formula portfolioStore.svelte.js's `_holdTier2` uses
-    // for the NavStrip H:1 pill. This file previously re-implemented a
-    // SEPARATE, already-diverged copy: it added a `liveQ.ltp` (batch-quote)
-    // term `_holdTier2` never had, and an extra `holdClose === holdAvg`
-    // guard `_holdTier2` also never had — despite a comment here once
-    // claiming exact parity. `holdingDayPnl` reads `r.last_price` only
-    // (poll-sourced, matching `_holdTier2`'s own `_ltp`), never
-    // `liveQ.ltp`.
-    const holdAvg = Number(r.average_price) || 0; // still needed below for row.pnl/pnl_per_share
-    row.day_pnl = (row.day_pnl ?? 0) + holdingDayPnl(r);
-    if (liveHold != null && holdAvg > 0 && heldQty !== 0) {
-      row.pnl = (row.pnl ?? 0) + (liveHold - holdAvg) * heldQty;
-    } else {
-      row.pnl = (row.pnl ?? 0) + (Number(r.pnl) || 0);
-    }
-    row.pnl_per_share = (liveHold != null && heldQty !== 0)
-      ? (liveHold - holdAvg)
+    const holdAvg = sel._avg;
+    row.day_pnl = (row.day_pnl ?? 0) + sel._day_pnl;
+    row.pnl     = (row.pnl ?? 0) + sel._live_pnl;
+    row.pnl_per_share = (sel._live_ltp != null && heldQty !== 0)
+      ? (sel._live_ltp - holdAvg)
       : (Number(r.pnl_per_share) || 0);
-    row._broker_pnl     = (row._broker_pnl     ?? 0) + (Number(r.pnl)             || 0);
-    row._broker_day_pnl = (row._broker_day_pnl ?? 0) + (Number(r.day_change_val) || 0);
+    row._broker_pnl     = (row._broker_pnl     ?? 0) + sel._live_pnl;
+    row._broker_day_pnl = (row._broker_day_pnl ?? 0) + sel._day_pnl;
     _propagateStaleAndSource(row, r);
     fillSymbolMeta(row, sym, getInst);
   }

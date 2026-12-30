@@ -32,6 +32,8 @@ import { isFOSymbol } from '$lib/data/derivativesMath.js';
 // @ts-ignore — Vite raw-import suffix has no TS module declaration here.
 import portfolioStoreSrc from '$lib/data/portfolioStore.svelte.js?raw';
 // @ts-ignore
+import bookRowsSrc from '$lib/data/bookRows.js?raw';
+// @ts-ignore
 import rootSpotCacheSrc from '$lib/data/rootSpotCache.js?raw';
 import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
 
@@ -298,7 +300,7 @@ describe('portfolioStore.svelte.js — _posTier2 uses the warn-once gate (real f
   });
 
   it('_posTier2 calls warnPrevMvNullOnce, not a raw console.warn', () => {
-    const idx = src.indexOf('if (prev_mv === null && oq !== 0)');
+    const idx = src.indexOf('if (p._prev_mv === null && oq !== 0)');
     expect(idx, 'prev_mv null guard not found').toBeGreaterThan(-1);
     const line = src.slice(idx, src.indexOf('\n', idx + 1) + 80);
     expect(line).toContain('warnPrevMvNullOnce(');
@@ -2090,14 +2092,8 @@ describe('_portfolio collector — per-slice fresh = non-null AND non-degraded',
 // those helpers and no longer contain the old freeze-the-whole-scalar
 // pattern.
 describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.js (real-money fix)', () => {
-  it('imports sumMarginAvail / sumMarginTotal / sumLiveCashTotal from fundsAggregate.js', () => {
-    // 2026-12 Wave 2 Fix 8/9: the import also now carries `liveCashOf` and
-    // `fundsRowUtilPct` — the shared per-row helpers `_fundsAgg` delegates
-    // its live_cash/utilPct computation to, so NavBreakdown.svelte and
-    // this file can never diverge on either formula again.
-    expect(portfolioStoreSrc).toMatch(
-      /import\s*\{\s*sumMarginAvail,\s*sumMarginTotal,\s*sumLiveCashTotal,\s*liveCashOf,\s*fundsRowUtilPct,\s*fundsRowTotalMargin\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/
-    );
+  it('imports the one funds builder from fundsAggregate.js (#187)', () => {
+    expect(portfolioStoreSrc).toMatch(/import\s*\{\s*buildFunds\s*\}\s*from\s*'\$lib\/data\/fundsAggregate\.js'/);
   });
 
   it('does NOT declare the old freeze-the-whole-scalar last-good variables for funds (removed)', () => {
@@ -2106,38 +2102,19 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
     expect(portfolioStoreSrc).not.toMatch(/let _lastMarginTotal/);
   });
 
-  it('_liveCashTotal / _marginAvail / _marginTotal still do a TRACKED (not untrack()) read of fundsStore.value', () => {
-    // Same item-1 invariant portfolioAggregatesTriggers.test.js pins for
-    // every portfolioAggregates getter — the redesign must not regress it.
-    for (const name of ['_liveCashTotal', '_marginAvail', '_marginTotal']) {
-      const start = portfolioStoreSrc.indexOf(`const ${name} = $derived.by(() => {`);
-      expect(start, `declaration for ${name} not found`).toBeGreaterThan(-1);
-      const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
-      const body = portfolioStoreSrc.slice(start, bodyEnd);
-      expect(body, `${name} must read fundsStore.value directly (tracked)`).toMatch(/const fundRows = fundsStore\.value;/);
-      expect(body, `${name} must NOT wrap fundsStore.value in untrack()`).not.toMatch(/untrack\(\(\) => fundsStore\.value\)/);
-    }
+  it('_fundsAgg does a TRACKED (not untrack()) read of fundsStore.value and builds with the backend TOTAL row', () => {
+    const start = portfolioStoreSrc.indexOf('const _fundsAgg = $derived.by(() => {');
+    expect(start).toBeGreaterThan(-1);
+    const body = portfolioStoreSrc.slice(start, portfolioStoreSrc.indexOf('\n});', start));
+    expect(body).toMatch(/const fundRows = fundsStore\.value;/);
+    expect(body).not.toMatch(/untrack\(/);
+    expect(body).toMatch(/return buildFunds\(fundRows, getFundsTotalRow\(\)\);/);
   });
 
-  it('_liveCashTotal delegates to sumLiveCashTotal(fundRows)', () => {
-    const start = portfolioStoreSrc.indexOf('const _liveCashTotal = $derived.by(() => {');
-    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/return sumLiveCashTotal\(fundRows\);/);
-  });
-
-  it('_marginAvail delegates to sumMarginAvail(fundRows)', () => {
-    const start = portfolioStoreSrc.indexOf('const _marginAvail = $derived.by(() => {');
-    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/return sumMarginAvail\(fundRows, getFundsTotalRow\(\)\);/);
-  });
-
-  it('_marginTotal delegates to sumMarginTotal(fundRows)', () => {
-    const start = portfolioStoreSrc.indexOf('const _marginTotal = $derived.by(() => {');
-    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/return sumMarginTotal\(fundRows, getFundsTotalRow\(\)\);/);
+  it('cash / margin getters are fields of that one aggregate, null before the first poll', () => {
+    expect(portfolioStoreSrc).toMatch(/const _liveCashTotal = \$derived\(_fundsAgg\?\.total\.live_cash \?\? null\);/);
+    expect(portfolioStoreSrc).toMatch(/const _marginAvail = \$derived\(_fundsAgg\?\.total\.avail_margin \?\? null\);/);
+    expect(portfolioStoreSrc).toMatch(/const _marginTotal = \$derived\(_fundsAgg\?\.total\.totalMargin \?\? null\);/);
   });
 });
 
@@ -2149,30 +2126,13 @@ describe('portfolioStore.svelte.js — funds getters delegate to fundsAggregate.
 // / nav.js / derivativesMath.js's own test files for the pure-function
 // unit tests covering each helper's real logic directly.
 describe('portfolioStore.svelte.js — Wave 2 consolidation source-grep guards', () => {
-  it('_posTier2 delegates prev_mv to positionPrevMv(p), not a locally re-derived ternary', () => {
-    const start = portfolioStoreSrc.indexOf('const _posTier2 = $derived.by(() => {');
-    expect(start).toBeGreaterThan(0);
-    const bodyEnd = portfolioStoreSrc.indexOf('const _posTier3', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/const prev_mv = positionPrevMv\(p\);/);
-  });
-
-  it('_holdTier2 delegates day_pnl to holdingDayPnl(h) and prev_mv to holdingPrevMv(h)', () => {
-    const start = portfolioStoreSrc.indexOf('const _holdTier2 = $derived(');
-    expect(start).toBeGreaterThan(0);
-    const bodyEnd = portfolioStoreSrc.indexOf('const _holdTier3', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/const prev_mv = holdingPrevMv\(h\);/);
-    expect(body).toMatch(/const day_pnl = holdingDayPnl\(h\);/);
-  });
-
-  it('_fundsAgg delegates live_cash to liveCashOf(f) and utilPct to fundsRowUtilPct(f)', () => {
-    const start = portfolioStoreSrc.indexOf('const _fundsAgg = $derived.by(() => {');
-    expect(start).toBeGreaterThan(0);
-    const bodyEnd = portfolioStoreSrc.indexOf('\n});', start);
-    const body = portfolioStoreSrc.slice(start, bodyEnd);
-    expect(body).toMatch(/const live_cash\s*=\s*liveCashOf\(f\);/);
-    expect(body).toMatch(/const utilPct\s*=\s*fundsRowUtilPct\(f\);/);
+  it('the tiers take day_pnl and prev_mv from the bookRows selector, never a local formula', () => {
+    expect(portfolioStoreSrc).toMatch(/\.\.\.selectPosition\(p, /);
+    expect(portfolioStoreSrc).toMatch(/const sel\s*=\s*selectHolding\(h, _tickLtp\(sym\)\);/);
+    expect(portfolioStoreSrc).not.toMatch(/const prev_mv = |const day_pnl = /);
+    expect(bookRowsSrc).toMatch(/const prevMv = positionPrevMv\(r\);/);
+    expect(bookRowsSrc).toMatch(/const prevMv = holdingPrevMv\(h\);/);
+    expect(bookRowsSrc).toMatch(/holdingDayPnl\(h, live\)/);
   });
 
   it('_longOptionsCashPaidByAccount classifies via isOptionSymbol(sym), never a bare endsWith', () => {

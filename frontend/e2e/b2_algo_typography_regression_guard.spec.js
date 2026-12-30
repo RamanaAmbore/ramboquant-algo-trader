@@ -34,6 +34,9 @@ for (const route of ALGO_ROUTES) {
   test(`${route} — body font-size stays 13px, font-family stays the algo stack (not Inter)`, async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto(route, { waitUntil: 'domcontentloaded' });
+    // The dev server can apply app.css late on a loaded machine (UA 16px until then).
+    await expect.poll(() => page.evaluate(() => parseFloat(getComputedStyle(document.body).fontSize)),
+      { message: 'app stylesheet applied' }).toBe(EXPECTED_FONT_SIZE_PX);
     await page.waitForTimeout(500);
 
     const style = await page.evaluate(() => {

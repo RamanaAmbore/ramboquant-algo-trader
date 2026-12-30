@@ -44,7 +44,7 @@ DELAYED_AFTER_S = 60.0          # fill older than this at capture -> 'delayed' /
 NEWS_N = 5
 TICK_MAX_AGE_S = 120.0          # a cached tick older than this is stale -> null
 _POSITIONS_MAX_AGE_S = 120.0    # a cached positions frame older than this is not used
-_POSITIONS_TTL_S = 30           # positions route cache TTL (positions._TTL)
+from backend.shared.helpers.cadence import POSITIONS_TTL_S as _POSITIONS_TTL_S  # noqa: E402
 
 # (context key, ticker symbol, ohlcv exchange)
 _INDICES = (("NIFTY", "NIFTY 50", "NSE"), ("BANKNIFTY", "NIFTY BANK", "NSE"),

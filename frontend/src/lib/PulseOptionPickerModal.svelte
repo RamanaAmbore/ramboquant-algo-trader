@@ -1,4 +1,5 @@
 <script>
+  import InfoHint from '$lib/InfoHint.svelte';
   import Select from '$lib/Select.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -104,7 +105,8 @@
 
         <div class="mp-add-divider"></div>
 
-        <div class="mp-add-section-label">{hasEquity ? 'Equity (spot)' : 'Spot index'}</div>
+        <div class="mp-add-section-label">{hasEquity ? 'Equity (spot)' : 'Spot index'}
+          <InfoHint popup text="The contract is added to the watchlist chosen in the previous step." /></div>
         <div class="search-row">
           <button type="button"
             onclick={onAddSpot}
@@ -112,9 +114,6 @@
             class="btn-primary text-[0.7rem] py-1 px-3">
             {hasEquity ? `Add ${underlyingName} (NSE)` : 'Add Spot'}
           </button>
-        </div>
-        <div class="search-hint">
-          The contract is added to the watchlist chosen in the previous step.
         </div>
       </div>
     </div>

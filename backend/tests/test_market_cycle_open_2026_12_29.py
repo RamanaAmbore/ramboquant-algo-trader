@@ -26,7 +26,8 @@ def test_the_stage_declaration():
     assert list(tasks)[:2] == ["prev_close_marker", "draft_sweep"]
     assert tasks["draft_sweep"].needs == ("prev_close_marker",)
     session = {"ticker_connect", "sparkline_warm_nonmcx", "sparkline_warm_mcx", "instruments",
-               "chain_instruments"}       # #134: every day
+               "chain_instruments",       # #134: every day
+               "trade_fill_reconcile"}    # #131: every day
     assert {t.days for k, t in tasks.items() if k not in session} == {"nse_open"}
     assert cycle.stages["0800-all-open"].at(MON) == at(MON, 8)
     assert cycle.marker("prev_close_marker") == KEY

@@ -177,7 +177,7 @@ async def check_spreads(
         return []
 
     keys = [
-        f"{(leg.get('exchange') or 'NFO')}:{leg.get('tradingsymbol') or ''}"
+        f"{exch_or_default(leg.get('exchange'))}:{leg.get('tradingsymbol') or ''}"
         for leg in legs
     ]
 

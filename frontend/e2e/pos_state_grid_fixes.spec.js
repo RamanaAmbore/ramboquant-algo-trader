@@ -101,16 +101,8 @@ test.describe('Fix 4 + 5a — CandidateLegRow checkbox before state cell', () =>
     const tagName = await firstChild.evaluate((el) => el.tagName.toLowerCase());
     expect(tagName, 'first child of cand-row should be input (checkbox), not span').toBe('input');
 
-    // Dimension 5: UX — the checkbox appears before any state indicator span.
-    const stateSpan = firstRow.locator('.cand-state-cell');
-    const checkbox  = firstRow.locator('input[type="checkbox"]');
-    const stateBox  = await stateSpan.boundingBox();
-    const checkBox  = await checkbox.boundingBox();
-    if (stateBox && checkBox) {
-      // In a CSS grid, the checkbox column (auto) renders left of pos-state (38px)
-      // when track order is auto first. Check horizontal position.
-      expect(checkBox.x, 'checkbox x should be <= state span x').toBeLessThanOrEqual(stateBox.x + 1);
-    }
+    // Dimension 5: UX — no state indicator column (issue 179).
+    await expect(firstRow.locator('.cand-state-cell')).toHaveCount(0);
   });
 
   test('5a-UX: .cand-grid grid-template-columns starts with auto track (checkbox)', async ({ page }) => {

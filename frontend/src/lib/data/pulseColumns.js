@@ -17,6 +17,7 @@
 import { PILL_LABELS } from '$lib/data/pSlotLabels.js';
 import { aggCompact, ltpDayClass, pctFmtGrid as _pctFmtGrid } from '$lib/format.js';
 import { dayChangePct } from '$lib/data/nav.js';
+import { segmentOpenForExchange } from '$lib/marketHours.js';
 import { positionStateBadge } from '$lib/data/positionStateBadge.js';
 import { pulseDisplayQty } from '$lib/data/lotsForRow.js';
 import { getInstrument } from '$lib/data/instruments';
@@ -223,7 +224,7 @@ export function mkSparkCol({ sparkRenderer }) {
     field: 'tradingsymbol', headerName: '5d', width: 44, minWidth: 44,
     maxWidth: 48, colId: 'sparkline',
     cellRenderer: (p) => (p.data?._isTotal) ? '' : sparkRenderer(p),
-    sortable: false, resizable: false,
+    sortable: false,
     cellClass: 'spark-cell',
     headerClass: 'ag-header-cell-spark',
   };
@@ -647,7 +648,7 @@ export function mkRightColDefs({
     { headerName: 'St', field: 'pair_group_key', colId: 'pos_state',
       hide: false,
       width: 28, minWidth: 28, maxWidth: 28,
-      pinned: 'left', resizable: false, sortable: false, suppressMovable: true,
+      pinned: 'left', sortable: false, suppressMovable: true,
       // Body badge is flex-centered (.ag-cell-pair-state in app.css); the
       // header label had no matching override and sat left-aligned in
       // the 28px track (operator: "st header also should be centered
@@ -690,7 +691,7 @@ export function mkRightColDefs({
     symColRight,
     sparkCol,
     ltpCol,
-    { field: 'day_pnl_pct', headerName: 'Chg %', colId: 'day_pnl_pct',
+    { field: 'day_pnl_pct', headerName: 'Day %', colId: 'day_pnl_pct',
       width: 64, type: 'numericColumn', headerClass: numericHdr,
       // PULSE_SPEC.md §16 (reversed 2026-10-19 — operator: "ltp and chg%
       // should flash everywhere") — Chg% now flashes tf-up/tf-down when its
@@ -860,6 +861,7 @@ export function mkRightColDefs({
         const heldAbs = Math.abs(Number(p.data.qty_hold) || 0);
         if (heldAbs === 0) return null;
         if (!getLiveLtpSnap) return p.data.cur_val;
+        if (!segmentOpenForExchange(p.data.exchange || 'NSE')) return p.data._cur_val_fallback ?? p.data.cur_val;
         const quoteSym = String(p.data.quote_symbol || '').toUpperCase();
         const sym = String(p.data.tradingsymbol || '').toUpperCase();
         const ltp = getLiveLtpSnap()[quoteSym || sym];
@@ -903,7 +905,7 @@ export function mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFm
     { field: 'day_pnl',               headerName: PILL_LABELS.market, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
-    { field: 'day_change_percentage', headerName: 'Chg %',   width: 60,
+    { field: 'day_change_percentage', headerName: 'Day %',   width: 60,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: pctFmtGrid },
     { field: 'pnl',                   headerName: PILL_LABELS.lifetime, width: 78,
@@ -939,7 +941,7 @@ export function mkHoldSummaryCols({ RA, numericHdr, pnlCellClass, dirCellClass, 
     { field: 'day_pnl',               headerName: 'Day P&L', width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
-    { field: 'day_change_percentage', headerName: 'Chg %',   width: 60,
+    { field: 'day_change_percentage', headerName: 'Day %',   width: 60,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: pctFmtGrid },
     { field: 'pnl',                   headerName: 'P&L',     width: 78,

@@ -185,6 +185,10 @@ test.describe('Chain - draft position, market closed vs open', () => {
     const submit = page.locator('.oes-common-submit').first();
     await expect(submit, 'Submit enabled the moment Draft is on').toBeEnabled();
     await expect(submit).toHaveClass(/draft-d-prefix/);
+    // The bar estimates with the very price the draft is saved at.
+    const cost = CE_LTP * fixtureOption('NIFTY', 0, 24000, 'CE').ls;
+    await expect(page.locator('.oes-margin-pill').first()).toContainText('Est. cost');
+    await expect(page.locator('.oes-margin-pill').first()).toContainText(cost.toLocaleString('en-IN', { maximumFractionDigits: 0 }));
     await submit.click();
     await expect.poll(() => drafts.rows.length).toBe(1);
     expect(lastDraft(drafts).transaction_type).toBe('BUY');

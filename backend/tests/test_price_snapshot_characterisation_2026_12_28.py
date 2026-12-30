@@ -206,7 +206,7 @@ async def test_holdings_prev_close_query_has_no_lower_bound(monkeypatch):
     }])
     await _override_stale_close_for_holdings(raw)
     assert raw.loc[0, "prev_close"] == 95.0
-    sql = str(session.execute.await_args.args[0])
+    sql = str(session.execute.await_args_list[0].args[0])   # own-account lookup
     assert "captured_at < :today_08" in sql and "captured_at >" not in sql
 
 

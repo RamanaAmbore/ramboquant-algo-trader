@@ -19,6 +19,7 @@
   /** @type {{
    *   symbol: string,
    *   exchange?: string,
+   *   closeLtp?: number|null,
    *   onQuote?: (q: any, polledSymbol?: string, polledExchange?: string) => void,
    *   refreshKey?: number,
    *   paused?: boolean,
@@ -27,7 +28,7 @@
   // `marketClosed` (issue #24): the host says this contract's exchange is closed.
   // Polling continues (the quote still feeds the ticket's price + submit gating)
   // but no bid/ask ladder is drawn - a closed book is stale; only the last LTP.
-  let { symbol, exchange = 'NFO', onQuote = null, refreshKey = 0, paused = false, marketClosed = false } = $props();
+  let { symbol, exchange = 'NFO', onQuote = null, refreshKey = 0, paused = false, marketClosed = false, closeLtp = null } = $props();
 
   /** @type {{ ltp: number, bid: number|null, ask: number|null, depth_buy: any[], depth_sell: any[], depth_total_buy?: number|null, depth_total_sell?: number|null, oi?: number|null, volume?: number|null, ohlc?: { close?: number } | null } | null} */
   let q = $state(null);
@@ -175,7 +176,7 @@
   // `ohlc.close` only when symbolStore has no entry yet for this exact
   // symbol (a just-picked Chain strike with no position/watchlist/pulse
   // row) — never going blank, matching this app's "never blank, fall
-  // back to a raw quote" convention elsewhere (e.g. buildUndLiveFallbackEntry).
+  // back to a raw quote" convention elsewhere (e.g. underlyingQuote).
   //
   // 2026-12-14 follow-up (same audit pass) — the first cut above had no
   // freshness check on the store's own `close`: a symbol an operator
@@ -244,15 +245,15 @@
     <div class="ot-depth-closed" data-testid="depth-closed"
          title="Market closed - no live depth. The last traded price is used.">
       <span class="ot-depth-closed-lbl">Market closed · last LTP</span>
-      <span class="ot-depth-closed-val">{q && q.ltp > 0 ? priceFmt(q.ltp) : '—'}</span>
+      <span class="ot-depth-closed-val">{Number(closeLtp ?? q?.ltp) > 0 ? priceFmt(Number(closeLtp ?? q?.ltp)) : '—'}</span>
     </div>
   {:else}
-  <div class="ot-depth-grid">
+  <div class="ot-depth-grid" data-colw="order.depth">
     <div class="ot-depth-header-bg" aria-hidden="true"></div>
-    <span class="ot-depth-label">Bid qty</span>
-    <span class="ot-depth-label">Bid</span>
-    <span class="ot-depth-label">Ask</span>
-    <span class="ot-depth-label">Ask qty</span>
+    <span class="ot-depth-label" data-col="bidqty">Bid qty</span>
+    <span class="ot-depth-label" data-col="bid">Bid</span>
+    <span class="ot-depth-label" data-col="ask">Ask</span>
+    <span class="ot-depth-label" data-col="askqty">Ask qty</span>
     {#each buyRows as b, i (i)}
       {@const a = sellRows[i]}
       {@const isLastRow = i === buyRows.length - 1}
@@ -420,7 +421,7 @@
        typical price/qty values without truncation — while max-content
        still lets a genuinely longer value grow the column rather than
        clip. */
-    grid-template-columns: repeat(4, minmax(3.4rem, max-content));
+    grid-template-columns: var(--cw-bidqty, minmax(3.4rem, max-content)) var(--cw-bid, minmax(3.4rem, max-content)) var(--cw-ask, minmax(3.4rem, max-content)) var(--cw-askqty, minmax(3.4rem, max-content));
     justify-content: center;
     /* Column-gap widened 0.4rem -> 0.9rem (2026-09-30, operator: "the
        columns are too close. keep them away to accommodate the

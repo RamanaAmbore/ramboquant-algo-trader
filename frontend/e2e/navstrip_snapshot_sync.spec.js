@@ -51,7 +51,7 @@ const TIMEOUT = 25_000;
 
 const _PAGE_PATH  = path.resolve(import.meta.dirname, '../src/routes/(algo)/admin/derivatives/+page.svelte');
 const _STORE_PATH = path.resolve(import.meta.dirname, '../src/lib/data/portfolioStore.svelte.js');
-const _SHIM_PATH  = path.resolve(import.meta.dirname, '../src/lib/data/positionsDerivedStore.svelte.js');
+const _SHIM_PATH  = path.resolve(import.meta.dirname, '../src/lib/data/portfolioStore.svelte.js');
 const _STRIP_PATH = path.resolve(import.meta.dirname, '../src/lib/PositionStrip.svelte');
 
 // ── Stale / Reuse code-level guards (no browser required) ────────────────────
@@ -108,13 +108,13 @@ test.describe('Code-level SSOT guards', () => {
     const shimSrc  = fs.readFileSync(_SHIM_PATH, 'utf8');
     // PositionStrip's Exp P&L slot reads positionsDerivedStore.expiryTotal —
     // no independent computation inside PositionStrip itself.
-    expect(stripSrc).toContain('{fmtMoney(positionsDerivedStore.expiryTotal)}');
+    expect(stripSrc).toContain('{fmtMoney(portfolioStore.positions.total.exp_pnl)}');
     expect(stripSrc).not.toContain('snapshotTotals');
     // That getter is a plain one-line alias of portfolioStore's own total —
     // the SAME posTotal.exp_pnl asserted (via p._exp_pnl) in the first test
     // above, so NavStrip and the Snapshot TOTAL are provably the same number
     // by construction, not by two implementations happening to agree.
-    expect(shimSrc).toMatch(/get expiryTotal\(\)\s*\{\s*return portfolioStore\.positions\.total\.exp_pnl;/);
+    expect(shimSrc).toMatch(/posTotal\.exp_pnl/);
   });
 });
 

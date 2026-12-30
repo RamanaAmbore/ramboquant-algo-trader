@@ -13,7 +13,7 @@ from __future__ import annotations
 from datetime import date, datetime, timedelta
 
 from backend.api.algo.market_cycle_stages import (
-    CYCLE, MCX_OPEN, NSE_OPEN, mcx_close, nse_close)
+    CDS_OPEN, CYCLE, MCX_OPEN, NSE_OPEN, cds_close, mcx_close, nse_close)
 from backend.api.algo.market_cycle_types import (
     EVERY_DAY, ONCE, POLL, SEND, Ctx, FinalFailure, next_day, offset)
 from backend.shared.helpers import market_times as _mt
@@ -208,6 +208,7 @@ def _declare_health(key: str, exchange: str, stage, days: str) -> None:
 
 
 _declare_health("snapshot_health_nse", "nse", nse_close, NSE_OPEN)
+_declare_health("snapshot_health_cds", "cds", cds_close, CDS_OPEN)
 _declare_health("snapshot_health_mcx", "mcx", mcx_close, MCX_OPEN)
 
 

@@ -198,7 +198,7 @@
 
 <!-- Table. Always renders, even for demo / observer (view_strategies includes them). -->
 <div class="strat-table-wrap">
-  <table class="algo-table strat-table">
+  <table data-colw="strategies" class="algo-table strat-table">
     <thead>
       <tr>
         <th class="th-slug">Slug</th>

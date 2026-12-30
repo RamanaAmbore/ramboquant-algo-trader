@@ -26,7 +26,7 @@ describe('PositionStrip.svelte — stale-hydration feeds the existing stale indi
     const start = src.indexOf('const _anyHydratedStale = $derived(Boolean(');
     expect(start).toBeGreaterThan(-1);
     const block = src.slice(start, src.indexOf('));', start));
-    for (const store of ['positionsStore', 'pulseHoldingsStore', 'holdingsStore', 'fundsStore']) {
+    for (const store of ['positionsStore', 'holdingsStore', 'fundsStore']) {
       expect(block, `${store}.meta?.hydratedStale must feed _anyHydratedStale`).toContain(`${store}.meta?.hydratedStale`);
     }
     expect(block).toContain('underlyingSpotStore.hydratedStale');

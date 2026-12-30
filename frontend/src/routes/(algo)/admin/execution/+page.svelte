@@ -18,6 +18,7 @@
   import { onMount, getContext } from 'svelte';
   import { goto } from '$app/navigation';
   import { page } from '$app/state';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { authStore } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
@@ -102,6 +103,7 @@
 <div class="page-header">
   <span class="algo-title-group">
     <h1 class="page-title-chip">Sandbox</h1>
+    {#if !_demoBlocked}<InfoHint popup text={tab === 'sim' ? 'Scenario: fabricated moves' : tab === 'replay' ? 'Backtest: historical data' : 'Sessions: every past &amp; current non-live session'} />{/if}
   </span>
   <AlgoTimestamp />
   <span class="ml-auto"></span>
@@ -129,16 +131,6 @@
     bind:value={tab}
     onChange={pickTab}
   />
-  <div class="exec-tab-subtitle-row">
-    {#if tab === 'sim'}
-      <span class="exec-tab-subtitle">fabricated moves</span>
-    {:else if tab === 'replay'}
-      <span class="exec-tab-subtitle">historical data</span>
-    {:else if tab === 'sessions'}
-      <span class="exec-tab-subtitle">every past &amp; current non-live session</span>
-    {/if}
-  </div>
-
   {#if tab === 'sim'}
     {#if SimulatorPanel}
       {@const Comp = SimulatorPanel}
@@ -174,21 +166,5 @@
     border-radius: 4px;
     color: var(--c-muted);
     font-size: var(--fs-md);
-  }
-
-  /* Subtitle row shown below the AlgoTabs strip; describes the active
-     tab's data source so operators know what "Scenario" vs "Backtest"
-     means without hovering. */
-  .exec-tab-subtitle-row {
-    min-height: 1.1rem;
-    margin-bottom: 0.55rem;
-    padding-left: 0.15rem;
-  }
-  .exec-tab-subtitle {
-    font-size: var(--fs-xs);
-    font-weight: 500;
-    color: var(--algo-muted);
-    font-family: var(--font-numeric);
-    letter-spacing: 0.02em;
   }
 </style>

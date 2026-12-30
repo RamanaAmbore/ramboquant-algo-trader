@@ -184,8 +184,8 @@ describe('marketDataStores.svelte.js — meta extractor wired into every book st
   // (_positionsStaleMeta, Sprint 23) — holdings/funds have no
   // non_live_mode field in their response shape and keep the original
   // _bookStaleMeta wiring unchanged.
-  const POSITIONS_STORES = ['positionsStore', 'pulsePositionsStore'];
-  const BOOK_STORES = ['pulseHoldingsStore', 'holdingsStore', 'fundsStore'];
+  const POSITIONS_STORES = ['positionsStore'];
+  const BOOK_STORES = ['holdingsStore', 'fundsStore'];
 
   for (const name of POSITIONS_STORES) {
     it(`${name} passes meta: _positionsStaleMeta to createDataStore (Sprint 23)`, () => {
@@ -235,13 +235,13 @@ describe('marketDataStores.svelte.js — meta extractor wired into every book st
 describe('marketDataStores.svelte.js — publishers read prev_close, not the removed close_price', () => {
   it('_publishPositionsRows writes close: r.prev_close', () => {
     const block = extractFn('_publishPositionsRows');
-    expect(block).toMatch(/close:\s*r\.prev_close,/);
+    expect(block).toMatch(/close:\s*best\?\.close \?\? r\.prev_close,/);
     expect(block).not.toMatch(/close:\s*r\.close_price,/);
   });
 
   it('_publishHoldingsRows writes close: r.prev_close', () => {
     const block = extractFn('_publishHoldingsRows');
-    expect(block).toMatch(/close:\s*r\.prev_close,/);
+    expect(block).toMatch(/close:\s*best\?\.close \?\? r\.prev_close,/);
     expect(block).not.toMatch(/close:\s*r\.close_price,/);
   });
 });
@@ -316,5 +316,13 @@ describe('MarketPulse.svelte — publishPulseQuotes call site builds the held-sy
   it('passes skipCloseSymbols built from p_rows with prev_close > 0', () => {
     expect(mpSrc).toMatch(/_skipCloseSymbols\.add\(_s\)/);
     expect(mpSrc).toMatch(/publishPulseQuotes\(items,\s*\{\s*skipCloseSymbols:\s*_skipCloseSymbols\s*\}\)/);
+  });
+});
+
+describe('one book, one fetch', () => {
+  it('no second positions/holdings store exists', () => {
+    expect(src).not.toMatch(/pulsePositionsStore|pulseHoldingsStore/);
+    expect(src).toContain("cachedDelete('md.pulse.positions')");
+    expect(src).toContain("cachedDelete('md.pulse.holdings')");
   });
 });

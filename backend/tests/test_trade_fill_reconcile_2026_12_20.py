@@ -298,13 +298,13 @@ async def test_non_prod_is_a_noop(factory, monkeypatch):
     assert await reconcile_if_due() is None and await _fills(factory) == []
 
 
-def test_start_tasks_registers_poll_and_reconcile_without_touching_background_py(monkeypatch):
+def test_start_tasks_registers_the_poll_only(monkeypatch):
     import backend.api.background_tasks.trade_fill_poll as poll
     import backend.shared.helpers.tasks as tasks
     names: list[str] = []
     monkeypatch.setattr(tasks, "spawn_retained", lambda coro, name: (coro.close() if hasattr(coro, "close") else None, names.append(name))[1] or name)
     out = poll.start_tasks(lambda fn, name: _noop(name))
-    assert names == ["bg-trade-fill-poll", "bg-trade-fill-reconcile"] and len(out) == 2
+    assert names == ["bg-trade-fill-poll"] and len(out) == 1   # reconcile: market cycle (#131)
 
 
 async def _noop(name):
@@ -387,3 +387,14 @@ async def test_scheduled_run_never_reaches_back_before_the_first_poll_session(fa
     st = await reconcile_if_due()                       # no poll row at all -> only the newest session
     assert st["from"] == "2026-12-18" and {f.trade_id for f in await _fills(factory)} == {"NEW"}
     assert st["inserted"] == 1
+
+
+async def test_pending_until_the_marker_is_reconciled(factory, monkeypatch):
+    from backend.api.algo.trade_fill_reconcile import (
+        DONE_THROUGH_KEY, SYNCED_THROUGH_KEY, reconcile_pending)
+    _gates(monkeypatch, factory)
+    assert await reconcile_pending() is False
+    await _set(factory, SYNCED_THROUGH_KEY, "2026-12-18")
+    assert await reconcile_pending() is True
+    await _set(factory, DONE_THROUGH_KEY, "2026-12-18")
+    assert await reconcile_pending() is False

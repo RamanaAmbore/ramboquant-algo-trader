@@ -127,8 +127,11 @@ async def test_a_position_that_still_covers_the_row_is_released_uncut():
     assert "quantity cut" not in row.detail
 
 
-def test_cycle_2_cannot_supersede_a_placed_held_row_so_the_release_must_free_it():
-    """Why the release has to do it: the supersede only cancels a row that was
-    never placed (`_system_cancel` guards on an empty broker order id)."""
+def test_a_placed_held_row_is_only_cancelled_on_its_verified_order_id():
+    """Why the release still has to shrink it: cycle 2 cancels a placed row only
+    when its broker order is confirmed dead (#181), and `_system_cancel` matches
+    that exact order id (empty by default: never placed)."""
     import inspect
-    assert 'coalesce(AlgoOrder.broker_order_id, "") == ""' in inspect.getsource(sh._system_cancel)
+    src = inspect.getsource(sh._system_cancel)
+    assert 'broker_id: str = ""' in src
+    assert 'coalesce(AlgoOrder.broker_order_id, "") == broker_id' in src

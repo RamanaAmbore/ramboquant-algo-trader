@@ -47,6 +47,11 @@ const PULSE_UNIFIED_SRC = path.resolve(
   'src/lib/data/pulseUnified.js'
 );
 
+const BOOK_SRC = path.resolve(
+  process.cwd(),
+  'src/lib/data/bookRows.js'
+);
+
 const NAV_SRC = path.resolve(
   process.cwd(),
   'src/lib/data/nav.js'
@@ -54,16 +59,15 @@ const NAV_SRC = path.resolve(
 
 // ── Static source checks ─────────────────────────────────────────────────────
 
-test('SSOT: MarketPulse imports baseDayPnlForPosition from $lib/data/nav', () => {
-  const src = fs.readFileSync(MP_SRC, 'utf8');
-
-  // Match any named-import list containing baseDayPnlForPosition from
-  // $lib/data/nav — not just a single-name import. MarketPulse legitimately
-  // imports multiple names in one statement (e.g.
-  // `import { baseDayPnlForPosition, livePositionDayPnl, dayChangePct } from '$lib/data/nav';`).
+test('SSOT: Pulse reaches baseDayPnlForPosition through the one book selector', () => {
+  // #187: MarketPulse no longer passes the formula in; its row builder calls
+  // bookRows.js, which is the one importer of the formula for book rows.
+  expect(fs.readFileSync(MP_SRC, 'utf8')).toContain("from '$lib/data/pulseUnified'");
+  expect(fs.readFileSync(PULSE_UNIFIED_SRC, 'utf8'))
+    .toContain("import { selectPosition, selectHolding } from './bookRows.js';");
   expect(
-    /import\s*\{[^}]*\bbaseDayPnlForPosition\b[^}]*\}\s*from\s*'\$lib\/data\/nav'/.test(src),
-    'MarketPulse.svelte must import baseDayPnlForPosition from $lib/data/nav'
+    /import\s*\{[^}]*\bbaseDayPnlForPosition\b[^}]*\}\s*from\s*'\.\/nav\.js'/.test(fs.readFileSync(BOOK_SRC, 'utf8')),
+    'bookRows.js must import baseDayPnlForPosition from nav.js'
   ).toBe(true);
 });
 
@@ -87,18 +91,16 @@ test('SSOT: pulseUnified positions row.day_pnl uses baseDayPnlForPosition (poll-
     'pulseUnified must NOT reference livePositionDayPnl — it was removed by §1'
   ).toBe(false);
 
-  // The current SSOT pattern — row.day_pnl accumulates via baseDayPnlForPosition
+  // #187: row.day_pnl accumulates the selector figure, which is the formula
+  // applied to the raw row (no tick term).
   expect(
-    src.includes('row.day_pnl = (row.day_pnl ?? 0) + baseDayPnlForPosition('),
-    'pulseUnified must accumulate row.day_pnl via baseDayPnlForPosition(...)'
+    src.includes('const sel = selectPosition(r, ') && src.includes('row.day_pnl = (row.day_pnl ?? 0) + sel._day_pnl;'),
+    'pulseUnified must accumulate row.day_pnl from selectPosition(r, ...)'
   ).toBe(true);
+  expect(fs.readFileSync(BOOK_SRC, 'utf8')).toContain('const day = baseDayPnlForPosition(r);');
 });
 
-test('SSOT: pulseUnified _broker_day_pnl positions-loop mirror uses baseDayPnlForPosition', () => {
-  // After f378ce53 the _broker_day_pnl assignments live in pulseUnified.js.
-  // There are two assignment sites in that file:
-  //   1. mergePositionRows — MUST use baseDayPnlForPosition(r) (the fix)
-  //   2. mergeHoldingRows  — keeps raw day_change_val (correct; no overnight_quantity on holdings)
+test('SSOT: pulseUnified _broker_day_pnl positions-loop mirror uses the selector figure', () => {
   const src = fs.readFileSync(PULSE_UNIFIED_SRC, 'utf8');
 
   const firstOccIdx = src.indexOf('row._broker_day_pnl =');
@@ -106,8 +108,8 @@ test('SSOT: pulseUnified _broker_day_pnl positions-loop mirror uses baseDayPnlFo
 
   const firstOccLine = src.slice(firstOccIdx, firstOccIdx + 120);
   expect(
-    firstOccLine.includes('baseDayPnlForPosition'),
-    `Positions-loop _broker_day_pnl must call baseDayPnlForPosition. Got: "${firstOccLine.trim()}"`
+    firstOccLine.includes('sel._day_pnl'),
+    `Positions-loop _broker_day_pnl must use the selector figure. Got: "${firstOccLine.trim()}"`
   ).toBe(true);
 
   // Also confirm the positions occurrence does NOT use the old raw pattern
@@ -150,16 +152,9 @@ test('SSOT: nav.js defines baseDayPnlForPosition as the atomic baseline-diff for
   ).toBe(false);
 });
 
-test('STALE: pulseUnified holdings loop still uses raw day_change_val (correct — no overnight_quantity)', () => {
-  // After f378ce53 the _broker_day_pnl assignments live in pulseUnified.js.
-  // Holdings rows don't carry overnight_quantity so baseDayPnlForPosition
-  // is not applicable (it would return day_change_val via the dcv fallback anyway,
-  // but keeping it explicit in mergeHoldingRows avoids confusion).
-  // This test ensures the holdings loop in pulseUnified was NOT accidentally changed.
-  //
-  // Strategy: count occurrences in pulseUnified — should be exactly 2
-  // (mergePositionRows and mergeHoldingRows). Positions uses baseDayPnlForPosition;
-  // holdings uses raw day_change_val.
+test('SSOT: pulseUnified holdings loop uses selectHolding, not raw day_change_val', () => {
+  // Reversed on purpose by #187: holdings Day P&L is the selector figure,
+  // (LTP - prev_close) x quantity on the same LTP as value and lifetime P&L.
   const src = fs.readFileSync(PULSE_UNIFIED_SRC, 'utf8');
 
   const brokerDayPnlCount = (src.match(/row\._broker_day_pnl\s*=/g) || []).length;
@@ -168,16 +163,14 @@ test('STALE: pulseUnified holdings loop still uses raw day_change_val (correct �
     'pulseUnified: _broker_day_pnl should be assigned exactly twice (positions + holdings)'
   ).toBe(2);
 
-  // The holdings assignment (second occurrence) still uses raw day_change_val
   const firstOccurrence = src.indexOf('row._broker_day_pnl =');
   const secondOccurrence = src.indexOf('row._broker_day_pnl =', firstOccurrence + 1);
   expect(secondOccurrence, 'Second _broker_day_pnl assignment must exist in pulseUnified').toBeGreaterThan(0);
 
   const secondLine = src.slice(secondOccurrence, secondOccurrence + 120);
-  expect(
-    secondLine.includes('day_change_val'),
-    'Holdings _broker_day_pnl in pulseUnified must still use raw day_change_val'
-  ).toBe(true);
+  expect(secondLine.includes('sel._day_pnl')).toBe(true);
+  expect(secondLine.includes('day_change_val')).toBe(false);
+  expect(src).toContain('const sel = selectHolding(r, ');
 });
 
 test('REUSE: same baseDayPnlForPosition import path in MarketPulse and derivatives page', () => {

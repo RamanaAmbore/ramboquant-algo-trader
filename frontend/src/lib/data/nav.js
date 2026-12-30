@@ -442,45 +442,11 @@ export function positionPrevMv(p) {
   const qty = Number(p?.quantity ?? 0);
   const avg = Number(p?.average_price ?? 0);
   const oq  = Number(p?.overnight_quantity ?? 0);
-  if (prevClose != null && prevClose > 0) return prevClose * Math.abs(qty);
+  // A flat row carried from yesterday still contributes its closed Day P&L,
+  // so its previous value is what was carried: prev_close x |overnight qty|.
+  if (prevClose != null && prevClose > 0) return prevClose * Math.abs(qty || oq);
   if (oq === 0 && avg > 0) return avg * Math.abs(qty);
   return null;
-}
-
-/**
- * Lifetime P&L (Σ `pnl`) per account for a positions array — raw broker
- * `pnl`, no live-LTP delta. This is the SAME formula
- * `portfolioStore.svelte.js`'s `_livePositionsPnl` scalar (NavStrip P pill
- * slot 2 / MarketPulse TOTAL row) already sums; that scalar now sums FROM
- * this map's own values (2026-12-14 consolidation) so the firm-wide total
- * and this per-account breakdown can never silently disagree.
- *
- * Before this consolidation, NavBreakdown.svelte and MarketPulse.svelte
- * each independently re-derived this same figure — NavBreakdown via
- * `rows.reduce((s, p) => s + Number(p.pnl ?? 0), 0)` on its own filtered
- * row subset, MarketPulse via a pass-through of the backend's per-account
- * `positionsSummary` row's own `pnl` field. Both are now expected to read
- * this map (or the scalar it feeds) instead.
- *
- * Account keys are uppercased, matching every other by-account map in this
- * codebase (`prevMvByAccount`, `liveHoldingsTotalByAccount`, etc.). A row
- * with no `account` field buckets under the literal `''` key — callers
- * decide how to treat/display that (same convention as
- * `_positionsUnrealizedByAccount` in portfolioStore.svelte.js). There is
- * no `'TOTAL'` key in the returned map; sum `Object.values(...)` for the
- * firm-wide total.
- *
- * @param {Array<{account?: string|null, pnl?: number|null}>|null|undefined} rows
- * @returns {Record<string, number>}
- */
-export function positionsLifetimePnlByAccount(rows) {
-  /** @type {Record<string, number>} */
-  const by = {};
-  for (const p of (rows ?? [])) {
-    const acct = String(p?.account || '').toUpperCase();
-    by[acct] = (by[acct] ?? 0) + (Number(p?.pnl) || 0);
-  }
-  return by;
 }
 
 /**
@@ -529,18 +495,21 @@ export function resolveExpiryPnlForAccount(acct, expiryByAcct, fallbackByAcct) {
  * there claiming exact parity.
  *
  * @param {{ last_price?: number|null, prev_close?: number|null, quantity?: number|null, day_change_val?: number|null }} h
+ * @param {number|null} [live] tick ltp; the polled last_price when null
  * @returns {number}
  */
-export function holdingDayPnl(h) {
-  const ltp       = Number(h?.last_price ?? 0);
+export function holdingDayPnl(h, live = null) {
+  const last      = Number(h?.last_price ?? 0);
+  const ltp       = live ?? last;
   const prevClose = Number(h?.prev_close) || 0;
   const qty       = Number(h?.quantity ?? 0);
   const dcv       = Number(h?.day_change_val) || 0;
-  if (prevClose <= 0) return dcv;
-  if (ltp > 0 && qty !== 0 && Math.abs(ltp - prevClose) > 0.005) {
-    return (ltp - prevClose) * qty;
-  }
-  return dcv;
+  // No prev close: the broker figure, moved by the tick since the poll.
+  if (prevClose <= 0) return live != null && last > 0 ? dcv + (live - last) * qty : dcv;
+  // The broker figure stands only while the LTP and the polled price both sit
+  // on prev_close (post-settlement); otherwise (ltp - prev_close) x qty.
+  const moved = Math.abs(ltp - prevClose) > 0.005 || (last > 0 && Math.abs(last - prevClose) > 0.005);
+  return ltp > 0 && qty !== 0 && moved ? (ltp - prevClose) * qty : dcv;
 }
 
 /**
@@ -636,4 +605,34 @@ export function navTotalRow(rows) {
 export function combineFirmDayPnlLegs(positionsDayPnl, holdingsDayPnl) {
   if (positionsDayPnl == null && holdingsDayPnl == null) return null;
   return (positionsDayPnl ?? 0) + (holdingsDayPnl ?? 0);
+}
+
+/**
+ * NAV day %: firm Day P&L over firm NAV, in PERCENT units (1.2 = 1.2%). The one
+ * definition behind every figure labelled "NAV" day %; the dashboard hero's
+ * market-value Day % (`dayChangePct`) is a different figure and is labelled so.
+ * `null` (never 0) when either side is unknown or NAV is not positive.
+ * @param {number|null|undefined} dayPnl
+ * @param {number|null|undefined} nav
+ * @returns {number|null}
+ */
+export function navDayPct(dayPnl, nav) {
+  if (dayPnl == null || nav == null) return null;
+  return dayChangePct(dayPnl, nav);
+}
+
+/**
+ * Firm Day P&L, the one element (#187). The live book (positions + holdings) is
+ * used while it really is the firm's book; the server's `firm_day_pnl` stands in
+ * for a trader (book scoped to assigned accounts), a sim/paper book, or before
+ * both legs have landed.
+ * @param {{ role?: string, nonLive?: boolean, positions?: number|null,
+ *   holdings?: number|null, server?: number|null }} p
+ * @returns {number|null}
+ */
+export function firmDayPnlOf({ role, nonLive, positions, holdings, server }) {
+  const srv = server == null || !Number.isFinite(Number(server)) ? null : Number(server);
+  if (role === 'trader' || nonLive) return srv;
+  if (positions != null && holdings != null) return combineFirmDayPnlLegs(positions, holdings);
+  return srv ?? combineFirmDayPnlLegs(positions, holdings);
 }

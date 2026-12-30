@@ -13,6 +13,8 @@
    *     : ['agent_fire']);
    */
 
+  import InfoHint from '$lib/InfoHint.svelte';
+
   let {
     /** @type {boolean} */
     value = $bindable(false),
@@ -27,9 +29,7 @@
     onclick={() => (value = !value)}>
     {value ? '✓' : ''} {value ? 'Exclude' : 'Include'} action events
   </button>
-  <span class="act-events-hint">
-    {value
-      ? 'showing fires + action successes/errors'
-      : 'showing fires only — toggle to include actions'}
-  </span>
+  <InfoHint popup text={value
+      ? 'Showing fires + action successes/errors'
+      : 'Showing fires only — toggle to include actions'} />
 </div>

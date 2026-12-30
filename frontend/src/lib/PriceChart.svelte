@@ -6,6 +6,7 @@
   // zero JS bytes beyond what's already on the page.
 
   import { onDestroy, onMount, untrack } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { fetchChartPriceHistory } from '$lib/api';
   import { priceFmt } from '$lib/format';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -425,7 +426,7 @@
   });
 </script>
 
-<div class="price-chart algo-chart-frame {_pulse.classOf('chart')}" style="--chart-h: {height}px">
+<div class="price-chart algo-chart-frame fs-pass {_pulse.classOf('chart')}" style="--chart-h: {height}px">
   <CardHeader title={symbol || '—'} showControls={false} detectOverflow={false}>
     {#snippet left()}
       {#if kind === 'underlying'}
@@ -440,14 +441,13 @@
           {underlying}
         </span>
       {/if}
+      {#if !loading && !error}<span class="chart-status"><InfoHint popup text={`${ticks.length} ticks · ${events.length} events`} /></span>{/if}
     {/snippet}
     {#snippet right()}
       {#if loading}
         <span class="chart-status">loading…</span>
       {:else if error}
         <span class="chart-status chart-error" title={error}>error</span>
-      {:else}
-        <span class="chart-status">{ticks.length} ticks · {events.length} events</span>
       {/if}
       {#if isZoomed}
         <button type="button" class="chart-reset"
@@ -458,7 +458,7 @@
   </CardHeader>
 
   {#if !loading && !ticks.length}
-    <div class="chart-empty">
+    <div class="chart-empty fs-fill">
       No price ticks captured yet for <span class="font-mono"><LegLabel sym={symbol} /></span>.
       Ticks are recorded once an order is open against the symbol{mode === 'sim' ? ' or the simulator is running' : ''}.
     </div>
@@ -468,9 +468,9 @@
     <!-- Chart SVG: wheel-zoom + drag-pan + click-pin are pointer-native
          interactions. role="application" communicates this to AT; a
          keyboard-only zoom/pan equivalent is not practical for this chart type. -->
-    <div class="cp-frame">
+    <div class="cp-frame fs-pass">
     <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
-         class="chart-svg" class:chart-panning={pan !== null}
+         class="chart-svg fs-fill" class:chart-panning={pan !== null}
          role="application" aria-label="Price chart — wheel to zoom, drag to pan, click to pin"
          onwheel={onWheel}
          onpointerdown={onPointerDown}
@@ -647,7 +647,8 @@
        960px lets two charts sit side-by-side in a grid layout at
        1920+ widths and matches the natural aspect of a 720-unit
        viewBox at ~180px tall. */
-    max-width: 960px;
+    max-width: 960px; /* lifted in full screen by .fs-pass */
+    --fs-fill-min: 140px;
   }
   .chart-mode {
     font-family: monospace;
@@ -747,20 +748,6 @@
     width: 100%;
     height: var(--chart-h, 180px);
     display: block;
-  }
-  /* Fullscreen card → chart fills the viewport. Same idiom as
-     OptionsPayoff — parent card carries `.fs-card-on`, we take the
-     viewport minus card-header + a comfortable pad. */
-  :global(.fs-card-on) .chart-svg,
-  :global(.fs-card-on) .chart-empty {
-    height: calc(100vh - 10rem) !important;
-    min-height: 320px;
-  }
-  @media (max-width: 600px) {
-    :global(.fs-card-on) .chart-svg,
-    :global(.fs-card-on) .chart-empty {
-      height: calc(100vh - 8rem) !important;
-    }
   }
   :global(.price-chart .ev-marker) { cursor: pointer; }
 

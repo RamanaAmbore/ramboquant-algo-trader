@@ -13,7 +13,8 @@ test.describe('PriceChart head uses CardHeader (#30)', () => {
     await expect(hdr.locator('.ch-title')).toHaveCount(1);
     await expect(hdr.locator('.chart-tag-underlying')).toHaveText('SPOT');
     await expect(hdr.locator('.chart-mode-sim')).toHaveText('SIM');
-    await expect(hdr.locator('.ch-right .chart-status')).toContainText('2 ticks');
+    await hdr.locator('.ch-left .chart-status .info-btn').click();
+    await expect(page.locator('.info-popout')).toContainText('2 ticks');
     await expect(demo.locator('.chart-header, .chart-symbol')).toHaveCount(0);
     await expect(hdr.locator('.ch-sep')).toHaveCount(0);
     const m = await hdr.evaluate((h) => {

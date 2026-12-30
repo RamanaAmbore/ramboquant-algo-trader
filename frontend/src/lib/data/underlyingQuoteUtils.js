@@ -3,13 +3,34 @@
  * Kept separate so they can be unit-tested without importing the Svelte component.
  */
 
+import { sessionBoundaryMs } from './symbolStoreArbitration.js';
+
+/** A book row's own settlement close, or null (0 = unknown). */
+export function rowPrevClose(/** @type {any} */ row) {
+  return row?.prev_close > 0 ? row.prev_close : null;
+}
+
+/**
+ * A cached entry whose `prev_close` was not fetched in the current session loses
+ * it (and `day_pct`); `ltp` stays.
+ *
+ * @template {Record<string, any>} T
+ * @param {T} entry
+ * @param {number} boundaryMs
+ * @returns {T}
+ */
+export function blankPriorSessionQuote(entry, boundaryMs) {
+  if (Number(entry?.close_at) >= boundaryMs) return entry;
+  return { ...entry, prev_close: 0, day_pct: null };
+}
+
 /**
  * Returns a new quotes map with `root`'s ltp updated to `ltp`.
  * No-ops if root not in quotes or ltp is not a finite positive number.
- * @param {Record<string, {ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number}>} quotes
+ * @param {Record<string, {ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string}>} quotes
  * @param {string} root
  * @param {number|null|undefined} ltp
- * @returns {Record<string, {ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number}>}
+ * @returns {Record<string, {ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string}>}
  */
 export function applyUnderlyingTickLtp(quotes, root, ltp) {
   if (!(root in quotes)) return quotes;
@@ -54,10 +75,10 @@ export function applyUnderlyingTickLtp(quotes, root, ltp) {
  *
  * @param {Array<{ root: string, quoteKey: string }>} pairs
  * @param {any[]} items - batchQuote response items
- * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>} prevQuotes
+ * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string }>} prevQuotes
  * @param {Record<string, number>} lastTickAt - root → epoch-ms of last patchUnderlyingSpot apply
  * @param {number} reqStartedAt - epoch-ms captured before the batchQuote await
- * @returns {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>}
+ * @returns {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string }>}
  */
 export function buildUnderlyingQuoteUpdate(pairs, items, prevQuotes, lastTickAt, reqStartedAt) {
   return buildUnderlyingQuoteUpdateWithMeta(pairs, items, prevQuotes, lastTickAt, reqStartedAt).quotes;
@@ -95,12 +116,12 @@ export function buildUnderlyingQuoteUpdate(pairs, items, prevQuotes, lastTickAt,
  *
  * @param {Array<{ root: string, quoteKey: string }>} pairs
  * @param {any[]} items
- * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>} prevQuotes
+ * @param {Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string }>} prevQuotes
  * @param {Record<string, number>} lastTickAt
  * @param {number} reqStartedAt
  * @param {number} [now] - epoch-ms to stamp a genuine refresh with; defaults to Date.now() (injectable for tests)
  * @returns {{
- *   quotes: Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }>,
+ *   quotes: Record<string, { ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string }>,
  *   refreshed: Set<string>,
  * }}
  */
@@ -121,7 +142,9 @@ export function buildUnderlyingQuoteUpdateWithMeta(pairs, items, prevQuotes, las
     // same as before this fix); it is never added to `refreshed`.
     if (!q) continue;
 
-    const prev = (prevQuotes || {})[root];
+    // Values are never carried across a contract change (front-month roll).
+    const stored = (prevQuotes || {})[root];
+    const prev = stored?.quote_key && stored.quote_key !== quoteKey ? undefined : stored;
     const rawLtp   = Number(q.ltp   ?? q.last_price ?? 0);
     const rawClose = Number(q.close ?? q.ohlc?.close ?? 0);
 
@@ -140,12 +163,17 @@ export function buildUnderlyingQuoteUpdateWithMeta(pairs, items, prevQuotes, las
     }
 
     let close = rawClose;
-    if (!(rawClose > 0) && prev?.prev_close > 0) {
-      close = prev.prev_close;
+    let closeAt = rawClose > 0 ? now : undefined;
+    const carryOk = prev?.close_at == null || prev.close_at >= sessionBoundaryMs(now);
+    if (!(rawClose > 0)) {
+      close = prev?.prev_close > 0 && carryOk ? prev.prev_close : 0;
+      closeAt = close > 0 ? prev?.close_at : undefined;
     }
 
     let pct = null;
-    if (kept) {
+    if (!(ltp > 0)) {
+      pct = null; // no price: never -100%
+    } else if (kept) {
       // Broker's change_pct/change_percent is relative to the ltp we
       // just discarded — recompute from the kept ltp instead.
       pct = close > 0 && ltp > 0 ? ((ltp - close) / close) * 100 : null;
@@ -157,8 +185,9 @@ export function buildUnderlyingQuoteUpdateWithMeta(pairs, items, prevQuotes, las
       pct = ((ltp - close) / close) * 100;
     }
 
-    /** @type {{ ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number }} */
-    const entry = { ltp, day_pct: pct, prev_close: close };
+    /** @type {{ ltp: number, day_pct: number|null, prev_close: number, ltp_at?: number, close_at?: number, quote_key?: string }} */
+    const entry = { ltp, day_pct: pct, prev_close: close, quote_key: quoteKey };
+    if (closeAt != null) entry.close_at = closeAt;
     if (zeroLtp && kept) {
       // Not a genuine refresh — still carrying forward the old ltp.
       // Preserve its real age; never re-stamp it as current.

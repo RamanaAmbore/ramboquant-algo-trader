@@ -31,7 +31,12 @@
   import { ORDER_TABS } from '$lib/order/tabs.js';
   import { formatSubmitLabel, resolveChipCashFlowKind } from '$lib/order/orderTicketSubmit.js';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
-  import { placeBasket, fetchBasketMargin, fetchLiveStatus } from '$lib/api';
+  import { placeBasket, fetchBasketMargin, previewOrderMargin, fetchLiveStatus, batchQuote } from '$lib/api';
+  import { fetchClosePrice } from '$lib/data/closePrice.js';
+  import { marginView, buildBasketRequest, basketView, createPreviewRunner } from '$lib/order/orderMargin.js';
+  import { formatSymbol, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { fundsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { bookChanged } from '$lib/data/bookChanged';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { resolveLegHeldContext } from '$lib/data/spreadGate.js';
   import ChartModal from '$lib/ChartModal.svelte';
@@ -558,7 +563,22 @@
     });
   });
   const _ltpSym = $derived(_activeTab === 'chain' ? _chainChip.ltpSym : _localSymbol);
+  let _ticketState = $state(
+    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number|null, summary?: string, priceText?: string, error?: string, errorFull?: string, closeLtp?: number|null, pendingText?: string, draftMissing?: boolean}} */
+    ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
+       mktOpen: false, mktExch: '', showDraftToggle: false, action: 'open', orderId: '', resolvedSymbol: '', currentQty: null, summary: '',
+       priceText: '', error: '', errorFull: '', pendingText: '', draftMissing: false })
+  );
+  // Ticket tab, exchange closed: the header shows the price the ticket uses.
+  const _ticketCloseLtp = $derived(_activeTab === 'ticket'
+    && String(_ticketState.resolvedSymbol || '').toUpperCase() === String(_ltpSym || '').toUpperCase()
+    ? _ticketState.closeLtp ?? null : null);
   const _ltp = $derived(_activeTab === 'chain' ? _chainChip.ltp : (liveSnap(_ltpSym)?.ltp ?? null));
+  const _shownLtp = $derived(_ticketCloseLtp ?? _ltp);
+  // Only for the underlying the chain tab is actually showing.
+  const _chainHeaderSpot = $derived(
+    String(_chainSel.root || '').toUpperCase() === String(_parseRoot(_localSymbol) || _localSymbol || '').toUpperCase()
+      ? _chainChip.ltp : null);
   // Flash parity with Pulse's LTP (operator: "even ltp which is a common
   // element flashes while refresh" — this header chip, shared by both the
   // Chain and Ticket tabs, had none). Standard `createTickFlash` usage
@@ -667,7 +687,7 @@
     basketLegs = basketLegs.filter((_, k) => k !== i);
   }
   function clearBasket() {
-    basketLegs = []; basketResultMsg = ''; _basketMarginRows = [];
+    basketLegs = []; basketResultMsg = '';
     // Audit fix (H-6) — also clear the persistent partial-fail
     // sticky banner so it doesn't outlive the basket it described.
     if (_stickyResultTimer) { clearTimeout(_stickyResultTimer); _stickyResultTimer = null; }
@@ -695,95 +715,6 @@
       _lastRefreshTrigger = triggerRefresh;
       if (triggerRefresh > 0) _refreshAll();
     }
-  });
-
-  // ── Per-account basket margin strip ──────────────────────────────────
-  // When the basket spans >1 account, show Required / Available / After
-  // per account above the leg pills. When there's only 1 account, the
-  // existing single-account margin pill in the common footer stays as-is.
-  /** @type {Array<{account:string,required:number,available:number,shortfall:number,error:string|null}>} */
-  let _basketMarginRows = $state([]);
-  let _basketMarginTimer = /** @type {ReturnType<typeof setTimeout>|null} */ (null);
-
-  // Derive the distinct set of accounts in the current basket.
-  const _basketAccounts = $derived.by(() => {
-    const seen = new Set();
-    for (const leg of basketLegs) {
-      const a = leg.account || _sharedAccount || account || '';
-      if (a) seen.add(a);
-    }
-    return [...seen];
-  });
-  // Debounced effect — fires 500 ms after any basket change when basket
-  // spans ≥2 accounts; clears the strip when basket is empty or single-acct.
-  $effect(() => {
-    // Track reactive inputs.
-    const legs = basketLegs;
-    const accts = _basketAccounts;
-    void legs; void accts; void _sharedDraftMode;
-
-    if (_basketMarginTimer) { clearTimeout(_basketMarginTimer); _basketMarginTimer = null; }
-
-    // 2026-10-21 fix (operator: "draft positions don't need margin
-    // check") — this multi-account basket margin preview had NO draft
-    // gate at all; a Draft-mode basket (which never reaches the broker)
-    // was still firing a real /api/orders/basket-margin round-trip
-    // every 500ms-debounced change. Same early-return shape as the
-    // empty-basket/single-account case just below.
-    if (_sharedDraftMode) {
-      _basketMarginRows = [];
-      return;
-    }
-
-    if (!legs.length || accts.length < 2) {
-      _basketMarginRows = [];
-      return;
-    }
-    _basketMarginTimer = setTimeout(async () => {
-      try {
-        // Build groups matching the basket/margin request shape.
-        /** @type {Map<string,any[]>} */
-        const byAcct = new Map();
-        for (const leg of legs) {
-          const a = legAccountOf(leg);
-          if (!a) continue;
-          if (!byAcct.has(a)) byAcct.set(a, []);
-          // v2 API (2026-07-08): send LOTS for F&O, raw shares for equity.
-          const _bmIsFO = Number(leg.lotSize || 1) > 1;
-          const _bmQty = _bmIsFO
-            ? Math.max(1, Number(leg.lots) || 1)
-            : Math.max(1, (Number(leg.lots) || 1) * (Number(leg.lotSize) || 1));
-          // 2026-11 real-money audit fix — preview must match
-          // enforcement (see docs/reference/orders-chase.md's "Preview matches enforcement"
-          // invariant): resolve the same real held-position product
-          // `submitBasket()` will actually send, so this margin preview
-          // never shows a NRML-basis figure for a leg that will really
-          // be placed under MIS/CNC.
-          byAcct.get(a)?.push({
-            tradingsymbol: leg.sym,
-            exchange: leg.exchange || 'NFO',
-            transaction_type: leg.side,
-            quantity: _bmQty,
-            product: _resolveLegSubmitFields(leg).product,
-            order_type: 'LIMIT',
-            price: Number(leg.limit) || 0,
-          });
-        }
-        const groups = [...byAcct.entries()].map(([account, _legs]) => ({ account, legs: _legs }));
-        const resp = await fetchBasketMargin(groups);
-        _basketMarginRows = (resp?.groups || []).map(/** @type {any} */ (g) => ({
-          account: g.account,
-          required: Number(g.required || 0),
-          available: Number(g.available || 0),
-          shortfall: Number(g.shortfall || 0),
-          error: g.error || null,
-        }));
-      } catch { _basketMarginRows = []; }
-    }, 500);
-
-    return () => {
-      if (_basketMarginTimer) { clearTimeout(_basketMarginTimer); _basketMarginTimer = null; }
-    };
   });
 
   // ── Shared account state ─────────────────────────────────────────
@@ -1086,6 +1017,8 @@
   // (mixed sides possible).
   const _submitFlavor = $derived.by(() => {
     if (basketLegs.length > 0) return 'basket';
+    // Nothing to submit yet (no side picked, or no leg staged): no direction colour.
+    if (_activeTab === 'chain' || !_modalSide) return 'neutral';
     const cq = _effTicketCurrentQty;
     if (cq === 0) return _modalSide === 'BUY' ? 'buy' : 'sell';
     // Long position: BUY is add (green), SELL is close (red).
@@ -1116,11 +1049,6 @@
   // The Bracket-display fields (selectedTemplate/defaultTemplate/
   // showsWing/isUsingNone) this payload used to carry are gone —
   // T3.3, bracket-removal.
-  let _ticketState = $state(
-    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number|null, summary?: string}} */
-    ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
-       mktOpen: false, mktExch: '', showDraftToggle: false, action: 'open', orderId: '', resolvedSymbol: '', currentQty: null, summary: '' })
-  );
   // True while the Ticket tab is editing a working order (action='modify').
   const _isModifyTicket = $derived(
     _activeTab === 'ticket' && basketLegs.length === 0 && _ticketState.action === 'modify' && !!_ticketState.orderId
@@ -1220,108 +1148,31 @@
     _modalMarginLoading = loading;
     if (meta) _chipMeta = meta;
   }
-  // Compact derived view of the margin block so the footer template
-  // stays readable. Returns null when there's nothing to show.
-  const _marginInfo = $derived.by(() => {
-    if (!_modalMargin && !_modalMarginLoading) return null;
-    if (_modalMargin?.error) return { error: _modalMargin.error };
-    if (!_modalMargin) {
-      // cashFlowKind (2026-11 duplicated-logic audit fix) — resolved via
-      // the SAME canonical `marginChipMode` classifier OrderTicket itself
-      // uses (through `resolveChipCashFlowKind`), not a crude hand-rolled
-      // 2-value fallback — see that function's own docstring in
-      // orderTicketSubmit.js for why this matters (a close order can
-      // disagree with a plain isCashMode-based guess).
-      const cashFlowKind = resolveChipCashFlowKind(_chipMeta, {
-        currentQty: _effTicketCurrentQty,
-        orderQty: _ticketState.qty,
-      });
-      return {
-        loading: true,
-        isCashMode: cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released',
-        cashFlowKind,
-        estCredit: typeof _chipMeta?.estCredit === 'number' ? _chipMeta.estCredit : null,
-      };
-    }
-    const d = _modalMargin.diagnostics ?? {};
-    const required  = Number(d.basket_margin_used) || 0;
-    // cashFlowKind (2026-11 real-money audit fix, duplicated-logic audit
-    // follow-up) — one of 'cash_cost' | 'margin_required' |
-    // 'cash_released' | 'margin_released'. Resolved via the same
-    // canonical `marginChipMode` classifier OrderTicket itself uses
-    // (`resolveChipCashFlowKind`, orderTicketSubmit.js) — prefers
-    // `_chipMeta.cashFlowKind` when OrderTicket has already emitted it,
-    // and only falls back to a real `marginChipMode()` call (never the
-    // old crude `isCashMode ? 'cash_cost' : 'margin_required'` guess) for
-    // the brief window before that first emission.
+  // The ticket form's figure, in the same shape as the basket's.
+  const _ticketMargin = $derived.by(() => {
     const cashFlowKind = resolveChipCashFlowKind(_chipMeta, {
       currentQty: _effTicketCurrentQty,
       orderQty: _ticketState.qty,
     });
-    // Pick the "available" figure based on whether the leg consumes
-    // cash (equity buy/sell, long option premium) or margin (short
-    // option, futures). Cash comes from /api/funds (passed via meta);
-    // margin comes from broker.margins().net. Same shape downstream so
-    // the chip + colour bands work the same way.
-    const isCashMode = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
-    const available = isCashMode
-      ? resolveCashAvailable(_chipMeta)
-      : d.available_margin;
-    // closeExemptionNote (2026-11 "show both" fix, operator-confirmed)
-    // — Dhan/Groww price every order independently of the account's
-    // existing book, so a verified close's `required` figure above can
-    // be a real but overstated number. The backend sets this ONLY for
-    // a server-verified close on Dhan/Groww (never Kite, which already
-    // nets a close via consider_positions=True) — see
-    // `actions_preflight.py`'s `_DHAN_GROWW_CLOSE_NOTE`.
-    const closeExemptionNote = d.close_exemption_note || null;
-    let shortfall = isCashMode
-      ? (typeof available === 'number' && available < required ? (required - available) : 0)
-      : (Number(d.margin_shortfall) || 0);
-    let afterCls = '';
-    let after = null;
-    if (typeof available === 'number') {
-      after = available - required;
-      const pct = available > 0 ? (after / available) * 100 : 0;
-      afterCls = after < 0 || pct < 10 ? 'err' : pct < 40 ? 'warn' : '';
-    }
-    // The backend already decided NOT to block this order (close
-    // exemption granted) — a shortfall/err colour derived from Dhan/
-    // Groww's overstated naked figure would directly contradict that
-    // decision and alarm the operator over a non-problem. Suppress the
-    // urgency signal; the raw numbers themselves are still shown
-    // honestly above, alongside the explanatory InfoHint note.
-    if (closeExemptionNote) {
-      shortfall = 0;
-      afterCls = '';
-    }
-    // `pairedCount`/"+wing" netted-margin annotation removed —
-    // OrderTicket's margin preview is deliberately NAKED now (no
-    // `paired_legs` sent), matching what the real submit-time preflight
-    // enforces. Showing a netted figure here was a display bug: the
-    // wing is only placed on parent fill via template attach, so at
-    // submit time the broker only ever sees the naked parent order.
-    //
-    // requiredNegative (2026-11 real-money audit fix) — Kite's
-    // basket_order_margins can return a NEGATIVE `required` when an
-    // existing opposite position nets with this leg to release margin
-    // (see backend `_preflight_check_margin`'s own "Negative-margin
-    // sanity check"). Rendering that raw negative number under "Req"
-    // read as nonsensical/alarming (live example: required=-501045.81)
-    // — the pill below relabels it as a released amount instead.
-    const requiredNegative = required < 0;
-    // estCredit (post-review fix) — see OrderTicket.svelte's own
-    // `_chipMeta` comment: a close-long's broker `required` is near-zero
-    // (no NEW cash/margin committed by a closing order), so it must
-    // never be shown under a "released"/"Credit" label. estCredit (this
-    // order's own price × qty) is the honest estimate of what actually
-    // comes back; null when no limit price is set yet.
-    const estCredit = typeof _chipMeta?.estCredit === 'number' ? _chipMeta.estCredit : null;
-    return {
-      required, available, after, afterCls, shortfall, isCashMode,
-      cashFlowKind, requiredNegative, closeExemptionNote, estCredit,
-    };
+    const isCash = cashFlowKind === 'cash_cost' || cashFlowKind === 'cash_released';
+    const d = _modalMargin?.diagnostics ?? {};
+    return marginView({
+      cashFlowKind,
+      compact: _compact,
+      reason: _chipMeta?.blockedReason,
+      draft: _chipMeta?.draft,
+      draftAmount: _chipMeta?.draftAmount,
+      computing: _modalMarginLoading || !_modalMargin,
+      error: _modalMargin?.error || (d.margin_check_inconclusive ? 'margin check unavailable' : null),
+      required: d.basket_margin_used,
+      // Live cash for cash orders (none on the all-accounts fallback), else margin.
+      available: isCash ? resolveCashAvailable(_chipMeta) : d.available_margin,
+      shortfall: d.margin_shortfall,
+      estCredit: _chipMeta?.estCredit,
+      closeNote: d.close_exemption_note,
+    });
   });
+
   // Modal notice — single source of truth for error / warning / info
   // banners surfaced in the action footer's LEFT slot. Priority:
   //   1. preflight error    (err  — broker / preview blocked)
@@ -1339,7 +1190,9 @@
     // blocker labelling live in order/modalNotice.js (unit-tested).
     try {
       return buildModalNotice({
-        margin: _modalMargin,
+        margin: basketLegs.length === 0 ? _modalMargin
+          : _basketPreview.phase !== 'ready' ? null
+          : (_basketPreview.data ?? { error: _basketPreview.error }),
         mktExch: _mktBadgeExchShell,
         mktOpen: _mktBadgeOpen,
         draft: !!_sharedDraftMode,
@@ -1348,19 +1201,40 @@
     } catch (_) { return null; }
   });
 
-  // Margin pill color flavor — single source for the .oes-margin-pill-*
-  // classname. Maps the live margin state into one of: err (shortfall
-  // or insufficient), warn (covers required but headroom is thin), ok
-  // (comfortable headroom). Loading + error states fall back to neutral.
-  const _marginPillCls = $derived.by(() => {
-    if (!_marginInfo || _marginInfo.loading) return 'neutral';
-    if (_marginInfo.error) return 'err';
-    if (_marginInfo.shortfall > 0) return 'err';
-    if (_marginInfo.available == null) return 'neutral';
-    const cls = _marginInfo.afterCls;
-    if (cls === 'err')  return 'err';
-    if (cls === 'warn') return 'warn';
-    return 'ok';
+  // The one order line: side, lots, symbol and price of what Submit will send.
+  // A working order being modified keeps its exact tradingsymbol on phones too:
+  // the header picker truncates it, so this line is where the contract is read.
+  const _shortSym = (/** @type {string} */ sym) => (_compact && !_isModifyTicket ? formatSymbol(sym) : sym);
+  const _orderLine = $derived.by(() => {
+    if (basketLegs.length === 1) {
+      const l = basketLegs[0];
+      const ls = Number(l.lotSize) || 0;
+      const lots = Number(l.lots) || 1;
+      const size = ls !== 1 ? `${lots} lot${lots === 1 ? '' : 's'}` : String(lots);
+      const price = Number(l.limit) > 0 ? ` @ ${Number(l.limit)}` : '';
+      return `${l.side} ${size} ${_shortSym(String(l.sym || '').toUpperCase())}${price}`;
+    }
+    if (basketLegs.length > 1) {
+      const buys = basketLegs.filter((l) => l.side === 'BUY').length;
+      return `${basketLegs.length} legs · ${buys} BUY ${basketLegs.length - buys} SELL`;
+    }
+    if (_activeTab !== 'ticket' || !_ticketState.summary) return '';
+    const sym = String(_ticketState.resolvedSymbol || '').toUpperCase();
+    const line = sym ? _ticketState.summary.replace(sym, _shortSym(sym)) : _ticketState.summary;
+    return `${line} ${_ticketState.priceText || ''}`.trim();
+  });
+
+  // The one message line, additive to the figures. Priority: submit result,
+  // ticket error, preview / market notice, unconfirmed order, lost draft.
+  // (Success stays in the ticket body.)
+  const _status = $derived.by(() => {
+    if (_stickyResultMsg) return { kind: 'sticky', level: _stickyResultLevel || 'ok', text: _stickyResultMsg, title: _stickyResultMsg };
+    const t = basketLegs.length === 0 && _activeTab === 'ticket' ? _ticketState : null;
+    if (t?.error) return { kind: 'notice', level: 'err', text: t.error, title: t.errorFull || t.error, cls: 'ot-err', full: t.errorFull };
+    if (_modalNotice) return { kind: 'notice', level: _modalNotice.level, text: _modalNotice.text, title: _modalNotice.detail || _modalNotice.text };
+    if (t?.pendingText) return { kind: 'notice', level: 'warn', text: `⏳ ${t.pendingText}`, title: t.pendingText, cls: 'ot-pending' };
+    if (t?.draftMissing) return { kind: 'notice', level: 'warn', text: 'Draft gone — submit places a live order', title: 'Draft no longer exists — submitting will place a live order.', cls: 'ot-warn-draft-missing' };
+    return null;
   });
 
   // Chase only re-quotes a LIMIT (or SL with a limit). MARKET / SL-M
@@ -1520,6 +1394,14 @@
     !_sharedDraftMode && basketLegs.length > 0 && basketLegs.some(_legNeedsDepth)
   );
 
+  /** #24: live LTP open / last LTP closed; `leg.limit` is the last resort. */
+  const _legDraftPx = (/** @type {any} */ leg) => resolveDraftPrice({
+    snap:       liveSnap(String(leg.sym || '').toUpperCase()),
+    quoteLtp:   leg.ltp ?? null,
+    limit:      leg.limit,
+    marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
+  });
+
   /** Submit every leg in the shell basket via POST /api/orders/basket. */
   // Resolves effective basket execution mode.
   //
@@ -1573,8 +1455,8 @@
     // may be stale. `onSubmit` is deliberately never called for a
     // drafted leg — same as OrderTicket's own draft path.
     //
-    // CRITICAL FIX (2026-10-21) — a leg is "draftable" only when `lotSize > 1`
-    // (F&O; equity legs never draft). While `_sharedDraftMode` is on this
+    // CRITICAL FIX (2026-10-21) — a leg is "draftable" only when it is an F&O
+    // symbol with a known lot size (0 = unknown; a real lot of 1 is valid). While `_sharedDraftMode` is on this
     // function NEVER reaches `placeBasket`: every non-draftable leg (equity,
     // or F&O whose lot size has not resolved yet on a cold cache) is refused
     // and reported, and left IN the basket so the operator can retry or turn
@@ -1591,15 +1473,15 @@
       for (const leg of draftLegs) {
         try {
           // #24: live LTP open / last LTP closed; `leg.limit` is the last resort.
-          const dp = resolveDraftPrice({
-            snap:       liveSnap(String(leg.sym || '').toUpperCase()),
-            quoteLtp:   leg.ltp ?? null,
-            limit:      leg.limit,
-            marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
-          });
+          const marketOpen = segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase());
+          let dp = _legDraftPx(leg);
+          // A leg with no price of its own (futures) takes the close snapshot.
+          if (dp.price == null && !marketOpen) {
+            dp = resolveDraftPrice({ marketOpen, quoteLtp: await fetchClosePrice(leg.exchange || 'NFO', leg.sym, batchQuote) });
+          }
           draftNotes.push(dp.source);
           const px = dp.price;
-          const signedQty = ((Number(leg.lots) || 1) * (Number(leg.lotSize) || 1))
+          const signedQty = (Number(leg.lots) || 1) * Number(leg.lotSize)
             * (leg.side === 'SELL' ? -1 : 1);
           const id = await payoffDrafts.add({
             symbol:     leg.sym,
@@ -1781,7 +1663,10 @@
             mode:            basketMode2,
             side:            leg.side,
             symbol:          leg.sym,
-            quantity:        (leg.lots || 1) * (leg.lotSize || 1),
+            // Contracts of what was sent: F&O sends lots, equity shares.
+            quantity:        _legRequestQty(leg).isFO
+              ? _legRequestQty(leg).quantity * _legRequestQty(leg).lotSize
+              : _legRequestQty(leg).quantity,
             price:           Number(leg.limit),
             account:         acct,
             broker_response: { order_id: r.order_id, status: r.status },
@@ -1843,7 +1728,6 @@
       const msg = `${ok}/${total} placed across ${numAccts} account${numAccts > 1 ? 's' : ''} · basket cleared`;
       basketResultMsg = msg;
       basketLegs = [];
-      _basketMarginRows = [];
       // Reset the symbol picker so the next session starts clean.
       _localSymbol = '';
       _contextSymbol = '';
@@ -2082,6 +1966,50 @@
   // submitBasket() reads this flag directly.
   let _sharedDraftMode = $state(false);
 
+  // Phones get the short lakh / crore form and the compact contract label.
+  let _compact = $state(false);
+  $effect(() => {
+    const mq = window.matchMedia('(max-width: 719px)');
+    const sync = () => { _compact = mq.matches; };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  });
+  // ── Basket margin (the action bar's figure when legs are staged) ──
+  // Submit places the basket whenever legs exist, so the bar then describes
+  // the basket, not the ticket form. The per-account strip shows for >1 account.
+  let _basketPreview = $state(/** @type {{phase: string, data?: any, error?: string}} */ ({ phase: 'idle' }));
+  const _basketRunner = createPreviewRunner((st) => { _basketPreview = st; });
+  onDestroy(() => _basketRunner.cancel());
+  const _basketRequest = $derived(buildBasketRequest({
+    legs: basketLegs,
+    accountOf: (leg) => legAccountOf(leg),
+    positionRows: portfolioStore.positions.rows,
+    fieldsOf: (leg) => _resolveLegSubmitFields(leg),
+      draftPriceOf: (/** @type {any} */ leg) => _legDraftPx(leg).price,
+    lotCheck: (leg) => _legRequestQty(leg),
+    draft: _sharedDraftMode,
+    demo: !!_isDemo,
+  }));
+  // A string, so a positions poll that changes nothing does not re-ask.
+  const _basketSig = $derived(!_basketRequest ? ''
+    : JSON.stringify([_basketRequest.reason, _basketRequest.single ?? null, _basketRequest.groups ?? null]));
+  $effect(() => {
+    const sig = _basketSig;
+    void $bookChanged;
+    untrack(() => {
+      const r = _basketRequest;
+      if (!sig || !r || r.reason) { _basketRunner.run(null); return; }
+      if (r.groups) { const g = r.groups; _basketRunner.run(() => fetchBasketMargin(g)); }
+      else _basketRunner.run(() => previewOrderMargin(r.single));
+      fundsStore.load();
+    });
+  });
+
+  const _basket = $derived(basketView(_basketRequest, _basketPreview, portfolioStore.funds, _compact));
+  const _basketMarginRows = $derived(_basket.rows.length > 1 ? _basket.rows : []);
+  const _marginShown = $derived(basketLegs.length > 0 ? _basket.view : _ticketMargin);
+
   // CRITICAL FIX (2026-10-21, correctness bug found via advisor review)
   // — fail-open #1: unlike the OLD OrderTicket-local `_draftMode` (which
   // naturally reset per mount/symbol), `_sharedDraftMode` is PERSISTENT
@@ -2269,7 +2197,8 @@
   // tab's own +Basket) are never draftable, mirroring OrderTicket's own
   // `draftMode && !isEquity` gate.
   const _isDraftableLeg = (/** @type {any} */ leg) =>
-    _sharedDraftMode && Number(leg.lotSize || 1) > 1;
+    _sharedDraftMode && Number(leg.lotSize) > 0
+      && (isOptionSymbol(String(leg.sym || '')) || isFutureSymbol(String(leg.sym || '')));
 </script>
 
 <!-- Modal overlay (omitted in inline mode — renders as flat page content). -->
@@ -2296,7 +2225,7 @@
     <div class="oes-click-catcher" aria-hidden="true"
          style="top:{_navGapTop}px; height:{_navGapHeight}px"></div>
   {/if}
-  <div class={inline ? 'oes-modal oes-modal-inline' : 'canonical-modal-panel oes-modal'}
+  <div class={inline ? 'oes-modal oes-modal-inline' : 'canonical-modal-panel oes-modal fs-sheet'}
        role="presentation"
        bind:this={_modalEl}
        onclick={inline ? undefined : (e) => e.stopPropagation()}>
@@ -2456,8 +2385,8 @@
              header vertically centered." -->
         <a href="/automation/guide" title="CLI grammar guide" class="btn-secondary oes-cli-guide-link">Trader Guide</a>
       {:else}
-        {#if _ltp != null && _ltp > 0}
-          <span class="oes-tab-ltp {_ltpFlash.classOf(_ltpSym)}" title={estTip(liveSnap(_ltpSym)?.price_estimated)}><span class="oes-tab-ltp-label">LTP</span>{withEstMark(priceFmt(_ltp), liveSnap(_ltpSym)?.price_estimated)}</span>
+        {#if _shownLtp != null && _shownLtp > 0}
+          <span class="oes-tab-ltp {_ltpFlash.classOf(_ltpSym)}" title={estTip(liveSnap(_ltpSym)?.price_estimated)}><span class="oes-tab-ltp-label">LTP</span>{withEstMark(priceFmt(_shownLtp), liveSnap(_ltpSym)?.price_estimated)}</span>
         {/if}
       {/if}
     </div>
@@ -2679,7 +2608,7 @@
          alongside Chain and Ticket; the in-tab account+symbol inputs
          duplicated the modal header's. /console keeps its own
          command-line surface for shell-style usage. -->
-    <div class="oes-body">
+    <div class="oes-body" class:oes-body-fit={_activeTab === 'ticket'}>
       <!-- OrderTicket is ALWAYS MOUNTED so its margin-preflight $effect
            keeps computing in the background. When the Chain tab is
            active, we hide the ticket body via inline `display: none`
@@ -2731,6 +2660,7 @@
             symType={_symType}
             actionsHidden={actionsHidden || showCommonActions}
             fundsHidden={true}
+            infoHidden={showCommonActions && !actionsHidden}
             refreshKey={_ticketBump}
             triggerSubmit={triggerSubmit + _modalTriggerSubmit}
             triggerCancel={_modalTriggerCancel}
@@ -2767,7 +2697,7 @@
               compact={true}
               showHeader={false} />
           {:else}
-            <p class="oes-chart-placeholder">Select a symbol to view chart</p>
+            <p class="oes-chart-placeholder fs-empty">Select a symbol to view chart</p>
           {/if}
         </div>
       {/if}
@@ -2779,6 +2709,7 @@
              when routed through onSubmitBasket. -->
         <OptionChainTab
           bind:this={_chainTabRef}
+          headerSpot={_chainHeaderSpot}
           symbol={_localSymbol}
           account={_sharedAccount || account}
           onAccountChange={_onAccountChange}
@@ -2843,6 +2774,9 @@
          the right. Same shape as the chain tab's in-tab basket so the
          operator sees what's pending from any tab without flipping
          back to Chain. -->
+    <!-- Action bar: staged legs, then the one order line / figure / message /
+         Submit footer, pinned so Submit never needs a scroll. -->
+    <div class="oes-actionbar">
     {#if basketLegs.length > 0 && _activeTab !== 'chart' && _activeTab !== 'cli'}
       <SymbolPanelBasketBar
         {basketLegs}
@@ -2872,13 +2806,10 @@
       <SymbolPanelFooter
         {_activeTab}
         {_modalSide}
-        {_modalNotice}
-        {_stickyResultMsg}
-        {_stickyResultLevel}
         {basketLegs}
-        {_basketMarginRows}
-        {_marginInfo}
-        {_marginPillCls}
+        {_orderLine}
+        {_marginShown}
+        {_status}
         {_ticketState}
         {_submitFlavor}
         {_submitLabel}
@@ -2914,6 +2845,8 @@
               }
             }} />
     {/if}
+
+    </div>
 
     <!-- Chases card — mirrors the /orders page Chases section so the
          modal stays in sync. Self-hides on idle so it costs nothing
@@ -3699,6 +3632,25 @@
 
   /* Shared CHASE/DRAFT row (2026-10-21 consolidation; BRACKET removed
      T3.3 — bracket-removal). */
+  .oes-actionbar {
+    position: sticky;
+    bottom: 0;
+    z-index: var(--z-nav);
+    flex-shrink: 0;
+    background: var(--algo-bg-elev2);
+  }
+  /* Many staged legs scroll inside the bar so Submit stays on screen. */
+  .oes-actionbar :global(.oes-basket-pills) { max-height: 5.2rem; overflow-y: auto; }
+  .oes-actionbar :global(.oes-basket-bar) { padding-top: 0.3rem; padding-bottom: 0.3rem; }
+  @media (max-width: 719px) {
+    .oes-actionbar :global(.oes-basket-bar) { padding-left: 0.4rem; padding-right: 0.4rem; }
+  }
+  /* Short phones: the order book under the bar gives way to the form and chain. */
+  @media (max-width: 719px) and (max-height: 700px) {
+    .oes-actionbar :global(.oes-basket-pills) { max-height: 3.4rem; }
+    .oes-actionbar ~ .oes-bottom-panel,
+    .fs-sheet .oes-body-fit ~ .oes-bottom-panel { flex: 0 1 6rem; min-height: 4rem; }
+  }
   .oes-chase-row {
     display: flex;
     align-items: center;
@@ -3848,6 +3800,14 @@
     font-family: var(--font-numeric);
     font-size: var(--fs-sm);
   }
+  /* Full sheet, Ticket tab: the form is as tall as it needs and the order
+     book below takes the rest, so no empty band sits under the ticket. */
+  .fs-sheet .oes-body-fit:has(~ .oes-bottom-panel) { flex: 0 1 auto; --chain-depth-h: auto; }
+  /* Its ticket body must report its content height, not a zero basis. */
+  .fs-sheet .oes-body-fit:has(~ .oes-bottom-panel) > .oes-ticket-body { flex: 0 0 auto; }
+  .fs-sheet .oes-body-fit ~ .oes-bottom-panel { flex: 1 1 13rem; }
+  /* The book here is small: its list has no floor, so the last order is reachable. */
+  .fs-sheet .oes-bottom-panel { --fs-fill-min: 0px; }
   /* Bottom body fills the bottom-panel's fixed slot; LogPanel inside
      manages its own internal scroll for the active tab. */
   .oes-bottom-body {

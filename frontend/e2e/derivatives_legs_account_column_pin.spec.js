@@ -187,7 +187,7 @@ async function setupAndSwitch(page, mode) {
 }
 
 test.describe('Derivatives Legs grid — Account column, pinned next to Symbol', () => {
-  test('source: Account track sits immediately after Symbol in BOTH .cand-grid and .cand-grid-no-state', () => {
+  test('source: Account track sits immediately after Symbol in .cand-grid', () => {
     const src = readFileSync(PAGE_SOURCE_PATH, 'utf-8');
 
     // Anchor on the unique, literal start of each rule's declaration
@@ -209,15 +209,6 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
     expect(accountIdx, '.cand-grid: account track not found').toBeGreaterThan(-1);
     expect(accountIdx, '.cand-grid: account must come AFTER symbol').toBeGreaterThan(symbolIdx);
     expect(ltpIdx, '.cand-grid: account must come BEFORE the first numeric track (immediately after symbol)').toBeGreaterThan(accountIdx);
-
-    const noStateStart = src.indexOf('.cand-grid.cand-grid-no-state {');
-    expect(noStateStart, '.cand-grid.cand-grid-no-state rule not found').toBeGreaterThan(-1);
-    const noStateSlice = src.slice(noStateStart, noStateStart + 3500);
-    const nsSymbolIdx = noStateSlice.indexOf('/* symbol');
-    const nsAccountIdx = noStateSlice.indexOf('/* account');
-    const nsLtpIdx = noStateSlice.indexOf('/* ltp */'); // first numeric track after Account (LTP/Chg % lead, 2026-12-22)
-    expect(nsAccountIdx, '.cand-grid-no-state: account must come AFTER symbol').toBeGreaterThan(nsSymbolIdx);
-    expect(nsLtpIdx, '.cand-grid-no-state: account must come BEFORE the first numeric track').toBeGreaterThan(nsAccountIdx);
   });
 
   test('source: pinned-column sticky CSS block exists for checkbox/St/Symbol/Account', () => {
@@ -279,7 +270,7 @@ test.describe('Derivatives Legs grid — Account column, pinned next to Symbol',
       expect(body, `${sel} must not re-declare position/z-index`).not.toMatch(/position:\s*sticky/);
       expect(body, `${sel} must not re-declare position/z-index`).not.toMatch(/z-index:/);
     }
-    for (const sel of ['.cand-pin-cb {', '.cand-acct-cell {', '.cand-state-cell {']) {
+    for (const sel of ['.cand-pin-cb {', '.cand-acct-cell {']) {
       const idx = legSrc.indexOf(sel);
       expect(idx, `${sel} not found in CandidateLegRow.svelte`).toBeGreaterThanOrEqual(0);
       const body = legSrc.slice(idx, legSrc.indexOf('}', idx));

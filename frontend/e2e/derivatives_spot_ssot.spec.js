@@ -7,16 +7,13 @@
  *
  * Background: there was a bug where payoff overlay spot and snapshot card
  * spot diverged (different contract months used as the spot source). The fix
- * makes both surfaces use `liveSpot` — the same, single source of truth.
+ * makes both surfaces read one `underlyingQuote` object.
  *
  * Quality dimensions:
- *   SSOT     — both OptionsPayoff and Snapshot card read spot from `liveSpot`
- *              (defined in derivatives page, passed to OptionsPayoff, read
- *              from _underlyingQuotes for snapshot). Single throttled source.
+ *   SSOT     — OptionsPayoff and the Snapshot card read the same quote map
  *   Perf     — no XHR budget regression on derivatives cold-load
- *   Stale    — grep confirms OptionsPayoff receives spot={liveSpot}, not
- *              strategy.spot or chainSpot
- *   Reusable — _underlyingQuotes source is the same for NavStrip + Snapshot
+ *   Stale    — grep confirms OptionsPayoff receives spot={payoffSpot}
+ *   Reusable — underlyingSpotStore is the same for NavStrip + Snapshot
  *   UX       — both values format identically, decimal places aligned,
  *              both update live within ±1 unit timing jitter
  *
@@ -46,7 +43,7 @@ const PAYOFF_SRC = path.resolve(
 
 // ── Static SSOT checks ────────────────────────────────────────────────────────
 
-test('SSOT: OptionsPayoff receives spot={payoffSpot} (anchor-priced; liveSpot is its front-month tier), never strategy.spot directly', () => {
+test('SSOT: OptionsPayoff receives spot={payoffSpot} (the payoff underlyingQuote), never strategy.spot directly', () => {
   const src = fs.readFileSync(DERIV_SRC, 'utf8');
 
   const payoffStart = src.indexOf('<OptionsPayoff');
@@ -55,25 +52,23 @@ test('SSOT: OptionsPayoff receives spot={payoffSpot} (anchor-priced; liveSpot is
   const payoffBlock = src.slice(payoffStart, payoffEnd);
 
   // The marker prices off the strategy's ANCHOR contract (payoffSpot) so the number
-  // and the curve agree; payoffSpot's last tier IS liveSpot (same SSOT family).
+  // and the curve agree.
   expect(payoffBlock.includes('spot={payoffSpot}'), 'OptionsPayoff must receive spot={payoffSpot}').toBe(true);
   expect(payoffBlock.includes('spot={strategy.spot}'), 'must NOT receive spot={strategy.spot} directly').toBe(false);
 
   const ps = src.indexOf('const payoffSpot = $derived.by(');
   expect(ps, 'payoffSpot must be defined').toBeGreaterThan(0);
   const psBlock = src.slice(ps, src.indexOf('\n  });', ps) + 6);
-  expect(psBlock.includes('return liveSpot;'), 'payoffSpot falls back to liveSpot (cold start)').toBe(true);
+  expect(psBlock.includes('_payoffQuote.ltp'), 'payoffSpot reads the payoff underlyingQuote').toBe(true);
 });
 
-test('SSOT: liveSpot reads the per-root _undLive map (same source as the Snapshot rows)', () => {
+test('SSOT: liveSpot and the Snapshot rows read the same underlyingQuote map', () => {
   const src = fs.readFileSync(DERIV_SRC, 'utf8');
-  expect(src.includes('const liveSpot = $derived.by('), 'liveSpot must be a $derived.by block').toBe(true);
-  const start = src.indexOf('const liveSpot = $derived.by(');
-  const block = src.slice(start, src.indexOf('\n  });', start) + 6);
-  // The 250ms-throttled-tick read moved into _undLive's own live-tick resolution;
-  // liveSpot is now exactly the Snapshot row's source.
-  expect(block.includes('_undLive[selectedUnderlying]?.ltp'), 'liveSpot Tier 1 must be _undLive[selectedUnderlying]').toBe(true);
-  expect(block.includes('_throttledTick'), 'liveSpot must not carry its own second throttle').toBe(false);
+  expect(src, 'liveSpot is the selected entry of the quote map')
+    .toContain('const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);');
+  expect(src, 'the Snapshot row reads the same map').toContain('{@const _uq    = _undQuotes[g.underlying]}');
+  expect(src, 'the map is built from underlyingQuote')
+    .toContain('underlyingQuote(root, root === selectedUnderlying ? { rows, ..._selQuoteOpts } : { rows })');
 });
 
 test('Stale: Legs/Snapshot Exp P&L falls back to liveSpot (same spot as OptionsPayoff) when the store has no row value', () => {

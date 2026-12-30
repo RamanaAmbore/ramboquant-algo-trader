@@ -2,6 +2,37 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+## Hard rules
+
+**One book, one row selector (#187)** — Positions, holdings and funds are fetched once, by `positionsStore` / `holdingsStore` / `fundsStore`. No page or grid fetches them itself or keeps a second copy.
+- Per-row day P&L, lifetime P&L, %, qty and avg come from `selectPosition` / `selectHolding` ([bookRows.js](../../frontend/src/lib/data/bookRows.js)); totals (all, by account, by root, by filter) from `sumRows` / `totalsBy` / `summaryRows` / `moverRows`. `portfolioStore` applies the selector; surfaces read its rows. No local `reduce` over P&L.
+- Lifetime P&L and holdings Day P&L use one LTP, the symbolStore tick (polled `last_price` when there is none). Exceptions that keep the polled figure: positions Day P&L, a position opened today (so it equals its Day P&L), sim/paper books, draft and provisional legs.
+- A row takes the tick only while its own exchange is open (`segmentOpenForExchange`, gated inside `bookRows.js`; a holding with no exchange counts as NSE). Closed, value, lifetime and Day P&L all come from the polled snapshot row.
+- Sign-out calls `sealCache()` after `logout()` and then loads the page afresh, so no pending cache write or in-memory row survives.
+- Labels: "Chg %" is a price change; day P&L over previous value is "Day %".
+- Guards: `derivationSsotGuards.test.js`; parity across surfaces: `bookRows.test.js`.
+
+**One NAV source (#187)** — NAV figures come from `navStore` ([navStore.svelte.js](../../frontend/src/lib/data/navStore.svelte.js)); only it (and `api.js`) calls the NAV endpoints, and the server stays the authority for NAV formulas. Formulas and the Day % rule: [nav-pnl.md](nav-pnl.md) "One NAV store".
+
+**One spot and one days-to-expiry for risk figures (#187)** — EV, POP, the σ band, BE distance and Dist σ use the live anchor spot (the strategy's own spot only while it is stale for the selection) and fractional days to the contract's close (EV and POP: the FARTHEST option expiry, the backend's `T_yrs_shared`): `riskBasis()` / `evPopOnBasis()` ([riskMath.js](../../frontend/src/lib/data/riskMath.js)), `legLiveSpot()` ([legsDecisionColumns.js](../../frontend/src/lib/data/legsDecisionColumns.js)). `risk.pop` / `risk.ev` from the response stand in only when spot or IV is missing; past expiry both show "—". MCX drift is 0, as in the backend.
+
+**No static help or count text in the UI (operator, standing)** — Explanations, how-to sentences, formula footnotes, chart captions and row/order counts ("N bars", "showing N of M", "N saved") never take a line or footer of their own.
+- Put the text behind the shared `InfoHint` (`popup`; the default mode expands inline) on the card title, column header or count badge. In a `CardHeader` it goes in the `left` snippet. A `title` attribute alone is only for desktop-only extras, since touch cannot reach it. Delete text that carries no information.
+- A bare number badge may stay; its words go in the hint. A truncated list marks the badge (`300+`) and says what is missing in the hint.
+- Never hide: errors, warnings, safety notices (market closed, stale data, mode, HALT, missing data), validation, one-time-secret notes, empty states, live values.
+- Above `--z-tooltip` (the shortcut cheat-sheet) use inline mode.
+- Guard: `lib/__tests__/noStaticHelpText.test.js` and `e2e/no_static_help.spec.js`.
+
+**Order pills and cards are one size** — Every order status pill, on the order card and the chase rows, is `.algo-status-pill` (fixed width, one line; a long status gets a short label or an ellipsis, full text in `title`). Every order card reserves three chip lines (`.oc-chips`) and `.oc-actions-slot` (buttons and the note), used or not. Full screen grows the list container, never a single card or row. Spec: `e2e/order_pill_card_size.spec.js`.
+
+**Column widths are user-adjustable on every grid** — A new grid needs a stable `data-colw="<id>"` on its container. Code: `lib/data/columnWidths.js` (store, ag-Grid) and `lib/actions/resizableColumns.js` (tables, CSS grids; applied once on `<body>` by the root layout).
+- ag-Grid: pass the grid to `syncGridRowHeightVar(el, grid)` or call `attachColumnWidths(grid, el)`.
+- `<table>`: the attribute is enough (first thead row is the header).
+- CSS grid: header cells carry `data-col="k"` and the track is written `var(--cw-k, <default>)`.
+- Only resized columns are stored (`rbq.colw.<id>`). Double-click a header edge resets one column; the card "Default size" button (shown in fullscreen) resets the grids in that card. Escape does not.
+- A Vitest (`__tests__/data/columnWidths.test.js`) fails on an unwired `<table>` or `createGrid`.
+- The drag handle is at most 30% of its column and is the header's first child: a header control (tooltip label, sort button) paints above it, and a handle scrolled under a pinned column cannot be grabbed.
+
 **Days to expiry has two conventions, no third (#68, #149)** — Labels (Chain expiry chip, chart front-month chip) show whole IST calendar days via `calendarDaysToExpiry()` (`dateFormat.js`): 0 only on expiry day. Math (Legs Dist σ; the payoff stat is backend-computed) uses fractional days to the contract's own close via `resolveExpiryCloseDateTime()` (`data/mcxCloseTime.js`). Never floor 24h blocks to a close time and never assume 15:30.
 
 **Polling cadence comes from `/api/settings/polling` (#91)** — The layout reads `polling.*` through `fetchPollingSettings()`; `/api/admin/settings` is 403 for trader and partner sessions. `pulse.tick_interval_ms` is not in that endpoint, so those sessions keep the Pulse default tick.
@@ -11,12 +42,12 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 **Role and caps follow the signed-in identity (#151)** — `bootstrapRBAC()` ([rbac.js](../../frontend/src/lib/rbac.js)) subscribes to `authStore` once and re-resolves `/whoami` on every token change. Sign-in navigates without a reload, so a one-shot fetch left the previous (demo) role in place and hid cap-gated controls.
 - Invariant: a failed or empty `/whoami` falls back to the signed-in user's role and retries; `userCapsReady` never goes back to false (that would unmount the page and lose typed text).
 
-**Account order in grids is the configured display order (#79)** — `compareAccountsBy(orderMap)` (`$lib/account`) is the one comparator. `pairGroupSort`, `sortRowsByPairGroup`, `sortRowsByAccountOnly` (`data/pairGroupSort.js`) and `planToBandRows` (`data/expiryClosePlan.js`) take the order map as an argument; callers pass the subscribed `accountDisplayOrder` value so deriveds re-run. Unknown (and masked) accounts sort by id after configured ones; a blank account sorts last in Paired/Pulse and first in Legs. MarketPulse re-runs `postSortRows` when the map arrives.
+**Account order in grids is the configured display order (#79)** — `compareAccountsBy(orderMap)` (`$lib/account`) is the one comparator. `pairGroupSort`, `sortRowsByAccountOnly` (`data/pairGroupSort.js`) and `planToBandRows` (`data/expiryClosePlan.js`) take the order map as an argument; callers pass the subscribed `accountDisplayOrder` value so deriveds re-run. Unknown (and masked) accounts sort by id after configured ones; a blank account sorts last in Paired/Pulse and first in Legs. MarketPulse re-runs `postSortRows` when the map arrives.
 
 **Cross-account aggregates must not freeze on single-account degradation (2026-09-29)** — Frontend totals use include-not-exclude aggregation: they sum every non-TOTAL row actually present, including stale accounts' substituted LKG values, and never freeze to a remembered scalar.
 - `fundsAggregate.js` (`sumMarginAvail`, `sumMarginTotal`, `sumLiveCashTotal`) returns `null` only when `fundRows` is null/empty; `PositionStrip.svelte` `fmtMoney()` renders `null → '—'`.
 - Invariant: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
-- **Read the backend TOTAL row (#76)** — `fundsStore.value` stays stripped of TOTAL; `getFundsTotalRow()` (`data/marketDataStores.svelte.js`) holds it. Margin avail/total (`sumMarginAvail`/`sumMarginTotal`), the NavBreakdown M totals and collateral (only when the account filter covers every funds row, `totalForScope`) and the ticket's all-accounts funds row (`crossAccountFunds`) read it; rows are summed only while no TOTAL exists (cold start from disk cache). Live cash is still summed: the backend TOTAL lacks `liveCashOf`'s per-account `cash` fallback, and it serves no subset totals.
+- **Read the backend TOTAL row (#76)** — `fundsStore.value` stays stripped of TOTAL; `getFundsTotalRow()` (`data/marketDataStores.svelte.js`) holds it. Margin avail/total (`sumMarginAvail`/`sumMarginTotal`), the NavBreakdown M totals and collateral (only when the account filter covers every funds row, `totalForScope`) and the ticket's all-accounts funds entry (`buildFunds().total` via `fundsFor`, issue 187) read it; rows are summed only while no TOTAL exists (cold start from disk cache). Live cash is still summed: the backend TOTAL lacks `liveCashOf`'s per-account `cash` fallback, and it serves no subset totals.
 
 **Reactive safety (state_unsafe_mutation prevention)** — Never call `get(store)` directly inside `$derived(...)`. Always wrap in `untrack()` or use `safeRead(store)` from `frontend/src/lib/utils/safeRead.js`. For symbol data, use `liveSnap(sym)` from `symbolStore.svelte.js`. The `state_referenced_locally` compiler warning surfaces these at build time — do NOT suppress it globally; add per-line `svelte-ignore state_referenced_locally` with a one-line justification comment at each suppression site.
 
@@ -39,18 +70,8 @@ a bespoke copy of the apply logic) is fallback-only.
 | Underlying-anchor row fields | `_applyQuoteFields(row, snap, q)` at [`pulseUnified.js:712`](../../frontend/src/lib/data/pulseUnified.js#L712) and [`:730`](../../frontend/src/lib/data/pulseUnified.js#L730), the same entry point real rows use | None. The bespoke `_applyUnderlyingQuoteFields` is deleted |
 
 `row.close` stays live-quote-sourced for bid/ask/depth display and is deliberately not the Day P&L %
-denominator. **Two columns are headed "Chg %"**: the left grid `change_pct` column
-([`pulseColumns.js:496`](../../frontend/src/lib/data/pulseColumns.js#L496)) is the raw symbol day-change
-(no qty, live-quote-sourced by design); the right-grid `day_pnl_pct` column
-([`pulseColumns.js:643`](../../frontend/src/lib/data/pulseColumns.js#L643)) is Day P&L ÷ prev market value,
-and it is the one this fix changes. Movers keep their own poller and are not consolidated. Spec:
-PULSE_SPEC §11.3.
-Cross-reference (2026-12-08): the store-level enforcement of this rule for `close`, `ltp` and
-`day_change`/`day_change_pct` is the next entry below. The write-arbitration underneath every publisher
-is now enforced in `symbolStore`, not only by the Pulse consumers. The left-grid `change_pct` now
-reads the store-derived `day_change_pct` first, with the batch quote as fallback
-([pulseUnified.js:233](../../frontend/src/lib/data/pulseUnified.js#L233), [:270](../../frontend/src/lib/data/pulseUnified.js#L270)),
-so "live-quote-sourced" above describes the fallback, not the primary source.
+denominator. The left grid `change_pct` column is headed "Chg %" (raw symbol day change, no qty, live-quote-sourced);
+the right-grid `day_pnl_pct` column is headed "Day %" (Day P&L ÷ previous value).
 
 **Single arbitrated value per field, enforced in `symbolStore` — `ltp` staleness ratchet closed, `close` priority-ordered, `day_change`/`day_change_pct` store-derived (2026-12-08)** —
 `symbolStore` exposes one value per field to every consumer, whichever publisher wrote last. Its write
@@ -168,7 +189,12 @@ Full history: CLAUDE_HISTORY.md.
 **Frontend request-generation guard against out-of-order fetches (2026-09-28, commit aae9fd03)** — `createDataStore` in `frontend/src/lib/data/dataStore.svelte.js` now carries a generation/request-ID on every fetch and discards responses from older generations. A slower older fetch could previously clobber a faster newer one's result, leaving stale data displayed as current. Invariant: response consumer always rejects any payload with gen_id < current_gen_id before applying to store state.
 
 
-**Position state badge system (2026-10-16)** — `positionStateBadge(row)` ([positionStateBadge.js](../../frontend/src/lib/data/positionStateBadge.js)) is the St-column SSOT on MarketPulse Positions and the derivatives Legs grid; priority is auto-paired > orphan. The Legs data pipeline (`expiryPnl.js:buildPositionRowFromBroker()`) must pass `has_gtt`, `pair_group_key` and `is_orphan` through, since a field whitelist once blanked the glyph. `pairGroupSort.js` keys on `${account}|${pair_group_key}`. The two auto-pairing algorithms (`_auto_pair_positions` vs `_classify_mcx_group`) are separate decisions.
+**Paired and Exp Close views (issue 179)** — Both show open positions only, one row per position, with no band headers, id chips, order status, reason text, tags or St column. Pairing and numbers come from the server close plan (`planToBandRows` / `planToPairedRows`, [expiryClosePlan.js](../../frontend/src/lib/data/expiryClosePlan.js)), per account; a netting pair stays contiguous (future last) and shares one left tint.
+- `Covered` / `To close` are lots. A leg the plan does not cover, has unknown moneyness, or is re-planning (it or a pair partner changed) shows "—", never 0.
+- A row click in either view closes the to-close quantity, else (0 or "—") the whole position.
+- Paired excludes drafts, closed rows and equity holdings; in sim mode it takes nothing from the (live) plan. Test: `frontend/e2e/derivatives_exp_pairs.spec.js`.
+
+**Position state badge system (2026-10-16)** — `positionStateBadge(row)` ([positionStateBadge.js](../../frontend/src/lib/data/positionStateBadge.js)) is the St-column SSOT on MarketPulse Positions (no derivatives Legs view has a St column, issue 179); priority is auto-paired > orphan. The Legs data pipeline (`expiryPnl.js:buildPositionRowFromBroker()`) must pass `has_gtt`, `pair_group_key` and `is_orphan` through, since a field whitelist once blanked the glyph. `pairGroupSort.js` keys on `${account}|${pair_group_key}`. The two auto-pairing algorithms (`_auto_pair_positions` vs `_classify_mcx_group`) are separate decisions.
 Invariant, still in force for chase: it does not consult `pair_group_key` for any execution decision. `AlgoOrder.parent_order_id` remains the only order-level pairing signal execution paths read.
 Full history (includes the removed manual-pin feature): CLAUDE_HISTORY.md.
 
@@ -197,24 +223,21 @@ Invariant: never let an account/pair sort run before a block-anchor computation 
 Full history: CLAUDE_HISTORY.md.
 
 **Hand-rolled-grid column sort SSOT — `columnSort.js` / `columnSort.svelte.js` (2026-11)** — `cycleSortState` and
-`applyColumnSort` ([columnSort.js](../../frontend/src/lib/data/columnSort.js)) are the reusable sort SSOT for any hand-rolled grid, sharing ag-Grid's `SORT_CYCLE` (`algoGridUtils.js`). On the derivatives Legs grid the column sort replaces the pair-group call at the same structural point inside `composeDisplayedCandidates()` ([candidateRowComposition.js](../../frontend/src/lib/data/candidateRowComposition.js)), and the drafts-last reshuffle still runs after it. Leg accessors read the same pure helpers as the rendered cells (`derivativesMath.js` `legLiveLtp` / `legChgPct` / `legCost`; `lotsForRow.js` `legLotsValue`). Checkbox, St and EV columns are unsortable; Exp Close headers are inert.
+`applyColumnSort` ([columnSort.js](../../frontend/src/lib/data/columnSort.js)) are the reusable sort SSOT for any hand-rolled grid, sharing ag-Grid's `SORT_CYCLE` (`algoGridUtils.js`). On the derivatives Legs grid the column sort replaces the pair-group call at the same structural point inside `composeDisplayedCandidates()` ([candidateRowComposition.js](../../frontend/src/lib/data/candidateRowComposition.js)), and the drafts-last reshuffle still runs after it. Leg accessors read the same pure helpers as the rendered cells (`derivativesMath.js` `legLiveLtp` / `legChgPct` / `legCost`; `lotsForRow.js` `legLotsValue`). Checkbox, Covered, To close and EV columns are unsortable; Exp Close headers are inert.
 Invariant: an account/pair-group sort composition's "no explicit sort" path must stay byte-identical to its pre-column-sort behaviour; a new explicit sort mode only ever REPLACES the default clustering call at the same structural point, never wraps or reorders around it.
 Full history: CLAUDE_HISTORY.md.
 
-**Derivatives Legs view is a three-mode dropdown (2026-11-18, commit `efe3dd67`)** — Legs (the default: grouped by account, no CE/PE pairing), Paired (the old CE/PE auto-pairing) and Exp Close. Legs uses `sortRowsByAccountOnly()` ([pairGroupSort.js:199](../../frontend/src/lib/data/pairGroupSort.js#L199)), selected inside `composeDisplayedCandidates()` ([candidateRowComposition.js:49](../../frontend/src/lib/data/candidateRowComposition.js#L49)). The underlying-anchor row guard tests `legsTab === 'expiry'`.
+**Derivatives Legs view is a three-mode dropdown (2026-11-18, commit `efe3dd67`)** — Legs (the default: grouped by account, no pairing), Paired (grouped by the server plan's netting pairs, issue 179) and Exp Close. Legs uses `sortRowsByAccountOnly()` ([pairGroupSort.js:199](../../frontend/src/lib/data/pairGroupSort.js#L199)), selected inside `composeDisplayedCandidates()` ([candidateRowComposition.js:49](../../frontend/src/lib/data/candidateRowComposition.js#L49)). The underlying-anchor row guard tests `legsTab === 'expiry'`.
 Invariant: each mode's no-explicit-sort path is a pure grouping choice. An active column sort still overrides it at the same structural point.
 Full history: CLAUDE_HISTORY.md.
 
-**Derivatives Legs grid — St column hidden on the unpaired Legs view; Greeks and Risk as CSS grids (2026-11-18)** — St
-(pairing state) is hidden on `legsTab === 'legs'`: each row type guards its St cell with `{#if legsTab !== 'legs'}`
-([`+page.svelte:5731`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5731>), [`:5924`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5924>),
-[`:6077`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L6077>), [`CandidateLegRow.svelte:378`](<../../frontend/src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte#L378>)).
-`class:cand-grid-no-state` ([`+page.svelte:5690`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L5690>)) selects the track list
-`.cand-grid.cand-grid-no-state` ([`+page.svelte:7945`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7945>)), which drops the 28px St track.
+**Derivatives Legs grid tracks; Greeks and Risk as CSS grids** — No view has a St column (issue 179). One `.cand-grid`
+track list serves all views; `.cand-grid-pairs` (Paired, Exp Close) fills the `--cand-plan-tracks` slot with the two plan
+columns.
 Greeks (`.opt-kv-greeks`, [`+page.svelte:7105`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7105>)) and Risk (`.opt-kv-risk`,
 [`+page.svelte:7170`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7170>), `.kv-pair` `display: contents` at [`:7199`](<../../frontend/src/routes/(algo)/admin/derivatives/+page.svelte#L7199>)) are CSS grids. Test: `derivatives_legs_paired_expclose_dropdown.spec.js` (track count).
 Invariant: a `.cand-grid` row-type template must emit exactly one DOM child per grid track. Adding or
-removing a column, such as St, requires updating every row type's markup and its matching
+removing a column requires updating every row type's markup and its matching
 `grid-template-columns` block in lockstep. A guard added to one row type alone silently mis-aligns the
 grid.
 **Derivatives Legs grid — trader-flow column order + decision columns (2026-12-20)** — columns read in a trader's flow, pinned
@@ -497,6 +520,8 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
 
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
+- *Paired / Exp Close (issue 179)*: covered and to-close lots come only from the server close plan; an unknown or re-planning leg shows "—", never 0.
+- *One underlying quote (#186/#187)*: grids and payoff read `underlyingQuote(root, {expiryIso?})` (`underlyingSpotStore.svelte.js`); contract, price, previous close and change % come from that one object. The previous close is one settlement value per contract (`pickSettlementRows`), never the last account's row, and never one written before the 08:00 IST session boundary. `derivationSsotGuards` counts raw quote/close field reads outside the owner modules; counts only go down.
 - *Cross-account aggregates must not freeze on single-account d*: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
 - *Module-level fetch caches must never cache a failure as a tr*: a module-level "fetch once, cache forever" pattern must distinguish "fetch failed" from "fetch succeeded with nothing" — only the latter is a valid, cacheable answer.
 - *Single arbitrated value per field, enforced in `symbolStore`*: a `symbolStore` consumer never reads a `day_change`/`day_change_pct` that was not derived from the `ltp`/`close` pair the store currently holds. A REST `ltp` is never permanently locked out …
@@ -517,12 +542,31 @@ Read these before touching this area; the sections below hold the full mechanism
 - *Exp P&L session-boundary fix*: Exp P&L session boundary is always derived from the trading-session-date convention, matching `_SESSION_ANCHOR_CUTOFF_TS_SQL` and the Day P&L / nav rules elsewhere in CLAUDE.md.
 - *Derivatives frontend parity*: the derivatives views agree on one session boundary, one F&O classifier, and one anchor contract.
 - *Navbar currency selector*: a currency switch never changes a non-money value (Volume, OI, percentage) or a backend-generated string. A missing rate shows ₹ with a `*` marker, never a fabricated converted number. A …
+- *Payoff overlay = grids (#186)*: for the same contract the overlay's LTP and Chg % are read off the grids' own `underlyingQuote` object (contract = the strategy's pricing future, else the held anchor of the selected expiry). The strategy's own `spot` / `spot_prev_close` stand in only for that same contract, the close only from a fetch in the current session.
 - *Payoff chart spot*: the Payoff chart never shows a blank for an unresolved spot without saying whether it is loading, in error, or unavailable. A price is never shown under a label that names a different …
 - *Frontend money-value SSOT consolidation; currency-switch ref*: every money figure reads one shared store value per concept. A currency switch refreshes grid cells on the currency change only, never on a live tick.
 - *NavStrip Exp P&L silent-partial-sum flicker: freeze to the l*: a partial Expiry P&L sum is never shown as a whole-book total. On a gap, the last complete total is frozen and marked stale. The anchor contract for a root never depends on row order.
 - *Frontend showed months-old futures prices on a closed weeken*: a stored price is blanked by its own write stamp, never by a sibling field's activity, and an entry cached before the stamp existed is judged by its own `ltp_ts` against the session …
 - *Payoff what-if DTE slider*: a what-if (`as_of_days`) response is never cached on either side (backend leg-curve cache bypass, frontend `_saveCache` guard) and never carries over to another underlying or a reload.
 - *Exchange rank, header chips, ticket exchange, closed lots (2026-12-15)*: exchange precedence is one function (`exchangeRank`), a header chip never shows a front-month price under a different real underlying contract, a ticket never submits with an unresolved exchange, and a closed position displays the size that was actually closed.
+- *Full screen fills the card (2026-12-30)*: a full-screen card uses `.fs-card-on` plus the shared fill classes; no component sizes itself from the viewport height (guarded by `data/fullscreenFit.test.js`). See "Full screen" below.
+- *One lot-size rule (#187)*: `lotSizeFor(symbol, row?)` (`data/instruments.js`; pure form `lotSizeFrom(inst, row)` in `data/lotSize.js`) is cache `ls`, else `row.lot_size`, else 0. 0 means unknown: block or show unknown, never assume 1. F&O submit sizing (`resolveRequestQty`) stays cache-only.
+- *One funds element (#187)*: `portfolioStore.funds` (`buildFunds` in `data/fundsAggregate.js`) holds cash (`liveCashOf`), margins, collateral, utilisation and `account_stale`, per account and total; `total` is null before the first poll. A degraded poll is shown and flagged stale, never frozen or zeroed.
+
+## Full screen
+
+One mechanism, in `app.css` next to `.fs-card-on`:
+
+- `.fs-fill`: the element that takes the remaining height (grid, chart, list). Floor `--fs-fill-min` (default 240px); the card scrolls below that.
+- `.fs-pass`: every wrapper between the card and a `.fs-fill` element. A missing one silently stops the fill.
+- `.fs-split`: a stack of equal panels sharing the height (simulator and replay charts).
+- The card itself is forced opaque, and a card opened inside a sheet modal fills the sheet.
+- No empty band: containers, charts and panes grow with the height (#178); list items do not. `.fs-sheet` marks an always-full sheet (Activity log, Order entry) so the same classes apply there.
+- `.fs-rows` (+ `.fs-rows-in` inside a separate scroll box): a list, card grid or CSS-grid table. The container fills the space; rows and cards keep their natural size, packed at the top, and scroll when many. Never stretch one row or card to use up height. `.fs-empty` is an empty-state placeholder; `.fs-column` a scroll panel whose list takes the height left.
+- ag-Grid: `fitCardWhileFullscreen()` (`data/fullscreenFit.js`, started by `DefaultSizeButton`) covers every grid wired through `attachColumnWidths`. Columns stretch when underfilled (never icon columns or ones the user sized); rows keep their height; an auto-height grid switches to normal layout so the grid box fills the card. Exit restores both.
+- With a search filter that matches nothing there are no rows to grow; the empty grid body keeps the card.
+- Kept special: McpChat (phone keyboard rules), the Legs `.cand-grid` three-row template that pins TOTAL, the Performance page cards (their full-screen buttons are off: its only mount passes `showGridControls={false}`).
+- Spec: `e2e/fullscreen_fill.spec.js` (all surfaces at 1700x1000, 1280x720, 375x812; empty-band check).
 
 ## UI primitives (Sprint 2 phase A, 2026-12-17)
 

@@ -227,11 +227,10 @@ def summary_json(stats: dict) -> str:
     return json.dumps({**stats, "ran_at": datetime.now(timezone.utc).isoformat()})
 
 
-# ── daily task (hook: `trade_fill_poll.start_tasks`, so background.py is untouched) ──
+# ── daily task (market cycle, `market_cycle_pnl.trade_fill_reconcile`) ──
 
 SYNCED_THROUGH_KEY = "task_markers.kite_console_pnl_sync_last_mtd_end_date"
 DONE_THROUGH_KEY = "task_markers.trade_fill_reconcile_through"
-_CHECK_EVERY_S = 1800
 _WINDOW_DAYS = 3
 
 
@@ -251,6 +250,15 @@ async def _first_poll_session(session) -> Optional[date]:
     from sqlalchemy import func, select
     from backend.api.models_trade_fills import TradeFill
     return (await session.execute(select(func.min(TradeFill.session_date)).where(TradeFill.source == "poll"))).scalar_one_or_none()
+
+
+async def reconcile_pending() -> bool:
+    """True while the Console tradebook sync is past what was last reconciled."""
+    from backend.api.database import async_session
+    async with async_session() as s:
+        through = await _read_marker_date(s, SYNCED_THROUGH_KEY)
+        done = await _read_marker_date(s, DONE_THROUGH_KEY)
+    return through is not None and (done is None or through > done)
 
 
 async def reconcile_if_due() -> Optional[dict]:
@@ -279,20 +287,3 @@ async def reconcile_if_due() -> Optional[dict]:
     except Exception as e:
         logger.warning("[TRADE-FILLS-RECONCILE] check failed (%s)", type(e).__name__)
         return None
-
-
-async def _task_trade_fill_reconcile() -> None:
-    import asyncio
-    await asyncio.sleep(120)
-    while True:
-        try:
-            await reconcile_if_due()
-        except asyncio.CancelledError:
-            raise
-        await asyncio.sleep(_CHECK_EVERY_S)
-
-
-def start_tasks(supervised) -> list:
-    from backend.shared.helpers.tasks import spawn_retained
-    return [spawn_retained(supervised(_task_trade_fill_reconcile, name="bg-trade-fill-reconcile"),
-                           name="bg-trade-fill-reconcile")]

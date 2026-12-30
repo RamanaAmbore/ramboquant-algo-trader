@@ -9,7 +9,7 @@
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
   import { downloadBlob } from '$lib/data/derivativesPageHelpers.js';
-  import { recomputeDayChange } from '$lib/data/symbolStoreArbitration.js';
+  import { sessionBoundaryMs } from '$lib/data/symbolStoreArbitration.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { SvelteMap } from 'svelte/reactivity';
   import { goto } from '$app/navigation';
@@ -29,10 +29,9 @@
     fetchExpiryClosePlan,
   } from '$lib/api';
   import { has } from '$lib/rbac';
-  import { positionsStore, pulsePositionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { positionsStore, holdingsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { liveRowPnl } from '$lib/data/bookRows.js';
   import { cachedDelete } from '$lib/data/persistentCache.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
-  import { positionsDerivedStore } from '$lib/data/positionsDerivedStore.svelte.js';
   import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { getDraftPositions } from '$lib/data/draftPositions.svelte.js';
@@ -45,7 +44,8 @@
   import { countryScope } from '$lib/data/countryScope.svelte.js';
   import { accountsListStore } from '$lib/data/accounts.js';
   import { countryForExchange, filterAccountsByCountry, COUNTRY_ALL, DEFAULT_COUNTRY } from '$lib/data/countryMath.js';
-  import { listFutures, listOptions, listExchangesForSymbol } from '$lib/data/instruments';
+  import { listFutures, listOptions, listExchangesForSymbol, lotSizeFor } from '$lib/data/instruments';
+  import { lotSizeFrom } from '$lib/data/lotSize.js';
   import { anchorQuoteKey } from '$lib/data/anchorQuoteKey.js';
   import InfoHint      from '$lib/InfoHint.svelte';
   import CardControls from '$lib/CardControls.svelte';
@@ -57,15 +57,14 @@
     findNearestFuture, hasFNO,
     instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { resolveUnderlying, buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, resolveUnderlyingPrevClose, resolveUnderlyingSpotTriple, buildUndLiveFallbackEntry, resolveDisplayUnderlyingTs, resolveAnchorContractSpot, pickHeldAnchorContract, resolvePayoffSpotState } from '$lib/data/resolveUnderlying';
+  import { buildUnderlyingSpotPairs, resolveUnderlyingTradingsymbol, pickHeldAnchorContract, resolvePayoffSpotState, underlyingContract } from '$lib/data/resolveUnderlying';
   import { isTimestampStale } from '$lib/data/symbolStoreArbitration.js';
   import { setStaleExtras, clearStaleExtras } from '$lib/data/staleSignal.js';
   import { derivStaleReasons } from '$lib/derivatives/staleReasons.js';
   import { expiryPnlWithRealised, resolveExpiryAnchor, legExtrinsicDisplay, expiredLegFrozenPnl } from '$lib/data/expiryPnl';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
-  import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol';
+  import { decomposeSymbol, formatSymbol, symbolRoot, isOptionSymbol, isFutureSymbol, optionSide } from '$lib/data/decomposeSymbol';
   import { rootOfLabel, formatPositionSymbol, isVirtualRootShape, resolveVirtual } from '$lib/data/rootOf.js';
-  import { positionStateBadge } from '$lib/data/positionStateBadge.js';
   import { POPULAR_UNDERLYINGS } from '$lib/data/popularUnderlyings';
   import { priceFmt, pctFmt, aggCompact, fmtPctFraction, ltpDayClass } from '$lib/format';
   import { todayIST, isCurrentTradingSession } from '$lib/dateFormat.js';
@@ -90,7 +89,7 @@
   import { resolveCloseSeed } from '$lib/order/lotQty.js';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { decisionWithOffset } from '$lib/payoff/payoffDecisionStats.js';
-  import { RISK_FREE_R as _RISK_FREE_R, normCdf as _normCdf, probAbove as _probAbove, expectedValueOnCurve as _expectedValueOnCurve, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
+  import { riskBasis, evPopOnBasis, multilegPopOnCurve as _multilegPopOnCurve } from '$lib/data/riskMath.js';
   import ChartModal from '$lib/ChartModal.svelte';
   import { toast } from '$lib/data/toastStore.svelte.js';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
@@ -99,12 +98,12 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { planToBandRows, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
+  import { planToBandRows, planToPairedRows, planCloseCount, planToCloseTotal, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
     rollupByUnderlying, perRootReduce, interpAt, legPnlTotal,
-    equityLinearLeg, isDraftLegIncluded,
+    equityLinearLeg, isDraftLegIncluded, draftLegPnl,
   } from '$lib/data/derivativesMath.js';
   import {
     isFOSymbol, buildExpiryMatcher, buildCandidatePositions,
@@ -113,7 +112,7 @@
     buildPageHoldingRows, storeRowKey, liveStoreExpPnl,
     buildCleanLegs, computeLegsKey, didUnderlyingChange, hasEnabledFOLegs,
     synthCacheKey, synthEquityOnlyStrategy, isRootPositionsTrusted,
-    buildPageLegs, sumExpiredFrozenLegsPnl, resolveAnchorPollSpot,
+    sameLegs, buildPageLegs, sumExpiredFrozenLegsPnl, resolveAnchorPollSpot,
   } from '$lib/derivatives/pageLoad.js';
   import CandidateLegRow from './CandidateLegRow.svelte';
   import StrategySummaryCards from './StrategySummaryCards.svelte';
@@ -123,7 +122,7 @@
   import { openOrderQtyBySymbol } from '$lib/data/openOrdersStore.svelte.js';
   import { payoffDrafts } from '$lib/data/payoffDrafts.svelte.js';
   import { debugLog } from '$lib/debug/debugLog.js';
-  import { underlyingSpotStore, loadUnderlyingSpots as _loadUnderlyingSpotsFn, patchUnderlyingSpot, pruneUnderlyingSpotRoots, getUnderlyingSpot } from '$lib/data/underlyingSpotStore.svelte.js';
+  import { underlyingSpotStore, loadUnderlyingSpots as _loadUnderlyingSpotsFn, patchUnderlyingSpot, pruneUnderlyingSpotRoots, underlyingQuote } from '$lib/data/underlyingSpotStore.svelte.js';
   import { rootForOptionsLink } from '$lib/data/symbolContextHelpers.js';
   import { groupPropFor } from '$lib/data/pulseDetached.svelte.js';
   import { isSymbolInWatchlist } from '$lib/data/watchlistContextActions.js';
@@ -814,7 +813,7 @@
   // AlgoTabs strip) — 'legs' shows the full candidate set, unpaired,
   // grouped by account only (`sortRowsByAccountOnly`, no CE/PE
   // clustering); 'paired' shows the SAME candidate set, CE/PE
-  // auto-paired (`sortRowsByPairGroup` — this is the old default
+  // paired from the close plan (this replaced the old default
   // 'legs' behavior, relabeled, not removed); 'expiry' shows positions
   // identified for close before expiry day (equity rules: every ITM
   // contract; commodity rules: only unhedged ITM legs where CE qty +
@@ -838,9 +837,6 @@
   // exchange, so detecting segment from the symbol is more robust
   // than reading c.exchange. Add new MCX names here as needed.
 
-  // Hoisted — used in the {#each} template; defining inside {#if} would
-  // allocate a new object on every render cycle.
-  const BAND_LABELS = { close: 'ITM ON EXPIRY', netted: 'NETTED', otm: 'OUT OF THE MONEY' };
 
   // Band sort order — shared by both equity + commodity sort comparators.
   // Expiry-close PREVIEW (issues 126, 146): the BACKEND decides netting,
@@ -875,19 +871,17 @@
   const _closePlanBookSig = $derived.by(() => planBookSignature(candidatePositions));
   const expiryCloseAnalysis = $derived.by(() => planToBandRows(_closePlan, candidatePositions, positionsStore.meta.fetchFailed ? [] : positions, _derivOrderMap));
   const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
-  // expiryCloseTotal counts only the 'close' band rows — those
-  // are the ones that need operator action before expiry.
-  const expiryCloseTotal = $derived(
-    expiryCloseAnalysis.equity.filter(r => r._band === 'close').length +
-    expiryCloseAnalysis.commodity.filter(r => r._band === 'close').length
-  );
+  // Rows that still need a manual close before expiry.
+  const expiryCloseTotal = $derived(planCloseCount(expiryCloseAnalysis));
+  const expiryCloseRows = $derived([...expiryCloseAnalysis.equity, ...expiryCloseAnalysis.commodity]);
+  // Paired view: open positions only, grouped by the plan's pairs (issue 179).
+  // The plan is of the live book, so sim rows take no pairs or numbers from it.
+  const pairedRows = $derived.by(() => planToPairedRows(
+    simActive ? { equity: [], commodity: [] } : expiryCloseAnalysis, candidatePositions, _derivOrderMap));
 
   // Rows surfaced inside the Legs card's grid. When legsTab='legs'
   // the operator sees the full candidate set in its natural order.
-  // When 'expiry', we pull rows from expiryCloseAnalysis directly so
-  // the theta-DESC ordering survives the trip to the rendered grid.
-  // All three bands (close / netted / otm) are surfaced; _expiryStatus
-  // encodes both segment and band so the CSS tint applies correctly.
+  // 'paired' and 'expiry' list the plan-derived rows instead.
   // Header symbol filter — bound by <GridSearchButton> in the Legs
   // card header. Empty = no filter; otherwise case-insensitive
   // substring match against the row's symbol field.
@@ -918,7 +912,7 @@
   // measurement covers all of them, the same precedent `_candScrollW`
   // above already set for `--cand-vw`.
   let _pinSymbolHeaderW = $state(0);
-  const _pinLeftSymbol = $derived(legsTab === 'legs' ? 28 : 56);
+  const _pinLeftSymbol = 28;
   const _pinLeftAccount = $derived(_pinLeftSymbol + _pinSymbolHeaderW);
   // Legs/Candidates grid column-sort — shared SSOT (columnSort.svelte.js),
   // matching the Pulse grids' own ag-Grid 3-state click cycle. See
@@ -959,46 +953,20 @@
     return rows;
   }
 
-  /** Filtered (holdings-toggle + search-text) candidatePositions — the
-   *  shared base for BOTH the 'legs' and 'paired' modes (never 'expiry',
-   *  which builds its own row set from `expiryCloseAnalysis`). Reused by
-   *  `displayedCandidates` itself and by `_legsViewCount`/
-   *  `_pairedViewCount` below, so the dropdown's own row-count labels can
-   *  never disagree with what each mode would actually render. */
-  const _filteredLegCandidateRows = $derived.by(() => _applyLegFilters(candidatePositions));
+  /** Each view's rows BEFORE the search box and the holdings toggle. One
+   *  list per view, shared by the grid, the TOTAL row and the dropdown
+   *  counts so they cannot disagree. */
+  const _viewRows = $derived.by(() => legsTab === 'expiry' ? expiryCloseRows
+    : legsTab === 'paired' ? pairedRows : candidatePositions);
 
-  const displayedCandidates = $derived.by(() => {
-    if (legsTab === 'expiry') {
-      let rows = [];
-      for (const r of expiryCloseAnalysis.equity)
-        rows.push({ ...r, _expiryStatus: `equity-${r._band}` });
-      for (const r of expiryCloseAnalysis.commodity)
-        rows.push({ ...r, _expiryStatus: `commodity-${r._band}` });
-      rows = _applyLegFilters(rows);
-      return composeDisplayedCandidates(rows, {
-        mode: 'expiry',
-        sortState: { column: candSort.column, direction: candSort.direction },
-        columnSpecs: CAND_COLUMN_SPECS,
-      });
-    }
-    // Composition (column-sort plan, Section E; widened 2026-11 to the
-    // 3-mode Legs/Paired/Exp Close contract) — pulled into
-    // candidateRowComposition.js so the exact composition order (stamp
-    // `_ord` → mode-specific-or-column-sort real+draft rows together →
-    // drafts-last reshuffle) is Vitest-testable directly, not via a
-    // hand-mirrored copy. CRITICAL invariant, see that module's own
-    // header comment: when no column sort is active
-    // (`candSort.direction == null`), 'legs'/'paired' are each
-    // BYTE-IDENTICAL to their own respective pre-column-sort sort
-    // function — CLAUDE.md documents two prior live incidents from
-    // corrupting this exact pair-group block ordering.
-    return composeDisplayedCandidates(_filteredLegCandidateRows, {
-      mode: legsTab,
-      sortState: { column: candSort.column, direction: candSort.direction },
-      columnSpecs: CAND_COLUMN_SPECS,
-      orderMap: _derivOrderMap,
-    });
-  });
+  // Composition order lives in candidateRowComposition.js (Vitest-tested):
+  // stamp `_ord`, then the view's own order or the column sort.
+  const displayedCandidates = $derived.by(() => composeDisplayedCandidates(_applyLegFilters(_viewRows), {
+    mode: legsTab,
+    sortState: { column: candSort.column, direction: candSort.direction },
+    columnSpecs: CAND_COLUMN_SPECS,
+    orderMap: _derivOrderMap,
+  }));
 
   /** Each dropdown option's OWN row count, independent of which mode is
    *  currently active (2026-11 fix — before `consolidateLotSplitPieces`
@@ -1009,56 +977,50 @@
    *  computed with a null sortState — row COUNT never depends on sort
    *  order, so this never needs to read `candSort`/`CAND_COLUMN_SPECS`. */
   const _legsViewCount = $derived.by(() =>
-    composeDisplayedCandidates(_filteredLegCandidateRows, {
+    composeDisplayedCandidates(_applyLegFilters(candidatePositions), {
       mode: 'legs', sortState: { column: null, direction: null }, columnSpecs: {},
     }).length
   );
-  const _pairedViewCount = $derived.by(() =>
-    composeDisplayedCandidates(_filteredLegCandidateRows, {
-      mode: 'paired', sortState: { column: null, direction: null }, columnSpecs: {},
-    }).length
-  );
+  const _pairedViewCount = $derived(_applyLegFilters(pairedRows).length);
 
-  /** Underlying-anchor row for the Legs grid — shows the selected
-   *  underlying's own spot/LTP even though it isn't itself a held
-   *  position, mirroring MarketPulse's `mergeUnderlyingAnchors` (2026-10-18,
-   *  operator: "legs should be in sync with it" — positions already shows
-   *  the underlying, legs data should reflect positions data). Rendered as
-   *  its OWN read-only row above the leg list — deliberately NOT merged
-   *  into `displayedCandidates`/`candidatePositions`, since those arrays
-   *  feed the unfiltered TOTAL row, the checkbox/enabled-leg state, Exp
-   *  P&L, the payoff curve's leg set, and the CSV export; a qty=0
-   *  non-tradable row has no business entering any of those. Gated on at
-   *  least one real CE/PE being present (same gate `mergeUnderlyingAnchors`
-   *  uses) and on the non-Exp-Close views ('legs' or 'paired') — the Exp
-   *  Close tab has its own expiry-band grouping. Spot/close/chg% reuse
-   *  `resolveUnderlyingSpotTriple` — the SAME extracted formula the
-   *  Snapshot grid's row for this exact underlying already computes
-   *  (2026-12-01: including its anchor-contract resolution — see
-   *  `resolveDisplayUnderlyingTs`'s own docstring — so this row now also
-   *  agrees with the Payoff overlay's marker for GOLD/GOLDM/SILVER/
-   *  SILVERM, whose real settlement future differs from front-month), so
-   *  the two surfaces can never disagree.
-   *
-   *  2026-11-29 operator bug report ("gold is showing in two rows... the
-   *  2nd row with account number for gold is not required"): this anchor
-   *  row is NOT the duplicate — it is the legitimate underlying-spot
-   *  row. The actual duplicate was a REAL held future leg rendering
-   *  under the SAME bare virtual-root label ("GOLD") this anchor uses.
-   *  Fixed at the source: `CandidateLegRow.svelte`'s own symbol cell no
-   *  longer applies the virtual-root shortcut to a `kind === 'fut'` row
-   *  — a held future now always shows its OWN full real symbol (e.g.
-   *  "GOLD-27NOV26-FUT"), so it can never collide with this anchor's
-   *  label again. This anchor stays unconditional (still gated only on
-   *  "at least one real CE/PE present", same as before). */
+  /** Underlying-anchor row for the Legs grid: a read-only row showing the
+   *  selected underlying's own spot (not a held position). Kept out of
+   *  `displayedCandidates` so TOTAL, checkboxes, Exp P&L, the curve's leg set
+   *  and the CSV never see it. Shown on 'legs' / 'paired' when a CE/PE is
+   *  present. Values come from the same `underlyingQuote` object as the
+   *  Snapshot row. */
+  /** The future the current strategy prices off, for the selected underlying
+   *  ('' when none). Overlay, legs anchor row and Snapshot row all show THIS
+   *  contract (issue 186), whatever the held rows name. */
+  const _stratAnchorTs = $derived.by(() => {
+    void $instrumentsCacheVersion;
+    if (String(strategy?.underlying || '').toUpperCase() !== selectedUnderlying.toUpperCase()) return '';
+    const a = String(strategy?.spot_anchor_contract || '').toUpperCase();
+    return a && getInstrument(a)?.t === 'FUT' ? a : '';
+  });
+
+  /** Single selected expiry (ISO), else null: scopes the selected root's contract. */
+  const _selExpiryIso = $derived(selectedExpiries.length === 1 ? selectedExpiries[0] : null);
+
+  /** `underlyingQuote` options for the selected underlying: every surface (Snapshot,
+   *  CSV, Legs anchor, payoff) reads the same contract through these. The
+   *  strategy's own spot / close stand in only for its own anchor contract. */
+  function _strategyFallbacks() {
+    // A close from a strategy fetched before this session's boundary is not today's.
+    const current = (strategy?.legs?.length ?? 0) === 0 || (!_strategyHydratedStale && _stratGoodAt >= sessionBoundaryMs());
+    return { fallbackLtp: Number(strategy?.spot) || null, fallbackClose: current ? Number(strategy?.spot_prev_close) || null : null };
+  }
+  const _selQuoteOpts = $derived.by(() => ({
+    expiryIso: _selExpiryIso,
+    ...(_stratAnchorTs ? { contract: _stratAnchorTs, ..._strategyFallbacks() } : {}),
+  }));
+
   const legsUnderlyingAnchor = $derived.by(() => {
     if (legsTab === 'expiry' || !selectedUnderlying) return null;
     if (!candidatePositions.some(c => c.kind === 'opt')) return null;
-    const { ltp, close, pct, resolvedTs, exchange } = resolveUnderlyingSpotTriple(selectedUnderlying, {
-      positions, holdings, undLive: _undLive, underlyingQuotes: _underlyingQuotes, findNearestFuture,
-      decomposeSymbol,
-    });
-    return { underlying: selectedUnderlying, resolvedTs, exchange, ltp, close, pct, _isUnderlyingAnchor: true };
+    const q = _undQuotes[selectedUnderlying];
+    return { underlying: selectedUnderlying, resolvedTs: q?.contract ?? '', exchange: q?.exchange ?? '',
+      ltp: q?.ltp ?? null, close: q?.prevClose ?? null, pct: q?.chgPct ?? null, _isUnderlyingAnchor: true };
   });
 
   /** Same rows as displayedCandidates, but WITHOUT the search-text filter
@@ -1071,22 +1033,13 @@
    *  since those are intentional scope changes the operator expects
    *  totals to reflect (operator: "when [holdings] is off, legs should
    *  not show holdings rows. the totals should reflect that"). */
-  const _legsTotalsBase = $derived.by(() => {
-    let rows;
-    if (legsTab !== 'expiry') {
-      rows = candidatePositions;
-    } else {
-      rows = [];
-      for (const r of expiryCloseAnalysis.equity)
-        rows.push({ ...r, _expiryStatus: `equity-${r._band}` });
-      for (const r of expiryCloseAnalysis.commodity)
-        rows.push({ ...r, _expiryStatus: `commodity-${r._band}` });
-    }
-    if (!_includeHoldings) {
-      rows = rows.filter(c => c.kind !== 'eq');
-    }
-    return rows;
-  });
+  const _legsTotalsBase = $derived.by(() =>
+    _includeHoldings ? _viewRows : _viewRows.filter(c => c.kind !== 'eq'));
+
+  /** Tick-live lifetime P&L of one page row (bookRows.js). */
+  const _rowPnl = (/** @type {any} */ c) =>
+    liveRowPnl(c, liveSnap(String(c?.symbol || '').toUpperCase())?.ltp);
+  const _withLivePnl = (/** @type {any} */ c) => (c?.pnl == null ? c : { ...c, pnl: _rowPnl(c) });
 
   /** Whole-book snapshot grouped by parsed underlying root. Operator:
    *  "The underlying snapshot should show all totals for all
@@ -1112,51 +1065,24 @@
       filterQ: _filterByund,
       decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
       baseDayPnlForPosition,
-      holdingsDayPnlGet: (s, f) => holdingsDayPnlStore.get(s, f),
+      pnlOf: _rowPnl,
     });
   });
 
-  /** Multi-source per-root spot resolver — same chain the payoff overlay
-   *  uses. Operator 2026-07-01: "SUZLON, IDFIRSTB, CRUDEOIL are showing
-   *  exp p&l as 0. overlay for symbol shows correct value. use ssot of
-   *  overlay and keep others in sync." Previously _byUnderlyingExp used
-   *  _underlyingQuotes[root]?.ltp alone; when batchQuote missed the root
-   *  (equity delisted from batch response, MCX nearest-future resolution
-   *  failure, or transient response error), the row silently dropped
-   *  every leg and totalled 0.
-   *
-   *  SSOT fix (2026-09, plan item 4): delegates its first three tiers to
-   *  `getUnderlyingSpot` (underlyingSpotStore.svelte.js) — the CLAUDE.md-
-   *  documented SSOT fallback chain for underlying spot resolution that
-   *  portfolioStore's own `_rootSpotCache` already uses (resolved
-   *  front-month tradingsymbol tick → bare-root tick → batchQuote cache).
-   *  Previously this function maintained a second, nearly-identical chain
-   *  independently, which could drift from portfolioStore's resolution in
-   *  closed-hours/no-live-tick edge cases. Fallback 4 below (scan positions/
-   *  holdings for a row's own last_price) is kept as the tail — it has
-   *  visibility into THIS page's own position/holding rows, which
-   *  getUnderlyingSpot cannot reach.
-   */
+  /** Spot for a root outside `_undQuotes` (a proxy-hedge target): the same
+   *  `underlyingQuote` rule, then a row's own last price. */
   function _rootSpot(/** @type {string} */ root) {
-    const v = getUnderlyingSpot(root);
-    if (v > 0) return v;
-    // Fallback 4 (closed-hours-critical): scan positions + holdings for a
-    // row whose tradingsymbol IS the underlying root (equity holding /
-    // spot future) OR whose resolveUnderlying match hits this root. Use
-    // its `last_price` as the spot. When markets are closed, batchQuote
-    // is paused by marketAwareInterval and symbolStore may not have SSE
-    // ticks for equity roots — but the position/holding row still has
-    // the LAST session's close price which is authoritative for expiry-
-    // day P&L intrinsic calculation.
-    const resolved = resolveUnderlying(root, findNearestFuture);
-    const targetKey = String(resolved?.tradingsymbol || root).toUpperCase();
-    const targetRoot = String(root).toUpperCase();
+    const rows = [...positions, ...holdings];
+    const q = underlyingQuote(root, root === selectedUnderlying ? { rows, ..._selQuoteOpts } : { rows });
+    if (q.ltp) return q.ltp;
+    // Closed-hours tail: a position / holding row OF THAT CONTRACT (or the
+    // equity root itself) still carries the last session's price.
+    const targets = [q.contract, String(root).toUpperCase()];
     for (const src of [positions, holdings]) {
       for (const _row of (src ?? [])) {
         const row = /** @type {any} */ (_row);
         const rSym = String(row?.symbol || row?.tradingsymbol || '').toUpperCase();
-        if (!rSym) continue;
-        if (rSym === targetKey || rSym === targetRoot) {
+        if (rSym && targets.includes(rSym)) {
           const lp = Number(row?.last_price || 0);
           if (lp > 0) return lp;
         }
@@ -1225,8 +1151,8 @@
       positions, wantedSource,
       matchAccount, matchStrategy,
       decomposeSymbol,
-      // Live-first (§4/§5): _undLive (liveSnap of the resolved front-month
-      // tradingsymbol, same Tier-1 source liveSpot uses) takes priority,
+      // Live-first (§4/§5): the root's `underlyingQuote` (same source as
+      // Snapshot / payoff) takes priority,
       // matching the priority reversal already applied in portfolioStore's
       // exp_pnl block and _legExpPnlDisplay, then falls back to _rootSpot's
       // own multi-source chain. This tick-driven `spot` is the Exp P&L
@@ -1237,7 +1163,7 @@
       // subtraction share one poll-time snapshot rather than mixing a
       // live tick with a poll-only price.
       getSpot: (root, p) => {
-        const live = _undLive[root]?.ltp;
+        const live = _undQuotes[root]?.ltp;
         if (live > 0) return live;
         return untrack(() => _rootSpot(root)) || 0;
       },
@@ -1373,24 +1299,32 @@
    *  columns. Missing roots render as "—". */
   /** @type {Record<string, { ltp: number, day_pct: number | null, prev_close: number }>} */
   let _underlyingQuotes = $derived(underlyingSpotStore.value);
-  /** Monotonic counter incremented each time _underlyingQuotes is replaced.
-   *  Used as a reactive dependency in _undLive (transitively, liveSpot) and
-   *  _clientPayoffStub when the market is closed — guarantees those derived
-   *  values re-run after every batchQuote refresh off-market (where
-   *  _throttledTick is frozen).
-   *  2026-09 Commit 4: `_activeQuoteLtp` (the old direct
-   *  `_underlyingQuotes[selectedUnderlying]?.ltp` reflector, formerly
-   *  liveSpot's own Tier 2) was removed — _undLive's Tier 1 now folds the
-   *  same batchQuote-cache fallback in per-root, so liveSpot's dependency
-   *  on this counter is transitive via _undLive rather than direct. */
+  /** Incremented after each batchQuote load; keeps `_clientPayoffStub`
+   *  re-deriving off-market, where `_throttledTick` is frozen. */
   let _quoteGeneration = $state(0);
 
   /** Map every Snapshot underlying → { root, quoteKey } via
    *  resolveUnderlying. Indices land on the spot tradingsymbol
    *  (NSE:NIFTY 50), MCX commodities land on the nearest future,
    *  everything else lands on NSE:<root>. */
+  /** The contract each Snapshot root and the selected underlying shows: reads no
+   *  price, so the tick handler and the quote keys can use it at tick rate. */
+  const _undContracts = $derived.by(() => {
+    void $instrumentsCacheVersion;
+    const d = { rows: [...positions, ...holdings], findNearestFuture, listFutures, getInst: getInstrument, decomposeSymbol };
+    const roots = _byUnderlyingTotals.map((g) => g.underlying);
+    if (selectedUnderlying) roots.push(selectedUnderlying);
+    const m = /** @type {Record<string, string|null>} */ ({});
+    for (const root of roots) {
+      m[root] = underlyingContract(root.toUpperCase(),
+        root === selectedUnderlying ? { expiryIso: _selExpiryIso, contract: _stratAnchorTs } : undefined, d);
+    }
+    return m;
+  });
+
   const _underlyingQuoteKeys = $derived.by(() => {
     void instrumentsReady; // re-derive after instruments load so findNearestFuture resolves MCX contracts
+    void $instrumentsCacheVersion;
     const roots = _byUnderlyingTotals.map((g) => g.underlying);
     // Include selectedUnderlying when not already covered by portfolio positions so
     // freshly-selected MCX virtual roots (e.g. GOLDM with no open positions) get
@@ -1408,6 +1342,9 @@
       const held = pickHeldAnchorContract(g.underlying, [...positions, ...holdings], decomposeSymbol);
       if (held) anchors.push({ anchor: held, fallbackExchange: 'MCX' });
     }
+    // The contract the selected root shows (it may not be held or front-month).
+    const chosen = _undContracts[selectedUnderlying];
+    if (chosen && isFutureSymbol(chosen)) anchors.push({ anchor: chosen, fallbackExchange: 'MCX' });
     const out = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     return out;
   });
@@ -1502,8 +1439,8 @@
       // stays `candidatePositions`, unchanged reactivity).
       for (const c of candidates) {
         const k = `${c.account ?? ''}|${c.symbol ?? ''}`;
-        flash.update(`leg:${k}:day`, positionsDerivedStore.get(c.symbol).day_pnl);
-        flash.update(`leg:${k}:pnl`, c.pnl != null ? Number(c.pnl) : null);
+        flash.update(`leg:${k}:day`, portfolioStore.positions.byKey[String(c.symbol || '').toUpperCase()]?.day_pnl);
+        flash.update(`leg:${k}:pnl`, c.pnl != null ? _rowPnl(c) : null);
         flash.update(`leg:${k}:exp`, _legExpPnlLive(c));
         // Item 6 fix: `leg:${k}:ltp` flash-tracking now comes ONLY from
         // the live-tick handler (tickBus.subscribe below) — the poll
@@ -1567,7 +1504,7 @@
     // everywhere else via the shared isFOSymbol predicate but missed here.
     if (!isFOSymbol(sym)) return false;
     const qty = Number(p.quantity ?? p.qty) || 0;
-    const pnl = Number(p.pnl) || 0;
+    const pnl = _rowPnl(p);
     // SSOT: baseDayPnlForPosition uses daily_book settlement as base; keeps TOTAL in sync with NavStrip P1.
     const day = baseDayPnlForPosition(p);
     t.qty_fno      += qty;
@@ -1581,7 +1518,7 @@
    *  2026-09 Commit 9 correction: does NOT match the NavStrip P1 slot
    *  "exactly" as an earlier version of this docstring claimed — verified
    *  by reading PositionStrip.svelte's own P1/P2 computation
-   *  (`portfolioAggregates.livePositionsPnl` / `positionsDayPnlStore`):
+   *  (`portfolioAggregates.livePositionsPnl` / `portfolioStore.positions`):
    *  P1 deliberately sums ALL positions with NO exchange filter (equity
    *  intraday INCLUDED alongside F&O, "matching the MarketPulse positions
    *  TOTAL row" per PositionStrip's own comment) and NO account filter.
@@ -1602,7 +1539,7 @@
   /** Per-candidate Day P&L — computed per-row using baseDayPnlForPosition
    *  (poll-only — §1, no live-tick delta).
    *
-   *  positionsDayPnlStore.byKey[sym] aggregates across ALL accounts
+   *  portfolioStore.positions.byKey[sym] aggregates across ALL accounts
    *  for that symbol. candidatePositions has per-account rows so using
    *  byKey would double-count when two accounts hold the same symbol
    *  (e.g. CRUDEOIL26AUGPE5400 in two accounts → byKey returns 2×).
@@ -2184,7 +2121,7 @@
   // drafts whose symbol matches the underlying prefix. Source is a
   // per-row property (badge in the panel), not a mode-level filter.
   // Three sources appear in order: real → provisional (~) → draft store (D).
-  /** @type {{symbol:string,account:string,qty:number,opening_qty?:number,avg_cost:number|null,ltp:number|null,prev_close?:number|null,pnl?:number,realised?:number,unrealised?:number,day_change_val?:number,underlying_ltp?:number,source:string,kind:string,exchange?:string,draftId?:number,draft_account?:string,_expiryStatus?:string,proxy_for?:string,proxy_kind?:string,_provisional?:boolean,_draft_store?:boolean,_expired?:boolean,_expiredFrozen?:boolean}[]} */
+  /** @type {{symbol:string,account:string,qty:number,opening_qty?:number,avg_cost:number|null,ltp:number|null,prev_close?:number|null,pnl?:number,realised?:number,unrealised?:number,day_change_val?:number,underlying_ltp?:number,source:string,kind:string,exchange?:string,draftId?:number,draft_account?:string,proxy_for?:string,proxy_kind?:string,_provisional?:boolean,_draft_store?:boolean,_expired?:boolean,_expiredFrozen?:boolean}[]} */
   const candidatePositions = $derived.by(() => {
     if (!selectedUnderlying) return [];
     void instrumentsReady;  // re-derive when instruments cache warms (cold start drops MCX open positions)
@@ -2354,7 +2291,7 @@
       } else if (c._expired) {
         continue;
       } else {
-        s += Number(c.pnl || 0);
+        s += draftLegPnl(c, legAnalyticsBySymbol[c.symbol]) ?? Number(c.pnl || 0);
       }
     }
     return s;
@@ -2392,59 +2329,20 @@
     _derivTickUnsub = tickBus.subscribe(({ sym }) => {
       const root = sym.toUpperCase();
 
-      // 1. Spot (by-underlying) LTP cell — re-arm if this sym is a tracked underlying.
-      if (root in _underlyingQuotes) {
-        const snap = getSnapshot(root);
-        if (snap?.ltp != null) {
-          flash.update(`${root}:ltp`, Number(snap.ltp));
-          // Write through the shared store so NavStrip (getUnderlyingSpot)
-          // sees per-tick patches, not just 30s poll refreshes.
-          patchUnderlyingSpot(root, snap.ltp);
-        }
-      }
-
-      // Anchor contract tick — no longer flashes the Snapshot card's LTP
-      // cell (removed, secondary-defect fix): that cell displays the
-      // FRONT-MONTH price (Option B), so feeding it anchor-contract flash
-      // events under the same `${root}:ltp` key corrupted
-      // createTickFlash's per-key baseline whenever anchor ≠ front-month
-      // (alternating anchor/front-month values registered as large
-      // spurious deltas, flipping the flash direction every tick). The
-      // Payoff overlay's own marker flash (`OptionsPayoff.svelte`'s
-      // internal `_spotFlash`) already reacts independently to its own
-      // `spot` prop (`payoffSpot`, anchor-aware) — no bridging needed
-      // here. debugLog kept for diagnostics.
-      const _anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      const _stratUnd = String(strategy?.underlying || '').toUpperCase();
-      if (_anchor && root === _anchor && _stratUnd && _stratUnd in _underlyingQuotes) {
-        const _as = getSnapshot(root);
-        if (_as?.ltp != null) {
-          debugLog('payoff:anchor', 'tick', { root, stratUnd: _stratUnd, ltp: Number(_as.ltp) });
-        }
-      }
-
-      // Path 3: resolved quoteKey tradingsymbol — covers MCX when spot_anchor_contract is null.
-      // Fires whenever Path 1 (direct root key) missed this sym. NOTE: no longer
-      // excludes root === _anchor — in the common case the strategy's anchor
-      // contract IS the front-month contract (same tradingsymbol), and with
-      // Path 2's store-patch removed above, this is now the ONLY path that
-      // patches the store for that tick. Excluding it here would silently
-      // drop the store patch back to poll-rate (~30s) for every root whose
-      // anchor happens to equal its front-month contract — the common case.
-      // When anchor is a genuine far-month contract (≠ front-month), this
-      // loop simply finds no matching _underlyingQuoteKeys entry for it, so
-      // no double-patch / race is reintroduced.
-      if (!(root in _underlyingQuotes)) {
+      // 1. Spot. An entry is patched only by its own contract's tick (the root
+      // entry by its front-month / alias, `<SYM>__ANCHOR` by that anchor), and
+      // the cell flashes only when the ticking contract is the one it shows.
+      const _ltp = Number(getSnapshot(root)?.ltp);
+      if (_ltp > 0) {
         for (const { root: und, quoteKey } of _underlyingQuoteKeys) {
-          const _ts = quoteKey.includes(':') ? quoteKey.split(':')[1].toUpperCase() : '';
-          if (_ts === root && und in _underlyingQuotes) {
-            const _ps = getSnapshot(root);
-            if (_ps?.ltp != null) {
-              flash.update(`${und}:ltp`, Number(_ps.ltp));
-              patchUnderlyingSpot(und, _ps.ltp);
-            }
-            break;
-          }
+          const _ts = String(quoteKey.split(':')[1] || '').toUpperCase();
+          if (und !== root && _ts !== root) continue;
+          // Write through the shared store so NavStrip sees per-tick patches.
+          if (und in _underlyingQuotes) patchUnderlyingSpot(und, _ltp);
+        }
+        for (const [und, contract] of Object.entries(_undContracts)) {
+          const front = und === root && contract === resolveUnderlyingTradingsymbol(und, findNearestFuture);
+          if (contract === root || front) flash.update(`${und}:ltp`, _ltp);
         }
       }
 
@@ -2488,214 +2386,50 @@
   // commodity options the "spot" anchor is the front-month future), fall
   // back to strategy.underlying, fall back to the server value.
 
-  // liveSpot — spot price for the payoff diagram and Greeks.
-  //
-  // 2026-09 Commit 4 (single spot resolver): the old Tier 2
-  // (_activeQuoteLtp) and Tier 3b (bare strategy-underlying liveSnap) are
-  // REMOVED — _undLive's Tier 1 now folds in the exact same batchQuote-
-  // cache fallback getUnderlyingSpot()/_activeQuoteLtp read (see _undLive's
-  // own comment above), and getUnderlyingSpot's chain already checks both
-  // the resolved-tradingsymbol tick AND the bare-root tick, superseding
-  // 3b. Precondition verified before removing: loadUnderlyingQuotes() (the
-  // call that fills the batchQuote-cache tier) runs immediately after
-  // positions land on cold start (loadPositions()) AND again explicitly
-  // for _clientPayoffStub's cold-start seed — the quote tier is not empty
-  // by the time this derived is first read in practice.
-  //
-  // Tier 3a (anchor-contract SSE tick) is KEPT — it is a genuinely
-  // different contract than _undLive's front-month resolution for MCX
-  // options (the strategy's own matching-expiry future), not something
-  // _undLive's per-root fallback can produce.
-  //
-  // Tiers (SSOT: same sources as snapshot rows so overlay and table stay in sync):
-  //   1  — _undLive[selectedUnderlying]?.ltp  (live tick OR batchQuote-cache fallback, resolved tradingsymbol)
-  //   2  — strategy anchor contract SSE tick (cold-start fallback for MCX options, when store not yet populated)
-  const liveSpot = $derived.by(() => {
-    // Tier 1: per-root map — exact same derivation as snapshot rows (_undLive[g.underlying])
-    const _selLtp = _undLive[selectedUnderlying]?.ltp;
-    if (_selLtp > 0) {
-      untrack(() => debugLog('payoff:spot', 'resolved', { tier: '1-undLive', value: _selLtp }));
-      return _selLtp;
-    }
-
-    // Tier 2: strategy anchor contract SSE tick — cold-start only, before _undLive is warm
-    const stratUnd = String(strategy?.underlying || '').toUpperCase();
-    if (stratUnd && stratUnd === selectedUnderlying) {
-      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      if (anchor) {
-        const v = liveSnap(anchor)?.ltp;
-        if (v > 0) {
-          untrack(() => debugLog('payoff:spot', 'resolved', { tier: '2-anchor', anchor, value: v }));
-          return v;
-        }
-      }
-    }
-
-    untrack(() => debugLog('payoff:spot', 'unresolved', { selectedUnderlying }));
-    return undefined;
-  });
-
-  // payoffSpot — spot price specifically for the Payoff overlay's marker.
-  // Operator decision: the payoff curve prices against the strategy's
-  // actual ANCHOR contract, not front-month — chartTheoreticalAtSpot,
-  // _mergedEv, _mergedPop and chainSpot all already read `strategy.spot`
-  // (the backend's anchor-contract resolution, reliable since the
-  // cold-start override fix above), so the marker must track the same
-  // contract or it won't sit where the curve says it should. A contango
-  // MCX far-month strategy would otherwise show the marker at the
-  // front-month price while the curve is priced on the anchor.
-  const payoffSpot = $derived.by(() => {
-    const stratUnd = String(strategy?.underlying || '').toUpperCase();
-    if (stratUnd && stratUnd === selectedUnderlying) {
-      // Tier 1: live tick on the exact anchor contract (MCX/CDS — the
-      // strategy's own matching-expiry future).
-      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      if (anchor) {
-        // Tier 1+2 extracted (2026-12-01, operator: "whatever you show in
-        // payoff layover for underlying price, show it in position legs
-        // of derivatives too and snapshot and other places... consistent
-        // across") into resolveAnchorContractSpot — the SAME shared
-        // tier-chain the Legs anchor row / Snapshot grid / NavStrip / Pulse
-        // now call via resolveUnderlyingSpotTriple/computeRootSpotCache, so
-        // every surface prices an anchor contract through IDENTICAL logic.
-        // Pure refactor: behaviour here is byte-for-byte unchanged from the
-        // inline tier1(liveSnap)+tier2(strategy.spot) this replaces.
-        const v = resolveAnchorContractSpot(anchor, strategy?.spot, (s) => liveSnap(s)?.ltp);
-        if (v != null) return v;
-      } else {
-        // Tier 1b (C2 fix): NSE underlyings have no anchor future — the
-        // backend prices strategy.spot off the cash/index ticker
-        // (underlying_ltp_key: NIFTY→"NIFTY 50", stock→"NSE:<sym>"), the
-        // exact same ticker `resolveUnderlyingTradingsymbol` resolves to
-        // for an index/stock root (verified: both map to the SAME cash
-        // ticker, not a future — the b1b946a8 basis-mismatch class does
-        // NOT apply here). Reuse liveSpot's own Tier-1 lookup (`_undLive`,
-        // same live-tick source, same resolved symbol) instead of
-        // falling straight to the 5s-refetch-stepped strategy.spot below
-        // — without this the overlay LTP/CHG% "stepped" once per 5s
-        // refetch instead of ticking live like the rest of the page.
-        const _selLtp = _undLive[selectedUnderlying]?.ltp;
-        if (_selLtp > 0) return _selLtp;
-        // Tier 2 (no-anchor fallthrough): backend's own resolved value for
-        // this strategy — already anchor-priced
-        // (backend/api/routes/options.py:_resolve_spot). Reached only when
-        // Tier 1b has no live tick yet (cold store). Kept inline (not
-        // routed through resolveAnchorContractSpot) since there's no
-        // anchor symbol to try here — see that function's own docstring.
-        const s = Number(strategy?.spot || 0);
-        if (s > 0) return s;
-      }
-    }
-    // Tier 3: no strategy loaded yet for this underlying (cold start) —
-    // fall back to front-month so the marker isn't blank.
-    return liveSpot;
-  });
-
-  // Per-underlying live {ltp, close} map for the by-underlying Snapshot
-  // table AND the Payoff overlay's spot resolver (liveSpot Tier 1) — one
-  // shared source so Snapshot's LTP / Chg% / P.Close trio and the Payoff
-  // overlay's spot marker never diverge (secondary-defect fix: Snapshot's
-  // own row used to read LTP from one source and Chg%/P.Close from
-  // another).
-  //
-  // Iterates _underlyingQuoteKeys (NOT _byUnderlyingTotals) so a
-  // freshly-selected root with zero open F&O positions/holdings (e.g.
-  // GOLDM) still populates — _byUnderlyingTotals only contains roots with
-  // book activity, but _underlyingQuoteKeys always includes
-  // selectedUnderlying too (see its own comment).
-  //
-  // Each entry resolves via liveSnap (SSE tick, same SSOT as before) on
-  // the DISPLAY tradingsymbol — `resolveDisplayUnderlyingTs()`.
-  //
-  // *Amended 2026-12-01 — reversal of the prior "always front-month"
-  // decision.* This comment used to say "operator-confirmed: always
-  // front-month, never the strategy's pricing anchor when they differ".
-  // That was itself the bug: front-month is a real but WRONG contract for
-  // GOLD/GOLDM/SILVER/SILVERM, whose futures trade on a wider cycle than
-  // their options. Per the later operator instruction ("whatever you show
-  // in payoff layover for underlying price, show it in position legs of
-  // derivatives too and snapshot and other places... consistent across"),
-  // a HELD underlying now resolves to its real `underlying_anchor_contract`
-  // (via `resolveDisplayUnderlyingTs`, falling back to front-month only
-  // when unheld) — the SAME resolution boundary underlyingSpotStore's
-  // getUnderlyingSpot() (NavStrip/Pulse, via portfolioStore's
-  // computeRootSpotCache) now uses, so Snapshot / Payoff / Legs anchor /
-  // NavStrip / Pulse all track the same contract for a held underlying.
-  const _undLive = $derived.by(() => {
-    // Gap B (Commit 4, mirrors _clientPayoffStub's own Gap B): always
-    // track _quoteGeneration so a batchQuote landing (loadUnderlyingQuotes)
-    // re-derives this map even when no live tick arrives for a root in the
-    // meantime — without this, a cold-start root with no SSE tick yet
-    // would stay permanently absent from `m` even after its batchQuote
-    // value lands, until some UNRELATED tick happened to touch this derived.
-    void _quoteGeneration;
-    const m = /** @type {Record<string, {ltp: number, close: number|null}>} */ ({});
-    const _combinedRows = /** @type {any[]} */ ([...positions, ...holdings]);
-    for (const { root } of _underlyingQuoteKeys) {
-      const frontMonthTs = resolveUnderlyingTradingsymbol(root, findNearestFuture);
-      const ts = resolveDisplayUnderlyingTs(root, _combinedRows, decomposeSymbol, findNearestFuture);
-      const snap = liveSnap(ts);
-      const v = snap?.ltp;
-      if (v > 0) {
-        const c = snap?.close;
-        m[root] = { ltp: v, close: c > 0 ? c : null };
-        continue;
-      }
-      // No live tick on the resolved symbol. When `ts` is a REAL anchor
-      // (differs from the naive front-month symbol), try the held row's
-      // own poll-frozen, already-anchor-priced `underlying_ltp` BEFORE the
-      // front-month batchQuote-cache fallback below — using that cache
-      // here would silently reintroduce the exact front-month-vs-anchor
-      // mismatch this fix exists to close (see pickUnderlyingSpot's own
-      // docstring for the identical rule on the NavStrip/Pulse side).
-      if (ts !== frontMonthTs) {
-        const heldRow = _combinedRows.find((r) => {
-          const sym = String(r?.tradingsymbol || r?.symbol || '').toUpperCase();
-          if (!sym || !r?.underlying_anchor_contract) return false;
-          return String(decomposeSymbol(sym)?.root || '').toUpperCase() === root;
-        });
-        const heldLtp = Number(heldRow?.underlying_ltp);
-        if (heldLtp > 0) {
-          m[root] = { ltp: heldLtp, close: null };
-          continue;
-        }
-        // Held underlying_ltp unusable too (rare) — fall through to the
-        // front-month cold-start tier below as an absolute last resort
-        // (something real beats blank) rather than leaving this root
-        // missing from `m`.
-      }
-      {
-        // Cold-start fallback (2026-09 Commit 4, single spot resolver):
-        // fold in the SAME tier-3 (batchQuote cache) getUnderlyingSpot()
-        // falls back to, instead of omitting the root entirely until the
-        // first live tick lands — this closes the exact "9 independent
-        // spot chains disagree on cold start" divergence between _undLive
-        // and getUnderlyingSpot (portfolioStore's own root-spot cache,
-        // NavStrip) the plan describes.
-        //
-        // Post-ship audit fix (D1): `close` must ALSO be filled from the
-        // batchQuote cache here, not left null. Every downstream consumer
-        // of this map (Snapshot row, CSV export) uses a `_live ? _live.close
-        // : (_q ? _q.prev_close : null)` pattern that branches on whether
-        // `m[root]` EXISTS at all, not on whether `.close` itself is
-        // usable — leaving `close: null` here made `_live` truthy while
-        // `.close` stayed null, permanently blocking those consumers from
-        // ever reaching their OWN `_q.prev_close` fallback for any root
-        // with no live tick yet (e.g. an options-only NIFTY/BANKNIFTY root,
-        // especially during closed hours) — P.Close/Chg% showed "—"
-        // instead of the batchQuote-cached value, violating the market-
-        // close-snapshot "never blank" rule. Fixing it AT THE SOURCE here
-        // (rather than patching each downstream truthy-check individually)
-        // means every consumer of `_undLive` gets a correct, non-null
-        // `close` whenever the batchQuote cache has one, cold-tick or not.
-        const cached = untrack(() => getUnderlyingSpot(root));
-        if (cached > 0) {
-          const cachedClose = untrack(() => _underlyingQuotes[root]?.prev_close);
-          m[root] = buildUndLiveFallbackEntry(cached, cachedClose);
-        }
-      }
+  // One `underlyingQuote` per Snapshot root plus the selected underlying: the
+  // Snapshot row, its CSV, the Legs anchor row, Exp P&L and the payoff overlay
+  // all read these objects, so contract, LTP, P.Close and Chg % cannot diverge.
+  const _undQuotes = $derived.by(() => {
+    void $instrumentsCacheVersion;
+    const rows = /** @type {any[]} */ ([...positions, ...holdings]);
+    const roots = _byUnderlyingTotals.map((g) => g.underlying);
+    if (selectedUnderlying) roots.push(selectedUnderlying);
+    const m = /** @type {Record<string, ReturnType<typeof underlyingQuote>>} */ ({});
+    for (const root of roots) {
+      m[root] = underlyingQuote(root, root === selectedUnderlying ? { rows, ..._selQuoteOpts } : { rows });
     }
     return m;
+  });
+
+  /** The strategy's pricing anchor while it is current for the selection. */
+  const _strategyCurrent = $derived(String(strategy?.underlying || '').toUpperCase() === selectedUnderlying.toUpperCase());
+  const _payoffAnchor = $derived(_strategyCurrent ? String(strategy?.spot_anchor_contract || '').toUpperCase() : '');
+
+  /** The payoff overlay's quote: the grids' own object, unless the curve is priced
+   *  on an anchor the grids do not recognise as a future (cold instruments cache). */
+  const _payoffQuote = $derived.by(() => {
+    const sel = _undQuotes[selectedUnderlying];
+    if (!_payoffAnchor || _payoffAnchor === sel?.contract) return sel;
+    void $instrumentsCacheVersion;
+    return underlyingQuote(selectedUnderlying, {
+      rows: [...positions, ...holdings], contract: _payoffAnchor, ..._strategyFallbacks(),
+    });
+  });
+
+  /** Selected underlying's spot (Legs Exp P&L basis), from the same quote. */
+  const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);
+
+  // Primitives, so a new quote object per tick does not redraw the chart. With no
+  // anchor the strategy's own figures stand in only while the quote has no price.
+  const payoffSpot = $derived.by(() => {
+    if (_payoffQuote?.ltp) return _payoffQuote.ltp;
+    const s = _strategyCurrent && !_payoffAnchor ? Number(strategy?.spot || 0) : 0;
+    return s > 0 ? s : undefined;
+  });
+  const payoffPrevClose = $derived.by(() => {
+    if (_payoffQuote?.prevClose) return _payoffQuote.prevClose;
+    if (!_strategyCurrent || _payoffAnchor || _payoffQuote?.ltp) return null;
+    return _strategyFallbacks().fallbackClose;
   });
 
   // True for the WHOLE fetch duration between selectedUnderlying changing
@@ -2733,97 +2467,6 @@
     if (!anchor) return strategy?.expiry ?? '';
     const inst = getInstrument(anchor);
     return inst?.x || strategy?.expiry || '';
-  });
-
-  // prevClose for the payoff chart — throttle-gated to prevent OptionsPayoff
-  // from re-rendering on every _underlyingQuotes wholesale replacement
-  // (which happens on every loadUnderlyingQuotes() call, including on tab
-  // return via exitHibernation). Mirrors the same pattern as liveSpot.
-  //
-  // Should-fix: `selectedUnderlying` is now read OUTSIDE untrack (a real
-  // reactive dependency) — previously it was read only inside the untrack
-  // callback, so after a root switch this derived kept resolving the OLD
-  // root's close for a few seconds until _throttledTick's next tick forced
-  // a re-run.
-  //
-  // Tier order: front-month-first, UNLESS `sel` is held and resolves to a
-  // real anchor contract (2026-12-01 amendment — see `_undLive`'s own
-  // comment for the full reversal rationale; the prior "Option B: always
-  // front-month, everywhere" decision treated front-month as universally
-  // correct, which is wrong for GOLD/GOLDM/SILVER/SILVERM). Now that
-  // loadStrategy() no longer sends a `spot` override (cold-start
-  // spot-anchor fix above), `strategy.spot_prev_close` reliably carries
-  // the BACKEND's resolved anchor contract's close as a last-resort
-  // fallback, gated to the current underlying so a still-loading strategy
-  // for a different root can't leak its close in.
-  const _prevClose = $derived.by(() => {
-    void _throttledTick;
-    const sel = selectedUnderlying; // tracked — real reactive dependency
-    // Tier 0 (2026-09 Commit 8, operator-confirmed held-instruments-only
-    // basis): when the underlying itself is HELD (a position or holding
-    // whose OWN resolved DISPLAY tradingsymbol matches — the real anchor
-    // contract when held, front-month otherwise, 2026-12-01), its row's
-    // `prev_close` is ALREADY the backend-corrected `daily_book.ltp` value
-    // (CLAUDE.md's close_price/ltp invariant) — strictly more authoritative
-    // than any of the Kite-tick/batchQuote/anchor tiers below, which are
-    // all ultimately sourced from Kite's own stale `ohlc.close`/
-    // `quote.prev_close` (documented stale overnight). Falls through to
-    // those EXPLICIT, clearly-labeled tiers (kiteClose) unchanged when the
-    // underlying isn't held — no attempt to synthesize a daily_book row
-    // for a pure index / unheld future in this pass.
-    const _resolvedTs = untrack(() => resolveDisplayUnderlyingTs(sel, [...positions, ...holdings], decomposeSymbol, findNearestFuture));
-    // Tier 1: front-month live close (same source as Snapshot's P.Close column).
-    const _liveClose = _undLive[sel]?.close;
-    // Tier 2: front-month batchQuote-cached close.
-    const _qClose = untrack(() => _underlyingQuotes[sel]?.prev_close);
-    // Tier 3: backend-resolved anchor close — only when strategy is current
-    // for this underlying (avoids leaking a stale root's close during a
-    // root-switch window).
-    const _stratUnd = String(strategy?.underlying || '').toUpperCase();
-    const _stratClose = _stratUnd === String(sel).toUpperCase() ? (strategy?.spot_prev_close ?? 0) : 0;
-    const kiteClose = (_liveClose != null && _liveClose > 0) ? _liveClose
-      : (_qClose != null && _qClose > 0) ? _qClose
-      : (_stratClose > 0) ? _stratClose
-      : null;
-    // `positions`/`holdings` are read as TRACKED dependencies (they're
-    // page-level $state, not raw Map/getSnapshot-style reads) so this
-    // derived re-fires the moment either array lands/updates — a held
-    // underlying's daily_book-sourced P.Close must appear as soon as its
-    // position/holding row does, not wait for the next unrelated tick.
-    const { value } = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedTs, kiteClose);
-    return value;
-  });
-
-  // payoffPrevClose — matches payoffSpot's contract basis (the strategy's
-  // anchor contract) so the Payoff overlay's own SPOT chip Chg% isn't
-  // computed by mixing an anchor-contract LTP against a front-month close.
-  //
-  // Tier 1b (D2 fix, 2026-09): mirrors payoffSpot's own Tier 1b exactly —
-  // when there's no anchor future, use `_undLive[sel]?.close` (the SAME
-  // SSOT payoffSpot's Tier 1b and the Snapshot grid's P.Close column use)
-  // BEFORE falling through to `strategy.spot_prev_close`. Without this the
-  // two derived were asymmetric: payoffSpot already had this tier (added
-  // earlier this session) but payoffPrevClose didn't, so a real anchor-less
-  // spot (e.g. a correctly D1-fixed proxy-hedge shell) could still pair
-  // with a WRONG prev-close still carried on `strategy.spot_prev_close`
-  // (e.g. the proxy ETF's own prev_close) — producing a nonsensical CHG%
-  // even after D1 lands. Confirmed root cause of the GOLDM incident's
-  // +122,012.77% CHG% alongside D1.
-  const payoffPrevClose = $derived.by(() => {
-    const sel = selectedUnderlying;
-    const stratUnd = String(strategy?.underlying || '').toUpperCase();
-    if (stratUnd === String(sel).toUpperCase()) {
-      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      if (anchor) {
-        const c = liveSnap(anchor)?.close;
-        if (c != null && c > 0) return c;
-      } else {
-        const _c = _undLive[sel]?.close;
-        if (_c != null && _c > 0) return _c;
-      }
-      if ((strategy?.spot_prev_close ?? 0) > 0) return strategy.spot_prev_close;
-    }
-    return _prevClose;
   });
 
   // Live-adjusted: incorporate SSE-tick price moves on top of the broker
@@ -3168,7 +2811,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        return legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        return legPnlDisplay(_withLivePnl(c), ltp, cost, qty, ltpFromFallback);
       },
     },
     // pnlPct/captPct reuse the exact same pnl/cost/qty accessor chain the
@@ -3183,7 +2826,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        const pnl = legPnlDisplay(_withLivePnl(c), ltp, cost, qty, ltpFromFallback);
         return legPnlPct(pnl, cost, qty);
       },
     },
@@ -3196,7 +2839,7 @@
         const cost = legCost(c, lg);
         const qty = legDisplayQty(c);
         const ltpFromFallback = !!(lg && lg.ltp_source === 'avg_cost');
-        const pnl = legPnlDisplay(c, ltp, cost, qty, ltpFromFallback, c._residualQty != null);
+        const pnl = legPnlDisplay(_withLivePnl(c), ltp, cost, qty, ltpFromFallback);
         return legCaptPct(pnl, _legExpPnlLive(c));
       },
     },
@@ -3207,7 +2850,7 @@
     gamma: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.gamma ?? null },
     theta: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.theta ?? null },
     vega: { type: 'number', accessor: (c) => legAnalyticsBySymbol[c.symbol]?.greeks?.vega ?? null },
-    ...legsDecisionSortSpecs((c) => ({ lg: legAnalyticsBySymbol[c.symbol], ltp: _candSortLtp(c) })),
+    ...legsDecisionSortSpecs((c) => ({ lg: legAnalyticsBySymbol[c.symbol], ltp: _candSortLtp(c), live: _legRisk })),
   };
 
   /** Day P&L TOTAL for the currently selected underlying across all enabled
@@ -3238,17 +2881,8 @@
    *  same underlying can legitimately differ whenever the expiry picker,
    *  an unchecked leg, or a draft leg is in play.
    *
-   *  Uses `liveSpot` rather than reading
-   *  `_underlyingQuotes[selectedUnderlying]?.ltp` directly. The direct
-   *  read would register a dependency on the whole `_underlyingQuotes`
-   *  object — which is replaced wholesale every 30 s — causing this
-   *  derived AND every downstream ($equityLegs, payoff chart, legs-grid
-   *  TOTAL row) to re-run at the snapshot poll cadence on top of the 4 Hz
-   *  tick rate. `liveSpot` itself is tick-driven (its Tier 1/2/3 sources
-   *  each track `snapTick` internally via `liveSnap`/`getSnapshot`, not
-   *  `_throttledTick` — that gate belongs to a different derived further
-   *  down in this file), so using it as the sole spot source keeps this
-   *  cascade bounded without a separate throttle here. */
+   *  `liveSpot` is a primitive derived from the selected underlying's quote,
+   *  so this chain re-runs only when the price itself changes. */
   /** Filter+sum used by _legsExpPnlTotal (the Legs-grid TOTAL row's SSOT
    *  — store-first via _legExpPnlLive, live/front-month basis). Takes a
    *  valuer function (not a bare spot number) so the per-row formula is
@@ -3572,7 +3206,7 @@
       // fall back to 0 for every leg fed through this array — the exact
       // bug that shipped undetected in commit 07e3198a; see
       // sumExpiredFrozenLegsPnl's own call-site in _clientPayoffStub).
-      legs = buildPageLegs(candidatePositions, _isLegEnabled);
+      const next = buildPageLegs(candidatePositions, _isLegEnabled); if (!sameLegs(legs, next)) legs = next;
     });
   });
 
@@ -3773,12 +3407,7 @@
    *  useful display (shows what the chart will look like, primes the
    *  operator to add legs).
    *
-   *  Spot resolution: mirrors liveSpot's 4-tier chain but reads strategy
-   *  as null (strategy hasn't loaded yet), so only tiers 3-4 matter:
-   *    1. _underlyingQuotes batchQuote snapshot (30 s cadence)
-   *    2. getSnapshot SSE tick for selectedUnderlying (sub-second)
-   *  Both reads are wrapped in untrack() so this derived stays at the
-   *  250 ms _throttledTick gate and doesn't bypass it.
+   *  Spot resolution: the selected underlying's quote (`_undQuotes`).
    *
    *  Returns [] when spot ≤ 0 (no price data at all). Empty legs or
    *  legs with no computable payoff with a valid spot return a flat
@@ -3812,28 +3441,15 @@
     });
     const _expiredConstant = sumExpiredFrozenLegsPnl(legs);
 
-    // Spot resolution — strategy is null at this point.
-    // 2026-09 Commit 4 (single spot resolver): reads `_undLive` — the SAME
-    // per-root live-tick-or-batchQuote-cache map every other Snapshot/
-    // Payoff/liveSpot consumer reads — instead of independently
-    // re-deriving via a third, separately-maintained batchQuote-cache +
-    // getSnapshot() chain. `_undLive` itself already folds in the
-    // batchQuote-cache fallback (its own Gap-B-equivalent `void
-    // _quoteGeneration` read), so this stub picks up cold-start values the
-    // same way _undLive does.
-    // Gap A: capture selectedUnderlying BEFORE any untrack() so a symbol
-    //        switch always triggers re-derive — if the lookup were inside
-    //        untrack, selectedUnderlying would never be tracked.
-    // Gap B: always track _quoteGeneration regardless of market state so
-    //        batchQuote updates (MCX pre-open, post-open) re-trigger this
-    //        derived even when _throttledTick is sparse. Kept here too
-    //        (in addition to _undLive's own) since `legs`/`activeLegs`
-    //        above are the derived's OTHER reactive dependency and this
-    //        preserves the exact prior re-derive cadence.
+    // Spot: the selected underlying's `underlyingQuote` (strategy is null here).
+    // Gap A: capture selectedUnderlying BEFORE untrack() so a symbol switch
+    //        re-derives.
+    // Gap B: always track _quoteGeneration so a batchQuote landing (MCX
+    //        pre-open) re-triggers this even when _throttledTick is sparse.
     const spot = (() => {
       void _quoteGeneration;            // Gap B: always track
       const _sel = selectedUnderlying;  // Gap A: capture before untrack
-      return untrack(() => Number(_undLive[_sel]?.ltp)) || 0;
+      return untrack(() => Number(_undQuotes[_sel]?.ltp)) || 0;
     })();
     untrack(() => debugLog('payoff:stub', 'spot', { spot, legs: activeLegs?.length ?? 0, selectedUnderlying }));
     return buildClientPayoffGrid(spot, activeLegs, _expiredConstant);
@@ -3891,72 +3507,29 @@
     if (!g || !_allLegsAtExpiry) return g;
     return { ...g, gamma: null, theta: null, vega: null, rho: null };
   });
-  /** `strategy.risk.ev` / `.ev_pct` nulled once every leg has reached
-   *  T<=0 — same guard-zero distinction as `_baseGreeksDisplay` above.
-   *  Feed `_mergedEv` / `_mergedEvPct` below (both already fall back to
-   *  these bases whenever `dte<=0` short-circuits their own merged-curve
-   *  recompute, so no second check is needed there). */
-  const _baseEvDisplay = $derived(_allLegsAtExpiry ? null : (strategy?.risk?.ev ?? null));
-  const _baseEvPctDisplay = $derived(_allLegsAtExpiry ? null : (strategy?.risk?.ev_pct ?? null));
-
-  // Sprint D fix (audit cross-symbol #1): re-derive EV + POP over the
-  // MERGED curve when proxy/equity legs are layered. Pre-fix the chart
-  // displayed `strategy.risk.pop` and `strategy.risk.ev` directly from
-  // the backend, which only saw the option legs — so a GOLDBEES proxy
-  // hedged short straddle showed option-only POP/EV unchanged after
-  // the equity leg shifted the payoff curve.
-  //
-  // Math mirrors backend/api/algo/derivatives.py — JS port:
-  //   _normCdf  — Abramowitz & Stegun 7.1.26 approximation
-  //   _probAbove(S, K, T, σ) — P(S_T ≥ K) under risk-neutral lognormal
-  //   _expectedValueOnCurve — trapezoid ∫ expiry_value × pdf
-  //   _multilegPopOnCurve — sum over contiguous profit segments
-  /** EV recomputed over the merged curve. Falls back to the backend's
-   *  strategy.risk.ev when no eq legs are present (zero overhead) or
-   *  when prereqs are missing. */
-  const _mergedEvRaw = $derived.by(() => {
-    const baseEv = _baseEvDisplay;
-    if (_equityLegs.length === 0) return baseEv;
-    const S     = Number(strategy?.spot || 0);
-    const dte   = Number(strategy?.days_to_expiry || 0);
-    const sigma = Number(strategy?.iv_proxy || 0);
-    if (S <= 0 || dte <= 0 || sigma <= 0) return baseEv;
-    const T = dte / 365.0;
-    const ev = _expectedValueOnCurve(_mergedPayoff, S, T, sigma);
-    return Number.isFinite(ev) ? ev : baseEv;
-  });
-  /** POP recomputed over the merged curve. Same fallback shape as EV. */
-  const _mergedPopRaw = $derived.by(() => {
-    const basePop = strategy?.risk?.pop ?? null;
-    if (_equityLegs.length === 0) return basePop;
-    const S     = Number(strategy?.spot || 0);
-    const dte   = Number(strategy?.days_to_expiry || 0);
-    const sigma = Number(strategy?.iv_proxy || 0);
-    if (S <= 0 || dte <= 0 || sigma <= 0) return basePop;
-    const T = dte / 365.0;
-    const pop = _multilegPopOnCurve(_mergedPayoff, S, T, sigma);
-    return pop !== null && Number.isFinite(pop) ? pop : basePop;
-  });
+  // EV / POP are recomputed over the merged curve on ONE live spot and one
+  // fractional days-to-expiry (riskMath.riskBasis), the same pair the chart
+  // overlay shows. Backend figures stand in only when spot or IV is missing.
+  let _staleCheckNow = $state(Date.now());
+  const _risk = $derived(riskBasis({ strategy, current: _strategyCurrent && !_strategyStale, spot: payoffSpot, nowMs: _staleCheckNow, expiryOf: (s) => getInstrument(s)?.x }));
+  const _evPop = $derived(evPopOnBasis(_mergedPayoff, _risk, strategy?.risk ?? {}));
+  /** Spot + clock for the Legs grid's Dist σ: cells and sort read the same. */
+  const _legRisk = $derived({ root: strategy?.underlying, expiry: strategy?.expiry, spot: _strategyCurrent && !_strategyStale ? payoffSpot : null, nowMs: _staleCheckNow });
   /** SSOT (#53): Max P&L / max loss / EV / POP shifted by the expiry offset the curve is plotted with.
    *  `_mergedRisk` / `_mergedEv` / `_mergedPop` below feed every surface (chart rows, Capture, cards, R:R). */
   const _offsetDecision = $derived(decisionWithOffset({
-    maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _mergedPopRaw, ev: _mergedEvRaw,
-  }, _expiryPnlOffset, _mergedPayoff, Number(strategy?.spot || 0), Number(strategy?.days_to_expiry || 0), Number(strategy?.iv_proxy || 0), _multilegPopOnCurve));
-  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetDecision.maxProfit, max_loss: _offsetDecision.maxLoss, breakevens: _offsetDecision.breakevens ?? _mergedRiskRaw.breakevens } : _mergedRiskRaw);
+    maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: _evPop.pop, ev: _evPop.ev,
+  }, _expiryPnlOffset, _mergedPayoff, _risk.S, _risk.dte ?? 0, _risk.sigma, (c, S, T, v) => _multilegPopOnCurve(c, S, T, v, _risk.drift)));
+  // Curve-only half (no spot or clock), so a tick never rebuilds the risk object or the snapshot.
+  const _offsetCurve = $derived(decisionWithOffset({ maxProfit: _mergedRiskRaw?.max_profit ?? null, maxLoss: _mergedRiskRaw?.max_loss ?? null, pop: null, ev: null },
+    _expiryPnlOffset, _mergedPayoff, 0, 0, 0, () => null));
+  const _mergedRisk = $derived(_mergedRiskRaw && _expiryPnlOffset ? { ..._mergedRiskRaw, max_profit: _offsetCurve.maxProfit, max_loss: _offsetCurve.maxLoss, breakevens: _offsetCurve.breakevens ?? _mergedRiskRaw.breakevens } : _mergedRiskRaw);
   const _mergedEv = $derived(_offsetDecision.ev);
   const _mergedPop = $derived(_offsetDecision.pop);
-  /** EV-as-pct-of-cost when eq legs are layered. Back-derives the
-   *  underlying |cost| basis from the backend's
-   *  `base.ev_pct = base.ev / |cost| × 100` identity, then rescales
-   *  with the merged EV. Returns null when prereqs are absent or the
-   *  base values can't be inverted (ev=0). */
+  /** EV as % of the option |net cost| (the backend's own `ev_pct` identity). */
   const _mergedEvPct = $derived.by(() => {
-    const baseEvPct = _baseEvPctDisplay;
-    if ((_equityLegs.length === 0 && !_expiryPnlOffset) || baseEvPct == null) return baseEvPct;
-    const baseEv = Number(strategy?.risk?.ev ?? 0);
-    const mergedEv = _mergedEv;
-    if (!baseEv || mergedEv == null) return baseEvPct;
-    return mergedEv * baseEvPct / baseEv;
+    const cost = Math.abs(Number(strategy?.net_cost) || 0);
+    return _mergedEv == null || !cost ? null : (_mergedEv / cost) * 100;
   });
 
   /** Aggregate Greeks with the equity-holding contribution layered on.
@@ -4153,19 +3726,16 @@
    *  doesn't double-fire as a close. */
   async function closePosition(/** @type {any} */ c) {
     if (!c?.symbol || c.source === 'draft' || c._replanning) return;
-    // Effective qty for the close ticket. When the row came from the
-    // Close tab's netting pass, `_residualQty` carries the un-netted
-    // remainder — that's what actually needs closing, not the gross
-    // position. Falls back to c.qty for ordinary Legs-tab rows.
-    // A plain Legs row may merge product legs of one account; seed the close
-    // from exactly one account+product leg of the live book, never the merged
-    // total. A Close-tab residual (`_residualQty`) is already the exact piece.
-    const _seed = c._residualQty == null && c.account
+    // Effective qty for the close ticket. An Exp Close row with lots still to
+    // close (`_toCloseQty`, from the server plan) closes exactly that.
+    // Otherwise seed from exactly one account+product leg of the live book,
+    // never a merged total.
+    const _seed = !c._toCloseQty && c.account
       ? resolveCloseSeed({ symbol: String(c.symbol || ''), account: String(c.account), product: c.product,
           signedQty: Number(c.qty || 0), positionRows: portfolioStore.positions.rows })
       : null;
-    const effectiveSignedQty = c._residualQty != null
-      ? Number(c._residualQty)
+    const effectiveSignedQty = c._toCloseQty
+      ? Number(c._toCloseQty)
       : (_seed && _seed.currentQty ? _seed.currentQty : Number(c.qty || 0));
     const qty = Math.abs(effectiveSignedQty);
     if (!qty) return;       // already closed (or fully netted)
@@ -4190,7 +3760,7 @@
     const rowExch = String(c.exchange || '').toUpperCase();
     const resolvedSym = String(resolveVirtual(rawSym, rowExch) || '').toUpperCase() || rawSym;
     const inst = getInstrument(resolvedSym);
-    const lot  = Number(inst?.ls) || 0;
+    const lot  = lotSizeFor(resolvedSym, c);
     // 2026-12-11 fix (operator: "if an existing gold option there, if i
     // want to close it, does it go to different exchange or same
     // exchange" — a real, confirmed risk, not hypothetical). `rowExch`
@@ -4247,7 +3817,7 @@
     await loadInstruments().catch(() => {});
     const sym  = String(c.symbol).toUpperCase();
     const inst = getInstrument(sym);
-    const lot  = Number(inst?.ls || 1);
+    const lot  = lotSizeFor(sym, c); // 0 = unknown: the ticket blocks, never 1
     // 2026-11-04 fix (operator: "basically the draft position details
     // to be used to place the order in the same direction") — this used
     // to always default to 1 lot regardless of the draft's recorded
@@ -4353,7 +3923,7 @@
       symbol:     sym,
       exchange:   anchor.exchange,
       defaultTab: 'ticket',
-      lotSize:    Number(inst.ls) || 0,
+      lotSize:    lotSizeFrom(inst),
       accounts:   ticketAccounts,
       account:    _ticketAccountDefault(),
     });
@@ -4466,7 +4036,7 @@
    *
    *  2026-09 Commit 6 (single holdings source): seeded synchronously from
    *  `portfolioStore.holdings.rows` at component-init, same pattern as
-   *  `positions` (Commit 2 completion) — positionsStore/pulseHoldingsStore's
+   *  `positions` (Commit 2 completion) — positionsStore/holdingsStore's
    *  Tier-2 localStorage cache hydrates at module-eval time, before mount,
    *  so this already paints real data on a cold tab reopen. `_lastDervHold`
    *  (the page's own last-known-good tracker for a direct holdingsStore
@@ -4687,20 +4257,21 @@
   // `holdings` $state (post-ship audit fix, R1) — mirrors the positions
   // propagation effect immediately above. `loadPositions()` reads
   // `portfolioStore.holdings.rows` synchronously, ONE TIME, without
-  // awaiting `pulseHoldingsStore`'s own fetch (that store is loaded
+  // awaiting `holdingsStore`'s own fetch (that store is loaded
   // independently by PositionStrip.svelte's poll cadence, per Commit 6's
   // single-holdings-source design). On a cold-start race — this page's
   // `onMount` → `loadPositions()` running BEFORE PositionStrip's own
-  // pulseHoldingsStore.load() has resolved — `portfolioStore.holdings
+  // holdingsStore.load() has resolved — `portfolioStore.holdings
   // .rows` was still empty at that ONE read, and nothing ever re-derived
   // `holdings` afterward: `loadPositions()` isn't re-invoked just because
   // holdings later arrived, so `holdings` stayed `[]` for the rest of the
   // session (equity/proxy legs silently missing from candidatePositions).
   $effect(() => {
-    const rawHold = pulseHoldingsStore.value; // poll-cadence trigger
-    if (!rawHold || !_positionsLoaded) return;
+    // Selected rows: poll AND tick cadence (holdings stamp no freshness).
+    const holdRows = portfolioStore.holdings.rows;
+    if (!_positionsLoaded) return;
     untrack(() => {
-      holdings = simActive ? [] : buildPageHoldingRows(portfolioStore.holdings.rows);
+      holdings = simActive ? [] : buildPageHoldingRows(holdRows);
     });
   });
 
@@ -4758,10 +4329,10 @@
     // 2026-09 Commit 6 (single holdings source): reads
     // portfolioStore.holdings.rows instead of the page's own independent
     // holdingsStore fetch — portfolioStore's `_holdTier1` already reads
-    // pulseHoldingsStore.value, and the navbar's PositionStrip.svelte
+    // holdingsStore.value, and the navbar's PositionStrip.svelte
     // (mounted in the persistent (algo)/+layout.svelte, so it's live on
     // every algo page including this one) already calls
-    // pulseHoldingsStore.load()/holdingsStore.load() on its own poll
+    // holdingsStore.load()/holdingsStore.load() on its own poll
     // cadence — this page no longer needs its own fetch to keep the data
     // warm. `buildPageHoldingRows` threads the store's own per-holding
     // Day P&L onto each row as `_storeDayPnl` (see pageLoad.js).
@@ -4860,7 +4431,7 @@
   // synthCacheKey(underlying, eqs, targetSpot?, targetPrevClose?)
   // synthEquityOnlyStrategy(eqs, underlying, targetSpot?, targetPrevClose?)
   // — targetSpot/targetPrevClose (D1 proxy-hedge fix, 2026-09) sourced from
-  // _undLive[selectedUnderlying] at the call site below.
+  // _undQuotes[selectedUnderlying] at the call site below.
 
   /** @param {{ force?: boolean, clear?: boolean }} [opts] */
   async function loadStrategy(opts = {}) {
@@ -4889,13 +4460,14 @@
       if (enabledEqs.length > 0) {
         // Proxy-hedge fix (D1, 2026-09): pass the TARGET root's own live
         // spot/prev-close (same SSOT the Snapshot grid + payoffSpot's
-        // Tier-1/1b use, `_undLive[selectedUnderlying]`) so a proxy-hedge
+        // Tier-1/1b use, `_undQuotes[selectedUnderlying]`) so a proxy-hedge
         // equity leg (e.g. GOLDBEES `proxy_for:'GOLDM'`) prices the shell
         // in GOLDM's own space instead of silently falling back to
         // GOLDBEES's own ~1211× smaller LTP. No effect on the non-proxy
         // case (holdings ARE the plotted underlying) — synthEquityOnlyStrategy
         // only consults these when a passed leg actually carries `proxy_for`.
-        const _target = untrack(() => _undLive[selectedUnderlying]);
+        const _q = untrack(() => _undQuotes[selectedUnderlying]);
+        const _target = _q && { ltp: _q.ltp ?? undefined, close: _q.prevClose };
         // Memoize by (underlying, per-leg signature, target spot/prev-close)
         // to skip re-render when the 5s poll brings no relevant change —
         // target spot/prev-close included so the shell re-derives when the
@@ -5409,7 +4981,7 @@
     // NIFTY provisional seed with the correct tier-1/tier-2 entry. When the
     // store is cold, the $effect fires with an empty book and NIFTY is the
     // correct fallback — same end-state, no flash.
-    if (!selectedUnderlying && !(positionsStore.value?.length) && !(pulsePositionsStore.value?.length)
+    if (!selectedUnderlying && !(positionsStore.value?.length)
         && !_pinnedWatchlistRoots.length && !_regularWatchlistRoots.length) {
       _autoPick(POPULAR_UNDERLYINGS[0]); // 'NIFTY' provisional
     }
@@ -5572,7 +5144,7 @@
     _lastQuoteSig = sig;
     // Prune roots this page stopped tracking (§5) — a previously-selected,
     // now-deselected root's stale entry can otherwise linger indefinitely
-    // and be silently served by _undLive / _clientPayoffStub. Only
+    // and be silently served by _undQuotes / _clientPayoffStub. Only
     // roots THIS page dropped are removed — pruneUnderlyingSpotRoots never
     // touches roots another page (e.g. PositionStrip) still tracks under a
     // different subscription cycle; any accidental cross-page removal is
@@ -5665,7 +5237,7 @@
     spanPct:            strategy?.span_pct,
     dte:                strategy?.days_to_expiry,
     expiry:             strategy?.expiry, underlying: strategy?.underlying,
-    ivProxy:            strategy?.iv_proxy, decision:           _offsetDecision,
+    ivProxy:            strategy?.iv_proxy,
     legCount:           (strategy?.legs?.length ?? 0) + _equityLegs.length,
     multiExpiry:        strategy?.multi_expiry ?? false,
     // What-if (slider off the real DTE): calibration is dropped, realised P&L
@@ -5699,7 +5271,7 @@
     const asOfDaysAtCapture = _asOfDays;
     untrack(() => {
       if (isCurrent && root && asOfDaysAtCapture == null) {
-        _payoffSnapshotByRoot = { ..._payoffSnapshotByRoot, [root]: snap };
+        _payoffSnapshotByRoot = { ..._payoffSnapshotByRoot, [root]: { ...snap, decision: _offsetDecision } };
       }
     });
   });
@@ -5748,14 +5320,7 @@
   // `isTimestampStale()` below treats an absent/zero timestamp as "not
   // stale" (nothing to judge), which is the correct "no claim to make"
   // outcome for that case.
-  const _payoffSpotWatchSymbol = $derived.by(() => {
-    const stratUnd = String(strategy?.underlying || '').toUpperCase();
-    if (stratUnd && stratUnd === selectedUnderlying) {
-      const anchor = String(strategy?.spot_anchor_contract || '').toUpperCase();
-      if (anchor) return anchor;
-    }
-    return resolveDisplayUnderlyingTs(selectedUnderlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
-  });
+  const _payoffSpotWatchSymbol = $derived(_payoffQuote?.contract || selectedUnderlying);
 
   // 5s wall-clock poll (mirrors tickStaleness.svelte.js's own cadence) —
   // `liveSnap()`'s reactive trigger (`snapTick`) only advances on a NEW
@@ -5763,7 +5328,6 @@
   // computed "age" at whatever it was when the last tick arrived instead
   // of letting it keep growing. A plain wall-clock re-check is the only
   // way to detect "nothing has arrived in a while."
-  let _staleCheckNow = $state(Date.now());
   /** @type {(() => void) | null} */
   let _staleCheckTeardown = null;
   onMount(() => {
@@ -5942,19 +5506,20 @@
          no button group (nothing to preserve beyond the text itself). -->
     <CardHeader title="Drafts" showControls={false} detectOverflow={false}>
       {#snippet left()}
-        <span class="opt-section-meta">({drafts.length}) — hypothetical positions; appear in Candidates when their symbol matches the underlying</span>
+        <span class="opt-section-meta">({drafts.length})</span>
+        <InfoHint popup text="Hypothetical positions; they appear in Candidates when their symbol matches the underlying." />
       {/snippet}
     </CardHeader>
-    <div class="leg-grid">
+    <div class="leg-grid" data-colw="derivatives.drafts">
       <div class="leg-headrow">
-        <span>Symbol</span>
-        <span>Qty</span>
-        <span>Avg cost</span>
-        <span>LTP</span>
-        <span>Source</span>
+        <span data-col="symbol">Symbol</span>
+        <span data-col="qty">Qty</span>
+        <span data-col="avg">Avg cost</span>
+        <span data-col="ltp">LTP</span>
+        <span data-col="source">Source</span>
         <!-- Blank spacer keeps this header's 6-column grid aligned with
              each draft row's trailing .leg-del column below. -->
-        <span></span>
+        <span data-col="del"></span>
       </div>
       {#each drafts as _d, i (drafts[i].id)}
         <div class="leg-row">
@@ -6166,7 +5731,7 @@
       writeup. The `_payoffStaleReason` badge above (P2-A fix) is the
       separate, operator-visible marker for a degraded `spot_source`.
     -->
-    <div class="card-body">
+    <div class="card-body fs-pass">
       <!-- Fix 1 follow-up (2026-12-14), re: the `legCount` prop just
            below: the cold-start fallback used to be `_equityLegs.length`
            alone, dropping every F&O leg (`legs`) from the count. A root
@@ -6213,7 +5778,7 @@
         asOfDays={_asOfDays}
         onAsOfDaysChange={_onPayoffAsOfDaysChange}
         spotState={_payoffSpotState}
-        decision={payoffDisplay?.decision ?? null}
+        decision={strategy && !_strategyStale ? _offsetDecision : (payoffDisplay?.decision ?? null)}
         height={320} />
     </div>
   </div>
@@ -6258,6 +5823,10 @@
           { header: 'Exchange',  key: 'exchange' },
           { header: 'Account',   key: 'account' },
           { header: 'Qty',       key: 'qty' },
+          ...(legsTab === 'legs' ? [] : [
+            { header: 'Covered lots',  key: '_covered', format: (v) => v == null ? '' : String(v) },
+            { header: 'To close lots', key: '_toClose', format: (v) => v == null ? '' : String(v) },
+          ]),
           { header: 'Avg',       key: 'avg_cost',        format: (v) => v == null ? '' : String(v) },
           { header: 'LTP',       key: 'ltp',             format: (v) => v == null ? '' : String(v) },
           // 2026-12 Wave 2 Fix 10(b) audit: investigated, left as "Day P&L"
@@ -6344,10 +5913,10 @@
            existing per-row `enabledSymbols`/`_isLegEnabled` checkbox
            (the header "select all" + each leg row's own checkbox) is
            now the ONLY per-leg inclusion control. -->
-      <div class="cand-scroll algo-grid-chrome fs-content-fill"
+      <div class="cand-scroll algo-grid-chrome fs-fill"
            bind:clientWidth={_candScrollW}
-           style="--fs-chrome-h: 4.5rem; --cand-vw: {_candScrollW}px; --pin-left-symbol: {_pinLeftSymbol}px; --pin-left-account: {_pinLeftAccount}px;">
-        <div class="cand-grid" class:cand-grid-no-state={legsTab === 'legs'}>
+           style="--cand-vw: {_candScrollW}px; --pin-left-symbol: {_pinLeftSymbol}px; --pin-left-account: {_pinLeftAccount}px;">
+        <div class="cand-grid" data-colw="derivatives.legs" class:cand-grid-pairs={legsTab !== 'legs'}>
           <!-- Header row checkbox = master toggle. Checked when
                EVERY candidate is on; unchecked when none; the
                middle "indeterminate" state is rendered via the JS
@@ -6390,18 +5959,6 @@
                      bind:this={allCandidatesEl}
                      onclick={(e) => { e.stopPropagation(); toggleAllCandidates(); }} />
             </span>
-            <!-- State column header — matches second grid-template-columns track (28px).
-                 Not sortable. Removed from layout entirely (not just blanked) on the
-                 unpaired 'legs' view — that view's entire point is to show positions
-                 WITHOUT CE/PE pairing, so a pairing-state column there is meaningless.
-                 `.cand-grid-no-state` (below) drops the matching 28px track from the
-                 parent grid at the same time this header cell is removed, so the
-                 remaining columns reflow with no empty gap. Stays visible on 'paired'
-                 and on 'expiry' (the track stays, but each row's own cell renders
-                 empty — CandidateLegRow.svelte's own decision). -->
-            {#if legsTab !== 'legs'}
-              <span class="cand-state-hdr grid-pin-sticky grid-pin-bg" title="Position state: GTT (green) / Paired (cyan) / Orphan (amber)">St</span>
-            {/if}
             <!-- Column-sort headers (2026-11, column-sort plan) —
                  role="columnheader" (not "button" — ag-Grid's own a11y
                  convention, and avoids the "aria-sort unsupported on
@@ -6418,7 +5975,7 @@
             <span class="cand-sym-acct grid-pin-sticky grid-pin-bg" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   bind:clientWidth={_pinSymbolHeaderW}
                   aria-sort={candSort.ariaSort('symbol')}
-                  onclick={() => _toggleCandSort('symbol')}
+                  data-col="symbol" onclick={() => _toggleCandSort('symbol')}
                   onkeydown={(e) => _candSortKeydown(e, 'symbol')}>
               Symbol{@render _candSortGlyph('symbol')}
             </span>
@@ -6429,116 +5986,120 @@
                  same `acct` sort key — only its position in the DOM/track
                  order moved, in lockstep with the leg row, underlying-
                  anchor row and TOTAL row cells below, and with BOTH
-                 `.cand-grid`/`.cand-grid-no-state` track lists. -->
+                 `.cand-grid` track lists. -->
             <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('acct')}
-                  onclick={() => _toggleCandSort('acct')}
+                  data-col="acct" onclick={() => _toggleCandSort('acct')}
                   onkeydown={(e) => _candSortKeydown(e, 'acct')}>
               Acct{@render _candSortGlyph('acct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('ltp')}
-                  onclick={() => _toggleCandSort('ltp')}
+                  data-col="ltp" onclick={() => _toggleCandSort('ltp')}
                   onkeydown={(e) => _candSortKeydown(e, 'ltp')}>
               LTP{@render _candSortGlyph('ltp')}
             </span>
             <span class="num cand-chg-sep-hdr" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('chg')}
-                  onclick={() => _toggleCandSort('chg')}
+                  data-col="chg" onclick={() => _toggleCandSort('chg')}
                   onkeydown={(e) => _candSortKeydown(e, 'chg')}>
               Chg %{@render _candSortGlyph('chg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('qty')}
-                  onclick={() => _toggleCandSort('qty')}
+                  data-col="qty" onclick={() => _toggleCandSort('qty')}
                   onkeydown={(e) => _candSortKeydown(e, 'qty')}>
               Qty{@render _candSortGlyph('qty')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Qty in F&O lot units. Option / futures positions use the contract's own lot; other rows show 0."
                   aria-sort={candSort.ariaSort('lots')}
-                  onclick={() => _toggleCandSort('lots')}
+                  data-col="lots" onclick={() => _toggleCandSort('lots')}
                   onkeydown={(e) => _candSortKeydown(e, 'lots')}>
               Lots{@render _candSortGlyph('lots')}
             </span>
+            {#if legsTab !== 'legs'}
+              <span class="num" data-col="covered" title="Lots covered by the netting pair (server close plan). — means not known.">Covered</span>
+              <span class="num" data-col="toClose" title="Lots still to close (server close plan). — means not known.">To close</span>
+            {/if}
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Quantity carried overnight from yesterday's session close."
                   aria-sort={candSort.ariaSort('onQty')}
-                  onclick={() => _toggleCandSort('onQty')}
+                  data-col="onQty" onclick={() => _toggleCandSort('onQty')}
                   onkeydown={(e) => _candSortKeydown(e, 'onQty')}>
               O/N Qty{@render _candSortGlyph('onQty')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('avg')}
-                  onclick={() => _toggleCandSort('avg')}
+                  data-col="avg" onclick={() => _toggleCandSort('avg')}
                   onkeydown={(e) => _candSortKeydown(e, 'avg')}>
               Avg{@render _candSortGlyph('avg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('pclose')}
-                  onclick={() => _toggleCandSort('pclose')}
+                  data-col="pclose" onclick={() => _toggleCandSort('pclose')}
                   onkeydown={(e) => _candSortKeydown(e, 'pclose')}>
               P.Close{@render _candSortGlyph('pclose')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Model-derived fair value (frozen-vol Black-Scholes/Black-76 reprice) — options and futures only."
                   aria-sort={candSort.ariaSort('modelPrice')}
-                  onclick={() => _toggleCandSort('modelPrice')}
+                  data-col="modelPrice" onclick={() => _toggleCandSort('modelPrice')}
                   onkeydown={(e) => _candSortKeydown(e, 'modelPrice')}>
               Model{@render _candSortGlyph('modelPrice')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Today's change in P&L (broker-agnostic split formula). Sum across all rows = strip's P∆ chip."
                   aria-sort={candSort.ariaSort('dayPnl')}
-                  onclick={() => _toggleCandSort('dayPnl')}
+                  data-col="dayPnl" onclick={() => _toggleCandSort('dayPnl')}
                   onkeydown={(e) => _candSortKeydown(e, 'dayPnl')}>
               Day P&amp;L{@render _candSortGlyph('dayPnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Cumulative P&L on the position (lifetime, broker-reported). Sum across all rows = strip's P chip."
                   aria-sort={candSort.ariaSort('pnl')}
-                  onclick={() => _toggleCandSort('pnl')}
+                  data-col="pnl" onclick={() => _toggleCandSort('pnl')}
                   onkeydown={(e) => _candSortKeydown(e, 'pnl')}>
               P&amp;L{@render _candSortGlyph('pnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="P&L as a % of cost basis (avg × qty)."
                   aria-sort={candSort.ariaSort('pnlPct')}
-                  onclick={() => _toggleCandSort('pnlPct')}
+                  data-col="pnlPct" onclick={() => _toggleCandSort('pnlPct')}
                   onkeydown={(e) => _candSortKeydown(e, 'pnlPct')}>
               P&amp;L %{@render _candSortGlyph('pnlPct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="P&L if every contract expired RIGHT NOW at the current underlying spot — intrinsic value minus cost basis. Futures + equity track spot 1:1, so this matches their P&L. Options strip out time value and show only intrinsic settlement."
                   aria-sort={candSort.ariaSort('expPnl')}
-                  onclick={() => _toggleCandSort('expPnl')}
+                  data-col="expPnl" onclick={() => _toggleCandSort('expPnl')}
                   onkeydown={(e) => _candSortKeydown(e, 'expPnl')}>
               Exp P&amp;L{@render _candSortGlyph('expPnl')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Lifetime P&L as a % of theoretical Exp P&L — how much of the eventual payoff has been captured so far."
                   aria-sort={candSort.ariaSort('captPct')}
-                  onclick={() => _toggleCandSort('captPct')}
+                  data-col="captPct" onclick={() => _toggleCandSort('captPct')}
                   onkeydown={(e) => _candSortKeydown(e, 'captPct')}>
               Capt %{@render _candSortGlyph('captPct')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Extrinsic value in P&L terms — Exp P&amp;L minus (ltp−avg)×qty. Positive = time value still in the option premium."
                   aria-sort={candSort.ariaSort('extrinsic')}
-                  onclick={() => _toggleCandSort('extrinsic')}
+                  data-col="extrinsic" onclick={() => _toggleCandSort('extrinsic')}
                   onkeydown={(e) => _candSortKeydown(e, 'extrinsic')}>
               Extrinsic{@render _candSortGlyph('extrinsic')}
             </span>
             <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Cash to exit now at the current LTP (debit-positive): + = cost to buy back a short, − = proceeds from selling out a long."
                   aria-sort={candSort.ariaSort('closeCost')}
-                  onclick={() => _toggleCandSort('closeCost')}
+                  data-col="closeCost" onclick={() => _toggleCandSort('closeCost')}
                   onkeydown={(e) => _candSortKeydown(e, 'closeCost')}>
               Close cost{@render _candSortGlyph('closeCost')}
             </span>
             <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('thetaYield')}
-                  onclick={() => _toggleCandSort('thetaYield')}
+                  data-col="thetaYield" onclick={() => _toggleCandSort('thetaYield')}
                   onkeydown={(e) => _candSortKeydown(e, 'thetaYield')}>
               Θ yield{@render _candSortGlyph('thetaYield')}
               <!-- svelte-ignore a11y_no_static_element_interactions -->
@@ -6549,41 +6110,41 @@
             <span class="num cand-wide-col" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   title="Distance from spot to the strike in standard deviations: |S−K| / (S·IV·√(DTE/365)). Hover a cell for the % distance."
                   aria-sort={candSort.ariaSort('distSigma')}
-                  onclick={() => _toggleCandSort('distSigma')}
+                  data-col="distSigma" onclick={() => _toggleCandSort('distSigma')}
                   onkeydown={(e) => _candSortKeydown(e, 'distSigma')}>
               Dist σ{@render _candSortGlyph('distSigma')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('iv')}
-                  onclick={() => _toggleCandSort('iv')}
+                  data-col="iv" onclick={() => _toggleCandSort('iv')}
                   onkeydown={(e) => _candSortKeydown(e, 'iv')}>
               IV{@render _candSortGlyph('iv')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('delta')}
-                  onclick={() => _toggleCandSort('delta')}
+                  data-col="delta" onclick={() => _toggleCandSort('delta')}
                   onkeydown={(e) => _candSortKeydown(e, 'delta')}>
               Δ{@render _candSortGlyph('delta')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('gamma')}
-                  onclick={() => _toggleCandSort('gamma')}
+                  data-col="gamma" onclick={() => _toggleCandSort('gamma')}
                   onkeydown={(e) => _candSortKeydown(e, 'gamma')}>
               Γ{@render _candSortGlyph('gamma')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('theta')}
-                  onclick={() => _toggleCandSort('theta')}
+                  data-col="theta" onclick={() => _toggleCandSort('theta')}
                   onkeydown={(e) => _candSortKeydown(e, 'theta')}>
               Θ{@render _candSortGlyph('theta')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('vega')}
-                  onclick={() => _toggleCandSort('vega')}
+                  data-col="vega" onclick={() => _toggleCandSort('vega')}
                   onkeydown={(e) => _candSortKeydown(e, 'vega')}>
               𝒱{@render _candSortGlyph('vega')}
             </span>
-            <span class="num"
+            <span class="num" data-col="ev"
                   title="Expected value — probability-weighted average payoff. Per-leg EV requires backend support and shows '—' today; the TOTAL footer carries the strategy-level EV.">
               EV
             </span>
@@ -6618,17 +6179,6 @@
                  unchecked since there's nothing real to toggle). See
                  `legsUnderlyingAnchor`'s own comment above for why it's
                  still excluded from displayedCandidates/candidatePositions. -->
-            {@const _anchorBadge = positionStateBadge(legsUnderlyingAnchor)}
-            <!-- St-cell composite background (2026-11-29 audit fix, P1) —
-                 same bug/fix as CandidateLegRow.svelte's own `_stateCellBg`
-                 (leg rows): this cell's `style:background` directive used
-                 to bind directly to `_anchorBadge.bg`, which REPLACED the
-                 `.grid-pin-bg` class's opaque composite with the badge's
-                 own low-alpha colour, instead of layering on top of it —
-                 see that file's comment for the full rationale. This
-                 row's badge is always truthy (its state is always
-                 'anchor'), so no null-fallback branch is needed. -->
-            {@const _anchorStateCellBg = `linear-gradient(${_anchorBadge.bg}, ${_anchorBadge.bg}), linear-gradient(var(--row-bg, transparent), var(--row-bg, transparent)), var(--grid-pin-bg-base, #1d2a44)`}
             {@const _anchorDir = legsUnderlyingAnchor.pct > 0 ? 'up' : legsUnderlyingAnchor.pct < 0 ? 'down' : null}
             {@const _anchorClickable = _anchorIsTradable(legsUnderlyingAnchor)}
             <!-- Clickable (2026-12-03, operator: clicking a virtual-root
@@ -6659,17 +6209,6 @@
                 <input type="checkbox" checked disabled
                   title="Always included — underlying reference, not a strategy leg" />
               </span>
-              <!-- St cell removed from layout on the unpaired 'legs' view — this
-                   row never renders on 'expiry' (see `legsUnderlyingAnchor`'s own
-                   gate above), so the only other mode it can appear in is
-                   'paired', where the badge still shows. -->
-              {#if legsTab !== 'legs'}
-                <span class="cand-state-cell grid-pin-sticky grid-pin-bg"
-                  style:background={_anchorStateCellBg}
-                  style:color={_anchorBadge.color}>
-                  <span class="cand-state-badge-btn" data-pos-state={_anchorBadge.state} title={_anchorBadge.tooltip}>{_anchorBadge.glyph}</span>
-                </span>
-              {/if}
               <!-- 2026-12-11 fix (operator: "I want to see it as virtual
                    like before... rows with actual future positions can
                    show them resolved, that is not any issue") — this row
@@ -6686,6 +6225,10 @@
               <span class="num tf-cell cand-anchor-chg-sep {ltpDayClass(legsUnderlyingAnchor.pct)} {flash.classOf(`${legsUnderlyingAnchor.underlying}:ltp`)}">{legsUnderlyingAnchor.pct != null ? pctFmt(legsUnderlyingAnchor.pct) + '%' : '—'}</span>
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
+              {#if legsTab !== 'legs'}
+                <span class="num"></span><!-- covered -->
+                <span class="num"></span><!-- to close -->
+              {/if}
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
               <span class="num">{legsUnderlyingAnchor.close != null ? priceFmt(legsUnderlyingAnchor.close) : '—'}</span>
@@ -6707,21 +6250,19 @@
               <span class="num"></span><!-- ev -->
             </div>
           {/if}
-          {#if legsTab === 'expiry' && expiryPlanNotices.length}
+          {#if legsTab !== 'legs' && expiryPlanNotices.length}
             {#each expiryPlanNotices as n (n.exchange)}
               <div class="cand-plan-notice cand-plan-notice-{n.status}" role="status" data-plan-status={n.status}>{n.text}</div>
             {/each}
           {/if}
-          {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairId ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
+          {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairKey ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
             <CandidateLegRow
               {c}
               ci={_ci}
               stripe={_ci % 2 === 0 ? 'row-tint-odd' : 'row-tint-even'}
-              prevBand={displayedCandidates[_ci - 1]?._band ?? null}
-              bandCount={displayedCandidates.filter(r => r._band === c._band && r._segment === c._segment).length}
               {legsTab}
-              legAnalytics={legAnalyticsBySymbol[c.symbol]}
-              pendingQty={$openOrderQtyBySymbol[c.symbol] ?? 0}
+              legAnalytics={legAnalyticsBySymbol[c.symbol]} live={_legRisk}
+              pendingQty={legsTab === 'legs' ? ($openOrderQtyBySymbol[c.symbol] ?? 0) : 0}
               enabled={_isLegEnabled(c)}
               checked={_isLegChecked(c)}
               dayPnl={_candDayPnl(c)}
@@ -6840,24 +6381,22 @@
                  search box moved P&L TOTAL while Day/Exp TOTAL stayed
                  fixed, and P&L TOTAL no longer equalled the sum of the
                  rows actually visible in the grid either. -->
-            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)))}
+            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)).map(_withLivePnl))}
             {@const _closeCostTotal = sumCloseCost(_legsTotalsBase.filter(c => _isLegEnabled(c)), (c) => legCloseCost(c, _candSortLtp(c)))}
             {@const _tg = _mergedGreeks ?? strategy?.aggregate_greeks ?? { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }}
             <div class="cand-row cand-row-total">
               <span class="cand-pin-cb grid-pin-sticky grid-pin-bg"></span>
-              <!-- Checkbox-track filler above; this is the state-track filler —
-                   removed from layout on 'legs' in lockstep with the header's
-                   and every leg row's own St cell, so the TOTAL row's tracks
-                   keep matching the parent grid's. -->
-              {#if legsTab !== 'legs'}
-                <span class="cand-pin-state grid-pin-sticky grid-pin-bg"></span>
-              {/if}
               <span class="cand-total-label grid-pin-sticky grid-pin-bg">TOTAL</span>
               <span class="cand-acct-cell grid-pin-sticky grid-pin-bg grid-pin-divider"></span><!-- account — not meaningful across a mixed-account TOTAL, blank -->
               <span class="num"></span><!-- ltp -->
               <span class="num"></span><!-- chg % -->
               <span class="num"></span><!-- qty -->
               <span class="num"></span><!-- lots -->
+              {#if legsTab !== 'legs'}
+                {@const _toCloseTotal = planToCloseTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)))}
+                <span class="num"></span><!-- covered — a sum would count both sides of a pair -->
+                <span class="num cand-to-close" title="Lots still to close across the checked rows.">{_toCloseTotal == null ? '—' : fmtLots(_toCloseTotal)}</span>
+              {/if}
               <span class="num"></span><!-- O/N qty -->
               <span class="num"></span><!-- avg -->
               <span class="num"></span><!-- P.Close -->
@@ -6867,7 +6406,7 @@
                 {aggCompact(_legsDayPnlTotal)}
               </span>
               <span class="num tf-cell cand-pnl {_totalPnl > 0 ? 'cell-pos' : _totalPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-                    title="Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts">
+                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
                 {aggCompact(_totalPnl)}
               </span>
               <span class="num"></span><!-- P&L % — not a meaningful sum across differing cost bases -->
@@ -6921,21 +6460,11 @@
     detectOverflow={false}
     onDownload={() => {
       const rows = _byUnderlyingTotals.map(g => {
-        // Same LTP/Chg%/Close source as the on-screen row (_undLive first,
-        // _underlyingQuotes fallback, THEN the held-instruments-only P.Close
-        // override — 2026-09 Commit 8) — CSV export must match the display,
-        // not read a different (batch-cache-only, pre-Commit-8) source (§6).
-        const _q    = _underlyingQuotes[g.underlying];
-        const _live = _undLive[g.underlying];
-        const _ltp   = _live ? _live.ltp   : (_q ? Number(_q.ltp) : null);
-        const _kiteClose = _live ? _live.close : (_q ? Number(_q.prev_close) : null);
-        // 2026-12-01: resolves to the held row's real anchor contract
-        // (resolveDisplayUnderlyingTs) instead of the naive front-month
-        // symbol, so the CSV export agrees with the on-screen row, the
-        // Legs anchor row and the Payoff overlay for the same underlying.
-        const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture);
-        const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value;
-        const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null;
+        // Same quote object as the on-screen row (§6).
+        const _uq    = _undQuotes[g.underlying];
+        const _ltp   = _uq?.ltp ?? null;
+        const _close = _uq?.prevClose ?? null;
+        const _pct   = _uq?.chgPct ?? null;
         // Day P&L / lifetime P&L already filtered by matchAccount/matchStrategy
         // on the _byUnderlyingTotals row; Exp P&L via _rowExpPnlFor — the
         // SAME function the on-screen row calls, so the export can never
@@ -6977,10 +6506,10 @@
       <StrategyPicker label="Strategy" />
     {/snippet}
   </CardHeader>
-    <div class="byund-scroll algo-grid-chrome"
+    <div class="byund-scroll fs-fill algo-grid-chrome"
          bind:clientWidth={_byundScrollW}
          style="--byund-vw: {_byundScrollW}px;">
-      <div class="byund-grid">
+      <div class="byund-grid fs-rows fs-rows-in" data-colw="derivatives.snapshot" style:--byund-n={Math.max(1, _byUnderlyingTotals.length)}>
         <div class="byund-headrow">
           <!-- Underlying — pinned identity column (2026-11-28, operator:
                "pin the Snapshot grid's Underlying column too, same
@@ -6992,17 +6521,17 @@
                checkbox/St equivalent), so no per-cell `--pin-left`
                override is needed, unlike the Legs grid's Account
                column. -->
-          <span class="byund-und grid-pin-sticky grid-pin-divider">Underlying</span>
-          <span class="num" title="Live underlying LTP. Indices use the spot price; MCX commodities use the nearest-future LTP (no tradeable spot).">LTP</span>
-          <span class="num" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
-          <span class="num" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
-          <span class="num" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
-          <span class="num" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
-          <span class="num" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
-          <span class="num" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
-          <span class="num">Legs</span>
-          <span class="num" title="Sum of contract-qty across option + future legs.">F&amp;O qty</span>
-          <span class="num"
+          <span class="byund-und grid-pin-sticky grid-pin-divider" data-col="und">Underlying</span>
+          <span class="num" data-col="ltp" title="Live underlying LTP. Indices use the spot price; MCX commodities use the nearest-future LTP (no tradeable spot).">LTP</span>
+          <span class="num" data-col="chg" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
+          <span class="num" data-col="pclose" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
+          <span class="num" data-col="daypnl" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
+          <span class="num" data-col="pnl" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
+          <span class="num" data-col="exppnl" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
+          <span class="num" data-col="extrinsic" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
+          <span class="num" data-col="legs">Legs</span>
+          <span class="num" data-col="fnoqty" title="Sum of contract-qty across option + future legs.">F&amp;O qty</span>
+          <span class="num" data-col="ev"
                 title="Expected value — probability-weighted average payoff at expiry. Shown for the currently-selected underlying when a strategy is loaded (uses the same merged EV as the Payoff overlay); other rows show Exp P&L as a proxy since no per-underlying EV exists without a loaded strategy for that root. TOTAL sums exactly these per-row values.">
             EV
           </span>
@@ -7019,35 +6548,11 @@
           </div>
         {/if}
         {#each _byUnderlyingTotals as g (g.underlying)}
-          {@const _q = _underlyingQuotes[g.underlying]}
-          {@const _live  = _undLive[g.underlying]}
-          <!-- _live is treated as one atomic unit (ltp+close together) —
-               falls back to the _underlyingQuotes trio (ltp+prev_close+
-               day_pct) wholesale only when _live has nothing yet for
-               this root. Never mixes a _live ltp with a _q-sourced
-               close/day_pct — that reintroduces the exact
-               internally-inconsistent-row bug this fix closes. -->
-          {@const _ltp   = _live ? _live.ltp   : (_q ? Number(_q.ltp) : null)}
-          {@const _kiteClose = _live ? _live.close : (_q ? Number(_q.prev_close) : null)}
-          <!-- Held-instruments-only P.Close basis (2026-09 Commit 8):
-               prefers the matching position/holding row's own prev_close
-               (already backend-corrected to daily_book.ltp — CLAUDE.md's
-               close_price/ltp invariant) over the Kite-sourced tiers
-               above, falling back to them explicitly when this root isn't
-               held. Chg% is ALWAYS derived from (_ltp, _close) by formula
-               now — the old `_q?.day_pct` fallback (Kite's OWN change%,
-               computed against ITS OWN close) is removed, since it could
-               silently disagree with a now-held-instrument-sourced
-               P.Close; LTP / Chg% / P.Close must stay one consistent
-               triple. -->
-          <!-- 2026-12-01: resolves to the held row's real anchor contract
-               (resolveDisplayUnderlyingTs) instead of the naive front-month
-               symbol — same resolver the Legs anchor row, the CSV export
-               and the Payoff overlay's marker now share, so this row can
-               never disagree with any of them for the same underlying. -->
-          {@const _resolvedUndTs = resolveDisplayUnderlyingTs(g.underlying, [...positions, ...holdings], decomposeSymbol, findNearestFuture)}
-          {@const _close = resolveUnderlyingPrevClose([...positions, ...holdings], _resolvedUndTs, _kiteClose).value}
-          {@const _pct   = recomputeDayChange(_ltp, _close)?.day_change_pct ?? null}
+          <!-- LTP / P.Close / Chg% come from one `underlyingQuote` object. -->
+          {@const _uq    = _undQuotes[g.underlying]}
+          {@const _ltp   = _uq?.ltp ?? null}
+          {@const _close = _uq?.prevClose ?? null}
+          {@const _pct   = _uq?.chgPct ?? null}
           <!-- Filter consistency (§5, tightened item-3 round 4): Day P&L /
                lifetime P&L come from THIS row's own g.day_without /
                g.pnl_without — already filtered by the same
@@ -7169,7 +6674,7 @@
         return;
       }
       const cellKey = isOptionSymbol(sym)
-        ? _quickKeyOpt(0, sym.endsWith('CE') ? 'CE' : 'PE') + ':' + sym
+        ? _quickKeyOpt(0, optionSide(sym)) + ':' + sym
         : _quickKeyFut(sym);
       chainBasket = [...chainBasket, {
         key:      `${sideTag}|${cellKey}|${Date.now()}`,
@@ -7177,7 +6682,7 @@
         sym,
         exchange: payload.exchange || 'NFO',
         lots,
-        lotSize:  Number(payload.lotSize) || 1,
+        lotSize:  lotSizeFrom(getInstrument(sym), { lot_size: payload.lotSize }), // 0 = unknown: blocked
         product:  payload.product || 'NRML',
         limit:    Number(payload.limit) || 0,
         chaseAgg: /** @type {'low'|'med'|'high'} */
@@ -7647,7 +7152,7 @@
   .leg-headrow,
   .leg-row {
     display: grid;
-    grid-template-columns: minmax(0, 2.2fr) minmax(0, 0.9fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 0.8fr) auto;
+    grid-template-columns: var(--cw-symbol, minmax(0, 2.2fr)) var(--cw-qty, minmax(0, 0.9fr)) var(--cw-avg, minmax(0, 1fr)) var(--cw-ltp, minmax(0, 1fr)) var(--cw-source, minmax(0, 0.8fr)) var(--cw-del, auto);
     gap: 0.35rem;
     align-items: center;
   }
@@ -8049,21 +7554,21 @@
        actually grow into that space; `min-width: max-content` keeps the
        pre-existing floor so it still shrinks no further than its real
        content and the horizontal scrollbar still appears exactly when
-       it should. Same change applied to `.cand-grid`/`.cand-grid-no-state`
+       it should. Same change applied to `.cand-grid`
        below, for the identical reason and the identical tradeoff this
        grid's sizing was deliberately unified with on 2026-11-30. */
     grid-template-columns:
-      minmax(3.5rem, max-content) /* underlying — pinned identity column, never stretches */
-      minmax(max-content, 1fr)            /* Spot */
-      minmax(max-content, 1fr)            /* Day % */
-      minmax(max-content, 1fr)            /* Prev Close */
-      minmax(max-content, 1fr)            /* Day P&L */
-      minmax(max-content, 1fr)            /* P&L */
-      minmax(max-content, 1fr)            /* Exp P&L */
-      minmax(max-content, 1fr)            /* Extrinsic */
-      minmax(2.5rem, max-content) /* Legs — narrow integer, never stretches (2026-09-28 fix) */
-      minmax(2.5rem, max-content) /* F&O qty — narrow integer, never stretches (2026-09-28 fix) */
-      minmax(max-content, 1fr);            /* EV */
+      var(--cw-und, minmax(3.5rem, max-content)) /* underlying — pinned identity column, never stretches */
+      var(--cw-ltp, minmax(max-content, 1fr))            /* Spot */
+      var(--cw-chg, minmax(max-content, 1fr))            /* Day % */
+      var(--cw-pclose, minmax(max-content, 1fr))            /* Prev Close */
+      var(--cw-daypnl, minmax(max-content, 1fr))            /* Day P&L */
+      var(--cw-pnl, minmax(max-content, 1fr))            /* P&L */
+      var(--cw-exppnl, minmax(max-content, 1fr))            /* Exp P&L */
+      var(--cw-extrinsic, minmax(max-content, 1fr))            /* Extrinsic */
+      var(--cw-legs, minmax(2.5rem, max-content)) /* Legs — narrow integer, never stretches (2026-09-28 fix) */
+      var(--cw-fnoqty, minmax(2.5rem, max-content)) /* F&O qty — narrow integer, never stretches (2026-09-28 fix) */
+      var(--cw-ev, minmax(max-content, 1fr));            /* EV */
     width: 100%;
     min-width: max-content;
     font-family: var(--font-numeric);
@@ -8343,38 +7848,7 @@
     left: 0;
   }
 
-  /* Fullscreen fill — Legs grid (2026-10-02 fix). A stale
-     `:global(.fs-card-on) .cand-scroll { max-height: calc(100vh -
-     28rem) !important; }` override used to live here, predating the
-     shared `.fs-content-fill` mechanism in app.css — it silently
-     capped `.cand-scroll` at ~452px in a 900px-tall viewport, leaving
-     a large dead gap between the TOTAL row and the bottom of the
-     fullscreen card. Removed.
-
-     `.fs-content-fill`'s calc(100vh - 4rem - var(--fs-chrome-h))
-     still needs a --fs-chrome-h guess (set inline on `.cand-scroll`)
-     that can't correctly account for this card's two CONDITIONALLY
-     rendered chrome rows above it (`.cand-hidden-hint`,
-     `.cand-draft-payoff-bar`) — a single hardcoded rem value can't be
-     right for every combination of the two. Fixed with the same flex
-     idiom the >=1180px side-by-side rule below already uses to size
-     `.cand-scroll` against the Payoff card's height: make the
-     fullscreen card a flex column and let `.cand-scroll` claim the
-     remaining space via `flex: 1 1 0`. A definite flex-basis makes
-     the flex-computed size win over the `height` property entirely,
-     so the `--fs-chrome-h` guess and `.fs-content-fill`'s calc become
-     inert (harmless, just unused) — correct no matter which chrome
-     rows are present, with no measurement code needed. */
-  :global(.opt-legs-card.fs-card-on) {
-    display: flex;
-    flex-direction: column;
-    min-height: 0;
-  }
-  :global(.opt-legs-card.fs-card-on) .cand-scroll {
-    flex: 1 1 0;
-    min-height: 0;
-    max-height: none;
-  }
+  /* Legs full screen: `.cand-scroll` takes the height via the shared .fs-fill. */
   /* `.cand-grid` itself still only grows to its own content's natural
      height inside that now-correctly-tall `.cand-scroll` — a short
      leg list leaves the TOTAL row stranded right under the last leg
@@ -8396,8 +7870,10 @@
     min-height: 100%;
     grid-template-rows: auto 1fr auto;
   }
+  /* Leg rows keep their height; the free space stays below the last one. */
   :global(.opt-legs-card.fs-card-on) .cand-body-rows {
     align-content: start;
+    grid-auto-rows: auto;
   }
 
   /* Chrome delegated to .algo-grid-chrome class on the element.
@@ -8624,9 +8100,11 @@
 
   /* Decision columns (Close cost, Θ yield, Dist σ) exist only at >=1180px (the Greeks/Risk
      breakpoint); below it the 3 cells are display:none and their tracks vanish. */
-  .cand-grid { --cand-dec-tracks: ; }
+  .cand-grid { --cand-dec-tracks: ; --cand-plan-tracks: ; }
+  /* Covered + To close (Paired and Exp Close only, #179). */
+  .cand-grid.cand-grid-pairs { --cand-plan-tracks: var(--cw-covered, minmax(max-content, 1fr)) var(--cw-toClose, minmax(max-content, 1fr)); }
   @media (min-width: 1180px) {
-    .cand-grid { --cand-dec-tracks: minmax(max-content, 1fr) minmax(max-content, 1fr) minmax(max-content, 1fr); }
+    .cand-grid { --cand-dec-tracks: var(--cw-closeCost, minmax(max-content, 1fr)) var(--cw-thetaYield, minmax(max-content, 1fr)) var(--cw-distSigma, minmax(max-content, 1fr)); }
   }
   @media not all and (min-width: 1180px) {
     :global(.cand-grid .cand-wide-col),
@@ -8670,7 +8148,7 @@
        via formatSymbol(). Operator no longer needs a separate column;
        saves ~58 px of horizontal real estate per row. */
     grid-template-columns:
-      minmax(28px, max-content)            /* checkbox — fixed-ish width so
+      var(--cw-cb, minmax(28px, max-content))            /* checkbox — fixed-ish width so
                                                justify-self:center (CandidateLegRow.svelte)
                                                has real room to center within; `auto` sized
                                                to the checkbox's own content, leaving it
@@ -8678,13 +8156,8 @@
                                                of visually centered (operator: "each
                                                checkbox data row should be centered
                                                vertically and horizontally in legs") */
-      28px                                 /* pos state (GTT / paired / orphan) — the
-                                               state badge button itself is clickable
-                                               (opens the pin/unpin picker, which also
-                                               carries the "what does this mean" text —
-                                               no separate "i" trigger) */
-      minmax(max-content, max-content)     /* symbol (hyphenated, carries expiry) — pinned, never stretches */
-      minmax(max-content, max-content)     /* account — relocated here 2026-11-28
+      var(--cw-symbol, minmax(max-content, max-content))     /* symbol (hyphenated, carries expiry) — pinned, never stretches */
+      var(--cw-acct, minmax(max-content, max-content))     /* account — relocated here 2026-11-28
                                                (operator: "add account column right
                                                after symbol, pin symbol + account
                                                like pulse's fixed columns"); was the
@@ -8692,70 +8165,32 @@
                                                `_pinLeftSymbol`/`_pinLeftAccount`
                                                above for the sticky-left math this
                                                move enables. Pinned, never stretches. */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
-      minmax(max-content, 1fr)            /* qty */
-      minmax(max-content, 1fr)            /* lots */
-      minmax(max-content, 1fr)            /* O/N qty - overnight carry */
-      minmax(max-content, 1fr)            /* avg (cost basis) */
-      minmax(max-content, 1fr)            /* prev close */
-      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
-      minmax(max-content, 1fr)            /* day pnl - today */
-      minmax(max-content, 1fr)            /* pnl - cumulative */
-      minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
-      minmax(max-content, 1fr)            /* exp pnl @ current spot */
-      minmax(max-content, 1fr)            /* capt % - pnl as % of exp pnl */
-      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) */
+      var(--cw-ltp, minmax(max-content, 1fr))            /* ltp */
+      var(--cw-chg, minmax(max-content, 1fr))            /* chg % */
+      var(--cw-qty, minmax(max-content, 1fr))            /* qty */
+      var(--cw-lots, minmax(max-content, 1fr))            /* lots */
+      var(--cand-plan-tracks, )            /* covered + to close (issue 179) */
+      var(--cw-onQty, minmax(max-content, 1fr))            /* O/N qty - overnight carry */
+      var(--cw-avg, minmax(max-content, 1fr))            /* avg (cost basis) */
+      var(--cw-pclose, minmax(max-content, 1fr))            /* prev close */
+      var(--cw-modelPrice, minmax(max-content, 1fr))            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
+      var(--cw-dayPnl, minmax(max-content, 1fr))            /* day pnl - today */
+      var(--cw-pnl, minmax(max-content, 1fr))            /* pnl - cumulative */
+      var(--cw-pnlPct, minmax(max-content, 1fr))            /* pnl % - lifetime P&L as % of cost basis */
+      var(--cw-expPnl, minmax(max-content, 1fr))            /* exp pnl @ current spot */
+      var(--cw-captPct, minmax(max-content, 1fr))            /* capt % - pnl as % of exp pnl */
+      var(--cw-extrinsic, minmax(max-content, 1fr))            /* extrinsic (time value in P&L terms) */
       var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
-      minmax(max-content, 1fr)            /* iv */
-      minmax(max-content, 1fr)            /* delta */
-      minmax(max-content, 1fr)            /* gamma */
-      minmax(max-content, 1fr)            /* theta */
-      minmax(max-content, 1fr)            /* vega */
-      minmax(max-content, 1fr);            /* ev */
+      var(--cw-iv, minmax(max-content, 1fr))            /* iv */
+      var(--cw-delta, minmax(max-content, 1fr))            /* delta */
+      var(--cw-gamma, minmax(max-content, 1fr))            /* gamma */
+      var(--cw-theta, minmax(max-content, 1fr))            /* theta */
+      var(--cw-vega, minmax(max-content, 1fr))            /* vega */
+      var(--cw-ev, minmax(max-content, 1fr));            /* ev */
     column-gap: 0.35rem;
     width: 100%;
     min-width: max-content;
   }
-  /* St-column track removed entirely on the unpaired 'legs' view — see
-     `legsTab === 'legs'` guards on `.cand-state-hdr`/`.cand-state-cell`
-     above. Byte-identical to `.cand-grid` above MINUS the 28px pos-state
-     track — every other track keeps its exact sizing, so columns reflow
-     left by one slot with no leftover gap. KEEP THIS LIST IN SYNC with
-     `.cand-grid` above (one comment line removed, nothing else changed);
-     the markup side of this pairing is guarded by a Playwright
-     track-count assertion (derivatives_legs_paired_expclose_dropdown.spec.js). */
-  .cand-grid.cand-grid-no-state {
-    grid-template-columns:
-      minmax(28px, max-content)            /* checkbox */
-      minmax(max-content, max-content)     /* symbol (hyphenated, carries expiry) */
-      minmax(max-content, max-content)     /* account — relocated here 2026-11-28,
-                                               same move as `.cand-grid` above; KEEP
-                                               IN SYNC with it (St track dropped,
-                                               every other track unchanged). */
-      minmax(max-content, 1fr)            /* ltp */
-      minmax(max-content, 1fr)            /* chg % */
-      minmax(max-content, 1fr)            /* qty */
-      minmax(max-content, 1fr)            /* lots */
-      minmax(max-content, 1fr)            /* O/N qty - overnight carry */
-      minmax(max-content, 1fr)            /* avg (cost basis) */
-      minmax(max-content, 1fr)            /* prev close */
-      minmax(max-content, 1fr)            /* model price (2026-12-03) — frozen-vol Black-Scholes/Black-76 reprice, raw per-leg fair value */
-      minmax(max-content, 1fr)            /* day pnl - today */
-      minmax(max-content, 1fr)            /* pnl - cumulative */
-      minmax(max-content, 1fr)            /* pnl % - lifetime P&L as % of cost basis */
-      minmax(max-content, 1fr)            /* exp pnl @ current spot */
-      minmax(max-content, 1fr)            /* capt % - pnl as % of exp pnl */
-      minmax(max-content, 1fr)            /* extrinsic (time value in P&L terms) */
-      var(--cand-dec-tracks, )             /* decision columns (close cost, θ yield, dist σ): 3 tracks at >=1180px, none below — see the media rule */
-      minmax(max-content, 1fr)            /* iv */
-      minmax(max-content, 1fr)            /* delta */
-      minmax(max-content, 1fr)            /* gamma */
-      minmax(max-content, 1fr)            /* theta */
-      minmax(max-content, 1fr)            /* vega */
-      minmax(max-content, 1fr);            /* ev */
-  }
-
   /* Pinned identity columns — checkbox + St (when present) + Symbol +
      Account stay fixed while the numeric columns scroll horizontally
      underneath them (2026-11-28, operator: "pin symbol/account like
@@ -8860,11 +8295,6 @@
     display: flex;
     align-items: center;
     justify-content: center;
-  }
-  .cand-headrow > .cand-state-hdr,
-  .cand-row-underlying-anchor > .cand-state-cell,
-  .cand-row-total > .cand-pin-state {
-    --pin-left: 28px;
   }
   .cand-headrow > .cand-sym-acct,
   .cand-row-underlying-anchor > .cand-anchor-label,
@@ -9064,7 +8494,7 @@
        SUPERSEDED same commit (8230a46b5) — the 31px WAS this row's true
        content height, not a `min-height` floor/parity problem at all:
        its markup carried one extra orphan `<span class="num">` beyond
-       the 22 column tracks `.cand-grid-no-state` defines, so CSS Grid
+       the 22 column tracks `.cand-grid` defines, so CSS Grid
        auto-placement silently split this row's content across TWO
        implicit row tracks instead of one. Once that orphan span was
        removed (same commit), this row is back to exactly one row
@@ -9132,47 +8562,6 @@
     height: 0.9rem;
     margin: 0;
     opacity: 0.75;
-  }
-  /* St-column badge cell + inner button-shaped glyph — same layout as
-     CandidateLegRow.svelte's own `.cand-state-cell`/`.cand-state-badge-btn`
-     (a different component's scoped class, so it can't be reused
-     directly here — see that file's class list). Colors come inline
-     from `positionStateBadge.js` via style:background/color in the
-     markup, matching every other badge state ("make st as x, with
-     similar coding like o" — the inner glyph wrapper matches P1/P2's
-     own structure; not a real `<button>` since this row has no click
-     behavior to offer). */
-  .cand-row-underlying-anchor .cand-state-badge-btn {
-    width: 100%;
-    height: 100%;
-    min-height: 1.2rem;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    font: inherit;
-    letter-spacing: inherit;
-    color: inherit;
-  }
-  .cand-row-underlying-anchor .cand-state-cell {
-    font-size: var(--fs-xs);
-    font-weight: 700;
-    text-align: center;
-    letter-spacing: 0.02em;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 2px;
-    min-height: 1.2rem;
-  }
-  /* The bare "X" glyph visually reads lighter than real rows' two-
-     character "P1"/"P2" labels at the identical font-size/weight as
-     .cand-state-cell above, since it has less glyph mass filling the
-     same badge width. Bump only this glyph's own weight (not the
-     shared cell's font-size, which stayed byte-identical to real rows
-     — a size bump there previously had an unintended knock-on visual
-     effect on the row). */
-  .cand-row-underlying-anchor .cand-state-badge-btn {
-    font-weight: 900;
   }
   /* .cand-anchor-label — no explicit font-weight (2026-10-19 fix): real
      leg rows' symbol text (.sym-main, CandidateLegRow.svelte) has no
@@ -9347,15 +8736,6 @@
      trade panels) so digits in different rows line up cleanly under
      each column header. The .cand-row > .num portion moved to
      CandidateLegRow.svelte. */
-  /* State column header ("St") — body cell (.cand-state-cell in
-     CandidateLegRow.svelte) is flex-centered; the header label had no
-     matching override so it sat left-aligned in the 28px track while
-     the badge glyph below it was centered (operator: "st header also
-     should be centered horizontally"). */
-  .cand-state-hdr {
-    text-align: center;
-    justify-self: center;
-  }
   /* `justify-self: end` REMOVED (2026-12-09 fix) — it shrink-wrapped
      this header cell to its own content width and floated that
      narrower box against the track's right edge, instead of

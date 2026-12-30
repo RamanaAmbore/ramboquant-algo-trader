@@ -44,7 +44,7 @@ import { execSync }     from 'node:child_process';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 const BASE    = process.env.PLAYWRIGHT_BASE_URL || '';  // '' → config baseURL (local vite)
-const REPO    = process.env.PLAYWRIGHT_REPO_ROOT || '/Users/ramanambore/projects/ramboq';
+const REPO    = process.env.PLAYWRIGHT_REPO_ROOT || new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
 
 // ── SSOT stale-code grep (pure Node — no browser) ──────────────────────────
 test.describe('SSOT — no direct LogPanel mount outside ActivityLogSurface', () => {

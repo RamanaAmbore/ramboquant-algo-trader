@@ -5,7 +5,7 @@
   immediately shows the data that matches the NavStrip pill value the
   operator just clicked:
 
-    P — Day Market P&L (positionsDayPnlStore.total — matches NavStrip P:1) + Lifetime P&L (Σ pnl,
+    P — Day Market P&L (portfolioStore.positions.total.day_pnl — matches NavStrip P:1) + Lifetime P&L (Σ pnl,
         2026-12-14: sourced from portfolioAggregates.livePositionsPnlByAccount, the SAME map the
         firm-wide P pill slot 2 total sums — no longer a locally re-derived reduce()) + Expiry P&L
         (lognormal projection; a trailing `*` on a row marks an account where this value is a raw-pnl
@@ -21,7 +21,7 @@
     C — Live Cash (live_cash ?? cash) + Total Cash (+ long-option premium). Still used by
         dashboard's Capital tab, which mounts its own standalone C panel independent of
         NavStrip — unchanged by the 2026-12 NavStrip M/C fold above.
-    H — Today MTM (holdingsDayPnlStore.byAccount) + Value (live ltp×qty) + Lifetime (Σ pnl)
+    H — Today MTM (portfolioStore.holdings.byAccount) + Value (live ltp×qty) + Lifetime (Σ pnl)
 
   TOTAL row sums the same scoped accounts and matches the NavStrip pill
   value for that slot.
@@ -38,11 +38,11 @@
   import { moneyCompact } from '$lib/data/moneyFmt';
   import { aggCompact } from '$lib/format';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
-  import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt } from '$lib/data/algoGridUtils.js';
+  import { mkBaseGridOpts, syncGridRowHeightVar, NUMERIC_HDR, agAggFmt, agDirCellText, mkDirCellText, agPctFmt, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
-  import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore, pulseHoldingsStore } from '$lib/data/marketDataStores.svelte.js';
-  import { positionsDayPnlStore } from '$lib/data/positionsDayPnlStore.svelte.js';
-  import { holdingsDayPnlStore } from '$lib/data/holdingsDayPnlStore.svelte.js';
+  import { fundsStore, getFundsTotalRow, holdingsStore, positionsStore } from '$lib/data/marketDataStores.svelte.js';
+  import { sumRows } from '$lib/data/bookRows.js';
+  import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { acctStyleVars } from '$lib/account';
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
@@ -57,6 +57,7 @@
    *   accountFilter?: string[],
    *   activeSlot?: 'P'|'M'|'C'|'H',
    *   expiryByAcct?: Map<string, number>,
+   *   hint?: string,
    * }} */
   let {
     // Empty = all accounts (no filter). When set, the table only
@@ -68,6 +69,8 @@
     // Per-account expiry P&L map — passed from PositionStrip (which has
     // access to symbolStore spots). NavBreakdown cannot compute this itself.
     expiryByAcct = /** @type {Map<string,number>} */ (new Map()),
+    // Out: slot formula footnote; the parent shows it in an InfoHint.
+    hint = $bindable(''),
   } = $props();
 
   /**
@@ -100,12 +103,6 @@
   $effect(() => {
     const v = holdingsStore.value;
     untrack(() => { if (v != null) _holdings = v; });
-  });
-  /** @type {any[]} */
-  let _pulseHoldings = $state(pulseHoldingsStore.value ?? []);
-  $effect(() => {
-    const v = pulseHoldingsStore.value;
-    untrack(() => { if (v != null) _pulseHoldings = v; });
   });
 
   // ── Loading-state machine ────────────────────────────────────────────
@@ -247,12 +244,12 @@
     return _scopedAccounts.map(acct => {
       const acctKey     = acct.toUpperCase();
       const rows        = _positions.filter(p => String(p.account) === acct);
-      const dayPnl      = positionsDayPnlStore.byAccount[acctKey] ?? 0;
+      const dayPnl      = portfolioStore.positions.byAccount[acctKey] ?? 0;
       // 2026-12-14 consolidation: was `rows.reduce((s, p) => s + Number(p.pnl
       // ?? 0), 0)` — an independent re-derivation from this popup's own
       // filtered row subset. Now reads `portfolioAggregates.
       // livePositionsPnlByAccount` — the SAME map `dayPnl` above already
-      // reads a sibling of (`positionsDayPnlStore.byAccount`) — so this
+      // reads a sibling of (`portfolioStore.positions.byAccount`) — so this
       // figure can never silently drift from the firm-wide P pill slot 2
       // total (`portfolioAggregates.livePositionsPnl`), which sums from the
       // identical map.
@@ -287,16 +284,15 @@
   });
 
   const _pTotal = $derived.by(() => ({
-    // positionsDayPnlStore.total is the SSOT for NavStrip P:1 day P&L (pulse-authoritative
+    // portfolioStore.positions.total.day_pnl is the SSOT for NavStrip P:1 day P&L (pulse-authoritative
     // when MarketPulse is mounted, SSE-throttled otherwise). Reading it here keeps
     // the TOTAL row in sync with NavStrip P:1 regardless of which path wrote it.
-    // NOTE: positionsDayPnlStore.total is a global total — it does NOT scope to
-    // accountFilter. If this component is ever rendered with a non-empty accountFilter,
-    // the TOTAL dayPnl will reflect all accounts, not just the filtered subset.
-    // Per-account rows use positionsDayPnlStore.byAccount (live-LTP-aware). This
-    // is acceptable for the current NavStrip use-case (no filter) but would need a
-    // filtered variant if a filtered NavBreakdown needs strict TOTAL consistency.
-    dayPnl:      positionsDayPnlStore.total,
+    // Under an account filter (dashboard) the TOTAL sums the same accounts as
+    // the rows above it, so it matches the Lifetime column's scope.
+    dayPnl:      portfolioStore.positions.total.day_pnl == null || !accountFilter?.length
+      ? portfolioStore.positions.total.day_pnl
+      : sumRows(portfolioStore.positions.rows, (r) =>
+        _scopedAccounts.some((a) => a.toUpperCase() === String(r?.account || '').toUpperCase())).day_pnl,
     lifetimePnl: _pByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
     expiryPnl:   _pByAcct.reduce((s, r) => s + (r.expiryPnl ?? 0), 0),
     // True when ANY contributing account's Expiry P&L used the raw-pnl
@@ -386,7 +382,7 @@
   }));
 
   // ── H slot — per-account Today MTM + Value + Lifetime from holdings ──
-  // todayMtm: holdingsDayPnlStore.byAccount — SSOT matching NavStrip H:1 (pulseHoldingsStore
+  // todayMtm: portfolioStore.holdings.byAccount — SSOT matching NavStrip H:1 (holdingsStore
   //   rows, live ltp×close formula, pulse-overridable by MarketPulse).
   // value: portfolioAggregates.liveHoldingsValueByAccount (portfolioStore.svelte.js)
   //   — the SAME three-tier fallback chain (ltp×qty -> last_price×qty ->
@@ -404,21 +400,19 @@
   const _hByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const key  = acct.toUpperCase();
-      const rows = _pulseHoldings.filter(h => String(h.account) === acct);
-      const todayMtm = holdingsDayPnlStore.byAccount[key] ?? 0;
+      const todayMtm = portfolioStore.holdings.byAccount[key] ?? 0;
       // The store's per-account value is the ONLY source — no local
       // ltp x qty / cur_val re-derivation. Unresolved (degraded / pre-load)
       // is null -> rendered as an em-dash, never a locally invented figure.
       const value = portfolioAggregates.liveHoldingsValueByAccount?.[key] ?? null;
-      const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key]
-        ?? rows.reduce((s, h) => s + Number(h.pnl ?? 0), 0);
+      const lifetimePnl = portfolioAggregates.liveHoldingsTotalByAccount?.[key] ?? 0;
       return { account: acct, todayMtm, value, lifetimePnl };
     });
   });
 
   const _hTotal = $derived.by(() => ({
     // TOTAL todayMtm from SSOT — matches NavStrip dispHoldingsToday exactly.
-    todayMtm:    holdingsDayPnlStore.byAccount['TOTAL'] ?? _hByAcct.reduce((s, r) => s + r.todayMtm, 0),
+    todayMtm:    portfolioStore.holdings.byAccount['TOTAL'] ?? _hByAcct.reduce((s, r) => s + r.todayMtm, 0),
     value:       _sumResolved(_hByAcct.map(r => r.value)),
     lifetimePnl: _hByAcct.reduce((s, r) => s + r.lifetimePnl, 0),
   }));
@@ -608,26 +602,26 @@
   // Grid creation — lazy, one per slot.
   $effect(() => {
     if (activeSlot !== 'P' || !_pEl || _pGrid) return;
-    _pGrid = createGrid(_pEl, { ...mkBaseGridOpts(), columnDefs: _pCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_pEl);
+    _pGrid = createGrid(_pEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_pCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_pEl, _pGrid);
     untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'M' || !_mEl || _mGrid) return;
-    _mGrid = createGrid(_mEl, { ...mkBaseGridOpts(), columnDefs: _mCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_mEl);
+    _mGrid = createGrid(_mEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_mCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_mEl, _mGrid);
     untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'C' || !_cEl || _cGrid) return;
-    _cGrid = createGrid(_cEl, { ...mkBaseGridOpts(), columnDefs: _cCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_cEl);
+    _cGrid = createGrid(_cEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_cCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_cEl, _cGrid);
     untrack(() => { _gridTick++; });
   });
   $effect(() => {
     if (activeSlot !== 'H' || !_hEl || _hGrid) return;
-    _hGrid = createGrid(_hEl, { ...mkBaseGridOpts(), columnDefs: _hCols, rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
-    syncGridRowHeightVar(_hEl);
+    _hGrid = createGrid(_hEl, { ...mkBaseGridOpts(), columnDefs: liftMaxWidth(_hCols), rowData: [], domLayout: 'autoHeight', getRowClass: p => p.data?.account === 'TOTAL' ? 'totals-row' : '' });
+    syncGridRowHeightVar(_hEl, _hGrid);
     untrack(() => { _gridTick++; });
   });
 
@@ -702,7 +696,7 @@
       // explicit "Day" prefix the compact NavStrip pill dropped.
       // 2026-12-14 fix: on mobile, hover tooltips (the grid column's own
       // headerTooltip) don't work on touch, so the `*` marker's meaning
-      // is also spelled out here — visible without hovering — but only
+      // is also spelled out here (the parent's InfoHint, a tap) — but only
       // when the marker is actually showing on-screen for THIS render
       // (`_pTotal.expiryIsFallback`), so the caption doesn't reference a
       // symbol that isn't present when every account's Expiry P&L is the
@@ -718,6 +712,8 @@
     if (activeSlot === 'H') return 'Today MTM | Current Value | P&L';
     return '';
   });
+
+  $effect(() => { hint = _caption; });
 
   /** Export the currently visible slot's data to CSV. */
   function _downloadCsv() {
@@ -784,15 +780,10 @@
 
 {#if _hasData}
   <div class="nav-bd-wrap">
-    {#if activeSlot === 'P'}<div bind:this={_pEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    {#if activeSlot === 'M'}<div bind:this={_mEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    {#if activeSlot === 'C'}<div bind:this={_cEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    {#if activeSlot === 'H'}<div bind:this={_hEl} class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    <!-- Caption — slot-specific formula footnote so the operator
-         glances and knows what each column means without hovering. -->
-    <div class="nav-bd-caption">
-      <span>{_caption}</span>
-    </div>
+    {#if activeSlot === 'P'}<div bind:this={_pEl} data-colw="navstrip.pnl" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'M'}<div bind:this={_mEl} data-colw="navstrip.margin" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'C'}<div bind:this={_cEl} data-colw="navstrip.cash" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
+    {#if activeSlot === 'H'}<div bind:this={_hEl} data-colw="navstrip.holdings" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
   </div>
 {:else if _anyError && !_inFlight}
   <!-- State 3: fetch error — at least one store returned an error. -->
@@ -902,24 +893,6 @@
      app.css rule (.ag-theme-algo .ag-col-acct, driven by --acct-color) —
      this file's own competing override deleted (A2, 2026-09 audit). */
 
-  .nav-bd-caption {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: var(--fs-sm);
-    color: var(--algo-muted);
-    letter-spacing: 0.04em;
-    padding: 0.25rem 0.5rem;
-    /* fix(ui): unify with BrokerHealthBadge's .algo-modal / the
-       established var(--card-bg-gradient) convention — see the matching
-       comment in PositionStrip.svelte's .ps-breakdown-panel. */
-    background: var(--card-bg-gradient);
-    border-top: 1px solid var(--slate-10);
-  }
-  .nav-bd-caption span {
-    flex: 1;
-  }
 
   .nav-bd-empty {
     padding: 1.2rem 0.8rem;

@@ -13,9 +13,11 @@ leg's exchange (`expiry_cycle_offsets`):
 The urgent alert goes out at once. The post report is checked at close + M but
 delivered after the next morning's market status (`expiry_report_hold`).
 
-Rows are the expiry auto-close agents' own `AlgoOrder` rows of this
-session; only the newest row per leg counts, so a leg re-staged and then
-filled is not reported. Read-only: no order is placed or changed here.
+A leg is listed only while the broker book holds it and netting leaves it to
+close; the expiry agents' `AlgoOrder` rows of this session only annotate it
+(newest row per leg). After the close an account whose book was not read is
+named and none of its legs is listed. Read-only: no order is placed or changed
+here.
 """
 
 from __future__ import annotations
@@ -84,6 +86,9 @@ def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, s
         head = (f"Not closed before the market shut{at}. An in-the-money leg will be "
                 "settled, devolved or assigned by the exchange. Check the book:")
     lines = [head]
+    if not legs:      # only unread accounts: say that, claim nothing open
+        title = f"{exchange} expiry: positions not read after the close{of_day}"
+        lines = []
     for r in legs:
         left = int(r.quantity or 0) - int(r.filled_quantity or 0)
         ref = f"order #{r.id}" if r.id is not None else "nothing staged"
@@ -114,12 +119,13 @@ async def _fetch_session_rows(now_utc: datetime) -> list:
 async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
                                      fetch_rows=_fetch_session_rows,
                                      close_resolver=None, scan=None,
-                                     live=None) -> list[str]:
+                                     live=None, held_note=None) -> list[str]:
     """One pass. Returns the episode keys alerted this pass. No DB read
     and no scan outside a phase window, so it is cheap on the 30 s loop.
     `scan(exchange, day)` gives the legs expiring on the close's `day` that still
     need closing (None = rows only). `live()` gives the broker positions now: a row
-    whose position is closed or reversed is not reported (None = rows as they are)."""
+    whose position is closed or reversed is not reported (None = rows as they are).
+    `held_note(exchange)` adds, after the close, the HELD rows that could not be cleared."""
     now_utc = now_utc or datetime.now(timezone.utc)
     if close_resolver is None:
         from backend.api.algo.expiry_cycle_offsets import resolved_close_utc as close_resolver
@@ -142,19 +148,49 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
             continue
         if rows is None:
             rows = await fetch_rows(now_utc)
-        legs = open_legs(rows, exchange)
-        from backend.api.algo.expiry_terminal_legs import (
-            live_or_note, scan_or_note, unstaged_scan_legs)
-        legs, live_note = await live_or_note(live, legs)   # #157: the book, not the order row
-        scanned, note = await scan_or_note(scan, exchange, day)  # D4 union; #157: the close's day
-        legs = legs + unstaged_scan_legs(scanned, legs)
-        if not legs:
+        message = await _build_message(rows, exchange, day, phase, close_utc,
+                                       scan=scan, live=live, held_note=held_note)
+        if message is None:
             continue
-        title, body = render_legs(legs, phase, exchange, close_utc)
-        body = "\n".join(part for part in (body, note, live_note) if part)
+        title, body = message
         if await _announce(exchange, phase, title, body, close_ist, now_utc):
             sent.append(episode)
     return sent
+
+
+async def _build_message(rows, exchange: str, day, phase: str, close_utc: datetime, *,
+                         scan, live, held_note) -> "tuple[str, str] | None":
+    """(title, body) of this exchange's report, or None when there is nothing to say."""
+    from backend.api.algo.expiry_terminal_legs import (
+        live_or_note, report_needs, scan_or_note, unstaged_scan_legs)
+    post = phase == "post"
+    legs = open_legs(rows, exchange)
+    scanned, note = await scan_or_note(scan, exchange, day)  # D4 union; #157: the close's day
+    legs = legs + unstaged_scan_legs(scanned, legs)
+    # #157/#181: the book and its netting decide, not the order rows
+    legs, live_note = await live_or_note(
+        live, legs, needs=report_needs(scanned, phase), drop_unread=post)
+    if note and live is not None and post:
+        note = ("Position scan failed: netting could not be applied, legs are order rows "
+                "capped to the book. Check the book.")
+    held = await _held_lines(held_note, exchange) if post else ""
+    unread = live_note if post else ""
+    if not (legs or held or unread):
+        return None
+    title, body = render_legs(legs, phase, exchange, close_utc)
+    if not legs and not live_note:
+        title = f"{exchange} expiry: held order(s) not cleared after the close"
+    return title, "\n".join(part for part in (body, note, live_note, held) if part)
+
+
+async def _held_lines(held_note, exchange: str) -> str:
+    if held_note is None:
+        return ""
+    try:
+        return await held_note(exchange)
+    except Exception as e:
+        logger.error(f"[EXPIRY-TERMINAL] {exchange}: held orders not read: {e}")
+        return "Held orders could not be read. Check the order book."
 
 
 async def _announce(exchange: str, phase: str, title: str, body: str,

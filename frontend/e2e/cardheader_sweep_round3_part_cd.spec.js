@@ -165,7 +165,7 @@ test.describe('CardHeader sweep round 3 Part C — reusable .algo-chart-frame (D
   });
 
   test('OptionsPayoff .payoff-chart uses algo-chart-frame and no longer duplicates the border/background literal', () => {
-    expect(PAYOFF_SRC).toMatch(/class="payoff-chart algo-chart-frame"/);
+    expect(PAYOFF_SRC).toMatch(/class="payoff-chart algo-chart-frame fs-pass"/);
     const m = /\.payoff-chart\s*\{([^}]*)\}/.exec(PAYOFF_SRC);
     expect(m, '.payoff-chart rule must still exist (for padding/width/position)').not.toBeNull();
     const body = m[1];
@@ -177,7 +177,7 @@ test.describe('CardHeader sweep round 3 Part C — reusable .algo-chart-frame (D
   });
 
   test('PriceChart .price-chart uses algo-chart-frame, keeps its own border-left accent, no duplicated border/background literal', () => {
-    expect(PRICECHART_SRC).toMatch(/class="price-chart algo-chart-frame \{_pulse\.classOf\('chart'\)\}"/);
+    expect(PRICECHART_SRC).toMatch(/class="price-chart algo-chart-frame fs-pass \{_pulse\.classOf\('chart'\)\}"/);
     const m = /\.price-chart\s*\{([^}]*)\}/.exec(PRICECHART_SRC);
     expect(m, '.price-chart rule must still exist (for padding/width/max-width/border-left)').not.toBeNull();
     const body = m[1];

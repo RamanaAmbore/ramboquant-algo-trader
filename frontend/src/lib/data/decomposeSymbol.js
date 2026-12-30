@@ -45,6 +45,8 @@ const _OPTION_SYMBOL_RE = /\d(?:CE|PE)$/i;
 export function isFOSymbol(sym) { return _FO_SYMBOL_RE.test(String(sym || '')); }
 /** @param {string|null|undefined} sym */
 export function isOptionSymbol(sym) { return _OPTION_SYMBOL_RE.test(String(sym || '')); }
+/** 'CE' | 'PE' for a real option contract, else null. */
+export function optionSide(sym) { return isOptionSymbol(sym) ? /** @type {'CE'|'PE'} */ (String(sym).slice(-2).toUpperCase()) : null; }
 /** True for a real futures contract (`…26JUNFUT`), never an equity ending in FUT. */
 export function isFutureSymbol(sym) { return /\d{2}[A-Z]{3}FUT$/i.test(String(sym || '')); }
 

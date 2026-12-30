@@ -26,6 +26,7 @@ import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { blockLiveTicks, mockDerivativesApi, DEFAULT_SYM } from './fixtures/derivMock.js';
 import { mockChainEnv } from './fixtures/chainEnv.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
+import { defaultTracks } from './fixtures/colwSource.js';
 
 /** Deterministic /admin/derivatives: one NIFTY option book + strategy, market open, live ticks blocked. */
 async function openDerivativesMockedBook(page) {
@@ -167,13 +168,13 @@ test.describe('Static source checks — OrderDepth.svelte', () => {
   });
 
   test('.ot-depth-grid columns have a defined minimum width, centered, with a widened column-gap (2026-09-30, three times same day)', () => {
-    const body = ruleBody(content, '.ot-depth-grid');
+    const body = ruleBody(defaultTracks(content), '.ot-depth-grid');
     expect(body, '.ot-depth-grid rule must exist').not.toBeNull();
     // minmax(3.4rem, max-content) — was bare repeat(4, max-content),
     // which resized the grid on every poll tick as bid/ask/qty digit
     // counts changed (operator: "the columns should have a defined
     // width to accommodate the quote numbers").
-    expect(body).toMatch(/grid-template-columns:\s*repeat\(4,\s*minmax\(3\.4rem,\s*max-content\)\)/);
+    expect(body).toMatch(/grid-template-columns:\s*(minmax\(3\.4rem,\s*max-content\)\s*){4};/);
     expect(body).not.toMatch(/grid-template-columns:\s*repeat\(4,\s*max-content\)\)?;/);
     expect(body).not.toMatch(/grid-template-columns:\s*1fr\s+1fr\s+1fr\s+1fr/);
     expect(body).toMatch(/justify-content:\s*center/);
@@ -559,9 +560,9 @@ test.describe('Static source checks — derivatives +page.svelte (kv-pair alignm
     // lets `overflow-x: auto` absorb any mobile-width overflow instead
     // — no Greek is ever clipped/hidden, and the header/value row
     // pairing survives at every width.
-    const body = ruleBody(content, '.opt-kv-greeks');
+    const body = ruleBody(defaultTracks(content), '.opt-kv-greeks');
     expect(body, '.opt-kv-greeks rule must exist').not.toBeNull();
-    expect(body).toMatch(/grid-template-columns:\s*repeat\(5,\s*minmax\(max-content,\s*1fr\)\)/);
+    expect(body).toMatch(/grid-template-columns:\s*(minmax\(max-content,\s*1fr\)\s*){5};/);
     expect(body).toMatch(/overflow-x:\s*auto/);
     // Regression guard: the old flex-wrap-below-600px fallback, and the
     // invalid auto-fit grid track it replaced, must both stay gone from
@@ -581,7 +582,7 @@ test.describe('Static source checks — derivatives +page.svelte (kv-pair alignm
     // responsive again (4 tracks below 1180px, 6 tracks at >=1180px),
     // but now with a real `.kv-risk-colhdr` header row rather than the
     // old header-less single-row override this guard used to forbid.
-    const body = ruleBody(content, '.opt-kv-risk');
+    const body = ruleBody(defaultTracks(content), '.opt-kv-risk');
     expect(body, '.opt-kv-risk rule must exist').not.toBeNull();
     expect(body).toMatch(
       /grid-template-columns:\s*max-content\s+minmax\(max-content,\s*1fr\)\s+max-content\s+minmax\(max-content,\s*1fr\)/
@@ -592,12 +593,12 @@ test.describe('Static source checks — derivatives +page.svelte (kv-pair alignm
     // The >=1180px widening override must exist (reverses the earlier
     // "no responsive override" guard for this card only).
     expect(content).toMatch(/@media \(min-width: 1180px\)\s*\{\s*\.opt-kv-risk\s*\{/);
-    const wideMatch = content.match(
+    const wideMatch = defaultTracks(content).match(
       /@media \(min-width:\s*1180px\)\s*\{\s*\.opt-kv-risk\s*\{([^}]*)\}/
     );
     expect(wideMatch, '>=1180px .opt-kv-risk override must exist').not.toBeNull();
     expect(wideMatch[1]).toMatch(
-      /grid-template-columns:\s*repeat\(3,\s*max-content\s+minmax\(max-content,\s*1fr\)\)/
+      /grid-template-columns:\s*(max-content\s+minmax\(max-content,\s*1fr\)\s*){3};?\s*$/
     );
   });
 
@@ -1106,7 +1107,7 @@ test.describe('Static source checks — OrderDepth.svelte (2026-09-30, order tic
     expect(diagRule).not.toMatch(/font-style:\s*italic/);
     // Diagnostic row must be AFTER .ot-depth-grid in markup (below the
     // bid/ask ladder), still inside the same .ot-depth container.
-    const gridIdx = content.indexOf('<div class="ot-depth-grid">');
+    const gridIdx = content.indexOf('<div class="ot-depth-grid" data-colw="order.depth">');
     const diagIdx = content.indexOf('<div class="ot-depth-diag"');
     expect(gridIdx, '.ot-depth-grid markup').toBeGreaterThan(-1);
     expect(diagIdx, '.ot-depth-diag markup').toBeGreaterThan(gridIdx);

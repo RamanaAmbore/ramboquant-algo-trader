@@ -13,6 +13,7 @@
 
 import { decomposeSymbol, isFOSymbol, isOptionSymbol } from '$lib/data/decomposeSymbol.js';
 import { getInstrument } from '$lib/data/instruments';
+import { lotSizeFrom } from '$lib/data/lotSize.js';
 import { closedDisplayContracts } from '$lib/data/closedQty.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -106,19 +107,14 @@ export function legDisplayQty(c) {
   // Closed F&O leg (PLAN A3 item 14): show the ACTUAL closed contracts
   // (piece's own `_closedQty`, or the matched day/overnight volume), not the
   // backend's whole-life entry lots. Falls back to that restored `lots` ×
-  // lot size (row.lot_size preferred over the instruments cache) when no
+  // lot size (`lotSizeFrom`: instruments cache, then row.lot_size) when no
   // closed volume is known (Groww hidden overnight, provisional/draft rows).
   const closedQ = (c.kind !== 'eq' && isClosed) ? closedDisplayContracts(c) : 0;
-  const foDisplayQty = closedQ > 0 ? closedQ : (
-    c.kind !== 'eq' && isClosed && c.lots != null && Number(c.lots) !== 0
-  ) ? Number(c.lots) * (
-        Number(c.lot_size)
-        || Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls)
-        || 1
-      ) : null;
-  return c._residualQty != null
-    ? Number(c._residualQty)
-    : (eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0));
+  const lot = (c.kind !== 'eq' && isClosed && c.lots != null && Number(c.lots) !== 0)
+    ? lotSizeFrom(getInstrument(String(c.symbol || '').toUpperCase()), c) : 0;
+  // Unknown lot size (0): keep the row's real qty, never read lots as contracts.
+  const foDisplayQty = closedQ > 0 ? closedQ : lot > 0 ? Number(c.lots) * lot : null;
+  return eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0);
 }
 
 /**
@@ -230,8 +226,7 @@ export function buildStrategyMatcher(strategyId, openSymbols) {
  *   targetsForProxy: (sym: string) => string[],
  *   getOptionUnderlyingLot: (root: string) => number,
  *   baseDayPnlForPosition: (p: any) => number,
- *   holdingsDayPnlByKey?: Record<string, number>,
- *   holdingsDayPnlGet?: (sym: string, fallback: number|null) => { day_pnl: number|null },
+ *   pnlOf?: (p: any) => number,
  * }} params
  * @returns {Array<{
  *   underlying: string,
@@ -247,8 +242,7 @@ export function rollupByUnderlying({
   filterQ,
   decomposeSymbol, targetsForProxy, getOptionUnderlyingLot,
   baseDayPnlForPosition,
-  holdingsDayPnlByKey = {},
-  holdingsDayPnlGet = null,
+  pnlOf = (p) => Number(p.pnl) || 0,
 }) {
   const groups = new Map();
   const ensure = (root) => {
@@ -285,7 +279,7 @@ export function rollupByUnderlying({
     if (!root) continue;
     const g = ensure(root);
     const qty = Number(p.quantity ?? p.qty) || 0;
-    const pnl = Number(p.pnl) || 0;
+    const pnl = pnlOf(p);
     const day = baseDayPnlForPosition(p);
     g.qty_fno      += qty;
     g.legs_with++;
@@ -301,14 +295,12 @@ export function rollupByUnderlying({
     if (!matchAccount(h.account)) continue;
     const sym = String(h.symbol || h.tradingsymbol || '').toUpperCase();
     if (!sym) continue;
-    const qty = Number(h.opening_qty ?? h.opening_quantity ?? h.quantity ?? h.qty) || 0;
+    // Remaining shares only: sold ones are accounted in positions.
+    const qty = Number(h.qty ?? h.quantity) || 0;
     const pnl = Number(h.pnl) || 0;
-    // Use holdingsDayPnlByKey[sym] if present (nullish coalescing), else fallback to day_change_val.
-    // `holdingsDayPnlGet` (= holdingsDayPnlStore.get) is the preferred accessor;
-    // the plain map stays for callers/tests that pass one.
-    const day = (holdingsDayPnlGet
-      ? (holdingsDayPnlGet(sym, Number(h.day_change_val) || 0).day_pnl ?? 0)
-      : (holdingsDayPnlByKey[sym] ?? Number(h.day_change_val))) || 0;
+    // This row's own selector figure (never a per-symbol cross-account sum,
+    // which would count a stock held in two accounts twice).
+    const day = Number(h._storeDayPnl ?? h.day_change_val) || 0;
     const _targets = targetsForProxy(sym);
     const credits = _targets.length ? _targets : [sym];
     for (const root of credits) {
@@ -472,48 +464,36 @@ export { isOptionSymbol };
 
 /**
  * Legs-grid per-row lifetime P&L cell (2026-09 fix, revised). Row-own
- * fields ONLY for the common (non-residual) case — NEVER
+ * fields ONLY — NEVER
  * positionsDerivedStore, whose `.byKey[symbol].pnl` sums across every
  * account holding that symbol AND across a closed/open split's two display
  * rows, so a per-row cell reading it double- (or N-account-) counted
  * whenever more than one account held the symbol, or a CLOSED/OPEN split
  * existed for it (CandidateLegRow.svelte's old `pnl` $derived).
  *
- * The FIRST attempt at this fix (since corrected) removed the residual/
- * non-residual branch entirely and always preferred the live-price formula
- * — but the Legs TOTAL row (legPnlTotal below / `_legsTotalsBase.reduce(...,
- * Number(c.pnl ?? 0), 0)`) sums `c.pnl` directly (poll-time), so a cell that
- * always ticks live would diverge from its own TOTAL on every tick, and
- * also on Kite's documented `realised: 0`-alongside-`pnl` settlement rows.
- * Restored: non-residual rows read `c.pnl` directly (matching the TOTAL by
- * construction, same pattern as the Day P&L cell's `baseDayPnlForPosition`).
- * `_residualQty`-carrying rows (Expiry-tab MCX netting-pass synthetic rows,
- * the retired browser netting pass — NOT part of candidatePositions/the
- * ordinary Legs tab) keep the ORIGINAL live-price-formula-first behavior,
- * unchanged from before this whole fix — those rows have no reliable
- * standalone `pnl` field of their own to prefer.
+ * Rows read `c.pnl` directly: the Legs TOTAL row (legPnlTotal below) sums
+ * that same poll-time field, so cell and TOTAL agree by construction. The
+ * live-price formula is only the fallback for a row with no `pnl`.
  *
  * @param {{ pnl?: number|string|null, realised?: number|string|null }} c
  * @param {number|null|undefined} ltp        live/poll LTP for the row's own symbol
  * @param {number|null|undefined} cost       avg_cost / leg-analytics avg_cost
- * @param {number} displayQty                the row's own displayed qty (post-split/residual)
+ * @param {number} displayQty                the row's own displayed qty (post-split)
  * @param {boolean} [ltpFromFallback=false]  true when ltp is itself synthesised from avg_cost
  *   (no real market price yet) — formula would be tautologically ~realised, so prefer c.pnl.
- * @param {boolean} [isResidual=false]       true when `c._residualQty != null`
- *   (Expiry-tab MCX netting rows) — keeps the pre-fix live-formula-first path.
  * @returns {number|null}
  */
-export function legPnlDisplay(c, ltp, cost, displayQty, ltpFromFallback = false, isResidual = false) {
-  if (!isResidual && c?.pnl != null) return Number(c.pnl);
+export function legPnlDisplay(c, ltp, cost, displayQty, ltpFromFallback = false) {
+  if (c?.pnl != null) return Number(c.pnl);
   if (ltp != null && cost != null && !ltpFromFallback) {
     return (Number(ltp) - Number(cost)) * Number(displayQty || 0) + Number(c?.realised || 0);
   }
-  return c?.pnl != null ? Number(c.pnl) : null;
+  return null;
 }
 
 /**
  * Legs TOTAL row — same row-own `c.pnl` sum the cell now agrees with by
- * construction (legPnlDisplay above, non-residual path). Pulled into a
+ * construction (legPnlDisplay above). Pulled into a
  * named, shared function (2026-09) instead of the previously-inline
  * `_legsTotalsBase.filter(...).reduce((s, c) => s + Number(c.pnl ?? 0), 0)`
  * expression in +page.svelte, so a test can assert Σ(cell) === TOTAL for
@@ -623,6 +603,24 @@ export function curveBasisEqValue(eq, curveSpot, valueSpot, getProxyRow) {
 // ─────────────────────────────────────────────────────────────────────────────
 // Scoped per-underlying draft-inclusion gate (2026-10 round 2)
 // ─────────────────────────────────────────────────────────────────────────────
+
+/**
+ * A draft leg's P&L for the payoff chart offset (#129). Draft rows carry no
+ * broker `pnl`, so it is (analytics ltp - entry) * qty. Entry is the draft's
+ * own avg_cost: the analytics leg is keyed by symbol and may carry a real
+ * position's cost. 0 when entry or price is missing, or when the price is only
+ * the backend's avg_cost stand-in; null for any other row (use its own `pnl`).
+ *
+ * @param {{source?: string, qty?: number, avg_cost?: number|string|null}} c
+ * @param {{ltp?: number|null, ltp_source?: string, avg_cost?: number|null}|undefined} lg
+ * @returns {number|null}
+ */
+export function draftLegPnl(c, lg) {
+  if (c?.source !== 'draft') return null;
+  const entry = Number(c.avg_cost || 0);
+  const ltp = lg?.ltp_source === 'avg_cost' ? 0 : Number(lg?.ltp || 0);
+  return entry > 0 && ltp > 0 ? (ltp - entry) * Number(c.qty || 0) : 0;
+}
 
 /**
  * Draft-inclusion gate for the derivatives page's per-underlying payoff

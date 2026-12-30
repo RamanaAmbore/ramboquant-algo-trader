@@ -27,8 +27,10 @@
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
-const PAGE_PATH = '/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
-const PAGELOAD_PATH = '/Users/ramanambore/projects/ramboq/frontend/src/lib/derivatives/pageLoad.js';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const PAGE_PATH = REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte';
+const PAGELOAD_PATH = REPO + '/frontend/src/lib/derivatives/pageLoad.js';
 
 function readSrc(path) {
   return readFileSync(path, 'utf-8');
@@ -54,7 +56,11 @@ test.describe('derivatives +page.svelte — hasFNO wiring (Defect 1 blocker #1)'
 test.describe('derivatives +page.svelte — legs mapping uses buildPageLegs (Defect 1)', () => {
   test('legs is assigned via buildPageLegs, not an inline stripped mapping', () => {
     const src = readSrc(PAGE_PATH);
-    expect(src).toContain('legs = buildPageLegs(candidatePositions, _isLegEnabled)');
+    // #187: republished only when the legs differ (equity price ticks ignored).
+    expect(src).toContain('const next = buildPageLegs(candidatePositions, _isLegEnabled)');
+    expect(src).toContain('if (!sameLegs(legs, next)) legs = next;');
+    // An expired F&O leg's frozen figures still republish.
+    expect(readSrc(PAGELOAD_PATH)).toContain("(l.kind === 'eq' ? [l.symbol, l.qty, l.avg_cost, l.source] : l)");
     // The old bug: an inline `.map()` that dropped pnl/realised/unrealised.
     // Must not reappear as a competing/duplicate mapping.
     expect(src).not.toMatch(/legs\s*=\s*candidatePositions\s*\n?\s*\.filter/);
@@ -82,7 +88,7 @@ test.describe('derivatives +page.svelte — three live valuation sites key on _e
     // valuation rule can no longer diverge between chart and grid.
     const src = readSrc(PAGE_PATH);
     expect(src).not.toContain('const _chartExpPnlAtSpot');
-    const payoff = readSrc('/Users/ramanambore/projects/ramboq/frontend/src/lib/OptionsPayoff.svelte');
+    const payoff = readSrc(REPO + '/frontend/src/lib/OptionsPayoff.svelte');
     expect(payoff).toContain('curveAtSpot.expiry_value');
   });
 

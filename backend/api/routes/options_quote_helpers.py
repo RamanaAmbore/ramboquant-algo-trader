@@ -8,6 +8,9 @@ from typing import Any, Optional
 from litestar.exceptions import HTTPException
 import asyncio
 from datetime import date
+from backend.api.helpers import price_for
+from backend.api.helpers.price_for_wrap import (  # noqa: F401
+    closed_prices, seconds_to_reset, with_stored_chain, with_stored_quotes, with_stored_spot)
 from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.helpers.http_errors import internal_http_error
 import math
@@ -110,6 +113,10 @@ async def _ltp_broker_quote(symbol: str) -> Optional[tuple[float, str]]:
     """Fetch a live broker quote for *symbol*; return (price, src) or None."""
     from backend.brokers.registry import get_market_data_broker
     key = option_quote_key(symbol)
+    pair = price_for.pair_of(key)
+    stored = (await closed_prices({pair})).get(pair)
+    if stored:                      # closed exchange: the session's price, as the legs show
+        return (stored, "close")
     try:
         resp = await gateway_quote(get_market_data_broker(), [key], 5.0, "ltp", raise_on_fail=True)
     except asyncio.TimeoutError:

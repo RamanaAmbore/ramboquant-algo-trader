@@ -180,7 +180,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
 
     const headerText = await popup.textContent();
     expect(headerText, 'P slot popup must have rendered some content').toBeTruthy();
-    expect(headerText).toMatch(/Day P&L|Lifetime P&L/, 'P slot popup should show P&L columns');
+    expect(headerText, 'P slot popup should show P&L columns').toMatch(/Day Market P&L[\s\S]*Expiry P&L/);
 
     // Verify generic "NAV" does NOT appear for P slot
     const navHeader = popup.locator('th, [class*="header"]', { hasText: /^NAV$/ });

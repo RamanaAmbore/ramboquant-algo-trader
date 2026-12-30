@@ -4,7 +4,7 @@
  *
  * Quality dimensions: SSOT (rows are the backend plan's legs), Perf (selection
  * sent as one query), Stale (no silent empty grid), Reuse (same mock idiom as
- * expiry_close_plan_grid), UX (options + futures, reasons, errors, mobile fit).
+ * expiry_close_plan_grid), UX (options + futures, to close, errors, mobile fit).
  */
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
@@ -72,11 +72,10 @@ const planOf = (legs) => ({ generated_at: '2027-03-01T05:00:00Z', exchanges: [
 
 test('previews options and futures of the selected underlying', async ({ page }) => {
   const seen = await _open(page, planOf(LEGS));
-  const row = (band, sym) => page.locator(`.cand-row.expiry-band-${band}[data-symbol="${sym}"]`);
-  await expect(row('close', OPT)).toHaveCount(1, { timeout: 10_000 });
-  await expect(row('otm', FAR_OTM)).toHaveCount(1);
-  await expect(row('otm', FUT)).toHaveCount(1);
-  await expect(row('otm', FUT)).toHaveAttribute('data-expiry-reason', /does not close futures/);
+  const toClose = (sym) => page.locator(`.cand-row[data-symbol="${sym}"] .cand-to-close`);
+  await expect(toClose(OPT)).toHaveCount(1, { timeout: 10_000 });
+  await expect(toClose(FAR_OTM)).toHaveText('0');
+  await expect(toClose(FUT)).toHaveText('0');
   expect(seen.at(-1).get('underlying')).toBe('NIFTY');
   const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
   expect(overflow).toBeLessThanOrEqual(2);
@@ -102,7 +101,7 @@ test('picking an expiry asks for that expiry and the rows follow', async ({ page
     byExpiry: (e) => planOf(e ? all.filter(l => l.expiry === e) : all),
     extra: [{ symbol: NEXT, expiry: '2027-04-27' }],
   });
-  const rows = page.locator('.cand-row[data-expiry-reason]');
+  const rows = page.locator('.cand-row[data-symbol]');
   await expect(rows).toHaveCount(2, { timeout: 10_000 });
   await page.locator('#opt-exp').click();
   await page.getByRole('option', { name: EXPIRY }).click();

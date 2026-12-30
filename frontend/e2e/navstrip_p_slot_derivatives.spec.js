@@ -33,7 +33,7 @@
  *     (not per-page), so it never remounts/re-reads a per-page push when the
  *     operator navigates between /pulse and /admin/derivatives.
  *   - NavStrip's P slot 1 (`dispPositionsToday`) reads exclusively from
- *     `positionsDayPnlStore.total` (a thin shim over
+ *     `portfolioStore.positions.total.day_pnl` (a thin shim over
  *     `portfolioStore.positions.total.day_pnl`), which sums ALL live
  *     position rows via the pure `baseDayPnlForPosition` function — no
  *     store write, no cross-page coupling, no `_positionsLoaded` gate to
@@ -51,7 +51,7 @@
  *
  * Five quality dimensions:
  * 1. SSOT   — `dispPositionsToday` (NavStrip P slot 1) is assigned only
- *             from `positionsDayPnlStore.total` or a confirmed-empty `0` —
+ *             from `portfolioStore.positions.total.day_pnl` or a confirmed-empty `0` —
  *             never from any derivatives-page-specific value; no
  *             `snapshotTotals`-style shared store exists anywhere.
  *             `_byUnderlyingDay` dead-code with SSOT violation is absent.
@@ -116,22 +116,22 @@ test.describe('NavStrip Day P&L SSOT static guards (2026-09 architecture)', () =
     expect(derivSrc).not.toContain('<PositionStrip');
   });
 
-  test('dispPositionsToday (P slot 1) is assigned exclusively from positionsDayPnlStore.total, a confirmed-empty 0, or null (never-polled)', () => {
+  test('dispPositionsToday (P slot 1) is assigned exclusively from portfolioStore.positions.total.day_pnl, a confirmed-empty 0, or null (never-polled)', () => {
     const stripSrc = readFileSync(_STRIP_FILE, 'utf8');
     // Every assignment site's right-hand side must be one of: the initial
     // state read, the transition-reset literal 0, the freeze/thaw effect's
-    // own `newPTotal` local (itself always `positionsDayPnlStore.total`),
+    // own `newPTotal` local (itself always `portfolioStore.positions.total.day_pnl`),
     // or `null` (2026-10 real-money fix — genuinely unknown, no poll has
     // landed yet this session; see navStripDayPnlNullVsZero.test.js /
     // navstrip_daypnl_null_vs_zero.spec.js for the dedicated coverage) —
     // never anything page-specific.
-    expect(stripSrc).toContain('let dispPositionsToday = $state(positionsDayPnlStore.total ?? null);');
+    expect(stripSrc).toContain('let dispPositionsToday = $state(portfolioStore.positions.total.day_pnl ?? null);');
     const assignments = [...stripSrc.matchAll(/(?<!let )dispPositionsToday\s*=\s*([^;]+);/g)].map(m => m[1].trim());
     expect(assignments.length).toBeGreaterThan(0);
     for (const rhs of assignments) {
       expect(['0', 'newPTotal', 'null']).toContain(rhs);
     }
-    expect(stripSrc).toContain('const newPTotal = positionsDayPnlStore.total;');
+    expect(stripSrc).toContain('const newPTotal = portfolioStore.positions.total.day_pnl;');
   });
 
   test('freeze/thaw effect does not blindly overwrite dispPositionsToday with a transient 0 (swallow-zero guard)', () => {
@@ -155,13 +155,12 @@ test.describe('NavStrip Day P&L SSOT static guards (2026-09 architecture)', () =
     const storeSrc = readFileSync(
       path.join(__dirname, '..', 'src', 'lib', 'data', 'portfolioStore.svelte.js'), 'utf8',
     );
-    expect(storeSrc).toContain('const day_pnl = baseDayPnlForPosition(p);');
+    expect(storeSrc).toContain('...selectPosition(p, ');
     expect(storeSrc).toMatch(/posTotal\.day_pnl\s*\+=\s*p\._day_pnl;/);
-    // positionsDayPnlStore shim exposes this total unmodified.
-    const shimSrc = readFileSync(
-      path.join(__dirname, '..', 'src', 'lib', 'data', 'positionsDayPnlStore.svelte.js'), 'utf8',
+    const rowsSrc = readFileSync(
+      path.join(__dirname, '..', 'src', 'lib', 'data', 'bookRows.js'), 'utf8',
     );
-    expect(shimSrc).toContain('portfolioStore.positions.total.day_pnl');
+    expect(rowsSrc).toContain('const day = baseDayPnlForPosition(r);');
   });
 
   test('derivatives page imports baseDayPnlForPosition (the sole Day P&L SSOT, §1 poll-only redesign)', () => {

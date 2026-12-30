@@ -155,25 +155,10 @@ async def _perf_fetch_all_broker_data() -> tuple:
             _run(_fetch_positions_direct), timeout=45
         )
         try:
-            from backend.api.routes.positions import (
-                _override_stale_close_from_snapshot, _resolve_pending_open_exchanges,
-                _pin_pending_open_rows,
-            )
-            from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
-            await _override_stale_close_from_snapshot(df_positions)
-            # Item 1 (2026-10-22) — same rationale as the holdings branch
-            # above. `_fetch_positions_direct` already ran
-            # `apply_day_change_backstop` INSIDE itself (before this
-            # function's own override call), so there is no later
-            # backstop call here to re-derive day_change_val from this
-            # pin's (now-zeroed) value — safe to pin immediately before
-            # rebuilding the summary.
-            if not df_positions.empty and 'exchange' in df_positions.columns:
-                await prewarm_pending_open_segments(
-                    {str(e).upper() for e in df_positions['exchange'].dropna().unique()}
-                )
-                _pending_exch = _resolve_pending_open_exchanges(df_positions)
-                _pin_pending_open_rows(df_positions, _pending_exch)
+            # #187: the route's own patch sequence (override, baseline rebase,
+            # backstop, pending-open pin), so Day P&L agrees with /api/positions.
+            from backend.api.routes.positions import _patch_raw_positions
+            df_positions = await _patch_raw_positions(df_positions)
             sum_positions = _rebuild_positions_summary(df_positions)
         except Exception as _oe:
             logger.warning(f"[PERF] positions close-override failed (summary unchanged): {_oe}")
@@ -1486,22 +1471,9 @@ async def _preload_db_lkg_cache() -> None:
     frame, corrupting any downstream per-account aggregation that assumes
     one row per account (e.g. `routes/funds.py`'s TOTAL-row sum).
 
-    KNOWN LIMITATION, confirmed live on prod (2026-11-20): `daily_book`'s
-    unique constraint is `(date, account, kind, symbol)`, and `_funds_rows`
-    writes BOTH segments under the SAME sentinel `symbol='__seg__'` — so
-    an account with both segments collapses to ONE row per day, and
-    whichever segment `_snap_fetch_funds` iterates LAST in its
-    `("equity", "commodity")` loop wins the upsert. Confirmed via direct
-    query: EVERY `kind='funds'` row in prod is `exchange='COMMODITY'` —
-    zero `EQUITY` rows exist at all, for any account, on any day
-    checked — so this EQUITY-only filter currently returns NOTHING for
-    ZG0790 (or any other account), making this fix a no-op until
-    `daily_snapshot.py`'s writer is fixed to stop colliding the two
-    segments under one symbol key. This filter is still the right choice
-    once that writer fix lands: mapping commodity figures onto an
-    equity-shaped margins frame would display WRONG numbers, which is
-    worse than showing nothing. Do not loosen this filter to "any
-    segment" as a workaround — fix the writer collision instead.
+    Before #187 both segments shared `symbol='__seg__'`, so prod rows of
+    that period are COMMODITY only; the writer now gives each segment its own.
+    Do not loosen this filter: commodity figures on an equity frame are wrong.
 
     Funds rows are also exempted from the `db.ltp IS NOT NULL` /
     stale-heuristic filter the holdings/positions branch uses below —

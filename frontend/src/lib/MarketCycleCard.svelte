@@ -102,6 +102,7 @@
       <div class="mc-muted">Loading...</div>
     {/if}
 
+    <div class="mc-days fs-fill">
     {#each days as day (day.date)}
       <details class="mc-day" open={day.current || !!filter.trim()} data-testid="mc-day">
         <summary>
@@ -139,12 +140,14 @@
         {/if}
       </details>
     {/each}
+    </div>
   </div>
 {/if}
 
 <style>
   .mc-card { margin-top: 0.6rem; min-width: 0; }
   .mc-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; margin: 0.4rem 0; }
+  .mc-days { overflow-y: auto; }
   .mc-btn {
     font-size: var(--fs-md); font-weight: 700; padding: 0.25rem 0.7rem; cursor: pointer;
     color: var(--algo-amber); background: var(--algo-amber-bg);

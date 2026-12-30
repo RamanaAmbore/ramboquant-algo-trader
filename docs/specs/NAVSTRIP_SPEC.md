@@ -1,5 +1,7 @@
 # NavStrip Specification
 
+**Note (#187)**: `positionsDayPnlStore`, `holdingsDayPnlStore`, `positionsDerivedStore` and `pulseHoldingsStore` were removed. Read `portfolioStore.positions` / `.holdings` wherever they are named below; row and total formulas live in `lib/data/bookRows.js`, and holdings Day P&L is tick-live.
+
 Single source of truth for the NavStrip header band behavior across all market states
 and execution modes. The NavStrip is a fixed band pinned below the navbar showing live
 P&L, margin, cash, and holdings aggregates across all broker accounts.

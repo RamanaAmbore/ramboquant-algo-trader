@@ -205,7 +205,7 @@
 <section class="sl-card">
   <CardHeader title="Sessions" showControls={false} detectOverflow={false}>
     {#snippet left()}
-      <span class="sl-count">{sessions?.length ?? 0} shown</span>
+      <span class="sl-count" title={`${sessions?.length ?? 0} shown`}>{sessions?.length ?? 0}</span>
     {/snippet}
     {#snippet right()}
       <button type="button" class="sl-refresh" onclick={_load}
@@ -229,17 +229,17 @@
       icon="inbox"
     />
   {:else}
-    <div class="sl-table">
+    <div class="sl-table" data-colw="sessions">
       <div class="sl-row sl-row-head">
-        <span class="sl-col-toggle"></span>
-        <span class="sl-col-mode">Mode</span>
-        <span class="sl-col-owner">Owner</span>
-        <span class="sl-col-started">Started</span>
-        <span class="sl-col-ended">Ended</span>
-        <span class="sl-col-duration">Duration</span>
-        <span class="sl-col-orders">Orders</span>
-        <span class="sl-col-events">Events</span>
-        <span class="sl-col-action"></span>
+        <span data-col="toggle" class="sl-col-toggle"></span>
+        <span data-col="mode" class="sl-col-mode">Mode</span>
+        <span data-col="owner" class="sl-col-owner">Owner</span>
+        <span data-col="started" class="sl-col-started">Started</span>
+        <span data-col="ended" class="sl-col-ended">Ended</span>
+        <span data-col="duration" class="sl-col-duration">Duration</span>
+        <span data-col="orders" class="sl-col-orders">Orders</span>
+        <span data-col="events" class="sl-col-events">Events</span>
+        <span data-col="action" class="sl-col-action"></span>
       </div>
       {#each sessions as s (s.id)}
         {@const isActive = s.ended_at == null}
@@ -413,7 +413,7 @@
   }
   .sl-row {
     display: grid;
-    grid-template-columns: 1.4rem 5.2rem 6rem 8.5rem 8.5rem 5rem 4rem 4rem 4.2rem;
+    grid-template-columns: var(--cw-toggle, 1.4rem) var(--cw-mode, 5.2rem) var(--cw-owner, 6rem) var(--cw-started, 8.5rem) var(--cw-ended, 8.5rem) var(--cw-duration, 5rem) var(--cw-orders, 4rem) var(--cw-events, 4rem) var(--cw-action, 4.2rem);
     /* Tracks sum to ~42rem, wider than the mobile breakpoint below.
        Without this, the row (a stretched flex item) clips its own
        border/background at container width while content spills into
@@ -606,6 +606,6 @@
   .sl-stat-down { color: var(--c-short); }
 
   @media (max-width: 640px) {
-    .sl-row { grid-template-columns: 1.2rem 4.6rem 5rem 7.5rem 7.5rem 4.4rem 3.4rem 3.4rem 3.6rem; }
+    .sl-row { grid-template-columns: var(--cw-toggle, 1.2rem) var(--cw-mode, 4.6rem) var(--cw-owner, 5rem) var(--cw-started, 7.5rem) var(--cw-ended, 7.5rem) var(--cw-duration, 4.4rem) var(--cw-orders, 3.4rem) var(--cw-events, 3.4rem) var(--cw-action, 3.6rem); }
   }
 </style>

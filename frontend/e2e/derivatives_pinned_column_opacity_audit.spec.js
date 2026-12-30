@@ -237,62 +237,10 @@ test.describe('Fix 1 (P1) — pinned checkbox cell is a full-width wrapper, not 
   });
 });
 
-test.describe('Fix 2 (P1) — St badge composite never drops the opaque floor beneath its own colour', () => {
-  test('source: leg-row and anchor-row St cell background composes the badge colour as a TOP layer, never a bare style:background replacement', () => {
-    const legSrc = readFileSync(LEG_ROW_SOURCE_PATH, 'utf-8');
-    const pageSrc = readFileSync(PAGE_SOURCE_PATH, 'utf-8');
-
-    // Leg row: no longer a bare `style:background={... _stateBadge.bg ...}`
-    // — the markup now reads a pre-composed `_stateCellBg` derived value.
-    expect(legSrc).not.toMatch(/style:background=\{legsTab === 'expiry' \? null : \(_stateBadge\.bg/);
-    expect(legSrc).toMatch(/style:background=\{_stateCellBg\}/);
-    // The derived composite itself must layer badge-tint over --row-bg
-    // over an opaque floor — the same 3-term shape `.cand-sym-acct` uses.
-    expect(legSrc).toMatch(/_stateCellBg = \$derived\(/);
-    expect(legSrc).toContain('linear-gradient(${_stateBadge.bg}, ${_stateBadge.bg}),');
-    expect(legSrc).toMatch(/var\(--row-bg, transparent\), var\(--row-bg, transparent\)\)/);
-    expect(legSrc).toMatch(/var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\)/);
-
-    // Anchor row (+page.svelte): same fix, same shape.
-    expect(pageSrc).not.toMatch(/style:background=\{_anchorBadge\.bg\}/);
-    expect(pageSrc).toMatch(/style:background=\{_anchorStateCellBg\}/);
-    expect(pageSrc).toMatch(/_anchorStateCellBg = `linear-gradient\(\$\{_anchorBadge\.bg\}, \$\{_anchorBadge\.bg\}\),/);
-  });
-
-  test('live: leg-row St badge cell (Paired view) is fully opaque and its own colour is still visible', async ({ page }) => {
+test.describe('Fix 2 (P1) — no St badge cell left to composite (issue 179)', () => {
+  test('live: Paired view renders no St cell, on leg rows or the anchor', async ({ page }) => {
     await setupDerivativesPage(page, { paired: true });
-    const scrollEl = page.locator('.cand-scroll').first();
-    await scrollEl.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
-    await page.waitForTimeout(150);
-
-    const stateCell = page.locator('.cand-state-cell[style*="background"]').first();
-    await expect(stateCell).toBeVisible({ timeout: 10_000 });
-    const d = await stateCell.evaluate((el) => {
-      const cs = getComputedStyle(el);
-      return { bgImage: cs.backgroundImage, bgColor: cs.backgroundColor };
-    });
-    expect(_isOpaqueBackground(d), `St badge cell not opaque: ${JSON.stringify(d)}`).toBe(true);
-    // Two gradient layers (badge tint + row-bg) are both present in the
-    // computed background-image stack — i.e. the badge's own colour is
-    // genuinely still showing, not silently dropped by the opacity fix.
-    const layerCount = (d.bgImage.match(/linear-gradient\(/g) || []).length;
-    expect(layerCount, `expected 2 gradient layers (badge tint + row-bg), got: ${d.bgImage}`).toBe(2);
-  });
-
-  test('live: underlying-anchor row St badge cell is fully opaque', async ({ page }) => {
-    await setupDerivativesPage(page, { paired: true });
-    const scrollEl = page.locator('.cand-scroll').first();
-    await scrollEl.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
-    await page.waitForTimeout(150);
-
-    const anchorStateCell = page.locator('.cand-row-underlying-anchor > .cand-state-cell').first();
-    const count = await anchorStateCell.count();
-    expect(!(count === 0), 'no underlying-anchor row rendered for this fixture').toBe(true);
-    const d = await anchorStateCell.evaluate((el) => {
-      const cs = getComputedStyle(el);
-      return { bgImage: cs.backgroundImage, bgColor: cs.backgroundColor };
-    });
-    expect(_isOpaqueBackground(d), `anchor St badge cell not opaque: ${JSON.stringify(d)}`).toBe(true);
+    await expect(page.locator('.cand-state-cell, .cand-state-hdr')).toHaveCount(0);
   });
 });
 
@@ -599,56 +547,12 @@ test.describe('Fix 8 (P2) — Snapshot TOTAL row gets the same pinned divider as
   });
 });
 
-test.describe('Fix 9 (P2) — Exp Close band header pill is pinned, header has an opaque background floor', () => {
-  test('source: .expiry-band-pill carries grid-pin-sticky; .expiry-band-header declares an opaque background', () => {
-    const legSrc = readFileSync(LEG_ROW_SOURCE_PATH, 'utf-8');
-    expect(legSrc).toMatch(/<span class="expiry-band-pill grid-pin-sticky">/);
-    const headerBlock = legSrc.slice(legSrc.indexOf('.expiry-band-header {'), legSrc.indexOf('\n  }', legSrc.indexOf('.expiry-band-header {')));
-    expect(headerBlock).toMatch(/background:\s*var\(--grid-pin-bg-base, (?:#1d2a44|var\(--card-stop-mid\))\);/);
-  });
-
-  test('live: Exp Close band pill stays visible (sticky) and the header row is opaque, while scrolled', async ({ page }) => {
+test.describe('Fix 9 (P2) — no Exp Close band header left to pin (issue 179)', () => {
+  test('live: Exp Close renders no band header', async ({ page }) => {
     await setupDerivativesPage(page);
-    const trigger = page.locator('#opt-legs-view');
-    await trigger.click();
+    await page.locator('#opt-legs-view').click();
     await page.getByRole('option', { name: /^Exp Close/ }).click();
-    await page.waitForTimeout(300);
-
-    const bandHeader = page.locator('.expiry-band-header').first();
-    const count = await bandHeader.count();
-    expect(!(count === 0), 'no Exp Close band header rendered for this fixture').toBe(true);
-    await expect(bandHeader).toBeVisible({ timeout: 10_000 });
-
-    const scrollEl = page.locator('.cand-scroll').first();
-    await scrollEl.evaluate((el) => { el.scrollLeft = el.scrollWidth; });
-    await page.waitForTimeout(150);
-
-    const d = await bandHeader.evaluate((el) => {
-      const pill = el.querySelector('.expiry-band-pill');
-      const headerCs = getComputedStyle(el);
-      const pillCs = getComputedStyle(pill);
-      const pillRect = pill.getBoundingClientRect();
-      return {
-        headerBg: headerCs.backgroundColor,
-        pillPosition: pillCs.position,
-        pillLeft: pillCs.left,
-        pillX: pillRect.x,
-      };
-    });
-    expect(_isOpaqueBackground({ bgImage: '', bgColor: d.headerBg }), `band header not opaque: ${d.headerBg}`).toBe(true);
-    expect(d.pillPosition).toBe('sticky');
-
-    // The pill must win hit-testing at its own on-screen coordinates
-    // after scrolling (i.e. it genuinely stayed in the viewport, not
-    // merely `position: sticky` with no visible effect).
-    const hit = await page.evaluate(() => {
-      const header = document.querySelector('.expiry-band-header');
-      const pill = header.querySelector('.expiry-band-pill');
-      const r = pill.getBoundingClientRect();
-      const el = document.elementFromPoint(r.x + 2, r.y + r.height / 2);
-      return !!el && (el.classList.contains('expiry-band-pill') || !!el.closest('.expiry-band-pill'));
-    });
-    expect(hit, 'band pill must win hit-testing at its own coordinates after scrolling').toBe(true);
+    await expect(page.locator('.expiry-band-header, .expiry-band-pill')).toHaveCount(0);
   });
 });
 

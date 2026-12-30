@@ -36,6 +36,8 @@ import { expFigures } from './fixtures/payoffPills.js';
 import { mockDerivativesApi } from './fixtures/derivMock.js';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 test.setTimeout(90_000);
 
 const TIMEOUT = 20_000;
@@ -208,7 +210,7 @@ test.describe('P&L value surfaces — NavStrip P pill and derivatives Legs (mock
   // Static pins: the current implementation's contract, not its history.
   // ─────────────────────────────────────────────────────────────────
   test('7-Stale: nav.js baseDayPnlForPosition keeps the baseline-diff formula and the baseline-gap substitute', () => {
-    const navJs = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/lib/data/nav.js', 'utf-8');
+    const navJs = readFileSync(REPO + '/frontend/src/lib/data/nav.js', 'utf-8');
     const start = navJs.indexOf('export function baseDayPnlForPosition(');
     expect(start, 'baseDayPnlForPosition must be exported from nav.js').toBeGreaterThan(-1);
     const body = navJs.slice(start, navJs.indexOf('\n}', start));
@@ -220,7 +222,7 @@ test.describe('P&L value surfaces — NavStrip P pill and derivatives Legs (mock
   });
 
   test('8-Stale: derivatives _legsExpPnlTotal sums enabled legs through one filter + valuer shell', () => {
-    const derivJs = readFileSync('/Users/ramanambore/projects/ramboq/frontend/src/routes/(algo)/admin/derivatives/+page.svelte', 'utf-8');
+    const derivJs = readFileSync(REPO + '/frontend/src/routes/(algo)/admin/derivatives/+page.svelte', 'utf-8');
     expect(derivJs).toContain('const _legsExpPnlTotal = $derived.by(() => _sumEnabledLegsExpPnl(_legExpPnlLive));');
     expect(derivJs).toContain('function _sumEnabledLegsExpPnl(');
     expect(derivJs).toContain('.filter(c => _isLegEnabled(c))');

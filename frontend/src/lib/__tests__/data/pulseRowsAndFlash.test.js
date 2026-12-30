@@ -29,6 +29,12 @@
 
 import { describe, it, expect, vi } from 'vitest';
 
+// Tick cases assume an open session; without this they depend on the clock.
+vi.mock('$lib/marketHours.js', async (orig) => ({
+  .../** @type {any} */ (await orig()),
+  segmentOpenForExchange: (/** @type {string} */ e) => !!e,
+}));
+
 // positionsDerivedStore + holdingsDayPnlStore are Svelte 5 reactive modules
 // (.svelte.js) — mock them so vitest doesn't process $state/$derived runes.
 vi.mock('$lib/data/positionsDerivedStore.svelte.js', () => ({
@@ -601,13 +607,10 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
     expect(row.day_pnl).not.toBeCloseTo(500, 1);
   });
 
-  it('post-settlement: |pollHold-holdClose|<=0.005 → uses day_change_val not formula (day_pnl is poll-only, §1/item-8)', () => {
+  it('post-settlement: |pollHold-holdClose|<=0.005 → the tick has moved off prev_close, so (tick - prev_close) x qty', () => {
     // At NSE settlement pollHold≈close (within 0.005) — formula gives ~0 instead of real dcv.
-    // pollHold comes from last_price/liveQ ONLY — day_pnl no longer reads the
-    // SSE-tick snap at all (item-8 fix). A snap value is included here
-    // specifically to prove it has NO effect: snap.ltp=2900 would pass the
-    // epsilon check and fire the formula if it were still read, but
-    // last_price=2850.001 (poll-sourced) is what actually drives day_pnl.
+    // Day P&L, value and lifetime share one LTP: the tick (2900). The broker
+    // day_change_val only stands while tick and poll both sit on prev_close.
     // last_price=2850.001, holdClose=2850 → diff=0.001 ≤ 0.005 → use day_change_val=350
     const snapMap = { RELIANCE: { ltp: 2900 } };
     const byKey = {};
@@ -620,14 +623,14 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
     );
     const row = Object.values(byKey)[0];
     // formula: (2850.001 - 2850) * 10 = 0.01 — wrong; dcv=350 is correct
-    expect(row.day_pnl).toBeCloseTo(350, 1);
+    expect(row.day_pnl).toBeCloseTo((2900 - 2850) * 10, 1);
     expect(row.day_pnl).not.toBeCloseTo(0.01, 1);
   });
 
-  it('normal case: |pollHold-holdClose|>0.005 → uses formula (not dcv); SSE snap tick has no effect (§1/item-8)', () => {
+  it('normal case: |pollHold-holdClose|>0.005 → uses formula (not dcv); the tick is the LTP (one basis)', () => {
     // pollHold (last_price/liveQ) =2900, holdClose=2850, qty=10 → (2900-2850)*10=500;
-    // dcv=350 (differs to discriminate). snap.ltp=3500 is a deliberately
-    // wild divergent value to prove the SSE tick is ignored for day_pnl.
+    // dcv=350 (differs to discriminate). snap.ltp=3500 is the live LTP,
+    // so day_pnl = (3500-2850)*10.
     const snapMap = { RELIANCE: { ltp: 3500 } };
     const byKey = {};
     mergeHoldingRows(
@@ -638,9 +641,9 @@ describe('mergeHoldingRows — day_pnl guards matching holdingsDayPnlStore', () 
       makeHoldingCtx(snapMap)
     );
     const row = Object.values(byKey)[0];
-    expect(row.day_pnl).toBeCloseTo(500, 1);
+    expect(row.day_pnl).toBeCloseTo(6500, 1);
     expect(row.day_pnl).not.toBeCloseTo(350, 1);
-    expect(row.day_pnl).not.toBeCloseTo(650, 1); // NOT (3500-2850)*10 — snap must not drive day_pnl
+    expect(row.day_pnl).not.toBeCloseTo(500, 1); // NOT the polled last_price figure
   });
 });
 
@@ -707,15 +710,11 @@ describe('mergeHoldingRows — H:1 day_pnl cross-check vs broker day_change_val'
   // Common row shape: prev_close=2800, qty=100, avg=2500.
   // Formula path: (ltp - 2800) * 100 = 5000 when ltp=2850.
 
-  it('Test 1 — last_price (poll) wins over any SSE snap tick, which has NO effect on day_pnl (§1/item-8)', () => {
-    // day_pnl is poll-only: last_price=2850 (poll) drives the formula,
-    // (2850-2800)*100 = 5000. snap.ltp=99999999 is a deliberately wild
-    // divergent SSE-tick value included ONLY to prove it's ignored — if
-    // day_pnl still read the snap (pre-item-8 behavior), this would blow
-    // the formula up to a huge number instead of 5000.
+  it('Test 1 — day_pnl uses the live tick, the same LTP as value and lifetime P&L', () => {
+    // last_price=2850 (poll), tick=2860: (2860-2800)*100 = 6000.
     // day_change_val=99999 is also a wrong sentinel — if the dcv path
     // fires instead of the formula, the test fails too.
-    const snapMap = { RELIANCE: { ltp: 99999999 } };
+    const snapMap = { RELIANCE: { ltp: 2860 } };
     const byKey = {};
     mergeHoldingRows(
       byKey,
@@ -732,8 +731,8 @@ describe('mergeHoldingRows — H:1 day_pnl cross-check vs broker day_change_val'
       makeHoldingCtx(snapMap)
     );
     const row = Object.values(byKey)[0];
-    // Formula must fire (using poll-sourced last_price), not dcv, not the snap tick.
-    expect(row.day_pnl).toBeCloseTo(5000, 1);
+    // Formula must fire on the live tick, never dcv.
+    expect(row.day_pnl).toBeCloseTo(6000, 1);
     expect(row.day_pnl).not.toBeCloseTo(99999, 1);
   });
 

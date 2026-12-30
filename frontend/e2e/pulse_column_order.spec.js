@@ -64,7 +64,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
           .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
           .filter(Boolean);
 
-        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %'), closeIdx: texts.indexOf('P.Close') };
+        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %' || t === 'Day %'), closeIdx: texts.indexOf('P.Close') };
       }
       return Array.from(document.querySelectorAll('.ag-theme-algo.bucket-grid')).map(readGrid);
     });
@@ -76,6 +76,9 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
     }
 
     expect(result.length, 'at least one grid must have rendered headers').toBeGreaterThan(0);
+    // #187: price change is "Chg %"; day P&L over previous value is "Day %".
+    expect(result.some(g => g.texts.includes('Chg %')), 'a price-change "Chg %" header').toBe(true);
+    expect(result.some(g => g.texts.includes('Day %')), 'a day P&L "Day %" header').toBe(true);
 
     let checkedCount = 0;
     for (const g of result) {
@@ -132,7 +135,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
         const texts = Array.from(grid.querySelectorAll('.ag-header-cell'))
           .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
           .filter(Boolean);
-        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %'), closeIdx: texts.indexOf('P.Close') };
+        return { label, texts, dayPctIdx: texts.findIndex(t => t === 'Chg %' || t === 'Day %'), closeIdx: texts.indexOf('P.Close') };
       }
       return Array.from(document.querySelectorAll('.ag-theme-algo.bucket-grid'))
         .map(readGrid)
@@ -225,7 +228,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
         const texts = Array.from(grid.querySelectorAll('.ag-header-cell'))
           .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
           .filter(Boolean);
-        const ltpIdx = texts.indexOf('LTP'), dayPctIdx = texts.findIndex(t => t === 'Chg %');
+        const ltpIdx = texts.indexOf('LTP'), dayPctIdx = texts.findIndex(t => t === 'Chg %' || t === 'Day %');
         if (ltpIdx !== -1 && dayPctIdx !== -1) return { bucket: cls, ltpIdx, dayPctIdx };
       }
       return null;

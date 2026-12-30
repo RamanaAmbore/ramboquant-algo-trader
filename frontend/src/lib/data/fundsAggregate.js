@@ -79,27 +79,6 @@ export function totalForScope(total, fundRows, accounts) {
 }
 
 /**
- * All-accounts funds figures as one row (OrderTicket's no-account pill): the
- * backend TOTAL row, or a sum of `fundRows` while no TOTAL has been received
- * (cold start from the disk cache). The backend never marks TOTAL stale, so
- * `account_stale` always comes from the per-account rows.
- * @param {any[]} fundRows
- * @param {any | null} [total]
- */
-export function crossAccountFunds(fundRows, total = null) {
-  const rows = fundRows.filter((f) => !_isTotalRow(f));
-  const pick = (/** @type {string} */ k) => total
-    ? Number(total[k] || 0)
-    : rows.reduce((s, f) => s + Number(f?.[k] || 0), 0);
-  return {
-    account: 'TOTAL',
-    cash: pick('cash'), avail_margin: pick('avail_margin'), used_margin: pick('used_margin'),
-    collateral: pick('collateral'), live_cash: pick('live_cash'),
-    account_stale: rows.some((f) => f?.account_stale === true),
-  };
-}
-
-/**
  * All-accounts avail_margin: the backend TOTAL row's, else Σ over `fundRows`.
  * @param {any[] | null | undefined} fundRows
  * @param {any | null} [total]
@@ -178,52 +157,21 @@ export function sumLiveCashTotal(fundRows) {
 }
 
 /**
- * Margin utilisation percentage (0-100 SCALE, NOT a 0-1 fraction) for a
- * single funds row — `used_margin / (used_margin + avail_margin) × 100`.
- * Accepts either a real funds row or a synthetic `{avail_margin,
- * used_margin}` aggregate (e.g. a TOTAL row's own pre-summed legs), so
- * one function covers both the per-account and the cross-account total
- * case — callers just pass the already-summed legs for the total.
- *
- * Returns `0` (not null) when total margin capacity is non-positive — a
- * confirmed-zero-capacity account has a confirmed 0% utilisation; this
- * matches the existing convention already shipped in
- * `portfolioStore.svelte.js`'s `_fundsAgg`.
- *
- * 2026-12 Wave 2 Fix 9 consolidation: before this, `NavBreakdown.svelte`
- * and `dashboard/+page.svelte` each independently computed a 0-1
- * FRACTION under the identical field name `utilPct`/`util_pct`, neither
- * reading `portfolioStore.svelte.js`'s own `_fundsAgg.utilPct`, which is
- * ×100. NavBreakdown's grid column rendered that 0-1 fraction through
- * `agPctFmt`/`pctFmt` — which does no internal ×100 scaling of its own —
- * so a genuine 42% utilisation rendered as the literal text "0.42%" on
- * screen. Switching every caller to this one ×100 helper fixes that
- * display bug as a side effect of the consolidation.
- *
- * @param {{avail_margin?: number|null, used_margin?: number|null, util_pct?: number|null, util_pct_or_null?: number|null}} f
- * @returns {number}
- */
-export function fundsRowUtilPct(f) {
-  // #76: the backend /funds payload carries util_pct; derive only when absent (older/cached payload, synthetic aggregate).
-  if (_isNum(f?.util_pct)) return f.util_pct;
-  const avail = Number(f?.avail_margin || 0);
-  const used  = Number(f?.used_margin  || 0);
-  const total = used + avail;
-  return total > 0 ? (used / total) * 100 : 0;
-}
-
-/**
- * Same ×100 utilisation as `fundsRowUtilPct`, but `null` (grid renders "—") when the row has no positive
- * margin capacity, for grids that show an unknown rather than a confirmed 0% (PerformancePage funds grid).
- * One formula, two empty-capacity conventions; no caller re-derives used / (used + avail).
+ * Margin utilisation percentage (0-100 SCALE, NOT a 0-1 fraction) for a funds
+ * row or a synthetic `{avail_margin, used_margin}` aggregate:
+ * `used / (used + avail) × 100`. `null` (grids render "—") when there is no
+ * positive margin capacity: no margin is not a confirmed 0% utilisation.
+ * The payload `util_pct_or_null` (#76, null is a real value) wins; `util_pct`
+ * is trusted only when there is capacity.
  * @param {{avail_margin?: number|null, used_margin?: number|null, util_pct?: number|null, util_pct_or_null?: number|null}} f
  * @returns {number|null}
  */
-export function fundsRowUtilPctOrNull(f) {
-  // #76: payload util_pct_or_null (null is a real value: empty capacity); derive only when the key is absent.
+export function fundsRowUtilPct(f) {
   if (f && 'util_pct_or_null' in f && (f.util_pct_or_null === null || _isNum(f.util_pct_or_null))) return f.util_pct_or_null;
-  const total = Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
-  return total > 0 ? fundsRowUtilPct(f) : null;
+  const used  = Number(f?.used_margin || 0);
+  const total = used + Number(f?.avail_margin || 0);
+  if (!(total > 0)) return null;
+  return _isNum(f?.util_pct) ? f.util_pct : (used / total) * 100;
 }
 
 /**
@@ -234,4 +182,71 @@ export function fundsRowUtilPctOrNull(f) {
 export function fundsRowTotalMargin(f) {
   if (_isNum(f?.total_margin)) return f.total_margin;
   return Number(f?.used_margin || 0) + Number(f?.avail_margin || 0);
+}
+
+/**
+ * @typedef {{cash: number, live_cash: number, avail_margin: number, used_margin: number,
+ *            collateral: number, totalMargin: number, utilPct: number|null, account_stale: boolean,
+ *            avail_known?: boolean}} FundsEntry
+ */
+
+/**
+ * THE funds element (issue 187): one entry per account plus the total, published as
+ * `portfolioStore.funds`. `cash` is `liveCashOf` (`live_cash` is the same figure,
+ * kept for existing readers). Total margins come from the backend TOTAL row when
+ * present, else the sum of the rows; a stale account is still summed and flags
+ * the total stale.
+ *
+ * @param {any[] | null | undefined} fundRows
+ * @param {any | null} [backendTotal]
+ * @returns {{total: FundsEntry, byAccount: Record<string, FundsEntry>} | null}
+ *   null when no funds poll has ever landed (unknown, not 0)
+ */
+export function buildFunds(fundRows, backendTotal = null) {
+  if (!fundRows?.length) return null;
+  const byAccount = /** @type {Record<string, FundsEntry>} */ ({});
+  let used = 0, collateral = 0, stale = false;
+  for (const f of fundRows) {
+    const acct = String(f?.account || '').toUpperCase();
+    if (!acct || acct === 'TOTAL') continue;
+    const cash = liveCashOf(f);
+    const e = {
+      cash, live_cash: cash,
+      avail_margin: Number(f?.avail_margin ?? 0),
+      // False when the broker sent no margin figure: the 0 above is not a reading.
+      avail_known:  f?.avail_margin != null,
+      used_margin:  Number(f?.used_margin  ?? 0),
+      collateral:   Number(f?.collateral   ?? 0),
+      totalMargin:  fundsRowTotalMargin(f),
+      utilPct:      fundsRowUtilPct(f),
+      account_stale: f?.account_stale === true,
+    };
+    byAccount[acct] = e;
+    used += e.used_margin;
+    collateral += e.collateral;
+    stale = stale || e.account_stale;
+  }
+  const bt = backendTotal;
+  const cash = sumLiveCashTotal(fundRows) ?? 0;
+  const avail_margin = sumMarginAvail(fundRows, bt) ?? 0;
+  const used_margin = bt?.used_margin != null ? Number(bt.used_margin) : used;
+  const total = {
+    cash, live_cash: cash, avail_margin, used_margin,
+    collateral: bt?.collateral != null ? Number(bt.collateral) : collateral,
+    totalMargin: sumMarginTotal(fundRows, bt) ?? 0,
+    utilPct: fundsRowUtilPct({ avail_margin, used_margin, util_pct: bt?.util_pct }),
+    account_stale: stale,
+  };
+  return { total, byAccount };
+}
+
+/**
+ * The entry for one account, or for 'TOTAL'; null when not loaded / not found.
+ * @param {{total: any, byAccount: Record<string, any>} | null | undefined} funds
+ * @param {string | null | undefined} account
+ */
+export function fundsFor(funds, account) {
+  const acct = String(account || '').toUpperCase();
+  if (!funds || !acct) return null;
+  return (acct === 'TOTAL' ? funds.total : funds.byAccount?.[acct]) ?? null;
 }

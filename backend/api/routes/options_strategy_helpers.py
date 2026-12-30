@@ -4,6 +4,8 @@ No behaviour change: bodies are moved verbatim; `backend.api.routes.options`
 re-exports every name so existing imports and patch targets keep working.
 """
 from __future__ import annotations
+from backend.api.helpers import price_for
+from backend.api.helpers.price_for_wrap import closed_prices
 from backend.api.helpers.quote_gateway import gateway_quote
 from backend.api.algo.derivatives import DEFAULT_RISK_FREE, _accumulate_leg_slice, days_to_expiry, option_quote_key, parse_tradingsymbol
 from litestar.exceptions import HTTPException
@@ -462,7 +464,8 @@ async def _strategy_snapshot_quote_fallback(need_quote: dict) -> dict:
                     "SELECT DISTINCT ON (symbol) symbol, ltp "
                     "FROM daily_book "
                     "WHERE symbol = ANY(:syms) AND kind IN ('positions', 'holdings') "
-                    "AND ltp IS NOT NULL AND ltp > 0 "
+                    "AND ltp IS NOT NULL AND ltp > 0 AND COALESCE(qty, 0) <> 0 "
+                    "AND COALESCE(payload_json, '') NOT LIKE '%\"ltp_source\": %' "
                     "ORDER BY symbol, captured_at DESC"
                 ),
                 {"syms": symbols},
@@ -470,10 +473,12 @@ async def _strategy_snapshot_quote_fallback(need_quote: dict) -> dict:
             rows = result.all()
     except Exception as e:
         logger.warning(f"Strategy snapshot-quote fallback failed: {e}")
-        return {}
+        rows = []                       # the stored session prices below still apply
     by_sym = {r[0]: float(r[1]) for r in rows}
+    pairs = {key: price_for.pair_of(key) for key in need_quote}
+    stored = await closed_prices(set(pairs.values()))      # the session's price wins
     for quote_key, sym in need_quote.items():
-        ltp = by_sym.get(sym)
+        ltp = stored.get(pairs[quote_key]) or by_sym.get(sym)
         if ltp is not None:
             out[quote_key] = {"last_price": None, "ohlc": {"close": ltp}}
     return out

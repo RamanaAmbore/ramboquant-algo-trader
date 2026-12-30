@@ -105,21 +105,12 @@ test('SSOT: findNearestFuture uses strict r.x > today (expiry-day roll)', () => 
   ).toBe(true);
 });
 
-test('SSOT: liveSpot reads the per-root _undLive map first (batch-quote fallback lives inside it)', () => {
+test('SSOT: liveSpot reads the per-root underlyingQuote map (batch-quote fallback lives inside it)', () => {
   const src = fs.readFileSync(
     path.resolve(process.cwd(), 'src/routes/(algo)/admin/derivatives/+page.svelte'),
     'utf8'
   );
-
-  // liveSpot must include a fallback on _underlyingQuotes[selectedUnderlying]?.ltp
-  const spotIdx = src.indexOf('const liveSpot = $derived.by');
-  const spotEnd  = src.indexOf('\n  });', spotIdx) + 6;
-  const spotBody = src.slice(spotIdx, spotEnd);
-
-  expect(
-    spotBody.includes('_undLive[selectedUnderlying]?.ltp'),
-    'liveSpot must read the per-root _undLive map (batchQuote fallback is inside it)'
-  ).toBe(true);
+  expect(src).toContain('const liveSpot = $derived(_undQuotes[selectedUnderlying]?.ltp ?? undefined);');
 });
 
 // ── Viewport matrix: desktop + mobile ───────────────────────────────────────

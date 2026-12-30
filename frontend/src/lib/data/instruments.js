@@ -6,6 +6,7 @@ import { isMcxFutureStillCurrent, todayIST } from '../dateFormat.js';
 // Default-exchange priority (lower wins) — mirrors backend EXCHANGE_PRIORITY,
 // which is the registry's own all_exchanges order. Unknown exchanges rank last.
 import { exchangeRank as _exchRank } from '$lib/data/exchangeSegment.js';
+import { lotSizeFrom } from '$lib/data/lotSize.js';
 const _DERIV_TYPES = new Set(['CE', 'PE', 'FUT']);
 
 /**
@@ -400,6 +401,15 @@ export function getInstrument(tradingsymbol) {
   return _byTradingsymbol.get(String(tradingsymbol).toUpperCase()) || null;
 }
 
+/**
+ * Lot size for a tradingsymbol (issue 187): cache `ls`, else `row.lot_size`, else 0
+ * (unknown; never 1). See lotSize.js.
+ * @param {string} symbol
+ * @param {{lot_size?: number|null}|null} [row]
+ */
+export function lotSizeFor(symbol, row) {
+  return lotSizeFrom(getInstrument(symbol), row);
+}
 
 /** Every exchange a tradingsymbol trades on. Most symbols return
  *  one entry; dual-listed equities (RELIANCE / IFCI / etc.) return

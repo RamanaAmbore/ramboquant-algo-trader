@@ -1,62 +1,32 @@
 /**
  * navbreakdown_daypnl_ssot.spec.js
  *
- * Verifies that NavBreakdown.svelte TOTAL row day P&L reads from
- * positionsDayPnlStore.total (the same SSOT as NavStrip P:1) rather than
- * summing baseDayPnlForPosition across per-account rows.
- *
- * Background: when MarketPulse calls setFromPulse(byKey, total), _pulseTotal
- * diverges from Σ baseDayPnlForPosition because Pulse uses cq-accurate quotes.
- * NavStrip P:1 reads positionsDayPnlStore.total (_pulseTotal ?? _store.total).
- * NavBreakdown TOTAL must read the same store so both surfaces always agree.
- *
- * Three quality dimensions:
- *  1. SSOT   — NavBreakdown imports positionsDayPnlStore from the correct path
- *  2. Usage  — _pTotal.dayPnl is set to positionsDayPnlStore.total (not a reduce)
- *  3. Stale  — the old _pByAcct.reduce pattern is absent from the _pTotal block
- *
- * Run:
- *   npx playwright test e2e/navbreakdown_daypnl_ssot.spec.js \
- *   --project=chromium-desktop --workers=1
+ * NavBreakdown TOTAL day P&L reads portfolioStore.positions.total.day_pnl (the
+ * same figure as NavStrip P:1), never a sum of its own per-account rows.
  */
 
 import { test, expect } from '@playwright/test';
 import { readFileSync } from 'fs';
 
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
 const NAV_BREAKDOWN_PATH =
-  '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+  REPO + '/frontend/src/lib/NavBreakdown.svelte';
 
 test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
-  // ── Test 1: SSOT — NavBreakdown imports positionsDayPnlStore ─────────────
-  test('1-SSOT: NavBreakdown.svelte imports positionsDayPnlStore from the correct module', () => {
-    let source = '';
-    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-
-    // Must import positionsDayPnlStore
-    expect(source, 'NavBreakdown should import positionsDayPnlStore').toContain(
-      'positionsDayPnlStore'
-    );
-
-    // Import must reference the canonical module path
-    expect(
-      source,
-      'NavBreakdown should import from positionsDayPnlStore.svelte.js'
-    ).toContain("from '$lib/data/positionsDayPnlStore.svelte.js'");
-
-    console.log('[navbreakdown_daypnl_ssot] positionsDayPnlStore import verified');
+  // ── Test 1: SSOT — NavBreakdown reads portfolioStore ─────────────────────
+  test('1-SSOT: NavBreakdown.svelte imports portfolioStore from the correct module', () => {
+    const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
+    expect(source, 'NavBreakdown should read portfolioStore').toContain('portfolioStore.positions');
+    expect(source, 'NavBreakdown should import from portfolioStore.svelte.js')
+      .toContain("from '$lib/data/portfolioStore.svelte.js'");
   });
 
-  // ── Test 2: Usage — _pTotal.dayPnl reads positionsDayPnlStore.total ──────
-  test('2-Usage: _pTotal.dayPnl is set to positionsDayPnlStore.total', () => {
-    let source = '';
-    source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
-
-    // The _pTotal block must assign positionsDayPnlStore.total to dayPnl.
-    // Accept any whitespace between 'dayPnl:' and 'positionsDayPnlStore.total'.
-    const hasPulseTotal = /dayPnl\s*:\s*positionsDayPnlStore\.total/.test(source);
-    expect(hasPulseTotal, '_pTotal.dayPnl must equal positionsDayPnlStore.total').toBe(true);
-
-    console.log('[navbreakdown_daypnl_ssot] _pTotal.dayPnl = positionsDayPnlStore.total verified');
+  // ── Test 2: Usage — _pTotal.dayPnl reads the store total ─────────────────
+  test('2-Usage: _pTotal.dayPnl is set to portfolioStore.positions.total.day_pnl', () => {
+    const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
+    expect(/dayPnl\s*:\s*portfolioStore\.positions\.total\.day_pnl/.test(source),
+      '_pTotal.dayPnl must equal the store total').toBe(true);
   });
 
   // ── Test 3: Stale-code grep — old reduce pattern is absent from _pTotal ──
@@ -79,7 +49,7 @@ test.describe('NavBreakdown TOTAL day P&L SSOT', () => {
     const hasOldReduce = /dayPnl\s*:\s*_pByAcct\.reduce/.test(pTotalBlock);
     expect(
       hasOldReduce,
-      '_pTotal.dayPnl must not use _pByAcct.reduce — use positionsDayPnlStore.total instead'
+      '_pTotal.dayPnl must not use _pByAcct.reduce — use the portfolioStore total instead'
     ).toBe(false);
 
     // lifetimePnl and expiryPnl still use reduce (unchanged) — verify they remain.
@@ -163,7 +133,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
   });
 
   test('the misleading "matches NavStrip pill values" colour-convention comment is corrected', () => {
-    const path = '/Users/ramanambore/projects/ramboq/frontend/src/lib/data/algoGridUtils.js';
+    const path = REPO + '/frontend/src/lib/data/algoGridUtils.js';
     let source = '';
     source = readFileSync(path, 'utf-8');
     // The old, wrong claim ("Color convention matches NavStrip pill
@@ -184,7 +154,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
 // "Theoretical Day P&L" to "Day Model P&L" 2026-12-03 (same metric).
 test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () => {
   const NAV_BREAKDOWN_PATH =
-    '/Users/ramanambore/projects/ramboq/frontend/src/lib/NavBreakdown.svelte';
+    REPO + '/frontend/src/lib/NavBreakdown.svelte';
 
   test('_pCols has a model column, numeric-formatted like its siblings', () => {
     const source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');

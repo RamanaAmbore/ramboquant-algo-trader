@@ -1,6 +1,7 @@
 import { resolveVirtual } from './rootOf.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
+import { sessionBoundaryMs, closeSourcePriority } from './symbolStoreArbitration.js';
 import { MCX_COMMODITIES, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES, CDS_CURRENCIES } from './underlyingRoots.js';
 
 /**
@@ -156,155 +157,20 @@ export function resolveUnderlyingTradingsymbol(root, findNearestFut) {
   return resolveUnderlying(root, findNearestFut)?.tradingsymbol ?? String(root || '').toUpperCase();
 }
 
-/**
- * Held-instruments-only P.Close basis (2026-09, Commit 8) — operator-
- * confirmed scope during planning. Per CLAUDE.md's "close_price / ltp
- * invariant," a position/holding row's own `prev_close` is ALREADY the
- * backend-corrected `daily_book.ltp` value (the most recent settlement
- * snapshot — see `_override_stale_close_from_snapshot`/
- * `_override_stale_close_for_holdings`, commit 93689676) — the frontend
- * does not need to re-derive settlement data itself. This function only
- * needs to FIND the held row (if any) whose resolved tradingsymbol matches
- * the underlying's OWN front-month resolution, and prefer its already-
- * correct `prev_close` over Kite's `ohlc.close`/`quote.prev_close` (BHAV-
- * copy-sourced, documented stale overnight — see docs/reference/nav-pnl.md's "Kite
- * close_price stale overnight").
- *
- * Scope (operator-confirmed): held-instruments-only. When the underlying
- * itself is NOT held as a position or holding (a pure index, or an unheld
- * front-month future), there is no `daily_book` row for it and this
- * function does NOT attempt to derive one — it falls back to the
- * EXPLICIT, clearly-labeled `kiteClose` argument (whatever the existing
- * Kite-tick/batchQuote/anchor tier chain already resolved), tagging the
- * source so callers/tests can tell which basis was actually used.
- *
- * @param {Array<{symbol?:string, tradingsymbol?:string, prev_close?:number|string|null}>} rows
- *   combined positions + holdings rows (already normalised — e.g.
- *   `buildPositionRowFromBroker`/`buildHoldingRowFromBroker` output, whose
- *   `prev_close` is the backend-corrected value)
- * @param {string} resolvedTs - the underlying's OWN resolved front-month
- *   tradingsymbol (e.g. `resolveUnderlyingTradingsymbol(root, findNearestFut)`)
- * @param {number|null|undefined} kiteClose - the explicit Kite-sourced
- *   fallback (whatever the caller's own live-tick/batchQuote/anchor tier
- *   chain already produced) — used, clearly labeled, only when no held row
- *   matches
- * @returns {{ value: number|null, source: 'held'|'kite'|'none' }}
- */
-export function resolveUnderlyingPrevClose(rows, resolvedTs, kiteClose) {
-  const ts = String(resolvedTs || '').toUpperCase();
-  if (ts) {
-    for (const r of rows || []) {
-      const sym = String(r?.symbol || r?.tradingsymbol || '').toUpperCase();
-      if (sym !== ts) continue;
-      const pc = Number(r?.prev_close);
-      if (pc > 0) return { value: pc, source: 'held' };
-    }
-  }
-  const kc = Number(kiteClose);
-  if (kc > 0) return { value: kc, source: 'kite' };
-  return { value: null, source: 'none' };
+/** Sortable month of a futures tradingsymbol ("GOLD27FEBFUT" -> 2701). */
+function _futMonthKey(/** @type {string} */ sym) {
+  const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$/.exec(sym);
+  return m ? Number(m[1]) * 100 + 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(m[2]) / 3 : Infinity;
 }
 
 /**
- * Resolve the canonical {ltp, close, pct, resolvedTs} triple for one
- * underlying — the SAME LTP/Chg%/P.Close derivation the derivatives
- * Snapshot grid's `{#each}` already computes inline for every row
- * (`undLive` first, `underlyingQuotes` fallback, then the
- * held-instruments-only P.Close override via `resolveUnderlyingPrevClose`).
- * Extracted as a pure, reusable function (2026-10-18, operator: "legs
- * should be in sync with [positions]... use the same reusable code based
- * for data for both positions and legs") so a second consumer — the
- * Legs grid's underlying-anchor row — can derive an identical spot/close/
- * change% triple for the selected underlying without re-deriving or
- * duplicating the tier logic. Does not mutate or read Svelte reactive
- * state itself; the caller passes already-read plain values.
- *
- * @param {string} underlying
- * @param {{
- *   positions: any[], holdings: any[],
- *   undLive: Record<string, {ltp: number, close: number|null}>,
- *   underlyingQuotes: Record<string, any>,
- *   findNearestFuture: ((u: string) => any) | null,
- *   decomposeSymbol?: ((sym: string) => { root: string|null }) | null,
- * }} opts
- * @returns {{ ltp: number|null, close: number|null, pct: number|null, resolvedTs: string, exchange: string }}
- */
-export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, undLive, underlyingQuotes, findNearestFuture, decomposeSymbol }) {
-  const _q = underlyingQuotes?.[underlying];
-  const _live = undLive?.[underlying];
-  const resolved = resolveUnderlying(underlying, findNearestFuture);
-  // 2026-12-01 anchor-consistency fix (operator: "whatever you show in
-  // payoff layover for underlying price, show it in position legs of
-  // derivatives too and snapshot and other places... consistent
-  // across") — when `decomposeSymbol` is injected AND a held position/
-  // holding row for this underlying carries the backend's resolved
-  // `underlying_anchor_contract` (the REAL settlement-cycle future, e.g.
-  // GOLD's Feb future anchoring a Dec option — see
-  // resolveDisplayUnderlyingTs's own docstring for why naive front-month/
-  // same-month is wrong for GOLD/GOLDM/SILVER/SILVERM), resolve against
-  // THAT contract instead of the naive front-month resolution below.
-  // `decomposeSymbol` is optional (omitted callers keep the exact prior
-  // front-month-only behaviour — see this function's own Vitest suite).
-  const resolvedTs = decomposeSymbol
-    ? resolveDisplayUnderlyingTs(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol, findNearestFuture)
-    : (resolved?.tradingsymbol ?? resolveUnderlyingTradingsymbol(underlying, findNearestFuture));
-  // 2026-12-11 fix: `exchange` must describe the SAME contract `resolvedTs`
-  // just resolved to — it was previously always taken from `resolved`, the
-  // independent naive front-month resolution, even when `resolvedTs` itself
-  // took the anchor-contract path a few lines above. The two could disagree
-  // (e.g. the naive resolver failing to find anything while a held row's
-  // real anchor still resolved fine), and derivatives/+page.svelte's
-  // `_anchorIsTradable()` gates its click-to-trade affordance on this exact
-  // `exchange` value — a wrong/empty exchange silently made a genuinely
-  // tradable anchor contract look non-tradable. `pickHeldAnchorContract()`
-  // only ever returns a non-null anchor for an MCX option row (see
-  // positions.py:_enrich_position_greeks — `underlying_anchor_contract` is
-  // MCX-option-only), so the anchor path is unconditionally MCX.
-  const heldAnchor = decomposeSymbol
-    ? pickHeldAnchorContract(underlying, [...(positions || []), ...(holdings || [])], decomposeSymbol)
-    : null;
-  const exchange = heldAnchor ? 'MCX' : (resolved?.exchange ?? '');
-  // 2026-12-14 fix (sibling of the 2026-12-11 `exchange` fix above) —
-  // `underlyingQuotes[underlying]` (`_q`) is ALWAYS a front-month batch
-  // quote, keyed by the bare root. When `heldAnchor` names a real anchor
-  // that DIFFERS from front-month (e.g. GOLD's Feb future anchoring a Dec
-  // option), `_q` is a DIFFERENT CONTRACT's price — falling back to it here
-  // while `resolvedTs`/`exchange` already name the anchor would show one
-  // contract's price under another contract's label (confirmed value/label
-  // mismatch — see this function's own Vitest suite). Only fall back to the
-  // front-month batch quote when there is no anchor to disagree with (an
-  // unheld/browsing-only underlying, where `resolvedTs` IS the front-month
-  // symbol `_q` was quoted for). When `heldAnchor` is set and `_live` (the
-  // caller's own anchor-aware live-tick map, e.g. `_undLive` in
-  // derivatives/+page.svelte) has nothing yet, `ltp`/`kiteClose` stay null —
-  // a genuine "no tick on the real anchor yet" state (loading/unavailable
-  // for the caller to surface), never a silent substitution.
-  const ltp = _live ? _live.ltp : (!heldAnchor && _q ? Number(_q.ltp) : null);
-  const kiteClose = _live ? _live.close : (!heldAnchor && _q ? Number(_q.prev_close) : null);
-  const close = resolveUnderlyingPrevClose([...(positions || []), ...(holdings || [])], resolvedTs, kiteClose).value;
-  const pct = (ltp != null && close != null && close > 0) ? ((ltp - close) / close) * 100 : null;
-  return { ltp, close, pct, resolvedTs, exchange };
-}
-
-/**
- * Pick the real anchor contract for a HELD underlying — "first non-null
- * anchor wins" among the underlying's own held position/holding rows.
- *
- * SIMPLIFICATION, flagged explicitly (2026-12-01): the backend's
- * `_strategy_pick_spot_anchor()` (backend/api/routes/options.py) applies a
- * modal-expiry, option-preferred, front-month tie-break when MULTIPLE held
- * rows for the same root carry genuinely different real expiries (rare —
- * e.g. two GOLD option months held simultaneously). This function does NOT
- * re-implement that tie-break; it takes the first row (in iteration order)
- * that carries a non-null `underlying_anchor_contract`. Acceptable because
- * the common case — one real expiry held per root at a time — is exact,
- * and the rare mixed-expiry case degrades to "one of the real anchors",
- * never the WRONG (naive front-month) answer the fix replaces.
+ * The anchor contract of a HELD underlying, by the backend's payoff rule
+ * (`_strategy_pick_spot_anchor`): the contract month with the most held legs,
+ * the nearest on a tie, mapped to that month's anchor. Never depends on row
+ * order. Open rows count; closed rows only when nothing is open.
  *
  * @param {string} root
- * @param {any[]} rows - combined positions + holdings rows (raw broker
- *   shape or the normalised buildPositionRowFromBroker shape — both carry
- *   `tradingsymbol`/`symbol` and `underlying_anchor_contract`)
+ * @param {any[]} rows - combined positions + holdings rows
  * @param {(sym: string) => { root: string|null }} decomposeSym
  * @returns {string|null} uppercased anchor tradingsymbol, or null when no
  *   held row for this root carries one
@@ -312,15 +178,28 @@ export function resolveUnderlyingSpotTriple(underlying, { positions, holdings, u
 export function pickHeldAnchorContract(root, rows, decomposeSym) {
   const r = String(root || '').toUpperCase();
   if (!r || !rows || !decomposeSym) return null;
+  /** @typedef {{ syms: Set<string>, anchor: string }} Month */
+  const open = /** @type {Map<string, Month>} */ (new Map());
+  const closed = /** @type {Map<string, Month>} */ (new Map());
+  const nearer = (/** @type {string} */ a, /** @type {string} */ b) =>
+    (_futMonthKey(a) - _futMonthKey(b)) || a.localeCompare(b);
   for (const row of rows) {
     const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
-    if (!sym) continue;
-    const anchor = row?.underlying_anchor_contract;
-    if (!anchor) continue;
-    const rowRoot = String(decomposeSym(sym)?.root || '').toUpperCase();
-    if (rowRoot === r) return String(anchor).toUpperCase();
+    const anchor = String(row?.underlying_anchor_contract || '').toUpperCase();
+    if (!sym || !anchor) continue;
+    const parts = /** @type {{ root: string|null, month?: string|null }} */ (decomposeSym(sym));
+    if (String(parts?.root || '').toUpperCase() !== r) continue;
+    const q = row.quantity ?? row.qty;
+    const into = q != null && Number(q) === 0 ? closed : open;
+    const key = parts.month || anchor;
+    const m = into.get(key) ?? { syms: new Set(), anchor };
+    m.syms.add(sym);
+    if (nearer(anchor, m.anchor) < 0) m.anchor = anchor;
+    into.set(key, m);
   }
-  return null;
+  const pool = [...(open.size ? open : closed).values()];
+  pool.sort((a, b) => (b.syms.size - a.syms.size) || nearer(a.anchor, b.anchor));
+  return pool[0]?.anchor ?? null;
 }
 
 /**
@@ -328,8 +207,8 @@ export function pickHeldAnchorContract(root, rows, decomposeSym) {
  * contract when the underlying is held and the backend has resolved one
  * (`pickHeldAnchorContract`), else the existing naive front-month
  * resolution (`resolveUnderlyingTradingsymbol`) for an unheld/browsing-only
- * underlying. Shared by `resolveUnderlyingSpotTriple`, the derivatives
- * page's `_undLive`/`_prevClose`/Snapshot-row/CSV-export sites, and
+ * underlying. Shared by the derivatives
+ * page's pinned anchor, `underlyingQuote`, and
  * `pulseLoad.js:collectUnderlyings` — one resolver, so every surface that
  * needs "which contract represents this underlying right now" agrees.
  *
@@ -408,7 +287,7 @@ export function resolveAnchorContractSpot(anchorContract, fallbackSpot, getLiveL
  * When a real held anchor IS resolved but has no live tick yet, `ltp` is
  * `null` rather than falling back to a front-month/bare-root tick — the
  * same "never substitute a mismatched-contract fallback" rule
- * `resolveUnderlyingSpotTriple`'s own 2026-12-14 fix already applies
+ * `underlyingQuote` applies
  * (showing one contract's price under a different contract's label is a
  * confirmed value/label mismatch, not an acceptable approximation).
  *
@@ -462,10 +341,8 @@ export function resolveChainHeaderChip(root, rows, decomposeSym, findNearestFut,
  * specific target symbol, before handing the result to
  * `pickHeldAnchorContract`/`resolveChainHeaderChip`.
  *
- * `pickHeldAnchorContract`'s own docstring accepts "first non-null anchor
- * wins" (root-only matching, ignoring month) as a deliberate simplification
- * for a ROOT-LEVEL caller (e.g. SymbolPanel's Chain-tab header chip, which
- * has no single contract in view — it's browsing a whole root/expiry chain).
+ * `pickHeldAnchorContract` matches on root only (all held months), which
+ * suits a ROOT-LEVEL caller (e.g. SymbolPanel's Chain-tab header chip).
  *
  * A single-contract caller (e.g. an order ticket, open for ONE specific
  * symbol) has more context than that and must use it: two different real
@@ -664,38 +541,6 @@ export function pickUnderlyingSpot(root, resolveTs, getSnap, quotes, findNearest
 }
 
 /**
- * Build a `{ ltp, close }` entry for the derivatives page's `_undLive`
- * cold-start fallback (2026-09 post-ship audit fix, D1) — extracted so the
- * fix is unit-testable (`_undLive` itself is a Svelte `$derived.by` and
- * can't be imported into plain Vitest).
- *
- * Bug this closes: the ORIGINAL cold-start fallback wrote `{ ltp: cachedLtp,
- * close: null }` unconditionally whenever a batchQuote-cached LTP existed
- * but no live tick had arrived yet. Every downstream consumer of `_undLive`
- * (Snapshot P.Close/Chg% row, its CSV export) branches on whether the
- * per-root MAP ENTRY exists at all (`_live ? _live.close : (_q ?
- * _q.prev_close : null)`), not on whether `.close` itself is usable — so a
- * non-null entry with `close: null` permanently blocked those consumers
- * from ever reaching their OWN `_q.prev_close` fallback, showing "—" for
- * P.Close/Chg% on any root with no live tick yet (e.g. an options-only
- * NIFTY/BANKNIFTY root, especially during closed hours) — violating the
- * market-close-snapshot "never blank" rule. Fix: fill `close` from the
- * SAME batchQuote cache the `ltp` came from, right here at the source,
- * instead of leaving every downstream truthy-check to patch around a null
- * it can no longer see past.
- *
- * @param {number} cachedLtp - getUnderlyingSpot()'s resolved value; caller
- *   only invokes this when `cachedLtp > 0`
- * @param {number|string|null|undefined} cachedClose - the SAME root's
- *   batchQuote-cached prev_close (e.g. `_underlyingQuotes[root]?.prev_close`)
- * @returns {{ ltp: number, close: number|null }}
- */
-export function buildUndLiveFallbackEntry(cachedLtp, cachedClose) {
-  const c = Number(cachedClose);
-  return { ltp: cachedLtp, close: (c > 0) ? c : null };
-}
-
-/**
  * Resolve the Payoff chart's three-state spot display (Fix 1, 2026-12-14).
  *
  * `payoffSpot` (derivatives/+page.svelte) silently resolves to `undefined`
@@ -859,4 +704,99 @@ export function buildUnderlyingSpotPairs({ roots, anchors = [], findNearestFutur
     });
   }
   return out;
+}
+
+/**
+ * Contract representing `root`, the one rule for grids and payoff: `opts.contract`
+ * when given (the future the current strategy prices off, issue 186), else
+ * index / equity -> spot symbol; commodity / currency -> the held anchor (of
+ * `expiryIso` when given), else the future settling that expiry, else
+ * front-month. Null when the expiry has no listed future.
+ */
+export function underlyingContract(/** @type {string} */ r, /** @type {{ expiryIso?: string|null, contract?: string|null }|undefined} */ opts, /** @type {any} */ d) {
+  const pinned = String(opts?.contract || '').toUpperCase();
+  if (pinned) return pinned;
+  const expiryIso = opts?.expiryIso;
+  const isMcx = MCX_ALL_ROOTS.has(r);
+  if (isMcx || CDS_CURRENCIES.has(r)) {
+    const rows = expiryIso ? filterHeldRowsByExpiryIso(d.rows, d.getInst, expiryIso) : d.rows;
+    const held = pickHeldAnchorContract(r, rows, d.decomposeSymbol);
+    if (held) return held;
+    if (expiryIso) {
+      const futs = d.listFutures?.(r) ?? [];
+      const need = isMcx
+        ? mcxUnderlyingFutureForExpiry(r, expiryIso, d.listFutures)
+        : (futs.find((/** @type {any} */ f) => f.x >= expiryIso)?.s ?? null);
+      if (need) return String(need).toUpperCase();
+      if (futs.length) return null;
+    }
+  }
+  return resolveUnderlyingTradingsymbol(r, d.findNearestFuture);
+}
+
+/**
+ * Pure core of `underlyingQuote` (underlyingSpotStore.svelte.js).
+ *
+ * ltp: the contract's tick, else its batch quote, else the held row's
+ * `underlying_ltp`. prevClose: the book-sourced settlement of that contract;
+ * the quote close only when there is none, tagged `basis: 'quote'`. Both must
+ * belong to the current session. chgPct is computed from the returned pair.
+ *
+ * @param {string} root
+ * `opts.fallbackLtp` / `opts.fallbackClose` describe `opts.contract` (the
+ * strategy's own figures): the price when no other is known, the close only
+ * when the price is not from the market either.
+ *
+ * @param {{ expiryIso?: string|null, contract?: string|null, fallbackLtp?: number|null, fallbackClose?: number|null }} opts
+ * @param {any} d - { rows, quotes, getSnap, findNearestFuture, listFutures, getInst, decomposeSymbol, now? }
+ * @returns {{ contract: string|null, exchange: string, ltp: number|null, prevClose: number|null,
+ *   chgPct: number|null, basis: 'settlement'|'quote'|null, asOf: number|null }}
+ */
+export function buildUnderlyingQuote(root, opts, d) {
+  const r = String(root || '').toUpperCase();
+  const contract = r ? underlyingContract(r, opts, d) : null;
+  if (!contract) return { contract: null, exchange: '', ltp: null, prevClose: null, chgPct: null, basis: null, asOf: null };
+  const now = d.now ?? Date.now();
+  const boundary = sessionBoundaryMs(now);
+  const front = resolveUnderlyingTradingsymbol(r, d.findNearestFuture);
+  const snap = d.getSnap(contract);
+  const exchange = contract === front
+    ? (resolveUnderlying(r, d.findNearestFuture)?.exchange ?? '')
+    : String(d.getInst?.(contract)?.e || (CDS_CURRENCIES.has(r) ? 'CDS' : 'MCX'));
+  // Batch-cache entry fetched for THIS contract.
+  const cached = [d.quotes?.[`${contract}__ANCHOR`], d.quotes?.[r]].find((q, i) =>
+    q && (q.quote_key ? q.quote_key.endsWith(`:${contract}`) : (i === 0 || contract === front)));
+
+  let ltp = /** @type {number|null} */ (null);
+  let asOf = /** @type {number|null} */ (null);
+  const take = (/** @type {any} */ v, /** @type {any} */ at) => {
+    if (ltp == null && Number(v) > 0) { ltp = Number(v); asOf = Number(at) > 0 ? Number(at) : null; }
+  };
+  take(snap?.ltp, snap?.ltp_written_at);
+  // The root alias ticks with the front-month contract.
+  if (contract === front && r !== contract) take(d.getSnap(r)?.ltp, d.getSnap(r)?.ltp_written_at);
+  if (cached && !(Number(cached.ltp_at) > 0 && now - cached.ltp_at > STALE_READ_MAX_MS)) take(cached.ltp, cached.ltp_at);
+  take((d.rows || []).find((/** @type {any} */ row) =>
+    String(row?.underlying_anchor_contract || '').toUpperCase() === contract && Number(row?.underlying_ltp) > 0)?.underlying_ltp, null);
+  const pinned = !!opts?.contract && String(opts.contract).toUpperCase() === contract;
+  const noMarketPrice = ltp == null;
+  if (pinned) take(opts.fallbackLtp, null);
+
+  let prevClose = null;
+  /** @type {'settlement'|'quote'|null} */
+  let basis = null;
+  if (Number(snap?.close) > 0 && Number(snap?.close_ts) >= boundary) {
+    prevClose = Number(snap.close);
+    basis = closeSourcePriority(snap.close_source) === closeSourcePriority('position') ? 'settlement' : 'quote';
+  } else if (Number(cached?.prev_close) > 0 && Number(cached?.close_at) >= boundary) {
+    prevClose = Number(cached.prev_close);
+    basis = 'quote';
+  } else if (pinned && noMarketPrice && Number(opts.fallbackClose) > 0) {
+    // The strategy's close pairs only with the strategy's price (or none at all).
+    prevClose = Number(opts.fallbackClose);
+    basis = 'quote';
+  }
+  const px = /** @type {number|null} */ (ltp);
+  const chgPct = px != null && prevClose != null ? ((px - prevClose) / prevClose) * 100 : null;
+  return { contract, exchange, ltp, prevClose, chgPct, basis, asOf };
 }

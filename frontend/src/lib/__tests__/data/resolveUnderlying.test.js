@@ -24,9 +24,6 @@ import {
   resolveAnchorToTradeable,
   resolveUnderlyingTradingsymbol,
   pickUnderlyingSpot,
-  resolveUnderlyingPrevClose,
-  buildUndLiveFallbackEntry,
-  resolveUnderlyingSpotTriple,
   resolveAnchorContractSpot,
   pickHeldAnchorContract,
   resolveDisplayUnderlyingTs,
@@ -533,294 +530,11 @@ describe('pickUnderlyingSpot', () => {
   });
 });
 
-// ============================================================================
-// resolveUnderlyingPrevClose — held-instruments-only P.Close basis
-// (2026-09, Commit 8, operator-confirmed scope). A held position/holding
-// row's own `prev_close` is ALREADY the backend-corrected daily_book.ltp
-// value (per CLAUDE.md's close_price/ltp invariant) — this function only
-// finds the held row matching the underlying's own resolved tradingsymbol
-// and prefers it over the explicit, clearly-labeled Kite-sourced fallback.
-// ============================================================================
-
-describe('resolveUnderlyingPrevClose', () => {
-  it('held future-as-underlying: uses the matching position row\'s own prev_close (already daily_book.ltp-sourced), tagged source:"held"', () => {
-    const rows = [
-      { symbol: 'GOLDM24SEPFUT', prev_close: 150000 },
-      { symbol: 'GOLDM24SEP150000CE', prev_close: 200 }, // different symbol — not a match
-    ];
-    const result = resolveUnderlyingPrevClose(rows, 'GOLDM24SEPFUT', 149000 /* kiteClose, deliberately different */);
-    expect(result).toEqual({ value: 150000, source: 'held' });
-  });
-
-  it('pure/unheld index case: no matching held row → falls back to the explicit kiteClose, tagged source:"kite"', () => {
-    const rows = [{ symbol: 'RELIANCE', prev_close: 2500 }]; // unrelated holding
-    const result = resolveUnderlyingPrevClose(rows, 'NIFTY 50', 24800);
-    expect(result).toEqual({ value: 24800, source: 'kite' });
-  });
-
-  it('empty rows array: falls back to kiteClose', () => {
-    expect(resolveUnderlyingPrevClose([], 'NIFTY 50', 24800)).toEqual({ value: 24800, source: 'kite' });
-  });
-
-  it('a held row matches by symbol but its own prev_close is unusable (0/null) — falls through to kiteClose, not the bad held value', () => {
-    const rows = [{ symbol: 'GOLDM24SEPFUT', prev_close: 0 }];
-    const result = resolveUnderlyingPrevClose(rows, 'GOLDM24SEPFUT', 149000);
-    expect(result).toEqual({ value: 149000, source: 'kite' });
-  });
-
-  it('neither a held row nor a usable kiteClose: returns null, tagged source:"none"', () => {
-    expect(resolveUnderlyingPrevClose([], 'NIFTY 50', 0)).toEqual({ value: null, source: 'none' });
-    expect(resolveUnderlyingPrevClose([], 'NIFTY 50', null)).toEqual({ value: null, source: 'none' });
-  });
-
-  it('matches by tradingsymbol field as well as symbol (position rows carry tradingsymbol, holding rows carry symbol)', () => {
-    const rows = [{ tradingsymbol: 'GOLDM24SEPFUT', prev_close: 150000 }];
-    const result = resolveUnderlyingPrevClose(rows, 'GOLDM24SEPFUT', 149000);
-    expect(result).toEqual({ value: 150000, source: 'held' });
-  });
-
-  it('symbol match is case-insensitive', () => {
-    const rows = [{ symbol: 'goldm24sepfut', prev_close: 150000 }];
-    const result = resolveUnderlyingPrevClose(rows, 'GOLDM24SEPFUT', 149000);
-    expect(result).toEqual({ value: 150000, source: 'held' });
-  });
-});
-
-// ============================================================================
-// buildUndLiveFallbackEntry — _undLive cold-start fallback (2026-09
-// post-ship audit fix, D1). Regression guard: the ORIGINAL bug wrote
-// `{ ltp, close: null }` unconditionally, making every downstream
-// `_live ? _live.close : (_q ? _q.prev_close : null)` consumer permanently
-// unable to reach its OWN prev_close fallback — P.Close/Chg% showed "—"
-// for any root with no live tick yet, instead of the batchQuote-cached
-// value.
-// ============================================================================
-
-describe('buildUndLiveFallbackEntry', () => {
-  it('fills close from the batchQuote-cached prev_close when usable (the D1 fix)', () => {
-    const entry = buildUndLiveFallbackEntry(24500, 24300);
-    expect(entry).toEqual({ ltp: 24500, close: 24300 });
-    // Regression guard: close must NOT be null when a real cached value exists.
-    expect(entry.close).not.toBeNull();
-  });
-
-  it('close is null (not 0/NaN) when the cached prev_close is unusable (0/null/undefined)', () => {
-    expect(buildUndLiveFallbackEntry(24500, 0)).toEqual({ ltp: 24500, close: null });
-    expect(buildUndLiveFallbackEntry(24500, null)).toEqual({ ltp: 24500, close: null });
-    expect(buildUndLiveFallbackEntry(24500, undefined)).toEqual({ ltp: 24500, close: null });
-  });
-
-  it('coerces a string-typed cached close to a number', () => {
-    const entry = buildUndLiveFallbackEntry(24500, '24300');
-    expect(entry.close).toBe(24300);
-  });
-
-  it('ltp passes through unchanged (caller only invokes this when ltp > 0)', () => {
-    expect(buildUndLiveFallbackEntry(150736, 148500).ltp).toBe(150736);
-  });
-});
-
-describe('resolveUnderlyingSpotTriple — shared LTP/Chg%/P.Close derivation for an underlying', () => {
-  it('prefers undLive (live tick) over underlyingQuotes (batchQuote cache)', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [], holdings: [],
-      undLive: { GOLD: { ltp: 149500, close: 148000 } },
-      underlyingQuotes: { GOLD: { ltp: 999999, prev_close: 999999 } },
-      findNearestFuture: () => null,
-    });
-    expect(r.ltp).toBe(149500);
-    expect(r.close).toBe(148000);
-    expect(r.pct).toBeCloseTo(((149500 - 148000) / 148000) * 100, 5);
-  });
-
-  it('falls back to underlyingQuotes when undLive has no entry for this underlying', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [], holdings: [],
-      undLive: {},
-      underlyingQuotes: { GOLD: { ltp: 149500, prev_close: 148000 } },
-      findNearestFuture: () => null,
-    });
-    expect(r.ltp).toBe(149500);
-    expect(r.close).toBe(148000);
-  });
-
-  it('a held position/holding row\'s own prev_close overrides the Kite-sourced close (held-instruments-only basis)', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ symbol: 'GOLD26OCTFUT', prev_close: 147000 }],
-      holdings: [],
-      undLive: { GOLD: { ltp: 149500, close: 148000 } },
-      underlyingQuotes: {},
-      findNearestFuture: () => ({ s: 'GOLD26OCTFUT', e: 'MCX', x: '2026-10-19' }),
-    });
-    expect(r.resolvedTs).toBe('GOLD26OCTFUT');
-    expect(r.close).toBe(147000);
-    expect(r.exchange).toBe('MCX');
-  });
-
-  it('returns null ltp/close/pct when no data source has anything for this underlying', () => {
-    const r = resolveUnderlyingSpotTriple('UNKNOWNROOT', {
-      positions: [], holdings: [], undLive: {}, underlyingQuotes: {},
-      findNearestFuture: () => null,
-    });
-    expect(r.ltp).toBeNull();
-    expect(r.close).toBeNull();
-    expect(r.pct).toBeNull();
-  });
-
-  // ── 2026-12-01 anchor-consistency fix ──────────────────────────────────
-  // Operator: "whatever you show in payoff layover for underlying price,
-  // show it in position legs of derivatives too and snapshot and other
-  // places... consistent across". A held GOLD December option's real
-  // anchor is a Feb future (GOLD/GOLDM/SILVER/SILVERM trade on a wider
-  // futures cycle than their options) — resolvedTs must be that anchor,
-  // not the naive front-month resolution, when `decomposeSymbol` is
-  // injected and a held row carries `underlying_anchor_contract`.
-  it('a GOLD Dec-option position row resolves resolvedTs to its real anchor contract (GOLD26FEBFUT), not front-month', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
-      holdings: [],
-      undLive: {},
-      underlyingQuotes: {},
-      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }), // naive front-month — must NOT win
-      decomposeSymbol,
-    });
-    expect(r.resolvedTs).toBe('GOLD26FEBFUT');
-  });
-
-  it('a root with no held position still resolves resolvedTs to front-month, unchanged (CRUDEOIL, monthly-cycle, unaffected)', () => {
-    const r = resolveUnderlyingSpotTriple('CRUDEOIL', {
-      positions: [], holdings: [],
-      undLive: {}, underlyingQuotes: {},
-      findNearestFuture: () => ({ s: 'CRUDEOIL26JUNFUT', e: 'MCX', x: '2026-06-18' }),
-      decomposeSymbol,
-    });
-    expect(r.resolvedTs).toBe('CRUDEOIL26JUNFUT');
-  });
-
-  it('omitting decomposeSymbol keeps the exact prior front-month-only behaviour (backward compat)', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
-      holdings: [],
-      undLive: {},
-      underlyingQuotes: {},
-      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
-      // decomposeSymbol intentionally omitted
-    });
-    expect(r.resolvedTs).toBe('GOLD26DECFUT');
-  });
-
-  // ── 2026-12-11 fix — `exchange` must describe the SAME contract
-  // `resolvedTs` resolved to, never an independently-derived naive
-  // front-month exchange (regression: derivatives/+page.svelte's
-  // `_anchorIsTradable()` gates click-to-trade on this exact field, so a
-  // disagreement silently made a genuinely tradable anchor contract look
-  // non-tradable — "pressing it does not open orders"). ─────────────────
-  it('exchange is MCX when the anchor-contract path resolved, even if the naive front-month resolver found nothing at all', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
-      holdings: [],
-      undLive: {},
-      underlyingQuotes: {},
-      // Naive resolver fails entirely (e.g. cold cache) — must NOT make
-      // `exchange` empty/wrong when the anchor path already succeeded.
-      findNearestFuture: () => null,
-      decomposeSymbol,
-    });
-    expect(r.resolvedTs).toBe('GOLD26FEBFUT');
-    expect(r.exchange).toBe('MCX');
-  });
-
-  it('exchange still falls back to the naive resolution when no held anchor exists (unheld/browsing-only underlying)', () => {
-    const r = resolveUnderlyingSpotTriple('CRUDEOIL', {
-      positions: [], holdings: [],
-      undLive: {}, underlyingQuotes: {},
-      findNearestFuture: () => ({ s: 'CRUDEOIL26JUNFUT', e: 'MCX', x: '2026-06-18' }),
-      decomposeSymbol,
-    });
-    expect(r.exchange).toBe('MCX');
-  });
-
-  it('exchange falls through to the naive resolver\'s own default (NSE) when there is no held anchor, unaffected by this fix', () => {
-    const r = resolveUnderlyingSpotTriple('UNKNOWNROOT', {
-      positions: [], holdings: [], undLive: {}, underlyingQuotes: {},
-      findNearestFuture: () => null,
-      decomposeSymbol,
-    });
-    expect(r.exchange).toBe('NSE');
-  });
-
-  // ── 2026-12-14 fix (Fix 2) — `ltp`/`close` must never fall back to the
-  // front-month batchQuote cache while `resolvedTs`/`exchange` already name
-  // a real, DIFFERENT anchor contract. Sibling of the 2026-12-11 `exchange`
-  // fix above — same bug class, one field over. ────────────────────────────
-  it('does not substitute the front-month batchQuote price when a held anchor exists but has no live tick yet (value/label mismatch)', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
-      holdings: [],
-      undLive: {}, // no live tick on the real anchor (GOLD26FEBFUT) yet
-      // Front-month batchQuote cache — a DIFFERENT contract's price. If
-      // this leaked through, the pill would show this number under the
-      // GOLD26FEBFUT label.
-      underlyingQuotes: { GOLD: { ltp: 999999, prev_close: 148000 } },
-      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
-      decomposeSymbol,
-    });
-    expect(r.resolvedTs).toBe('GOLD26FEBFUT'); // label still names the real anchor
-    expect(r.ltp).toBeNull();                  // never the front-month's price
-    expect(r.close).toBeNull();
-    expect(r.pct).toBeNull();
-  });
-
-  it('once the anchor itself has a live tick (undLive keyed by root, anchor-aware), that value is used — no change in behaviour', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
-      holdings: [],
-      // The caller's own `undLive[root]` entry is ALREADY anchor-aware
-      // (derivatives/+page.svelte's `_undLive` resolves it via
-      // `resolveDisplayUnderlyingTs` before writing this map) — once
-      // present, it is trusted exactly as before this fix.
-      undLive: { GOLD: { ltp: 150100, close: 148200 } },
-      underlyingQuotes: { GOLD: { ltp: 999999, prev_close: 999999 } },
-      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
-      decomposeSymbol,
-    });
-    expect(r.resolvedTs).toBe('GOLD26FEBFUT');
-    expect(r.ltp).toBe(150100);
-    expect(r.close).toBe(148200);
-  });
-
-  it('still uses the underlyingQuotes (front-month batch) fallback for an unheld/browsing underlying — no anchor to disagree with', () => {
-    const r = resolveUnderlyingSpotTriple('CRUDEOIL', {
-      positions: [], holdings: [],
-      undLive: {},
-      underlyingQuotes: { CRUDEOIL: { ltp: 6500, prev_close: 6400 } },
-      findNearestFuture: () => ({ s: 'CRUDEOIL26JUNFUT', e: 'MCX', x: '2026-06-18' }),
-      decomposeSymbol,
-    });
-    expect(r.ltp).toBe(6500);
-    expect(r.close).toBe(6400);
-  });
-
-  it('omitting decomposeSymbol keeps the exact prior underlyingQuotes-fallback behaviour (backward compat — no heldAnchor computed at all)', () => {
-    const r = resolveUnderlyingSpotTriple('GOLD', {
-      positions: [{ tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT', underlying_ltp: 149800 }],
-      holdings: [],
-      undLive: {},
-      underlyingQuotes: { GOLD: { ltp: 149999, prev_close: 148000 } },
-      findNearestFuture: () => ({ s: 'GOLD26DECFUT', e: 'MCX', x: '2026-12-31' }),
-      // decomposeSymbol intentionally omitted — heldAnchor can never be
-      // computed, so the pre-fix fallback path is unaffected.
-    });
-    expect(r.resolvedTs).toBe('GOLD26DECFUT');
-    expect(r.ltp).toBe(149999);
-    expect(r.close).toBe(148000);
-  });
-});
 
 // ============================================================================
 // pickHeldAnchorContract / resolveDisplayUnderlyingTs (2026-12-01) — the
 // shared "which real contract represents this held underlying" resolver,
-// consumed by resolveUnderlyingSpotTriple, the derivatives page's
+// consumed by underlyingQuote, the derivatives page's
 // _undLive/_prevClose/Snapshot-row/CSV-export sites, PositionStrip's
 // anchor-subscription builder, and pulseLoad.js's collectUnderlyings.
 // ============================================================================
@@ -847,12 +561,13 @@ describe('pickHeldAnchorContract', () => {
     expect(pickHeldAnchorContract('GOLDM', rows, decomposeSymbol)).toBe('GOLDM26FEBFUT');
   });
 
-  it('first-row-wins simplification: first anchor-carrying row for the root is returned, not a modal-expiry tie-break', () => {
+  it('a tie on leg count resolves to the nearest anchor month, not the first row', () => {
     const rows = [
       { tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT' },
       { tradingsymbol: 'GOLD26NOV148000CE', underlying_anchor_contract: 'GOLD26JANFUT' },
     ];
-    expect(pickHeldAnchorContract('GOLD', rows, decomposeSymbol)).toBe('GOLD26FEBFUT');
+    expect(pickHeldAnchorContract('GOLD', rows, decomposeSymbol)).toBe('GOLD26JANFUT');
+    expect(pickHeldAnchorContract('GOLD', [...rows].reverse(), decomposeSymbol)).toBe('GOLD26JANFUT');
   });
 });
 
@@ -902,7 +617,7 @@ describe('resolveAnchorContractSpot', () => {
 // resolveChainHeaderChip (Fix A, 2026-12-14 live incident: "chain strike
 // prices flicker to a stale value for GOLD/GOLDM") — SymbolPanel's Chain-tab
 // header price chip. Mirrors resolveDisplayUnderlyingTs + the
-// resolveUnderlyingSpotTriple "never substitute a mismatched-contract
+// underlyingQuote's "never substitute a mismatched-contract
 // fallback" rule, so the chip's resolved price matches the shared anchor
 // resolver's output for a held GOLD/GOLDM position, and still falls back to
 // front-month for an unheld/browsing-only underlying.

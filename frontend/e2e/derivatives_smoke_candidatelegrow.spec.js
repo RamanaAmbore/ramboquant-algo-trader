@@ -42,21 +42,12 @@ test.describe('CandidateLegRow — column order and state-cell fallback', () => 
     expect(labels.slice(0, expected.length)).toEqual(expected);
   });
 
-  test('cand-state-cell shows amber tint when row has quantity but no gtt/pair/orphan flag', async ({ page }) => {
+  test('leg rows carry no state cell (issue 179)', async ({ page }) => {
     await loginAsAdmin(page);
     await page.goto('/admin/derivatives?u=NIFTY');
     await page.locator('.cand-grid').waitFor({ state: 'visible', timeout: 15000 });
-
-    // Find rows with a cand-state-cell that is amber-tinted (background contains 251,191,36)
-    // This tests both Fix 1 (pulseColumns) and Fix 2 (CandidateLegRow) amber fallback.
-    // If no rows are present the test is vacuously skipped.
-    // (State cells render only on the Paired / Exp Close views; the default 'Legs' view
-    // drops that track entirely — see derivatives_legs_underlying_anchor.spec.js.)
     await expect(page.locator('.cand-row').first()).toBeVisible({ timeout: 15000 });
-
-    // Page must not have crashed rendering state cells
-    const grid = page.locator('.cand-grid');
-    await expect(grid).toBeVisible();
+    await expect(page.locator('.cand-state-cell')).toHaveCount(0);
   });
 });
 

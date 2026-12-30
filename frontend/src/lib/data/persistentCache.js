@@ -36,6 +36,9 @@ const _lsTimers = new Map();
 
 const PREFIX = 'rbq.cache.';
 
+/** Set by sealCache(): no further writes until the document reloads. */
+let _sealed = false;
+
 /**
  * Default TTL buckets (milliseconds). Picks match how stale the data
  * can safely be before the operator would be misled:
@@ -210,6 +213,7 @@ export function cachedRead(key, opts) {
  * @param {number} ttl_ms
  */
 export function cachedWrite(key, value, ttl_ms = TTL.minute) {
+  if (_sealed) return;
   const entry = { value, refreshed_at: _now(), ttl_ms };
   // Synchronous in-memory update — callers read from here on the hot path.
   _mem.set(key, entry);
@@ -242,6 +246,25 @@ export function cachedDelete(key) {
   }
   if (typeof localStorage === 'undefined') return;
   try { localStorage.removeItem(PREFIX + key); } catch {}
+}
+
+/**
+ * Sign-out, immediately before the full page load. A debounced write (or a
+ * late book response) from the signed-in session would otherwise land after
+ * logout() swept localStorage, and the reloaded page would paint it.
+ */
+export function sealCache() {
+  _sealed = true;
+  for (const t of _lsTimers.values()) clearTimeout(t);
+  _lsTimers.clear();
+  _mem.clear();
+  if (typeof localStorage === 'undefined') return;
+  try {
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const k = localStorage.key(i);
+      if (k?.startsWith(PREFIX)) localStorage.removeItem(k);
+    }
+  } catch {}
 }
 
 // staleStamp was spec-tested and dropped (zero callers in codebase).

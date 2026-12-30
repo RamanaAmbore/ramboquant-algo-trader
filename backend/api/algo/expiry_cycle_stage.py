@@ -55,9 +55,13 @@ async def stage_exchange(agent, engine, exchange: str, legs, mins: float, cycle:
     from backend.api.algo.expiry_cycle_rules import restage_keys, zero_hold_fits
     from backend.api.algo.expiry_cycles import (
         _leg_key, cycle_release_policy, resolve_cycle_close_utc)
+    close_utc = resolve_cycle_close_utc(exchange, now_utc, mins, close_resolver)
+    if cycle > 1:  # before any staging, and also when nothing can be staged
+        from backend.api.algo.expiry_stale_hold import supersede_earlier_cycle_holds
+        await supersede_earlier_cycle_holds(agent, exchange, cycle, close_utc,
+                                            fetch_rows=fetch_rows)
     if not _allowed(agent, exchange, legs, mins, cycle, now):
         return None
-    close_utc = resolve_cycle_close_utc(exchange, now_utc, mins, close_resolver)
     rows, done = await _rows_and_done(agent, exchange, cycle, close_utc, fetch_rows)
     retry = restage_keys(rows, cycle, close_utc, now_utc) if zero_hold_fits(cycle, mins) else set()
     from backend.api.algo.expiry_freeze_slice import cap_to_freeze  # R11: first slice only

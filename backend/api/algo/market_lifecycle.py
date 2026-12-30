@@ -56,7 +56,7 @@ logger = get_logger(__name__)
 # lands sooner. Runtime override via /admin/settings ->
 # `market_lifecycle.settled_offset_min` (previous value 45 still valid;
 # raise it back if a broker delays the adjusted-close publish).
-_DEFAULT_SETTLED_OFFSET_MIN = 15
+from backend.shared.helpers.cadence import SETTLED_OFFSET_MIN as _DEFAULT_SETTLED_OFFSET_MIN  # noqa: E402
 
 
 # Callback signature accepted by `register()`. Handlers are awaited

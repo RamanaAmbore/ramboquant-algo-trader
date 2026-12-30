@@ -1,52 +1,14 @@
 /**
  * day_pnl_dashboard_live_helper.spec.js
  *
- * Regression guard for Dashboard Day P&L.
- *
- * Updated (item-9 fix, §1 positions/holdings LTP redesign): the dashboard's
- * Day P&L computation is POLL-ONLY — it delegates straight to
- * baseDayPnlForPosition(p) from nav.js with NO live-tick delta and no
- * getSnapshot/untrack read at all. `livePositionDayPnl` (the old live-tick-
- * delta function this spec originally guarded) no longer exists in nav.js —
- * §1 removed it entirely, collapsing the formula to baseDayPnlForPosition.
- * The dashboard's hero P&L is therefore poll-driven (5s/30s book-poll
- * cadence), matching portfolioStore's own positions/holdings Day P&L
- * (NavStrip P slot 1) by construction — no separate live-tick code path
- * left to diverge from it.
- *
- * Updated AGAIN (2026-12 perf consolidation): the dashboard's own
- * `_livePosDayPnl(p)` wrapper function (a thin `return baseDayPnlForPosition(p)`
- * called independently from 3+ separate `$derived` loops every tick) was
- * removed. The per-row computation now happens ONCE per tick, in
- * `$lib/data/dashboardPositionsSummary.js`'s exported
- * `summarizePositionsForDashboard()` — called from the dashboard's
- * `_positionsSummarized` derived — and the four consumer blocks
- * (`_todayPnl`, `_startingNav`, `_positionsSummary`, `_livePDay`) read the
- * precomputed `dayPnl`/`prevMv` fields via the module's exported
- * `sumFilteredDayPnl`/`sumFilteredPrevMv`/`accumulateByAccount`/
- * `sumAllDayPnl` reducers instead of each independently re-deriving. The
- * SSOT guarantee this spec exists to protect (poll-only, no live-tick
- * path, `baseDayPnlForPosition` as the one formula) is unchanged — only
- * WHERE that formula is called moved, from 3+ sites inside the page to
- * one site inside the shared module.
+ * Regression guard for Dashboard Day P&L: poll-only for positions, taken from
+ * the book selector (`$lib/data/bookRows.js`), never re-derived in the page.
  *
  * Quality dimensions:
- *   SSOT   — summarizePositionsForDashboard (dashboardPositionsSummary.js)
- *            delegates directly to baseDayPnlForPosition/positionPrevMv
- *            from nav.js (no inline recompute, no live-tick term
- *            reintroduced); the dashboard imports and calls it, never
- *            re-implementing the formula itself
- *   Perf   — dashboard's _positionsSummarized includes explicit void
- *            positionsDerivedStore.total tick dependency, inherited
- *            transitively by every consumer, so the WHOLE chain reruns
- *            when the poll-driven aggregate changes, computed once not
- *            up to 4×
- *   Stale  — confirms livePositionDayPnl is NOT imported/reintroduced and
- *            the shared helper has no live-tick (getSnapshot/untrack) code path
- *   Reuse  — same pattern as derivatives page's candidateMetricsSummary.js /
- *            portfolioStore's _posTier2 (all poll-only per §1)
- *   UX     — dashboard Day P&L matches NavStrip P (poll-cadence parity, no
- *            tick-vs-poll flash between the two surfaces)
+ *   SSOT   — bookRows delegates to baseDayPnlForPosition / positionPrevMv;
+ *            the dashboard reads store rows and sums them (sumRows / totalsBy)
+ *   Stale  — livePositionDayPnl and the old per-page summariser stay gone
+ *   UX     — dashboard Day P&L matches NavStrip P
  */
 
 import { test, expect } from '@playwright/test';
@@ -60,129 +22,53 @@ const DASHBOARD_SRC = path.resolve(
   process.cwd(),
   'src/routes/(algo)/dashboard/+page.svelte'
 );
-const DASHBOARD_POSITIONS_SUMMARY_SRC = path.resolve(
-  process.cwd(),
-  'src/lib/data/dashboardPositionsSummary.js'
-);
+const BOOK_ROWS_SRC = path.resolve(process.cwd(), 'src/lib/data/bookRows.js');
 
 // ── Static source checks ──────────────────────────────────────────────────────
 
-test('SSOT: dashboardPositionsSummary.js imports baseDayPnlForPosition from $lib/data/nav (poll-only, §1)', () => {
-  const sharedSrc = fs.readFileSync(DASHBOARD_POSITIONS_SUMMARY_SRC, 'utf8');
+test('SSOT: bookRows imports baseDayPnlForPosition from nav.js (poll-only)', () => {
+  const sharedSrc = fs.readFileSync(BOOK_ROWS_SRC, 'utf8');
   const dashboardSrc = fs.readFileSync(DASHBOARD_SRC, 'utf8');
 
-  expect(
-    /import\s*\{[^}]*\bbaseDayPnlForPosition\b[^}]*\}\s*from\s*'\$lib\/data\/nav\.js'/.test(sharedSrc),
-    'dashboardPositionsSummary.js must import baseDayPnlForPosition from $lib/data/nav.js'
-  ).toBe(true);
-
-  // livePositionDayPnl no longer exists (§1 removed it entirely — the
-  // live-tick delta term collapsed the whole function into
-  // baseDayPnlForPosition) — must not be reintroduced, in either file.
-  expect(
-    /\blivePositionDayPnl\b/.test(sharedSrc),
-    'dashboardPositionsSummary.js must NOT reference livePositionDayPnl — removed by §1 (poll-only Day P&L)'
-  ).toBe(false);
-  expect(
-    /\blivePositionDayPnl\b/.test(dashboardSrc),
-    'Dashboard must NOT reference livePositionDayPnl — removed by §1 (poll-only Day P&L)'
-  ).toBe(false);
-
-  // Dashboard itself no longer imports baseDayPnlForPosition/positionPrevMv
-  // directly — it reads them via summarizePositionsForDashboard() instead
-  // (2026-12 perf consolidation). A reintroduced bare import here would
-  // signal the consolidation is being bypassed/duplicated.
-  expect(
-    /import\s*\{[^}]*\bsummarizePositionsForDashboard\b[^}]*\}\s*from\s*'\$lib\/data\/dashboardPositionsSummary\.js'/.test(dashboardSrc),
-    'Dashboard must import summarizePositionsForDashboard from $lib/data/dashboardPositionsSummary.js'
-  ).toBe(true);
+  expect(/import\s*\{[^}]*\bbaseDayPnlForPosition\b[^}]*\}\s*from\s*'\.\/nav\.js'/.test(sharedSrc),
+    'bookRows.js must import baseDayPnlForPosition from nav.js').toBe(true);
+  expect(/\blivePositionDayPnl\b/.test(sharedSrc), 'no live-tick position Day P&L in bookRows').toBe(false);
+  expect(/\blivePositionDayPnl\b/.test(dashboardSrc), 'no live-tick position Day P&L in the dashboard').toBe(false);
+  expect(/from\s*'\$lib\/data\/bookRows\.js'/.test(dashboardSrc),
+    'Dashboard must take its totals from bookRows.js').toBe(true);
 });
 
-test('SSOT: summarizePositionsForDashboard computes per-row Day P&L (poll-only, no live-tick path)', () => {
-  const sharedSrc = fs.readFileSync(DASHBOARD_POSITIONS_SUMMARY_SRC, 'utf8');
+test('SSOT: selectPosition computes per-row Day P&L with no live-tick input', () => {
+  const sharedSrc = fs.readFileSync(BOOK_ROWS_SRC, 'utf8');
 
-  const fnStart = sharedSrc.indexOf('export function summarizePositionsForDashboard(');
-  expect(fnStart, 'summarizePositionsForDashboard function must be defined').toBeGreaterThan(0);
+  const fnStart = sharedSrc.indexOf('export function selectPosition(');
+  expect(fnStart, 'selectPosition must be defined').toBeGreaterThan(0);
+  const fnBody = sharedSrc.slice(fnStart, sharedSrc.indexOf('\n}', fnStart) + 2);
 
-  const fnEnd = sharedSrc.indexOf('\n}', fnStart) + 2;
-  const fnBody = sharedSrc.slice(fnStart, fnEnd);
-
-  // Must delegate directly to baseDayPnlForPosition — poll-only, §1.
-  expect(
-    fnBody.includes('baseDayPnlForPosition('),
-    'summarizePositionsForDashboard must call baseDayPnlForPosition for the poll-only computation'
-  ).toBe(true);
-
-  // Must NOT have a live-tick code path (getSnapshot/untrack) — §1
-  // removed the live-tick delta term entirely, so no reactive-safety
-  // untrack() wrapping is needed here anymore.
-  expect(
-    fnBody.includes('getSnapshot(') || fnBody.includes('untrack('),
-    'summarizePositionsForDashboard must NOT read a live symbol snapshot — it is poll-only per §1'
-  ).toBe(false);
+  expect(fnBody.includes('const day = baseDayPnlForPosition(r);'), 'day P&L is the poll-only formula').toBe(true);
+  expect(fnBody.includes('getSnapshot(') || fnBody.includes('untrack('), 'the selector stays pure').toBe(false);
 });
 
-test('SSOT: Dashboard _todayPnl aggregates via sumFilteredDayPnl (not a re-derived bare baseDayPnlForPosition)', () => {
+test('SSOT: Dashboard _todayPnl comes from the summed store rows', () => {
   const src = fs.readFileSync(DASHBOARD_SRC, 'utf8');
-
-  const blockStart = src.indexOf('const _todayPnl = $derived.by(');
-  expect(blockStart, '_todayPnl $derived.by block must exist').toBeGreaterThan(0);
-
-  const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  const blockBody = src.slice(blockStart, blockEnd);
-
-  // Must aggregate via the shared sumFilteredDayPnl reducer (reads the
-  // once-per-row precomputed dayPnl field) rather than re-deriving.
-  expect(
-    blockBody.includes('sumFilteredDayPnl('),
-    '_todayPnl must aggregate via sumFilteredDayPnl for live-LTP-aware Day P&L'
-  ).toBe(true);
-
-  // Must NOT call bare baseDayPnlForPosition inline (it can appear
-  // elsewhere, e.g. nav.js's own exports, but never re-derived here —
-  // that would duplicate the single-pass computation this fix exists to
-  // avoid).
-  expect(
-    blockBody.includes('baseDayPnlForPosition('),
-    '_todayPnl must NOT call baseDayPnlForPosition directly — read the precomputed value via sumFilteredDayPnl instead'
-  ).toBe(false);
+  expect(src.includes('const _todayPnl = $derived(_heroTotals.count ? _heroTotals.day_pnl : null);'),
+    '_todayPnl must be the summed selector figure').toBe(true);
+  expect(src.includes('sumRows('), '_heroTotals must use sumRows').toBe(true);
+  expect(src.includes('baseDayPnlForPosition('), 'the page must not re-derive Day P&L').toBe(false);
 });
 
-test('SSOT: Dashboard _positionsSummarized includes explicit void positionsDerivedStore.total tick dependency', () => {
+test('SSOT: Dashboard rows are the portfolioStore rows', () => {
   const src = fs.readFileSync(DASHBOARD_SRC, 'utf8');
-
-  // 2026-12 perf consolidation: this dependency used to be repeated inside
-  // _todayPnl/_positionsSummary individually; it now lives ONCE on the
-  // shared _positionsSummarized derived that both (plus _livePDay) read
-  // from, so every consumer inherits it transitively.
-  const blockStart = src.indexOf('const _positionsSummarized = $derived.by(');
-  expect(blockStart, '_positionsSummarized $derived.by block must exist').toBeGreaterThan(0);
-
-  const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  const blockBody = src.slice(blockStart, blockEnd);
-
-  // Must have explicit tick dependency for 4Hz-throttled reactivity
-  expect(
-    blockBody.includes('void positionsDerivedStore.total'),
-    '_positionsSummarized must include "void positionsDerivedStore.total" for 4Hz-throttled tick dependency'
-  ).toBe(true);
+  expect(src.includes('portfolioStore.positions.rows'), 'positions come from the store').toBe(true);
+  expect(src.includes('portfolioStore.holdings.rows'), 'holdings come from the store').toBe(true);
 });
 
-test('SSOT: Dashboard _positionsSummary also aggregates via the shared accumulateByAccount reducer', () => {
+test('SSOT: Dashboard summary tables aggregate via totalsBy', () => {
   const src = fs.readFileSync(DASHBOARD_SRC, 'utf8');
-
-  const blockStart = src.indexOf('const _positionsSummary = $derived.by(');
-  expect(blockStart, '_positionsSummary $derived.by block must exist').toBeGreaterThan(0);
-
-  const blockEnd = src.indexOf('\n  });', blockStart) + 6;
-  const blockBody = src.slice(blockStart, blockEnd);
-
-  // Must call the shared accumulateByAccount reducer (reads precomputed
-  // dayPnl per row from _positionsSummarized) rather than re-deriving.
-  expect(
-    blockBody.includes('accumulateByAccount('),
-    '_positionsSummary must use accumulateByAccount for live-LTP-aware per-account aggregation'
-  ).toBe(true);
+  const start = src.indexOf('function _summaryTable(');
+  expect(start, '_summaryTable must exist').toBeGreaterThan(0);
+  const body = src.slice(start, src.indexOf('\n  }', start) + 4);
+  expect(body.includes('totalsBy('), 'per-account rows come from totalsBy').toBe(true);
 });
 
 // ── Live UI checks ────────────────────────────────────────────────────────────

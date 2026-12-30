@@ -146,11 +146,11 @@
   }
 </script>
 
-<div class="order-cli-tab">
+<div class="order-cli-tab fs-pass">
   {#if isDemo}
-    <div class="order-cli-demo">Demo view — CLI order placement disabled.</div>
+    <div class="order-cli-demo fs-fill">Demo view — CLI order placement disabled.</div>
   {:else if _catalogError}
-    <div class="order-cli-err">{_catalogError}</div>
+    <div class="order-cli-err fs-fill">{_catalogError}</div>
   {:else}
     <AgentCliEditor
       bind:value={_text}

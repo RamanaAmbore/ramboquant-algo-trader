@@ -55,7 +55,9 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
 
-const ROOT = '/Users/ramanambore/projects/ramboq/frontend';
+const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
+
+const ROOT = REPO + '/frontend';
 
 // ── Source-scan checks (no browser needed) ────────────────────────────────
 

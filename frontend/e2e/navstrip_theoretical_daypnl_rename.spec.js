@@ -140,7 +140,8 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
     const panel = page.locator('.ps-breakdown-panel');
     await expect(panel).toBeVisible();
 
-    const caption = panel.locator('.nav-bd-caption');
+    await panel.locator('.card-header .info-btn').click();
+    const caption = page.locator('.info-popout');
     await expect(caption).toBeVisible();
     const captionText = await caption.innerText();
     expect(captionText).toContain('Day Model P&L');

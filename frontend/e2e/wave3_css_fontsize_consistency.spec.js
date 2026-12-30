@@ -81,18 +81,14 @@ test.describe('Muted-gray RGB typo fixed: 125,145,184 -> 126,151,184', () => {
     }
   });
 
-  test('CandidateLegRow.svelte 0.55-alpha dividers use var(--algo-muted-border); other alphas keep the (fixed) literal', () => {
+  test('CandidateLegRow.svelte carries no slate divider or band literal any more', () => {
+    // Every 126,151,184 site in this file styled the NETTED / OTM expiry bands
+    // (dividers and band-header pills), removed with the plan-paired grids
+    // (#179). Neither the bands nor a literal copy of their colour may return.
     const src = readFile('src/routes/(algo)/admin/derivatives/CandidateLegRow.svelte');
-    const matches = src.match(/box-shadow:\s*inset 2px 0 0 var\(--algo-muted-border\)/g) ?? [];
-    expect(matches.length).toBe(2);
-    // The non-exact-alpha sites (0.18/0.42/0.30/0.45/0.15/0.3) keep the
-    // corrected RGB as a plain literal — confirm the correct RGB triple
-    // appears for each, not a token (no exact-alpha token exists for these).
-    for (const alpha of ['0.18', '0.42', '0.30', '0.45', '0.15', '0.3']) {
-      // 2026-12-17: exact-alpha slate tokens exist now (--slate-18/-30), so those two may be tokenised.
-      const tok = { '0.18': 'var(--slate-18)', '0.30': 'var(--slate-30)', '0.3': 'var(--slate-30)' }[alpha];
-      expect(src.includes(`126, 151, 184, ${alpha}`) || (tok && src.includes(tok))).toBe(true);
-    }
+    expect(src).not.toMatch(/expiry-band-netted|expiry-band-header-netted|expiry-id-netted/);
+    const code = src.replace(/\/\*[\s\S]*?\*\/|<!--[\s\S]*?-->/g, '');
+    expect(code).not.toMatch(/126,\s*151,\s*184/);
   });
 });
 
@@ -106,10 +102,12 @@ test.describe('OrderBook.svelte .ob-root.fs-card-on — no reference to an undef
     expect(src).not.toMatch(/var\(--algo-navy/);
   });
 
-  test('uses the plain #0f1c36 literal directly', () => {
+  test('takes the opaque full-screen card background from app.css, not its own', () => {
     const body = ruleBody(src, '.ob-root.fs-card-on');
     expect(body).not.toBeNull();
-    expect(body).toMatch(/background:\s*#0f1c36/);
+    expect(body).not.toMatch(/background/);
+    expect(appCss).toMatch(/\.fs-card-on:not\(\.perf-grid-card\):not\(\.lab-card\)\s*\{\s*background-color:\s*var\(--card-stop-base\)\s*!important;/);
+    expect(appCss).toMatch(/--card-stop-base:\s*#[0-9a-fA-F]{6}\b/);
   });
 
   test('--algo-navy is still not defined in app.css (confirms the fallback hex was the only real value, nothing silently broke)', () => {

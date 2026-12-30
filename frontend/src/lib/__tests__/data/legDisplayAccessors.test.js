@@ -16,7 +16,7 @@
  *             re-derivation), same convention as symbolStorePersist.test.js.
  *  2. Perf  — all synchronous; no I/O, no DOM.
  *  3. Stale — covers every branch a future edit could silently diverge on
- *             (closed/open, eq/F&O, _residualQty, lots null/0/non-zero,
+ *             (closed/open, eq/F&O, lots null/0/non-zero,
  *             proxy/non-proxy, lg undefined, liveLtp null).
  *  4. Reuse — exercises the real exported functions, not copies.
  *  5. UX    — the Qty cell's own literal-0-when-closed rule (NOT
@@ -76,12 +76,11 @@ function refDisplayQty(c) {
   const eqDisplayQty = (
     c.kind === 'eq' && Number(c.qty || 0) === 0 && Number(c.opening_qty || 0) !== 0
   ) ? Number(c.opening_qty) : null;
+  const lot = Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls) || 0;
   const foDisplayQty = (
-    c.kind !== 'eq' && Number(c.qty || 0) === 0 && c.lots != null && Number(c.lots) !== 0
-  ) ? Number(c.lots) * (Number(getInstrument(String(c.symbol || '').toUpperCase())?.ls) || 1) : null;
-  return c._residualQty != null
-    ? Number(c._residualQty)
-    : (eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0));
+    c.kind !== 'eq' && Number(c.qty || 0) === 0 && c.lots != null && Number(c.lots) !== 0 && lot > 0
+  ) ? Number(c.lots) * lot : null;
+  return eqDisplayQty ?? foDisplayQty ?? Number(c.qty || 0);
 }
 
 function refCost(c, lg) {
@@ -124,7 +123,6 @@ const FO_CLOSED_NO_LOTS = { ...FO_OPEN, qty: 0 };
 const FO_CLOSED_WITH_LOTS = { ...FO_OPEN, qty: 0, lots: 2 };
 const EQ_OPEN = { symbol: 'RELIANCE', account: 'ZG0790', kind: 'eq', qty: 100, avg_cost: 2500, ltp: 2550, prev_close: 2520, source: 'live' };
 const EQ_CLOSED_SOLD_TODAY = { ...EQ_OPEN, qty: 0, opening_qty: 100 };
-const FO_RESIDUAL = { ...FO_OPEN, qty: 50, _residualQty: 10 };
 const FO_NO_PREV_CLOSE = { ...FO_OPEN, prev_close: null };
 
 const LG_WITH_LTP = { ltp: 125, avg_cost: 105, iv: 0.2, greeks: { delta: 0.5, gamma: 0.01, theta: -1, vega: 2 } };
@@ -200,20 +198,15 @@ describe('legDisplayQty — matches pre-refactor inline formula', () => {
     expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(100); // 2 lots * 50
   });
 
-  it('closed F&O leg with lots and a cold instrument cache falls back to lot size 1', () => {
+  it('closed F&O leg with lots and a cold instrument cache keeps the real qty (unknown lot size is never 1)', () => {
     _getInstrument.mockReturnValue(null);
     expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(refDisplayQty(FO_CLOSED_WITH_LOTS));
-    expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(2); // 2 lots * 1 fallback
+    expect(legDisplayQty(FO_CLOSED_WITH_LOTS)).toBe(0);
   });
 
   it('closed eq (sold-today) leg surfaces opening_qty', () => {
     expect(legDisplayQty(EQ_CLOSED_SOLD_TODAY)).toBe(refDisplayQty(EQ_CLOSED_SOLD_TODAY));
     expect(legDisplayQty(EQ_CLOSED_SOLD_TODAY)).toBe(100);
-  });
-
-  it('_residualQty overrides every other branch', () => {
-    expect(legDisplayQty(FO_RESIDUAL)).toBe(refDisplayQty(FO_RESIDUAL));
-    expect(legDisplayQty(FO_RESIDUAL)).toBe(10);
   });
 });
 
@@ -315,33 +308,11 @@ describe('proxyEffQty — matches the independent oracle and legLotsValue\'s own
     // Closed eq leg: qty=0 but opening_qty=1500 survives for display
     // (legDisplayQty's eq branch). The pre-fix CandidateLegRow badge
     // computed its own rawQty as `Number(c.qty||0) || Number(c.opening_qty||0)`
-    // — which happens to equal 1500 too for THIS shape, so a second,
-    // more revealing case follows below with `_residualQty` set, where
-    // legDisplayQty's value and the raw qty/opening_qty fields genuinely
-    // differ.
+    // — which happens to equal 1500 too for THIS shape.
     const closedLeg = { ...PROXY_LEG, qty: 0, opening_qty: 1500 };
     _getOptionUnderlyingLot.mockReturnValue(100);
     const effQty = proxyEffQty(closedLeg, STRATEGY, PROXY_ROW);
     const targetLots = legLotsValue(closedLeg, STRATEGY, PROXY_ROW);
     expect(targetLots).toBe(effQty / 100);
-  });
-
-  it('REGRESSION: `_residualQty` leg — proxyEffQty and legLotsValue read the ' +
-     'SAME residual-overridden quantity, never the raw qty/opening_qty fields', () => {
-    // _residualQty overrides every other qty source in legDisplayQty — a
-    // raw-field-based rawQty (the pre-fix badge formula) would have used
-    // c.qty (1500) instead of the real residual (600), silently showing
-    // a PROXY lot count ~2.5x too large relative to the Lots column.
-    const residualLeg = { ...PROXY_LEG, qty: 1500, _residualQty: 600 };
-    _getOptionUnderlyingLot.mockReturnValue(100);
-    const effQty = proxyEffQty(residualLeg, STRATEGY, PROXY_ROW);
-    const targetLots = legLotsValue(residualLeg, STRATEGY, PROXY_ROW);
-    // Both now derive from the SAME legDisplayQty(residualLeg) === 600 —
-    // consistent with each other, and NOT what the old raw-qty formula
-    // (based on 1500) would have produced.
-    expect(targetLots).toBe(effQty / 100);
-    const oldBrokenRawQty = Number(residualLeg.qty || 0) || Number(/** @type {any} */ (residualLeg).opening_qty || 0) || 0;
-    expect(oldBrokenRawQty).not.toBe(600); // confirms the old source really did differ
-    expect(Math.abs(refDisplayQty(residualLeg))).toBe(600); // the correct source
   });
 });

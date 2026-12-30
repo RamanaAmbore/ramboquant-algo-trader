@@ -19,7 +19,7 @@ import msgspec
 from litestar import Controller, Request, get, post
 from litestar.exceptions import HTTPException
 from backend.api.helpers.http_errors import internal_http_error
-from backend.api.routes.quote_stored import _TOKEN_EXCHANGE, _TOKEN_SOURCE, _open_ticks, _serves_closed, _tick_dropped, _with_stored_prices  # noqa: E501,F401
+from backend.api.routes.quote_stored import _TOKEN_EXCHANGE, _TOKEN_SOURCE, _open_ticks, _serves_closed, _tick_dropped, _with_stored_prices, with_stored_quote  # noqa: E501,F401
 from litestar.params import Parameter
 from litestar.response import ServerSentEvent
 
@@ -657,7 +657,7 @@ class QuoteController(Controller):
             b_exch, b_sym = broker_key.split(":", 1) if ":" in broker_key else (exchange, tradingsymbol)
             # Best-effort live-tick subscription for the picked contract.
             await asyncio.to_thread(_subscribe_single_to_ticker, b_exch, b_sym)
-            return await _fetch_ltp_cached(b_exch, b_sym, exchange, tradingsymbol)
+            return await with_stored_quote(await _fetch_ltp_cached(b_exch, b_sym, exchange, tradingsymbol), b_exch, b_sym)
         except Exception as e:
             logger.error(f"Quote API error: {e}")
             raise internal_http_error(e, context="quote")

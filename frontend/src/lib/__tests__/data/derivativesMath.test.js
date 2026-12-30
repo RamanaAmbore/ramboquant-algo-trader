@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -19,10 +19,10 @@ import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 // ─────────────────────────────────────────────────────────────────────────────
 
 // ─────────────────────────────────────────────────────────────────────────────
-// rollupByUnderlying — holdingsDayPnlByKey param
+// rollupByUnderlying — per-row holdings day P&L
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
+describe('rollupByUnderlying — per-row holdings day P&L', () => {
   /**
    * Build a minimal position row for rollupByUnderlying input.
    * Symbols should be F&O (futures/options) with format UNDERLYING+EXPIRY+TYPE.
@@ -72,12 +72,10 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     return Number(p.day_change_val ?? p.day_pnl ?? 0);
   }
 
-  it('holdingsDayPnlGet (the holdingsDayPnlStore.get accessor) wins and receives day_change_val as fallback', () => {
-    const calls = [];
-    const holdings = [makeHold('TCS', 100, { day_change_val: 100 })];
+  it('uses the row own _storeDayPnl over day_change_val', () => {
     const result = rollupByUnderlying({
       positions: [makePos('TCS25SEPFUT', 50)],
-      holdings,
+      holdings: [makeHold('TCS', 100, { day_change_val: 100, _storeDayPnl: 250 })],
       wantedSource: 'live',
       matchAccount: () => true,
       matchStrategy: () => true,
@@ -89,20 +87,15 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
       targetsForProxy: () => [],
       getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlGet: (sym, fb) => { calls.push([sym, fb]); return { day_pnl: 321 }; },
     });
-    expect(calls).toEqual([['TCS', 100]]);
-    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(321);
+    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(250);
   });
 
-  it('uses holdingsDayPnlByKey[sym] when present, overrides day_change_val', () => {
-    // Holdings row with day_change_val: 100, but holdingsDayPnlByKey['TCS']: 250
-    // Expected: day_with in rollup uses 250 (from override), not 100.
-    const holdings = [makeHold('TCS', 100, { day_change_val: 100 })];
-    const positions = [makePos('TCS25SEPFUT', 50)]; // TCS future to satisfy legs_without > 0 for TCS root
+  it('a stock held in two accounts is counted once per row, never doubled', () => {
     const result = rollupByUnderlying({
-      positions,
-      holdings,
+      positions: [makePos('TCS25SEPFUT', 50)],
+      holdings: [makeHold('TCS', 100, { account: 'A', _storeDayPnl: 250 }),
+        makeHold('TCS', 40, { account: 'B', _storeDayPnl: 100 })],
       wantedSource: 'live',
       matchAccount: () => true,
       matchStrategy: () => true,
@@ -111,19 +104,34 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
         const m = /^([A-Z&]+?)\d+/.exec(sym);
         return { root: m ? m[1] : sym };
       },
-      targetsForProxy: (sym) => [],
+      targetsForProxy: () => [],
       getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: { TCS: 250 }, // Override 100 with 250
     });
-
-    const tcsGroup = result.find((g) => g.underlying === 'TCS');
-    expect(tcsGroup).toBeDefined();
-    expect(tcsGroup.day_with).toBe(250);
-    expect(tcsGroup.day_with).not.toBe(100);
+    expect(result.find((g) => g.underlying === 'TCS').day_with).toBe(350);
   });
 
-  it('falls back to day_change_val when holdingsDayPnlByKey missing the symbol', () => {
+  it('pnlOf supplies the tick-live position P&L', () => {
+    const result = rollupByUnderlying({
+      positions: [makePos('TCS25SEPFUT', 50)],
+      holdings: [],
+      wantedSource: 'live',
+      matchAccount: () => true,
+      matchStrategy: () => true,
+      filterQ: '',
+      decomposeSymbol: (sym) => {
+        const m = /^([A-Z&]+?)\d+/.exec(sym);
+        return { root: m ? m[1] : sym };
+      },
+      targetsForProxy: () => [],
+      getOptionUnderlyingLot: (root) => (root === 'TCS' ? 1 : 0),
+      baseDayPnlForPosition: mockBaseDayPnlForPosition,
+      pnlOf: () => 777,
+    });
+    expect(result.find((g) => g.underlying === 'TCS').pnl_without).toBe(777);
+  });
+
+  it('falls back to day_change_val when the row has no _storeDayPnl', () => {
     // Holdings row with day_change_val: 200. holdingsDayPnlByKey: {} (empty)
     // Expected: day_with uses 200 (fallback).
     const holdings = [makeHold('INFY', 50, { day_change_val: 200 })];
@@ -142,7 +150,6 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
       targetsForProxy: (sym) => [],
       getOptionUnderlyingLot: (root) => (root === 'INFY' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: {}, // Empty map — fallback to day_change_val
     });
 
     const infyGroup = result.find((g) => g.underlying === 'INFY');
@@ -150,7 +157,7 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     expect(infyGroup.day_with).toBe(200);
   });
 
-  it('defaults to empty holdingsDayPnlByKey when param is omitted', () => {
+  it('falls back to day_change_val on a plain broker row', () => {
     // Same as above, but param is not passed — should still use day_change_val.
     const holdings = [makeHold('RELIANCE', 75, { day_change_val: 300 })];
     const positions = [makePos('RELIANCE25SEPFUT', 50)];
@@ -176,11 +183,11 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     expect(relianceGroup.day_with).toBe(300);
   });
 
-  it('holdingsDayPnlByKey = 0 for a symbol: uses 0, not day_change_val', () => {
-    // Holdings row with day_change_val: 500, but holdingsDayPnlByKey['HCLTECH']: 0
+  it('_storeDayPnl = 0: uses 0, not day_change_val', () => {
+    // Holdings row with day_change_val: 500, but _storeDayPnl: 0
     // Nullish coalescing: 0 ?? 500 → 0 (0 is not null/undefined)
     // Expected: day_with uses 0.
-    const holdings = [makeHold('HCLTECH', 60, { day_change_val: 500 })];
+    const holdings = [makeHold('HCLTECH', 60, { day_change_val: 500, _storeDayPnl: 0 })];
     const positions = [makePos('HCLTECH25SEPFUT', 50)];
     const result = rollupByUnderlying({
       positions,
@@ -196,7 +203,6 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
       targetsForProxy: (sym) => [],
       getOptionUnderlyingLot: (root) => (root === 'HCLTECH' ? 1 : 0),
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: { HCLTECH: 0 }, // Override with 0
     });
 
     const hlcGroup = result.find((g) => g.underlying === 'HCLTECH');
@@ -205,10 +211,10 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
     expect(hlcGroup.day_with).not.toBe(500);
   });
 
-  it('multiple holdings with mixed override/fallback', () => {
+  it('multiple holdings with mixed _storeDayPnl/day_change_val', () => {
     // TCS gets override (250), INFY gets fallback (200), RELIANCE gets fallback (300).
     const holdings = [
-      makeHold('TCS', 100, { day_change_val: 100 }),
+      makeHold('TCS', 100, { day_change_val: 100, _storeDayPnl: 250 }),
       makeHold('INFY', 50, { day_change_val: 200 }),
       makeHold('RELIANCE', 75, { day_change_val: 300 }),
     ];
@@ -236,7 +242,6 @@ describe('rollupByUnderlying — holdingsDayPnlByKey param', () => {
         return 0;
       },
       baseDayPnlForPosition: mockBaseDayPnlForPosition,
-      holdingsDayPnlByKey: { TCS: 250 }, // Only TCS overridden
     });
 
     const tcsGroup = result.find((g) => g.underlying === 'TCS');
@@ -485,16 +490,11 @@ describe('interpAt', () => {
 // available — a per-row cell reading a cross-account/cross-split aggregate
 // diverges from the Legs TOTAL row, which sums row-own `c.pnl` directly.
 //
-// The FIRST fix attempt over-corrected: it made the CELL always compute a
-// live-price formula, which ticks on every price update while the TOTAL
-// still sums the poll-time `c.pnl` field — the two would diverge on every
-// tick. The revised fix: non-residual rows read `c.pnl` directly (matching
-// the TOTAL by construction); ONLY `_residualQty`-carrying rows (Expiry-tab
-// MCX netting-pass synthetic rows) keep the original live-formula-first
-// behavior, since those never had a reliable standalone `pnl` to prefer.
+// Rows read `c.pnl` directly (matching the TOTAL by construction); the
+// live-price formula is only the fallback for a row with no `pnl`.
 // ============================================================================
 
-describe('legPnlDisplay — non-residual rows read c.pnl directly (agrees with legPnlTotal by construction)', () => {
+describe('legPnlDisplay — rows read c.pnl directly (agrees with legPnlTotal by construction)', () => {
   it('two accounts holding the SAME symbol: each row reads its OWN c.pnl (already the correct per-row/per-account value from splitClosedReopened), never a shared cross-account aggregate', () => {
     // Two rows for the same symbol, different accounts — each carries its
     // OWN distinct `pnl` (as produced by buildCandidatePositions/
@@ -517,18 +517,18 @@ describe('legPnlDisplay — non-residual rows read c.pnl directly (agrees with l
     const closedPnl = legPnlDisplay(closedRow, null, null, 0);
     const openPnl   = legPnlDisplay(openRow, 130, 100, 5);
     expect(closedPnl).toBe(500);
-    expect(openPnl).toBe(200); // reads c.pnl directly — the live formula is NOT used for non-residual rows
+    expect(openPnl).toBe(200); // reads c.pnl directly — the live formula is NOT used when pnl is present
     expect(closedPnl + openPnl).toBe(legPnlTotal([closedRow, openRow]));
   });
 
-  it('non-residual row: c.pnl wins even when ltp/cost/displayQty would produce a DIFFERENT live-formula number', () => {
+  it('c.pnl wins even when ltp/cost/displayQty would produce a DIFFERENT live-formula number', () => {
     // Deliberately mismatched inputs to prove the live formula is NOT taken
-    // for a non-residual row, even when it's fully computable.
+    // for the row, even when it's fully computable.
     const c = { pnl: 42, realised: 999 };
     expect(legPnlDisplay(c, 110, 100, 10)).toBe(42);
   });
 
-  it('falls back to the live-price formula only when c.pnl is null/absent (non-residual row with no pnl field at all)', () => {
+  it('falls back to the live-price formula only when c.pnl is null/absent (row with no pnl field at all)', () => {
     const c = { realised: 20 };
     expect(legPnlDisplay(c, 110, 100, 10)).toBe(120); // (110-100)*10 + 20
   });
@@ -538,33 +538,12 @@ describe('legPnlDisplay — non-residual rows read c.pnl directly (agrees with l
   });
 });
 
-describe('legPnlDisplay — residual rows (Expiry-tab MCX netting pass) keep the ORIGINAL live-formula-first behavior, unchanged', () => {
-  it('uses (ltp - cost) * displayQty + realised even when c.pnl is present, for a residual row', () => {
-    const c = { pnl: 999, realised: 20 }; // pnl deliberately wrong/stale — must be ignored for residual rows
-    expect(legPnlDisplay(c, 110, 100, 10, false, /* isResidual */ true)).toBe(120); // (10*10) + 20
-  });
-
-  it('falls back to c.pnl when ltp is a synthesised avg_cost fallback price (no real market price yet)', () => {
-    const c = { pnl: 42, realised: 20 };
-    expect(legPnlDisplay(c, 100, 100, 10, /* ltpFromFallback */ true, /* isResidual */ true)).toBe(42);
-  });
-
-  it('falls back to c.pnl when ltp or cost is null', () => {
-    expect(legPnlDisplay({ pnl: 42 }, null, 100, 10, false, true)).toBe(42);
-    expect(legPnlDisplay({ pnl: 42 }, 100, null, 10, false, true)).toBe(42);
-  });
-
-  it('returns null when neither the live-price formula nor c.pnl is usable', () => {
-    expect(legPnlDisplay({}, null, null, 0, false, true)).toBeNull();
-  });
-});
-
 describe('legPnlTotal', () => {
   it('sums row-own c.pnl across rows, treating missing pnl as 0', () => {
     expect(legPnlTotal([{ pnl: 100 }, { pnl: 250 }, {}])).toBe(350);
   });
 
-  it('matches Σ(legPnlDisplay(row)) for a mixed set of non-residual rows — the cell and TOTAL agree by construction', () => {
+  it('matches Σ(legPnlDisplay(row)) for a mixed set of rows — the cell and TOTAL agree by construction', () => {
     const rows = [
       { pnl: 100 },
       { pnl: -50 },
@@ -934,17 +913,10 @@ describe('legIsClosed', () => {
 });
 
 describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT)', () => {
-  it('a closed F&O leg (qty=0, backend-restored c.lots present) returns a non-zero entry size, never a bare 0', () => {
-    // Cold/unresolved instruments cache in this Vitest environment falls
-    // back to lot_size=1 (legDisplayQty's own `|| 1` guard) — the
-    // restoration multiplier itself (c.lots * lot_size) is what this test
-    // pins, not a specific real lot_size. See lotsForRow.test.js's
-    // pulseDisplayQty suite for the lot_size-aware parity assertion
-    // against the SAME backend-restored `lots` value.
+  it('a closed F&O leg with restored lots but an unknown lot size keeps the real (zero) qty, never lots x 1', () => {
     const c = { kind: 'opt', qty: 0, lots: 2, symbol: 'NIFTY26DEC25000CE' };
-    const displayQty = legDisplayQty(c);
-    expect(displayQty).not.toBe(0);
-    expect(displayQty).toBe(2); // 2 lots * cold-cache lot_size fallback (1)
+    expect(legDisplayQty(c)).toBe(0);
+    expect(legDisplayQty({ ...c, lot_size: 75 })).toBe(150);
   });
 
   it('a closed F&O leg with NO restored lots (lots null/absent) falls back to the real (zero) qty — never fabricates a size', () => {
@@ -962,7 +934,7 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
     expect(legDisplayQty(c)).toBe(150);
   });
 
-  it('closed piece with a stamped _closedQty wins; row.lot_size beats the cold-cache `|| 1` on the lots fallback', () => {
+  it('closed piece with a stamped _closedQty wins; row.lot_size sizes the lots fallback on a cold cache', () => {
     expect(legDisplayQty({ kind: 'opt', qty: 0, lots: 2, lot_size: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(150);
     expect(legDisplayQty({ kind: 'opt', qty: 0, lots: null, _closedQty: 75, symbol: 'NIFTY26DEC25000CE' })).toBe(75);
   });
@@ -970,8 +942,38 @@ describe('legDisplayQty — closed F&O leg restoration (the Qty cell\'s own SSOT
   it('a closed equity leg (sold today) restores opening_qty, the equity-side sibling of the F&O lots restoration', () => {
     expect(legDisplayQty({ kind: 'eq', qty: 0, opening_qty: 100, symbol: 'RELIANCE' })).toBe(100);
   });
+});
 
-  it('_residualQty (expiry-tab MCX netting) always wins over either restoration path', () => {
-    expect(legDisplayQty({ kind: 'opt', qty: 0, lots: 2, _residualQty: 5, symbol: 'NIFTY26DEC25000CE' })).toBe(5);
+// ─────────────────────────────────────────────────────────────────────────────
+// draftLegPnl — a draft leg's P&L for the payoff chart offset (#129)
+// ─────────────────────────────────────────────────────────────────────────────
+
+describe('draftLegPnl', () => {
+  const draft = { source: 'draft', qty: 75, avg_cost: 25000, ltp: null };
+
+  it('is (analytics ltp - entry) * qty for a long draft', () => {
+    expect(draftLegPnl(draft, { ltp: 25200, ltp_source: 'live' })).toBe(15000);
+  });
+
+  it('is signed for a short draft', () => {
+    expect(draftLegPnl({ ...draft, qty: -75 }, { ltp: 25200, ltp_source: 'live' })).toBe(-15000);
+  });
+
+  it('takes entry from the draft row, never from the symbol-keyed analytics leg', () => {
+    expect(draftLegPnl(draft, { ltp: 25200, avg_cost: 100 })).toBe(15000);
+    expect(draftLegPnl({ ...draft, avg_cost: null }, { ltp: 25200, avg_cost: 100 })).toBe(0);
+  });
+
+  it('is 0 when entry or price is missing, or the price is the avg_cost stand-in', () => {
+    expect(draftLegPnl({ ...draft, avg_cost: '' }, { ltp: 25200 })).toBe(0);
+    expect(draftLegPnl(draft, undefined)).toBe(0);
+    expect(draftLegPnl(draft, { ltp: null })).toBe(0);
+    expect(draftLegPnl(draft, { ltp: 24000, ltp_source: 'avg_cost' })).toBe(0);
+  });
+
+  it('is null for every non-draft row', () => {
+    for (const source of ['live', 'sim', 'provisional', 'draft_store', undefined]) {
+      expect(draftLegPnl({ ...draft, source }, { ltp: 25200 })).toBeNull();
+    }
   });
 });

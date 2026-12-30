@@ -1,5 +1,6 @@
 """Per-row model Day P&L helpers split out of positions.py (pure no-behaviour extraction; positions re-exports every name). Functions that call a name tests patch on positions (_model_resolve_option_s_base_map, _model_price_one_option_candidate, _enrich_model_day_pnl) stay in positions.py."""
 
+from backend.api.helpers.snapshot_sql import price_row_sql
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger("backend.api.routes.positions")
@@ -448,11 +449,11 @@ async def _model_fetch_unheld_anchor_baseline(pairs: set, cutoff, prior_trading_
     hi = lo + _timedelta(days=1)
     try:
         async with async_session() as session:
-            result = await session.execute(_sql_text("""
+            result = await session.execute(_sql_text(f"""
                 SELECT DISTINCT ON (exchange, symbol) exchange, symbol, ltp, captured_at
                 FROM daily_book
                 WHERE kind IN ('positions', 'holdings')
-                  AND ltp IS NOT NULL AND ltp > 0
+                  AND ltp IS NOT NULL AND ltp > 0 AND {price_row_sql()}
                   AND captured_at >= :lo AND captured_at < :hi
                   AND captured_at < :cutoff
                   AND (UPPER(exchange), symbol) IN (

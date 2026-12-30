@@ -112,7 +112,7 @@ test.describe('OrderBook CSV export (/orders) — shared exportRowsToCsv', () =>
     // audit flagged as a suspected product regression. It is a test
     // race, not a product bug: wait for the real count text before
     // clicking Download.
-    await expect(page.locator('.ob-count')).toHaveText('1 order', { timeout: 20_000 });
+    await expect(page.locator('.ob-count')).toHaveText('1', { timeout: 20_000 });
 
     const dlBtn = page.locator('.ob-root button[aria-label^="Download"]').first();
     await expect(dlBtn).toBeVisible({ timeout: 10_000 });
