@@ -77,7 +77,7 @@ import { cachedRead, cachedWrite, TTL } from './persistentCache.js';
 import { createTickBus } from './tickFlash.svelte.js';
 import { setEstSnapReader } from './priceEstimate.js';
 import { segmentOpenForExchange } from '../marketHours.js';
-import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange, LTP_FIELD_STALE_MS } from './symbolStoreArbitration.js';
+import { sessionBoundaryMs, computeSymbolMerge, recomputeDayChange, blankPriorSessionClose, LTP_FIELD_STALE_MS } from './symbolStoreArbitration.js';
 
 const _STORE_KEY = 'md.symbolStore';
 // 7 days so closing values for actively-traded symbols survive Friday
@@ -241,6 +241,8 @@ export function getResetGen() {
           /** @type {any} */ (snap).ltp_ts = 0;
         }
       }
+      // A previous close written in an earlier session is not this session's.
+      blankPriorSessionClose(/** @type {any} */ (snap), sessionBoundaryMs());
       // Defect 3 fix (point 3, PLAN.md): a cached entry may have been
       // written by a pre-fix session and carry a publisher-supplied
       // day_change/day_change_pct computed against a DIFFERENT ltp/close

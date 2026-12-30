@@ -848,12 +848,13 @@ describe('pickHeldAnchorContract', () => {
     expect(pickHeldAnchorContract('GOLDM', rows, decomposeSymbol)).toBe('GOLDM26FEBFUT');
   });
 
-  it('first-row-wins simplification: first anchor-carrying row for the root is returned, not a modal-expiry tie-break', () => {
+  it('a tie on leg count resolves to the nearest anchor month, not the first row', () => {
     const rows = [
       { tradingsymbol: 'GOLD26DEC150000CE', underlying_anchor_contract: 'GOLD26FEBFUT' },
       { tradingsymbol: 'GOLD26NOV148000CE', underlying_anchor_contract: 'GOLD26JANFUT' },
     ];
-    expect(pickHeldAnchorContract('GOLD', rows, decomposeSymbol)).toBe('GOLD26FEBFUT');
+    expect(pickHeldAnchorContract('GOLD', rows, decomposeSymbol)).toBe('GOLD26JANFUT');
+    expect(pickHeldAnchorContract('GOLD', [...rows].reverse(), decomposeSymbol)).toBe('GOLD26JANFUT');
   });
 });
 

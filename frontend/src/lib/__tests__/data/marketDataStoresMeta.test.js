@@ -235,13 +235,13 @@ describe('marketDataStores.svelte.js — meta extractor wired into every book st
 describe('marketDataStores.svelte.js — publishers read prev_close, not the removed close_price', () => {
   it('_publishPositionsRows writes close: r.prev_close', () => {
     const block = extractFn('_publishPositionsRows');
-    expect(block).toMatch(/close:\s*r\.prev_close,/);
+    expect(block).toMatch(/close:\s*best\?\.close \?\? r\.prev_close,/);
     expect(block).not.toMatch(/close:\s*r\.close_price,/);
   });
 
   it('_publishHoldingsRows writes close: r.prev_close', () => {
     const block = extractFn('_publishHoldingsRows');
-    expect(block).toMatch(/close:\s*r\.prev_close,/);
+    expect(block).toMatch(/close:\s*best\?\.close \?\? r\.prev_close,/);
     expect(block).not.toMatch(/close:\s*r\.close_price,/);
   });
 });

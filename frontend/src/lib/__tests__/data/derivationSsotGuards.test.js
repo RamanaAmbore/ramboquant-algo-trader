@@ -113,47 +113,68 @@ export const SSOT_RULES = {
   localHelperCopy: /\b(?:function|const)\s+(?:_fmtInr|todayIST|isRealAcct|fmtMoney)\b/g,
 };
 
+// #186/#187: quote and close fields are read by the owner modules only; every
+// other file takes underlyingQuote() / the store-derived value.
+export const QUOTE_RULES = {
+  rawCloseRead: /\??\.(?:prev_close|previous_close|spot_prev_close)\b|\bohlc\??\.close\b/g,
+  rawChangeRead: /\??\.(?:change_pct|change_percent|day_change_pct|day_change_percentage|day_pct)\b/g,
+  storeCloseRead: /\b(?:liveSnap|getSnapshot)\([^()]*(?:\([^()]*\))?[^()]*\)\??\.close\b|\b_?snap\??\.close\b/g,
+};
+export const QUOTE_OWNERS = [
+  'data/underlyingSpotStore.svelte.js', 'data/resolveUnderlying.js', 'data/underlyingQuoteUtils.js',
+  'data/symbolStore.svelte.js', 'data/symbolStoreArbitration.js', 'data/marketDataStores.svelte.js',
+];
+const ALL_RULES = { ...SSOT_RULES, ...QUOTE_RULES };
+
 /** @param {string} src @returns {Record<string, number>} */
 export function ssotCounts(src) {
   const code = stripComments(src);
   /** @type {Record<string, number>} */
   const out = {};
-  for (const [k, re] of Object.entries(SSOT_RULES)) out[k] = (code.match(re) ?? []).length;
+  for (const [k, re] of Object.entries(ALL_RULES)) out[k] = (code.match(re) ?? []).length;
   return out;
 }
 
 const ssotCurrent = /** @type {Record<string, Record<string, number>>} */ ({});
 for (const [p, src] of Object.entries(ALL_SRC)) {
   const c = ssotCounts(/** @type {string} */ (src));
-  if (Object.values(c).some((n) => n > 0)) ssotCurrent[p.replace(/^(\.\.\/)+/, '')] = c;
+  const file = p.replace(/^(\.\.\/)+/, '');
+  if (QUOTE_OWNERS.includes(file)) for (const rule of Object.keys(QUOTE_RULES)) c[rule] = 0;
+  if (Object.values(c).some((n) => n > 0)) ssotCurrent[file] = c;
 }
 
 if (/** @type {any} */ (process.env).UPDATE_SSOT_ALLOWLIST === '1') {
   /** @type {Record<string, Record<string, number>>} */
   const next = {};
+  // A rule absent from the whole allow-list is being seeded; after that it only shrinks.
+  const seeded = new Set(/** @type {any} */ (ssotAllow).rules ?? []);
   for (const [f, c] of Object.entries(ssotCurrent)) {
     for (const [rule, n] of Object.entries(c)) {
       const before = /** @type {any} */ (ssotAllow).files?.[f]?.[rule];
-      if (n > (before ?? 0) && Object.keys(/** @type {any} */ (ssotAllow).files ?? {}).length) throw new Error(`refusing to raise ${rule} for ${f}: ${before ?? 0} -> ${n}`);
+      if (n > (before ?? 0) && seeded.has(rule)) throw new Error(`refusing to raise ${rule} for ${f}: ${before ?? 0} -> ${n}`);
       if (n > 0) (next[f] ??= {})[rule] = n;
     }
   }
-  writeFileSync(fileURLToPath(new URL('./ssotPatterns.allowlist.json', import.meta.url)), JSON.stringify({ files: next }, null, 2) + '\n');
+  writeFileSync(fileURLToPath(new URL('./ssotPatterns.allowlist.json', import.meta.url)), JSON.stringify({ rules: Object.keys(ALL_RULES), files: next }, null, 2) + '\n');
 }
 
 describe('SSOT pattern ratchet (counts may only go down)', () => {
-  for (const rule of Object.keys(SSOT_RULES)) {
+  for (const rule of Object.keys(ALL_RULES)) {
     it(`no file exceeds its allow-listed ${rule} count`, () => {
       const over = [];
       for (const [f, c] of Object.entries(ssotCurrent)) {
         const allowed = /** @type {any} */ (ssotAllow).files?.[f]?.[rule] ?? 0;
         if (c[rule] > allowed) over.push(`${f}: ${c[rule]} > ${allowed}`);
       }
-      expect(over, `new ${rule} offender — use the shared SSOT helper (decomposeSymbol / format) instead`).toEqual([]);
+      expect(over, `new ${rule} offender — use the shared SSOT helper (underlyingQuote / decomposeSymbol / format) instead`).toEqual([]);
     });
   }
+  it('every rule is recorded as seeded, so a rule at zero cannot be re-seeded', () => {
+    expect(/** @type {any} */ (ssotAllow).rules).toEqual(Object.keys(ALL_RULES));
+  });
   it('the counter detects the patterns it guards (sanity)', () => {
-    expect(ssotCounts("const x = /(CE|PE)$/.test(s); s.endsWith('PE'); function fmtMoney(v){}")).toEqual({ bareCePe: 2, localHelperCopy: 1 });
-    expect(ssotCounts('// /CE$/ in a comment\nconst ok = 1')).toEqual({ bareCePe: 0, localHelperCopy: 0 });
+    expect(ssotCounts("const x = /(CE|PE)$/.test(s); s.endsWith('PE'); function fmtMoney(v){}")).toMatchObject({ bareCePe: 2, localHelperCopy: 1 });
+    expect(ssotCounts("r.prev_close; q?.ohlc?.close; row.day_pct; liveSnap(s)?.close")).toMatchObject({ rawCloseRead: 2, rawChangeRead: 1, storeCloseRead: 1 });
+    expect(ssotCounts('// /CE$/ in a comment\nconst ok = 1')).toMatchObject({ bareCePe: 0, localHelperCopy: 0 });
   });
 });
