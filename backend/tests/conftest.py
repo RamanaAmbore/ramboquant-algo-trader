@@ -623,8 +623,5 @@ def _order_confirmation_sources(request, monkeypatch):
     async def _nothing(*_a, **_k):
         return None
 
-    async def _none(*_a, **_k):
-        return []
-
-    monkeypatch.setattr(orders_confirm, "_matching_orders", _none)
+    monkeypatch.setattr(orders_confirm, "_previous_order", _nothing)
     monkeypatch.setattr(orders_confirm, "spread_warning", _nothing)

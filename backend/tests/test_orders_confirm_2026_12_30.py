@@ -12,12 +12,13 @@ from backend.api.routes import orders_place as op
 CE = "GOLDM26MAR60000CE"
 
 
-def _order(status="OPEN", qty=10):
-    return SimpleNamespace(status=status, quantity=qty)
+def _order(status="OPEN", qty=10, account="ZG0000", symbol=CE, side="BUY"):
+    return SimpleNamespace(status=status, quantity=qty, account=account,
+                           symbol=symbol, transaction_type=side)
 
 
 def _patched(rows=(), spread=None):
-    return (patch.object(oc, "_matching_orders", AsyncMock(return_value=list(rows))),
+    return (patch.object(oc, "_previous_order", AsyncMock(return_value=rows[0] if rows else None)),
             patch.object(oc, "spread_warning", AsyncMock(return_value=spread)))
 
 
@@ -41,10 +42,19 @@ async def test_nothing_to_confirm():
 
 @pytest.mark.asyncio
 async def test_one_refusal_lists_both_with_quantity_and_masked_account():
-    extra = await _ask([_order(), _order("FILLED", 20)], spread="Spread: too wide.")
+    extra = await _ask([_order("FILLED", 20)], spread="Spread: too wide.")
     assert extra["needs_confirmation"] == ["repeat", "spread"]
-    assert "qty 10 still open" in extra["lines"][0] and "qty 20 filled just now" in extra["lines"][0]
+    assert "placed just before (qty 20)" in extra["lines"][0]
     assert "ZG0000" not in " ".join(extra["lines"])
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("previous", [
+    _order(account="ZG9999"), _order(symbol="GOLDM26MARFUT"), _order(side="SELL"),
+    _order("REJECTED"), _order("CANCELLED"), _order("UNFILLED"),
+])
+async def test_a_different_or_dead_previous_order_is_not_a_repeat(previous):
+    assert await _ask([previous]) is None
 
 
 @pytest.mark.asyncio
@@ -63,7 +73,7 @@ async def test_spread_applies_to_opening_options_only():
 @pytest.mark.asyncio
 @pytest.mark.real_order_confirm
 async def test_unreadable_orders_and_quote_ask_rather_than_pass():
-    with patch.object(oc, "_matching_orders", AsyncMock(side_effect=RuntimeError("db"))):
+    with patch.object(oc, "_previous_order", AsyncMock(side_effect=RuntimeError("db"))):
         assert "could not be checked" in await oc.repeat_warning("ZG0000", CE, "BUY")
     broken = SimpleNamespace(quote=lambda keys: (_ for _ in ()).throw(RuntimeError("x")))
     with patch("backend.brokers.registry.get_market_data_broker", lambda: broken):
@@ -118,12 +128,15 @@ async def test_the_earlier_orders_query_is_a_valid_statement():
         async def execute(self, stmt):
             seen.append(str(stmt.compile(dialect=postgresql.dialect(),
                                          compile_kwargs={"render_postcompile": True})))
-            return SimpleNamespace(scalars=lambda: SimpleNamespace(all=lambda: []))
+            return SimpleNamespace(scalars=lambda: SimpleNamespace(first=lambda: None))
 
-    with patch("backend.api.database.async_session", _Session):
+    with patch("backend.api.database.async_session", _Session), \
+         patch("backend.api.algo.agent_engine.get_agent_id_by_slug", AsyncMock(return_value=7)):
         assert await oc.repeat_warning("ZG0000", CE, "BUY") is None
-    for column in ("account", "symbol", "transaction_type", "mode", "status", "filled_at"):
+    for column in ("mode", "engine", "status", "created_at", "agent_id"):
         assert f"algo_orders.{column}" in seen[0]
+    where, order = seen[0].split("WHERE")[1].split("ORDER BY")
+    assert "algo_orders.symbol" not in where and "algo_orders.id DESC" in order
 
 
 @pytest.mark.asyncio

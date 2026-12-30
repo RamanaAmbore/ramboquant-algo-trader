@@ -349,7 +349,7 @@ Release / Cancel sit on the Held orders box, on each HELD order card and in the 
 
 - A live order sent as a close that the position no longer backs is refused with 409 (`orders_place._ticket_refuse_stale_close`); a chase fill announces itself like a postback (`chase_terminal._ch_announce_fill`).
 
-- Manual live orders need confirmation (`routes/orders_confirm.py`): a repeat of a still-open order or one filled in the last 2 minutes (same account, symbol, side), or an opening option order with a wide spread, gets 409 `needs_confirmation` until `confirm_repeat` / `confirm_spread` is sent. Ticket, basket and held release; not agents or chase re-quotes.
+- Manual live orders need confirmation (`routes/orders_confirm.py`): a repeat of the manual order placed just before it today (same account, symbol, side; not if that one was rejected, cancelled or unfilled; positions and older or agent orders are never compared), or an opening option order with a wide spread, gets 409 `needs_confirmation` until `confirm_repeat` / `confirm_spread` is sent. Ticket, basket and held release; not agents or chase re-quotes.
 
 **Order action bar — one figure, always before Submit** — `SymbolPanelFooter` is the one bar on every tab: order line, cash / margin, message, Cancel (modify), Submit; pinned (`.oes-actionbar`) with the staged legs.
 - One view shape, `lib/order/orderMargin.js` (`marginView`): `idle` (a sentence saying why), `computing`, `value`, `short` (by X), `unavailable`. Never a blank, a 0 standing in for a missing figure, or the previous figure after an input change. A message is added beside the figure, never in place of it.
