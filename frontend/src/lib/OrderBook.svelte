@@ -34,12 +34,13 @@
    *                    card's chip/card-grid presentation of it is gone.
    */
   import { onMount, onDestroy, untrack, getContext } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { visibleInterval, formatDualTz } from '$lib/stores';
   import { fetchAlgoOrdersRecent, cancelOrder, reconcileSingleOrder, fetchOrderEventsById } from '$lib/api';
   import { ordersStore } from '$lib/data/marketDataStores.svelte.js';
   import { priceFmt } from '$lib/format';
   import { acctColor } from '$lib/account';
-  import OrderCard from '$lib/order/OrderCard.svelte'; import OrderBookNotice from '$lib/order/OrderBookNotice.svelte';
+  import OrderCard from '$lib/order/OrderCard.svelte'; import OrderBookNotice from '$lib/order/OrderBookNotice.svelte'; import { algoFeedCapped } from '$lib/data/ordersNotice.js';
   import HeldRowActions from '$lib/order/HeldRowActions.svelte'; import { heldRowId } from '$lib/data/heldRows.js';
   import OrderTimelineDrawer from '$lib/order/OrderTimelineDrawer.svelte';
   import { resolveOrderId, buildOrderContextEntry, buildLinkedOrders } from '$lib/order/orderTimelineLogic.js';
@@ -579,7 +580,8 @@
   onDownload={_downloadCsv}
 >
   {#snippet left()}
-    <span class="ob-count">{filteredOrderRows.length} order{filteredOrderRows.length !== 1 ? 's' : ''}</span>
+    <span class="ob-count">{filteredOrderRows.length}{$algoFeedCapped > 0 ? '+' : ''}</span>
+    {#if $algoFeedCapped > 0}<InfoHint popup text={`Showing the last ${$algoFeedCapped} algo orders; older ones are not listed.`} />{/if}
   {/snippet}
 </CardHeader>
 <OrderBookNotice rows={orderRows} />

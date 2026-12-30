@@ -460,7 +460,7 @@ const BANNED_HEX = [
 // and NavBreakdown/Pulse refactors legitimately shrank some files' --c-* counts.
 const TOKEN_FLOOR = {
   'MarketPulse.svelte':  27,
-  'PerformancePage.svelte': 7,
+  'PerformancePage.svelte': 6,   // .perf-nav-caption rule removed with the caption (InfoHint)
   '+page.svelte (dashboard)': 25,
   '+page.svelte (derivatives)': 41,   // re-based 2026-12-17: ~480 lines of dead .chain-* CSS removed (46 usages remain)
   'NavCard.svelte': 1,

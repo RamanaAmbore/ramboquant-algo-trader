@@ -2015,7 +2015,6 @@
       <div class="cw-fetch-overlay" role="status" aria-live="polite">
         <span class="cw-fetch-spinner" aria-hidden="true"></span>
         <span class="cw-fetch-msg">Fetching from broker…</span>
-        <span class="cw-fetch-sub">Cached after first load</span>
       </div>
     {/if}
 
@@ -2352,13 +2351,10 @@
   {#if _intradayEnabled}
     <div class="cw-intraday-section" style="position: relative;">
       <div class="cw-intraday-label">
-        <span>Intraday ticks</span>
+        <span title={`${_ticks.length} ticks · ${_events.length} events`}>Intraday ticks</span>
         <span class="cw-intraday-mode cw-mode-{mode}">{mode.toUpperCase()}</span>
         {#if _simActive || _paperActive}
           <span class="cw-intraday-source">{_simActive ? 'SIM' : 'PAPER'}</span>
-        {/if}
-        {#if _ticks.length}
-          <span class="cw-meta-text">{_ticks.length} ticks · {_events.length} events</span>
         {/if}
         {#if _intradayError}
           <span class="cw-err-text">{_intradayError}</span>
@@ -2448,6 +2444,7 @@
   <!-- Info strip -->
   <div class="cw-info-strip">
     <span class="cw-info-sym">{_frontMonthInfo ? _frontMonthInfo.contract : (symbol || '—')}</span>
+    {#if _bars.length}<InfoHint popup text={`${_bars.length} bars · ${_rangeLabel}`} />{/if}
     {#if _frontMonthInfo && symbol !== _frontMonthInfo.contract}
       <span class="cw-info-root">({displaySymbol(symbol)})</span>
     {/if}
@@ -2461,9 +2458,6 @@
           ({_dayAbs >= 0 ? '+' : ''}₹{priceFmt(Math.abs(_dayAbs))})
         {/if}
       </span>
-    {/if}
-    {#if _bars.length}
-      <span class="cw-info-meta">{_bars.length} bars · {_rangeLabel}</span>
     {/if}
     {#if _isDerivative && _underlying}
       <span class="cw-info-meta">
@@ -2929,11 +2923,6 @@
     font-size: var(--fs-lg);
     font-weight: 600;
     letter-spacing: 0.03em;
-  }
-  .cw-fetch-sub {
-    color: rgba(155, 176, 208, 0.65);
-    font-size: var(--fs-sm);
-    letter-spacing: 0.02em;
   }
   .cw-svg {
     width: 100%;

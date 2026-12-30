@@ -8,6 +8,7 @@
   import { onMount } from 'svelte';
   import { page } from '$app/state';
   import { goto } from '$app/navigation';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { authStore, logTime, dualTsHtml } from '$lib/stores';
   import CardHeader from '$lib/CardHeader.svelte';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
@@ -146,7 +147,7 @@
         {replaying ? 'Starting re-run…' : 'Re-run iteration'}
       </button>
       {#if !iteration.ended_at}
-        <p class="hint">Re-run enabled once the iteration ends.</p>
+        <InfoHint popup text="Re-run enabled once the iteration ends." />
       {/if}
     </div>
 
@@ -245,13 +246,6 @@
     border-color: var(--algo-amber-85);
   }
   .replay-btn:disabled { opacity: 0.4; cursor: not-allowed; }
-  .hint {
-    font-size: var(--fs-xs);
-    color: var(--algo-muted);
-    font-style: italic;
-    margin-top: 0.35rem;
-    text-align: center;
-  }
   .exhausted-tag {
     color: var(--c-short);
     font-weight: 700;

@@ -1,5 +1,6 @@
 <script>
   import { onMount, onDestroy, tick, untrack } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js'; import { attachColumnWidths, liftMaxWidth } from '$lib/data/columnWidths.js';
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { acctColor } from '$lib/account';
@@ -2370,10 +2371,7 @@
   <div class="perf-strategy">
     <span class="perf-strategy-lbl">Strategy:</span>
     <span class="perf-strategy-val">Long stocks + algo-executed derivatives overlay</span>
-    <span class="perf-strategy-sep" aria-hidden="true">·</span>
-    <span class="perf-strategy-meta">cash + stock-backed margin fund covered calls, futures, spreads, and more</span>
-    <span class="perf-strategy-sep" aria-hidden="true">·</span>
-    <span class="perf-strategy-meta">positions update live during market hours</span>
+    <InfoHint popup text="Cash + stock-backed margin fund covered calls, futures, spreads, and more. Positions update live during market hours." />
   </div>
 {/if}
 
@@ -2438,14 +2436,12 @@
     onChange={(id) => { fundsNavTab = /** @type {'nav'|'funds'} */ (id); }}
     compact={true}
   />
+  {#if fundsNavTab === 'nav'}<span data-testid="perf-nav-caption"><InfoHint popup text="NAV = Cash (net of premium) + Open options MV + Holdings Value. Open options MV is a market value (negative for short options), not a P&amp;L — compare P&amp;L on the positions grid." /></span>{/if}
 </div>
 {#if !_agGridReady}
   <div class="perf-grid-loading" role="status" aria-live="polite">Loading grid…</div>
 {/if}
 <div bind:this={navEl} data-colw="perf.nav"    class="ag-theme-quartz {theme} mb-2 w-full fs-fill" class:hidden={fundsNavTab !== 'nav'}></div>
-{#if fundsNavTab === 'nav'}
-  <p class="perf-nav-caption" data-testid="perf-nav-caption">NAV = Cash (net of premium) + Open options MV + Holdings Value. Open options MV is a market value (negative for short options), not a P&amp;L — compare P&amp;L on the positions grid.</p>
-{/if}
 <div bind:this={fundsEl} data-colw="perf.funds"  class="ag-theme-quartz {theme} mb-2 w-full fs-fill" class:hidden={fundsNavTab !== 'funds'}></div>
 
 <!-- Tabs — Positions / Holdings. No account picker here; the page-
@@ -2738,7 +2734,6 @@
      only chrome is the hairline divider below the timestamp/Refresh
      row. Color sourced from --card-ts-divider so the parent wrapper
      class (.card-theme-cream / .card-theme-dark) controls the tone. */
-  .perf-nav-caption { font-size: var(--fs-sm, 0.7rem); color: var(--c-muted); margin: 0 0 0.5rem; }
   .perf-ts-row {
     border-bottom: 1px solid var(--card-ts-divider, #d8d4cc);
   }
@@ -2794,25 +2789,12 @@
     font-weight: 700;
     color: var(--card-strategy-val, var(--navy-ink));
   }
-  .perf-strategy-meta {
-    color: var(--card-strategy-meta, #5a7090);
-    font-size: var(--fs-lg);
-  }
   /* Inline separator dot — explicit baseline alignment so it doesn't
      float relative to the surrounding text the way an inline '·'
      literal does (the unicode middle-dot's metrics put it noticeably
      above the cap-line of the headline font). margin gives the dot
      consistent breathing room on both sides. Kept visible on mobile
      too (2026-12-01) — see the mobile rule below for why. */
-  .perf-strategy-sep {
-    display: inline-block;
-    color: var(--card-strategy-sep, var(--cream-gold));
-    font-weight: 600;
-    margin: 0 0.45rem;
-    vertical-align: baseline;
-    position: relative;
-    top: -0.05em;
-  }
   @media (max-width: 600px) {
     /* Mobile layout history, three operator rounds on the same real
        screenshot (a meta clause wrapping mid-sentence: "...spreads,
@@ -2839,7 +2821,6 @@
        the single longest clause's own natural width fits within the
        card's available content width at realistic mobile widths
        (375px+). See `perf_strategy_meta_no_wrap_mobile.spec.js`. */
-    .perf-strategy-meta { font-size: var(--fs-2xs); }
   }
 
   .hidden { display: none; }
@@ -3017,6 +2998,7 @@
        • 10% champagne fill behind the active label
        • faint champagne fill on hover for symmetry */
   .funds-nav-tabs {
+    display: flex; align-items: center; gap: 0.4rem;
     display: flex;
     align-items: center;
     gap: 0.5rem;

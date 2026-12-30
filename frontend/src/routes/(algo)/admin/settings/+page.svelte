@@ -537,13 +537,12 @@
     <div class="flex items-center justify-between gap-2 flex-wrap">
       <div>
         <span class="font-mono text-[var(--algo-sky)]">paper_trading_mode</span>
-        <div class="text-[length:var(--fs-xs)] {_isProdBranch ? 'opacity-60' : 'text-[var(--algo-red-text-bright)] font-semibold'} mt-0.5">
-          {#if _isProdBranch}
-            Dev-only — prod uses the HALT toggle in the navbar instead.
-          {:else}
-            ⚠ Dev-wide kill switch for non-live modes — disables the real paper-trade writer.
-          {/if}
-        </div>
+        <InfoHint popup text={_isProdBranch
+          ? "Dev-only — prod uses the HALT toggle in the navbar instead. This control is inert on prod."
+          : "Day-to-day shadow/live nuance belongs on the navbar execution-mode control — this is a direct single-flag override of the same underlying setting."} />
+        {#if !_isProdBranch}
+          <div class="text-[length:var(--fs-xs)] text-[var(--algo-red-text-bright)] font-semibold mt-0.5">⚠ Dev-wide kill switch for non-live modes — disables the real paper-trade writer.</div>
+        {/if}
       </div>
       <div class="flex items-center gap-2">
         <span class="text-[length:var(--fs-sm)] font-bold px-1.5 py-0.5 rounded
@@ -559,29 +558,17 @@
         </button>
       </div>
     </div>
-    <p class="text-[length:var(--fs-xs)] opacity-60 mt-1">
-      {#if _isProdBranch}
-        This control is inert on prod. Day-to-day prod kill switching is the navbar's HALT toggle.
-      {:else}
-        Day-to-day shadow/live nuance belongs on the navbar execution-mode control —
-        this is a direct single-flag override of the same underlying setting.
-      {/if}
-    </p>
   </div>
   <div class="settings-row py-1.5">
     <div class="flex items-center justify-between gap-2 flex-wrap">
-      <span class="font-mono text-[var(--algo-sky)]">default_agent_trade_mode</span>
+      <span><span class="font-mono text-[var(--algo-sky)]">default_agent_trade_mode</span>
+        <InfoHint popup text="Applied once, at agent-creation time only — editing an existing agent's own trade_mode (on /automation) is unaffected. Also mirrored below under the execution category (same key, generic settings editor)." /></span>
       <div class="flex items-center gap-2 w-40">
         <Select ariaLabel="default_agent_trade_mode" value={globalSwitches?.default_agent_trade_mode || 'paper'}
           onValueChange={(v) => saveDefaultAgentTradeMode(String(v))}
           options={[{ value: 'paper', label: 'paper' }, { value: 'live', label: 'live' }]} />
       </div>
     </div>
-    <p class="text-[length:var(--fs-xs)] opacity-60 mt-1">
-      Applied once, at agent-creation time only — editing an existing agent's own
-      trade_mode (on /automation) is unaffected. Also mirrored below under the
-      <span class="font-mono">execution</span> category (same key, generic settings editor).
-    </p>
   </div>
   <div class="settings-row py-1.5">
     <div class="flex items-center justify-between gap-2 flex-wrap">
@@ -750,8 +737,8 @@
 
 {#snippet proxyCrud()}
   <div class="mt-2 pt-2 border-t" style="border-top-color: var(--sep-color)">
-    <h3 class="text-[length:var(--fs-md)] font-bold mb-1 opacity-90">Pair table</h3>
-    <p class="text-[length:var(--fs-xs)] opacity-70 mb-1">
+    <h3 class="text-[length:var(--fs-md)] font-bold mb-1 opacity-90">Pair table
+      <InfoHint popup>
       Pair-only cross-reference between a held instrument and the
       option underlying it can hedge. The derivatives page computes
       effective qty as <code>β × market_value ÷ target_spot</code>
@@ -775,7 +762,7 @@
       σ is the underlying's typical annual swing — same units as the
       IV chip on the derivatives page. Read alongside R² to gauge
       hedge fit: high R² + low σ = tight hedge; low R² = noisy.
-    </p>
+      </InfoHint></h3>
     {#if proxiesErr}
       <div class="text-[length:var(--fs-md)] text-[var(--algo-red-text-bright)] mb-1">{proxiesErr}</div>
     {/if}
@@ -991,28 +978,24 @@
                     options={gateOptions} />
           </div>
 
-          <label for="sched-date" class="opacity-70 self-center">Date
-            <span class="block text-[length:var(--fs-2xs)] opacity-60 font-normal">{scheduleForm.override ? 'required' : 'blank = default'}</span>
-          </label>
+          <span class="opacity-70 self-center"><label for="sched-date">Date</label>
+            <InfoHint popup text={scheduleForm.override ? 'Required: the one date this override applies to.' : 'Blank = the recurring default schedule.'} /></span>
           <div>
             <input id="sched-date" type="date"
                    class="field-input"
                    value={scheduleForm.date || ''}
                    disabled={scheduleForm.id != null && !scheduleForm.override}
                    oninput={(e) => scheduleForm = { ...scheduleForm, date: e.currentTarget.value || null }} />
-            <p class="text-[length:var(--fs-2xs)] opacity-50 mt-0.5">
-              {scheduleForm.override ? 'The one date this override applies to' : 'Blank = the recurring default schedule'}
-            </p>
           </div>
 
-          <label for="sched-session" class="opacity-70 self-center">Session name</label>
+          <span class="opacity-70 self-center"><label for="sched-session">Session name</label>
+            <InfoHint popup text='Use "closed" with Is open=No to mark a holiday.' /></span>
           <div>
             <input id="sched-session" type="text"
                    class="field-input"
                    placeholder="regular / evening / closed / muhurat"
                    value={scheduleForm.session_name}
                    oninput={(e) => scheduleForm = { ...scheduleForm, session_name: e.currentTarget.value }} />
-            <p class="text-[length:var(--fs-2xs)] opacity-50 mt-0.5">Use "closed" with Is open=No to mark a holiday</p>
           </div>
 
           <span class="opacity-70 self-start pt-0.5">Exchanges</span>

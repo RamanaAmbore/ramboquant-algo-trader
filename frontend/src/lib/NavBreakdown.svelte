@@ -57,6 +57,7 @@
    *   accountFilter?: string[],
    *   activeSlot?: 'P'|'M'|'C'|'H',
    *   expiryByAcct?: Map<string, number>,
+   *   hint?: string,
    * }} */
   let {
     // Empty = all accounts (no filter). When set, the table only
@@ -68,6 +69,8 @@
     // Per-account expiry P&L map — passed from PositionStrip (which has
     // access to symbolStore spots). NavBreakdown cannot compute this itself.
     expiryByAcct = /** @type {Map<string,number>} */ (new Map()),
+    // Out: slot formula footnote; the parent shows it in an InfoHint.
+    hint = $bindable(''),
   } = $props();
 
   /**
@@ -702,7 +705,7 @@
       // explicit "Day" prefix the compact NavStrip pill dropped.
       // 2026-12-14 fix: on mobile, hover tooltips (the grid column's own
       // headerTooltip) don't work on touch, so the `*` marker's meaning
-      // is also spelled out here — visible without hovering — but only
+      // is also spelled out here (the parent's InfoHint, a tap) — but only
       // when the marker is actually showing on-screen for THIS render
       // (`_pTotal.expiryIsFallback`), so the caption doesn't reference a
       // symbol that isn't present when every account's Expiry P&L is the
@@ -718,6 +721,8 @@
     if (activeSlot === 'H') return 'Today MTM | Current Value | P&L';
     return '';
   });
+
+  $effect(() => { hint = _caption; });
 
   /** Export the currently visible slot's data to CSV. */
   function _downloadCsv() {
@@ -788,11 +793,6 @@
     {#if activeSlot === 'M'}<div bind:this={_mEl} data-colw="navstrip.margin" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
     {#if activeSlot === 'C'}<div bind:this={_cEl} data-colw="navstrip.cash" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
     {#if activeSlot === 'H'}<div bind:this={_hEl} data-colw="navstrip.holdings" class="ag-theme-quartz ag-theme-algo nav-bd-ag"></div>{/if}
-    <!-- Caption — slot-specific formula footnote so the operator
-         glances and knows what each column means without hovering. -->
-    <div class="nav-bd-caption">
-      <span>{_caption}</span>
-    </div>
   </div>
 {:else if _anyError && !_inFlight}
   <!-- State 3: fetch error — at least one store returned an error. -->
@@ -902,24 +902,6 @@
      app.css rule (.ag-theme-algo .ag-col-acct, driven by --acct-color) —
      this file's own competing override deleted (A2, 2026-09 audit). */
 
-  .nav-bd-caption {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: var(--fs-sm);
-    color: var(--algo-muted);
-    letter-spacing: 0.04em;
-    padding: 0.25rem 0.5rem;
-    /* fix(ui): unify with BrokerHealthBadge's .algo-modal / the
-       established var(--card-bg-gradient) convention — see the matching
-       comment in PositionStrip.svelte's .ps-breakdown-panel. */
-    background: var(--card-bg-gradient);
-    border-top: 1px solid var(--slate-10);
-  }
-  .nav-bd-caption span {
-    flex: 1;
-  }
 
   .nav-bd-empty {
     padding: 1.2rem 0.8rem;

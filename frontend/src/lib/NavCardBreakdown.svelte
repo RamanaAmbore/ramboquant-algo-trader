@@ -37,7 +37,7 @@
                    Defaults to 'dark' (the pre-2026-12-01 appearance) so
                    no other caller's look changes.
     title        — header title text
-    caption      — formula footnote shown under the grid
+    caption      — formula footnote, shown in the header InfoHint
     columns      — ag-Grid column defs (account + leg columns + combined)
     rows         — row data array
     total        — pinned-bottom TOTAL row object, or null to omit it
@@ -47,6 +47,7 @@
 <script>
   import { untrack } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { mkBaseGridOpts, syncGridRowHeightVar, liftMaxWidth } from '$lib/data/algoGridUtils.js';
   ModuleRegistry.registerModules([AllCommunityModule]);
   import { portal } from '$lib/portal';
@@ -182,6 +183,7 @@
     <div class="ncb-panel" class:ncb-cream={theme === 'cream'} role="dialog" aria-modal="true" aria-label={title}
          tabindex="-1" onclick={(e) => e.stopPropagation()}>
       <CardHeader modal {title}>
+        {#snippet left()}{#if caption}<InfoHint popup text={caption} />{/if}{/snippet}
         {#snippet right()}
         <span class="ncb-actions canonical-card-btn-group">
           {#if csvColumns.length}
@@ -200,9 +202,6 @@
       </CardHeader>
       <div class="ncb-body">
         <div class="ag-theme-quartz {theme === 'cream' ? 'ag-theme-ramboq' : 'ag-theme-algo'} ncb-ag" bind:this={_el} data-colw="nav-card"></div>
-        {#if caption}
-          <div class="ncb-caption"><span>{caption}</span></div>
-        {/if}
       </div>
     </div>
   </div>
@@ -302,20 +301,6 @@
     border-radius: 0 !important;
   }
 
-  .ncb-caption {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    font-size: var(--fs-sm);
-    color: var(--algo-muted);
-    letter-spacing: 0.04em;
-    padding: 0.35rem 0.5rem;
-    background: var(--card-bg-gradient);
-    border-top: 1px solid var(--slate-10);
-    flex-shrink: 0;
-  }
-  .ncb-caption span { flex: 1; }
 
   /* ── Cream variant (theme='cream', public /performance) ──────────────
      Operator (2026-12-01): "the performance page popup windows should
@@ -352,10 +337,5 @@
   .ncb-cream .ncb-icon-btn:hover {
     background: rgba(143, 96, 0, 0.14);
     border-color: rgba(143, 96, 0, 0.55);
-  }
-  .ncb-cream .ncb-caption {
-    color: #736448;                    /* --card-muted-text */
-    background: var(--cream-card);               /* --card-surface-bg */
-    border-top: 1px solid #e0d9cc;      /* --card-divider */
   }
 </style>

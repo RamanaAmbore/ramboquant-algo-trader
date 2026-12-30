@@ -29,6 +29,7 @@
   // §1 redesign — no live-tick delta term; livePositionDayPnl was removed entirely, not
   // just moved). positionsDayPnlStore is a backward-compat shim over portfolioStore.
   import NavBreakdown from '$lib/NavBreakdown.svelte';
+  let _bdHint = $state('');
   import InfoHint from '$lib/InfoHint.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import { pushLayer, popLayer } from '$lib/utils/layerStack.js';
@@ -968,12 +969,13 @@
         <CardHeader modal title={_breakdown.slot === 'P' ? 'Positions P&L'
               : _breakdown.slot === 'M' ? 'Margin'
               : 'Holdings'}>
+          {#snippet left()}<InfoHint popup text={_bdHint} />{/snippet}
           {#snippet right()}
             <button class="ps-bd-close" onclick={() => (_breakdown.open = false)} aria-label="Close">×</button>
           {/snippet}
         </CardHeader>
         <div class="ps-bd-body">
-          <NavBreakdown activeSlot={_breakdown.slot} expiryByAcct={positionsDerivedStore.expiryByAcct} />
+          <NavBreakdown activeSlot={_breakdown.slot} bind:hint={_bdHint} expiryByAcct={positionsDerivedStore.expiryByAcct} />
         </div>
       </div>
     </div>

@@ -5869,7 +5869,8 @@
          no button group (nothing to preserve beyond the text itself). -->
     <CardHeader title="Drafts" showControls={false} detectOverflow={false}>
       {#snippet left()}
-        <span class="opt-section-meta">({drafts.length}) — hypothetical positions; appear in Candidates when their symbol matches the underlying</span>
+        <span class="opt-section-meta">({drafts.length})</span>
+        <InfoHint popup text="Hypothetical positions; they appear in Candidates when their symbol matches the underlying." />
       {/snippet}
     </CardHeader>
     <div class="leg-grid" data-colw="derivatives.drafts">

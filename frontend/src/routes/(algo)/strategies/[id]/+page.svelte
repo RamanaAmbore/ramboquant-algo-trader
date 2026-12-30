@@ -257,11 +257,9 @@
        hint instead of placeholder numbers. -->
   <section class="strat-detail-metrics">
     <CardHeader title="Risk-adjusted metrics" showControls={false} detectOverflow={false}>
-      {#snippet right()}
+      {#snippet left()}
         {#if metrics && metrics.n_samples > 0}
-          <span class="strat-metrics-meta">
-            {metrics.n_samples} daily delta{metrics.n_samples === 1 ? '' : 's'} · last {metrics.days}d
-          </span>
+          <span class="strat-metrics-meta"><InfoHint popup text={`${metrics.n_samples} daily delta${metrics.n_samples === 1 ? '' : 's'} · last ${metrics.days}d`} /></span>
         {/if}
       {/snippet}
     </CardHeader>
@@ -344,12 +342,10 @@
          - unrealised — slate, dotted (when meaningful) -->
   <section class="strat-detail-snapshot">
     <CardHeader title="P&amp;L curve" showControls={false} detectOverflow={false}>
-      {#snippet right()}
-        <span class="strat-curve-meta">
+      {#snippet left()}
         {#if snapshots.length > 0}
-          {snapshots.length} day{snapshots.length === 1 ? '' : 's'}
+          <span class="strat-curve-meta"><InfoHint popup text={`${snapshots.length} day${snapshots.length === 1 ? '' : 's'}`} /></span>
         {/if}
-        </span>
       {/snippet}
     </CardHeader>
     {#if snapshots.length === 0}

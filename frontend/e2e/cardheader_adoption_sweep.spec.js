@@ -389,7 +389,7 @@ test.describe('CardHeader adoption sweep — Derivatives Drafts card (source-lev
 
   test('Drafts card title + meta text render via CardHeader, not the retired .opt-section-h div', () => {
     expect(pageSrc).toMatch(/<CardHeader title="Drafts" showControls=\{false\}/);
-    expect(pageSrc).toMatch(/\(\{drafts\.length\}\) — hypothetical positions/);
+    expect(pageSrc).toMatch(/\(\{drafts\.length\}\)<\/span>\s*<InfoHint popup text="Hypothetical positions/);
     // The old hand-rolled title div is gone from the Drafts card.
     expect(pageSrc).not.toMatch(/<div class="opt-section-h" style="padding-bottom: 0\.5rem;">/);
   });
@@ -434,7 +434,8 @@ test.describe('CardHeader adoption sweep round 2 — RecordingsPanel (admin/exec
     await expect(card.locator('.card-header .ch-title')).toHaveText('Recordings');
 
     // Count badge preserved alongside the title.
-    await expect(card.locator('.rec-count')).toHaveText('2 saved');
+    await expect(card.locator('.rec-count')).toHaveText('2');
+    await expect(card.locator('.rec-count')).toHaveAttribute('title', '2 saved');
 
     // 2. Refresh (↻) button still present and still re-fetches.
     const refreshBtn = card.locator('.rec-refresh');

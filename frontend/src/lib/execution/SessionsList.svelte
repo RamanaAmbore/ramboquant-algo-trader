@@ -205,7 +205,7 @@
 <section class="sl-card">
   <CardHeader title="Sessions" showControls={false} detectOverflow={false}>
     {#snippet left()}
-      <span class="sl-count">{sessions?.length ?? 0} shown</span>
+      <span class="sl-count" title={`${sessions?.length ?? 0} shown`}>{sessions?.length ?? 0}</span>
     {/snippet}
     {#snippet right()}
       <button type="button" class="sl-refresh" onclick={_load}

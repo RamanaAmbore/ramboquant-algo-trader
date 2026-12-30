@@ -25,6 +25,7 @@
 -->
 <script>
   import { onMount } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { formatDateIST, todayIST, daysAgoIST } from '$lib/dateFormat.js';
   import { closeSnapshotLabel } from '$lib/marketHours';
@@ -877,6 +878,10 @@
   <CardHeader title="Ledger" bind:filter={lgFilter}
     onDownload={() => lgGrid?.exportDataAsCsv({ fileName: 'ledger.csv' })}
     hideFullscreen={true}>
+    {#snippet left()}
+      <!-- net_balance is an account-wide running total (see backend _LedgerRow) -->
+      {#if lgSegment}<span class="hist-ledger-note"><InfoHint popup text="Net Balance is an account-wide running total — narrowing by Segment makes it jump between rows." /></span>{/if}
+    {/snippet}
     {#snippet middle()}
       <div class="hist-pickers">
         <span class="hist-picker-lbl">Country</span>
@@ -899,14 +904,6 @@
   </CardHeader>
   {#if !loading && ledgerRows.length === 0}
     <EmptyState title="No ledger vouchers match" hint="Try a different account, month, or segment." icon="search" />
-  {/if}
-  <!-- net_balance is an account-wide running total — meaningful only
-       across the full unfiltered series; see _LedgerRow's own
-       backend docstring. A Segment-narrowed view still shows each
-       row's real net_balance, which will jump around once other-
-       segment rows are excluded — this note mirrors that caveat. -->
-  {#if lgSegment}
-    <div class="hist-ledger-note">Net Balance is an account-wide running total — narrowing by Segment makes it jump between rows.</div>
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && ledgerRows.length === 0 ? 'none' : undefined}>
     <div bind:this={lgEl} data-colw="history.ledger" class="ag-theme-quartz ag-theme-algo w-full"></div>
@@ -1091,10 +1088,4 @@
   .hist-picker-acct { width: auto; }
   .hist-picker-month { width: 8rem; }
 
-  .hist-ledger-note {
-    font-size: var(--fs-xs);
-    color: var(--c-action);
-    margin-bottom: 0.4rem;
-    font-style: italic;
-  }
 </style>

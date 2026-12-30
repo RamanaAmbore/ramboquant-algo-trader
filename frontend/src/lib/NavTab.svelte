@@ -19,6 +19,7 @@
 -->
 <script>
   import { onMount, onDestroy } from 'svelte';
+  import InfoHint from '$lib/InfoHint.svelte';
   import { moneyFmt as _fmtInr } from '$lib/data/moneyFmt';
   import { fetchNavHistory } from '$lib/api';
   import { marketAwareInterval } from '$lib/stores';
@@ -33,7 +34,7 @@
   // SVG viewBox geometry — shared by the template and the hover handler.
   const NAV_W = 760;
   const NAV_H = 260;
-  const NAV_PAD = { l: 60, r: 12, t: 12, b: 24 };
+  const NAV_PAD = { l: 60, r: 12, t: 30, b: 24 };   // t clears the EOD badge
 
   /**
    * @typedef {Object} Props
@@ -223,9 +224,8 @@
     {@const path = history.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i)} ${yOf(p.nav)}`).join(' ')}
     {@const _hovX = hovIdx != null && hovIdx < history.length ? xOf(hovIdx) : null}
     <div class="nav-tab-meta">
-      {history.length} days
-      <span class="nav-tab-eod-badge"
-            title="One point per trading day, written at end-of-day settlement — not a live-updating curve.">EOD</span>
+      <span class="nav-tab-eod-badge">EOD</span>
+      <InfoHint popup align="right" text={`${history.length} days. One point per trading day, written at end-of-day settlement — not a live-updating curve.`} />
     </div>
     <!-- svelte-ignore a11y_no_static_element_interactions -->
     <!-- Pointer handlers only drive the hover crosshair; the aria-label
@@ -310,7 +310,7 @@
     box-sizing: border-box;
   }
   .nav-tab-meta {
-    flex-shrink: 0;
+    position: absolute; top: 2px; right: 2px; z-index: var(--z-popover);
     font-size: var(--fs-xs);
     color: rgba(155, 176, 208, 0.55);
     text-align: right;

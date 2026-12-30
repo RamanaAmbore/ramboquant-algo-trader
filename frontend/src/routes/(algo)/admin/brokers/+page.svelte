@@ -1,4 +1,5 @@
 <script>
+  import InfoHint from '$lib/InfoHint.svelte';
   import { daysAgoIST } from '$lib/dateFormat.js';
   // Broker accounts admin page (/admin/brokers).
   //
@@ -814,7 +815,6 @@
         <div class={'bf-field' + (f.key === 'api_key' || f.key === 'client_id' || f.key === 'access_token' || f.key === 'api_secret' ? ' bf-field-wide' : '')}>
           <label class="field-label" for={'bf-' + f.key}>
             {f.label}
-            {#if isEditing && f.secret}<span class="bf-hint">(blank = unchanged)</span>{/if}
           </label>
           <input id={'bf-' + f.key}
                  type={f.secret ? 'password' : 'text'}
@@ -858,7 +858,7 @@
         <Switch bind:checked={form.is_active} label="active" />
       </div>
       <div class="bf-field bf-field-toggle">
-        <span class="field-label">Historical data</span>
+        <span class="field-label">Historical data <InfoHint popup text="Eligible to serve /api/options/historical when others are rate-limited." /></span>
         <button type="button"
                 class="brokers-form-toggle"
                 class:active={_formHistEnabled}
@@ -866,13 +866,10 @@
                 onclick={() => _formHistEnabled = !_formHistEnabled}>
           {_formHistEnabled ? 'Enabled' : 'Disabled'}
         </button>
-        <span class="bf-hint bf-hint-block">Eligible to serve /api/options/historical when others are rate-limited.</span>
       </div>
       <div class="bf-field bf-field-wide">
-        <label class="field-label" for="bf-extra">
-          Advanced settings (JSON)
-          <span class="bf-hint">— per-broker tuning knobs</span>
-        </label>
+        <span class="flex items-center gap-1"><label class="field-label" for="bf-extra">Advanced settings (JSON)</label>
+          <InfoHint popup text="Per-broker tuning knobs." /></span>
         <textarea id="bf-extra" class="field-input font-mono text-[0.6rem]"
                   rows="3"
                   placeholder="{'{}'}"
@@ -886,13 +883,7 @@
               onclick={save}>{isEditing ? 'Save changes' : 'Create'}</button>
       <button type="button" class="btn-secondary text-[0.6rem] py-1 px-3"
               onclick={() => resetForm()}>Cancel</button>
-    </div>
-
-    <div class="text-[0.55rem] text-[var(--c-muted)] italic mt-2">
-      Encryption: secrets are Fernet-encrypted at rest with a key derived
-      from <span class="font-mono">cookie_secret</span> via HKDF. Never
-      stored in plaintext, never returned by the API. After saving, click
-      <b>Test</b> on the row to confirm the credential chain authenticates.
+      <InfoHint popup text="Encryption: secrets are Fernet-encrypted at rest with a key derived from cookie_secret via HKDF. Never stored in plaintext, never returned by the API. After saving, click Test on the row to confirm the credential chain authenticates." />
     </div>
   </div>
 {/if}
@@ -1077,12 +1068,6 @@
   .brokers-form-toggle.active { background: rgba(34,211,238,0.25); color: var(--algo-cyan-text); border-color: rgba(103,232,249,0.75); }
   .brokers-form-toggle:not(.active) { color: var(--algo-muted); border-color: var(--slate-30); background: var(--algo-muted-bg-soft); }
 
-  .bf-hint-block {
-    display: block;
-    margin-left: 0;
-    margin-top: 0.1rem;
-    line-height: 1.3;
-  }
 
   .test-result {
     font-family: monospace;
@@ -1210,12 +1195,6 @@
     flex-direction: row;
     align-items: flex-end;
     gap: 0.5rem;
-  }
-  .bf-hint {
-    color: var(--algo-muted);
-    font-size: var(--fs-2xs);
-    font-weight: 400;
-    margin-left: 0.3rem;
   }
   .bf-actions {
     display: flex;

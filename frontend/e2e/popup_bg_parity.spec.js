@@ -57,8 +57,8 @@ test('stale code — popup containers no longer use the --card-bg indirection', 
   );
   expect(positionStrip, '.ps-breakdown-panel must not use the --card-bg indirection')
     .not.toMatch(/\.ps-breakdown-panel\s*\{[^}]*var\(--card-bg,/);
-  expect(navBreakdown, '.nav-bd-caption must not use the --card-bg indirection')
-    .not.toMatch(/\.nav-bd-caption\s*\{[^}]*var\(--card-bg,/);
+  expect(navBreakdown, 'the formula caption is an InfoHint now, no .nav-bd-caption footer')
+    .not.toContain('nav-bd-caption');
   expect(navBreakdown, '.nav-bd-empty must not use the --card-bg indirection')
     .not.toMatch(/\.nav-bd-empty\s*\{[^}]*var\(--card-bg,/);
 });
@@ -85,7 +85,6 @@ test('computed style — BrokerHealthBadge and NavBreakdown popup containers res
   <div class="algo-viewport card-theme-dark">
     <div class="ps-breakdown-panel" id="ps-panel">
       <div class="nav-bd-wrap">
-        <div class="nav-bd-caption" id="nav-bd-caption"><span>caption</span></div>
         <div class="nav-bd-empty" id="nav-bd-empty">empty state</div>
       </div>
     </div>
@@ -98,10 +97,9 @@ test('computed style — BrokerHealthBadge and NavBreakdown popup containers res
 
   const bhModalBg   = await bg('#bh-modal');
   const psPanelBg    = await bg('#ps-panel');
-  const navCaptionBg = await bg('#nav-bd-caption');
   const navEmptyBg   = await bg('#nav-bd-empty');
 
   expect(psPanelBg, `ps-panel bg (${psPanelBg}) must match algo-modal bg (${bhModalBg})`).toBe(bhModalBg);
-  expect(navCaptionBg, `nav-bd-caption bg (${navCaptionBg}) must match algo-modal bg (${bhModalBg})`).toBe(bhModalBg);
+  expect(await page.locator('.nav-bd-caption').count()).toBe(0);
   expect(navEmptyBg, `nav-bd-empty bg (${navEmptyBg}) must match algo-modal bg (${bhModalBg})`).toBe(bhModalBg);
 });

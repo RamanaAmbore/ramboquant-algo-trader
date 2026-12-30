@@ -1,6 +1,8 @@
 <script>
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
+  import InfoHint from '$lib/InfoHint.svelte';
+  let _navHint = $state(''), _capMHint = $state(''), _capCHint = $state(''), _eqPHint = $state(''), _eqHHint = $state('');
   import PnlAnalysis from '$lib/PnlAnalysis.svelte';
   import NavTab from '$lib/NavTab.svelte';
   import NavBreakdown from '$lib/NavBreakdown.svelte';
@@ -1977,6 +1979,7 @@
          standardization, Parts 1+3) via hideFullscreen={true}; no isCollapsed/
          isFullscreen binds remain. -->
     <CardHeader showControls={false} title="Portfolio">
+      {#snippet left()}{#if _capEqTab === 'nav'}<InfoHint popup text={_navHint} />{/if}{/snippet}
       {#snippet middle()}
         <AlgoTabs
           tabs={[
@@ -2032,23 +2035,23 @@
          decision on the tab; do not add NAV math here without explicit
          instruction. -->
     <div class="card-body" hidden={_capEqTab !== 'nav'}>
-      <NavBreakdown bind:this={_navBdRef} accountFilter={_eqAccounts} />
+      <NavBreakdown bind:this={_navBdRef} bind:hint={_navHint} accountFilter={_eqAccounts} />
     </div>
 
     <!-- Capital panel — Margin (M slot) + Cash/Funds (C slot) via NavBreakdown -->
     <div class="card-body" hidden={_capEqTab !== 'capital'}>
-      <div class="bucket-subheader">Margin Utilisation</div>
-      <NavBreakdown bind:this={_capMRef} activeSlot="M" accountFilter={_eqAccounts} />
-      <div class="bucket-subheader bucket-subheader-spaced">Cash &amp; Funds</div>
-      <NavBreakdown bind:this={_capCRef} activeSlot="C" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader">Margin Utilisation <InfoHint popup text={_capMHint} /></div>
+      <NavBreakdown bind:this={_capMRef} bind:hint={_capMHint} activeSlot="M" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader bucket-subheader-spaced">Cash &amp; Funds <InfoHint popup text={_capCHint} /></div>
+      <NavBreakdown bind:this={_capCRef} bind:hint={_capCHint} activeSlot="C" accountFilter={_eqAccounts} />
     </div>
 
     <!-- Equity panel — P&L (P slot) + Holdings (H slot) via NavBreakdown -->
     <div class="card-body" hidden={_capEqTab !== 'equity'}>
-      <div class="bucket-subheader">Positions P&amp;L</div>
-      <NavBreakdown bind:this={_eqPRef} activeSlot="P" accountFilter={_eqAccounts} />
-      <div class="bucket-subheader bucket-subheader-spaced">Holdings</div>
-      <NavBreakdown bind:this={_eqHRef} activeSlot="H" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader">Positions P&amp;L <InfoHint popup text={_eqPHint} /></div>
+      <NavBreakdown bind:this={_eqPRef} bind:hint={_eqPHint} activeSlot="P" accountFilter={_eqAccounts} />
+      <div class="bucket-subheader bucket-subheader-spaced">Holdings <InfoHint popup text={_eqHHint} /></div>
+      <NavBreakdown bind:this={_eqHRef} bind:hint={_eqHHint} activeSlot="H" accountFilter={_eqAccounts} />
     </div>
   </section>
 </div>
