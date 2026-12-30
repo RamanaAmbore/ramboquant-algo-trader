@@ -485,9 +485,14 @@
     chainAtmRowEl = node;
     return { destroy() { if (chainAtmRowEl === node) chainAtmRowEl = null; } };
   };
+  // Centre once per underlying + expiry: the ATM strike follows live ticks and
+  // must not move the +/- buttons under the cursor.
+  let _centredKey = '';
   $effect(() => {
-    void chainAtmRowEl; void chainAtmStrike;
-    if (chainAtmRowEl) {
+    void chainAtmRowEl;
+    const key = `${chainUnderlying}|${chainExpiry}`;
+    if (chainAtmRowEl && key !== _centredKey) {
+      _centredKey = key;
       queueMicrotask(() => {
         const row = chainAtmRowEl; if (!row) return;
         const wrap = row.closest('.chain-grid-wrap');

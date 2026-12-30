@@ -124,7 +124,7 @@
    *   hostManagesEsc?: boolean,
    *   onMarginUpdate?: ((preview:any, loading:boolean, meta?: {isCashMode:boolean, cash:number|null, availMargin:number|null, usedMargin:number|null, fundsAccount:string, kind:string, side:string}) => void) | null,
    *   onValidationChange?: ((err: string) => void) | null,
-   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number, summary?: string, priceText?: string, error?: string, errorFull?: string, okText?: string, pendingText?: string, draftMissing?: boolean}) => void) | null,
+   *   onTicketStateChange?: ((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number, summary?: string, priceText?: string, error?: string, errorFull?: string, closeLtp?: number|null, pendingText?: string, draftMissing?: boolean}) => void) | null,
    *   fundsHidden?: boolean,
    *   infoHidden?: boolean,
    *   symbolHidden?: boolean,
@@ -256,7 +256,7 @@
     // the operator's lot steppers / side flips — so its own common-
     // action Submit button label and disabled state would otherwise go
     // stale the moment the operator touches the ticket after opening it.
-    onTicketStateChange = /** @type {((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, summary?: string, priceText?: string, error?: string, errorFull?: string, okText?: string, pendingText?: string, draftMissing?: boolean}) => void) | null} */ (null),
+    onTicketStateChange = /** @type {((state: {side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, summary?: string, priceText?: string, error?: string, errorFull?: string, closeLtp?: number|null, pendingText?: string, draftMissing?: boolean}) => void) | null} */ (null),
     // When true, the in-ticket per-account funds line is suppressed.
     // The order modal sets this so the funds row only renders once in
     // the common action footer (visible on every tab).
@@ -1365,7 +1365,7 @@
   function _autoFillFromQuote() {
     if (_priceTouched) return;
     if (_type !== 'LIMIT' && _type !== 'SL') return;
-    if (!_lastQuote) return;
+    if (!_lastQuote && _closeLtp === null) return;
     // LTP first — the operator-facing "current market price".
     // Marketable side (BUY → ask, SELL → bid) is the fallback for
     // off-hours / illiquid contracts where ltp is null. Without
@@ -1385,11 +1385,11 @@
       const snap = sym ? liveSnap(sym) : null;
       return (snap?.ltp && snap.ltp_ts > 0 && !isTimestampStale(snap.ltp_ts, Date.now())) ? snap.ltp : null;
     });
-    const marketable = _side === 'BUY' ? _lastQuote.ask : _lastQuote.bid;
+    const marketable = _side === 'BUY' ? _lastQuote?.ask : _lastQuote?.bid;
     const pick = (storeLtp && storeLtp > 0)
       ? storeLtp
-      : (_lastQuote.ltp && _lastQuote.ltp > 0)
-        ? _lastQuote.ltp
+      : (_lastQuote?.ltp && _lastQuote.ltp > 0)
+        ? _lastQuote?.ltp
         : ((marketable && marketable > 0) ? marketable : null);
     if (pick && pick > 0) _price = String(_formatTick(_roundToTick(pick)));
   }
@@ -1408,7 +1408,6 @@
       ask: q.ask ?? null,
       ltp: q.ltp ?? null,
     } : null;
-    if (_closeLtp !== null) _lastQuote = { bid: null, ask: null, ltp: _closeLtp };
     _autoFillFromQuote();
   }
   // Re-fill when the operator flips BUY ⇄ SELL or changes order
@@ -1604,6 +1603,15 @@
   function _recomputeMktOpen() {
     _isOpen = _mktOpenForExchange(_resolveMktExchange());
   }
+  // #24: live LTP open / close price closed; a typed limit is the last resort.
+  function _draftPx() {
+    return resolveDraftPrice({
+      snap:       _closeLtp !== null ? null : liveSnap(String(_resolvedSymbol || symbol || '').toUpperCase()),
+      quoteLtp:   _closeLtp ?? _lastQuote?.ltp ?? null,
+      limit:      _price,
+      marketOpen: _isOpen,
+    });
+  }
   // Exchange closed: the stored close snapshot prices the LTP, limit and draft.
   let _snapClose = $state(/** @type {{key: string, ltp: number}|null} */ (null));
   const _snapKey = $derived(`${_effExchange}:${String(_resolvedSymbol || symbol || '').toUpperCase()}`);
@@ -1617,7 +1625,6 @@
     untrack(() => fetchClosePrice(exch, sym, batchQuote)).then((ltp) => {
       if (!live || ltp === null) return;
       _snapClose = { key, ltp };
-      _lastQuote = { bid: null, ask: null, ltp };
       _autoFillFromQuote();
     });
     return () => { live = false; };
@@ -2040,8 +2047,8 @@
         : !showLimit ? '@ market' : Number(_price) > 0 ? `@ ${Number(_price)}` : '',
       error: submitErr || _shownErr || '',
       errorFull: submitErrFull || '',
-      okText: _draftOk || submitOk || '',
       pendingText: submitPending || '',
+      closeLtp: _closeLtp,
       draftMissing: _draftMissing,
     });
   });
@@ -2318,7 +2325,7 @@
       blockedReason: _marginBlockedReason,
       // Draft: price x quantity for the cost estimate (no broker call).
       draft: draftMode || _mode === 'draft',
-      draftAmount: (Number(_price) || Number(_lastQuote?.ltp) || 0) * (Number(_qty) || 0),
+      draftAmount: (_draftPx().price ?? 0) * (Number(_qty) || 0),
       // Surfacing _type lets the shell hide chase pills for MARKET
       // and SL-M (operator: "chase needs to be active for limit or
       // stop limit. stop limit market does not need chase").
@@ -2529,14 +2536,7 @@
       const signedQty = _side === 'BUY' ? size : -size;
       submitting = true; submitErr = ''; submitErrFull = '';
       try {
-        // #24: live LTP open / last LTP closed (data/draftPricing.js); `_price`
-        // (routinely '' for a draft) is the last resort; unresolved stays null.
-        const _dp = resolveDraftPrice({
-          snap:      _closeLtp !== null ? null : liveSnap(sym),
-          quoteLtp:  _closeLtp ?? _lastQuote?.ltp ?? null,
-          limit:     _price,
-          marketOpen: _isOpen,
-        });
+        const _dp = _draftPx();
         const draftEntry = {
           symbol:     sym,
           exchange:   _effExchange,
@@ -2848,10 +2848,8 @@
     }
 
     // Lot-size auto-fill from instruments cache when the caller
-    // didn't supply lotSize (= 0). Equity keeps qty=1 raw; F&O
-    // must trade in whole lots. Uses the synchronous getInstrument()
-    // which returns null before loadInstruments() resolves — in that
-    // case the fallback is 1 and the operator can adjust.
+    // didn't supply lotSize (= 0). An F&O lot size the cache does not have
+    // yet stays 0 (submit refuses it).
     if (_lotSize === 0 && !isEquity && symbol) {
       const inst = getInstrument(symbol.toUpperCase());
       if (inst?.ls && Number(inst.ls) > 0) {
@@ -3319,7 +3317,7 @@
            cost/cash vs margin/avail readout for both tabs.
            Keeps the success message slot since that's a
            per-ticket lifecycle signal (not shared). -->
-    <TicketFooterInfo {submitOk} draftOk={_draftOk} {submitPending} />
+    <TicketFooterInfo {submitOk} draftOk={_draftOk} submitPending={infoHidden ? '' : submitPending} />
 
     </div>
   </div>

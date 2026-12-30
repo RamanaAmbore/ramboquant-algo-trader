@@ -199,7 +199,8 @@ export function createPreviewRunner(onState, delayMs = 350) {
  * basket endpoint. `reason` is set instead when nothing can be computed yet.
  * @param {{legs: any[], accountOf: (leg: any) => string, positionRows: any[],
  *          fieldsOf: (leg: any) => {product: string, intent: string|null},
- *          lotCheck: (leg: any) => {ok: boolean}, draft: boolean, demo: boolean}} a
+ *          lotCheck: (leg: any) => {ok: boolean}, draft: boolean, demo: boolean,
+ *          draftPriceOf?: (leg: any) => number|null}} a
  */
 export function buildBasketRequest(a) {
   if (!a.legs.length) return null;
@@ -217,8 +218,10 @@ export function buildBasketRequest(a) {
   /** @type {{cls: typeof cls, reason: string, draftAmount?: number|null, single?: any, groups?: any[]}} */
   const req = { cls, reason };
   if (reason === 'draft') {
-    req.draftAmount = rows.every((r) => r.price > 0 && r.facts.contracts > 0)
-      ? rows.reduce((s, r) => s + r.price * r.facts.contracts, 0) : null;
+    // The same price each draft will be saved at.
+    const px = rows.map((r) => Number(a.draftPriceOf ? a.draftPriceOf(r.leg) : r.price) || 0);
+    req.draftAmount = rows.every((r, i) => px[i] > 0 && r.facts.contracts > 0)
+      ? rows.reduce((s, r, i) => s + px[i] * r.facts.contracts, 0) : null;
   }
   if (reason) return req;
   if (rows.length === 1) {

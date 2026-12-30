@@ -563,7 +563,22 @@
     });
   });
   const _ltpSym = $derived(_activeTab === 'chain' ? _chainChip.ltpSym : _localSymbol);
+  let _ticketState = $state(
+    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number|null, summary?: string, priceText?: string, error?: string, errorFull?: string, closeLtp?: number|null, pendingText?: string, draftMissing?: boolean}} */
+    ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
+       mktOpen: false, mktExch: '', showDraftToggle: false, action: 'open', orderId: '', resolvedSymbol: '', currentQty: null, summary: '',
+       priceText: '', error: '', errorFull: '', pendingText: '', draftMissing: false })
+  );
+  // Ticket tab, exchange closed: the header shows the price the ticket uses.
+  const _ticketCloseLtp = $derived(_activeTab === 'ticket'
+    && String(_ticketState.resolvedSymbol || '').toUpperCase() === String(_ltpSym || '').toUpperCase()
+    ? _ticketState.closeLtp ?? null : null);
   const _ltp = $derived(_activeTab === 'chain' ? _chainChip.ltp : (liveSnap(_ltpSym)?.ltp ?? null));
+  const _shownLtp = $derived(_ticketCloseLtp ?? _ltp);
+  // Only for the underlying the chain tab is actually showing.
+  const _chainHeaderSpot = $derived(
+    String(_chainSel.root || '').toUpperCase() === String(_parseRoot(_localSymbol) || _localSymbol || '').toUpperCase()
+      ? _chainChip.ltp : null);
   // Flash parity with Pulse's LTP (operator: "even ltp which is a common
   // element flashes while refresh" — this header chip, shared by both the
   // Chain and Ticket tabs, had none). Standard `createTickFlash` usage
@@ -1034,12 +1049,6 @@
   // The Bracket-display fields (selectedTemplate/defaultTemplate/
   // showsWing/isUsingNone) this payload used to carry are gone —
   // T3.3, bracket-removal.
-  let _ticketState = $state(
-    /** @type {{side: 'BUY'|'SELL'|null, qty: number, submitting: boolean, pending: boolean, depthPending: boolean, mktOpen: boolean, mktExch: string, showDraftToggle: boolean, action?: string, orderId?: string, resolvedSymbol: string|null, currentQty: number|null, summary?: string, priceText?: string, error?: string, errorFull?: string, okText?: string, pendingText?: string, draftMissing?: boolean}} */
-    ({ side: null, qty: 0, submitting: false, pending: false, depthPending: false,
-       mktOpen: false, mktExch: '', showDraftToggle: false, action: 'open', orderId: '', resolvedSymbol: '', currentQty: null, summary: '',
-       priceText: '', error: '', errorFull: '', okText: '', pendingText: '', draftMissing: false })
-  );
   // True while the Ticket tab is editing a working order (action='modify').
   const _isModifyTicket = $derived(
     _activeTab === 'ticket' && basketLegs.length === 0 && _ticketState.action === 'modify' && !!_ticketState.orderId
@@ -1214,13 +1223,14 @@
   });
 
   // The one message line, additive to the figures. Priority: submit result,
-  // ticket error, preview / market notice, lost draft. (Ticket progress and
-  // success stay in the ticket body.)
+  // ticket error, preview / market notice, unconfirmed order, lost draft.
+  // (Success stays in the ticket body.)
   const _status = $derived.by(() => {
     if (_stickyResultMsg) return { kind: 'sticky', level: _stickyResultLevel || 'ok', text: _stickyResultMsg, title: _stickyResultMsg };
     const t = basketLegs.length === 0 && _activeTab === 'ticket' ? _ticketState : null;
     if (t?.error) return { kind: 'notice', level: 'err', text: t.error, title: t.errorFull || t.error, cls: 'ot-err', full: t.errorFull };
     if (_modalNotice) return { kind: 'notice', level: _modalNotice.level, text: _modalNotice.text, title: _modalNotice.detail || _modalNotice.text };
+    if (t?.pendingText) return { kind: 'notice', level: 'warn', text: `⏳ ${t.pendingText}`, title: t.pendingText, cls: 'ot-pending' };
     if (t?.draftMissing) return { kind: 'notice', level: 'warn', text: 'Draft gone — submit places a live order', title: 'Draft no longer exists — submitting will place a live order.', cls: 'ot-warn-draft-missing' };
     return null;
   });
@@ -1382,6 +1392,14 @@
     !_sharedDraftMode && basketLegs.length > 0 && basketLegs.some(_legNeedsDepth)
   );
 
+  /** #24: live LTP open / last LTP closed; `leg.limit` is the last resort. */
+  const _legDraftPx = (/** @type {any} */ leg) => resolveDraftPrice({
+    snap:       liveSnap(String(leg.sym || '').toUpperCase()),
+    quoteLtp:   leg.ltp ?? null,
+    limit:      leg.limit,
+    marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
+  });
+
   /** Submit every leg in the shell basket via POST /api/orders/basket. */
   // Resolves effective basket execution mode.
   //
@@ -1454,12 +1472,7 @@
         try {
           // #24: live LTP open / last LTP closed; `leg.limit` is the last resort.
           const marketOpen = segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase());
-          let dp = resolveDraftPrice({
-            snap:       liveSnap(String(leg.sym || '').toUpperCase()),
-            quoteLtp:   leg.ltp ?? null,
-            limit:      leg.limit,
-            marketOpen,
-          });
+          let dp = _legDraftPx(leg);
           // A leg with no price of its own (futures) takes the close snapshot.
           if (dp.price == null && !marketOpen) {
             dp = resolveDraftPrice({ marketOpen, quoteLtp: await fetchClosePrice(leg.exchange || 'NFO', leg.sym, batchQuote) });
@@ -1968,6 +1981,7 @@
     accountOf: (leg) => legAccountOf(leg),
     positionRows: portfolioStore.positions.rows,
     fieldsOf: (leg) => _resolveLegSubmitFields(leg),
+      draftPriceOf: (/** @type {any} */ leg) => _legDraftPx(leg).price,
     lotCheck: (leg) => _legRequestQty(leg),
     draft: _sharedDraftMode,
     demo: !!_isDemo,
@@ -2365,8 +2379,8 @@
              header vertically centered." -->
         <a href="/automation/guide" title="CLI grammar guide" class="btn-secondary oes-cli-guide-link">Trader Guide</a>
       {:else}
-        {#if _ltp != null && _ltp > 0}
-          <span class="oes-tab-ltp {_ltpFlash.classOf(_ltpSym)}" title={estTip(liveSnap(_ltpSym)?.price_estimated)}><span class="oes-tab-ltp-label">LTP</span>{withEstMark(priceFmt(_ltp), liveSnap(_ltpSym)?.price_estimated)}</span>
+        {#if _shownLtp != null && _shownLtp > 0}
+          <span class="oes-tab-ltp {_ltpFlash.classOf(_ltpSym)}" title={estTip(liveSnap(_ltpSym)?.price_estimated)}><span class="oes-tab-ltp-label">LTP</span>{withEstMark(priceFmt(_shownLtp), liveSnap(_ltpSym)?.price_estimated)}</span>
         {/if}
       {/if}
     </div>
@@ -2689,7 +2703,7 @@
              when routed through onSubmitBasket. -->
         <OptionChainTab
           bind:this={_chainTabRef}
-          headerSpot={_chainChip.ltp}
+          headerSpot={_chainHeaderSpot}
           symbol={_localSymbol}
           account={_sharedAccount || account}
           onAccountChange={_onAccountChange}

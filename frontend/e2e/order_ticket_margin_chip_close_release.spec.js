@@ -79,7 +79,10 @@ async function mockPreflight(page, diagnostics) {
 /** Open the order ticket with an exact prefill via the dev-only test hook. */
 async function openTicketWithPrefill(page, prefill) {
   await page.goto(`${BASE}/dashboard`, { waitUntil: 'domcontentloaded' });
-  await page.waitForTimeout(1_500);
+  await page.waitForFunction(
+    () => typeof (/** @type {any} */ (window).__stores?.openOrderTicketModal) === 'function',
+    null, { timeout: 30_000 },
+  ).catch(() => {});
   const hookReady = await page.evaluate(
     () => typeof (/** @type {any} */ (window).__stores?.openOrderTicketModal) === 'function',
   );
