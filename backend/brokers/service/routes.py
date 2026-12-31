@@ -529,7 +529,6 @@ class InternalBrokerController(Controller):
         API on sparkline-warm / watchlist add / quote routes."""
         from backend.brokers.kite_ticker import get_ticker
         from backend.brokers.ticker_subs_store import subscribe_and_remember
-
         ticker = get_ticker()
         pairs_raw = data.get("pairs") or []
         # Accept either [[tok, sym], ...] or [{"token": ..., "sym": ...}].
