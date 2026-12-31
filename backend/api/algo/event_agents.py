@@ -1313,7 +1313,7 @@ async def load_agents() -> list:
         async with async_session() as s:
             rows = (await s.execute(
                 select(Agent).where(Agent.kind == "event", Agent.status == "active")
-            )).scalars().all()
+                .order_by(Agent.run_priority, Agent.id))).scalars().all()
     except Exception as e:
         # 2026-12 robustness fix (P1) — a transient DB error past the
         # cache's TTL used to propagate straight out of this function,

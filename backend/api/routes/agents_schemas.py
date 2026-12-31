@@ -5,7 +5,7 @@ agents.py re-exports every name below.
 """
 
 from litestar.exceptions import HTTPException
-from typing import Literal
+from typing import Annotated, Literal
 from datetime import datetime
 import msgspec
 from datetime import timezone
@@ -117,6 +117,7 @@ class AgentInfo(msgspec.Struct):
     # default (not `| None`) — it's a real tri-state-free boolean, not
     # an "unset means unchanged" field, on this read-only response.
     has_explicit_alert:    bool       = False
+    run_priority: int = 5
     # 2026-10 routing-tree activation plan (Step 1) — read-only preview
     # of the channel set `event_agents.py:_dispatch_agent` would
     # ACTUALLY send this agent's alerts to right now, resolved through
@@ -151,6 +152,10 @@ class AgentInfo(msgspec.Struct):
     # `AgentCreateRequest`/`AgentUpdateRequest`; ownership is resolved
     # server-side only (see `create_agent` / `_age_check_mutation_auth`).
     owner_user_id:         int | None = None
+
+
+# Run order within one evaluation pass (1 first, 9 last); not `priority`.
+RunPriority = Annotated[int, msgspec.Meta(ge=1, le=9)]
 
 
 class AgentCreateRequest(msgspec.Struct):
@@ -223,6 +228,7 @@ class AgentCreateRequest(msgspec.Struct):
     # create, same as AgentInfo — a brand-new row has no prior value to
     # "leave unchanged", so there's no tri-state need here either.
     has_explicit_alert:      bool      = False
+    run_priority:            RunPriority = 5
 
 
 class AgentUpdateRequest(msgspec.Struct):
@@ -285,6 +291,8 @@ class AgentUpdateRequest(msgspec.Struct):
     # this field must never silently reset an already-True flag back to
     # False. See AgentInfo.has_explicit_alert above.
     has_explicit_alert:    bool | None = None
+    # None = unchanged (keeps the stored value).
+    run_priority:          RunPriority | None = None
 
 
 class AgentEventInfo(msgspec.Struct):

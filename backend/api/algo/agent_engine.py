@@ -1527,10 +1527,12 @@ async def _cycle_load_agents(only_agent_ids: list[int] | None) -> list:
                 return []
             result = await session.execute(
                 select(Agent).where(Agent.id.in_(only_agent_ids), Agent.kind == "cycle")
+                .order_by(Agent.run_priority, Agent.id)
             )
             return list(result.scalars().all())
         result = await session.execute(
             select(Agent).where(Agent.status.in_(["active", "cooldown"]), Agent.kind == "cycle")
+            .order_by(Agent.run_priority, Agent.id)
         )
         return list(result.scalars().all())
 

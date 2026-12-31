@@ -20,7 +20,7 @@ def test_every_moved_migration_is_the_same_object():
     for n in names:
         assert getattr(facade, n) is getattr(mig, n), n
     names2 = _moved_names(mig2)
-    assert len(names2) == 12
+    assert len(names2) == 13
     for n in names2:
         assert getattr(facade, n) is getattr(mig2, n), n
         assert not hasattr(mig, n)

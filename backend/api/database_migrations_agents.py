@@ -161,6 +161,19 @@ async def _migrate_agents_priority(conn) -> None:
     ))
 
 
+async def _migrate_agents_run_priority(conn) -> None:
+    """Additive migration: `agents.run_priority` (#197, run order 1..9,
+    default 5). NOT NULL with a DDL default so existing rows read 5; the
+    check is inline so a re-run skips it together with the column."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS run_priority "
+        "SMALLINT NOT NULL DEFAULT 5 "
+        "CONSTRAINT ck_agents_run_priority CHECK (run_priority BETWEEN 1 AND 9)"
+    ))
+
+
 async def _migrate_agents_require_release(conn) -> None:
     """Additive migration — `agents.require_release` + `agents.
     release_timeout_minutes` (Sprint 3, auto-close-short-option plan —

@@ -444,7 +444,7 @@ class AgentController(Controller):
                 debounce_minutes=max(0, int(data.debounce_minutes or 0)),
                 tags=list(data.tags or []),
                 blackout_windows=list(data.blackout_windows or []),
-                kind=kind,
+                kind=kind, run_priority=data.run_priority,
                 tier=(data.tier or "medium"),
                 topic=(data.topic or "general"),
                 cli_source=data.cli_source,
@@ -547,7 +547,7 @@ class AgentController(Controller):
                           'events', 'actions', 'scope', 'schedule',
                           'cooldown_minutes', 'debounce_minutes',
                           'tags', 'blackout_windows', 'tier', 'topic',
-                          'cli_source', 'given', 'preamble', 'has_explicit_alert'):
+                          'cli_source', 'given', 'preamble', 'has_explicit_alert', 'run_priority'):
                 val = getattr(data, field, None)
                 if val is not None:
                     setattr(agent, field, val)
