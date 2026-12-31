@@ -98,7 +98,7 @@ logger = get_logger(__name__)
 _GROWW_RATE_LIMITER = TokenBucketLimiter({
     "orders": (5, 1.0),  # 5 calls/s for order operations (conservative)
     "data":   (5, 1.0),  # 5 calls/s for data fetch calls (conservative)
-})
+}, priority_groups=("orders", "data"))
 
 
 def _groww_exc(e: Exception, status: int | None = None) -> BrokerError:

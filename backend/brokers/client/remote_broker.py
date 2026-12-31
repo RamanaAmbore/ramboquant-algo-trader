@@ -29,6 +29,7 @@ import httpx
 
 from backend.brokers.client.transport import CONN_SOCK
 from backend.brokers.base import Broker
+from backend.brokers.priority import WIRE_VALUE, is_order_priority
 from backend.brokers.capabilities import (
     BrokerCapabilities,
     capabilities_for_broker_id,
@@ -115,10 +116,14 @@ class RemoteBroker(Broker):
         itself might take, which this function forwards verbatim into the
         RPC body's own `kwargs`."""
         path = f"/internal/broker/{self._account}/call/{method}"
+        body: dict[str, Any] = {"args": list(args), "kwargs": kwargs}
+        if is_order_priority():
+            # Top level, never inside kwargs: an older conn service ignores it.
+            body["priority"] = WIRE_VALUE
         try:
             resp = _get_client().post(
                 path,
-                json={"args": list(args), "kwargs": kwargs},
+                json=body,
                 headers={"X-Ramboq-Branch": _deploy_branch()},
                 timeout=_rpc_timeout if _rpc_timeout is not None else _TIMEOUT,
             )

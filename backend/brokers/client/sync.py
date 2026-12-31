@@ -19,6 +19,7 @@ import msgspec
 import pandas as pd
 
 from backend.brokers.client.transport import CONN_SOCK
+from backend.brokers.priority import priority_headers
 from backend.brokers.service.schemas import InternalPerAccountResp
 
 logger = logging.getLogger(__name__)
@@ -67,7 +68,7 @@ def _fetch_per_account(path: str) -> list[pd.DataFrame]:
     a failure (genuinely nothing to report), so a fresh box with no
     broker accounts configured doesn't get stuck permanently "failed"."""
     try:
-        resp = _get_client().get(path)
+        resp = _get_client().get(path, **priority_headers())
         resp.raise_for_status()
         payload = _per_account_decoder.decode(resp.content)
     except Exception as e:
