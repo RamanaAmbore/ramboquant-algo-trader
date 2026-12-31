@@ -33,7 +33,6 @@ Usage from background.py startup hook:
 from __future__ import annotations
 
 import asyncio
-import time
 from datetime import date, timedelta
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Any
@@ -49,29 +48,6 @@ _COVERAGE_THRESHOLD = 0.70   # require at least 70% of target_days bars
 
 
 # ── Rate-limit guard ───────────────────────────────────────────────────────────
-
-def _any_broker_in_cooloff() -> bool:
-    """Return True if ANY currently-loaded broker account is in cool-off.
-
-    We skip the entire backfill run when at least one broker is throttled
-    because the ohlcv_store/intraday_store always pick the best available
-    broker; if the only Kite account is in cool-off the fetch would return
-    empty bars and produce no write-back.
-
-    Uses _RATE_LIMIT_COOLOFF + _RATE_LIMIT_LOCK from registry (canonical
-    rate-limit tracking — no re-invention).
-    """
-    try:
-        from backend.brokers.registry import _RATE_LIMIT_COOLOFF, _RATE_LIMIT_LOCK
-        with _RATE_LIMIT_LOCK:
-            now = time.time()
-            for expires in _RATE_LIMIT_COOLOFF.values():
-                if expires > now:
-                    return True
-        return False
-    except Exception:
-        return False
-
 
 def _price_broker_in_cooloff() -> bool:
     """Return True if the primary price broker (the one get_or_fetch_daily

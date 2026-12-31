@@ -427,7 +427,6 @@ async def _model_fetch_unheld_anchor_baseline(pairs: set, cutoff, prior_trading_
     from backend.api.database import async_session
     from backend.api.algo.expiry_freeze import session_date_of
     from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE as _ist_tz
-    from backend.shared.helpers.market_times import SESSION_RESET as _SESSION_RESET
 
     out: dict = {}
     exchs = [p[0] for p in pairs]

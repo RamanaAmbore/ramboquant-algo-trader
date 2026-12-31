@@ -1,8 +1,7 @@
 /**
  * Deterministic order-modal environment for the legacy dashboard-launched
  * order-modal specs (order_modal_defaults_reflected, order_modal_depth_populated,
- * order_modal_symbol_resolved_to_future, order_modal_margin_cash_chip,
- * order_modal_screenshot).
+ * order_modal_symbol_resolved_to_future, order_modal_margin_cash_chip).
  *
  * Those specs used to read `/api/accounts/` through `page.request` (which a
  * page.route cannot intercept) to learn the operator's default account and

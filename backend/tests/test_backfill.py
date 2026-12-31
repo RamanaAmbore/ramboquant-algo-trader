@@ -78,8 +78,7 @@ def test_stale_no_inline_broker_historical_data():
     from backend.api.persistence import backfill as _bf
 
     for fn_name in ("backfill_ohlcv_daily", "backfill_intraday_today",
-                    "_count_db_bars", "_price_broker_in_cooloff",
-                    "_any_broker_in_cooloff"):
+                    "_count_db_bars", "_price_broker_in_cooloff"):
         fn = getattr(_bf, fn_name, None)
         if fn is None:
             continue

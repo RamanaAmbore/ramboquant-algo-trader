@@ -791,11 +791,6 @@ export const fetchGlobalSwitches = () => _get('/admin/global-switches', { auth: 
 export const updateGlobalSwitches = (payload) =>
   _patch('/admin/global-switches', payload, { auth: true });
 
-// Dry-validate a condition tree against the grammar registry. Returns
-// { ok: bool, errors: string[], grammar: 'v2' }.
-export const validateAgentCondition = (condTree) =>
-  _post('/agents/validate-condition', condTree, { auth: true });
-
 // item 4 (grammar-unification plan) — thin wrapper for the `help(<name>)`
 // DSL statement's read-only catalog lookup. Calls the SAME `help_lookup`
 // resolver the real `help(...)` agent-action dispatches through (see
@@ -856,8 +851,6 @@ export const seedSimLive          = () => _post('/simulator/seed-live', {}, { au
 // playback is identical to the original run.
 export const fetchSimRecordings   = (limit = 50) =>
   _get(`/simulator/recordings?limit=${limit}`, { auth: true });
-export const fetchSimRecording    = (id) =>
-  _get(`/simulator/recordings/${id}`, { auth: true });
 export const deleteSimRecording   = (id) =>
   _del(`/simulator/recordings/${id}`, { auth: true });
 // Sim-recording replay controls (distinct from /replay/* below which
@@ -1005,7 +998,6 @@ export const deactivateAgent = (slug) => _put(`/agents/${slug}/deactivate`, unde
 // list's Delete action is this unified endpoint's first frontend caller;
 // DELETE /api/agents/{slug} (non-system only) already existed server-side.
 export const deleteAgent      = (slug) => _del(`/agents/${slug}`, { auth: true });
-export const interpretAgent  = (command) => _post('/agents/interpret', { command }, { auth: true });
 
 // ── Order mutations (protected) ───────────────────────────────────────────────
 // Note: `placeOrder` (POST /orders/place) was retired during the Phase 2/4
@@ -1031,12 +1023,6 @@ export const addWatchlistItem     = (id, tradingsymbol, exchange, alias = null) 
         { auth: true });
 export const removeWatchlistItem  = (wlId, itemId) =>
   _del(`/watchlist/${wlId}/items/${itemId}`, { auth: true });
-export const reorderWatchlistItem = (wlId, itemId, sortOrder) =>
-  _patch(`/watchlist/${wlId}/items/${itemId}`, { sort_order: sortOrder }, { auth: true });
-/** Rename / set alias on a watchlist item.
- *  alias='' clears the alias; non-empty sets it. */
-export const renameWatchlistItem  = (wlId, itemId, alias) =>
-  _patch(`/watchlist/${wlId}/items/${itemId}`, { alias }, { auth: true });
 export const fetchWatchlistQuotes = (id)    => _get(`/watchlist/${id}/quotes`, { auth: true });
 export const fetchMovers          = ()      => _get('/watchlist/movers', { auth: true });
 /** In-flight batch-quote requests keyed by their sorted key set. Two consumers
@@ -1533,15 +1519,6 @@ export const fetchLiveStatus    = () => _get('/live/status', { auth: true });
 /** GET /api/admin/logs?n=… — tail the API log file. */
 export const fetchAdminLogs = (n = 100) =>
   _get(`/admin/logs?n=${n}&_t=${Date.now()}`, { auth: true });
-
-/** GET /api/admin/logs/conn?n=… — tail conn_service's log file
- * (KiteTicker, watchdog, broker rebuild events).
- *
- * Appends a per-call cache-buster (_t=Date.now()) so browser caches
- * NEVER hold a stale response. Operator: "conn log is not updated".
- * Same pattern is now applied to fetchAdminLogs for parity. */
-export const fetchAdminConnLogs = (n = 100) =>
-  _get(`/admin/logs/conn?n=${n}&_t=${Date.now()}`, { auth: true });
 
 // ── Contact (public) ──────────────────────────────────────────────────
 /** POST /api/contact/ — public contact form submission. */

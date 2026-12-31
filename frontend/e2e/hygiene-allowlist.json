@@ -8,12 +8,10 @@
     "impersonation.live.spec.js",
     "modal_shell_tour_canary.spec.js",
     "navbar_text_visibility.spec.js",
-    "options_dom_probe.spec.js",
     "options_interaction_precise.spec.js",
     "public_firm_nav.spec.js"
   ],
   "hardcodedDevBaseUrl": [
-    "derivatives_iter2_probe2.spec.js",
     "marketpulse_add_watchlist_button.spec.js"
   ]
 }

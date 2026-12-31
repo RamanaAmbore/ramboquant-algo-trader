@@ -181,25 +181,3 @@ export function startTickStalenessWatch() {
   }
   _checkTeardown = visibleInterval(_check, 5_000);
 }
-
-/** Test-only teardown (not called by any production path — RefreshButton
- *  instances intentionally never stop this singleton on unmount, mirroring
- *  startConnStatusPoller's lifetime). Exposed so a future test harness can
- *  reset module state between runs if ever needed. */
-export function _stopTickStalenessWatchForTests() {
-  _unsubTick?.();
-  _checkTeardown?.();
-  if (_visHandlerInstalled) {
-    window.removeEventListener('visibilitychange', _onVisibilityChange, true);
-    _visHandlerInstalled = false;
-  }
-  _unsubTick = null;
-  _checkTeardown = null;
-  _started = false;
-  _ticksStale = false;
-  _ticksStaleSinceLabel = '';
-  _ticksStaleSinceMs = 0;
-  _toastFired = false;
-  _lastTickAt = Date.now();
-  _lastVisibleAt = Date.now();
-}

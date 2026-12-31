@@ -4,10 +4,8 @@ import sys
 from datetime import datetime, timedelta
 from pathlib import Path
 
-import pandas as pd
 import pyotp
 import yaml
-from babel.numbers import format_decimal
 
 from backend.shared.helpers.date_time_utils import mcx_close_hm, mcx_close_time, timestamp_indian
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -25,16 +23,6 @@ _CONFIG_DIR = _REPO_ROOT / "backend" / "config"
 # pure path-component comparison, not a second symlink resolution.
 _DEV_INSTALL_ROOT = Path("/opt/ramboq_dev")
 _PROD_INSTALL_ROOT = Path("/opt/ramboq")
-
-
-class CustomDict(dict):
-    def __getitem__(self, key):
-        # Check if any key in the dictionary ends with the specified key
-        for k in self.keys():
-            if k.endswith(key):
-                return super().__getitem__(k)
-
-        return None
 
 
 # Load profile data from a YAML file
@@ -604,21 +592,6 @@ def mask_account_in_text(text: str | None) -> str | None:
     if not text:
         return text
     return _ACCT_IN_TEXT_RE.sub(lambda m: mask_account(m.group(1)), text)
-
-
-def add_comma_to_number(x):
-    if pd.isna(x):
-        return ""
-    try:
-        num = float(x)
-        if abs(num) >= 1000:
-            # No decimals for numbers >= 1000
-            return format_decimal(num, locale="en_IN", format="#,##,##0")
-        else:
-            # Max 2 decimal places
-            return format_decimal(num, locale="en_IN", format="#,##0.##")
-    except Exception:
-        return x
 
 
 def validate_email(email: str) -> bool:

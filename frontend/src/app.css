@@ -1368,14 +1368,6 @@
 .ag-theme-ramboq .ltp-vs-prev-down { box-shadow: inset 1px 0 0 0 rgba(196,122,61,0.85); }
 .ag-theme-ramboq .ltp-vs-prev-flat { box-shadow: inset 1px 0 0 0 rgba(112,99,76,0.50); }
 
-/* Lots column left separator — positions only */
-.ag-theme-algo .ag-cell.lots-left-sep {
-  box-shadow: inset 1px 0 0 0 rgba(126,151,184,0.40);
-}
-.ag-theme-ramboq .ag-cell.lots-left-sep {
-  box-shadow: inset 1px 0 0 0 rgba(112,99,76,0.40);
-}
-
 /* chg% right separator — pinned, watchlist, winners, losers */
 .ag-theme-algo .ag-cell.chg-right-sep {
   box-shadow: inset -1px 0 0 0 rgba(126,151,184,0.40);
@@ -3135,11 +3127,6 @@
     background-color: #fffdf8;
     border: 1px solid #ddd8ce;
   }
-  .pub-card-soft {
-    /* Subtle warm tint — for stat strips, flow card headers, etc. */
-    background-color: #f5f2eb;
-    border: 1px solid #e7e0cf;
-  }
   .pub-divider {
     border-color: #ddd8ce;
   }
@@ -3441,25 +3428,6 @@
 /* Card header icon cluster — right zone uses uniform `gap` from ch-right;
    no per-sibling margin overrides needed. */
 
-/* Collapsed card — three rules to shrink the box around just its
-   header:
-   1. padding-bottom: 0 so the card body's absence doesn't reserve a
-      vertical gap below the header.
-   2. header's margin-bottom: 0 so the heading is flush with the
-      bottom edge.
-   3. align-self: start so the card escapes a grid/flex parent's
-      default stretch — without this, a collapsed card pinned next
-      to an expanded sibling in `grid-template-columns: 1fr 1fr`
-      still stretches to the sibling's height, leaving a blank
-      strip below the heading. Result: collapsed cards genuinely
-      shrink to ~2.5 rem in dash-buckets + dash-row2.
-*/
-.is-collapsed {
-  padding-bottom: 0 !important;
-  align-self: start !important;
-}
-.is-collapsed .ag-root-wrapper { height: 0 !important; overflow: hidden !important; min-height: 0 !important; padding: 0 !important; }
-
 /* ─── Canonical responsive card grid ─────────────────────────────────────── */
 /* .algo-card → data panels (no status). .bucket-card → primary work surface.
    .algo-status-card → any card with running/error/inactive state.            */
@@ -3469,10 +3437,8 @@
   gap: 0.5rem;
   align-items: start;
 }
-.page-grid-2col { grid-template-columns: 1fr 1fr; }
-.page-grid-3col { grid-template-columns: 1fr 1fr 1fr; }
 @media (max-width: 640px) {
-  .page-grid, .page-grid-2col, .page-grid-3col { grid-template-columns: 1fr; }
+  .page-grid { grid-template-columns: 1fr; }
 }
 
 /* ── Row-level chart icon button ────────────────────────────────────────────
@@ -3588,8 +3554,6 @@
 .algo-card-wide {
   grid-column: 1 / -1;
 }
-.algo-status-card-2x { grid-column: span 2; }
-@media (max-width: 640px) { .algo-status-card-2x { grid-column: span 1; } }
 
 /* Status token layer — drives card chrome AND inner pill via CSS vars */
 .algo-status-card[data-status="running"]   { --st-fg: #fbbf24; --st-bg: rgba(251,191,36,0.12);  --st-border: rgba(251,191,36,0.45); }
@@ -4506,7 +4470,6 @@ button:not(:disabled):active,
 
 /* Global pointer affordance for live-clock spans (.algo-ts) used on all pages. */
 .algo-ts { cursor: pointer; }
-.algo-ts-data { color: var(--c-info); }
 
 /* ── Shared chart tooltip ─────────────────────────────────────────────────
    Used by ChartWorkspace (OHLCV popup) and OptionsPayoff (spot/P&L popup).
