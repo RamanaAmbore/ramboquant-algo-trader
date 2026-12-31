@@ -56,7 +56,7 @@ It is stored in a new column, `run_priority`.
 | API | create, update and read carry it; an API update without the field keeps the stored value |
 | Console | a save always sends a number, 5 when the tag is absent, so removing the tag resets it |
 | Engine | agent loads ordered by `(run_priority, id)` for cycle and event agents |
-| Screens | agent list shows it when not 5; the form editor gets a number field |
+| Screens | agent list shows it when not 5; a number field in the expanded agent row (editing is otherwise Console text) |
 | Seeded agents | stay at 5 until the admin sets them |
 | Guide | `AGENTS_GUIDE.md` |
 
