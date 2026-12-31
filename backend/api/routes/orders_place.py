@@ -1793,7 +1793,7 @@ async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int
         _REJECTION_THRESHOLD, _rejection_key, _rejection_count,
         _maybe_send_breaker_alert,
     )
-    from backend.shared.helpers.utils import is_prod_branch, mask_account
+    from backend.shared.helpers.utils import is_prod_branch
     from backend.shared.helpers.settings import get_bool, get_bool_fresh
 
     if not is_prod_branch():
@@ -1818,16 +1818,12 @@ async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int
             f"[BREAKER] BLOCKED ticket — {_bk_key} has "
             f"{_bk_count} rejections in last hour"
         )
-        # 2026-12 audit fix (sibling of 4f3160f0a) — `account` here is the
-        # raw code `_ticket_validate_account` returns from
-        # `data.account.strip()`; nothing masks it before this HTTP 423
-        # response. Mask it the same way the live-place error handler
-        # masks its own account-bearing text.
+        # #33: signed-in response, real id; the audit copy is masked (audit.py).
         raise HTTPException(
             status_code=423,
             detail=(f"Circuit breaker: {_REJECTION_THRESHOLD}+ rejections "
                     f"in the last hour for {sym} {side} {qty} "
-                    f"on {mask_account(account)}. "
+                    f"on {account}. "
                     "Further attempts blocked until the breaker resets. "
                     "Check margin / segment scope, then wait or reset."),
         )
@@ -1921,15 +1917,12 @@ async def _opp_live_handle_success(
         pass
 
     _clear_rejections(bk_key)
-    # 2026-12 audit fix (sibling of 4f3160f0a) — this detail used to
-    # build from the raw `account` parameter, even though `masked`
-    # (above) was already computed for the logger line one statement
-    # earlier. Reuse it instead of a second, raw copy.
+    # #33: signed-in response, real id; the logger line above stays masked.
     return TicketOrderResponse(
         order_id=str(order_id),
         mode="live",
         status="OPEN",
-        detail=(f"Live broker order #{order_id} placed at {masked}"
+        detail=(f"Live broker order #{order_id} placed at {account}"
                 + (f" — chasing [{(data.chase_aggressiveness or 'low').lower()}]"
                    if chase_eligible else "")
                 + "."),

@@ -263,3 +263,9 @@ def _res_agent_action_labels(action: str) -> tuple[str, str]:
     if action == "activate":
         return "active", "ACTIVATE"
     return "inactive", "DEACTIVATE"
+
+
+def _res_mask_out(text):
+    """#33: the MCP client is outside the app, so ticket text goes to it masked."""
+    from backend.shared.helpers.utils import mask_account_in_text
+    return mask_account_in_text(text) if isinstance(text, str) else text

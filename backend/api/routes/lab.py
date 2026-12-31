@@ -40,6 +40,7 @@ logger = get_logger(__name__)
 
 # Extracted helpers — re-exported so every name still resolves from this module.
 from backend.api.routes.lab_helpers import (  # noqa: F401
+    _res_mask_out,
     _VALID_CONF,
     _VALID_SCOPE,
     _audit_link_html,
@@ -1005,13 +1006,12 @@ class McpController(Controller):
         )
         try:
             ctrl = OrdersController(owner=None)
-            # `.fn(ctrl, ...)` — bypass the @post route-handler wrapper.
-            # The Phase-3 place_order path landed before this bug was
-            # spotted; switching to `.fn` keeps the live mode functional.
+            # `.fn(ctrl, ...)` bypasses the @post route-handler wrapper.
             res = await OrdersController.ticket_order.fn(
                 ctrl, data=ticket, request=request,
             )
         except HTTPException as e:
+            e.detail = _res_mask_out(e.detail)
             await _audit("error", f"{e.status_code}: {e.detail}")
             raise
         except Exception as e:
@@ -1032,7 +1032,7 @@ class McpController(Controller):
         _res_place_telegram_ping(acct, side, qty, sym, data, res, request_id, user_id)
         return PlaceOrderResponse(
             order_id=res.order_id, mode=res.mode,
-            status=res.status, detail=res.detail,
+            status=res.status, detail=_res_mask_out(res.detail),
         )
 
     # ── Phase 4 — gated cancel + modify (same token-gate pattern) ─────

@@ -237,12 +237,8 @@ class TestCircuitBreakerDetailAccountMasking:
                 )
 
         assert exc_info.value.status_code == 423
-        detail = str(exc_info.value.detail)
-        assert _RAW_ACCOUNT not in detail, (
-            f"raw broker account code leaked into the circuit-breaker "
-            f"HTTP 423 response: {detail!r}"
-        )
-        assert mask_account(_RAW_ACCOUNT) in detail
+        # 26 Dec decision (#33): a signed-in response carries the real id.
+        assert _RAW_ACCOUNT in str(exc_info.value.detail)
 
 
 class TestLiveSuccessDetailAccountMasking:
@@ -270,12 +266,9 @@ class TestLiveSuccessDetailAccountMasking:
                 algo_order_id=None,
             )
 
-        detail = str(resp.detail)
-        assert _RAW_ACCOUNT not in detail, (
-            f"raw broker account code leaked into the live-success "
-            f"HTTP response detail: {detail!r}"
-        )
-        assert mask_account(_RAW_ACCOUNT) in detail
+        # 26 Dec decision (#33): a signed-in response carries the real id.
+        assert f"placed at {_RAW_ACCOUNT}" in str(resp.detail)
+
 
 
 class TestManualFailureEventAccountMasking:

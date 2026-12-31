@@ -595,9 +595,11 @@ def mask_account_in_text(text: str | None) -> str | None:
 
 
 def mask_confirmation_text(text):
-    """#33: an order confirmation shows real ids on screen and is stored masked.
-    Matched on its opening words, so a body cut mid-JSON is masked too."""
-    if isinstance(text, str) and "Confirm before placing" in text:
+    """#33: order confirmations, circuit-breaker refusals and placed-at details
+    show real ids on screen and are stored masked. Matched on their opening
+    words, so a body cut mid-JSON is masked too."""
+    marks = ("Confirm before placing", "Circuit breaker:", "Live broker order #")
+    if isinstance(text, str) and any(m in text for m in marks):
         return mask_account_in_text(text)
     return text
 
