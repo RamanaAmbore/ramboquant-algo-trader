@@ -142,3 +142,15 @@ async def test_basket_backed_unreadable_and_opening_legs_still_place(net, intent
     results, calls = await _basket([net], [_leg(intent=intent)])
     assert results[0].status == "OPEN", results[0].error
     assert calls.chase.await_count == 1
+
+
+@pytest.mark.asyncio
+async def test_a_flat_broker_row_reads_as_zero_and_refuses_the_close():
+    """The real lookup: a position closed today stays as a zero-quantity row."""
+    import pandas as pd
+    frame = pd.DataFrame([{"tradingsymbol": "SYM", "quantity": 0, "account": "ZG0000",
+                           "exchange": "MCX", "product": "NRML"}])
+    with patch("backend.brokers.broker_apis.fetch_positions", return_value=[frame]):
+        with pytest.raises(HTTPException) as e:
+            await guard.refuse_stale_close(_data(), "ZG0000", "SYM", "BUY", 70)
+    assert e.value.status_code == 409
