@@ -100,11 +100,14 @@ test.describe('Chain Expiry-row alignment + OrderDepth flash parity (source-scan
   test('OrderDepth.svelte imports createTickFlash and drives it from its own poll, not a separate effect', () => {
     expect(depthSrc).toContain("import { createTickFlash } from '$lib/data/tickFlash.svelte.js';");
     expect(depthSrc).toContain('const _depthFlash = createTickFlash(');
-    const pollIdx = depthSrc.indexOf('async function poll()');
+    // The shared quote store owns the timer; its answer handler drives the flash.
+    const pollIdx = depthSrc.indexOf('function onMessage(');
     expect(pollIdx).toBeGreaterThan(-1);
     const pollBody = depthSrc.slice(pollIdx, depthSrc.indexOf('\n  }', pollIdx));
-    expect(pollBody).toMatch(/_depthFlash\.update\(`\$\{symbol\}:bid:\$\{i\}`/);
-    expect(pollBody).toMatch(/_depthFlash\.update\(`\$\{symbol\}:ask:\$\{i\}`/);
+    expect(pollBody).toMatch(/_depthFlash\.update\(`\$\{polledSym\}:bid:\$\{i\}`/);
+    expect(pollBody).toMatch(/_depthFlash\.update\(`\$\{polledSym\}:ask:\$\{i\}`/);
+    // polledSym is the symbol subscribed to, so it matches the key the cells read.
+    expect(depthSrc).toMatch(/const sym = symbol;[\s\S]{0,160}onMessage\(gen, sym, exch, msg\)/);
   });
 
   test('the bid/ask cells read _depthFlash.classOf(), keyed by symbol so a symbol swap never flashes against a stale baseline', () => {
