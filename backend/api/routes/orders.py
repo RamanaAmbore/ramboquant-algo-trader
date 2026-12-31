@@ -593,9 +593,10 @@ async def _positions_refresh_after_fill(
                     return
             except Exception as _poll_err:
                 logger.debug("[FILL-POLL] attempt %d error: %s", _attempt + 1, _poll_err)
-        logger.warning(
-            "[FILL-POLL] positions_refreshed timed out after 5 attempts "
-            "symbol=%s qty_delta=%+d",
+        # INFO, not WARNING (a WARNING is sent as an alert): the broker has
+        # usually booked the fill before the baseline read, so no change shows.
+        logger.info(
+            "[FILL-POLL] no position change seen after 5 reads symbol=%s qty_delta=%+d",
             tradingsymbol, qty_delta,
         )
     except Exception as _outer:
