@@ -439,7 +439,7 @@
     letter-spacing: 0.04em;
     padding: 0 0.18rem;
   }
-  .mpc-side-long  { color: #67e8f9; }
+  .mpc-side-long  { color: var(--algo-cyan-text); }
   .mpc-side-short { color: var(--c-action); }
   .mpc-sym {
     color: var(--algo-blue-tint);

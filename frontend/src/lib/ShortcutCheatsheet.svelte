@@ -214,7 +214,7 @@
     background: rgba(34, 211, 238, 0.10);
     border: 1px solid var(--algo-cyan-border-soft);
     border-radius: 3px;
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
     font-size: var(--fs-xs);
     font-weight: 700;
     letter-spacing: 0.04em;

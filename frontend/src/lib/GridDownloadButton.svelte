@@ -138,7 +138,7 @@
   .grid-download-btn:hover {
     background: rgba(34, 211, 238, 0.26);
     border-color: rgba(34, 211, 238, 0.85);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
   .grid-download-btn:focus-visible {
     outline: 2px solid var(--algo-cyan-65);

@@ -940,7 +940,7 @@
     text-underline-offset: 2px;
   }
   .nav-bd-link:hover {
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
   /* Retry button — cyan-400 palette matching RefreshButton / PageHeaderActions
@@ -962,7 +962,7 @@
   .nav-bd-retry:hover {
     background: var(--c-info-22);
     border-color: rgba(34, 211, 238, 0.80);
-    color: #67e8f9;
+    color: var(--algo-cyan-text);
   }
 
 
