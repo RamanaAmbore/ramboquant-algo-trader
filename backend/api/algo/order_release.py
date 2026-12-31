@@ -232,9 +232,9 @@ async def _verify_close_still_valid_with_net(
     if remaining_qty <= 0:
         return True, "nothing remaining to close", None
     try:
-        from backend.brokers import broker_apis
+        from backend.api.algo.account_positions import fetch_account_positions
         pos_dfs = await asyncio.get_running_loop().run_in_executor(
-            None, as_order(lambda: broker_apis.fetch_positions(account=account)))
+            None, as_order(lambda: fetch_account_positions(account)))
     except Exception as e:
         return False, f"position check failed: {e}", None
     if _positions_data_unreliable(pos_dfs):
@@ -605,9 +605,9 @@ async def _release_verify_position(s, row, order_id: int, actor: str) -> "dict |
     # Normalised fetch (contracts, not raw Kite lots for MCX/NCO) — see
     # `_positions_net_rows_from_dfs`'s docstring for why a raw
     # `broker.positions()` call must never feed this comparison.
-    from backend.brokers import broker_apis
+    from backend.api.algo.account_positions import fetch_account_positions
     pos_dfs = await asyncio.get_running_loop().run_in_executor(
-        None, as_order(lambda: broker_apis.fetch_positions(account=row.account)))
+        None, as_order(lambda: fetch_account_positions(row.account)))
     if _positions_data_unreliable(pos_dfs):
         return {
             "ok": False,

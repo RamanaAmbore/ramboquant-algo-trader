@@ -77,9 +77,9 @@ def _confirm_account(account: str) -> "dict | None":
     not a good one. The combined frame cannot vouch for an account holding nothing
     (its empty frame carries no account mark)."""
     from backend.api.algo.order_release import _positions_data_unreliable
-    from backend.brokers import broker_apis
+    from backend.api.algo.account_positions import fetch_account_positions
     try:
-        dfs = broker_apis.fetch_positions(account=account)
+        dfs = fetch_account_positions(account)
     except Exception as e:
         logger.warning(f"[EXPIRY-TERMINAL] positions of one account not read: {e}")
         return None

@@ -481,7 +481,7 @@ async def _positions_refresh_after_fill(
     task handles the broker-propagation lag so the UI eventually sees the
     new position without waiting for the 5-min performance poll.
 
-    Scoped to `account` — `fetch_positions(account=..., force_refresh=True)`
+    Scoped to `account` — `fetch_account_positions(account, force_refresh=True)`
     falls straight through to `_fetch_positions_local` for just that one
     account (no `@for_all_accounts` fan-out), so a multi-leg/multi-account
     fill doesn't force every OTHER account's broker session on every poll
@@ -498,11 +498,12 @@ async def _positions_refresh_after_fill(
     """
     try:
         import asyncio as _aio
-        from backend.brokers.broker_apis import fetch_positions, _raw_cache_invalidate
+        from backend.api.algo.account_positions import fetch_account_positions
+        from backend.brokers.broker_apis import _raw_cache_invalidate
 
         async def _read_qty() -> int:
             dfs = await _aio.to_thread(
-                fetch_positions, account=account, force_refresh=True,
+                fetch_account_positions, account=account, force_refresh=True,
             )
             rows = [
                 r for df in (dfs or [])
