@@ -410,3 +410,8 @@ Read these before touching this area; the sections below hold the full mechanism
 ## Kite login cool-off file (GAP-37, 2026-12-24)
 
 `backend/brokers/cooloff_store.py` owns the file: `update()` read-merge-writes under a flock on a sibling `.lock` and replaces atomically; the file maps `account -> blocked_until` plus an additive `"<account>#streak"`. `KiteConnection._try_restore_token` restores the streak only while the block is active. The market-hours deploy guard (`scripts/deploy_market_guard.py`, GAP-16) warns when a backend deploy lands while a segment is open; `DEPLOY_DEFER_IN_MARKET_HOURS=1` defers the restart (default off).
+
+## Ticker subscriptions survive a restart (#199)
+
+A new conn-service process starts with nothing subscribed. The API cannot be relied on to resend: it skips symbols for which `has_sym()` is True, and a deploy restarts it too. [ticker_subs_store.py](../../backend/brokers/ticker_subs_store.py) keeps the set in `ramboq_ticker_subs.json` under `state_dir()`: the `/internal/ticker/subscribe` route writes it, `_start_kite_ticker` queues it before any connect, and `MmapTickReader.start()` reads the names so restored ticks are not dropped as `[MMAP-MISSING-SYM]` (its `has_sym()` stays False, so callers still subscribe). Entries not requested for 14 days are dropped. Tests: `backend/tests/broker/test_ticker_subs_restore.py`.
+- Invariant: a conn-service restart resubscribes the previous set without any client request. Only the conn service writes the file.

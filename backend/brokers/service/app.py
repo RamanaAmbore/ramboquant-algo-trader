@@ -62,6 +62,7 @@ from backend.brokers.service.routes import (
     InternalBrokerController,
 )
 from backend.brokers.service.perf import PerfController
+from backend.brokers.ticker_subs_store import restore_into_ticker
 # Module-level logger — getLogger is singleton-per-name; hoisting it here
 # avoids repeated lookups inside each startup/watchdog function body.
 logger = logging.getLogger(__name__)
@@ -80,14 +81,6 @@ from backend.brokers.service.app_lifecycle import (  # noqa: F401  re-export (fa
     _watchdog_cooldown_s,
     _watchdog_slowed_interval_s,
 )
-
-
-
-
-
-
-
-
 
 
 def create_app() -> Litestar:
@@ -342,6 +335,7 @@ async def _start_kite_ticker(app: Litestar) -> None:
     special session the moment one appears.
     """
     log = logger
+    restore_into_ticker()
     try:
         from backend.brokers.service.calendar_gate import conn_should_attempt_connect
         if await _ticker_quiet_window_now():

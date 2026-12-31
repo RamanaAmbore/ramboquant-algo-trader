@@ -44,7 +44,7 @@ from typing import Iterable, Optional
 # cheaper to check (set.__contains__ is O(1)) and eliminates the spam
 # while preserving the first-occurrence diagnostic.
 _known_absent_tokens: set[int] = set()
-
+from backend.brokers.ticker_subs_store import seed_names
 from backend.brokers.tick_buffer import (
     DEFAULT_PATH,
     TickBufferReader,
@@ -168,10 +168,10 @@ class MmapTickReader:
     # ── lifecycle ──────────────────────────────────────────────────────
 
     def start(self, api_key: str = "", access_token: str = "", account: str = "") -> None:
-        """No WebSocket lifecycle here — conn_service owns it. We just
-        start the poller that feeds the local BroadcastBus."""
+        """conn_service owns the WebSocket; only the local poller starts here."""
         if self._poll_task is not None and not self._poll_task.done():
             return
+        seed_names(self._token_to_sym)
         if self._loop is None:
             # Prefer the running-loop reference (Python 3.10+ correct call
             # inside a coroutine; get_event_loop() emits DeprecationWarning

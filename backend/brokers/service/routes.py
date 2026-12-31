@@ -528,6 +528,7 @@ class InternalBrokerController(Controller):
         already dedupes against the existing token set. Called by main
         API on sparkline-warm / watchlist add / quote routes."""
         from backend.brokers.kite_ticker import get_ticker
+        from backend.brokers.ticker_subs_store import subscribe_and_remember
 
         ticker = get_ticker()
         pairs_raw = data.get("pairs") or []
@@ -549,7 +550,7 @@ class InternalBrokerController(Controller):
         if not pairs:
             return TickerSubscribeResp(ok=True, subscribed=0, total=0)
         try:
-            ticker.subscribe_with_sym(pairs)
+            subscribe_and_remember(ticker, pairs)
             status = ticker.status()
             return TickerSubscribeResp(
                 ok=True,
