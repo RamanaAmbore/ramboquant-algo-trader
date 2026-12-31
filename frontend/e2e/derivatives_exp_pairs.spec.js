@@ -16,7 +16,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import {
-  PAIR_LEGS, PAIR_ACCOUNT, pairPlan, DEEP_PUT, FURTHER_PUT, NEAR_CALL, FUTURE,
+  PAIR_LEGS, PAIR_ACCOUNT, pairPlan, pairKey, DEEP_PUT, FURTHER_PUT, NEAR_CALL, FUTURE,
 } from './fixtures/expiryPairBook.js';
 
 test.setTimeout(60_000);
@@ -24,7 +24,7 @@ test.setTimeout(60_000);
 const CLOSED = 'CRUDEOIL26DEC6000PE';
 const EXPECTED = { [DEEP_PUT]: ['6', '14'], [FURTHER_PUT]: ['3', '0'], [FUTURE]: ['9', '0'], [NEAR_CALL]: ['0', '12'] };
 
-async function open(page, { plan = pairPlan(), extraBook = [] } = {}) {
+async function open(page, { plan = pairPlan(), extraBook = [], expiryBy = {} } = {}) {
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   const envelope = (rows) => ({ rows, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null });
   await loginAsAdmin(page);
@@ -42,7 +42,7 @@ async function open(page, { plan = pairPlan(), extraBook = [] } = {}) {
     leg_key: l.key,
   }))))));
   await page.route('**/api/instruments**', (r) => r.fulfill(json({ cycle_date: '2026-12-26', count: 5,
-    items: book.map((l) => ({ s: l.symbol, e: 'MCX', ls: 100, ts: 0.05, u: 'CRUDEOIL', x: '2026-12-29',
+    items: book.map((l) => ({ s: l.symbol, e: 'MCX', ls: 100, ts: 0.05, u: 'CRUDEOIL', x: expiryBy[l.symbol] || '2026-12-29',
       t: l.symbol === FUTURE ? 'FUT' : l.symbol.slice(-2), k: Number(l.symbol.slice(-6, -2)) || 0 })) })));
   await page.route('**/api/holdings**', (r) => r.fulfill(json(envelope([]))));
   await page.route('**/api/watchlist**', (r) => r.fulfill(json({ watchlists: [], symbols: [] })));
@@ -309,3 +309,29 @@ for (const pattern of [/^Paired/, /^Exp Close/]) {
     await expect(page.locator('.ot-lots-input').first()).toHaveValue('14', { timeout: 10_000 });
   });
 }
+
+// #177: the server plan leaves a closed contract out; Paired must not list it
+// again from the broker book as "Not known".
+const CLOSED_FUT = 'CRUDEOIL26NOVFUT';
+const CLOSED_PUT = 'CRUDEOIL26NOV5500PE';
+
+test('a closed contract the broker book still holds is in neither Paired nor Exp Close; Legs keeps it', async ({ page }) => {
+  // Friday expiry seen on Saturday: closed, but inside the freeze window.
+  const held = [CLOSED_FUT, CLOSED_PUT, LONE_FUT].map((symbol) => ({ symbol, qty: -100, key: pairKey(symbol) }));
+  await open(page, {
+    plan: pairPlan([...PAIR_LEGS, MORE[1]]),
+    extraBook: held,
+    expiryBy: { [CLOSED_FUT]: '2026-12-25', [CLOSED_PUT]: '2026-12-25', [LONE_FUT]: '2027-01-19' },
+  });
+  await expect(row(page, CLOSED_FUT)).toHaveCount(1, { timeout: 15_000 });
+  await expect(row(page, CLOSED_PUT)).toHaveCount(1);
+  for (const pattern of [/^Paired/, /^Exp Close/]) {
+    await view(page, pattern);
+    await expect(legRows(page)).toHaveCount(5, { timeout: 15_000 });
+    await expect(row(page, LONE_FUT)).toHaveCount(1);
+    await expect(row(page, CLOSED_FUT)).toHaveCount(0);
+    await expect(row(page, CLOSED_PUT)).toHaveCount(0);
+  }
+  await page.locator('#opt-legs-view').click();
+  await expect(page.getByRole('option', { name: /^Paired/ })).toHaveText(/\(5\)/);
+});

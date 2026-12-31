@@ -533,7 +533,7 @@ The Payoff chart's `.payoff-dte-shell` slider reprices the "today" curve as if N
 
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
-- *Paired / Exp Close (issue 179)*: covered and to-close lots come only from the server close plan; an unknown or re-planning leg shows "—", never 0.
+- *Paired / Exp Close (issue 179)*: covered and to-close lots come only from the server close plan; an unknown or re-planning leg shows "—", never 0. Paired adds the open positions the plan does not know, but never a contract that has closed (`planToPairedRows`, #177); Legs still lists it.
 - *One underlying quote (#186/#187)*: grids and payoff read `underlyingQuote(root, {expiryIso?})` (`underlyingSpotStore.svelte.js`); contract, price, previous close and change % come from that one object. The previous close is one settlement value per contract (`pickSettlementRows`), never the last account's row, and never one written before the 08:00 IST session boundary. `derivationSsotGuards` counts raw quote/close field reads outside the owner modules; counts only go down.
 - *Cross-account aggregates must not freeze on single-account d*: a per-account stale flag never blocks the cross-account aggregate or causes a false 0.
 - *Module-level fetch caches must never cache a failure as a tr*: a module-level "fetch once, cache forever" pattern must distinguish "fetch failed" from "fetch succeeded with nothing" — only the latter is a valid, cacheable answer.

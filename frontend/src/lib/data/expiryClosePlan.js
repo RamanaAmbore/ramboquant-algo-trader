@@ -16,6 +16,7 @@
 import { maskAccountIdsInText, compareAccountsBy } from '$lib/account.js';
 import { consolidateLotSplitPieces } from '$lib/data/lotPairSplit.js';
 import { bucketRank, labelGroups } from '$lib/data/expiryBuckets.js';
+import { resolveExpiryCloseDateTime } from '$lib/data/mcxCloseTime.js';
 
 /**
  * Masked form of an account id (`ZG0000` -> `ZG####`), mirroring the backend
@@ -274,23 +275,39 @@ function _isActivePosition(c) {
 const _acctSym = (c) => `${String(c.account || '')}|${String(c.symbol || '').toUpperCase()}`;
 
 /**
+ * True when a live row's contract has closed: its session on the expiry day is
+ * over, or the row is already flagged expired. The server plan leaves such a
+ * contract out (#177). An unknown expiry keeps the row, as the server does.
+ */
+function _contractClosed(c, getInstrument, nowMs) {
+  if (c.source && c.source !== 'live') return false;  // sim: not the real clock
+  if (c._expiredFrozen) return true;
+  const inst = getInstrument(String(c.symbol || '').toUpperCase());
+  if (!inst?.x) return false;
+  return nowMs >= resolveExpiryCloseDateTime(inst.x, (inst.e || c.exchange) === 'MCX').getTime();
+}
+
+/**
  * Rows of the Paired view: the plan's rows (paired and netted as the server
  * netted them) plus every open position the plan does not know, with no
- * numbers. A row with lots to close keeps its `_toCloseQty`, so a click seeds
+ * numbers; a closed contract is not one of them. A row with lots to close keeps its `_toCloseQty`, so a click seeds
  * the same quantity as Exp Close; a manual close is never blocked here.
  *
  * @param {{equity: any[], commodity: any[]}} planRows from `planToBandRows`
  * @param {any[]} candidates live candidate rows
  * @param {Record<string, number>} [orderMap]
+ * @param {{getInstrument?: (sym: string) => any, nowMs?: number}} [clock]
  * @returns {any[]}
  */
-export function planToPairedRows(planRows, candidates, orderMap) {
+export function planToPairedRows(planRows, candidates, orderMap,
+  { getInstrument = () => null, nowMs = Date.now() } = {}) {
   const planned = [...planRows.equity, ...planRows.commodity]
     .map((r) => ({ ...r, _replanning: false }));
   const keys = new Set(planned.map((r) => r.leg_key).filter(Boolean));
   const names = new Set(planned.map(_acctSym));
   const rest = consolidateLotSplitPieces(candidates || [])
     .filter((c) => _isActivePosition(c) && !(c.leg_key ? keys.has(c.leg_key) : names.has(_acctSym(c))))
+    .filter((c) => !_contractClosed(c, getInstrument, nowMs))
     .map((c) => ({ ...c, _covered: null, _toClose: null, _toCloseQty: null, _pairKey: null, _unknown: true }));
   return orderByPair([...planned, ...rest], orderMap);
 }

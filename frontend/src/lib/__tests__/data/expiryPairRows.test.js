@@ -128,3 +128,35 @@ describe('Paired lists open positions only', () => {
     expect(out).toHaveLength(5);
   });
 });
+
+describe('#177: Paired drops a closed contract the book still holds', () => {
+  // 26 Dec (winter): MCX closes 23:55 IST. NFO closes 15:30 IST.
+  const at = (hhmm, day = '2026-12-29') => Date.parse(`${day}T${hhmm}:00+05:30`);
+  const insts = (x, e = 'MCX') => () => ({ x, e });
+  const held = (o = {}) => ({ symbol: 'CRUDEOIL26DECFUT', account: PAIR_ACCOUNT, qty: -100, source: 'live', kind: 'fut', ...o });
+  const listed = (row, getInstrument, nowMs) => planToPairedRows(
+    { equity: [], commodity: [] }, [row], {}, { getInstrument, nowMs }).length === 1;
+
+  it.each(['fut', 'opt'])('%s: listed before the close, gone from it', (kind) => {
+    const g = insts('2026-12-29');
+    expect(listed(held({ kind }), g, at('23:54'))).toBe(true);
+    expect(listed(held({ kind }), g, at('23:55'))).toBe(false);
+  });
+  it('uses the exchange close', () => {
+    const g = insts('2026-12-29', 'NFO');
+    expect(listed(held(), g, at('15:29'))).toBe(true);
+    expect(listed(held(), g, at('15:30'))).toBe(false);
+  });
+  it('past expiry is gone, a later month stays', () => {
+    expect(listed(held(), insts('2026-12-28'), at('09:00'))).toBe(false);
+    expect(listed(held(), insts('2027-01-19'), at('09:00'))).toBe(true);
+  });
+  it('unknown expiry is kept unless the freeze flag says expired', () => {
+    expect(listed(held(), () => null, at('23:59'))).toBe(true);
+    expect(listed(held({ _expired: true }), () => null, at('23:59'))).toBe(true);
+    expect(listed(held({ _expiredFrozen: true }), () => null, at('23:59'))).toBe(false);
+  });
+  it('a sim row is not judged by the real clock', () => {
+    expect(listed(held({ source: 'sim' }), insts('2026-12-28'), at('09:00'))).toBe(true);
+  });
+});

@@ -879,7 +879,7 @@
   // Paired view: open positions only, grouped by the plan's pairs (issue 179).
   // The plan is of the live book, so sim rows take no pairs or numbers from it.
   const pairedRows = $derived.by(() => planToPairedRows(
-    simActive ? { equity: [], commodity: [] } : expiryCloseAnalysis, candidatePositions, _derivOrderMap));
+    simActive ? { equity: [], commodity: [] } : expiryCloseAnalysis, candidatePositions, _derivOrderMap, { getInstrument, nowMs: _staleCheckNow }));
 
   // Rows surfaced inside the Legs card's grid. When legsTab='legs'
   // the operator sees the full candidate set in its natural order.
