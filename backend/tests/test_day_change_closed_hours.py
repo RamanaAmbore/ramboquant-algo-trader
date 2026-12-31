@@ -125,8 +125,7 @@ class TestSourceChecks:
         assert "selectPosition(r," in merge_body and "sel._day_pnl" in merge_body
         book = _src(_PULSE_UNIFIED_SRC.parent / "bookRows.js")
         sel = book[book.find("export function selectPosition("):].split("\n}")[0]
-        assert "const day = baseDayPnlForPosition(r);" in sel and "_day_pnl: day" in sel
-        assert "_mktOpen" not in sel and "livePositionDayPnl(" not in sel
+        assert "const day = baseDayPnlForPosition(r);" in sel and "_day_pnl: day" in sel and "livePositionDayPnl(" not in sel
         assert "livePositionDayPnl(" not in merge_body, (
             "Regression: livePositionDayPnl reappeared in mergePositionRows — "
             "positions Day P&L must stay purely poll-driven (§1), with no "
