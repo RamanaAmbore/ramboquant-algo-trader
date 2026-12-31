@@ -154,7 +154,7 @@ Triggered when NSE/NFO closed (15:30–09:15 IST) or on broker outage.
 latest_batch CTE:
   MAX(captured_at) per account
   WHERE kind='positions' AND ltp IS NOT NULL
-  — finds the most-recent successful Kite snapshot (usually 16:15 IST)
+  — finds the most-recent successful Kite snapshot (usually close + 15 min)
 
 prev_batch CTE:
   DISTINCT ON (account, symbol), most-recent prior-day row
@@ -262,9 +262,12 @@ Holdings source:
 
 ### Persistence
 
-`_task_nav_compute()` [background/background.py](backend/api/background.py#L1208) fires at
-16:00 IST daily. Calls `write_nav_snapshot()` → upserts one row into nav_daily (idempotent
-by as_of_date).
+Two market-cycle tasks
+([market_cycle_snapshots.py](backend/api/algo/market_cycle_snapshots.py)) call
+`write_nav_snapshot()`, which upserts one nav_daily row (idempotent by as_of_date):
+
+- `nav_interim` — after the NSE close (NSE market days)
+- `nav_final` — at the MCX settle moment (about 23:45 IST); overwrites the interim row
 
 ### Routes
 
@@ -275,7 +278,7 @@ by as_of_date).
 | `/api/nav/compute` | POST | Operator-triggered live compute + upsert |
 | `/api/nav/me` | GET | Per-investor slice — live compute, falls back to nav_daily on outage |
 
-No HTTP-level cache. The nav_daily row written at 16:00 IST is the caching mechanism.
+No HTTP-level cache. The stored nav_daily row is the caching mechanism.
 
 ---
 
@@ -369,8 +372,8 @@ Frontend shows em-dash / "as of HH:MM" hint when stale=True.
 | **daily_book qty stored** | As-is from broker (contracts or lots) | LOTS (same as broker) |
 | **Snapshot read effective_qty** | qty × multiplier [positions_helpers.py:313](backend/api/helpers/positions_helpers.py#L313) | qty × multiplier |
 | **Day P&L formula** | oq×(ltp−cls) + intraday legs | oq×m×(ltp−cls) + (bq×m×ltp−bv) + (sv−sq×m×ltp) where m=multiplier |
-| **NSE settlement snapshot** | 16:15 IST daily | N/A |
-| **MCX settlement snapshot** | N/A | 00:15 IST (calendar +1 day, trade-date = yesterday) |
+| **NSE close snapshot** | 15:45 IST (close + 15 min) | N/A |
+| **MCX close snapshot** | N/A | 23:45 IST (00:10 when the close is 23:55) |
 | **Mid-session guard** | ltp/day_pnl NULL if exchange open at snapshot time | ltp/day_pnl NULL if MCX open (prevents mid-evening restart poisoning) |
 | **Stale-close window** | Minimal (NSE close_price current by 09:15) | 23:30–09:00 IST: close_price lags; Case 4 guard returns 0 when close≤0 |
 | **NavStrip P-pill** | NSE/BSE CNC/MIS excluded (FO_EXCHANGES filter) | MCX included in P-pill (F&O exchange) |
@@ -384,7 +387,6 @@ Frontend shows em-dash / "as of HH:MM" hint when stale=True.
 | Time (IST) | Event | Component | Operator impact |
 |---|---|---|---|
 | 00:00 | Calendar rollover | snapshot_gate | today_ist_midnight boundary updates; prev_batch CTE window shifts |
-| 00:15 | MCX settlement snapshot | `_task_daily_snapshot` [background.py:1822](backend/api/background.py#L1822) | daily_book rows for MCX symbols written; trade-date = yesterday |
 | 00:30 | Sparkline warm (midnight) | `_sparkline_warm_once` (market cycle) | ohlcv_store + intraday_store pre-filled; SSE universe tokens registered |
 | 09:00 | MCX market open | segment gate | MCX positions/quotes go live; closed_hours_or_broker() serves broker |
 | 09:00 | MCX sparkline warm | `_sparkline_warm_once` | MCX commodity universe re-registered with ticker |
@@ -392,9 +394,11 @@ Frontend shows em-dash / "as of HH:MM" hint when stale=True.
 | 09:15 | NSE sparkline warm | `_sparkline_warm_once` | NSE equity universe re-registered; previous_close frozen in daily_book |
 | ~09:16 | previous_close frozen | daily_book UPSERT COALESCE | First snapshot write; Kite close_price = yesterday's settlement is frozen |
 | 15:30 | NSE/NFO market close | snapshot_gate | NSE/NFO positions/holdings route → snapshot path; MCX still live |
-| 16:00 | NAV snapshot write | `_task_nav_compute` [background.py:1208](backend/api/background.py#L1208) | nav_daily row upserted; /api/nav/latest returns today's frozen NAV |
-| 16:15 | NSE settlement snapshot | `_task_daily_snapshot` [background.py:1813](backend/api/background.py#L1813) | daily_book rows for NSE/NFO symbols written with settlement prices |
+| 15:30 | Interim NAV | market cycle `nav_interim` | nav_daily row upserted |
+| 15:45 | NSE close snapshot | `close_settled` handler, market cycle `nonmcx_snapshot` | daily_book rows written |
 | 23:30 | MCX market close | snapshot_gate | MCX positions route → snapshot path; all markets closed |
+| 23:45 | MCX close snapshot | `close_settled` handler, market cycle `mcx_snapshot` | daily_book rows written (00:10 when the close is 23:55) |
+| 23:45 | Final NAV | market cycle `nav_final` | /api/nav/latest returns the day's final NAV (00:10 when the MCX close is 23:55) |
 | Continuous | mmap poll | MmapTickReader._poll_loop | 50ms cadence; LTP deltas published to SSE |
 | Continuous | NavStrip poll | PositionStrip.svelte | 30s; positions + holdings fetched; P/H updated |
 | Continuous | MarketPulse poll | MarketPulse.svelte | 5s; batchQuote for OHLC/volume; SSE patches LTP between polls |
@@ -413,9 +417,9 @@ Frontend shows em-dash / "as of HH:MM" hint when stale=True.
 | `_LAST_GOOD_LTP` | API process in-process dict | 1 hour | record_good_ltp() on live broker.quote() | batch_quote closed-hours path | Primary LTP source during closed hours |
 | `_LAST_GOOD_QUOTE` | API process in-process dict | 24 hours | record_good_quote() on live broker.quote() | batch_quote closed-hours path | Primary OHLC/volume/OI source |
 | Snapshot LTP map | In-process dict (30s TTL) | 30s | latest_snapshot_ltp_map() [snapshot_gate.py:166](backend/api/helpers/snapshot_gate.py#L166) | _overlay_snapshot_for_closed_exchanges() | Used on live path to patch closed-exchange rows |
-| `daily_book` table | PostgreSQL | Perpetual (idempotent upsert) | snapshot_daily_book() at 16:15/00:15 IST | _positions_snapshot(), _holdings_snapshot(), NAV | Primary data store for closed-hours positions/holdings |
+| `daily_book` table | PostgreSQL | Perpetual (idempotent upsert) | snapshot_daily_book() at close and close + 15 min | _positions_snapshot(), _holdings_snapshot(), NAV | Primary data store for closed-hours positions/holdings |
 | Stale-live cache | In-process dict (120s TTL) | 120s | Successful broker fetch [snapshot_gate.py:66](backend/api/helpers/snapshot_gate.py#L66) | closed_hours_or_broker() on broker failure | Returned as "stale-live" on transient outage; prevents live↔snapshot flicker |
-| `nav_daily` table | PostgreSQL | 1 row per trade-date | write_nav_snapshot() at 16:00 IST | /api/nav/latest, /api/nav/me fallback | Only source for closed-hours NAV |
+| `nav_daily` table | PostgreSQL | 1 row per trade-date | `nav_interim`, `nav_final` cycle tasks | /api/nav/latest, /api/nav/me fallback | Only source for closed-hours NAV |
 | `ohlcv_store` | In-process dict | Today (IST date key) | `_sparkline_warm_once` (past daily bars) | /api/quotes/sparkline | Pre-filled at 00:30/09:00/09:15 IST; stale but readable |
 | `intraday_store` | In-process dict | Today (IST date key) | `_sparkline_warm_once` (30-min intraday bars) | /api/quotes/sparkline | Pre-filled at market opens; closed hours use yesterday's bars |
 | Token map | In-process dict (IST day) | Calendar day | `_get_today_token_map()` → broker.instruments() | subscribe_with_sym(), batch_quote | Stable once populated; refreshes at midnight IST rollover |

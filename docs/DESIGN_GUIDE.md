@@ -115,6 +115,7 @@ The full developer onboarding document. Read top-to-bottom to understand the cod
 **Part VI — Runtime**
 
 - §20. [Background task topology](#20-background-task-topology)
+  - §20.0. [The market cycle](#200-the-market-cycle)
   - §20.1. [Sparkline refresh pipeline](#201-sparkline-refresh-pipeline)
 - §21. [Data refresh — PositionStrip + Dashboard](#21-data-refresh--positionstrip--dashboard)
 - §21.5. [Frontend → broker API — full round-trip](#215-frontend--broker-api--full-round-trip)
@@ -3618,6 +3619,65 @@ All tokens are defined centrally in `frontend/src/app.css` and consumed via CSS 
 
 ## 20. Background task topology
 
+### 20.0 The market cycle
+
+Scheduled work tied to the market day is declared as **cycle > stage > task** and run by one
+engine ([`market_cycle.py`](../backend/api/algo/market_cycle.py)). Only the `IN` cycle exists.
+A `cycle_date` starts at 05:30 IST. The engine makes a pass every 30 s (sooner when a setting
+it uses is saved), runs at most 3 tasks at once (`slotless` tasks are exempt), and first
+waits up to 60 s for market hydration. Design briefs:
+[framework](features/market-cycle-framework.md),
+[add a country](features/market-cycle-add-country.md).
+
+Stage names are labels. The run time comes from the calendar or a setting
+([`market_cycle_stages.py`](../backend/api/algo/market_cycle_stages.py)).
+
+| Stage | Trigger | Tasks |
+|---|---|---|
+| `0530-all-start` | `holiday_refresh_time` | `calendar_refresh`, `content_market`, `content_news`, `content_outlook`, `content_digest`, `market_status_report`, `price_fill` |
+| `0800-all-open` | 08:00 session reset | `prev_close_marker`, `draft_sweep`, `pnl_kite`, `pnl_dhan`, `pnl_dhan_derive`, `entry_baseline`, `tradebook_gap_check`, `pnl_sync_done`, `trade_fill_reconcile`, `ticker_connect`, `sparkline_warm_nonmcx`, `sparkline_warm_mcx`, `instruments`, `chain_instruments` |
+| `1530-nse-close` | NSE close | `nonmcx_snapshot`, `nav_interim`, `movers_snapshot`, `strategy_snapshot`, `nonmcx_unsub`, `snapshot_health_nse`, `price_close_nse`, `price_settle_nse` |
+| `1545-nfo-close` | NFO close | `price_close_nfo`, `price_settle_nfo` |
+| `1700-cds-close` | CDS close | `price_close_cds`, `price_settle_cds`, `snapshot_health_cds` |
+| `2330-mcx-close` | MCX close | `mcx_snapshot`, `mcx_ticker_stop`, `nav_final`, `close_summary`, `snapshot_health_mcx`, `devolve_backfill`, `broker_daily`, `visitor_log`, `price_close_mcx`, `price_settle_mcx` |
+| `0200-all-maint` | 02:00 next day | Maintenance, below |
+
+A task may override its stage time (`price_settle_*` at close + the settled offset, the
+snapshot tasks at the gate's snapshot time). Each task also declares which days it runs, a
+catch-up policy, `needs` / `after` parents and an optional gate and time limit.
+
+**Maintenance stage** (`0200-all-maint`,
+[`market_cycle_maint.py`](../backend/api/algo/market_cycle_maint.py)): `monthly_statement`,
+`app_messages_prune`, `hedge_proxy_regression`, `sim_cleanup`, `purge_persistence`,
+`mcp_audit_cleanup`, `purge_audit_log`, `purge_visitor_log`, `purge_impersonation_events`,
+`purge_admin_email_events`, `purge_sparkline_rows`, `news_retention_purge`,
+`market_cycle_prune`, `perf_snapshot`, `purge_perf_snapshots`. The tasks are independent,
+start at staggered offsets, and are considered after all other tasks of a pass.
+`sparkline_warm_night` (00:30) is also attached to this stage.
+
+**Run log** (`market_cycle_runs`,
+[`models_market_cycle.py`](../backend/api/models_market_cycle.py)): one row per
+`(cycle_code, cycle_date, task)` with `status`, `wait_reason`, `attempts`, the trigger,
+start and finish times, `last_error` and `alerted_at`. It is the restart contract.
+`market_cycle_prune` keeps 90 days. A `failed` or `missed` row raises one alert unless the
+task's own alert covers it. Admin routes under `/api/admin/market-cycle`: list, `POST
+/reconcile`, `POST /{cycle_date}/{task}/reset` (`confirm=true` for tasks that could repeat a
+message or a broker console login).
+
+**Restart catch-up** (first pass of a new process):
+
+- A row left `running` is `done` if its evidence shows the work; otherwise it is retried
+  (three interruptions fail it) or, for sends, failed.
+- An unfinished `always` task that had started gets one new attempt.
+- Late-capable tasks (`always`, `late_once`) may still start until the end of the cycle
+  date. Others past their window become `missed` or `failed`.
+- A per-process task (ticker connect, unsubscribe, stop) runs again inside its window.
+
+**No own timer.** A new scheduled job is a cycle task, not a new sleep loop.
+[`test_market_cycle_timer_ratchet_2026_12_27.py`](../backend/tests/test_market_cycle_timer_ratchet_2026_12_27.py)
+fails on a new self-scheduled timer under `backend/api`; its allow-list of remaining loops
+(lifecycle poll, closed-hours refresh, performance poll, watchdogs and others) only shrinks.
+
 ```mermaid
 gantt
     title Background tasks (app.on_startup)
@@ -3651,13 +3711,12 @@ gantt
 - `_task_ticker_watchdog` (30s) — KiteTicker reconnect on disconnect
 
 **Tasks that update closed-hours snapshots:**
-- `_task_closed_hours_refresh` (30min, post-market-close) — persists fresh broker data 
-  to `daily_book` after settlement window; invalidates live-data caches so closed-hours 
-  routes serve updated snapshots (positions, holdings, funds, trades)
-- `_snapshot_probe_nse_mcx` (polling, triggered at snapshot times) — replaces hardcoded time checks. 
-  Calls `exchange_clock.sessions_with_snapshot_time_now()` to find which gates have 
-  snapshot_time in the next minute, then dispatches `trigger_close_snapshot(gate)` or 
-  `trigger_settlement_capture(gate)` accordingly (see §4.13)
+- Lifecycle `close` / `close_settled` handlers — write `daily_book` at each exchange close and
+  close + 15 min
+- Market-cycle tasks `nonmcx_snapshot` / `mcx_snapshot` (§20.0) — run
+  `_snapshot_probe_nse_mcx(gate)` at the gate's snapshot time (see §4.13)
+- `_task_closed_hours_refresh` (30min, all segments closed) — busts caches only; does not
+  write `daily_book`
 - `_task_chain_instruments` (T+30s, daily 08:02 IST) — fetches NFO/MCX contracts only; 
   populates `instruments_chain` cache for option-chain tab quote endpoint
 
@@ -3780,7 +3839,8 @@ dangling reference to a potentially stale ID.
 
 `backend/api/background_tasks/lifecycle.py::_task_closed_hours_refresh` runs every 30 minutes while
 every segment is closed. It busts the caches so closed-hours routes re-read on the next request.
-It does not write `daily_book`. Settlement writes belong to `_task_daily_snapshot`.
+It does not write `daily_book`. Those writes belong to the lifecycle close handlers and the
+market cycle's snapshot tasks (§20.0).
 
 **Why this task exists**: Between segment close (~15:30 IST for NSE, 23:30 IST for MCX) and
 settlement completion (30–60 min later), broker-side figures move. A cached read from before
@@ -3790,7 +3850,7 @@ settlement would otherwise be served until the next market open.
 the iteration does nothing and the live poller runs.
 
 **Execution steps**:
-1. Sleep 120 s after startup so the daily-snapshot startup pass runs first.
+1. Sleep 120 s after startup.
 2. Each 30-min iteration: if no segment is open, bust the raw broker caches for `positions`,
    `holdings` and `margins` (`_raw_cache_invalidate`).
 3. Invalidate the API-side TTL entries for `positions` and `holdings`.
@@ -3798,9 +3858,8 @@ the iteration does nothing and the live poller runs.
    entry is the only frozen source on a weekend or holiday.
 
 **Complementary tasks**:
-- `_task_daily_snapshot` (16:15 IST / 00:15 IST) — settlement pass; marks rows with `settled=True`
-- `_task_sparkline_warm` (startup + 00:30 IST) — refreshes ticker universe from `daily_book` 
-  past 7 days
+- Lifecycle `close_settled` handlers (close + 15 min) — mark rows `settled=True`
+- Cycle tasks `sparkline_warm_*` (segment opens + 00:30 IST) — refresh the ticker universe
 
 **Files:**
 - `backend/api/background_tasks/lifecycle.py::_task_closed_hours_refresh` (busts the raw broker
@@ -3845,20 +3904,19 @@ calendar day via dedup sentinels keyed on trade-date.
 
 | Time (IST) | Event | Exchange | Function | File:Line |
 |------------|-------|----------|----------|-----------|
-| 00:15 | MCX settlement snapshot (`daily_book`) | MCX | `trigger_settlement_capture("MCX")` → `_snapshot_fire(label="mcx-settlement")` | background.py:1836–1847 |
-| 05:30 | Holiday calendar refresh + token pre-warm (all brokers) | NSE+MCX | `_task_holiday_refresh()` | background.py `_task_holiday_refresh` (~L3997) |
-| 08:00 | Upstream KiteTicker WebSocket reconnect with fresh token (conn_service, §22.33); API-side local forwarder re-armed via `check_and_heal()`. `fix_daily_book_prev_close()` is marker-guarded (`task_markers.prev_close_fix_date`) and, in normal operation, updates zero rows (2026-10-20, see "Settlement re-arm rules" below) | ALL | `_task_daily_ticker_cycle()` → `_restart_ticker_for_new_day()` (conn_service, `backend/brokers/service/app.py`); `_snapshot_restart_ticker()`, `fix_daily_book_prev_close()` (API) | `app.py:907`, `:817`; background.py:2059–2112 |
+| 05:30 | Holiday calendar refresh + token pre-warm (no-op under conn_service) | NSE+MCX | cycle task `calendar_refresh` | `market_cycle_start.py` |
+| 08:00 | Upstream KiteTicker WebSocket reconnect with fresh token (conn_service, §22.33); API-side local forwarder re-armed via `check_and_heal()`. `prev_close_marker` sets `task_markers.prev_close_fix_date` and writes no price | ALL | `_task_daily_ticker_cycle()` → `_restart_ticker_for_new_day()` (conn_service, `backend/brokers/service/app.py`); cycle tasks `ticker_connect`, `prev_close_marker` (API) | `app.py`; `market_cycle_session.py`, `market_cycle_open.py` |
 | 09:00 | MCX regular session opens | MCX | config | backend_config.yaml |
 | 09:15 | NSE/BSE/NFO/CDS regular session opens | NSE/BSE | config | backend_config.yaml |
 | 15:30 | NSE regular session closes | NSE/BSE | config | backend_config.yaml |
-| 15:45 | NSE close snapshot (`daily_book`) | NSE/BSE | `trigger_close_snapshot("NON-MCX")` → `_snapshot_fire(label="non-mcx-close")` | exchange_clock.py:368, background.py:1824–1833 |
-| 16:15 | NSE settlement snapshot + non-MCX unsubscribe from KiteTicker | NSE/BSE | `trigger_settlement_capture("NON-MCX")`, `_snapshot_unsub_nonmcx()` | background.py:1836–1847, 2078–2087 |
+| 15:31 | Non-MCX unsubscribe from KiteTicker (no-op under conn_service) | NSE/BSE | cycle task `nonmcx_unsub` | `market_cycle_day_end.py` |
+| 15:45 | NSE close snapshot (`daily_book`) | NSE/BSE | cycle task `nonmcx_snapshot` | `market_cycle_snapshots.py` |
 | 23:30 | MCX regular session closes | MCX | config | backend_config.yaml |
 | MCX close + 1 min (23:31 by default, from `exchange_schedule`) | Upstream KiteTicker WebSocket disconnect inside conn_service (keeps reactor alive, §22.33); API-side ticker marked idle in `_TICKER_CALENDAR_STATE` | ALL | `_task_daily_ticker_cycle()` → `TickerManager.disconnect_keep_reactor()` (conn_service); `_snapshot_stop_ticker()` (API) | `service/app.py:964`; `kite_ticker.py:758`; `calendar_gate.py:167`; background.py:3315 |
-| 23:45 | MCX close snapshot (`daily_book`) | MCX | `trigger_close_snapshot("MCX")` → `_snapshot_fire(label="mcx-close")` | exchange_clock.py:380, background.py:1824–1833 |
+| 23:45 | MCX close snapshot (`daily_book`; 00:10 when the close is 23:55) | MCX | cycle task `mcx_snapshot` | `market_cycle_snapshots.py` |
 
-Snapshot times (15:45, 16:15, 23:45, 00:15) are stored in `exchange_schedule.snapshot_time` and 
-are operator-configurable via `/admin/exchange-schedule`.
+Snapshot times default to close + 15 min (15:45, 23:45). A value in
+`exchange_schedule.snapshot_time` overrides them, via `/admin/exchange-schedule`.
 
 #### MCX vs Non-MCX Comparison
 
@@ -3867,9 +3925,8 @@ are operator-configurable via `/admin/exchange-schedule`.
 | Session hours | 09:15–15:30 | 09:00–23:30 |
 | Holiday calendar | `market_holidays` WHERE `exchange='NSE'` | `market_holidays` WHERE `exchange='MCX'` |
 | Open on NSE holidays? | No | Yes (`evening_open_on_holidays: true`), except dates the NSE feed marks evening-Closed (zero-width `market_special_sessions` rows, `source='nse_auto'`, 2026-10-20) |
-| KiteTicker subscription | Dropped at 16:15 | Held until 00:30 |
-| Close snapshot | 15:45 IST | 23:45 IST |
-| Settlement snapshot | 16:15 IST | 00:15 IST (next calendar day) |
+| KiteTicker subscription | Dropped at close + 1 min | Stopped at close + 1 min |
+| Close snapshot | 15:45 IST | 23:45 IST (00:10 when the close is 23:55) |
 
 #### Token Refresh Lifecycle
 
@@ -3930,7 +3987,7 @@ force-closes any date. Takes effect immediately; survives restarts.
 - At 09:00: `is_market_open()` returns `True` for MCX segment; KiteTicker subscribes MCX tokens.
 - At 09:15: `is_market_open()` returns `False` for equity segment — NSE never opens.
 - Non-MCX instruments are never subscribed to KiteTicker that day.
-- MCX close snapshot fires at 23:45; MCX settlement snapshot fires at 00:15+1.
+- MCX close snapshot fires at 23:45 (00:10 when the close is 23:55).
 - NSE `daily_book` rows carry yesterday's settlement LTP as `ltp` all day (no new snapshot).
 
 **Example 2 — Diwali Muhurat Trading (e.g., 2026-11-01)**
@@ -4299,19 +4356,13 @@ on the session boundary, providing a stable overnight baseline.
 - Query branches at runtime based on `now_ist < today_8am` vs `>=`
 
 **Layer 3 — Data repair function** (`daily_snapshot.py:fix_daily_book_prev_close`):
-- Called at startup (one-time repair) and daily at 08:00 IST (new-session transition)
+- No production caller today. The 08:00 cycle task `prev_close_marker` only sets the marker
+  `task_markers.prev_close_fix_date`; it writes no price (§20.0). The modes below describe the
+  function when called
 - **Overnight mode**: repairs rows where `|previous_close − ltp| < 0.005` (wrong data),
   setting `previous_close` from yesterday's `daily_book.previous_close`
 - **New-session mode**: unconditionally updates today's rows to yesterday's `daily_book.ltp`
 - Ensures data consistency regardless of how queries executed during the transition window
-- **2026-10-20 update:** the settlement-map UPDATE targets `WHERE d.date = today` (the new session's
-  date). Rows dated that day do not exist before 08:00, because `session_date_of()` attributes
-  00:00–07:59 writes to the prior session. In normal operation the UPDATE therefore matches zero
-  rows. The "New-session mode" description above describes the code path, not normal runtime
-  effect. The job is guarded by the DB marker `task_markers.prev_close_fix_date` (shared with the
-  SessionGuard startup catch-up), so it runs once per IST day. Open risk: if the 08:00 run was
-  missed and the server restarts after the same day's 15:45 or 23:45 EOD write, the catch-up UPDATE
-  overwrites that row's `ltp`. Not verified against prod.
 
 **Solution:**
 - `DailyBook.previous_close: Optional[float]` column (DOUBLE PRECISION)
@@ -4329,8 +4380,8 @@ on the session boundary, providing a stable overnight baseline.
 - **Capture point:** `backend/api/algo/daily_snapshot.py::_positions_rows()`, `_holdings_rows()`
   populate `previous_close` from `prev_ltp_map[(account, symbol, kind)]` which reads either
   `previous_close` (before 08:00) or `ltp` (at/after 08:00) based on session boundary
-- **Data repair:** `backend/api/algo/daily_snapshot.py::fix_daily_book_prev_close()` repairs
-  overnight stale data and transitions to new-session baseline at 08:00 IST
+- **Data repair:** `backend/api/algo/daily_snapshot.py::fix_daily_book_prev_close()` exists but
+  nothing in production calls it
 - **Persistence:** `backend/api/database.py::init_db()` creates column via idempotent
   `ALTER TABLE daily_book ADD COLUMN IF NOT EXISTS previous_close DOUBLE PRECISION`
 - **Read point:** `backend/api/routes/positions.py::_positions_snapshot()` queries prior-day
@@ -4339,7 +4390,7 @@ on the session boundary, providing a stable overnight baseline.
   `previous_close` as `close_price` in the PositionRow response when `previous_close > 0`
 
 **Frontend visibility:**
-- Overnight window (MCX 00:15–08:00 IST): positions show day P&L from previous session
+- Overnight window (MCX close snapshot to 08:00 IST): positions show day P&L from previous session
   (not today's settlement, not zero flash)
 - At 08:00 IST: baseline resets to today's opening snapshot; day P&L correctly shows zero
   until intraday movement begins
@@ -5004,7 +5055,7 @@ That's it. The counter guard prevents re-entry; the upstream debounce handles bu
 
 `/admin/history` is the row-level forensic surface — three tabs over the platform's append-only datasets: Orders (`algo_orders`), Trades (`daily_book.kind='trades'`), Funds (`daily_book.kind='funds'`). Companion to `/admin/audit` (event-level log); same `view_audit` cap, different storage shape.
 
-⚙ **TECH — Append-only daily_book vs broker SDK** — `WHY` Kite Connect (and most Indian broker SDKs) expose ONLY today's orders + trades; historical data must be scraped from the Console UI. RamboQuant snapshots every loaded account at 15:35 IST into `daily_book` so the platform owns the multi-day record-of-truth without depending on the broker's UI export. `WHAT` One row per (date, account, kind, symbol) with a unique constraint that lets re-runs upsert idempotently. `HOW` `_task_daily_snapshot` background task fires at 15:35 IST + on startup. `WHERE` `backend/api/algo/daily_snapshot.py` + `backend/api/models.py::DailyBook`.
+⚙ **TECH — Append-only daily_book vs broker SDK** — `WHY` Kite Connect (and most Indian broker SDKs) expose ONLY today's orders + trades; historical data must be scraped from the Console UI. RamboQuant snapshots every loaded account at each exchange close and close + 15 min into `daily_book` so the platform owns the multi-day record-of-truth without depending on the broker's UI export. `WHAT` One row per (date, account, kind, symbol) with a unique constraint that lets re-runs upsert idempotently. `HOW` Lifecycle close handlers and the market-cycle tasks `nonmcx_snapshot` / `mcx_snapshot` (§20.0). `WHERE` `backend/api/algo/daily_snapshot.py` + `backend/api/models.py::DailyBook`.
 
 ### Endpoint surface
 
@@ -5049,13 +5100,13 @@ Core `daily_book` table columns — one row per `(date, account, kind, symbol)`:
 | `payload_json` | TEXT NULLABLE | Raw broker row for forensics (e.g. full KiteTicker payload) |
 | `captured_at` | TIMESTAMP(TZ) | When the snapshot was taken (UTC) |
 
-**Unique constraint:** `(date, account, kind, symbol)` — allows idempotent re-runs of `_task_daily_snapshot`.
+**Unique constraint:** `(date, account, kind, symbol)` — allows idempotent re-runs of `snapshot_daily_book()`.
 
 **Key invariant:** `previous_close` is set exactly once per (account, symbol, date) via `COALESCE(..., previous_close)` in the UPSERT. Subsequent passes never overwrite a non-NULL value. This ensures day P&L formulas always reference the same prior-session settlement LTP throughout the trading day.
 
 ### Funds capture (new — Jun 2026)
 
-[`_funds_rows`](backend/api/algo/daily_snapshot.py) — runs alongside the existing holdings / positions / trades capture inside `_task_daily_snapshot`. Per account, per segment (equity / commodity), one row per day. Idempotent via the existing `daily_book` ON CONFLICT clause.
+[`_funds_rows`](backend/api/algo/daily_snapshot.py) — runs alongside the existing holdings / positions / trades capture inside `snapshot_daily_book()`. Per account, per segment (equity / commodity), one row per day. Idempotent via the existing `daily_book` ON CONFLICT clause.
 
 Column mapping (re-using the generic `daily_book` schema to avoid a new table):
 
@@ -6142,7 +6193,7 @@ now branch on `is_cutover_on()` and are true no-ops on the local task in conn-se
 |---|---|---|---|
 | `_snapshot_stop_ticker()` | MCX close + 1 min (23:31 IST) | `ticker.stop()` | no-op (reactor and socket live in conn-service) |
 | `_snapshot_restart_ticker()` | 08:00 IST | Restart with rotated daily token | `check_and_heal()` unless engine idle |
-| `unsubscribe_non_mcx()` | 16:15 IST | Trim non-MCX subscriptions | no-op (no socket to trim) |
+| `unsubscribe_non_mcx()` | NSE close + 1 min | Trim non-MCX subscriptions | no-op (no socket to trim) |
 
 **Frontend staleness indicator** — [`tickStaleness.svelte.js`](frontend/src/lib/data/tickStaleness.svelte.js).
 Backend self-heal cannot be the only signal. A healthy-looking SSE connection with a dead tick
@@ -6689,6 +6740,9 @@ The cookbook is intentionally prescriptive. You do not need to read the full doc
 ## 33. Recipe: add a new background task
 
 **Scenario:** you want `_task_unrealized_pnl_alert` that fires every 60s during market hours.
+
+Work tied to the market day (open, close, nightly) is a market-cycle task, not a loop (§20.0).
+A new sleep loop under `backend/api`, as sketched below, fails the timer ratchet.
 
 ### Steps
 

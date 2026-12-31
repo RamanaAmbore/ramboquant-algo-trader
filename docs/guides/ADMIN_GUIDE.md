@@ -853,17 +853,18 @@ handlers on session-boundary crossings.
 |---|---|
 | `nse:open` | NSE equity open (09:15 IST) |
 | `nse:close` | NSE equity close (15:30 IST) |
-| `nse:close_settled` | 45 min after close (catches Kite's late close_price adjustment) |
-| `mcx:open` / `:close` / `:close_settled` | 09:00 / 23:30 / 00:15 IST |
-| `cds:open` / `:close` / `:close_settled` | 09:15 / 15:30 / 16:15 IST |
+| `nse:close_settled` | 15 min after close (catches Kite's late close_price adjustment) |
+| `mcx:open` / `:close` / `:close_settled` | 09:00 / 23:30 / 23:45 IST (US winter: close 23:55, settled 00:10) |
+| `cds:open` / `:close` / `:close_settled` | 09:00 / 17:00 / 17:15 IST |
 
 **Default snapshot handlers** (`market_lifecycle_handlers.py`):
 - `<exch>:close` → `snapshot_daily_book()` — captures positions / holdings / funds / trades
 - `<exch>:close_settled` → same handler runs again; UPSERT overwrites with broker's adjusted close_price + last_price (the values that drive `daily_book.ltp` reads in `positions.py`)
-- `nse:close` → also writes NAV snapshot via `write_nav_snapshot()`
+- NAV is written by the market-cycle tasks `nav_interim` (after the NSE close) and `nav_final`
+  (after the MCX close settles), not by a lifecycle handler
 
 **Tunables** (`/admin/settings`):
-- `market_lifecycle.settled_offset_min` (default 45) — minutes between
+- `market_lifecycle.settled_offset_min` (default 15) — minutes between
   close and close_settled. Lower it to catch faster brokers; raise it
   if late-publishing brokers (Dhan / Groww) need more time.
 
@@ -2037,7 +2038,9 @@ Multi-day forensic surface for the three "book of record" datasets — Orders (e
 
 **Funds capture** ([backend/api/algo/daily_snapshot.py::_funds_rows](backend/api/algo/daily_snapshot.py)):
 
-- Runs inside the existing 15:35 IST `_task_daily_snapshot`.
+- Runs inside every `daily_book` snapshot: at each exchange close and close + 15 min (lifecycle
+  handlers), and in the market-cycle tasks `nonmcx_snapshot` (about 15:45 IST) and
+  `mcx_snapshot` (about 23:45 IST; 00:10 when the MCX close is 23:55).
 - Per account, per segment (equity / commodity), one row per day. Idempotent via the existing `(date, account, kind, symbol)` unique constraint — re-running the same day's snapshot updates the row.
 - Column mapping into `daily_book`:
   - `qty`           → `utilised.debits`            (₹ debited today)
@@ -2134,7 +2137,7 @@ Single forensic surface for every mutating event the platform produces. Cap-gate
 | `agent.action` | every agent fire that triggers an action | `agent:<slug>` |
 | `user` | `/api/admin/users/*` | operator |
 | `config.broker` / `config.grammar` / `config.fragment` / `config.hedge` | `/api/admin/{brokers,grammar,fragments,hedge-proxies}/*` | operator |
-| `system.nav` | NAV compute (daily 16:00 IST + ad-hoc) | `system` |
+| `system.nav` | NAV compute (`nav_interim`, `nav_final` cycle tasks + ad-hoc) | `system` |
 | `system.statement` | monthly statement send (1st of month) | `system` |
 | `strategy` / `agent` | `/api/strategies/*`, `/api/agents/*` | operator |
 

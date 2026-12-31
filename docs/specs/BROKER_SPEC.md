@@ -673,8 +673,8 @@ would compute wrong day P&L.
 `previous_close` is frozen after the first INSERT for each (account, symbol, 
 captured_at date). The UPSERT `ON CONFLICT DO UPDATE` clause deliberately omits 
 `previous_close = EXCLUDED.previous_close` — intraday writes never overwrite it. 
-Only `fix_daily_book_prev_close()` may update `previous_close`, once per session 
-at open (see section 7.3.12).
+`fix_daily_book_prev_close()` can update `previous_close`, but has no production caller
+today (see "The 08:00 IST step").
 
 ---
 
@@ -1336,7 +1336,7 @@ or recalculated close price.
 
 A new `previous_close_backup` column in `daily_book` stores a copy of 
 `previous_close` saved by `fix_daily_book_prev_close()` before it overwrites 
-`previous_close` at market open. This provides a guard against legacy-corrupted 
+`previous_close`. This provides a guard against legacy-corrupted 
 rows where `previous_close ≈ ltp` (rolling-shift corruption from overnight hours).
 
 **Schema**:
@@ -1393,8 +1393,8 @@ def _resolve_previous_close(pc_f, ltp_f, backup_f, prev_ltp_f):
 
 **Impact**: Day P&L calculations use the correct prior-session close price even 
 when `daily_book` rows contain legacy-corrupted `previous_close` values. Operator 
-sees accurate overnight moves immediately after market open, not just after 
-`fix_daily_book_prev_close()` runs at 08:00 IST.
+sees accurate overnight moves immediately after market open, without any repair of the
+stored rows.
 
 ### Dhan `close_price=0` handling and backfill recompute (Aug 2026)
 
@@ -1418,8 +1418,8 @@ only fires on zero/missing.
 
 **Effective timing**: This fix works when the snapshot runs BEFORE Kite updates 
 `ohlc.close` to today's close (window: ~3:30–18:00 IST, depending on market hours). 
-The canonical EOD snapshot at 15:35 IST sees `ohlc.close` = prior session close and 
-captures correct `day_pnl`.
+The close snapshot (15:45 IST by default, close + 15 min) sees `ohlc.close` = prior
+session close and captures correct `day_pnl`.
 
 **Invariant I25 — Dhan `close_price=0` detection and backfill**: Adapter sets 
 `close_price=0` and `day_change=ltp` for Dhan holdings (no `previousClosePrice` in 
@@ -1452,7 +1452,8 @@ would realize if you squared off the position at LTP on that session.
 - `backend/api/algo/daily_snapshot.py` — `snapshot_daily_book()`, `fix_daily_book_prev_close()`
 - `backend/api/routes/positions.py` — `_override_stale_close_from_snapshot()`
 - `backend/api/routes/holdings.py` — `_override_stale_close_for_holdings()`
-- `backend/api/background.py` — `_task_daily_snapshot()`
+- `backend/api/background.py` — the snapshot loop of the time, since replaced by
+  market-cycle tasks (§17)
 
 **Defect**: When both NSE and MCX close between 15:35 IST (NSE settlement) and 08:00 
 IST next morning (session open), the `daily_book.previous_close` column was set to 
@@ -1530,7 +1531,10 @@ This ensures that before 08:00 IST, the close-override query reads from yesterda
 08:00 cutoff backward, excluding tonight's MCX settlement snapshot from being used as 
 the day's reference price.
 
-**Fix (Layer 3 — data repair on startup and 08:00 IST transition)**:
+**Fix (Layer 3 — data repair function)**:
+
+`fix_daily_book_prev_close()` has no production caller today (see "The 08:00 IST step"
+below). The description that follows is what the function does when called.
 
 New function `fix_daily_book_prev_close(now_ist)` repairs today's `daily_book` rows:
 
@@ -1542,11 +1546,7 @@ New function `fix_daily_book_prev_close(now_ist)` repairs today's `daily_book` r
 - **New-session mode (at/after 08:00 IST)**: Unconditionally updates today's rows to 
   yesterday's `daily_book.ltp` (the prior-session settlement = new-session baseline).
 
-Called twice:
-1. **Startup**: `_task_daily_snapshot()` fires this once on boot to repair any 
-   overnight-mode dirty data left from the previous session.
-2. **Daily 08:00 IST transition**: Called again in `_task_daily_snapshot()` at 08:00 
-   IST to transition the baseline for that day's new session.
+Neither a startup pass nor an 08:00 pass calls it.
 
 ```python
 async def fix_daily_book_prev_close(now_ist=None) -> int:
@@ -1561,36 +1561,31 @@ async def fix_daily_book_prev_close(now_ist=None) -> int:
     #    OR date = :today (new-session, unconditional)
 ```
 
-### Market-open time loading (Aug 2026)
+### The 08:00 IST step
 
-The fix fires at the **NSE session open time**, loaded dynamically from 
-`exchange_schedule` via `exchange_clock.get_nse_open_time()`. On holidays 
-(`open_time = None`), the fix does not fire.
+The market cycle's `0800-all-open` stage runs `prev_close_marker` on NSE market days
+([`market_cycle_open.py`](../../backend/api/algo/market_cycle_open.py)). It writes no
+price: it sets the marker `task_markers.prev_close_fix_date`, which the daily P&L sync
+waits for. The previous close stays `daily_book.ltp` of the prior session, and readers
+apply it. A late start after the day's close snapshot only sets the marker.
 
-**Lifecycle**:
+### The 05:30 IST morning task
 
-- **Backend startup** (`seed_and_warm()`): NSE open time loaded from `exchange_schedule` 
-  table and cached in `_nse_open_time_cached` module variable
-- **Daily 05:30 IST** (`_task_holiday_refresh`): Combined morning task runs once per day:
-  1. `load_today_open_time()` reads NSE open time from `exchange_schedule` table
-  2. Holiday calendar refresh via NSE API (retries until 08:00 IST if NSE API is slow)
-  3. Best-effort proactive token refresh for all broker types (Kite TOTP auto-login, 
-     Dhan RenewToken API, Groww session refresh). Failures logged as warnings only — 
-     `@retry_kite_conn` decorator auto-recovers on next API call.
-  4. Note: token refresh skipped under `RAMBOQ_USE_CONN_SERVICE=1` (broker layer owns it)
-- **08:00 IST transition**: `fix_daily_book_prev_close()` fires at the cached NSE 
-  open time; if no row found or schedule not loaded, gracefully skips (fail-open)
-- **06:00 IST — Token hard-expiry** (external Kite/Dhan/Groww server-side event, no code). 
-  First API call after expiry triggers `@retry_kite_conn` decorator → auto re-auth 
-  within 2–30s for all brokers
+`calendar_refresh` (stage `0530-all-start`,
+[`holiday_calendar.py`](../../backend/api/background_tasks/holiday_calendar.py)):
 
-**Rationale**: Hardcoding "08:00 IST" would miss special market sessions (e.g., 
-extended hours on festival eves, extended holidays). Loading from the schedule 
-table ensures the fix respects the real market calendar.
+1. Loads today's NSE open time from `exchange_schedule` (also loaded at startup by
+   `seed_and_warm()`).
+2. Refreshes the holiday calendar; before 08:00 IST a pending exchange is retried.
+3. Warms the special-sessions and market-status caches.
+4. Refreshes broker tokens (Kite, Dhan, Groww), best effort: failures are warnings and the
+   retry decorator recovers. A no-op under `RAMBOQ_USE_CONN_SERVICE=1`.
 
-**Correct behavior after fix**:
+Tokens expire at 06:00 IST (broker side); the first call after expiry re-authenticates.
 
-- **Overnight window** (MCX settlement 00:15 → 08:00 IST next day): 
+**Expected reference values**:
+
+- **Overnight window** (MCX close snapshot 23:45 → 08:00 IST next day): 
   `prev_close = prior-prior-session settlement ≠ ltp` 
   → `day_change = (settlement - prior-prior) × qty` 
   → frontend shows yesterday's session performance
@@ -3341,18 +3336,16 @@ Index: `(gate, date)` for fast date-override lookups
 
 ### Default seed records (date=NULL, inserted at startup)
 
-| Gate | Exchanges | Weekdays | Session | Is Open | Open | Close | Snapshot | Reset |
-|---|---|---|---|---|---|---|---|---|
-| NSE | {NSE,BSE,NFO,BFO,CDS} | {1,2,3,4,5} | regular | true | 09:15 | 15:30 | 15:31 | 08:00 |
-| NSE | {NSE,BSE,NFO,BFO,CDS} | {1,2,3,4,5} | settlement | false | — | — | 16:15 | — |
-| MCX | {MCX} | {1,2,3,4,5} | morning | true | 09:00 | 17:00 | — | — |
-| MCX | {MCX} | {1,2,3,4,5} | evening | true | 17:00 | 23:30 | 23:31 | 08:00 |
-| MCX | {MCX} | {1,2,3,4,5} | settlement | false | — | — | 00:15 | — |
+| Gate | Exchanges | Weekdays | Session | Open | Close | Snapshot | Reset |
+|---|---|---|---|---|---|---|---|
+| NON-MCX | equity segment | Mon–Fri | regular | 08:00 | 15:30 | NULL (15:45) | 08:00 |
+| MCX | commodity segment | Mon–Fri | regular | 08:00 | 23:30 | NULL (23:45) | 08:00 |
 
-**Settlement row semantics**: `is_open=false` means trading is closed. These rows
-exist solely to carry `snapshot_time` so `background.py` knows when to fire the
-final settlement capture (NSE BHAV at 16:15; MCX final at 00:15).
-`background.py` distinguishes close-snapshot vs settlement-capture by checking
+A NULL `snapshot_time` derives to `close_time` + 15 min. `seed_and_warm()` also seeds a
+`CURRENCY` gate row (see
+[market-hours-calendar.md](../reference/market-hours-calendar.md)).
+
+**Settlement rows** are no longer seeded. The snapshot probe skips any row with
 `session_name == "settlement"`.
 
 ### Date-override examples
@@ -3426,23 +3419,18 @@ Module-level async-loaded cache (60-second TTL). Sync methods safe after warm.
 
 ### Background integration
 
-`_snapshot_probe_nse_mcx()` in `background.py` replaces hardcoded trigger times:
+`_snapshot_probe_nse_mcx(gate)` in
+[`session_cycle.py`](../../backend/api/background_tasks/session_cycle.py) is the body of the
+market-cycle tasks `nonmcx_snapshot` (stage `1530-nse-close`) and `mcx_snapshot` (stage
+`2330-mcx-close`), declared in
+[`market_cycle_snapshots.py`](../../backend/api/algo/market_cycle_snapshots.py). Each runs on
+every heartbeat from 1 min before its gate's snapshot time until just under 2 min after, and
+the probe matches `sessions_with_snapshot_time_now()` (±1 min).
 
-```python
-# Every minute:
-sessions_now = exchange_clock.sessions_with_snapshot_time_now()
-for session in sessions_now:
-    if session.session_name == "settlement":
-        await trigger_settlement_capture(session.gate)  # final BHAV/settlement
-    else:
-        await trigger_close_snapshot(session.gate)      # daily_book.ltp capture
-```
-
-Triggers (5 per trading day Mon–Fri):
-- **NSE 15:31** — close snapshot (regular session)
-- **NSE 16:15** — settlement capture (settlement session, is_open=false)
-- **MCX 23:31** — close snapshot (evening session)
-- **MCX 00:15** — settlement capture (settlement session, is_open=false)
+| Task | Default snapshot time | Writes |
+|---|---|---|
+| `nonmcx_snapshot` | 15:45 IST | `daily_book` close snapshot |
+| `mcx_snapshot` | 23:45 IST (00:10 when the close is 23:55) | `daily_book` close snapshot |
 
 ### Admin API: `backend/api/routes/exchange_schedule.py`
 
@@ -3644,33 +3632,32 @@ designed.
 
 **File**: `backend/api/background_tasks/lifecycle.py` — `_task_closed_hours_refresh()`
 
-Prior implementation: `_task_closed_hours_refresh()` ran every 30 minutes during closed hours,
-calling `snapshot_daily_book()` to write fresh snapshots. The snapshot write has been **consolidated
-into `_task_daily_snapshot()`**. The task now only busts caches. It does not write `daily_book`.
+`_task_closed_hours_refresh()` runs every 30 minutes and only busts caches. It does not write
+`daily_book`: an earlier version did, and closed-hours rows became the latest snapshot batch.
 
 Current behaviour: while every segment is closed, it busts the raw broker caches for `positions`,
 `holdings` and `margins`, and the API `positions` and `holdings` entries. The `funds` entry is never
 invalidated, so the last funds value is retained across the close (`funds` has no DB snapshot).
 
-### New pattern (Aug 2026 consolidation)
+### Who writes `daily_book`
 
-`_task_daily_snapshot()` now exclusively owns all daily book writes:
+| Writer | When |
+|---|---|
+| Lifecycle handler `<exch>:close` | At the exchange close |
+| Lifecycle handler `<exch>:close_settled` | Close + `market_lifecycle.settled_offset_min` (15) |
+| Cycle tasks `nonmcx_snapshot`, `mcx_snapshot` | Gate snapshot time (close + 15 min) |
+| Cycle tasks `price_settle_*`, `price_fill` | Held book, only where a close write was missed |
+| Cycle task `devolve_backfill` | After MCX close, for expiry devolvement |
+| Operator | `POST /api/admin/pnl/snapshot`, broker re-snapshot route |
 
-1. **Startup snapshot** — fires once when both NSE and MCX are closed (skipped if markets open)
-2. **NSE settlement pass** — fires at 16:15 IST daily (after OCP settlement)
-3. **MCX settlement pass** — fires at 00:15 IST daily (after MCX settlement, ~7h45m after
-   MCX closes at 23:30 IST previous day)
-
-**Rationale**: Daily book writes are meaningful only when broker settlement prices are
-available (post-settlement). Mid-session writes during closed hours dilute the data with
-stale broker LTPs that have not yet updated to the new session's open levels.
+The fixed 16:15 and 00:15 IST settlement passes and the startup snapshot no longer exist.
+Stages and restart catch-up: [DESIGN_GUIDE.md](../DESIGN_GUIDE.md) section 20.0.
 
 ### Broker cache management during closed hours
 
-During closed-hours windows, broker raw-data cache (`_RAW_CACHE`) is actively busted by
-background tasks to ensure fresh broker data on next market open. This is separate from
-daily book snapshot writes (which only happen at settlement). Cache busting allows the
-broker to prefetch during the quiet window without polluting snapshots.
+While every segment is closed, `_task_closed_hours_refresh()` busts the broker raw cache
+(`_RAW_CACHE`), so the next request reads fresh broker data. This is separate from the
+`daily_book` writes above.
 
 ---
 
