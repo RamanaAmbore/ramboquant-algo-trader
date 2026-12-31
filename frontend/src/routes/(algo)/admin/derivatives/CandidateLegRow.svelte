@@ -28,7 +28,6 @@
   //   onRemoveDraft(draftId)
   //   onOpenChartTicket(c)  — fired for non-actionable rows (opens Chart tab)
   //   onContextMenu(c, ev)  — parent sets _ctxMenu from right-click / long-press
-
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
   import PairLabels from './PairLabels.svelte';
   import { withEstMark, estTip, resolveEstimated } from '$lib/data/priceEstimate.js';
