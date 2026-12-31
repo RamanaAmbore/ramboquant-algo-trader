@@ -1,5 +1,5 @@
 <script>
-  /** Heading above the first row of a bucket in Exp Close / Paired (#179):
+  /** Heading above the first row of a bucket in Exp Close / Paired (issue 179):
    *  label (click to explain), row count and a short hint. */
   import InfoHint from '$lib/InfoHint.svelte';
   import { BUCKET_LABEL, BUCKET_HINT, bucketHelp } from '$lib/data/expiryBuckets.js';

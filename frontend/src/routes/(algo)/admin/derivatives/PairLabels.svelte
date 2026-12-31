@@ -1,5 +1,5 @@
 <script>
-  /** C1.. (needs closing) and N1.. (netted pair) labels of a position row (#179);
+  /** C1.. (needs closing) and N1.. (netted pair) labels of a position row (issue 179);
    *  a click explains the id without activating the row. */
   import InfoHint from '$lib/InfoHint.svelte';
   import { labelHelp } from '$lib/data/expiryBuckets.js';
@@ -30,7 +30,7 @@
   .pair-label {
     padding: 0 0.25rem;
     border: 1px solid currentColor;
-    border-radius: 2px;
+    border-radius: var(--btn-radius);
     background: transparent;
     cursor: pointer;
     font-size: var(--fs-2xs);
