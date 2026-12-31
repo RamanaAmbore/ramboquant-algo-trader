@@ -140,7 +140,7 @@ def test_order_reads_go_through_the_priority_seam_with_contextvars(monkeypatch):
     import contextvars
     var = contextvars.ContextVar("p", default="screen")
     seen = []
-    monkeypatch.setattr(qg, "_order_read", lambda br, keys: seen.append(var.get()) or br.quote(keys))
+    monkeypatch.setattr(qg, "order_read", lambda br, keys: seen.append(var.get()) or br.quote(keys))
 
     async def go():
         var.set("order")
@@ -229,6 +229,39 @@ def test_chase_quote_is_always_read_live():
         await qg.gateway_quote(b, [CE], 5.0)
     run(go())
     market_quote([CE], market_broker=b)
+    assert len(b.calls) == 2
+
+
+def test_chase_quote_goes_through_the_priority_seam_live(monkeypatch):
+    from backend.api.algo.chase_quote_source import market_quote
+    primary, account = _Broker(rows={}), _Broker()
+    run(qg.gateway_quote(_Broker(), [CE], 5.0))   # warm store
+    seen = []
+    monkeypatch.setattr(qg, "order_read", lambda br, keys: seen.append(br) or br.quote(keys))
+    assert CE in market_quote([CE], account, market_broker=primary)
+    assert seen == [primary, account]
+
+
+@pytest.mark.parametrize("read", ["ticket-depth", "spread-check"])
+def test_one_sided_book_is_reused_outside_the_gate(read):
+    b = _Broker(rows={CE: _row(ask=0)})
+
+    async def go():
+        await qg.order_quote(b, [CE], 2.0, read)
+        await qg.order_quote(b, [CE], 2.0, read)
+        assert len(b.calls) == 1
+        await qg.order_quote(b, [CE], 3.0, "spread-gate", two_sided=True)
+    run(go())
+    assert len(b.calls) == 2
+
+
+def test_unpriced_row_is_not_reused_for_order_data():
+    b = _Broker(rows={CE: _row(ltp=0)})
+
+    async def go():
+        await qg.order_quote(b, [CE], 2.0)
+        await qg.order_quote(b, [CE], 2.0)
+    run(go())
     assert len(b.calls) == 2
 
 

@@ -10,8 +10,8 @@ through it (chain quotes, ticket depth, spread check, spread gate, options
 spot / strategy, quote batch, watchlist).
 
 Order data (``order=True`` / ``order_quote``) - anything needed to decide or
-place an order - runs on its own executor through ``_order_read`` (the one
-place to wrap in a broker priority context) and never joins a screen call.
+place an order - runs on its own executor through ``order_read`` (wrap it in
+a broker priority context) and never joins a screen call.
 
 Guarantees:
   1. In-flight coalescing - one broker call per sorted key set; later callers
@@ -123,9 +123,10 @@ def _remember(keys: list[str], resp: Any) -> None:
         _last_good[k] = (mono, {k: row} if k in resp else {}, wall)
 
 
-def _order_read(broker: Any, keys: list[str]) -> dict:
-    """Every live quote read for order data goes through here (in a worker
-    thread, with the caller's contextvars): wrap this call to prioritise it."""
+def order_read(broker: Any, keys: list[str]) -> dict:
+    """The live ``quote()`` read for order data, from the order lane and from
+    chase pricing (in a worker thread): wrap this call to prioritise it.
+    Order-path ``ltp()`` calls do not come through here."""
     return broker.quote(keys)
 
 
@@ -141,7 +142,7 @@ def _start(broker: Any, keys: list[str], sig: str, what: str, order: bool = Fals
         try:
             if order:
                 ctx = contextvars.copy_context()
-                resp = await loop.run_in_executor(pool, ctx.run, _order_read, broker, list(keys))
+                resp = await loop.run_in_executor(pool, ctx.run, order_read, broker, list(keys))
             else:
                 resp = await loop.run_in_executor(pool, broker.quote, list(keys))
         finally:
@@ -219,6 +220,10 @@ def _two_sided(quote: Optional[dict]) -> bool:
     return bid > 0 and ask > 0
 
 
+def _priced(quote: Optional[dict]) -> bool:
+    return float((quote or {}).get("last_price") or 0) > 0
+
+
 def _serve_stale(keys: list[str], what: str, sig: str, strict: bool,
                  allow_stale: bool, source: str) -> Optional[StaleResponse]:
     """The last good read for a failed call, marked stale; None if not allowed."""
@@ -230,13 +235,15 @@ def _serve_stale(keys: list[str], what: str, sig: str, strict: bool,
 
 
 async def order_quote(broker: Any, keys: list[str], max_age_s: float,
-                      what: str = "order") -> dict:
+                      what: str = "order", two_sided: bool = False) -> dict:
     """Order data with a hard age limit (spread gate, spread check, ticket
     depth). Reuses stored quotes only when every key was read within
-    ``max_age_s`` AND has both a bid and an ask; otherwise a live order read.
+    ``max_age_s`` and has a last price (``two_sided``: has both a bid and an
+    ask, which the spread gate requires); otherwise a live order read.
     Raises on failure; never serves a stale quote."""
     hit = _good(keys, max_age_s)
-    if hit is not None and all(_two_sided(hit[1].get(k)) for k in keys):
+    usable = _two_sided if two_sided else _priced
+    if hit is not None and all(usable(hit[1].get(k)) for k in keys):
         return hit[1]
     return await gateway_quote(broker, keys, None, what, strict=True, order=True)
 

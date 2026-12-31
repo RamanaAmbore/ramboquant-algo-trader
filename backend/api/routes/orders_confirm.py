@@ -56,7 +56,8 @@ async def repeat_warning(account: str, symbol: str, side: str) -> str | None:
 async def _recent_quote(keys: list[str]) -> dict:
     from backend.api.helpers.quote_gateway import order_quote
     from backend.brokers.registry import get_market_data_broker
-    return await order_quote(get_market_data_broker(), keys, _REUSE_QUOTE_S, "spread-gate")
+    return await order_quote(get_market_data_broker(), keys, _REUSE_QUOTE_S, "spread-gate",
+                             two_sided=True)
 
 
 async def _prefetch_spread_quotes(legs) -> None:
