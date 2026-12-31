@@ -3596,22 +3596,47 @@
   border: 1px solid var(--st-border, rgba(126,151,184,0.25));
 }
 
-/* Order-card action strip. Every order card reserves it, with or without
-   buttons, so a working order is the same size as a finished one. */
-.oc-actions-slot { display: flex; align-items: center; gap: 8px; min-height: 1.75rem; margin-top: 6px; }
-.oc-actions-slot .oc-note {
+/* Order card: two one-line chip rows, then one strip holding the buttons,
+   time and note. No line is reserved that can be left blank. */
+/* `.algo-status-card` padding is viewport-sized; order cards use a tight one. */
+.algo-status-card.order-card { padding: 6px 8px; container-type: inline-size; }
+@container (max-width: 420px) {
+  .oc-foot .oc-date, .oc-foot .oc-tz2 { display: none; }
+}
+.oc-chips { display: flex; flex-direction: column; gap: 2px; }
+.oc-chips .oc-row {
+  display: flex;
+  align-items: center;
+  height: 1.2rem;
+  white-space: nowrap;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  /* A row too long for a phone swipes sideways; the faded edge says so. The
+     padding lets the last chip scroll clear of the fade. */
+  padding-right: 14px;
+  mask-image: linear-gradient(90deg, #000 calc(100% - 14px), transparent);
+}
+.oc-chips .oc-row > * { flex-shrink: 0; }
+.oc-chips .oc-row > .log-chip { margin: 0 0.08rem; padding-inline: 0.25rem; }
+.oc-chips .oc-row > .oc-shrink { flex-shrink: 1; min-width: 6rem; overflow: hidden; text-overflow: ellipsis; }
+.oc-actions-slot { display: flex; align-items: center; gap: 8px; height: 1.75rem; margin-top: 4px; }
+.oc-actions-slot > div.held-actions { margin-top: 0; flex-wrap: nowrap; flex-shrink: 0; }
+.oc-actions-slot .oc-foot {
+  flex: 1;
+  min-width: 0;
   display: -webkit-box;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
   line-clamp: 2;
   overflow: hidden;
-  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.6rem;
+  font-weight: 600;
   line-height: 1.2;
+  color: #f1f5f9;
 }
-/* Three chip lines are reserved, so a card with few fields (held, rejected)
-   is as tall as a filled one with slippage. */
-.oc-chips { min-height: 4.1rem; align-content: flex-start; }
-.oc-actions-slot > div.held-actions { margin-top: 0; }
+.oc-foot .oc-note { margin-left: 0.4rem; }
 .lp-oc-actions { display: flex; align-items: center; gap: 8px; }
 .lp-oc-btn {
   display: inline-flex;
