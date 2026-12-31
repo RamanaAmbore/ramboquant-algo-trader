@@ -2056,18 +2056,11 @@ class OrdersController(Controller):
         )
 
         async def _cached_quote_fn(keys: list[str]):
-            # 2s TTL — short enough to track a moving market, long
-            # enough that the gate's own poll cadence (4s, two legs)
-            # doesn't double every real quote round-trip.
-            cache_key = "spread_q:" + ",".join(sorted(keys))
-
-            async def _fetch():
-                import asyncio as _aio
-                from backend.brokers.registry import get_market_data_broker
-                broker = get_market_data_broker()
-                return await _aio.to_thread(broker.quote, keys)
-
-            return await get_or_fetch(cache_key, _fetch, ttl_seconds=2)
+            # 2s reuse of the shared quote store; the submit-time gate can
+            # then reuse what this poll just fetched.
+            from backend.api.helpers.quote_gateway import order_quote
+            from backend.brokers.registry import get_market_data_broker
+            return await order_quote(get_market_data_broker(), keys, 2.0, "spread-check")
 
         results = await check_spreads(
             [{"tradingsymbol": sym, "exchange": exch}],

@@ -333,35 +333,16 @@ async def _qt_prewarm_special_sessions(exchanges: set[str]) -> None:
 
 
 async def _get_cached_batch_quote(broker_keys: list[str]) -> dict:
-    """Short-TTL cache + in-flight coalesce for `/quote/batch`'s broker
-    call (2026-10 audit fix). Kite's quote() budget is ~1 req/s; without
-    this, every independent frontend poller (Pulse grid, derivatives
-    Snapshot, NavStrip) hitting the same symbol set within the same
-    second each triggered its own broker round-trip.
+    """`/quote/batch`'s broker read, through the shared quote store.
 
-    Keyed on the sorted+deduped broker-key set, hashed to bound the
-    cache-store key length — only requests for the EXACT same symbol set
-    coalesce onto one fetch; a different symbol set gets its own key
-    (and its own broker call), matching the batch nature of this route.
-
-    Deliberately short (2s) TTL: long enough to absorb a burst of
-    near-simultaneous pollers, short enough that live LTP staleness is
-    imperceptible to the operator.
+    No broker call when every key was read successfully within 2s by any
+    path, or when a running call already covers the set (Kite quote() is
+    about 1 req/s). A failure raises and is never stored.
     """
-    import hashlib
-    from backend.api.cache import get_or_fetch
+    from backend.api.helpers.quote_gateway import gateway_quote
     from backend.brokers.registry import get_market_data_broker
-
-    dedup_keys = sorted(set(broker_keys))
-    cache_key = "quote_batch:" + hashlib.sha1(
-        ",".join(dedup_keys).encode()
-    ).hexdigest()
-
-    async def _fetch() -> dict:  # strict: failure propagates, never cached
-        from backend.api.helpers.quote_gateway import gateway_quote
-        return await gateway_quote(get_market_data_broker(), broker_keys, None, "quote-batch", strict=True)
-
-    return await get_or_fetch(cache_key, _fetch, ttl_seconds=2)
+    return await gateway_quote(get_market_data_broker(), broker_keys, None, "quote-batch",
+                               strict=True, max_age_s=2.0)
 
 
 # ── Instrument-token helper (shared by sparkline + watchlist Phase 2 hook) ───
@@ -406,13 +387,17 @@ async def _resolve_token_for_sym(tradingsymbol: str, exchange: str) -> int | Non
     return await _qt_slow_walk_token(broker, sym, order)
 
 
-class _QuoteFetchFailed(Exception):
-    """Internal: carries a failure QuoteResponse out of the coalescing cache
-    so get_or_fetch never stores it as a good result."""
+class _ReadQuote:
+    """A quote already read (or the error reading it), shaped like the broker
+    `_qt_fetch_full_quote` takes."""
 
-    def __init__(self, resp: "QuoteResponse") -> None:
-        super().__init__(resp.error or "quote_failed")
-        self.resp = resp
+    def __init__(self, data: dict | None = None, error: Exception | None = None) -> None:
+        self.data, self.error = data or {}, error
+
+    def quote(self, keys: list[str]) -> dict:
+        if self.error is not None:
+            raise self.error
+        return self.data
 
 
 def _fetch_ltp(
@@ -420,6 +405,7 @@ def _fetch_ltp(
     broker_tradingsymbol: str,
     display_exchange: str | None = None,
     display_tradingsymbol: str | None = None,
+    quote_source: "_ReadQuote | None" = None,
 ) -> QuoteResponse:
     """Fetch LTP + depth for one symbol. Falls back to ltp-only on depth failure.
 
@@ -441,7 +427,7 @@ def _fetch_ltp(
     error: str | None = None
 
     try:
-        ltp, volume, depth_buy, depth_sell, bid, ask = _qt_fetch_full_quote(broker, broker_key)
+        ltp, volume, depth_buy, depth_sell, bid, ask = _qt_fetch_full_quote(quote_source or broker, broker_key)
     except Exception as e:
         logger.warning(f"Quote depth failed for {broker_key}: {e}")
         error = "depth_unavailable"
@@ -472,24 +458,21 @@ def _fetch_ltp(
 async def _fetch_ltp_cached(
     b_exch: str, b_sym: str, d_exch: str, d_sym: str,
 ) -> QuoteResponse:
-    """2s coalescing cache around `_fetch_ltp` (Kite quote ~1 req/s/account).
+    """Order-ticket depth: `_fetch_ltp` fed from the shared quote store.
 
-    Keyed on the broker key only; display names are re-stamped per caller.
-    A failure/empty result is never cached (raised through get_or_fetch)."""
-    from backend.api.cache import get_or_fetch
+    Order data: reuses a two-sided quote at most 2s old, else reads live on
+    the order lane. A failure is never stored. Display names are re-stamped
+    per caller.
+    """
+    from backend.api.helpers.quote_gateway import order_quote
+    from backend.brokers.registry import get_market_data_broker
 
-    cache_key = f"quote_single:{b_exch.upper()}:{b_sym.upper()}"
-
-    def _fetch() -> QuoteResponse:
-        r = _fetch_ltp(b_exch, b_sym, b_exch, b_sym)
-        if r.error is not None:
-            raise _QuoteFetchFailed(r)
-        return r
-
+    key = f"{b_exch.upper()}:{b_sym.upper()}"
     try:
-        r = await get_or_fetch(cache_key, _fetch, ttl_seconds=2)
-    except _QuoteFetchFailed as f:
-        r = f.resp
+        read = _ReadQuote(await order_quote(get_market_data_broker(), [key], 2.0, "ticket-depth"))
+    except Exception as e:  # `_fetch_ltp` logs it and falls back to ltp()
+        read = _ReadQuote(error=e)
+    r = await asyncio.to_thread(_fetch_ltp, b_exch, b_sym, b_exch, b_sym, read)
     return msgspec.structs.replace(r, tradingsymbol=d_sym, exchange=d_exch)
 
 
@@ -704,15 +687,9 @@ class QuoteController(Controller):
         # Kite's ~1 req/s budget, multiple independent frontend pollers
         # (Pulse grid, derivatives Snapshot, NavStrip) requesting the same
         # symbol set within the same second each triggered their own
-        # broker round-trip. A short 2s TTL cache keyed on the resolved
-        # broker-key set (sorted + deduped, hashed to bound key length)
-        # now sits in front via cache.py's existing get_or_fetch, which
-        # also coalesces concurrent identical-key requests onto ONE
-        # broker call via its per-key lock. A raised exception propagates
-        # out of get_or_fetch uncached (get_or_fetch only writes to the
-        # store on a successful fetch — see its own docstring), so a
-        # transient failure is retried on the very next request instead
-        # of being cached as an empty result.
+        # broker round-trip. The quote gateway now reuses reads up to 2s old
+        # per key and joins a running call that covers the set. A failure is
+        # not stored, so the very next request retries it.
         quote_data: dict = {}
         if key_map.broker_keys:
             try:

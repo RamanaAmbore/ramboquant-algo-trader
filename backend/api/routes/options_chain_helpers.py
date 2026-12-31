@@ -98,7 +98,7 @@ async def _chain_quotes_quote_chunk(
 ) -> dict:
     """One bounded quote() call; a failure degrades only this chunk."""
     try:
-        return await gateway_quote(broker, chunk, 12.0, "chain-quotes", raise_on_fail=True)
+        return await gateway_quote(broker, chunk, 12.0, "chain-quotes", raise_on_fail=True, order=True)
     except asyncio.TimeoutError:
         logger.warning(
             "[chain-quotes] broker.quote timed out after 12s for chunk %d (%d keys)",

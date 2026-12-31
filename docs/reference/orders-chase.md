@@ -292,6 +292,7 @@ Invariant: post-fill position refresh must invalidate both raw broker-cache and 
 
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
+- *One quote store, order data first (2026-12-31)*: API routes read broker quotes/depth through `backend/api/helpers/quote_gateway.py`, never a private cache beside it. Order data (chain quotes, ticket depth, spread check and gate) uses `order=True`/`order_quote`: it never joins a screen call, its live read goes through `_order_read`, the gate reuses at most a 3s two-sided quote and fails closed. Chase pricing never reads the store.
 - *Account pre-selector freeze*: never call a function that reads `localStorage`/a non-store singleton from inside `$derived`/`$effect` — bridge through a real Svelte store (or `$state`) so the dependency is tracked.
 - *Basket leg tagged to a stale account after switching account*: an effect inside a mounted-but-hidden component never writes shared account state, and a basket leg is matched and tagged by the account it was staged under.
 - *ChaseCard header-drawer column floors on mobile*: a grid track may not squeeze its content past legibility. Overflow scrolls instead.

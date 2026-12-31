@@ -18,6 +18,7 @@ from backend.shared.helpers.utils import mask_account
 
 logger = get_logger(__name__)
 
+_REUSE_QUOTE_S = 3.0   # oldest quote the spread gate accepts; not a setting on purpose
 _NOT_AT_BROKER = ("HELD", "DRAFT")
 _DID_NOTHING = ("REJECTED", "CANCELLED", "UNFILLED")   # placing it again is no duplicate
 
@@ -52,10 +53,31 @@ async def repeat_warning(account: str, symbol: str, side: str) -> str | None:
     return f"{head} is the same as the order placed just before (qty {prev.quantity})."
 
 
+async def _recent_quote(keys: list[str]) -> dict:
+    from backend.api.helpers.quote_gateway import order_quote
+    from backend.brokers.registry import get_market_data_broker
+    return await order_quote(get_market_data_broker(), keys, _REUSE_QUOTE_S, "spread-gate")
+
+
+async def _prefetch_spread_quotes(legs) -> None:
+    """One quote call for all the option legs of a basket instead of one each.
+    Best effort: each leg still checks for itself and fails closed."""
+    keys = sorted({f"{(x or '').upper()}:{(s or '').strip().upper()}"
+                   for _a, s, x, _side, intent in legs
+                   if _opens_option((s or "").strip().upper(), (x or "").upper(), intent)})
+    if len(keys) < 2:
+        return
+    try:
+        await _recent_quote(keys)
+    except Exception as e:
+        logger.warning(f"[CONFIRM] spread quote prefetch failed: {e}")
+
+
 async def spread_warning(symbol: str, exchange: str, max_pct: float | None = None) -> str | None:
     from backend.api.algo.spread_check import check_spreads, resolve_max_spread_pct
     threshold, _ = resolve_max_spread_pct(None, {"wing_max_spread_pct": max_pct})
-    result = (await check_spreads([{"tradingsymbol": symbol, "exchange": exchange}], threshold))[0]
+    result = (await check_spreads([{"tradingsymbol": symbol, "exchange": exchange}], threshold,
+                                  quote_fn=_recent_quote))[0]
     return None if result.ok else f"Spread: {symbol}: {result.reason}."
 
 
@@ -71,6 +93,8 @@ async def require_confirmation(legs, *, confirm_repeat: bool, confirm_spread: bo
     every warning not yet confirmed; nothing has been placed."""
     lines: list[str] = []
     needs: list[str] = []
+    if not confirm_spread:
+        await _prefetch_spread_quotes(legs)
     for account, symbol, exchange, side, intent in legs:
         symbol, side = (symbol or "").strip().upper(), (side or "").strip().upper()
         found = []

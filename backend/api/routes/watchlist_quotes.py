@@ -74,16 +74,16 @@ async def _eod_fallback_map(
     return _eod_rows_to_map(rows, want)
 
 async def _batch_broker_quotes(distinct_keys: list[str]) -> dict:
-    """One `broker.quote()` call for every distinct key. Returns `{}` on
+    """At most one `broker.quote()` call for every distinct key. Returns `{}` on
     broker failure so the caller can fall back to EOD data."""
-    import asyncio
+    from backend.api.helpers.quote_gateway import gateway_quote
     from backend.brokers.registry import get_market_data_broker
 
     if not distinct_keys:
         return {}
     try:
-        broker = get_market_data_broker()
-        return await asyncio.to_thread(broker.quote, distinct_keys) or {}
+        return await gateway_quote(get_market_data_broker(), distinct_keys, None, "watchlist",
+                                   strict=True, max_age_s=2.0)
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"Watchlist quote fetch failed: {exc}")
         return {}
