@@ -167,6 +167,15 @@
   }
 
   const _slip = $derived(_slippage(order));
+  // Type, product, variety and validity share one chip so the row fits a phone.
+  const _spec  = $derived(Object.entries({ type: order?.order_type, product: order?.product, variety: order?.variety, validity: order?.validity }).filter(([, v]) => v));
+  const _time  = $derived(_ts ? formatDualTz(new Date(_ts)) : '');
+  // "Wed 30 Sept · 09:05 IST · 23:35 EDT": a narrow card keeps the middle part.
+  const [_date, _clock, _tz2] = $derived.by(() => {
+    const p = _time.split(' · ');
+    return p.length === 3 ? p : ['', _time, ''];
+  });
+  const _notes = $derived([order?.status_message, order?.detail].filter(Boolean));
 
   /**
    * Mode chip color class (Sprint 19 — "complete the order-display mode
@@ -207,7 +216,7 @@
 <div role="button" tabindex="0"
   onclick={() => onCardClick?.(order)}
   onkeydown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onCardClick?.(order); } }}
-  class="algo-status-card text-left p-2.5 transition order-card"
+  class="algo-status-card text-left p-2 transition order-card"
   data-status={isDraftOrderRow(order) ? 'inactive' : _statusDataAttr(order.status)}>
   <div class="flex items-center justify-start gap-2 mb-0.5">
     <!-- font-size via inline style (not Tailwind's text-xs) — matches the
@@ -261,95 +270,91 @@
         title={`Pending: ${holdInfo.reason || holdInfo.category}`}>Pending</span>
     {/if}
   </div>
-  <!-- Chip row — same .log-chip / .log-chip-key family the LogPanel
-       order rows used to render via _orderRowHtml, so the chips read
-       identically when you flip between the dedicated /orders page
-       and the Activity-modal Orders tab. -->
-  <div class="oc-chips flex flex-wrap items-center gap-y-1">
-    {#if order.exchange}<span class="log-chip"><span class="log-chip-key">ex:</span>{order.exchange}</span>{/if}
-    <!-- Audit fix (L-2) — pre-fix `0/50` read like an error state for
-         freshly placed OPEN orders (operator parses the leading zero
-         as "broken"). When nothing has filled AND status is non-
-         terminal, show `qty:50` (clean) instead of `qty:0/50`.
-         Terminal states + partial fills keep the filled/total form
-         so the operator sees progress through partials clearly. -->
-    <span class="log-chip">
-      <span class="log-chip-key">qty:</span>{_qv.text}{#if _qv.lotsText}<span class="qty-lots" title="Contracts shown; lots = contracts / lot size"> ({_qv.lotsText})</span>{/if}
-    </span>
-    {#if order.qty_unverified}
-      <span class="log-chip qty-unverified" title="Lot size not loaded: this quantity is shown unconverted">qty ?</span>
-    {/if}
-    {#if order.order_type}<span class="log-chip"><span class="log-chip-key">type:</span>{order.order_type}</span>{/if}
-    <span class="log-chip"><span class="log-chip-key">price:</span>{_filled != null ? priceFmt(_filled) : _limit != null ? priceFmt(_limit) : '—'}</span>
-    {#if _slip != null}
-      <!-- Slippage direction: ↑ fill > limit, ↓ fill < limit.
-           Favorability is side-dependent (SELL: ↑ is good, BUY: ↓ is good)
-           so we show a neutral directional arrow in slate rather than
-           green/red which would be misleading for one side. -->
-      <span class="log-chip log-chip-slip"><span class="log-chip-key">slip:</span>{_slip > 0 ? '↑' : _slip < 0 ? '↓' : ''}{priceFmt(Math.abs(_slip))}</span>
-    {/if}
-    <!-- Partial-fill indicator: renders when AlgoOrderInfo.filled_quantity
-         (B5 backend field) is present, positive, and less than total qty.
-         Fires on CANCEL_FAILED rows where the broker partially filled before
-         the kill: operator sees "partial: 30 of 50" as a distinct danger
-         signal rather than having to decode the qty:X/Y chip. -->
-    {#if _qv.partial}
-      <span class="log-chip log-chip-partial-fill"
-            title="Order partially filled — {qtyFmt(order.filled_quantity)} of {qtyFmt(order.quantity)} contracts filled. Reconcile the remaining {qtyFmt(_qv.remaining)} open with the broker.">
-        <span class="log-chip-key">partial:</span>{qtyFmt(order.filled_quantity)} of {qtyFmt(order.quantity)}
+  <!-- Two one-line chip rows (same .log-chip family as the LogPanel order
+       rows): the numbers, then how the order was placed. A row never wraps,
+       so every card is the same height; a narrow card scrolls the row. -->
+  <div class="oc-chips">
+    <div class="oc-row">
+      {#if order.exchange}<span class="log-chip"><span class="log-chip-key">ex:</span>{order.exchange}</span>{/if}
+      <!-- Audit fix (L-2) — pre-fix `0/50` read like an error state for
+           freshly placed OPEN orders (operator parses the leading zero
+           as "broken"). When nothing has filled AND status is non-
+           terminal, show `qty:50` (clean) instead of `qty:0/50`.
+           Terminal states + partial fills keep the filled/total form
+           so the operator sees progress through partials clearly. -->
+      <!-- A partly filled order says so on this chip: "partial: 30/50". -->
+      <span class="log-chip" class:log-chip-partial-fill={_qv.partial}
+        title={_qv.partial ? `Order partially filled — ${qtyFmt(order.filled_quantity)} of ${qtyFmt(order.quantity)} contracts filled. Reconcile the remaining ${qtyFmt(_qv.remaining)} open with the broker.` : undefined}>
+        <span class="log-chip-key">{_qv.partial ? 'partial:' : 'qty:'}</span>{_qv.text}{#if _qv.lotsText}<span class="qty-lots" title="Contracts shown; lots = contracts / lot size"> ({_qv.lotsText})</span>{/if}
       </span>
-    {/if}
-    {#if order.attempts != null && order.attempts > 0}<span class="log-chip"><span class="log-chip-key">chase:</span>#{order.attempts}</span>{/if}
-    {#if order.trigger_price}<span class="log-chip"><span class="log-chip-key">trigger:</span>{priceFmt(order.trigger_price)}</span>{/if}
-    {#if order.validity}<span class="log-chip"><span class="log-chip-key">validity:</span>{order.validity}</span>{/if}
-    {#if order.product}<span class="log-chip"><span class="log-chip-key">product:</span>{order.product}</span>{/if}
-    {#if order.variety}<span class="log-chip"><span class="log-chip-key">variety:</span>{order.variety}</span>{/if}
-    {#if order.mode}
-      {#if !isDraftOrderRow(order)}
-        <!-- Draft already shows its mode via the colored pill in the
-             primary status slot above (isDraftOrderRow branch, top of
-             this file) — suppressed here so a draft row doesn't show
-             DRAFT twice. -->
-        <span class="mode-pill {_modePillCls(order.mode)}">{order.mode.toUpperCase()}</span>
+      {#if order.qty_unverified}
+        <span class="log-chip qty-unverified" title="Lot size not loaded: this quantity is shown unconverted">qty ?</span>
       {/if}
-    {/if}
-    {#if order.engine}<span class="log-chip"><span class="log-chip-key">engine:</span>{order.engine}</span>{/if}
-    <!-- 2026-10-31 — "Agent: manual" / "Agent: <name>" on every order,
-         same SSOT resolution (`resolve_origin()`) as every alert's own
-         origin line (see "Every alert leads with its origin" in
-         CLAUDE.md). AlgoOrderInfo.agent_origin defaults to "manual" so
-         this always renders — distinct from the "origin:" chip below,
-         which is `order.source` (an unrelated cancel-source label). -->
-    {#if order.agent_origin}<span class="log-chip"><span class="log-chip-key">agent:</span>{order.agent_origin}</span>{/if}
-    <!-- Sprint 2b (SPRINT2_LAYER_INTEGRATION.md §3) — AlgoOrder.source,
-         labeled "Origin" in the UI (not "source") to avoid colliding
-         with UnifiedLogRow.source, an unrelated field meaning "which
-         table did this merged log row come from" in the sibling
-         UnifiedLog.svelte surface. null on legacy rows placed before
-         this field existed and on raw broker OrderRow shapes (no
-         `source` field on that schema at all) — renders nothing, not
-         an empty/placeholder chip. -->
-    {#if order.source}<span class="log-chip"><span class="log-chip-key">origin:</span>{order.source}</span>{/if}
-    {#if _ts}<span class="log-chip"><span class="log-chip-key">time:</span>{formatDualTz(new Date(_ts))}</span>{/if}
-    {#if order.tag}<span class="log-chip {_tagClass(order.tag)}"><span class="log-chip-key">tag:</span>{order.tag}</span>{/if}
-    {#if order.target_pct != null}<span class="log-chip log-chip-tp"><span class="log-chip-key">tp:</span>+{fixedFmt(Number(order.target_pct) * 100, 1)}%</span>{/if}
-    {#if order.parent_order_id != null}<span class="log-chip log-chip-parent" title="This row is an auto-attached leg of the listed parent order (typically a take-profit child)."><span class="log-chip-key">parent:</span>#{String(order.parent_order_id).slice(-6)}</span>{/if}
-    {#if order.child_order_ids && order.child_order_ids.length}
-      <span class="log-chip log-chip-child"
-            title={`Auto-attached children of this order (typically a take-profit child). Click any id in the activity log to inspect.`}>
-        <span class="log-chip-key">{order.child_order_ids.length === 1 ? 'child:' : 'children:'}</span>
-        {order.child_order_ids.map(id => '#' + String(id).slice(-6)).join(' ')}
-      </span>
-    {/if}
-    {#if order.basket_tag}<span class="log-chip log-chip-basket"><span class="log-chip-key">basket:</span>{order.basket_tag}</span>{/if}
+      <span class="log-chip"><span class="log-chip-key">price:</span>{_filled != null ? priceFmt(_filled) : _limit != null ? priceFmt(_limit) : '—'}</span>
+      {#if _slip != null}
+        <!-- Slippage direction: ↑ fill > limit, ↓ fill < limit.
+             Favorability is side-dependent (SELL: ↑ is good, BUY: ↓ is good)
+             so we show a neutral directional arrow in slate rather than
+             green/red which would be misleading for one side. -->
+        <span class="log-chip log-chip-slip"><span class="log-chip-key">slip:</span>{_slip > 0 ? '↑' : _slip < 0 ? '↓' : ''}{priceFmt(Math.abs(_slip))}</span>
+      {/if}
+      {#if order.attempts != null && order.attempts > 0}<span class="log-chip"><span class="log-chip-key">chase:</span>#{order.attempts}</span>{/if}
+    </div>
+    <div class="oc-row">
+      {#if order.trigger_price}<span class="log-chip"><span class="log-chip-key">trigger:</span>{priceFmt(order.trigger_price)}</span>{/if}
+      {#if _spec.length}
+        <span class="log-chip" title={_spec.map(([k, v]) => `${k}: ${v}`).join(' · ')}><span class="log-chip-key">type:</span>{_spec.map(([, v]) => v).join(' · ')}</span>
+      {/if}
+      {#if order.mode}
+        {#if !isDraftOrderRow(order)}
+          <!-- Draft already shows its mode via the colored pill in the
+               primary status slot above (isDraftOrderRow branch, top of
+               this file) — suppressed here so a draft row doesn't show
+               DRAFT twice. -->
+          <span class="mode-pill {_modePillCls(order.mode)}">{order.mode.toUpperCase()}</span>
+        {/if}
+      {/if}
+      {#if order.engine}<span class="log-chip"><span class="log-chip-key">engine:</span>{order.engine}</span>{/if}
+      <!-- 2026-10-31 — "Agent: manual" / "Agent: <name>" on every order,
+           same SSOT resolution (`resolve_origin()`) as every alert's own
+           origin line (see "Every alert leads with its origin" in
+           CLAUDE.md). AlgoOrderInfo.agent_origin defaults to "manual" so
+           this always renders — distinct from the "origin:" chip below,
+           which is `order.source` (an unrelated cancel-source label). -->
+      {#if order.agent_origin}<span class="log-chip"><span class="log-chip-key">agent:</span>{order.agent_origin}</span>{/if}
+      <!-- Sprint 2b (SPRINT2_LAYER_INTEGRATION.md §3) — AlgoOrder.source,
+           labeled "Origin" in the UI (not "source") to avoid colliding
+           with UnifiedLogRow.source, an unrelated field meaning "which
+           table did this merged log row come from" in the sibling
+           UnifiedLog.svelte surface. null on legacy rows placed before
+           this field existed and on raw broker OrderRow shapes (no
+           `source` field on that schema at all) — renders nothing, not
+           an empty/placeholder chip. -->
+      {#if order.source}<span class="log-chip"><span class="log-chip-key">origin:</span>{order.source}</span>{/if}
+      {#if order.tag}<span class="log-chip oc-shrink {_tagClass(order.tag)}" title={order.tag}><span class="log-chip-key">tag:</span>{order.tag}</span>{/if}
+      {#if order.target_pct != null}<span class="log-chip log-chip-tp"><span class="log-chip-key">tp:</span>+{fixedFmt(Number(order.target_pct) * 100, 1)}%</span>{/if}
+      {#if order.parent_order_id != null}<span class="log-chip log-chip-parent" title="This row is an auto-attached leg of the listed parent order (typically a take-profit child)."><span class="log-chip-key">parent:</span>#{String(order.parent_order_id).slice(-6)}</span>{/if}
+      {#if order.child_order_ids && order.child_order_ids.length}
+        <span class="log-chip log-chip-child"
+              title={`Auto-attached children of this order (typically a take-profit child). Click any id in the activity log to inspect.`}>
+          <span class="log-chip-key">{order.child_order_ids.length === 1 ? 'child:' : 'children:'}</span>
+          {order.child_order_ids.map(id => '#' + String(id).slice(-6)).join(' ')}
+        </span>
+      {/if}
+      {#if order.basket_tag}<span class="log-chip log-chip-basket oc-shrink" title={order.basket_tag}><span class="log-chip-key">basket:</span>{order.basket_tag}</span>{/if}
+    </div>
   </div>
   <div class="oc-actions-slot">
     {#if heldRowId(order)}<HeldRowActions {order} />{/if}
     {@render actions?.(order)}
-    <!-- The note shares the action strip, so a rejection reason adds no height. -->
-    {#each [order.status_message, order.detail].filter(Boolean) as note}
-      <span class="log-chip oc-note" title={note}><span class="log-chip-key">note:</span>{note}</span>
-    {/each}
+    <!-- Time and any broker note share the button strip, so it is never a
+         blank line and a rejection reason adds no height. -->
+    <div class="oc-foot" title={[_time, ..._notes].filter(Boolean).join('\n')}>
+      <span class="oc-time"><span class="log-chip-key">time:</span><span class="oc-date">{_date ? `${_date} · ` : ''}</span>{_clock || '—'}<span class="oc-tz2">{_tz2 ? ` · ${_tz2}` : ''}</span></span>
+      {#each _notes as note}
+        <span class="oc-note"><span class="log-chip-key">note:</span>{note}</span>
+      {/each}
+    </div>
   </div>
 </div>
 
