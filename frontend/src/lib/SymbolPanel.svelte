@@ -1170,6 +1170,7 @@
       shortfall: d.margin_shortfall,
       estCredit: _chipMeta?.estCredit,
       closeNote: d.close_exemption_note,
+      pricedAt: _chipMeta?.pricedAt,
     });
   });
 

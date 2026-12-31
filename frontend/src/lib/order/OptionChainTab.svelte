@@ -12,6 +12,8 @@
   import { isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
   import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { visibleInterval } from '$lib/stores';
+  import { publishChainTop, withNewestTop } from '$lib/data/orderQuoteStore.svelte.js';
+  import { orderInFlight } from './orderPriority.js';
   import { isMarketOpen, segmentOpenForExchange } from '$lib/marketHours';
   import {
     fetchOptionsSpot, fetchChainQuotesPrices,
@@ -549,8 +551,16 @@
     if (!chainUnderlying || !chainExpiry) return '';
     return String(findOption(chainUnderlying.toUpperCase(), side, k, chainExpiry)?.s || '');
   }
+  let _chainQuotesExch = $state(/** @type {any} */ (null));
+  let _chainQuotesAt = $state(0);
+  // Back on screen: refresh now rather than at the next tick.
+  function _onChainVisible() { if (!document.hidden) _refreshChainQuotes(); }
+  onMount(() => {
+    document.addEventListener('visibilitychange', _onChainVisible);
+    return () => document.removeEventListener('visibilitychange', _onChainVisible);
+  });
   function _refreshChainQuotes() {
-    if (!chainUnderlying || !chainExpiry) return;
+    if (!chainUnderlying || !chainExpiry || document.hidden || orderInFlight()) return;
     if (_pricesFetching) return;
     const u = chainUnderlying.toUpperCase(); const e = chainExpiry;
     const key = `${u}|${e}`;
@@ -558,22 +568,27 @@
     const ac = new AbortController();
     _pricesAbort = ac;
     _pricesFetching = true;
-    const _tout = setTimeout(() => ac.abort(), 10_000);
+    // One request per underlying+expiry, awaited: aborting a queued broker
+    // quote and asking again only lengthens the queue.
+    const _tout = setTimeout(() => ac.abort(), 30_000);
     fetchChainQuotesPrices(u, e, { signal: ac.signal }).then((r) => {
       if (chainQuotesKey !== key) return;
       /** @type {Record<string, object>} */
       const map = {};
+      const at = Date.now();
       for (const row of (r?.rows || [])) {
         const [k, q] = parseChainQuoteRow(row, r?.exchange);
         map[k] = q;
+        publishChainTop(r?.exchange, q?.ce, at); publishChainTop(r?.exchange, q?.pe, at);
         // Flash keys carry the contract tradingsymbol so a refetch for a
         // different expiry/underlying never inherits another contract's pulse.
         if (q?.ce) { const id = _flashId(k, 'CE', q.ce); _bidAskFlash.update(`${id}:bid`, q.ce.bid); _bidAskFlash.update(`${id}:ask`, q.ce.ask); }
         if (q?.pe) { const id = _flashId(k, 'PE', q.pe); _bidAskFlash.update(`${id}:bid`, q.pe.bid); _bidAskFlash.update(`${id}:ask`, q.pe.ask); }
       }
+      _chainQuotesExch = r?.exchange; _chainQuotesAt = at;
       chainQuotesMap = map;
       _recomputeChainClosed();
-    }).catch(() => {}).finally(() => { clearTimeout(_tout); _pricesFetching = false; });
+    }).catch(() => {}).finally(() => { clearTimeout(_tout); if (_pricesAbort === ac) _pricesFetching = false; });
   }
   // 2026-12-14 Fix B (GOLD/GOLDM strike prices flickered stale on a 30s poll):
   // poll the bid/ask overlay at `resolveChainQuotesPollMs` while the market is
@@ -630,7 +645,8 @@
   // capture the current key before the async fetch and discard stale
   // results if underlying/expiry changed mid-flight.
   async function _refreshChainSpot() {
-    if (!isMarketOpen() || !chainUnderlying || !chainExpiry) return;
+    // A live header spot wins over the fetched one (`chainSpot`): no second request.
+    if (!isMarketOpen() || !chainUnderlying || !chainExpiry || document.hidden || Number(headerSpot) > 0) return;
     const key = `${chainUnderlying.toUpperCase()}|${chainExpiry || ''}`;
     const u = chainUnderlying; const e = chainExpiry || null;
     try {
@@ -860,7 +876,7 @@
     if (_mergeIntoBasket({ sym: String(inst.s), side: sideTag, lots: 1, account: _account })) {
       basketError = ''; _flashToast(_quickKeyOpt(String(inst.s)), '+1 lot'); return;
     }
-    const q = chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()];
+    const q = withNewestTop(_chainQuotesExch, chainQuotesMap?.[String(strike)]?.[optType.toLowerCase()], _chainQuotesAt);
     // Closed: price at the shown last LTP; open: marketable side as before.
     const limit = (_chainClosed && q?.ltp > 0) ? q.ltp
       : sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
@@ -1704,8 +1720,8 @@
             {@const ceFid = _flashId(k, 'CE', chainQuotesMap?.[String(k)]?.ce)}
             {@const peFid = _flashId(k, 'PE', chainQuotesMap?.[String(k)]?.pe)}
             {@const activeRow = !!activeOptionRow?.sym && (activeOptionRow.sym === ceSym || activeOptionRow.sym === peSym)}
-            {@const ceQ = chainQuotesMap?.[String(k)]?.ce}
-            {@const peQ = chainQuotesMap?.[String(k)]?.pe}
+            {@const ceQ = withNewestTop(_chainQuotesExch, chainQuotesMap?.[String(k)]?.ce, _chainQuotesAt)}
+            {@const peQ = withNewestTop(_chainQuotesExch, chainQuotesMap?.[String(k)]?.pe, _chainQuotesAt)}
             <!-- Suppressed entirely in Draft mode (2026-11-26, operator:
                  "when draft is selected, suppress the spread warning
                  message entirely") — Draft never places a real order,

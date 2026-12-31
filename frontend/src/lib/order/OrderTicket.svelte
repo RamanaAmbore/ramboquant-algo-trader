@@ -28,6 +28,7 @@
   import { usesVirtualRoot } from '$lib/data/exchangeSegment.js';
   import { get } from 'svelte/store';
   import OrderDepth from './OrderDepth.svelte';
+  import { createPriceBasis } from './marginBasis.js';
   import QtyInput from './QtyInput.svelte';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
   import Select from '$lib/Select.svelte';
@@ -2276,6 +2277,10 @@
       isCashMode,
       cashFlowKind,
       estCredit,
+      // The price the shown figure was computed at, when the order has moved
+      // away from it since: the chip marks the figure as an estimate.
+      pricedAt: showLimit && _marginPreview?.priced_at > 0 && Math.abs(Number(_price) - _marginPreview.priced_at) >= _tickSize
+        ? _marginPreview.priced_at : null,
       cash:         _accountFunds ? Number(_accountFunds.cash || 0)         : null,
       // Live (premium-debited) cash — the figure a cash-mode order really
       // spends against; `cash` above is the start-of-day opening balance.
@@ -2325,21 +2330,43 @@
     onMarginUpdate?.(_marginPreview, _marginLoading, _chipMeta);
   });
 
+  // An auto-filled limit price moves with every quote; the preview is re-priced
+  // only on a material move (marginBasis.js). A typed price is used as is.
+  let _autoBasis = $state(0);
+  const _priceBasis = createPriceBasis((p) => { _autoBasis = p; });
+  onDestroy(() => _priceBasis.cancel());
   $effect(() => {
-    // Track everything that materially affects the basket_margin number.
-    // (Svelte 5 picks up reads inside this function automatically.)
+    const price = Number(_price) || 0;
+    const orderKey = [_account, _resolvedSymbol || symbol, _side, _qty, _type].join('|');
+    untrack(() => _priceBasis.offer(price, orderKey));
+  });
+
+  // A failed or blocked preview is asked again: the quote no longer re-runs it.
+  let _retrySeq = $state(0);
+  /** @type {ReturnType<typeof setTimeout>|null} */
+  let _retryTimer = null;
+  onDestroy(() => { if (_retryTimer) clearTimeout(_retryTimer); });
+
+  // Everything that materially affects the basket_margin number, as one string:
+  // the preview runs only when it changes, not on every quote.
+  const _marginSig = $derived.by(() => {
     // Host-driven refreshKey is included so tab activation triggers an
     // immediate re-fetch of the margin preview.
     const _watchers = [
       _side, _qty, _account, _product, _type, _variety,
-      _price, _trigger, symbol, exchange, _resolvedSymbol,
+      _priceTouched ? _price : _autoBasis, _trigger, symbol, exchange, _resolvedSymbol,
       _exchange, _resolvedExchange,
       refreshKey, _internalRefreshKey,
       // After an own submit, a fill or a book change the figure is re-checked.
       _effCurrentQty, _rowLotSize, _submitSeq, $bookChanged,
+      _effExchange, _validity, showLimit, showTrigger, suspended, _isDemo, _mode, draftMode, _retrySeq,
     ];
-    void _watchers;
-
+    return _watchers.join('|');
+  });
+  $effect(() => {
+    void _marginSig;
+    return untrack(() => {
+    if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
     if (_marginTimer) {
       clearTimeout(_marginTimer);
       _marginTimer = null;
@@ -2433,13 +2460,17 @@
         };
         const _res = await previewOrderMargin(payload);
         // api.js answers null on a timeout: that is "unavailable", never blank.
-        if (_marginGuard.isLatest(_gen)) _marginPreview = _res ?? { error: 'preview timed out' }; else _stale = true;
+        if (_marginGuard.isLatest(_gen)) _marginPreview = _res ? { ..._res, priced_at: payload.price } : { error: 'preview timed out' }; else _stale = true;
       } catch (e) {
         if (_marginGuard.isLatest(_gen)) _marginPreview = { error: (e?.message || 'preview failed').slice(0, 60) };
         else _stale = true;
       } finally {
         if (_stale) return;
         _marginLoading = false;
+        const d = _marginPreview?.diagnostics;
+        if (_marginPreview?.error || _marginPreview?.blocked?.length || d?.margin_check_inconclusive) {
+          _retryTimer = setTimeout(() => { _retrySeq += 1; }, 10_000);
+        }
         // setTimeout callback runs outside the tracking frame so this
         // _chipMeta read doesn't track regardless — keeping it bare for
         // readability. The chip emitter $effect picks up changes.
@@ -2453,6 +2484,7 @@
         _marginTimer = null;
       }
     };
+    });
   });
 
   // Inline success state — shown briefly inside the modal after a

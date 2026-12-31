@@ -13,6 +13,7 @@ const BASE = '/api';
 
 import { confirmedSend } from '$lib/order/orderConfirm.js';
 import { takeSpreadAck, recentSpreadMax } from '$lib/data/spreadGate.js';
+import { withOrderPriority } from '$lib/order/orderPriority.js';
 import { authStore, kickChasePoll } from '$lib/stores';
 import { maskAccountIdsInText } from '$lib/account';
 import { createPerfRing, perfLine, createInflight } from '$lib/data/requestResilience.js';
@@ -1005,7 +1006,7 @@ export const deleteAgent      = (slug) => _del(`/agents/${slug}`, { auth: true }
 // submits via `placeTicketOrder` → /api/orders/ticket. The backend endpoint
 // still exists for any external scripts that may be hitting it directly,
 // but no frontend code path calls it.
-export const modifyOrder = (orderId, payload) => _put(`/orders/${orderId}`, payload, { auth: true });
+export const modifyOrder = (orderId, payload) => withOrderPriority(() => _put(`/orders/${orderId}`, payload, { auth: true }));
 
 // ── Admin endpoints (require admin JWT) ──────────────────────────────────────
 export const fetchUsers = () => _get('/admin/users', { auth: true });
@@ -1155,8 +1156,8 @@ async function _placeTicketOnce(payload) {
   const { fp, key } = beginIntent(payload);
   let resp;
   try {
-    resp = await _post('/orders/ticket', payload,
-      { auth: true, throwOnTimeout: true, headers: { [IDEMPOTENCY_HEADER]: key } });
+    resp = await withOrderPriority(() => _post('/orders/ticket', payload,
+      { auth: true, throwOnTimeout: true, headers: { [IDEMPOTENCY_HEADER]: key } }));
   } finally {
     settleIntent(fp);
   }
@@ -1268,7 +1269,7 @@ export async function placeBasket(groups, mode) {
   // "still processing" and refuse to treat it as a known rejection.
   const body = { groups, ...(mode ? { mode } : {}), ...(takeSpreadAck() ? { confirm_spread: true } : {}),
     ...(recentSpreadMax() ? { max_spread_pct: recentSpreadMax() } : {}) };
-  return confirmedSend((flags) => _post('/orders/basket', { ...body, ...flags }, { auth: true, throwOnTimeout: true }));
+  return confirmedSend((flags) => withOrderPriority(() => _post('/orders/basket', { ...body, ...flags }, { auth: true, throwOnTimeout: true })));
 }
 
 /** POST /api/orders/basket/margin — per-account margin check without placing.

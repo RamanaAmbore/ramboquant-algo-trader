@@ -12,6 +12,13 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Labels: "Chg %" is a price change; day P&L over previous value is "Day %".
 - Guards: `derivationSsotGuards.test.js`; parity across surfaces: `bookRows.test.js`.
 
+**One quote per contract on order screens** - Price requests queue at the broker (about 1/s), so a duplicate or price-driven request delays orders.
+- Ticket depth polls only through `orderQuoteStore` (`data/orderQuoteStore.svelte.js`): one poller per `EXCHANGE:SYMBOL`, one request in flight, next poll after it settles. Chain rows publish real depth into the same entry. In memory only; `symbolStore` stays the LTP owner.
+- Display polls (depth, chain, chain spot) skip while a place or modify request is in flight (`order/orderPriority.js`).
+- The margin preview is keyed on order inputs, not on the quote: a typed price re-runs it, an auto-filled price only on a material move (`order/marginBasis.js`), and a figure priced at an earlier quote carries `*`. Server preflight at submit is unchanged.
+- A slow chain request is awaited (30 s), never aborted and re-issued; chain polls stop while the tab is hidden.
+- Spec: `e2e/order_quote_request_rate.spec.js`.
+
 **One NAV source (#187)** — NAV figures come from `navStore` ([navStore.svelte.js](../../frontend/src/lib/data/navStore.svelte.js)); only it (and `api.js`) calls the NAV endpoints, and the server stays the authority for NAV formulas. Formulas and the Day % rule: [nav-pnl.md](nav-pnl.md) "One NAV store".
 
 **One spot and one days-to-expiry for risk figures (#187)** — EV, POP, the σ band, BE distance and Dist σ use the live anchor spot (the strategy's own spot only while it is stale for the selection) and fractional days to the contract's close (EV and POP: the FARTHEST option expiry, the backend's `T_yrs_shared`): `riskBasis()` / `evPopOnBasis()` ([riskMath.js](../../frontend/src/lib/data/riskMath.js)), `legLiveSpot()` ([legsDecisionColumns.js](../../frontend/src/lib/data/legsDecisionColumns.js)). `risk.pop` / `risk.ev` from the response stand in only when spot or IV is missing; past expiry both show "—". MCX drift is 0, as in the backend.
