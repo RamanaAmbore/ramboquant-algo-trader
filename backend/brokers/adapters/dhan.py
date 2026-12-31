@@ -155,7 +155,7 @@ _DHAN_RATE_LIMITER = TokenBucketLimiter({
     # is intentionally more conservative than "history" — a backfill has
     # no live operator waiting on it.
     "backfill": (1, 1.0),
-})
+}, priority_groups=("orders", "margins", "history"))
 
 from backend.brokers.conn_event_shim import _emit_conn_event
 

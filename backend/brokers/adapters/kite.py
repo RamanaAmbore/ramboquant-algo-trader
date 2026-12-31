@@ -44,7 +44,7 @@ _KITE_RATE_LIMITER = TokenBucketLimiter({
     "history": (3, 1.0),   # 3 calls/s for historical data
     "orders":  (10, 1.0),  # 10 calls/s for order placement
     "quote":   (1, 1.0),   # 1 call/s for quote / ltp / ohlc (Kite docs)
-})
+}, priority_groups=("quote", "orders"))
 
 # Maps kiteconnect SDK exception class names → typed BrokerError subclass.
 # Used by _kite_exc() to convert SDK exceptions at the adapter boundary.
