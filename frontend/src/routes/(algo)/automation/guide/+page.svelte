@@ -413,10 +413,10 @@ WHEN log(tag=alert, where={'{'}alert_event={'{'}not_in=["filled", "cancelled"]{'
 
   <!-- ══════════════════════════ META TAGS ══════════════════════════ -->
   <section class="algo-card cg-section">
-    <h2 class="section-heading">Meta tags — <code>#name</code> / <code>#desc</code> / <code>#tag</code> / <code>#group</code></h2>
+    <h2 class="section-heading">Meta tags — <code>#name</code> / <code>#desc</code> / <code>#tag</code> / <code>#group</code> / <code>#priority</code></h2>
     <p class="cg-lede">
       A trailing <code>#key=value</code> clause (after everything else) labels an agent
-      or token for your own organisation — never valid on a bare order. All four
+      or token for your own organisation — never valid on a bare order. All five
       are independently optional except where noted above (tokens require
       <code>#name</code>).
     </p>
@@ -424,7 +424,7 @@ WHEN log(tag=alert, where={'{'}alert_event={'{'}not_in=["filled", "cancelled"]{'
       <div><code class="cg-inline">#name="NIFTY loss guard"</code><span>display name</span></div>
       <div><code class="cg-inline">#desc="Closes on -50k drawdown"</code><span>free-text description</span></div>
       <div><code class="cg-inline">#tag=risk,nifty</code><span>comma list of tags</span></div>
-      <div><code class="cg-inline">#group=hedge-book</code><span>grouping label</span></div>
+      <div><code class="cg-inline">#group=hedge-book</code><span>grouping label</span></div> <div><code class="cg-inline">#priority=1</code><span>agents only: run order 1-9, default 5</span></div>
     </div>
     <p class="cg-what">
       Example in context: <code class="cg-inline">WHEN pnl@positions.total &lt;= -1 DO alert(telegram) #group=hedge-book</code>
@@ -559,7 +559,7 @@ WHEN max(column=pnl)@positions.expiring_today &lt;= -10000 DO alert(telegram)</p
           <tr><td><code>tp_pct</code> / <code>sl_pct</code></td><td>Inline take-profit / stop-loss override, on <code>order(...)</code></td></tr>
           <tr><td><code>wing_premium_pct</code> / <code>wing_strike_offset</code></td><td>Wing-leg hedge sizing — mutually exclusive, pick one</td></tr>
           <tr><td>Short kwarg aliases</td><td><code>acct</code>=account, <code>sym</code>=symbol, <code>exch</code>=exchange, <code>otype</code>=order_type, <code>px</code>=price, <code>trigpx</code>=trigger_price, <code>prod</code>=product, <code>var</code>=variety, <code>chase</code>=chase_level</td></tr>
-          <tr><td><code>#name</code> / <code>#desc</code> / <code>#tag</code> / <code>#group</code></td><td>Trailing meta tags — agents/tokens only, never on a bare order</td></tr>
+          <tr><td><code>#name</code> / <code>#desc</code> / <code>#tag</code> / <code>#group</code> / <code>#priority</code></td><td>Trailing meta tags — agents/tokens only (<code>#priority</code> agents only), never on a bare order</td></tr>
         </tbody>
       </table>
     </div>

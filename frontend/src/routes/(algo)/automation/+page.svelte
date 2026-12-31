@@ -20,6 +20,7 @@
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import ModalShell from '$lib/ModalShell.svelte';
   import ConsoleTab from '$lib/automation/ConsoleTab.svelte';
+  import AgentPriorityField from '$lib/automation/AgentPriorityField.svelte';
   import {
     KIND_CARDS, classifyAgentCardId, groupRowsByGroup, kindCounts,
     filterAgentRowsByCard, STATUS_FILTERS, filterRowsByStatus,
@@ -1255,6 +1256,7 @@
           <span class="flex-1 min-w-0 flex flex-col leading-tight">
             <span class="text-[length:var(--fs-sm)] text-[var(--c-action)] truncate">{row.name}</span>
           </span>
+          {#if (row.run_priority ?? 5) !== 5}<span class="topic-badge flex-shrink-0" data-testid="agent-priority-badge" title="Run priority (1 runs first)">P{row.run_priority}</span>{/if}
           <DisclosureChevron open={isOpen} ariaLabel={isOpen ? 'Collapse row' : 'Expand row'} />
         </div>
         <!-- Collapsed-state detail row (2026-10-12, operator: "make agent
@@ -1306,6 +1308,7 @@
                  the always-visible collapsed row above. Same gating as
                  before (template rows never get trade-mode/ON-OFF). -->
             <div class="flex items-center justify-end gap-2 pb-2">
+              {#if (_activeCard === 'agents' || _activeCard === 'alerts') && row.kind !== 'template'}<div class="mr-auto pt-1"><AgentPriorityField agent={row} disabled={isDemo} onSaved={loadAgents} /></div>{/if}
               {#if _activeCard === 'agents' || _activeCard === 'alerts'}
                 <span class="agent-row-icons" title={'Notify: ' + (enabledChannels(effectiveChannels(row)).join(', ') || 'none') + (isPinnedEventAgent(row) ? PINNED_SUFFIX : '')}>
                   {#each enabledChannels(effectiveChannels(row)) as ch (ch)}

@@ -141,9 +141,16 @@ cancel_all_orders_call := call                 (* name is cancel_all_orders. *)
 (* ── Metadata (trailing only) ────────────────────────────────────────────── *)
 meta_item      := "#" NAME "=" meta_value ("," meta_value)*
                                                 (* Trailing only. NAME is one of
-                                                   name/desc/tag/group. An unknown key is a
-                                                   COMPILE-time error, not a
-                                                   parse error. *)
+                                                   name/desc/tag/group/priority. An
+                                                   unknown key is a COMPILE-time error, not
+                                                   a parse error. priority (agent_stmt only)
+                                                   takes exactly ONE value, a single digit
+                                                   1..9, else a COMPILE-time error; it is a
+                                                   compile error on token and every other
+                                                   non-agent statement. It compiles to the
+                                                   integer run_priority (absent when the tag
+                                                   is absent) and is written back only when
+                                                   it is not 5. *)
 meta_value     := STRING | BARE_WORD
 BARE_WORD      := (* an unquoted run of 1+ characters containing NONE of: whitespace, ",", "#",
                      "=", or a quote character. DELIBERATELY WIDER than NAME's word-char class:

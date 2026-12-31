@@ -5459,17 +5459,18 @@ function _compileEmitLogActionParams(call, entry, rowRefCtx) {
 // agent-specific assumptions baked in. `group` is a genuinely NEW concept,
 // deliberately distinct from (and never aliased to) this grammar's
 // existing `Agent.topic` field. ─────────────────────────────────────────
-const _META_KEY_MAP = Object.freeze({ name: 'name', desc: 'description', tag: 'tags', group: 'group' });
+const _META_KEY_MAP = Object.freeze({ name: 'name', desc: 'description', tag: 'tags', group: 'group', priority: 'run_priority' });
 
 /** Compile a parsed `meta_item[]` (see `parseMetaClause`) to
- *  `{ name?, description?, tags?, group? }` — only keys actually PROVIDED
+ *  `{ name?, description?, tags?, group?, run_priority? }` — only keys actually PROVIDED
  *  appear on the returned object (never a null/undefined placeholder for
  *  an omitted key), so callers can safely `{ ...other, ...compileMetaClause(...) }`.
  *  Errors are pushed onto the caller-supplied `errors` array (never
  *  thrown) — same "never throw from a compile* function" convention every
  *  other compiler helper in this file follows. `#tag=` is the only key
  *  that accepts 2+ comma-separated meta_values (becomes a real JS array);
- *  `#name=`/`#desc=`/`#group=` each require exactly one value. */
+ *  `#name=`/`#desc=`/`#group=`/`#priority=` each require exactly one value;
+ *  `#priority=` is a single digit 1-9, returned as a number. */
 export function compileMetaClause(metaItems, errors) {
   const out = {};
   if (!metaItems || metaItems.length === 0) return out;
@@ -5478,7 +5479,7 @@ export function compileMetaClause(metaItems, errors) {
     const lower = item.key.toLowerCase();
     const realKey = _META_KEY_MAP[lower];
     if (!realKey) {
-      errors.push(_err(`unknown meta tag '#${item.key}' — expected one of #name, #desc, #tag, #group`));
+      errors.push(_err(`unknown meta tag '#${item.key}' — expected one of #name, #desc, #tag, #group, #priority`));
       continue;
     }
     if (seen.has(realKey)) {
@@ -5490,6 +5491,10 @@ export function compileMetaClause(metaItems, errors) {
       out.tags = item.values.map((v) => v.value);
     } else if (item.values.length !== 1) {
       errors.push(_err(`#${lower} takes exactly one value (only #tag= accepts comma-separated multiple values)`));
+    } else if (realKey === 'run_priority') {
+      const text = String(item.values[0].value);
+      if (!/^[1-9]$/.test(text)) errors.push(_err(`#priority must be a whole number 1 to 9, got '${text}'`));
+      else out.run_priority = Number(text);
     } else {
       out[realKey] = item.values[0].value;
     }
@@ -6502,6 +6507,7 @@ function compileTokenStmt(ast, catalog, opts = {}) {
   const metaFields = compileMetaClause(ast.meta, errors);
   if (metaFields.tags) errors.push(_err('token: #tag is not supported for a Token — Token has no tags field'));
   if (metaFields.group) errors.push(_err('token: #group is not supported for a Token — Token has no group field'));
+  if (metaFields.run_priority !== undefined) errors.push(_err('token: #priority is only for agents'));
   if (!metaFields.name) errors.push(_err("token: missing required meta tag '#name' — a saved Token must have a name"));
 
   if (errors.length) return { errors, fragment: null };
@@ -8000,11 +8006,11 @@ export function decompileActions(actions, catalog, opts = {}) {
  *  are INTENTIONAL normalizations that legitimately differ in structure
  *  from the original while remaining semantically equivalent; comparing
  *  against the original would incorrectly reject those. */
-/** Decompile `{ name?, description?, tags?, group? }` back to a trailing
+/** Decompile `{ name?, description?, tags?, group?, run_priority? }` back to a trailing
  *  `#...` meta clause — the inverse of `compileMetaClause`. GENERIC,
  *  reusable helper (also usable by a future bracket decompiler). Omits
  *  any individual key whose value is empty/unset; omits the WHOLE clause
- *  (returns `''`) when all four are empty/unset — an agent that predates
+ *  (returns `''`) when all are empty/unset (`run_priority` 5 is the default and omitted) — an agent that predates
  *  Sprint 7 (e.g. has only a real `name` from the Structured tab) still
  *  decompiles correctly, rendering just `#name=...`. Returns
  *  `{ text, errors }` — `text` is `null` only on a genuine rendering
@@ -8038,6 +8044,7 @@ export function decompileMetaClause(agent) {
     const r = _renderMetaValue(a.group);
     if (r.error) errors.push(_err(`#group: ${r.message}`)); else parts.push(`#group=${r.text}`);
   }
+  if (a.run_priority != null && a.run_priority !== 5) parts.push(`#priority=${a.run_priority}`);
 
   if (errors.length) return { text: null, errors };
   return { text: parts.join(' '), errors: [] };
@@ -8184,11 +8191,11 @@ function _decompilePreambleEntries(preamble, catalog, opts) {
  *  all — the plan's own "a preamble with no WHEN...DO... at all is a
  *  complete, valid, standalone statement" requirement, honored on the
  *  decompile side too. */
-export function decompileAgent({ conditions, events, actions, given = undefined, preamble = undefined, name = undefined, description = undefined, tags = undefined, group = undefined }, catalog, opts = {}) {
+export function decompileAgent({ conditions, events, actions, given = undefined, preamble = undefined, name = undefined, description = undefined, tags = undefined, group = undefined, run_priority = undefined }, catalog, opts = {}) {
   const condResult = decompileCondition(conditions, catalog);
   const eventsResult = decompileEvents(events, catalog);
   const actionsResult = decompileActions(actions, catalog, opts);
-  const metaResult = decompileMetaClause({ name, description, tags, group });
+  const metaResult = decompileMetaClause({ name, description, tags, group, run_priority });
   const givenResult = _decompileGivenPreamble(given);
   const preambleResult = _decompilePreambleEntries(preamble, catalog, opts);
   const errors = [
@@ -9450,13 +9457,13 @@ function _bareNameCandidates(clauseKind, catalog, contextTok, text, boundaryPos)
   return { tokens: base, descByToken: descMap };
 }
 
-// The four Sprint 7 meta keys (`#name=`/`#desc=`/`#tag=`/`#group=`) — kept
+// The meta keys (`#name=`/`#desc=`/`#tag=`/`#group=`/`#priority=`) — kept
 // as a small local list rather than importing `_META_KEY_MAP`'s own keys
 // so this suggestion-only helper has no dependency on that map's shape.
-const _META_SUGGEST_KEYS = Object.freeze(['name', 'desc', 'tag', 'group']);
+const _META_SUGGEST_KEYS = Object.freeze(['name', 'desc', 'tag', 'group', 'priority']);
 
 /** Sprint H (item 5) — suggest the meta-tag key names (`name=`/`desc=`/
- *  `tag=`/`group=`) right after a trailing "#", or while typing a partial
+ *  `tag=`/`group=`/`priority=`) right after a trailing "#", or while typing a partial
  *  key. `lexAgentStatement` throws on a bare/incomplete trailing "#...="
  *  (there's no value yet to lex), which is exactly why this position was
  *  getting ZERO suggestions before this sprint — the whole-prefix lex in
