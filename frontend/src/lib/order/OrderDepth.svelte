@@ -9,7 +9,7 @@
   // just shows "no depth".
 
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { subscribeQuote, refreshQuote, quoteKey } from '$lib/data/orderQuoteStore.svelte.js';
+  import { subscribeQuote, refreshQuote } from '$lib/data/orderQuoteStore.svelte.js';
   import { quoteIsUsable, rejectedQuoteLabel, QUOTE_STALE_AFTER_MS } from './quoteGuard.js';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -121,9 +121,9 @@
   // clear it the moment `symbol` changes (before the new poll lands).
   // Keyed by exchange:symbol (audit 3C) — an exchange change alone (same
   // tradingsymbol on MCX vs NCO) must also drop the old ladder.
-  let _shownSym = untrack(() => quoteKey(exchange, symbol));
+  let _shownSym = untrack(() => `${exchange || ''}:${symbol}`);
   $effect(() => {
-    const s = quoteKey(exchange, symbol);
+    const s = `${exchange || ''}:${symbol}`;
     if (s === untrack(() => _shownSym)) return;
     _shownSym = s;
     _pollGen++;              // also invalidates any in-flight poll for the old symbol
@@ -131,7 +131,8 @@
   });
 
   // A string, so a host re-render with the same contract never re-subscribes.
-  const _key = $derived(symbol && !paused && !_hidden ? quoteKey(exchange, symbol) : '');
+  // The same spelling as `_shownSym`: whatever bumps `_pollGen` re-subscribes.
+  const _key = $derived(symbol && !paused && !_hidden ? `${exchange || ''}:${symbol}` : '');
   $effect(() => {
     if (!_key) return;
     return untrack(() => {
