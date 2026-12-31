@@ -8,7 +8,12 @@
  *
  * Quality dimensions: SSOT (asserts the real quote request), Perf (mocked),
  * Stale (reproduces the live report), Reuse (same mock idiom as the close
- * ground-truth spec), UX (no false "Market closed" line).
+ * ground-truth spec), UX (no false "Market closed" line or rejection pill).
+ *
+ * Market status is the evening shape: MCX open, NFO closed, in live mode. Only
+ * the closed-row (chart ticket) case fails on the code before the fix; the
+ * open-row and right-click cases guard paths that already carried the row's
+ * own exchange.
  */
 
 import { test, expect } from '@playwright/test';
@@ -31,12 +36,12 @@ function _ceRow(sym, qty, exchange) {
   };
 }
 
-async function _mockEndpoints(page) {
+async function _mockEndpoints(page, qty = 0) {
   // The contract is not in the instruments cache: only the row knows it is MCX.
   const instruments = [{ s: 'NIFTY26DECFUT', e: 'NFO', t: 'FUT', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-12-29' }];
   await page.route('**/api/positions**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
-    body: JSON.stringify({ rows: [_ceRow(SYM, 0, 'MCX')], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
+    body: JSON.stringify({ rows: [_ceRow(SYM, qty, 'MCX')], summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null }),
   }));
   await page.route('**/api/instruments**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -75,10 +80,15 @@ async function _mockEndpoints(page) {
   }));
 }
 
-test('a closed MCX row opens its ticket on MCX, never NFO', async ({ page }) => {
+/** Open the page in the evening (MCX open, NFO closed) with one GOLD option row. */
+async function _openEvening(page, qty) {
   await loginAsAdmin(page);
-  await mockMarketStatus(page);
-  await _mockEndpoints(page);
+  await mockMarketStatus(page, { nse_open: false, mcx_open: true });
+  await _mockEndpoints(page, qty);
+  await page.route('**/api/admin/execution/mode', (r) => r.fulfill({
+    status: 200, contentType: 'application/json',
+    body: JSON.stringify({ mode: 'live', branch: 'main', allowed_modes: ['live'] }),
+  }));
   const asked = [];
   page.on('request', (r) => {
     const u = new URL(r.url());
@@ -90,12 +100,37 @@ test('a closed MCX row opens its ticket on MCX, never NFO', async ({ page }) => 
   await page.goto('/admin/derivatives?u=GOLD', { waitUntil: 'domcontentloaded' });
   const row = page.locator(`.cand-row[data-symbol="${SYM}"]`).first();
   await expect(row).toBeVisible({ timeout: 20_000 });
-  await row.click();
-  await expect(page.locator('.canonical-modal-overlay[role="dialog"]')).toBeVisible({ timeout: 10_000 });
+  return { row, asked };
+}
+
+/** The ticket shows nothing closed, and every quote request is on MCX. */
+async function _expectMcxTicket(page, asked) {
+  const overlay = page.locator('.canonical-modal-overlay[role="dialog"]');
+  await expect(overlay).toBeVisible({ timeout: 10_000 });
+  const tab = overlay.getByRole('tab', { name: /^(Ticket|Order)/ });
+  if (await tab.count()) await tab.first().click();
   await expect.poll(() => asked.length, { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect(overlay.locator('.ot-lots-input').first()).toBeVisible({ timeout: 10_000 });
+  await page.waitForTimeout(1500);   // the pill and depth line settle after the first quote
   expect([...new Set(asked)]).toEqual(['MCX']);
   await expect(page.getByText('Market closed · last LTP')).toHaveCount(0);
-});
+  await expect(page.getByText(/closed — live orders will be rejected/)).toHaveCount(0);
+}
+
+for (const [name, qty] of /** @type {const} */ ([['closed', 0], ['open', 100]])) {
+  test(`a ${name} MCX row opens its ticket on MCX in the evening`, async ({ page }) => {
+    const { row, asked } = await _openEvening(page, qty);
+    await row.click();
+    await _expectMcxTicket(page, asked);
+  });
+
+  test(`right-click Place order on a ${name} MCX row stays on MCX`, async ({ page }) => {
+    const { row, asked } = await _openEvening(page, qty);
+    await row.locator('.cand-sym').click({ button: 'right' });
+    await page.getByRole('menuitem', { name: 'Place order' }).click();
+    await _expectMcxTicket(page, asked);
+  });
+}
 
 test('neither row ticket path guesses NFO', async () => {
   const src = (await import('node:fs')).readFileSync('src/routes/(algo)/admin/derivatives/+page.svelte', 'utf8');
