@@ -638,3 +638,13 @@ def _no_position_read_before_orders(monkeypatch):
 
     monkeypatch.setattr(fill_baseline, "note_before_order", _nothing)
     fill_baseline._BEFORE.clear()
+
+
+@pytest.fixture(autouse=True)
+def _reset_rejection_breaker():
+    """The order rejection breaker is a module global (#192); no test inherits another's."""
+    import sys
+    yield
+    helpers = sys.modules.get("backend.api.routes.orders_helpers")
+    if helpers is not None:
+        helpers._REJECTION_TRACKER.clear()

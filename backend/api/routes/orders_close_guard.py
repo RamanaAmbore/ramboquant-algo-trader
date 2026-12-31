@@ -11,7 +11,7 @@ from types import SimpleNamespace
 
 from litestar.exceptions import HTTPException
 
-from backend.shared.exchanges import FO_EXCHANGES
+from backend.shared.exchanges import FO_EXCHANGES, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -86,3 +86,76 @@ async def stale_leg_close(leg, mode: str, exchange: str, account: str, sym: str,
     except HTTPException as e:
         return e.detail
     return None
+
+
+async def overclosing_legs(data, mode: str) -> dict[tuple[int, int], str]:
+    """Close legs for one position in one basket, checked together (#192).
+
+    The net is read once, before anything is placed, and allotted in leg order;
+    keys are (group index, leg index). An unreadable position is left to the
+    per-leg checks, as on the ticket."""
+    if mode != "live":
+        return {}
+    same: dict[tuple, list] = {}
+    for g, grp in enumerate(data.groups):
+        for i, leg in enumerate(grp.legs):
+            exch = exch_or_default(leg.exchange).upper()
+            if exch in FO_EXCHANGES and (leg.intent or "").lower() == "close":
+                key = ((grp.account or "").strip(), exch, leg.tradingsymbol.upper().strip(),
+                       leg.product or "NRML", leg.transaction_type.upper())
+                same.setdefault(key, []).append((g, i, int(leg.quantity or 0)))
+    refused: dict[tuple[int, int], str] = {}
+    for (account, exch, sym, product, side), legs in same.items():
+        if len(legs) < 2:
+            continue
+        from backend.api.routes import orders_place
+        from backend.brokers.adapters.kite import get_lot_size
+        net = await orders_place._fetch_net_position_qty(
+            sym, exch, account, product=product, force_refresh=True)
+        if net is None:
+            continue
+        try:
+            lot = int(await get_lot_size(exch, sym) or 0)
+        except Exception:
+            lot = 0
+        left = max(0, -net if side == "BUY" else net)
+        for g, i, lots in legs:
+            want = max(0, lots) * lot
+            if want > left or (lot <= 0 and (g, i) != legs[0][:2]):
+                refused[(g, i)] = (
+                    f"{sym}: the close legs in this basket add up to more than the "
+                    f"position ({int(net)}). This leg was not placed.")
+            else:
+                left -= want
+    return refused
+
+
+async def unbacked_closes(data, mode: str) -> set[tuple[int, int]]:
+    """Option legs claiming a close the position does not show (#192).
+
+    The ticket verifies first and then asks for the spread confirmation, so
+    these are confirmed as opening orders; keys are (group index, leg index)."""
+    found: set[tuple[int, int]] = set()
+    if mode != "live" or getattr(data, "confirm_spread", False):
+        return found
+    from backend.api.routes import orders_place
+    from backend.brokers.adapters.kite import get_lot_size
+    for g, grp in enumerate(data.groups):
+        for i, leg in enumerate(grp.legs):
+            exch = exch_or_default(leg.exchange).upper()
+            sym = leg.tradingsymbol.upper().strip()
+            if (exch not in FO_EXCHANGES or not sym.endswith(("CE", "PE"))
+                    or (leg.intent or "").lower() != "close"):
+                continue
+            try:
+                contracts = int(leg.quantity or 0) * int(await get_lot_size(exch, sym) or 0)
+                backed = contracts > 0 and await orders_place._verify_close_intent(
+                    sym=sym, exchange=exch, side=leg.transaction_type.upper(),
+                    account=(grp.account or "").strip(), contracts=contracts,
+                    product=leg.product or None)
+            except Exception as e:
+                logger.warning(f"close check before confirmation failed for {sym}: {e}")
+                backed = False
+            if not backed:
+                found.add((g, i))
+    return found

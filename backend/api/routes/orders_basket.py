@@ -24,7 +24,9 @@ from typing import TYPE_CHECKING
 from litestar import Request
 from litestar.exceptions import HTTPException
 
-from backend.api.routes.orders_close_guard import stale_leg_close
+from backend.api.routes.orders_basket_log import _bk_log_request
+from backend.api.routes.orders_close_guard import overclosing_legs, stale_leg_close, unbacked_closes
+from backend.api.routes.orders_leg_checks import clear_breaker, leg_refusal, note_rejection
 from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange, exch_or_default
 from backend.brokers.priority import order_to_thread
@@ -418,27 +420,6 @@ def _bk_resolve_effective_mode(
     return resolved
 
 
-def _bk_log_request(data, request) -> None:
-    """ONE INFO line per POST /basket (masked accounts, compact legs)."""
-    try:
-        from backend.api.routes.orders_helpers import _request_id_of
-        from backend.shared.helpers.utils import mask_account
-        parts = []
-        for g in data.groups:
-            acct = mask_account(str(g.account or ""))
-            for lg in g.legs:
-                parts.append(
-                    f"{acct}:{lg.exchange}:{lg.tradingsymbol}:"
-                    f"{lg.transaction_type}:q={lg.quantity}:{lg.order_type}:"
-                    f"{lg.product}:p={lg.price}:exp_lot={lg.expect_lot_size}:"
-                    f"disp={lg.display_symbol}")
-        logger.info("[ORDER-REQ] basket req_id=%s mode=%s legs=%d [%s]",
-                    _request_id_of(request), data.mode, len(parts),
-                    " | ".join(parts))
-    except Exception:
-        pass
-
-
 async def basket_order_handler(
     data: BasketOrderRequest,
     request: Request,
@@ -513,9 +494,11 @@ async def basket_order_handler(
     )
 
     eff_target_pct = _resolve_target_pct(data.target_pct)
-    await confirm_basket(data, eff_mode)
+    await confirm_basket(data, eff_mode, await unbacked_closes(data, eff_mode))
 
-    async def _dispatch_group(grp: BasketGroup) -> BasketGroupResult:
+    over = await overclosing_legs(data, eff_mode)
+
+    async def _dispatch_group(g: int, grp: BasketGroup) -> BasketGroupResult:
         account = (grp.account or "").strip()
         if not account:
             return BasketGroupResult(
@@ -637,7 +620,7 @@ async def basket_order_handler(
                 _lots = input_qty
                 _is_mcx = is_commodity_exchange(exch)
                 # #191: a close the refreshed position no longer backs is refused.
-                _stale = await stale_leg_close(leg, eff_mode, exch, account, sym, side, qty)
+                _stale = over.get((g, i)) or await stale_leg_close(leg, eff_mode, exch, account, sym, side, qty)
                 if _stale:
                     leg_results.append(BasketLegResult(
                         leg_index=i, order_id=None, status="error", error=_stale))
@@ -701,6 +684,12 @@ async def basket_order_handler(
                     continue
             else:
                 qty = input_qty   # equity: raw shares
+
+            _refused = await leg_refusal(leg, eff_mode, account, exch, sym, side, qty)
+            if _refused:
+                leg_results.append(BasketLegResult(
+                    leg_index=i, order_id=None, status="error", error=_refused))
+                continue
 
             if eff_mode == "live":
                 # ── LIVE safety checks ────────────────────────────────────
@@ -809,6 +798,7 @@ async def basket_order_handler(
                         "acct=%s sym=%s codes=%s",
                         i, account, sym, _bk_blocked_codes,
                     )
+                    note_rejection(account, sym, side, qty, ", ".join(_bk_blocked_codes))
                     leg_results.append(BasketLegResult(
                         leg_index=i, order_id=None, status="error",
                         error=_bk_all_reasons[:500],
@@ -868,6 +858,7 @@ async def basket_order_handler(
                             strategy_id=leg.strategy_id,
                             target_pct=(eff_target_pct if eff_target_pct > 0 else None),
                             product=(leg.product or "NRML"),
+                            intent=_leg_intent,  # a resumed close stays a checked close
                             # Sprint 2b — basket legs have no per-leg
                             # client-supplied source field (BasketLeg
                             # schema doesn't carry one); the route
@@ -956,12 +947,14 @@ async def basket_order_handler(
                         _live_aid = _pre_aid
 
                     invalidate("orders")
+                    clear_breaker(account, sym, side, qty)
                     leg_results.append(BasketLegResult(
                         leg_index=i, order_id=str(kite_oid), status="OPEN",
                     ))
                 except Exception as _e:
                     # 500 chars so long broker margin messages reach the UI in full.
                     await _orn.reject_refused_row(_pre_aid, _e)  # #168
+                    note_rejection(account, sym, side, qty, _e)
                     _full_err = str(_e)
                     # M10: surface margin shortfall as WARNING (not ERROR) so
                     # it's clearly distinguished from system faults in logs.
@@ -1139,5 +1132,5 @@ async def basket_order_handler(
             margin_available=margin_available,
         )
 
-    group_results = await asyncio.gather(*[_dispatch_group(g) for g in data.groups])
+    group_results = await asyncio.gather(*[_dispatch_group(g, grp) for g, grp in enumerate(data.groups)])
     return BasketOrderResponse(groups=list(group_results))

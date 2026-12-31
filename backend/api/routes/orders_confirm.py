@@ -120,11 +120,13 @@ async def confirm_ticket(data, account: str, symbol: str, side: str) -> None:
             confirm_spread=getattr(data, "confirm_spread", False))
 
 
-async def confirm_basket(data, eff_mode: str) -> None:
+async def confirm_basket(data, eff_mode: str, unbacked: set = frozenset()) -> None:
+    """`unbacked`: (group, leg) indexes whose close claim the position does not show."""
     if eff_mode == "live":
         await require_confirmation(
-            [((g.account or "").strip(), leg.tradingsymbol, leg.exchange, leg.transaction_type, leg.intent)
-             for g in data.groups for leg in g.legs],
+            [((g.account or "").strip(), leg.tradingsymbol, leg.exchange, leg.transaction_type,
+              None if (n, i) in unbacked else leg.intent)
+             for n, g in enumerate(data.groups) for i, leg in enumerate(g.legs)],
             max_spread_pct=getattr(data, "max_spread_pct", None),
             confirm_repeat=getattr(data, "confirm_repeat", False),
             confirm_spread=getattr(data, "confirm_spread", False))

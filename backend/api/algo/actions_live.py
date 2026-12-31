@@ -1513,6 +1513,10 @@ async def _action_live_close_position(agent, context: dict, params: dict):
         raise RuntimeError(f"close_position chase HELD: {_result.detail}")
 
 
+from backend.api.algo.actions_live_chase_stop import (  # noqa: E402
+    stop_account_chases, stop_chase_for_order,
+)
+
 # Moved verbatim to actions_live_helpers (re-exported; same objects).
 from backend.api.algo.actions_live_helpers import (  # noqa: E402,F401
     _al_modify_build_kwargs,
@@ -1678,6 +1682,7 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
     """
     import asyncio
     from backend.brokers import get_broker
+    from backend.api.routes import orders_modify_sync
 
     account  = str(params.get("account") or "")
     order_id = str(params.get("broker_order_id") or params.get("order_id") or "")
@@ -1701,6 +1706,7 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
     if "exchange" not in kwargs and row_exchange:
         kwargs["exchange"] = row_exchange
 
+    contracts = kwargs.get("quantity")  # the row is in contracts, not wire lots
     try:
         if "quantity" in kwargs:
             exch_for_qty = kwargs.get("exchange") or row_exchange
@@ -1711,6 +1717,8 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
             None,
             as_order(lambda: broker.modify_order(order_id, variety=variety, **kwargs))
         )
+        await orders_modify_sync.sync_row_after_modify(
+            order_id, quantity=contracts, price=kwargs.get("price"))
     except Exception as e:
         # Update the AlgoOrder row to REJECTED so the operator can see it.
         # Covers both a real broker-call failure AND a G1/lot_size
@@ -1779,6 +1787,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
         mark_killed(order_id)
     except Exception:
         pass
+    await stop_chase_for_order(order_id)
 
     await loop.run_in_executor(
         None, as_order(lambda: broker.cancel_order(order_id, variety=variety))
@@ -1852,6 +1861,7 @@ async def _al_cancel_broker_orders(
 
     cancelled = 0
     errors    = 0
+    await stop_account_chases(acct, symbol, side)
     try:
         orders = await loop.run_in_executor(None, as_order(broker.orders))
         open_orders = [

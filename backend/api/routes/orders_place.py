@@ -1789,10 +1789,8 @@ async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int
       4. Circuit breaker — `_REJECTION_THRESHOLD` rejections per
          (account, symbol, side, qty) in the last hour → 423.
     """
-    from backend.api.routes.orders_helpers import (
-        _REJECTION_THRESHOLD, _rejection_key, _rejection_count,
-        _maybe_send_breaker_alert,
-    )
+    from backend.api.routes.orders_helpers import _rejection_key
+    from backend.api.routes.orders_leg_checks import breaker_refusal
     from backend.shared.helpers.utils import is_prod_branch
     from backend.shared.helpers.settings import get_bool, get_bool_fresh
 
@@ -1809,24 +1807,10 @@ async def _opp_live_check_mode_gates(account: str, sym: str, side: str, qty: int
         raise HTTPException(status_code=403,
             detail="LIVE disabled — paper_trading_mode is ON. Toggle in /admin/execution (LIVE mode).")
 
+    tripped = breaker_refusal(account, sym, side, qty)
+    if tripped:
+        raise HTTPException(status_code=423, detail=tripped)
     _bk_key = _rejection_key(account, sym, side, qty)
-    _bk_count = _rejection_count(_bk_key)
-    if _bk_count >= _REJECTION_THRESHOLD:
-        _maybe_send_breaker_alert(_bk_key, account, sym, side, qty,
-                                   f"{_bk_count} rejections in last hour")
-        logger.warning(
-            f"[BREAKER] BLOCKED ticket — {_bk_key} has "
-            f"{_bk_count} rejections in last hour"
-        )
-        # #33: signed-in response, real id; the audit copy is masked (audit.py).
-        raise HTTPException(
-            status_code=423,
-            detail=(f"Circuit breaker: {_REJECTION_THRESHOLD}+ rejections "
-                    f"in the last hour for {sym} {side} {qty} "
-                    f"on {account}. "
-                    "Further attempts blocked until the breaker resets. "
-                    "Check margin / segment scope, then wait or reset."),
-        )
     return _bk_key
 
 
@@ -1939,9 +1923,7 @@ async def _ticket_place_live(
     `qty` is the internal contract quantity (already computed from
     request lots × lot_size in `_ticket_validate_input`). `lot_size`
     is the resolved instrument lot_size (1 for equity)."""
-    from backend.api.routes.orders_helpers import (
-        _REJECTION_THRESHOLD, _record_rejection, _maybe_send_breaker_alert,
-    )
+    from backend.api.routes.orders_leg_checks import note_rejection
 
     _bk_key = await _opp_live_check_mode_gates(account, sym, side, qty)
 
@@ -1955,10 +1937,8 @@ async def _ticket_place_live(
     _pf = await _ticket_run_preflight(data, account, sym, side, qty)
     if not _pf["ok"]:
         await _ticket_record_preflight_block(data, account, sym, side, qty, _pf)
-        _new_count = _record_rejection(_bk_key)
-        if _new_count >= _REJECTION_THRESHOLD:
-            _reason = ', '.join(b.get('code', '?') for b in _pf['blocked'])
-            _maybe_send_breaker_alert(_bk_key, account, sym, side, qty, _reason)
+        note_rejection(account, sym, side, qty,
+                       ', '.join(b.get('code', '?') for b in _pf['blocked']))
         raise HTTPException(
             status_code=422,
             detail={"blocked": _pf["blocked"],
