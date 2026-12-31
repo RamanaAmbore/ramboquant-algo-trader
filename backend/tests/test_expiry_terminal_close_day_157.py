@@ -182,6 +182,30 @@ async def test_a_future_expiring_on_the_close_day_still_prices_that_days_legs(re
     assert LEG28 in _body(records)
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mm", [5, 30])
+@pytest.mark.parametrize("special_close", [None, time(23, 30)])
+async def test_year_end_close_checked_after_midnight(records, monkeypatch, mm, special_close):
+    """31 Dec close (regular, or a 23:30 special session) checked on 1 Jan."""
+    def _rows(exchange, day):
+        if special_close and exchange == "MCX" and day == date(2026, 12, 31):
+            return [SimpleNamespace(date=day, is_open=True, open_time=time(18, 0),
+                                    close_time=special_close)]
+        return []
+    monkeypatch.setattr(expiry_cycle_offsets, "_special_session_rows", _rows)
+    old, new = "GOLD26DEC125000CE", "GOLD27JAN125000CE"
+    instruments = {**INSTRUMENTS, "MCX": [
+        _opt(old, "GOLD", 125000, 31),
+        {**_opt(new, "GOLD", 125000, 31), "expiry": date(2027, 1, 1)},
+        _fut("GOLD27FEBFUT", 5, month=2, year=2027)]}
+    now = datetime(2027, 1, 1, 0, mm, tzinfo=IST)
+    assert await _run(now, [old, new], close_resolver=None,
+                      instruments=instruments) == ["terminal:post:MCX"]
+    body = _body(records)
+    assert old in body and new not in body
+    assert "Thu 31 Dec" in records[0]["title"]
+
+
 def test_a_scan_without_a_day_still_takes_the_calendar_day():
     """The close agent, trigger, dead-man and plan callers are unchanged."""
     with _Book([LEG28, LEG29], _ist(29, 10, 0)):
