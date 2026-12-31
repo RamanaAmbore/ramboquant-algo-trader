@@ -347,7 +347,7 @@ Release / Cancel sit on the Held orders box, on each HELD order card and in the 
 - Invariant: a failed `/held/` load shows a notice, never an empty box that reads as "nothing held".
 - Invariant: a HELD row always has a visible Release and Cancel. Release re-reads the live position (uncached per-account read) and refuses or resolves a flat, flipped or stale position; it does not look at other working close orders.
 
-- A live order sent as a close that the position no longer backs is refused with 409 (`orders_place._ticket_refuse_stale_close`); a chase fill announces itself like a postback (`chase_terminal._ch_announce_fill`).
+- A live order sent as a close that the position no longer backs is refused (`orders_close_guard`): 409 on `/ticket`, a per-leg error on `/basket`, so the other legs still go (#191); a chase fill announces itself like a postback (`chase_terminal._ch_announce_fill`).
 
 - Manual live orders need confirmation (`routes/orders_confirm.py`): a repeat of the manual order placed just before it today (same account, symbol, side; not if that one was rejected, cancelled or unfilled; positions and older or agent orders are never compared), or an opening option order with a wide spread, gets 409 `needs_confirmation` until `confirm_repeat` / `confirm_spread` is sent. Ticket, basket and held release; not agents or chase re-quotes.
 

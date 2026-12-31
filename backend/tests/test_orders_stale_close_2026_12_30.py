@@ -1,12 +1,13 @@
 """A close sent again for a filled leg is refused; a fill announces itself."""
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 from litestar.exceptions import HTTPException
 
 from backend.api.algo import chase as _chase  # noqa: F401  (import order)
-from backend.api.routes import orders, orders_close_guard as guard, orders_place as op
+from backend.api.routes import orders, orders_basket as ob, orders_close_guard as guard, orders_place as op
+from backend.api.schemas import BasketGroup, BasketLeg, BasketOrderRequest
 
 
 def _data(intent="close", mode="live", exchange="MCX"):
@@ -75,3 +76,69 @@ async def test_ticket_handler_refuses_a_stale_close_before_any_broker_call():
             await op.ticket_order_handler(data, object())
     assert e.value.status_code == 409
     broker.assert_not_called()
+
+
+# ── #191: the basket route refuses the same stale close the ticket does ──────
+
+async def _basket(nets, legs, eff_mode="live"):
+    """Run `legs` through POST /basket. `nets` is what the refreshed position
+    read returns per call; the cached verify read always says the close is backed."""
+    broker = MagicMock()
+    broker.place_order = MagicMock(return_value="OID1")
+    broker.translate_qty = MagicMock(side_effect=lambda e, q, ls: q)
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.add = MagicMock(side_effect=lambda o: setattr(o, "id", 1))
+    preflight = AsyncMock(return_value={"ok": True, "blocked": []})
+    chase = AsyncMock(return_value="OID1")
+    data = BasketOrderRequest(mode=eff_mode, groups=[BasketGroup(account="ZG0000", legs=legs)])
+    req = MagicMock()
+    req.state = SimpleNamespace(is_demo=False)
+    with patch.object(ob, "_broker_for", return_value=broker), \
+         patch.object(ob, "_start_live_chase", chase), \
+         patch.object(ob, "_ticket_seed_broker_order_id", AsyncMock()), \
+         patch.object(ob, "_verify_close_intent", AsyncMock(return_value=True)), \
+         patch.object(ob, "confirm_basket", AsyncMock()), \
+         patch.object(ob, "_bk_validate_strategy_scope", AsyncMock()), \
+         patch.object(ob, "_bk_validate_account_scope", AsyncMock()), \
+         patch.object(ob, "_bk_resolve_effective_mode", return_value=eff_mode), \
+         patch.object(op, "_fetch_net_position_qty", AsyncMock(side_effect=nets)), \
+         patch("backend.brokers.registry._loaded_accounts", return_value=["ZG0000"]), \
+         patch("backend.brokers.adapters.kite.get_lot_size", AsyncMock(return_value=10)), \
+         patch("backend.brokers.adapters.kite.instrument_listing_status", AsyncMock(return_value="listed")), \
+         patch("backend.api.algo.actions.run_preflight", preflight), \
+         patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True), \
+         patch("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange", AsyncMock()), \
+         patch("backend.shared.helpers.settings.get_bool_fresh", AsyncMock(return_value=False)), \
+         patch("backend.api.database.async_session", return_value=session):
+        out = await ob.basket_order_handler(data, req)
+    return out.groups[0].results, SimpleNamespace(
+        broker=broker.place_order, chase=chase, preflight=preflight, rows=session.add)
+
+
+def _leg(sym="SYM", intent="close"):
+    return BasketLeg(tradingsymbol=sym, exchange="MCX", transaction_type="BUY", quantity=1,
+                     order_type="LIMIT", price=1.0, intent=intent, chase=True)
+
+
+@pytest.mark.asyncio
+async def test_basket_refuses_a_stale_close_the_cached_position_still_backs():
+    results, calls = await _basket([0.0], [_leg()])
+    assert results[0].status == "error" and "Nothing was placed" in results[0].error
+    for name in ("broker", "chase", "preflight", "rows"):
+        getattr(calls, name).assert_not_called()
+
+
+@pytest.mark.asyncio
+async def test_basket_stale_leg_keeps_the_result_of_the_leg_placed_before_it():
+    results, calls = await _basket([-10.0, 0.0], [_leg("AAA"), _leg("BBB")])
+    assert [r.status for r in results] == ["OPEN", "error"]
+    assert calls.chase.await_count == 1
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("net,intent", [(-10.0, "close"), (None, "close"), (0.0, None)])
+async def test_basket_backed_unreadable_and_opening_legs_still_place(net, intent):
+    results, calls = await _basket([net], [_leg(intent=intent)])
+    assert results[0].status == "OPEN", results[0].error
+    assert calls.chase.await_count == 1

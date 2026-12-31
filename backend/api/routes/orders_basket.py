@@ -24,6 +24,7 @@ from typing import TYPE_CHECKING
 from litestar import Request
 from litestar.exceptions import HTTPException
 
+from backend.api.routes.orders_close_guard import stale_leg_close
 from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
 from backend.api.schemas import (
@@ -633,12 +634,13 @@ async def basket_order_handler(
                 # its own 20-lot cap fires just below).
                 _lots = input_qty
                 _is_mcx = is_commodity_exchange(exch)
-                # 2026-09-27 audit fix: previously trusted the client's
-                # `leg.intent == "close"` claim directly for the 5-lot and
-                # MCX 20-lot cap bypasses below — the exact bypass already
-                # fixed on /ticket (_verify_close_intent), never extended
-                # to basket. A claimed-but-unverified close now falls back
-                # to the full cap, same as /ticket.
+                # #191: a close the refreshed position no longer backs is refused.
+                _stale = await stale_leg_close(leg, eff_mode, exch, account, sym, side, qty)
+                if _stale:
+                    leg_results.append(BasketLegResult(
+                        leg_index=i, order_id=None, status="error", error=_stale))
+                    continue
+                # A claimed close that fails verification gets the full caps (/ticket).
                 _leg_claimed_close = (getattr(leg, "intent", None) or "").lower() == "close"
                 _leg_close = False
                 if _leg_claimed_close:

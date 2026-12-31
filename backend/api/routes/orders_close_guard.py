@@ -7,6 +7,7 @@ is placed as a new position.
 from __future__ import annotations
 
 from collections import deque
+from types import SimpleNamespace
 
 from litestar.exceptions import HTTPException
 
@@ -72,3 +73,16 @@ async def refuse_stale_close(data, account: str, sym: str, side: str, contracts:
         f"{sym}: the position is now {int(net)}, so {side} {contracts} is not a close "
         f"(it would open {contracts - int(max(closable, 0))} the other way). "
         "Nothing was placed. Refresh and check the position."))
+
+
+async def stale_leg_close(leg, mode: str, exchange: str, account: str, sym: str,
+                          side: str, contracts: int) -> str | None:
+    """`refuse_stale_close` for one basket leg: the reason, not a raise, so the
+    legs already placed in the same group keep their results."""
+    try:
+        await refuse_stale_close(SimpleNamespace(
+            exchange=exchange, mode=mode, intent=getattr(leg, "intent", None),
+            product=leg.product or "NRML"), account, sym, side, contracts)
+    except HTTPException as e:
+        return e.detail
+    return None
