@@ -4,7 +4,7 @@
 // moved materially, and at most once per MIN_GAP_MS (the last move is not lost).
 
 export const MATERIAL_PCT = 0.01;
-export const MIN_GAP_MS = 5000;
+export const MIN_GAP_MS = 20_000;
 
 export const isMaterialMove = (/** @type {number} */ from, /** @type {number} */ to) =>
   !(from > 0) || !(to > 0) ? from !== to : Math.abs(to - from) / from >= MATERIAL_PCT;

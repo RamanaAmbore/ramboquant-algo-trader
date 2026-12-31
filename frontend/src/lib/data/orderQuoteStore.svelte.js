@@ -7,6 +7,7 @@
 import { SvelteMap } from 'svelte/reactivity';
 import { fetchQuote } from '$lib/api';
 import { orderInFlight } from '$lib/order/orderPriority.js';
+import { quoteIsUsable } from '$lib/order/quoteGuard.js';
 
 export const DEPTH_POLL_MS = 2000;
 const HELD_RETRY_MS = 500;
@@ -51,7 +52,7 @@ async function _poll(/** @type {any} */ e) {
   try {
     const result = await fetchQuote(e.exchange, e.symbol);
     msg = { result };
-    if (result && !result.error && !result.stale && Number(result.ltp) > 0) {
+    if (quoteIsUsable(result)) {
       e.full = result;
       e.fullAt = Date.now();
       _setTop(quoteKey(e.exchange, e.symbol), {
@@ -64,8 +65,11 @@ async function _poll(/** @type {any} */ e) {
     msg = { error };
   }
   e.inflight = false;
-  for (const fn of [...e.subs]) fn(msg);
   _schedule(e, DEPTH_POLL_MS);
+  // One listener throwing must not starve the others or the poller.
+  for (const fn of [...e.subs]) {
+    try { fn(msg); } catch (err) { console.warn('quote listener failed', err); }
+  }
 }
 
 /**
@@ -91,18 +95,17 @@ export function refreshQuote(/** @type {string} */ exchange, /** @type {string} 
   _poll(_entry(exchange, symbol));
 }
 
-/** Chain rows feed the same entry. A row without real depth carries the last
- *  price in bid/ask, so it is not a book and is not stored. */
-export function publishChainTop(/** @type {string} */ exchange, /** @type {any} */ cell, /** @type {number} */ at) {
-  if (!cell?.sym || cell.depthAvail !== true) return;
-  const key = quoteKey(exchange, cell.sym);
-  _setTop(key, { bid: cell.bid, ask: cell.ask, ltp: cell.ltp ?? null, at });
+/** Chain rows feed the same entry, keyed by the row's own exchange. A row
+ *  without real depth carries the last price in bid/ask, so it is not a book. */
+export function publishChainTop(/** @type {any} */ cell, /** @type {number} */ at) {
+  if (!cell?.sym || cell.depthAvail !== true || !(cell.bid > 0) || !(cell.ask > 0)) return;
+  _setTop(quoteKey(cell.exchange, cell.sym), { bid: cell.bid, ask: cell.ask, ltp: cell.ltp ?? null, at });
 }
 
 /** A chain cell with the newest bid/ask known for its contract. */
-export function withNewestTop(/** @type {string} */ exchange, /** @type {any} */ cell, /** @type {number} */ cellAt) {
-  const top = cell?.sym ? _tops.get(quoteKey(exchange, cell.sym)) : null;
-  if (!top || top.at <= cellAt || top.bid == null || top.ask == null) return cell;
+export function withNewestTop(/** @type {any} */ cell, /** @type {number} */ cellAt) {
+  const top = cell?.sym ? _tops.get(quoteKey(cell.exchange, cell.sym)) : null;
+  if (!top || top.at <= cellAt || !(Number(top.bid) > 0) || !(Number(top.ask) > 0)) return cell;
   return { ...cell, bid: top.bid, ask: top.ask, depthAvail: true };
 }
 

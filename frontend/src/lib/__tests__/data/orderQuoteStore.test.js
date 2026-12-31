@@ -3,7 +3,8 @@ import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 vi.mock('$lib/api', () => ({ fetchQuote: vi.fn() }));
 import { fetchQuote } from '$lib/api';
 import { subscribeQuote, refreshQuote, publishChainTop, withNewestTop, resetQuoteStore, DEPTH_POLL_MS } from '$lib/data/orderQuoteStore.svelte.js';
-import { withOrderPriority } from '$lib/order/orderPriority.js';
+import { withOrderPriority, ordersIdle } from '$lib/order/orderPriority.js';
+import { createPreviewRetry, RETRY_FIRST_MS, RETRY_MAX_MS } from '$lib/order/previewRetry.js';
 import { createPriceBasis, MIN_GAP_MS } from '$lib/order/marginBasis.js';
 import { marginView } from '$lib/order/orderMargin.js';
 
@@ -51,13 +52,22 @@ describe('orderQuoteStore', () => {
     expect(vi.mocked(fetchQuote).mock.calls.length).toBeGreaterThan(1);
   });
 
+  it('a throwing listener does not stop the poller', async () => {
+    subscribeQuote('NFO', 'X', () => { throw new Error('boom'); });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
+    await vi.advanceTimersByTimeAsync(DEPTH_POLL_MS * 2);
+    warn.mockRestore();
+    expect(vi.mocked(fetchQuote).mock.calls.length).toBeGreaterThan(1);
+  });
+
   it('a chain cell takes a newer top of book, never a last-price stand-in', async () => {
-    const cell = { sym: 'X', bid: 90, ask: 91, depthAvail: true };
+    const cell = { sym: 'X', exchange: 'NFO', bid: 90, ask: 91, depthAvail: true };
     subscribeQuote('NFO', 'X', vi.fn());
     await vi.advanceTimersByTimeAsync(0);
-    expect(withNewestTop('NFO', cell, Date.now() - 1000)).toMatchObject({ bid: 99, ask: 101 });
-    publishChainTop('NFO', { sym: 'Y', bid: 5, ask: 5, depthAvail: false }, Date.now());
-    expect(withNewestTop('NFO', { sym: 'Y', bid: 4, ask: 6 }, 0)).toMatchObject({ bid: 4, ask: 6 });
+    expect(withNewestTop(cell, Date.now() - 1000)).toMatchObject({ bid: 99, ask: 101 });
+    publishChainTop({ sym: 'Y', exchange: 'NFO', bid: 5, ask: 5, depthAvail: false }, Date.now());
+    publishChainTop({ sym: 'Y', exchange: 'NFO', bid: 0, ask: 5, depthAvail: true }, Date.now());
+    expect(withNewestTop({ sym: 'Y', exchange: 'NFO', bid: 4, ask: 6 }, 0)).toMatchObject({ bid: 4, ask: 6 });
   });
 });
 
@@ -82,5 +92,52 @@ describe('margin price basis', () => {
     expect(view.parts[0].val.endsWith('*')).toBe(true);
     expect(view.title).toContain('priced at');
     expect(marginView({ required: 5000, available: 90000 }).parts[0].val.endsWith('*')).toBe(false);
+  });
+});
+
+describe('preview retry', () => {
+  afterEach(() => { vi.unstubAllGlobals(); });
+
+  it('backs off to the cap and resets on a good answer', () => {
+    const retry = vi.fn();
+    const r = createPreviewRetry(retry);
+    for (const ms of [RETRY_FIRST_MS, 2 * RETRY_FIRST_MS, 4 * RETRY_FIRST_MS, RETRY_MAX_MS, RETRY_MAX_MS]) {
+      retry.mockClear();
+      r.settled({ error: 'x' });
+      vi.advanceTimersByTime(ms - 1);
+      expect(retry).not.toHaveBeenCalled();
+      vi.advanceTimersByTime(1);
+      expect(retry).toHaveBeenCalledTimes(1);
+    }
+    r.settled({ ok: true });
+    retry.mockClear();
+    vi.advanceTimersByTime(RETRY_MAX_MS);
+    expect(retry).not.toHaveBeenCalled();
+  });
+
+  it('waits while the tab is hidden', () => {
+    let onVis = () => {};
+    const doc = { hidden: true, addEventListener: (/** @type {string} */ _e, /** @type {any} */ f) => { onVis = f; }, removeEventListener: () => {} };
+    vi.stubGlobal('document', doc);
+    const retry = vi.fn();
+    createPreviewRetry(retry).settled({ blocked: ['x'] });
+    vi.advanceTimersByTime(RETRY_MAX_MS * 3);
+    expect(retry).not.toHaveBeenCalled();
+    doc.hidden = false;
+    onVis();
+    expect(retry).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('ordersIdle', () => {
+  it('resolves only after the placement settles', async () => {
+    let place = /** @type {(v?: any) => void} */ (() => {});
+    const order = withOrderPriority(() => new Promise((r) => { place = r; }));
+    const idle = vi.fn();
+    const waiting = ordersIdle().then(idle);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(idle).not.toHaveBeenCalled();
+    place(); await order; await waiting;
+    expect(idle).toHaveBeenCalled();
   });
 });

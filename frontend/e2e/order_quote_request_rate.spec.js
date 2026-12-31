@@ -15,30 +15,30 @@ import { mockTicketEnv, openOrdersTicket, pickSideAndQty } from './fixtures/tick
 import { mockChainInstruments } from './fixtures/chainInstruments.js';
 
 /** Depth quote whose price drifts 0.05 per call; `delayMs` models broker queueing. */
-async function mockMovingQuote(page, stats, delayMs = 0) {
+async function mockMovingQuote(page, stats, delayMs = 0, priceAt = (n) => 25100 + 0.05 * n) {
   let n = 0;
   await page.route(/\/api\/quote\/?\?/, async (route) => {
-    const px = 25100 + 0.05 * n++;
+    const px = priceAt(n++);
     stats.quote.push(Date.now());
     stats.open += 1;
     stats.maxOpen = Math.max(stats.maxOpen, stats.open);
     if (delayMs) await new Promise((r) => setTimeout(r, delayMs));
     stats.open -= 1;
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
-      ltp: px, bid: px - 0.5, ask: px + 0.5, tick_size: 0.05,
-      depth_buy: [{ price: px - 0.5, quantity: 75, orders: 1 }],
-      depth_sell: [{ price: px + 0.5, quantity: 75, orders: 1 }],
+      ltp: px, bid: px - 0.05, ask: px + 0.05, tick_size: 0.05,
+      depth_buy: [{ price: px - 0.05, quantity: 75, orders: 1 }],
+      depth_sell: [{ price: px + 0.05, quantity: 75, orders: 1 }],
       ohlc: { close: 25000 },
     }) }).catch(() => {});
   });
 }
 
-async function setup(page, delayMs = 0) {
+async function setup(page, delayMs = 0, priceAt = undefined) {
   const stats = { quote: [], preflight: [], chain: [], open: 0, maxOpen: 0 };
   await loginAsAdmin(page);
   await mockTicketEnv(page);
   await mockChainInstruments(page);
-  await mockMovingQuote(page, stats, delayMs);
+  await mockMovingQuote(page, stats, delayMs, priceAt);
   await page.route('**/api/orders/preflight*', async (route) => {
     stats.preflight.push(route.request().postDataJSON());
     await route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
@@ -73,6 +73,19 @@ test.describe('order screens: broker request rate', () => {
     await price.fill('24000');
     await expect.poll(() => stats.preflight.length, { timeout: 10_000 }).toBeGreaterThan(p1);
     expect(stats.preflight.at(-1).price).toBe(24000);
+  });
+
+  test('a small premium moving over 1% per quote does not re-run preflight every few seconds', async ({ page }, info) => {
+    // Rs 50 premium stepping 1.5% up and down: every quote is a material move.
+    const stats = await setup(page, 0, (n) => 50 + 0.75 * (n % 2));
+    await pickSideAndQty(page, 'BUY');
+    await expect.poll(() => stats.preflight.length, { timeout: 20_000 }).toBeGreaterThan(0);
+    await page.waitForTimeout(1_500);
+    const p0 = stats.preflight.length;
+    await page.waitForTimeout(24_000);
+    const preflights = stats.preflight.length - p0;
+    console.log(`[rate] ${info.project.name} small premium 24s: preflight=${preflights}`);
+    expect(preflights).toBeLessThanOrEqual(2);
   });
 
   test('a quote slower than the poll cadence fills the ladder without overlapping requests', async ({ page }, info) => {

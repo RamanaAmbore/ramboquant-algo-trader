@@ -4,6 +4,7 @@
 
 import { aggFmt, aggCompact } from '$lib/format';
 import { createLatestGuard } from './latestGuard.js';
+import { orderInFlight, ordersIdle } from './orderPriority.js';
 import { marginChipMode } from './orderTicketSubmit.js';
 import { heldQtyFor } from '$lib/data/spreadGate';
 import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
@@ -186,6 +187,7 @@ export function createPreviewRunner(onState, delayMs = 350) {
       onState({ phase: 'computing' });
       timer = setTimeout(async () => {
         try {
+          if (orderInFlight()) { await ordersIdle(); if (!guard.isLatest(token)) return; }
           const data = await call();
           if (!guard.isLatest(token)) return;
           onState(data ? { phase: 'ready', data } : { phase: 'ready', error: 'preview timed out' });

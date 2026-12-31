@@ -29,6 +29,8 @@
   import { get } from 'svelte/store';
   import OrderDepth from './OrderDepth.svelte';
   import { createPriceBasis } from './marginBasis.js';
+  import { createPreviewRetry } from './previewRetry.js';
+  import { orderInFlight, ordersIdle } from './orderPriority.js';
   import QtyInput from './QtyInput.svelte';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
   import Select from '$lib/Select.svelte';
@@ -2279,7 +2281,7 @@
       estCredit,
       // The price the shown figure was computed at, when the order has moved
       // away from it since: the chip marks the figure as an estimate.
-      pricedAt: showLimit && _marginPreview?.priced_at > 0 && Math.abs(Number(_price) - _marginPreview.priced_at) >= _tickSize
+      pricedAt: showLimit && _marginPreview?.priced_at > 0 && Math.abs(Number(_price) - _marginPreview.priced_at) >= _tickSize / 2
         ? _marginPreview.priced_at : null,
       cash:         _accountFunds ? Number(_accountFunds.cash || 0)         : null,
       // Live (premium-debited) cash — the figure a cash-mode order really
@@ -2341,11 +2343,9 @@
     untrack(() => _priceBasis.offer(price, orderKey));
   });
 
-  // A failed or blocked preview is asked again: the quote no longer re-runs it.
   let _retrySeq = $state(0);
-  /** @type {ReturnType<typeof setTimeout>|null} */
-  let _retryTimer = null;
-  onDestroy(() => { if (_retryTimer) clearTimeout(_retryTimer); });
+  const _previewRetry = createPreviewRetry(() => { _retrySeq += 1; });
+  onDestroy(() => _previewRetry.cancel());
 
   // Everything that materially affects the basket_margin number, as one string:
   // the preview runs only when it changes, not on every quote.
@@ -2366,7 +2366,7 @@
   $effect(() => {
     void _marginSig;
     return untrack(() => {
-    if (_retryTimer) { clearTimeout(_retryTimer); _retryTimer = null; }
+    _previewRetry.cancel();
     if (_marginTimer) {
       clearTimeout(_marginTimer);
       _marginTimer = null;
@@ -2434,6 +2434,8 @@
         // charged at submit — a display bug, not a looser real gate.
         // Fix is here, not in the submit-time check: the preview must
         // match enforcement, not the other way around.
+        if (orderInFlight()) await ordersIdle(); // placement goes first
+        if (!_marginGuard.isLatest(_gen)) { _stale = true; return; }
         const payload = {
           account: _account,
           tradingsymbol: _resolvedSymbol || symbol,
@@ -2467,10 +2469,7 @@
       } finally {
         if (_stale) return;
         _marginLoading = false;
-        const d = _marginPreview?.diagnostics;
-        if (_marginPreview?.error || _marginPreview?.blocked?.length || d?.margin_check_inconclusive) {
-          _retryTimer = setTimeout(() => { _retrySeq += 1; }, 10_000);
-        }
+        _previewRetry.settled(_marginPreview);
         // setTimeout callback runs outside the tracking frame so this
         // _chipMeta read doesn't track regardless — keeping it bare for
         // readability. The chip emitter $effect picks up changes.
