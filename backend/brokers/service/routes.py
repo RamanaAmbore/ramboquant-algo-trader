@@ -401,7 +401,7 @@ class InternalBrokerController(Controller):
             return {"ok": False, "error": str(e)[:300]}
 
     @get("/holdings")
-    async def holdings(self) -> InternalPerAccountResp:
+    async def holdings(self, priority: _perf.PriorityHeader = None) -> InternalPerAccountResp:
         """Multi-broker holdings fetch (Kite + Dhan + Groww). Wraps
         broker_apis.fetch_holdings() which is decorated with
         @for_all_accounts — iterates EVERY account in the singleton
@@ -412,7 +412,7 @@ class InternalBrokerController(Controller):
         from backend.brokers.broker_apis import fetch_holdings
 
         try:
-            dfs = await asyncio.to_thread(fetch_holdings)
+            dfs = await _perf.offload_as(priority, fetch_holdings)
             return InternalPerAccountResp(
                 accounts=_df_list_to_per_account(dfs), errors=[]
             )
@@ -421,7 +421,7 @@ class InternalBrokerController(Controller):
             return InternalPerAccountResp(accounts=[], errors=[str(e)[:300]])
 
     @get("/positions")
-    async def positions(self, force: bool = False) -> InternalPerAccountResp:
+    async def positions(self, force: bool = False, priority: _perf.PriorityHeader = None) -> InternalPerAccountResp:
         """Multi-broker positions fetch (Kite + Dhan + Groww).
 
         `?force=1` — forwarded from the main API's
@@ -436,7 +436,7 @@ class InternalBrokerController(Controller):
         from backend.brokers.broker_apis import fetch_positions
 
         try:
-            dfs = await asyncio.to_thread(fetch_positions, force_refresh=force)
+            dfs = await _perf.offload_as(priority, fetch_positions, force_refresh=force)
             return InternalPerAccountResp(
                 accounts=_df_list_to_per_account(dfs), errors=[]
             )
@@ -445,7 +445,7 @@ class InternalBrokerController(Controller):
             return InternalPerAccountResp(accounts=[], errors=[str(e)[:300]])
 
     @get("/margins")
-    async def margins(self) -> InternalPerAccountResp:
+    async def margins(self, priority: _perf.PriorityHeader = None) -> InternalPerAccountResp:
         """Multi-broker margins / funds fetch (Kite + Dhan + Groww).
         Returns the flattened payload with broker-native column names
         (e.g. 'avail cash', 'util debits' with spaces) — the main API
@@ -453,7 +453,7 @@ class InternalBrokerController(Controller):
         from backend.brokers.broker_apis import fetch_margins
 
         try:
-            dfs = await asyncio.to_thread(fetch_margins)
+            dfs = await _perf.offload_as(priority, fetch_margins)
             return InternalPerAccountResp(
                 accounts=_df_list_to_per_account(dfs), errors=[]
             )
@@ -658,7 +658,7 @@ class BrokerDispatchController(Controller):
     ) -> dict[str, Any]:
         """Generic dispatch to a Broker ABC method.
 
-        Body: {"args": [...], "kwargs": {...}}
+        Body: {"args": [...], "kwargs": {...}, "priority": "order" (optional)}
         Returns: {"ok": true, "result": <json-coerced return value>}
         Errors: {"ok": false, "error": "<msg>"}
         """
@@ -686,7 +686,7 @@ class BrokerDispatchController(Controller):
         kwargs = payload.get("kwargs", {}) or {}
 
         try:
-            result = await _perf.run_call(account, method, fn, args, kwargs)
+            result = await _perf.run_call_as(payload.get("priority"), account, method, fn, args, kwargs)
             return {"ok": True, "result": _to_jsonable(result)}
         except Exception as e:
             from backend.shared.helpers.recovery import already_logged

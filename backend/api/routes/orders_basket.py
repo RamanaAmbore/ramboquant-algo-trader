@@ -27,6 +27,7 @@ from litestar.exceptions import HTTPException
 from backend.api.routes.orders_close_guard import stale_leg_close
 from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange, exch_or_default
+from backend.brokers.priority import order_to_thread
 from backend.api.schemas import (
     BasketGroup,
     BasketGroupResult,
@@ -132,7 +133,7 @@ async def basket_margin_handler(
                     f"→ contracts={_leg_contracts} → kite_qty={_leg_bq} "
                     f"(lot_size={_leg_lot})"
                 )
-            result = await asyncio.to_thread(broker.basket_order_margins, orders_payload)
+            result = await order_to_thread(broker.basket_order_margins, orders_payload)
             # Kite's basket_order_margins returns a LIST — one entry per
             # input leg. Each entry has {"initial": {...}, "final": {...}}.
             # The NET basket margin is the LAST element's final.total (Kite
@@ -930,7 +931,7 @@ async def basket_order_handler(
                                 _leg_price = await _align_price_to_tick(exch, sym, _leg_price)
                             if _leg_trig > 0:
                                 _leg_trig = await _align_price_to_tick(exch, sym, _leg_trig)
-                        kite_oid = await asyncio.to_thread(
+                        kite_oid = await order_to_thread(
                             broker.place_order,
                             variety=leg.variety or "regular",
                             exchange=exch,
@@ -1112,7 +1113,7 @@ async def basket_order_handler(
                     "price":            float(leg.price or 0),
                     "trigger_price":    float(leg.trigger_price or 0),
                 })
-            mr = await asyncio.to_thread(broker.basket_order_margins, _disp_payload)
+            mr = await order_to_thread(broker.basket_order_margins, _disp_payload)
             # Kite returns a list; use the last entry's final.total.
             if isinstance(mr, list) and mr:
                 _mr_last = mr[-1]

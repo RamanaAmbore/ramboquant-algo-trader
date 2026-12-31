@@ -29,6 +29,7 @@ import httpx
 
 from backend.brokers.client.transport import CONN_SOCK
 from backend.brokers.base import Broker
+from backend.brokers.priority import priority_body
 from backend.brokers.capabilities import (
     BrokerCapabilities,
     capabilities_for_broker_id,
@@ -117,8 +118,7 @@ class RemoteBroker(Broker):
         path = f"/internal/broker/{self._account}/call/{method}"
         try:
             resp = _get_client().post(
-                path,
-                json={"args": list(args), "kwargs": kwargs},
+                path, json={"args": list(args), "kwargs": kwargs, **priority_body()},
                 headers={"X-Ramboq-Branch": _deploy_branch()},
                 timeout=_rpc_timeout if _rpc_timeout is not None else _TIMEOUT,
             )

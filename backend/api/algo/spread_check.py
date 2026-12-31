@@ -38,6 +38,7 @@ from dataclasses import dataclass, asdict
 from typing import Any, Callable, Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.brokers.priority import order_to_thread
 
 logger = get_logger(__name__)
 
@@ -190,7 +191,7 @@ async def check_spreads(
         else:
             from backend.brokers.registry import get_market_data_broker
             broker = get_market_data_broker()
-            quote_data = await asyncio.to_thread(broker.quote, keys)
+            quote_data = await order_to_thread(broker.quote, keys)
         quote_data = quote_data or {}
     except Exception as e:
         fetch_err = str(e)

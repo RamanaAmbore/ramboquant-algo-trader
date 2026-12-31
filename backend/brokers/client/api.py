@@ -40,6 +40,7 @@ import pandas as pd
 
 from backend.brokers.client.transport import get_client
 from backend.brokers.client.sync import frames_from_payload
+from backend.brokers.priority import priority_headers
 from backend.brokers.service.schemas import InternalPerAccountResp
 
 logger = logging.getLogger(__name__)
@@ -62,7 +63,7 @@ async def _fetch_per_account(path: str) -> list[pd.DataFrame]:
     """
     try:
         client = get_client()
-        resp = await client.get(path)
+        resp = await client.get(path, **priority_headers())
         resp.raise_for_status()
         payload = _per_account_decoder.decode(resp.content)
     except Exception as e:

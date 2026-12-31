@@ -15,6 +15,9 @@ quotes starved orders polling and positions fetches. This module:
     worker is busy and work is still queued;
   * logs `CONN-PERF kind=THROTTLE-WAIT` when a call sleeps >250 ms inside the
     Kite/Dhan token-bucket limiter (rate itself untouched);
+  * runs order-priority calls (`priority.py`) on their own small pool
+    (`RAMBOQ_CONN_PRIORITY_WORKERS`, default 16), so a normal pool full of
+    throttled screen quotes cannot hold them up;
   * serves a read-only `GET /internal/perf` snapshot (config, busy/queued and
     the last 200 events, accounts masked).
 
@@ -26,22 +29,26 @@ from __future__ import annotations
 
 import asyncio
 import contextvars
+import functools
 import os
 import threading
 import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from litestar import Controller, get
+from litestar.params import Parameter
 
+from backend.brokers.priority import WIRE_HEADER, WIRE_VALUE, is_order_priority, order_priority
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import mask_account
 
 logger = get_logger("backend.brokers.service.perf")
 
 _DEFAULT_WORKERS = 16
+_DEFAULT_PRIORITY_WORKERS = 16
 _DEFAULT_SLOW_MS = 1000.0
 _THROTTLE_WAIT_MS = 250.0
 _SATURATED_WINDOW_S = 30.0
@@ -49,6 +56,7 @@ _EVENTS_MAX = 200
 
 _lock = threading.Lock()
 _executor: ThreadPoolExecutor | None = None
+_priority_executor: ThreadPoolExecutor | None = None
 _workers = 0
 _busy = 0
 _queued = 0
@@ -80,6 +88,42 @@ def get_executor() -> ThreadPoolExecutor:
         return _executor
 
 
+def get_priority_executor() -> ThreadPoolExecutor:
+    global _priority_executor
+    with _lock:
+        if _priority_executor is None:
+            _priority_executor = ThreadPoolExecutor(
+                max_workers=max(1, int(_env_float("RAMBOQ_CONN_PRIORITY_WORKERS",
+                                                  _DEFAULT_PRIORITY_WORKERS))),
+                thread_name_prefix="conn-prio")
+        return _priority_executor
+
+
+# Optional request header set by the book clients for order-priority reads.
+PriorityHeader = Annotated[str | None, Parameter(header=WIRE_HEADER)]
+
+
+async def offload_as(priority: str | None, fn: Callable, *args: Any, **kwargs: Any) -> Any:
+    """`offload` at the priority a request asked for on the wire."""
+    with order_priority(priority == WIRE_VALUE):
+        return await offload(fn, *args, **kwargs)
+
+
+async def run_call_as(priority: str | None, account: str, method: str, fn: Callable,
+                      args: list, kwargs: dict) -> Any:
+    """`run_call` at the priority a request asked for on the wire."""
+    with order_priority(priority == WIRE_VALUE):
+        return await run_call(account, method, fn, args, kwargs)
+
+
+async def offload(fn: Callable, *args: Any, **kwargs: Any) -> Any:
+    """`asyncio.to_thread`, but order-priority work goes to the priority pool."""
+    if not is_order_priority():
+        return await asyncio.to_thread(fn, *args, **kwargs)
+    call = functools.partial(contextvars.copy_context().run, fn, *args, **kwargs)
+    return await asyncio.get_running_loop().run_in_executor(get_priority_executor(), call)
+
+
 def _record(kind: str, level_msg: str, **fields: Any) -> None:
     ev = {"ts": datetime.now(timezone.utc).isoformat(timespec="milliseconds"),
           "kind": kind, **fields}
@@ -97,8 +141,10 @@ def _on_throttle_wait(group: str, waited_s: float) -> None:
     if ms <= _THROTTLE_WAIT_MS:
         return
     acct = _masked(getattr(_tls, "account", None))
-    _record("THROTTLE-WAIT", f"group={group} account={acct} wait_ms={ms:.0f}",
-            group=group, account=acct, wait_ms=round(ms))
+    lane = {"lane": WIRE_VALUE} if is_order_priority() else {}
+    suffix = f" lane={WIRE_VALUE}" if lane else ""
+    _record("THROTTLE-WAIT", f"group={group} account={acct} wait_ms={ms:.0f}{suffix}",
+            group=group, account=acct, wait_ms=round(ms), **lane)
 
 
 def _install_throttle_hook() -> None:
@@ -123,15 +169,18 @@ def _maybe_log_saturated() -> None:
 async def run_call(account: str, method: str, fn: Callable, args: list, kwargs: dict) -> Any:
     """Drop-in for `asyncio.to_thread(fn, *args, **kwargs)` with timings."""
     global _busy, _queued
-    ex = get_executor()
+    high = is_order_priority()
+    ex = get_priority_executor() if high else get_executor()
+    # busy/queued describe the normal pool only.
+    counted = 0 if high else 1
     submitted = time.monotonic()
     started: list[float] = []
 
     def _work():
         global _busy, _queued
         with _lock:
-            _queued -= 1
-            _busy += 1
+            _queued -= counted
+            _busy += counted
         started.append(time.monotonic())
         _tls.account = account
         try:
@@ -139,10 +188,10 @@ async def run_call(account: str, method: str, fn: Callable, args: list, kwargs: 
         finally:
             _tls.account = None
             with _lock:
-                _busy -= 1
+                _busy -= counted
 
     with _lock:
-        _queued += 1
+        _queued += counted
     _maybe_log_saturated()
     ctx = contextvars.copy_context()
     loop = asyncio.get_running_loop()
@@ -158,7 +207,8 @@ async def run_call(account: str, method: str, fn: Callable, args: list, kwargs: 
             acct = _masked(account)
             _record("SLOW-CALL",
                     f"method={method} account={acct} wait_ms={wait_ms:.0f} "
-                    f"exec_ms={exec_ms:.0f} executor_busy={busy} queued={queued}",
+                    f"exec_ms={exec_ms:.0f} executor_busy={busy} queued={queued}"
+                    + (f" lane={WIRE_VALUE}" if high else ""),
                     method=method, account=acct, wait_ms=round(wait_ms),
                     exec_ms=round(exec_ms), executor_busy=busy, queued=queued)
 

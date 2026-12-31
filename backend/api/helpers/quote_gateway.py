@@ -39,6 +39,7 @@ from typing import Any, Optional
 
 from backend.api.algo.spread_check import _top_of_book
 from backend.api.helpers import latency_log
+from backend.brokers.priority import order_priority
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import get_float
 
@@ -125,9 +126,10 @@ def _remember(keys: list[str], resp: Any) -> None:
 
 def order_read(broker: Any, keys: list[str]) -> dict:
     """The live ``quote()`` read for order data, from the order lane and from
-    chase pricing (in a worker thread): wrap this call to prioritise it.
-    Order-path ``ltp()`` calls do not come through here."""
-    return broker.quote(keys)
+    chase pricing (in a worker thread), at order priority in the broker
+    throttles. Order-path ``ltp()`` calls do not come through here."""
+    with order_priority():
+        return broker.quote(keys)
 
 
 def _start(broker: Any, keys: list[str], sig: str, what: str, order: bool = False):

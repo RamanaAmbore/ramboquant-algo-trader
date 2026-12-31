@@ -14,6 +14,7 @@ actions_preflight.py at module top (no cycle).
 import asyncio
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.brokers.priority import as_order
 from backend.api.algo.actions_preflight import run_preflight, diagnose_live_failure
 from backend.shared.exchanges import exch_or_default
 
@@ -62,7 +63,7 @@ async def _fetch_ltp(
     """
     key = f"{exchange}:{symbol}"
     try:
-        ltp_data = await loop.run_in_executor(None, broker.ltp, [key])
+        ltp_data = await loop.run_in_executor(None, as_order(broker.ltp), [key])
         return float((ltp_data.get(key) or {}).get("last_price") or 0) or None
     except Exception as e:
         logger.warning(
@@ -1708,7 +1709,7 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
             )
         await loop.run_in_executor(
             None,
-            lambda: broker.modify_order(order_id, variety=variety, **kwargs)
+            as_order(lambda: broker.modify_order(order_id, variety=variety, **kwargs))
         )
     except Exception as e:
         # Update the AlgoOrder row to REJECTED so the operator can see it.
@@ -1780,7 +1781,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
         pass
 
     await loop.run_in_executor(
-        None, lambda: broker.cancel_order(order_id, variety=variety)
+        None, as_order(lambda: broker.cancel_order(order_id, variety=variety))
     )
 
     # Mark CANCELLED in our order log — never clobber an already-final row.
@@ -1852,7 +1853,7 @@ async def _al_cancel_broker_orders(
     cancelled = 0
     errors    = 0
     try:
-        orders = await loop.run_in_executor(None, broker.orders)
+        orders = await loop.run_in_executor(None, as_order(broker.orders))
         open_orders = [
             o for o in (orders or [])
             if str(o.get("status", "")).upper()
@@ -1882,8 +1883,8 @@ async def _al_cancel_broker_orders(
             try:
                 await loop.run_in_executor(
                     None,
-                    lambda _oid=oid, _v=variety:
-                        broker.cancel_order(_oid, variety=_v),
+                    as_order(lambda _oid=oid, _v=variety:
+                             broker.cancel_order(_oid, variety=_v)),
                 )
                 cancelled += 1
                 logger.info(f"[LIVE] cancel_all_orders: cancelled {oid} [{acct}]")
