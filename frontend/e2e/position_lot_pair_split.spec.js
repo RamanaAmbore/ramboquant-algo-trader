@@ -17,9 +17,9 @@
  * Fixture (one account, one NIFTY root, mocked via page.route on
  * GET /api/positions/ — the same interception precedent as
  * derivatives_auto_default.spec.js / avg_direction_tint.spec.js):
- *   NIFTY26JUN24000CE  qty +150   pnl  150   -> splits into P1 (100) + P2 (50)
- *   NIFTY26JUN24500CE  qty -100   pnl  100   -> single pair, P1 counterparty
- *   NIFTY26JUN24600CE  qty  -50   pnl    0   -> single pair, P2 counterparty
+ *   NIFTY30JUN24000CE  qty +150   pnl  150   -> splits into P1 (100) + P2 (50)
+ *   NIFTY30JUN24500CE  qty -100   pnl  100   -> single pair, P1 counterparty
+ *   NIFTY30JUN24600CE  qty  -50   pnl    0   -> single pair, P2 counterparty
  * Expected after split: 4 display rows for 3 broker positions; the split
  * pieces of 24000CE carry pnl 100 (P1) + 50 (P2); Σ pnl stays 250 (a
  * double-count of the split would read 400).
@@ -46,6 +46,11 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockListedContracts } from './fixtures/listedContracts.js';
+
+test.beforeEach(async ({ page }) => {
+  await mockListedContracts(page, ['BANKNIFTY30JUN50000CE', 'NIFTY30JUN24000CE', 'NIFTY30JUN24500CE', 'NIFTY30JUN24600CE', 'NIFTY30JUN25500CE']);
+});
 
 test.use({ projects: ['chromium-desktop'] });
 
@@ -71,19 +76,19 @@ async function _switchDerivToPaired(page) {
 
 const LOT_ROWS = [
   {
-    tradingsymbol: 'NIFTY26JUN24000CE', symbol: 'NIFTY26JUN24000CE', exchange: 'NFO',
+    tradingsymbol: 'NIFTY30JUN24000CE', symbol: 'NIFTY30JUN24000CE', exchange: 'NFO',
     account: ACCT, product: 'NRML', quantity: 150, average_price: 100, last_price: 110,
     pnl: 150, realised: 0, unrealised: 150, day_pnl: 0, prev_settlement_pnl: 0,
     close_price: 100,
   },
   {
-    tradingsymbol: 'NIFTY26JUN24500CE', symbol: 'NIFTY26JUN24500CE', exchange: 'NFO',
+    tradingsymbol: 'NIFTY30JUN24500CE', symbol: 'NIFTY30JUN24500CE', exchange: 'NFO',
     account: ACCT, product: 'NRML', quantity: -100, average_price: 50, last_price: 40,
     pnl: 100, realised: 0, unrealised: 100, day_pnl: 0, prev_settlement_pnl: 0,
     close_price: 50,
   },
   {
-    tradingsymbol: 'NIFTY26JUN24600CE', symbol: 'NIFTY26JUN24600CE', exchange: 'NFO',
+    tradingsymbol: 'NIFTY30JUN24600CE', symbol: 'NIFTY30JUN24600CE', exchange: 'NFO',
     account: ACCT, product: 'NRML', quantity: -50, average_price: 30, last_price: 30,
     pnl: 0, realised: 0, unrealised: 0, day_pnl: 0, prev_settlement_pnl: 0,
     close_price: 30,
@@ -92,11 +97,11 @@ const LOT_ROWS = [
 
 // Intraday round-trip on a DIFFERENT account from LOT_ROWS's ACCT (not a
 // different root — an earlier version of this fixture used a BANKNIFTY
-// symbol to isolate it from the NIFTY waterfall, but BANKNIFTY26JUN50000CE
-// never rendered a single row — it isn't the real NIFTY26JUN* shape every
+// symbol to isolate it from the NIFTY waterfall, but BANKNIFTY30JUN50000CE
+// never rendered a single row — it isn't the real NIFTY30JUN* shape every
 // OTHER test in this file already proves renders correctly, so the "u="
 // underlying picker never resolved it. A different account on the SAME
-// proven NIFTY26JUN* symbol shape gives the identical isolation — a
+// proven NIFTY30JUN* symbol shape gives the identical isolation — a
 // different account is its own (account, root, option_type) group
 // regardless of root — without depending on an unproven symbol shape)
 // — bought 100, sold 80 today, net long 20 still open.
@@ -107,7 +112,7 @@ const LOT_ROWS = [
 // mocks its own response).
 const SPLIT_TAG_ACCT = 'ZG9999';
 const SPLIT_TAG_ROW = {
-  tradingsymbol: 'NIFTY26JUN25500CE', symbol: 'NIFTY26JUN25500CE', exchange: 'NFO',
+  tradingsymbol: 'NIFTY30JUN25500CE', symbol: 'NIFTY30JUN25500CE', exchange: 'NFO',
   account: SPLIT_TAG_ACCT, product: 'NRML', quantity: 20, average_price: 100, last_price: 101,
   pnl: 80, realised: 80, unrealised: 0, day_pnl: 80, prev_settlement_pnl: 0,
   close_price: 100, overnight_quantity: 0,
@@ -144,7 +149,7 @@ async function mockPositions(/** @type {import('@playwright/test').Page} */ page
 // `paired`-state badge in the grid, which also includes the two
 // counterparty rows' own single-row P1/P2 badges) keeps the check as
 // precise as the old `.badge-lotsplit`-count assertion was.
-const SPLIT_SYM = 'NIFTY26JUN24000CE'; // one derivatives row per position (issue 179)
+const SPLIT_SYM = 'NIFTY30JUN24000CE'; // one derivatives row per position (issue 179)
 const P1_ROW_ID = `${SPLIT_SYM}::${ACCT}::P1__pos`;
 const P2_ROW_ID = `${SPLIT_SYM}::${ACCT}::P2__pos`;
 
@@ -209,7 +214,7 @@ test.describe('Lot-pairing split — Derivatives Legs grid', () => {
     await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
     await _switchDerivToPaired(page);
     const split = page.locator(`.cand-row[data-symbol="${SPLIT_SYM}"] input[type="checkbox"]`);
-    const other = page.locator('.cand-row[data-symbol="NIFTY26JUN24500CE"] input[type="checkbox"]');
+    const other = page.locator('.cand-row[data-symbol="NIFTY30JUN24500CE"] input[type="checkbox"]');
     await expect(split).toBeChecked({ timeout: TIMEOUT });
     await split.uncheck();
     await expect(split).not.toBeChecked();
@@ -356,7 +361,7 @@ test.describe('St column header centering — MarketPulse Positions grid', () =>
 // ============================================================================
 
 const ACCT2 = 'ZJ6294';
-const TWO_ACCT_SYM = 'NIFTY26JUN25500CE';
+const TWO_ACCT_SYM = 'NIFTY30JUN25500CE';
 
 const TWO_ACCT_ROWS = [
   {

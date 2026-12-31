@@ -40,18 +40,23 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockListedContracts } from './fixtures/listedContracts.js';
+
+test.beforeEach(async ({ page }) => {
+  await mockListedContracts(page, ['NIFTY30JUN24000CE', 'NIFTY30JUN24500CE']);
+});
 
 const TIMEOUT = 20_000;
 const POSITIONS_RE = /\/api\/positions\/(\?.*)?$/;
 
 const ROWS = [
   {
-    tradingsymbol: 'NIFTY26JUN24000CE', symbol: 'NIFTY26JUN24000CE', exchange: 'NFO',
+    tradingsymbol: 'NIFTY30JUN24000CE', symbol: 'NIFTY30JUN24000CE', exchange: 'NFO',
     account: 'ZG0790', product: 'NRML', quantity: 1, average_price: 100, last_price: 110,
     pnl: 10, realised: 0, unrealised: 10, day_pnl: 0, prev_settlement_pnl: 0, close_price: 100,
   },
   {
-    tradingsymbol: 'NIFTY26JUN24500CE', symbol: 'NIFTY26JUN24500CE', exchange: 'NFO',
+    tradingsymbol: 'NIFTY30JUN24500CE', symbol: 'NIFTY30JUN24500CE', exchange: 'NFO',
     account: 'ZG0790', product: 'NRML', quantity: -1, average_price: 50, last_price: 40,
     pnl: 10, realised: 0, unrealised: 10, day_pnl: 0, prev_settlement_pnl: 0, close_price: 50,
   },

@@ -40,13 +40,18 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { mockListedContracts } from './fixtures/listedContracts.js';
+
+test.beforeEach(async ({ page }) => {
+  await mockListedContracts(page, ['NIFTY30DEC24000PE', 'NIFTY30DEC25000CE']);
+});
 
 test.setTimeout(60_000);
 
 const UNDERLYING = 'NIFTY';
-const CE_SYMBOL   = 'NIFTY26DEC25000CE';
-const PE_SYMBOL   = 'NIFTY26DEC24000PE';
-const EXPIRY      = '2026-12-31';
+const CE_SYMBOL   = 'NIFTY30DEC25000CE';
+const PE_SYMBOL   = 'NIFTY30DEC24000PE';
+const EXPIRY      = '2030-12-31';
 const ACCOUNT     = 'ZG0790';
 const DERIV_URL    = `/admin/derivatives?u=${UNDERLYING}`;
 
