@@ -4,21 +4,23 @@ The conn service holds its subscriptions in memory only, so a restart left the
 ticker connected with nothing subscribed until a caller asked again; the API
 skips symbols it believes are subscribed, and on a deploy it restarts too. The
 conn service is the only writer. The file maps `token -> [symbol,
-last_requested]`; tokens not requested for MAX_AGE_S are dropped so expired
-contracts do not accumulate.
+last_requested]`; only the newest MAX_TOKENS requested within MAX_AGE_S are read,
+so expired contracts do not accumulate towards Kite's 3000 per connection.
 """
 from __future__ import annotations
 
 import json
 import os
 import time
+from collections import Counter
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.state_paths import state_dir
 
 logger = get_logger(__name__)
 
-MAX_AGE_S = 14 * 86400
+MAX_AGE_S = 7 * 86400
+MAX_TOKENS = 2000  # leaves room below the limit for new subscriptions
 _RESTAMP_S = 86400  # an unchanged entry is rewritten at most once a day
 
 
@@ -39,8 +41,9 @@ def load() -> dict[int, tuple[str, float]]:
     cutoff = time.time() - MAX_AGE_S
     try:
         with open(path) as fh:
-            return {int(tok): (str(sym), float(ts))
-                    for tok, (sym, ts) in json.load(fh).items() if float(ts) >= cutoff}
+            live = [(int(tok), (str(sym), float(ts)))
+                    for tok, (sym, ts) in json.load(fh).items() if float(ts) >= cutoff]
+        return dict(sorted(live, key=lambda kv: kv[1][1], reverse=True)[:MAX_TOKENS])
     except FileNotFoundError:
         return {}
     except Exception as exc:
@@ -98,6 +101,8 @@ def restore_into_ticker() -> None:
 def seed_names(token_to_sym: dict[int, str]) -> None:
     """Name restored tokens in an API-side reader so their ticks are not dropped.
     Its `_sym_to_token` stays untouched: `has_sym` is False, callers re-subscribe."""
-    for tok, (sym, _ts) in load().items():
-        if sym:
+    stored = load()
+    uses = Counter(sym.upper() for sym, _ts in stored.values())
+    for tok, (sym, _ts) in stored.items():
+        if sym and uses[sym.upper()] == 1:  # same name on two exchanges: wait
             token_to_sym.setdefault(tok, sym)

@@ -102,3 +102,21 @@ def test_api_reader_publishes_restored_ticks_with_symbol(subs_path, tmp_path):
     reader, published = asyncio.run(run())
     assert [(p["sym"], p["ltp"]) for p in published] == [("INFY", 1500.0)]
     assert not reader.has_sym("INFY")
+
+
+def test_oversized_set_restores_only_the_newest(subs_path, monkeypatch):
+    from backend.brokers import ticker_subs_store as store
+    monkeypatch.setattr(store, "MAX_TOKENS", 2)
+    now = time.time()
+    subs_path.write_text(json.dumps(
+        {"1": ["A", now - 30], "2": ["B", now - 10], "3": ["C", now - 20]}))
+    assert _connect(_boot()) == {2, 3}
+
+
+def test_api_reader_skips_a_symbol_held_by_two_tokens(subs_path):
+    """The file has no exchange: seeding both would publish two prices as one."""
+    _post(kite_ticker.TickerManager(), [[1, "INFY"], [2, "INFY"], [3, "TCS"]])
+    names = {}
+    from backend.brokers.ticker_subs_store import seed_names
+    seed_names(names)
+    assert names == {3: "TCS"}
