@@ -75,7 +75,7 @@ after a row is updated. Ordering by `(run_priority, id)` makes agents at the def
 
 ## Decisions
 1. Syntax `#priority=N` (admin, 31 Dec).
-2. Priority only orders agents; it never blocks one from acting (taken on the admin's behalf).
+2. Priority only orders agents; it never blocks one from acting (admin, 31 Dec).
 3. Seeded loss and expiry agents stay at 5 for now and move to 1 in a later change (admin, 31 Dec).
 
 ## Not in this brief
