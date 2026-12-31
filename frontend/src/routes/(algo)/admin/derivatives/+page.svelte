@@ -6315,7 +6315,7 @@
               draftSelected={c.draftId != null && _selectedDraftIds.has(c.draftId)}
               onOpenChartTicket={(candidate) => openTicket({
                 symbol:    candidate.symbol,
-                exchange:  'NFO',
+                exchange:  candidate.exchange || getInstrument(candidate.symbol)?.e || '',
                 defaultTab:'chart',
                 accounts:  ticketAccounts,
                 account:   _rowTicketAccount(candidate),
@@ -6332,7 +6332,7 @@
                 // real currentQty for Close.
                 _ctxMenu = {
                   symbol: candidate.symbol,
-                  exchange: candidate.exchange || 'NFO',
+                  exchange: candidate.exchange || getInstrument(candidate.symbol)?.e || '',
                   x: ev.clientX,
                   y: ev.clientY,
                   candidate,
