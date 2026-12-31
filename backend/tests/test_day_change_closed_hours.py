@@ -122,7 +122,6 @@ class TestSourceChecks:
             "positions day P&L uses the poll-only baseline-diff formula "
             "without a market-open gate"
         )
-        # Both links: the row takes the shared selector's figure (bookRows.js).
         assert "selectPosition(r," in merge_body and "sel._day_pnl" in merge_body
         book = _src(_PULSE_UNIFIED_SRC.parent / "bookRows.js")
         sel = book[book.find("export function selectPosition("):].split("\n}")[0]
