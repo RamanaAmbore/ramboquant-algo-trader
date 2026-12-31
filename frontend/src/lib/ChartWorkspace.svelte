@@ -45,6 +45,7 @@
   import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import { chartStore } from '$lib/data/chartStore.svelte.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import {
@@ -727,23 +728,6 @@
   }
 
   /**
-   * Force a dimension re-measure after bars land. The ResizeObserver may
-   * have fired while the modal/portal was still laying out (container at
-   * zero width), leaving _chartW/_chartH stale. One rAF ensures the
-   * container has its final CSS dimensions.
-   */
-  function _measureChartContainer() {
-    requestAnimationFrame(() => {
-      const el = _chartContainerEl;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      const w = Math.max(360, Math.round(r.width));
-      const h = Math.max(200, Math.round(r.height));
-      if (w !== _chartW || h !== _chartH) { _chartW = w; _chartH = h; }
-    });
-  }
-
-  /**
    * Handle the empty-bars case after a broker fetch.
    * Returns true when the caller should early-return (retry scheduled
    * or bars kept from previous good fetch); false when the caller
@@ -906,7 +890,6 @@
         chartStore.setLoading(false);
         if (_histLoadingTimer) { clearTimeout(_histLoadingTimer); _histLoadingTimer = null; }
       }
-      _measureChartContainer();
     }
   }
 
@@ -1032,21 +1015,21 @@
   // _innerH is the price-chart's usable height — overlays + price lines must
   // not draw below CPAD_T + _innerH.
   const _bandH  = $derived((_showRsi ? RSI_H : 0) + (_showMacd ? MACD_H : 0));
-  const _innerH = $derived(_chartH - CPAD_T - CPAD_B - _bandH);
+  const _innerH = $derived(Math.max(10, _chartH - CPAD_T - CPAD_B - _bandH));
 
-  $effect(() => {
-    const el = _chartContainerEl;
-    if (!el) return;
-    const ro = new ResizeObserver((entries) => {
-      for (const entry of entries) {
-        const cr = entry.contentRect;
-        _chartW = Math.max(360, Math.round(cr.width));
-        _chartH = Math.max(200, Math.round(cr.height));
-      }
-    });
-    ro.observe(el);
-    return () => ro.disconnect();
-  });
+  // viewBox = the measured box (use:chartSize): 1 unit = 1 CSS px on every
+  // screen, so no minimum clamp. A pinned popup is positioned in px, so a
+  // size change drops it.
+  function _setChartSize(/** @type {number} */ w, /** @type {number} */ h) {
+    _chartW = w; _chartH = h;
+    _chartPinned = false; _chartHover = null;
+  }
+  let _itW = $state(720);
+  let _itH = $state(160);
+  function _setIntradaySize(/** @type {number} */ w, /** @type {number} */ h) {
+    _itW = w; _itH = h;
+    _intradayPinned = false; _intradayHover = null;
+  }
 
   // ── Zoom + pan (historical) ───────────────────────────────────────
   /** @type {{xMin:number,xMax:number}|null} */
@@ -1492,8 +1475,7 @@
     if (!_ticks.length) { _intradayHover = null; return; }
     const svg  = /** @type {SVGSVGElement} */ (e.currentTarget);
     const rect = svg.getBoundingClientRect();
-    // The intraday SVG uses a fixed 720×160 viewBox with preserveAspectRatio=none.
-    const W2 = 720, P2L = 44, P2R = 8;
+    const W2 = _itW, P2L = 44, P2R = 8;
     const xRel = ((e.clientX - rect.left) / rect.width) * W2;
     const xs   = _ticks.map(t => +new Date(t.ts));
     const tMin = Math.min(...xs);
@@ -2004,7 +1986,7 @@
   {/if}
 
   <!-- Historical OHLCV chart — fills available height via flex -->
-  <div class="cw-chart-container" bind:this={_chartContainerEl}>
+  <div class="cw-chart-container" bind:this={_chartContainerEl} use:chartSize={_setChartSize}>
     <!-- Visible fetch overlay — appears ~150ms after the load starts
          so warm cache hits (which return in one frame) don't flash.
          When visible, signals the operator that we're going past the
@@ -2365,8 +2347,8 @@
           No ticks captured for {symbol}{mode === 'sim' ? ' (start the simulator)' : ''}.
         </div>
       {:else if _ticks.length}
-        {@const W2 = 720}
-        {@const H2 = 160}
+        {@const W2 = _itW}
+        {@const H2 = _itH}
         {@const P2L = 44} {@const P2R = 8} {@const P2T = 8} {@const P2B = 20}
         {@const _t2xs  = _ticks.map(t => +new Date(t.ts))}
         {@const _t2min = Math.min(..._t2xs)}
@@ -2400,7 +2382,7 @@
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
         <!-- Intraday SVG: hover + click-pin are pointer-native; role="application" set. -->
         <svg viewBox="0 0 {W2} {H2}" preserveAspectRatio="none"
-             class="cw-intraday-svg" role="application" aria-label="Intraday tick chart — click to pin"
+             class="cw-intraday-svg" use:chartSize={_setIntradaySize} role="application" aria-label="Intraday tick chart — click to pin"
              onpointermove={_onIntradayPointerMove}
              onpointerleave={() => { if (!_intradayPinned) _intradayHover = null; }}
              onclick={_onIntradayClick}>

@@ -16,6 +16,7 @@
   import { priceFmt } from '$lib/format';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import ChartPopup from '$lib/ChartPopup.svelte';
   import {
     buildIndexSamples, indexXDomain, valueYDomain, buildLinePath,
@@ -69,13 +70,21 @@
     if (ticks.length) untrack(() => _pulse.notify('equity'));
   });
 
-  const W       = 720;
+  // viewBox = the measured svg box (use:chartSize): 1 unit = 1 CSS px. The CSS
+  // box keeps the 720:height shape (never below 3/4 of height on a phone).
+  let W = $state(720);
+  let _measuredH = $state(0);
+  const H = $derived(_measuredH || height);
+  function _setSize(/** @type {number} */ w, /** @type {number} */ h) {
+    W = w; _measuredH = h;
+    hover = null;   // its pixel position is stale
+  }
   const PAD_L   = 60;
   const PAD_R   = 16;
   const PAD_T   = 12;
   const PAD_B   = 28;
   const innerW  = $derived(W - PAD_L - PAD_R);
-  const innerH  = $derived(height - PAD_T - PAD_B);
+  const innerH  = $derived(H - PAD_T - PAD_B);
 
   // ── Domains ──────────────────────────────────────────────────────
   // Sprint 30 — the domain union below only ever fires when a benchmark
@@ -269,7 +278,8 @@
     </div>
   {:else}
     <div class="cp-frame">
-    <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
+    <svg viewBox="0 0 {W} {H}" use:chartSize={_setSize}
+         style="aspect-ratio: 720 / {height}; min-height: {height * 0.75}px" preserveAspectRatio="none"
          class="eq-svg" role="img" aria-label="Equity P&L curve"
          onpointermove={onPointerMove} onpointerleave={onPointerLeave}>
       <!-- Plot-area background tint — first child so it sits behind
@@ -281,11 +291,11 @@
             fill="url(#eq-grad-up)"
             opacity="0.18" class="data-path"/>
       <defs>
-        <linearGradient id="eq-grad-up" x1="0" y1="0" x2="0" y2={height}
+        <linearGradient id="eq-grad-up" x1="0" y1="0" x2="0" y2={H}
                         gradientUnits="userSpaceOnUse">
           <stop offset="0%" stop-color="var(--algo-green)" />
-          <stop offset={`${(yOf(0) / height) * 100}%`} stop-color="var(--algo-green)" />
-          <stop offset={`${(yOf(0) / height) * 100}%`} stop-color="var(--algo-red)" />
+          <stop offset={`${(yOf(0) / H) * 100}%`} stop-color="var(--algo-green)" />
+          <stop offset={`${(yOf(0) / H) * 100}%`} stop-color="var(--algo-red)" />
           <stop offset="100%" stop-color="var(--algo-red)" />
         </linearGradient>
       </defs>
@@ -305,8 +315,8 @@
 
       <!-- x-axis labels -->
       {#each xLabels as l}
-        <line class="chart-grid-line-minor" x1={l.x} x2={l.x} y1={PAD_T} y2={height - PAD_B} />
-        <text x={l.x} y={height - PAD_B + 14} text-anchor="middle"
+        <line class="chart-grid-line-minor" x1={l.x} x2={l.x} y1={PAD_T} y2={H - PAD_B} />
+        <text x={l.x} y={H - PAD_B + 14} text-anchor="middle"
               fill="var(--c-white)" font-size="11" font-weight="600">{l.label}</text>
       {/each}
 
@@ -338,7 +348,7 @@
       {#if scrubbedTs && !hover}
         {@const _stMs = Date.parse(scrubbedTs)}
         {#if Number.isFinite(_stMs) && xDomain}
-          <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={height - PAD_B}
+          <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={H - PAD_B}
                 stroke="var(--algo-amber-70)" stroke-width="1.25"
                 stroke-dasharray="4 3" />
         {/if}
@@ -350,7 +360,7 @@
              its fill is green/red by sign via dotColor, outline white as before. -->
         <ChartCrosshair
           x={hover?.x} y={hover?.y}
-          bounds={{ top: PAD_T, bottom: height - PAD_B, left: PAD_L, right: W - PAD_R }}
+          bounds={{ top: PAD_T, bottom: H - PAD_B, left: PAD_L, right: W - PAD_R }}
           mode="vertical"
           dotColor={(hover?.pnl ?? 0) >= 0 ? 'var(--c-long)' : 'var(--c-short)'}
           dotStroke="#fff"
@@ -358,7 +368,7 @@
       {/if}
     </svg>
     {#if hover}
-      <ChartPopup x={hover?.x} y={hover?.y} viewW={W} viewH={height}>
+      <ChartPopup x={hover?.x} y={hover?.y} viewW={W} viewH={H}>
         <div class="chart-tooltip-ts">{_hoverLabel}</div>
         <div class="chart-tooltip-row">
           <span class="chart-tooltip-value" class:up={(hover?.pnl ?? 0) >= 0} class:down={(hover?.pnl ?? 0) < 0}>

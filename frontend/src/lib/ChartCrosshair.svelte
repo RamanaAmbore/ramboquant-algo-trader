@@ -46,7 +46,9 @@
   } = $props();
 </script>
 
-<g class="chart-crosshair" aria-hidden="true">
+<!-- pointer-events none: the line sits under the pointer, and it is removed on
+     pointerdown, which would swallow the chart's click. -->
+<g class="chart-crosshair" aria-hidden="true" pointer-events="none">
   {#if (mode === 'vertical' || mode === 'both') && x != null}
     <line x1={x} x2={x} y1={bounds.top} y2={bounds.bottom}
           stroke="var(--algo-amber-50)" stroke-width="1" stroke-dasharray="3 2"/>

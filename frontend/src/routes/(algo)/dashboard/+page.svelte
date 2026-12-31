@@ -10,6 +10,7 @@
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
   import UnifiedLog from '$lib/UnifiedLog.svelte';
   import SymbolPanel from '$lib/SymbolPanel.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import CardControls from '$lib/CardControls.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import RefreshButton from '$lib/RefreshButton.svelte';
@@ -760,8 +761,13 @@
   );
 
   // ── Equity chart SVG constants ─────────────────────────────────────
-  const CHART_W = 600;
-  const CHART_H = 220;
+  // viewBox = the measured svg box (use:chartSize): 1 unit = 1 CSS px.
+  let CHART_W = $state(600);
+  let CHART_H = $state(220);
+  function _setEqSize(/** @type {number} */ w, /** @type {number} */ h) {
+    CHART_W = w; CHART_H = h;
+    _hoverIdx = null;
+  }
   // Y-axis labels moved to the left (2026-10 CardHeader sweep round 3,
   // Part C) to match NavTab's own convention (`_pad.l - 8`, text-anchor
   // "end") — same tabbed card, different tab, previously the only one
@@ -773,8 +779,8 @@
   const PAD_R = 8;
   const PAD_T = 12;
   const PAD_B = 28;
-  const INNER_W = CHART_W - PAD_L - PAD_R;
-  const INNER_H = CHART_H - PAD_T - PAD_B;
+  const INNER_W = $derived(CHART_W - PAD_L - PAD_R);
+  const INNER_H = $derived(CHART_H - PAD_T - PAD_B);
 
   // ── Equity chart series + toggle state ────────────────────────────
   // 6 series — operator picks which to show. Default 3 (H, P, ΔH+ΔP)
@@ -1542,6 +1548,7 @@
       </div>
       <svg
         class="eq-svg"
+        use:chartSize={_setEqSize}
         viewBox="0 0 {CHART_W} {CHART_H}"
         preserveAspectRatio="none"
         role="img"

@@ -28,6 +28,7 @@
   import { userRole, userCaps, hasCap } from '$lib/rbac';
   import RefreshButton from '$lib/RefreshButton.svelte';
   import PageHeaderActions from '$lib/PageHeaderActions.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import CardHeader from '$lib/CardHeader.svelte';
 
   // SvelteKit's typed router only declared `slug?:` for this folder
@@ -116,6 +117,10 @@
     return (tied / strat.capacity_cap_inr) * 100;
   }
   const capUtil = $derived(_capUtil());
+
+  // P&L curve viewBox = its measured box (use:chartSize): 1 unit = 1 CSS px.
+  let curveW = $state(720);
+  let curveH = $state(240);
 </script>
 
 <svelte:head>
@@ -355,8 +360,8 @@
       </div>
     {:else}
       {@const _pad = { l: 50, r: 12, t: 12, b: 24 }}
-      {@const W = 720}
-      {@const H = 220}
+      {@const W = curveW}
+      {@const H = curveH}
       {@const innerW = W - _pad.l - _pad.r}
       {@const innerH = H - _pad.t - _pad.b}
       {@const totals = snapshots.map(p => p.total_pnl)}
@@ -370,7 +375,7 @@
       {@const totalPath = snapshots.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i)} ${yOf(p.total_pnl)}`).join(' ')}
       {@const realisedPath = snapshots.map((p, i) => `${i === 0 ? 'M' : 'L'} ${xOf(i)} ${yOf(p.realised_pnl)}`).join(' ')}
       {@const zeroY = yOf(0)}
-      <svg class="strat-curve-svg" viewBox="0 0 720 220" preserveAspectRatio="none"
+      <svg class="strat-curve-svg" viewBox="0 0 {curveW} {curveH}" use:chartSize={(w, h) => { curveW = w; curveH = h; }} preserveAspectRatio="none"
            aria-label="Per-strategy P&L curve">
 
         <!-- Grid lines (5 horizontal). -->

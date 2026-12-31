@@ -28,12 +28,18 @@
   import { withEstMark, estTip, navSessionEstimated } from '$lib/data/priceEstimate.js';
   import { tradingSessionDateIST } from '$lib/dateFormat.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import ChartPopup from '$lib/ChartPopup.svelte';
   import { priceFmt } from '$lib/format';
 
   // SVG viewBox geometry — shared by the template and the hover handler.
-  const NAV_W = 760;
-  const NAV_H = 260;
+  // viewBox = the measured svg box (use:chartSize): 1 unit = 1 CSS px.
+  let NAV_W = $state(760);
+  let NAV_H = $state(260);
+  function _setSize(/** @type {number} */ w, /** @type {number} */ h) {
+    NAV_W = w; NAV_H = h;
+    hovIdx = null;
+  }
   const NAV_PAD = { l: 60, r: 12, t: 30, b: 24 };   // t clears the EOD badge
 
   // `showChip` — the viewer may see NAV (view_nav). The chip reads navStore:
@@ -66,7 +72,6 @@
   function _onPointerMove(e) {
     if (history.length < 2) return;
     const rect = /** @type {SVGElement} */ (e.currentTarget).getBoundingClientRect();
-    // preserveAspectRatio="none": viewBox x maps linearly across the full width.
     const vbX = ((e.clientX - rect.left) / rect.width) * NAV_W;
     const innerW = NAV_W - NAV_PAD.l - NAV_PAD.r;
     const frac = Math.max(0, Math.min(1, (vbX - NAV_PAD.l) / innerW));
@@ -218,7 +223,7 @@
     <!-- Pointer handlers only drive the hover crosshair; the aria-label
          already names the chart, and there is no keyboard action to expose. -->
     <div class="cp-frame">
-    <svg class="nav-svg" viewBox="0 0 {NAV_W} {NAV_H}" preserveAspectRatio="none"
+    <svg class="nav-svg" use:chartSize={_setSize} viewBox="0 0 {NAV_W} {NAV_H}" preserveAspectRatio="none"
          aria-label="Firm NAV history (end-of-day, one point per trading day)"
          onpointermove={_onPointerMove}
          onpointerleave={_onPointerLeave}>

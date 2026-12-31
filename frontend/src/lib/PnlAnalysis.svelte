@@ -9,6 +9,7 @@
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import PnlPanel   from '$lib/PnlPanel.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import { chartSize } from '$lib/actions/chartSize.js';
   import ChartPopup from '$lib/ChartPopup.svelte';
   import Select     from '$lib/Select.svelte';
   import AlgoTabs   from '$lib/AlgoTabs.svelte';
@@ -359,9 +360,15 @@
   });
 
   // ── Benchmark SVG chart ────────────────────────────────────────────────────
-  const W = 560, H = 160, PAD_L = 50, PAD_R = 12, PAD_T = 12, PAD_B = 24;
-  const CW = W - PAD_L - PAD_R;
-  const CH = H - PAD_T - PAD_B;
+  // viewBox = the measured svg box (use:chartSize): 1 unit = 1 CSS px.
+  let W = $state(560), H = $state(160);
+  const PAD_L = 50, PAD_R = 12, PAD_T = 12, PAD_B = 24;
+  const CW = $derived(W - PAD_L - PAD_R);
+  const CH = $derived(H - PAD_T - PAD_B);
+  function _setSize(/** @type {number} */ w, /** @type {number} */ h) {
+    W = w; H = h;
+    hovX = null;
+  }
 
   const chartData = $derived.by(() => {
     const bmVisible = (bmSeries ?? []).filter(
@@ -607,6 +614,7 @@
       <svg
         class="perf-svg"
         viewBox="0 0 {W} {H}"
+        use:chartSize={_setSize}
         aria-label="Performance chart"
         role="img"
         onmousemove={handleMouseMove}
@@ -1099,6 +1107,8 @@
     display: block;
     width: 100%;
     height: auto;
+    aspect-ratio: 560 / 160;
+    min-height: 120px;
     max-height: 160px;
     overflow: visible;
   }

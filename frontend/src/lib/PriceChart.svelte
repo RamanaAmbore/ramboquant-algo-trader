@@ -14,6 +14,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
+  import { chartSize, fitLabels, labelWidth } from '$lib/actions/chartSize.js';
   import ChartPopup from '$lib/ChartPopup.svelte';
 
   const _pulse = createChartRefreshPulse();
@@ -165,12 +166,20 @@
   });
 
   // ── Chart geometry ─────────────────────────────────────────────────
-  const W = 720;            // viewBox width (scales to container via 100%)
+  // viewBox = the measured svg box (use:chartSize): 1 unit = 1 CSS px.
+  // `height` only sets the CSS height (--chart-h); geometry reads H.
+  let W = $state(720);
+  let _measuredH = $state(0);
+  const H = $derived(_measuredH || height);
+  function _setSize(/** @type {number} */ w, /** @type {number} */ h) {
+    W = w; _measuredH = h;
+    hideHover(); _crossX = null;   // their pixel positions are stale
+  }
   const PAD_L = 48, PAD_R = 8, PAD_T = 8, PAD_B = 22;
 
-  const xAxisY = $derived(height - PAD_B);
+  const xAxisY = $derived(H - PAD_B);
   const innerW = $derived(W - PAD_L - PAD_R);
-  const innerH = $derived(height - PAD_T - PAD_B);
+  const innerH = $derived(H - PAD_T - PAD_B);
 
   // ── Zoom + pan ─────────────────────────────────────────────────────
   // `zoom` overrides the auto x-domain when non-null. Set by wheel /
@@ -424,6 +433,12 @@
       return { t, x: PAD_L + ((t - tMin) / tSpan) * innerW, label: `${hh}:${mm}:${ss}` };
     });
   });
+  // A narrow plot shows fewer time labels: the two ends first.
+  const xLabelShown = $derived(fitLabels(xTicks.map((t, i) => ({
+    x: t.x, w: labelWidth(t.label, 11),
+    anchor: i === 0 ? 'start' : (i === xTicks.length - 1 ? 'end' : 'middle'),
+    rank: i === 0 || i === xTicks.length - 1 ? 0 : 1,
+  })), 8));
 </script>
 
 <div class="price-chart algo-chart-frame fs-pass {_pulse.classOf('chart')}" style="--chart-h: {height}px">
@@ -469,7 +484,8 @@
          interactions. role="application" communicates this to AT; a
          keyboard-only zoom/pan equivalent is not practical for this chart type. -->
     <div class="cp-frame fs-pass">
-    <svg viewBox="0 0 {W} {height}" preserveAspectRatio="none"
+    <svg viewBox="0 0 {W} {H}" preserveAspectRatio="none"
+         use:chartSize={_setSize}
          class="chart-svg fs-fill" class:chart-panning={pan !== null}
          role="application" aria-label="Price chart — wheel to zoom, drag to pan, click to pin"
          onwheel={onWheel}
@@ -500,11 +516,13 @@
         {#if i > 0}
           <line class="chart-grid-line-minor" x1={xt.x} x2={xt.x} y1={PAD_T} y2={xAxisY}/>
         {/if}
-        <text x={xt.x} y={height - 6}
-              text-anchor={i === 0 ? 'start' : (i === xTicks.length - 1 ? 'end' : 'middle')}
-              fill="var(--c-white)" font-size="11" font-weight="600" font-family="monospace">
-          {xt.label}
-        </text>
+        {#if xLabelShown[i]}
+          <text x={xt.x} y={H - 6}
+                text-anchor={i === 0 ? 'start' : (i === xTicks.length - 1 ? 'end' : 'middle')}
+                fill="var(--c-white)" font-size="11" font-weight="600" font-family="monospace">
+            {xt.label}
+          </text>
+        {/if}
       {/each}
       <!-- X-axis baseline -->
       <line x1={PAD_L} x2={W - PAD_R} y1={xAxisY} y2={xAxisY}
@@ -591,7 +609,7 @@
         {@const _stMs = +new Date(scrubbedTs)}
         {#if Number.isFinite(_stMs) && _stMs >= tMin && _stMs <= tMax}
           <line x1={xOf(scrubbedTs)} x2={xOf(scrubbedTs)}
-                y1={PAD_T} y2={height - PAD_B}
+                y1={PAD_T} y2={H - PAD_B}
                 stroke="var(--algo-amber-70)" stroke-width="1.25"
                 stroke-dasharray="4 3" />
         {/if}
@@ -605,7 +623,7 @@
       {@const _px    = hover?.price}
       {@const _total = (_qty != null && _px != null) ? _qty * _px : null}
       {@const _slip  = hover?.slippage}
-      <ChartPopup x={hover?.x} y={hover?.y} viewW={W} viewH={height}>
+      <ChartPopup x={hover?.x} y={hover?.y} viewW={W} viewH={H}>
         <div class="chart-tooltip-ts">{hover?.kind?.toUpperCase()} · {hover?.side}{#if _qty != null} · {_qty}×{/if}</div>
         <div class="chart-tooltip-row">
           <span class="chart-tooltip-value">{fmtPrice(_px)}{#if _total != null} → {fmtPrice(_total)}{/if} @ {fmtTime(hover?.ts)}</span>
@@ -641,12 +659,8 @@
     --ch-title-transform: none;
     --ch-title-font-family: monospace;
     width: 100%;
-    /* Cap chart width on desktop so the viewBox (720×height) doesn't
-       get horizontally stretched by preserveAspectRatio="none" into a
-       distorted, low-density line. On mobile we want full-width.
-       960px lets two charts sit side-by-side in a grid layout at
-       1920+ widths and matches the natural aspect of a 720-unit
-       viewBox at ~180px tall. */
+    /* Cap chart width on desktop so two charts sit side by side in a grid
+       at 1920+ widths; full screen lifts the cap. */
     max-width: 960px; /* lifted in full screen by .fs-pass */
     --fs-fill-min: 140px;
   }

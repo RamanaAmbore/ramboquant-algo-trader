@@ -25,6 +25,12 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 
 **Order pills and cards are one size** — Every order status pill, on the order card and the chase rows, is `.algo-status-pill` (fixed width, one line; a long status gets a short label or an ellipsis, full text in `title`). Every order card reserves three chip lines (`.oc-chips`) and `.oc-actions-slot` (buttons and the note), used or not. Full screen grows the list container, never a single card or row. Spec: `e2e/order_pill_card_size.spec.js`.
 
+**Chart text never scales (#178)** — Every hand-rolled SVG chart with text draws 1 viewBox unit = 1 CSS px: `use:chartSize` ([chartSize.js](../../frontend/src/lib/actions/chartSize.js)) reports the box, and viewBox and geometry follow it, so full screen grows only the plot.
+- The measured element's CSS height must not come from the viewBox (fixed height, flex fill, or `aspect-ratio`).
+- Stored pixel positions (hover, pin) are cleared on size change, or derived from the data point (payoff).
+- A narrow plot drops labels (`fitLabels`), never shrinks them. Textless sparklines use `vector-effect: non-scaling-stroke` instead.
+- Spec: `e2e/chart_text_size.spec.js`.
+
 **Column widths are user-adjustable on every grid** — A new grid needs a stable `data-colw="<id>"` on its container. Code: `lib/data/columnWidths.js` (store, ag-Grid) and `lib/actions/resizableColumns.js` (tables, CSS grids; applied once on `<body>` by the root layout).
 - ag-Grid: pass the grid to `syncGridRowHeightVar(el, grid)` or call `attachColumnWidths(grid, el)`.
 - `<table>`: the attribute is enough (first thead row is the header).
