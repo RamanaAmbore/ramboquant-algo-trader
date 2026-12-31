@@ -307,7 +307,7 @@
          row's own real symbol via `formatSymbol()`, which was already
          the only branch that could ever execute. -->
     <span class="sym-main {_optClass}">{formatSymbol(c.symbol)}</span>
-    {#if legsTab !== 'legs'}<PairLabels closeId={c._closeId} netId={c._netId} />{/if}
+    {#if legsTab !== 'legs'}<PairLabels closeId={c._closeId} netId={c._netId} reason={c._reason} />{/if}
     {#if legsTab === 'legs' && c.kind === 'eq'}
       <!-- Equity-holding leg tag — operator scanning the
            Candidates panel sees at a glance which row is

@@ -7,6 +7,50 @@ export const BUCKET_LABEL = {
   close: 'To close', netted: 'Netted', otm: 'OTM', fut: 'Futures', unknown: 'Not known',
 };
 
+/** Short line beside each heading. */
+export const BUCKET_HINT = {
+  close: 'action required before expiry',
+  netted: 'broker nets at settlement — no action needed',
+  otm: 'no close needed — monitor only',
+  fut: 'no paired option — not closed by the expiry plan',
+  unknown: 'not classified — check before expiry',
+};
+
+const CLOSE_HELP = {
+  commodity: 'Unhedged ITM commodity position — no offsetting leg to net against. Close manually before expiry; otherwise it settles at expiry pricing.',
+  equity: 'ITM equity option — physical settlement risk. Close manually before expiry to avoid a delivery obligation.',
+};
+
+const BUCKET_HELP = {
+  netted: 'MCX ITM positions that offset each other (opposite-side legs of comparable value) — the broker nets these automatically at settlement. No manual action needed.',
+  otm: 'Option outside the close rules (OTM, ATM or NTM) — no close needed. The backend close plan decides.',
+  fut: 'A future with no option paired against it. The expiry close plan does not close futures.',
+  unknown: 'The close plan does not know what this position needs: its price is unknown, its quantity changed since the plan was made, or it is not in the plan. Check it yourself.',
+};
+
+/**
+ * Popup text of a heading. "To close" differs for commodity and equity.
+ * @param {string} bucket
+ * @param {any[]} rows rows under the heading
+ */
+export function bucketHelp(bucket, rows) {
+  if (bucket !== 'close') return BUCKET_HELP[bucket] || '';
+  const segments = [...new Set(rows.filter((r) => r._toCloseQty).map((r) => r._segment))].sort();
+  return segments.map((s) => CLOSE_HELP[s]).filter(Boolean).join(' ');
+}
+
+/**
+ * Popup text of a C or N label: what the id means, then the plan's reason.
+ * @param {string} id 'C1' or 'N1'
+ * @param {string} [reason]
+ */
+export function labelHelp(id, reason = '') {
+  const what = id.startsWith('C')
+    ? 'sequential id for positions that need manual close action before expiry.'
+    : 'this position is netted against its paired opposite leg.';
+  return `${id} — ${what} ${reason || ''}`.trim();
+}
+
 const BUCKET_ORDER = Object.keys(BUCKET_LABEL);
 
 /**

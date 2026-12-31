@@ -161,8 +161,17 @@ for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Ex
       for (const [head, sym] of [['otm', OTM_PUT], ['fut', LONE_FUT], ['unknown', UNKNOWN_CALL]]) {
         expect(seq[seq.indexOf(head) + 1]).toBe(sym);
       }
-      await expect(page.locator('.bucket-head[data-bucket="close"]')).toHaveText('To close');
-      await expect(page.locator('.bucket-head[data-bucket="unknown"]')).toHaveText('Not known');
+      for (const [bucket, label, count, hint] of [
+        ['close', 'To close', '4', 'action required before expiry'],
+        ['otm', 'OTM', '1', 'no close needed — monitor only'],
+        ['fut', 'Futures', '1', 'no paired option'],
+        ['unknown', 'Not known', '1', 'not classified'],
+      ]) {
+        const head = page.locator(`.bucket-head[data-bucket="${bucket}"]`);
+        await expect(head.locator('.bucket-head-label')).toHaveText(label);
+        await expect(head.locator('.bucket-head-count')).toHaveText(count);
+        await expect(head.locator('.bucket-head-hint')).toContainText(hint);
+      }
       // The partly netted put has both; the netted put and the future only N.
       expect((await labels(page, DEEP_PUT)).map((t) => t[0])).toEqual(['C', 'N']);
       expect(await labels(page, FURTHER_PUT)).toEqual(['N1']);
@@ -183,6 +192,26 @@ for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Ex
       expect(seq).not.toContain('otm');
       for (const sym of [DEEP_PUT, FURTHER_PUT, FUTURE]) expect(await labels(page, sym)).toEqual([]);
     });
+  });
+}
+
+for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Exp Close', /^Exp Close/]])) {
+  test(`${name}: headings and C/N labels explain themselves on click, without opening a ticket`, async ({ page }) => {
+    await open(page);
+    await view(page, pattern);
+    await expect(legRows(page)).toHaveCount(4, { timeout: 15_000 });
+    const popup = page.locator('[role="tooltip"], [role="dialog"]').filter({ visible: true });
+    for (const [button, text] of /** @type {const} */ ([
+      [page.locator('.bucket-head[data-bucket="close"] .bucket-head-label'), 'Unhedged ITM commodity position'],
+      [row(page, DEEP_PUT).getByRole('button', { name: /What does C\d mean/ }), 'need manual close action'],
+      [row(page, FURTHER_PUT).getByRole('button', { name: 'What does N1 mean?' }), 'netted against its paired opposite leg. Netted: the broker settles'],
+    ])) {
+      await button.click();
+      await expect(popup.filter({ hasText: text })).toHaveCount(1);
+      await expect(page.locator('.ot-lots-input')).toHaveCount(0);
+      await page.keyboard.press('Escape');
+      await expect(popup.filter({ hasText: text })).toHaveCount(0);
+    }
   });
 }
 

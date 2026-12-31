@@ -6262,7 +6262,7 @@
             {/each}
           {/if}
           {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairKey ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
-            {#if _bucketHeads[_ci]}<BucketHeading bucket={_bucketHeads[_ci]} />{/if}
+            {#if _bucketHeads[_ci]}<BucketHeading bucket={_bucketHeads[_ci]} rows={displayedCandidates} />{/if}
             <CandidateLegRow
               {c}
               ci={_ci}

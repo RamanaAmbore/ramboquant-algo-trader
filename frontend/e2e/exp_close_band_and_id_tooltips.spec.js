@@ -20,7 +20,7 @@ function readSrc() {
 }
 
 test('CandidateLegRow renders the pair labels outside the Legs view', () => {
-  expect(readSrc()).toContain("{#if legsTab !== 'legs'}<PairLabels closeId={c._closeId} netId={c._netId} />{/if}");
+  expect(readSrc()).toContain("{#if legsTab !== 'legs'}<PairLabels closeId={c._closeId} netId={c._netId} reason={c._reason} />{/if}");
 });
 
 for (const [name, pattern] of /** @type {const} */ ([
@@ -28,7 +28,7 @@ for (const [name, pattern] of /** @type {const} */ ([
   ['id chip', /expiry-id-chip/],
   ['order status chip', /expiry-ord|ORDER_STATUS_LABEL/],
   ['tooltip popup', /InfoHint/],
-  ['reason text', /data-expiry-reason|_reason/],
+  ['reason text on the row', /data-expiry-reason|title=\{[^}]*_reason/],
 ])) {
   test(`CandidateLegRow has no ${name}`, () => {
     expect(fs.readFileSync(SRC_PATH, 'utf8')).not.toMatch(pattern);

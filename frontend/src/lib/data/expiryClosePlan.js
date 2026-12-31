@@ -184,6 +184,7 @@ function _legRow(leg, base, seg, { openQty, stale, group }) {
     _toCloseQty: amounts?.toClose || null,
     _replanning: stale,
     _unknown: !amounts,
+    _reason: amounts ? String(leg.reason || '') : '',
     _band: amounts?.toClose ? 'close' : (group ? 'netted' : 'otm'),
   };
 }

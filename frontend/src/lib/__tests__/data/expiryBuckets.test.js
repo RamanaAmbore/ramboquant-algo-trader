@@ -3,7 +3,7 @@ import { describe, it, expect } from 'vitest';
 import {
   planToBandRows, planToPairedRows, planToExpiryRows, planCloseCount,
 } from '$lib/data/expiryClosePlan.js';
-import { bucketHeads } from '$lib/data/expiryBuckets.js';
+import { bucketHeads, bucketHelp, labelHelp, BUCKET_LABEL, BUCKET_HINT } from '$lib/data/expiryBuckets.js';
 import {
   PAIR_LEGS, pairPlan, pairBook, pairKey, DEEP_PUT, FURTHER_PUT, NEAR_CALL, FUTURE, PAIR_ACCOUNT,
 } from '../../../../e2e/fixtures/expiryPairBook.js';
@@ -115,5 +115,34 @@ describe('buckets and pair labels', () => {
     const rows = expiry([...PAIR_LEGS, OTM]);
     expect(bucketHeads(rows, true)).toEqual(['close', '', '', '', 'otm']);
     expect(bucketHeads(rows, false)).toEqual(['', '', '', '', '']);
+  });
+});
+
+describe('heading and label help', () => {
+  it('every bucket has a hint and popup text', () => {
+    for (const bucket of Object.keys(BUCKET_LABEL)) {
+      expect(BUCKET_HINT[bucket]).toBeTruthy();
+      expect(bucketHelp(bucket, [{ _toCloseQty: 1, _segment: 'commodity' }])).toBeTruthy();
+    }
+  });
+
+  it('To close explains commodity, equity or both', () => {
+    const mcx = { _toCloseQty: -1, _segment: 'commodity' };
+    const eq = { _toCloseQty: -1, _segment: 'equity' };
+    expect(bucketHelp('close', [mcx])).toContain('commodity');
+    expect(bucketHelp('close', [mcx])).not.toContain('equity option');
+    expect(bucketHelp('close', [eq])).toContain('equity option');
+    expect(bucketHelp('close', [mcx, eq])).toMatch(/commodity.*equity option/);
+  });
+
+  it('a label says what its id means, then the plan reason', () => {
+    expect(labelHelp('C2', 'deep ITM')).toMatch(/^C2 .*manual close.*deep ITM$/);
+    expect(labelHelp('N1')).toMatch(/^N1 .*paired opposite leg\.$/);
+  });
+
+  it('rows carry the plan reason, and none when unknown', () => {
+    expect(at(expiry(), DEEP_PUT)._reason).toContain('unhedged');
+    const book = pairBook().filter((r) => r.symbol !== FUTURE);
+    expect(at(expiry(PAIR_LEGS, book), DEEP_PUT)._reason).toBe('');
   });
 });
