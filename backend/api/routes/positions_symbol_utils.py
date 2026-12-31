@@ -9,7 +9,7 @@ def _option_type(tradingsymbol: str) -> "str | None":
     """Derive CE/PE option type from the tradingsymbol's own suffix.
 
     Deliberately a plain suffix check on the string itself (same mechanism
-    as `_root_symbol` above) — NOT an instruments-cache/metadata lookup. A
+    as `_root_symbol` in positions.py) — NOT an instruments-cache/metadata lookup. A
     cache lookup could return None for an expired/unparseable contract, and
     two unrelated Nones would silently re-collide back into the same group,
     reintroducing a milder version of the CE/PE cross-pairing bug this

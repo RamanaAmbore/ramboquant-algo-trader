@@ -53,13 +53,16 @@ def fut_root(symbol: str) -> Optional[str]:
     return m.group(1) if m else None
 
 
-_LEADING_ROOT = re.compile(r"^[A-Z&]+")
+# Name prefix: may start with digits (360ONE) and carry hyphens (BAJAJ-AUTO);
+# NSE trading-series suffixes (INFY-BE) are not part of the name.
+_LEADING_ROOT = re.compile(r"^\d*[A-Z&]+(?:-(?!(?:BE|BZ|BL|SM|ST|IL)$)[A-Z&]+)*")
 
 
 def symbol_root(symbol: str) -> str:
     """Root for any symbol: the F&O root when it parses, else the leading
-    alpha('&' allowed) prefix, else ''. Shared by MCX lot exemptions, spot
-    anchors and hedge-proxy lookups so none keep their own regex (#81/#93)."""
+    name prefix (see ``_LEADING_ROOT``), else ''. Shared by MCX lot exemptions,
+    spot anchors, hedge-proxy lookups and position pairing so none keep their
+    own regex (#81/#93/#182)."""
     sym = (symbol or "").upper()
     root = fo_root(sym)
     if root:

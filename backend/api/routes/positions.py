@@ -1,7 +1,7 @@
 """Positions endpoint — returns per-account rows and summary."""
 
-import re
 from backend.api.routes.positions_symbol_utils import _option_type
+from backend.api.algo.derivatives_symbols import symbol_root
 import pandas as pd
 from functools import partial as functools_partial
 import polars as pl
@@ -93,34 +93,10 @@ logger = get_logger(__name__)
 # Lot-waterfall auto-pairing
 # ---------------------------------------------------------------------------
 
-# Matches the expiry/strike/type block at the end of a trading symbol.
-# Two alternatives (applied left-to-right):
-#   1. Month-code expiry: 24AUG + optional suffix → BANKNIFTY24AUGFUT, CRUDEOIL24AUGFUT
-#   2. Numeric strike + type suffix → NIFTY24800CE
-_EXPIRY_RE = re.compile(
-    r'\d{2}[A-Z]{3,}\d*(CE|PE|FUT|OPT|BE|BEF)?$'
-    r'|\d+(CE|PE|FUT|OPT|BE|BEF)$',
-    re.IGNORECASE,
-)
-
-
 def _root_symbol(tradingsymbol: str) -> str:
-    """Strip expiry / strike / type suffixes to get the underlying root name.
-
-    Examples:
-        NIFTY24800CE    → NIFTY
-        BANKNIFTY24AUGFUT → BANKNIFTY
-        CRUDEOIL24AUGFUT  → CRUDEOIL
-        GOLDM24AUGFUT     → GOLDM
-        INFY              → INFY
-    """
-    s = tradingsymbol.upper()
-    # Step 1 — strip month-code expiry blocks (BANKNIFTY24AUGFUT → BANKNIFTY)
-    #           and numeric-strike+type blocks (NIFTY24800CE → NIFTY).
-    s = _EXPIRY_RE.sub('', s)
-    # Step 2 — mop up any remaining trailing digits.
-    s = re.sub(r'\d+$', '', s)
-    return s or tradingsymbol.upper()
+    """Underlying name used to group pairing legs (#182): the shared
+    ``symbol_root``, else the symbol itself so unparseable names never group."""
+    return symbol_root(tradingsymbol) or tradingsymbol.upper()
 
 
 def _auto_pair_positions(rows: "list[PositionRow]") -> "list[PositionRow]":
