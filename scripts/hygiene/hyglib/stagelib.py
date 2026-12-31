@@ -416,7 +416,7 @@ def report_health(report):
     """(tests executed, first report-level error or ""). A missing/unreadable report executed nothing."""
     j = core.read_json(report, {}) or {}
     st = j.get("stats") or {}
-    ran = sum(st.get(k, 0) for k in ("expected", "unexpected", "flaky", "skipped"))
+    ran = sum(st.get(k, 0) for k in ("expected", "unexpected", "flaky"))
     errs = j.get("errors") or []
     msg = str(errs[0].get("message", "error")) if errs else ""
     return ran, core.mask_text(" ".join(ANSI_RE.sub("", msg).split()))[:200]

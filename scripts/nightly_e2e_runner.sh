@@ -148,7 +148,7 @@ if ! run_suite "$REPORT"; then
   exit 1
 fi
 echo "--- phase 2: summary"
-OUT="$(node "$SUMMARY" --report "$REPORT" --date "$IST_DATE" --commit "$RUN_COMMIT" --dir "$STATE_DIR" --log "$NIGHT_LOG")"
+OUT="$(node "$SUMMARY" --report "$REPORT" --date "$IST_DATE" --commit "$RUN_COMMIT" --dir "$STATE_DIR" --log "$NIGHT_LOG")" || { echo "$OUT"; exit 1; }
 echo "$OUT"
 if [[ "$OUT" == *INCREASED* ]]; then
   MSG="Nightly e2e: failures increased for $IST_DATE. $(head -1 <<< "$OUT"). See docs/audits/NIGHTLY_E2E_LOG.md"

@@ -62,6 +62,14 @@ def test_e2e_run_with_no_tests_fails_and_keeps_the_queue(repo, monkeypatch):
     assert not (s.hyg / "e2e/2026-12-19.json").exists()
 
 
+def test_e2e_run_with_only_skipped_tests_fails_and_keeps_the_queue(repo, monkeypatch):
+    """#202: a skipped test did not execute."""
+    s = stage("e2e", repo, monkeypatch, {"stats": {"expected": 0, "unexpected": 0, "flaky": 0, "skipped": 3}})
+    res = stagelib.stage_e2e(s)
+    assert res["status"] == "failed" and "ran no tests" in res["reason"]
+    assert json.loads((s.hyg / "e2e/queue.json").read_text()) == QUEUED
+
+
 def test_fix_keeps_the_queue_when_the_verify_run_executes_nothing(repo, monkeypatch):
     s = stage("fix", repo, monkeypatch, BROKEN)
     res = stagelib.stage_fix(s)
