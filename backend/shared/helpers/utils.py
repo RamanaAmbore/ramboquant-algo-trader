@@ -594,6 +594,14 @@ def mask_account_in_text(text: str | None) -> str | None:
     return _ACCT_IN_TEXT_RE.sub(lambda m: mask_account(m.group(1)), text)
 
 
+def mask_confirmation_text(text):
+    """#33: an order confirmation shows real ids on screen and is stored masked.
+    Matched on its opening words, so a body cut mid-JSON is masked too."""
+    if isinstance(text, str) and "Confirm before placing" in text:
+        return mask_account_in_text(text)
+    return text
+
+
 def validate_email(email: str) -> bool:
     """Check if email has a valid format."""
     pattern = r"^[a-zA-Z0-9._%+-]+@[a-zA-Z0-9.-]+\.[a-zA-Z]{2,}$"

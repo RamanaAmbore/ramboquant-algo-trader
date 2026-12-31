@@ -41,11 +41,11 @@ async def test_nothing_to_confirm():
 
 
 @pytest.mark.asyncio
-async def test_one_refusal_lists_both_with_quantity_and_masked_account():
+async def test_one_refusal_lists_both_with_quantity_and_real_account():
     extra = await _ask([_order("FILLED", 20)], spread="Spread: too wide.")
     assert extra["needs_confirmation"] == ["repeat", "spread"]
     assert "placed just before (qty 20)" in extra["lines"][0]
-    assert "ZG0000" not in " ".join(extra["lines"])
+    assert "account ZG0000" in extra["lines"][0]   # #33: signed-in user sees the real id
 
 
 @pytest.mark.asyncio
@@ -147,3 +147,26 @@ async def test_the_callers_spread_tolerance_is_used():
     with patch("backend.brokers.registry.get_market_data_broker", lambda: broker):
         assert await oc.spread_warning(CE, "MCX", 2.0) is None
         assert "exceeds" in await oc.spread_warning(CE, "MCX", 0.5)
+
+
+def test_audit_summary_of_a_refused_confirmation_is_masked():
+    """#33: the response carries the real id, the stored audit row does not."""
+    import json
+
+    from backend.api import audit
+    body = json.dumps({"status_code": 409, "detail": "Confirm before placing. Repeat order: "
+                       "BUY X, account ZG0000 is the same", "extra": {"needs_confirmation": ["repeat"]}})
+    summary = audit._audit_parse_summary(body.encode())
+    assert "ZG0000" not in summary and "Repeat order" in summary
+
+
+def test_audit_summary_of_a_body_cut_at_the_cap_is_masked():
+    """A long basket refusal is cut at 2 KB, so it no longer parses as JSON."""
+    import json
+
+    from backend.api import audit
+    line = "Repeat order: BUY X, account ZG0000 is the same. "
+    body = json.dumps({"status_code": 409, "detail": "Confirm before placing. " + line * 60,
+                       "extra": {"needs_confirmation": ["repeat"]}}).encode()[:2048]
+    summary = audit._audit_parse_summary(body)
+    assert "Repeat order" in summary and "ZG0000" not in summary

@@ -41,6 +41,7 @@ from typing import Optional
 
 from litestar.middleware import ASGIMiddleware
 from litestar.types import ASGIApp, Receive, Scope, Send
+from backend.shared.helpers.utils import mask_confirmation_text as _mask_confirm
 
 logger = logging.getLogger(__name__)
 
@@ -367,8 +368,7 @@ def _audit_extract_client(scope: Scope) -> tuple[str, str]:
 
 
 def _audit_parse_summary(body_bytes: bytes) -> Optional[str]:
-    """Best-effort summary from response body. Prefers `detail` / `message`
-    JSON keys; falls back to the first line of the decoded text."""
+    """Summary from `detail` / `message`, else the first line of the body."""
     if not body_bytes:
         return None
     try:
@@ -377,11 +377,11 @@ def _audit_parse_summary(body_bytes: bytes) -> Optional[str]:
         if isinstance(obj, dict):
             summary = obj.get("detail") or obj.get("message") or None
             if summary:
-                return summary
+                return _mask_confirm(summary)
     except Exception:
         pass
     # Plain-text fallback — first line, capped to 2048 chars.
-    return body_bytes.decode("utf-8", errors="replace").splitlines()[0][:2048]
+    return _mask_confirm(body_bytes.decode("utf-8", errors="replace").splitlines()[0][:2048])
 
 
 # ── Response-body summary suppression (RBAC wave-1/W3) ─────────────────

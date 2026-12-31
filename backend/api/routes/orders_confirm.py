@@ -14,7 +14,6 @@ from litestar.exceptions import HTTPException
 
 from backend.shared.exchanges import FO_EXCHANGES
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.shared.helpers.utils import mask_account
 
 logger = get_logger(__name__)
 
@@ -41,7 +40,7 @@ async def _previous_order():
 
 
 async def repeat_warning(account: str, symbol: str, side: str) -> str | None:
-    head = f"Repeat order: {side} {symbol}, account {mask_account(account)}"
+    head = f"Repeat order: {side} {symbol}, account {account}"
     try:
         prev = await _previous_order()
     except Exception as e:
