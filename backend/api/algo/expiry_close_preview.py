@@ -9,7 +9,8 @@ plan presenter. It never stages or places an order: the closing engine still
 selects only the legs that expire today (`ExpiryEngine.scan_positions`).
 
 Futures are listed (netting partner or not) but never marked for close,
-because the engine does not close futures.
+because the engine does not close futures. A future whose contract has closed
+is not listed (#177).
 """
 
 from __future__ import annotations
@@ -56,7 +57,7 @@ def _has_closed(day, exchange: str, now_utc: datetime) -> bool:
 def _scan_sync(root: str, dates: tuple[str, ...]):
     """(engine, [(option legs, futures) per expiry], idle-future candidates),
     each expiry classified as if it were today."""
-    from backend.api.algo.expiry import ExpiryEngine, _coerce_expiry_date
+    from backend.api.algo.expiry import ExpiryEngine
     engine = ExpiryEngine()
     held = engine._fetch_option_positions()
     futures = [f for f in engine._fetch_future_positions() if f.underlying == root]
@@ -78,12 +79,22 @@ def _scan_sync(root: str, dates: tuple[str, ...]):
         engine.classify_prepared(legs, partners, ref=datetime.combine(day, NSE_OPEN, tzinfo=_IST))
         groups.append((legs, partners))
 
-    def _picked(f) -> bool:
-        info = engine._get_instrument_info(_home(root), f.tradingsymbol) or {}
-        day = _coerce_expiry_date(info.get("expiry"))
-        return day is None or day.isoformat() in dates
+    home = _home(root)
+    return engine, groups, [f for f in futures
+                            if _list_future(engine, f, home, dates, now_utc)]
 
-    return engine, groups, [f for f in futures if not dates or _picked(f)]
+
+def _list_future(engine, f, exchange: str, dates: tuple[str, ...], now_utc: datetime) -> bool:
+    """True when `f` belongs in the grid: in the selection and its contract not
+    closed. An unknown expiry keeps the row."""
+    from backend.api.algo.expiry import _coerce_expiry_date
+    info = engine._get_instrument_info(exchange, f.tradingsymbol) or {}
+    day = _coerce_expiry_date(info.get("expiry"))
+    if day is None:
+        return True
+    if _has_closed(day, exchange, now_utc):
+        return False
+    return not dates or day.isoformat() in dates
 
 
 async def _scan(root: str, dates: tuple[str, ...]):

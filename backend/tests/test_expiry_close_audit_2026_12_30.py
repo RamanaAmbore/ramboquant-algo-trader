@@ -1,15 +1,16 @@
 """Exp Close audit 2026-12-30: contract size, expired legs, the netting of one
 partly-offset long put."""
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from types import SimpleNamespace
+from unittest.mock import patch
 
 import pandas as pd
 import pytest
 
 from backend.api.algo import chase as _chase  # noqa: F401  (import order)
-from backend.api.algo import expiry_close_plan as cp, expiry_close_preview as pv
+from backend.api.algo import expiry, expiry_close_plan as cp, expiry_close_preview as pv
 from backend.api.algo.expiry import ExpiryEngine, FuturePosition, OptionPosition
-from backend.tests.test_expiry_close_preview_2026_12_28 import _opt, _preview, _legs
+from backend.tests.test_expiry_close_preview_2026_12_28 import FAR, _fut, _opt, _preview, _legs
 
 
 def test_lot_size_comes_from_the_position_frame_not_the_mcx_instrument_record():
@@ -95,3 +96,60 @@ async def test_preview_prices_each_expiry_as_its_own_day(monkeypatch):
 
     await pv.build_preview("NIFTY", fetch_rows=_rows)
     assert seen == [(d, {d}) for d in days]
+
+
+# ---- #177: a future whose contract has closed is not listed -----------------
+
+FUT = "CRUDEOIL27MARFUT"
+
+
+async def _at(now, close, options=(), futures=(), **kw):
+    """The preview at instant `now`, with `close` as the resolved session close."""
+    class _Clock(datetime):
+        @classmethod
+        def now(cls, tz=None):
+            return now
+    with patch.object(pv, "datetime", _Clock), \
+            patch.object(expiry, "_resolve_exchange_close_utc", lambda e, d: close):
+        return await _preview(list(options), list(futures), "CRUDEOIL", **kw)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("close_hour", [17, 18])
+@pytest.mark.parametrize("minutes,listed", [(-1, True), (0, False), (1, False)])
+async def test_todays_future_is_listed_until_the_resolved_close(close_hour, minutes, listed):
+    close = datetime(2027, 3, 30, close_hour, 25, tzinfo=timezone.utc)
+    plan = await _at(close + timedelta(minutes=minutes), close,
+                     futures=[_fut(-100, sym=FUT)], fut_expiry={FUT: FAR})
+    assert (FUT in _legs(plan, "MCX")) is listed
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dates", [(), ("2027-03-29",)])
+async def test_a_past_future_is_not_listed_with_or_without_a_selection(dates):
+    now = datetime(2027, 3, 30, 5, 0, tzinfo=timezone.utc)
+    plan = await _at(now, now, futures=[_fut(-100, sym=FUT)], dates=dates,
+                     fut_expiry={FUT: "2027-03-29"})
+    assert _legs(plan, "MCX") == {}
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("dates", [(), ("2027-03-30",)])
+async def test_a_future_with_unknown_expiry_stays_listed(dates):
+    now = datetime(2027, 3, 30, 5, 0, tzinfo=timezone.utc)
+    plan = await _at(now, now - timedelta(hours=1), futures=[_fut(-100, sym=FUT)], dates=dates)
+    assert FUT in _legs(plan, "MCX")
+
+
+@pytest.mark.asyncio
+async def test_an_expired_future_leaves_a_later_netted_pair_unchanged():
+    now = datetime(2027, 3, 30, 5, 0, tzinfo=timezone.utc)
+    later = _opt(5500, "CE", 100, "CRUDEOIL", exp=date(2027, 4, 15))
+    days = {FUT: date(2027, 3, 19), "CRUDEOIL27APRFUT": date(2027, 4, 19)}
+    # The old future sits in another account: the shared fixture pairs any future.
+    futs = [_fut(-100, sym=FUT, acct="ZJ6294"), _fut(-100, sym="CRUDEOIL27APRFUT")]
+    plan = await _at(now, now, [later], futs, fut_expiry=days)
+    legs = _legs(plan, "MCX")
+    assert set(legs) == {later.tradingsymbol, "CRUDEOIL27APRFUT"}
+    opt, fut = legs[later.tradingsymbol], legs["CRUDEOIL27APRFUT"]
+    assert opt["residual_qty"] == 0 and opt["pair_id"] and opt["pair_id"] == fut["pair_id"]
