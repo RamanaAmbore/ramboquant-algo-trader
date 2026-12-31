@@ -16,7 +16,9 @@ test.setTimeout(60_000);
 
 const headers = (page, colId) => page.locator(`.ag-header-cell[col-id="${colId}"] .ag-header-cell-text`);
 
-async function expectAll(page, colId, label) {
+/** `grids`: how many grids must show the column (desktop only: phones virtualise columns). */
+async function expectAll(page, colId, label, grids) {
+  if (page.viewportSize().width >= 1000) await expect(headers(page, colId)).toHaveCount(grids, { timeout: 25_000 });
   await expect(headers(page, colId).first()).toBeAttached({ timeout: 25_000 });
   const texts = (await headers(page, colId).allTextContents()).map((t) => t.trim());
   expect([...new Set(texts)], `${colId} headers`).toEqual([label]);
@@ -26,14 +28,14 @@ test('Pulse: price column is "Chg %", day P&L column is "Day %"', async ({ page 
   await loginAsAdmin(page);
   await mockPulseSurface(page);
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
-  await expectAll(page, 'left_change_pct', 'Chg %');
-  await expectAll(page, 'day_pnl_pct', 'Day %');
+  await expectAll(page, 'left_change_pct', 'Chg %', 4);
+  await expectAll(page, 'day_pnl_pct', 'Day %', 2);
 });
 
 test('Performance: every day_change_percentage column is "Day %"', async ({ page }) => {
   await mockPerformanceData(page);
   await page.goto('/performance', { waitUntil: 'domcontentloaded' });
-  await expectAll(page, 'day_change_percentage', 'Day %');
+  await expectAll(page, 'day_change_percentage', 'Day %', 4);
 });
 
 test('Derivatives: Legs, Snapshot and its CSV head the price change "Chg %"', async ({ page }) => {

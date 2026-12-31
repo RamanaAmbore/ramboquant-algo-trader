@@ -772,14 +772,14 @@ with account-scoped filters and a pinned TOTAL row at bottom.
 - Live: broker + SSE delta during market hours; `daily_book` snapshot when closed
 - Account filter: MultiSelect on `positionsAccounts` (empty = all); persisted to sessionStorage
 - TOTAL row: pinned bottom, shows sum of filtered positions + live F&O-only expiry value
-- Columns: St · Symbol (account tint) · 5d · LTP · Chg % · Lots · Model · Qty · O/N Qty · Avg · Close · Market P&L · Model P&L · P&L · P&L % · Exp P&L · Extrinsic · Capt % · Open · Vol · OI · Account (exact order in §13; 2026-12-08 rename + new column)
+- Columns: St · Symbol (account tint) · 5d · LTP · Day % · Lots · Model · Qty · O/N Qty · Avg · Close · Market P&L · Model P&L · P&L · P&L % · Exp P&L · Extrinsic · Capt % · Open · Vol · OI · Account (exact order in §13; 2026-12-08 rename + new column)
 
 **Holdings grid** (`gridHoldings`):
 - Rows: `_majorGroup === 'holdings'` + `_includesHoldAcct(account)` filter
 - Source: broker holdings + daily_book snapshot; LTP never intraday-split
 - Account filter: separate MultiSelect on `holdingsAccounts`; persisted independently
 - TOTAL row: sum of filtered holdings (cost basis + current value)
-- Columns: Symbol (account tint) · 5d · LTP · Chg % · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · P&L/sh · Lots (immediately before Invested) · Invested · Value · Open · Vol · OI · Account (exact order in §13) — Model and Capt % are F&O-only and are excluded (2026-12-03)
+- Columns: Symbol (account tint) · 5d · LTP · Day % · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · P&L/sh · Lots (immediately before Invested) · Invested · Value · Open · Vol · OI · Account (exact order in §13) — Model and Capt % are F&O-only and are excluded (2026-12-03)
 - **Note**: St (pos_state) column is filtered out of holdings grid; only visible in positions grid
 
 **Right-grid column order** (via `mkRightColDefs()`):
@@ -1487,7 +1487,7 @@ color rather than away from it.
 **Flash scope (2026-10-19)**:
 - LTP column: flashes on every SSE tick (4Hz) and broker poll update
 - **Chg% column (reinstated 2026-10-19)**: flashes `tf-up`/`tf-down` when its OWN
-  displayed value genuinely changes between polls. Chg% (`day_pnl_pct`) has no live-tick
+  displayed value genuinely changes between polls. Day % (`day_pnl_pct`) has no live-tick
   source — it is poll-only, computed by the column's own `valueGetter`
   (`_dayPnlPctValueGetter` in `pulseColumns.js`) from `day_pnl`/`_prev_market_value`,
   never itself a field on the raw row — so it reuses the SAME poll-diff `_mpFlash`
@@ -2514,7 +2514,7 @@ Chg% reinstated 2026-10-19, see §16).
 
 **Chg%, Day P&L %, and P&L columns** (HISTORICAL — amended 2026-10-19, see §16):
 - `change_pct` (left grid) and `pnl`/`day_pnl` columns remain static (no animation)
-- `day_pnl_pct` (right grid Chg%) now flashes `tf-up`/`tf-down` on a genuine poll-diff
+- `day_pnl_pct` (right grid Day %) now flashes `tf-up`/`tf-down` on a genuine poll-diff
   value change (reinstated 2026-10-19) — no longer static; see §16 for the current rule
 - Text colors and backgrounds reflect directional values; `day_pnl_pct` additionally
   flashes, the other columns above do not
@@ -2524,7 +2524,7 @@ Chg% reinstated 2026-10-19, see §16).
   - Green if `ltp > prev_close`; Red if `ltp < prev_close`; Gray if equal
 - **Chg % (Pulse)**: text color reflects `change_pct`/`day_pnl_pct` vs 0 direction
   - Green if positive; Red if negative; Gray if zero
-  - Right grid (Positions/Holdings) Chg% (`day_pnl_pct`) ALSO flashes `tf-up`/`tf-down`
+  - Right grid (Positions/Holdings) Day % (`day_pnl_pct`) ALSO flashes `tf-up`/`tf-down`
     on a genuine poll-diff change (reinstated 2026-10-19, see §16) — no longer "static,
     no flash" as this line originally read
   - Derivatives Legs Chg% flashes with its LTP key (§17.4a)
