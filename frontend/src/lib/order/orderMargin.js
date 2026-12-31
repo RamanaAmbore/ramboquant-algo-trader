@@ -4,6 +4,7 @@
 
 import { aggFmt, aggCompact } from '$lib/format';
 import { createLatestGuard } from './latestGuard.js';
+import { orderInFlight, ordersIdle } from './orderPriority.js';
 import { marginChipMode } from './orderTicketSubmit.js';
 import { heldQtyFor } from '$lib/data/spreadGate';
 import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
@@ -34,7 +35,8 @@ function sentence(/** @type {MarginView['state']} */ state, /** @type {string} *
  * @param {{computing?: boolean, reason?: string|null, error?: string|null,
  *          cashFlowKind?: string, required?: number|null, available?: number|null,
  *          estCredit?: number|null, shortfall?: number|null, closeNote?: string|null,
- *          compact?: boolean, draft?: boolean, draftAmount?: number|null}} a
+ *          compact?: boolean, draft?: boolean, draftAmount?: number|null,
+ *          pricedAt?: number|null}} a
  * @returns {MarginView}
  */
 export function marginView(a) {
@@ -91,14 +93,18 @@ export function marginView(a) {
     : kind === 'margin_released' ? `Closing a short releases margin — broker req ${full(required)} ${vs}`
     : `${kind === 'cash_cost' ? 'Cash debit' : 'Margin required'}: ${full(reqVal)} ${vs}`;
 
+  // "*" = broker figure priced at an earlier quote than the order shows now.
+  const pricedAt = useCredit ? null : num(a.pricedAt);
+  const est = pricedAt === null ? '' : '*';
   /** @type {MarginView['parts']} */
   const parts = noCreditYet ? [{ text: 'Releases cash' }]
-    : kind === 'margin_released' && required === 0 ? [{ text: 'Releases margin' }] : [{ key: reqKey, val: fundsFmt(reqVal, compact) }];
+    : kind === 'margin_released' && required === 0 ? [{ text: 'Releases margin' }] : [{ key: reqKey, val: fundsFmt(reqVal, compact) + est }];
   if (shortfall > 0) parts.push({ key: 'Short', val: fundsFmt(shortfall, compact) });
   if (available !== null) parts.push({ key: avlKey, val: fundsFmt(available, compact) });
   return {
     state: shortfall > 0 ? 'short' : 'value', tone, parts,
-    title: shortfall > 0 ? `Short by ${full(shortfall)}. ${title}` : title,
+    title: (shortfall > 0 ? `Short by ${full(shortfall)}. ${title}` : title)
+      + (est ? ` (* priced at ${full(pricedAt)}; price has moved since)` : ''),
     note: a.closeNote || null,
   };
 }
@@ -181,6 +187,7 @@ export function createPreviewRunner(onState, delayMs = 350) {
       onState({ phase: 'computing' });
       timer = setTimeout(async () => {
         try {
+          if (orderInFlight()) { await ordersIdle(); if (!guard.isLatest(token)) return; }
           const data = await call();
           if (!guard.isLatest(token)) return;
           onState(data ? { phase: 'ready', data } : { phase: 'ready', error: 'preview timed out' });

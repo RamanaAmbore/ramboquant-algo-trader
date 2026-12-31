@@ -9,7 +9,7 @@
   // just shows "no depth".
 
   import { onMount, onDestroy, untrack } from 'svelte';
-  import { fetchQuote } from '$lib/api';
+  import { subscribeQuote, refreshQuote } from '$lib/data/orderQuoteStore.svelte.js';
   import { quoteIsUsable, rejectedQuoteLabel, QUOTE_STALE_AFTER_MS } from './quoteGuard.js';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
   import { createTickFlash } from '$lib/data/tickFlash.svelte.js';
@@ -36,10 +36,7 @@
   let err = $state('');
   // Epoch ms of the last usable quote (0 = none) — drives the stale label.
   let _lastGoodAt = 0;
-  // In-flight race guard: each poll() call claims a generation id.
-  // When the response arrives we only write `q` if the id still
-  // matches — prevents a slow response from the OLD symbol overwriting
-  // data already populated by the NEW symbol's first poll.
+  // Generation id: a message for the OLD symbol never writes over the new one.
   let _pollGen = 0;
 
   // Bid/ask flash parity with Pulse/Chain LTP (operator: "does it flash the
@@ -52,14 +49,12 @@
   // Chain-tab fix (see OptionChainTab.svelte's own comment on this).
   const _depthFlash = createTickFlash({ durationMs: 350 });
 
-  async function poll() {
-    if (!symbol) return;
-    const gen = ++_pollGen;
-    const polledSym = symbol;
-    const polledExch = exchange || 'NFO';
-    try {
-      const result = await fetchQuote(exchange || 'NFO', symbol);
-      if (gen !== _pollGen) return;   // stale response — discard
+  /** One answer from the shared poller (`orderQuoteStore`). */
+  function onMessage(/** @type {number} */ gen, /** @type {string} */ polledSym, /** @type {string} */ polledExch,
+                     /** @type {{result?: any, error?: any}} */ msg) {
+    if (gen !== _pollGen) return;   // stale response — discard
+    if (!msg.error) {
+      const result = msg.result;
       if (quoteIsUsable(result)) {
         // Only update state when we got a valid response.
         // When the response is falsy (null / empty), keep the last
@@ -71,8 +66,8 @@
         for (let i = 0; i < 5; i++) {
           const bp = result.depth_buy?.[i]?.price;
           const ap = result.depth_sell?.[i]?.price;
-          if (bp != null) _depthFlash.update(`${symbol}:bid:${i}`, bp);
-          if (ap != null) _depthFlash.update(`${symbol}:ask:${i}`, ap);
+          if (bp != null) _depthFlash.update(`${polledSym}:bid:${i}`, bp);
+          if (ap != null) _depthFlash.update(`${polledSym}:ask:${i}`, ap);
         }
         try { onQuote?.(q, polledSym, polledExch); } catch (_) { /* ignore */ }
       } else {
@@ -87,8 +82,8 @@
           err = 'stale quote';
         }
       }
-    } catch (e) {
-      if (gen !== _pollGen) return;
+    } else {
+      const e = msg.error;
       err = (_lastGoodAt > 0 && Date.now() - _lastGoodAt > QUOTE_STALE_AFTER_MS)
         ? 'stale quote'
         : (/** @type {any} */ (e)?.message || 'depth unavailable');
@@ -120,12 +115,8 @@
     _depthFlash.dispose();
   });
 
-  // Single lifecycle effect — start polling iff: have symbol, not
-  // paused by host, not hidden. Stop otherwise.
-  // Svelte 5 cleanup return: when symbol / paused / _hidden changes,
-  // the returned cleanup fn fires (clearInterval) BEFORE the next run,
-  // so a symbol change immediately starts polling the new symbol
-  // without having to wait for the old 2s interval to tick first.
+  // Single lifecycle effect — subscribed iff: have symbol, not paused by the
+  // host, tab not hidden. The shared store owns the timer and the request.
   // E: an old symbol's ladder must never be shown under the new symbol —
   // clear it the moment `symbol` changes (before the new poll lands).
   // Keyed by exchange:symbol (audit 3C) — an exchange change alone (same
@@ -139,19 +130,24 @@
     q = null; err = ''; _lastGoodAt = 0;
   });
 
+  // A string, so a host re-render with the same contract never re-subscribes.
+  // The same spelling as `_shownSym`: whatever bumps `_pollGen` re-subscribes.
+  const _key = $derived(symbol && !paused && !_hidden ? `${exchange || ''}:${symbol}` : '');
   $effect(() => {
-    if (!symbol || paused || _hidden) return;
-    poll();
-    const t = setInterval(poll, 2000);
-    return () => clearInterval(t);
+    if (!_key) return;
+    return untrack(() => {
+      const gen = ++_pollGen;
+      const sym = symbol;
+      const exch = exchange || 'NFO';
+      return subscribeQuote(exch, sym, (msg) => onMessage(gen, sym, exch, msg));
+    });
   });
 
-  // Host-triggered refresh — when the host increments refreshKey we
-  // re-poll immediately so depth always reflects the latest tick on
-  // tab activation / modal re-open. Skipped when key is still 0
-  // (initial render; the effect above handles the first fetch).
+  // Host-triggered refresh (tab activation / modal re-open). Joins a request
+  // already out. Only the counter is tracked: a symbol change subscribes above.
   $effect(() => {
-    if (refreshKey > 0 && !paused) poll();
+    if (refreshKey <= 0) return;
+    untrack(() => { if (_key) refreshQuote(exchange || 'NFO', symbol); });
   });
 
   // 5-row scaffold filled from the response. Shorter arrays pad
