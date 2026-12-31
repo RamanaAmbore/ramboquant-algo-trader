@@ -141,3 +141,26 @@ async def test_timed_out_take_profit_order_is_found_under_its_own_row_id():
 
     assert outcome == "failed" and len(placed) == 1
     assert await _lookup(_row(id=11), [_order(placed[0]["tag"])]) == (True, "B1")
+
+
+@pytest.mark.asyncio
+async def test_basket_leg_notes_the_position_before_placing(
+        monkeypatch, mock_request, mock_lot_sizes, mock_positions_df, mock_broker):
+    from backend.api.algo import fill_baseline
+    order: list[str] = []
+
+    async def _note(account, *symbols):
+        order.append(f"note {len(symbols)}")
+
+    monkeypatch.setattr(fill_baseline, "note_before_order", _note)
+    mock_broker.place_order = MagicMock(side_effect=lambda **kw: order.append("place") or "B1")
+    session_factory, _ = _session_mock(assigned_id=99)
+    request = BasketOrderRequest(groups=[BasketGroup(account="TEST001", legs=[BasketLeg(
+        tradingsymbol=s, exchange="NFO", transaction_type="BUY",
+        quantity=1, order_type="MARKET", price=None)
+        for s in ("NIFTY25APRFUT", "NIFTY25APRFUT")])])
+    patches = _common_patches(mock_broker, mock_positions_df("TEST001", []),
+                              mock_lot_sizes, session_factory=session_factory)
+    await _run_with_patches(
+        patches, lambda: orders_basket.basket_order_handler(request, mock_request))
+    assert order == ["note 2", "place", "place"]   # one read for the group

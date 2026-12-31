@@ -1608,6 +1608,8 @@ async def _ticket_place_or_chase_live(
         broker = _broker_for(account)
         _kq_ticket = broker.translate_qty(
             exch_or_default(data.exchange), qty, ls_for_translate)
+        from backend.api.algo import fill_baseline
+        await fill_baseline.note_before_order(account, sym)  # #198
         order_id = await order_to_thread(broker.place_order,
             intent=getattr(data, "intent", None),
             variety=(data.variety or "regular"),

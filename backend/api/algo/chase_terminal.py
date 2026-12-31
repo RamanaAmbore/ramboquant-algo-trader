@@ -6,6 +6,8 @@ resolved through the chase module (`_c`) at call time so tests that patch
 `backend.api.algo.chase.<name>` keep working. Re-exported from chase.py.
 """
 
+import asyncio
+
 from backend.api.routes.orders_row_notify import notify_row_closed
 from backend.shared.exchanges import exch_or_default
 import backend.api.algo.chase as _c
@@ -45,12 +47,15 @@ async def _ch_seed_pre_fill_net_qty(
     downstream offsetting check). Extracted so `chase_order()` calls this
     unconditionally as a single statement — keeps the None-guard out of
     `chase_order`'s own already-high cyclomatic complexity.
+
+    Also notes the figure the post-fill poll compares with (#198).
     """
+    from backend.api.algo import fill_baseline
+    note = fill_baseline.note_before_order(account, symbol)
     if algo_order_id is None:
-        return
-    _c._CH_PRE_FILL_NET_QTY[algo_order_id] = await _c._ch_capture_pre_fill_net_qty(
-        account, exchange, symbol,
-    )
+        return await note
+    _, _c._CH_PRE_FILL_NET_QTY[algo_order_id] = await asyncio.gather(   # side by side
+        note, _c._ch_capture_pre_fill_net_qty(account, exchange, symbol))
 
 
 def _ch_apply_pre_fill_net_qty_to_snap(

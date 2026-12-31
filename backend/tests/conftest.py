@@ -625,3 +625,16 @@ def _order_confirmation_sources(request, monkeypatch):
 
     monkeypatch.setattr(orders_confirm, "_previous_order", _nothing)
     monkeypatch.setattr(orders_confirm, "spread_warning", _nothing)
+
+
+@pytest.fixture(autouse=True)
+def _no_position_read_before_orders(monkeypatch):
+    """Order placement notes the position first (#198); no broker exists here.
+    Tests of that module keep the real function by holding their own reference."""
+    from backend.api.algo import fill_baseline
+
+    async def _nothing(*_a, **_k):
+        return None
+
+    monkeypatch.setattr(fill_baseline, "note_before_order", _nothing)
+    fill_baseline._BEFORE.clear()

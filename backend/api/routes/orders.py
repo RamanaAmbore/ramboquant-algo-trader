@@ -498,51 +498,21 @@ async def _positions_refresh_after_fill(
     """
     try:
         import asyncio as _aio
-        from backend.api.algo.account_positions import fetch_account_positions
+        from backend.api.algo.fill_baseline import FillCheck
         from backend.brokers.broker_apis import _raw_cache_invalidate
 
-        async def _read_qty() -> int:
-            dfs = await _aio.to_thread(
-                fetch_account_positions, account=account, force_refresh=True,
-            )
-            rows = [
-                r for df in (dfs or [])
-                for r in df.to_dict(orient="records")
-                if r.get("tradingsymbol") == tradingsymbol
-            ]
-            return sum(int(r.get("quantity", 0)) for r in rows)
-
-        # Baseline reading BEFORE the propagation sleep — the OLD bug:
-        # this read used to happen at t+3s (after the sleep below), by
-        # which point the broker had USUALLY ALREADY applied the fill, so
-        # `cur_qty` could never differ from that late "baseline" on any
-        # later poll and the loop reliably timed out with
-        # positions_refreshed essentially never firing in practice.
-        # Reading now (t+0, genuinely pre-fill) and comparing against the
-        # algebraically EXPECTED post-fill quantity (baseline + qty_delta —
-        # the parameter the old comparison never used) makes every later
-        # poll attempt a real test instead of a guaranteed no-op.
-        try:
-            initial_qty = await _read_qty()
-        except Exception as _base_err:
-            logger.debug("[FILL-POLL] baseline read failed: %s", _base_err)
-            initial_qty = 0
-        expected_qty = initial_qty + qty_delta
+        # "Before" is the figure noted ahead of placement (#198); without one
+        # (external order, restart) it is read now, ahead of the sleep.
+        check = FillCheck(account, tradingsymbol, qty_delta)
+        await check.start()
 
         # Give the broker 2 s to propagate the fill before the first poll.
         await _aio.sleep(2)
         for _attempt in range(5):
             await _aio.sleep(1)
             try:
-                cur_qty = await _read_qty()
-                # Fire once quantity hits the algebraically expected
-                # post-fill value, OR on any other change from the
-                # (now-genuinely-pre-fill) baseline — the latter is a
-                # robustness fallback for lot-size rounding or a
-                # concurrent second leg moving the same symbol further
-                # than this call's own delta.
-                changed = (cur_qty == expected_qty) or (cur_qty != initial_qty)
-                if changed:
+                cur_qty = await check.read()
+                if check.should_refresh(cur_qty, last=_attempt == 4):
                     _raw_cache_invalidate("positions")
                     # Bug fix (2026-09-30): only the raw broker-DataFrame
                     # cache was busted here, not the 30s route-level cache
@@ -595,8 +565,8 @@ async def _positions_refresh_after_fill(
                     return
             except Exception as _poll_err:
                 logger.debug("[FILL-POLL] attempt %d error: %s", _attempt + 1, _poll_err)
-        # INFO, not WARNING (a WARNING is sent as an alert): the broker has
-        # usually booked the fill before the baseline read, so no change shows.
+        # INFO, not WARNING (a WARNING is sent as an alert): without a figure
+        # from before the order, the fill may already be in the first read.
         logger.info(
             "[FILL-POLL] no position change seen after 5 reads symbol=%s qty_delta=%+d",
             tradingsymbol, qty_delta,

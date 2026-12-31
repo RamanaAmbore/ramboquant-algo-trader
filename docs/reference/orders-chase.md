@@ -5,6 +5,8 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 **Position-refresh immediacy (2026-09)** — Post-fill position polls (`_positions_refresh_after_fill`, `orders.py`) pass `force_refresh=True` on every attempt, since the 30s-TTL cache otherwise re-serves the stale read. The ticket-success path (`_opp_live_handle_success`, `orders_place.py`) also schedules that poll, scoped to Dhan and Groww via `_broker_id_for()`; Kite is excluded because its own postback already triggers it promptly.
 Full incident history: CLAUDE_HISTORY.md.
 
+Rule (#198): every live placement calls `fill_baseline.note_before_order(account, symbol)` first (chase: inside `_ch_seed_pre_fill_net_qty`; direct ticket: before `place_order`; basket: one read per account group, ahead of its legs, at order priority). The post-fill poll confirms on noted + filled quantity. A failed or stale read is unknown, never 0, and the read is capped at 1.5 s so it never holds an order. Without a noted figure (external order, restart, take-profit row) the poll reads its own.
+
 **Account pre-selector freeze — reactive stale-read in order modal (2026-09-28, commit ed3938db)** — The order modal's account
 pre-selector (`PageHeaderActions.svelte:_effectiveAccount`) read `localStorage` through a non-reactive `resolveAccount()` ([frontend/src/lib/data/accounts.js](../../frontend/src/lib/data/accounts.js))
 inside `$derived`, so it froze at its first value. It now reads the reactive `recentAccountStore` / `defaultAccountStore`.

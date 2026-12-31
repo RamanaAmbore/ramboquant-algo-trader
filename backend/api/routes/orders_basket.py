@@ -540,12 +540,13 @@ async def basket_order_handler(
                          for i in range(len(grp.legs))],
             )
 
-        # Kite's `tag` field is hard-capped at 20 chars (the broker
-        # rejects anything longer with "invalid tags - maximum
-        # allowed length is 20"). `rb-bk-` + 12 hex = 18 chars,
-        # leaves 2 chars of headroom for any future suffix.
+        # Kite's `tag` field is hard-capped at 20 chars (longer is rejected:
+        # "invalid tags"). `rb-bk-` + 12 hex = 18, leaving 2 for a suffix.
         basket_id = f"rb-bk-{_uuid.uuid4().hex[:12]}"
         leg_results: list[BasketLegResult] = []
+        if eff_mode == "live":  # #198: one positions read for all of this account's legs
+            from backend.api.algo import fill_baseline
+            await fill_baseline.note_before_order(account, *[x.tradingsymbol.upper().strip() for x in grp.legs])
 
         for i, leg in enumerate(grp.legs):
             sym = leg.tradingsymbol.upper().strip()
@@ -946,14 +947,11 @@ async def basket_order_handler(
                             tag=f"rq-{_pre_aid}",  # #169: the no-id guard's key
                             intent=_leg_intent,
                         )
-                        # 2026-11-05 fix (HIGH-severity audit finding) —
-                        # seed the real broker id onto the row already
-                        # pre-persisted above (fail-closed, before this
-                        # broker call), instead of inserting a brand-new
-                        # row here. Mirrors the chase branch's own
-                        # `_ticket_seed_broker_order_id` call above —
-                        # there is never a window where a real broker
-                        # order exists with no tracking row at all.
+                        # 2026-11-05 audit fix (HIGH): seed the real broker id
+                        # onto the row pre-persisted above (fail-closed, before
+                        # this broker call) instead of inserting a new row here,
+                        # as the chase branch does: a real broker order never
+                        # exists without a tracking row.
                         await _ticket_seed_broker_order_id(_pre_aid, kite_oid)
                         _live_aid = _pre_aid
 
