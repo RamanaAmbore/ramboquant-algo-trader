@@ -1,6 +1,6 @@
 # Agent run priority (#197, agent part)
 
-Status: brief. No code yet. The open decisions below need the admin's answer before implementation.
+Status: in implementation on `feature/agent-priority`. Not deployed.
 
 ## Requirement
 - One generic priority for every agent (alert, action, event and any future kind).
@@ -33,7 +33,11 @@ production to do the same thing. `AGENTS_GRAMMAR_EBNF.md` is updated in the same
 - 1 runs first, 9 runs last, omitted means 5.
 - It orders agents against each other within one evaluation pass: evaluation and then actions, both of
   which run one agent at a time today (`run_cycle`, `_cycle_dispatch_survivors`, `event_agents.dispatch`).
-- A slow action of an earlier agent delays later ones. That is the case priority is for.
+- A slow awaited action of an earlier agent delays later ones. Order actions that run as background
+  tasks only start in priority order; they may finish in any order.
+- Preamble calls run during evaluation, before any agent's `DO` actions, so a priority 9 preamble
+  call can go out before a priority 1 `DO` action.
+- Topic suppression picks the same survivor whatever the priorities.
 - It never puts an agent ahead of cancel, kill or halt.
 - It does not change which broker request goes first. That is the order-request priority already shipped
   under #196.
@@ -49,8 +53,8 @@ It is stored in a new column, `run_priority`.
 |---|---|
 | Grammar | `#priority` meta key, compile and decompile; EBNF and `AGENTS_SPEC.md` |
 | Model | `agents.run_priority` smallint, not null, default 5, check 1..9; additive migration |
-| API | create, update and read carry it; an omitted value on update keeps the stored one |
-| Console | round-trip keeps it (`consoleDispatch.js`) |
+| API | create, update and read carry it; an API update without the field keeps the stored value |
+| Console | a save always sends a number, 5 when the tag is absent, so removing the tag resets it |
 | Engine | agent loads ordered by `(run_priority, id)` for cycle and event agents |
 | Screens | agent list shows it when not 5; the form editor gets a number field |
 | Seeded agents | stay at 5 until the admin sets them |
@@ -66,13 +70,13 @@ after a row is updated. Ordering by `(run_priority, id)` makes agents at the def
 - 0, 10, `high`, two values and a duplicate key are compile errors.
 - The migration gives existing rows 5.
 - The engine evaluates and dispatches a priority 1 agent before a default one created earlier.
-- Updating an agent without the field keeps its value.
+- An API update without the field keeps the value; a Console save without the tag sets 5.
+- Restart seeding never overwrites a changed value.
 
-## Open decisions
-1. **Syntax:** `#priority=3` (recommended) or a `PRIORITY 3` clause.
-2. **Conflicts:** when two agents act on the same position, priority only orders them (recommended), or
-   the higher one also blocks the lower.
-3. **Seeded loss and expiry agents:** leave at 5, or give them 1 (recommended, as a separate later change).
+## Decisions
+1. Syntax `#priority=N` (admin, 31 Dec).
+2. Priority only orders agents; it never blocks one from acting (taken on the admin's behalf).
+3. Seeded loss and expiry agents stay at 5; raising them is a separate later change (taken on the admin's behalf).
 
 ## Not in this brief
 The four-level priority for queues, executors, the database pool and notifications (#197 stages 2 to 4).
