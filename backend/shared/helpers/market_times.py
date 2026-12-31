@@ -25,6 +25,8 @@ MCX_EVENING_OPEN = _t(17, 0)
 # exchange_schedule seed gate open and the session-day boundary
 # (snapshot_reset_time): previous-close baseline cutoff, new-session pin.
 SESSION_RESET = _t(8, 0)
+# Midday stamp inside a session day, for recency comparisons (not a market event).
+SESSION_STAMP = _t(12, 0)
 # Minutes between a close and its settlement snapshot (exchange_clock default).
 SNAPSHOT_OFFSET_MIN = 15
 # Fixed same-day clamp / midnight arithmetic (not a market event).

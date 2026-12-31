@@ -13,11 +13,12 @@ Exited (qty=0) and flagged rows are no reference: see `snapshot_sql.price_row_sq
 """
 from __future__ import annotations
 
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 
 import pandas as pd
 from sqlalchemy import text
 
+from backend.shared.helpers.market_times import SESSION_STAMP
 from backend.api.helpers.price_estimate import mark_estimated_frame
 from backend.api.helpers.session_bound import last_completed_session
 from backend.api.helpers.snapshot_sql import price_row_sql
@@ -62,7 +63,7 @@ def _outdated(refs: dict, ref_at: dict, exchange_of: dict, sessions: dict, now) 
 
 def _close_of(day) -> datetime:
     """A stamp inside session `day`, so the recency check can flag an older value."""
-    return datetime.combine(day, time(12, 0), tzinfo=INDIAN_TIMEZONE)
+    return datetime.combine(day, SESSION_STAMP, tzinfo=INDIAN_TIMEZONE)
 
 
 async def _session_prices(syms: list, sessions: dict, want: dict, cutoff) -> tuple[dict, dict]:
