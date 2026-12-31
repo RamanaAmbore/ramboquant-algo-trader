@@ -20,6 +20,7 @@ Stdlib only: imported by both the API and the conn-service process.
 """
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import contextvars
 import functools
@@ -57,6 +58,12 @@ def priority_headers() -> dict[str, Any]:
     return {"headers": {WIRE_HEADER: WIRE_VALUE}} if is_order_priority() else {}
 
 
+def priority_body() -> dict[str, str]:
+    """Extra conn-service RPC body field. Top level, never inside kwargs: an
+    older conn service ignores it."""
+    return {"priority": WIRE_VALUE} if is_order_priority() else {}
+
+
 def bind_priority(fn: Callable) -> Callable:
     """Return `fn` carrying the caller's priority into another thread.
 
@@ -71,3 +78,21 @@ def bind_priority(fn: Callable) -> Callable:
             return fn(*args, **kwargs)
 
     return _bound
+
+
+def as_order(fn: Callable) -> Callable:
+    """`fn` run at order priority in whatever thread calls it. For a broker
+    call that is order work by nature, e.g. handed to `run_in_executor`."""
+
+    @functools.wraps(fn)
+    def _as_order(*args: Any, **kwargs: Any) -> Any:
+        with order_priority():
+            return fn(*args, **kwargs)
+
+    return _as_order
+
+
+async def order_to_thread(fn: Callable, /, *args: Any, **kwargs: Any) -> Any:
+    """`asyncio.to_thread` at order priority (the thread copies the mark)."""
+    with order_priority():
+        return await asyncio.to_thread(fn, *args, **kwargs)

@@ -7,6 +7,7 @@ resolved through the chase module (`_c`) at call time so tests that patch
 """
 
 import backend.api.algo.chase as _c
+from backend.brokers.priority import as_order
 
 
 def _get_broker(account: str):
@@ -261,7 +262,7 @@ async def _run(fn, *args):
     loop = _c.asyncio.get_running_loop()
     try:
         return await _c.asyncio.wait_for(
-            loop.run_in_executor(_c._executor, fn, *args),
+            loop.run_in_executor(_c._executor, as_order(fn), *args),
             timeout=_c._CH_BROKER_CALL_TIMEOUT_S,
         )
     except _c.asyncio.TimeoutError as _te:

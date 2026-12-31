@@ -36,11 +36,12 @@ import time
 from collections import deque
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
-from typing import Any, Callable
+from typing import Annotated, Any, Callable
 
 from litestar import Controller, get
+from litestar.params import Parameter
 
-from backend.brokers.priority import WIRE_VALUE, is_order_priority
+from backend.brokers.priority import WIRE_HEADER, WIRE_VALUE, is_order_priority, order_priority
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import mask_account
 
@@ -96,6 +97,23 @@ def get_priority_executor() -> ThreadPoolExecutor:
                                                   _DEFAULT_PRIORITY_WORKERS))),
                 thread_name_prefix="conn-prio")
         return _priority_executor
+
+
+# Optional request header set by the book clients for order-priority reads.
+PriorityHeader = Annotated[str | None, Parameter(header=WIRE_HEADER)]
+
+
+async def offload_as(priority: str | None, fn: Callable, *args: Any, **kwargs: Any) -> Any:
+    """`offload` at the priority a request asked for on the wire."""
+    with order_priority(priority == WIRE_VALUE):
+        return await offload(fn, *args, **kwargs)
+
+
+async def run_call_as(priority: str | None, account: str, method: str, fn: Callable,
+                      args: list, kwargs: dict) -> Any:
+    """`run_call` at the priority a request asked for on the wire."""
+    with order_priority(priority == WIRE_VALUE):
+        return await run_call(account, method, fn, args, kwargs)
 
 
 async def offload(fn: Callable, *args: Any, **kwargs: Any) -> Any:

@@ -22,6 +22,7 @@ from litestar.exceptions import HTTPException
 from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.shared.exchanges import is_commodity_exchange, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.brokers.priority import order_to_thread
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_CAP
 from backend.api.routes import orders_row_notify as _orn
 from backend.api.routes.orders_close_guard import refuse_stale_close
@@ -109,7 +110,7 @@ async def _opl_price_from_broker(tradingsymbol: str, exchange: str = "NFO") -> O
         from backend.brokers.registry import get_market_data_broker
         broker = get_market_data_broker()
         key = f"{exchange.upper()}:{tradingsymbol.upper()}"
-        quote = await asyncio.to_thread(broker.ltp, [key])
+        quote = await order_to_thread(broker.ltp, [key])
         v = (quote or {}).get(key)
         if isinstance(v, dict):
             lp = float(v.get("last_price") or 0.0)
@@ -288,7 +289,7 @@ async def _fetch_net_position_row(
     """
     try:
         from backend.brokers.broker_apis import fetch_positions as _fp
-        dfs = await asyncio.to_thread(_fp, force_refresh=force_refresh)
+        dfs = await order_to_thread(_fp, force_refresh=force_refresh)
         for df in dfs:
             if df is None or df.empty:
                 continue
@@ -793,7 +794,7 @@ async def _opp_arm_tp_live_place(
             )
             return "blocked"
         _kq = broker.translate_qty(parent_exchange, qty, _ls)
-        kite_order_id = await asyncio.to_thread(broker.place_order,
+        kite_order_id = await order_to_thread(broker.place_order,
             variety="regular",
             exchange=parent_exchange,
             tradingsymbol=parent_symbol,
@@ -1607,7 +1608,7 @@ async def _ticket_place_or_chase_live(
         broker = _broker_for(account)
         _kq_ticket = broker.translate_qty(
             exch_or_default(data.exchange), qty, ls_for_translate)
-        order_id = await asyncio.to_thread(broker.place_order,
+        order_id = await order_to_thread(broker.place_order,
             intent=getattr(data, "intent", None),
             variety=(data.variety or "regular"),
             exchange=exch_or_default(data.exchange),

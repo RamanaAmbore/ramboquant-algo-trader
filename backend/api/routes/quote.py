@@ -28,6 +28,7 @@ from backend.api.helpers.snapshot_gate import _any_segment_open
 from backend.brokers.connections import Connections
 from backend.shared.helpers import derivatives_hours as _dh
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.brokers.priority import order_to_thread
 from backend.shared.helpers.ssot_fetch import ssot_fetch
 
 logger = get_logger(__name__)
@@ -472,7 +473,7 @@ async def _fetch_ltp_cached(
         read = _ReadQuote(await order_quote(get_market_data_broker(), [key], 2.0, "ticket-depth"))
     except Exception as e:  # `_fetch_ltp` logs it and falls back to ltp()
         read = _ReadQuote(error=e)
-    r = await asyncio.to_thread(_fetch_ltp, b_exch, b_sym, b_exch, b_sym, read)
+    r = await order_to_thread(_fetch_ltp, b_exch, b_sym, b_exch, b_sym, read)
     return msgspec.structs.replace(r, tradingsymbol=d_sym, exchange=d_exch)
 
 

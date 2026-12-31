@@ -6,6 +6,7 @@ every name. This module never imports from actions_live.
 """
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.brokers.priority import order_to_thread
 import asyncio
 
 logger = get_logger("backend.api.algo.actions_live")
@@ -38,7 +39,7 @@ async def _al_hedge_account_signal(account: str) -> "tuple[list | None, list]":
     "Per-account failures degrade one account, never the batch")."""
     try:
         from backend.brokers.broker_apis import fetch_positions as _fp
-        dfs = await asyncio.to_thread(_fp)
+        dfs = await order_to_thread(_fp)
     except Exception:
         return None, []
     from backend.api.routes.positions import _extract_per_account_signal

@@ -61,13 +61,11 @@ import asyncio
 import hashlib
 import hmac
 import logging
-from typing import Annotated, Any
+from typing import Any
 
 from litestar import Controller, get, post
 from litestar.exceptions import HTTPException, NotFoundException
-from litestar.params import Parameter
 
-from backend.brokers.priority import WIRE_HEADER, WIRE_VALUE, order_priority
 from backend.brokers.service import perf as _perf
 from backend.brokers.service.schemas import (
     InternalHealthResp,
@@ -282,10 +280,6 @@ def _df_list_to_per_account(dfs: list) -> list[InternalAccountEnvelope]:
     return out
 
 
-# Optional request header set by the book clients for order-priority reads.
-_PriorityHeader = Annotated[str | None, Parameter(header=WIRE_HEADER)]
-
-
 class HealthController(Controller):
     """Cheap probe — used by systemd ExecStartPost + deploy.sh
     health-check loop to verify the service is up. Does NOT exercise
@@ -407,7 +401,7 @@ class InternalBrokerController(Controller):
             return {"ok": False, "error": str(e)[:300]}
 
     @get("/holdings")
-    async def holdings(self, priority: _PriorityHeader = None) -> InternalPerAccountResp:
+    async def holdings(self, priority: _perf.PriorityHeader = None) -> InternalPerAccountResp:
         """Multi-broker holdings fetch (Kite + Dhan + Groww). Wraps
         broker_apis.fetch_holdings() which is decorated with
         @for_all_accounts — iterates EVERY account in the singleton
@@ -418,8 +412,7 @@ class InternalBrokerController(Controller):
         from backend.brokers.broker_apis import fetch_holdings
 
         try:
-            with order_priority(priority == WIRE_VALUE):
-                dfs = await _perf.offload(fetch_holdings)
+            dfs = await _perf.offload_as(priority, fetch_holdings)
             return InternalPerAccountResp(
                 accounts=_df_list_to_per_account(dfs), errors=[]
             )
@@ -428,8 +421,7 @@ class InternalBrokerController(Controller):
             return InternalPerAccountResp(accounts=[], errors=[str(e)[:300]])
 
     @get("/positions")
-    async def positions(self, force: bool = False,
-                        priority: _PriorityHeader = None) -> InternalPerAccountResp:
+    async def positions(self, force: bool = False, priority: _perf.PriorityHeader = None) -> InternalPerAccountResp:
         """Multi-broker positions fetch (Kite + Dhan + Groww).
 
         `?force=1` — forwarded from the main API's
@@ -444,8 +436,7 @@ class InternalBrokerController(Controller):
         from backend.brokers.broker_apis import fetch_positions
 
         try:
-            with order_priority(priority == WIRE_VALUE):
-                dfs = await _perf.offload(fetch_positions, force_refresh=force)
+            dfs = await _perf.offload_as(priority, fetch_positions, force_refresh=force)
             return InternalPerAccountResp(
                 accounts=_df_list_to_per_account(dfs), errors=[]
             )
@@ -454,7 +445,7 @@ class InternalBrokerController(Controller):
             return InternalPerAccountResp(accounts=[], errors=[str(e)[:300]])
 
     @get("/margins")
-    async def margins(self, priority: _PriorityHeader = None) -> InternalPerAccountResp:
+    async def margins(self, priority: _perf.PriorityHeader = None) -> InternalPerAccountResp:
         """Multi-broker margins / funds fetch (Kite + Dhan + Groww).
         Returns the flattened payload with broker-native column names
         (e.g. 'avail cash', 'util debits' with spaces) — the main API
@@ -462,8 +453,7 @@ class InternalBrokerController(Controller):
         from backend.brokers.broker_apis import fetch_margins
 
         try:
-            with order_priority(priority == WIRE_VALUE):
-                dfs = await _perf.offload(fetch_margins)
+            dfs = await _perf.offload_as(priority, fetch_margins)
             return InternalPerAccountResp(
                 accounts=_df_list_to_per_account(dfs), errors=[]
             )
@@ -696,8 +686,7 @@ class BrokerDispatchController(Controller):
         kwargs = payload.get("kwargs", {}) or {}
 
         try:
-            with order_priority(payload.get("priority") == WIRE_VALUE):
-                result = await _perf.run_call(account, method, fn, args, kwargs)
+            result = await _perf.run_call_as(payload.get("priority"), account, method, fn, args, kwargs)
             return {"ok": True, "result": _to_jsonable(result)}
         except Exception as e:
             from backend.shared.helpers.recovery import already_logged

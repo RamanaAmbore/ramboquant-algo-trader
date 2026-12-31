@@ -59,6 +59,7 @@ from backend.api.schemas import (
 from backend.brokers.connections import Connections
 from backend.shared.helpers.date_time_utils import timestamp_display
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.brokers.priority import order_to_thread
 from backend.shared.helpers.utils import is_prod_branch, mask_account, mask_account_in_text, secrets
 
 logger = get_logger(__name__)
@@ -971,7 +972,7 @@ async def _rco_kill_live_mode(row) -> str:
     except Exception:
         pass
     try:
-        await asyncio.to_thread(
+        await order_to_thread(
             broker.cancel_order,
             str(row.broker_order_id),
             variety="regular",
@@ -2219,7 +2220,7 @@ class OrdersController(Controller):
                 kwargs["quantity"] = await _al_modify_resolve_qty(
                     broker, int(kwargs["quantity"]), row_exchange, row_symbol,
                 )
-            await asyncio.to_thread(broker.modify_order, order_id, variety=data.variety, **kwargs)
+            await order_to_thread(broker.modify_order, order_id, variety=data.variety, **kwargs)
             from backend.api.routes.orders_modify_sync import sync_row_after_modify
             await sync_row_after_modify(order_id, quantity=data.quantity, price=data.price)
             invalidate("orders")
@@ -2435,9 +2436,9 @@ class OrdersController(Controller):
             except Exception:
                 pass
             if _exchange:
-                await asyncio.to_thread(broker.cancel_order, order_id, variety=variety, exchange=_exchange)
+                await order_to_thread(broker.cancel_order, order_id, variety=variety, exchange=_exchange)
             else:
-                await asyncio.to_thread(broker.cancel_order, order_id, variety=variety)
+                await order_to_thread(broker.cancel_order, order_id, variety=variety)
             # Successful broker cancel only: tell chase this was an operator kill (else it re-places).
             try:
                 from backend.api.algo.chase import mark_killed, mark_order_killed

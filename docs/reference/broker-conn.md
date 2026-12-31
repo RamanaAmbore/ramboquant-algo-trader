@@ -2,6 +2,18 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
+**Order priority (hard rule)**: every broker call needed to decide on or place an order runs at order
+priority (`backend/brokers/priority.py`): the Kite throttle serves those callers first and the conn
+service runs them on its own pool. Screen polling stays normal.
+- Wrap the leaf broker call only (`order_to_thread`, `as_order`), never a route or a block that creates
+  a task. `run_in_executor` / `submit` do not copy the mark; `bind_priority` carries the caller's
+  (`@for_all_accounts` fan-out), `as_order` forces it.
+- Choke points: `quote_gateway.order_read` (all order quotes), `chase_broker._run` (all chase broker calls).
+- Chain polls share the order lane and Kite's `quote` group with spread-gate, ticket-depth and chase
+  quotes, first come first served. Place, modify and cancel use the `orders` group, so chain polls do
+  not take their slots. There is no third tier.
+- Test: `backend/tests/test_order_priority_wiring_2026_12_31.py`.
+
 **Market-data broker resolution** — SSOT: `get_market_data_broker()` in `registry.py`. 
 Caches via `contextvars.ContextVar` (`_MDB_CTX`) per-request. Selection order: operator pin > 
 `broker_accounts.priority` ASC > insertion. Telemetry: `[MARKET-DATA-BROKER]` / `[MARKET-DATA-FALLBACK]`. 

@@ -49,7 +49,7 @@ from datetime import datetime, timezone
 from typing import Callable
 
 from backend.shared.helpers.ramboq_logger import get_logger
-
+from backend.brokers.priority import as_order
 from backend.api.algo.order_hold import HoldCategory, parse_hold_record, release_price
 from backend.api.algo.order_release_gate import closed_exchange_reason
 
@@ -234,7 +234,7 @@ async def _verify_close_still_valid_with_net(
     try:
         from backend.brokers import broker_apis
         pos_dfs = await asyncio.get_running_loop().run_in_executor(
-            None, lambda: broker_apis.fetch_positions(account=account))
+            None, as_order(lambda: broker_apis.fetch_positions(account=account)))
     except Exception as e:
         return False, f"position check failed: {e}", None
     if _positions_data_unreliable(pos_dfs):
@@ -607,7 +607,7 @@ async def _release_verify_position(s, row, order_id: int, actor: str) -> "dict |
     # `broker.positions()` call must never feed this comparison.
     from backend.brokers import broker_apis
     pos_dfs = await asyncio.get_running_loop().run_in_executor(
-        None, lambda: broker_apis.fetch_positions(account=row.account))
+        None, as_order(lambda: broker_apis.fetch_positions(account=row.account)))
     if _positions_data_unreliable(pos_dfs):
         return {
             "ok": False,
