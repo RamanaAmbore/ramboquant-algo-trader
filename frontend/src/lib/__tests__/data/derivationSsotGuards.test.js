@@ -227,7 +227,7 @@ describe('one NAV source (#187 P3)', () => {
   });
 
   it('the dashboard hero labels its market-value Day % apart from NAV day %', () => {
-    expect(dashSrc).toContain('DAY % (MV)');
+    expect(dashSrc).toContain('{PCT_LABELS.dayPnl.toUpperCase()} (MV)');
     expect(dashSrc).not.toContain('class="eq-stat-k">TODAY %');
   });
 });

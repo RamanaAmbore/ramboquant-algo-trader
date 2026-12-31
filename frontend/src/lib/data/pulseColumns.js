@@ -15,6 +15,7 @@
 // on every ag-Grid redraw — not the stale binding captured at mount.
 
 import { PILL_LABELS } from '$lib/data/pSlotLabels.js';
+import { PCT_LABELS, PRICE_CHANGE_HINT } from '$lib/data/pctLabels.js';
 import { aggCompact, ltpDayClass, pctFmtGrid as _pctFmtGrid } from '$lib/format.js';
 import { dayChangePct } from '$lib/data/nav.js';
 import { segmentOpenForExchange } from '$lib/marketHours.js';
@@ -528,7 +529,7 @@ export function mkLeftColDefs({ symColLeft, sparkCol, ltpCol, prevCol, openCol, 
     symColLeft,
     sparkCol,
     ltpCol,
-    { field: 'change_pct', headerName: 'Chg %', colId: 'left_change_pct',
+    { field: 'change_pct', headerName: PCT_LABELS.priceChange, colId: 'left_change_pct',
       width: 64, type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => {
         const base = changePctCellClass(p);
@@ -536,7 +537,7 @@ export function mkLeftColDefs({ symColLeft, sparkCol, ltpCol, prevCol, openCol, 
       },
       valueFormatter: estFmt(pctFmtGrid, rowPriceEstimated),
       tooltipValueGetter: estTipOf(rowPriceEstimated),
-      headerTooltip: 'Raw symbol day-change % (no qty).' },
+      headerTooltip: PRICE_CHANGE_HINT },
     prevCol,
     openCol,
     volCol,
@@ -691,7 +692,7 @@ export function mkRightColDefs({
     symColRight,
     sparkCol,
     ltpCol,
-    { field: 'day_pnl_pct', headerName: 'Day %', colId: 'day_pnl_pct',
+    { field: 'day_pnl_pct', headerName: PCT_LABELS.dayPnl, colId: 'day_pnl_pct',
       width: 64, type: 'numericColumn', headerClass: numericHdr,
       // PULSE_SPEC.md §16 (reversed 2026-10-19 — operator: "ltp and chg%
       // should flash everywhere") — Chg% now flashes tf-up/tf-down when its
@@ -905,7 +906,7 @@ export function mkPosSummaryCols({ numericHdr, pnlCellClass, dirCellClass, aggFm
     { field: 'day_pnl',               headerName: PILL_LABELS.market, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
-    { field: 'day_change_percentage', headerName: 'Day %',   width: 60,
+    { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,   width: 60,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: pctFmtGrid },
     { field: 'pnl',                   headerName: PILL_LABELS.lifetime, width: 78,
@@ -941,7 +942,7 @@ export function mkHoldSummaryCols({ RA, numericHdr, pnlCellClass, dirCellClass, 
     { field: 'day_pnl',               headerName: 'Day P&L', width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: pnlCellClass, valueFormatter: aggFmtGrid },
-    { field: 'day_change_percentage', headerName: 'Day %',   width: 60,
+    { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,   width: 60,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: pctFmtGrid },
     { field: 'pnl',                   headerName: 'P&L',     width: 78,

@@ -35,6 +35,7 @@
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
   import { navTotalRow, isBaselineGap } from '$lib/data/nav';
+  import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { perfRowKey, positionsTotalsRow, holdingsTotalsRow, navRowHasData } from '$lib/data/positionsTotals.js';
   import StaleBanner from '$lib/StaleBanner.svelte';
   import { applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
@@ -820,7 +821,7 @@
     // deliberately chosen Account width on this page. Was 76/76.
     { field: 'account',               headerName: 'Account',  width: 65,  minWidth: 56,  cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
     { field: 'day_change_val',        headerName: 'Day P&L',  width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'day_change_percentage', headerName: 'Day %',    width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,    width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',      width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl_percentage',        headerName: 'P&L %',    width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'cur_val',               headerName: 'Value',  width: 110, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
@@ -849,7 +850,7 @@
     // symbol... column widths across all grids... consistent."
     { field: 'tradingsymbol',         headerName: 'Symbol',   width: 186, pinned: 'left', cellClass: symFill, headerClass: symFill, cellRenderer: _symWithChartRenderer },
     { field: 'last_price',            headerName: 'LTP',      width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
-    { field: 'day_change_percentage', headerName: 'Day %',    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'quantity',              headerName: 'Qty',      width: 52, type: 'numericColumn', headerClass: numericHdr },
     { field: 'average_price',         headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'prev_close',            headerName: 'P.Close', width: 78, valueFormatter: prevCloseFmt, type: 'numericColumn', headerClass: numericHdr },
@@ -893,7 +894,7 @@
     // matches every other Account column on this page. Was 76.
     { field: 'account',               headerName: 'Account', width: 65,  minWidth: 56, cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
     { field: 'day_change_val',        headerName: 'Market P&L', width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'day_change_percentage', headerName: 'Day %',   width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,   width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',     width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
   ], 'account');
 
@@ -1002,7 +1003,7 @@
     // `day_change_percentage` used a different basis. TOTAL keeps its own
     // precomputed value. A baseline-gap row shows null ('—'), matching its
     // Market P&L cell.
-    { colId: 'day_change_percentage', headerName: 'Day %',     width: 64, valueFormatter: estFmt((p) => (p.value == null ? '—' : pctFmtGrid(p))), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
+    { colId: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,     width: 64, valueFormatter: estFmt((p) => (p.value == null ? '—' : pctFmtGrid(p))), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => {
         const d = p.data;
         if (!d) return null;

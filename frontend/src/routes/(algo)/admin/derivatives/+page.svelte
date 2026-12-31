@@ -31,6 +31,7 @@
   import { has } from '$lib/rbac';
   import { positionsStore, holdingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { liveRowPnl } from '$lib/data/bookRows.js';
+  import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { cachedDelete } from '$lib/data/persistentCache.js';
   import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
@@ -6009,7 +6010,7 @@
                   aria-sort={candSort.ariaSort('chg')}
                   data-col="chg" onclick={() => _toggleCandSort('chg')}
                   onkeydown={(e) => _candSortKeydown(e, 'chg')}>
-              Chg %{@render _candSortGlyph('chg')}
+              {PCT_LABELS.priceChange}{@render _candSortGlyph('chg')}
             </span>
             <span class="num" role="columnheader" tabindex="0" class:cand-hdr-disabled={legsTab === 'expiry'}
                   aria-sort={candSort.ariaSort('qty')}
@@ -6497,7 +6498,7 @@
         [
           { header: 'Underlying',   key: 'underlying' },
           { header: 'Spot',         key: 'spot',        format: (v) => v == null ? '' : String(v) },
-          { header: 'Chg %',        key: 'day_pct',     format: (v) => v === '' ? '' : Number(v).toFixed(2) },
+          { header: PCT_LABELS.priceChange, key: 'day_pct',     format: (v) => v === '' ? '' : Number(v).toFixed(2) },
           { header: 'Close',        key: 'prev_close',  format: (v) => v == null ? '' : String(v) },
           { header: 'Day P&L',      key: 'day_pnl',     format: (v) => String(v) },
           { header: 'P&L',          key: 'pnl',         format: (v) => String(v) },
@@ -6530,7 +6531,7 @@
                column. -->
           <span class="byund-und grid-pin-sticky grid-pin-divider" data-col="und">Underlying</span>
           <span class="num" data-col="ltp" title="Live underlying LTP. Indices use the spot price; MCX commodities use the nearest-future LTP (no tradeable spot).">LTP</span>
-          <span class="num" data-col="chg" title="Underlying day-change %, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">Chg %</span>
+          <span class="num" data-col="chg" title="Underlying price change against previous close, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">{PCT_LABELS.priceChange}</span>
           <span class="num" data-col="pclose" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
           <span class="num" data-col="daypnl" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
           <span class="num" data-col="pnl" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
@@ -7567,7 +7568,7 @@
     grid-template-columns:
       var(--cw-und, minmax(3.5rem, max-content)) /* underlying — pinned identity column, never stretches */
       var(--cw-ltp, minmax(max-content, 1fr))            /* Spot */
-      var(--cw-chg, minmax(max-content, 1fr))            /* Day % */
+      var(--cw-chg, minmax(max-content, 1fr))            /* chg % */
       var(--cw-pclose, minmax(max-content, 1fr))            /* Prev Close */
       var(--cw-daypnl, minmax(max-content, 1fr))            /* Day P&L */
       var(--cw-pnl, minmax(max-content, 1fr))            /* P&L */

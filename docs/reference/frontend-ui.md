@@ -9,7 +9,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Lifetime P&L and holdings Day P&L use one LTP, the symbolStore tick (polled `last_price` when there is none). Exceptions that keep the polled figure: positions Day P&L, a position opened today (so it equals its Day P&L), sim/paper books, draft and provisional legs.
 - A row takes the tick only while its own exchange is open (`segmentOpenForExchange`, gated inside `bookRows.js`; a holding with no exchange counts as NSE). Closed, value, lifetime and Day P&L all come from the polled snapshot row.
 - Sign-out calls `sealCache()` after `logout()` and then loads the page afresh, so no pending cache write or in-memory row survives.
-- Labels: "Chg %" is a price change; day P&L over previous value is "Day %".
+- Labels: "Chg %" is a price change; day P&L over previous value is "Day %". Both come from `PCT_LABELS` ([pctLabels.js](../../frontend/src/lib/data/pctLabels.js)); never type either in a header, tooltip or CSV (guard: `pctLabels.test.js`).
 - Guards: `derivationSsotGuards.test.js`; parity across surfaces: `bookRows.test.js`.
 
 **One quote per contract on order screens** - Price requests queue at the broker (about 1/s), so a duplicate or price-driven request delays orders.

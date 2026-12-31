@@ -75,7 +75,7 @@ test.describe('Source guard — CHG% chip flash direction comes from the real ti
     // same background-flash primitive its own Spot value (LTP row) uses.
     // (2026-12-01: label renamed from ALL-CAPS "CHG%" to Title Case "Chg %"
     // to match the app-wide convention — see other "Chg %" headers.)
-    expect(src).toMatch(/Chg %[\s\S]{0,400}_spotFlash\.classOf\('chg'\)/);
+    expect(src).toMatch(/\{PCT_LABELS\.priceChange\}[\s\S]{0,400}_spotFlash\.classOf\('chg'\)/);
   });
 });
 

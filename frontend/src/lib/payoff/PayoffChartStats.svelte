@@ -6,6 +6,7 @@
   // The root element IS the `.payoff-stats` grid (`.ps-row` is
   // `display: contents`), so no wrapper may be added.
   import InfoHint from '$lib/InfoHint.svelte';
+  import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { ltpDayClass } from '$lib/format';
   import PayoffDecisionRows from '$lib/payoff/PayoffDecisionRows.svelte';
 
@@ -56,9 +57,9 @@
         <span class="ps-k" bind:this={_psHintAnchor.chg} role="button" tabindex="0"
               aria-expanded={_psHintOpen.chg}
               onclick={() => { _psHintOpen.chg = !_psHintOpen.chg; }}
-              onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.chg = !_psHintOpen.chg)}>Chg %
+              onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.chg = !_psHintOpen.chg)}>{PCT_LABELS.priceChange}
           <InfoHint popup hideButton id="ps-hint-chg" anchor={_psHintAnchor.chg} bind:open={_psHintOpen.chg}
-            panel title="Chg %" text={`Spot % change from previous session close${prevClose != null && Number.isFinite(prevClose) && prevClose > 0 ? " (" + fmtSpot(prevClose) + ")" : ""}`} />
+            panel title={PCT_LABELS.priceChange} text={`Spot price change against previous close${prevClose != null && Number.isFinite(prevClose) && prevClose > 0 ? " (" + fmtSpot(prevClose) + ")" : ""}`} />
         </span>
         <span class={'ps-v ' + ltpDayClass(spotPct) + ' ' + _spotFlash.classOf('chg')}>
           {spotPct >= 0 ? '+' : ''}{spotPct.toFixed(2)}%

@@ -53,6 +53,7 @@
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
+  import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
   // ag-Grid module registration — idempotent across re-mounts.
@@ -1202,7 +1203,7 @@
   function _setPctHeader(grid, /** @type {string} */ tab) {
     const def = grid.getColumnDef('pct');
     if (!def) return;
-    def.headerName = tab === 'holdings' || tab === 'positions' ? 'Day %' : 'Chg %';
+    def.headerName = tab === 'holdings' || tab === 'positions' ? PCT_LABELS.dayPnl : PCT_LABELS.priceChange;
     grid.refreshHeader();
   }
 
@@ -1233,7 +1234,7 @@
             return fc ? `${base} ${fc}` : base;
           },
           valueFormatter: _agNumFmt },
-        { field: 'pct', headerName: 'Chg %', minWidth: 64, flex: 0.9,
+        { field: 'pct', headerName: PCT_LABELS.priceChange, minWidth: 64, flex: 0.9,
           type: 'numericColumn', headerClass: _numericHdr,
           cellClass: (p) => `ag-right-aligned-cell ${(p.value ?? 0) > 0 ? 'pnl-gain' : (p.value ?? 0) < 0 ? 'pnl-loss' : ''}`,
           valueFormatter: ({ value }) =>
@@ -1534,7 +1535,7 @@
           <span class="eq-stat-scope">{_eqAccounts.length === 0 ? 'All accounts' : _eqAccounts.join(', ')}</span>
         </div>
         <div class="eq-stat">
-          <span class="eq-stat-k" title="Day P&amp;L over previous market value (not NAV)">DAY % (MV)</span>
+          <span class="eq-stat-k" title="Day P&amp;L over previous market value (not NAV)">{PCT_LABELS.dayPnl.toUpperCase()} (MV)</span>
           <span class="eq-stat-v {_todayPctClass}">
             {#if _todayPct == null}—{:else}{_todayPct >= 0 ? '+' : ''}{pctFmt(_todayPct)}%{/if}
           </span>
