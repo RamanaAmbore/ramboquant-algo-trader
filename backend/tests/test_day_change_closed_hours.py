@@ -122,19 +122,12 @@ class TestSourceChecks:
             "positions day P&L uses the poll-only baseline-diff formula "
             "without a market-open gate"
         )
-        # The formula lives in the shared selector (bookRows.js), so check both
-        # links: the row takes the selector's figure, and the selector computes it.
-        assert "selectPosition(r," in merge_body and "sel._day_pnl" in merge_body, (
-            "mergePositionRows must take day_pnl from the selectPosition selector"
-        )
-        book_src = _src(_PULSE_UNIFIED_SRC.parent / "bookRows.js")
-        sel_start = book_src.find("export function selectPosition(")
-        sel_body = book_src[sel_start:book_src.find("\n}", sel_start)]
-        assert "const day = baseDayPnlForPosition(r);" in sel_body and "_day_pnl: day" in sel_body, (
-            "selectPosition must compute day_pnl via baseDayPnlForPosition "
-            "— the sole Day P&L formula for positions as of the §1 fix"
-        )
-        assert "_mktOpen" not in sel_body and "livePositionDayPnl(" not in sel_body
+        # Both links: the row takes the shared selector's figure (bookRows.js).
+        assert "selectPosition(r," in merge_body and "sel._day_pnl" in merge_body
+        book = _src(_PULSE_UNIFIED_SRC.parent / "bookRows.js")
+        sel = book[book.find("export function selectPosition("):].split("\n}")[0]
+        assert "const day = baseDayPnlForPosition(r);" in sel and "_day_pnl: day" in sel
+        assert "_mktOpen" not in sel and "livePositionDayPnl(" not in sel
         assert "livePositionDayPnl(" not in merge_body, (
             "Regression: livePositionDayPnl reappeared in mergePositionRows — "
             "positions Day P&L must stay purely poll-driven (§1), with no "
