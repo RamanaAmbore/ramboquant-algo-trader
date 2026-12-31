@@ -411,3 +411,10 @@ The grid drops a plan leg as soon as every live position row for its `leg_key` i
 Lots come from the position frame (`expiry_close_plan._frame_lots`), a split leg shares its amounts between its rows, expired contracts are not listed, and the grid lists only positions the broker book holds open (`planToBandRows` book rows). Full list: [../audits/EXP_CLOSE_AUDIT_2026-12-30.md](../audits/EXP_CLOSE_AUDIT_2026-12-30.md).
 
 - HELD expiry closes follow the live book: each auto-close fire withdraws or cuts those never sent to the broker (`expiry_stale_hold.reconcile_held_closes`), and never on a stale or unreadable position read.
+
+**Unknown listed expiry never hides a row (#173)** — Visibility gates (`is_live_row_past_freeze_window`, and the
+`refresh_eligible` answer of `expiry_status`) resolve a cache miss through
+[`instruments_warm.listed_expiry()`](../../backend/api/algo/instruments_warm.py), which loads a cold list first (a failed load is not retried for 60 s).
+- Invariant: a row is dropped on the symbol-parsed date only when the contract list has rows for that row's exchange
+  and the symbol is not among them. No list, or a list missing that exchange (its download failed), keeps the row.
+  Tests: `test_unknown_expiry_stays_visible_2026_12_31.py`.

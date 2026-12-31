@@ -122,10 +122,10 @@ class TestSourceChecks:
             "positions day P&L uses the poll-only baseline-diff formula "
             "without a market-open gate"
         )
-        assert "baseDayPnlForPosition(" in merge_body, (
-            "mergePositionRows must compute day_pnl via baseDayPnlForPosition "
-            "— the sole Day P&L formula for positions as of the §1 fix"
-        )
+        assert "selectPosition(r," in merge_body and "sel._day_pnl" in merge_body
+        book = _src(_PULSE_UNIFIED_SRC.parent / "bookRows.js")
+        sel = book[book.find("export function selectPosition("):].split("\n}")[0]
+        assert "const day = baseDayPnlForPosition(r);" in sel and "_day_pnl: day" in sel and "livePositionDayPnl(" not in sel
         assert "livePositionDayPnl(" not in merge_body, (
             "Regression: livePositionDayPnl reappeared in mergePositionRows — "
             "positions Day P&L must stay purely poll-driven (§1), with no "

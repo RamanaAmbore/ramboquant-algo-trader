@@ -204,8 +204,10 @@ def test_expiry_status_refresh_eligible_after_boundary():
 
     captured_at = _utc(2026, 9, 25, 18, 30, 19)
     now_ist = datetime(2026, 9, 28, 8, 0, 1, tzinfo=_IST)
+    listed = [_make_inst("CRUDEOIL26OCTFUT", "MCX", "FUT", "2026-10-19")]
 
-    with _patch_holidays(set()), _patch_no_special_sessions():
+    with _patch_holidays(set()), _patch_no_special_sessions(), \
+         _patch_peek_stale_instruments(listed):
         status = asyncio.run(
             expiry_status("GOLDM26SEP155000PE", captured_at, "MCX", now_ist)
         )
@@ -258,7 +260,7 @@ def test_live_row_at_boundary_is_past_freeze():
 
     now_ist = datetime(2026, 9, 28, 8, 0, 1, tzinfo=_IST)
     with _patch_holidays(set()), _patch_no_special_sessions(), \
-         patch("backend.api.algo.instruments_warm._is_warm", return_value=True):
+         _patch_peek_stale_instruments([_make_inst("CRUDEOIL26OCTFUT", "MCX", "FUT", "2026-10-19")]):
         # list loaded, expired contract no longer in it
         result = asyncio.run(
             is_live_row_past_freeze_window("GOLDM26SEP148000PE", "MCX", now_ist)
@@ -463,38 +465,38 @@ def test_live_row_copper_still_within_boundary_after_real_expiry_not_dropped():
     assert result is False
 
 
-def test_live_row_copper_cache_miss_falls_back_to_approximation():
-    """Documented residual: when the instruments cache has no match at
-    all (e.g. Kite has purged the now-truly-expired contract), the
-    function falls back to the pre-existing symbol-text approximation
-    rather than failing — same fail-safe posture as every other branch
-    in this module. On the approximated boundary (Monday 2026-11-02
-    08:00 IST, derived from the WRONG 2026-10-29 expiry) this still
-    returns True, identical to pre-fix behaviour — the fix only changes
-    outcomes when the real expiry is actually resolvable."""
+def test_live_row_copper_not_listed_falls_back_to_approximation():
+    """The MCX list is loaded and no longer has the contract (purged): the
+    symbol-text approximation applies and the row drops after its boundary.
+    With no list at all the row stays
+    (test_unknown_expiry_stays_visible_2026_12_31.py)."""
     from backend.api.algo.expiry_freeze import is_live_row_past_freeze_window
 
     now_ist = datetime(2026, 11, 2, 8, 0, 1, tzinfo=_IST)
-    with _patch_instruments_cache([]), _patch_holidays(set()), _patch_no_special_sessions():
+    items = [_make_inst("CRUDEOIL26NOVFUT", "MCX", "FUT", "2026-11-19")]
+    with _patch_instruments_cache(items), _patch_peek_stale_instruments(items), \
+         _patch_holidays(set()), _patch_no_special_sessions():
         result = asyncio.run(
             is_live_row_past_freeze_window(_COPPER_SYMBOL, "MCX", now_ist)
         )
     assert result is True
 
 
-def test_live_row_non_mcx_future_does_not_consult_instruments_cache():
-    """A non-MCX future (NFO/CDS) must never trigger the instruments-cache
-    lookup — scope is tight to MCX only, matching
-    `is_mcx_future_still_current`'s own MCX-only design."""
+def test_live_row_listed_non_mcx_future_does_not_fetch_instruments():
+    """A warm list that covers the exchange is read without a fetch; the MCX
+    future lookup stays MCX-only."""
     from backend.api.algo.expiry_freeze import is_live_row_past_freeze_window
 
     now_ist = datetime(2026, 7, 1, 10, 0, tzinfo=_IST)
+    items = [_make_inst("USDINR26JULFUT", "CDS", "FUT", "2026-07-29")]
     with patch("backend.api.cache.get_or_fetch") as mock_gor, \
+         _patch_peek_stale_instruments(items), \
          _patch_holidays(set()), _patch_no_special_sessions():
-        asyncio.run(
+        result = asyncio.run(
             is_live_row_past_freeze_window("USDINR26JUNFUT", "CDS", now_ist)
         )
     mock_gor.assert_not_called()
+    assert result is True
 
 
 def test_live_row_crudeoil_future_unaffected_by_fix_when_approximation_matches():

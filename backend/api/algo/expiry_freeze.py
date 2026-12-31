@@ -163,6 +163,7 @@ from datetime import date, datetime, time as _dtime, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
 
+from backend.api.algo.instruments_warm import listed_expiry, warm_for_expiry_gate
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -487,12 +488,7 @@ async def is_live_row_past_freeze_window(
     contract expiry (`grammar._real_expiry_date_for_symbol` — the same
     shared instruments-cache lookup D1 already wired into the condition-
     gate resolvers) over the approximation, for BOTH options and futures,
-    before the "already in the past" test runs at all. `_mcx_future_real_expiry`
-    is kept as the MCX-FUT-only cold-cache fallback (it actively WARMS the
-    cache via `get_or_fetch`, unlike the pure, never-fetching
-    `peek_stale`-based lookup above) so the pre-existing 2026-10-23
-    base-metal fix is unaffected when the instruments cache hasn't been
-    touched yet in this process.
+    before the test. A miss asks `instruments_warm.listed_expiry` (#173).
 
     Fail-safe posture matches the rest of this module (see its docstring,
     "under-protecting is far safer than over-protecting" re: the futures-
@@ -510,21 +506,18 @@ async def is_live_row_past_freeze_window(
     expiry: date = real_expiry_iso or parsed["expiry"]
     if expiry >= now_ist.date():
         return False
-    from backend.api.algo.instruments_warm import opt_expiry_possible as maybe_live
-    if real_expiry_iso is None and parsed["kind"] == "opt" and await maybe_live(symbol, exchange, now_ist.date()):
-        return False
-    # Only reached when the (possibly-approximate) expiry already looks
-    # like it's in the past — i.e. only on the branch that can actually
-    # drop a row. Every currently-valid contract keeps the no-I/O fast
-    # path above unchanged. When the cache-based lookup above already
-    # resolved the real expiry, it's authoritative — no further lookup
-    # needed. Only on a genuine cache MISS (real_expiry_iso is None), for
-    # an MCX future specifically, warm the cache via `_mcx_future_real_expiry`
-    # before trusting the approximate one (see docstring above).
+    # Only reached when the (possibly guessed) expiry looks past, the one
+    # branch that can drop a row; current contracts keep the no-I/O path. An
+    # MCX future on a cache miss asks the list for its real expiry first.
     if real_expiry_iso is None and parsed.get("kind") == "fut" and (exchange or "").upper() == "MCX":
         real_x = await _mcx_future_real_expiry(symbol)
         if real_x is not None:
             return not await is_mcx_future_still_current(real_x, now_ist)
+    if real_expiry_iso is None:  # #173: never hide a row on a guessed date
+        known, real = await listed_expiry(symbol, exchange)
+        expiry = real or expiry
+        if not known or expiry >= now_ist.date():
+            return False
     boundary = await next_market_open_ist(expiry, exchange=exchange or "MCX")
     return now_ist >= boundary
 
@@ -555,12 +548,18 @@ async def expiry_status(
                             nothing to naturally supersede the frozen
                             batch (see module docstring, "Callers").
 
-    *now_ist* is passed in (not read internally via `timestamp_indian()`)
-    so callers — and this function's tests — can pin an exact instant
-    rather than depending on wall-clock time at call time.
+    *now_ist* is passed in so callers and tests can pin an exact instant.
     """
+    await warm_for_expiry_gate(exchange)  # #173: the check below never fetches
     expiry = expiry_if_closed_on_own_expiry_day(symbol, captured_at)
     if expiry is None:
         return "not_expiry"
     boundary = await next_market_open_ist(expiry, exchange=exchange or "MCX")
-    return "frozen" if now_ist < boundary else "refresh_eligible"
+    if now_ist < boundary:
+        return "frozen"
+    from backend.api.algo.grammar import _real_expiry_date_for_symbol
+    if _real_expiry_date_for_symbol(symbol) is None:  # #173: confirm the guess
+        known, real = await listed_expiry(symbol, exchange)
+        if not known or (real or expiry) != expiry:
+            return "not_expiry"
+    return "refresh_eligible"
