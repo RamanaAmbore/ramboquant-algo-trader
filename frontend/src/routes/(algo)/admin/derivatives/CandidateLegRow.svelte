@@ -30,6 +30,7 @@
   //   onContextMenu(c, ev)  — parent sets _ctxMenu from right-click / long-press
 
   import { liveSnap } from '$lib/data/symbolStore.svelte.js';
+  import PairLabels from './PairLabels.svelte';
   import { withEstMark, estTip, resolveEstimated } from '$lib/data/priceEstimate.js';
   import { formatSymbol }           from '$lib/data/decomposeSymbol';
   import { getOptionUnderlyingLot } from '$lib/data/instruments';
@@ -307,7 +308,7 @@
          row's own real symbol via `formatSymbol()`, which was already
          the only branch that could ever execute. -->
     <span class="sym-main {_optClass}">{formatSymbol(c.symbol)}</span>
-    <!-- No tags or chips in Paired / Exp Close (issue 179). -->
+    {#if legsTab !== 'legs'}<PairLabels closeId={c._closeId} netId={c._netId} />{/if}
     {#if legsTab === 'legs' && c.kind === 'eq'}
       <!-- Equity-holding leg tag — operator scanning the
            Candidates panel sees at a glance which row is

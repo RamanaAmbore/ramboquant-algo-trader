@@ -1,13 +1,14 @@
 /**
  * derivatives_exp_pairs.spec.js — issue 179: Paired and Exp Close show open
  * positions only, paired and netted as the server close plan netted them
- * (future included), with Covered and To close lots and no labels. API mocked.
+ * (future included), with Covered and To close lots, under bucket headings
+ * (To close / Netted / OTM / Futures / Not known) with C and N labels. API mocked.
  *
  * Book: 20 lots short deep put, 3 lots short further put, 12 lots short
  * near-money call, 9 lots short future (fixtures/expiryPairBook.js).
  *
  * Quality dimensions: SSOT (numbers are the plan's), Perf (one page load per
- * test), Stale (no band/chip/status text), Reuse (shared pair-book fixture),
+ * test), Stale (no old band/status text), Reuse (shared pair-book fixture),
  * UX (column count per row type, close ticket quantity, mobile fit). Runs on
  * the desktop and both mobile projects.
  */
@@ -23,7 +24,7 @@ test.setTimeout(60_000);
 const CLOSED = 'CRUDEOIL26DEC6000PE';
 const EXPECTED = { [DEEP_PUT]: ['6', '14'], [FURTHER_PUT]: ['3', '0'], [FUTURE]: ['9', '0'], [NEAR_CALL]: ['0', '12'] };
 
-async function open(page, { plan = pairPlan() } = {}) {
+async function open(page, { plan = pairPlan(), extraBook = [] } = {}) {
   const json = (body) => ({ status: 200, contentType: 'application/json', body: JSON.stringify(body) });
   const envelope = (rows) => ({ rows, summary: [], refreshed_at: new Date().toISOString(), source: 'snapshot', as_of: null });
   await loginAsAdmin(page);
@@ -32,7 +33,7 @@ async function open(page, { plan = pairPlan() } = {}) {
   await mockMarketStatus(page);
   await page.route('**/api/expiry/close-plan**', (r) => r.fulfill(json(plan)));
   // The four open legs plus one closed position, which neither view lists.
-  const book = [...PAIR_LEGS.map((l) => ({ symbol: l.symbol, qty: l.qty, key: l.leg_key })),
+  const book = [...PAIR_LEGS.map((l) => ({ symbol: l.symbol, qty: l.qty, key: l.leg_key })), ...extraBook,
     { symbol: CLOSED, qty: 0, key: 'closed' }];
   await page.route('**/api/positions**', (r) => r.fulfill(json(envelope(book.map((l) => ({
     tradingsymbol: l.symbol, symbol: l.symbol, exchange: 'MCX', product: 'NRML', account: PAIR_ACCOUNT,
@@ -83,7 +84,7 @@ for (const [name, pattern, hasAnchor] of /** @type {const} */ ([
       await expect(row(page, NEAR_CALL)).not.toHaveAttribute('data-pair-tint', /./);
     });
 
-    test('no labels, chips, status or St column', async ({ page }) => {
+    test('no old band header, status or St column', async ({ page }) => {
       await open(page);
       await view(page, pattern);
       await expect(legRows(page)).toHaveCount(4, { timeout: 15_000 });
@@ -130,6 +131,68 @@ for (const [name, pattern, hasAnchor] of /** @type {const} */ ([
     });
   });
 }
+
+const OTM_PUT = 'CRUDEOIL26DEC5000PE';
+const LONE_FUT = 'CRUDEOIL27JANFUT';
+const UNKNOWN_CALL = 'CRUDEOIL26DEC7000CE';
+const OUTSIDE = 'CRUDEOIL26DEC7100CE';
+const planLeg = (symbol, o) => ({ ...PAIR_LEGS[0], id: `ZG####|MCX|${symbol}|NRML`,
+  leg_key: `ZG####|MCX|${symbol}|NRML`, symbol, pair_id: null, residual_qty: 0, needs_close: false, ...o });
+const MORE = [
+  planLeg(OTM_PUT, { option_type: 'PE', qty: -100, lots: -1, moneyness: 'OTM', reason_code: 'OTM' }),
+  planLeg(LONE_FUT, { option_type: 'FUT', qty: 100, lots: 1, position_qty: 100, moneyness: '', reason_code: 'future' }),
+  planLeg(UNKNOWN_CALL, { qty: -100, lots: -1, moneyness: 'UNKNOWN', reason_code: 'UNKNOWN' }),
+];
+const extraBook = MORE.map((l) => ({ symbol: l.symbol, qty: l.qty, key: l.leg_key }));
+
+/** Headings and position rows of the grid, in screen order. */
+const sequence = (page) => page.locator('.cand-grid [data-bucket], .cand-grid .cand-row[data-symbol]')
+  .evaluateAll((els) => els.map((e) => e.getAttribute('data-bucket') ?? e.getAttribute('data-symbol')));
+const labels = (page, sym) => row(page, sym).locator('.pair-label').allTextContents();
+
+for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Exp Close', /^Exp Close/]])) {
+  test.describe(`${name} view buckets and labels`, () => {
+    test('headings per pair group, C on rows to close, N on every netted leg', async ({ page }) => {
+      await open(page, { plan: pairPlan([...PAIR_LEGS, ...MORE]), extraBook });
+      await view(page, pattern);
+      await expect(legRows(page)).toHaveCount(7, { timeout: 15_000 });
+      const seq = await sequence(page);
+      expect(seq.filter((s) => !s.startsWith('CRUDEOIL'))).toEqual(['close', 'otm', 'fut', 'unknown']);
+      for (const [head, sym] of [['otm', OTM_PUT], ['fut', LONE_FUT], ['unknown', UNKNOWN_CALL]]) {
+        expect(seq[seq.indexOf(head) + 1]).toBe(sym);
+      }
+      await expect(page.locator('.bucket-head[data-bucket="close"]')).toHaveText('To close');
+      await expect(page.locator('.bucket-head[data-bucket="unknown"]')).toHaveText('Not known');
+      // The partly netted put has both; the netted put and the future only N.
+      expect((await labels(page, DEEP_PUT)).map((t) => t[0])).toEqual(['C', 'N']);
+      expect(await labels(page, FURTHER_PUT)).toEqual(['N1']);
+      expect(await labels(page, FUTURE)).toEqual(['N1']);
+      expect((await labels(page, NEAR_CALL)).map((t) => t[0])).toEqual(['C']);
+      for (const sym of [OTM_PUT, LONE_FUT, UNKNOWN_CALL]) expect(await labels(page, sym)).toEqual([]);
+      const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+      expect(overflow).toBeLessThanOrEqual(2);
+    });
+
+    test('a stale pair is Not known, never OTM, and has no labels', async ({ page }) => {
+      const legs = PAIR_LEGS.map((l) => (l.symbol === FUTURE ? { ...l, qty: -500, position_qty: -500, lots: -5 } : l));
+      await open(page, { plan: pairPlan(legs) });
+      await view(page, pattern);
+      await expect(legRows(page)).toHaveCount(4, { timeout: 15_000 });
+      const seq = await sequence(page);
+      expect(seq.slice(0, 3)).toEqual(['close', NEAR_CALL, 'unknown']);
+      expect(seq).not.toContain('otm');
+      for (const sym of [DEEP_PUT, FURTHER_PUT, FUTURE]) expect(await labels(page, sym)).toEqual([]);
+    });
+  });
+}
+
+test('Paired puts a position outside the plan under Not known', async ({ page }) => {
+  await open(page, { extraBook: [{ symbol: OUTSIDE, qty: -100, key: `ZG####|MCX|${OUTSIDE}|NRML` }] });
+  await view(page, /^Paired/);
+  await expect(legRows(page)).toHaveCount(5, { timeout: 15_000 });
+  expect((await sequence(page)).slice(-2)).toEqual(['unknown', OUTSIDE]);
+  expect(await labels(page, OUTSIDE)).toEqual([]);
+});
 
 // #175 / #178: the pair columns resize and fill full screen like every other column.
 for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Exp Close', /^Exp Close/]])) {
@@ -192,7 +255,8 @@ for (const [name, pattern] of /** @type {const} */ ([['Paired', /^Paired/], ['Ex
         return c.getBoundingClientRect().bottom - c.querySelector('.cand-row-total').getBoundingClientRect().bottom;
       });
       if (!isMobile) {
-        await expect.poll(rowH).toBeGreaterThan(before);
+        // Rows keep their height in full screen (#188); the grid still fills the card.
+        await expect.poll(rowH).toBe(before);
         await expect.poll(gap).toBeLessThanOrEqual(24);
       }
       await aligned(page, 'covered', '.cand-covered');

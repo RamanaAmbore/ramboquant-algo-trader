@@ -15,6 +15,7 @@
 
 import { maskAccountIdsInText, compareAccountsBy } from '$lib/account.js';
 import { consolidateLotSplitPieces } from '$lib/data/lotPairSplit.js';
+import { bucketRank, labelGroups } from '$lib/data/expiryBuckets.js';
 
 /**
  * Masked form of an account id (`ZG0000` -> `ZG####`), mirroring the backend
@@ -182,19 +183,15 @@ function _legRow(leg, base, seg, { openQty, stale, group }) {
     _toClose: toClose,
     _toCloseQty: amounts?.toClose || null,
     _replanning: stale,
+    _unknown: !amounts,
     _band: amounts?.toClose ? 'close' : (group ? 'netted' : 'otm'),
   };
 }
 
-/** Group order: something to close (or unknown) first, then covered pairs. */
-function _rank(rows) {
-  if (rows.some((r) => r._toClose == null || r._toClose > 0)) return 0;
-  return rows[0]._pairKey ? 1 : 2;
-}
-
 /**
- * Order rows so a pair stays together (its future last), groups by what needs
- * action, then account (display order, #79) and symbol; tint each pair.
+ * Order rows so a pair stays together (its future last), groups by bucket
+ * (`expiryBuckets.js`), then account (display order, #79) and symbol; tint and
+ * label each pair.
  * @param {any[]} rows
  * @param {Record<string, number>} [orderMap]
  * @returns {any[]}
@@ -211,7 +208,7 @@ export function orderByPair(rows, orderMap) {
   const within = (a, b) => (Number(a.kind === 'fut') - Number(b.kind === 'fut')) || sym(a).localeCompare(sym(b));
   const account = compareAccountsBy(orderMap);
   const list = [...groups.values()].map((g) => g.sort(within));
-  list.sort((a, b) => (_rank(a) - _rank(b))
+  list.sort((a, b) => (bucketRank(a) - bucketRank(b))
     || account(String(a[0].account || ''), String(b[0].account || ''))
     || sym(a[0]).localeCompare(sym(b[0])));
   let tint = 0;
@@ -220,7 +217,7 @@ export function orderByPair(rows, orderMap) {
     for (const r of g) r._pairTint = tint;
     tint = (tint + 1) % 5;
   }
-  return list.flat();
+  return labelGroups(list);
 }
 
 /** Pair groups holding a leg that changed or left the book. */
@@ -293,8 +290,18 @@ export function planToPairedRows(planRows, candidates, orderMap) {
   const names = new Set(planned.map(_acctSym));
   const rest = consolidateLotSplitPieces(candidates || [])
     .filter((c) => _isActivePosition(c) && !(c.leg_key ? keys.has(c.leg_key) : names.has(_acctSym(c))))
-    .map((c) => ({ ...c, _covered: null, _toClose: null, _pairKey: null }));
+    .map((c) => ({ ...c, _covered: null, _toClose: null, _toCloseQty: null, _pairKey: null, _unknown: true }));
   return orderByPair([...planned, ...rest], orderMap);
+}
+
+/**
+ * Rows of the Exp Close view: both segments under one set of headings and one
+ * run of C/N numbers.
+ * @param {{equity: any[], commodity: any[]}} bands from `planToBandRows`
+ * @param {Record<string, number>} [orderMap]
+ */
+export function planToExpiryRows(bands, orderMap) {
+  return orderByPair([...bands.equity, ...bands.commodity].map((r) => ({ ...r })), orderMap);
 }
 
 /**
@@ -341,8 +348,7 @@ export function planEmptyText({ plan, error, underlying, expiries, bookError = f
 
 /** Count of rows that still need a manual close (dropdown label). */
 export function planCloseCount(bands) {
-  return bands.equity.filter(r => r._toClose > 0).length
-    + bands.commodity.filter(r => r._toClose > 0).length;
+  return [...bands.equity, ...bands.commodity].filter(r => r._toCloseQty).length;
 }
 
 /**

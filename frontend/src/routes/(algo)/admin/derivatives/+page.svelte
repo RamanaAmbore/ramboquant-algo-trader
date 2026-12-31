@@ -98,7 +98,7 @@
   import LegLabel from '$lib/LegLabel.svelte';
   import EmptyState from '$lib/EmptyState.svelte';
   import { longPress } from '$lib/actions/longPress.js';
-  import { planToBandRows, planToPairedRows, planCloseCount, planToCloseTotal, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
+  import { planToBandRows, planToPairedRows, planToExpiryRows, planCloseCount, planToCloseTotal, planNotices, planEmptyText, planBookSignature } from '$lib/data/expiryClosePlan.js';
   import { accountDisplayOrder, sortAccountsBy, getAccountOrderMap, isRealAcct as _isRealAccount } from '$lib/data/accountSort.js';
   import {
     buildAcctMatcher, buildStrategyMatcher,
@@ -115,6 +115,8 @@
     sameLegs, buildPageLegs, sumExpiredFrozenLegsPnl, resolveAnchorPollSpot,
   } from '$lib/derivatives/pageLoad.js';
   import CandidateLegRow from './CandidateLegRow.svelte';
+  import BucketHeading from './BucketHeading.svelte';
+  import { bucketHeads } from '$lib/data/expiryBuckets.js';
   import StrategySummaryCards from './StrategySummaryCards.svelte';
   import FillToastStack from './FillToastStack.svelte';
   import { readStateCacheEntry, writeStateCacheEntry } from '$lib/data/derivativesStateCache.js';
@@ -873,7 +875,7 @@
   const expiryPlanNotices = $derived(planNotices(_closePlan, _closePlanError));
   // Rows that still need a manual close before expiry.
   const expiryCloseTotal = $derived(planCloseCount(expiryCloseAnalysis));
-  const expiryCloseRows = $derived([...expiryCloseAnalysis.equity, ...expiryCloseAnalysis.commodity]);
+  const expiryCloseRows = $derived(planToExpiryRows(expiryCloseAnalysis, _derivOrderMap));
   // Paired view: open positions only, grouped by the plan's pairs (issue 179).
   // The plan is of the live book, so sim rows take no pairs or numbers from it.
   const pairedRows = $derived.by(() => planToPairedRows(
@@ -967,6 +969,10 @@
     columnSpecs: CAND_COLUMN_SPECS,
     orderMap: _derivOrderMap,
   }));
+
+  // Bucket headings of Exp Close / Paired; none while a column sort reorders Paired.
+  const _bucketHeads = $derived(bucketHeads(displayedCandidates,
+    legsTab === 'expiry' || (legsTab === 'paired' && candSort.direction == null)));
 
   /** Each dropdown option's OWN row count, independent of which mode is
    *  currently active (2026-11 fix — before `consolidateLotSplitPieces`
@@ -6256,6 +6262,7 @@
             {/each}
           {/if}
           {#each displayedCandidates as c, _ci (c.source + '|' + c.account + '|' + c.symbol + '|' + (c._splitTag ?? c._ord ?? _ci) + '|' + (c.lot_piece_label ?? '') + '|' + (c._pairKey ?? '') + '|' + (c._band ?? '') + '|' + (c.draftId != null ? c.draftId : (c._ord ?? _ci)))}
+            {#if _bucketHeads[_ci]}<BucketHeading bucket={_bucketHeads[_ci]} />{/if}
             <CandidateLegRow
               {c}
               ci={_ci}

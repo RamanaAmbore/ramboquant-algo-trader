@@ -125,7 +125,9 @@ test.describe('Expiry-close grid renders the backend plan', () => {
     // A non-ok exchange renders a notice, not a silent empty grid.
     await expect(page.locator('.cand-plan-notice[data-plan-status="unavailable"]')).toContainText('BFO');
 
-    // No band headers, id chips, order status or reason text in the grid.
+    // Bucket headings and pair labels; no old band header, order status or reason text.
+    await expect(page.locator('.bucket-head[data-bucket="close"]')).toHaveText('To close');
+    await expect(bySym('CRUDEOIL26DEC5800CE').locator('.pair-label')).toHaveText([/^C\d+$/, /^N\d+$/]);
     await expect(page.locator('.expiry-band-header, .expiry-id-chip, .expiry-ord, [data-expiry-reason]')).toHaveCount(0);
     for (const text of await rows.allTextContents()) {
       expect(text).not.toMatch(/netted|op-cancelled|held|settlement risk/i);
