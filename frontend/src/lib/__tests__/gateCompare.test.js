@@ -115,6 +115,26 @@ describe('base run availability', () => {
     expect(c.unavailable).toEqual(['e2e/a.spec.js']);
     expect(classifyBaseRun({ requested: ['e2e/a.spec.js'], parsed: parsed([], { crashed: true }) }).unavailable).toHaveLength(1);
   });
+  // runPw's result when no report appears: it lists every requested spec as failed, but nothing ran.
+  it('a crashed base run is unavailable, not a base failure, so the change failure blocks (#159)', () => {
+    const A = 'e2e/a.spec.js';
+    const crashed = { counts: { passed: 0, failed: 1, skipped: 0, flaky: 0 }, failedSpecs: [A], results: [], crashed: true };
+    const c = classifyBaseRun({ requested: [A], parsed: crashed, failedFinal: crashed.failedSpecs });
+    expect(c.results).toEqual({});
+    expect(c.unavailable).toEqual([A]);
+    const cls = classifyFailures({ failed: [A], baseResults: { [A]: 'unavailable' } });
+    expect(cls.new_failures).toEqual([A]);
+    expect(buildRecord({ newFailures: cls.new_failures, strict: new Set() }).status).toBe('fail');
+  });
+  it('tests listed but never started (setup failed): change run executed nothing, base is unavailable (#159)', () => {
+    const A = 'e2e/a.spec.js';
+    const listed = parsePlaywrightJson({
+      suites: [{ file: 'a.spec.js', specs: [{ file: 'a.spec.js', title: 'x', tests: [{ projectName: 'chromium-desktop', status: 'skipped', results: [] }] }] }],
+      errors: [{ message: 'global-setup: Auth failed 502' }],
+    });
+    expect(executedCount(listed)).toBe(0);
+    expect(classifyBaseRun({ requested: [A], parsed: listed }).unavailable).toEqual([A]);
+  });
   it('a spec that never ran at base is unavailable; ran+ok is pass; failedFinal is fail', () => {
     const p = parsed([r('e2e/a.spec.js', 'passed'), r('e2e/b.spec.js', 'failed')]);
     const c = classifyBaseRun({ requested: ['e2e/a.spec.js', 'e2e/b.spec.js', 'e2e/c.spec.js'], parsed: p, failedFinal: ['e2e/b.spec.js'] });

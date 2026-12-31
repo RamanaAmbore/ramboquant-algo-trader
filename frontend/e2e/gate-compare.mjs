@@ -148,19 +148,19 @@ export function classifyFailures({ failed, strict = new Set(), baseResults = {},
 
 /**
  * Turn a base-commit Playwright run into per-spec verdicts. A run that died before executing anything
- * (global-setup failure, crash, empty report) makes EVERY requested spec 'unavailable' — never 'pass'.
+ * (global-setup failure, crash, empty report) makes EVERY requested spec 'unavailable' — never 'pass'
+ * and never 'fail' (a 'fail' would pass the change's failure off as preexisting).
  *  parsed:      parsePlaywrightJson() output (+ optional `crashed: true` set by the runner)
  *  failedFinal: specs still failing after solo retries at base
  * Returns { results: { spec: 'pass'|'fail' }, unavailable: [spec] } — only results are cacheable.
  */
 export function classifyBaseRun({ requested, parsed, failedFinal = [] }) {
   const ran = new Set((parsed?.results || []).filter((r) => r.status !== 'skipped').map((r) => r.spec));
-  const dead = !parsed || parsed.crashed || !(parsed.results || []).length;
+  const dead = !parsed || parsed.crashed;
   const results = {}; const unavailable = [];
   for (const spec of requested) {
-    if (failedFinal.includes(spec)) results[spec] = 'fail';
-    else if (!dead && ran.has(spec)) results[spec] = 'pass';
-    else unavailable.push(spec);
+    if (dead || !ran.has(spec)) unavailable.push(spec);
+    else results[spec] = failedFinal.includes(spec) ? 'fail' : 'pass';
   }
   return { results, unavailable };
 }
@@ -200,7 +200,10 @@ export function mergeBaseCache(cache, base, fresh) {
   return { ...cache, [base]: { ...(cache[base] || {}), ...fresh } };
 }
 
-/** Build the .claude/last_e2e_run.json payload; status is 'pass' iff new_failures is empty. */
+/**
+ * Build the .claude/last_e2e_run.json payload; status is 'pass' iff new_failures is empty.
+ * A main pass that executed nothing never gets here: the runner records 'fail' (no-tests-ran) itself.
+ */
 /** @param {Record<string, any>} a */
 export function buildRecord({ treeHash, head, base, changedSrc, affected, smoke, specs, counts, newFailures, preexisting, flakyRecovered, strict, ts, mode, baseUnavailable = [], strictFailingAtBase = [], gate = null }) {
   return {
