@@ -205,3 +205,21 @@ class TestFanoutSkipsRefreshForPaperBroker:
             "a genuine broker fill must still schedule exactly one "
             "positions-refresh task"
         )
+
+
+@pytest.mark.asyncio
+async def test_fill_already_booked_at_baseline_raises_no_alert():
+    """The broker had the fill before the first read, so no change ever shows.
+    A WARNING is sent out as an alert; this must not be one."""
+    import pandas as pd
+    from unittest.mock import AsyncMock, patch
+    from backend.api.routes import orders
+
+    frame = pd.DataFrame([{"tradingsymbol": "SYM", "quantity": 0}])
+    with patch("backend.brokers.broker_apis.fetch_positions", return_value=[frame]), \
+         patch("asyncio.sleep", AsyncMock()), \
+         patch.object(orders.logger, "warning") as warn, \
+         patch.object(orders.logger, "info") as info:
+        await orders._positions_refresh_after_fill("ZG0000", "SYM", -100)
+    warn.assert_not_called()
+    assert "no position change" in info.call_args.args[0]
