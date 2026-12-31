@@ -116,3 +116,28 @@ def test_timeouts_and_unknown_errors_are_not_refusals(exc):
 
 def test_margin_refusal_is_still_a_refusal():
     assert n._is_definitive_refusal(RuntimeError("Insufficient funds. Required margin")) is True
+
+
+@pytest.mark.asyncio
+async def test_timed_out_take_profit_order_is_found_under_its_own_row_id():
+    """The TP row's id is what the no-id guard searches; a tag naming the parent
+    made a TP order that reached the broker look absent, so REJECTED."""
+    from backend.api.routes import orders_place as op
+    placed = []
+
+    def _place(**kw):
+        placed.append(kw)
+        raise TimeoutError("read timed out")
+
+    broker = SimpleNamespace(place_order=_place, translate_qty=lambda e, q, ls: q)
+    with patch("backend.api.routes.orders_helpers._broker_for", lambda a: broker), \
+         patch("backend.shared.order_limits.get_bool_fresh",
+               AsyncMock(return_value=False), create=True), \
+         patch("backend.shared.helpers.settings.get_bool_fresh", AsyncMock(return_value=False)), \
+         patch("backend.brokers.broker_apis.get_lot_size", AsyncMock(return_value=1), create=True):
+        outcome = await op._opp_arm_tp_live_place(
+            tp_id=11, parent_row_id=3, parent_account="ZZ0000", parent_symbol="X",
+            parent_exchange="NSE", tp_side="BUY", qty=1, tp_price=10.0, parent_product="CNC")
+
+    assert outcome == "failed" and len(placed) == 1
+    assert await _lookup(_row(id=11), [_order(placed[0]["tag"])]) == (True, "B1")

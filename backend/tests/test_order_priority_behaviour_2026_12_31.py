@@ -223,7 +223,7 @@ async def test_tp_arm_places_limit_close_and_returns_placed(monkeypatch, patch_d
         "variety": "regular", "exchange": "NSE", "tradingsymbol": "RELIANCE",
         "transaction_type": "SELL", "quantity": 10, "product": "CNC",
         "order_type": "LIMIT", "price": 2750.0, "validity": "DAY",
-        "tag": "rb-tp-3", "intent": "close", "lot_size": 1,
+        "tag": "rq-11", "intent": "close", "lot_size": 1,
     }, f"TP place_order kwargs changed by the wrap: {kwargs}"
     assert high is True, "the TP arm must run at order priority"
     _assert_caller_not_high()

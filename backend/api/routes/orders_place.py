@@ -804,7 +804,7 @@ async def _opp_arm_tp_live_place(
             order_type="LIMIT",
             price=tp_price,
             validity="DAY",
-            tag=f"rb-tp-{parent_row_id}",
+            tag=f"rq-{tp_id}",  # #169: the no-id guard's key
             intent="close",
             lot_size=int(_ls or 0),
         )
