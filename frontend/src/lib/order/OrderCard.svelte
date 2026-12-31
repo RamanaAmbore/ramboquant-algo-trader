@@ -276,12 +276,8 @@
   <div class="oc-chips">
     <div class="oc-row">
       {#if order.exchange}<span class="log-chip"><span class="log-chip-key">ex:</span>{order.exchange}</span>{/if}
-      <!-- Audit fix (L-2) — pre-fix `0/50` read like an error state for
-           freshly placed OPEN orders (operator parses the leading zero
-           as "broken"). When nothing has filled AND status is non-
-           terminal, show `qty:50` (clean) instead of `qty:0/50`.
-           Terminal states + partial fills keep the filled/total form
-           so the operator sees progress through partials clearly. -->
+      <!-- Nothing filled on a working order shows `qty:50`, not `0/50` (it read
+           as broken); terminal and partial fills keep filled/total. -->
       <!-- A partly filled order says so on this chip: "partial: 30/50". -->
       <span class="log-chip" class:log-chip-partial-fill={_qv.partial}
         title={_qv.partial ? `Order partially filled — ${qtyFmt(order.filled_quantity)} of ${qtyFmt(order.quantity)} contracts filled. Reconcile the remaining ${qtyFmt(_qv.remaining)} open with the broker.` : undefined}>
@@ -322,14 +318,8 @@
            this always renders — distinct from the "origin:" chip below,
            which is `order.source` (an unrelated cancel-source label). -->
       {#if order.agent_origin}<span class="log-chip"><span class="log-chip-key">agent:</span>{order.agent_origin}</span>{/if}
-      <!-- Sprint 2b (SPRINT2_LAYER_INTEGRATION.md §3) — AlgoOrder.source,
-           labeled "Origin" in the UI (not "source") to avoid colliding
-           with UnifiedLogRow.source, an unrelated field meaning "which
-           table did this merged log row come from" in the sibling
-           UnifiedLog.svelte surface. null on legacy rows placed before
-           this field existed and on raw broker OrderRow shapes (no
-           `source` field on that schema at all) — renders nothing, not
-           an empty/placeholder chip. -->
+      <!-- AlgoOrder.source, labelled "origin" (UnifiedLogRow.source means something
+           else). Absent on legacy and raw broker rows: no chip. -->
       {#if order.source}<span class="log-chip"><span class="log-chip-key">origin:</span>{order.source}</span>{/if}
       {#if order.tag}<span class="log-chip oc-shrink {_tagClass(order.tag)}" title={order.tag}><span class="log-chip-key">tag:</span>{order.tag}</span>{/if}
       {#if order.target_pct != null}<span class="log-chip log-chip-tp"><span class="log-chip-key">tp:</span>+{fixedFmt(Number(order.target_pct) * 100, 1)}%</span>{/if}
