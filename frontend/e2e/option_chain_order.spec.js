@@ -77,9 +77,10 @@ test.describe('OptionChainTab — market-gate removal + loading/error state', ()
     const fnIdx = source.indexOf('function _refreshChainQuotes()');
     expect(fnIdx, '_refreshChainQuotes function must exist').toBeGreaterThan(-1);
 
-    const fnSlice = source.slice(fnIdx, fnIdx + 1500);
+    // The whole function, not a fixed number of characters.
+    const fnSlice = source.slice(fnIdx, source.indexOf('\n  }', fnIdx));
     // No separate error flag any more: a failed/aborted fetch keeps the last-good map, always
-    // clears the loading flag in `finally`, and is bounded by a 10 s abort timeout.
+    // clears the loading flag in `finally`, and is bounded by an abort timeout.
     expect(fnSlice, 'a failed fetch must be swallowed (keeps last-good map)').toContain('.catch(');
     expect(fnSlice, 'loading flag must be cleared in finally').toMatch(/finally\([^)]*\)?[\s\S]{0,120}_pricesFetching = false/);
     expect(fnSlice, 'fetch must be time-bounded via AbortController').toContain('ac.abort()');
