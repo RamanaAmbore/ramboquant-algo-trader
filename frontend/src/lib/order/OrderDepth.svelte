@@ -121,9 +121,9 @@
   // clear it the moment `symbol` changes (before the new poll lands).
   // Keyed by exchange:symbol (audit 3C) — an exchange change alone (same
   // tradingsymbol on MCX vs NCO) must also drop the old ladder.
-  let _shownSym = untrack(() => `${exchange || ''}:${symbol}`);
+  let _shownSym = untrack(() => quoteKey(exchange, symbol));
   $effect(() => {
-    const s = `${exchange || ''}:${symbol}`;
+    const s = quoteKey(exchange, symbol);
     if (s === untrack(() => _shownSym)) return;
     _shownSym = s;
     _pollGen++;              // also invalidates any in-flight poll for the old symbol

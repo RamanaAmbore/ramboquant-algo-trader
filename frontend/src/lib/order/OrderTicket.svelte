@@ -2339,7 +2339,7 @@
   onDestroy(() => _priceBasis.cancel());
   $effect(() => {
     const price = Number(_price) || 0;
-    const orderKey = [_account, _resolvedSymbol || symbol, _side, _qty, _type].join('|');
+    const orderKey = [_account, _resolvedSymbol || symbol, _side, _qty, _type, _priceTouched].join('|');
     untrack(() => _priceBasis.offer(price, orderKey));
   });
 

@@ -73,6 +73,10 @@ test.describe('order screens: broker request rate', () => {
     await price.fill('24000');
     await expect.poll(() => stats.preflight.length, { timeout: 10_000 }).toBeGreaterThan(p1);
     expect(stats.preflight.at(-1).price).toBe(24000);
+
+    // Back to the quote: re-priced at once, not after the re-price gap.
+    await page.getByRole('button', { name: 'Reset price to depth' }).click();
+    await expect.poll(() => stats.preflight.at(-1).price, { timeout: 3_000 }).toBeGreaterThan(25000);
   });
 
   test('a small premium moving over 1% per quote does not re-run preflight every few seconds', async ({ page }, info) => {

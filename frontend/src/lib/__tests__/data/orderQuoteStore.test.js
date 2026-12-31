@@ -87,6 +87,17 @@ describe('margin price basis', () => {
     expect(seen).toEqual([100, 104, 104.1]);
   });
 
+  it('takes a new contract\'s first price at once, even after offering the old one', () => {
+    const seen = [];
+    const basis = createPriceBasis((p) => seen.push(p));
+    basis.offer(100, 'a');
+    // Contract switch: old price under the new key, then cleared, then quoted.
+    basis.offer(100, 'b');
+    basis.offer(0, 'b');
+    basis.offer(2500, 'b');
+    expect(seen.at(-1)).toBe(2500);
+  });
+
   it('marks a figure priced at an earlier quote', () => {
     const view = marginView({ required: 5000, available: 90000, pricedAt: 100 });
     expect(view.parts[0].val.endsWith('*')).toBe(true);
