@@ -11,7 +11,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, longOptionPremium, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -974,6 +974,26 @@ describe('draftLegPnl', () => {
   it('is null for every non-draft row', () => {
     for (const source of ['live', 'sim', 'provisional', 'draft_store', undefined]) {
       expect(draftLegPnl({ ...draft, source }, { ltp: 25200 })).toBeNull();
+    }
+  });
+});
+
+describe('longOptionPremium (#87)', () => {
+  it('is average_price x quantity for a held long option only', () => {
+    expect(longOptionPremium({ tradingsymbol: 'NIFTY26DEC25000CE', quantity: 50, average_price: 10 })).toBe(500);
+    expect(longOptionPremium({ tradingsymbol: 'NIFTY26DEC25000PE', quantity: '2', average_price: '3' })).toBe(6);
+    expect(longOptionPremium({ tradingsymbol: 'NIFTY26DEC25000CE', quantity: -50, average_price: 10 })).toBe(0);
+    expect(longOptionPremium({ tradingsymbol: 'NIFTY26DEC25000CE', quantity: 0, average_price: 10 })).toBe(0);
+    expect(longOptionPremium({ tradingsymbol: 'NIFTY26DECFUT', quantity: 50, average_price: 10 })).toBe(0);
+    expect(longOptionPremium({ tradingsymbol: 'PRINCEPIPE', quantity: 50, average_price: 10 })).toBe(0);
+    expect(longOptionPremium({ tradingsymbol: 'NIFTY26DEC25000CE', quantity: 50 })).toBe(0);
+  });
+  it('the store map and the NavBreakdown fallback both use it', async () => {
+    const { readFileSync } = await import('node:fs');
+    for (const p of ['data/portfolioStore.svelte.js', 'NavBreakdown.svelte']) {
+      const src = readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
+      expect(src, p).toMatch(/longOptionPremium\(p\)/);
+      expect(src, p).not.toMatch(/average_price \?\? 0\) \* Number\(p\.quantity/);
     }
   });
 });

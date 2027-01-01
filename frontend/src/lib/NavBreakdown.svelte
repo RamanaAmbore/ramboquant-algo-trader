@@ -50,7 +50,7 @@
   import { POPUP_LABELS, P_CAPTION_BASE } from '$lib/data/pSlotLabels.js';
   import { modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
-  import { isOptionSymbol } from '$lib/data/derivativesMath.js';
+  import { longOptionPremium } from '$lib/data/derivativesMath.js';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
   import { liveCashOf, sumLiveCashTotal, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
   /** @type {{
@@ -351,9 +351,8 @@
   // local version used a bare `endsWith('CE')||endsWith('PE')` check
   // with no digit anchor, so a plain equity ticker ending in those
   // letters (confirmed real example: PRINCEPIPE) was miscounted as
-  // option premium. The store's version uses the shared, digit-anchored
-  // `isOptionSymbol` classifier (imported above, no longer used directly
-  // here — kept imported for the fallback branch below only).
+  // option premium. The store map and the pre-load fallback below both use
+  // `longOptionPremium` (derivativesMath.js).
   const _cByAcct = $derived.by(() => {
     return _scopedAccounts.map(acct => {
       const f = _funds.find(x => String(x.account) === acct);
@@ -363,13 +362,7 @@
         // Fallback for a pre-load/degraded window where the store map
         // hasn't resolved yet — mirrors the store's own exact formula so
         // the two never disagree once the map does land.
-        ?? _positions
-          .filter(p =>
-            String(p.account) === acct &&
-            Number(p.quantity ?? 0) > 0 &&
-            isOptionSymbol(p.tradingsymbol)
-          )
-          .reduce((s, p) => s + Number(p.average_price ?? 0) * Number(p.quantity ?? 0), 0);
+        ?? _positions.filter(p => String(p.account) === acct).reduce((s, p) => s + longOptionPremium(p), 0);
       const totalCash = liveCash + optPremium;
       return { account: acct, liveCash, collateral, totalCash };
     });

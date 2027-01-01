@@ -27,8 +27,8 @@ import { resolveExpiryAnchor, legExtrinsicDisplay, positionExpPnl, positionExpPn
 import { computeRootSpotCache, EMPTY_ROOT_SPOT_CACHE as _EMPTY_ROOT_SPOT_CACHE, resolveExpiryByAcct } from '$lib/data/rootSpotCache.js';
 import { decomposeSymbol, optionSide } from '$lib/data/decomposeSymbol.js';
 import { targetsForProxy, getProxyRow } from '$lib/data/hedgeProxies.js';
-import { getInstrument, instrumentsCacheVersion } from '$lib/data/instruments';
-import { isFOSymbol, isOptionSymbol } from '$lib/data/derivativesMath.js';
+import { instrumentsCacheVersion } from '$lib/data/instruments';
+import { isFOSymbol, isOptionSymbol, longOptionPremium } from '$lib/data/derivativesMath.js';
 import { buildFunds } from '$lib/data/fundsAggregate.js';
 
 // ── 4 Hz throttle (250ms debounce on symbolTickCount) ───────────────────────
@@ -900,11 +900,7 @@ const _longOptionsCashPaidByAccount = $derived.by(() => {
   for (const p of posRows) {
     const sym = String(p?.tradingsymbol || '').toUpperCase();
     if (!isOptionSymbol(sym) || Number(p?.quantity) <= 0) continue;
-    const qty = Math.abs(Number(p?.quantity) || 0);
-    const avg = Number(p?.average_price) || 0;
-    const inst    = getInstrument(sym);
-    const lotSize = Number(inst?.ls) || 0;
-    const v = lotSize > 0 ? avg * lotSize * (qty / lotSize) : avg * qty;
+    const v = longOptionPremium(p);
     const acct = String(p?.account || '').toUpperCase();
     by[acct] = (by[acct] ?? 0) + v;
     total += v;

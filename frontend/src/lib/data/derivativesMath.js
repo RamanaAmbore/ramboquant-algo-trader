@@ -463,6 +463,18 @@ export { isFOSymbol };
 export { isOptionSymbol };
 
 /**
+ * Cash paid for one held long option: average_price × quantity (broker
+ * quantities are contracts). 0 for anything else, including closed legs (#87).
+ * @param {any} p positions row
+ * @returns {number}
+ */
+export function longOptionPremium(p) {
+  const qty = Number(p?.quantity) || 0;
+  if (!(qty > 0) || !isOptionSymbol(String(p?.tradingsymbol || '').toUpperCase())) return 0;
+  return (Number(p?.average_price) || 0) * qty;
+}
+
+/**
  * Legs-grid per-row lifetime P&L cell (2026-09 fix, revised). Row-own
  * fields ONLY — NEVER
  * positionsDerivedStore, whose `.byKey[symbol].pnl` sums across every
