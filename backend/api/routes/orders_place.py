@@ -566,7 +566,7 @@ async def _opp_arm_tp_persist_row(
             initial_price=tp_price,
             status="OPEN",
             engine="target",
-            mode=parent_mode,
+            mode=parent_mode, product=getattr(parent, "product", None) or "NRML",  # #224
             target_pct=target_pct,
             target_abs=target_abs,
             parent_order_id=parent_row_id,

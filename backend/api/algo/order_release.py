@@ -698,7 +698,7 @@ async def release_held_order(order_id: int, actor: str) -> dict:
         is_expiry_close_release = rec.get("category") == HoldCategory.EXPIRY_CLOSE.value
 
         if why := await release_refusal(row, rec.get("category")):  # #224
-            return {"ok": False, "reason": why, "status": "HELD"}
+            return {"ok": False, "reason": why, "status": "HELD", "busy": True}
 
         try:
             broker = get_broker(row.account)
@@ -954,7 +954,7 @@ async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
         if rec.get("category") != "agent_order":
             return {"ok": False, "reason": "not a repeated-rejection hold", "status": row.status}
         if why := await release_refusal(row, "agent_order"):  # #224
-            return {"ok": False, "reason": why, "status": "HELD"}
+            return {"ok": False, "reason": why, "status": "HELD", "busy": True}
 
         if row.intent == "close":
             remaining = int(row.quantity) - int(row.filled_quantity or 0)

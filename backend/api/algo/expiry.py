@@ -1279,17 +1279,13 @@ class ExpiryEngine:
         own fix, chase.py's `_ch_hold_on_repeated_rejection`).
 
         Also sets `product`/`intent="close"` on the row (a narrow
-        follow-up UPDATE, same two-step shape
-        `_place_order_set_product_template` already uses for the
-        place_order path) — `_write_live_order` itself never sets either
-        column. `intent="close"` additionally lets
+        follow-up UPDATE). `intent="close"` additionally lets
         `release_repeated_rejection_hold()`'s own close-safety
         re-verification (`_verify_close_still_valid`) recognise this row
         if it is ever rejection-held and later released, instead of
         silently skipping that check. A failure in this follow-up update
         only logs a warning — degraded (wrong `product`/missing
-        `intent`) but non-fatal, the same tolerance
-        `_place_order_set_product_template` already accepts.
+        `intent`) but non-fatal.
         """
         from backend.api.algo.actions import _write_live_order
         from backend.api.algo.actions_live import _on_algo_order_write_failure

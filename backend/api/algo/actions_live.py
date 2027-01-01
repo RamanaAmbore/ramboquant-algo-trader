@@ -166,12 +166,6 @@ async def _place_order_write_intent(agent_shim, pf: dict,
 
     Returns the AlgoOrder row id so callers can pass algo_order_id to chase_order.
 
-    `template_id`/`template_slug`/`overrides` params removed (Bracket/
-    Template-GTT removal, T3.6, 2026-11) — they fed
-    `_place_order_set_product_template`'s now-removed write to
-    `AlgoOrder.template_id`/`template_overrides_json`, both dropped
-    columns.
-
     `action_type` (Part A, hedge leg): `_write_live_order`'s own
     `detail` string embeds it (`"{slug} → {action_type}: ..."`), so
     the hedge leg's own AlgoOrder row reads distinctly from its
@@ -267,8 +261,7 @@ def _al_place_resolve_params(
     Template-GTT removal, T3.6, 2026-11) — the `place_order`/`order`
     action params_schema (agent_grammar.yaml) stopped declaring either
     param in T3.2, so no grammar-validated agent action can carry them
-    anymore; the dead `params.get(...)` reads here fed only
-    `_place_order_set_product_template`'s now-removed writes.
+    anymore.
 
     Returns (shim, account, symbol, exchange, side, qty, price, product).
     """
@@ -286,23 +279,6 @@ def _al_place_resolve_params(
         params.get("price"),
         str(params.get("product") or "NRML").upper(),
     )
-
-
-# `_place_order_resolve_template_slug`/`_place_order_overrides_json`
-# removed (Bracket/Template-GTT removal, T3.1, 2026-11) — the former
-# called `template_attach.load_template_for_slug_or_id`, deleted along
-# with `backend/api/algo/template_attach.py`; the latter served only
-# `_place_order_set_product_template`'s now-removed `template_overrides_json`
-# write (below). Confirmed zero active/inactive agents reference
-# `template_id`/`template_slug` in their actions or preamble (prod + dev
-# DB check).
-#
-# `_al_place_build_overrides` removed (Bracket/Template-GTT removal,
-# T3.6, 2026-11) — its only caller was `_action_place_order`'s call into
-# `_place_order_write_intent`'s now-removed `overrides` param, which fed
-# `_place_order_set_product_template`'s now-removed write to
-# `AlgoOrder.template_overrides_json`, a dropped column. It reused
-# `actions._build_template_overrides`, also removed in the same commit.
 
 
 # ── Hedge leg (Part A, 2026-11) ─────────────────────────────────────────────

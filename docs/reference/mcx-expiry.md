@@ -119,7 +119,7 @@ Follow-up to the profit-target entry above: this agent also covers `EXPIRY_CLOSE
   filters `futs` per group to that contract.
   - **NTM legs are never used to net away risk**, from either side of a pair. Checked symmetrically in `_best_opt_partner`.
     Carve-out: `_exp_opt_same_contract` (identical strike and type) still nets. `_best_fut_partner` refuses an NTM option outright.
-- **`CANCEL_FAILED` no longer blocks forever.** `_exp_leg_in_flight_this_session` still blocks on `HELD`/`OPEN`. When every
+- **`CANCEL_FAILED` no longer blocks forever.** `position_busy` still blocks on `HELD`/`OPEN`. When every
   unresolved row from the session is `CANCEL_FAILED`, `_exp_verify_cancel_failed_leg()` re-checks broker truth
   (`get_broker_order_truth`/`apply_order_truth`). Terminal → no longer blocking. Still resting with no active chase, or truth
   unavailable → stays blocking and alerts (action-required, `bypass_gates=True`, deduped per row for the process lifetime).

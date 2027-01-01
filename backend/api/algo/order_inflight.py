@@ -54,7 +54,7 @@ async def position_busy(
     rows on one contract cannot block each other for ever.
 
     `read_at` is when the caller's position book was read. A row that filled
-    and whose chase ended after that also holds: the book may not show it.
+    at or after that (or a partial fill whose chase ended then) also holds.
 
     A lookup failure returns an unknown `Holder`: nothing is placed.
     """
@@ -67,9 +67,10 @@ async def position_busy(
     try:
         ended = chases_ended_since(read_at) if read_at else []
         holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
-        if ended:
-            holds = or_(holds, and_(AlgoOrder.id.in_(ended), or_(
-                AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
+        if read_at:  # postback / poll fills stamp filled_at; a chase end is in memory
+            holds = or_(holds, and_(AlgoOrder.status == "FILLED", AlgoOrder.filled_at >= read_at),
+                        and_(AlgoOrder.id.in_(ended), or_(
+                            AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
         # account / symbol keep their index; both spellings are matched.
         filters = [
             AlgoOrder.account.in_({account, account.upper()}),
@@ -90,7 +91,7 @@ async def position_busy(
             return None
         today = session_date_of(datetime.now(timezone.utc))
         rows = [r for r in rows
-                if r.id in ended or session_date_of(r.created_at) == today
+                if r.id in ended or r.status == "FILLED" or session_date_of(r.created_at) == today
                 or is_chase_active(r.id)]
         if exclude_id is not None:
             rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
@@ -228,7 +229,7 @@ async def release_refusal(row, category: "str | None") -> "str | None":
     agent = SimpleNamespace(id=getattr(row, "agent_id", None), slug=slug)
     free = await claim_or_refuse(
         agent, "release", row.account, row.exchange, row.symbol, row.product,
-        row.transaction_type, int(row.quantity), exclude_id=row.id)
+        row.transaction_type, int(row.quantity), exclude_id=row.id, read_at=read_mark())
     return None if free else "another order is working on this position"
 
 

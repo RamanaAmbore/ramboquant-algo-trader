@@ -490,3 +490,56 @@ async def test_refused_then_freed_acts_on_the_next_fire(db, quiet):
         for p in reversed(patches):
             p.stop()
         agent_engine._V2_LATCH.pop(key, None)
+
+
+async def test_postback_fill_after_the_read_holds(db):
+    """No chase involved: `filled_at` from postback / poll is enough."""
+    now = datetime.now(timezone.utc)
+    await _row(db, status="FILLED", filled_quantity=50, filled_at=now)
+    assert await _busy(read_at=now - timedelta(seconds=5)) is not None
+    assert await _busy(read_at=now + timedelta(seconds=5)) is None
+
+
+async def test_release_waits_out_a_fresh_fill(db, quiet):
+    held = await _row(db, status="HELD")
+    await _row(db, status="FILLED", filled_quantity=50,
+               filled_at=datetime.now(timezone.utc))
+    assert await release_refusal(held, "agent_close") is not None
+
+
+async def test_busy_release_is_retried_without_a_failure_alert():
+    from backend.api.background_tasks import order_tasks
+    past = (datetime.now(timezone.utc) - timedelta(minutes=1)).isoformat()
+    row = SimpleNamespace(
+        id=7, agent_id=1, account=ACCT, symbol=SYM, exchange="NFO",
+        transaction_type="BUY", quantity=50,
+        hold_json='{"category": "agent_close", "auto_release_at": "%s"}' % past)
+    rows, agent = MagicMock(), MagicMock()
+    rows.scalars.return_value.all.return_value = [row]
+    agent.scalar_one_or_none.return_value = SimpleNamespace(status="active")
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.execute.side_effect = [rows, agent, rows, agent]
+    handler = AsyncMock(side_effect=[
+        {"ok": False, "reason": "busy", "status": "HELD", "busy": True}, {"ok": True}])
+    sender = MagicMock()
+    with patch("backend.api.database.async_session", return_value=session), \
+         patch("backend.api.algo.order_release.get_release_handler", return_value=handler), \
+         patch("backend.api.algo.profit_hold.auto_release_refused",
+               AsyncMock(return_value=False)), \
+         patch("backend.shared.helpers.alert_utils.send_order_failure_alert", sender):
+        assert await order_tasks._agent_close_auto_release_sweep_once() == 0
+        assert await order_tasks._agent_close_auto_release_sweep_once() == 1
+    sender.assert_not_called()
+    assert 7 not in order_tasks._AUTO_RELEASE_FAILED_ALERTED
+
+
+async def test_take_profit_row_carries_the_parent_product(db):
+    from backend.api.routes import orders_place
+    parent = await _row(db, status="FILLED", product="MIS")
+    tp_id, _, _ = await orders_place._opp_arm_tp_persist_row(
+        parent_row_id=parent.id, parent_account=ACCT, parent_symbol=SYM,
+        parent_exchange="NFO", parent_side="BUY", fill_price=10.0,
+        target_pct=0.1, target_abs=None, parent_mode="live", filled_qty=50)
+    async with db() as s:
+        assert (await s.get(AlgoOrder, tp_id)).product == "MIS"
