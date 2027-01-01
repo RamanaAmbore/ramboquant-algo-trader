@@ -5,6 +5,7 @@ itself are stubbed."""
 import asyncio
 from contextlib import contextmanager
 from datetime import datetime, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -39,9 +40,15 @@ def _clean():
 
 
 @contextmanager
-def _broker(db, status, on_cancel=None):
-    """`status` is a callable giving the current broker answer for the order."""
+def _broker(db, status, on_cancel=None, book=None):
+    """`status` is a callable giving the current broker answer for the order;
+    `book` the account's other orders, or an error to raise."""
     launched, cancels = [], []
+
+    def orders():
+        if isinstance(book, Exception):
+            raise book
+        return [{"order_id": "B1", "tag": "rq-1", **status()}, *(book or [])]
 
     async def run(fn, *args):
         if fn is chase._cancel_order:
@@ -49,6 +56,10 @@ def _broker(db, status, on_cancel=None):
             if on_cancel:
                 await on_cancel()
             return None
+        if fn is orders:
+            return orders()
+        if args[1:] and args[1] != "B1":
+            return next(o for o in book if o["order_id"] == args[1])
         return status()
 
     async def loop_stub(**kw):
@@ -63,6 +74,7 @@ def _broker(db, status, on_cancel=None):
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
          patch("backend.api.routes.orders_helpers._broker_order_snapshot", snapshot), \
          patch.object(chase, "_run", run), \
+         patch.object(chase, "_get_broker", lambda account: SimpleNamespace(orders=orders)), \
          patch.object(chase, "_CH_CANCEL_CONFIRM_WAIT_S", 0), \
          patch.object(chase, "chase_order", loop_stub):
         yield launched, cancels
@@ -199,6 +211,59 @@ async def test_a_cold_lot_row_is_left_alone_until_the_lot_loads(db, alerts):
         assert await ot._recover_halt_deferred_live_chases_once() == 1
         await _chases()
     assert cancels == ["B1"] and len(launched) == 1
+
+
+def _other(order_id, state="OPEN", tag="rq-1", quantity=100, filled=0):
+    return {"order_id": order_id, "status": state, "tag": tag,
+            "quantity": quantity, "filled_quantity": filled}
+
+
+def _superseded():
+    return _deferred(superseded_broker_order_ids_json='["B1"]')
+
+
+async def test_an_unsaved_replacement_is_recovered_not_doubled(db, alerts):
+    """Restart after the replacement was placed but before its id was saved."""
+    await _add(db, _superseded())
+    unsaved = _other("B2", quantity=100, filled=0)
+
+    async def cancelled():
+        unsaved["status"] = "CANCELLED"
+
+    with _broker(db, lambda: GONE, cancelled, book=[unsaved]) as (launched, cancels):
+        assert await _sweep_twice() == 1
+    assert cancels == ["B2"] and len(launched) == 1
+    row = await _row(db)
+    assert row.broker_order_id == "B2"
+    assert '"B2"' in row.superseded_broker_order_ids_json
+
+
+async def test_an_unsaved_replacement_that_filled_places_nothing_more(db, alerts):
+    await _add(db, _superseded())
+    with _broker(db, lambda: GONE, book=[_other("B2", "COMPLETE", filled=100)]) as (launched, cancels):
+        await _sweep_twice()
+    assert cancels == [] and [c["already_filled"] for c in launched] == [100]
+
+
+@pytest.mark.parametrize("book", [
+    RuntimeError("book down"),
+    [_other("B2"), _other("B3")],
+], ids=["book unreadable", "two unknown orders"])
+async def test_no_certain_book_places_nothing_and_alerts_once(db, alerts, book):
+    await _add(db, _superseded())
+    with _broker(db, lambda: GONE, book=book) as (launched, cancels):
+        assert await _sweep_twice() == 0
+    assert launched == [] and cancels == []
+    assert ot._HALT_DEFERRED_LIVE_CHASE_ROWS == {1}
+    alerts.assert_called_once()
+
+
+async def test_another_row_s_order_is_not_taken_over(db, alerts):
+    await _add(db, _superseded())
+    with _broker(db, lambda: GONE, book=[_other("B9", tag="rq-9")]) as (launched, cancels):
+        assert await _sweep_twice() == 1
+    assert cancels == [] and len(launched) == 1
+    assert (await _row(db)).broker_order_id == "B1"
 
 
 async def test_the_recovery_hold_passes_to_the_chase_without_doubling():

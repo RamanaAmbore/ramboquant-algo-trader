@@ -798,8 +798,11 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     from backend.api.algo.chase_poll import _ch_read_filled, cold_lot_blocks_recovery
     if await cold_lot_blocks_recovery(row, cfg, broker_order_id):  # before any cancel
         return None
-    status = await _recover_query_and_cancel_resting(row, cfg, broker_order_id)
     from backend.api.algo import chase_recovery_guard as guard
+    broker_order_id = await guard.lost_replacement(async_session, row, broker_order_id)
+    if broker_order_id is None:
+        return None
+    status = await _recover_query_and_cancel_resting(row, cfg, broker_order_id)
     if status and status.get("outside"):
         return await guard.settle_outside_end(row, broker_order_id)
     _raw_order_qty = int((status or {}).get("quantity", 0) or 0)

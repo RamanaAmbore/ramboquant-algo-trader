@@ -67,6 +67,49 @@ def alert_unreadable(row, broker_order_id: str) -> None:
         f"check the broker's order book."))
 
 
+async def lost_replacement(session_factory, row, broker_order_id: str) -> "str | None":
+    """A restart between placing a replacement and saving its id leaves the row
+    on a superseded id. Before replacing that, look in the account's book for
+    another order with this row's tag and recover it instead. Returns the id to
+    recover, or None to place nothing."""
+    from backend.api.algo import chase
+    from backend.api.routes.orders_partial_fill import _superseded_ids
+    known = set(_superseded_ids(row))
+    if str(broker_order_id) not in known:
+        return broker_order_id
+    try:
+        book = {str(o.get("order_id")): o for o in
+                await chase._run(chase._get_broker(row.account).orders) or []}
+        if str(broker_order_id) not in book:
+            raise LookupError("the row's own order is not in the book")
+    except Exception as e:
+        logger.warning("[CHASE-RECOVERY] order book unreadable for #%s: %s", row.id, e)
+        alert_unreadable(row, broker_order_id)
+        return None
+    others = [i for i, o in book.items()
+              if i not in known and str(o.get("tag") or "") == f"rq-{row.id}"]
+    if not others:
+        return broker_order_id
+    if len(others) > 1:
+        alert_once(row, "unsaved-orders", (
+            f"Chase recovery: orders {', '.join(others)} carry this row's tag and were never "
+            f"saved on it; nothing was placed. Check the broker's order book."))
+        return None
+    await _save_order_id(session_factory, row, others[0])
+    return others[0]
+
+
+async def _save_order_id(session_factory, row, broker_order_id: str) -> None:
+    from sqlalchemy import update
+    from backend.api.models import AlgoOrder
+    async with session_factory() as s:
+        await s.execute(update(AlgoOrder).where(AlgoOrder.id == row.id)
+                        .values(broker_order_id=broker_order_id))
+        await s.commit()
+    row.broker_order_id = broker_order_id
+    logger.warning("[CHASE-RECOVERY] #%s: recovered unsaved order %s", row.id, broker_order_id)
+
+
 async def overtaken(session_factory, row_id: int) -> bool:
     """Fresh read just before the relaunch: ended or cancelled meanwhile."""
     from sqlalchemy import select
