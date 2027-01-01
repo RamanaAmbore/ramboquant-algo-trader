@@ -204,7 +204,7 @@ function _friendlyError(/** @type {number|null} */ status,
  *  fetch doesn't surface an error banner. */
 async function _requestCore(/** @type {string} */ method,
                         /** @type {string} */ path,
-                        /** @type {{auth?: boolean, body?: unknown, signal?: AbortSignal, throwOnTimeout?: boolean, headers?: Record<string, string>}} */ opts = {}) {
+                        /** @type {{auth?: boolean, body?: unknown, signal?: AbortSignal, throwOnTimeout?: boolean, timeoutMs?: number, headers?: Record<string, string>}} */ opts = {}) {
   const { auth = false, body, signal, throwOnTimeout = false } = opts;
   /** @type {Record<string, string>} */
   const headers = { ...(auth ? _authHeaders() : {}), ...(opts.headers || {}) };
@@ -214,13 +214,13 @@ async function _requestCore(/** @type {string} */ method,
     headers['Content-Type'] = 'application/json';
     init.body = JSON.stringify(body);
   }
-  // Apply default 15 s timeout when the caller did not supply their own signal.
+  // Apply default 15 s timeout (or `timeoutMs`) when the caller did not supply their own signal.
   // Prevents any single hung fetch from stranding the page indefinitely.
   // Callers that supply their own AbortController (e.g. NavTab with per-fetch
   // cancel) keep full control — their signal takes precedence.
   const _defaultAc = signal ? null : new AbortController();
   const _timeoutId = _defaultAc
-    ? setTimeout(() => _defaultAc.abort(), 15_000)
+    ? setTimeout(() => _defaultAc.abort(), opts.timeoutMs ?? 15_000)
     : null;
   init.signal = signal ?? _defaultAc?.signal;
   let res;
@@ -1016,7 +1016,10 @@ export const deleteAgent      = (slug) => _del(`/agents/${slug}`, { auth: true }
 // submits via `placeTicketOrder` → /api/orders/ticket. The backend endpoint
 // still exists for any external scripts that may be hitting it directly,
 // but no frontend code path calls it.
-export const modifyOrder = (orderId, payload) => withOrderPriority(() => _put(`/orders/${orderId}`, payload, { auth: true }));
+// A modify is cancel plus new order (#227) and can wait on a running chase, so
+// it gets a long timeout; a timeout must reject, never read as "modified".
+export const modifyOrder = (orderId, payload) => withOrderPriority(() => _put(`/orders/${orderId}`, payload,
+  { auth: true, throwOnTimeout: true, timeoutMs: 120_000 }));
 
 // ── Admin endpoints (require admin JWT) ──────────────────────────────────────
 export const fetchUsers = () => _get('/admin/users', { auth: true });

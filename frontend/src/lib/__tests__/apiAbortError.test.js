@@ -31,7 +31,7 @@ vi.mock('$lib/stores', () => ({
 // AbortController branch. fetchChainExpiries accepts a caller signal → exercises
 // the caller-abort branch. placeTicketOrder opts into `throwOnTimeout` (D3 fix,
 // 2026-09) → exercises the new TimeoutError-throwing branch.
-import { fetchWhoami, fetchChainExpiries, placeTicketOrder, placeBasket, fetchAgents } from '$lib/api';
+import { fetchWhoami, fetchChainExpiries, placeTicketOrder, placeBasket, fetchAgents, modifyOrder } from '$lib/api';
 import { authStore } from '$lib/stores';
 
 // ── Fetch mock helpers ────────────────────────────────────────────────────────
@@ -191,6 +191,21 @@ describe('_request — throwOnTimeout opt-in (placeTicketOrder)', () => {
 // SymbolPanel's submitBasket() read as "every leg's result is undefined" —
 // marking ALL legs failed and keeping them in the basket for "retry" even
 // though the server had very often already placed them, risking a
+describe('_request — modifyOrder timeout (#227)', () => {
+  it('rejects with TimeoutError, never resolves, when the request is aborted', async () => {
+    fetchSpy.mockRejectedValue(makeAbortError());
+    await expect(modifyOrder('ORD1', { account: 'A' })).rejects.toMatchObject({ name: 'TimeoutError' });
+  });
+
+  it('waits 120 s, not the 15 s default', async () => {
+    const timer = vi.spyOn(globalThis, 'setTimeout');
+    fetchSpy.mockResolvedValue(makeFetchResponse({ order_id: 'NEW1' }));
+    await modifyOrder('ORD1', { account: 'A' });
+    expect(timer.mock.calls.map((c) => c[1])).toContain(120_000);
+    timer.mockRestore();
+  });
+});
+
 // duplicate-order resubmit.
 describe('_request — throwOnTimeout opt-in (placeBasket)', () => {
   it('throws a distinctly-named TimeoutError instead of resolving null on the internal 15s timeout', async () => {

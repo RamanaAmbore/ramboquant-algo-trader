@@ -103,4 +103,37 @@ test.describe('Modify modal footer - Modify Order label + Cancel Order', () => {
     expect(puts[0]).toContain('/api/orders/ORD1');
     expect(posts.filter((u) => /\/orders\/(ticket|basket)/.test(u))).toHaveLength(0);
   });
+
+  test('a slow modify is waited for, and one with no answer never reads as modified', async ({ page }) => {
+    await page.clock.install();
+    let puts = 0;
+    await page.route('**/api/orders/ORD1**', async (route) => {
+      if (route.request().method() !== 'PUT') return route.fallback();
+      puts += 1; // never answered
+    });
+    await openModify(page);
+    const submit = MODAL_SUBMIT(page);
+    await expect(submit).toBeEnabled({ timeout: 8_000 });
+    await submit.click();
+    await expect.poll(() => puts).toBe(1);
+    const failed = page.getByText('Modify not confirmed (timed out)').first();
+    await page.clock.fastForward(60_000); // past the 15 s default
+    await expect(failed).toHaveCount(0);
+    await page.clock.fastForward(61_000);
+    await expect(failed).toBeVisible({ timeout: 8_000 });
+    await expect(page.getByText('Order #ORD1 modified')).toHaveCount(0);
+  });
+
+  for (const status of [502, 504]) {
+    test(`a proxy ${status} on modify reads as not confirmed`, async ({ page }) => {
+      await page.route('**/api/orders/ORD1**', async (route) => {
+        if (route.request().method() !== 'PUT') return route.fallback();
+        return route.fulfill({ status, contentType: 'text/html', body: '<html></html>' });
+      });
+      await openModify(page);
+      await MODAL_SUBMIT(page).click();
+      await expect(page.getByText('Modify not confirmed (timed out)').first()).toBeVisible({ timeout: 8_000 });
+      await expect(page.getByText('Order #ORD1 modified')).toHaveCount(0);
+    });
+  }
 });

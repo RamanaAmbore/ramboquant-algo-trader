@@ -2622,7 +2622,10 @@
         // Exit button until the operator dismisses it.
         await onSubmit({ action: 'modify', orderId, ...modPayload });
       } catch (e) {
-        submitErr = /** @type {any} */ (e)?.message || String(e);
+        const err = /** @type {any} */ (e);
+        submitErr = err?.name === 'TimeoutError' || err?.status === 502 || err?.status === 504
+          ? 'Modify not confirmed (timed out). Check the order book before trying again.'
+          : err?.message || String(e);
       } finally {
         _submitSeq++;
         submitting = false;
