@@ -43,11 +43,15 @@ async def stop_chase_for_order(order_id: str) -> "list[int]":
     return stopped
 
 
-async def persist_stopped(row_ids: "list[int]") -> None:
-    """Same restart-proof marker the manual cancel writes (#192)."""
+async def persist_stopped(row_ids: "list[int]", cancelled_order_id: "str | None" = None) -> None:
+    """Same restart-proof marker the manual cancel writes (#192). With the id of
+    an order the broker just cancelled, its part fill is booked too (#211)."""
     from backend.api.algo.kill_intent import persist_kill_intent
     for row_id in row_ids:
         await persist_kill_intent(row_id)
+    if cancelled_order_id:
+        from backend.api.routes.orders_partial_fill import settle_ended_orders
+        await settle_ended_orders(row_ids, cancelled_order_id)
 
 
 async def resolve_replaced_cancel(order_id: str, account: str) -> "tuple[str | None, str, int | None]":

@@ -72,8 +72,9 @@ def test_postback_fanout_is_defined():
 # ---------------------------------------------------------------------------
 
 import asyncio
+from contextlib import nullcontext
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
 
@@ -147,10 +148,12 @@ class TestPbWriteLedgerFillsSchedulesEntryBaselineCapture:
         from backend.api.routes.orders_postback import _pb_write_ledger_fills
 
         rows = [_fake_filled_row(id=1, strategy_id=42)]
+        session = AsyncMock()
+        session.begin_nested = MagicMock(return_value=nullcontext())
         with patch("backend.api.algo.lot_ledger.record_fill", new=AsyncMock()) as mock_record, \
              patch("backend.api.algo.fill_notify.notify_fills", new=AsyncMock()), \
              patch("backend.api.algo.entry_baseline.schedule_entry_baseline_capture"):
-            await _pb_write_ledger_fills(AsyncMock(), rows, source="kite_postback")
+            await _pb_write_ledger_fills(session, rows, source="kite_postback")
 
         mock_record.assert_awaited_once()
         _, kwargs = mock_record.call_args

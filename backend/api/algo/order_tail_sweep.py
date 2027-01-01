@@ -54,6 +54,21 @@ def _alert_once(row, why: str) -> None:
         logger.warning(f"[ORDER-TAIL] alert failed for #{row.id}: {e}")
 
 
+def _order_contracts(r, raw_qty: int) -> int:
+    """The broker order's size in contracts; 0 when it cannot be converted (cold
+    MCX lot size), so no fill total is derived from a figure in lots (#211)."""
+    from backend.api.algo.chase import (
+        ChaseConfig, _ch_mcx_lots_broker, _ch_reverse_translate_mcx_filled,
+    )
+    from backend.api.routes.orders_helpers import _mcx_qty_unverified
+    exchange = exch_or_default(r.exchange)
+    broker_id = "kite" if _ch_mcx_lots_broker(r.account) else ""
+    if _mcx_qty_unverified(exchange, r.symbol, broker_id, raw_qty):
+        return 0
+    return _ch_reverse_translate_mcx_filled(
+        ChaseConfig(exchange=exchange), r.symbol, r.account, raw_qty)
+
+
 async def tail_sweep_once(limit: int = 50) -> int:
     """Returns the number of rows corrected. Never raises."""
     from backend.api.algo.chase import ChaseConfig, _ch_reverse_translate_mcx_filled, _order_status, _run
@@ -83,6 +98,7 @@ async def tail_sweep_once(limit: int = 50) -> int:
             "filled_quantity": _ch_reverse_translate_mcx_filled(
                 ChaseConfig(exchange=exch_or_default(r.exchange)), r.symbol, r.account,
                 int(st.get("filled_quantity", 0) or 0)),
+            "quantity": _order_contracts(r, int(st.get("quantity", 0) or 0)),
         }}
         if await reconcile_row_and_followup(r, snap, source="tail-sweep") is not None:
             fixed += 1

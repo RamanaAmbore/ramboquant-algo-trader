@@ -605,13 +605,8 @@ async def _pb_ledger_fill_row(_s, _r, record_fn) -> None:
     """Record a single FIFO ledger fill for one filled row; skip if guard fails."""
     if not (_r.strategy_id and _r.fill_price and _r.quantity > 0):
         return
-    try:
-        await record_fn(_s, **_pb_ledger_fill_args(_r))
-    except Exception as _le:
-        logger.warning(
-            f"postback lot_ledger write failed for "
-            f"order_id={_r.id} strategy={_r.strategy_id}: {_le}"
-        )
+    from backend.api.routes.orders_partial_fill import book_row_fill
+    await book_row_fill(_s, _r, record_fn)
 
 
 def _pb_entry_baseline_spec(_r, source: str) -> dict:

@@ -1614,6 +1614,8 @@ class OrdersController(Controller):
             _final_status = row.status
 
         invalidate("orders")
+        from backend.api.routes.orders_partial_fill import settle_ended_orders
+        await settle_ended_orders([_row_id])  # #211: book a part fill
         await _write_event(
             _row_id, "killed",
             f"Chase killed by operator{' (' + err_msg + ')' if err_msg else ''}",

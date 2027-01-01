@@ -1,5 +1,6 @@
 """#56 G6: an order that part-filled and then ended CANCELLED/UNFILLED/REJECTED
 reaches the row's filled_quantity and the lot ledger through the truth writer."""
+from contextlib import nullcontext
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,6 +18,7 @@ def _session(row):
     s.__aexit__ = AsyncMock(return_value=False)
     s.execute = AsyncMock(return_value=res)
     s.commit = AsyncMock()
+    s.begin_nested = MagicMock(return_value=nullcontext())
     return s
 
 

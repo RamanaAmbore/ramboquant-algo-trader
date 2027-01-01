@@ -240,6 +240,10 @@ async def _chase_terminal_update_db(
                         await _subscribe_filled_pairs([(row.symbol, row.exchange)])
                         from backend.api.routes.orders_close_guard import announce_fill
                         announce_fill(row)
+            from backend.api.routes.orders_partial_fill import ENDED_UNFILLED, book_row_fill
+            if row.status in ENDED_UNFILLED:  # #211; FILLED is booked above
+                if await book_row_fill(_s, row):
+                    await _s.commit()
             # Snapshot AFTER the optional mutation + commit so the
             # downstream attach paths read post-commit values.
             _row_snap = _c._chase_snapshot_algo_row(row, broker_order_id)

@@ -1825,7 +1825,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
                 await s.commit()
     except Exception as db_e:
         logger.warning(f"[LIVE] cancel_order DB update failed: {db_e}")
-    await persist_stopped(stopped)  # after the write above, which replaces `detail`
+    await persist_stopped(stopped, order_id)  # after the write above, which replaces `detail`
 
 
 async def _al_cancel_broker_orders(

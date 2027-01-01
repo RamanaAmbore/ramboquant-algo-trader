@@ -213,6 +213,7 @@ async def _ch_write_partial_fill_row(
     async with _c._async_session() as _s:
         row = (await _s.execute(
             _c._sql_select(_c._AlgoOrder).where(_c._AlgoOrder.id == int(algo_order_id))
+            .with_for_update()
         )).scalar_one_or_none()
         if row is None:
             return
@@ -233,6 +234,10 @@ async def _ch_write_partial_fill_row(
             f"(chasing residual {int(total_qty) - new_filled})"
         )[:220] + kept
         await _s.commit()
+        # #211 — a late fill on a row a cancel already ended.
+        from backend.api.routes.orders_partial_fill import ENDED_UNFILLED, book_row_fill
+        if row.status in ENDED_UNFILLED and await book_row_fill(_s, row):
+            await _s.commit()
 
 
 async def _record_partial_fill(algo_order_id: int | None,
