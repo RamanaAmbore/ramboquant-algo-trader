@@ -104,6 +104,7 @@
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
   import { summaryRows, sumRows, holdingRowValue } from '$lib/data/bookRows.js';
+  import { settledBySymbol, applySettledLtp, openTicksOnly } from '$lib/data/settledLtp.js';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
@@ -833,6 +834,9 @@
   // Alpha is 0.22 (app.css .tf-up/.tf-down — bumped from 0.13 2026-10-19,
   // consolidation with derivatives' Snapshot/Legs-anchor alpha).
   const _mpFlash = createTickFlash({ threshold: 0, durationMs: 300 });
+  // The tick map the cells read: a closed-exchange book symbol is left out (issue 187).
+  const _settled  = $derived(settledBySymbol([...(positionsNonLiveMode ? [] : positions), ...holdings]));
+  const _openSnap = $derived(openTicksOnly(_liveLtpSnap, _settled));
   /** Build a `{sym: ltp}` map snapshot from symbolStore for fast cell reads.
    * Full scan — used ONLY for the initial mount seed and for a reset-
    * generation catch-up (softReset/hardReset), NOT on every flush.
@@ -2866,6 +2870,7 @@
     mergeUnderlyingAnchors(byKey, uq, pos, hold, includePos, includeHold, anchCtx);
     mergeMoverRows(byKey, moverRows, includeMovers, includePos, includeHold, includeWatch, movCtx);
     tagWatchedIndices(byKey);
+    applySettledLtp(Object.values(byKey), settledBySymbol([...(nonLiveMode ? [] : pos), ...hold])); // issue 187
     finalizeRows(byKey, finCtx);
     return sortUnifiedRows(Object.values(byKey), groupOrder, detachedSymbolsList());
   }
@@ -3143,7 +3148,7 @@
       getMpFlash:       () => _mpFlash,
       getLtpFlashUp:    () => _ltpFlashUp,
       getLtpFlashDown:  () => _ltpFlashDown,
-      getLiveLtpSnap:   () => _liveLtpSnap,
+      getLiveLtpSnap:   () => _openSnap,
       getExpPnlForRow:  _expPnlForRow,
       getEffPosKey:     () => _effPosKey,
       getBookDayTotal:  _bookDayTotal,

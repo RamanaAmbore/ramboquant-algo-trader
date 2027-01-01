@@ -21,7 +21,8 @@
   import { navStore } from '$lib/data/navStore.svelte.js';
   import { createPerformanceSocket } from '$lib/ws';
   import { bookChanged } from '$lib/data/bookChanged';
-  import { authStore, visibleInterval, formatDualTz } from '$lib/stores';
+  import { authStore, visibleInterval, formatDualTz, startMarketStatusPoller } from '$lib/stores';
+  import { onMarketStatusChange } from '$lib/marketHours';
   import {
     positionsStore, holdingsStore, fundsStore, getFundsTotalRow, getFillWatchIntervalMs,
   } from '$lib/data/marketDataStores.svelte.js';
@@ -1611,8 +1612,12 @@
   let _fillWatchTeardown;
   /** Teardown for the periodic positions/holdings reload. @type {(() => void) | undefined} */
   let _reloadTeardown;
+  let _unsubStatus = /** @type {(() => void) | undefined} */ (undefined);
 
   onMount(async () => {
+    // No layout poller on public pages: a weekday holiday would read open (#187).
+    startMarketStatusPoller();
+    _unsubStatus = onMarketStatusChange(() => { _unsubStatus?.(); loadAll(); });
     // Dynamic import — keeps AllCommunityModule (~200KB gzip) out of the
     // initial bundle so public /performance visitors don't pay the cost.
     const { createGrid, ModuleRegistry, AllCommunityModule } =
@@ -1810,7 +1815,7 @@
     _unsubPerfOrder();
     unsub?.();
     _fillWatchTeardown?.();
-    _reloadTeardown?.();
+    _reloadTeardown?.(); _unsubStatus?.();
     _perfTickUnsub?.();
     _perfLtpTimers.forEach(t => clearTimeout(t));
     _perfLtpTimers.clear();
