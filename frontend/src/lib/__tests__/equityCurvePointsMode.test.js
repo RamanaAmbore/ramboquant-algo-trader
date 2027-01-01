@@ -44,7 +44,7 @@ import SIM_PANEL_SRC from '../execution/SimulatorPanel.svelte?raw';
 describe('EquityCurve.svelte — ticks path is untouched by the new `points` prop', () => {
   it('xDomain: original ticks-based epoch-ms domain + ±500ms degenerate pad, verbatim', () => {
     expect(EQUITY_SRC).toContain(
-      "const ts = ticks.map((t) => Date.parse(t.ts)).filter(Number.isFinite);"
+      "const ts = ticks.map((t) => tsMs(t.ts)).filter(Number.isFinite);"
     );
     expect(EQUITY_SRC).toContain('{ lo: lo - 500, hi: hi + 500 }');
   });
@@ -55,27 +55,27 @@ describe('EquityCurve.svelte — ticks path is untouched by the new `points` pro
   });
 
   it('linePath: original per-tick M/L loop with the NaN-ts `continue` guard, verbatim', () => {
-    expect(EQUITY_SRC).toContain('const t = Date.parse(ticks[i].ts);');
+    expect(EQUITY_SRC).toContain('const t = tsMs(ticks[i].ts);');
     expect(EQUITY_SRC).toContain('if (!Number.isFinite(t)) continue;');
   });
 
   it('filledArea: original zero-close using the LAST raw tick (not a filtered sample), verbatim', () => {
     expect(EQUITY_SRC).toContain(
-      'const lastT = Date.parse(ticks[ticks.length - 1].ts);'
+      'const lastT = tsMs(ticks[ticks.length - 1].ts);'
     );
     expect(EQUITY_SRC).toContain('if (Number.isFinite(lastT)) d +=');
   });
 
-  it('xLabels: original 4-way HH:MM:SS date formatting loop, verbatim', () => {
-    expect(EQUITY_SRC).toContain("const hh = String(d.getHours()).padStart(2, '0');");
-    expect(EQUITY_SRC).toContain("const mm = String(d.getMinutes()).padStart(2, '0');");
-    expect(EQUITY_SRC).toContain("const ss = String(d.getSeconds()).padStart(2, '0');");
-    expect(EQUITY_SRC).toContain('out.push({ x: xOf(t), label: `${hh}:${mm}:${ss}` });');
+  it('xLabels: 4-way IST HH:MM:SS labels (issue 193)', () => {
+    expect(EQUITY_SRC).toContain("out.push({ x: xOf(t), label: fmtClockIST(t) });");
+    expect(EQUITY_SRC).toContain("import { tsMs, fmtClockIST } from '$lib/dateFormat.js';");
+    expect(EQUITY_SRC).not.toContain('d.getMinutes()');
+    expect(EQUITY_SRC).not.toContain('Date.parse(');
   });
 
   it('onPointerMove: original nearest-tick-by-timestamp search, verbatim', () => {
-    expect(EQUITY_SRC).toContain('const d = Math.abs(Date.parse(t.ts) - tMs);');
-    expect(EQUITY_SRC).toContain('const tx = Date.parse(best.ts);');
+    expect(EQUITY_SRC).toContain('const d = Math.abs(tsMs(t.ts) - tMs);');
+    expect(EQUITY_SRC).toContain('const tx = tsMs(best.ts);');
     expect(EQUITY_SRC).toContain(
       'hover = { x: xOf(tx), y: yOf(Number(best.pnl) || 0),\n              ts: best.ts, pnl: Number(best.pnl) || 0 };'
     );
@@ -93,8 +93,8 @@ describe('EquityCurve.svelte — ticks path is untouched by the new `points` pro
     );
   });
 
-  it('hover tooltip: original ts-slice(11,19) formatting survives inside the new branch', () => {
-    expect(EQUITY_SRC).toContain("return (hover.ts || '').slice(11, 19);");
+  it('hover tooltip: IST clock formatting (#193) survives inside the new branch', () => {
+    expect(EQUITY_SRC).toContain("return fmtClockIST(hover.ts);");
   });
 });
 

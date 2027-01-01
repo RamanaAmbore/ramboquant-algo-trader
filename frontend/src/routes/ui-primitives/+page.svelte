@@ -10,8 +10,8 @@
   import EquityCurve from '$lib/EquityCurve.svelte';
   import MultiPriceChart from '$lib/MultiPriceChart.svelte';
   import PriceChart from '$lib/PriceChart.svelte';
-  const _pcDemo = { ticks: [{ ts: '2026-12-24T09:15:00', ltp: 100 }, { ts: '2026-12-24T09:16:00', ltp: 101 }], events: [], kind: 'underlying' }; // stable ref: an inline literal re-fires PriceChart's data effect
-  const _demoAt = (/** @type {number} */ i) => `2026-12-24T09:${String(i).padStart(2, '0')}:00`;
+  const _pcDemo = { ticks: [{ ts: '2026-12-24T03:45:00Z', ltp: 100 }, { ts: '2026-12-24T03:46:00Z', ltp: 101 }], events: [], kind: 'underlying' }; // stable ref: an inline literal re-fires PriceChart's data effect
+  const _demoAt = (/** @type {number} */ i) => `2026-12-24T03:${String(i).padStart(2, '0')}:00Z`; // 08:30 IST onwards
   const _eqTicksDemo = Array.from({ length: 60 }, (_, i) => ({ ts: _demoAt(i), pnl: 40 * Math.sin(i / 6) }));
   const _legsDemo = ['CE', 'PE'].map((symbol, n) => ({
     symbol, color: n ? 'var(--c-short)' : 'var(--c-long)',

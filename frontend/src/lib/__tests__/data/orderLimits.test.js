@@ -1,4 +1,9 @@
 import { describe, it, expect } from 'vitest';
+import orderBookSrc from '$lib/OrderBook.svelte?raw';
+import logPanelSrc from '$lib/LogPanel.svelte?raw';
+import storesSrc from '$lib/data/marketDataStores.svelte.js?raw';
+import noticeSrc from '$lib/data/ordersNotice.js?raw';
+import detectorSrc from '$lib/data/orderFillDetector.js?raw';
 import registry from '../../generated/exchanges.json';
 import {
   FO_FAT_FINGER_LOT_CAP, MCX_MAX_LOTS, ORDER_TERMINAL_STATUSES, ORDER_FINAL_STATUSES,
@@ -55,14 +60,10 @@ describe('screen-side order status sets (#73)', () => {
     expect(isReconcilableStatus('partial')).toBe(true);
     expect(isOpenStatus('PARTIAL')).toBe(false);
   });
-  it('no screen file keeps its own copy of the sets', async () => {
-    const { readFileSync } = await import('node:fs');
-    const read = (p) => readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-    for (const p of ['OrderBook.svelte', 'LogPanel.svelte', 'data/marketDataStores.svelte.js',
-      'data/ordersNotice.js', 'data/orderFillDetector.js']) {
-      const src = read(p);
-      expect(src, p).toMatch(/orderLimits\.js/);
-      expect(src, p).not.toMatch(/=== 'TRIGGER PENDING' \|\||\['COMPLETE', 'FILLED'\]|\['OPEN', 'TRIGGER PENDING'/);
+  it('no screen file keeps its own copy of the sets', () => {
+    for (const src of [orderBookSrc, logPanelSrc, storesSrc, noticeSrc, detectorSrc]) {
+      expect(src).toMatch(/orderLimits\.js/);
+      expect(src).not.toMatch(/=== 'TRIGGER PENDING' \|\||\['COMPLETE', 'FILLED'\]|\['OPEN', 'TRIGGER PENDING'/);
     }
   });
 });

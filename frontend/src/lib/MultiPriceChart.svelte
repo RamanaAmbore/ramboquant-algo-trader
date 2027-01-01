@@ -21,6 +21,7 @@
    * }} */
   import { untrack } from 'svelte';
   import { formatSymbol } from '$lib/data/decomposeSymbol';
+  import { tsMs, fmtClockIST } from '$lib/dateFormat.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import CardHeader from '$lib/CardHeader.svelte';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
@@ -131,7 +132,7 @@
     let lo = Infinity, hi = -Infinity;
     for (const s of normSeries) {
       for (const tk of s.pctTicks) {
-        const t = Date.parse(tk.ts);
+        const t = tsMs(tk.ts);
         if (Number.isFinite(t)) {
           if (t < lo) lo = t;
           if (t > hi) hi = t;
@@ -175,7 +176,7 @@
     if (!pts.length) return '';
     let d = '';
     for (let i = 0; i < pts.length; i++) {
-      const t = Date.parse(pts[i].ts);
+      const t = tsMs(pts[i].ts);
       if (!Number.isFinite(t)) continue;
       const x = xOf(t);
       const y = yOf(pts[i].pct);
@@ -200,11 +201,7 @@
     const out = [];
     for (let i = 0; i < 4; i++) {
       const t = xDomain.lo + ((xDomain.hi - xDomain.lo) * i) / 3;
-      const d = new Date(t);
-      const hh = String(d.getHours()).padStart(2, '0');
-      const mm = String(d.getMinutes()).padStart(2, '0');
-      const ss = String(d.getSeconds()).padStart(2, '0');
-      out.push({ x: xOf(t), label: `${hh}:${mm}:${ss}` });
+      out.push({ x: xOf(t), label: fmtClockIST(t) });
     }
     return out;
   });
@@ -224,13 +221,13 @@
       let best = s.pctTicks[0];
       let bestD = Infinity;
       for (const tk of s.pctTicks) {
-        const d = Math.abs(Date.parse(tk.ts) - tMs);
+        const d = Math.abs(tsMs(tk.ts) - tMs);
         if (d < bestD) { bestD = d; best = tk; }
       }
       return { symbol: s.symbol, color: s.color, pct: best.pct, raw: best.raw, ts: best.ts };
     });
     // Anchor crosshair to the median tick's x.
-    const anchorT = Date.parse(rows[0]?.ts || '') || tMs;
+    const anchorT = tsMs(rows[0]?.ts || '') || tMs;
     hover = {
       x:    xOf(anchorT),
       y:    PAD_T + innerH / 2,
@@ -300,7 +297,7 @@
            visual reference moment). Hover crosshair takes precedence
            when the operator moves the cursor over the chart. -->
       {#if scrubbedTs && !hover}
-        {@const _stMs = Date.parse(scrubbedTs)}
+        {@const _stMs = tsMs(scrubbedTs)}
         {#if Number.isFinite(_stMs)}
           <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={H - PAD_B}
                 stroke="var(--algo-amber-70)" stroke-width="1.25"
@@ -322,7 +319,7 @@
     </svg>
     {#if hover}
       <ChartPopup x={hover?.x} y={null} yFallback={PAD_T + 4} viewW={W} viewH={H}>
-        <div class="chart-tooltip-ts">{hover?.ts?.slice(11, 19)}</div>
+        <div class="chart-tooltip-ts">{fmtClockIST(hover?.ts)}</div>
         {#each normSeries as s}
           {@const row = hover?.rows?.find((r) => r.symbol === s.symbol)}
           {#if row}

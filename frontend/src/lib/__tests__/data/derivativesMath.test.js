@@ -12,6 +12,8 @@
 
 import { describe, it, expect } from 'vitest';
 import { rollupByUnderlying, perRootReduce, buildStrategyMatcher, interpAt, legPnlDisplay, legPnlTotal, isFOSymbol, isOptionSymbol, longOptionPremium, equityLinearLeg, curveBasisEqValue, isDraftLegIncluded, draftLegPnl, legPnlPct, legCaptPct, legIsClosed, legDisplayQty } from '$lib/data/derivativesMath.js';
+import storeSrc from '$lib/data/portfolioStore.svelte.js?raw';
+import breakdownSrc from '$lib/NavBreakdown.svelte?raw';
 import { legExtrinsicDisplay } from '$lib/data/expiryPnl.js';
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -988,12 +990,10 @@ describe('longOptionPremium (#87)', () => {
     expect(longOptionPremium({ tradingsymbol: 'PRINCEPIPE', quantity: 50, average_price: 10 })).toBe(0);
     expect(longOptionPremium({ tradingsymbol: 'NIFTY26DEC25000CE', quantity: 50 })).toBe(0);
   });
-  it('the store map and the NavBreakdown fallback both use it', async () => {
-    const { readFileSync } = await import('node:fs');
-    for (const p of ['data/portfolioStore.svelte.js', 'NavBreakdown.svelte']) {
-      const src = readFileSync(new URL(`../../${p}`, import.meta.url), 'utf8');
-      expect(src, p).toMatch(/longOptionPremium\(p\)/);
-      expect(src, p).not.toMatch(/average_price \?\? 0\) \* Number\(p\.quantity/);
+  it('the store map and the NavBreakdown fallback both use it', () => {
+    for (const src of [storeSrc, breakdownSrc]) {
+      expect(src).toMatch(/longOptionPremium\(p\)/);
+      expect(src).not.toMatch(/average_price \?\? 0\) \* Number\(p\.quantity/);
     }
   });
 });
