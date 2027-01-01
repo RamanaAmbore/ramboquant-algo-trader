@@ -30,3 +30,16 @@ async def _save(body: bytes):
 ])
 async def test_group_absent_null_and_value(body, expected):
     assert await _save(body) == expected
+
+
+@pytest.mark.asyncio
+async def test_null_run_priority_beside_null_group_keeps_the_stored_priority():
+    """#197 with #201: null clears the group but never the NOT NULL priority."""
+    agent = _FakeAgentRow(owner_user_id=7, actions=[], events=[], conditions={})
+    agent.group_name, agent.run_priority = "hedges", 2
+    factory, _ = _mock_session_factory(agent=agent, user_id=7)
+    data = msgspec.json.decode(b'{"group": null, "run_priority": null}', type=AgentUpdateRequest)
+    with patch("backend.api.routes.agents.async_session", factory):
+        await _handler_fn(AgentController.update_agent)(
+            AgentController.__new__(AgentController), "t-agent", data, _fake_request("trader"))
+    assert (agent.group_name, agent.run_priority) == (None, 2)
