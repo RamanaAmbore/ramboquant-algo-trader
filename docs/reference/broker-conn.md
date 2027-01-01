@@ -10,6 +10,9 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Every broker call needed to decide on or place an order runs at order priority; cancel, kill, chase
   and agent order actions at level 1 (`safety_priority`, `as_safety`). Simulator and replay agent
   actions stay at 3. Inner marks only raise a level, never lower it.
+- On dev (shares prod's conn service, paper only) background tasks and agent actions never go above level 3.
+- Alerts: urgent records (ERROR/CRITICAL, action-required, high or critical tier) of a batch are sent
+  first, on the alert pool. Browser queues drop routine frames before order events.
 - Inside a screen route or task, mark the leaf broker call only (`order_to_thread`, `as_order`). A task
   keeps the level it was created at for life.
 - `run_in_executor` / `submit` do not copy the level; `TimedExecutor` (which includes the API's default
