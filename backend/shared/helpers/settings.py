@@ -25,6 +25,7 @@ from backend.shared.helpers.utils import resolved_deploy_branch
 import asyncio
 from typing import Any
 from backend.shared.helpers import market_times as _mt
+from backend.shared.helpers.cadence import STRATEGY_ANALYTICS_TTL_S
 from backend.shared.helpers.ramboq_logger import (
     get_logger, FILE_LOG_LEVEL, ERROR_LOG_LEVEL, CONSOLE_LOG_LEVEL)
 import logging as _logging
@@ -192,7 +193,7 @@ SEEDS: list[tuple] = [
     ("performance", "performance.refresh_interval",        "int", 5,
      "Minutes between live broker refreshes during market hours.",
      "min", {"min": 1, "max": 60, "step": 1}),
-    ("performance", "pulse.tick_interval_ms",              "int", 5000,
+    ("performance", "pulse.tick_interval_ms",              "int", STRATEGY_ANALYTICS_TTL_S * 1000,
      "Market Pulse page tick (ms) — drives quote, sparkline, chart, "
      "timestamp and derived-calc refresh. Lower = more responsive, more "
      "API calls.",

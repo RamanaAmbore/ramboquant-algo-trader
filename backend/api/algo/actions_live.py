@@ -430,7 +430,7 @@ async def _al_hedge_close_guard(
 #  for "one broker read, bounded well under 12s", not the chase-loop
 #  ceiling. Read as a module global at call time (never passed as a
 #  default argument), so a test can patch it down directly.
-_AL_HEDGE_GUARD_TIMEOUT_S = 8
+from backend.shared.helpers.cadence import HEDGE_GUARD_TIMEOUT_S as _AL_HEDGE_GUARD_TIMEOUT_S  # noqa: E402
 
 
 

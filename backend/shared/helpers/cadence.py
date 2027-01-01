@@ -8,3 +8,4 @@ FUNDS_TTL_S = 30                 # funds route cache
 ORDERS_TTL_S = 15                # order book cache
 STRATEGY_ANALYTICS_TTL_S = 5     # matches the seeded pulse.tick_interval_ms
 SETTLED_OFFSET_MIN = 15          # close -> close_settled
+HEDGE_GUARD_TIMEOUT_S = 8        # hedge close-guard check before an order is let through
