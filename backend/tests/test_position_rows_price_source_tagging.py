@@ -19,6 +19,14 @@ from unittest.mock import AsyncMock, patch
 
 import pandas as pd
 import pytest
+from datetime import date
+
+@pytest.fixture(autouse=True)
+def _listed_contract():
+    """#223: on a live tick the metric needs the contract's real expiry."""
+    with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
+               return_value=date(2099, 1, 1)):
+        yield
 
 
 def _positions_df(rows: list[dict]) -> pd.DataFrame:

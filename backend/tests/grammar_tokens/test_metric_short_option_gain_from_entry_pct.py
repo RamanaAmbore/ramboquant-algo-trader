@@ -15,6 +15,15 @@ import pytest
 from backend.api.algo.grammar_tokens.metric_short_option_gain_from_entry_pct import (
     _metric_short_option_gain_from_entry_pct,
 )
+from datetime import date
+from unittest.mock import patch
+
+@pytest.fixture(autouse=True)
+def _listed_contract():
+    """#223: on a live tick the metric needs the contract's real expiry."""
+    with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
+               return_value=date(2099, 1, 1)):
+        yield
 
 
 def _row(**kw):

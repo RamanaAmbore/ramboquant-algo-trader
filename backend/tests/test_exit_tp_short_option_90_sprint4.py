@@ -62,6 +62,15 @@ from backend.api.algo.agent_engine import (
     _cycle_maybe_buffer_fire,
     _cycle_dispatch_survivors,
 )
+from datetime import date
+
+@pytest.fixture(autouse=True)
+def _listed_contract():
+    """#223: on a live tick the metric needs the contract's real expiry."""
+    with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
+               return_value=date(2099, 1, 1)):
+        yield
+
 
 _SLUG = "exit-tp-short-option"
 
