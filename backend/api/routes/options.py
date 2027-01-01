@@ -1265,7 +1265,7 @@ def _strategy_compute_curves(
 
     _lc_key = _leg_curve_cache_key(
         resolved_legs, span_pct_resolved,
-        data_span_sigmas, pts, n_slices,
+        data_span_sigmas, pts, n_slices, spot=S,
     )
     _lc_hit = _leg_curve_cache_get(_lc_key)
 

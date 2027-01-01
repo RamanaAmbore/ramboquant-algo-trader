@@ -29,8 +29,13 @@ def _leg_curve_cache_key(
     span_sigmas: float,
     points: int,
     time_slices: int,
+    *,
+    spot: float = 0.0,
 ) -> str:
     """Compute a blake2b-16 hex key over the leg-geometry + shape params.
+
+    ``spot`` is part of the key (#166): expiry value depends on absolute spot
+    against the strikes, so the cached columns are only valid at that spot.
 
     Uses the same blake2b primitive as _strategy_cache_key — one hash
     implementation for both caches (SSOT).  The payload encodes the resolved
@@ -65,6 +70,7 @@ def _leg_curve_cache_key(
             "span_sigmas": round(float(span_sigmas), 6),
             "points":      int(points),
             "time_slices": int(time_slices),
+            "spot":        round(float(spot), 4),
         },
         separators=(",", ":"),
         sort_keys=True,

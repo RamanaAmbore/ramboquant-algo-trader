@@ -217,7 +217,9 @@ def test_t_positive_cache_hit_still_remaps_expiry_values():
     )
     max_p_s1, max_l_s1 = multileg_extremes(curve_s1)
     rr_s1 = risk_reward_ratio(max_p_s1, max_l_s1)
-    key = _leg_curve_cache_key(legs, span, span_sigmas, pts, n_slices)
+    # #166: the key carries the spot, so the entry that a call at S2 may hit is
+    # the one stored under S2 (seeded here with marked S1 values).
+    key = _leg_curve_cache_key(legs, span, span_sigmas, pts, n_slices, spot=S2)
     _leg_curve_cache_put(key, {
         "expiry_values_norm": [pt["expiry_value"] for pt in curve_s1],
         "x_ratios":           [round(pt["spot"] / S1, 10) for pt in curve_s1],
