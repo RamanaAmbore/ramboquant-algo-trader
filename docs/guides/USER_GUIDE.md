@@ -1176,7 +1176,7 @@ The navbar's right-hand side surfaces what the platform is currently doing. Each
 
 | Badge | When it shows |
 |---|---|
-| **DEMO** (purple) | Anonymous visitor on the prod site — the data you're seeing is synthetic, no broker touch. |
+| **DEMO** (purple) | Anonymous visitor on the prod site — real broker data with accounts masked (the watchlist is a synthetic list); orders never reach a broker. |
 | **PAPER** (blue) | The prod paper engine has at least one open chase order. Could be your manual paper-mode ticket, or an agent fire that landed in paper. |
 | **SIM** (red) | A simulator run is in progress. Available on both dev and prod via the navbar mode dropdown. |
 
