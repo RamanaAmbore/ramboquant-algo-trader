@@ -12,6 +12,7 @@ from types import SimpleNamespace
 
 from sqlalchemy import select
 
+from backend.api.helpers.alert_delivery import dispatch_urgent_first, send_off_loop
 from backend.api.algo import alert_routing
 from backend.api.algo.agent_evaluator import Context, evaluate
 from backend.shared.helpers.error_alerts import RepeatGate, clean_message
@@ -572,8 +573,7 @@ async def _send_channel(ch: dict, out: tuple, agent, rec: "dict | None" = None) 
         return False
     title, body = out[0], out[1]
     tg = out[2] if len(out) > 2 else None
-    # 2026-10-31 — trailing action-agent / alert-agent tag (see the
-    # three helpers above). `rec` is None for every pre-existing caller
+    # 2026-10-31 — trailing action-agent / alert-agent tag (helpers above). `rec` is None for every pre-existing caller
     # that hasn't been updated to pass it (and every existing test) —
     # a complete no-op in that case, zero behavior change.
     #
@@ -687,7 +687,7 @@ async def _send_channel(ch: dict, out: tuple, agent, rec: "dict | None" = None) 
     # guarantee). Genuinely temporary — remove once the audit question
     # is answered.
     try:
-        res = await asyncio.to_thread(send, title, body, tg, **kwargs)
+        res = await send_off_loop(send, title, body, tg, **kwargs)
     except Exception as e:
         sys.stderr.write(f"event_agents: {agent.slug} {capability} send failed: {e}\n")
         _log_channel_send_trace_outcome(ch, agent, rec, False, error=e)
@@ -1313,7 +1313,7 @@ async def load_agents() -> list:
         async with async_session() as s:
             rows = (await s.execute(
                 select(Agent).where(Agent.kind == "event", Agent.status == "active")
-            )).scalars().all()
+                .order_by(Agent.run_priority, Agent.id))).scalars().all()
     except Exception as e:
         # 2026-12 robustness fix (P1) — a transient DB error past the
         # cache's TTL used to propagate straight out of this function,
@@ -1391,7 +1391,7 @@ async def dispatch_rows(rows: list[dict]) -> None:
     try:
         agents = await load_agents()
         if agents and rows:
-            await dispatch(rows, agents)
+            await dispatch_urgent_first(dispatch, rows, agents, _rec_tracked_ntfy_priority)  # (#197)
         _run_unrouted_catch_all(rows, agents)
     except Exception as e:
         sys.stderr.write(f"event_agents: dispatch failed: {e}\n")

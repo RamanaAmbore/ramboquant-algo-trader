@@ -55,7 +55,7 @@ def _run_queue(plan) -> list[tuple[str, float]]:
         lim = _limiter()
         lim.throttle("quote")
         lane = lim._lanes["quote"]
-        queued = lambda: len(lane.high) + len(lane.normal)
+        queued = lambda: sum(len(q) for q in lane.levels.values())
         threads = []
         for i, (name, high) in enumerate(plan):
             threads.append(threading.Thread(target=work, args=(name, high), daemon=True))
@@ -127,7 +127,7 @@ def test_interrupted_waiter_leaves_no_ticket_behind():
     with patch.object(lane.cond, "wait", side_effect=KeyboardInterrupt):
         with pytest.raises(KeyboardInterrupt):
             lim.throttle("quote")
-    assert not lane.high and not lane.normal and not lane.slots
+    assert not any(lane.levels.values()) and not lane.slots
     lim.throttle("quote")          # still serves
 
 
@@ -135,7 +135,7 @@ def test_shared_order_path_buckets_have_lanes():
     from backend.brokers.adapters.dhan import _DHAN_RATE_LIMITER
     from backend.brokers.adapters.groww import _GROWW_RATE_LIMITER
     from backend.brokers.adapters.kite import _KITE_RATE_LIMITER
-    assert set(_KITE_RATE_LIMITER._lanes) == {"quote", "orders"}
+    assert set(_KITE_RATE_LIMITER._lanes) == {"quote", "orders", "history"}
     assert set(_DHAN_RATE_LIMITER._lanes) == {"orders", "margins", "history"}
     assert set(_GROWW_RATE_LIMITER._lanes) == {"orders", "data"}
 
@@ -207,13 +207,14 @@ def test_remote_broker_body_unchanged_without_priority():
 
 def test_remote_broker_sends_priority_outside_kwargs():
     assert _remote_body(True) == {
-        "args": [["NSE:X"]], "kwargs": {}, "priority": "order"}
+        "args": [["NSE:X"]], "kwargs": {}, "priority": "order", "level": 2}
 
 
 @pytest.mark.parametrize("high", [False, True])
 def test_book_clients_send_header_only_with_priority(high):
     from backend.brokers.client import api, sync
-    expected = {"headers": {"X-Ramboq-Priority": "order"}} if high else {}
+    expected = ({"headers": {"X-Ramboq-Level": "2", "X-Ramboq-Priority": "order"}}
+                if high else {})
     s_client, a_client = MagicMock(), MagicMock()
     a_client.get = AsyncMock()
     with patch.object(sync, "_get_client", return_value=s_client), \

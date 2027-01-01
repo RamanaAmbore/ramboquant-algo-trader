@@ -34,19 +34,21 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 from backend.api.algo.spread_check import _top_of_book
 from backend.api.helpers import latency_log
-from backend.brokers.priority import order_priority
+from backend.brokers.priority import SCREEN, at_level, order_priority
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import get_float
+from backend.shared.helpers.wait_stats import TimedExecutor
 
 logger = get_logger(__name__)
 
-QUOTE_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ramboq-quote")
-ORDER_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ramboq-order-quote")
+QUOTE_EXECUTOR = TimedExecutor(max_workers=8, thread_name_prefix="ramboq-quote",
+                               resource="quote-pool")
+ORDER_EXECUTOR = TimedExecutor(max_workers=8, thread_name_prefix="ramboq-order-quote",
+                               resource="order-quote-pool", level="L2")
 
 DEFAULT_CACHED_FIRST_S: float = 3.0   # setting quote.cached_first_s
 DEFAULT_STALE_MAX_S: float = 10.0     # setting quote.stale_max_s
@@ -146,7 +148,9 @@ def _start(broker: Any, keys: list[str], sig: str, what: str, order: bool = Fals
                 ctx = contextvars.copy_context()
                 resp = await loop.run_in_executor(pool, ctx.run, order_read, broker, list(keys))
             else:
-                resp = await loop.run_in_executor(pool, broker.quote, list(keys))
+                # one shared screen lane: not the starting caller's level, high or low
+                with at_level(SCREEN):
+                    resp = await loop.run_in_executor(pool, broker.quote, list(keys))
         finally:
             latency_log.note_call(what, _short(sig), (time.perf_counter() - t0) * 1000.0,
                                   queue_depth=depth, coalesced=waiters[0])
@@ -320,5 +324,6 @@ def configure_default_executor(max_workers: int = 16) -> None:
     """Enlarge the running loop's default executor (default: min(32, cpus+4)
     = 6 threads on the 2-core prod box).  Call once from the startup hook."""
     asyncio.get_running_loop().set_default_executor(
-        ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ramboq-default")
+        TimedExecutor(max_workers=max_workers, thread_name_prefix="ramboq-default",
+                      resource="default-pool")
     )

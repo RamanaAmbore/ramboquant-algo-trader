@@ -213,7 +213,8 @@ def _ae_topic_winner(group: list[dict]) -> dict:
     Fix #7 — an action-bearing agent always wins over a notify-only one
     (a kill-switch must always execute), regardless of tier. Among
     entries with the same action-bearing status, the highest-priority
-    tier wins (lower `_TIER_RANK`). Ties broken by list order.
+    tier wins (lower `_TIER_RANK`). Ties keep group order, which the
+    caller sorts by agent id so `run_priority` never changes the survivor.
     Extracted from _compute_topic_suppression to reduce CC there."""
     def sort_key(e: dict) -> tuple:
         agent = e['agent']
@@ -276,6 +277,9 @@ def _compute_topic_suppression(pending: list[dict]) -> tuple[dict[int, str], dic
     merge_map: dict[int, list] = {}
     for topic, group in by_topic.items():
         if len(group) > 1:
+            # Id order, not the run_priority load order: same survivor and
+            # same merged-row order whatever the priorities.
+            group.sort(key=lambda e: getattr(e['agent'], 'id', 0) or 0)
             _ae_suppressed_in_group(group, suppressed, merge_map)
     return suppressed, merge_map
 

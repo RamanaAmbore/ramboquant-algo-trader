@@ -469,6 +469,8 @@ describe('updateConsoleAgent', () => {
       has_explicit_alert: false,
       tags: ['risk'],
       group: 'hedge-book',
+      // #197 — always a number; no #priority tag resets to the default.
+      run_priority: 5,
       cli_source: 'WHEN ...',
     });
   });

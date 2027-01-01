@@ -13,7 +13,7 @@ Usage:
 
 import asyncio
 from backend.shared.helpers.tasks import spawn_retained
-from concurrent.futures import ThreadPoolExecutor
+from backend.shared.helpers.wait_stats import TimedExecutor
 from dataclasses import dataclass
 from datetime import datetime, timezone
 from enum import Enum
@@ -84,7 +84,8 @@ _CH_PRE_FILL_NET_QTY: dict[int, float | None] = {}
 _SENTINEL_NO_CAPTURE = object()
 
 
-_executor = ThreadPoolExecutor(max_workers=8, thread_name_prefix="chase")
+_executor = TimedExecutor(max_workers=8, thread_name_prefix="chase",
+                          resource="chase-pool", level="L1")
 
 # Maximum consecutive broker errors before a chase loop is aborted and an
 # alert is fired.  Distinct from `max_attempts` (the unfilled cap): this

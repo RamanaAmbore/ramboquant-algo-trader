@@ -115,14 +115,14 @@ async def sqlite_env():
         topic                = Column(String(64), nullable=False, default="general")
         digest_window_sec    = Column(Integer, nullable=False, default=30)
         debounce_minutes     = Column(Integer, nullable=False, default=0)
+        run_priority         = Column(Integer, nullable=False, default=5)
         condition_first_true_at = Column(DateTime, nullable=True)
         tags                 = Column(JSON, nullable=False, default=list)
         blackout_windows     = Column(JSON, nullable=False, default=list)
         is_system            = Column(Boolean, nullable=False, default=False)
         # Wave 1/W5 RBAC fix (2026-12-06) — `create_agent` always passes
-        # `owner_user_id=...` to the ORM constructor now; this minimal
-        # sqlite stand-in needs the column or that kwarg raises
-        # TypeError regardless of caller role.
+        # `owner_user_id=...` to the ORM constructor now; this minimal sqlite
+        # stand-in needs the column or that kwarg raises TypeError for any role.
         owner_user_id        = Column(Integer, nullable=True)
         created_at           = Column(DateTime, nullable=False,
                                        default=lambda: datetime.now(timezone.utc))

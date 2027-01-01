@@ -327,6 +327,8 @@ export async function submitConsoleAgent(compiledAgent, rawText) {
     has_explicit_alert: !!compiledAgent.has_explicit_alert,
     tags: compiledAgent.tags || [],
     group: compiledAgent.group || null,
+    // Always a number: no #priority tag means the default 5 (resets on save).
+    run_priority: compiledAgent.run_priority ?? 5,
     cli_source: rawText || '',
   };
   try {
@@ -420,7 +422,7 @@ export async function submitConsoleToken(compiledFragment, rawText = '') {
  * Update an EXISTING agent/event agent (any kind the unified `/api/agents/`
  * endpoint accepts) from a compiled `kind:'agent'|'event'` CLI result.
  * Sends ONLY the fields the CLI grammar can express (name, description,
- * conditions, events, actions, given, tags, group, cli_source) — every
+ * conditions, events, actions, given, tags, group, run_priority, cli_source) — every
  * other `AgentUpdateRequest` field (schedule, cooldown, tier, topic,
  * trade_mode, lifespan_*, debounce_minutes, blackout_windows) is
  * deliberately left `undefined` so `update_agent`'s own "None/absent =
@@ -492,6 +494,8 @@ export async function updateConsoleAgent(slug, compiledAgent, rawText, hadExplic
     has_explicit_alert: hadExplicitAlert === true ? !!compiledAgent.has_explicit_alert : false,
     tags: compiledAgent.tags || [],
     group: compiledAgent.group || null,
+    // Always a number: no #priority tag means the default 5 (resets on save).
+    run_priority: compiledAgent.run_priority ?? 5,
     cli_source: rawText || '',
   };
   try {

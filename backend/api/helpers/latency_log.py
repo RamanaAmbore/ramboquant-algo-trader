@@ -23,6 +23,7 @@ from collections import deque
 from typing import Any, Optional
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers import wait_stats
 from backend.shared.helpers.settings import get_float, get_int
 
 logger = get_logger("backend.api.perf")
@@ -136,7 +137,7 @@ def route_stats(now: Optional[float] = None) -> dict[str, dict[str, float]]:
 def recent(limit: int = RING_SIZE) -> dict[str, Any]:
     with _lock:
         events = list(_ring)[-limit:]
-    return {"events": events, "routes": route_stats(),
+    return {"events": events, "routes": route_stats(), "waits": wait_stats.snapshot(),
             "window_minutes": window_minutes(), "ring_size": RING_SIZE}
 
 

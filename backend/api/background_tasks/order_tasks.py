@@ -5,6 +5,7 @@ See backend/api/background.py for the facade that re-exports every name."""
 import asyncio
 from datetime import datetime, timedelta, timezone
 from backend.api.database import async_session
+from backend.brokers.priority import safety_priority
 from backend.shared.helpers.settings import get_int
 from backend.shared.helpers import settings_live
 from backend.api.background_tasks._common import logger
@@ -949,20 +950,21 @@ async def _recover_one_live_chase_row(
         from backend.api.algo.chase_recovery_guard import overtaken
         if await overtaken(async_session, row.id):
             return "refused"
-        task = asyncio.create_task(
-            chase_order(
-                algo_order_id=row.id,
-                account=row.account,
-                symbol=row.symbol,
-                transaction_type=row.transaction_type,
-                quantity=row.quantity,
-                cfg=cfg,
-                already_filled=already_filled,
-                already_filled_price=already_filled_price,
-                agent_id=getattr(row, "agent_id", None),
-            ),
-            name=f"bg-chase-recovery-{row.id}",
-        )
+        with safety_priority():  # the resumed chase keeps level 1 (#197)
+            task = asyncio.create_task(
+                chase_order(
+                    algo_order_id=row.id,
+                    account=row.account,
+                    symbol=row.symbol,
+                    transaction_type=row.transaction_type,
+                    quantity=row.quantity,
+                    cfg=cfg,
+                    already_filled=already_filled,
+                    already_filled_price=already_filled_price,
+                    agent_id=getattr(row, "agent_id", None),
+                ),
+                name=f"bg-chase-recovery-{row.id}",
+            )
         _LIVE_CHASE_TASKS.add(task)
         task.add_done_callback(_LIVE_CHASE_TASKS.discard)
         task.add_done_callback(lambda _t, _i=row.id: release_chase_hold(_i))

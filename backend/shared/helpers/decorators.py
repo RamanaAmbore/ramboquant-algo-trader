@@ -318,11 +318,11 @@ def for_all_accounts(func):
                 raise
 
         from concurrent.futures import ThreadPoolExecutor
-        from backend.brokers.priority import bind_priority  # lazy: import cycle
+        from backend.brokers.priority import SCREEN, bind_priority  # lazy: import cycle
         with ThreadPoolExecutor(max_workers=max(len(accs), 2)) as pool:
             # executor.map preserves input order so the returned list lines
             # up with accs[] (callers pd.concat() the results).
-            results = list(pool.map(bind_priority(_per_account), accs))
+            results = list(pool.map(bind_priority(_per_account, floor=SCREEN), accs))
         return results
 
     return wrapper
