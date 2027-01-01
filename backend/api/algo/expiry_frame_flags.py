@@ -66,7 +66,7 @@ def report_degraded_position_frames(agent, engine, shim, exchanges, *, stage: st
         logger.error(f"[EXPIRY-BLIND] degraded position frames: {body}")
         send_expiry_action_alert(
             "Expiry scan on stale position data: check by hand", body,
-            episode=f"degraded_frames:{stage}" + ",".join(a for a, _ in bad),
+            episode=f"degraded_frames:{stage}{names}:" + ",".join(a for a, _ in bad),
             agent=agent, now=getattr(shim, "now", None))
         return bad
     except Exception as e:
