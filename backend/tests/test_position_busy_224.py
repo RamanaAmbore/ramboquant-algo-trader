@@ -325,7 +325,7 @@ async def test_refused_fire_releases_latch_cooldown_and_one_shot():
 
 
 async def test_session_reset_forgets_refused_keys():
-    agent_engine_refusal.REFUSED_KEYS["a", "m", "s", "k"] = {}
+    agent_engine_refusal.REFUSED_KEYS.add(("a", "m", "s", "k"))
     saved, latch = agent_engine._V2_LAST_RESET_DATE, dict(agent_engine._V2_LATCH)
     try:
         agent_engine._V2_LAST_RESET_DATE = None
