@@ -851,7 +851,7 @@
     // symbol... column widths across all grids... consistent."
     { field: 'tradingsymbol',         headerName: 'Symbol',   width: 186, pinned: 'left', cellClass: symFill, headerClass: symFill, cellRenderer: _symWithChartRenderer },
     { field: 'last_price',            headerName: 'LTP',      width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
-    { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_percentage', headerName: PCT_LABELS.priceChange,    width: 60, valueFormatter: estFmt(pctFmtGrid), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'quantity',              headerName: 'Qty',      width: 52, type: 'numericColumn', headerClass: numericHdr },
     { field: 'average_price',         headerName: 'Avg', width: 68, valueGetter: (p) => (p.data ? positionDisplayAvg(p.data) : null), valueFormatter: numFmt, type: 'numericColumn', headerClass: numericHdr, cellClass: avgClsWithDir },
     { field: 'prev_close',            headerName: 'P.Close', width: 78, valueFormatter: prevCloseFmt, type: 'numericColumn', headerClass: numericHdr },
@@ -1610,13 +1610,11 @@
   /** Teardown for the auth-gated fill-watch backstop poller — see its
    *  setup at the end of onMount below. */
   let _fillWatchTeardown;
-  /** Teardown for the periodic positions/holdings reload. @type {(() => void) | undefined} */
-  let _reloadTeardown;
-  let _unsubStatus = /** @type {(() => void) | undefined} */ (undefined);
+  /** Teardowns: periodic reload, market-status listener. @type {(() => void) | undefined} */
+  let _reloadTeardown, _unsubStatus = /** @type {(() => void) | undefined} */ (undefined);
 
   onMount(async () => {
-    // No layout poller on public pages: a weekday holiday would read open (#187).
-    startMarketStatusPoller();
+    startMarketStatusPoller(); // public pages have no layout poller (#187)
     _unsubStatus = onMarketStatusChange(() => { _unsubStatus?.(); loadAll(); });
     // Dynamic import — keeps AllCommunityModule (~200KB gzip) out of the
     // initial bundle so public /performance visitors don't pay the cost.

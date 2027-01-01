@@ -1198,12 +1198,12 @@
   // Each createGrid call spreads mkBaseGridOpts() with grid-specific overrides
   // (columnDefs, domLayout, overlay templates, etc.).
 
-  /** User tabs show Day P&L over previous value ("Day %"); market tabs show
-   *  the symbol's price change ("Chg %"). */
+  /** Positions shows Day P&L over previous value ("Day %"); holdings and the
+   *  market tabs show the symbol's price change ("Chg %"). */
   function _setPctHeader(grid, /** @type {string} */ tab) {
     const def = grid.getColumnDef('pct');
     if (!def) return;
-    def.headerName = tab === 'holdings' || tab === 'positions' ? PCT_LABELS.dayPnl : PCT_LABELS.priceChange;
+    def.headerName = tab === 'positions' ? PCT_LABELS.dayPnl : PCT_LABELS.priceChange;
     grid.refreshHeader();
   }
 

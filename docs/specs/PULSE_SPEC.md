@@ -694,7 +694,8 @@ Commits `9a983ca5` (Chg% denominator) and `8d6be90e` (anchor consolidation).
   tradingsymbol. The bespoke fill-only-if-null `_applyUnderlyingQuoteFields` is deleted.
 - **"Chg %" and "Day %"**: the left grid `change_pct` column ("Chg %") is the raw symbol
   day change with no quantity weighting, live-quote-sourced by design (see §14 Column Definitions).
-  The right-grid `day_pnl_pct` column ("Day %") is Day P&L ÷ prev market value. They differ.
+  The positions-grid `day_pnl_pct` column ("Day %") is Day P&L ÷ prev market value and can differ.
+  On the holdings grid that same figure is the symbol's price change, so it is headed "Chg %" (#206).
   As of 2026-12-08 the left-grid `change_pct` primary source is the symbolStore-derived
   `day_change_pct` (`pulseUnified.js` lines 233 and 270); the batch quote `change_pct` is the fallback.
   The "live-quote-sourced" wording above describes that fallback.
@@ -779,7 +780,7 @@ with account-scoped filters and a pinned TOTAL row at bottom.
 - Source: broker holdings + daily_book snapshot; LTP never intraday-split
 - Account filter: separate MultiSelect on `holdingsAccounts`; persisted independently
 - TOTAL row: sum of filtered holdings (cost basis + current value)
-- Columns: Symbol (account tint) · 5d · LTP · Day % · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · P&L/sh · Lots (immediately before Invested) · Invested · Value · Open · Vol · OI · Account (exact order in §13) — Model and Capt % are F&O-only and are excluded (2026-12-03)
+- Columns: Symbol (account tint) · 5d · LTP · Chg % · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · P&L/sh · Lots (immediately before Invested) · Invested · Value · Open · Vol · OI · Account (exact order in §13) — Model and Capt % are F&O-only and are excluded (2026-12-03)
 - **Note**: St (pos_state) column is filtered out of holdings grid; only visible in positions grid
 
 **Right-grid column order** (via `mkRightColDefs()`):

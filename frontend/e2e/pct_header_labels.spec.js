@@ -1,7 +1,8 @@
 /**
  * pct_header_labels.spec.js — issue 206: the day-change percent headers come
  * from one label source (lib/data/pctLabels.js). "Chg %" heads a price change
- * against previous close, "Day %" heads day P&L over previous value.
+ * against previous close (holdings symbol rows included), "Day %" heads day P&L
+ * over previous value (positions and account summaries).
  * All APIs mocked. The dashboard "DAY % (MV)" figure is covered by
  * dashboard_vs_nifty_from_store.spec.js.
  */
@@ -24,18 +25,28 @@ async function expectAll(page, colId, label, grids) {
   expect([...new Set(texts)], `${colId} headers`).toEqual([label]);
 }
 
-test('Pulse: price column is "Chg %", day P&L column is "Day %"', async ({ page }) => {
+const headerIn = (grid, colId) => grid.locator(`.ag-header-cell[col-id="${colId}"] .ag-header-cell-text`);
+
+test('Pulse: price columns are "Chg %", holdings included; positions is "Day %"', async ({ page }) => {
   await loginAsAdmin(page);
   await mockPulseSurface(page);
   await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
   await expectAll(page, 'left_change_pct', 'Chg %', 4);
-  await expectAll(page, 'day_pnl_pct', 'Day %', 2);
+  await expect(headerIn(page.locator('.mp-bucket-positions'), 'day_pnl_pct')).toHaveText('Day %', { timeout: 25_000 });
+  await expect(headerIn(page.locator('.mp-bucket-holdings'), 'day_pnl_pct')).toHaveText('Chg %', { timeout: 25_000 });
 });
 
-test('Performance: every day_change_percentage column is "Day %"', async ({ page }) => {
+test('Public /performance (signed out): holdings rows are "Chg %"; positions and summaries are "Day %"', async ({ page }) => {
   await mockPerformanceData(page);
   await page.goto('/performance', { waitUntil: 'domcontentloaded' });
-  await expectAll(page, 'day_change_percentage', 'Day %', 4);
+  const holdings = page.getByTestId('holdings-breakdown-grid');
+  await expect(headerIn(holdings, 'day_change_percentage')).toHaveText('Chg %', { timeout: 25_000 });
+  for (const key of ['perf.holdings-summary', 'perf.positions-summary']) {
+    await expect(headerIn(page.locator(`[data-colw="${key}"]`), 'day_change_percentage')).toHaveText('Day %');
+  }
+  // The positions rows grid is the one remaining "Day %" header.
+  await expect(headers(page, 'day_change_percentage').filter({ hasText: 'Day %' })).toHaveCount(3);
+  await expect(headers(page, 'day_change_percentage')).toHaveCount(4);
 });
 
 test('Derivatives: Legs, Snapshot and its CSV head the price change "Chg %"', async ({ page }) => {

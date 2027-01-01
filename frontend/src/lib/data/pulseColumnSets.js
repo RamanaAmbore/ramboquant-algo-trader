@@ -8,6 +8,7 @@ import {
   mkLtpCol, mkPrevCol, mkOpenCol, mkVolCol, mkOiCol, mkAcctColTrailing,
   mkLeftColDefs, mkRightColDefs,
 } from '$lib/data/pulseColumns';
+import { PCT_LABELS } from '$lib/data/pctLabels.js';
 
 /**
  * @param {Record<string, any>} d  formatters/renderers/getters supplied by MarketPulse.svelte
@@ -116,6 +117,12 @@ export function buildPulseColumnSets(d) {
         if (c.field === 'day_pnl') return {
           ...c, headerName: 'Day P&L',
           headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.',
+        };
+        // A holdings row's figure is the symbol's price change, so it takes
+        // that name (issue 206). Positions keep "Day %".
+        if (c.colId === 'day_pnl_pct') return {
+          ...c, headerName: PCT_LABELS.priceChange,
+          headerTooltip: 'Price change against previous close. The TOTAL row is Day P&L over previous value.',
         };
         return c;
       });
