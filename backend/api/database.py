@@ -10,6 +10,7 @@ The deploy_branch in backend_config.yaml determines which DB to use.
 """
 
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine
+from backend.api.persistence.timed_pool import TimedQueuePool
 from sqlalchemy.orm import DeclarativeBase
 
 from backend.shared.helpers.utils import resolved_deploy_branch
@@ -48,6 +49,7 @@ DATABASE_URL = _build_url()
 engine = create_async_engine(
     DATABASE_URL,
     echo=False,
+    poolclass=TimedQueuePool,  # counts checkout waits per priority level (#197)
     pool_size=5,
     max_overflow=10,
     pool_pre_ping=True,   # validate connections on checkout; prevents stale-conn errors after overnight idle

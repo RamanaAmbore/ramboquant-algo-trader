@@ -38,7 +38,7 @@ shares prod's conn service). A conn service that gets neither uses level 3.
 queue, per (resource, level `L1`..`L4`). Measurement only.
 - Resources: `limiter:<group>` (broker token buckets; Kite, Dhan and Groww groups of one name share a
   counter), `conn-call-pool`, `conn-book-pool` (positions/holdings/margins reads), `quote-pool`,
-  `order-quote-pool`, `chase-pool`, `bg-pool`, `default-pool`, `order-pool`, `safety-pool` (API process).
+  `order-quote-pool`, `chase-pool`, `bg-pool`, `default-pool`, `order-pool`, `safety-pool`, `alert-pool`, `db-pool` (main database engine; API process).
 - Fields: `n`, `waited` (over 10 ms), `avg_ms`, `max_ms`, histogram `le_10ms` .. `gt_3s`. Cumulative
   since process start.
 - Read: `grep "PERF kind=WAITS"` in the API and conn logs (one line per counter, at most every 15 min);
