@@ -109,7 +109,11 @@ trap 'on_exit $?' EXIT
 
   # Save server-specific backend_config.yaml flags before git operations overwrite it
   CONFIG_BAK="/tmp/ramboq_config_$$.yaml"
-  [ -f "backend/config/backend_config.yaml" ] && cp "backend/config/backend_config.yaml" "$CONFIG_BAK"
+  # On the D4 re-exec below the PID is unchanged and the tree already holds the
+  # repo copy, so keep the backup the first pass took of the server's file.
+  if [ -z "$RAMBOQ_DEPLOY_PREV_HEAD" ] || [ ! -f "$CONFIG_BAK" ]; then
+    [ -f "backend/config/backend_config.yaml" ] && cp "backend/config/backend_config.yaml" "$CONFIG_BAK"
+  fi
 
   # --- Git update ---
   # Hard-reset against origin instead of `git pull` so any local working-tree
@@ -213,6 +217,14 @@ new_macros = new.get("macros") or {}
 if isinstance(bak_macros, dict) and isinstance(new_macros, dict):
     merged = dict(new_macros)
     merged.update(bak_macros)
+    # A figure published later than the server's wins, so a repo update reaches
+    # the server; an equal or newer server edit is kept.
+    for as_of in [k for k in new_macros if k.endswith("_as_of")]:
+        if str(new_macros[as_of]) > str(bak_macros.get(as_of, "")):
+            stem = as_of[: -len("_as_of")]
+            for k in new_macros:
+                if k == as_of or k.startswith(stem + "_"):
+                    merged[k] = new_macros[k]
     new["macros"] = merged
 with open(new_path, "w") as f:
     yaml.safe_dump(new, f, default_flow_style=False, sort_keys=False)
