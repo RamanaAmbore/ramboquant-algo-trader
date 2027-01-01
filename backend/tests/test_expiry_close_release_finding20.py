@@ -38,10 +38,8 @@ from backend.api.algo.expiry import ExpiryEngine, OptionPosition, FuturePosition
 # ═══════════════════════════════════════════════════════════════════════
 
 async def _exp_leg_in_flight_this_session(account, symbol, exchange, side, product=None):
-    """#224: these tests drive `position_busy` (side-free, keyed by product)."""
-    from backend.api.algo.order_inflight import position_busy
+    from backend.api.algo.order_inflight import position_busy  # #224
     return await position_busy(account, exchange, symbol, product) is not None
-
 
 class TestThreePlusLegThetaPriorityPartialResidual:
     """CRUDEOIL, one account, three legs, no futures. Hand-worked walk
