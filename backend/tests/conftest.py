@@ -649,3 +649,16 @@ def _reset_rejection_breaker():
     helpers = sys.modules.get("backend.api.routes.orders_helpers")
     if helpers is not None:
         helpers._REJECTION_TRACKER.clear()
+
+
+# Their recovery tests give no database for the last row re-read (#212);
+# test_chase_recovery_outside_cancel_212.py covers that read.
+_NO_ROW_REREAD = ("test_f1_halt_blocks_release_and_chase_recovery",
+                  "test_p1_1_halt_deferred_chase_verify_close")
+
+
+@pytest.fixture(autouse=True)
+def _recovery_row_not_overtaken(request, monkeypatch):
+    if request.module.__name__.rsplit(".", 1)[-1] in _NO_ROW_REREAD:
+        from backend.api.algo import chase_recovery_guard
+        monkeypatch.setattr(chase_recovery_guard, "overtaken", AsyncMock(return_value=False))

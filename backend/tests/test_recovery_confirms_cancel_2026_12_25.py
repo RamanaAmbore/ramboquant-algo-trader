@@ -9,6 +9,13 @@ import pytest
 from backend.api.algo.chase import ChaseConfig
 from backend.api.background_tasks.order_tasks import _recover_query_and_cancel_resting
 
+@pytest.fixture(autouse=True)
+def _fresh_alerts():
+    """Recovery alerts once per row id for the life of the process (#212)."""
+    from backend.api.algo.chase_recovery_guard import _ALERTED
+    _ALERTED.clear()
+
+
 ROW = SimpleNamespace(id=1, account="A1", symbol="S", exchange="NFO",
                       transaction_type="BUY", quantity=50, filled_quantity=0,
                       broker_order_id="B1", agent_id=None)

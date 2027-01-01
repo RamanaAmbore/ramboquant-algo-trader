@@ -380,6 +380,7 @@ async def test_recovery_records_the_cancelled_order_before_relaunching(db, alert
     await _add(db, _restarted(broker_order_id="R1"))
     with patch("backend.api.background._recover_chase_already_filled",
                AsyncMock(return_value=(40, 10.0))), \
+         patch("backend.api.background_tasks.order_tasks.async_session", db), \
          patch.object(chase, "chase_order", AsyncMock()):
         assert await _recover_one_live_chase_row(await _row(db)) == "launched"
     assert pf._superseded_ids(await _row(db)) == ["R0", "R1"]

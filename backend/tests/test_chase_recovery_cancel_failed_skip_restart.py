@@ -27,6 +27,13 @@ import pytest
 from backend.api.algo.chase import ChaseConfig
 
 
+@pytest.fixture(autouse=True)
+def _fresh_alerts():
+    """Recovery alerts once per row id for the life of the process (#212)."""
+    from backend.api.algo.chase_recovery_guard import _ALERTED
+    _ALERTED.clear()
+
+
 @pytest.mark.asyncio
 async def test_cancel_exception_with_order_still_resting_skips_restart():
     """Cancel raises, and the post-cancel re-read shows the order is
