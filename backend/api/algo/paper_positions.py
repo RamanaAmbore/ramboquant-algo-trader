@@ -24,7 +24,7 @@ from __future__ import annotations
 
 import pandas as pd
 
-from backend.api.algo.pnl_math import naive_day_pnl
+from backend.api.algo.pnl_math import naive_day_pnl, pnl_pct_series
 from backend.api.helpers.price_estimate import mark_estimated_frame
 from backend.shared.exchanges import exch_or_default
 
@@ -134,9 +134,7 @@ def apply_paper_pnl(raw: pd.DataFrame) -> None:
         raw['pnl'] = _unreal + _realised
         if 'realised' in raw.columns:
             raw['unrealised'] = _unreal.where(_realised != 0, 0.0)
-        raw['pnl_percentage'] = (
-            raw['pnl'] / ((_avg * _qty).abs().replace(0, float('nan'))) * 100
-        ).fillna(0)
+        raw['pnl_percentage'] = pnl_pct_series(raw['pnl'], (_avg * _qty).abs())
 
     # Naive (LTP - close) x qty: paper rows carry no overnight/buy/sell
     # decomposition; the overnight baseline is `prev_settlement_pnl`.

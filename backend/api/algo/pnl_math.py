@@ -339,9 +339,12 @@ def _recompute_day_change_pct(
     ).fillna(0)
 
 
-def _recompute_pnl_pct(
-    df: pd.DataFrame, sel_mask: "pd.Index", qty: "pd.Series"
-) -> None:
+def pnl_pct_series(pnl: "pd.Series", basis: "pd.Series") -> "pd.Series":
+    """Lifetime P&L % on a cost basis; 0 where there is no basis (#87)."""
+    return (pnl / basis.replace(0, float("nan")) * 100).fillna(0)
+
+
+def _recompute_pnl_pct(df: pd.DataFrame, sel_mask: "pd.Index", qty: "pd.Series") -> None:
     """Recompute pnl_percentage in-place: pnl / |avg × qty| × 100."""
     if "pnl_percentage" not in df.columns or "pnl" not in df.columns:
         return
@@ -351,10 +354,7 @@ def _recompute_pnl_pct(
         if "average_price" in df.columns
         else pd.Series(0.0, index=sel_mask)
     )
-    _cost_basis = (_avg * qty).abs()
-    df.loc[sel_mask, "pnl_percentage"] = (
-        _pnl / _cost_basis.replace(0, pd.NA) * 100
-    ).fillna(0)
+    df.loc[sel_mask, "pnl_percentage"] = pnl_pct_series(_pnl, (_avg * qty).abs())
 
 
 def recompute_row_percentages(df: pd.DataFrame, sel_mask: "pd.Index") -> None:

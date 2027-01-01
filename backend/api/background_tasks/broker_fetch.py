@@ -41,7 +41,8 @@ def _bg_holdings_add_pct(frame: "pd.DataFrame") -> None:
     Using cur_val as denominator would understate the move for positive days.
     """
     if 'pnl' in frame.columns and 'inv_val' in frame.columns:
-        frame['pnl_percentage'] = frame['pnl'] / frame['inv_val'] * 100
+        from backend.api.algo.pnl_math import pnl_pct_series
+        frame['pnl_percentage'] = pnl_pct_series(frame['pnl'], frame['inv_val'])
     if 'day_change_val' in frame.columns and 'cur_val' in frame.columns:
         open_val = frame['cur_val'] - frame['day_change_val']
         # Guard against zero denominator (all-zero or new position row).
