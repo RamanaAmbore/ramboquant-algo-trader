@@ -52,7 +52,7 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { isOptionSymbol } from '$lib/data/derivativesMath.js';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
-  import { liveCashOf, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
+  import { liveCashOf, sumLiveCashTotal, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
   /** @type {{
    *   accountFilter?: string[],
    *   activeSlot?: 'P'|'M'|'C'|'H',
@@ -336,7 +336,7 @@
     const usedMargin  = Number(t?.used_margin  ?? _mByAcct.reduce((s, r) => s + r.usedMargin, 0));
     const totalMargin = availMargin + usedMargin;
     const utilPct     = fundsRowUtilPct({ avail_margin: availMargin, used_margin: usedMargin });
-    const liveCash    = _mByAcct.reduce((s, r) => s + r.liveCash, 0);
+    const liveCash    = t ? sumLiveCashTotal(_funds, t) : _mByAcct.reduce((s, r) => s + r.liveCash, 0);
     return { availMargin, usedMargin, totalMargin, utilPct, liveCash };
   });
 
@@ -375,11 +375,14 @@
     });
   });
 
-  const _cTotal = $derived.by(() => ({
-    liveCash:   _cByAcct.reduce((s, r) => s + r.liveCash, 0),
-    collateral: Number(totalForScope(getFundsTotalRow(), _funds, _scopedAccounts)?.collateral ?? _cByAcct.reduce((s, r) => s + r.collateral, 0)),
-    totalCash:  _cByAcct.reduce((s, r) => s + r.totalCash, 0),
-  }));
+  const _cTotal = $derived.by(() => {
+    const t = totalForScope(getFundsTotalRow(), _funds, _scopedAccounts);
+    return {
+      liveCash:   t ? sumLiveCashTotal(_funds, t) : _cByAcct.reduce((s, r) => s + r.liveCash, 0),
+      collateral: Number(t?.collateral ?? _cByAcct.reduce((s, r) => s + r.collateral, 0)),
+      totalCash:  _cByAcct.reduce((s, r) => s + r.totalCash, 0),
+    };
+  });
 
   // ── H slot — per-account Today MTM + Value + Lifetime from holdings ──
   // todayMtm: portfolioStore.holdings.byAccount — SSOT matching NavStrip H:1 (holdingsStore

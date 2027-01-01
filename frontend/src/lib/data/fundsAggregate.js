@@ -143,17 +143,19 @@ export function liveCashOf(f) {
  * Σ live_cash (falling back to `cash` when live_cash is 0/unset) across
  * every non-TOTAL row. Mirrors Kite's `avail.cash` (direct funds only,
  * NOT `avail.live_balance` which also includes collateral).
+ *
+ * The backend TOTAL row sums `live_cash` only, without the per-row `cash`
+ * fallback, so it is used (#76) only when no row needs that fallback.
  * @param {any[] | null | undefined} fundRows
+ * @param {any | null} [total]
  * @returns {number | null} null when fundRows is null/empty (no poll yet)
  */
-export function sumLiveCashTotal(fundRows) {
+export function sumLiveCashTotal(fundRows, total = null) {
   if (!fundRows?.length) return null;
-  let s = 0;
-  for (const f of fundRows) {
-    if (_isTotalRow(f)) continue;
-    s += liveCashOf(f);
-  }
-  return s;
+  const rows = fundRows.filter((f) => !_isTotalRow(f));
+  if (_isNum(total?.live_cash)
+    && rows.every((f) => _isNum(f?.live_cash) && liveCashOf(f) === f.live_cash)) return total.live_cash;
+  return rows.reduce((s, f) => s + liveCashOf(f), 0);
 }
 
 /**
@@ -227,7 +229,7 @@ export function buildFunds(fundRows, backendTotal = null) {
     stale = stale || e.account_stale;
   }
   const bt = backendTotal;
-  const cash = sumLiveCashTotal(fundRows) ?? 0;
+  const cash = sumLiveCashTotal(fundRows, bt) ?? 0;
   const avail_margin = sumMarginAvail(fundRows, bt) ?? 0;
   const used_margin = bt?.used_margin != null ? Number(bt.used_margin) : used;
   const total = {
