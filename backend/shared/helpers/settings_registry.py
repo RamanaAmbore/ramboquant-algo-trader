@@ -23,6 +23,7 @@ _EXPIRY = _k("expiry", (
     "close_marketable_attempts close_max_through_pct close_intrinsic_slack_pct "
     "close_intrinsic_min_slack_pct close_one_sided_max_pct close_hold_minutes itm_buffer_pct "
     "itm_buffer_pct_overrides preclose_alert_before_close_min auto_close_before_close_min "
+    "netting_break_margin_pct "
     "cycle2_place_before_close_min cycle2_hold_minutes latest_release_before_close_min "
     "freeze_qty_by_underlying cycle1_chase_tier cycle2_chase_tier devolve_backfill_after_close_min "
     "urgent_alert_before_close_min post_close_report_after_min post_close_report_window_min "

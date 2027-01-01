@@ -144,6 +144,8 @@ async def expiry_cycle_trigger_once(now_utc: datetime | None = None, *, is_prod=
             await _clear_cycle1(agent, exchange, close_utc, supersede)
         from backend.api.algo.expiry_stale_hold import reconcile_held_closes
         await reconcile_held_closes(agent, engine, [exchange])  # also when nothing is left
+        from backend.api.algo.expiry_netting_watch import report_fragile_netting
+        report_fragile_netting(agent, engine, exchange, mins, ist_now)  # #208: alert only
         if not expiring:
             _IDLE_UNTIL[exchange] = now_utc + IDLE_INTERVAL
         if not legs:

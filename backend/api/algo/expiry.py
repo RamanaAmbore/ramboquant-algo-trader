@@ -1031,7 +1031,7 @@ class ExpiryEngine:
                     f"(residual qty {p.residual_qty:+d}; "
                     f"theta={p.theta:.3f})"
                 )
-            else:
+            elif not getattr(self, "quiet_netting", False):   # #208: what-if probes
                 logger.info(
                     f"Expiry: MCX {p.tradingsymbol} ({acct}) fully netted, "
                     f"no close needed."
@@ -1116,7 +1116,7 @@ class ExpiryEngine:
 
         # Fetch options + futures (futures used as MCX offset partners).
         all_opts = self._fetch_option_positions()
-        all_futs = self._fetch_future_positions()
+        all_futs = self._scan_futures = self._fetch_future_positions()  # #208
         logger.info(f"Expiry: found {len(all_opts)} option, {len(all_futs)} future positions")
 
         # Filter to today's expiry. `all_futs` itself is NOT expiry-

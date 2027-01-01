@@ -99,7 +99,7 @@ async def test_urgent_alert_lists_statuses_once(records, close_hm):
     assert await _run(now + timedelta(seconds=30), rows, close_hm) == []
     assert len(records) == 1
     x = records[0]
-    assert x["action_required"] is True and "10 min to close" in x["title"]
+    assert x["action_required"] is True and "9 min to close" in x["title"]
     assert "[UNFILLED]" in x["body"] and "[HELD]" in x["body"] and "2 of 3" in x["body"]
     assert "ZG0790" not in x["body"]
 

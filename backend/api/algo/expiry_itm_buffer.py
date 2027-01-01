@@ -83,6 +83,15 @@ def buffer_pct_for(underlying: str | None) -> float:
     return base
 
 
+def label_boundaries(strike: float, option_type: str, ntm_band_pct: float,
+                     buffer_pct: float) -> tuple[float, float, float]:
+    """Underlying prices at which `classify_diff_pct` changes a leg's
+    netting treatment: ITM/NTM, NTM/buffer (the strike), buffer/out."""
+    side = -1.0 if str(option_type or "").upper() == "PE" else 1.0
+    return tuple(strike * (1.0 + side * pct / 100.0)
+                 for pct in (ntm_band_pct, 0.0, -buffer_pct))
+
+
 def classify_diff_pct(diff_pct: float, ntm_band_pct: float, buffer_pct: float) -> str:
     """Moneyness label for a leg `diff_pct` percent in the money."""
     if diff_pct > ntm_band_pct:

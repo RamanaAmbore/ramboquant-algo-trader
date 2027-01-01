@@ -84,6 +84,11 @@ EXPIRY_SEEDS: list[tuple] = [
      "Per-underlying ITM buffer overrides as JSON, e.g. "
      "{\"GOLD\": 0.3, \"NIFTY\": 0.25}. Blank = use expiry.itm_buffer_pct.",
      None, None),
+    ("expiry", "expiry.netting_break_margin_pct", "float", 0.5,
+     "Expiry close: warn, from the cycle 2 alert on, when netted MCX legs "
+     "would need closing after the underlying moves this far (% of price). "
+     "Alert only. 0 = off.",
+     "%", {"min": 0.0, "max": 5.0, "step": 0.05}),
     ("expiry", "expiry.preclose_alert_before_close_min", "float", 75.0,
      "Minutes before the market close at which the expiry pre-close alert "
      "agents start (T-75).",

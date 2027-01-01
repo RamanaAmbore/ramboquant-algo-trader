@@ -72,11 +72,20 @@ def status_label(row, close_utc=None) -> str:
         "operator-cancelled, still open"
 
 
-def render_legs(legs, phase: str, exchange: str, close_utc=None) -> tuple[str, str]:
+def _time_left(close_utc, now_utc) -> str:
+    """Whole minutes left (#208); the configured offset when not known."""
+    if close_utc is None or now_utc is None:
+        return f"{int(offset_minutes('expiry.urgent_alert_before_close_min'))} min"
+    mins = int((close_utc - now_utc).total_seconds() // 60)
+    return f"{mins} min" if mins >= 1 else "under 1 min"
+
+
+def render_legs(legs, phase: str, exchange: str, close_utc=None, *,
+                now_utc=None) -> tuple[str, str]:
     from backend.shared.helpers.utils import mask_account
     if phase == "urgent":
-        mins = int(offset_minutes("expiry.urgent_alert_before_close_min"))
-        title = f"{exchange} expiry: {len(legs)} close leg(s) still open, {mins} min to close"
+        title = (f"{exchange} expiry: {len(legs)} close leg(s) still open, "
+                 f"{_time_left(close_utc, now_utc)} to close")
         head = "Not filled yet. Close by hand now if in the money:"
     else:
         shut = close_utc.astimezone(ZoneInfo("Asia/Kolkata")) if close_utc else None
@@ -149,7 +158,8 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
         if rows is None:
             rows = await fetch_rows(now_utc)
         message = await _build_message(rows, exchange, day, phase, close_utc,
-                                       scan=scan, live=live, held_note=held_note)
+                                       scan=scan, live=live, held_note=held_note,
+                                       now_utc=now_utc)
         if message is None:
             continue
         title, body = message
@@ -159,7 +169,7 @@ async def expiry_terminal_check_once(now_utc: datetime | None = None, *,
 
 
 async def _build_message(rows, exchange: str, day, phase: str, close_utc: datetime, *,
-                         scan, live, held_note) -> "tuple[str, str] | None":
+                         scan, live, held_note, now_utc=None) -> "tuple[str, str] | None":
     """(title, body) of this exchange's report, or None when there is nothing to say."""
     from backend.api.algo.expiry_terminal_legs import (
         live_or_note, report_needs, scan_or_note, unstaged_scan_legs)
@@ -177,7 +187,7 @@ async def _build_message(rows, exchange: str, day, phase: str, close_utc: dateti
     unread = live_note if post else ""
     if not (legs or held or unread):
         return None
-    title, body = render_legs(legs, phase, exchange, close_utc)
+    title, body = render_legs(legs, phase, exchange, close_utc, now_utc=now_utc)
     if not legs and not live_note:
         title = f"{exchange} expiry: held order(s) not cleared after the close"
     return title, "\n".join(part for part in (body, note, live_note, held) if part)
