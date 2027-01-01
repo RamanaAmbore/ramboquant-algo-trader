@@ -58,7 +58,7 @@ from backend.api.algo.agent_engine_latch import (
 )
 from backend.api.algo.order_inflight import ledger
 from backend.api.algo.agent_engine_refusal import (
-    REFUSED_KEYS, is_refused_retry, release_preamble_claim, settle_refusal,
+    PLANS, PREAMBLE_PENDING, is_refused_retry, plan_for, settle_refusal, signature,
 )
 from backend.api.algo.agent_engine_dispatch_helpers import (
     _ae_fanout_matches,
@@ -152,7 +152,7 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
     if _V2_LAST_RESET_DATE != today:
         _V2_LAST_RESET_DATE = today
         _V2_LATCH.clear()
-        REFUSED_KEYS.clear()  # #224: a new session's first breach is announced
+        PLANS.clear()  # #224: a new session's first breach is announced
 
 
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
@@ -196,8 +196,8 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
         if obs.get('fired'):
             continue
         key = _latch_key(agent_slug, obs)
-        if store is _V2_LATCH and key in REFUSED_KEYS and _v2_recovered_past_band(obs):
-            REFUSED_KEYS.discard(key)
+        if store is _V2_LATCH and key in PLANS and _v2_recovered_past_band(obs):
+            PLANS.pop(key, None)
         if key in store and _v2_recovered_past_band(obs):
             store.pop(key, None)
             logger.info(
@@ -280,6 +280,10 @@ def _hydrate_latch_from_rows(rows, today) -> None:
             continue
         for m in detail.get('released_matches') or []:  # #224: refused, not consumed
             _V2_LATCH.pop(_latch_key(slug, m), None)
+            if detail.get('retry'):
+                PLANS[_latch_key(slug, m)] = detail['retry']
+        for m in detail.get('latched_matches') or []:
+            PLANS.pop(_latch_key(slug, m), None)
         latched = detail.get('latched_matches')
         if latched is None:
             latched = detail.get('matches') or []
@@ -1882,22 +1886,35 @@ async def _cycle_run_preamble(
             )
             alert_log_ready = False
 
-    with ledger() as led:
-        for entry in preamble:
+    # #224: a once-only entry refused for a held contract stays owed, and only
+    # it runs again. A fresh activation starts over.
+    sig = signature(preamble)
+    owed_sig, owed = PREAMBLE_PENDING.pop(agent.id, (sig, {}))
+    if can_fire_once or owed_sig != sig:
+        owed = {}
+    still: dict = {}
+    with ledger():
+        for i, entry in enumerate(preamble):
             if not isinstance(entry, dict):
                 continue
             etype = entry.get("type")
+            if still and etype in ("order", "place_order") and (can_fire_once or i in owed):
+                still[i] = None  # it follows the refused one
+                continue
             try:
-                await _cycle_dispatch_preamble_entry(
-                    agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
-                    context=context, broadcast_fn=broadcast_fn,
-                    can_fire_once=can_fire_once, alert_log_ready=alert_log_ready,
-                    replay_mode=replay_mode,
-                )
+                with ledger(only=owed.get(i)) as led:
+                    await _cycle_dispatch_preamble_entry(
+                        agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
+                        context=context, broadcast_fn=broadcast_fn,
+                        can_fire_once=can_fire_once or i in owed,
+                        alert_log_ready=alert_log_ready, replay_mode=replay_mode,
+                    )
+                if led.retry:  # the entry ran as a one-action chain
+                    still[i] = led.retry.get("0")
             except Exception as e:
                 logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
-    if can_fire_once and led.foreign and not led.placed:
-        await release_preamble_claim(agent)
+    if still:
+        PREAMBLE_PENDING[agent.id] = (sig, still)
 
 
 def _cycle_evaluate_agent(agent, context: dict, cfg: dict, now, alert_state: dict,
@@ -2822,6 +2839,7 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         action_ctx = dict(context)
         action_ctx["account"] = "TOTAL"
         action_ctx["sim_mode"] = sim_mode_p
+        action_ctx["_retry_plan"] = plan_for(agent, entry.get('latched_matches'))
         await execute(agent, agent.actions, action_ctx)
         return
 
@@ -2911,6 +2929,7 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         # silently resolve to the literal "TOTAL" string.
         action_ctx["_matched_row"] = None if is_aggregate else match_entry.get('row')
         action_ctx["_matched_row_scope"] = None if is_aggregate else match_entry.get('scope')
+        action_ctx["_retry_plan"] = plan_for(agent, [match_entry])
         with ledger(match=match_entry):
             await execute(agent, agent.actions, action_ctx)
 

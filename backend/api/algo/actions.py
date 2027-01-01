@@ -1185,7 +1185,10 @@ async def execute(agent, actions: list, context: dict):
     if _prod_branch:
         context["halt_live_trading"] = await resolve_halt_once(context)
     refusals = Ledger(parent=current_ledger())  # #224: this chain's position refusals
+    plan = context.get("_retry_plan")  # #224: a retry runs only what was refused
     for action_index, action in enumerate(actions):
+        if plan is not None and str(action_index) not in plan:
+            continue
         if action_index > 0 and _prod_branch:
             context["halt_live_trading"] = await resolve_halt_once({})
         action_type = action.get("type", "")
@@ -1235,6 +1238,7 @@ async def execute(agent, actions: list, context: dict):
             continue
 
         if refusals.refused and action_type in ("order", "place_order"):
+            refusals.retry[str(action_index)] = None
             await _al_log_action_skipped(
                 agent, action_type, params, "an earlier action in this chain was refused",
                 tag, sim_mode, level="warning", mode=mode)
@@ -1242,14 +1246,20 @@ async def execute(agent, actions: list, context: dict):
 
         try:
             params = resolve_action_params(action_type, params, context)
-            with ledger(refusals) as led:
-                ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
+            with ledger(refusals, only=(plan or {}).get(str(action_index))) as led:
+                try:
+                    ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
+                finally:
+                    if led.foreign:
+                        refusals.retry[str(action_index)] = led.held
             if not ok or led.blocked:  # refused: already logged as skipped
                 continue
             await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)
         except Exception as e:
             await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e, mode=mode)
             continue
+    if refusals.retry and current_ledger():
+        current_ledger().retry.update(refusals.retry)
 
 
 async def _write_live_order(agent, action_type: str, resolved: dict,

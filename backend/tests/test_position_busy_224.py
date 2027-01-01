@@ -291,7 +291,7 @@ async def test_chase_close_skips_only_the_held_position(db, quiet):
 
 def _fire():
     agent = SimpleNamespace(
-        id=1, slug="loss-a", status="active", last_triggered_at=None,
+        actions=[], id=1, slug="loss-a", status="active", last_triggered_at=None,
         trigger_count=0, condition_first_true_at=None)
     match = {"metric": "pnl", "scope": "positions.any_acct", "account": ACCT,
              "value": -5, "row": {}}
@@ -299,8 +299,9 @@ def _fire():
     return agent, entry, agent_engine._latch_key(agent.slug, match)
 
 
-async def _settle(agent, entry, foreign, placed, opened=0):
-    led = order_inflight.Ledger(foreign=foreign, placed=placed, refused=foreign, opened=opened)
+async def _settle(agent, entry, foreign, placed):
+    led = order_inflight.Ledger(foreign=foreign, placed=placed, refused=foreign,
+                                retry={"0": None} if foreign else {})
     session = AsyncMock()
     session.__aenter__.return_value = session
     with patch.object(agent_engine_refusal, "async_session", return_value=session), \
@@ -311,7 +312,7 @@ async def _settle(agent, entry, foreign, placed, opened=0):
 
 async def test_refused_fire_releases_latch_cooldown_and_one_shot():
     agent, entry, key = _fire()
-    agent_engine_refusal.REFUSED_KEYS.clear()
+    agent_engine_refusal.PLANS.clear()
     agent_engine._V2_LATCH[key] = {"ts": datetime.now(timezone.utc), "val": -5}
     session, log = await _settle(agent, entry, foreign=1, placed=0)
     assert key not in agent_engine._V2_LATCH
@@ -324,18 +325,9 @@ async def test_refused_fire_releases_latch_cooldown_and_one_shot():
     assert not agent_engine_refusal.is_refused_retry(agent, entry)
 
 
-async def test_fire_that_opened_a_position_stays_consumed():
-    agent, entry, key = _fire()
-    agent_engine_refusal.REFUSED_KEYS.clear()
-    agent_engine._V2_LATCH[key] = {"ts": datetime.now(timezone.utc), "val": -5}
-    session, _ = await _settle(agent, entry, foreign=1, placed=1, opened=1)
-    assert key in agent_engine._V2_LATCH
-    session.execute.assert_not_awaited()
-
-
 async def test_partly_refused_close_still_gives_the_fire_back():
     agent, entry, key = _fire()
-    agent_engine_refusal.REFUSED_KEYS.clear()
+    agent_engine_refusal.PLANS.clear()
     agent_engine._V2_LATCH[key] = {"ts": datetime.now(timezone.utc), "val": -5}
     session, _ = await _settle(agent, entry, foreign=1, placed=1)
     assert key not in agent_engine._V2_LATCH
@@ -346,7 +338,7 @@ async def test_partly_refused_close_still_gives_the_fire_back():
 async def test_successful_retry_survives_a_restart():
     from backend.shared.helpers.session_anchor import session_date_of
     agent, entry, key = _fire()
-    agent_engine_refusal.REFUSED_KEYS.clear()
+    agent_engine_refusal.PLANS.clear()
     _, released = await _settle(agent, entry, foreign=1, placed=0)
     _, taken = await _settle(agent, entry, foreign=0, placed=1)
     assert taken.await_args.args[1] == "latch_taken"
@@ -360,12 +352,12 @@ async def test_successful_retry_survives_a_restart():
 
 
 async def test_session_reset_forgets_refused_keys():
-    agent_engine_refusal.REFUSED_KEYS.add(("a", "m", "s", "k"))
+    agent_engine_refusal.PLANS["a", "m", "s", "k"] = {}
     saved, latch = agent_engine._V2_LAST_RESET_DATE, dict(agent_engine._V2_LATCH)
     try:
         agent_engine._V2_LAST_RESET_DATE = None
         agent_engine._maybe_reset_v2_state(datetime.now().date(), live=True)
-        assert not agent_engine_refusal.REFUSED_KEYS
+        assert not agent_engine_refusal.PLANS
     finally:
         agent_engine._V2_LAST_RESET_DATE = saved
         agent_engine._V2_LATCH.update(latch)
@@ -451,7 +443,7 @@ async def test_refused_then_freed_acts_on_the_next_fire(db, quiet):
              "fire_matches": [match], "result": MagicMock(), "sim_mode": False,
              "new_status": "cooldown", "bypass_schedule": False}
     key = agent_engine._latch_key(agent.slug, match)
-    agent_engine_refusal.REFUSED_KEYS.clear()
+    agent_engine_refusal.PLANS.clear()
     chase = _chase_ok()
     session = AsyncMock()
     session.__aenter__.return_value = session

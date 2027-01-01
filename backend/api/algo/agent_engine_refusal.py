@@ -2,8 +2,13 @@
 
 The engine claims before it acts (per-key latch, cooldown status, fire count,
 preamble claim). When the position gate refused because somebody else holds the
-contract, these give the claim back so the agent acts once the contract is free.
+contract, these give the latch and cooldown back, and remember which order
+actions are still owed: a retry runs those and nothing else. Cancels, summaries,
+flags and closes that already ran or failed are never repeated.
 """
+import hashlib
+import json
+
 from sqlalchemy import update
 
 from backend.api.algo.agent_engine_latch import _latch_key
@@ -13,45 +18,70 @@ from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
 
-# Latch keys whose last fire was refused: the breach was already announced, so
-# a retry acts without a second breach alert. Cleared on success or recovery.
-REFUSED_KEYS: set = set()
+# Latch key -> what a refused fire still owes: {"sig": actions, "run": {index:
+# contracts | None}}. The breach was already announced, so a retry sends no
+# second breach alert. Dropped on success, recovery, a new session or an edit.
+PLANS: dict = {}
+# agent id -> (preamble signature, {index: contracts | None}). Memory only.
+PREAMBLE_PENDING: dict = {}
+
+
+def signature(actions) -> str:
+    return hashlib.sha1(json.dumps(actions, sort_keys=True, default=str).encode()).hexdigest()
 
 
 def _keys(agent, matches: list) -> set:
     return {_latch_key(agent.slug, m) for m in matches or []}
 
 
+def _union(runs: list) -> dict:
+    out: dict = {}
+    for run in runs:
+        for i, contracts in run.items():
+            if contracts is None or out.get(i, []) is None:
+                out[i] = None
+            else:
+                out[i] = out.get(i, []) + [c for c in contracts if c not in out.get(i, [])]
+    return out
+
+
+def plan_for(agent, matches: list) -> "dict | None":
+    """What a re-fire on these matches may run; None = the whole chain."""
+    keys = _keys(agent, matches)
+    if not keys or not keys <= PLANS.keys():
+        return None  # something in it is a new breach
+    sig = signature(agent.actions)
+    if any(PLANS[k]["sig"] != sig for k in keys):
+        return None  # the agent was edited since
+    return _union([PLANS[k]["run"] for k in keys])
+
+
 def is_refused_retry(agent, entry: dict) -> bool:
-    keys = _keys(agent, entry.get("latched_matches"))
-    return bool(keys) and keys <= REFUSED_KEYS
+    return plan_for(agent, entry.get("latched_matches")) is not None
 
 
 async def settle_refusal(agent, entry: dict, led, broadcast_fn) -> None:
-    """After a fire's actions: give back what the refused part consumed.
-
-    Also when other positions of the same fire went through: a re-fire only
-    finds positions still open and free. The exception is a fire that already
-    let a `place_order` through, which a re-fire would repeat.
-    """
+    """After a fire's actions: give back what the refused part consumed, and
+    record what it still owes (`led.rows` per fan-out row, else `led.retry`)."""
     if entry.get("bypass_schedule") or entry.get("sim_mode") or entry.get("replay_mode"):
         return
-    refused = list(led.blocked_matches)
-    if not refused and led.foreign:
-        refused = entry.get("fire_matches") or entry.get("latched_matches") or []
+    rows = list(led.rows)
+    if not rows and led.retry:
+        rows = [(m, led.retry) for m in
+                entry.get("fire_matches") or entry.get("latched_matches") or []]
     try:
-        if refused and not led.opened:
-            await _give_back(agent, entry, refused, broadcast_fn)
-        else:
-            await _record_taken(agent, entry)
+        await _record_taken(agent, entry, _keys(agent, [m for m, _ in rows]))
+        if rows:
+            await _give_back(agent, entry, rows, broadcast_fn)
     except Exception as e:
         logger.error(f"Agent [{agent.slug}]: could not settle a refused fire: {e}")
 
 
-async def _log_latch(agent, event_type: str, text: str, field: str, matches: list) -> None:
+async def _log_latch(agent, event_type: str, text: str, field: str, matches: list,
+                     plan: "dict | None" = None) -> None:
     """Read back by latch hydration, so a restart lands on the same latch."""
     from backend.api.algo.events import log_event
-    await log_event(agent, event_type, text, {field: [
+    await log_event(agent, event_type, text, {"retry": plan, field: [
         {"metric": m.get("metric"), "scope": m.get("scope"),
          "account": m.get("account"), "underlying": m.get("underlying"),
          "value": m.get("value"),
@@ -59,24 +89,29 @@ async def _log_latch(agent, event_type: str, text: str, field: str, matches: lis
         for m in matches]}, sim_mode=False, mode="live")
 
 
-async def _record_taken(agent, entry: dict) -> None:
+async def _record_taken(agent, entry: dict, still_refused: set) -> None:
     """A retry that acted sent no breach alert, so nothing else records it."""
-    keys = _keys(agent, entry.get("latched_matches"))
-    if keys & REFUSED_KEYS:
-        REFUSED_KEYS.difference_update(keys)
+    taken = [m for m in entry.get("latched_matches") or []
+             if _latch_key(agent.slug, m) in PLANS
+             and _latch_key(agent.slug, m) not in still_refused]
+    if taken:
+        for key in _keys(agent, taken):
+            PLANS.pop(key, None)
         await _log_latch(agent, "latch_taken", "Refused action went through",
-                         "latched_matches", entry.get("latched_matches"))
+                         "latched_matches", taken)
 
 
-async def _give_back(agent, entry: dict, refused: list, broadcast_fn) -> None:
+async def _give_back(agent, entry: dict, rows: list, broadcast_fn) -> None:
     from backend.api.algo import agent_engine
-    keys = _keys(agent, refused)
-    for key in keys:
+    sig = signature(agent.actions)
+    for match, run in rows:
+        key = _latch_key(agent.slug, match)
         agent_engine._V2_LATCH.pop(key, None)
-    if not keys <= REFUSED_KEYS:
-        await _log_latch(agent, "latch_released", "Action refused: latch released",
-                         "released_matches", refused)
-        REFUSED_KEYS.update(keys)
+        plan = {"sig": sig, "run": run}
+        if PLANS.get(key) != plan:
+            PLANS[key] = plan
+            await _log_latch(agent, "latch_released", "Action refused: latch released",
+                             "released_matches", [match], plan)
     new_status = entry["new_status"]
     async with async_session() as s:
         # Only while the row still holds what this fire wrote: a deactivation
@@ -89,12 +124,3 @@ async def _give_back(agent, entry: dict, refused: list, broadcast_fn) -> None:
         await s.commit()
     if broadcast_fn:
         broadcast_fn("agent_state", {"slug": agent.slug, "status": agent.status})
-
-
-async def release_preamble_claim(agent) -> None:
-    """The once-per-activation preamble action was refused: let it run again."""
-    async with async_session() as s:
-        await s.execute(update(Agent).where(Agent.id == agent.id)
-                        .values(preamble_fired_at=None))
-        await s.commit()
-    agent.preamble_fired_at = None

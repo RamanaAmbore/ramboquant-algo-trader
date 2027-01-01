@@ -13,7 +13,9 @@ actions_preflight.py at module top (no cycle).
 
 import asyncio
 
-from backend.api.algo.order_inflight import claim_or_refuse, position_lock, read_mark, withdraw
+from backend.api.algo.order_inflight import (
+    claim_or_refuse, is_retry, note_cancelled, position_lock, read_mark, wanted, withdraw,
+)
 from backend.shared.helpers.tasks import spawn_retained
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.order_pool import run_order, run_safety
@@ -1346,6 +1348,11 @@ async def _action_live_close_position(agent, context: dict, params: dict):
     resolved = await _al_close_resolve_position(
         account, symbol, exchange, side_param, qty_param, product_param,
     )
+    if resolved is None and is_retry():  # #224: the holder may have closed it
+        from backend.api.routes.orders_place import _fetch_net_position_qty
+        if await _fetch_net_position_qty(symbol, exchange, account) == 0:
+            logger.info(f"[POSITION] {agent.slug}: {symbol} already closed, nothing to retry")
+            return
     if resolved is None:
         pf_unverified = {
             "blocked": [{
@@ -1994,6 +2001,7 @@ async def cancel_all_orders_scoped(
         total_cancelled += cancelled
         total_errors    += errors
     from backend.api.routes.orders_partial_fill import settle_cancelled
+    note_cancelled(done[1])  # #224: rows may read OPEN until this settles
     spawn_retained(settle_cancelled(*done))  # after every cancel, off the request
     return total_cancelled, total_errors
 
@@ -2131,6 +2139,8 @@ async def _chase_build_tasks(
         # a pandas import to a file that doesn't otherwise need one.
         _product_missing = _product_raw is None or _product_raw != _product_raw
         product = "NRML" if _product_missing else str(_product_raw)
+        if not wanted(acct, symbol, product):
+            continue  # #224: a retry leaves the rows that ran or failed alone
 
         # Best effort initial limit price from LTP in context row.
         ltp   = p.get("last_price") or p.get("close_price")

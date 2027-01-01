@@ -39,6 +39,7 @@ class Holder:
 async def position_busy(
     account: str, exchange: str, symbol: str, product: "str | None",
     *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
+    cancelled: "set | frozenset" = frozenset(),
 ) -> "Holder | None":
     """#224: the one "is this contract already being worked" check. The key is
     the exact contract per account and product, with no side. None = free.
@@ -55,6 +56,9 @@ async def position_busy(
 
     `read_at` is when the caller's position book was read. A row that filled
     at or after that (or a partial fill whose chase ended then) also holds.
+
+    `cancelled` are broker order ids the broker has just confirmed cancelled
+    for this chain: the row may still read OPEN.
 
     A lookup failure returns an unknown `Holder`: nothing is placed.
     """
@@ -93,6 +97,9 @@ async def position_busy(
         rows = [r for r in rows
                 if r.id in ended or r.status == "FILLED" or session_date_of(r.created_at) == today
                 or is_chase_active(r.id)]
+        if cancelled:
+            rows = [r for r in rows if r.status not in ("OPEN", "CANCEL_FAILED")
+                    or str(r.broker_order_id) not in cancelled]
         if exclude_id is not None:
             rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
         for r in sorted(rows, key=lambda r: r.status == "CANCEL_FAILED"):
@@ -132,14 +139,21 @@ class Ledger:
     placed: int = 0
     refused: int = 0
     foreign: int = 0     # refused because of somebody else's order
-    opened: int = 0      # place_order legs let through: a re-fire would repeat them
-    blocked_matches: list = field(default_factory=list)
+    held: list = field(default_factory=list)      # contracts refused that way
+    only: "list | None" = None                    # a retry: the contracts still owed
+    retry: dict = field(default_factory=dict)     # action index -> contracts (None = all)
+    rows: list = field(default_factory=list)      # fan-out: (match, retry)
+    cancelled: set = field(default_factory=set)   # kept on the root
 
     def note(self, what: str, by: int = 1) -> None:
         node = self
         while node is not None:
             setattr(node, what, getattr(node, what) + by)
             node = node.parent
+
+    @property
+    def root(self) -> "Ledger":
+        return self.parent.root if self.parent else self
 
     @property
     def blocked(self) -> bool:
@@ -154,17 +168,42 @@ def current_ledger() -> "Ledger | None":
 
 
 @contextmanager
-def ledger(parent: "Ledger | None" = None, match: "dict | None" = None):
+def ledger(parent: "Ledger | None" = None, match: "dict | None" = None,
+           only: "list | None" = None):
     """Collect gate outcomes. `match` (a fan-out row) is recorded on the parent
-    when everything for that row was refused for another order."""
-    led = Ledger(parent=parent or _LEDGER.get())
+    with whatever that row still owes; `only` limits a retry to those contracts."""
+    parent = parent or _LEDGER.get()
+    led = Ledger(parent=parent, only=only if only is not None else getattr(parent, "only", None))
     token = _LEDGER.set(led)
     try:
         yield led
     finally:
         _LEDGER.reset(token)
-        if match is not None and led.foreign and not led.placed and led.parent:
-            led.parent.blocked_matches.append(match)
+        if match is not None and led.retry and parent:
+            parent.rows.append((match, led.retry))
+
+
+def _contract(account: str, symbol: str, product: "str | None") -> list:
+    """A list, not a tuple: a retry plan round-trips through JSON."""
+    return [account.upper(), symbol.upper(), str(product or "").upper()]
+
+
+def wanted(account: str, symbol: str, product: "str | None") -> bool:
+    """False only on a retry, for a contract that was not refused."""
+    led = _LEDGER.get()
+    return led is None or led.only is None or _contract(account, symbol, product) in led.only
+
+
+def is_retry() -> bool:
+    led = _LEDGER.get()
+    return led is not None and led.only is not None
+
+
+def note_cancelled(order_ids: list) -> None:
+    """Broker order ids a cancel in this chain has had confirmed."""
+    led = _LEDGER.get()
+    if led:
+        led.root.cancelled.update(str(i) for i in order_ids if i)
 
 
 async def withdraw(agent, action: str, symbol: str, reason: str) -> None:
@@ -186,17 +225,19 @@ async def claim_or_refuse(
     *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
 ) -> bool:
     """True = the contract is free, go ahead. False = place nothing: the skip
-    is logged, and when somebody else holds it, audited and alerted once."""
-    holder = await position_busy(account, exchange, symbol, product,
-                                 exclude_id=exclude_id, read_at=read_at)
+    is logged, and when somebody else holds it, audited and alerted once.
+    On a retry, a contract that is not owed is passed over quietly."""
+    if not wanted(account, symbol, product):
+        return False
     led = _LEDGER.get()
+    holder = await position_busy(account, exchange, symbol, product,
+                                 exclude_id=exclude_id, read_at=read_at,
+                                 cancelled=led.root.cancelled if led else frozenset())
     key = (account, exchange, symbol, product)
     if holder is None:
         _EPISODES.difference_update({e for e in _EPISODES if e[1] == key})
         if led:
             led.note("placed")
-            if action.startswith("place_order"):
-                led.note("opened")
         return True
     agent_id = getattr(agent, "id", None)
     # An agent re-scanning its own pending order is the normal quiet skip.
@@ -205,6 +246,7 @@ async def claim_or_refuse(
         led.note("refused")
         if not own:
             led.note("foreign")
+            led.held.append(_contract(account, symbol, product))
     slug = getattr(agent, "slug", None) or "unknown"
     reason = f"{side} {qty} {symbol} ({exchange}, {product}) is held by {holder.describe()}"
     logger.info(f"[POSITION] {slug}: {action} skipped: {reason}")
