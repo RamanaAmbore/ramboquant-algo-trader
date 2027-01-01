@@ -303,3 +303,22 @@ The holiday refresh is one 05:30 job (retried every 30 min until 08:00). An exch
 On every settled close: `snapshot_health` (account with no rows at all, prev_close ~ ltp), `daily_snapshot_alerts.alert_settlement_ltp_gaps` (held rows on a closed exchange with NULL/zero settlement ltp; read-only), and per snapshot `alert_zero_row_snapshot` (positions held at the broker but zero rows written). Each alerts once per session date with masked accounts; none touches the close_price/ltp invariant or the prev_close roll.
 
 NAV timing: the 16:00 `_task_nav_compute` is legacy and never started; the NAV row is written by `_run_nav_compute_once` in the market cycle's `nav_final` task (every heartbeat) at the MCX settle moment (about 23:45 winter 00:10), falling back to the NSE settle (about 15:45) on an MCX holiday, plus the interim write of the `nav_interim` task at NSE close (`_snapshot_nav`).
+
+## Staleness windows (#100, #86)
+
+Each consumer keeps its own window; they are not copies of one value. Do not merge two of them without deciding what each surface should then show.
+
+| Window | Value | Where | What it decides |
+|---|---|---|---|
+| Quote fallback | 10 s (setting `quote.stale_max_s`) | `api/helpers/quote_gateway.py` | How old a good quote may be and still be served after a failed or slow fetch |
+| Quote label on the ticket | 10 s (`QUOTE_STALE_AFTER_MS`) | `frontend/src/lib/order/quoteGuard.js` | When the depth panel says the quote is old. A literal: the screen does not read the setting |
+| Ticker status | 60 s | `brokers/kite_ticker.py`, `brokers/mmap_ticker.py` `status()` | Which subscribed symbols are listed as stale in health views |
+| Late fill | 60 s (`DELAYED_AFTER_S`) | `api/algo/trade_fill_context.py` | Fill row marked `delayed` |
+| Screen tick feed | 75 s (`TICK_STALE_MS`, `STALE_THRESHOLD_MS`) | `frontend/src/lib/data/tickStaleness.svelte.js`, `symbolStoreArbitration.js` | "TICKS STALE" badge, and when a stored live price may be replaced. The two are pinned equal by `symbolStoreMergeWiring.test.js` |
+| Fill context cache | 120 s | `api/algo/trade_fill_context.py` | Cached tick or positions frame too old to record against a fill |
+| Entry baseline guard | 180 s | `api/algo/entry_baseline.py` | Data too old to write an entry baseline |
+| Market probe | 15 min | `shared/helpers/market_probe.py` | Last trade older than this means the exchange is not trading |
+| P&L sync | 3 days | `api/background_tasks/pnl_sync.py` | Broker history sync reported as overdue |
+| Stored LTP field | 7 days (`LTP_FIELD_STALE_MS`) | `frontend/src/lib/data/symbolStoreArbitration.js` | Bound on how long an unrefreshed last price survives in the screen store |
+
+Backend paths are under `backend/`.
