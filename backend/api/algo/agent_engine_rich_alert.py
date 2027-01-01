@@ -405,7 +405,8 @@ def _v2_expiry_context_shim(context: dict | None):
     return expiry_context_shim(context)
 
 
-async def _v2_expiry_scan_and_render(exchange: str, *, check_frames: bool = True) -> tuple[str | None, list]:
+async def _v2_expiry_scan_and_render(exchange: str, *,
+                                     check_frames: bool = True) -> tuple[str | None, list]:
     """Shared core: run `ExpiryEngine.scan_positions()`, then render ONE
     exchange's breakdown AND return that exchange's own raw expiring
     positions — regardless of `needs_close` — so a caller (the morning-
@@ -532,23 +533,17 @@ async def _v2_expiry_preclose_alert_section(context: dict | None, exchange: str)
     `None`), so a real alert still goes out — fail loud, never silent,
     on a genuine error.
 
-    No sticky/cached "already quiet today" flag is introduced: this
-    re-runs `scan_positions()` fresh on every call, so a position
-    entered mid-window is picked up normally on the agent's own next
-    scheduled (cooldown-gated) check, at the same cadence as before
-    this change — only the "nothing to close" MESSAGE is suppressed,
-    the underlying fire/cooldown bookkeeping in `_ae_dispatch_survivor_
-    entry` is untouched.
+    No sticky "quiet today" flag: `scan_positions()` re-runs on every
+    call, so a position entered mid-window is picked up on the next
+    cooldown-gated check. Only the "nothing to close" message is
+    suppressed, never the fire/cooldown bookkeeping.
 
-    Same-day follow-up: `_v2_reminder_line_with_expiry_breakdown()` now
-    also routes `expiry-day-{mcx,nse}-itm-auto-close` through this exact
-    function (see `_V2_PRECLOSE_EXCHANGE_BY_SLUG`) — that pair asks the
-    identical "does anything need closing for this exchange right now"
-    question, and previously sent its own bare, no-position-detail
-    critical-tier line unconditionally every 15 minutes regardless of
-    whether anything needed closing. The `expiry_auto_close` ACTION on
-    those agents is untouched by this — it keeps running on every
-    condition match via its own, separate `_action_live_expiry_auto_
+    Same-day follow-up: `_v2_reminder_line_with_expiry_breakdown()` also
+    routes `expiry-day-{mcx,nse}-itm-auto-close` through this function
+    (`_V2_PRECLOSE_EXCHANGE_BY_SLUG`), replacing that pair's bare line
+    every 15 minutes. The `expiry_auto_close` ACTION on those agents is
+    untouched: it runs on every condition match via its own, separate
+    `_action_live_expiry_auto_
     close()` call (and its own `scan_positions()` re-run), dispatched
     from `_ae_dispatch_survivor_entry` outside the alert-suppression
     block, so an empty alert-side scan never skips a real close."""
