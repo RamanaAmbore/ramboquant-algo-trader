@@ -452,6 +452,8 @@
   // PAD_B bumped 36 → 50 to make room for BE labels under the σ-tick
   // price labels (σ row at +12/+25, BE row at +28 from baseline).
   const PAD_L = 52, PAD_R = 12, PAD_T = 28, PAD_B = 50; // PAD_T holds the spot pill (issue 165)
+  // Chart width (not screen width) up to which the stats sit above the plot (issue 214).
+  const STATS_STRIP_MAX_W = 500;
   const innerW = $derived(W - PAD_L - PAD_R);
   const innerH = $derived(H - PAD_T - PAD_B);
 
@@ -1391,7 +1393,7 @@
       {@render popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value), _EXP_MODEL_TEXT, 'pp-model')}
       {@render popRow('Exp P&L', fmtPillPart(curveAtSpot?.expiry_value), _EXP_EXP_TEXT, 'pp-exp')}
     {/snippet}
-    <PayoffChartStats bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
+    <PayoffChartStats strip={W <= STATS_STRIP_MAX_W} bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
       {legCount} {spot} {spotState} {spotPct} {prevClose} {spotAnchor}
       {dayPnl} {modelDayPnl} {_spotOutOfView} {_spotInDataRange} {curveAtSpot}
       realizedPnl={_labelAdj} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
@@ -1548,7 +1550,8 @@
               stroke="var(--algo-amber)" stroke-width="0.75"
               stroke-dasharray="4 3" stroke-opacity="0.55"
               pointer-events="none"/>
-        <text x={W - PAD_R - 2} y={_netCostY.y - 3}
+        <!-- Credit goes below its line (clear of the Draft button), Cost above it (clear of the Exp pill); issue 215. -->
+        <text class="payoff-net-cost-label" x={W - PAD_R - 2} y={_netCostY.level > 0 ? _netCostY.y + 13 : Math.min(_netCostY.y - 3, H - PAD_B - 28)}
               text-anchor="end"
               fill="var(--algo-amber)" fill-opacity="0.70"
               font-size="9" font-weight="600"

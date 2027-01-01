@@ -7,6 +7,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockMarketStatus } from './fixtures/marketStatus.js';
 import { mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
+import { mockDrafts } from './fixtures/draftsMock.js';
 
 test.setTimeout(90_000);
 
@@ -55,12 +56,57 @@ for (const [name, viewport] of [['desktop', { width: 1400, height: 900 }], ['pho
     const yLabels = await card.locator('svg.payoff-svg text[transform^="rotate(-45"]').evaluateAll(
       (els) => els.map((e) => e.getBoundingClientRect().right));
     expect(yLabels.length).toBeGreaterThan(1);
-    expect(s.left).toBeGreaterThanOrEqual(Math.max(...yLabels) - 0.5);
+    if (name === 'phone') {
+      // Narrow chart: the stats are a strip above the chart, off the plot entirely (issue 214).
+      const svg = await box(card.locator('svg.payoff-svg').first());
+      expect(s.bottom).toBeLessThanOrEqual(svg.top);
+      expect(s.right).toBeLessThanOrEqual(viewport.width);
+    } else {
+      expect(s.left).toBeGreaterThanOrEqual(Math.max(...yLabels) - 0.5);
+    }
 
     const p = await box(pill);
     const curve = await box(card.locator('svg.payoff-svg-fg path[stroke="var(--c-sky)"][d^="M"]').first());
     expect(curve.top).toBeGreaterThanOrEqual(p.bottom);
     // Pill and stat box never stack.
-    expect(s.top >= p.bottom || p.left >= s.right || p.right <= s.left).toBe(true);
+    expect(s.bottom <= p.top || s.top >= p.bottom || p.left >= s.right || p.right <= s.left).toBe(true);
   });
+}
+
+const DRAFT = { id: 9601, symbol: SYM, exchange: 'NFO', quantity: 75, initial_price: 100, account: 'ZG0790' };
+const overlap = (a, b) => a.left < b.right && b.left < a.right && a.top < b.bottom && b.top < a.bottom;
+
+for (const [vpName, viewport] of [['desktop', { width: 1400, height: 900 }], ['phone', { width: 375, height: 800 }]]) {
+  for (const [kind, side] of [['Credit', 'SELL'], ['Cost', 'BUY']]) {
+    test(`${vpName}: ${kind} label clears the Holdings/Draft buttons and the pills`, async ({ page }) => {
+      await page.setViewportSize(viewport);
+      await loginAsAdmin(page);
+      await mockMarketStatus(page);
+      await page.route('**/api/quotes/stream', (r) => r.abort());
+      const sign = side === 'SELL' ? 1 : -1;
+      const base = strategy();
+      // Premium 100 x 75 = 7,500: the curve tops out at the credit (or bottoms out at the cost).
+      const payoff = base.payoff.map((p) => {
+        const v = sign * (7500 - Math.max(p.spot - SPOT, 0) * 75);
+        return { spot: p.spot, today_value: v / 2, expiry_value: v };
+      });
+      await mockDerivativesApi(page, {
+        rows: [], strategy: { ...base, payoff, legs: [{ ...base.legs[0], qty: -sign * 75 }] },
+        items: [{ s: SYM, e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: '2027-12-30', k: SPOT }],
+      });
+      await mockDrafts(page, [{ ...DRAFT, transaction_type: side }]);
+      await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded' });
+      const card = page.locator('.opt-payoff').first();
+      const label = card.locator('.payoff-net-cost-label');
+      await expect(label).toHaveText(new RegExp(`${kind} ₹7,500`), { timeout: 45_000 });
+      await expect(card.locator('.payoff-toggle-stack')).toBeVisible();
+      const l = await box(label);
+      const line = await label.evaluate((el) => el.previousElementSibling?.getBoundingClientRect().top ?? NaN);
+      if (kind === 'Credit') expect(l.top).toBeGreaterThanOrEqual(line);
+      else expect(l.bottom).toBeLessThanOrEqual(line + 1);
+      for (const b of await card.locator('.payoff-toggle-stack button, .payoff-spot-pill-ring, .payoff-exp-pill-ring, .payoff-day-pnl-pill').all()) {
+        expect(overlap(l, await box(b))).toBe(false);
+      }
+    });
+  }
 }
