@@ -267,8 +267,8 @@ Two environments, auto-deployed on `git push` via GitHub webhook:
 
 | Environment | Branch | Server path | Port | Domain |
 |---|---|---|---|---|
-| Production | `main` | `/opt/ramboq` | 8502 | ramboq.com |
-| Development | non-main | `/opt/ramboq_dev` | 8503 | dev.ramboq.com |
+| Production | `main` | `/opt/ramboq` | 8000 | ramboq.com |
+| Development | non-main | `/opt/ramboq_dev` | 8001 | dev.ramboq.com |
 
 **Flow**: `git push` → GitHub webhook → nginx → webhook listener (port 9001) → `dispatch.sh` → `deploy.sh` → git pull + pip install + systemctl restart
 

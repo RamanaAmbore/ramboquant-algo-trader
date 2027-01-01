@@ -435,9 +435,8 @@ PYEOF
 
       # D5 — Health check: verify the service actually came up before declaring success.
       # Tries /api/health first; falls back to / (SPA shell). Both return 200 when
-      # Litestar is up. Uvicorn binds locally to 8000 (prod) / 8001 (dev) —
-      # CLAUDE.md's "8502/8503" labels are the public-facing identifiers via nginx,
-      # not the in-process ports a curl from the same host can reach.
+      # Litestar is up. Uvicorn binds locally to 8000 (prod) / 8001 (dev), the ports
+      # nginx proxies to.
       # Time-based window (HEALTH_WAIT_SECS, default 600s). 2026-12-21: after `systemctl restart` the API
       # needed ~4.5 min (DB table verify + grammar/agent/settings seeds, host at load avg ~15) before it
       # answered, and the old 6-attempt (~1 min) loop sent a false failure alert on every deploy. The loop

@@ -40,9 +40,8 @@ if str(ROOT) not in sys.path:
 # ── Constants ──────────────────────────────────────────────────────────────
 
 _VALID_ARGS = ("off", "soft", "hard", "status")
-# Uvicorn binds on these local ports.  CLAUDE.md lists 8502/8503 as the
-# nginx-proxied external ports; from inside the server the API is on
-# 8000 (prod/main) and 8001 (dev branch).
+# Uvicorn binds on these local ports (webhook/ramboq*_api.service), and nginx
+# proxies to them: 8000 (prod/main) and 8001 (dev branch).
 _API_PORT_PROD = 8000
 _API_PORT_DEV  = 8001
 
@@ -69,7 +68,7 @@ def _warn(msg: str) -> None:
 
 
 def _detect_api_base() -> str:
-    """Pick the right port: prod (8502) if on the main branch, dev (8503) otherwise."""
+    """Pick the right port: prod (8000) if on the main branch, dev (8001) otherwise."""
     import subprocess
     try:
         branch = subprocess.check_output(

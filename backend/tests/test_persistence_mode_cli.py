@@ -10,7 +10,7 @@ Five quality dimensions (feedback_test_dimensions.md):
                    bespoke path.
   2. Performance — no real network calls (all mocked); test runs < 100 ms.
   3. Stale code  — grep confirms _API_PORT_PROD / _API_PORT_DEV match the
-                   CLAUDE.md deployment table (8502 / 8503).
+                   API unit files (8000 / 8001).
   4. Reusable    — _get_token / _call_api / _load_secrets are importable
                    module-level functions, not buried inside main().
   5. UX          — clear error on missing token + missing credentials;
@@ -99,12 +99,11 @@ def test_correct_endpoint_for_status() -> None:
     assert calls == [("GET", "http://127.0.0.1:8000/api/admin/persistence/mode")]
 
 
-# ── 2. Port constants match CLAUDE.md deployment table ─────────────────────
+# ── 2. Port constants match the API unit files ─────────────────────────────
 
 def test_port_constants() -> None:
     cli = _import_cli()
     # Uvicorn binds locally on 8000 (prod) / 8001 (dev).
-    # CLAUDE.md 8502/8503 are nginx-proxied external ports.
     assert cli._API_PORT_PROD == 8000, "prod local port must be 8000"
     assert cli._API_PORT_DEV  == 8001, "dev local port must be 8001"
 

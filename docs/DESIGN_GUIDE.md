@@ -193,7 +193,7 @@ The full developer onboarding document. Read top-to-bottom to understand the cod
 ```mermaid
 flowchart LR
     Operator((Operator)) -->|browser| FE[SvelteKit frontend<br/>port 5173 / static build]
-    FE -->|HTTPS REST| API["Litestar API<br/>port 8502 prod / 8503 dev<br/>(nginx public ports;<br/>uvicorn 8000/8001)"]
+    FE -->|HTTPS REST| API["Litestar API<br/>uvicorn port 8000 prod / 8001 dev<br/>(behind nginx)"]
     API -->|asyncpg| DB[(PostgreSQL 17<br/>ramboq / ramboq_dev)]
     API -->|broker SDK| KITE[Kite Connect<br/>+ KiteTicker WebSocket]
     API -->|broker SDK| DHAN[Dhan v2]
