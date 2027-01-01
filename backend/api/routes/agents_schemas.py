@@ -270,9 +270,8 @@ class AgentUpdateRequest(msgspec.Struct):
     # Sprint 4 (CLI grammar authoring) — None means unchanged, same
     # convention as every other optional field in this struct.
     cli_source:            str | None = None
-    # Sprint 7 (CLI grammar authoring, `#group=...`) — None means
-    # unchanged, same convention. Maps to ORM attribute `group_name`.
-    group:                 str | None = None
+    # `#group=...`: absent leaves it unchanged, null removes the tag (#201).
+    group:                 str | None | msgspec.UnsetType = msgspec.UNSET
     # RamboQL Part 2 (2026-10) — server-evaluated GIVEN bindings. None =
     # unchanged, same convention as every other optional field here.
     given:                 list | None = None

@@ -924,10 +924,10 @@ def test_agent_create_request_decodes_group():
 
 
 def test_agent_update_request_group_defaults_to_none():
-    """None = 'leave column unchanged' — matches every other optional
-    field's convention on this struct."""
+    """An absent `group` means 'leave column unchanged'; it decodes as UNSET so
+    it can be told from an explicit null, which clears the tag (#201)."""
     decoded = msgspec.json.decode(b"{}", type=AgentUpdateRequest)
-    assert decoded.group is None
+    assert decoded.group is msgspec.UNSET
 
 
 @pytest.mark.asyncio

@@ -563,9 +563,9 @@ class AgentController(Controller):
             # group maps to the ORM attribute `group_name` (`group` is a
             # reserved SQL keyword) — can't live in the setattr loop above
             # since the request field name and the ORM attribute name
-            # differ. None = unchanged, same convention as every other
-            # optional field here.
-            if data.group is not None:
+            # differ. Absent = unchanged; null clears it (#201), unlike
+            # the other optional fields here.
+            if data.group is not msgspec.UNSET:
                 agent.group_name = data.group
             if data.fire_at_time is not None:
                 agent.fire_at_time = _normalize_fire_at(data.fire_at_time)
