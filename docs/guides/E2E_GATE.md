@@ -40,8 +40,12 @@ Before a run, `e2e/.auth/state.json` is checked: older than 18h with a JWT that 
 `cached_at` refreshed; otherwise the runner aborts (exit 4) with instructions, before the multi-hour run.
 
 ## Spec selection
-`E2E_SELECT=graph` (default) | `text` (old basename grep) | `both` (union). `--list` prints the selection with a
+`E2E_SELECT=text` (default) | `graph` | `both` (union). `--list` prints the selection with a
 reason per spec and exits without running.
+Text: specs that mention the changed file's basename. Route files (`+page`, `+layout`) share their basename, so
+they match by route instead: specs naming that route's file; for a page also specs that visit its route and
+visit no other page (or carry the page name in the spec file name). Strict pages keep every visiting spec, and
+multi-page sweeps are used only when nothing else reaches the page.
 Graph: import graph of `frontend/src` ($lib, relative, index files, dynamic `import()`, `import.meta.glob`),
 inverted; each changed file -> route entry files (`+page`, `+layout`, `+error`) that transitively import it ->
 specs whose `page.goto` / URL literals (and shared fixtures' `goto` calls, except the login fixture) hit those

@@ -79,7 +79,7 @@ const changedRel = srcChanged.map((f) => f.replace(/^frontend\//, ''));
 const srcFiles = loadSrc(FE);
 const graph = buildGraph(srcFiles);
 const specInfo = analyzeSpecs(specTexts, fixtureTexts, graph.fileSet);
-const textSel = selectByText({ changed: changedRel, specTexts });
+const textSel = selectByText({ changed: changedRel, specTexts, fixtureTexts, graph });
 const graphRes = selectByGraph({ changed: changedRel, graph, specTexts, specInfo, allSpecs, sharedChrome: SELECT !== 'graph-full' });
 const sel = SELECT === 'text' ? textSel : SELECT === 'graph' || SELECT === 'graph-full' ? graphRes.sel : unionSel(textSel, graphRes.sel);
 const affected = new Set(specChanged);
