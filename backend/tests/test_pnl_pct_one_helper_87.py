@@ -1,6 +1,7 @@
-"""#87 (DRV-30): lifetime P&L % comes from one helper. The values below were
-recorded from the inline formulas it replaced (broker_fetch summary,
-paper_positions rows, pnl_math._recompute_pnl_pct)."""
+"""#87 (DRV-30): lifetime P&L % comes from one helper. Each caller keeps what
+its inline formula gave without a basis: null in the broker summary (the agent
+feed, #38), 0 on paper rows and recomputed rows. One difference: non-zero P&L
+on a zero basis in the summary was inf and is now null."""
 from pathlib import Path
 
 import pandas as pd
@@ -28,12 +29,13 @@ def test_paper_rows_keep_their_values():
 
 def test_holdings_summary_and_total_rows():
     frame = pd.DataFrame({
-        "account": ["A1", "A2", "TOTAL"],
-        "inv_val": [1000.0, 0.0, 1000.0],
-        "pnl": [50.0, 0.0, 50.0],
+        "account": ["A1", "A2", "A3", "TOTAL"],
+        "inv_val": [1000.0, 0.0, 0.0, 1000.0],
+        "pnl": [50.0, 0.0, 7.0, 57.0],
     })
     _bg_holdings_add_pct(frame)
-    assert frame["pnl_percentage"].tolist() == pytest.approx([5.0, 0.0, 5.0])
+    assert frame["pnl_percentage"].tolist() == pytest.approx(
+        [5.0, float("nan"), float("nan"), 5.7], nan_ok=True)
 
 
 def test_recompute_row_percentages_uses_the_same_rule():

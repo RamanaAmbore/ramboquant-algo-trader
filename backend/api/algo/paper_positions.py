@@ -134,7 +134,7 @@ def apply_paper_pnl(raw: pd.DataFrame) -> None:
         raw['pnl'] = _unreal + _realised
         if 'realised' in raw.columns:
             raw['unrealised'] = _unreal.where(_realised != 0, 0.0)
-        raw['pnl_percentage'] = pnl_pct_series(raw['pnl'], (_avg * _qty).abs())
+        raw['pnl_percentage'] = pnl_pct_series(raw['pnl'], (_avg * _qty).abs()).fillna(0)
 
     # Naive (LTP - close) x qty: paper rows carry no overnight/buy/sell
     # decomposition; the overnight baseline is `prev_settlement_pnl`.
