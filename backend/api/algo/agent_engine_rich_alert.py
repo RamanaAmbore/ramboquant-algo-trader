@@ -405,7 +405,7 @@ def _v2_expiry_context_shim(context: dict | None):
     return expiry_context_shim(context)
 
 
-async def _v2_expiry_scan_and_render(exchange: str) -> tuple[str | None, list]:
+async def _v2_expiry_scan_and_render(exchange: str, *, check_frames: bool = True) -> tuple[str | None, list]:
     """Shared core: run `ExpiryEngine.scan_positions()`, then render ONE
     exchange's breakdown AND return that exchange's own raw expiring
     positions — regardless of `needs_close` — so a caller (the morning-
@@ -466,6 +466,10 @@ async def _v2_expiry_scan_and_render(exchange: str) -> tuple[str | None, list]:
     except Exception as e:
         logger.warning(f"_v2_expiry_scan_and_render: scan failed: {e}")
         return "(position detail unavailable this cycle — check the Positions grid or Exp-close tab)", []
+
+    if check_frames:  # #110: before any "nothing to close": a stale frame reads as empty
+        from backend.api.algo.expiry_frame_flags import report_degraded_position_frames
+        report_degraded_position_frames(None, engine, None, {exchange}, stage="preclose:")
 
     all_expiring = engine.state.positions or []
     exch_positions = [p for p in all_expiring if (p.exchange or "").upper() == exchange]
@@ -629,7 +633,7 @@ async def _v2_expiry_morning_preview(context: dict | None, exchange: str) -> str
         "Tentative (priced at today's opening LTP) — final staging "
         f"happens 1 hour before {exchange}'s close."
     )
-    section, exch_positions = await _v2_expiry_scan_and_render(exchange)
+    section, exch_positions = await _v2_expiry_scan_and_render(exchange, check_frames=False)
     body = section if section is not None else _v2_expiry_no_action_fallback(exchange)
     underlyings = sorted({p.underlying for p in exch_positions if p.underlying})
     if underlyings:

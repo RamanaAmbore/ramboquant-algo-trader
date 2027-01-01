@@ -46,10 +46,12 @@ def degraded_frames(dfs) -> list[tuple[str, list[str]]]:
     return sorted((account, flags) for account, flags in account_states(dfs) if flags)
 
 
-def report_degraded_position_frames(agent, engine, shim, exchanges) -> list:
+def report_degraded_position_frames(agent, engine, shim, exchanges, *, stage: str = "") -> list:
     """Alert when the frames this fire's scan read (`engine._position_frames`,
     kept by `ExpiryEngine._fetch_option_positions`) are flagged. Returns the
-    degraded (account, flags) list. Never raises."""
+    degraded (account, flags) list. Never raises. `stage` keeps the alert
+    episode of a caller apart: the early pre-close alert must not use up the
+    close path's own alert of the day."""
     try:
         bad = degraded_frames(getattr(engine, "_position_frames", None))
         if not bad:
@@ -64,7 +66,7 @@ def report_degraded_position_frames(agent, engine, shim, exchanges) -> list:
         logger.error(f"[EXPIRY-BLIND] degraded position frames: {body}")
         send_expiry_action_alert(
             "Expiry scan on stale position data: check by hand", body,
-            episode="degraded_frames:" + ",".join(a for a, _ in bad),
+            episode=f"degraded_frames:{stage}" + ",".join(a for a, _ in bad),
             agent=agent, now=getattr(shim, "now", None))
         return bad
     except Exception as e:
