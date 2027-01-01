@@ -1181,24 +1181,14 @@ _POSITION_ROW_COLUMNS = {
     'unrealised':     _col('unrealised', 'Unrealised P&L (₹)'),
     'lots':           _col('lots', 'Lots'),
     'lot_size':       _col('lot_size', 'Lot Size'),
-    # Group-derived columns (DSL dataframe-access gaps, item 1) — computed
-    # ONCE per (root, expiry) MCX CE/PE group by `background.py`'s
-    # position_rows construction (reusing the EXACT netting logic
-    # `grammar_tokens.scope_positions_expiring_today_mcx_unhedged.
-    # compute_mcx_ce_pe_net_groups` already has — lifted into a shared
-    # helper, not duplicated) and broadcast onto every row in that group,
-    # the same shape as pandas' `.groupby(key)[col].transform(...)`. `None`
-    # (never a coerced 0/False) for a non-MCX row, an MCX row with no
-    # resolvable underlying, or a group whose quantity couldn't be
-    # coerced to a number. `is_unhedged` is 1.0/0.0, not a bool — this
-    # registry has no boolean leaf type (see the Sprint 15 module
-    # docstring above). Parity: `positions.expiring_today(exchange ==
-    # "MCX" & is_unhedged == 1)` reproduces
-    # `positions.expiring_today.mcx_unhedged`'s own row set exactly,
-    # because both read the SAME grouping function — see
-    # `test_scope_where_filter.py`'s parity test.
-    'is_unhedged':    _col('is_unhedged', 'Unhedged (MCX CE/PE net != 0)'),
-    'net_qty':        _col('net_qty', 'Net CE/PE Qty (MCX group)'),
+    # MCX netting columns, filled per option row by `mcx_netting_columns()`
+    # from the close path's own netting (per account, futures as hedges).
+    # `is_unhedged` is 1.0/0.0, not a bool (no boolean leaf type here): 1.0 =
+    # the close path would close the leg, or cannot rule (no spot price).
+    # `net_qty` is the leg's own quantity left after netting. Both are None
+    # (never a coerced 0) on every other row.
+    'is_unhedged':    _col('is_unhedged', 'Unhedged (MCX, after close netting)'),
+    'net_qty':        _col('net_qty', 'Qty left after netting (MCX leg)'),
 }
 
 # Watchlist rows (ctx.watchlist_rows — see `_sd_build_watchlist_row`,

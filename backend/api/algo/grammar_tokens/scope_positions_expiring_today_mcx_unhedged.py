@@ -3,48 +3,16 @@ positions.expiring_today restricted to MCX contracts the real expiry
 engine would flag as needing attention (unhedged after its 4-rule
 netting, or UNKNOWN-moneyness — see below).
 
-`compute_mcx_ce_pe_net_groups()` below is a SEPARATE, simpler
-sum-of-signed-quantity heuristic — kept here, UNCHANGED, because
-`background.py`'s `position_rows` construction still broadcasts its
-`net_qty`/`is_unhedged` facts onto every row in a group (DSL
-dataframe-access gaps, item 1 — group-derived columns), a generic
-display/DSL-column feature any custom operator-authored agent may
-already depend on.
-
-2026-11 classifier re-base (operator decision) — IMPORTANT, breaks the
-parity this module's docstring used to promise: `_scope_positions_
-expiring_today_mcx_unhedged()` below no longer calls
-`compute_mcx_ce_pe_net_groups()`. It now classifies via
-`expiry.classify_from_context()`, the SAME real 4-rule theta-priority
-netting (plus same-underlying futures as delta-offset partners)
-`ExpiryEngine.scan_positions()` uses for `expiry-day-preclose-alert`
-and `expiry-day-itm-auto-close` — per explicit operator instruction,
-so `expiry-mcx-risk-alert` can never disagree with those two about the
-same position. The crude sum-based heuristic disagreed with the real
-engine on at least two structural cases: (1) a "synthetic" combo
-(e.g. long CE + short PE at the same strike — a directional position,
-NOT a hedge) sums to zero and was wrongly excluded, while the real
-engine correctly flags it (no valid opt-opt pairing rule covers
-opposite-type-opposite-sign); (2) a "guts" position (long CE at one
-ITM strike + long PE at a DIFFERENT ITM strike, equal qty) sums to a
-non-zero total and was wrongly flagged, while the real engine's rule 3
-(long CE + long PE, same sign) correctly nets it to zero.
-
-Residual, left broken and documented rather than silently so (per
-review — re-basing the DSL `is_unhedged`/`net_qty` display column onto
-the real engine as well is a SEPARATE, wider-scoped change: that
-column is generic DSL surface, not owned by this one agent, and other
-operator-authored agents may already read it expecting the simple
-sum-based semantics): `background.py`'s `is_unhedged`/`net_qty`
-columns and THIS scope token's own `needs_close` determination can now
-genuinely disagree for the same row. A custom agent reading the
-`is_unhedged` column directly does NOT get the re-based classifier —
-only `positions.expiring_today.mcx_unhedged` (this scope token) does.
+MCX netting has ONE implementation, `ExpiryEngine.classify_prepared`
+(4-rule depth-priority netting per account, plus same-underlying futures as
+delta-offset partners). Both readers here use it through
+`expiry.classify_from_context()`: this scope token, and
+`mcx_netting_columns()`, which fills the `is_unhedged` / `net_qty` position
+columns. "Unhedged" is `mcx_leg_unhedged()` for both.
 """
 
 from __future__ import annotations
 
-from backend.api.algo.grammar import _parsed_or_none
 from backend.api.algo.grammar_tokens.scope_positions_expiring_today import (
     _scope_positions_expiring_today,
 )
@@ -64,69 +32,41 @@ logger = get_logger(__name__)
 # keeps any import failure local and loud (see the try/except below).
 
 
-def _mcx_ce_pe_group_key(parsed: dict) -> tuple:
-    """`(root, expiry)` key MCX CE/PE netting groups by.
-
-    Why "root + expiry": a long-CE-short-PE collar on the same strike +
-    expiry is the typical hedge structure; the net qty test catches both
-    single-strike hedges and asymmetric multi-strike combos (e.g. long 2
-    CE, short 2 PE -> net 0). `exchange` is NOT part of the key — every
-    caller of this function already restricts its input rows to MCX
-    before calling (see both call sites below and
-    `background.py`'s broadcast site), so including it would be
-    redundant, not a safety requirement."""
-    return (parsed.get('root', ''), parsed.get('expiry', ''))
+def mcx_leg_unhedged(leg) -> bool:
+    """A classified leg the close path would close, or cannot rule on
+    (UNKNOWN moneyness: no spot price), never silently read as hedged."""
+    return bool(leg.needs_close or leg.moneyness == "UNKNOWN")
 
 
-def compute_mcx_ce_pe_net_groups(rows: list) -> dict:
-    """Group MCX F&O `rows` (the caller must already restrict to
-    `exchange == 'MCX'` — this function does not re-check) by
-    `(root, expiry)` and net CE/PE quantity within each group.
+def _row_key(account, symbol, product) -> tuple:
+    return (account or "", symbol or "", product or "NRML")
 
-    Returns `{group_key: {"net_qty": int | None, "rows": [...]}}`.
 
-    `net_qty` is `None` (never a coerced 0) when ANY row's `quantity`
-    in that group can't be coerced to a number — degrades that ONE
-    group only, NEVER raises. This is a deliberate resilience
-    improvement over the pre-lift code (which let a bad `int(...)`
-    cast propagate uncaught): the old scope-resolver call site was
-    already protected by `agent_evaluator._eval_leaf`'s own
-    try/except around `scope_fn(ctx)` (a raise there degrades the
-    WHOLE leaf to no-match, not just the one bad group), but the NEW
-    `background.py` broadcast call site runs inside the
-    `_task_performance`-style outer try that wraps the entire agent
-    cycle — an uncaught raise there would skip EVERY agent this tick,
-    not just the MCX-unhedged one. Catching per-group here is strictly
-    safer for both callers and never produces a different result on
-    well-formed data (the only data any existing golden/regression test
-    exercises).
+def mcx_netting_columns(position_rows: list, spot_prices: dict, now=None) -> None:
+    """Set `is_unhedged` (1.0/0.0) and `net_qty` (the leg's own quantity left
+    after netting) on every MCX option row, from the close path's netting.
 
-    Rows whose symbol doesn't parse, or has no resolvable `root`, are
-    silently excluded from grouping (same as the pre-lift code)."""
-    groups: dict = {}
-    for r in rows:
-        parsed = _parsed_or_none(r.get('tradingsymbol') or '')
-        if not parsed or not parsed.get('root'):
-            continue
-        key = _mcx_ce_pe_group_key(parsed)
-        bucket = groups.setdefault(key, {"rows": [], "parsed": []})
-        bucket["rows"].append(r)
-        bucket["parsed"].append(parsed)
-
-    out: dict = {}
-    for key, g in groups.items():
-        net = 0
-        ok = True
-        for r, p in zip(g["rows"], g["parsed"]):
-            if p.get('opt_type') not in ('CE', 'PE'):
-                continue
-            try:
-                net += int(float(r.get('quantity', 0) or 0))
-            except (TypeError, ValueError):
-                ok = False
-                break
-        out[key] = {"net_qty": net if ok else None, "rows": g["rows"]}
-    return out
+    Every other row (non-MCX, future, flat, unreadable) keeps None, never a
+    coerced 0/False. Mutates in place and never raises: on failure every row
+    stays None, so a bug here cannot abort the caller's agent cycle."""
+    for r in position_rows:
+        r["is_unhedged"] = r["net_qty"] = None
+    try:
+        mcx = [r for r in position_rows if (r.get('exchange') or '').upper() == 'MCX']
+        if not mcx:
+            return
+        from backend.api.algo.expiry import classify_from_context
+        legs = {_row_key(c.account, c.tradingsymbol, c.product): c
+                for c in classify_from_context(
+                    mcx, position_rows, spot_prices or {},
+                    exchange_filter='MCX', now=now, quiet=True)}
+        for r in mcx:
+            c = legs.get(_row_key(r.get('account'), r.get('tradingsymbol'), r.get('product')))
+            if c is not None:
+                r["is_unhedged"] = 1.0 if mcx_leg_unhedged(c) else 0.0
+                r["net_qty"] = c.residual_qty
+    except Exception as e:
+        logger.warning("is_unhedged/net_qty derivation failed: %s", e)
 
 
 def _scope_positions_expiring_today_mcx_unhedged(ctx):
@@ -221,6 +161,6 @@ def _scope_positions_expiring_today_mcx_unhedged(ctx):
         c = by_key.get((r.get('account') or '', r.get('tradingsymbol') or ''))
         if c is None:
             continue
-        if c.needs_close or c.moneyness == "UNKNOWN":
+        if mcx_leg_unhedged(c):
             out.append(r)
     return out

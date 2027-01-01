@@ -287,8 +287,6 @@ def _sources():
 # plan; a NEW file must use the classifier / the plan instead.
 _LADDER_OWNERS = {"api/algo/expiry.py", "api/algo/expiry_itm_buffer.py"}
 _LABEL_READERS = {"api/algo/agent_engine_rich_alert.py", "shared/helpers/expiry_seeds.py"}
-_NET_GROUP_OWNERS = {"api/algo/grammar_tokens/scope_positions_expiring_today_mcx_unhedged.py",
-                     "api/background_tasks/perf_refresh.py"}
 
 
 def test_one_moneyness_ladder_one_netting_one_leg_key():
@@ -298,7 +296,7 @@ def test_one_moneyness_ladder_one_netting_one_leg_key():
     assert hits(r"def \w*classify_moneyness\w*\(|def \w*net_commodity\w*\(") <= {"api/algo/expiry.py"}
     assert hits(r"ITM\+buffer") <= _LADDER_OWNERS | _LABEL_READERS | {"api/algo/expiry_close_plan.py",
                                                                     "api/routes/expiry.py"}
-    assert hits(r"compute_mcx_ce_pe_net_groups\(") <= _NET_GROUP_OWNERS
+    assert hits(r"compute_mcx_ce_pe_net_groups|_mcx_ce_pe_group_key") == set()
     assert hits(r"def leg_key\(") == {"api/helpers/leg_key.py"}
     assert hits(r"note_pair\(") == {"api/algo/expiry.py", "api/algo/expiry_net_pairs.py"}
 

@@ -24,9 +24,8 @@ Covers (per PLAN.md "Done when"):
   4. Composite `all`/`any`/`not`, missing/NaN exclusion, operator
      exceptions.
   5. Regression: every existing leaf with no `where` key is unaffected.
-  6. Group-derived columns: `is_unhedged`/`net_qty` broadcast correctly
-     by `compute_mcx_ce_pe_net_groups` and `background.py`'s broadcast
-     site.
+  6. Netting columns: `is_unhedged`/`net_qty` filled by
+     `mcx_netting_columns` (the close path's netting).
 """
 from __future__ import annotations
 
@@ -46,7 +45,7 @@ from backend.api.algo.grammar_tokens.scope_positions_expiring_today import (
 )
 from backend.api.algo.grammar_tokens.scope_positions_expiring_today_mcx_unhedged import (
     _scope_positions_expiring_today_mcx_unhedged,
-    compute_mcx_ce_pe_net_groups,
+    mcx_netting_columns,
 )
 from backend.api.algo.grammar_tokens.scope_positions_any_acct import (
     _scope_positions_any_acct,
@@ -152,9 +151,8 @@ class TestWhereFilterNarrowsRows:
 def _unhedged_parity_fixture(*, spot_prices=None):
     """Lone unhedged MCX leg + a perfectly-hedged MCX pair, matching the
     SAME shape test_scope_filter_symbol.py's mcx_unhedged fixtures use —
-    with `is_unhedged`/`net_qty` already broadcast the way
-    background.py's real row-construction does it (a test calling the
-    shared grouping helper directly, not re-deriving it)."""
+    with `is_unhedged`/`net_qty` filled by `mcx_netting_columns()`, the
+    same function background.py's row construction calls."""
     rows = [
         # Unhedged lone leg.
         {"account": "ACCT_X", "tradingsymbol": "GOLDM25APR75000CE",
@@ -168,30 +166,15 @@ def _unhedged_parity_fixture(*, spot_prices=None):
         {"account": "ACCT_X", "tradingsymbol": "NIFTY25APR22000CE",
          "exchange": "NFO", "quantity": 10, "pnl": -500.0},
     ]
-    for r in rows:
-        r["is_unhedged"] = None
-        r["net_qty"] = None
-    mcx_rows = [r for r in rows if r["exchange"] == "MCX"]
-    for g in compute_mcx_ce_pe_net_groups(mcx_rows).values():
-        net = g["net_qty"]
-        is_unhedged = None if net is None else (1.0 if net != 0 else 0.0)
-        for gr in g["rows"]:
-            gr["is_unhedged"] = is_unhedged
-            gr["net_qty"] = net
+    with patch("backend.api.algo.expiry.buffer_pct_for", lambda _u: 0.0):  # #117: plain ladder
+        mcx_netting_columns(rows, {"GOLD": 75000.0}, _NOW_EXPIRY_DAY)
     return rows
 
 
 class TestParityWithBespokeMcxUnhedgedToken:
-    """2026-11 classifier re-base: `.mcx_unhedged` (the bespoke token)
-    now classifies via the real `ExpiryEngine`, while the generic
-    `is_unhedged`/`net_qty` DSL columns (`compute_mcx_ce_pe_net_groups`,
-    `background.py`'s broadcast) are DELIBERATELY left on the old
-    crude signed-quantity-sum heuristic — see
-    `scope_positions_expiring_today_mcx_unhedged.py`'s own module
-    docstring for why. The two can now genuinely disagree. This class's
-    first test shows where they still agree (given a resolvable spot);
-    the second pins the DOCUMENTED disagreement, so it is never mistaken
-    for an accidental regression."""
+    """#110: the `is_unhedged` column and the `.mcx_unhedged` scope token
+    read the same netting and the same "unhedged" predicate, so they pick
+    the same rows, with or without a spot price."""
 
     def test_where_filter_reproduces_bespoke_token_row_set(self, monkeypatch):
         """With a resolvable GOLD spot at the strike (ATM — confirmed,
@@ -224,19 +207,12 @@ class TestParityWithBespokeMcxUnhedgedToken:
         bespoke_symbols = {m["row"]["tradingsymbol"] for m in bespoke_result}
         assert general_symbols == bespoke_symbols == {"GOLDM25APR75000CE"}
 
-    def test_known_disagreement_without_a_resolvable_spot(self):
-        """Without ANY spot price for GOLD, the crude `is_unhedged`
-        column still excludes the GOLD pair (signed-sum == 0, unaware
-        of moneyness), while the real engine includes it as UNKNOWN —
-        "can't confirm this leg is safe" (see `_scope_positions_
-        expiring_today_mcx_unhedged`'s own docstring). This is the
-        documented residual gap this re-base deliberately leaves open
-        for the generic DSL column — pinned here so it's a known,
-        tested fact, not a silent surprise."""
+    def test_parity_without_a_resolvable_spot(self):
+        """No spot for GOLD: the leg cannot be ruled on, and BOTH readers
+        surface it (UNKNOWN is never read as hedged)."""
         rows = _unhedged_parity_fixture()
-        ctx_general = Context(position_rows=rows, now=_NOW_EXPIRY_DAY)
-        ctx_bespoke = Context(position_rows=rows, now=_NOW_EXPIRY_DAY)
-
+        mcx_netting_columns(rows, {}, _NOW_EXPIRY_DAY)
+        ctx = Context(position_rows=rows, now=_NOW_EXPIRY_DAY)
         general_leaf = {
             "metric": "pnl", "scope": "positions.expiring_today",
             "op": "<=", "value": 1,
@@ -249,12 +225,10 @@ class TestParityWithBespokeMcxUnhedgedToken:
             "metric": "pnl", "scope": "positions.expiring_today.mcx_unhedged",
             "op": "<=", "value": 1,
         }
-        general_symbols = {m["row"]["tradingsymbol"] for m in evaluate(general_leaf, ctx_general)}
-        bespoke_symbols = {m["row"]["tradingsymbol"] for m in evaluate(bespoke_leaf, ctx_bespoke)}
-
-        assert general_symbols == {"GOLDM25APR75000CE"}
-        assert bespoke_symbols == {"GOLDM25APR75000CE", "GOLD25APR75000CE", "GOLD25APR75000PE"}
-        assert general_symbols != bespoke_symbols
+        general = {m["row"]["tradingsymbol"] for m in evaluate(general_leaf, ctx)}
+        bespoke = {m["row"]["tradingsymbol"] for m in evaluate(bespoke_leaf, ctx)}
+        assert general == bespoke == {"GOLDM25APR75000CE", "GOLD25APR75000CE",
+                                      "GOLD25APR75000PE"}
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -410,60 +384,19 @@ class TestPurelyAdditiveRegression:
 
 
 # ═══════════════════════════════════════════════════════════════════════
-#  6. Group-derived columns — compute_mcx_ce_pe_net_groups unit coverage
+#  6. Netting columns (classification cases:
+#     test_mcx_netting_two_passes_126_2026_12_29.py)
 # ═══════════════════════════════════════════════════════════════════════
 
-class TestComputeMcxCePeNetGroups:
-    def test_perfectly_hedged_pair_nets_to_zero(self):
-        rows = [
-            {"tradingsymbol": "GOLD25APR75000CE", "quantity": 1},
-            {"tradingsymbol": "GOLD25APR75000PE", "quantity": -1},
-        ]
-        groups = compute_mcx_ce_pe_net_groups(rows)
-        assert len(groups) == 1
-        (g,) = groups.values()
-        assert g["net_qty"] == 0
-
-    def test_unhedged_lone_leg_nets_nonzero(self):
-        rows = [{"tradingsymbol": "GOLDM25APR75000CE", "quantity": 1}]
-        groups = compute_mcx_ce_pe_net_groups(rows)
-        (g,) = groups.values()
-        assert g["net_qty"] == 1
-
-    def test_malformed_quantity_degrades_group_to_none_not_raise(self):
-        rows = [
-            {"tradingsymbol": "GOLDM25APR75000CE", "quantity": "not-a-number"},
-        ]
-        groups = compute_mcx_ce_pe_net_groups(rows)
-        (g,) = groups.values()
-        assert g["net_qty"] is None
-
-    def test_different_roots_never_collide(self):
-        rows = [
-            {"tradingsymbol": "GOLDM25APR75000CE", "quantity": 1},
-            {"tradingsymbol": "GOLD25APR75000CE", "quantity": 1},
-        ]
-        groups = compute_mcx_ce_pe_net_groups(rows)
-        assert len(groups) == 2
-
-    def test_unparseable_symbol_excluded_from_grouping(self):
-        rows = [{"tradingsymbol": "NOT_A_REAL_SYMBOL_###", "quantity": 1}]
-        groups = compute_mcx_ce_pe_net_groups(rows)
-        assert groups == {}
-
-
 class TestBackgroundBroadcastHelper:
-    """Exercises the SAME is_unhedged/net_qty broadcast background.py's
-    real position_rows construction performs, via the fixture helper
-    above — proves non-MCX rows and malformed-quantity MCX rows both
-    degrade to None rather than crashing or mis-flagging."""
+    """The values the fixture's rows carry: non-MCX rows stay None."""
 
     def test_mcx_rows_get_real_values_nfo_rows_stay_none(self):
         rows = _unhedged_parity_fixture()
         by_symbol = {r["tradingsymbol"]: r for r in rows}
         assert by_symbol["GOLDM25APR75000CE"]["is_unhedged"] == 1.0
         assert by_symbol["GOLDM25APR75000CE"]["net_qty"] == 1
-        assert by_symbol["GOLD25APR75000CE"]["is_unhedged"] == 0.0
-        assert by_symbol["GOLD25APR75000CE"]["net_qty"] == 0
+        assert by_symbol["GOLD25APR75000CE"]["is_unhedged"] == 0.0  # at the money: not closed
+        assert by_symbol["GOLD25APR75000CE"]["net_qty"] == 1
         assert by_symbol["NIFTY25APR22000CE"]["is_unhedged"] is None
         assert by_symbol["NIFTY25APR22000CE"]["net_qty"] is None

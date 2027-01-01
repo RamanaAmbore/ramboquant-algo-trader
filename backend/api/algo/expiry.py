@@ -1702,6 +1702,7 @@ def classify_from_context(
     *,
     exchange_filter: "str | None" = None,
     now: "datetime | None" = None,
+    quiet: bool = False,
 ) -> "list[OptionPosition]":
     """Pure, no-I/O adapter — classifies `rows` (option positions) the
     SAME way `ExpiryEngine.scan_positions()` does, sourced entirely
@@ -1738,13 +1739,9 @@ def classify_from_context(
     `scope_positions_expiring_today_mcx_unhedged.py`'s scope resolver,
     which does exactly this.
 
-    Known residual gap (not fixed here — matches `scan_positions()`'s
-    own pre-existing behaviour, flagged rather than fixed per the
-    2026-11 classifier re-base plan): a LONE expiring future with no
-    option leg on the same underlying is never itself flagged. Futures
-    are only ever netting PARTNERS in this engine, never a needs_close
-    candidate in their own right, despite the risk-alert agents' own
-    descriptions promising "...or is a future".
+    Known residual gap (matches `scan_positions()`): futures are only
+    netting PARTNERS, so a LONE expiring future is never itself flagged,
+    despite the risk-alert agents' descriptions saying "or is a future".
     """
     options = [o for o in (_opt_from_row(r) for r in rows) if o is not None]
     if exchange_filter:
@@ -1753,5 +1750,6 @@ def classify_from_context(
     for o in options:
         o.underlying_ltp = float(spot_prices.get(o.underlying) or 0.0)
     engine = ExpiryEngine()
+    engine.quiet_netting = quiet  # per-tick column fill: no "fully netted" log
     engine.classify_prepared(options, futs, ref=now)
     return options

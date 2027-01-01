@@ -3,8 +3,8 @@
 
 2026-11 classifier re-base (operator decision): this scope no longer
 classifies via the crude CE/PE signed-quantity sum
-(`compute_mcx_ce_pe_net_groups`, kept unchanged — still used by
-`background.py`'s generic `is_unhedged`/`net_qty` DSL columns). It now
+(a second pass removed by #110; the `is_unhedged`/`net_qty` columns
+now use the same netting). It
 calls `expiry.classify_from_context()`, the SAME real 4-rule
 theta-priority netting `ExpiryEngine.scan_positions()` uses for
 `expiry-day-preclose-alert`/`expiry-day-itm-auto-close`. Fixtures
@@ -33,7 +33,6 @@ import pandas as pd
 from backend.api.algo.agent_evaluator import Context
 from backend.api.algo.grammar_tokens.scope_positions_expiring_today_mcx_unhedged import (
     _scope_positions_expiring_today_mcx_unhedged,
-    compute_mcx_ce_pe_net_groups,
 )
 
 
@@ -147,10 +146,6 @@ def test_mcx_unhedged_flags_synthetic_combo_old_heuristic_missed():
         {"tradingsymbol": "GOLD25MAY75000PE", "exchange": "MCX", "account": "A1",
          "quantity": -1, "last_price": 100.0},
     ]
-    # Prove the OLD heuristic really did net this to zero (excluded).
-    old_groups = compute_mcx_ce_pe_net_groups(rows)
-    assert all(g["net_qty"] == 0 for g in old_groups.values())
-
     ctx = _ctx(now=today_dt, position_rows=rows, spot_prices={"GOLD": 76000.0})
     new_rows = _scope_positions_expiring_today_mcx_unhedged(ctx)
     assert [r["tradingsymbol"] for r in new_rows] == ["GOLD25MAY75000CE"], (
@@ -173,10 +168,6 @@ def test_mcx_unhedged_nets_guts_position_old_heuristic_flagged():
         {"tradingsymbol": "GOLD25MAY82000PE", "exchange": "MCX", "account": "A1",
          "quantity": 1, "last_price": 6200.0},
     ]
-    old_groups = compute_mcx_ce_pe_net_groups(rows)
-    assert all(g["net_qty"] != 0 for g in old_groups.values()), (
-        "the old heuristic should have wrongly flagged this as unhedged")
-
     ctx = _ctx(now=today_dt, position_rows=rows, spot_prices={"GOLD": 76000.0})
     new_rows = _scope_positions_expiring_today_mcx_unhedged(ctx)
     assert new_rows == [], (

@@ -491,20 +491,14 @@ Prose rules (all shipped, Wave 2):
 - **Group-derived columns.** A row scope may compute a fact once per GROUP of its rows and stamp
   that value onto every row in the group as an ordinary exposed column, filterable like any
   other field. The ONLY shipped example is MCX CE/PE netting on the `positions.expiring_today`
-  family: `is_unhedged` and `net_qty` ([grammar.py:826-827](../../backend/api/algo/grammar.py#L826)).
-  - **Real group key: `(root, expiry)`, across ALL accounts.** `_mcx_ce_pe_group_key()`
-    ([scope_positions_expiring_today_mcx_unhedged.py:22-33](../../backend/api/algo/grammar_tokens/scope_positions_expiring_today_mcx_unhedged.py#L22))
-    contains no account, so a hedge split across two accounts nets within one group. The key
-    is NOT per-account.
-  - **MCX only.** `compute_mcx_ce_pe_net_groups()` expects MCX rows, and the one broadcast site,
-    `_broadcast_mcx_ce_pe_group_columns()`
-    ([background.py:2066-2108](../../backend/api/background.py#L2066)), filters
-    `exchange == "MCX"`. Non-MCX rows and rows with no resolvable root get `None`. Nothing in
-    the backend stamps a group-derived column for NFO or NSE. Do not read this as a generic
-    cross-exchange mechanism.
-  - **Futures in a group.** Futures rows are stamped too, but they add 0 to `net_qty`. A group
-    holding only futures therefore reads `is_unhedged == 0`, which is the same result the
-    `.mcx_unhedged` scope gives.
+  family: `is_unhedged` and `net_qty` (`grammar.py`).
+  - **Source.** The close path's netting (`classify_from_context` -> `classify_prepared`),
+    filled per option row by `mcx_netting_columns()`: per account, underlying and expiry, with
+    the matching future as a hedge. Legs with uncertain moneyness are not netted.
+  - **Values.** `is_unhedged` is 1 when the close path would close the leg, or cannot rule on
+    it (no spot price); 0 otherwise (netted away, or out of the money). `net_qty` is the leg's
+    own quantity left after netting, not a group sum.
+  - **MCX option rows only.** Futures, non-MCX and unreadable rows read `None`.
   - **Type.** Both columns are declared `number` (`_col()` default,
     [grammar.py:675](../../backend/api/algo/grammar.py#L675)). `is_unhedged` is `1.0` / `0.0` /
     `None`, never a boolean. Write `is_unhedged == 1`. The grammar has no boolean leaf type.

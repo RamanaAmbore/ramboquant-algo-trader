@@ -326,7 +326,7 @@ ORIGINAL_FUNCS = {
     '_bg_watchdog_failover_or_alert': ('async', '(ticker: object, get_brokers, failover_cooloff_s: float, alert_refire_s: float) -> None'),
     '_bg_watchdog_one_cycle': ('async', '(get_ticker, get_historical_brokers, failover_threshold_s: float, failover_cooloff_s: float, alert_refire_s: float) -> None'),
     '_bg_watchdog_reset_alert_state': ('sync', '() -> None'),
-    '_broadcast_mcx_ce_pe_group_columns': ('sync', '(position_rows: list) -> None'),
+    '_broadcast_mcx_ce_pe_group_columns': ('sync', '(position_rows: list, spot_prices: dict, now) -> None'),
     '_build_daily_content_giveup_message': ('sync', "(market_done: bool, news_done: bool, outlook_done: bool, today: datetime.date, market_last: 'date | None', outlook_last: 'date | None', cause: 'str | None', market_digest: bool = False, fallback_cause: 'str | None' = None) -> 'tuple[str, int | None]'"),
     '_build_settlement_map': ('async', "() -> 'dict[tuple[str, str], float]'"),
     '_check_pnl_sync_staleness': ('async', '() -> None'),
