@@ -242,8 +242,8 @@ Module layout (v3.0.0 refactor series; also `database_display_order`, frontend `
 
 | Env | Branch | Path | Port | Domain |
 |---|---|---|---|---|
-| Prod | `main` | `/opt/ramboq` | 8502 | ramboq.com |
-| Dev | other | `/opt/ramboq_dev` | 8503 | dev.ramboq.com |
+| Prod | `main` | `/opt/ramboq` | 8000 | ramboq.com |
+| Dev | other | `/opt/ramboq_dev` | 8001 | dev.ramboq.com |
 | Conn service | both | `/opt/ramboq` (shared) | UDS | `/tmp/ramboq_conn.sock` |
 
 Push → webhook → `dispatch.sh` → `deploy.sh` → restart ramboq_api + ramboq_dev_api. 
