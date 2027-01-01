@@ -18,6 +18,12 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
   screens and order checks. A higher waiter does not otherwise promote a fetch already queued.
 - Choke points: `quote_gateway.order_read` (order quotes), `chase_broker._run` (chase, level 1).
 
+**API order threads**: `order_to_thread` / `run_order` / `run_safety`
+(`backend/shared/helpers/order_pool.py`) run order calls on 8 threads for level 2 and 8 for level 1, not
+on the default pool. Nothing on those pools may submit to them and wait.
+
+**Order events**: `order_event_queue` is `on_full="keep"`: no row is dropped on overflow or shutdown.
+
 **Broker throttle and conn service**: slot times per group are unchanged; only who takes a due slot
 differs. Order side (1-2) gets at most 4 slots in a row while 3-4 waits, and inside each side the same
 rule applies to 1 against 2 and 3 against 4. With all four waiting, 25 slots go 16 / 4 / 4 / 1. On
@@ -32,7 +38,7 @@ shares prod's conn service). A conn service that gets neither uses level 3.
 queue, per (resource, level `L1`..`L4`). Measurement only.
 - Resources: `limiter:<group>` (broker token buckets; Kite, Dhan and Groww groups of one name share a
   counter), `conn-call-pool`, `conn-book-pool` (positions/holdings/margins reads), `quote-pool`,
-  `order-quote-pool`, `chase-pool`, `bg-pool`, `default-pool` (API process).
+  `order-quote-pool`, `chase-pool`, `bg-pool`, `default-pool`, `order-pool`, `safety-pool` (API process).
 - Fields: `n`, `waited` (over 10 ms), `avg_ms`, `max_ms`, histogram `le_10ms` .. `gt_3s`. Cumulative
   since process start.
 - Read: `grep "PERF kind=WAITS"` in the API and conn logs (one line per counter, at most every 15 min);

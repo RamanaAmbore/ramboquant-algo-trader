@@ -20,8 +20,8 @@ def test_gtt_cancel_is_level_one():
 
 def test_live_cancel_wrappers_are_level_one():
     src = inspect.getsource(actions_live)
-    assert "as_order(lambda: broker.cancel_order" not in src
-    assert "as_safety(lambda: broker.cancel_order" in src
+    assert src.count("run_safety(broker.cancel_order") == 2
+    assert "run_order(broker.cancel_order" not in src
 
 
 def test_screen_quote_does_not_carry_an_order_callers_level():

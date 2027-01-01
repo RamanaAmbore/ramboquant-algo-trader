@@ -43,13 +43,12 @@ beyond) is a registration, not a change to the dispatcher in
   any future live-placing hook. Such a category needs its
   own hold-recording path that threads the agent's real mode through.
 """
-import asyncio
 from backend.shared.helpers.tasks import spawn_retained
 from datetime import datetime, timezone
 from typing import Callable
 
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.brokers.priority import as_order
+from backend.shared.helpers.order_pool import run_order
 from backend.api.algo.order_hold import HoldCategory, parse_hold_record, release_price
 from backend.api.algo.order_release_gate import closed_exchange_reason
 
@@ -233,8 +232,7 @@ async def _verify_close_still_valid_with_net(
         return True, "nothing remaining to close", None
     try:
         from backend.api.algo.account_positions import fetch_account_positions
-        pos_dfs = await asyncio.get_running_loop().run_in_executor(
-            None, as_order(lambda: fetch_account_positions(account)))
+        pos_dfs = await run_order(fetch_account_positions, account)
     except Exception as e:
         return False, f"position check failed: {e}", None
     if _positions_data_unreliable(pos_dfs):
@@ -606,8 +604,7 @@ async def _release_verify_position(s, row, order_id: int, actor: str) -> "dict |
     # `_positions_net_rows_from_dfs`'s docstring for why a raw
     # `broker.positions()` call must never feed this comparison.
     from backend.api.algo.account_positions import fetch_account_positions
-    pos_dfs = await asyncio.get_running_loop().run_in_executor(
-        None, as_order(lambda: fetch_account_positions(row.account)))
+    pos_dfs = await run_order(fetch_account_positions, row.account)
     if _positions_data_unreliable(pos_dfs):
         return {
             "ok": False,
@@ -633,7 +630,7 @@ async def _release_verify_price(broker, row) -> "tuple[bool, float | None, str]"
 
     key = f"{row.exchange}:{row.symbol}"
     from backend.api.algo.chase_quote_source import market_quote  # D2
-    quote = await asyncio.get_running_loop().run_in_executor(None, market_quote, [key], broker)
+    quote = await run_order(market_quote, [key], broker)
     q = quote.get(key) or {}
     depth = q.get("depth") or {}
     bid = (depth.get("buy") or [{}])[0].get("price")
@@ -646,7 +643,7 @@ async def _release_verify_price(broker, row) -> "tuple[bool, float | None, str]"
         float(q.get("lower_circuit_limit") or 0),
         float(q.get("upper_circuit_limit") or 0) or 1e12,
     )
-    return await asyncio.get_running_loop().run_in_executor(None, release_on_intrinsic, row, broker, tick, res)
+    return await run_order(release_on_intrinsic, row, broker, tick, res)
 
 
 async def release_held_order(order_id: int, actor: str) -> dict:

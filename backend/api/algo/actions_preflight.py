@@ -7,7 +7,7 @@ Extracted from actions.py — all `_preflight_*` helpers, `run_preflight`,
 
 from backend.shared.exchanges import is_commodity_exchange
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.brokers.priority import as_order
+from backend.shared.helpers.order_pool import run_order
 from backend.shared.exchanges import FO_EXCHANGES
 from backend.shared.exchanges import segment_for_exchange as _segment_for_exchange_registry
 
@@ -93,8 +93,7 @@ async def _basket_margin_validate(broker, order: dict) -> tuple[bool, str]:
         # validates orders without placing them. Sync HTTP under the
         # hood, so offload to a thread to keep the event loop free.
         import asyncio
-        loop = asyncio.get_running_loop()
-        await loop.run_in_executor(None, as_order(broker.basket_order_margins), [basket_order])
+        await run_order(broker.basket_order_margins, [basket_order])
         return True, "basket_margin OK"
     except Exception as e:
         return False, str(e)[:240]
@@ -1250,7 +1249,7 @@ async def _preflight_fetch_account_margins(broker, loop, segment: str) -> "tuple
         # accounts report enabled=True there but False on the
         # segmented call due to a Kite scope quirk).
         try:
-            m_all = await loop.run_in_executor(None, as_order(broker.margins))
+            m_all = await run_order(broker.margins)
             m = m_all or {}
             # Kite returns nested: {"equity": {...}, "commodity": {...}}
             # Dhan returns flat:   {"net": ..., "available": ..., ...}
@@ -1266,8 +1265,7 @@ async def _preflight_fetch_account_margins(broker, loop, segment: str) -> "tuple
                 return {**equity, "_wallet": "equity"}, None
             return {**seg, "_wallet": segment}, None
         except TypeError:
-            return await loop.run_in_executor(
-                None, as_order(broker.margins), segment), None
+            return await run_order(broker.margins, segment), None
     except Exception as e:
         return None, str(e)
 
@@ -1298,7 +1296,7 @@ async def _preflight_fetch_profile(broker, loop, account: str):
     if broker.broker_id != "zerodha_kite":
         return None
     try:
-        return await loop.run_in_executor(None, as_order(broker.profile))
+        return await run_order(broker.profile)
     except Exception as e:
         logger.debug(f"[PREFLIGHT] profile fetch failed for {account}: {e}")
         return None
@@ -1384,7 +1382,7 @@ async def _preflight_fetch_instruments(broker, exchange: str, qty: int, account:
 
 async def _preflight_fetch_basket_margin(broker, loop, basket_orders: list):
     try:
-        return await loop.run_in_executor(None, as_order(broker.basket_order_margins), basket_orders)
+        return await run_order(broker.basket_order_margins, basket_orders)
     except Exception as e:
         return e
 
@@ -1829,7 +1827,7 @@ async def diagnose_live_failure(
     orig = f" Original: {kite_error[:200]}" if kite_error else ""
     try:
         loop = asyncio.get_running_loop()
-        bm_result = await loop.run_in_executor(None, as_order(basket_margin_fn), [basket_order])
+        bm_result = await run_order(basket_margin_fn, [basket_order])
     except Exception as bm_e:
         # Kite's basket_order_margins CAN raise (unlike Dhan/Groww,
         # which catch internally — see _dlf_inconclusive_message above).

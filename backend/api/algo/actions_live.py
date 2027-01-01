@@ -14,7 +14,7 @@ actions_preflight.py at module top (no cycle).
 import asyncio
 
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.brokers.priority import as_order, as_safety
+from backend.shared.helpers.order_pool import run_order, run_safety
 from backend.api.algo.actions_preflight import run_preflight, diagnose_live_failure
 from backend.shared.exchanges import exch_or_default
 
@@ -63,7 +63,7 @@ async def _fetch_ltp(
     """
     key = f"{exchange}:{symbol}"
     try:
-        ltp_data = await loop.run_in_executor(None, as_order(broker.ltp), [key])
+        ltp_data = await run_order(broker.ltp, [key])
         return float((ltp_data.get(key) or {}).get("last_price") or 0) or None
     except Exception as e:
         logger.warning(
@@ -1692,7 +1692,6 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
         raise ValueError(f"modify_order: account and order_id are required")
 
     broker = get_broker(account)
-    loop = asyncio.get_running_loop()
 
     kwargs = _al_modify_build_kwargs(params)
 
@@ -1718,10 +1717,7 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
             kwargs["quantity"] = await _al_modify_resolve_qty(
                 broker, int(kwargs["quantity"]), exch_for_qty, row_symbol,
             )
-        await loop.run_in_executor(
-            None,
-            as_order(lambda: broker.modify_order(order_id, variety=variety, **kwargs))
-        )
+        await run_order(broker.modify_order, order_id, variety=variety, **kwargs)
         await orders_modify_sync.sync_row_after_modify(
             order_id, quantity=contracts, price=kwargs.get("price"))
     except Exception as e:
@@ -1781,7 +1777,6 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
         )
 
     broker = get_broker(account)
-    loop = asyncio.get_running_loop()
 
     # Mark BEFORE the broker call: run_in_executor yields the event loop and
     # a chase poll in that window must already see is_killed()==True. Never
@@ -1793,9 +1788,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
     stopped = await stop_chase_for_order(order_id)
 
     try:
-        await loop.run_in_executor(
-            None, as_safety(lambda: broker.cancel_order(order_id, variety=variety))
-        )
+        await run_safety(broker.cancel_order, order_id, variety=variety)
     except Exception:
         await persist_stopped(stopped)  # a restart must not resume the chase
         raise
@@ -1871,7 +1864,7 @@ async def _al_cancel_broker_orders(
     errors    = 0
     stopped = await stop_account_chases(acct, symbol, side)
     try:
-        orders = await loop.run_in_executor(None, as_safety(broker.orders))
+        orders = await run_safety(broker.orders)
         open_orders = [
             o for o in (orders or [])
             if str(o.get("status", "")).upper()
@@ -1899,11 +1892,7 @@ async def _al_cancel_broker_orders(
             except Exception:
                 pass
             try:
-                await loop.run_in_executor(
-                    None,
-                    as_safety(lambda _oid=oid, _v=variety:
-                             broker.cancel_order(_oid, variety=_v)),
-                )
+                await run_safety(broker.cancel_order, oid, variety=variety)
                 cancelled += 1
                 logger.info(f"[LIVE] cancel_all_orders: cancelled {oid} [{acct}]")
             except Exception as e:

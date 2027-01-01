@@ -168,6 +168,6 @@ def as_safety(fn: Callable) -> Callable:
 
 
 async def order_to_thread(fn: Callable, /, *args: Any, **kwargs: Any) -> Any:
-    """`asyncio.to_thread` at order priority (the thread copies the level)."""
-    with order_priority():
-        return await asyncio.to_thread(fn, *args, **kwargs)
+    """`fn` off the loop at order priority, on the reserved order pools."""
+    from backend.shared.helpers.order_pool import run_order  # lazy: it imports this module
+    return await run_order(fn, *args, **kwargs)
