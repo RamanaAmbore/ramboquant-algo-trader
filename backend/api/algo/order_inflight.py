@@ -36,6 +36,23 @@ class Holder:
         return f"order #{self.order_id} ({self.status}, {self.source or 'manual'})"
 
 
+def _still_holding(rows: list, ended: list, exclude_id: "int | None", cancelled) -> list:
+    """The matched rows that still hold: this session (or chased now), not just
+    cancelled by this chain, and for a release only older HELD rows."""
+    from backend.api.algo.chase import is_chase_active
+    from backend.api.algo.expiry_freeze import session_date_of
+    today = session_date_of(datetime.now(timezone.utc))
+    rows = [r for r in rows
+            if r.id in ended or r.status == "FILLED" or session_date_of(r.created_at) == today
+            or is_chase_active(r.id)]
+    if cancelled:
+        rows = [r for r in rows if r.status not in ("OPEN", "CANCEL_FAILED")
+                or str(r.broker_order_id) not in cancelled]
+    if exclude_id is not None:
+        rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
+    return rows
+
+
 async def position_busy(
     account: str, exchange: str, symbol: str, product: "str | None",
     *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
@@ -65,9 +82,7 @@ async def position_busy(
     from sqlalchemy import and_, func, or_, select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
-    from backend.api.algo.chase import is_chase_active
     from backend.api.algo.chase_state import chases_ended_since
-    from backend.api.algo.expiry_freeze import session_date_of
     try:
         ended = chases_ended_since(read_at) if read_at else []
         holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
@@ -93,15 +108,7 @@ async def position_busy(
             )).scalars().all()
         if not rows:
             return None
-        today = session_date_of(datetime.now(timezone.utc))
-        rows = [r for r in rows
-                if r.id in ended or r.status == "FILLED" or session_date_of(r.created_at) == today
-                or is_chase_active(r.id)]
-        if cancelled:
-            rows = [r for r in rows if r.status not in ("OPEN", "CANCEL_FAILED")
-                    or str(r.broker_order_id) not in cancelled]
-        if exclude_id is not None:
-            rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
+        rows = _still_holding(rows, ended, exclude_id, cancelled)
         for r in sorted(rows, key=lambda r: r.status == "CANCEL_FAILED"):
             if r.status != "CANCEL_FAILED" or await _exp_verify_cancel_failed_leg(r):
                 return Holder(r.id, r.agent_id, r.status, str(r.source or ""))

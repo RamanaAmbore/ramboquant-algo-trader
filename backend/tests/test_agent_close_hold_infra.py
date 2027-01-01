@@ -638,7 +638,7 @@ class TestAgentCloseSharedInFlightGuard:
 
         in_flight_check.assert_awaited_once_with(
             _CLOSE_PARAMS["account"], _CLOSE_PARAMS["exchange"],
-            _CLOSE_PARAMS["symbol"], "NRML", exclude_id=None, read_at=ANY,
+            _CLOSE_PARAMS["symbol"], "NRML", exclude_id=None, read_at=ANY, cancelled=ANY,
         )
         cancel_check.assert_not_awaited()
         mock_record_held.assert_not_called()
