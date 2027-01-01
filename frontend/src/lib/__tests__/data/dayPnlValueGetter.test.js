@@ -30,20 +30,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
-
-/**
- * Extract the pure logic from MarketPulse.svelte day_pnl valueGetter.
- *
- * @param {Object} p - ag-Grid cell params: { node, data }
- * @param {Function} storeTotalFn - returns positionsDayPnlStore.filteredTotal(positionsAccounts)
- * @returns {number|null} - day P&L value to display
- */
-function dayPnlValueGetter(p, storeTotalFn) {
-  if (p.node?.rowPinned && p.data?._majorGroup === 'positions')
-    return storeTotalFn() ?? p.data?.day_pnl;
-  if (p.node?.rowPinned) return p.data?.day_pnl;
-  return p.data?.day_pnl;
-}
+import { dayPnlCellValue as dayPnlValueGetter } from '$lib/data/pulseColumnSets.js';
 
 // ── Test 1: Pinned rows (totals) ────────────────────────────────────────────
 

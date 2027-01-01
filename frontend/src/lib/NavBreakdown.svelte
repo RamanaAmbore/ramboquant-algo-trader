@@ -53,7 +53,7 @@
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { longOptionPremium } from '$lib/data/derivativesMath.js';
   import { isFOExchange } from '$lib/data/exchangeSegment.js';
-  import { liveCashOf, sumLiveCashTotal, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
+  import { liveCashOf, sumLiveCashTotal, accountUnion, fundsRowUtilPct, fundsRowTotalMargin, totalForScope } from '$lib/data/fundsAggregate.js';
   /** @type {{
    *   accountFilter?: string[],
    *   activeSlot?: 'P'|'M'|'C'|'H',
@@ -196,14 +196,8 @@
   // sources, plus every configured broker account from connStatus. Accounts
   // with no holdings/positions data (e.g. disconnected Dhan accounts) are
   // included so all slots show a row for every known account.
-  const _allAccounts = $derived.by(() => {
-    const set = new Set();
-    for (const r of _funds)     if (r.account && r.account !== 'TOTAL') set.add(String(r.account));
-    for (const r of _positions) if (r.account) set.add(String(r.account));
-    for (const r of _holdings)  if (r.account) set.add(String(r.account));
-    for (const a of (_connStatusSnap.accounts ?? [])) if (a) set.add(String(a));
-    return sortAccountsBy([...set], _navOrderMap);
-  });
+  const _allAccounts = $derived(sortAccountsBy(
+    accountUnion(_funds, _positions, _holdings, _connStatusSnap.accounts ?? []), _navOrderMap));
 
   const _scopedAccounts = $derived.by(() => {
     if (!accountFilter || accountFilter.length === 0) return _allAccounts;

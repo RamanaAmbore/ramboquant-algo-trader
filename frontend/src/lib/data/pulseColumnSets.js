@@ -12,6 +12,18 @@ import { PCT_LABELS } from '$lib/data/pctLabels.js';
 import { LABELS } from './columnLabels.js';
 
 /**
+ * Day P&L cell of the Pulse book grids. The pinned positions TOTAL is the
+ * book's own total for the account filter; every other row, pinned holdings
+ * included, shows its own figure (already computed from the filtered rows).
+ * @param {any} p ag-Grid params
+ * @param {() => number|null|undefined} bookTotal
+ */
+export function dayPnlCellValue(p, bookTotal) {
+  if (p.node?.rowPinned && p.data?._majorGroup === 'positions') return bookTotal() ?? p.data?.day_pnl;
+  return p.data?.day_pnl;
+}
+
+/**
  * @param {Record<string, any>} d  formatters/renderers/getters supplied by MarketPulse.svelte
  * @returns {{ leftColDefs: any[], rightColDefs: any[], holdingsColDefs: any[], positionsColDefs: any[] }}
  */
@@ -74,27 +86,7 @@ export function buildPulseColumnSets(d) {
       const _origDayPnlCol = rightColDefs[_dayPnlColIdx];
       rightColDefs[_dayPnlColIdx] = {
         ..._origDayPnlCol,
-        valueGetter: p => {
-          // 2026-09-27 audit fix: was positionsDayPnlStore.total
-          // (firm-wide) regardless of the operator's account filter —
-          // disagreed with the account-filtered rows above it.
-          if (p.node?.rowPinned && p.data?._majorGroup === 'positions')
-            return getBookDayTotal(getEffPosKey()) ?? p.data?.day_pnl;
-          if (p.node?.rowPinned) return p.data?.day_pnl;
-          // 2026-09-27 audit fix: this used to prefer
-          // positionsDerivedStore.get(sym).day_pnl — a per-SYMBOL
-          // CROSS-ACCOUNT aggregate (see mkExpPnlCol's identical fix) —
-          // over the row's own already-correctly-filtered day_pnl,
-          // which meant every positions row for a symbol held in 2+
-          // accounts showed the combined total regardless of the
-          // account filter. The "4 Hz SSOT" rationale in the old
-          // comment here predates the Day P&L redesign (now poll-only,
-          // see CLAUDE.md) — p.data.day_pnl (set via
-          // baseDayPnlForPosition in pulseUnified.js, from the already
-          // account-filtered row set) is the correct, sole SSOT value;
-          // no store lookup needed.
-          return p.data?.day_pnl;
-        },
+        valueGetter: p => dayPnlCellValue(p, () => getBookDayTotal(getEffPosKey())),
       };
     }
 

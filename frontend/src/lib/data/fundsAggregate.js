@@ -252,3 +252,19 @@ export function fundsFor(funds, account) {
   if (!funds || !acct) return null;
   return (acct === 'TOTAL' ? funds.total : funds.byAccount?.[acct]) ?? null;
 }
+
+/**
+ * Every account with a row in funds, positions or holdings, plus the
+ * configured broker accounts (a disconnected one has no rows). Unsorted.
+ * @param {any[]} funds @param {any[]} positions @param {any[]} holdings
+ * @param {string[]} connAccounts
+ * @returns {string[]}
+ */
+export function accountUnion(funds, positions, holdings, connAccounts) {
+  const set = new Set();
+  for (const r of funds)     if (r.account && r.account !== 'TOTAL') set.add(String(r.account));
+  for (const r of positions) if (r.account) set.add(String(r.account));
+  for (const r of holdings)  if (r.account) set.add(String(r.account));
+  for (const a of connAccounts) if (a) set.add(String(a));
+  return [...set];
+}

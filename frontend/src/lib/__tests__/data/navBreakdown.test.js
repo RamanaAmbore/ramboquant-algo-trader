@@ -1,30 +1,12 @@
 import { describe, it, expect } from 'vitest';
+import { accountUnion as buildAccountSet } from '$lib/data/fundsAggregate.js';
 
 // Pure-logic tests for NavBreakdown account union algorithm.
 //
 // NavBreakdown._allAccounts builds a Set from three data sources
 // (funds, positions, holdings) plus connStatus.accounts. This file
-// tests the union logic in isolation — no Svelte component mount
-// required because the logic is a straightforward Set iteration.
-
-/**
- * Mirrors the _allAccounts union logic from NavBreakdown.svelte.
- * Used as the reference implementation under test.
- *
- * @param {Array<{account?: string}>} funds
- * @param {Array<{account?: string}>} positions
- * @param {Array<{account?: string}>} holdings
- * @param {string[]} connAccounts
- * @returns {string[]}
- */
-function buildAccountSet(funds, positions, holdings, connAccounts) {
-  const set = new Set();
-  for (const r of funds)     if (r.account && r.account !== 'TOTAL') set.add(String(r.account));
-  for (const r of positions) if (r.account) set.add(String(r.account));
-  for (const r of holdings)  if (r.account) set.add(String(r.account));
-  for (const a of connAccounts) if (a) set.add(String(a));
-  return [...set];
-}
+// tests the shipped union (fundsAggregate.accountUnion) — no Svelte
+// component mount required.
 
 describe('NavBreakdown account union', () => {
   it('includes connStatus accounts even with no holdings/positions data', () => {
