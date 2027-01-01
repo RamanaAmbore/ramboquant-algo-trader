@@ -5,6 +5,7 @@
   // `/api/simulator/status`. Payoff diagram, Greeks, risk metrics, POP,
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
+  import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
   import { todayCurveOffset, liveDteDays } from '$lib/data/dteSlider.js';
   import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { onMount, onDestroy, untrack } from 'svelte';
@@ -4414,7 +4415,7 @@
   // double-count of price movement. A fetch is forced once REFRESH_MS has
   // elapsed since the last one, independent of legsKey.
   let _stratLastFetchAt = 0;
-  const _STRAT_REFRESH_MS = 5000; // matches book-poll cadence
+  const _STRAT_REFRESH_MS = STRATEGY_REFRESH_MS; // matches book-poll cadence
 
   // What-if days-to-expiry slider (OptionsPayoff.svelte's
   // `.payoff-dte-shell` control) — controlled-prop value this page
@@ -5048,7 +5049,7 @@
     // pollers — pause on hidden. Positions + underlying-quotes are
     // critical data — throttle to 30 s on hidden so the operator
     // returns to current P&L without waiting for a cold-start cycle.
-    teardown    = marketAwareInterval(loadStrategy, 5000);
+    teardown    = marketAwareInterval(loadStrategy, _STRAT_REFRESH_MS);
     planTeardown = marketAwareInterval(loadClosePlan, 30000, 60_000);
     // Fix 7: timed positions poll removed — book poller (5 s) keeps
     // positionsStore fresh. Event-driven loadPositions({ fresh: true })

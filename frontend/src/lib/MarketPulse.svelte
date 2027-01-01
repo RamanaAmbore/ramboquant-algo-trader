@@ -104,6 +104,7 @@
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
   import { summaryRows, sumRows, holdingRowValue } from '$lib/data/bookRows.js';
+  import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
   import { settledBySymbol, applySettledLtp, openTicksOnly } from '$lib/data/settledLtp.js';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
@@ -1010,7 +1011,7 @@
   let _stopClosedSparkPoll;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _deferredSparkTimer = null;
-  let _tickMs = 5000;
+  let _tickMs = STRATEGY_REFRESH_MS;
   let _tickCount = 0;
   // Multipliers (relative to the base tick):
   //   quotes    — every tick when SSE is down; every 6 ticks when SSE is live
