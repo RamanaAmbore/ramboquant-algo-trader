@@ -759,7 +759,11 @@ test.describe('Order ticket + chase UX stale-checks (TC10.x)', () => {
     assert(terminal.includes('CANCELLED'), 'CANCELLED must be a terminal status');
     assert(terminal.includes('REJECTED'), 'REJECTED must be a terminal status');
     const helper = readFileSync(path.join(__dirname, '../src/lib/data/orderLimits.js'), 'utf8');
-    assert(/terminalNeedsPositionRefresh[\s\S]{0,160}!_FILLED\.has\(s\)/.test(helper),
+    // #73 moved the fill set into this module as ORDER_FILLED_STATUSES; pin its
+    // members too, so a widened set cannot silently skip the refresh.
+    assert(/ORDER_FILLED_STATUSES = new Set\(\['COMPLETE', 'FILLED'\]\);/.test(helper),
+      'the fill set must be exactly COMPLETE and FILLED');
+    assert(/terminalNeedsPositionRefresh[\s\S]{0,160}!ORDER_FILLED_STATUSES\.has\(s\)/.test(helper),
       'non-fill terminals (everything but COMPLETE/FILLED) must refresh positions');
     const callIdx = src.indexOf('terminalNeedsPositionRefresh(msg.status)');
     const loadAfterIdx = src.indexOf('loadPositions', callIdx);
