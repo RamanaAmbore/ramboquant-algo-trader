@@ -60,7 +60,6 @@ async def _expiry_sqlite_session_factory():
 
     class _Base(DeclarativeBase):
         pass
-
     class _AlgoOrder(_Base):
         __tablename__ = "algo_orders"
         id                = Column(Integer, primary_key=True, autoincrement=True)
