@@ -1152,7 +1152,7 @@ Every action that changes state in RamboQuant — placing an order, a broker fil
 If you're not logged in and you visit `ramboq.com`, the algo console opens in **demo mode** — the operator's *real* broker data with accounts masked (`ZG####` / `ZJ####` in place of the real IDs). Everything you click is real product reading from the live system; no synthetic fixture file is maintained.
 
 - Positions, holdings, funds — real broker rows with account IDs masked. If the operator is busy, demo looks busy; if the operator is idle, demo is idle.
-- The order ticket works. Place a paper order — it'll register, the chase engine will track bid/ask, you can watch it fill or cancel. Never reaches a broker. Live-mode submits are silently downgraded to paper for demo.
+- The order ticket opens, but submitting is refused ("Demo mode — orders cannot be placed"). Sign in to trade.
 - Settings / Brokers / Users are hidden. Those are operator surfaces; visitors don't need them.
 - Mode badge **DEMO** (purple) sits in the navbar so the context is unmistakable.
 
