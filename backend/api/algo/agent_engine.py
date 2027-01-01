@@ -45,6 +45,7 @@ from backend.api.algo.agent_engine_windows import (
     _ae_minutes_until,
     _ae_segment_flags,
 )
+from backend.shared.helpers.session_anchor import session_anchor, session_date_of
 from backend.api.algo.agent_engine_latch import (
     _ORDERED_OPS_WORSE_DIR,
     _V2_REARM_BAND,
@@ -119,7 +120,10 @@ _V2_HYDRATE_MAX_TRIES = 5
 
 
 def _maybe_reset_v2_state(today, *, live: bool = True):
-    """Wipe v2 latch state once per new trading day.
+    """Wipe v2 latch state once per new trading session.
+
+    `today` is the session date (`session_date_of`): it rolls at
+    SESSION_RESET, not at midnight, so an MCX session keeps its latch (#61).
 
     `live=False` (sim/replay cycles) makes this a complete no-op — a
     sim/replay run passes its OWN simulated/historical `now.date()`
@@ -230,9 +234,9 @@ def _hydrate_latch_from_rows(rows, today) -> None:
     """Pure helper — populate `_V2_LATCH` from (slug, detail_json,
     timestamp) tuples. Rows must be pre-sorted ascending by timestamp so
     a later row naturally overwrites an earlier one for the same key.
-    Rows whose IST calendar date isn't `today` are skipped — the daily
-    reset (`_maybe_reset_v2_state`) wipes the latch at day-start, so a
-    stale prior-day entry must never survive into hydration. Split out
+    Rows whose trading-session date isn't `today` are skipped — the
+    reset (`_maybe_reset_v2_state`) wipes the latch at the session start,
+    so a stale prior-session entry must never survive into hydration. Split out
     from `_v2_hydrate_latch` (the DB-querying wrapper) so this can be
     unit-tested with plain tuples — no DB session needed.
 
@@ -258,12 +262,10 @@ def _hydrate_latch_from_rows(rows, today) -> None:
     `matches` for rows written before this fix (no `latched_matches`
     key present)."""
     import json as _json
-    from zoneinfo import ZoneInfo
-    _ist = ZoneInfo("Asia/Kolkata")
     for slug, detail_raw, ts in rows:
         if ts is None or not detail_raw:
             continue
-        if ts.astimezone(_ist).date() != today:
+        if session_date_of(ts) != today:
             continue
         try:
             detail = _json.loads(detail_raw) if isinstance(detail_raw, str) else detail_raw
@@ -307,11 +309,10 @@ async def _v2_hydrate_latch() -> None:
         from backend.api.models import AgentEvent
         from backend.shared.helpers.date_time_utils import timestamp_indian
         _now_ist = timestamp_indian()
-        today = _now_ist.date()
+        today = session_date_of(_now_ist)
         # 2026-09-28: SQL-level date bound (was an unbounded scan of all
         # agent_events); the Python filter in _hydrate_latch_from_rows stays
         # the correctness backstop (it also excludes replay_mode rows).
-        _ist_midnight = _now_ist.replace(hour=0, minute=0, second=0, microsecond=0)
         async with async_session() as session:
             result = await session.execute(
                 select(Agent.slug, AgentEvent.detail, AgentEvent.timestamp)
@@ -322,7 +323,7 @@ async def _v2_hydrate_latch() -> None:
                 # scope, account) key would otherwise poison the real
                 # latch on the next live restart.
                 .where(AgentEvent.sim_mode.is_(False))
-                .where(AgentEvent.timestamp >= _ist_midnight)
+                .where(AgentEvent.timestamp >= session_anchor(_now_ist))
                 .order_by(AgentEvent.timestamp.asc())
             )
             rows = result.all()
@@ -333,10 +334,8 @@ async def _v2_hydrate_latch() -> None:
         # (_V2_LAST_RESET_DATE starts None), and without this line it
         # would see today != None on the very first post-hydration tick
         # and immediately wipe the _V2_LATCH we just restored, silently
-        # undoing the entire deploy-survival fix. Stays correct across a
-        # midnight rollover during a long-running process too — the
-        # normal _maybe_reset_v2_state day-boundary check still fires
-        # tomorrow off this same tracker.
+        # undoing the entire deploy-survival fix. The normal session-boundary
+        # check still fires at the next reset off this same tracker.
         _V2_LAST_RESET_DATE = today
         _V2_LATCH_HYDRATED = True
         logger.info(f"Agent engine: v2 latch hydrated from agent_events — {len(_V2_LATCH)} keys")
@@ -2323,7 +2322,7 @@ async def _cycle_process_agent(
     # sim_mode is (see _maybe_reset_v2_state docstring).
     replay_mode = bool(alert_state.get("replay_mode") or context.get("replay_mode"))
     _maybe_reset_v2_state(
-        now.date() if hasattr(now, 'date') else None,
+        session_date_of(now) if hasattr(now, 'date') else None,
         live=not (sim_mode or replay_mode),
     )
 

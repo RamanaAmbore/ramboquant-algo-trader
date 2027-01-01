@@ -246,7 +246,7 @@ the trailing tag always agree, because both read the same `extra` dict through t
   
   **Per-leaf latch with hysteresis and escalation:** `_V2_LATCH`, keyed by `(agent_slug, metric, scope, account)`, holds one latch per leaf per account. Recovery re-arms only past the band `thr − worse_dir × 0.2 × |thr|` (`_v2_recovered_past_band()`, [`agent_engine.py:86–105`](../../backend/api/algo/agent_engine.py#L86-L105)). Escalation uses `_v2_leaf_should_fire()` ([`agent_engine.py:108–151`](../../backend/api/algo/agent_engine.py#L108-L151)). `_v2_apply_recovery()` runs every tick, before escalation gating. An absent key (fetch timeout/failure/empty frame) is never treated as recovered.
   
-  **Deploy-survival hydration:** `_v2_hydrate_latch()` ([`agent_engine.py:2170`](../../backend/api/algo/agent_engine.py#L2170)) seeds `_V2_LATCH` once per process from today's `agent_events` rows (`triggered` and `triggered_suppressed`) via `_hydrate_latch_from_rows()` ([`agent_engine.py:206–230`](../../backend/api/algo/agent_engine.py#L206-L230)). `_maybe_reset_v2_state()` wipes the latch at trading-day rollover.
+  **Deploy-survival hydration:** `_v2_hydrate_latch()` ([`agent_engine.py:2170`](../../backend/api/algo/agent_engine.py#L2170)) seeds `_V2_LATCH` once per process from the current session's `agent_events` rows (`triggered` and `triggered_suppressed`) via `_hydrate_latch_from_rows()` ([`agent_engine.py:206–230`](../../backend/api/algo/agent_engine.py#L206-L230)). `_maybe_reset_v2_state()` wipes the latch at the session reset (`session_date_of`, not calendar midnight; #61).
   
   **Cash token.** The `cash` metric reads live available cash (`live_cash`, [`routes/funds.py:31`](../../backend/api/routes/funds.py#L31)); `sod_cash` keeps the start-of-day reading.
 
@@ -255,7 +255,7 @@ the trailing tag always agree, because both read the same `extra` dict through t
   Full history: CLAUDE_HISTORY.md.
 
 
-**Alert-latch hydration bounded to today at SQL level (2026-09-28)** — `_v2_hydrate_latch()` ([agent_engine.py:2170](../../backend/api/algo/agent_engine.py#L2170)) applies the today bound in SQL, so a restart reads one day's `agent_events`, not the full table.
+**Alert-latch hydration bounded to the session at SQL level (2026-09-28)** — `_v2_hydrate_latch()` ([agent_engine.py:2170](../../backend/api/algo/agent_engine.py#L2170)) applies the `session_anchor` bound in SQL, so a restart reads one session's `agent_events`, not the full table.
 Full history: CLAUDE_HISTORY.md.
 
 

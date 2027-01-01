@@ -534,8 +534,8 @@ class TestLatchHydration:
         agent_engine._V2_LAST_RESET_DATE = None
         try:
             from backend.shared.helpers.date_time_utils import timestamp_indian
-            today_ist = timestamp_indian().date()
-            # A row timestamped "now" (UTC) so its IST date == today_ist.
+            from backend.shared.helpers.session_anchor import session_date_of
+            today_ist = session_date_of(timestamp_indian())
             ts = datetime.now(timezone.utc)
             detail = json.dumps(
                 {'matches': [_m(metric="day_val", account="ZD1234", value=-31000)]}
