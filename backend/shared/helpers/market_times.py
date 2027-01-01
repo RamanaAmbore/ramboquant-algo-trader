@@ -18,6 +18,8 @@ MCX_OPEN = _t(9, 0)
 # MCX non-agri evening close by US DST: summer / winter (rule in mcx_hours).
 MCX_CLOSE_DST = _t(23, 30)
 MCX_CLOSE_STD = _t(23, 55)
+# MCX agri close: one session, no DST (screen: mcxCloseTime.js MCX_AGRI_CLOSE_TIME).
+MCX_AGRI_CLOSE = _t(17, 0)
 # Pre-DST-aware default of visitors.report_time_ist; now treated as "auto".
 LEGACY_VISITOR_REPORT_TIME = "23:35"
 # MCX evening session start on equity holidays.

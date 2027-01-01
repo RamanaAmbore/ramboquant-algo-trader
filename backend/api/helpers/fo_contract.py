@@ -33,6 +33,22 @@ def contract_close_hm(exchange: str, expiry: date, symbol: str) -> "tuple[int, i
     return close_time_for_exchange(exchange, expiry)
 
 
+#: MCX agri roots (same set as the screen's MCX_AGRI_COMMODITIES).
+MCX_AGRI_ROOTS = frozenset({
+    "MENTHAOIL", "COTTON", "CASTORSEED", "KAPAS", "CARDAMOM", "CPO", "RBDPMOLEIN",
+})
+
+
+def mcx_analytics_close_hm(root: str, expiry: date) -> "tuple[int, int]":
+    """MCX close for DTE/greeks: agri at its day close, every other root at the
+    DST-aware evening close (issue 209)."""
+    from backend.api.algo.derivatives import mcx_non_agri_close_time
+    from backend.shared.helpers import market_times as mt
+    close = (mt.MCX_AGRI_CLOSE if (root or "").upper() in MCX_AGRI_ROOTS
+             else mcx_non_agri_close_time(expiry))
+    return close.hour, close.minute
+
+
 def analytics_close_hm(root: str, expiry: date) -> "tuple[int, int]":
     """Non-MCX close for DTE/greeks, from an underlying root alone."""
     from backend.api.algo.derivatives_symbols import is_bse_underlying
