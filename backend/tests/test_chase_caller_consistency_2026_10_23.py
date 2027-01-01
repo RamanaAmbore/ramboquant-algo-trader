@@ -23,6 +23,13 @@ from backend.api.algo.chase import ChaseResult, ChaseStatus
 from backend.tests.test_actions import _make_broker_stub, _make_conns_stub
 
 
+@pytest.fixture(autouse=True)
+def _no_kite_login(monkeypatch):
+    """The per-account broker walk must not try a real Kite login (#216)."""
+    monkeypatch.setattr("backend.brokers.connections.KiteConnection.get_kite_conn",
+                        lambda self, *a, **kw: None)
+
+
 # ── _action_live_close_position ─────────────────────────────────────────
 
 @pytest.mark.asyncio
@@ -54,7 +61,6 @@ async def test_close_position_market_closed_result_alerts_once_and_raises():
                new=AsyncMock(return_value=42)), \
          patch("backend.brokers.get_broker", return_value=broker), \
          patch("backend.brokers.client.is_cutover_on", return_value=False), \
-         patch("backend.shared.helpers.decorators._kite_or_none", return_value=None), \
          patch("backend.shared.helpers.alert_utils.send_order_failure_alert", mock_alert):
         with pytest.raises(RuntimeError):
             await _action_live_close_position(agent, context, params)
