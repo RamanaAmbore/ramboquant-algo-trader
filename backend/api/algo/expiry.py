@@ -35,7 +35,7 @@ from backend.api.algo.chase import chase_order, ChaseConfig, ChaseResult, ChaseS
 from backend.api.algo.chase_tiers import build_chase_config
 from backend.api.algo.derivatives import _OPT_MONTHLY
 from backend.api.algo.derivatives_symbols import _INDEX_LTP_KEY as _NSE_INDEX_QUOTE_KEYS
-from backend.api.algo.grammar import _parsed_or_none
+from backend.api.algo.grammar import _parsed_or_none, _real_expiry_date_for_symbol
 from backend.api.algo.order_hold import (
     HoldCategory, _resolve_hold_auto_release_at, EXPIRY_REJECTION_HOLD_RELEASE_POLICY,
 )
@@ -148,7 +148,7 @@ def _coerce_expiry_date(value) -> "date | None":
 # Deliberately does NOT trust `OptionPosition.expiry` (the dataclass
 # field some callers populate) — `scan_positions()`'s own broker-sourced
 # value is exact, but `classify_from_context()`'s `_opt_from_row()` path
-# populates it from `parse_tradingsymbol()`'s APPROXIMATE "last Friday of
+# falls back to `parse_tradingsymbol()`'s APPROXIMATE "last Friday of
 # the month" guess (monthly MCX option symbols carry no day-of-month).
 # Feeding that approximation into the earliest-future rule would wrongly
 # roll even a verified-monthly commodity like CRUDEOIL past its own real
@@ -1665,7 +1665,7 @@ def _opt_from_row(r: dict) -> "OptionPosition | None":
         instrument_type=opt_type,
         underlying=parsed.get("root") or "",
         strike=float(strike),
-        expiry=parsed.get("expiry"),
+        expiry=_real_expiry_date_for_symbol(sym) or parsed.get("expiry"),  # #110 G15
         quantity=qty,
         product=r.get("product") or "NRML",
     )
