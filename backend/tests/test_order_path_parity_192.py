@@ -15,6 +15,14 @@ ACCT, SYM, LOT = "TEST001", "NIFTY25APRFUT", 75
 
 
 @pytest.fixture(autouse=True)
+def _size_cap_passes():
+    """#192: the modify size check reads the row itself; covered in test_order_path_gaps_192."""
+    with patch("backend.api.routes.orders_leg_checks.modify_refusal",
+               AsyncMock(return_value=None)):
+        yield
+
+
+@pytest.fixture(autouse=True)
 def _clean_registries():
     for reg in (orders_helpers._REJECTION_TRACKER, orders_helpers._BREAKER_LAST_ALERT,
                 chase._KILLED_ALGO_ORDER_IDS, chase._KILLED_ORDER_IDS,

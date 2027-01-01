@@ -446,7 +446,7 @@ async def test_kill_live_broker_error_is_returned_as_text(monkeypatch):
 # ---------------------------------------------------------------------------
 
 @pytest.mark.asyncio
-async def test_agent_modify_sends_translated_qty_and_priority(monkeypatch, patch_lot):
+async def test_agent_modify_sends_translated_qty_and_priority(monkeypatch, patch_db, patch_lot):
     from backend.api.algo import actions_live
 
     b = StubBroker()

@@ -26,7 +26,8 @@ from litestar.exceptions import HTTPException
 
 from backend.api.routes.orders_basket_log import _bk_log_request
 from backend.api.routes.orders_close_guard import overclosing_legs, stale_leg_close, unbacked_closes
-from backend.api.routes.orders_leg_checks import clear_breaker, leg_refusal, note_rejection
+from backend.api.routes.orders_leg_checks import (
+    clear_breaker, leg_refusal, lot_cap_breached, note_rejection)
 from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange, exch_or_default
 from backend.brokers.priority import order_to_thread
@@ -497,6 +498,7 @@ async def basket_order_handler(
     await confirm_basket(data, eff_mode, await unbacked_closes(data, eff_mode))
 
     over = await overclosing_legs(data, eff_mode)
+    cap_used: dict[int, float] = {}  # strategy cap, summed over every leg (#192)
 
     async def _dispatch_group(g: int, grp: BasketGroup) -> BasketGroupResult:
         account = (grp.account or "").strip()
@@ -654,7 +656,8 @@ async def basket_order_handler(
                 # dict, and broker.place_order) — mirrors /ticket's
                 # data.intent mutation (orders_place.py).
                 _leg_verified_intent = "close" if _leg_close else None
-                if not _leg_close and not _is_mcx and _lots > FO_FAT_FINGER_LOT_CAP:
+                _cap = lot_cap_breached(exch, _lots, _leg_close)
+                if _cap and not _is_mcx:
                     logger.warning(
                         "[FAT-FINGER-GUARD] basket leg rejected: "
                         "acct=%s sym=%s lots=%s lot_size=%s",
@@ -668,7 +671,7 @@ async def basket_order_handler(
                     continue
                 # MCX 20-lot cap — close orders are exempt (operator must
                 # be able to close any open position regardless of size).
-                if _is_mcx and not _leg_close and _lots > 20:
+                if _cap and _is_mcx:
                     logger.error(
                         "[MCX-SIZE-GUARD] basket leg rejected: "
                         "acct=%s sym=%s lots=%s lot_size=%s "
@@ -678,14 +681,14 @@ async def basket_order_handler(
                     leg_results.append(BasketLegResult(
                         leg_index=i, order_id=None, status="error",
                         error=(f"Order size {_lots} lots for {sym} exceeds "
-                               f"the 20-lot MCX safety limit. Contact support "
+                               f"the {_cap}-lot MCX safety limit. Contact support "
                                f"to increase the limit."),
                     ))
                     continue
             else:
                 qty = input_qty   # equity: raw shares
 
-            _refused = await leg_refusal(leg, eff_mode, account, exch, sym, side, qty)
+            _refused = await leg_refusal(leg, eff_mode, account, exch, sym, side, qty, cap_used)
             if _refused:
                 leg_results.append(BasketLegResult(
                     leg_index=i, order_id=None, status="error", error=_refused))

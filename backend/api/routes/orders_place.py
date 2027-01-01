@@ -27,6 +27,7 @@ from backend.api.algo.actions_preflight import MCX_MAX_LOTS, FO_FAT_FINGER_LOT_C
 from backend.api.routes import orders_row_notify as _orn
 from backend.api.routes.orders_close_guard import refuse_stale_close
 from backend.api.routes.orders_confirm import confirm_ticket
+from backend.api.routes.orders_leg_checks import lot_cap_breached
 from backend.shared.exchanges import FO_EXCHANGES
 
 logger = get_logger(__name__)
@@ -162,6 +163,7 @@ async def _enforce_capacity_guard(
     side_kite: str,
     quantity: int,
     price_hint: Optional[float],
+    running: Optional[dict] = None,
 ) -> None:
     """Pre-trade capacity guard for the strategy attached to this order.
 
@@ -207,6 +209,10 @@ async def _enforce_capacity_guard(
 
     px = await _opp_resolve_notional_price(tradingsymbol, price_hint, exchange)
     new_notional = float(quantity) * px
+    # Legs of one request count together (#192). No await until the write below.
+    # max(): an earlier leg that already filled is in open_notional too.
+    if running is not None:
+        open_notional = max(open_notional, running.get(strategy_id, 0.0))
     projected = open_notional + new_notional
     if projected > cap:
         breach = projected - cap
@@ -220,6 +226,8 @@ async def _enforce_capacity_guard(
                 f"Reduce qty or raise the cap on /strategies."
             ),
         )
+    if running is not None:
+        running[strategy_id] = projected
 
 
 # GTT trigger validation (`_gtt_direction_errors`/`_gtt_spec_errors`/
@@ -1327,7 +1335,7 @@ async def _ticket_enforce_lot_and_fat_finger(
     """
     if data.exchange not in _FO_EXCHANGES:
         return
-    if lot_size <= 1:
+    if lot_size < 1:  # unresolved; a confirmed lot of 1 is capped like any other
         return
     _lots = contracts // lot_size
     _claimed_close = (getattr(data, "intent", None) or "").lower() == "close"
@@ -1364,7 +1372,7 @@ async def _ticket_enforce_lot_and_fat_finger(
             "acct=%s sym=%s lots=%s lot_size=%s exchange=%s",
             account, sym, _lots, lot_size, data.exchange,
         )
-    if not _is_close and not _is_mcx and _lots > FO_FAT_FINGER_LOT_CAP:
+    if not _is_mcx and lot_cap_breached(data.exchange, _lots, _is_close):
         logger.warning(
             "[FAT-FINGER-GUARD] rejected: acct=%s sym=%s lots=%s "
             "lot_size=%s (contracts=%d, cap: %d)",

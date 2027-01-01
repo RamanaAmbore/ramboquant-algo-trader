@@ -12,6 +12,7 @@ from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
 from backend.api.algo.actions_preflight import MCX_MAX_LOTS
 from backend.shared.exchanges import is_commodity_exchange, exch_or_default
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.api.routes.orders_leg_checks import lot_cap_breached
 from litestar.exceptions import HTTPException
 import asyncio
 
@@ -195,7 +196,7 @@ def _ticket_check_mcx_size_cap(
     if (getattr(data, "intent", None) or "").lower() == "close":
         return
     _lots = max(1, contracts // lot_size) if lot_size > 0 else contracts
-    if _lots > MCX_MAX_LOTS:
+    if lot_cap_breached(_ticket_exch, _lots, False):
         logger.error(
             f"[MCX-SIZE-GUARD] {_ticket_exch}/{sym}: lots={_lots} "
             f"lot_size={lot_size} — exceeds {MCX_MAX_LOTS}-lot "

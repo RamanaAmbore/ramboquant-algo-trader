@@ -2166,6 +2166,9 @@ class OrdersController(Controller):
         # see `_mo_refuse_halt_on_qty_increase`'s own docstring.
         if data.quantity is not None:
             await _mo_refuse_halt_on_qty_increase(order_id, int(data.quantity))
+            from backend.api.routes.orders_leg_checks import modify_refusal
+            if why := await modify_refusal(order_id, int(data.quantity), data.price):
+                raise HTTPException(status_code=400, detail=why)
         broker = _broker_for(data.account)
         masked = mask_account(data.account)
         # 2026-10 fix: ModifyOrderRequest carries no exchange/tradingsymbol,
@@ -2390,10 +2393,13 @@ class OrdersController(Controller):
         _refuse_broker_mutation_on_dev("cancellation")
         broker = _broker_for(account)
         masked = mask_account(account)
+        from backend.api.algo.actions_live_chase_stop import resolve_replaced_cancel, stop_running_chase
+        target = order_id
         try:
             # Exchange from the AlgoOrder row (Groww segment resolver).
             _exchange = ""
             _algo_id = None
+            _row = None
             try:
                 from sqlalchemy import select as _sel
                 from backend.api.database import async_session  # was an unbound name: lookup always failed silently
@@ -2407,20 +2413,26 @@ class OrdersController(Controller):
                 _algo_id = _row.id if _row else None
             except Exception:
                 pass
-            if _exchange:
-                await order_to_thread(broker.cancel_order, order_id, variety=variety, exchange=_exchange)
-            else:
-                await order_to_thread(broker.cancel_order, order_id, variety=variety)
+            if _row is None:  # the chase may have replaced this id (#192)
+                target, _exchange, _algo_id = await resolve_replaced_cancel(order_id, account)
+            stop_running_chase(_algo_id)  # before the broker call: it may be replacing this id
+            if target and _exchange:
+                await order_to_thread(broker.cancel_order, target, variety=variety, exchange=_exchange)
+            elif target:
+                await order_to_thread(broker.cancel_order, target, variety=variety)
             # Successful broker cancel only: tell chase this was an operator kill (else it re-places).
             try:
                 from backend.api.algo.chase import mark_killed, mark_order_killed
                 mark_killed(order_id)
+                mark_killed(target or order_id)
                 mark_order_killed(_algo_id)   # survives a chase replace (#56)
             except Exception:
                 pass
             invalidate("orders")
             logger.info(f"Order cancelled: {order_id} [{masked}]")
             return CancelOrderResponse(order_id=order_id)
+        except HTTPException:
+            raise
         except Exception as e:
             logger.error(f"Cancel order failed [{masked}] {order_id}: {e}")
             raise HTTPException(status_code=400, detail=str(e))

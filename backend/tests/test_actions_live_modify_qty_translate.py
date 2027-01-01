@@ -46,6 +46,14 @@ from backend.api.algo.actions_live import (
 )
 
 
+@pytest.fixture(autouse=True)
+def _size_cap_passes():
+    """#192: the modify size check reads the row itself; covered in test_order_path_gaps_192."""
+    with patch("backend.api.routes.orders_leg_checks.modify_refusal",
+               AsyncMock(return_value=None)):
+        yield
+
+
 def _make_kite_broker():
     mock_conn = MagicMock()
     mock_kite = create_autospec(KiteConnect, instance=True)

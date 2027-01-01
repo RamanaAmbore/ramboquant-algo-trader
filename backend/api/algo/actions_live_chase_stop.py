@@ -36,6 +36,44 @@ async def stop_chase_for_order(order_id: str) -> None:
         mark_order_killed(row.id)
 
 
+async def resolve_replaced_cancel(order_id: str, account: str) -> "tuple[str | None, str, int | None]":
+    """A manual cancel of an id no row holds now: (id to cancel, exchange, row id).
+
+    The chase is stopped before any broker call, so it cannot place again even if
+    the cancel fails. A None id means the chase has nothing resting to cancel."""
+    from litestar.exceptions import HTTPException
+    from sqlalchemy import select
+    from backend.api.algo.chase import is_chase_active, mark_order_killed
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder, ALGO_ORDER_FINAL_STATUSES
+    try:
+        async with async_session() as s:
+            row = (await s.execute(select(AlgoOrder).where(
+                AlgoOrder.superseded_broker_order_ids_json.contains(f'"{order_id}"')
+            ))).scalars().first()
+    except Exception as e:
+        logger.warning(f"[CANCEL] replaced-order lookup failed for {order_id}: {e}")
+        row = None
+    if row is None or row.account != account:
+        return order_id, "", None
+    # A row can read final while its chase is still going to place again.
+    if row.status in ALGO_ORDER_FINAL_STATUSES and not is_chase_active(row.id):
+        raise HTTPException(status_code=409, detail=(
+            f"Order {order_id} was replaced and its order row is already {row.status}. "
+            "Nothing was cancelled."))
+    mark_order_killed(row.id)
+    target = row.broker_order_id or (None if is_chase_active(row.id) else order_id)
+    return target, row.exchange or "", row.id
+
+
+def stop_running_chase(algo_id) -> None:
+    """Kill a row's chase before its order is cancelled, so a swap in flight
+    cannot place again when that cancel fails. No running chase: nothing to do."""
+    from backend.api.algo.chase import is_chase_active, mark_order_killed
+    if isinstance(algo_id, int) and is_chase_active(algo_id):
+        mark_order_killed(algo_id)
+
+
 async def stop_account_chases(account: str, symbol: "str | None" = None,
                               side: "str | None" = None) -> None:
     """Every running chase in scope, including one between two broker orders."""

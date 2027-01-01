@@ -31,6 +31,14 @@ from litestar.exceptions import HTTPException
 pytestmark = pytest.mark.asyncio
 
 
+@pytest.fixture(autouse=True)
+def _size_cap_passes():
+    """#192: the modify size check reads the row itself; covered in test_order_path_gaps_192."""
+    with patch("backend.api.routes.orders_leg_checks.modify_refusal",
+               AsyncMock(return_value=None)):
+        yield
+
+
 def _fake_request():
     return SimpleNamespace(state=SimpleNamespace(is_demo=False))
 
