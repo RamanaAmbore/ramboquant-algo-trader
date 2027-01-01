@@ -45,8 +45,7 @@ import pytest_asyncio
 @pytest_asyncio.fixture
 async def _expiry_sqlite_session_factory():
     """Real in-memory sqlite DB with lightweight shadow `AlgoOrder` and
-    `Agent` ORM classes, swapped in for `backend.api.models.AlgoOrder`/
-    `Agent` for the duration of the test — same pattern as
+    `Agent` ORM classes, swapped in for the real ones for the test, as in
     `test_order_poll.py:_op_sqlite_session_factory`.
 
     Only the columns the functions under test actually read or write

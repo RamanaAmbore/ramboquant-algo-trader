@@ -40,6 +40,15 @@ def replacement_unwritten(row) -> bool:
             and f'"{current}"' in str(getattr(row, "superseded_broker_order_ids_json", None) or ""))
 
 
+def truth_is_stale(row, truth) -> bool:
+    """The row moved to another order id since the broker was read, or a
+    modify's new order was never written on it: this answer must not end it."""
+    current = getattr(row, "broker_order_id", truth.order_id)
+    if truth.order_id and str(current or "") != truth.order_id:
+        return True
+    return truth.algo_status != "FILLED" and replacement_unwritten(row)
+
+
 async def find_row(order_id: str):
     """The live row that holds this broker order id, now or before a chase
     replaced it."""

@@ -955,16 +955,6 @@ async def get_broker_order_truth(
 
 
 
-def _truth_is_stale(row, truth: "OrderTruth") -> bool:
-    """The row moved to another order id since the read, or a modify's new order
-    was never written on it (#228): this answer must not end it."""
-    from backend.api.algo.order_replace import replacement_unwritten
-    current = getattr(row, "broker_order_id", truth.order_id)
-    if truth.order_id and str(current or "") != truth.order_id:
-        return True
-    return truth.algo_status != "FILLED" and replacement_unwritten(row)
-
-
 async def apply_order_truth(
     algo_order_id: "int | None", truth: "OrderTruth",
     *, withhold_if_active: bool = False,
@@ -1001,11 +991,7 @@ async def apply_order_truth(
     already have their own narrower in-loop timing control) are
     unaffected.
 
-    Known scope gap (deliberate, see the module-level note above): does
-    NOT fire template-attach / ws-resubscribe on a reconciled FILLED —
-    callers that need those side effects use the shared
-    `backend/api/algo/order_poll.py:reconcile_row_and_followup` wrapper
-    instead of calling this function directly.
+    No ws-resubscribe on FILLED: use `order_poll.reconcile_row_and_followup`.
     """
     if algo_order_id is None or not truth.available or truth.algo_status is None:
         return False
@@ -1020,7 +1006,8 @@ async def apply_order_truth(
         if row is None:
             return False
         from backend.api.routes.orders_partial_fill import book_if_already_ended, book_partial_fill, price_reconciled_fill, trim_to_traded
-        if _truth_is_stale(row, truth):
+        from backend.api.algo.order_replace import truth_is_stale
+        if truth_is_stale(row, truth):
             return False
         if row.status == truth.algo_status or row.status in ALGO_ORDER_FINAL_STATUSES:
             await book_if_already_ended(_s, row, truth)  # #211
