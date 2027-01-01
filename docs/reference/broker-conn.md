@@ -22,15 +22,20 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Choke points: `quote_gateway.order_read` (order quotes), `chase_broker._run` (chase, level 1).
 
 **API order threads**: `order_to_thread` / `run_order` / `run_safety`
-(`backend/shared/helpers/order_pool.py`) run order calls on 8 threads for level 2 and 8 for level 1, not
+(`backend/shared/helpers/order_pool.py`) run order calls on 16 threads for level 2 and 16 for level 1, not
 on the default pool. Nothing on those pools may submit to them and wait.
 
-**Order events**: `order_event_queue` is `on_full="keep"`: no row is dropped on overflow or shutdown.
+**Order events**: `order_event_queue` is `on_full="keep"`: rows are kept past `max_queue` (10 000) up to
+100 000, then dropped with an ERROR. A row the database can never accept (SQLSTATE 22, 23, 54, or a value
+the driver cannot encode) is dropped with an ERROR instead of being retried; other errors are retried.
+Shutdown drains this queue first and again after the other queues.
 
 **Broker throttle and conn service**: slot times per group are unchanged; only who takes a due slot
 differs. Order side (1-2) gets at most 4 slots in a row while 3-4 waits, and inside each side the same
-rule applies to 1 against 2 and 3 against 4. With all four waiting, 25 slots go 16 / 4 / 4 / 1. On
-Kite's 1/s `quote` group a level 4 call can then wait about 28 s (conn client timeout 30 s). The conn
+rule applies to 1 against 2 and 3 against 4. With all four waiting, 25 slots go 16 / 4 / 4 / 1. Kite's 1/s
+`quote` group is the exception: levels 1 and 2 take turns (10 / 10 / 4 / 1), so a level 2 quote is not held
+behind every running chase. A single level 4 call can there wait about 28 s, close to the 30 s conn client
+timeout; a second level 4 call queued behind it can exceed the timeout while all levels stay busy. The conn
 service runs level 1 and level 2 on separate pools of 16 threads.
 
 **Wire to the conn service**: level in body field `level` / header `X-Ramboq-Level`. Levels 1-2 also

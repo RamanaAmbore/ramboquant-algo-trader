@@ -208,3 +208,33 @@ def test_book_fan_out_never_runs_below_screen_level():
             with at_level(declared):
                 read()
             assert seen == [ran, ran], declared
+
+
+def test_kite_quote_alternates_levels_one_and_two():
+    from backend.brokers.adapters.kite import _KITE_RATE_LIMITER
+    assert _KITE_RATE_LIMITER._lanes["quote"].top_limit == 1
+    assert _KITE_RATE_LIMITER._lanes["orders"].top_limit == rate_limiter.MAX_HIGH_STREAK
+    lanes = _Lanes(threading.RLock(), 1)
+    for _ in range(8):                      # eight chases already queued
+        lanes.levels[1].append(1)
+        lanes.slots.append(0.0)
+    lanes.levels[2].append(2)
+    lanes.slots.append(0.0)
+    served = []
+    while lanes.levels[2]:
+        served.append(lanes.head())
+        lanes.serve()
+    assert served == [1, 2]                 # not behind the other seven
+
+
+def test_all_four_on_the_quote_group():
+    lanes, out = _Lanes(threading.RLock(), 1), []
+    for level in (1, 2, 3, 4):
+        lanes.levels[level].append(level)
+    for _ in range(250):
+        level = lanes.head()
+        lanes.slots.append(0.0)
+        lanes.serve()
+        lanes.levels[level].append(level)
+        out.append(level)
+    assert [out.count(n) for n in (1, 2, 3, 4)] == [100, 100, 40, 10]

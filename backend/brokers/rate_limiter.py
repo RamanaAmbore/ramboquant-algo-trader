@@ -28,18 +28,21 @@ def set_wait_observer(fn: Optional[Callable[[str, float], None]]) -> None:
 # two-sided choices: order side (1-2) against the rest (3-4), then level 1
 # against 2 and level 3 against 4. In each, the higher side takes at most
 # MAX_HIGH_STREAK slots in a row while the lower one waits. With all four
-# levels waiting all the time, 25 slots go 16 / 4 / 4 / 1.
+# levels waiting all the time, 25 slots go 16 / 4 / 4 / 1. A group may set a
+# smaller level 1 streak (`top_streaks`): on a slow group a level 2 order
+# decision behind many level 1 chase reads would otherwise wait too long.
 MAX_HIGH_STREAK = 4
 
 
-def _take_high(high: bool, low: bool, streak: int) -> bool:
-    return high and (not low or streak < MAX_HIGH_STREAK)
+def _take_high(high: bool, low: bool, streak: int, limit: int = MAX_HIGH_STREAK) -> bool:
+    return high and (not low or streak < limit)
 
 
 class _Lanes:
     """Waiters of one group, one FIFO per level. Guarded by `cond`."""
 
-    def __init__(self, lock) -> None:
+    def __init__(self, lock, top_limit: int = MAX_HIGH_STREAK) -> None:
+        self.top_limit = top_limit
         self.cond = threading.Condition(lock)
         self.slots: list[float] = []   # heap: reserved grant times, one per waiter
         self.levels: dict[int, deque] = {level: deque() for level in LEVELS}
@@ -52,7 +55,7 @@ class _Lanes:
         q = self.levels
         order_side = _take_high(bool(q[1] or q[2]), bool(q[3] or q[4]), self.streak)
         if order_side:
-            return (1 if _take_high(bool(q[1]), bool(q[2]), self.top_streak) else 2), True
+            return (1 if _take_high(bool(q[1]), bool(q[2]), self.top_streak, self.top_limit) else 2), True
         return (3 if _take_high(bool(q[3]), bool(q[4]), self.low_streak) else 4), False
 
     def head(self):
@@ -92,7 +95,8 @@ class TokenBucketLimiter:
     """
 
     def __init__(self, limits: Dict[str, Tuple[float, float]],
-                 priority_groups: Iterable[str] = ()) -> None:
+                 priority_groups: Iterable[str] = (),
+                 top_streaks: Optional[Dict[str, int]] = None) -> None:
         """Initialize limiter with per-endpoint capacity and refill rates.
 
         Args:
@@ -101,7 +105,8 @@ class TokenBucketLimiter:
         self._buckets: Dict[str, Dict[str, float]] = {}
         self._lock = threading.RLock()
         self._lanes: Dict[str, _Lanes] = {
-            g: _Lanes(self._lock) for g in priority_groups}
+            g: _Lanes(self._lock, (top_streaks or {}).get(g, MAX_HIGH_STREAK))
+            for g in priority_groups}
 
         for group, (capacity, period) in limits.items():
             refill_rate = capacity / period if period > 0 else 0
