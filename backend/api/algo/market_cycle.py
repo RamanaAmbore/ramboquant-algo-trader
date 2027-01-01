@@ -539,6 +539,8 @@ class Engine:
         return await self._start(task, row, rows, ctx, times)
 
     async def _start(self, task: Task, row: Any, rows: dict, ctx: Ctx, times: dict) -> bool:
+        from backend.api.priority_levels import activity_level
+        from backend.brokers.priority import at_level
         from backend.shared.helpers.tasks import spawn_retained
         if self._started_in_pass and self.spacing_s:
             await asyncio.sleep(self.spacing_s)
@@ -554,8 +556,10 @@ class Engine:
         mlog.log_transition(claimed, row.status, "started")
         ctx.attempt = attempts
         ctx.first_run = row.last_started_at is None
-        self.handles[(row.cycle_date, task.key)] = spawn_retained(
-            execute(self.cycle, self.store, task, claimed, ctx), name=f"market-cycle-{task.key}")
+        with at_level(activity_level(task.key)):  # the task keeps it
+            self.handles[(row.cycle_date, task.key)] = spawn_retained(
+                execute(self.cycle, self.store, task, claimed, ctx),
+                name=f"market-cycle-{task.key}")
         return True
 
     async def _alerts(self, dates: list, now: datetime) -> None:

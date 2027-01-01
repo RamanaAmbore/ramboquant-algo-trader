@@ -205,6 +205,8 @@ from backend.api.background_tasks.trade_fill_poll import start_tasks as _start_t
 from backend.api.background_tasks.market_cycle_task import start_tasks as _start_market_cycle_tasks  # noqa: E402
 from backend.shared.helpers.settings_live import ServiceRestart, alert_restart_failed, reload_forever as _settings_reload  # noqa: E402
 from backend.shared.helpers.tasks import spawn_retained  # noqa: E402
+from backend.api.priority_levels import task_level  # noqa: E402
+from backend.brokers.priority import SCREEN, at_level, set_level  # noqa: E402
 
 async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
     """Supervisor wrapper for long-running background tasks.
@@ -220,6 +222,7 @@ async def _supervised(coro_fn, *, name: str, restart_delay: int = 60) -> None:
         asyncio.create_task(_supervised(lambda: _task_bar(state), name="bar"))
     """
     restarted = False  # the current run was started by a settings change
+    set_level(task_level(name))  # this coroutine is its own task (#197)
     while True:
         try:
             await coro_fn()
@@ -266,38 +269,41 @@ async def on_startup(app) -> None:
             _plo_exc,
         )
     logger.info("Background: start_persist_flush done, creating tasks")
-    app.state.bg_tasks = [
-        # One-shot (hydrate + spawn): NOT _supervised, which would tight-loop it.
-        (_market_task := asyncio.create_task(_task_market(state), name="bg-market")),
-        asyncio.create_task(_supervised(_task_news_keepwarm,                   name="bg-news-keepwarm"),   name="bg-news-keepwarm"),
-        asyncio.create_task(_supervised(lambda: _task_performance(state),      name="bg-performance"),     name="bg-performance"),
-        # One-shot start-up loads (NOT _supervised); the daily dumps are market cycle tasks.
-        asyncio.create_task(_task_instruments(),                                name="bg-instruments"),
-        asyncio.create_task(_task_chain_instruments(),                          name="bg-chain-instruments"),
-        asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
-        *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
-        spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
-        # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
-        # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT
-        # deploy-coupling note). Per-fill `trade_fills` poll (prod-only, see
-        # background_tasks/trade_fill_poll.py) registers here via spawn_retained.
-        *_start_trade_fill_tasks(_supervised),
-        asyncio.create_task(_supervised(_task_open_order_watchdog,              name="bg-open-order-watchdog"), name="bg-open-order-watchdog"),
-        # "Order poll" (2026-10-23) — periodic, chase-independent
-        # broker-truth sweep covering every live OPEN/CANCEL_FAILED
-        # order, not just chase-driven ones. See
-        # backend/api/algo/order_poll.py's module docstring.
-        asyncio.create_task(_supervised(_task_order_poll,                      name="bg-order-poll"),      name="bg-order-poll"),
-        # Sprint 3 (auto-close-short-option plan) — generic AGENT_CLOSE
-        # hold auto-release scan. See _task_agent_close_auto_release's
-        # own docstring for the kill-switch semantics.
-        asyncio.create_task(_supervised(_task_agent_close_auto_release,       name="bg-agent-close-auto-release"), name="bg-agent-close-auto-release"),
-        *_start_expiry_watch_tasks(_supervised),  # bg-expiry-watch (#114), retained via spawn_retained
-        asyncio.create_task(_supervised(_task_market_lifecycle,                name="bg-market-lifecycle"), name="bg-market-lifecycle"),
-        asyncio.create_task(_supervised(_task_closed_hours_refresh,            name="bg-closed-hours-refresh"), name="bg-closed-hours-refresh"),
-        asyncio.create_task(_supervised(_task_warm_backfill,                   name="bg-warm-backfill"),   name="bg-warm-backfill"),
-        asyncio.create_task(_supervised(_task_deploy_sync_check,                name="bg-deploy-sync-check"), name="bg-deploy-sync-check"),
-    ]
+    # Tasks copy the level at creation; `_supervised` then sets each one's own.
+    # The unsupervised one-shots here are all screen level (TASK_LEVELS).
+    with at_level(SCREEN):
+        app.state.bg_tasks = [
+            # One-shot (hydrate + spawn): NOT _supervised, which would tight-loop it.
+            (_market_task := asyncio.create_task(_task_market(state), name="bg-market")),
+            asyncio.create_task(_supervised(_task_news_keepwarm,                   name="bg-news-keepwarm"),   name="bg-news-keepwarm"),
+            asyncio.create_task(_supervised(lambda: _task_performance(state),      name="bg-performance"),     name="bg-performance"),
+            # One-shot start-up loads (NOT _supervised); the daily dumps are market cycle tasks.
+            asyncio.create_task(_task_instruments(),                                name="bg-instruments"),
+            asyncio.create_task(_task_chain_instruments(),                          name="bg-chain-instruments"),
+            asyncio.create_task(_supervised(lambda: _task_ticker_watchdog(state),  name="bg-ticker-watchdog"), name="bg-ticker-watchdog"),
+            *_start_market_cycle_tasks(_supervised, {"market_hydration": _market_task}),
+            spawn_retained(_supervised(_settings_reload, name="bg-settings-reload"), name="bg-settings-reload"),
+            # `_task_trail_stop`/`_task_oco_pair_watcher` removed (Bracket/Template-GTT
+            # removal, T3.2, 2026-11; see the sub-sprint report for the live-GTT
+            # deploy-coupling note). Per-fill `trade_fills` poll (prod-only, see
+            # background_tasks/trade_fill_poll.py) registers here via spawn_retained.
+            *_start_trade_fill_tasks(_supervised),
+            asyncio.create_task(_supervised(_task_open_order_watchdog,              name="bg-open-order-watchdog"), name="bg-open-order-watchdog"),
+            # "Order poll" (2026-10-23) — periodic, chase-independent
+            # broker-truth sweep covering every live OPEN/CANCEL_FAILED
+            # order, not just chase-driven ones. See
+            # backend/api/algo/order_poll.py's module docstring.
+            asyncio.create_task(_supervised(_task_order_poll,                      name="bg-order-poll"),      name="bg-order-poll"),
+            # Sprint 3 (auto-close-short-option plan) — generic AGENT_CLOSE
+            # hold auto-release scan. See _task_agent_close_auto_release's
+            # own docstring for the kill-switch semantics.
+            asyncio.create_task(_supervised(_task_agent_close_auto_release,       name="bg-agent-close-auto-release"), name="bg-agent-close-auto-release"),
+            *_start_expiry_watch_tasks(_supervised),  # bg-expiry-watch (#114), retained via spawn_retained
+            asyncio.create_task(_supervised(_task_market_lifecycle,                name="bg-market-lifecycle"), name="bg-market-lifecycle"),
+            asyncio.create_task(_supervised(_task_closed_hours_refresh,            name="bg-closed-hours-refresh"), name="bg-closed-hours-refresh"),
+            asyncio.create_task(_supervised(_task_warm_backfill,                   name="bg-warm-backfill"),   name="bg-warm-backfill"),
+            asyncio.create_task(_supervised(_task_deploy_sync_check,                name="bg-deploy-sync-check"), name="bg-deploy-sync-check"),
+        ]
     # Mode 2 (real-data paper) runs on BOTH main and dev branches.
     # The PaperTradeEngine singleton processes its open-order book against
     # real Kite quotes every 5 s so paper orders follow a realistic chase
@@ -326,10 +332,11 @@ async def on_startup(app) -> None:
         await recover_live_chases()
     except Exception as e:
         logger.warning(f"Background: live chase recovery failed: {e}")
-    app.state.bg_tasks.append(
-        asyncio.create_task(paper_engine.tick_loop(interval_seconds=5),
-                            name="bg-paper-chase")
-    )
+    with at_level(task_level("bg-paper-chase")):
+        app.state.bg_tasks.append(
+            asyncio.create_task(paper_engine.tick_loop(interval_seconds=5),
+                                name="bg-paper-chase")
+        )
     logger.info("Background: all tasks started (market, performance, post-market-cron, "
                 "instruments, daily-snapshot, "
                 "ticker-watchdog, paper-chase)")

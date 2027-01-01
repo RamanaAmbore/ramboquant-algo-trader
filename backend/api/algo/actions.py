@@ -16,7 +16,9 @@ Module layout (split from the original 2580-line file):
   actions_live.py      — live broker handlers (mode-3)
 """
 
+import functools
 import asyncio
+from backend.brokers.priority import SAFETY, SCREEN, raise_level
 from backend.shared.helpers.tasks import spawn_retained
 import importlib
 import sys
@@ -1087,6 +1089,18 @@ async def resolve_halt_once(context: dict, *, sim_mode: bool = False,
     return value
 
 
+def _at_action_level(run):
+    """Agent actions run at level 1 (#197); a simulator or replay run never
+    goes ahead of live work."""
+    @functools.wraps(run)
+    async def _execute(agent, actions: list, context: dict):
+        simulated = context.get("sim_mode") or context.get("replay_mode")
+        with raise_level(SCREEN if simulated else SAFETY):
+            return await run(agent, actions, context)
+    return _execute
+
+
+@_at_action_level
 async def execute(agent, actions: list, context: dict):
     """
     Execute action chain sequentially. Every broker-hitting action

@@ -2,21 +2,34 @@
 
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
-**Order priority (hard rule)**: every broker call needed to decide on or place an order runs at order
-priority (`backend/brokers/priority.py`): the Kite throttle serves those callers first and the conn
-service runs them on its own pool. Screen polling stays normal.
-- Wrap the leaf broker call only (`order_to_thread`, `as_order`), never a route or a block that creates
-  a task. `run_in_executor` / `submit` do not copy the mark; `bind_priority` carries the caller's
-  (`@for_all_accounts` fan-out), `as_order` forces it.
-- Choke points: `quote_gateway.order_read` (all order quotes), `chase_broker._run` (all chase broker calls).
-- Chain polls share the order lane and Kite's `quote` group with spread-gate, ticket-depth and chase
-  quotes, first come first served. Place, modify and cancel use the `orders` group, so chain polls do
-  not take their slots. There is no third tier.
-- Test: `backend/tests/test_order_priority_wiring_2026_12_31.py`.
+**Priority levels (hard rules, #197)**: levels 1 trading safety, 2 order decision, 3 screens,
+4 background (`backend/brokers/priority.py`). "Order priority" means level 1 or 2.
+- Every entry point declares its level in `backend/api/priority_levels.py` (route owner or handler,
+  background task, market cycle activity). A new one without an entry fails
+  `test_priority_entry_points_197.py`. Undeclared at run time: routes 3, tasks 4.
+- Every broker call needed to decide on or place an order runs at order priority; cancel, kill, chase
+  and agent order actions at level 1 (`safety_priority`, `as_safety`). Simulator and replay agent
+  actions stay at 3. Inner marks only raise a level, never lower it.
+- Inside a screen route or task, mark the leaf broker call only (`order_to_thread`, `as_order`). A task
+  keeps the level it was created at for life.
+- `run_in_executor` / `submit` do not copy the level; `TimedExecutor` (which includes the API's default
+  pool) and `bind_priority` carry it.
+- Positions, holdings and margins reads (`@for_all_accounts`) never run below level 3: one fetch serves
+  screens and order checks. A higher waiter does not otherwise promote a fetch already queued.
+- Choke points: `quote_gateway.order_read` (order quotes), `chase_broker._run` (chase, level 1).
 
-**Wait measurement per priority level (#197 stage 2)**: `backend/shared/helpers/wait_stats.py` counts
-how long calls queue, per (resource, level). Measurement only. Levels are the two that exist at run time,
-`order` and `normal` (roughly levels 1-2 and 3-4 of the #197 design).
+**Broker throttle and conn service**: slot times per group are unchanged; only who takes a due slot
+differs. Order side (1-2) gets at most 4 slots in a row while 3-4 waits, and inside each side the same
+rule applies to 1 against 2 and 3 against 4. With all four waiting, 25 slots go 16 / 4 / 4 / 1. On
+Kite's 1/s `quote` group a level 4 call can then wait about 28 s (conn client timeout 30 s). The conn
+service runs level 1 and level 2 on separate pools of 16 threads.
+
+**Wire to the conn service**: level in body field `level` / header `X-Ramboq-Level`. Levels 1-2 also
+send the old `priority` / `X-Ramboq-Priority` = `order`, which an older conn service understands (dev
+shares prod's conn service). A conn service that gets neither uses level 3.
+
+**Wait measurement per priority level**: `backend/shared/helpers/wait_stats.py` counts how long calls
+queue, per (resource, level `L1`..`L4`). Measurement only.
 - Resources: `limiter:<group>` (broker token buckets; Kite, Dhan and Groww groups of one name share a
   counter), `conn-call-pool`, `conn-book-pool` (positions/holdings/margins reads), `quote-pool`,
   `order-quote-pool`, `chase-pool`, `bg-pool`, `default-pool` (API process).
@@ -25,9 +38,10 @@ how long calls queue, per (resource, level). Measurement only. Levels are the tw
 - Read: `grep "PERF kind=WAITS"` in the API and conn logs (one line per counter, at most every 15 min);
   `waits` in `GET /api/admin/perf/recent` (API process) and in
   `curl --unix-socket /tmp/ramboq_conn.sock http://localhost/internal/perf` (conn process).
-- Not measured: database pool, write queues, SMTP and per-call fan-out pools, browser channels, and an
-  agent's wait behind earlier agents in one pass.
-- Test: `backend/tests/test_wait_stats_197.py`, `backend/tests/broker/test_wait_stats_conn_197.py`.
+- Not measured: per-call fan-out pools, browser channels, and an agent's wait behind earlier agents in
+  one pass.
+- Tests: `backend/tests/test_wait_stats_197.py`, `backend/tests/broker/test_wait_stats_conn_197.py`,
+  `backend/tests/broker/test_priority_levels_wire_197.py`.
 
 **Market-data broker resolution** — SSOT: `get_market_data_broker()` in `registry.py`. 
 Caches via `contextvars.ContextVar` (`_MDB_CTX`) per-request. Selection order: operator pin > 

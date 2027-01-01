@@ -56,6 +56,7 @@ _heartbeat_warned: set[str] = set()
 # recovery incorrectly silence the other's next-cycle warning.
 _heartbeat_cooloff_warned: set[str] = set()
 
+from backend.brokers.priority import BACKGROUND, SCREEN, at_level
 from backend.brokers.service.routes import (
     BrokerDispatchController,
     HealthController,
@@ -368,10 +369,13 @@ async def _start_kite_ticker(app: Litestar) -> None:
         _loop = _asyncio.get_running_loop()
     except RuntimeError:
         _loop = _asyncio.get_event_loop()
-    _loop.create_task(_ticker_watchdog())
-    _loop.create_task(_health_heartbeat())
-    _loop.create_task(_task_prewarm_tokens())
-    _loop.create_task(_task_daily_ticker_cycle())
+    # Each task keeps the priority level it is created at (#197).
+    with at_level(SCREEN):
+        _loop.create_task(_ticker_watchdog())
+        _loop.create_task(_task_prewarm_tokens())
+        _loop.create_task(_task_daily_ticker_cycle())
+    with at_level(BACKGROUND):
+        _loop.create_task(_health_heartbeat())
 
 
 async def _health_heartbeat() -> None:
