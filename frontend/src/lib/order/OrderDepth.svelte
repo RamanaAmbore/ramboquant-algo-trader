@@ -9,6 +9,7 @@
   // just shows "no depth".
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { subscribeQuote, refreshQuote } from '$lib/data/orderQuoteStore.svelte.js';
   import { quoteIsUsable, rejectedQuoteLabel, QUOTE_STALE_AFTER_MS } from './quoteGuard.js';
   import { priceFmt, qtyFmt, aggCompact } from '$lib/format';
@@ -138,7 +139,7 @@
     return untrack(() => {
       const gen = ++_pollGen;
       const sym = symbol;
-      const exch = exchange || 'NFO';
+      const exch = exchange || DEFAULT_FO_EXCHANGE;
       return subscribeQuote(exch, sym, (msg) => onMessage(gen, sym, exch, msg));
     });
   });
@@ -147,7 +148,7 @@
   // already out. Only the counter is tracked: a symbol change subscribes above.
   $effect(() => {
     if (refreshKey <= 0) return;
-    untrack(() => { if (_key) refreshQuote(exchange || 'NFO', symbol); });
+    untrack(() => { if (_key) refreshQuote(exchange || DEFAULT_FO_EXCHANGE, symbol); });
   });
 
   // 5-row scaffold filled from the response. Shorter arrays pad

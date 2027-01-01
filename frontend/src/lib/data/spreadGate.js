@@ -38,6 +38,7 @@
  */
 
 import { decomposeSymbol } from './decomposeSymbol.js';
+import { DEFAULT_FO_EXCHANGE } from './exchangeDefaults.js';
 
 /** Default re-check interval while the gate is open (ms). */
 export const SPREAD_GATE_POLL_MS = 4000;
@@ -506,7 +507,7 @@ export function buildSpreadGatePlan(basket, account, positionRows, maxSpreadPct)
   for (const leg of basket || []) {
     if (leg?.optType !== 'CE' && leg?.optType !== 'PE') continue; // futures legs out of scope
     if (isCloseIntentLeg(leg, leg?.account || account, positionRows)) continue;
-    items.push({ tradingsymbol: leg.sym, exchange: leg.exchange || 'NFO', maxSpreadPct, label: leg.sym });
+    items.push({ tradingsymbol: leg.sym, exchange: leg.exchange || DEFAULT_FO_EXCHANGE, maxSpreadPct, label: leg.sym });
   }
   return items;
 }

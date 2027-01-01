@@ -5,6 +5,7 @@
 // keyed by symbol only and saved to localStorage, so depth does not live there).
 
 import { SvelteMap } from 'svelte/reactivity';
+import { DEFAULT_FO_EXCHANGE } from './exchangeDefaults.js';
 import { fetchQuote } from '$lib/api';
 import { orderInFlight } from '$lib/order/orderPriority.js';
 import { quoteIsUsable } from '$lib/order/quoteGuard.js';
@@ -19,7 +20,7 @@ const _entries = new Map();
 const _tops = new SvelteMap();
 
 export const quoteKey = (/** @type {string} */ exchange, /** @type {string} */ symbol) =>
-  `${String(exchange || 'NFO').toUpperCase()}:${String(symbol || '').toUpperCase()}`;
+  `${String(exchange || DEFAULT_FO_EXCHANGE).toUpperCase()}:${String(symbol || '').toUpperCase()}`;
 
 function _entry(/** @type {string} */ exchange, /** @type {string} */ symbol) {
   const key = quoteKey(exchange, symbol);

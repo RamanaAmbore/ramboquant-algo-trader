@@ -1,4 +1,5 @@
 import { resolveVirtual } from './rootOf.js';
+import { DEFAULT_COMMODITY_EXCHANGE } from './exchangeDefaults.js';
 import { futureMonthKey } from './decomposeSymbol.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
@@ -695,7 +696,7 @@ export function buildUnderlyingSpotPairs({ roots, anchors = [], findNearestFutur
     if (!anchor || out.some((p) => p.quoteKey.endsWith(`:${anchor}`))) continue;
     out.push({
       root: `${anchor}__ANCHOR`,
-      quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), a?.fallbackExchange || 'MCX'),
+      quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), a?.fallbackExchange || DEFAULT_COMMODITY_EXCHANGE),
     });
   }
   return out;

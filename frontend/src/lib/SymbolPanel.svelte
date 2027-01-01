@@ -1,5 +1,6 @@
 <script>
   import TrendIcon from '$lib/icons/TrendIcon.svelte';
+  import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   // SymbolPanel — unified symbol-keyed modal. Replaces three older
   // surfaces: OrderEntryShell (tabbed order entry), SymbolChartModal
   // (standalone chart popup), and SymbolActions (the ⋯ row-menu).
@@ -1398,7 +1399,7 @@
     snap:       liveSnap(String(leg.sym || '').toUpperCase()),
     quoteLtp:   leg.ltp ?? null,
     limit:      leg.limit,
-    marketOpen: segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase()),
+    marketOpen: segmentOpenForExchange(String(leg.exchange || DEFAULT_FO_EXCHANGE).toUpperCase()),
   });
 
   /** Submit every leg in the shell basket via POST /api/orders/basket. */
@@ -1472,11 +1473,11 @@
       for (const leg of draftLegs) {
         try {
           // #24: live LTP open / last LTP closed; `leg.limit` is the last resort.
-          const marketOpen = segmentOpenForExchange(String(leg.exchange || 'NFO').toUpperCase());
+          const marketOpen = segmentOpenForExchange(String(leg.exchange || DEFAULT_FO_EXCHANGE).toUpperCase());
           let dp = _legDraftPx(leg);
           // A leg with no price of its own (futures) takes the close snapshot.
           if (dp.price == null && !marketOpen) {
-            dp = resolveDraftPrice({ marketOpen, quoteLtp: await fetchClosePrice(leg.exchange || 'NFO', leg.sym, batchQuote) });
+            dp = resolveDraftPrice({ marketOpen, quoteLtp: await fetchClosePrice(leg.exchange || DEFAULT_FO_EXCHANGE, leg.sym, batchQuote) });
           }
           draftNotes.push(dp.source);
           const px = dp.price;
@@ -1484,10 +1485,10 @@
             * (leg.side === 'SELL' ? -1 : 1);
           const id = await payoffDrafts.add({
             symbol:     leg.sym,
-            exchange:   leg.exchange || 'NFO',
+            exchange:   leg.exchange || DEFAULT_FO_EXCHANGE,
             qty:        signedQty,
             avg_cost:   px,
-            underlying: rootOf(leg.sym, leg.exchange || 'NFO'),
+            underlying: rootOf(leg.sym, leg.exchange || DEFAULT_FO_EXCHANGE),
             account:    legAccountOf(leg) || null,
           });
           if (id != null) draftOk++;
@@ -1599,7 +1600,7 @@
         const _pi = _resolveLegSubmitFields(leg);
         return {
         tradingsymbol:    leg.sym,
-        exchange:         leg.exchange || 'NFO',
+        exchange:         leg.exchange || DEFAULT_FO_EXCHANGE,
         transaction_type: leg.side,
         // v2 API (2026-07-08): send LOTS for F&O (lotSize > 1),
         // raw shares for equity. Backend multiplies lots × lot_size

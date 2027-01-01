@@ -7,6 +7,7 @@
 // No runes anywhere in this file.
 
 import { decomposeSymbol } from './decomposeSymbol.js';
+import { DEFAULT_FO_EXCHANGE } from './exchangeDefaults.js';
 import { rootOf } from './rootOf.js';
 
 /**
@@ -58,7 +59,7 @@ export function draftEntryToBody(entry) {
   const qty = Number(entry.qty || 0);
   return {
     symbol:           String(entry.symbol || '').toUpperCase(),
-    exchange:         String(entry.exchange || 'NFO'),
+    exchange:         String(entry.exchange || DEFAULT_FO_EXCHANGE),
     transaction_type: /** @type {'BUY'|'SELL'} */ (qty < 0 ? 'SELL' : 'BUY'),
     // Contracts-equivalent, NOT lots — matches AlgoOrder.quantity's unit
     // everywhere downstream (see backend DraftOrderRequest docstring).

@@ -326,7 +326,7 @@
       // subscribe to it so NavStrip's Exp P&L reads a live tick on the SAME
       // contract the Payoff chart / Legs grid price off.
       const anchor = p?.underlying_anchor_contract ? String(p.underlying_anchor_contract).toUpperCase() : '';
-      if (anchor) anchors.push({ anchor, fallbackExchange: p?.exchange || 'MCX' });
+      if (anchor) anchors.push({ anchor, fallbackExchange: p?.exchange });
     }
     const pairs = buildUnderlyingSpotPairs({ roots, anchors, findNearestFuture, listExchangesForSymbol });
     if (pairs.length === 0) return;

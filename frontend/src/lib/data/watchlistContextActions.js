@@ -20,6 +20,7 @@
  */
 
 import { addWatchlistItem, removeWatchlistItem } from '$lib/api';
+import { DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import { loadWatchlistSymbols, invalidateWatchlistSymbols } from './watchlistSymbols.js';
 
 /**
@@ -48,7 +49,7 @@ export async function addSymbolToDefaultWatchlist(tradingsymbol, exchange) {
   const { defaultListId } = await loadWatchlistSymbols();
   if (defaultListId == null) return { ok: false, reason: 'No watchlist available' };
   try {
-    await addWatchlistItem(defaultListId, sym, exchange || 'NSE');
+    await addWatchlistItem(defaultListId, sym, exchange || DEFAULT_CASH_EXCHANGE);
     invalidateWatchlistSymbols();
     return { ok: true };
   } catch (e) {

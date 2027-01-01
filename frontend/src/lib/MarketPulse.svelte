@@ -15,6 +15,7 @@
 
   import './marketPulse.css';
   import { createPulseTicketActions } from '$lib/data/pulseTicketActions.js';
+  import { DEFAULT_CASH_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { buildPulseColumnSets } from '$lib/data/pulseColumnSets.js';
   import { createBucketGrid, createSummaryGrid } from '$lib/data/pulseGridBuild.js';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
@@ -403,7 +404,7 @@
     // Resolve the actual NSE/BSE tradingsymbol for the index/stock.
     const idx  = INDEX_LTP_KEY[optionPickerUnderlying.name];
     const sym  = idx?.tradingsymbol ?? optionPickerUnderlying.name;
-    const exch = idx?.exchange ?? 'NSE';
+    const exch = idx?.exchange ?? DEFAULT_CASH_EXCHANGE;
     try {
       await addToWatchlistDeduped(targetId, sym, exch);
       symInput = '';
@@ -563,7 +564,7 @@
   $effect(() => {
     const sig = movers
       .filter(m => m?.tradingsymbol)
-      .map(m => `${String(m?.exchange || 'NSE').toUpperCase()}:${String(m.tradingsymbol).toUpperCase()}`)
+      .map(m => `${String(m?.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase()}:${String(m.tradingsymbol).toUpperCase()}`)
       .sort()
       .join(',');
     if (sig === _moverSparkSig) return;
@@ -1077,7 +1078,7 @@
         .filter(m => m?.tradingsymbol)
         .map(m => ({
           tradingsymbol: String(m.tradingsymbol).toUpperCase(),
-          exchange: String(m.exchange || 'NSE').toUpperCase(),
+          exchange: String(m.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase(),
         }));
       await loadMovers();
       moversChanged = true;
@@ -1369,7 +1370,7 @@
     for (const row of unifiedRows) {
       if (!row.tradingsymbol) continue;
       const sym  = String(row.tradingsymbol).toUpperCase();
-      const exch = String(row.exchange || 'NSE').toUpperCase();
+      const exch = String(row.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase();
       const key  = `${exch}:${sym}`;
       if (!seen.has(key)) {
         seen.add(key);

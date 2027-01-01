@@ -15,6 +15,7 @@
 // on every ag-Grid redraw — not the stale binding captured at mount.
 
 import { PILL_LABELS } from '$lib/data/pSlotLabels.js';
+import { DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import { PCT_LABELS, PRICE_CHANGE_HINT } from '$lib/data/pctLabels.js';
 import { aggCompact, ltpDayClass, pctFmtGrid as _pctFmtGrid } from '$lib/format.js';
 import { dayChangePct } from '$lib/data/nav.js';
@@ -862,7 +863,7 @@ export function mkRightColDefs({
         const heldAbs = Math.abs(Number(p.data.qty_hold) || 0);
         if (heldAbs === 0) return null;
         if (!getLiveLtpSnap) return p.data.cur_val;
-        if (!segmentOpenForExchange(p.data.exchange || 'NSE')) return p.data._cur_val_fallback ?? p.data.cur_val;
+        if (!segmentOpenForExchange(p.data.exchange || DEFAULT_CASH_EXCHANGE)) return p.data._cur_val_fallback ?? p.data.cur_val;
         const quoteSym = String(p.data.quote_symbol || '').toUpperCase();
         const sym = String(p.data.tradingsymbol || '').toUpperCase();
         const ltp = getLiveLtpSnap()[quoteSym || sym];

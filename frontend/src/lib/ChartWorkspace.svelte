@@ -42,6 +42,7 @@
   //   onSymbolChange?  — callback when the operator picks a new symbol
 
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
+  import { DEFAULT_COMMODITY_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { symbolRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
@@ -298,7 +299,7 @@
     const expLabel  = `${expDate.getDate()} ${MONTHS[expDate.getMonth()]}`;
     return {
       contract:   String(fut.s),
-      exchange:   String(fut.e || 'MCX'),
+      exchange:   String(fut.e || DEFAULT_COMMODITY_EXCHANGE),
       expiryIso,
       expLabel,
       daysLeft,

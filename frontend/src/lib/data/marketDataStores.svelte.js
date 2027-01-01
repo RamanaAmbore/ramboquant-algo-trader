@@ -25,6 +25,7 @@
  */
 
 import { createDataStore, TTL } from './dataStore.svelte.js';
+import { DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import {
   fetchPositions, fetchHoldings, fetchFunds,
   fetchWatchlist,
@@ -753,7 +754,7 @@ export const moversStore = createDataStore({
       const pct = Number(it.change_pct ?? 0);
       rows.push({
         tradingsymbol:   sym,
-        exchange:        it.exchange ?? 'NSE',
+        exchange:        it.exchange ?? DEFAULT_CASH_EXCHANGE,
         last_price:      Number(it.last_price ?? 0),
         change_pct:      pct,
         peak_pct:        Number(it.peak_pct ?? pct),

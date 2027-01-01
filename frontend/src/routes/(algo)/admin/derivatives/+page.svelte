@@ -6,6 +6,7 @@
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
   import { todayCurveOffset, liveDteDays } from '$lib/data/dteSlider.js';
+  import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
   import { downloadBlob } from '$lib/data/derivativesPageHelpers.js';
@@ -3786,7 +3787,7 @@
     // in line with that established, correct convention.
     openTicket({
       symbol:   resolvedSym,
-      exchange: rowExch || inst?.e || 'NFO',
+      exchange: rowExch || inst?.e || DEFAULT_FO_EXCHANGE,
       side:     effectiveSignedQty < 0 ? 'BUY' : 'SELL',   // opposite of held
       action:   'close',
       qty,
@@ -3854,7 +3855,7 @@
     const _draftRootFut = _draftRoot ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,
-      exchange:  inst?.e || _draftRootFut?.e || 'NFO',
+      exchange:  inst?.e || _draftRootFut?.e || DEFAULT_FO_EXCHANGE,
       side,
       action:    'open',
       qty,
@@ -4147,7 +4148,7 @@
     /** @type {string|undefined} */ exchange,
   ) {
     if (defaultWatchlistId == null) throw new Error('No default watchlist');
-    await addWatchlistItem(defaultWatchlistId, String(sym), exchange || 'NFO');
+    await addWatchlistItem(defaultWatchlistId, String(sym), exchange || DEFAULT_FO_EXCHANGE);
   }
 
   /** Account list to feed the OrderTicket — prefers the unmasked
@@ -6688,7 +6689,7 @@
         key:      `${sideTag}|${cellKey}|${Date.now()}`,
         side:     sideTag,
         sym,
-        exchange: payload.exchange || 'NFO',
+        exchange: payload.exchange || DEFAULT_FO_EXCHANGE,
         lots,
         lotSize:  lotSizeFrom(getInstrument(sym), { lot_size: payload.lotSize }), // 0 = unknown: blocked
         product:  payload.product || 'NRML',

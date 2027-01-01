@@ -13,6 +13,7 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import { mockWatchlistApi, mockEmptyBooks } from './fixtures/watchlistMock.js';
 import { mockInstrumentMaster } from './fixtures/instrumentMaster.js';
 import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { mockPulseEnv, PULSE_BOOK } from './fixtures/pulseEnv.js';
 
 const inDays = (n) => new Date(Date.now() + n * 86_400_000)
   .toLocaleDateString('en-CA', { timeZone: 'Asia/Kolkata' });
@@ -75,3 +76,15 @@ for (const sym of ['M&M', 'RELIANCE']) {
     expect(new URL((await asked).url()).searchParams.get('exchange')).toBe('NSE');
   });
 }
+
+// #82: a book row that carries no exchange is still quoted as F&O.
+test('pulse quotes a position row without an exchange on NFO', async ({ page }) => {
+  const sym = 'NIFTY99DECFUT';
+  const row = { ...PULSE_BOOK[1], tradingsymbol: sym, symbol: sym, exchange: '' };
+  const keys = new Set();
+  await loginAsAdmin(page);
+  await mockPulseEnv(page, { rows: [row], onBatch: (k) => k.forEach((x) => keys.add(x)) });
+  await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
+  await expect.poll(() => [...keys].filter((k) => k.endsWith(`:${sym}`)), { timeout: 30_000 })
+    .toContain(`NFO:${sym}`);
+});

@@ -28,6 +28,7 @@
 // PerformancePage.svelte can reuse the exact same mapping — see
 // draftRowMerge.js's own docblock for the full rationale.
 import { closedEntryAvg } from '$lib/data/closedQty.js';
+import { DEFAULT_FO_EXCHANGE, DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import { draftEntryToPositionRow } from './draftRowMerge.js';
 // holdingDayPnl (2026-12 Wave 2 Fix 2) — a plain, Svelte-rune-free pure
 // function (nav.js carries no $state/$derived), safe to import directly
@@ -337,7 +338,7 @@ function _badgeExistingRowsForMover(byKey, sym, m, liveChangePct) {
  */
 function _populateMoverRow(row, m, snap, liveLtp, liveChangePct, liveClose) {
   row.src.m = true;
-  row.exchange      = row.exchange || m.exchange || 'NSE';
+  row.exchange      = row.exchange || m.exchange || DEFAULT_CASH_EXCHANGE;
   row.tradingsymbol = String(m.tradingsymbol || '').toUpperCase();
   if (m.quote_symbol) row.quote_symbol = m.quote_symbol;
   if (row.ltp        == null && liveLtp       != null) row.ltp        = liveLtp;
@@ -463,7 +464,7 @@ export function mergePositionRows(byKey, pos, includePos, cq, ctx) {
   const get = makeRowFactory(byKey);
   const { snapOf, getInst, nonLiveMode = null } = ctx;
   for (const r of pos) {
-    const exch = r.exchange || 'NFO';
+    const exch = r.exchange || DEFAULT_FO_EXCHANGE;
     const sym  = String(r.symbol || r.tradingsymbol || '').toUpperCase();
     if (!sym) continue;
     // Base key is always symbol+account (2026-10 Part A — one row per
@@ -699,7 +700,7 @@ export function mergeDraftRows(byKey, draftEntries, ctx) {
     if (!shaped) continue;
     const lookupKey = `${shaped.tradingsymbol}::draft::${shaped.draftId}`;
     const row = get(lookupKey, 'positions');
-    row.exchange      = shaped.exchange || row.exchange || 'NFO';
+    row.exchange      = shaped.exchange || row.exchange || DEFAULT_FO_EXCHANGE;
     row.tradingsymbol = shaped.tradingsymbol;
     if (!row.quote_symbol) row.quote_symbol = shaped.tradingsymbol;
     row.source  = 'draft';
@@ -766,7 +767,7 @@ export function mergeHoldingRows(byKey, hold, includeHold, cq, ctx) {
   const get = makeRowFactory(byKey);
   const { snapOf, getInst, isMarketOpen } = ctx;  // isMarketOpen: explicit interface contract; no closed-hours gate by design (snapshot LTP is valid post-close)
   for (const r of hold) {
-    const exch = r.exchange || 'NSE';
+    const exch = r.exchange || DEFAULT_CASH_EXCHANGE;
     const sym  = String(r.symbol || r.tradingsymbol || '').toUpperCase();
     if (!sym) continue;
     const row = get(sym, 'holdings');
