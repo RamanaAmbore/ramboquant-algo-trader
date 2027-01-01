@@ -27,6 +27,7 @@ const __dir = dirname(fileURLToPath(import.meta.url));
 
 // Source-file paths for stale-code checks (dimension 3 — no server needed).
 // The root sets moved to the shared registry (underlyingRoots.js); resolveUnderlying.js re-exports them.
+const _INDEX_MAP_SRC = join(__dir, '../../frontend/src/lib/data/resolveUnderlying.js');
 const _RESOLVE_SRC = join(__dir, '../../frontend/src/lib/data/underlyingRoots.js');
 const _WORKSPACE_SRC = join(__dir, '../../frontend/src/lib/ChartWorkspace.svelte');
 const _TOOLTIP_SRC = join(__dir, '../../frontend/src/lib/chart/OhlcvTooltip.svelte');
@@ -93,22 +94,20 @@ test.describe('stale-code: ChartWorkspace.svelte', () => {
     src = readFileSync(_WORKSPACE_SRC, 'utf-8');
   });
 
-  // Fix #18 — _KITE_INDEX_TO_ROOT completeness
-  test('Fix #18: _KITE_INDEX_TO_ROOT contains SENSEX entry', () => {
-    // Check that the local map inside ChartWorkspace has SENSEX
-    const mapBlock = src.slice(
-      src.indexOf('const _KITE_INDEX_TO_ROOT'),
-      src.indexOf('};', src.indexOf('const _KITE_INDEX_TO_ROOT')) + 2,
-    );
-    expect(mapBlock).toContain("'SENSEX'");
+  // Fix #18 — index quote-key map completeness. The chart reads the shared
+  // map (#95): INDEX_LTP_KEY in resolveUnderlying.js, reversed.
+  const indexBlock = () => {
+    const shared = readFileSync(_INDEX_MAP_SRC, 'utf-8');
+    const i = shared.indexOf('export const INDEX_LTP_KEY');
+    return shared.slice(i, shared.indexOf('\n};', i));
+  };
+  test('Fix #18: the shared index map contains SENSEX and the chart reads it', () => {
+    expect(indexBlock()).toContain("'SENSEX'");
+    expect(src).toContain('KITE_INDEX_QUOTE_KEY_TO_ROOT[upper]');
   });
 
-  test('Fix #18: _KITE_INDEX_TO_ROOT contains BANKEX entry', () => {
-    const mapBlock = src.slice(
-      src.indexOf('const _KITE_INDEX_TO_ROOT'),
-      src.indexOf('};', src.indexOf('const _KITE_INDEX_TO_ROOT')) + 2,
-    );
-    expect(mapBlock).toContain("'BANKEX'");
+  test('Fix #18: the shared index map contains BANKEX', () => {
+    expect(indexBlock()).toContain("'BANKEX'");
   });
 
   // Fix #12 — MCX overlay exchange

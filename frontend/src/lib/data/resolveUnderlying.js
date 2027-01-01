@@ -607,18 +607,18 @@ export const INDEX_LTP_KEY = {
 // for the existing importers.
 export { MCX_COMMODITIES, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES, CDS_CURRENCIES };
 
+/** Index spot tradingsymbol -> F&O root (reverse of INDEX_LTP_KEY). */
+export const INDEX_NAME_TO_ROOT = Object.fromEntries(
+  Object.entries(INDEX_LTP_KEY).map(([root, v]) => [v.tradingsymbol, root]),
+);
+
 // Kite spot-index quote-keys → tradeable F&O underlying root. The chart
 // + order modals use the same translation so e.g. "NIFTY 50" → "NIFTY"
 // → NIFTY*FUT instead of trying to place an index spot order / fetch a
-// chart by the non-tradeable spot key.
+// chart by the non-tradeable spot key. NIFTY NEXT 50 has no LTP-key row.
 export const KITE_INDEX_QUOTE_KEY_TO_ROOT = {
-  'NIFTY 50':           'NIFTY',
-  'NIFTY BANK':         'BANKNIFTY',
-  'NIFTY FIN SERVICE':  'FINNIFTY',
-  'NIFTY MID SELECT':   'MIDCPNIFTY',
+  ...INDEX_NAME_TO_ROOT,
   'NIFTY NEXT 50':      'NIFTYNXT50',
-  'SENSEX':             'SENSEX',
-  'BANKEX':             'BANKEX',
 };
 
 /**

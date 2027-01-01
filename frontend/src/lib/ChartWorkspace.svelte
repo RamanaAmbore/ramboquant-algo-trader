@@ -66,7 +66,7 @@
     loadInstruments, findNearestFuture, instrumentsCacheVersion,
   } from '$lib/data/instruments';
   import { calendarDaysToExpiry } from '$lib/dateFormat.js';
-  import { resolveUnderlying, MCX_ALL_ROOTS, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
+  import { resolveUnderlying, MCX_ALL_ROOTS, CDS_CURRENCIES, INDEX_LTP_KEY, KITE_INDEX_QUOTE_KEY_TO_ROOT } from '$lib/data/resolveUnderlying';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
   import { visibleInterval, withGuard } from '$lib/stores';
@@ -570,16 +570,6 @@
   // matches one of those keys gets routed to the underlying root's
   // nearest future on NFO instead. The chart still LABELS the chart
   // with the original symbol so the operator sees what they clicked.
-  /** @type {Record<string, string>} */
-  const _KITE_INDEX_TO_ROOT = {
-    'NIFTY 50':           'NIFTY',
-    'NIFTY BANK':         'BANKNIFTY',
-    'NIFTY FIN SERVICE':  'FINNIFTY',
-    'NIFTY MID SELECT':   'MIDCPNIFTY',
-    'NIFTY NEXT 50':      'NIFTYNXT50',
-    'SENSEX':             'SENSEX',
-    'BANKEX':             'BANKEX',
-  };
   async function _resolveFetchSymbol(/** @type {string} */ sym) {
     // Resolve any non-tradeable anchor (Kite index quote-key, MCX
     // commodity root, CDS currency root) to a symbol Kite's
@@ -611,7 +601,7 @@
     const isNext   = upper.endsWith('_NEXT');
     const stripped = isNext ? upper.slice(0, -5) : upper;
 
-    const indexRoot = _KITE_INDEX_TO_ROOT[upper];        // 'NIFTY 50' → 'NIFTY'
+    const indexRoot = KITE_INDEX_QUOTE_KEY_TO_ROOT[upper];        // 'NIFTY 50' → 'NIFTY'
     const isMcx     = MCX_ALL_ROOTS.has(stripped);     // 'CRUDEOIL', 'GOLD', …
     const isCds     = CDS_CURRENCIES.has(stripped);       // 'USDINR'
 

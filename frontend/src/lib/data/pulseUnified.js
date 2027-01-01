@@ -39,6 +39,7 @@ import { draftEntryToPositionRow } from './draftRowMerge.js';
 import { isOptionSymbol, optionSide } from './decomposeSymbol.js';
 import { modelDayPnlIsGap } from './nav.js';
 import { selectPosition, selectHolding } from './bookRows.js';
+import { INDEX_NAME_TO_ROOT } from './resolveUnderlying.js';
 
 // ── Shared constants ─────────────────────────────────────────────────────────
 
@@ -54,11 +55,8 @@ export const MAJOR_SUFFIX = {
 
 // Watched-index → underlying mapping. Used by tagWatchedIndices.
 export const INDEX_TO_UNDERLYING = {
-  'NIFTY 50':           'NIFTY',
-  'NIFTY BANK':         'BANKNIFTY',
-  'NIFTY FIN SERVICE':  'FINNIFTY',
+  ...INDEX_NAME_TO_ROOT,
   'NIFTY IT':           'NIFTYIT',
-  'NIFTY MID SELECT':   'MIDCPNIFTY',
   'NIFTY MIDCAP 100':   'MIDCPNIFTY',
   'NIFTY MIDCAP 50':    'MIDCPNIFTY',
   'NIFTY MIDCAP 150':   'MIDCPNIFTY',
@@ -67,8 +65,6 @@ export const INDEX_TO_UNDERLYING = {
   'NIFTY SMLCAP 250':   'SMALLCAP',
   'NIFTY SMALLCAP 100': 'SMALLCAP',
   'NIFTY SMALLCAP 50':  'SMALLCAP',
-  'SENSEX':             'SENSEX',
-  'BANKEX':             'BANKEX',
   'INDIA VIX':          'INDIAVIX',
 };
 

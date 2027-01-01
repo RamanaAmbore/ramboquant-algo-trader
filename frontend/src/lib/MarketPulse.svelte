@@ -20,6 +20,7 @@
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
+  import { INDEX_LTP_KEY } from '$lib/data/resolveUnderlying.js';
   import { isOptionSymbol, isFutureSymbol, optionSide } from '$lib/data/decomposeSymbol.js';
   import { ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
@@ -400,12 +401,9 @@
     const targetId = await _resolveTargetListId();
     if (targetId == null) return;
     // Resolve the actual NSE/BSE tradingsymbol for the index/stock.
-    const KEY = {
-      NIFTY: 'NIFTY 50', BANKNIFTY: 'NIFTY BANK', FINNIFTY: 'NIFTY FIN SERVICE',
-      MIDCPNIFTY: 'NIFTY MID SELECT', SENSEX: 'SENSEX', BANKEX: 'BANKEX',
-    };
-    const sym  = KEY[optionPickerUnderlying.name] ?? optionPickerUnderlying.name;
-    const exch = (sym === 'SENSEX' || sym === 'BANKEX') ? 'BSE' : 'NSE';
+    const idx  = INDEX_LTP_KEY[optionPickerUnderlying.name];
+    const sym  = idx?.tradingsymbol ?? optionPickerUnderlying.name;
+    const exch = idx?.exchange ?? 'NSE';
     try {
       await addToWatchlistDeduped(targetId, sym, exch);
       symInput = '';
