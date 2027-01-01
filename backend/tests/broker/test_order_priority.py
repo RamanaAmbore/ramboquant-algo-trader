@@ -5,6 +5,7 @@ import asyncio
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
@@ -28,26 +29,54 @@ def _limiter() -> TokenBucketLimiter:
         return TokenBucketLimiter({"quote": (1, PERIOD)})
 
 
-def _run_queue(lim, plan, stagger: float = 0.008) -> list[tuple[str, float]]:
-    """Drain the bucket, then start one waiter per (name, is_high) in `plan`,
-    `stagger` apart. Returns (name, grant time) in grant order."""
-    lim.throttle("quote")
+def _until(cond, timeout: float = 10.0) -> None:
+    end = time.monotonic() + timeout
+    while not cond():
+        assert time.monotonic() < end, "limiter did not reach the expected state"
+        time.sleep(0.001)
+
+
+def _run_queue(plan) -> list[tuple[str, float]]:
+    """Drain the bucket, queue one waiter per (name, is_high) in `plan`, then
+    release one slot at a time. Returns (name, grant time) in grant order.
+
+    The limiter's clock is virtual and only this function moves it, so arrival
+    order and grant times do not depend on how busy the machine is."""
+    now = [1000.0]
+    clock = SimpleNamespace(monotonic=lambda: now[0], sleep=time.sleep)
     out: list[tuple[str, float]] = []
 
     def work(name, high):
         with order_priority(high):
             lim.throttle("quote")
-        out.append((name, time.monotonic()))
+        out.append((name, now[0]))
 
-    threads = []
-    for name, high in plan:
-        t = threading.Thread(target=work, args=(name, high), daemon=True)
-        t.start()
-        threads.append(t)
-        time.sleep(stagger)
-    for t in threads:
-        t.join(timeout=10)
-        assert not t.is_alive(), "a waiter was never released"
+    with patch.object(rate_limiter, "time", clock):
+        lim = _limiter()
+        lim.throttle("quote")
+        lane = lim._lanes["quote"]
+        queued = lambda: len(lane.high) + len(lane.normal)
+        threads = []
+        for i, (name, high) in enumerate(plan):
+            threads.append(threading.Thread(target=work, args=(name, high), daemon=True))
+            threads[-1].start()
+            _until(lambda: queued() == i + 1)
+
+        def advance(to):
+            with lane.cond:
+                now[0] = to
+                lane.cond.notify_all()
+
+        for granted in range(len(plan)):
+            due = lane.slots[0]
+            advance(due - 0.001)
+            time.sleep(0.005)
+            assert len(out) == granted, "a token was handed out before its slot"
+            advance(due)
+            _until(lambda: len(out) == granted + 1)
+        for t in threads:
+            t.join(timeout=10)
+            assert not t.is_alive(), "a waiter was never released"
     return out
 
 
@@ -56,20 +85,20 @@ def _run_queue(lim, plan, stagger: float = 0.008) -> list[tuple[str, float]]:
 
 def test_high_waiter_takes_the_next_slot_ahead_of_queued_normals():
     plan = [("n1", False), ("n2", False), ("n3", False), ("n4", False), ("h", True)]
-    order = [n for n, _ in _run_queue(_limiter(), plan)]
+    order = [n for n, _ in _run_queue(plan)]
     assert order == ["h", "n1", "n2", "n3", "n4"]
 
 
 def test_normal_only_waiters_stay_fifo():
     plan = [(f"n{i}", False) for i in range(5)]
-    order = [n for n, _ in _run_queue(_limiter(), plan)]
+    order = [n for n, _ in _run_queue(plan)]
     assert order == [f"n{i}" for i in range(5)]
 
 
 def test_rate_is_not_raised_by_high_waiters():
     plan = [(f"w{i}", i % 2 == 1) for i in range(8)]
-    start = time.monotonic()
-    stamps = [t for _, t in _run_queue(_limiter(), plan)]
+    start = 1000.0  # the virtual clock's value when the bucket is drained
+    stamps = [t for _, t in _run_queue(plan)]
     # Token k (after the drained one) is never handed out before k periods.
     for k, t in enumerate(stamps, start=1):
         assert t - start >= k * PERIOD - 0.005
@@ -81,14 +110,13 @@ def test_normal_is_not_starved_by_a_stream_of_high_waiters():
     limit = rate_limiter.MAX_HIGH_STREAK
     total = limit * 2 + 1
     plan = [("n", False)] + [(f"h{i}", True) for i in range(total)]
-    order = [n for n, _ in _run_queue(_limiter(), plan, stagger=0.004)]
+    order = [n for n, _ in _run_queue(plan)]
     assert order.index("n") == limit
     assert [n for n in order if n != "n"] == [f"h{i}" for i in range(total)]
 
 
 def test_new_normal_arrival_does_not_overtake_a_queued_high():
-    order = [n for n, _ in _run_queue(
-        _limiter(), [("n1", False), ("h", True), ("late", False)])]
+    order = [n for n, _ in _run_queue([("n1", False), ("h", True), ("late", False)])]
     assert order == ["h", "n1", "late"]
 
 

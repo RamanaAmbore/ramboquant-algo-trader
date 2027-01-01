@@ -1,6 +1,5 @@
 """#202: a missing or empty Playwright report is a failed run; nightly-summary.mjs must leave the queue alone."""
 import json
-import shutil
 import subprocess
 from pathlib import Path
 
@@ -14,9 +13,6 @@ SKIPPED_ONLY = {"suites": [{"file": "a.spec.js", "specs": [
 # report content: None = no file at all
 BAD = {"missing": None, "empty_file": "", "truncated": '{"suites": [', "no_tests": '{"suites": []}',
        "skipped_only": json.dumps(SKIPPED_ONLY)}
-
-pytestmark = pytest.mark.skipif(shutil.which("node") is None, reason="node not installed")
-
 
 def run(tmp_path, content, *mode):
     (tmp_path / "queue.json").write_text(json.dumps(QUEUE))

@@ -202,7 +202,7 @@ class TestOvernightQuantityFromPayload:
             avg_cost=90.0,
             ltp=98.0,
             day_pnl=240.0,  # Partial close P&L
-            total_pnl=600.0,
+            total_pnl=640.0,  # (98-90) x 50 open + (98-90) x 30 sold
             payload_json=json.dumps(payload),
             captured_at=datetime.now(timezone.utc),
             previous_close=95.0,
@@ -213,9 +213,9 @@ class TestOvernightQuantityFromPayload:
 
         row = build_row_from_snapshot_raw(tuple_row)
 
-        # The formula should use oq=80 from payload
-        # day_change_val = 600 - (95-90)*80 = 200
-        expected_day_change = 600.0 - (95.0 - 90.0) * 80.0
+        # All 80 carried shares move from 95 to 98 (30 of them exit at 98), so the
+        # day's fills give 80 x 3 = 240. Reading qty=50 as the overnight size would not.
+        expected_day_change = (98.0 - 95.0) * 80.0
         assert row.day_change_val == expected_day_change, (
             f"Must use overnight_quantity=80 from payload; "
             f"expected {expected_day_change}, got {row.day_change_val}"
