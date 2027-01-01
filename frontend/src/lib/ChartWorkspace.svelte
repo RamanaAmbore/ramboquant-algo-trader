@@ -42,7 +42,7 @@
   //   onSymbolChange?  — callback when the operator picks a new symbol
 
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
-  import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { symbolRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { chartSize } from '$lib/actions/chartSize.js';
@@ -631,7 +631,7 @@
       // Derivative suffixes need a digit before CE/PE (NIFTY26DEC23000CE),
       // otherwise an equity whose name ends in C+E (RELIANCE) is excluded.
       const _isPlainEquity = /^[A-Z][A-Z0-9&-]*$/.test(upper) &&
-        !/(?:FUT|\d(?:CE|PE))$/.test(upper);
+        !isFOSymbol(upper);
       if (_isPlainEquity) return { sym: upper, exch: 'NSE' };
       return { sym, exch: '' };
     }

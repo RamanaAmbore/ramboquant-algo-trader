@@ -63,3 +63,15 @@ test('chart on an index spot name asks for that name on NSE', async ({ page }) =
   await page.goto('/charts?symbol=NIFTY%20BANK', { waitUntil: 'domcontentloaded' });
   expect(new URL((await asked).url()).searchParams.get('exchange')).toBe('NSE');
 });
+
+// #81: plain equities (including '&' names and names ending in CE) are told
+// apart from contracts by the shared classifier.
+for (const sym of ['M&M', 'RELIANCE']) {
+  test(`chart on equity ${sym} asks NSE`, async ({ page }) => {
+    await mockChartPageEnv(page);
+    const asked = page.waitForRequest((r) => /\/api\/options\/historical/.test(r.url())
+      && new URL(r.url()).searchParams.get('symbol') === sym, { timeout: 60_000 });
+    await page.goto(`/charts?symbol=${encodeURIComponent(sym)}`, { waitUntil: 'domcontentloaded' });
+    expect(new URL((await asked).url()).searchParams.get('exchange')).toBe('NSE');
+  });
+}

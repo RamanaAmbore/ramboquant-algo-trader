@@ -324,11 +324,9 @@
   // Determine whether Chain tab applies.
   // Equity = no FUT/CE/PE suffix AND (kind=equity OR exchange is cash-equity).
   const _sym = $derived(_localSymbol);
-  // Lookbehind: a digit must precede CE/PE/FUT so bare equity names
-  // that happen to end in those letters (hypothetical edge-cases) aren't
-  // misclassified. All Kite contract tradingsymbols have the form
-  // <ROOT><YYMMM><STRIKE>CE — the digit before the suffix is reliable.
-  const _isDerivative = $derived(/\d(?:CE|PE|FUT)$/.test(_sym));
+  // Option contracts only (digit before CE/PE), so RELIANCE-type equities are
+  // not misclassified. Futures reach the Chain tab through hasFNO below.
+  const _isDerivative = $derived(isOptionSymbol(_sym));
   const _isEquityExch = $derived(
     (!_isDerivative) &&
     (

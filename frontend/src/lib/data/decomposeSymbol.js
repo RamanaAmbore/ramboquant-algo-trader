@@ -353,3 +353,55 @@ export function symbolRoot(sym) {
   if (!s) return '';
   return derivativeRoot(s) || s.replace(/\d.*$/, '').trim() || s;
 }
+
+/** Root of a monthly futures contract ('M&M26JUNFUT' -> 'M&M'), else null.
+ *  @param {string|null|undefined} sym
+ *  @returns {string|null} */
+export function futureRoot(sym) {
+  const m = _FUT_MONTHLY.exec(String(sym || '').toUpperCase().trim());
+  return m ? m[1] : null;
+}
+
+/** Sortable month of a futures tradingsymbol ("GOLD27FEBFUT" -> 2701), Infinity
+ *  when it is not one. Tail-anchored on purpose: any root shape.
+ *  @param {string} sym @returns {number} */
+export function futureMonthKey(sym) {
+  const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$/.exec(sym);
+  return m ? Number(m[1]) * 100 + 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(m[2]) / 3 : Infinity;
+}
+
+// Structural tail regexes mirroring _OPT_MONTHLY / _OPT_WEEKLY, anchored only at
+// the CE/PE suffix, so they still recognise real Kite symbols whose root has
+// digits or punctuation (BAJAJ-AUTO) that the strict root pattern rejects.
+// Monthly is unambiguous for any root (the month letters separate year and
+// strike). Weekly is all digits, so it only DETECTS the shape: never guess.
+const _OPT_MONTHLY_TAIL = /\d{2}[A-Z]{3}(\d+(?:\.\d+)?)(CE|PE)$/i;
+const _OPT_WEEKLY_TAIL  = /\d{2}[1-9OND]\d{2}(\d+(?:\.\d+)?)(CE|PE)$/i;
+
+// A digit-bearing root (NIFTYNXT50) mis-splits the weekly regex; an impossible
+// day of month is the tripwire for that.
+function _isValidParsedDay(d) {
+  if (/^\d{2}[A-Z]{3}$/.test(d.month || '')) return true; // monthly has no day
+  const dd = Number(String(d.month || '').slice(-2));
+  return Number.isFinite(dd) && dd >= 1 && dd <= 31;
+}
+
+/**
+ * Strike + side read from the symbol text alone, or null when it cannot be
+ * read safely. A bare `…100CE` (no Kite year/month encoding) is accepted.
+ * @param {string|null|undefined} sym
+ * @returns {{ strike: number, optType: 'CE'|'PE' }|null}
+ */
+export function optionStrikeFromSymbol(sym) {
+  const s = String(sym || '');
+  const d = decomposeSymbol(s);
+  if (d.kind === 'opt' && d.strike != null && d.optType && _isValidParsedDay(d)) {
+    return { strike: d.strike, optType: d.optType };
+  }
+  let m = _OPT_MONTHLY_TAIL.exec(s);
+  if (!m) {
+    if (_OPT_WEEKLY_TAIL.test(s)) return null;
+    m = /(\d+(?:\.\d+)?)(CE|PE)$/i.exec(s);
+  }
+  return m ? { strike: Number(m[1]), optType: /** @type {'CE'|'PE'} */ (m[2].toUpperCase()) } : null;
+}

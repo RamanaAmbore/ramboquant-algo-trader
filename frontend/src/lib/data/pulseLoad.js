@@ -17,6 +17,7 @@
 import { resolveUnderlying, MCX_ALL_ROOTS } from './resolveUnderlying.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
 import { listExchangesForSymbol } from './instruments.js';
+import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
 
 // ── 1. parseDerivSymbol ──────────────────────────────────────────────────────
 
@@ -39,17 +40,14 @@ const _MONTH_MAP = {
  * @returns {{ underlying: string, expiry: string, kind: string } | null}
  */
 export function parseDerivSymbol(sym) {
-  const s = String(sym || '').toUpperCase();
-  // Monthly opt:  PREFIX + YYMMM + STRIKE + CE|PE
-  let m = s.match(/^([A-Z&]+?)(\d{2})([A-Z]{3})\d+(CE|PE)$/);
-  if (m) return { underlying: m[1], expiry: `20${m[2]}-${_MONTH_MAP[m[3]] || '01'}-01`, kind: m[4] };
-  // Weekly opt: PREFIX + YY + MM + DD + STRIKE + CE|PE
-  m = s.match(/^([A-Z&]+?)(\d{2})(\d{1,2})(\d{1,2})\d+(CE|PE)$/);
-  if (m) return { underlying: m[1], expiry: `20${m[2]}-${String(m[3]).padStart(2,'0')}-${String(m[4]).padStart(2,'0')}`, kind: m[5] };
-  // Monthly fut:  PREFIX + YYMMM + FUT
-  m = s.match(/^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$/);
-  if (m) return { underlying: m[1], expiry: `20${m[2]}-${_MONTH_MAP[m[3]] || '01'}-01`, kind: 'FUT' };
-  return null;
+  const d = decomposeSymbol(sym);
+  if (d.kind !== 'opt' && d.kind !== 'fut') return null;
+  const month = d.month || '';
+  // Monthly symbols carry no day (1st of the month); weeklies carry the date.
+  const expiry = /^\d{2}[A-Z]{3}$/.test(month)
+    ? `20${month.slice(0, 2)}-${_MONTH_MAP[month.slice(2)] || '01'}-01`
+    : (guessExpiryYmdFromSymbol(sym) ?? '');
+  return { underlying: d.root, expiry, kind: d.optType ?? 'FUT' };
 }
 
 // ── 2. resolveUnderlyingForOption ────────────────────────────────────────────

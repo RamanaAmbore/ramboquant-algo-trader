@@ -47,7 +47,7 @@
   import TicketFundsPill from './TicketFundsPill.svelte';
   import TicketSymbolBlock from './TicketSymbolBlock.svelte';
   import TicketUnderlyingSpot from './TicketUnderlyingSpot.svelte';
-  import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol, optionSide } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, decomposeSymbol, symbolRoot, derivativeRoot, isOptionSymbol, isFutureSymbol, isFOSymbol, optionSide, optionStrikeFromSymbol } from '$lib/data/decomposeSymbol';
   import { placeTicketOrder, previewOrderMargin, fetchAccounts, modifyOrder, fetchStrategies, cancelOrder, batchQuote } from '$lib/api';
   import { fetchClosePrice } from '$lib/data/closePrice.js';
   import {
@@ -1538,8 +1538,7 @@
     const inst = getInstrument(sym);
     if (inst?.k != null) return Number(inst.k);
     // Fallback: parse from symbol string (e.g. NIFTY26JAN22000CE → 22000)
-    const m = sym.match(/(\d+\.?\d*)(CE|PE)$/i);
-    return m ? Number(m[1]) : null;
+    return optionStrikeFromSymbol(sym)?.strike ?? null;
   });
 
   const _optType = $derived.by(() => {

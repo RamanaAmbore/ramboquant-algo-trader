@@ -36,7 +36,7 @@ import { draftEntryToPositionRow } from './draftRowMerge.js';
 // file's own holdings Day P&L formula against the SAME one
 // portfolioStore.svelte.js's `_holdTier2` uses, so the two can never
 // diverge again — see that function's own doc for the prior divergence.
-import { isOptionSymbol, optionSide } from './decomposeSymbol.js';
+import { isOptionSymbol, optionSide, decomposeSymbol } from './decomposeSymbol.js';
 import { modelDayPnlIsGap } from './nav.js';
 import { selectPosition, selectHolding } from './bookRows.js';
 import { INDEX_NAME_TO_ROOT } from './resolveUnderlying.js';
@@ -71,7 +71,7 @@ export const INDEX_TO_UNDERLYING = {
 // ── Shared pure utilities ─────────────────────────────────────────────────────
 
 /**
- * Regex-only parser for F&O tradingsymbols when the instruments
+ * Symbol-text parser for F&O tradingsymbols when the instruments
  * cache misses (commodity options, new contracts, dev fixtures).
  *
  * @param {string} sym
@@ -80,13 +80,10 @@ export const INDEX_TO_UNDERLYING = {
 export function parseSymbolFallback(sym) {
   const empty = { underlying: null, kind: null, strike: null, opt_type: null, expiry: null };
   if (!sym) return empty;
-  const m = /^([A-Z][A-Z&]+?)(\d{2}[A-Z]{3})(\d+)?(CE|PE|FUT)$/.exec(sym);
-  if (!m) return empty;
-  const [, underlying, expiry, strikeStr, suffix] = m;
-  const strike = strikeStr ? Number(strikeStr) : null;
-  const opt_type = (suffix === 'CE' || suffix === 'PE') ? suffix : null;
-  const kind = opt_type ? 'opt' : (suffix === 'FUT' ? 'fut' : null);
-  return { underlying, kind, strike, opt_type, expiry };
+  const d = decomposeSymbol(sym);
+  // Monthly contracts only: weeklies stay unresolved here.
+  if ((d.kind !== 'opt' && d.kind !== 'fut') || !/^\d{2}[A-Z]{3}$/.test(d.month || '')) return empty;
+  return { underlying: d.root, kind: d.kind, strike: d.strike, opt_type: d.optType, expiry: d.month };
 }
 
 /**

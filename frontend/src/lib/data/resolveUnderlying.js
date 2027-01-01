@@ -1,4 +1,5 @@
 import { resolveVirtual } from './rootOf.js';
+import { futureMonthKey } from './decomposeSymbol.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
 import { sessionBoundaryMs, closeSourcePriority } from './symbolStoreArbitration.js';
@@ -157,12 +158,6 @@ export function resolveUnderlyingTradingsymbol(root, findNearestFut) {
   return resolveUnderlying(root, findNearestFut)?.tradingsymbol ?? String(root || '').toUpperCase();
 }
 
-/** Sortable month of a futures tradingsymbol ("GOLD27FEBFUT" -> 2701). */
-function _futMonthKey(/** @type {string} */ sym) {
-  const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$/.exec(sym);
-  return m ? Number(m[1]) * 100 + 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(m[2]) / 3 : Infinity;
-}
-
 /**
  * The anchor contract of a HELD underlying, by the backend's payoff rule
  * (`_strategy_pick_spot_anchor`): the contract month with the most held legs,
@@ -182,7 +177,7 @@ export function pickHeldAnchorContract(root, rows, decomposeSym) {
   const open = /** @type {Map<string, Month>} */ (new Map());
   const closed = /** @type {Map<string, Month>} */ (new Map());
   const nearer = (/** @type {string} */ a, /** @type {string} */ b) =>
-    (_futMonthKey(a) - _futMonthKey(b)) || a.localeCompare(b);
+    (futureMonthKey(a) - futureMonthKey(b)) || a.localeCompare(b);
   for (const row of rows) {
     const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
     const anchor = String(row?.underlying_anchor_contract || '').toUpperCase();
