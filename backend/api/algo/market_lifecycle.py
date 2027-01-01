@@ -43,6 +43,7 @@ from backend.shared.helpers.date_time_utils import (
 )
 from backend.shared.helpers import market_times as _mt
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.session_anchor import session_date_of
 from backend.shared.helpers.utils import config
 from backend.api.algo.market_lifecycle_currency import currency_segment
 
@@ -307,8 +308,15 @@ class MarketLifecycle:
             if not is_open_now and not self._settled_fired.get(exch_lower, False):
                 last_close = self._last_close_at.get(exch_lower)
                 if last_close is not None:
-                    offset = _settled_offset_minutes()
-                    if now_ist >= last_close + timedelta(minutes=offset):
+                    # #164: the settle rewrites the close's own session rows.
+                    if _missed_session(last_close):
+                        self._settled_fired[exch_lower] = True
+                        self._replay_close.discard(exch_lower)
+                        logger.warning(
+                            f"market_lifecycle: skipping {exch_lower}:close_settled "
+                            "— the close's session has ended"
+                        )
+                    elif now_ist >= _settle_due(last_close):
                         # Re-probe right now — if the exchange has reopened
                         # (evening session on a holiday) skip the settled
                         # event; it will not fire again this close cycle.
@@ -540,6 +548,20 @@ def _settled_offset_minutes() -> int:
         ))
     except Exception:
         return _DEFAULT_SETTLED_OFFSET_MIN
+
+
+def _settle_due(last_close: datetime) -> datetime:
+    """When `close_settled` fires. A close replayed just before the session reset
+    settles at once: at T+offset it would write the next session (#164). The
+    close was long past then, so the broker's adjusted close is already out."""
+    due = last_close + timedelta(minutes=_settled_offset_minutes())
+    if session_date_of(due + timedelta(minutes=2)) != session_date_of(last_close):
+        return last_close
+    return due
+
+
+def _missed_session(last_close: datetime) -> bool:
+    return session_date_of(timestamp_indian()) != session_date_of(last_close)
 
 
 def _parse_time(t: str) -> dtime:

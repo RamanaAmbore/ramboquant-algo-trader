@@ -17,6 +17,8 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 - Equity F&O closes later than cash (#140, [market-status.md](../features/market-status.md) "Equity F&O hours"): a contract's close comes from `fo_contract.contract_close_hm()`, never from the exchange close alone; the expiry close cycle anchors on the cash close.
 
 **Schedules and late exchanges (#145)**
+- `close_settled` writes the same trading session as its `close`: a close replayed just before the
+  session reset settles at once, and a settle whose session has ended is dropped (#164).
 - The 08:00 previous-close marker and the draft sweep run on NSE open days only, on purpose: on an
   NSE holiday with an MCX evening session neither runs.
 - The 15:45 strategy snapshot leaves a strategy for a later poll while one of its open lots is on an
