@@ -451,7 +451,7 @@
   // they sit BELOW the x-axis baseline now (see bePins above).
   // PAD_B bumped 36 → 50 to make room for BE labels under the σ-tick
   // price labels (σ row at +12/+25, BE row at +28 from baseline).
-  const PAD_L = 52, PAD_R = 12, PAD_T = 14, PAD_B = 50;
+  const PAD_L = 52, PAD_R = 12, PAD_T = 28, PAD_B = 50; // PAD_T holds the spot pill (issue 165)
   const innerW = $derived(W - PAD_L - PAD_R);
   const innerH = $derived(H - PAD_T - PAD_B);
 

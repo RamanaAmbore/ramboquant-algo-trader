@@ -286,8 +286,6 @@
     padding: 0.55rem 0.85rem;
     column-gap: 0.7rem;
     row-gap: 0.15rem;
-    top: 0.7rem;
-    left: 0.9rem;
   }
   :global(.fs-card-on) .ps-k     { font-size: 14px; }
   :global(.fs-card-on) .ps-k-hint { font-size: 12px; }
@@ -297,21 +295,22 @@
     :global(.fs-card-on) .ps-k-hint    { font-size: 10px; }
   }
   /* On-chart stat overlay — reads the key numerics off the curve so
-     the chart is self-contained. Sits top-left, semi-transparent,
+     the chart is self-contained. Sits top-left INSIDE the plot (right of the
+     y-axis labels, below the spot pill's margin; issue 165), near-opaque,
      pointer-events disabled so it never blocks the SVG hover/zoom.
      O4: flat appearance — solid navy bg, thin sky-blue border, no
      shadow, no gradient. */
   .payoff-stats {
     position: absolute;
-    top: 0.5rem;
-    left: 0.6rem;
+    top: 36px;  /* below the pill margin (PAD_T), chart wrapper starts 6px above the svg */
+    left: 56px; /* PAD_L + 4 */
     display: grid;
     grid-template-columns: max-content max-content;
     column-gap: 0.45rem;
     row-gap: 0.08rem;
     padding: 0.26rem 0.48rem;
     border-radius: 6px;
-    background: rgba(15, 23, 42, 0.55);
+    background: rgba(15, 23, 42, 0.9);
     border: 1px solid rgba(125,211,252,0.20);
     font-family: var(--font-numeric);
     font-size: var(--fs-md);
