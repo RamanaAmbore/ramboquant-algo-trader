@@ -551,6 +551,14 @@ async def _migrate_algo_orders_sprint1a_indexes_concurrent() -> None:
             )
 
 
+async def _limit_migration(conn, lock_timeout: "str | None") -> None:
+    """Deploy step only: cap the lock wait and how long the locks are held."""
+    if lock_timeout:
+        from sqlalchemy import text
+        await conn.execute(text("SELECT set_config('lock_timeout', :l, true), "
+                                "set_config('transaction_timeout', '30s', true)"), {"l": lock_timeout})
+
+
 async def migrate_schema(lock_timeout: "str | None" = None) -> None:
     """Tables, columns and indexes only, idempotent, no seeds. `init_db()` runs it
     at boot; `scripts/migrate_schema.py` runs it before a deploy restarts the
@@ -558,9 +566,7 @@ async def migrate_schema(lock_timeout: "str | None" = None) -> None:
     `broker_accounts` is created on the shared engine, not the branch-local one.
     """
     async with engine.begin() as conn:
-        if lock_timeout:
-            from sqlalchemy import text
-            await conn.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
+        await _limit_migration(conn, lock_timeout)
         # MUST run BEFORE `_migrate_create_tables()` — see this
         # function's own docstring for why (create_all would otherwise
         # create a brand-new empty `broker_pnl_history` table while the
@@ -642,7 +648,7 @@ async def migrate_schema(lock_timeout: "str | None" = None) -> None:
     # create_table + idempotent ALTERs here so both dev and prod agree on
     # the schema; on prod this is a no-op (columns already exist), on dev
     # it never touches the branch-local DB (which no longer has the table).
-    await _ensure_shared_broker_schema()
+    await _ensure_shared_broker_schema(lock_timeout)
 
 
 async def init_db() -> None:
@@ -901,20 +907,14 @@ async def _migrate_broker_accounts_country(conn) -> None:
     ))
 
 
-async def _ensure_shared_broker_schema() -> None:
+async def _ensure_shared_broker_schema(lock_timeout: "str | None" = None) -> None:
     """Create + migrate broker_accounts on the shared engine (ramboq DB).
-
-    Runs after `init_db()`'s branch-local block. On prod (which already
-    has broker_accounts + all columns) every statement is a no-op via
-    IF NOT EXISTS. On dev the branch-local DB doesn't have the table
-    at all (dropped Jul 2026); this block writes only to the shared
-    ramboq DB.
-
-    Idempotent — safe to run on every boot.
+    Idempotent. The dev branch-local DB has no such table (dropped Jul 2026).
     """
     from sqlalchemy import text
     from backend.api.models import BrokerAccount  # noqa: F401
     async with _shared_engine.begin() as conn:
+        await _limit_migration(conn, lock_timeout)
         await conn.run_sync(
             lambda sync_conn: Base.metadata.create_all(
                 sync_conn,

@@ -375,7 +375,8 @@ PYEOF
       # first when a schema file changed. No `exit 1` on failure: HEAD already
       # moved, so a re-run would see no changes and restart nothing. Instead
       # conn waits until the API (which migrates at boot) is healthy.
-      CONN_DEFERRED=false
+      CONN_DEFERRED=false     # schema unconfirmed: no conn restart before the API is healthy
+      CONN_PENDING=false      # a conn restart that was due and was skipped
       if [ "$ENV" = "prod" ] && echo "$CHANGED" | grep -qE '^backend/api/(models[^/]*\.py|database[^/]*\.py|persistence/migrations\.py)$'; then
           CONN_DEFERRED=true
           for i in 1 2 3; do
@@ -416,6 +417,7 @@ PYEOF
           echo "[$TS] Preserving ramboq_conn.service — broker sessions stay warm"
       elif [ "$CONN_DEFERRED" = "true" ]; then
           echo "[$TS] WARN: ramboq_conn restart deferred until the API has migrated"
+          CONN_PENDING=true
       else
           restart_conn
       fi
@@ -440,7 +442,10 @@ PYEOF
               fi
               sleep 3
           done
-          if [ "$CONN_PROBE_OK" = "false" ] && [ "$CONN_DEFERRED" != "true" ]; then
+          if [ "$CONN_PROBE_OK" = "false" ] && [ "$CONN_DEFERRED" = "true" ]; then
+              echo "[$TS] WARN: conn-service broker probe failed — restart deferred until the API has migrated"
+              CONN_PENDING=true
+          elif [ "$CONN_PROBE_OK" = "false" ]; then
               echo "[$TS] WARN: conn-service broker probe failed — executor may be zombie. Restarting ramboq_conn..."
               sudo systemctl restart ramboq_conn.service 2>&1 || true
               sleep 5
@@ -484,7 +489,7 @@ PYEOF
       if [ "$DEPLOY_STATUS" = "fail" ]; then
           echo "[$TS] ERROR: Health check failed — service did not respond on port $PORT after ${HEALTH_WAIT_SECS}s ($i attempts)"
       fi
-      if [ "$CONN_DEFERRED" = "true" ] && [ "$CONN_TOUCHED" = "true" ]; then
+      if [ "$CONN_PENDING" = "true" ]; then
           if [ "$DEPLOY_STATUS" = "ok" ]; then
               restart_conn
           else

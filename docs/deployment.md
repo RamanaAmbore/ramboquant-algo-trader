@@ -95,13 +95,13 @@ Hand-placed on each server path. Contains Kite keys, SMTP creds, DB password, Te
 ### What deploy.sh restarts
 | Env | Restarts |
 |---|---|
-| `prod` | `ramboq_api.service` |
+| `prod` | `ramboq_api.service`, plus `ramboq_conn.service` when broker or shared code changed |
 | `dev` | `ramboq_dev_api.service` |
 
 **Conn restart and schema (#219).** A prod deploy restarts `ramboq_conn` (when broker or shared code changed) before
 the API, and the API migrates only while it boots. So when a schema file changed (`backend/api/models*.py`,
 `database*.py`, `persistence/migrations.py`), `deploy.sh` first runs `scripts/migrate_schema.py` (schema only, no seeds,
-`lock_timeout` 5s, 3 attempts) while the old API is still serving. If all attempts fail the deploy goes on, `ramboq_conn`
+`lock_timeout` 5s, `transaction_timeout` 30s, 3 attempts) while the old API is still serving. If all attempts fail the deploy goes on, `ramboq_conn`
 is restarted only after the new API passes its health check, and is left running the old code if that check fails
 (restart it by hand). Put new DDL that the conn service reads in one of those files.
 
@@ -156,10 +156,9 @@ Tables are auto-created on first API startup via `init_db()`.
 - Auto-creation only occurs if the `RAMBOQ_SKIP_INIT_DB` environment variable is
   not set. If the variable is set to any non-empty value, `init_db()` is skipped
   entirely.
-- Schema migrations (column additions, renames, removals) are NOT auto-applied.
-  These require manual SQL execution on the production database. Check the
-  `docs/MIGRATION.md` file for the history of schema changes and run
-  outstanding migrations manually before deploying new code.
+- Additive and other coded migrations run from `migrate_schema()` (part of
+  `init_db()`). A change with no migration function needs manual SQL; see
+  `docs/MIGRATION.md`.
 
 The API selects the database by `deploy_branch` in `backend_config.yaml`:
 - `main` → `ramboq`

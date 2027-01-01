@@ -6,6 +6,7 @@ sleep stubbed; nothing touches a server, a database or a broker.
 """
 from __future__ import annotations
 
+import asyncio
 import inspect
 import re
 import subprocess
@@ -79,10 +80,15 @@ def test_failed_migration_and_dead_api_leave_conn_alone(tmp_path):
     assert CONN not in out and "NOT restarted" in out
 
 
-@pytest.mark.parametrize("migrate_rc, probe_restarts", [(0, True), (1, False)])
-def test_probe_restart_waits_for_the_schema_too(tmp_path, migrate_rc, probe_restarts):
-    out = _run(tmp_path, conn="false", migrate_rc=migrate_rc, sock=True)
-    assert (CONN in out) is probe_restarts
+def test_probe_restart_follows_a_good_migration(tmp_path):
+    out = _run(tmp_path, conn="false", sock=True)
+    assert out.index("MIGRATE") < out.index(CONN) < out.index(API)
+
+
+def test_probe_restart_waits_for_a_healthy_api_when_the_migration_failed(tmp_path):
+    out = _run(tmp_path, conn="false", migrate_rc=1, sock=True)
+    assert out.index(API) < out.index("Health check OK") < out.index(CONN)
+    assert out.count(CONN) == 1
 
 
 def test_migration_follows_reexec_and_dependency_install():
@@ -121,3 +127,17 @@ def test_script_exit_code(error, code):
         assert migrate_schema.main() == code
         db.engine.dispose.assert_awaited_once()
     run.assert_awaited_once_with(lock_timeout="5s")
+
+
+def test_migration_transaction_is_time_boxed():
+    src = inspect.getsource(db)
+    assert "set_config('transaction_timeout', '30s', true)" in src
+    assert inspect.getsource(db.migrate_schema).count("_limit_migration(conn, lock_timeout)") == 1
+    assert "_limit_migration(conn, lock_timeout)" in inspect.getsource(db._ensure_shared_broker_schema)
+
+
+@pytest.mark.parametrize("lock_timeout, calls", [(None, 0), ("5s", 1)])
+def test_limits_are_set_only_for_the_deploy_step(lock_timeout, calls):
+    conn = AsyncMock()
+    asyncio.run(db._limit_migration(conn, lock_timeout))
+    assert conn.execute.await_count == calls
