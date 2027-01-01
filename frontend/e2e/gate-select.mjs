@@ -252,7 +252,7 @@ function selectRouteFile(sel, f, { specTexts, fixtureTexts, graph }) {
 }
 
 /** Text selector: a spec mentions the changed file's basename; route files match by route (see above). */
-export function selectByText({ changed, specTexts, fixtureTexts = new Map(), graph }) {
+export function selectByText({ changed, specTexts, fixtureTexts = new Map(), graph = null }) {
   const sel = new Map();
   for (const f of changed) {
     if (routeOf(f)) selectRouteFile(sel, f, { specTexts, fixtureTexts, graph });
