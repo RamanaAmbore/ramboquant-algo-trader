@@ -8,6 +8,7 @@ from typing import Optional
 from sqlalchemy import text
 from datetime import date
 import json
+from backend.shared.exchanges import FO_EXCHANGES
 
 
 def _extract_snapshot_extras(r: dict, ltp_val: float | None,
@@ -285,7 +286,8 @@ def _positions_qty_fields(
         contracts = lots × multiplier, lot_size = multiplier
       NFO/CDS/BFO (multiplier == 1, but has real lot_size in _LOT_INDEX):
         contracts = qty_raw (Kite ships contracts already),
-        lot_size = from _LOT_INDEX (fallback 1), lots = contracts // lot_size
+        lot_size = from _LOT_INDEX, lots = contracts // lot_size. Not in the
+        index = unknown: lots = lot_size = 0, never 1 (lots would equal qty).
       Equity: contracts = qty_raw, lots = qty_raw, lot_size = 1
     """
     qty_raw  = r.get("quantity") or 0
@@ -310,11 +312,11 @@ def _positions_qty_fields(
     else:
         # NFO / CDS / BFO / equity path
         qty_contracts = int(qty_raw)
-        ls = _kite_lot_index.get((exchange, symbol), 1)
+        ls = _kite_lot_index.get((exchange, symbol), 0)
         if ls < 1:
-            ls = 1
+            ls = 0 if exchange in FO_EXCHANGES else 1  # #72: 0 = unknown
         lot_size_val = ls
-        lots_val     = qty_contracts // ls
+        lots_val     = qty_contracts // ls if ls else 0
         r_for_pnl    = r
         pnl_mult     = 1
 
@@ -369,7 +371,7 @@ def _positions_build_row(
         if entry_qty_raw is not None:
             lots_val = (
                 int(entry_qty_raw) if multiplier > 1
-                else int(entry_qty_raw) // max(lot_size_val, 1)
+                else int(entry_qty_raw) // lot_size_val if lot_size_val else 0
             )
     else:
         avg_cost_val = float(r["average_price"]) if r.get("average_price") is not None else None

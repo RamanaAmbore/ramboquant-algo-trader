@@ -65,7 +65,7 @@ def _chain_quotes_build_sym_map(
         sym_by_strike.setdefault(float(inst.k), {
             "CE": {"sym": "", "ls": 1, "e": ""},
             "PE": {"sym": "", "ls": 1, "e": ""},
-        })[inst.t] = {"sym": inst.s, "ls": int(inst.ls or 1), "e": inst.e or ""}
+        })[inst.t] = {"sym": inst.s, "ls": int(inst.ls or 0), "e": inst.e or ""}
     return sym_by_strike, sorted(expiry_set)
 
 def _chain_quotes_build_rows(book_by_strike: dict) -> list:

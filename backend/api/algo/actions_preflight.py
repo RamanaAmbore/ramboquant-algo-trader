@@ -436,22 +436,21 @@ def _preflight_check_qty_freeze(
     if not instruments_res:
         return None
     freeze_qty: int | None = None
-    lot_size: int = 1
+    lot_size: int = 0  # 0 = unknown: the message then gives no lot count (#72)
     for inst in instruments_res:
         if inst.get("tradingsymbol") == symbol:
             freeze_qty = inst.get("freeze_qty") or None
-            lot_size   = int(inst.get("lot_size") or 1)
+            lot_size   = int(inst.get("lot_size") or 0)
             break
     if freeze_qty is not None and qty > int(freeze_qty):
         max_qty  = int(freeze_qty)
-        max_lots = max(1, max_qty // lot_size) if lot_size > 0 else max_qty
+        max_lots = max(1, max_qty // lot_size) if lot_size > 0 else 0
+        in_lots  = f" ({max_lots:,} lot{'s' if max_lots != 1 else ''})" if max_lots else ""
         return {
             "code":   "QTY_FREEZE",
             "reason": (f"Quantity {qty} exceeds {symbol} freeze qty "
                        f"{freeze_qty}"),
-            "fix":    (f"Reduce qty to {max_qty:,} "
-                       f"({max_lots:,} lot{'s' if max_lots != 1 else ''}) "
-                       "or split into multiple orders"),
+            "fix":    f"Reduce qty to {max_qty:,}{in_lots} or split into multiple orders",
             "data":   {
                 "freeze_qty": int(freeze_qty),
                 "lot_size":   lot_size,

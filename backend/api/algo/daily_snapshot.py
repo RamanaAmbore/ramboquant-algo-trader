@@ -867,6 +867,8 @@ async def snapshot_daily_book(target_date: Optional[date] = None,
     # try/except below).
     _scope = set(accounts) if accounts is not None else None
     rows_open = market_open or not force_eod
+    from backend.brokers.adapters.kite import ensure_lot_index
+    await ensure_lot_index()  # #72: a cold index would store every F&O lot size as unknown
 
     loop = asyncio.get_running_loop()
     totals = {"holdings_rows": 0, "positions_rows": 0, "trades_rows": 0,

@@ -197,7 +197,7 @@ def _build_instrument_row(inst: dict, exch: str, mcx_diag_logged: set) -> Instru
     itype   = inst.get("instrument_type", "")
     expiry  = inst.get("expiry")
     strike  = inst.get("strike")
-    ls_raw  = int(inst.get("lot_size") or 1)
+    ls_raw  = int(inst.get("lot_size") or (0 if exch in FO_EXCHANGES else 1))  # #72: 0 = unknown
     if exch == "MCX":
         ls_raw = _mcx_lot_size(inst, itype, ls_raw, mcx_diag_logged)
     return Instrument(
