@@ -5,6 +5,7 @@
 // early return applies (in-spec, not a skip).
 import { test, expect } from '@playwright/test';
 import { mockChartPageEnv } from './fixtures/chartPageEnv.js';
+import { LABELS } from '../src/lib/data/columnLabels.js';
 
 test('dashboard Capital tab renders the margin table with labelled figures', async ({ page }) => {
   if (page.viewportSize().width < 1200) return;
@@ -16,5 +17,6 @@ test('dashboard Capital tab renders the margin table with labelled figures', asy
   await expect(page.locator('.bucket-subheader', { hasText: 'Cash & Funds' }).first(), 'the Cash & Funds panel must render').toBeVisible({ timeout: 20_000 });
   await expect(page.locator('.bucket-subheader', { hasText: /margin utilisation/i }).first(), 'the margin utilisation table heading').toBeVisible();
   await expect(page.locator(':visible', { hasText: /^ZG0790$/ }).first(), 'the margin table lists the account').toBeVisible({ timeout: 15_000 });
-  await expect(page.getByText(/^cash$/i).first(), 'the cash row label').toBeVisible();
+  // The cash column is named from the shared label source since #206.
+  await expect(page.getByText(LABELS.liveCash, { exact: true }).first(), 'the cash column label').toBeVisible();
 });
