@@ -806,6 +806,9 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
         # truth.
         return db_filled, db_price
 
+    from backend.api.algo.chase_poll import _ch_read_filled, cold_lot_blocks_recovery
+    if await cold_lot_blocks_recovery(row, cfg, broker_order_id):  # before any cancel
+        return None
     status = await _recover_query_and_cancel_resting(row, cfg, broker_order_id)
     _raw_order_qty = int((status or {}).get("quantity", 0) or 0)
     if not status or _raw_order_qty <= 0:
@@ -816,8 +819,6 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
         return None
     _raw_filled = int((status or {}).get("filled_quantity", 0) or 0)
     _live_price = float((status or {}).get("average_price", 0) or 0)
-
-    from backend.api.algo.chase_poll import _ch_read_filled
 
     # Both sides of the subtraction below must be in the SAME unit
     # (contracts). `status["quantity"]` and `status["filled_quantity"]`

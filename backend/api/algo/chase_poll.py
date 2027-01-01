@@ -355,6 +355,18 @@ async def _ch_read_filled(
     return _c._ch_reverse_translate_mcx_filled(cfg, symbol, account, raw_filled)
 
 
+async def cold_lot_blocks_recovery(row, cfg, broker_order_id: str) -> bool:
+    """True (and alerted once) when restart recovery could not count a fill on
+    this order. Asked before its cancel, which would otherwise leave the order
+    gone with nothing replacing it."""
+    if await _ch_read_filled(cfg, row.symbol, row.account, 1) is not None:
+        return False
+    from backend.api.routes.orders_partial_fill import _alert_once
+    _alert_once(row, f"chase recovery: MCX lot size not loaded, so order {broker_order_id} was "
+                     f"left resting and its chase not restarted; check the broker's order book")
+    return True
+
+
 async def _ch_end_unread_fill(
     result: "ChaseResult", order_status: str, account: str, current_order_id: str,
     cfg: "ChaseConfig", symbol: str, transaction_type: str, quantity: int,

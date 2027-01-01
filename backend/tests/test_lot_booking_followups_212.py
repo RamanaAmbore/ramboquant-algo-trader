@@ -466,3 +466,20 @@ async def test_tail_sweep_caps_replaced_reads_and_stops_at_the_first_failure():
     with patch.object(chase, "_run", down):
         assert await ts._replaced_entries(row) == {}
     assert down.await_count == 1
+
+
+async def test_cold_mcx_recovery_leaves_the_resting_order_alone_and_alerts_once(cold_mcx):
+    from backend.api.background_tasks import order_tasks as ot
+    pf._ALERTED.clear()
+    row = SimpleNamespace(id=9, account="TEST001", symbol="CRUDEOIL27JANFUT", quantity=200,
+                          filled_quantity=0, fill_price=None, broker_order_id="B1",
+                          transaction_type="BUY", agent_id=None)
+    cancel = MagicMock()
+    with patch.object(chase, "_order_status", return_value={
+            "status": "OPEN", "quantity": 2, "filled_quantity": 0}), \
+         patch.object(chase, "_cancel_order", cancel):
+        for _ in range(2):
+            assert await ot._recover_chase_already_filled(
+                row, chase.ChaseConfig(exchange="MCX")) is None
+    cancel.assert_not_called()
+    cold_mcx.alert.assert_called_once()
