@@ -424,19 +424,17 @@ class TestTaskOrderPoll:
             if sleep_calls["n"] > 1:
                 raise asyncio.CancelledError()
 
+        bg = "backend.api.background."
         with patch("asyncio.sleep", new=_fake_sleep), \
-             patch(
-                 "backend.shared.helpers.utils.is_engine_idle",
-                 return_value=False,
-             ), \
+             patch("backend.shared.helpers.utils.is_engine_idle", return_value=False), \
+             patch(bg + "_resolve_market_status_today", new=AsyncMock()), \
+             patch(bg + "is_any_segment_open_cached", return_value=True), \
              patch.object(
                  op_mod, "_order_poll_candidate_rows",
                  new=AsyncMock(return_value=[]),
              ), \
-             patch(
-                 "backend.api.routes.orders_place._opp_retry_halt_deferred_tp_arms_once",
-                 new=AsyncMock(return_value=0),
-             ), \
+             patch("backend.api.routes.orders_place._opp_retry_halt_deferred_tp_arms_once",
+                   new=AsyncMock(return_value=0)), \
              patch.object(op_mod, "logger") as mock_log:
             with pytest.raises(asyncio.CancelledError):
                 await op_mod._task_order_poll()
