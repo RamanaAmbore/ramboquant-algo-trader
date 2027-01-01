@@ -42,6 +42,14 @@ class InternalHealthResp(msgspec.Struct):
     ticker: dict | None = None
 
 
+# The type of an account with none recorded: never assumed to be Kite.
+BROKER_ID_BY_CONN_CLS = {
+    "KiteConnection": "zerodha_kite",
+    "DhanConnection": "dhan",
+    "GrowwConnection": "groww",
+}
+
+
 class InternalAccountRow(msgspec.Struct):
     """One entry in the /internal/accounts list.
 

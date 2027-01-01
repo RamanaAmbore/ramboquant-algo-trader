@@ -69,7 +69,7 @@ from litestar.exceptions import HTTPException, NotFoundException
 from backend.brokers.service import perf as _perf
 from backend.brokers.service.schemas import (
     InternalHealthResp,
-    InternalAccountRow,
+    InternalAccountRow, BROKER_ID_BY_CONN_CLS,
     InternalAccountsResp,
     InternalAccountEnvelope,
     InternalPerAccountResp,
@@ -372,7 +372,7 @@ class InternalBrokerController(Controller):
         rows: list[InternalAccountRow] = []
         for acct, conn in c.conn.items():
             conn_cls = type(conn).__name__
-            broker_id = id_map.get(acct, "zerodha_kite")
+            broker_id = id_map.get(acct) or BROKER_ID_BY_CONN_CLS.get(conn_cls, "")
             rows.append(InternalAccountRow(
                 account=acct,
                 conn_cls=conn_cls,

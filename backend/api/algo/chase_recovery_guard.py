@@ -80,9 +80,9 @@ def _could_be_live(order: dict) -> bool:
 
 
 def _known_broker_id(account: str) -> "str | None":
-    """Type of a loaded account, never a filled-in Kite default. conn_service
-    and `get_broker` both say Kite for an untyped account, so in conn-service
-    mode the type counts only with the connection class that goes with it."""
+    """Type of a loaded account, never a filled-in Kite default. `get_broker`
+    (and a conn_service not yet redeployed) say Kite for an untyped account, so in
+    conn-service mode the type counts only with the connection class that goes with it."""
     from backend.brokers.client import is_cutover_on
     if is_cutover_on():
         from backend.brokers.client.remote_broker import list_remote_accounts
@@ -217,9 +217,29 @@ async def adopt_for_recovery(session_factory, row, db_fill: tuple):
     return await settle_never_sent(session_factory, row) if never_sent(row) else db_fill
 
 
+def _late_orders(row, book: dict, own: str, replaced: set) -> list[dict]:
+    """The book's orders of this row that may still matter. One the chase
+    replaced matters only while it still works."""
+    from backend.api.algo.chase import _CH_CONFIRMED_GONE_STATUSES
+    return [o for i, o in book.items()
+            if (i == own or str(o.get("tag") or "") == f"rq-{row.id}") and _could_be_live(o)
+            and not (i in replaced
+                     and str(o.get("status") or "").upper() in _CH_CONFIRMED_GONE_STATUSES)]
+
+
+async def _unproven(row, own: str, book: dict, found: bool) -> list[str]:
+    """What the book cannot show about a killed row, as alert notes."""
+    if own and own not in book:
+        return [f"its saved order {own} is not in the broker's book; check there"]
+    if found or await _proves_absence(row, own, book):
+        return []
+    return ["the broker's book cannot show that no order of it is still resting; check there"]
+
+
 async def stop_late_order(session_factory, row) -> None:
     """A killed row (operator kill, abandoned ticket) can still have an order at
-    the broker: placed late, or its id never saved. Cancel it, else alert."""
+    the broker: placed late, or its id never saved. Cancel it, else alert. One
+    alert per row: what was found, and what the book cannot show."""
     from backend.api.algo import chase
     from backend.api.algo.kill_intent import has_kill_intent
     if not has_kill_intent(row) or chase.is_chase_active(row.id):
@@ -227,29 +247,26 @@ async def stop_late_order(session_factory, row) -> None:
     from backend.api.routes.orders_partial_fill import _superseded_ids
     own = str(getattr(row, "broker_order_id", None) or "")
     try:
-        # an order the chase replaced matters only while it still works
-        replaced = set(_superseded_ids(row))
         broker = chase._get_broker(row.account)
-        found = [o for o in await chase._run(broker.orders) or [] if _could_be_live(o) and (
-            str(o.get("order_id")) == own or str(o.get("tag") or "") == f"rq-{row.id}")
-            and not (str(o.get("order_id")) in replaced
-                     and str(o.get("status") or "").upper() in chase._CH_CONFIRMED_GONE_STATUSES)]
-        if not found:
-            if not own and not await _proves_absence(row, "", {}):
-                alert_unreadable(row, "(never saved)")
-            return
-        for order in found:
-            await _cancel_late_order(session_factory, row, order, own)
+        book = {str(o.get("order_id")): o for o in await chase._run(broker.orders) or []}
+        found = _late_orders(row, book, own, set(_superseded_ids(row)))
+        notes = [await _cancel_late_order(session_factory, row, o, own) for o in found]
+        notes += await _unproven(row, own, book, bool(found))
+        if notes:
+            alert_once(row, "late", (
+                f"Chase recovery: this order was stopped, but {'; '.join(notes)}."))
     except Exception as e:
         logger.warning("[CHASE-RECOVERY] killed row #%s not checked: %s", row.id, e)
         alert_unreadable(row, own or "(never saved)")
 
 
-async def _cancel_late_order(session_factory, row, order: dict, own: str) -> None:
+async def _cancel_late_order(session_factory, row, order: dict, own: str) -> str:
+    """Cancel it when it is this row's leg and still works; says what happened."""
     from backend.api.algo import chase
     order_id = str(order.get("order_id"))
     over = str(order.get("status") or "").upper() in chase._CH_CONFIRMED_GONE_STATUSES
-    outcome = "has a fill; check the position" if over else "was left alone: other symbol or side"
+    outcome = ("has a fill; check the position and the order book" if over
+               else "was left alone: other symbol or side")
     if not over and (order_id == own or _is_this_leg(order, row)):
         if not own:
             own = await save_order_id(session_factory, row, order_id)  # the order poll settles it
@@ -260,8 +277,7 @@ async def _cancel_late_order(session_factory, row, order: dict, own: str) -> Non
         except Exception as e:
             logger.warning("[CHASE-RECOVERY] cancel of %s failed: %s", order_id, e)
             outcome = "is still resting and could not be cancelled"
-    alert_once(row, f"late-{order_id}", (
-        f"Chase recovery: this order was stopped, but broker order {order_id} {outcome}."))
+    return f"broker order {order_id} {outcome}"
 
 
 async def current_order(session_factory, row, own_id: str, query):
