@@ -117,7 +117,7 @@ def test_supervised_task_runs_at_its_declared_level():
 def test_agent_actions_run_at_level_one_unless_simulated(context, outer, expected):
     seen = []
 
-    @actions._at_action_level
+    @pl.at_action_level
     async def run(agent, acts, ctx):
         seen.append(current_level())
 

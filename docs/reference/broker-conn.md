@@ -14,7 +14,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
   keeps the level it was created at for life.
 - `run_in_executor` / `submit` do not copy the level; `TimedExecutor` (which includes the API's default
   pool) and `bind_priority` carry it.
-- Positions, holdings and margins reads (`@for_all_accounts`) never run below level 3: one fetch serves
+- The multi-account positions, holdings and margins fan-out never runs below level 3: one fetch serves
   screens and order checks. A higher waiter does not otherwise promote a fetch already queued.
 - Choke points: `quote_gateway.order_read` (order quotes), `chase_broker._run` (chase, level 1).
 

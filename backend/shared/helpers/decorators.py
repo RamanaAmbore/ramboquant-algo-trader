@@ -156,13 +156,6 @@ def for_all_accounts(func):
     """
     @wraps(func)
     def wrapper(*args, **kwargs):
-        from backend.brokers.priority import SCREEN, raise_level  # lazy: import cycle
-        # Book reads are shared (one fetch serves screens and order checks
-        # through the raw cache), so they never run below the screen level.
-        with raise_level(SCREEN):
-            return _fan_out(*args, **kwargs)
-
-    def _fan_out(*args, **kwargs):
         # Call once with defaults → this gives us connections object
         bound_func = func.__wrapped__ if hasattr(func, "__wrapped__") else func
 
@@ -325,11 +318,11 @@ def for_all_accounts(func):
                 raise
 
         from concurrent.futures import ThreadPoolExecutor
-        from backend.brokers.priority import bind_priority  # lazy: import cycle
+        from backend.brokers.priority import SCREEN, bind_priority  # lazy: import cycle
         with ThreadPoolExecutor(max_workers=max(len(accs), 2)) as pool:
             # executor.map preserves input order so the returned list lines
             # up with accs[] (callers pd.concat() the results).
-            results = list(pool.map(bind_priority(_per_account), accs))
+            results = list(pool.map(bind_priority(_per_account, floor=SCREEN), accs))
         return results
 
     return wrapper

@@ -401,8 +401,7 @@ class InternalBrokerController(Controller):
             return {"ok": False, "error": str(e)[:300]}
 
     @get("/holdings")
-    async def holdings(self, priority: _perf.PriorityHeader = None,
-                       level: _perf.LevelHeader = None) -> InternalPerAccountResp:
+    async def holdings(self, priority: _perf.PriorityHeader = None, level: _perf.LevelHeader = None) -> InternalPerAccountResp:
         """Multi-broker holdings fetch (Kite + Dhan + Groww). Wraps
         broker_apis.fetch_holdings() which is decorated with
         @for_all_accounts — iterates EVERY account in the singleton
@@ -422,8 +421,7 @@ class InternalBrokerController(Controller):
             return InternalPerAccountResp(accounts=[], errors=[str(e)[:300]])
 
     @get("/positions")
-    async def positions(self, force: bool = False, priority: _perf.PriorityHeader = None,
-                       level: _perf.LevelHeader = None) -> InternalPerAccountResp:
+    async def positions(self, force: bool = False, priority: _perf.PriorityHeader = None, level: _perf.LevelHeader = None) -> InternalPerAccountResp:
         """Multi-broker positions fetch (Kite + Dhan + Groww).
 
         `?force=1` — forwarded from the main API's
@@ -447,8 +445,7 @@ class InternalBrokerController(Controller):
             return InternalPerAccountResp(accounts=[], errors=[str(e)[:300]])
 
     @get("/margins")
-    async def margins(self, priority: _perf.PriorityHeader = None,
-                       level: _perf.LevelHeader = None) -> InternalPerAccountResp:
+    async def margins(self, priority: _perf.PriorityHeader = None, level: _perf.LevelHeader = None) -> InternalPerAccountResp:
         """Multi-broker margins / funds fetch (Kite + Dhan + Groww).
         Returns the flattened payload with broker-native column names
         (e.g. 'avail cash', 'util debits' with spaces) — the main API
@@ -661,8 +658,7 @@ class BrokerDispatchController(Controller):
     ) -> dict[str, Any]:
         """Generic dispatch to a Broker ABC method.
 
-        Body: {"args": [...], "kwargs": {...}, "priority": "order" (optional),
-               "level": 1-4 (optional)}
+        Body: {"args": [], "kwargs": {}, "priority": "order", "level": 1-4} (last two optional)
         Returns: {"ok": true, "result": <json-coerced return value>}
         Errors: {"ok": false, "error": "<msg>"}
         """
@@ -690,9 +686,7 @@ class BrokerDispatchController(Controller):
         kwargs = payload.get("kwargs", {}) or {}
 
         try:
-            result = await _perf.run_call_as(
-                payload.get("priority"), account, method, fn, args, kwargs,
-                wire_level=payload.get("level"))
+            result = await _perf.run_call_as(payload.get("priority"), account, method, fn, args, kwargs, payload.get("level"))
             return {"ok": True, "result": _to_jsonable(result)}
         except Exception as e:
             from backend.shared.helpers.recovery import already_logged

@@ -7,9 +7,10 @@ What is not declared at run time still gets a safe default: routes 3, tasks 4.
 """
 from __future__ import annotations
 
-from typing import Any
+import functools
+from typing import Any, Callable
 
-from backend.brokers.priority import BACKGROUND, ORDER, SAFETY, SCREEN
+from backend.brokers.priority import BACKGROUND, ORDER, SAFETY, SCREEN, raise_level, set_level
 
 DEFAULT_ROUTE_LEVEL = SCREEN
 DEFAULT_TASK_LEVEL = BACKGROUND
@@ -137,3 +138,19 @@ def task_level(name: str) -> int:
 
 def activity_level(key: str) -> int:
     return ACTIVITY_LEVELS.get(key, DEFAULT_TASK_LEVEL)
+
+
+def declare_request_level(route_handler: Any) -> None:
+    """Set the current request's level (Litestar `before_request`)."""
+    set_level(route_level(route_handler))
+
+
+def at_action_level(run: Callable) -> Callable:
+    """Agent actions run at level 1; a simulator or replay run never goes
+    ahead of live work."""
+    @functools.wraps(run)
+    async def _execute(agent, actions: list, context: dict):
+        simulated = context.get("sim_mode") or context.get("replay_mode")
+        with raise_level(SCREEN if simulated else SAFETY):
+            return await run(agent, actions, context)
+    return _execute

@@ -203,10 +203,8 @@ def test_book_fan_out_never_runs_below_screen_level():
         return account
 
     with patch("backend.brokers.get_broker", return_value=MagicMock()):
-        for accounts in ({"A": object()}, {"A": object(), "B": object()}):
-            conns.conn = accounts          # single-account path and fan-out
-            for declared, ran in ((4, 3), (2, 2), (1, 1)):
-                seen.clear()
-                with at_level(declared):
-                    read()
-                assert seen == [ran] * len(accounts), declared
+        for declared, ran in ((4, 3), (2, 2), (1, 1)):
+            seen.clear()
+            with at_level(declared):
+                read()
+            assert seen == [ran, ran], declared

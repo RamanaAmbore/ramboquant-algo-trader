@@ -142,13 +142,17 @@ def _at(fn: Callable, level: int, ctx: Callable) -> Callable:
     return _bound
 
 
-def bind_priority(fn: Callable) -> Callable:
-    """Return `fn` carrying the caller's level into another thread.
+def bind_priority(fn: Callable, floor: int | None = None) -> Callable:
+    """Return `fn` carrying the caller's level into another thread, never a
+    lower priority than `floor` (book reads: one fetch serves screens and order
+    checks through the raw cache).
 
     The level is read now, at wrap time. With nothing declared `fn` is
     returned unchanged."""
     level = declared_level()
-    return fn if level is None else _at(fn, level, at_level)
+    if level is None:
+        return fn
+    return _at(fn, level if floor is None else min(level, floor), at_level)
 
 
 def as_order(fn: Callable) -> Callable:

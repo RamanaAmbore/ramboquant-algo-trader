@@ -28,8 +28,7 @@ from litestar.openapi.plugins import ScalarRenderPlugin
 from litestar.response import File
 from litestar.static_files import create_static_files_router
 
-from backend.api.priority_levels import route_level
-from backend.brokers.priority import set_level
+from backend.api.priority_levels import declare_request_level
 from backend.api.background import on_startup as bg_startup, on_shutdown as bg_shutdown
 from backend.api.database import init_db
 from backend.api.routes.admin import AdminController
@@ -669,15 +668,13 @@ async def _log_visitor(request) -> None:  # type: ignore[no-untyped-def]
     via local MaxMind. Skips static asset paths and IPs matched by
     visitors.ignore_ips / visitors.ignore_companies so the System tab reads
     as real third-party visitor traffic."""
-    # Reset per-request market-data broker selection so that quote / instruments
-    # / historical_data calls within this request always use the same session.
+    # One market-data broker session per request; then the route's level (#197).
     try:
         from backend.brokers.registry import reset_market_data_broker_ctx
         reset_market_data_broker_ctx()
     except Exception:
         pass
-    # The route's declared priority level (#197); set on every request.
-    set_level(route_level(request.scope.get("route_handler")))
+    declare_request_level(request.scope.get("route_handler"))
     try:
         path = request.scope.get("path") or ""
         if _lv_should_skip_path(path):
@@ -691,8 +688,7 @@ async def _log_visitor(request) -> None:  # type: ignore[no-untyped-def]
             return
 
         # MaxMind enrichment — fast (~1 ms, memory-mapped). Skip for
-        # private IPs since MaxMind would just return None and we'd
-        # waste the dict-walk.
+        # private IPs: MaxMind would just return None.
         city_region, company, asn = ("", "", "")
         if not _is_private_ip(ip):
             city_region, company, asn = _mmdb_lookup(ip)
