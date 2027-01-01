@@ -1297,7 +1297,7 @@ class ExpiryEngine:
         oid = await _write_live_order(agent_shim, "expiry_close", {
             "account": pos.account, "symbol": pos.tradingsymbol,
             "exchange": pos.exchange, "side": txn, "qty": qty, "price": price,
-        })
+        }, product=str(pos.product or "NRML"))  # on the insert: staged checks key by it (#110)
         if oid is None:
             await _on_algo_order_write_failure(
                 agent_shim, "expiry_close", pos.account, pos.tradingsymbol,

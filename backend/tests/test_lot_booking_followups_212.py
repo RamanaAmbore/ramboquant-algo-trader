@@ -3,6 +3,7 @@ and a manual / cancel-all cancel settle the part fill, an unreadable broker book
 alerts, a cold MCX lot size is never read as contracts by the chase, and the
 tail sweep reads replaced orders before calling one missing."""
 from contextlib import ExitStack, contextmanager
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -21,7 +22,8 @@ BOOK = "backend.api.routes.orders_helpers._broker_order_snapshot"
 
 
 def _entry(filled, status="COMPLETE", price=10.0, **kw):
-    return {"status": status, "filled_quantity": filled, "average_price": price, **kw}
+    return {"status": status, "filled_quantity": filled, "average_price": price,
+            "tag": "rq-1", **kw}
 
 
 @contextmanager
@@ -184,13 +186,20 @@ def cancel_env():
         yield
 
 
-async def _manual_cancel(broker_order_id):
+async def _manual_cancel(broker_order_id, before_settle=None):
     from backend.api.routes.orders import OrdersController
-    with patch("backend.api.routes.orders._broker_for", return_value=MagicMock()):
-        return await OrdersController.cancel_order.fn(
+    pending = []
+    with patch("backend.api.routes.orders._broker_for", return_value=MagicMock()), \
+         patch("backend.api.routes.orders.spawn_retained", pending.append):
+        out = await OrdersController.cancel_order.fn(
             OrdersController(owner=None), order_id=broker_order_id,
             request=SimpleNamespace(state=SimpleNamespace(is_demo=False)),
             account="TEST001", variety="regular")
+    if before_settle:
+        await before_settle()
+    for job in pending:
+        await job
+    return out
 
 
 async def test_manual_cancel_of_an_open_row_books_the_part_fill(db, cancel_env):
@@ -330,3 +339,130 @@ async def test_tail_sweep_omits_only_a_replaced_order_it_cannot_read():
         return {"status": "CANCELLED", "filled_quantity": 20}
 
     assert set(await _tail(replies)) == {"B2"}
+
+
+# ── review: lowering needs proof the broker book holds the whole chain ───────
+
+def _restarted(**kw):
+    """BUY 100: R0 replaced, R1 filled 40, restart, R2 filled the other 60."""
+    d = dict(quantity=100, filled_quantity=0, fill_price=None, broker_order_id="R2",
+             superseded_broker_order_ids_json='["R0"]')
+    d.update(kw)
+    return _order(**d)
+
+
+def _restart_book(**over):
+    book = dict(R0=_entry(0, "CANCELLED"), R1=_entry(40, "CANCELLED"), R2=_entry(60))
+    book.update(over)
+    return book
+
+
+@pytest.mark.parametrize("path", ["postback", "reconcile"])
+async def test_an_order_missing_from_the_chain_is_never_trimmed_away(db, alerts, path):
+    from backend.api.routes.orders_helpers import get_broker_order_truth
+    await _add(db, _restarted())
+    with _book(**_restart_book()):
+        if path == "postback":
+            await _postback_for("R2", price=13.0)
+        else:
+            await _reconcile(await get_broker_order_truth("R2", _restart_book()))
+    assert (await _row(db)).quantity == 100 and await _open_qty(db) == 100
+    alerts.assert_called_once()
+
+
+async def test_recovery_records_the_cancelled_order_before_relaunching(db, alerts):
+    from backend.api.background_tasks.order_tasks import _recover_one_live_chase_row
+    await _add(db, _restarted(broker_order_id="R1"))
+    with patch("backend.api.background._recover_chase_already_filled",
+               AsyncMock(return_value=(40, 10.0))), \
+         patch.object(chase, "chase_order", AsyncMock()):
+        assert await _recover_one_live_chase_row(await _row(db)) == "launched"
+    assert pf._superseded_ids(await _row(db)) == ["R0", "R1"]
+    async with db() as s:                       # the recovered chase places R2
+        (await s.get(AlgoOrder, 1)).broker_order_id = "R2"
+        await s.commit()
+    with _book(**_restart_book()):
+        await _postback_for("R2", price=13.0)
+    assert (await _row(db)).quantity == 100 and await _open_qty(db) == 100
+    alerts.assert_not_called()
+
+
+@pytest.mark.parametrize("over,row_kw", [
+    (dict(B2=_entry(100, "CANCELLED")), {}),                   # current not COMPLETE
+    (dict(B2=_entry(100, tag="")), {}),                        # book does not show tags
+    (dict(B9=_entry(0, "OPEN")), {}),                          # another order still working
+    ({}, dict(created_at=datetime(2020, 1, 1, tzinfo=timezone.utc))),  # not today's book
+])
+async def test_no_proof_of_a_complete_chain_keeps_the_row_quantity(db, alerts, over, row_kw):
+    await _add(db, _modified(**row_kw))
+    with _book(**{**_traded_100(), **over}):
+        await _postback_for("B2", price=13.0)
+    assert (await _row(db)).quantity == 200
+    alerts.assert_called_once()
+
+
+async def test_a_rejected_order_with_no_fill_does_not_block_the_proof(db, alerts):
+    await _add(db, _modified())
+    with _book(**_traded_100(), B9=_entry(0, "REJECTED")):
+        await _postback_for("B2", price=13.0)
+    assert (await _row(db)).quantity == 100
+
+
+async def test_the_broker_snapshot_carries_the_order_tag():
+    assert pf.snapshot_entry(SimpleNamespace(status="COMPLETE", tag="rq-7"))["tag"] == "rq-7"
+
+
+# ── review: manual cancel, recovery on a cold lot, product insert, tail cap ──
+
+async def test_manual_cancel_persists_the_kill_marker_before_settling(db, cancel_env):
+    await _add(db, _order(broker_order_id="M4"))
+    seen = []
+
+    async def _before_settle():
+        seen.append(("persisted", (await _row(db)).status, len(await _lots(db))))
+
+    with _book(M4=_entry(30, "CANCELLED")), \
+         patch.object(chase, "is_chase_active", side_effect=[True] + [False] * 20), \
+         patch("backend.api.algo.kill_intent.persist_kill_intent",
+               AsyncMock(side_effect=lambda i: seen.append("marker"))):
+        await _manual_cancel("M4", _before_settle)
+    assert seen == ["marker", ("persisted", "OPEN", 0)]
+    assert await _open_qty(db) == 30
+
+
+async def test_recovery_skips_a_row_whose_cold_mcx_fill_cannot_be_counted(cold_mcx):
+    from backend.api.background_tasks import order_tasks as ot
+    row = SimpleNamespace(id=1, account="TEST001", symbol="CRUDEOIL27JANFUT", quantity=200,
+                          filled_quantity=0, fill_price=None, broker_order_id="B1")
+    with patch.object(ot, "_recover_query_and_cancel_resting", AsyncMock(return_value={
+            "status": "CANCELLED", "quantity": 2, "filled_quantity": 1, "average_price": 10})), \
+         patch("backend.api.background._recover_query_and_cancel_resting", create=True,
+               new=AsyncMock(return_value={"status": "CANCELLED", "quantity": 2,
+                                           "filled_quantity": 1, "average_price": 10})):
+        assert await ot._recover_chase_already_filled(row, chase.ChaseConfig(exchange="MCX")) is None
+
+
+async def test_the_expiry_close_insert_carries_its_product():
+    from backend.api.algo.actions import _write_live_order
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    session.add = MagicMock()
+    with patch("backend.api.database.async_session", return_value=session), \
+         patch("backend.api.algo.order_events.write_event", AsyncMock()):
+        await _write_live_order(SimpleNamespace(id=1, slug="x"), "expiry_close", {
+            "account": "TEST001", "symbol": "SYM", "exchange": "MCX", "side": "BUY",
+            "qty": 100}, product="MIS")
+    assert session.add.call_args.args[0].product == "MIS"
+
+
+async def test_tail_sweep_caps_replaced_reads_and_stops_at_the_first_failure():
+    from backend.api.algo import order_tail_sweep as ts
+    row = SimpleNamespace(id=6, account="TEST001", symbol="SYM", exchange="NFO",
+                          superseded_broker_order_ids_json='["a","b","c","d","e","f","g","h"]')
+    ok = AsyncMock(return_value={"status": "CANCELLED", "filled_quantity": 0})
+    with patch.object(chase, "_run", ok):
+        assert list(await ts._replaced_entries(row)) == ["h", "g", "f", "e", "d"]
+    down = AsyncMock(side_effect=RuntimeError("no history"))
+    with patch.object(chase, "_run", down):
+        assert await ts._replaced_entries(row) == {}
+    assert down.await_count == 1

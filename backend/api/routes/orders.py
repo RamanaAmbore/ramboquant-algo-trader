@@ -2402,7 +2402,7 @@ class OrdersController(Controller):
         masked = mask_account(account)
         from backend.api.algo.actions_live_chase_stop import resolve_replaced_cancel, stop_running_chase
         target = order_id
-        _algo_id, chased = None, False
+        _algo_id, chased, cancelled = None, False, False
         try:
             # Exchange from the AlgoOrder row (Groww segment resolver).
             _exchange = ""
@@ -2436,8 +2436,7 @@ class OrdersController(Controller):
                 mark_order_killed(_algo_id)   # survives a chase replace (#56)
             except Exception:
                 pass
-            from backend.api.routes.orders_partial_fill import settle_cancelled
-            await settle_cancelled([_algo_id], [order_id, target])  # #212: book a part fill
+            cancelled = True
             invalidate("orders")
             logger.info(f"Order cancelled: {order_id} [{masked}]")
             return CancelOrderResponse(order_id=order_id)
@@ -2450,6 +2449,9 @@ class OrdersController(Controller):
             if chased:  # also when the cancel failed: a restart must not resume the chase
                 from backend.api.algo.kill_intent import persist_kill_intent
                 await persist_kill_intent(_algo_id)
+            if cancelled:  # after the marker, off the request: the client gives up at 15s (#212)
+                from backend.api.routes.orders_partial_fill import settle_cancelled
+                spawn_retained(settle_cancelled([_algo_id], [order_id, target]))
 
     @post("/cancel-all")
     async def cancel_all_orders(

@@ -817,7 +817,7 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     _raw_filled = int((status or {}).get("filled_quantity", 0) or 0)
     _live_price = float((status or {}).get("average_price", 0) or 0)
 
-    from backend.api.algo.chase import _ch_reverse_translate_mcx_filled
+    from backend.api.algo.chase_poll import _ch_read_filled
 
     # Both sides of the subtraction below must be in the SAME unit
     # (contracts). `status["quantity"]` and `status["filled_quantity"]`
@@ -825,12 +825,10 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     # for MCX/NCO on a lots-convention broker) — reverse-translating
     # only `filled_quantity` and leaving `quantity` raw would mix lots
     # and contracts in `live_unfilled_remainder` below. Convert both.
-    live_order_qty = _ch_reverse_translate_mcx_filled(
-        cfg, row.symbol, row.account, _raw_order_qty,
-    )
-    live_filled = _ch_reverse_translate_mcx_filled(
-        cfg, row.symbol, row.account, _raw_filled,
-    )
+    live_order_qty = await _ch_read_filled(cfg, row.symbol, row.account, _raw_order_qty)
+    live_filled = await _ch_read_filled(cfg, row.symbol, row.account, _raw_filled)
+    if live_order_qty is None or live_filled is None:  # cold MCX: still in lots (#212)
+        return None
     live_unfilled_remainder = max(0, live_order_qty - live_filled)
     total_qty = int(row.quantity or 0)
     derived_already_filled = total_qty - live_unfilled_remainder
@@ -914,7 +912,8 @@ async def _recover_one_live_chase_row(
     residual risk (see the P1-1 fix notes in CLAUDE.md / the audit
     report for this iteration).
     """
-    from backend.api.algo.chase import chase_order, ChaseConfig, _chase_default_cfg
+    from backend.api.algo.chase import (
+        chase_order, ChaseConfig, _chase_default_cfg, _ch_append_superseded_id)
     from backend.api.routes.orders_helpers import _LIVE_CHASE_TASKS
 
     try:
@@ -958,6 +957,8 @@ async def _recover_one_live_chase_row(
                 )
                 return "refused"
 
+        if already_filled < int(row.quantity or 0):  # a new order follows: keep this id (#212)
+            await _ch_append_superseded_id(row.id, getattr(row, "broker_order_id", None))
         task = asyncio.create_task(
             chase_order(
                 algo_order_id=row.id,

@@ -15,6 +15,7 @@ from backend.shared.exchanges import exch_or_default
 logger = get_logger("backend.api.algo.order_poll")
 
 _RECHECK_S = 3600
+_MAX_REPLACED_READS = 5
 _LAST_CHECK: dict = {}
 _ALERTED: set = set()
 
@@ -78,18 +79,21 @@ def _snap_entry(r, st: dict) -> dict:
 
 
 async def _replaced_entries(r) -> dict:
-    """The orders a chase replaced on this row, so their fills are counted. One
-    that cannot be read stays out, and is then reported as missing."""
+    """The newest orders a chase replaced on this row, so their fills are counted.
+    These rows are from past sessions, whose history is often gone, so reading
+    stops at the first failure. Unread ones are then reported as missing."""
     from backend.api.algo.chase import _order_status, _run
     from backend.api.routes.orders_partial_fill import _superseded_ids
     out = {}
-    for old_id in _superseded_ids(r):
+    for old_id in _superseded_ids(r)[::-1][:_MAX_REPLACED_READS]:
         try:
             st = await _run(_order_status, r.account, old_id) or {}
-            if st.get("status"):
-                out[old_id] = _snap_entry(r, st)
+            if not st.get("status"):
+                break
+            out[old_id] = _snap_entry(r, st)
         except Exception as e:
             logger.warning(f"[ORDER-TAIL] replaced order of #{r.id} not read: {e}")
+            break
     return out
 
 

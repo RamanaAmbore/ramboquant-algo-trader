@@ -6,6 +6,7 @@ lot ledger. Every writer goes through `book_row_fill`, which books only the
 difference, under a row lock and in the same transaction as the lot."""
 import json
 import re
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from backend.shared.order_limits import BROKER_TERMINAL_STATUSES
@@ -60,6 +61,7 @@ def snapshot_entry(order) -> dict:
         "status": str(getattr(order, "status", "") or "").upper(),
         "average_price": float(getattr(order, "average_price", 0) or 0),
         "filled_quantity": filled,
+        "tag": str(getattr(order, "tag", "") or ""),
         "unverified_fill": fill_in_lots(getattr(order, "tradingsymbol", ""),
                                         getattr(order, "qty_unverified", False) is True, filled),
     }
@@ -137,10 +139,36 @@ def _target_qty(row) -> int:
     return 0
 
 
+def _chain_proven(row, book) -> bool:
+    """Positive proof that the chain is every order this row placed. An id can
+    be lost (a restart, a failed write), so the chain alone proves nothing: the
+    row is from today's book, its current order is COMPLETE with a fill, every
+    chain order carries the row's tag, and no other order with that tag traded
+    or can still trade."""
+    from backend.api.algo.expiry_freeze import session_date_of
+    created = getattr(row, "created_at", None)
+    if not created or session_date_of(created) != session_date_of(datetime.now(timezone.utc)):
+        return False
+    current = book.get(str(row.broker_order_id or "")) or {}
+    if current.get("status") != "COMPLETE" or not current.get("filled_quantity"):
+        return False
+    chain, tag = set(_superseded_ids(row)) | {str(row.broker_order_id)}, f"rq-{row.id}"
+    for order_id, entry in book.items():
+        if order_id in chain:
+            if entry.get("tag") != tag:
+                return False
+        elif entry.get("tag") == tag and (
+                entry.get("filled_quantity") or entry.get("unverified_fill")
+                or entry.get("status") not in BROKER_TERMINAL_STATUSES):
+            return False
+    return True
+
+
 def _confirmed_traded(row, book) -> "int | None":
     """What a chased row traded, only when the broker confirms less than the row
-    quantity: every order of the chain read, ended and counted in contracts. A
-    modify can change the row while the chase keeps its own size."""
+    quantity: every order of the chain read, ended and counted in contracts, and
+    the chain proven complete. A modify can change the row while the chase keeps
+    its own size."""
     entries, missing = _chain_entries(row, book)
     if not entries or missing or any(
             e.get("status") not in BROKER_TERMINAL_STATUSES for e in entries):
@@ -154,6 +182,10 @@ def _confirmed_traded(row, book) -> "int | None":
         _alert_once(row, f"it is marked FILLED for {quantity} but {why}")
         return None
     if not 0 < traded < quantity:
+        return None
+    if not _chain_proven(row, book):
+        _alert_once(row, f"it is marked FILLED for {quantity} but only {traded} is seen on its "
+                         f"orders, and they cannot be shown to be all of them")
         return None
     recorded = int(getattr(row, "_prior_filled", 0) or 0)
     booked = int(getattr(row, "ledger_booked_qty", 0) or 0)
