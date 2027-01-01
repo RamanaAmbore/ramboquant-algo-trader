@@ -3448,7 +3448,7 @@
       return true;
     });
     const _expiredConstant = sumExpiredFrozenLegsPnl(legs);
-
+    if (!legs.length) return []; // nothing ticked: no curve, not a flat zero one
     // Spot: the selected underlying's `underlyingQuote` (strategy is null here).
     // Gap A: capture selectedUnderlying BEFORE untrack() so a symbol switch
     //        re-derives.

@@ -102,6 +102,9 @@ test.describe('A draft leg affects the payoff chart (#129)', () => {
     await draftBox(page).uncheck();
     // Nothing left to price: the chart drops its curves (and so both values).
     await expect.poll(() => atSpot(page), { timeout: 20_000 }).toBeNull();
+    // Still gone once the underlying spot quote has landed (it drew a zero line).
+    await page.waitForTimeout(3_000);
+    expect(await atSpot(page)).toBeNull();
     await draftBox(page).check();
     await expectAtSpot(page, DRAFT_PNL, DRAFT_PNL);
   });
