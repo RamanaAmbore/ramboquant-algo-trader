@@ -762,9 +762,9 @@ async def _stop_event_queues(app) -> None:  # noqa: ARG001
     from backend.api.algo.events import agent_event_queue
     from backend.api.algo.order_events import order_event_queue
     from backend.api.routes.lab import mcp_audit_queue
+    await order_event_queue.stop()    # first: never lose order rows to the stop timeout
     await algo_event_queue.stop()
     await agent_event_queue.stop()
-    await order_event_queue.stop()
     await mcp_audit_queue.stop()
     logger.info("event_queues: all stopped and flushed")
 

@@ -173,11 +173,11 @@ class EventQueue:
     async def stop(self) -> None:
         """Flush ALL remaining items (multiple batches if needed), then cancel task."""
         # Signal rather than cancel: a cancel during a flush would lose the
-        # batch already popped. Only a flush stuck past 10 s is cancelled.
+        # batch already popped. Only a flush stuck past 5 s is cancelled.
         if self._task is not None and not self._task.done():
             self._stopping.set()
             try:
-                await asyncio.wait_for(self._task, 10.0)
+                await asyncio.wait_for(self._task, 5.0)
             except (asyncio.CancelledError, asyncio.TimeoutError):
                 pass
         # Drain all remaining items — bounded to 3 consecutive failures to avoid

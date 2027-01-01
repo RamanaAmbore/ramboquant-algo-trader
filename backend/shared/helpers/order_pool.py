@@ -19,7 +19,7 @@ from backend.brokers.priority import (
 )
 from backend.shared.helpers.wait_stats import TimedExecutor
 
-WORKERS = 8
+WORKERS = 16   # as the default pool and the conn service pools
 
 POOLS = {
     SAFETY: TimedExecutor(max_workers=WORKERS, thread_name_prefix="ramboq-safety",
