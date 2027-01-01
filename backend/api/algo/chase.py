@@ -667,6 +667,7 @@ async def chase_order(
     _lock_key = _chase_position_lock_key(account, _exchange, symbol)
     _position_lock = await _get_chase_position_lock(_lock_key)
     if _position_lock.locked():
+        await _ch_reject_unstarted(algo_order_id)
         return await _chase_position_lock_contended_result(
             account, _exchange, symbol, transaction_type, quantity, agent_id,
         )
@@ -1118,6 +1119,7 @@ from backend.api.algo.chase_state import (  # noqa: E402,F401
     _ch_pop_ambiguous_abort,
     _ch_backstop_reconcile_one,
     _ch_append_superseded_id, _ch_clear_row_broker_id, _ch_cfg_with_tag, _ch_mark_row_chased,
+    _ch_reject_unstarted,
     _CH_FILL_BOOK, _ch_vwap_note, _ch_vwap_pop,
 )
 from backend.api.algo.chase_broker import (  # noqa: E402,F401

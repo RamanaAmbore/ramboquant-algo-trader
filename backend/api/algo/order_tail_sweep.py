@@ -1,13 +1,13 @@
-"""Post-close tail sweep for past-session live orders (#56 G8).
+"""Session-end sweep for live orders still open (#56 G8, #224).
 
 The periodic order poll stops while every segment is closed and its bulk order
-book is day-scoped, so an order still OPEN at the last close whose postback was
-lost stayed OPEN for ever. While closed, this reads each such row with the
-targeted single-order status call and settles it through the normal reconcile.
-A row whose broker state cannot be read, or is still live, is alerted once.
+book is day-scoped, so an order still OPEN at the close whose postback was lost
+stayed OPEN for ever. While closed, this reads each such row with the targeted
+single-order status call and settles it through the normal reconcile, only on a
+broker-confirmed state. A past-session row that cannot be settled is alerted once.
 """
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import exch_or_default
@@ -16,27 +16,49 @@ logger = get_logger("backend.api.algo.order_poll")
 
 _RECHECK_S = 3600
 _MAX_REPLACED_READS = 5
+_MIN_AGE = timedelta(minutes=5)   # a placement may still be in flight
 _LAST_CHECK: dict = {}
 _ALERTED: set = set()
 
 
-async def _past_session_rows(limit: int) -> list:
+async def _stale_rows(limit: int) -> list:
+    """Live OPEN / CANCEL_FAILED rows, this session's included: every exchange is
+    closed when this runs, and the broker's day book is still there. Rows checked
+    recently are left out before the cap, so they cannot starve newer ones."""
     from sqlalchemy import select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
-    from backend.shared.helpers.session_anchor import session_anchor
-    cutoff = session_anchor(datetime.now(timezone.utc))
+    now = time.monotonic()
+    recent = [i for i, at in _LAST_CHECK.items() if now - at < _RECHECK_S]
     async with async_session() as s:
         rows = (await s.execute(
             select(AlgoOrder).where(
                 AlgoOrder.mode == "live",
                 AlgoOrder.status.in_(["OPEN", "CANCEL_FAILED"]),
-                AlgoOrder.created_at < cutoff,
-                AlgoOrder.broker_order_id.is_not(None),
-                AlgoOrder.broker_order_id != "",
+                AlgoOrder.created_at < datetime.now(timezone.utc) - _MIN_AGE,
+                AlgoOrder.id.not_in(recent),
             ).order_by(AlgoOrder.id).limit(limit)
         )).scalars().all()
     return list(rows)
+
+
+def _past_session(row) -> bool:
+    from backend.shared.helpers.session_anchor import session_anchor
+    created = row.created_at
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    return created < session_anchor(datetime.now(timezone.utc))
+
+
+def _unsettleable(r) -> "str | None":
+    """Why no broker answer can settle this row, else None."""
+    from backend.api.routes.orders_partial_fill import _superseded_ids
+    own = str(r.broker_order_id or "")
+    if not own:
+        return "no broker order id, so its state cannot be confirmed"
+    if own in _superseded_ids(r):
+        return "its order was replaced and the new one is not recorded"
+    return None
 
 
 def _alert_once(row, why: str) -> None:
@@ -97,33 +119,48 @@ async def _replaced_entries(r) -> dict:
     return out
 
 
-async def tail_sweep_once(limit: int = 50) -> int:
-    """Returns the number of rows corrected. Never raises."""
+async def _settle(r) -> int:
+    """Settle one row from broker truth, never on an unknown answer. Only a
+    past-session row is alerted: today's may be a resting after-market order."""
     from backend.api.algo.chase import _order_status, _run
     from backend.api.algo.order_poll import reconcile_row_and_followup
+    from backend.api.routes.orders_no_id_guard import no_id_row_must_wait
+
+    def unsettled(why: str) -> int:
+        if _past_session(r):
+            _alert_once(r, f"{why}; still {r.status}")
+        return 0
+
+    if why := _unsettleable(r):   # a HALT-deferred take-profit has no id by design
+        return 0 if no_id_row_must_wait(r) else unsettled(why)
     try:
-        rows = await _past_session_rows(limit)
+        st = await _run(_order_status, r.account, str(r.broker_order_id)) or {}
+    except Exception as e:
+        return unsettled(f"broker status could not be read ({type(e).__name__})")
+    status = str(st.get("status", "") or "").upper()
+    if not status:
+        return unsettled("broker returned no status")
+    snap = await _replaced_entries(r)
+    snap[str(r.broker_order_id)] = _snap_entry(r, st)
+    if await reconcile_row_and_followup(r, snap, source="tail-sweep") is not None:
+        return 1
+    if "AMO" in status.split():   # queued for the next session: legitimately open
+        return 0
+    return unsettled(f"broker still reports {status}")
+
+
+async def tail_sweep_once(limit: int = 50) -> int:
+    """Returns the number of rows corrected. Never raises."""
+    from backend.api.algo.chase import is_chase_active
+    try:
+        rows = await _stale_rows(limit)
     except Exception as e:
         logger.warning(f"[ORDER-TAIL] query failed: {e}")
         return 0
     fixed = 0
     for r in rows:
-        if time.monotonic() - _LAST_CHECK.get(r.id, -_RECHECK_S) < _RECHECK_S:
+        if is_chase_active(r.id):
             continue
         _LAST_CHECK[r.id] = time.monotonic()
-        try:
-            st = await _run(_order_status, r.account, str(r.broker_order_id)) or {}
-        except Exception as e:
-            _alert_once(r, f"broker status could not be read ({type(e).__name__}); still {r.status}")
-            continue
-        status = str(st.get("status", "") or "").upper()
-        if not status:
-            _alert_once(r, f"broker returned no status; still {r.status}")
-            continue
-        snap = await _replaced_entries(r)
-        snap[str(r.broker_order_id)] = _snap_entry(r, st)
-        if await reconcile_row_and_followup(r, snap, source="tail-sweep") is not None:
-            fixed += 1
-        else:
-            _alert_once(r, f"broker still reports {status}; row stays {r.status}")
+        fixed += await _settle(r)
     return fixed

@@ -6,7 +6,6 @@ resolved through the chase module (`_c`) at call time so tests that patch
 `backend.api.algo.chase.<name>` keep working. Re-exported from chase.py.
 """
 
-from datetime import datetime, timedelta, timezone
 import backend.api.algo.chase as _c
 
 
@@ -103,23 +102,6 @@ def _ch_mark_chase_inactive(algo_order_id: int | None) -> None:
         _c._ACTIVE_CHASE_REFCOUNT[key] -= 1
         if _c._ACTIVE_CHASE_REFCOUNT[key] <= 0:
             _c._ACTIVE_CHASE_REFCOUNT.pop(key, None)
-            _note_ended(key)
-
-
-# When each chase last ended in this process (#224): a position book read
-# before that may not show the fill.
-_ENDED: "dict[int, datetime]" = {}
-
-
-def _note_ended(key: int) -> None:
-    now = datetime.now(timezone.utc)
-    for old in [k for k, at in _ENDED.items() if now - at > timedelta(hours=1)]:
-        _ENDED.pop(old, None)
-    _ENDED[key] = now
-
-
-def chases_ended_since(moment: datetime) -> list:
-    return [k for k, at in list(_ENDED.items()) if at >= moment]
 
 
 def is_chase_active(algo_order_id: "int | None") -> bool:
@@ -279,6 +261,27 @@ async def _ch_clear_row_broker_id(algo_order_id: "int | None") -> None:
             await _s.commit()
     except Exception as _e:
         _c.logger.warning(f"chase: clear stale broker id on row #{algo_order_id} failed: {_e}")
+
+
+async def _ch_reject_unstarted(algo_order_id: "int | None") -> None:
+    """A chase refused before placing anything ends the row it was created for,
+    so restart recovery never places it later."""
+    if not algo_order_id or _c.is_chase_active(algo_order_id):
+        return
+    try:
+        from sqlalchemy import func, update
+        from backend.api.models import AlgoOrder
+        async with _c._async_session() as s:
+            await s.execute(update(AlgoOrder).where(
+                AlgoOrder.id == algo_order_id, AlgoOrder.status == "OPEN",
+                AlgoOrder.mode == "live", AlgoOrder.next_attempt_at.is_not(None),
+                func.coalesce(AlgoOrder.broker_order_id, "") == "",
+                func.coalesce(AlgoOrder.filled_quantity, 0) == 0,
+                func.coalesce(AlgoOrder.detail, "").not_like("%released by%"),
+            ).values(status="REJECTED", next_attempt_at=None))
+            await s.commit()
+    except Exception as e:
+        _c.logger.warning(f"[CHASE] refused row #{algo_order_id} not ended: {e}")
 
 
 async def _ch_mark_row_chased(algo_order_id: int | None) -> None:

@@ -863,7 +863,9 @@ async def _migrate_algo_orders_chase_timing(conn) -> None:
     interval_seconds (INTEGER) — persisted chase cadence; eliminates
     the need for the UI to re-derive from /admin/settings per-row.
 
-    All three columns are nullable — existing rows keep NULL, which
+    ended_at (#224) — when the order last stopped working.
+
+    All these columns are nullable — existing rows keep NULL, which
     the API serialises as None and the frontend treats as "unknown".
     """
     from sqlalchemy import text
@@ -874,6 +876,8 @@ async def _migrate_algo_orders_chase_timing(conn) -> None:
         "next_attempt_at DOUBLE PRECISION",
         "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS "
         "interval_seconds INTEGER",
+        "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS "
+        "ended_at TIMESTAMPTZ",   # #224
     ):
         await conn.execute(text(stmt))
 

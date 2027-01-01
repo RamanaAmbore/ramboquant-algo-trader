@@ -84,6 +84,7 @@ TASK_LEVELS: dict[str, int] = {
     "bg-chase-recovery": SAFETY,       # and "bg-chase-recovery-<order id>"
     "bg-open-order-watchdog": ORDER,
     "bg-order-poll": ORDER,
+    "bg-cancel-failed": ORDER,
     "bg-agent-close-auto-release": ORDER,
     "bg-market": SCREEN,
     "bg-instruments": SCREEN,

@@ -1363,7 +1363,7 @@ class TestExpLegInFlightCancelFailedPaths:
         truth_mock.assert_not_called()
 
     @pytest.mark.asyncio
-    async def test_all_cancel_failed_and_confirmed_gone_unblocks(self):
+    async def test_cancel_failed_blocks_without_asking_the_broker(self):
 
         row = _make_row(status="CANCEL_FAILED")
         row.created_at = datetime.now(timezone.utc)
@@ -1381,15 +1381,12 @@ class TestExpLegInFlightCancelFailedPaths:
         fake_session.__aexit__.return_value = False
         fake_session.execute = AsyncMock(return_value=_FakeResult())
 
-        truth = MagicMock(available=True, algo_status="CANCELLED")
         with patch("backend.api.database.async_session", return_value=fake_session), \
-             patch("backend.api.routes.orders_helpers.get_broker_order_truth",
-                   new=AsyncMock(return_value=truth)), \
-             patch("backend.api.routes.orders_helpers.apply_order_truth",
-                   new=AsyncMock(return_value=True)):
+             patch("backend.api.routes.orders_helpers.get_broker_order_truth") as truth_mock:
             blocked = await _exp_leg_in_flight_this_session("ZG0790", "SYM", "MCX", "SELL")
 
-        assert blocked is False
+        assert blocked is True   # the reconciler settles it, not the position check (#224)
+        truth_mock.assert_not_called()
 
 
 # ═══════════════════════════════════════════════════════════════════════

@@ -324,7 +324,7 @@ async def _tail(replies):
                           broker_order_id="B2", status="OPEN",
                           superseded_broker_order_ids_json='["B1"]')
     recon = AsyncMock(return_value=object())
-    with patch.object(ts, "_past_session_rows", AsyncMock(return_value=[row])), \
+    with patch.object(ts, "_stale_rows", AsyncMock(return_value=[row])), \
          patch.object(chase, "_run", AsyncMock(side_effect=lambda fn, acct, oid: replies(oid))), \
          patch("backend.api.algo.order_poll.reconcile_row_and_followup", recon):
         await ts.tail_sweep_once()

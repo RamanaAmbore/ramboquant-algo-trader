@@ -36,21 +36,43 @@ class Holder:
         return f"order #{self.order_id} ({self.status}, {self.source or 'manual'})"
 
 
-def _still_holding(rows: list, ended: list, exclude_id: "int | None", cancelled) -> list:
-    """The matched rows that still hold: this session (or chased now), not just
-    cancelled by this chain, and for a release only older HELD rows."""
+def _still_holding(rows: list, exclude_id: "int | None", cancelled) -> list:
+    """The matched rows that still hold: ended since the book was read, or this
+    session (or chased now), not just cancelled by this chain, and for a
+    release only older HELD rows."""
     from backend.api.algo.chase import is_chase_active
     from backend.api.algo.expiry_freeze import session_date_of
     today = session_date_of(datetime.now(timezone.utc))
     rows = [r for r in rows
-            if r.id in ended or r.status == "FILLED" or session_date_of(r.created_at) == today
-            or is_chase_active(r.id)]
+            if r.status not in _EXP_IN_FLIGHT_STATUSES
+            or session_date_of(r.created_at) == today or is_chase_active(r.id)]
     if cancelled:
         rows = [r for r in rows if r.status not in ("OPEN", "CANCEL_FAILED")
                 or str(r.broker_order_id) not in cancelled]
     if exclude_id is not None:
         rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
     return rows
+
+
+def _holding_filters(read_at: "datetime | None") -> list:
+    from sqlalchemy import and_, or_
+    from backend.api.models import AlgoOrder
+    holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
+    if read_at:
+        holds = or_(holds, and_(AlgoOrder.status == "FILLED", AlgoOrder.filled_at >= read_at),
+                    and_(AlgoOrder.ended_at >= read_at, or_(
+                        AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
+    return [AlgoOrder.mode == "live", holds]
+
+
+async def _select_rows(filters: list) -> list:
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    async with async_session() as s:
+        return (await s.execute(
+            select(AlgoOrder).where(*filters).order_by(AlgoOrder.id)
+        )).scalars().all()
 
 
 async def holding_rows(
@@ -60,34 +82,57 @@ async def holding_rows(
 ) -> list:
     """Every row that holds the contract (`position_busy`'s rule), oldest
     first. Raises when the rows cannot be read."""
-    from sqlalchemy import and_, func, or_, select
-    from backend.api.database import async_session
+    from sqlalchemy import func
     from backend.api.models import AlgoOrder
-    import backend.api.algo.chase  # noqa: F401  first: chase_state alone is a circular import
-    from backend.api.algo.chase_state import chases_ended_since
-    ended = chases_ended_since(read_at) if read_at else []
-    holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
-    if read_at:  # postback / poll fills stamp filled_at; a chase end is in memory
-        holds = or_(holds, and_(AlgoOrder.status == "FILLED", AlgoOrder.filled_at >= read_at),
-                    and_(AlgoOrder.id.in_(ended), or_(
-                        AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
     # account / symbol keep their index; both spellings are matched.
     filters = [
         AlgoOrder.account.in_({account, account.upper()}),
         AlgoOrder.symbol.in_({symbol, symbol.upper()}),
         func.upper(AlgoOrder.exchange) == exchange.upper(),
-        AlgoOrder.mode == "live",
-        holds,
+        *_holding_filters(read_at),
     ]
     if product is not None:
         filters.append(func.upper(AlgoOrder.product) == product.upper())
     if exclude_id is not None:
         filters.append(AlgoOrder.id != exclude_id)
-    async with async_session() as s:
-        rows = (await s.execute(
-            select(AlgoOrder).where(*filters).order_by(AlgoOrder.id)
-        )).scalars().all()
-    return _still_holding(rows, ended, exclude_id, cancelled) if rows else []
+    rows = await _select_rows(filters)
+    return _still_holding(rows, exclude_id, cancelled) if rows else []
+
+
+def _contract_key(account: str, exchange: str, symbol: str, product) -> tuple:
+    return tuple(str(v or "").upper() for v in (account, exchange, symbol, product))
+
+
+def _holder(r) -> Holder:
+    return Holder(r.id, r.agent_id, r.status, str(r.source or ""))
+
+
+async def held_contracts(accounts: set, read_at: "datetime | None" = None) -> dict:
+    """{contract key: Holder} for a batch, in one read, so a held contract costs
+    no preflight. Only a skip list: `claim_or_refuse` still checks under the
+    lock before any row is written. Unreadable = empty."""
+    from backend.api.models import AlgoOrder
+    led = _LEDGER.get()
+    done = led.root.cancelled if led else frozenset()
+    names = {n for a in accounts for n in (a, a.upper())}
+    try:
+        rows = await _select_rows([AlgoOrder.account.in_(names), *_holding_filters(read_at)])
+        rows = _still_holding(rows, None, done) if rows else []
+    except Exception as e:
+        logger.warning(f"Held contracts not read for this batch: {e}")
+        return {}
+    return {_contract_key(r.account, r.exchange, r.symbol, r.product): _holder(r) for r in rows}
+
+
+async def refuse_if_held(agent, action: str, account: str, exchange: str, symbol: str,
+                         product: str, side: str, qty: int, held: dict) -> bool:
+    """True when the batch read shows the contract held; the refusal is recorded."""
+    holder = held.get(_contract_key(account, exchange, symbol, product))
+    if holder is None:
+        return False
+    await _report_refusal(agent, action, (account, exchange, symbol, product), holder, side,
+                          qty, "", quiet_own=True, log=True, led=_LEDGER.get())
+    return True
 
 
 async def position_busy(
@@ -101,15 +146,16 @@ async def position_busy(
     Holds: a live-mode row that is HELD, OPEN or CANCEL_FAILED, from the
     current session (`expiry_freeze.session_date_of`) or with a chase running
     now. Paper, shadow, sim and draft rows place nothing at the broker.
-    A CANCEL_FAILED row is verified against the broker and stops holding once
-    it is confirmed ended. `product=None` matches every product.
+    It reads the database only: a CANCEL_FAILED row holds until
+    `cancel_failed_reconciler` has confirmed it ended. `product=None` matches
+    every product.
 
     `exclude_id` is the row being released: it never holds against itself,
     and of the other HELD rows only an older one (lower id) does, so two held
     rows on one contract cannot block each other for ever.
 
     `read_at` is when the caller's position book was read. A row that filled
-    at or after that (or a partial fill whose chase ended then) also holds.
+    at or after that (or part filled and ended then) also holds.
 
     `cancelled` are broker order ids the broker has just confirmed cancelled
     for this chain: the row may still read OPEN.
@@ -121,12 +167,7 @@ async def position_busy(
     try:
         rows = await holding_rows(account, exchange, symbol, product, exclude_id=exclude_id,
                                   read_at=read_at, cancelled=cancelled)
-        for r in sorted(rows, key=lambda r: r.status == "CANCEL_FAILED"):
-            if r.id in ignore:
-                continue
-            if r.status != "CANCEL_FAILED" or await _exp_verify_cancel_failed_leg(r):
-                return Holder(r.id, r.agent_id, r.status, str(r.source or ""))
-        return None
+        return next((_holder(r) for r in rows if r.id not in ignore), None)
     except Exception as e:
         logger.warning(
             f"Position check failed for {symbol}, treating it as busy "
@@ -393,7 +434,7 @@ async def _alert_refused(slug, agent_id, action, account, exchange, symbol,
         logger.warning(f"refusal alert failed: {e}")
 
 
-async def _exp_verify_cancel_failed_leg(row) -> bool:
+async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None) -> bool:
     """Re-verify ONE `CANCEL_FAILED` `AlgoOrder` row against real broker
     truth. Returns True when the row must STILL be treated as
     in-flight (blocking); False when it is confirmed resolved and safe
@@ -417,7 +458,8 @@ async def _exp_verify_cancel_failed_leg(row) -> bool:
     from backend.api.algo.chase import is_chase_active
 
     try:
-        truth = await get_broker_order_truth(row.broker_order_id)
+        truth = await (get_broker_order_truth(row.broker_order_id) if snapshot is None
+                       else get_broker_order_truth(row.broker_order_id, snapshot))
     except Exception as e:
         logger.error(
             f"CANCEL_FAILED order {row.id} ({row.symbol}, {row.account}) — "
@@ -480,9 +522,9 @@ def _exp_alert_cancel_failed_stale(row, reason: str) -> None:
             side=row.transaction_type, qty=int(row.quantity), mode="live",
             source="expiry-cancel-failed-reverify",
             error=(
-                f"CANCEL_FAILED order {row.id} could not be confirmed resolved "
-                f"at settlement: {reason}. It may still need a manual close "
-                f"before expiry."
+                f"CANCEL_FAILED order {row.id} could not be confirmed resolved: "
+                f"{reason}. It holds the contract until the broker confirms; check "
+                f"the order book and the position."
             ),
             bypass_gates=True,
         )

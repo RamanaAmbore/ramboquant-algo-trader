@@ -22,6 +22,7 @@ from backend.api.priority_levels import at_action_level  # agent actions: level 
 from backend.shared.helpers.tasks import spawn_retained
 import importlib
 import sys
+import time
 from typing import Any, NamedTuple
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -1256,7 +1257,8 @@ async def execute(agent, actions: list, context: dict):
 async def _write_live_order(agent, action_type: str, resolved: dict,
                             broker_order_id: str | None = None,
                             status: str = "OPEN",
-                            detail_suffix: str = "", product: str | None = None, intent: str | None = None) -> int | None:
+                            detail_suffix: str = "", product: str | None = None, intent: str | None = None,
+                            chased: bool = False) -> int | None:
     """
     Persist one AlgoOrder(mode='live') row.  Returns the row id.
 
@@ -1289,6 +1291,8 @@ async def _write_live_order(agent, action_type: str, resolved: dict,
                 transaction_type=side, quantity=qty,
                 initial_price=(float(price) if price is not None else None),
                 status=status, engine="live", mode="live",
+                # #224: on the insert, so a crash before the chase starts is recovered
+                **({"next_attempt_at": time.time()} if chased else {}),
                 agent_id=getattr(agent, "id", None), **({"product": product} if product else {}), **({"intent": intent} if intent else {}),
                 # P1 fix (2026-10): persist the same "agent:{slug}" origin
                 # string already used transiently for alert labels

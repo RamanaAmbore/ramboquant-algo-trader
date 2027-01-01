@@ -69,6 +69,7 @@ async def _expiry_sqlite_session_factory():
         transaction_type  = Column(String(4), nullable=False)
         quantity          = Column(Integer, nullable=False)
         filled_quantity   = Column(Integer, nullable=False, default=0)
+        ended_at          = Column(DateTime(timezone=True), nullable=True)
         initial_price     = Column(Integer, nullable=True)
         status            = Column(String(16), nullable=False, default="OPEN")
         engine            = Column(String(16), nullable=False, default="manual")

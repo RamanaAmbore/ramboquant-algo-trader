@@ -7,6 +7,7 @@ resolved through the chase module (`_c`) at call time so tests that patch
 """
 
 import backend.api.algo.chase as _c
+from backend.shared.order_limits import BROKER_TO_ALGO_STATUS
 
 
 async def _sync_algo_order_id(algo_order_id: int | None,
@@ -513,7 +514,8 @@ def _ch_poll_handle_cancelled(
         f"(operator_kill={killed_by_op}) — "
         f"{status.get('status_message', '')}"
     )
-    external = (not killed_by_op) and str(status.get("status", "")).upper() == "CANCELLED"
+    external = (not killed_by_op
+                and BROKER_TO_ALGO_STATUS.get(str(status.get("status", "")).upper()) == "CANCELLED")
     if killed_by_op or external:
         result.status = _c.ChaseStatus.CANCELLED
         result.detail = ("Chase cancelled by operator" if killed_by_op
@@ -575,6 +577,8 @@ async def _chase_poll_status(
     # Check status
     status = await _c._run(_c._order_status, account, current_order_id)
     order_status = status.get("status", "").upper()
+    if BROKER_TO_ALGO_STATUS.get(order_status) == "CANCELLED":   # "CANCELLED AMO" (#228)
+        order_status = "CANCELLED"
     # Sprint D / C3 — Kite AND Dhan report `filled_quantity` in
     # WHATEVER units `place_order` was given. For MCX/NCO those two
     # brokers were placed in LOTS (translate_qty divides by lot_size),

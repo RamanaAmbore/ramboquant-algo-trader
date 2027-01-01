@@ -71,9 +71,7 @@ async def _busy(symbol=SYM, product="NRML", account=ACCT, **kw):
 @pytest.mark.parametrize("status", ["HELD", "OPEN", "CANCEL_FAILED"])
 async def test_unresolved_row_holds_the_contract(db, status):
     row = await _row(db, status=status)
-    with patch.object(order_inflight, "_exp_verify_cancel_failed_leg",
-                      AsyncMock(return_value=True)):
-        assert (await _busy()).order_id == row.id
+    assert (await _busy()).order_id == row.id
 
 
 @pytest.mark.parametrize("over", [
@@ -95,13 +93,6 @@ async def test_opposite_side_holds_too(db):
 async def test_unreadable_is_busy(db):
     with patch("backend.api.database.async_session", side_effect=RuntimeError("down")):
         assert (await _busy()).order_id is None
-
-
-async def test_cancel_failed_confirmed_ended_frees_it(db):
-    await _row(db, status="CANCEL_FAILED")
-    with patch.object(order_inflight, "_exp_verify_cancel_failed_leg",
-                      AsyncMock(return_value=False)):
-        assert await _busy() is None
 
 
 async def test_old_session_row_counts_only_while_chased(db):
@@ -339,18 +330,16 @@ async def test_session_reset_forgets_refused_keys():
 
 
 async def test_fill_after_the_book_was_read_still_holds(db):
-    from backend.api.algo import chase_state
+    """The end time is on the row, so this holds after a restart too (#224)."""
     read_at = datetime.now(timezone.utc) - timedelta(seconds=1)
-    row = await _row(db, status="FILLED", filled_quantity=50)
-    assert await _busy(read_at=read_at) is None
-    chase_state._ch_mark_chase_active(row.id)
-    chase_state._ch_mark_chase_inactive(row.id)
-    try:
-        assert (await _busy(read_at=read_at)).order_id == row.id
-        assert await _busy(read_at=datetime.now(timezone.utc) + timedelta(seconds=1)) is None
-        assert await _busy() is None
-    finally:
-        chase_state._ENDED.clear()
+    row = await _row(db, filled_quantity=20)
+    assert (await _busy(read_at=read_at)).status == "OPEN"
+    async with db() as s:   # part filled, then ended
+        (await s.get(AlgoOrder, row.id)).status = "CANCELLED"
+        await s.commit()
+    assert (await _busy(read_at=read_at)).order_id == row.id
+    assert await _busy(read_at=datetime.now(timezone.utc) + timedelta(seconds=1)) is None
+    assert await _busy() is None
 
 
 async def test_second_agent_does_not_repeat_a_close_that_just_filled(db, quiet):
@@ -368,12 +357,9 @@ async def test_second_agent_does_not_repeat_a_close_that_just_filled(db, quiet):
 
     chase = AsyncMock(side_effect=fill)
     close = [{"type": "close_position", "params": _CLOSE}]
-    try:
-        await _run(_agent(1), close, chase)
-        await _run(_agent(2, "loss-b"), close, chase)
-        assert chase.await_count == 1 and len(await _rows(db)) == 1
-    finally:
-        chase_state._ENDED.clear()
+    await _run(_agent(1), close, chase)
+    await _run(_agent(2, "loss-b"), close, chase)
+    assert chase.await_count == 1 and len(await _rows(db)) == 1
 
 
 async def test_case_of_product_and_exchange_does_not_matter(db):

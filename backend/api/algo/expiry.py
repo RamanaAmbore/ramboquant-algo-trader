@@ -1298,29 +1298,14 @@ class ExpiryEngine:
         oid = await _write_live_order(agent_shim, "expiry_close", {
             "account": pos.account, "symbol": pos.tradingsymbol,
             "exchange": pos.exchange, "side": txn, "qty": qty, "price": price,
-        }, product=str(pos.product or "NRML"))  # on the insert: staged checks key by it (#110)
+        }, product=str(pos.product or "NRML"),  # on the insert: staged checks key by it (#110)
+            intent="close", chased=True)  # restart recovery resumes only a close (#224)
         if oid is None:
             await _on_algo_order_write_failure(
                 agent_shim, "expiry_close", pos.account, pos.tradingsymbol,
                 pos.exchange, txn, qty, price,
             )
             return None
-
-        try:
-            from backend.api.database import async_session
-            from backend.api.models import AlgoOrder
-            from sqlalchemy import update as sa_update
-            async with async_session() as s:
-                await s.execute(
-                    sa_update(AlgoOrder).where(AlgoOrder.id == oid)
-                    .values(product=str(pos.product or "NRML"), intent="close")
-                )
-                await s.commit()
-        except Exception as e:
-            logger.warning(
-                f"Expiry: product/intent follow-up update failed for "
-                f"AlgoOrder {oid} ({pos.tradingsymbol}): {e}"
-            )
 
         cfg = _live_chase_config("high", intent="close", product=pos.product)
         cfg.exchange = pos.exchange

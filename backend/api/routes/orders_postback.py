@@ -112,6 +112,9 @@ def _pb_should_withhold_status(_r, new_status: "str | None") -> bool:
         return False
     if str(getattr(_r, "status", "") or "") == "HELD":
         return True
+    from backend.api.algo.order_replace import replacement_unwritten
+    if replacement_unwritten(_r):
+        return True
     try:
         from backend.api.algo.chase import is_chase_active
         return is_chase_active(getattr(_r, "id", None))

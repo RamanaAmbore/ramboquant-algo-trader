@@ -1516,12 +1516,9 @@ async def test_prepare_direct_chase_persists_row_and_builds_high_tier_cfg():
     assert shim_arg.id == 42
     assert shim_arg.slug == "expiry-day-mcx-itm-auto-close"
 
-    # Follow-up product/intent update ran against the right row.
-    mock_session.execute.assert_awaited_once()
-    update_stmt = mock_session.execute.call_args.args[0]
-    compiled_values = {col.key: bind.value for col, bind in update_stmt._values.items()}
-    assert compiled_values["product"] == "MIS"
-    assert compiled_values["intent"] == "close"
+    # Product, intent and the resume marker are on the insert itself (#224).
+    assert write_mock.call_args.kwargs == {"product": "MIS", "intent": "close", "chased": True}
+    mock_session.execute.assert_not_awaited()
 
 
 @pytest.mark.asyncio

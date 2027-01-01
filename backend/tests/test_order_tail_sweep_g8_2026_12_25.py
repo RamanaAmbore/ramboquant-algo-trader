@@ -1,5 +1,6 @@
 """#56 G8: past-session OPEN rows are settled by a targeted status read while
 every segment is closed; unreadable or still-live ones alert once."""
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -17,13 +18,14 @@ def _clean():
 
 def _row(i=1):
     return SimpleNamespace(id=i, account="A", symbol="S", exchange="NFO", status="OPEN",
-                           transaction_type="BUY", quantity=10, broker_order_id=f"B{i}")
+                           transaction_type="BUY", quantity=10, broker_order_id=f"B{i}",
+                           created_at=datetime(2026, 1, 1, tzinfo=timezone.utc))
 
 
 async def _sweep(rows, status, recon=None):
     recon = recon or AsyncMock(return_value=object())
     alert = MagicMock()
-    with patch.object(ts, "_past_session_rows", AsyncMock(return_value=rows)), \
+    with patch.object(ts, "_stale_rows", AsyncMock(return_value=rows)), \
          patch("backend.api.algo.chase._run", AsyncMock(
              side_effect=status if isinstance(status, Exception) else None,
              return_value=None if isinstance(status, Exception) else status)), \
@@ -59,5 +61,5 @@ async def test_still_live_at_broker_alerts_once():
 
 @pytest.mark.asyncio
 async def test_query_failure_is_swallowed():
-    with patch.object(ts, "_past_session_rows", AsyncMock(side_effect=RuntimeError("db"))):
+    with patch.object(ts, "_stale_rows", AsyncMock(side_effect=RuntimeError("db"))):
         assert await ts.tail_sweep_once() == 0

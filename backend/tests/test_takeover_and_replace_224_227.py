@@ -209,9 +209,7 @@ async def test_nothing_else_may_be_taken_over(db, broker, over):
     await _row(db, **{"broker_order_id": "X1", **over})
     broker.add("TP1")
     broker.add("X1")
-    with patch.object(order_inflight, "_exp_verify_cancel_failed_leg",
-                      AsyncMock(return_value=True)):
-        assert await _claim() is False
+    assert await _claim() is False
     assert broker.cancelled == []
 
 

@@ -17,6 +17,7 @@ avoid circular dependencies.
 from __future__ import annotations
 
 import asyncio
+import time
 import uuid as _uuid
 from datetime import datetime, timezone
 from typing import TYPE_CHECKING
@@ -854,6 +855,7 @@ async def basket_order_handler(
                             initial_price=float(leg.price or 0) or None,
                             broker_order_id=None,
                             status="OPEN", engine="live", mode="live",
+                            next_attempt_at=time.time() if _leg_chase_eligible else None,   # #224
                             basket_tag=basket_id,
                             strategy_id=leg.strategy_id,
                             target_pct=(eff_target_pct if eff_target_pct > 0 else None),

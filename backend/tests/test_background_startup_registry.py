@@ -26,6 +26,7 @@ EXPECTED_REGISTRY = [
     ("bg-trade-fill-poll", "bg-trade-fill-poll", "_task_trade_fill_poll"),
     ("bg-open-order-watchdog", "bg-open-order-watchdog", "_task_open_order_watchdog"),
     ("bg-order-poll", "bg-order-poll", "_task_order_poll"),
+    ("bg-cancel-failed", "bg-cancel-failed", "task_cancel_failed_reconciler"),
     ("bg-agent-close-auto-release", "bg-agent-close-auto-release", "_task_agent_close_auto_release"),
     ("bg-expiry-watch", "bg-expiry-watch", "_task_expiry_watch"),
     ("bg-market-lifecycle", "bg-market-lifecycle", "_task_market_lifecycle"),

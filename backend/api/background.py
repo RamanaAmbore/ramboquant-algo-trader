@@ -164,6 +164,7 @@ from backend.api.background_tasks.ops_tasks import (  # noqa: F401
     _deploy_sync_git_heads, _deploy_sync_decision, _task_deploy_sync_check,
 )
 from backend.api.background_tasks.expiry_watch import _task_expiry_watch, start_tasks as _start_expiry_watch_tasks  # noqa: F401
+from backend.api.algo.cancel_failed_reconciler import task_cancel_failed_reconciler
 from backend.api.background_tasks.order_tasks import (  # noqa: F401
     _task_open_order_watchdog, _task_order_poll, _AUTO_RELEASE_CATEGORIES,
     _AUTO_RELEASE_FAILED_ALERTED, _agent_close_auto_release_sweep_once, _STUCK_OPEN_RETRIED,
@@ -171,7 +172,7 @@ from backend.api.background_tasks.order_tasks import (  # noqa: F401
     _recover_stuck_open_agent_close_rows, _task_agent_close_auto_release,
     _recover_query_and_cancel_resting, _recover_chase_already_filled,
     _HALT_DEFERRED_LIVE_CHASE_ROWS, _recover_one_live_chase_row, recover_live_chases,
-    _recover_halt_deferred_live_chases_once,
+    _recover_halt_deferred_live_chases_once, _nothing_to_alert,
 )
 from backend.api.background_tasks.warm_tasks import (  # noqa: F401
     _snapshot_book_symbols, _sparkline_collect_watchlist,
@@ -295,6 +296,8 @@ async def on_startup(app) -> None:
             # order, not just chase-driven ones. See
             # backend/api/algo/order_poll.py's module docstring.
             asyncio.create_task(_supervised(_task_order_poll,                      name="bg-order-poll"),      name="bg-order-poll"),
+            # #224: the position check reads the database only; this settles CANCEL_FAILED rows.
+            asyncio.create_task(_supervised(task_cancel_failed_reconciler, name="bg-cancel-failed"), name="bg-cancel-failed"),
             # Sprint 3 (auto-close-short-option plan) — generic AGENT_CLOSE
             # hold auto-release scan. See _task_agent_close_auto_release's
             # own docstring for the kill-switch semantics.

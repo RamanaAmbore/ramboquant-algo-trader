@@ -8,7 +8,7 @@ from datetime import date, datetime, time, timezone
 from typing import Optional
 
 from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, SmallInteger, String, Text, Time, UniqueConstraint, text
-from sqlalchemy import func
+from sqlalchemy import event, func, inspect
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -160,6 +160,9 @@ class AlgoOrder(Base):
         index=True,
     )
     filled_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    # #224: when the order (its chase included) last stopped working or took a
+    # late fill. A position book read before this may not show the fill.
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
 
     # Chase timing fields — written by _sync_algo_order_id on every
     # cancel-and-replace so the chase panel can display a live countdown
@@ -253,6 +256,17 @@ class AlgoOrder(Base):
         Index("ix_algo_orders_mode_status", "mode", "status"),
         Index("ix_algo_orders_account_symbol", "account", "symbol"),
     )
+
+
+@event.listens_for(AlgoOrder, "before_insert")
+@event.listens_for(AlgoOrder, "before_update")
+def _stamp_ended_at(_mapper, _connection, row) -> None:
+    """Stamped in the same transaction as the write that ends the row, by any ORM writer."""
+    if row.status in ("HELD", "OPEN"):
+        return
+    attrs = inspect(row).attrs
+    if attrs.status.history.has_changes() or attrs.filled_quantity.history.has_changes():
+        row.ended_at = datetime.now(timezone.utc)
 
 
 class AlgoEvent(Base):

@@ -14,7 +14,8 @@ actions_preflight.py at module top (no cycle).
 import asyncio
 
 from backend.api.algo.order_inflight import (
-    claim_or_refuse, note_cancelled, note_ran, position_lock, read_mark, withdraw,
+    claim_or_refuse, held_contracts, note_cancelled, note_ran, position_lock, read_mark,
+    refuse_if_held, withdraw,
 )
 from backend.shared.helpers.tasks import spawn_retained
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -183,6 +184,7 @@ async def _place_order_write_intent(agent_shim, pf: dict,
             {"account": account, "symbol": symbol, "exchange": exchange,
              "side": side, "qty": qty, "price": price},
             status="OPEN", product=product,  # on the insert: the position check keys by it (#224)
+            chased=True,
         )
         if intent_id:
             from backend.api.algo.order_events import write_event as _write_ev_ok
@@ -1393,7 +1395,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
         _oid = await _write_live_order(agent, "close_position", {
             "account": account, "symbol": symbol, "exchange": exchange,
             "side": side, "qty": qty, "price": price,
-        }, status="OPEN", intent="close", product=product)  # restart recovery resumes only a close (#216)
+        }, status="OPEN", intent="close", product=product, chased=True)  # restart recovery resumes only a close (#216)
     if _oid is None:
         # AlgoOrder pre-persist failed (DB exception) — fail closed.
         # Never call chase_order() without a tracking row behind it.
@@ -1961,6 +1963,15 @@ async def _al_chase_handle_blocked(
         pass
 
 
+async def _al_held_for_batch(agent, rows: list[dict], read_at) -> dict:
+    """Contracts already held, read once for a chase-close batch. None for a
+    loss stop or expiry close: it preflights first, then may take over."""
+    from backend.api.algo import order_takeover
+    if await order_takeover.order_class(getattr(agent, "id", None)) in order_takeover.PRIORITY_CLASSES:
+        return {}
+    return await held_contracts({str(p.get("account", "")) for p in rows}, read_at)
+
+
 async def _chase_build_tasks(
     agent, rows: list[dict], read_at=None
 ) -> "tuple[list, list[dict], list[dict]]":
@@ -1990,6 +2001,7 @@ async def _chase_build_tasks(
     chase_tasks:  list = []
     task_rows:    list[dict] = []
     refused_rows: list[dict] = []
+    held = await _al_held_for_batch(agent, rows, read_at)
 
     for p in rows:
         acct     = str(p.get("account", ""))
@@ -2025,6 +2037,9 @@ async def _chase_build_tasks(
         ltp   = p.get("last_price") or p.get("close_price")
         price = float(ltp) if ltp is not None else None
 
+        if held and await refuse_if_held(agent, "chase_close_positions", acct, exchange,
+                                         symbol, product, side, qty, held):
+            continue  # no preflight for a contract somebody else holds
         # ── Preflight (G1 lot-multiple; G2 5-lot cap bypassed for closes) ─
         pf = await run_preflight(acct, {
             "exchange": exchange, "tradingsymbol": symbol, "side": side,
@@ -2048,7 +2063,7 @@ async def _chase_build_tasks(
             _oid = await _write_live_order(agent, "chase_close_positions", {
                 "account": acct, "symbol": symbol, "exchange": exchange,
                 "side": side, "qty": qty, "price": price,
-            }, status="OPEN", intent="close", product=product)
+            }, status="OPEN", intent="close", product=product, chased=True)
         if _oid is None:
             # AlgoOrder pre-persist failed (DB exception) — fail closed.
             # Never call chase_order() without a tracking row behind it.

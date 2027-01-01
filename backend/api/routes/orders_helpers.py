@@ -888,6 +888,7 @@ class OrderTruth:
     raw_broker_status: "str | None" = None
     filled_quantity: int = 0
     book: "dict | None" = None  # every order read, for chained fills
+    order_id: "str | None" = None  # the id this answer is about
 
 
 async def _broker_order_snapshot() -> dict[str, dict]:
@@ -949,8 +950,19 @@ async def get_broker_order_truth(
         raw_broker_status=raw,
         filled_quantity=int(bo.get("filled_quantity") or 0),
         book=broker_status_by_id,
+        order_id=str(broker_order_id),
     )
 
+
+
+def _truth_is_stale(row, truth: "OrderTruth") -> bool:
+    """The row moved to another order id since the read, or a modify's new order
+    was never written on it (#228): this answer must not end it."""
+    from backend.api.algo.order_replace import replacement_unwritten
+    current = getattr(row, "broker_order_id", truth.order_id)
+    if truth.order_id and str(current or "") != truth.order_id:
+        return True
+    return truth.algo_status != "FILLED" and replacement_unwritten(row)
 
 
 async def apply_order_truth(
@@ -1008,6 +1020,8 @@ async def apply_order_truth(
         if row is None:
             return False
         from backend.api.routes.orders_partial_fill import book_if_already_ended, book_partial_fill, price_reconciled_fill, trim_to_traded
+        if _truth_is_stale(row, truth):
+            return False
         if row.status == truth.algo_status or row.status in ALGO_ORDER_FINAL_STATUSES:
             await book_if_already_ended(_s, row, truth)  # #211
         if row.status == truth.algo_status:

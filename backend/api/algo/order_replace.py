@@ -5,6 +5,7 @@ leaves the original resting. The new order is placed only after the broker
 confirms the old one is gone, for what is still unfilled, on the same
 `AlgoOrder` row and tag. Anything unknown places nothing.
 """
+import asyncio
 from contextlib import nullcontext
 from types import SimpleNamespace
 
@@ -21,6 +22,7 @@ _LIVE_STATUSES = ("OPEN", "CANCEL_FAILED")
 _VARIETIES = ("regular", "amo")   # co, iceberg and auction carry fields we cannot rebuild
 # In front of `detail` from before the cancel until the modify has ended.
 PENDING_MARKER = "[MODIFY-PENDING]"
+_WRITE_TRIES, _WRITE_WAIT_S = 3, 0.5
 _NEEDED = ("tradingsymbol", "exchange", "transaction_type", "quantity", "order_type", "product")
 # Dhan and Groww report stop orders in their own words.
 _ORDER_TYPES = {"STOP_LOSS": "SL", "STOP_LOSS_MARKET": "SL-M", "SL_M": "SL-M"}
@@ -28,6 +30,14 @@ _ORDER_TYPES = {"STOP_LOSS": "SL", "STOP_LOSS_MARKET": "SL-M", "SL_M": "SL-M"}
 
 class Refused(ValueError):
     """The modify did not happen; the message says what is left working."""
+
+
+def replacement_unwritten(row) -> bool:
+    """The row still names the order a modify cancelled, so what is working is
+    unknown: no broker answer about that id may end the row (#228)."""
+    current = str(getattr(row, "broker_order_id", None) or "")
+    return (bool(current) and PENDING_MARKER in str(getattr(row, "detail", None) or "")
+            and f'"{current}"' in str(getattr(row, "superseded_broker_order_ids_json", None) or ""))
 
 
 async def find_row(order_id: str):
@@ -171,6 +181,20 @@ async def _write_row(row_id: int, **values) -> None:
         await s.commit()
 
 
+async def _write_outcome(row, **values) -> bool:
+    """`_write_row`, retried. Until it succeeds the modify marker stays (#228)."""
+    for attempt in range(_WRITE_TRIES):
+        try:
+            await _write_row(row.id, **values)
+            row._replacement_unwritten = False
+            return True
+        except Exception as e:
+            logger.error(f"row #{row.id}: modify outcome not written: {e}")
+            if attempt + 1 < _WRITE_TRIES:
+                await asyncio.sleep(_WRITE_WAIT_S)
+    return False
+
+
 async def _append_superseded(row_id: int, order_id: str) -> None:
     from backend.api.algo.chase import _ch_append_superseded_id
     await _ch_append_superseded_id(row_id, order_id)
@@ -299,9 +323,11 @@ async def _replace(broker, account, current, row, changes, variety, agent) -> st
         new_id = await _stop_and_place(broker, account, current, row, live, new, pending, total,
                                        old_filled, baseline, is_close, old_variety, agent)
     except Exception:
-        await _clear_pending(row.id)
+        if getattr(row, "_replacement_unwritten", False) is not True:
+            await _clear_pending(row.id)
         raise
-    await _clear_pending(row.id)
+    if getattr(row, "_replacement_unwritten", False) is not True:
+        await _clear_pending(row.id)
     return new_id
 
 
@@ -350,8 +376,11 @@ async def _place_remainder(broker, account, old_id, row, new, pending, filled, i
     async def nothing_working(e):
         why = f"{cancelled}; no replacement was placed: {e}. Nothing is working."
         if row is not None:
-            await order_stop.end_row(row.id, old_id, filled, "cancelled by modify, not replaced")
-            await _write_row(row.id, note="no replacement")   # clears the markers
+            try:
+                await order_stop.end_row(row.id, old_id, filled, "cancelled by modify, not replaced")
+                await _write_outcome(row, note="no replacement")   # clears the markers
+            except Exception as x:
+                logger.error(f"row #{row.id}: not ended after a refused replacement: {x}")
         _alert(account, new, max(pending, 0), agent, why)
         return Refused(why)
 
@@ -373,6 +402,8 @@ async def _place_remainder(broker, account, old_id, row, new, pending, filled, i
     except Exception as e:
         raise await nothing_working(e) from e
     tag = f"rq-{row.id}" if row is not None else new.tag
+    if row is not None:
+        row._replacement_unwritten = True   # from here only a written outcome clears it
     try:
         new_id = await chase._run(_place, broker, new, wire, tag, variety, is_close)
     except Exception as e:
@@ -381,19 +412,18 @@ async def _place_remainder(broker, account, old_id, row, new, pending, filled, i
         why = (f"{cancelled}; the replacement failed without a clear answer and may or may "
                f"not be working: {e}. Check the order book before placing again.")
         if row is not None:   # no id to verify, so the row keeps holding the contract
-            await _write_row(row.id, status="CANCEL_FAILED", broker_order_id="",
-                             quantity=filled + pending, filled_quantity=filled,
-                             next_attempt_at=None, note=REPLACEMENT_UNCONFIRMED)
+            await _write_outcome(row, status="CANCEL_FAILED", broker_order_id="",
+                                 quantity=filled + pending, filled_quantity=filled,
+                                 next_attempt_at=None, note=REPLACEMENT_UNCONFIRMED)
         _alert(account, new, pending, agent, why)
         raise Refused(why) from e
-    if row is not None:
-        try:
-            await _write_row(row.id, status="OPEN", broker_order_id=new_id,
-                             quantity=filled + pending, filled_quantity=filled,
-                             current_limit=new.price, next_attempt_at=None,
-                             note=f"modified: {old_id} replaced by {new_id}")
-        except Exception as e:
-            _alert(account, new, pending, agent,
-                   f"Order {new_id} is working but row #{row.id} was not updated: {e}")
+    if row is not None and not await _write_outcome(
+            row, status="OPEN", broker_order_id=new_id,
+            quantity=filled + pending, filled_quantity=filled,
+            current_limit=new.price, next_attempt_at=None,
+            note=f"modified: {old_id} replaced by {new_id}"):
+        _alert(account, new, pending, agent,
+               f"Order {new_id} is working but row #{row.id} was not updated. The row holds the "
+               f"contract; check the order book.")
     logger.info(f"order {old_id} replaced by {new_id}")
     return new_id

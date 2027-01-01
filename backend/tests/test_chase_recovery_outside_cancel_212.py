@@ -791,7 +791,8 @@ async def _agent_close_row(db):
 async def _ticket_close_row(db):
     from backend.api.routes.orders_place import _ticket_persist_live_algo_order
     data = SimpleNamespace(price=None, exchange="NFO", strategy_id=None, product="NRML",
-                           intent="close", source=None, mcp_request_id=None, target_pct=None)
+                           intent="close", source=None, mcp_request_id=None, target_pct=None,
+                           chase=False, order_type="LIMIT")
     with patch("backend.api.database.async_session", db), \
          patch("backend.api.algo.agent_engine.get_agent_id_by_slug", AsyncMock(return_value=1)):
         return await _ticket_persist_live_algo_order(

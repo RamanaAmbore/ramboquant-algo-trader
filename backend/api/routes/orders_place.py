@@ -1541,6 +1541,8 @@ async def _ticket_persist_live_algo_order(
                 initial_price=(float(data.price)
                                if data.price is not None else None),
                 status="OPEN", engine="live", mode="live",
+                next_attempt_at=(   # #224: only a chased row is resumed after a crash
+                    _time.time() if _opl_chase_eligible(data, data.order_type or "LIMIT") else None),
                 agent_id=_live_manual_aid,
                 strategy_id=data.strategy_id,
                 broker_order_id=None,
