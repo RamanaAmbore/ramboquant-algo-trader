@@ -324,7 +324,8 @@ class TestPublishDigest:
             return {"name": name, "last": 1.0}
         with patch.object(bg, "_digest_one_index", new=_idx), \
              patch.object(bg, "_digest_movers", new=AsyncMock(return_value=[])), \
-             patch.object(bg, "_digest_headlines", new=AsyncMock(side_effect=[[{"title": "t", "source": ""}]])):
+             patch.object(bg, "_digest_headlines", new=AsyncMock(side_effect=[[{"title": "t", "source": ""}]])), \
+             patch("backend.shared.helpers.fx_rates.get_fx_rates", new=AsyncMock(return_value={"rates": None})):
             inputs = await bg._market_digest_inputs()
         assert [i["name"] for i in inputs["indices"]] == ["NIFTY 50", "BANK NIFTY", "INDIA VIX"]
         assert inputs["headlines"]

@@ -209,15 +209,16 @@ async def _digest_headlines() -> "list[dict]":
 
 
 async def _market_digest_inputs() -> dict:
-    """Gather digest inputs from DB-backed sources only (no broker call).
+    """Gather digest inputs from DB-backed sources and the FX cache (no broker call).
     Each item degrades independently."""
     idx = await asyncio.gather(*[_digest_one_index(*t) for t in _DIGEST_INDICES])
     from backend.shared.helpers.utils import config as _cfg
+    from backend.shared.helpers.fx_macros import with_live_usd_inr
     return {
         "indices": [i for i in idx if i],
         "movers": await _digest_movers(),
         "headlines": await _digest_headlines(),
-        "macros": (_cfg.get("macros") or {}),
+        "macros": await with_live_usd_inr(_cfg.get("macros") or {}),
     }
 
 

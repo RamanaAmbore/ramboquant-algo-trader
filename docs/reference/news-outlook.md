@@ -131,7 +131,7 @@ Operator ask: the public Market page must not silently serve a weeks-old report 
 - **Digest (non-AI last resort).** `market_digest.render_market_digest()` (pure) renders markdown whose first line is
   `Auto-generated snapshot — AI summary temporarily unavailable`, sections Market Summary (NIFTY 50, BANK NIFTY, SENSEX, INDIA VIX
   from the last two stored `ohlcv_daily` bars via `get_or_fetch_daily(db_only=True)`, no broker call), Top Movers (latest
-  `movers_snapshots` row), Market Events (latest 8 headlines from `news_headlines`) and Macro Snapshot (config `macros`, entries
+  `movers_snapshots` row), Market Events (latest 8 headlines from `news_headlines`) and Macro Snapshot (config `macros`, USD/INR from the live FX table; entries
   older than 180 days omitted). Each item degrades independently; an all-empty digest is never published. No account identifiers by
   construction. MCX GOLD/CRUDE front-month levels are NOT included (needs a symbol-resolver + broker/quote read; omitted on purpose).
   Stored in the same `market_report` row with `generated_by='digest'`.

@@ -641,7 +641,7 @@ edits across deploys for the keys below:
 |---|---|
 | `cap_in_dev` | Per-capability toggles on dev branches: `genai`, `telegram`, `mail`, `notify_on_deploy`, `market_feed`, `simulator`, `replay` |
 | `cap_in_prod` | Same shape, for the prod branch |
-| `macros:` | Repo rate / CPI / IIP / GDP / USD-INR + as_of dates that feed `get_economic_snapshot`. Update monthly after RBI / MoSPI releases. |
+| `macros:` | Repo rate / CPI / IIP / GDP + as_of dates that feed `get_economic_snapshot`. Update monthly after RBI / MoSPI releases. USD/INR is not kept here: it comes from the live FX table. |
 | `public_base_url` | Optional override for the Telegram deep-link host (defaults to ramboq.com on main, dev.ramboq.com otherwise) |
 
 ### 8.3 `backend/config/secrets.yaml` — gitignored, server-only

@@ -83,8 +83,10 @@ def _parse_date(s: Any) -> date_t | None:
         return None
 
 
-def _macro_entry(metric: str, value_key: str, as_of_key: str) -> MacroEntry | None:
-    macros = (backend_config or {}).get("macros") or {}
+def _macro_entry(metric: str, value_key: str, as_of_key: str,
+                 macros: dict | None = None) -> MacroEntry | None:
+    if macros is None:
+        macros = (backend_config or {}).get("macros") or {}
     raw_val = macros.get(value_key)
     raw_dt  = macros.get(as_of_key)
     if raw_val is None or raw_dt is None:
@@ -116,11 +118,13 @@ class EconomicController(Controller):
         come back as null so the LLM sees holes explicitly rather
         than getting silent zeros."""
         from backend.shared.helpers.date_time_utils import timestamp_display
+        from backend.shared.helpers.fx_macros import with_live_usd_inr
+        fx = await with_live_usd_inr({})
         return EconomicSnapshot(
             repo_rate  = _macro_entry("repo_rate",  "repo_rate_pct",  "repo_rate_as_of"),
             cpi        = _macro_entry("cpi",        "cpi_yoy_pct",    "cpi_as_of"),
             iip        = _macro_entry("iip",        "iip_yoy_pct",    "iip_as_of"),
             gdp_growth = _macro_entry("gdp_growth", "gdp_growth_pct", "gdp_as_of"),
-            inr_usd    = _macro_entry("inr_usd",    "inr_usd",        "inr_usd_as_of"),
+            inr_usd    = _macro_entry("inr_usd",    "inr_usd",        "inr_usd_as_of", fx),
             refreshed_at = timestamp_display(),
         )
