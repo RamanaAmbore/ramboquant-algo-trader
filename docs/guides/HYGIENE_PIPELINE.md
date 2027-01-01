@@ -103,6 +103,10 @@ command because they need `tools/hygiene` installs: jscpd, knip, vulture, ruff.
 The report has a "Standing checks" table (new / total per topic). A check added to an existing baseline is recorded
 once (`seeded` in `baseline.json`), so its backlog is not reported as new; the other checks are unaffected.
 
+**Similar frontend elements (admin instruction, 1 Jan 2027).** The cycle also looks for opportunities to share code between
+similar elements on the frontend (not only copied code): look-alike markup, components with the same structure, and
+hand-rolled versions of an existing shared component. It reports candidates; it does not refactor on its own.
+
 ## Push-time ratchets (`tools/hooks/pre-push`)
 
 Fast, changed-files-only, shrink-only, run before the e2e gate. File size (`scripts/hygiene/ratchets.py`, measured on the
