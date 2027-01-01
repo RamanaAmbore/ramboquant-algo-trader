@@ -73,7 +73,7 @@ def _run_snapshot(**kwargs):
          patch.object(ds, "_upsert_rows", upsert), \
          patch.object(ds, "_prune_and_mark_positions", prune), \
          patch("backend.api.algo.daily_snapshot_alerts.alert_zero_row_snapshot", AsyncMock()), \
-         patch.dict(ec._CACHE, {}, clear=True), \
+         patch.object(ec, "_CACHE", []), \
          patch.object(ec, "is_exchange_open", lambda e: e == "MCX"):
         asyncio.run(ds.snapshot_daily_book(target_date=D, **kwargs))
     return upsert.call_args_list[1].args[0], prune.call_args.args[4]
@@ -102,3 +102,15 @@ def test_lifecycle_close_never_forces_end_of_day(replay):
         asyncio.run(mlh._snapshot_close("nse", "close"))
     assert snap.call_args.kwargs == {
         "settled": False, "market_open": not replay, "force_eod": False}
+
+
+def test_replay_close_holds_with_a_populated_leftover_schedule(monkeypatch):
+    """#221: an earlier test can leave a populated `exchange_clock._CACHE`; the
+    replay snapshot must still store a NULL close, not crash on the cache."""
+    from types import SimpleNamespace
+    leftover = [SimpleNamespace(gate="MCX", exchanges=["MCX"], date=None)]
+    monkeypatch.setattr(ec, "_CACHE", leftover)
+    rows, prune_allowed = _run_snapshot(settled=True, market_open=False, force_eod=False)
+    assert rows[0]["ltp"] is None, f"replay stored ltp {rows[0]['ltp']} as close"
+    assert ec._CACHE is leftover, "_run_snapshot must not leave the schedule cache swapped"
+    assert prune_allowed is False

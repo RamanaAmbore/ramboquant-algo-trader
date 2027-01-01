@@ -328,6 +328,19 @@ def _reset_market_data_broker_ctx():
         ctx.set(None)
 
 
+@pytest.fixture(autouse=True)
+def _restore_exchange_schedule_cache():
+    """`exchange_clock._CACHE` is a module global that some tests assign
+    directly or rebind via `_force_refresh()` and never restore. A populated
+    leftover makes a later `patch.dict(ec._CACHE, ...)` raise on exit and
+    leaves the schedule empty for the next test (#221). Restore the schedule
+    globals after every test."""
+    from backend.api.helpers import exchange_clock as ec
+    saved = ec._CACHE, ec._cache_loaded_at, ec._load_attempted
+    yield
+    ec._CACHE, ec._cache_loaded_at, ec._load_attempted = saved
+
+
 def _snapshot_container(obj):
     if isinstance(obj, (dict, set)):
         return obj.copy()
