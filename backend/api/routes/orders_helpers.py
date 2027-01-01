@@ -1004,7 +1004,7 @@ async def apply_order_truth(
         )).scalar_one_or_none()
         if row is None:
             return False
-        from backend.api.routes.orders_partial_fill import book_if_already_ended, book_partial_fill, price_reconciled_fill
+        from backend.api.routes.orders_partial_fill import book_if_already_ended, book_partial_fill, price_reconciled_fill, trim_to_traded
         if row.status == truth.algo_status or row.status in ALGO_ORDER_FINAL_STATUSES:
             await book_if_already_ended(_s, row, truth)  # #211
         if row.status == truth.algo_status:
@@ -1027,6 +1027,7 @@ async def apply_order_truth(
                 return False
         row.status = truth.algo_status
         if truth.algo_status == "FILLED":
+            trim_to_traded(row, truth.book)
             await price_reconciled_fill(_s, row, truth)
             row.filled_quantity = int(row.quantity or 0)
             from datetime import datetime as _dt, timezone as _tz

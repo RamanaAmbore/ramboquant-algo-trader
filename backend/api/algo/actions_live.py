@@ -1830,7 +1830,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
 
 async def _al_cancel_broker_orders(
     broker, scope_account: str, loop,
-    symbol: "str | None" = None, side: "str | None" = None,
+    symbol: "str | None" = None, side: "str | None" = None, done: "tuple | None" = None,
 ) -> "tuple[int, int]":
     """Cancel open orders for a single broker account, optionally
     narrowed to a specific `symbol`/`side`.
@@ -1870,6 +1870,7 @@ async def _al_cancel_broker_orders(
     cancelled = 0
     errors    = 0
     stopped = await stop_account_chases(acct, symbol, side)
+    sent: list[str] = []  # cancelled order ids, settled by the caller through `done`
     try:
         orders = await loop.run_in_executor(None, as_order(broker.orders))
         open_orders = [
@@ -1905,6 +1906,7 @@ async def _al_cancel_broker_orders(
                              broker.cancel_order(_oid, variety=_v)),
                 )
                 cancelled += 1
+                sent.append(oid)
                 logger.info(f"[LIVE] cancel_all_orders: cancelled {oid} [{acct}]")
             except Exception as e:
                 errors += 1
@@ -1920,11 +1922,8 @@ async def _al_cancel_broker_orders(
         errors += 1
         logger.error(f"[LIVE] cancel_all_orders: order list failed for [{acct}]: {e}")
 
-    await persist_stopped(stopped)
+    await persist_stopped(stopped, done=done, sent=sent)
     return cancelled, errors
-
-
-
 
 
 
@@ -2060,16 +2059,17 @@ async def cancel_all_orders_scoped(
 
     total_cancelled = 0
     total_errors = 0
-
+    done: tuple = ([], [])
     for broker in all_brokers():
         if role_user_accounts is not None and broker.account not in role_user_accounts:
             continue
         cancelled, errors = await _al_cancel_broker_orders(
-            broker, scope_account, loop, symbol=symbol, side=side,
+            broker, scope_account, loop, symbol=symbol, side=side, done=done,
         )
         total_cancelled += cancelled
         total_errors    += errors
-
+    from backend.api.routes.orders_partial_fill import settle_cancelled
+    await settle_cancelled(*done)  # only after every account's orders are cancelled
     return total_cancelled, total_errors
 
 

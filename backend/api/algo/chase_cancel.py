@@ -60,7 +60,10 @@ async def _ch_capture_late_fill(
     try:
         status = await _c._run(_c._order_status, account, order_id)
         _raw = int((status or {}).get("filled_quantity", 0) or 0)
-        filled_qty = _c._ch_reverse_translate_mcx_filled(cfg, symbol, account, _raw)
+        from backend.api.algo.chase_poll import _ch_read_filled
+        filled_qty = await _ch_read_filled(cfg, symbol, account, _raw)
+        if filled_qty is None:  # unknown remainder: unconfirmed, so nothing is re-placed
+            raise RuntimeError("MCX lot size not loaded, the fill cannot be counted")
         avg_price = _c._ch_vwap_note(
             algo_order_id, order_id, filled_qty,
             float((status or {}).get("average_price", 0) or 0))

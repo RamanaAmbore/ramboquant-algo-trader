@@ -331,7 +331,7 @@ async def _task_order_poll() -> None:
             if is_engine_idle():
                 continue
             from backend.api.routes.orders_partial_fill import sweep_unbooked_fills
-            await sweep_unbooked_fills()  # #211, database only
+            await sweep_unbooked_fills()  # #211; a chased fill reads the book (#212)
             await _resolve_market_status_today()
             if not is_any_segment_open_cached():
                 from backend.api.algo.order_tail_sweep import tail_sweep_once

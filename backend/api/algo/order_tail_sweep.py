@@ -65,9 +65,37 @@ def _unverified_fill(r, raw_filled: int) -> bool:
     return fill_in_lots(r.symbol, unloaded, raw_filled)
 
 
+def _snap_entry(r, st: dict) -> dict:
+    from backend.api.algo.chase import ChaseConfig, _ch_reverse_translate_mcx_filled
+    raw = int(st.get("filled_quantity", 0) or 0)
+    return {
+        "status": str(st.get("status", "") or "").upper(),
+        "average_price": float(st.get("average_price", 0) or 0),
+        "filled_quantity": _ch_reverse_translate_mcx_filled(
+            ChaseConfig(exchange=exch_or_default(r.exchange)), r.symbol, r.account, raw),
+        "unverified_fill": _unverified_fill(r, raw),
+    }
+
+
+async def _replaced_entries(r) -> dict:
+    """The orders a chase replaced on this row, so their fills are counted. One
+    that cannot be read stays out, and is then reported as missing."""
+    from backend.api.algo.chase import _order_status, _run
+    from backend.api.routes.orders_partial_fill import _superseded_ids
+    out = {}
+    for old_id in _superseded_ids(r):
+        try:
+            st = await _run(_order_status, r.account, old_id) or {}
+            if st.get("status"):
+                out[old_id] = _snap_entry(r, st)
+        except Exception as e:
+            logger.warning(f"[ORDER-TAIL] replaced order of #{r.id} not read: {e}")
+    return out
+
+
 async def tail_sweep_once(limit: int = 50) -> int:
     """Returns the number of rows corrected. Never raises."""
-    from backend.api.algo.chase import ChaseConfig, _ch_reverse_translate_mcx_filled, _order_status, _run
+    from backend.api.algo.chase import _order_status, _run
     from backend.api.algo.order_poll import reconcile_row_and_followup
     try:
         rows = await _past_session_rows(limit)
@@ -88,14 +116,8 @@ async def tail_sweep_once(limit: int = 50) -> int:
         if not status:
             _alert_once(r, f"broker returned no status; still {r.status}")
             continue
-        snap = {str(r.broker_order_id): {
-            "status": status,
-            "average_price": float(st.get("average_price", 0) or 0),
-            "filled_quantity": _ch_reverse_translate_mcx_filled(
-                ChaseConfig(exchange=exch_or_default(r.exchange)), r.symbol, r.account,
-                int(st.get("filled_quantity", 0) or 0)),
-            "unverified_fill": _unverified_fill(r, int(st.get("filled_quantity", 0) or 0)),
-        }}
+        snap = await _replaced_entries(r)
+        snap[str(r.broker_order_id)] = _snap_entry(r, st)
         if await reconcile_row_and_followup(r, snap, source="tail-sweep") is not None:
             fixed += 1
         else:

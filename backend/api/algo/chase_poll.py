@@ -336,6 +336,56 @@ def _ch_reverse_translate_mcx_filled(
     return from_kite_qty(cfg.exchange, raw_filled, lot)
 
 
+async def _ch_read_filled(
+    cfg: "ChaseConfig", symbol: str, account: str, raw_filled: int,
+) -> "int | None":
+    """Broker fill count in contracts; None while an MCX lot size cannot be
+    read, because the raw count is then in lots (#212)."""
+    from backend.api.routes.orders_partial_fill import fill_in_lots
+
+    def _in_lots() -> bool:
+        return fill_in_lots(symbol, _c._lot_size_sync(cfg.exchange, symbol) <= 0, raw_filled)
+
+    if (raw_filled > 0 and _c.is_commodity_exchange(cfg.exchange)
+            and _c._ch_mcx_lots_broker(account) and _in_lots()):
+        from backend.brokers.adapters.kite import ensure_lot_index
+        await ensure_lot_index()
+        if _in_lots():
+            return None
+    return _c._ch_reverse_translate_mcx_filled(cfg, symbol, account, raw_filled)
+
+
+async def _ch_end_unread_fill(
+    result: "ChaseResult", order_status: str, account: str, current_order_id: str,
+    cfg: "ChaseConfig", symbol: str, transaction_type: str, quantity: int,
+    attempt: int, algo_order_id: "int | None", agent_id: "int | None",
+) -> None:
+    """An order ended with a fill that cannot be counted: the remainder is
+    unknown, so no replacement. The row is left CANCEL_FAILED, which the order
+    poll settles from broker truth once the lot size is loaded."""
+    message = (f"Order {current_order_id} ended {order_status} with a fill that cannot be "
+               f"counted (MCX lot size not loaded). Chase stopped, nothing was re-placed. "
+               f"Check the broker's order book.")
+    _c.logger.error(f"Chase {symbol}: {message}")
+    result.status = _c.ChaseStatus.FAILED
+    result.detail = message
+    try:
+        from backend.shared.helpers.alert_utils import send_order_failure_alert
+        send_order_failure_alert(
+            account=account, symbol=symbol, exchange=cfg.exchange, side=transaction_type,
+            qty=quantity, mode="live", source="chase", agent_id=agent_id, error=message,
+            bypass_gates=True,
+        )
+    except Exception as e:
+        _c.logger.warning(f"Chase {symbol}: unread-fill alert failed: {e}")
+    if algo_order_id is not None:
+        _c._ch_mark_ambiguous_abort(algo_order_id)
+        await _c._emit_chase_terminal(
+            current_order_id, "chase_cancel_failed", symbol, transaction_type, quantity,
+            attempts=attempt, algo_order_id=algo_order_id, error=message,
+        )
+
+
 async def _ch_poll_handle_complete(
     result: "ChaseResult", avg_price: float, filled_qty: int,
     quantity: int, attempt: int, remaining_qty: int,
@@ -517,9 +567,18 @@ async def _chase_poll_status(
     # reports MCX fills in contracts, so it must NOT go through this
     # reverse-translate (broker-gated via `_ch_mcx_lots_broker`).
     _raw_filled = int(status.get("filled_quantity", 0) or 0)
-    filled_qty = _c._ch_reverse_translate_mcx_filled(cfg, symbol, account, _raw_filled)
-    avg_price = _c._ch_vwap_note(
-        algo_order_id, current_order_id, filled_qty, status.get("average_price", 0))
+    filled_qty = await _ch_read_filled(cfg, symbol, account, _raw_filled)
+    if filled_qty is None:
+        if order_status in ("CANCELLED", "EXPIRED", "REJECTED"):
+            await _ch_end_unread_fill(
+                result, order_status, account, current_order_id, cfg, symbol,
+                transaction_type, quantity, attempt, algo_order_id, agent_id)
+            return "rejected", remaining_qty, cumulative_filled, current_order_filled
+        # Live: counters stand. COMPLETE: the whole order, whatever the count.
+        filled_qty, avg_price = 0, status.get("average_price", 0)
+    else:
+        avg_price = _c._ch_vwap_note(
+            algo_order_id, current_order_id, filled_qty, status.get("average_price", 0))
 
     if order_status == "COMPLETE":
         signal, remaining_qty = await _c._ch_poll_handle_complete(
@@ -569,6 +628,8 @@ async def _chase_poll_status(
             current_order_id, symbol, transaction_type, quantity,
             algo_order_id, emit,
         )
+        if signal == "cancelled_continue":  # #212: keeps its fill in the row's chain
+            await _c._ch_append_superseded_id(algo_order_id, current_order_id)
         return signal, remaining_qty, cumulative_filled, current_order_filled
 
     # No terminal status — partial fill or benign (e.g. OPEN/TRIGGER_PENDING).

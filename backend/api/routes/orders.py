@@ -1135,6 +1135,8 @@ async def _rco_kill_finish_resolved(s, row, resolved) -> "dict | None":
         row.status = resolved
         row.detail = (row.detail or "")[:200] + f" · resolved via broker truth: {resolved}"
         await s.commit()
+        from backend.api.routes.orders_partial_fill import settle_ended_orders
+        await settle_ended_orders([row.id])  # #212: a part fill before the cancel
     ok = resolved != "FILLED"
     invalidate("orders")
     await _write_event(
@@ -2434,6 +2436,8 @@ class OrdersController(Controller):
                 mark_order_killed(_algo_id)   # survives a chase replace (#56)
             except Exception:
                 pass
+            from backend.api.routes.orders_partial_fill import settle_cancelled
+            await settle_cancelled([_algo_id], [order_id, target])  # #212: book a part fill
             invalidate("orders")
             logger.info(f"Order cancelled: {order_id} [{masked}]")
             return CancelOrderResponse(order_id=order_id)

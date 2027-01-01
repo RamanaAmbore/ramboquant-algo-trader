@@ -62,6 +62,7 @@ async def db(tmp_path):
          patch("backend.api.algo.entry_baseline.schedule_entry_baseline_capture"), \
          patch("backend.api.routes.orders._subscribe_filled_pairs", AsyncMock()), \
          patch("backend.api.routes.orders_close_guard.announce_fill"), \
+         patch("backend.api.routes.orders_partial_fill._fresh_book", AsyncMock(return_value={})), \
          patch.object(chase, "notify_row_closed", create=True):
         yield maker
     await engine.dispose()

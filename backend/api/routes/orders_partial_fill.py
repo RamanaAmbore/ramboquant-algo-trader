@@ -6,6 +6,9 @@ lot ledger. Every writer goes through `book_row_fill`, which books only the
 difference, under a row lock and in the same transaction as the lot."""
 import json
 import re
+from types import SimpleNamespace
+
+from backend.shared.order_limits import BROKER_TERMINAL_STATUSES
 
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -14,16 +17,16 @@ logger = get_logger("backend.api.routes.orders")
 # HELD and CANCEL_FAILED are not here: the order may still fill.
 ENDED_UNFILLED = ("CANCELLED", "UNFILLED", "REJECTED")
 
-_ALERTED: set[int] = set()
+_ALERTED: set[tuple] = set()          # (order id, reason)
 _SWEEP_AFTER = 0                       # id the next sweep starts after
 _SWEEP_MISSES: dict[int, int] = {}
 _SWEEP_ALERT_AFTER = 3
 
 
 def _alert_once(row, why: str) -> None:
-    if row.id in _ALERTED:
+    if (row.id, why) in _ALERTED:
         return
-    _ALERTED.add(row.id)
+    _ALERTED.add((row.id, why))
     logger.warning(f"[LEDGER] order #{row.id}: {why}")
     try:
         from backend.shared.helpers.alert_utils import send_order_failure_alert
@@ -90,9 +93,16 @@ def stale_price(row) -> bool:
     return isinstance(getattr(row, "_stale_prior", None), int)
 
 
+def _remember_fill(row) -> None:
+    """The count recorded before a writer stamps the full quantity over it."""
+    if not isinstance(getattr(row, "_prior_filled", None), int):
+        row._prior_filled = int(getattr(row, "filled_quantity", 0) or 0)
+
+
 def price_filled_row(row, price) -> None:
     """Set the price of a row just turned FILLED by a postback. Call before
     `filled_quantity` is overwritten with the full quantity."""
+    _remember_fill(row)
     recorded = int(getattr(row, "filled_quantity", 0) or 0)
     try:
         value = float(price) if price else 0.0
@@ -127,7 +137,70 @@ def _target_qty(row) -> int:
     return 0
 
 
-async def book_row_fill(session, row, record_fn=None) -> int:
+def _confirmed_traded(row, book) -> "int | None":
+    """What a chased row traded, only when the broker confirms less than the row
+    quantity: every order of the chain read, ended and counted in contracts. A
+    modify can change the row while the chase keeps its own size."""
+    entries, missing = _chain_entries(row, book)
+    if not entries or missing or any(
+            e.get("status") not in BROKER_TERMINAL_STATUSES for e in entries):
+        return None
+    quantity = int(row.quantity or 0)
+    unstamped = SimpleNamespace(
+        quantity=quantity, filled_quantity=0, broker_order_id=row.broker_order_id,
+        superseded_broker_order_ids_json=row.superseded_broker_order_ids_json)
+    traded, _, why = _chain_fills(unstamped, SimpleNamespace(filled_quantity=0, book=book))
+    if why:
+        _alert_once(row, f"it is marked FILLED for {quantity} but {why}")
+        return None
+    if not 0 < traded < quantity:
+        return None
+    recorded = int(getattr(row, "_prior_filled", 0) or 0)
+    booked = int(getattr(row, "ledger_booked_qty", 0) or 0)
+    if traded < max(recorded if recorded < quantity else 0, booked):
+        _alert_once(row, f"it is marked FILLED for {quantity} but the broker's orders "
+                         f"show {traded}, less than already recorded")
+        return None
+    return traded
+
+
+def trim_to_traded(row, book) -> None:
+    """Make a FILLED row carry what the broker says traded, when that is less."""
+    if str(getattr(row, "status", "")) != "FILLED":
+        return
+    _remember_fill(row)
+    traded = _confirmed_traded(row, book)
+    if traded is None:
+        return
+    quantity = int(row.quantity or 0)
+    _alert_once(row, f"it was marked FILLED for {quantity} but the broker traded {traded}; "
+                     f"the row now says {traded}")
+    entries, _ = _chain_entries(row, book)
+    row.fill_price = _entries_price(entries, traded) or row.fill_price
+    row.detail = (row.detail or "")[:180] + f" · row said {quantity}, broker traded {traded}"
+    row.quantity = row.filled_quantity = traded
+
+
+async def _fresh_book() -> dict:
+    """The broker's order book, not the cached copy."""
+    from backend.api.cache import invalidate
+    from backend.api.routes.orders_helpers import _broker_order_snapshot
+    invalidate("orders")
+    return await _broker_order_snapshot()
+
+
+async def _chain_book(row, memo: dict) -> "dict | None":
+    """A fresh order book for a FILLED row with replaced orders, else None.
+    Read before the row lock, never under it, and once per `memo`."""
+    if not (str(getattr(row, "status", "")) == "FILLED" and _superseded_ids(row)
+            and getattr(row, "fill_price", None)):
+        return None
+    if "book" not in memo:
+        memo["book"] = await _fresh_book()
+    return memo["book"]
+
+
+async def book_row_fill(session, row, record_fn=None, memo: "dict | None" = None) -> int:
     """Book the not-yet-booked part of `row`'s fill. Returns the quantity booked.
     The caller commits. A failure leaves the counter unchanged, so the next
     pass retries."""
@@ -141,9 +214,11 @@ async def book_row_fill(session, row, record_fn=None) -> int:
         from backend.api.algo.lot_ledger import record_fill as record_fn
     from backend.api.routes.orders_postback import _pb_ledger_fill_args
     row_id = row.id
+    chain_book = await _chain_book(row, {} if memo is None else memo)
     try:
         async with session.begin_nested():
             await session.refresh(row, with_for_update=True)
+            trim_to_traded(row, chain_book)
             booked = int(getattr(row, "ledger_booked_qty", 0) or 0)
             value = float(getattr(row, "ledger_booked_value", 0) or 0)
             target = _target_qty(row)
@@ -248,10 +323,49 @@ async def book_if_already_ended(_s, row, truth) -> None:
         await book_partial_fill(_s, row, truth)
 
 
-async def settle_ended_orders(row_ids: "list[int]", broker_order_id: "str | None" = None) -> None:
+def _alert_unreadable(row, truth) -> None:
+    """A placed order whose fills cannot be read after its cancel."""
+    if not truth.available and (row.broker_order_id or _superseded_ids(row)):
+        _alert_once(row, "the broker's order book could not be read after the cancel; "
+                         "a part fill may not be booked")
+
+
+async def settle_cancelled(row_ids: list, order_ids: list) -> None:
+    """After a manual cancel or a cancel-all. Neither writes the row itself, so
+    reconcile the live rows from one fresh broker read, then book ended ones.
+    A running chase keeps its own row. Never raises: the cancel has happened."""
+    row_ids = [i for i in row_ids if isinstance(i, int)]
+    order_ids = [str(i) for i in order_ids if i]
+    if not (row_ids or order_ids):
+        return
+    try:
+        from sqlalchemy import or_, select
+        from backend.api.algo.order_poll import reconcile_row_and_followup
+        from backend.api.database import async_session
+        from backend.api.models import AlgoOrder
+        from backend.api.routes.orders_helpers import get_broker_order_truth
+        async with async_session() as s:
+            rows = (await s.execute(select(AlgoOrder).where(
+                or_(AlgoOrder.id.in_(row_ids), AlgoOrder.broker_order_id.in_(order_ids)),
+                AlgoOrder.mode == "live", AlgoOrder.status.in_(("OPEN", "CANCEL_FAILED")),
+            ))).scalars().all()
+        if rows:
+            book = await _fresh_book()
+        for row in rows:
+            truth = await get_broker_order_truth(row.broker_order_id, book)
+            if row.strategy_id:
+                _alert_unreadable(row, truth)
+            await reconcile_row_and_followup(row, book, source="cancel", fire_alert=False)
+    except Exception as e:
+        logger.warning(f"[LEDGER] reconcile after cancel failed for {row_ids}: {e}")
+    await settle_ended_orders(row_ids, *order_ids)
+
+
+async def settle_ended_orders(row_ids: "list[int]", *broker_order_ids: str) -> None:
     """After an operator or agent cancel: read the broker's fill count for the
     cancelled rows and book it. Best effort; the sweep retries the booking."""
-    if not (row_ids or broker_order_id):
+    order_ids = [i for i in broker_order_ids if i]  # `== None` would match every row without an id
+    if not (row_ids or order_ids):
         return
     try:
         from sqlalchemy import or_, select
@@ -262,8 +376,8 @@ async def settle_ended_orders(row_ids: "list[int]", broker_order_id: "str | None
             _broker_order_snapshot, get_broker_order_truth,
         )
         wanted = [AlgoOrder.id.in_(row_ids)]
-        if broker_order_id:  # `== None` would match every row without an id
-            wanted.append(AlgoOrder.broker_order_id == broker_order_id)
+        if order_ids:
+            wanted.append(AlgoOrder.broker_order_id.in_(order_ids))
         async with async_session() as s:
             ids = (await s.execute(select(AlgoOrder.id).where(
                 or_(*wanted), AlgoOrder.mode == "live",
@@ -281,6 +395,7 @@ async def settle_ended_orders(row_ids: "list[int]", broker_order_id: "str | None
                 if row is None or row.status not in ENDED_UNFILLED:
                     continue
                 truth = await get_broker_order_truth(row.broker_order_id, snapshot)
+                _alert_unreadable(row, truth)
                 await book_partial_fill(s, row, truth)
     except Exception as e:
         logger.warning(f"[LEDGER] settle after cancel failed for {row_ids}: {e}")
@@ -314,11 +429,11 @@ async def _sweep_rows(limit: int) -> int:
                      booked < AlgoOrder.filled_quantity)),
         ).order_by(AlgoOrder.id).limit(limit))).scalars().all()
     _SWEEP_AFTER = ids[-1] if len(ids) == limit else 0
-    done = 0
+    done, memo = 0, {}
     for row_id in ids:
         async with async_session() as s:
             row = await s.get(AlgoOrder, row_id)
-            if await book_row_fill(s, row):
+            if await book_row_fill(s, row, memo=memo):
                 done += 1
                 _SWEEP_MISSES.pop(row_id, None)
             else:
