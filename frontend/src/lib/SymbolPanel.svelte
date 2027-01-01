@@ -3815,6 +3815,8 @@
   @media (max-height: 500px) {
     .oes-modal:not(.oes-modal-inline) > .oes-body.oes-body { flex: 1 0 6rem; }
     .oes-modal:not(.oes-modal-inline) > .oes-bottom-panel.oes-bottom-panel { flex: 0 0 11rem; }
+    /* A few strikes stay visible; the form area scrolls to them. */
+    .oes-modal:not(.oes-modal-inline) .oes-body :global(.chain-grid-wrap) { min-height: 8rem; }
     .oes-modal:not(.oes-modal-inline) .oes-ticket-body :global(.ot-footer) {
       position: sticky;
       bottom: 0;

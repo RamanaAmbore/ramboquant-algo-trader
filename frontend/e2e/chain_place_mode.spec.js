@@ -113,5 +113,10 @@ test.describe('Chain Place-mode toggle', () => {
     expect(box.y + box.height).toBeLessThanOrEqual(364);
 
     await modal0(page).locator('.ot-side-btn').first().click({ trial: true, timeout: 10_000 });
+
+    await modal0(page).getByRole('tab', { name: 'Chain', exact: true }).click();
+    const grid = page.locator('.oes-modal .chain-grid-wrap').first();
+    await expect(grid).toBeVisible({ timeout: 10_000 });
+    expect((await grid.boundingBox()).height).toBeGreaterThanOrEqual(120);
   });
 });
