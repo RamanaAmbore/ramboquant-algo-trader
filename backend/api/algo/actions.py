@@ -1240,7 +1240,7 @@ async def execute(agent, actions: list, context: dict):
 
         if refusals.refused and action_type in ("order", "place_order"):
             if refusals.refused == refusals.foreign:  # never alone after its own close
-                refusals.retry[str(action_index)] = None
+                owe(refusals, str(action_index), action_type)
             await _al_log_action_skipped(
                 agent, action_type, params, "an earlier action in this chain was refused",
                 tag, sim_mode, level="warning", mode=mode)
@@ -1252,17 +1252,13 @@ async def execute(agent, actions: list, context: dict):
                 try:
                     ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
                 finally:
-                    if led.foreign:
-                        owe(refusals, str(action_index), action_type, led)
+                    owe(refusals, str(action_index), action_type, led)
             if not ok or led.blocked:  # refused: already logged as skipped
                 continue
             await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)
         except Exception as e:
             await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e, mode=mode)
             continue
-    if refusals.retry and current_ledger():
-        current_ledger().retry.update(refusals.retry)
-
 
 async def _write_live_order(agent, action_type: str, resolved: dict,
                             broker_order_id: str | None = None,

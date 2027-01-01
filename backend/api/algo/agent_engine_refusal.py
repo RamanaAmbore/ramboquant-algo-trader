@@ -60,11 +60,16 @@ def owed(action_type: str, led) -> "tuple[bool, list | None]":
     return True, None
 
 
-def owe(refusals, index: str, action_type: str, led) -> None:
-    """Record a refused action on the chain's retry."""
-    due, contracts = owed(action_type, led)
+def owe(refusals, index: str, action_type: str, led=None) -> None:
+    """After an action: if somebody else's order refused it, record what is
+    owed, on the chain and on the fire / fan-out row that ran the chain."""
+    if led and not led.foreign:
+        return
+    due, contracts = owed(action_type, led) if led else (True, None)  # skipped, not run
     if due:
         refusals.retry[index] = contracts
+        if refusals.parent:
+            refusals.parent.retry[index] = contracts
 
 
 async def run_preamble(agent, preamble: list, dispatch, *, can_fire_once: bool, live: bool) -> None:
