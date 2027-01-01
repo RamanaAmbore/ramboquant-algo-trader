@@ -505,6 +505,10 @@ def update_trend(trend, date, entry, keep=120):
     return trend
 
 
+# checks added after the trend started: a night without them is "not measured", not zero
+ADDED_CHECKS = ("stale_symbols", "dup_functions", "derivation", "ssot_extra", "similar_frontend")
+
+
 def regressions_vs_median(trend, date, window=7):
     rows = trend.get("nights", [])
     cur = next((r for r in rows if r["date"] == date), None)
@@ -513,7 +517,10 @@ def regressions_vs_median(trend, date, window=7):
     if not cur or len(prev) < 3:
         return out
     for chk, v in cur.get("counts", {}).items():
-        m = median([r.get("counts", {}).get(chk, 0) for r in prev])
+        rows_with = [r for r in prev if chk in r.get("counts", {})] if chk in ADDED_CHECKS else prev
+        if len(rows_with) < 3:
+            continue
+        m = median([r.get("counts", {}).get(chk, 0) for r in rows_with])
         if m is not None and v > m:
             out.append(f"{chk}: {v} vs 7-night median {m:g}")
     return out

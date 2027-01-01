@@ -300,7 +300,7 @@ CHECKS = {"stale_symbols": check_stale_symbols, "dup_functions": check_dup_funct
 # ============================================================ baseline seeding
 # id ("check" or "check/rule") -> the check that must have run cleanly. Each is recorded into an existing
 # baseline ONCE, so a newly added check does not report its whole backlog as NEW on its first night.
-SEEDS = {**{c: c for c in CHECKS}, "dup_code/duplicate-block-full": "dup_code"}
+SEEDS = {**{c: c for c in CHECKS}, "similar_frontend": "similar_frontend", "dup_code/duplicate-block-full": "dup_code"}
 
 
 def seed_baseline(baseline, findings, clean):
@@ -324,7 +324,7 @@ def seed_baseline(baseline, findings, clean):
 # ============================================================ report
 TOPICS = ("stale code", "duplicated code to reuse", "derived outside the stores", "single source of truth")
 _BY_CHECK = {"stale_python": 0, "stale_frontend": 0, "stale_specs": 0, "stale_symbols": 0, "tokens_unused": 0,
-             "dup_code": 1, "dup_functions": 1, "shared_drift": 1, "derivation": 2,
+             "dup_code": 1, "dup_functions": 1, "similar_frontend": 1, "shared_drift": 1, "derivation": 2,
              "ssot": 3, "ssot_extra": 3, "settings": 3, "tokens_duplicate": 3}
 _SSOT_IS_DERIVATION = ("ce-pe-regex", "local-helper-copy", "derived-reads-singleton")
 

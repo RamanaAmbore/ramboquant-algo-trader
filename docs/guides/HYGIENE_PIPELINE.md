@@ -107,6 +107,21 @@ once (`seeded` in `baseline.json`), so its backlog is not reported as new; the o
 similar elements on the frontend (not only copied code): look-alike markup, components with the same structure, and
 hand-rolled versions of an existing shared component. It reports candidates; it does not refactor on its own.
 
+How it works (`similar_frontend`, `hyglib/similar.py` + `similar_tree.mjs`): nightly scan only, admin machine, advisory.
+It is not part of `standing_check.py` or `pre-push` and changes nothing. Each `.svelte` file is parsed with the installed
+Svelte compiler into a tree of elements and components (text, attributes and blocks dropped, repeated siblings
+collapsed). Class names are not compared, because each component prefixes its own.
+
+| rule | reports | threshold |
+|---|---|---|
+| `similar-subtree` | the same skeleton in several places (largest one only) | 5+ nodes, 3+ places, 2+ files |
+| `similar-component` | pairs of components with near-identical structure | 20+ nodes, 80% overlap |
+| `hand-rolled` | raw markup where a component exists: CardHeader, Pill, Select, PasswordInput, EmptyState, LoadingSkeleton, DisclosureChevron, the card icon buttons | class-name or tag match |
+
+Findings are baseline-aware (new occurrences show as NEW). The report section "Frontend reuse candidates" lists the top
+10 by repeat count, including ones already in the baseline; `hand-rolled` hits are counted per component, whatever
+the local class name. A match is a lead for a person to judge, not a defect.
+
 ## Push-time ratchets (`tools/hooks/pre-push`)
 
 Fast, changed-files-only, shrink-only, run before the e2e gate. File size (`scripts/hygiene/ratchets.py`, measured on the

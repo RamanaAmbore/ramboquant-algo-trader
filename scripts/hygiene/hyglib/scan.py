@@ -10,7 +10,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import core, standing
+from . import core, similar, standing
 
 
 
@@ -610,6 +610,7 @@ CHECKS = {
     "secrets": check_secrets, "git": check_git, "test_health": check_test_health, "settings": check_settings,
     "backend_quality": check_backend_quality, "frontend_quality": check_frontend_quality,
     **standing.CHECKS,
+    similar.CHECK: similar.check_similar_frontend,  # advisory: not in standing_check / pre-push
 }
 WEEKLY_CHECKS = {"deps_outdated": check_deps_outdated}
 

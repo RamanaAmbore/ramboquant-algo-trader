@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import core, scan, standing
+from . import core, scan, similar, standing
 
 REPO = core.REPO
 HYG = REPO / ".claude" / ".hygiene"
@@ -769,6 +769,7 @@ def stage_publish(s):
     for c, t in sorted((fj.get("totals") or {}).items()):
         lines.append(f"| {c} | {newc.get(c, 0)} | {t} |")
     lines += standing.standing_section(fj.get("findings", []), fj.get("new", []))
+    lines += similar.reuse_section(fj.get("findings", []), fj.get("new", []))
     if fj.get("first_run"):
         lines.append("\n_First run: baseline recorded; later reports show NEW vs this baseline._")
     for f in sorted(fj.get("new", []), key=lambda f: f["severity"])[:60]:
