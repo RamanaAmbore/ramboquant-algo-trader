@@ -12,6 +12,7 @@ import json
 from sqlalchemy import update
 
 from backend.api.algo.agent_engine_latch import _latch_key
+from backend.api.algo.order_inflight import ledger
 from backend.api.database import async_session
 from backend.api.models import Agent
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -57,6 +58,42 @@ def owed(action_type: str, led) -> "tuple[bool, list | None]":
     if action_type in ("order", "place_order") and led.placed:
         return False, None
     return True, None
+
+
+def owe(refusals, index: str, action_type: str, led) -> None:
+    """Record a refused action on the chain's retry."""
+    due, contracts = owed(action_type, led)
+    if due:
+        refusals.retry[index] = contracts
+
+
+async def run_preamble(agent, preamble: list, dispatch, *, can_fire_once: bool, live: bool) -> None:
+    """Run the preamble's entries through `dispatch(entry, once)`. A once-only
+    entry refused for a held contract stays owed, and only it runs again. A
+    fresh activation starts over; sim runs neither read nor write what is owed."""
+    sig = signature(preamble)
+    owed_sig, pending = PREAMBLE_PENDING.pop(agent.id, (sig, {})) if live else (sig, {})
+    if can_fire_once or owed_sig != sig:
+        pending = {}
+    still: dict = {}
+    with ledger():  # one root, so a cancel in one entry is seen by the next
+        for i, entry in enumerate(preamble):
+            if not isinstance(entry, dict):
+                continue
+            once = can_fire_once or i in pending
+            if still and once and entry.get("type") in ("order", "place_order"):
+                still[i] = None  # it follows the refused one
+                continue
+            try:
+                with ledger(only=pending.get(i)) as led:
+                    await dispatch(entry, once)
+                if led.retry:  # the entry ran as a one-action chain
+                    still[i] = led.retry.get("0")
+            except Exception as e:
+                logger.error(
+                    f"Agent [{agent.slug}]: preamble entry {entry.get('type')!r} failed — {e}")
+    if live and still:
+        PREAMBLE_PENDING[agent.id] = (sig, still)
 
 
 def is_live_entry(entry: dict) -> bool:

@@ -17,6 +17,7 @@ Module layout (split from the original 2580-line file):
 """
 
 import asyncio
+from backend.api.algo.agent_engine_refusal import owe
 from backend.api.algo.order_inflight import Ledger, current_ledger, ledger
 from backend.api.priority_levels import at_action_level  # agent actions: level 1 (#197)
 from backend.shared.helpers.tasks import spawn_retained
@@ -1088,13 +1089,6 @@ async def resolve_halt_once(context: dict, *, sim_mode: bool = False,
     return value
 
 
-def _owe(refusals: Ledger, index: str, action_type: str, led: Ledger) -> None:
-    from backend.api.algo.agent_engine_refusal import owed
-    due, contracts = owed(action_type, led)
-    if due:
-        refusals.retry[index] = contracts
-
-
 @at_action_level
 async def execute(agent, actions: list, context: dict):
     """
@@ -1191,8 +1185,7 @@ async def execute(agent, actions: list, context: dict):
     _prod_branch = is_prod_branch()
     if _prod_branch:
         context["halt_live_trading"] = await resolve_halt_once(context)
-    refusals = Ledger(parent=current_ledger(),  # #224: this chain's position refusals
-                      only=getattr(current_ledger(), "only", None))
+    refusals = Ledger(parent=current_ledger(), only=getattr(current_ledger(), "only", None))  # #224
     plan = context.get("_retry_plan")  # #224: a retry runs only what was refused
     for action_index, action in enumerate(actions):
         if plan is not None and str(action_index) not in plan:
@@ -1260,7 +1253,7 @@ async def execute(agent, actions: list, context: dict):
                     ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
                 finally:
                     if led.foreign:
-                        _owe(refusals, str(action_index), action_type, led)
+                        owe(refusals, str(action_index), action_type, led)
             if not ok or led.blocked:  # refused: already logged as skipped
                 continue
             await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)

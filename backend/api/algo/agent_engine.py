@@ -58,7 +58,7 @@ from backend.api.algo.agent_engine_latch import (
 )
 from backend.api.algo.order_inflight import ledger
 from backend.api.algo.agent_engine_refusal import (
-    PLANS, PREAMBLE_PENDING, is_live_entry, is_refused_retry, plan_for, settle_refusal, signature,
+    PLANS, is_live_entry, is_refused_retry, plan_for, run_preamble, settle_refusal,
 )
 from backend.api.algo.agent_engine_dispatch_helpers import (
     _ae_fanout_matches,
@@ -1886,36 +1886,15 @@ async def _cycle_run_preamble(
             )
             alert_log_ready = False
 
-    # #224: a once-only entry refused for a held contract stays owed, and only
-    # it runs again. A fresh activation starts over.
-    sig = signature(preamble)
-    live = not (sim_mode or bypass_schedule)  # replay already returned
-    owed_sig, owed = PREAMBLE_PENDING.pop(agent.id, (sig, {})) if live else (sig, {})
-    if can_fire_once or owed_sig != sig:
-        owed = {}
-    still: dict = {}
-    with ledger():
-        for i, entry in enumerate(preamble):
-            if not isinstance(entry, dict):
-                continue
-            etype = entry.get("type")
-            if still and etype in ("order", "place_order") and (can_fire_once or i in owed):
-                still[i] = None  # it follows the refused one
-                continue
-            try:
-                with ledger(only=owed.get(i)) as led:
-                    await _cycle_dispatch_preamble_entry(
-                        agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
-                        context=context, broadcast_fn=broadcast_fn,
-                        can_fire_once=can_fire_once or i in owed,
-                        alert_log_ready=alert_log_ready, replay_mode=replay_mode,
-                    )
-                if led.retry:  # the entry ran as a one-action chain
-                    still[i] = led.retry.get("0")
-            except Exception as e:
-                logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
-    if live and still:
-        PREAMBLE_PENDING[agent.id] = (sig, still)
+    async def dispatch_entry(entry: dict, once: bool) -> None:
+        await _cycle_dispatch_preamble_entry(
+            agent, entry, entry.get("type"), action_ctx=action_ctx, sim_mode=sim_mode,
+            context=context, broadcast_fn=broadcast_fn, can_fire_once=once,
+            alert_log_ready=alert_log_ready, replay_mode=replay_mode,
+        )
+
+    await run_preamble(agent, preamble, dispatch_entry, can_fire_once=can_fire_once,
+                       live=not (sim_mode or bypass_schedule))  # replay already returned
 
 
 def _cycle_evaluate_agent(agent, context: dict, cfg: dict, now, alert_state: dict,
