@@ -19,21 +19,35 @@ async def _rows(*where) -> list:
         async with async_session() as s:
             return list((await s.execute(select(
                 AlgoOrder.id, AlgoOrder.symbol, AlgoOrder.transaction_type,
+                AlgoOrder.broker_order_id,
             ).where(*where))).all())
     except Exception as e:
         logger.warning(f"[LIVE] chase lookup for cancel failed: {e}")
         return []
 
 
-async def stop_chase_for_order(order_id: str) -> None:
-    from backend.api.algo.chase import mark_order_killed
+async def stop_chase_for_order(order_id: str) -> "list[int]":
+    """Row ids whose kill must survive a restart: a running chase, or an id
+    the chase has already replaced."""
+    from backend.api.algo.chase import is_chase_active, mark_order_killed
     from backend.api.models import AlgoOrder
+    stopped = []
     # The chase may have replaced this id already; the row remembers old ids.
     for row in await _rows(
         (AlgoOrder.broker_order_id == order_id)
         | AlgoOrder.superseded_broker_order_ids_json.contains(f'"{order_id}"')
     ):
+        if is_chase_active(row.id) or getattr(row, "broker_order_id", order_id) != order_id:
+            stopped.append(row.id)
         mark_order_killed(row.id)
+    return stopped
+
+
+async def persist_stopped(row_ids: "list[int]") -> None:
+    """Same restart-proof marker the manual cancel writes (#192)."""
+    from backend.api.algo.kill_intent import persist_kill_intent
+    for row_id in row_ids:
+        await persist_kill_intent(row_id)
 
 
 async def resolve_replaced_cancel(order_id: str, account: str) -> "tuple[str | None, str, int | None]":
@@ -77,10 +91,12 @@ def stop_running_chase(algo_id) -> bool:
 
 
 async def stop_account_chases(account: str, symbol: "str | None" = None,
-                              side: "str | None" = None) -> None:
-    """Every running chase in scope, including one between two broker orders."""
+                              side: "str | None" = None) -> "list[int]":
+    """Every running chase in scope, including one between two broker orders.
+    Returns the row ids stopped."""
     from backend.api.algo.chase import is_chase_active, mark_order_killed
     from backend.api.models import AlgoOrder
+    stopped = []
     for row in await _rows(AlgoOrder.account == account, AlgoOrder.mode == "live",
                            AlgoOrder.status.in_(("OPEN", "CANCEL_FAILED"))):
         if symbol and str(row.symbol or "").upper() != symbol.upper():
@@ -89,3 +105,5 @@ async def stop_account_chases(account: str, symbol: "str | None" = None,
             continue
         if is_chase_active(row.id):
             mark_order_killed(row.id)
+            stopped.append(row.id)
+    return stopped

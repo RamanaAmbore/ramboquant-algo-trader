@@ -1514,7 +1514,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
 
 
 from backend.api.algo.actions_live_chase_stop import (  # noqa: E402
-    stop_account_chases, stop_chase_for_order,
+    persist_stopped, stop_account_chases, stop_chase_for_order,
 )
 
 # Moved verbatim to actions_live_helpers (re-exported; same objects).
@@ -1783,20 +1783,22 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
     broker = get_broker(account)
     loop = asyncio.get_running_loop()
 
-    # Mark BEFORE the broker call (not after): run_in_executor below
-    # yields the event loop while the cancel is in flight, and a chase
-    # poll landing during that window must already see is_killed()==True.
-    # Never unmarked on failure -- failing toward "chase won't re-place"
-    # is the safe direction even if the cancel call below raises.
+    # Mark BEFORE the broker call: run_in_executor yields the event loop and
+    # a chase poll in that window must already see is_killed()==True. Never
+    # unmarked on failure ("chase won't re-place" is the safe direction).
     try:
         mark_killed(order_id)
     except Exception:
         pass
-    await stop_chase_for_order(order_id)
+    stopped = await stop_chase_for_order(order_id)
 
-    await loop.run_in_executor(
-        None, as_order(lambda: broker.cancel_order(order_id, variety=variety))
-    )
+    try:
+        await loop.run_in_executor(
+            None, as_order(lambda: broker.cancel_order(order_id, variety=variety))
+        )
+    except Exception:
+        await persist_stopped(stopped)  # a restart must not resume the chase
+        raise
 
     # Mark CANCELLED in our order log — never clobber an already-final row.
     try:
@@ -1823,6 +1825,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
                 await s.commit()
     except Exception as db_e:
         logger.warning(f"[LIVE] cancel_order DB update failed: {db_e}")
+    await persist_stopped(stopped)  # after the write above, which replaces `detail`
 
 
 async def _al_cancel_broker_orders(
@@ -1866,7 +1869,7 @@ async def _al_cancel_broker_orders(
 
     cancelled = 0
     errors    = 0
-    await stop_account_chases(acct, symbol, side)
+    stopped = await stop_account_chases(acct, symbol, side)
     try:
         orders = await loop.run_in_executor(None, as_order(broker.orders))
         open_orders = [
@@ -1917,6 +1920,7 @@ async def _al_cancel_broker_orders(
         errors += 1
         logger.error(f"[LIVE] cancel_all_orders: order list failed for [{acct}]: {e}")
 
+    await persist_stopped(stopped)
     return cancelled, errors
 
 

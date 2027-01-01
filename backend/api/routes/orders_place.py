@@ -47,6 +47,7 @@ async def _opp_load_strategy_cap(
     no cap configured, or close-intent detected)."""
     from backend.api.models import Strategy, StrategyLot
     from backend.api.algo.lot_ledger import detect_close_intent
+    from backend.api.algo.strategy_open_fills import unbooked_fill_notional
     from sqlalchemy import select as _select, func as _func
 
     strat = await s.get(Strategy, int(strategy_id))
@@ -80,7 +81,7 @@ async def _opp_load_strategy_cap(
             StrategyLot.remaining_qty > 0,
         )
     )).scalar_one() or 0.0
-    return cap, float(open_notional)
+    return cap, float(open_notional) + await unbooked_fill_notional(s, int(strategy_id))
 
 
 def _opl_price_from_ticker(tradingsymbol: str) -> Optional[float]:
@@ -2111,7 +2112,10 @@ async def ticket_order_handler(data, request) -> object:  # type: ignore[return]
     await _ticket_enforce_lot_and_fat_finger(data, account, sym, qty, lot_size)
     await confirm_ticket(data, account, sym, side)
 
-    if data.strategy_id:
+    # A verified close is not capped, as on the basket (#192). `intent` is only
+    # the server's own answer once the F&O check above has run.
+    if data.strategy_id and not (data.exchange in _FO_EXCHANGES and lot_size >= 1
+                                 and data.intent == "close"):
         await _enforce_capacity_guard(
             strategy_id=int(data.strategy_id),
             account=account,
