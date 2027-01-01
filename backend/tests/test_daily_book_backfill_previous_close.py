@@ -38,7 +38,7 @@ def test_migrate_daily_book_backfill_previous_close_called_from_init_db():
     import inspect
     import backend.api.database as _db
 
-    src = inspect.getsource(_db.init_db)
+    src = inspect.getsource(_db.migrate_schema)
     assert "await _migrate_daily_book_backfill_previous_close(conn)" in src, (
         "init_db must call _migrate_daily_book_backfill_previous_close(conn)"
     )
@@ -49,7 +49,7 @@ def test_migrate_daily_book_backfill_previous_close_called_after_previous_close_
     import inspect
     import backend.api.database as _db
 
-    src = inspect.getsource(_db.init_db)
+    src = inspect.getsource(_db.migrate_schema)
     # Both must exist
     assert "_migrate_daily_book_previous_close(conn)" in src
     assert "_migrate_daily_book_backfill_previous_close(conn)" in src
@@ -391,7 +391,7 @@ def test_order_column_addition_before_backfill_in_init_db():
     import inspect
     import backend.api.database as _db
 
-    src = inspect.getsource(_db.init_db)
+    src = inspect.getsource(_db.migrate_schema)
     # Extract just the migration section
     lines = src.split("\n")
     migrations = [l.strip() for l in lines if "_migrate" in l and "await" in l]

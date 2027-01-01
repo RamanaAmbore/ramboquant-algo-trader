@@ -90,7 +90,7 @@ def test_init_db_calls_mcp_request_id_migration_inside_begin_block():
     _migrate_algo_orders_mcp_request_id(conn) INSIDE the engine.begin()
     block, after the sprint1a columns step."""
     import inspect
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
 
     begin_idx = next(i for i, l in enumerate(lines) if "engine.begin() as conn:" in l)

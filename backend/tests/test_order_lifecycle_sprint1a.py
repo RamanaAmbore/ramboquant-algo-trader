@@ -29,7 +29,7 @@ import pytest
 import backend.api.database as dbmod
 
 
-_DB_SRC = inspect.getsource(dbmod.init_db)
+_DB_SRC = inspect.getsource(dbmod.migrate_schema)
 
 
 # ═══════════════════════════════════════════════════════════════════════════

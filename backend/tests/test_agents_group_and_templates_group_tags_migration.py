@@ -123,7 +123,7 @@ def test_migrate_agents_group_name_statement_shape():
 def test_init_db_calls_agents_group_name_migration_inside_begin_block():
     """Structural guard: init_db must call _migrate_agents_group_name(conn)
     INSIDE the `async with engine.begin() as conn:` block."""
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(
         i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l

@@ -98,6 +98,13 @@ Hand-placed on each server path. Contains Kite keys, SMTP creds, DB password, Te
 | `prod` | `ramboq_api.service` |
 | `dev` | `ramboq_dev_api.service` |
 
+**Conn restart and schema (#219).** A prod deploy restarts `ramboq_conn` (when broker or shared code changed) before
+the API, and the API migrates only while it boots. So when a schema file changed (`backend/api/models*.py`,
+`database*.py`, `persistence/migrations.py`), `deploy.sh` first runs `scripts/migrate_schema.py` (schema only, no seeds,
+`lock_timeout` 5s, 3 attempts) while the old API is still serving. If all attempts fail the deploy goes on, `ramboq_conn`
+is restarted only after the new API passes its health check, and is left running the old code if that check fails
+(restart it by hand). Put new DDL that the conn service reads in one of those files.
+
 Deploy notification (`notify_deploy.py`) reports status of all 3 services
 (`ramboq_api`, `ramboq_dev_api`, `ramboq_hook`) in every message — this is
 informational cross-env visibility, not the list of what was restarted. Deploy

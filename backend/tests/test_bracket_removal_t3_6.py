@@ -85,7 +85,7 @@ class TestTemplatesSeedRemoved:
         `templates_seed`/`seed_templates` to document the removal (same
         convention as every other migration docstring in this file)."""
         import backend.api.database as dbmod
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         assert "import templates_seed" not in src
         assert "await seed_templates()" not in src
 
@@ -524,7 +524,7 @@ class TestObsoleteAddColumnMigrationsRemoved:
         boot after the drop (ALTER ... ADD COLUMN IF NOT EXISTS raises
         against a dropped table) or silently undo the removal."""
         import backend.api.database as dbmod
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         assert "_migrate_order_templates_wing_max_spread_pct" not in src
         assert "_migrate_agents_bracket_columns" not in src
         assert "_migrate_order_templates_group_and_tags" not in src
@@ -665,7 +665,7 @@ class TestDropMigrationStatementShape:
         every other migration call in that block (it drops schema other
         migrations in this same transaction might still reference)."""
         import backend.api.database as dbmod
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         lines = src.splitlines()
 
         begin_idx = next(

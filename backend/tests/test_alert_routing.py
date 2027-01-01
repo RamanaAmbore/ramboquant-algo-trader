@@ -605,7 +605,7 @@ def test_migrate_agents_priority_statement_shape():
 def test_init_db_calls_priority_migration_after_seed_spec_hash():
     import inspect
     from backend.api import database as dbmod
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l)
     begin_indent = len(lines[begin_idx]) - len(lines[begin_idx].lstrip())

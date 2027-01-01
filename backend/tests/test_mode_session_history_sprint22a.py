@@ -194,7 +194,7 @@ class TestMigrationStatementShape:
         )
 
     def test_wired_into_init_db_after_mcp_request_id_and_before_cli_source(self):
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         mcp_idx = src.index("_migrate_algo_orders_mcp_request_id(conn)")
         linkage_idx = src.index("_migrate_mode_session_linkage_columns(conn)")
         cli_idx = src.index("_migrate_agents_cli_source(conn)")
@@ -205,7 +205,7 @@ class TestMigrationStatementShape:
         (a brand-new Base subclass, picked up by create_all) — the linkage
         migration MUST run after it, or the `REFERENCES mode_sessions(id)`
         ALTER could run against a DB where that table doesn't exist yet."""
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         create_tables_idx = src.index("_migrate_create_tables(conn)")
         linkage_idx = src.index("_migrate_mode_session_linkage_columns(conn)")
         assert create_tables_idx < linkage_idx

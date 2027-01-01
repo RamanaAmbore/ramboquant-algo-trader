@@ -83,7 +83,7 @@ def test_init_db_calls_drop_position_pairs_migration_inside_begin_block():
     _migrate_drop_position_pairs_table(conn) INSIDE the
     `async with engine.begin() as conn:` block, replacing the old
     creation call at the same call-site."""
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     assert "_migrate_drop_position_pairs_table(conn)" in src
     assert "_migrate_position_pairs_table(conn)" not in src.replace(
         "_migrate_drop_position_pairs_table(conn)", ""

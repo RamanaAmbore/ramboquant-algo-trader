@@ -115,7 +115,7 @@ def test_migrate_agent_events_mode_wired_into_init_db_sequence():
     `_migrate_agent_events_rename(conn)` and before
     `_migrate_agents_columns(conn)` — same transactional block, correct
     position relative to the sibling agent_events migration."""
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     rename_idx = src.index("_migrate_agent_events_rename(conn)")
     mode_idx = src.index("_migrate_agent_events_mode(conn)")
     columns_idx = src.index("_migrate_agents_columns(conn)")

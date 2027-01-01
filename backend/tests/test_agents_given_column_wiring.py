@@ -133,7 +133,7 @@ def test_init_db_calls_given_migration_inside_begin_block_after_group_name():
     """Anchor updated to `_migrate_agents_group_name` (Bracket/
     Template-GTT removal, T3.6, 2026-11) — the original anchor,
     `_migrate_agents_bracket_columns`, no longer exists."""
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(
         i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l

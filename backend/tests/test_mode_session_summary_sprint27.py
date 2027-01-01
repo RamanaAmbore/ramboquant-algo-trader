@@ -532,7 +532,7 @@ class TestMigrationStatementShape:
 
     def test_wired_into_init_db_after_start_params(self):
         import inspect
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         start_params_idx = src.index("_migrate_mode_sessions_start_params(conn)")
         summary_idx = src.index("_migrate_mode_sessions_summary(conn)")
         cli_idx = src.index("_migrate_agents_cli_source(conn)")

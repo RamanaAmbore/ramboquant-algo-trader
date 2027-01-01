@@ -44,5 +44,5 @@ def test_logger_name_preserved():
 
 
 def test_init_db_calls_resolve_through_facade():
-    src = inspect.getsource(facade.init_db)
+    src = inspect.getsource(facade.migrate_schema)
     assert "_migrate_rename_kite_console_pnl_sync_to_broker_pnl_history" in src

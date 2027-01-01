@@ -267,7 +267,7 @@ class TestWiredBeforeCreateTables:
         broker_pnl_history table while real history sits orphaned under
         the old name. Confirms the call ORDER in init_db()'s own source,
         not just that both calls exist somewhere in it."""
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         rename_idx = src.index(
             "_migrate_rename_kite_console_pnl_sync_to_broker_pnl_history(conn)"
         )

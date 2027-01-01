@@ -551,18 +551,16 @@ async def _migrate_algo_orders_sprint1a_indexes_concurrent() -> None:
             )
 
 
-async def init_db() -> None:
-    """Create all tables (idempotent).
-
-    `broker_accounts` is intentionally EXCLUDED from create_all on the
-    branch-local engine — the table lives in the shared `ramboq` DB
-    (see `_shared_engine`) and reads/writes route there via
-    `shared_async_session`. Excluding it from the branch-local schema
-    prevents re-provisioning dev from recreating an orphan empty table
-    that no code touches. The table itself is created on `_shared_engine`
-    in a separate call below.
+async def migrate_schema(lock_timeout: "str | None" = None) -> None:
+    """Tables, columns and indexes only, idempotent, no seeds. `init_db()` runs it
+    at boot; `scripts/migrate_schema.py` runs it before a deploy restarts the
+    connection service (#219), passing `lock_timeout` as the old API is still live.
+    `broker_accounts` is created on the shared engine, not the branch-local one.
     """
     async with engine.begin() as conn:
+        if lock_timeout:
+            from sqlalchemy import text
+            await conn.execute(text(f"SET LOCAL lock_timeout = '{lock_timeout}'"))
         # MUST run BEFORE `_migrate_create_tables()` — see this
         # function's own docstring for why (create_all would otherwise
         # create a brand-new empty `broker_pnl_history` table while the
@@ -645,6 +643,12 @@ async def init_db() -> None:
     # the schema; on prod this is a no-op (columns already exist), on dev
     # it never touches the branch-local DB (which no longer has the table).
     await _ensure_shared_broker_schema()
+
+
+async def init_db() -> None:
+    """Boot hook: schema first, then the seeds (all idempotent). Takes no
+    parameters: Litestar would pass the app as the first one."""
+    await migrate_schema()
 
     # Seed grammar tokens (condition / notify / action catalog) BEFORE agents
     # so any agent referencing a token can validate against the catalog.

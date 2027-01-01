@@ -117,7 +117,7 @@ def test_migrate_agents_strip_notify_also_covers_preamble_shape():
 
 
 def test_init_db_calls_strip_notify_migration_after_require_release():
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(
         i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l

@@ -52,7 +52,7 @@ class TestKiteConsolePnlSyncBrokerMigration:
 
     def test_migration_is_registered_in_init_db_after_the_columns_migration(self):
         from backend.api import database as db_mod
-        src = inspect.getsource(db_mod.init_db)
+        src = inspect.getsource(db_mod.migrate_schema)
         lines = src.splitlines()
         begin_idx = next(i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l)
         begin_indent = len(lines[begin_idx]) - len(lines[begin_idx].lstrip())
@@ -78,7 +78,7 @@ class TestKiteConsolePnlSyncBrokerMigration:
         the transaction — confirm the broker migration doesn't land
         after it."""
         from backend.api import database as db_mod
-        src = inspect.getsource(db_mod.init_db)
+        src = inspect.getsource(db_mod.migrate_schema)
         lines = src.splitlines()
 
         def _idx(marker):

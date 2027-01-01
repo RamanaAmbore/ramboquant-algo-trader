@@ -208,7 +208,7 @@ class TestMigrationStatementShape:
         assert first_run == second_run
 
     def test_wired_into_init_db_after_linkage_and_before_cli_source(self):
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         linkage_idx = src.index("_migrate_mode_session_linkage_columns(conn)")
         start_params_idx = src.index("_migrate_mode_sessions_start_params(conn)")
         cli_idx = src.index("_migrate_agents_cli_source(conn)")

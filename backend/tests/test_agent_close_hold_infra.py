@@ -199,7 +199,7 @@ class TestAgentRequireReleaseColumns:
     def test_init_db_calls_require_release_migration_after_priority(self):
         import inspect
         from backend.api import database as dbmod
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         lines = src.splitlines()
         begin_idx = next(i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l)
         begin_indent = len(lines[begin_idx]) - len(lines[begin_idx].lstrip())

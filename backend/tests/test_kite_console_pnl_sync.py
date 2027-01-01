@@ -6451,7 +6451,7 @@ class TestKiteConsolePnlSyncColumnsMigration:
         import inspect
         from backend.api import database as db_mod
 
-        src = inspect.getsource(db_mod.init_db)
+        src = inspect.getsource(db_mod.migrate_schema)
         assert "_migrate_kite_console_pnl_sync_columns(conn)" in src
 
     @pytest.mark.asyncio

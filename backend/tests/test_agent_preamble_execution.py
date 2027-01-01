@@ -94,7 +94,7 @@ def test_migrate_agents_preamble_statement_shape():
 # ═══════════════════════════════════════════════════════════════════════
 
 def test_init_db_calls_preamble_migration_inside_begin_block_after_given():
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(
         i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l
@@ -162,7 +162,7 @@ def test_migrate_agents_has_explicit_alert_statement_shape():
 
 
 def test_init_db_calls_both_new_migrations_after_preamble_in_order():
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(
         i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l
@@ -226,7 +226,7 @@ def test_migrate_agents_seed_spec_hash_statement_shape():
 
 
 def test_init_db_calls_seed_spec_hash_migration_after_has_explicit_alert():
-    src = inspect.getsource(dbmod.init_db)
+    src = inspect.getsource(dbmod.migrate_schema)
     lines = src.splitlines()
     begin_idx = next(
         i for i, l in enumerate(lines) if "async with engine.begin() as conn:" in l

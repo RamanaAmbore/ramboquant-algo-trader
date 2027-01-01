@@ -635,7 +635,7 @@ class TestPersistence:
     def test_migration_registered_in_init(self):
         import inspect
         from backend.api import database as dbm
-        assert "_migrate_market_report_generated_by(conn)" in inspect.getsource(dbm.init_db)
+        assert "_migrate_market_report_generated_by(conn)" in inspect.getsource(dbm.migrate_schema)
 
     def test_model_column_nullable(self):
         from backend.api.models import MarketReport

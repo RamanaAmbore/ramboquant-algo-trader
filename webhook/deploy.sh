@@ -369,10 +369,28 @@ PYEOF
   PORT=$([ "$ENV" = "prod" ] && echo 8000 || echo 8001)
   DEPLOY_STATUS="fail"
   if [ "$BACKEND_TOUCHED" = "true" ]; then
-      # ramboq_conn restart only when connection-layer code actually
-      # changed (CONN_TOUCHED). Most backend pushes (route logic, agent
-      # rules, etc.) don't touch broker auth and leave ramboq_conn warm.
-      if [ "$CONN_TOUCHED" = "true" ]; then
+      # #219 — the conn service restarts BEFORE the API, and the API migrates
+      # only while it boots, so new conn code could query a column that does
+      # not exist yet. Prod only (dev never loads new code into conn): migrate
+      # first when a schema file changed. No `exit 1` on failure: HEAD already
+      # moved, so a re-run would see no changes and restart nothing. Instead
+      # conn waits until the API (which migrates at boot) is healthy.
+      CONN_DEFERRED=false
+      if [ "$ENV" = "prod" ] && echo "$CHANGED" | grep -qE '^backend/api/(models[^/]*\.py|database[^/]*\.py|persistence/migrations\.py)$'; then
+          CONN_DEFERRED=true
+          for i in 1 2 3; do
+              if RAMBOQ_BRANCH=main RAMBOQ_LOG_PREFIX=migrate_ timeout 300 \
+                     "$APP_ROOT/venv/bin/python" "$APP_ROOT/scripts/migrate_schema.py" 200>&-; then
+                  echo "[$TS] Schema migration OK (attempt $i)"
+                  CONN_DEFERRED=false
+                  break
+              fi
+              echo "[$TS] WARN: schema migration failed (attempt $i)"
+              sleep 10
+          done
+      fi
+
+      restart_conn() {
           # If the systemd unit file itself changed in this push, sync
           # the installed copy + daemon-reload BEFORE restart so the
           # new ExecStart / Environment / etc. take effect. Without
@@ -389,8 +407,17 @@ PYEOF
           # re-auths only the entries that fail, avoiding a login storm.
           echo "[$TS] Restarting ramboq_conn.service (conn-layer change)..."
           sudo systemctl restart ramboq_conn.service 2>&1 || echo "[$TS] WARN: ramboq_conn restart failed (might not be installed yet)"
-      else
+      }
+
+      # ramboq_conn restart only when connection-layer code actually
+      # changed (CONN_TOUCHED). Most backend pushes (route logic, agent
+      # rules, etc.) don't touch broker auth and leave ramboq_conn warm.
+      if [ "$CONN_TOUCHED" != "true" ]; then
           echo "[$TS] Preserving ramboq_conn.service — broker sessions stay warm"
+      elif [ "$CONN_DEFERRED" = "true" ]; then
+          echo "[$TS] WARN: ramboq_conn restart deferred until the API has migrated"
+      else
+          restart_conn
       fi
 
       # D12 — Conn-service broker health probe. Verifies that the running
@@ -413,7 +440,7 @@ PYEOF
               fi
               sleep 3
           done
-          if [ "$CONN_PROBE_OK" = "false" ]; then
+          if [ "$CONN_PROBE_OK" = "false" ] && [ "$CONN_DEFERRED" != "true" ]; then
               echo "[$TS] WARN: conn-service broker probe failed — executor may be zombie. Restarting ramboq_conn..."
               sudo systemctl restart ramboq_conn.service 2>&1 || true
               sleep 5
@@ -456,6 +483,13 @@ PYEOF
       done
       if [ "$DEPLOY_STATUS" = "fail" ]; then
           echo "[$TS] ERROR: Health check failed — service did not respond on port $PORT after ${HEALTH_WAIT_SECS}s ($i attempts)"
+      fi
+      if [ "$CONN_DEFERRED" = "true" ] && [ "$CONN_TOUCHED" = "true" ]; then
+          if [ "$DEPLOY_STATUS" = "ok" ]; then
+              restart_conn
+          else
+              echo "[$TS] ERROR: ramboq_conn NOT restarted (schema unconfirmed) — restart it by hand"
+          fi
       fi
   else
       # Frontend-only push — preserve broker sessions + KiteTicker + caches.

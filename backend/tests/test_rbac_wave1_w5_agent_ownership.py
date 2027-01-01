@@ -206,7 +206,7 @@ class TestMigrateAgentsOwnerUserId:
         that function's own comment says MUST run last)."""
         import inspect
         import backend.api.database as dbmod
-        src = inspect.getsource(dbmod.init_db)
+        src = inspect.getsource(dbmod.migrate_schema)
         lines = src.splitlines()
         begin_idx = next(
             i for i, l in enumerate(lines)
