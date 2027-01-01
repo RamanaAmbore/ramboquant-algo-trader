@@ -42,7 +42,7 @@ from typing import Optional
 from litestar.middleware import ASGIMiddleware
 from litestar.types import ASGIApp, Receive, Scope, Send
 from backend.shared.helpers.utils import mask_confirmation_text as _mask_confirm
-
+from backend.api.middleware.viewer_payload import stored_summary as _stored_summary
 logger = logging.getLogger(__name__)
 
 
@@ -536,10 +536,10 @@ class AuditMiddleware(ASGIMiddleware):
         # body become the stored summary. See
         # `_audit_is_summary_suppressed()` for the full route list and
         # rationale. The row itself is still written below.
-        summary = (
+        summary = _stored_summary(path, status, (
             None if _audit_is_summary_suppressed(method, path)
             else _audit_parse_summary(body_bytes)
-        )
+        ))
         category = _derive_category_from_path(method, path)
 
         _audit_schedule_write(

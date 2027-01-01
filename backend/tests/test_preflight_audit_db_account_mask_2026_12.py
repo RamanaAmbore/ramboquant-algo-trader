@@ -76,7 +76,7 @@ class TestTicketRunPreflightAccountMasking:
     """Leak #1 — `_ticket_run_preflight`'s HTTP 503."""
 
     @pytest.mark.asyncio
-    async def test_remote_broker_shaped_exception_never_leaks_raw_account(self):
+    async def test_remote_broker_shaped_exception_shows_real_account_on_screen(self):
         from backend.api.routes import orders_place as m
 
         raw_exc = RuntimeError(
@@ -95,14 +95,12 @@ class TestTicketRunPreflightAccountMasking:
 
         assert exc_info.value.status_code == 503
         detail = str(exc_info.value.detail)
-        assert _RAW_ACCOUNT not in detail, (
-            f"raw broker account code leaked into the preflight 503 "
-            f"response: {detail!r}"
-        )
-        assert mask_account(_RAW_ACCOUNT) in detail
+        # #33 (26 Dec decision): signed-in response, real id; audit masks it.
+        assert _RAW_ACCOUNT in detail, detail
+        assert mask_account(_RAW_ACCOUNT) not in detail, detail
 
     @pytest.mark.asyncio
-    async def test_conn_service_unreachable_shaped_exception_also_masked(self):
+    async def test_conn_service_unreachable_shaped_exception_also_unmasked(self):
         from backend.api.routes import orders_place as m
 
         raw_exc = RuntimeError(
@@ -121,8 +119,8 @@ class TestTicketRunPreflightAccountMasking:
                 )
 
         detail = str(exc_info.value.detail)
-        assert _RAW_ACCOUNT not in detail
-        assert mask_account(_RAW_ACCOUNT) in detail
+        assert _RAW_ACCOUNT in detail
+        assert mask_account(_RAW_ACCOUNT) not in detail
 
     @pytest.mark.asyncio
     async def test_message_without_account_code_passes_through_unchanged(self):

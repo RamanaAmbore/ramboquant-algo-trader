@@ -60,7 +60,7 @@ class TestBasketPreflightExceptionAccountMasking:
     for the basket-order per-leg preflight path."""
 
     @pytest.mark.asyncio
-    async def test_remote_broker_shaped_exception_never_leaks_raw_account(
+    async def test_remote_broker_shaped_exception_shows_real_account_on_screen(
         self, mock_request,
     ):
         from backend.api.routes.orders_basket import basket_order_handler
@@ -107,11 +107,10 @@ class TestBasketPreflightExceptionAccountMasking:
         leg_result = result.groups[0].results[0]
         assert leg_result.status == "error"
         error = leg_result.error or ""
-        assert _RAW_ACCOUNT not in error, (
-            f"raw broker account code leaked into the basket preflight "
-            f"error response: {error!r}"
-        )
-        assert mask_account(_RAW_ACCOUNT) in error
+        # #33 (26 Dec decision): the signed-in response carries the real id;
+        # the stored audit copy is masked (test_signed_in_order_messages_33).
+        assert _RAW_ACCOUNT in error
+        assert mask_account(_RAW_ACCOUNT) not in error
 
     @pytest.mark.asyncio
     async def test_message_without_account_code_passes_through_unchanged(

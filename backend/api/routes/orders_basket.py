@@ -767,7 +767,7 @@ async def basket_order_handler(
                     )
                     leg_results.append(BasketLegResult(
                         leg_index=i, order_id=None, status="error",
-                        error=f"Preflight check failed: {_bk_pf_err_text[:240]}",
+                        error=f"Preflight check failed: {str(_bk_pf_err)[:240]}",
                     ))
                     continue
                 if not _bk_pf.get("ok"):

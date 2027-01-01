@@ -1,51 +1,9 @@
 """
-2026-12 real-money audit fix — account-masking leak in
-`_ticket_handle_live_place_error` (backend/api/routes/orders_place.py).
+Account ids in `_ticket_handle_live_place_error`'s HTTP 400 detail.
 
-This is a SEPARATE leak from the one fixed earlier this session in
-`diagnose_live_failure`'s own basket-margin re-check path (see
-`test_preflight_margin_rpc_infra_failure_2026_12.py`). That fix masked
-the text `diagnose_live_failure` builds FROM its own re-check
-exception; it never touched `_ticket_handle_live_place_error`'s final
-`HTTPException(detail=f"{kite_msg} ({diag})")`, which is built from
-the ORIGINAL live-place failure's raw `str(e)`.
-
-Root cause: in conn_service cutover mode (RAMBOQ_USE_CONN_SERVICE=1),
-`RemoteBroker._call()` (backend/brokers/client/remote_broker.py)
-embeds the raw account code directly into its exception text for
-EVERY RPC method it proxies — including `place_order`, not only
-`basket_order_margins`:
-
-    f"{self._account}.{method} failed: {_error_msg}"
-    f"conn_service unreachable for {self._account}.{method}: {e}"
-
-So a failed live ticket place could return the operator's raw broker
-account code straight back in the HTTP 400 response body.
-
-A SECOND, independent copy of the same raw text can reach the
-response via `diagnose_live_failure()`'s own `orig = f" Original:
-{kite_error[:200]}"` echo, appended to its returned `diag` string on
-every branch. Masking only the `kite_msg` half of
-`detail=f"{kite_msg} ({diag})"` is therefore not sufficient — the
-`kite_error` argument passed INTO `diagnose_live_failure` must also be
-masked before that function ever builds `orig` from it. This file
-drives the REAL (un-mocked) `diagnose_live_failure` so that second
-copy is actually exercised, not just assumed.
-
-Fix: `_ticket_handle_live_place_error` masks `str(e)` ONCE, before
-truncation, via `mask_account_in_text`, and threads the masked copy
-into BOTH `diagnose_live_failure`'s `kite_error` argument and the
-final `HTTPException` detail. The logger, failure alert, and breaker
-alert consumers of the raw `kite_msg` are deliberately left on the raw
-value — those are already masked downstream (central log filter /
-`order_failure_messages()`), and re-masking an already-masked string
-is a documented no-op risk (docs/reference/broker-conn.md's "double-mask guard"). The
-manual-event record (`_opl_record_manual_failure`) is NOT in that
-"masked downstream" set — it persists `error=kite_msg` verbatim into
-`AgentEvent.detail`, served unmasked by `/agents/{slug}/events` and
-`/agents/recent-events` — so it masks its own `error=` field locally
-(see `TestManualFailureEventAccountMasking` below, a 2026-12 sibling
-fix to this same file).
+`RemoteBroker._call()` embeds the account code in its exception text. The 400
+goes to the signed-in user, so since #33 (26 Dec decision) it carries the real
+id; the persisted copies (manual-event row, audit summary) stay masked.
 """
 from __future__ import annotations
 
@@ -101,7 +59,7 @@ def _broker_stub_with_failing_margin_recheck(margin_error: str = "re-check unava
 
 class TestLiveTicketErrorAccountMasking:
     @pytest.mark.asyncio
-    async def test_remote_broker_shaped_exception_never_leaks_raw_account(self):
+    async def test_remote_broker_shaped_exception_shows_real_account_on_screen(self):
         """(a) + (b) — reproduces the EXACT exception shape
         `RemoteBroker._call()` raises for any `place_order` RPC
         failure, and proves the raw account code it embeds never
@@ -129,28 +87,14 @@ class TestLiveTicketErrorAccountMasking:
 
         detail = str(exc_info.value.detail)
 
-        # (b) the fix: raw account code never reaches the response,
-        # including via diagnose_live_failure's own `orig` echo.
-        assert _RAW_ACCOUNT not in detail, (
-            f"raw broker account code leaked into HTTP response detail: {detail!r}"
-        )
-        expected_mask = mask_account(_RAW_ACCOUNT)
-        assert expected_mask in detail, (
-            "the masked form of the account should still be visible in "
-            f"the diagnostic text, got: {detail!r}"
-        )
-
-        # (a) prove the leak existed pre-fix: the OLD formula this
-        # function used — `f"{kite_msg} ({diag})"` built straight from
-        # the RAW exception text — does contain the raw account code.
-        pre_fix_detail = f"{str(exc)} (some diagnosis)"
-        assert _RAW_ACCOUNT in pre_fix_detail, (
-            "sanity check: the pre-fix shape must actually contain the "
-            "raw account code, or this test proves nothing"
-        )
+        # #33 (26 Dec decision): the signed-in response carries the real id,
+        # including through diagnose_live_failure's `orig` echo. The stored
+        # copies are masked (manual event below; audit.py).
+        assert _RAW_ACCOUNT in detail, detail
+        assert mask_account(_RAW_ACCOUNT) not in detail, detail
 
     @pytest.mark.asyncio
-    async def test_conn_service_unreachable_shaped_exception_also_masked(self):
+    async def test_conn_service_unreachable_shaped_exception_also_unmasked(self):
         """The OTHER `RemoteBroker._call()` message shape — the
         transport/5xx branch (`"conn_service unreachable for
         {account}.{method}: ..."`) — is masked too, not only the
@@ -178,8 +122,8 @@ class TestLiveTicketErrorAccountMasking:
                 )
 
         detail = str(exc_info.value.detail)
-        assert _RAW_ACCOUNT not in detail
-        assert mask_account(_RAW_ACCOUNT) in detail
+        assert _RAW_ACCOUNT in detail
+        assert mask_account(_RAW_ACCOUNT) not in detail
 
     @pytest.mark.asyncio
     async def test_message_without_account_code_passes_through_unchanged(self):

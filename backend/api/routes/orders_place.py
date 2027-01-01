@@ -1464,11 +1464,10 @@ async def _ticket_run_preflight(data, account: str, sym: str, side: str, qty: in
     except Exception as _pf_err:
         logger.error(f"[LIVE-TICKET] preflight raised for {account} "
                      f"{sym}: {_pf_err}")
-        from backend.shared.helpers.utils import mask_account_in_text
-        _masked_pf_err = mask_account_in_text(str(_pf_err)) or str(_pf_err)
+        # #33: signed-in response, real id; the audit copy is masked (audit.py).
         raise HTTPException(
             status_code=503,
-            detail=f"Preflight check failed: {_masked_pf_err[:240]} — "
+            detail=f"Preflight check failed: {str(_pf_err)[:240]} — "
                    "broker may be unreachable. Try again.",
         ) from _pf_err
     label = 'ok' if _pf['ok'] else 'BLOCKED'
@@ -1666,30 +1665,10 @@ async def _ticket_handle_live_place_error(
     from backend.shared.helpers.utils import mask_account, mask_account_in_text
 
     masked_acct = mask_account(account)
+    # #33: the 400 goes to the signed-in user, so it carries the real id. The
+    # stored copies are masked where they are written: audit.py (response
+    # summary), `_opl_record_manual_failure`, the alert helpers, the logs.
     kite_msg = str(e)
-    # 2026-12 audit fix — in conn_service cutover mode (RAMBOQ_USE_CONN_SERVICE=1),
-    # RemoteBroker._call() embeds the raw account code directly into its
-    # exception text for EVERY RPC method, including `place_order`
-    # (f"{self._account}.{method} failed: ..." / f"conn_service unreachable
-    # for {self._account}.{method}: ..." — see remote_broker.py). `str(e)`
-    # above can therefore carry an unmasked broker account code straight
-    # through to this HTTP 400 response. Mask ONCE, before truncation (a
-    # raw code can straddle a `[:N]` slice boundary and survive half-cut),
-    # and feed the masked copy into `diagnose_live_failure` so its own
-    # `orig = f" Original: {kite_error[:200]}"` echo — which otherwise
-    # carries a second, independent raw copy — is masked at the source
-    # too. The raw `kite_msg` is deliberately left untouched for the
-    # logger, failure alert, and breaker alert below — those already mask
-    # downstream (central log filter / `order_failure_messages()`), and
-    # re-masking an already-masked string there would be a no-op at best,
-    # per the "double-mask guard" in docs/reference/broker-conn.md, so leaving them on the raw
-    # value is the safer, consistent choice. The manual-event record
-    # (`_opl_record_manual_failure`) is the one exception: it persists
-    # `error=kite_msg` verbatim into `AgentEvent.detail`, served unmasked
-    # by `/agents/{slug}/events` and `/agents/recent-events` with no
-    # downstream masking — that helper masks its own `error=` field
-    # internally (2026-12 sibling fix) rather than relying on this one.
-    masked_kite_msg = mask_account_in_text(kite_msg) or kite_msg
     # 2026-10-23 audit fix (O8) — a ChaseConfirmTimeout is a CLIENT-SIDE
     # confirm-window timeout (`_start_live_chase`'s `asyncio.wait_for`),
     # not a genuine broker rejection — the order may have actually
@@ -1728,7 +1707,7 @@ async def _ticket_handle_live_place_error(
         # correct — acceptable, since this flag only ever adds
         # explanatory text and never loosens a real gate.
         diag = await diagnose_live_failure(
-            _broker_for(account), diag_order, masked_kite_msg,
+            _broker_for(account), diag_order, kite_msg,
             is_close=(
                 data.exchange in _FO_EXCHANGES
                 and getattr(data, "intent", None) == "close"
@@ -1742,7 +1721,7 @@ async def _ticket_handle_live_place_error(
         f"{exch_or_default(data.exchange)}/{sym} {(data.product or 'NRML')} "
         f"{side} {qty} {order_type}"
         f"{f' @{data.price}' if data.price else ''}: "
-        f"{kite_msg} | diag: {diag}"
+        f"{kite_msg} | diag: {mask_account_in_text(diag)}"
     )
     _opl_send_failure_alert(account, sym, data, side, qty, kite_msg)
     _opl_record_manual_failure(account, sym, data, side, qty, kite_msg)
@@ -1753,7 +1732,8 @@ async def _ticket_handle_live_place_error(
                                        kite_msg[:200])
     raise HTTPException(
         status_code=400,
-        detail=f"{masked_kite_msg} ({diag})"[:400],
+        # diagnose_live_failure masks its own re-check text; undo for this account.
+        detail=f"{kite_msg} ({diag})".replace(masked_acct, account)[:400],
     )
 
 

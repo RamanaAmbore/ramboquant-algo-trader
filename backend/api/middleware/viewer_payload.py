@@ -84,6 +84,15 @@ def _mask_free_text(text: str) -> str:
     return _LONG_DIGITS_RE.sub("####", text)
 
 
+def stored_summary(path: str, status: int, summary):
+    """#33: order errors show real account ids on screen and are stored masked.
+    A basket reports leg errors inside a 2xx, so its summary is always masked."""
+    failed = status >= 400 and path.startswith("/api/orders")
+    if not summary or not (failed or path.startswith("/api/orders/basket")):
+        return summary
+    return _ACCT_RE.sub(lambda m: utils.mask_account(m.group(0)), _replace_registered(str(summary)))
+
+
 def _mask_fragments(text: str, depth: int) -> str:
     """Free text with JSON embedded in it: parse and redact each fragment; cut
     the text at the first fragment that does not parse."""

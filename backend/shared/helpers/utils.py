@@ -598,7 +598,8 @@ def mask_confirmation_text(text):
     """#33: order confirmations, circuit-breaker refusals and placed-at details
     show real ids on screen and are stored masked. Matched on their opening
     words, so a body cut mid-JSON is masked too."""
-    marks = ("Confirm before placing", "Circuit breaker:", "Live broker order #")
+    marks = ("Confirm before placing", "Circuit breaker:", "Live broker order #",
+             "Preflight check failed:")
     if isinstance(text, str) and any(m in text for m in marks):
         return mask_account_in_text(text)
     return text
