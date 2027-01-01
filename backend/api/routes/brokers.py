@@ -785,15 +785,14 @@ class BrokersController(Controller):
 
     @post("/{account:str}/restore-priority", guards=[cap_guard("manage_brokers")])
     async def restore_priority(self, account: str) -> BrokerAccountInfo:
-        """Reset poll_priority to 'hot', clear auto-downgrade stamps,
-        and set next_poll_at to now so the account is polled on the
-        next background cycle.
+        """Reset poll_priority to 'hot', clear auto-downgrade stamps, and
+        clear the poll clocks so the next background cycle polls the account.
 
         Operator action after investigating a wave of Dhan errors that
         triggered auto-downgrade. Does not restart the Connections
         singleton (no credentials changed).
         """
-        from backend.brokers.broker_apis import _dhan_next_poll, set_dhan_priority_cache
+        from backend.brokers.broker_apis import dhan_next_poll_clear, set_dhan_priority_cache, _use_conn_service
         async with shared_async_session() as s:
             row = (await s.execute(
                 select(BrokerAccount).where(BrokerAccount.account == account)
@@ -808,11 +807,12 @@ class BrokersController(Controller):
             await s.commit()
             await s.refresh(row)
 
-        # Update in-process cache immediately so the interval gate
-        # sees 'hot' before the next rebuild_from_db completes.
         set_dhan_priority_cache(account, "hot")
-        # Reset next_poll so the account is polled on the very next cycle.
-        _dhan_next_poll[account] = 0.0
+        if _use_conn_service():  # both poll clocks live in conn_service there
+            from backend.brokers.client.api import dhan_poll_reset_remote
+            await dhan_poll_reset_remote([account])
+        else:
+            dhan_next_poll_clear([account])
 
         logger.warning(
             f"broker_accounts: poll priority restored to hot for {account!r}"
