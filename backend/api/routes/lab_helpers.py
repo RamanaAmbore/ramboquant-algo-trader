@@ -268,4 +268,8 @@ def _res_agent_action_labels(action: str) -> tuple[str, str]:
 def _res_mask_out(text):
     """#33: the MCP client is outside the app, so ticket text goes to it masked."""
     from backend.shared.helpers.utils import mask_account_in_text
+    if isinstance(text, dict):  # the 422 preflight detail is structured
+        return {k: _res_mask_out(v) for k, v in text.items()}
+    if isinstance(text, list):
+        return [_res_mask_out(v) for v in text]
     return mask_account_in_text(text) if isinstance(text, str) else text

@@ -101,3 +101,69 @@ def test_basket_leg_errors_inside_a_2xx_are_stored_masked(_registered):
     body = f'{{"groups":[{{"account":"{ACCT}","results":[{{"error":"{ACCT}.place_order failed"}}]}}]}}'
     out = audit._stored_summary("/api/orders/basket", 201, body)
     assert ACCT not in out and mask_account(ACCT) in out
+
+
+
+def _blocked_pf():
+    text = f"Account {mask_account(ACCT)} not loaded in broker connections"
+    return {"ok": False, "blocked": [{"code": "ACCOUNT_UNKNOWN", "reason": text,
+                                      "fix": "f", "data": {"broker_error": text}}]}
+
+
+@pytest.mark.parametrize("masked_caller", [True, False])
+def test_blocker_texts_are_real_only_for_a_signed_in_caller(_registered, masked_caller):
+    from backend.api.routes.orders_leg_checks import signed_in
+    pf = _blocked_pf()
+    with patch("backend.api.auth_guard.should_mask_accounts", return_value=masked_caller):
+        out = signed_in({"blocked": pf["blocked"]}, ACCT, MagicMock())
+    assert (ACCT in str(out)) is not masked_caller
+    assert ACCT not in str(pf)              # the source stays masked for logs
+
+
+@pytest.mark.asyncio
+async def test_ticket_422_carries_the_real_account_and_the_audit_copy_does_not(_registered):
+    from backend.api import audit
+    from backend.api.routes import orders_place
+    data = SimpleNamespace(order_type="LIMIT", intent=None)
+    with patch.object(orders_place, "_opp_live_check_mode_gates", AsyncMock()), \
+         patch.object(orders_place, "_ticket_run_preflight", AsyncMock(return_value=_blocked_pf())), \
+         patch.object(orders_place, "_ticket_record_preflight_block", AsyncMock()), \
+         patch("backend.api.routes.orders_leg_checks.note_rejection"), \
+         patch("backend.api.auth_guard.should_mask_accounts", return_value=False), \
+         pytest.raises(HTTPException) as e:
+        await orders_place._ticket_place_live(data, MagicMock(), ACCT, "NIFTY26OCTFUT",
+                                              "BUY", 50, 50)
+    assert e.value.status_code == 422 and ACCT in e.value.detail["blocked"][0]["reason"]
+    assert ACCT not in audit._stored_summary("/api/orders/ticket", 422, e.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_basket_blocker_text_is_real_for_a_signed_in_caller(_registered):
+    from backend.tests.test_order_path_gaps_192 import _World, _cap_leg, _env
+    world = _World(_env(preflight=_blocked_pf(), strategy_cap=lambda *a: (10**9, 0.0)))
+    with patch("backend.tests.test_order_path_gaps_192.ACCT", ACCT), \
+         patch("backend.api.auth_guard.should_mask_accounts", return_value=False):
+        out = await world.basket([_cap_leg()])
+    assert ACCT in out[0].error
+
+
+@pytest.mark.asyncio
+async def test_mcp_masks_a_structured_preflight_refusal(_registered):
+    err = HTTPException(status_code=422, detail={"blocked": [{"reason": f"Account {ACCT}"}]})
+    with pytest.raises(HTTPException) as e, patch("backend.api.routes.lab._res_mcp_audit", AsyncMock()):
+        await _mcp_place(error=err)
+    assert ACCT not in str(e.value.detail)
+
+
+@pytest.mark.asyncio
+async def test_preflight_preview_gives_the_signed_in_caller_the_real_account(_registered):
+    from backend.api.routes import orders
+    result = {"ok": False, "blocked": [{"reason": f"Account {mask_account(ACCT)} not loaded"}]}
+    request = MagicMock()
+    request.state = SimpleNamespace(is_demo=False)
+    request.json = AsyncMock(return_value={
+        "account": ACCT, "exchange": "NFO", "tradingsymbol": "NIFTY26OCTFUT", "quantity": 75, "side": "BUY"})
+    with patch("backend.api.algo.actions.run_preflight", AsyncMock(return_value=result)), \
+         patch("backend.api.auth_guard.should_mask_accounts", return_value=False):
+        out = await orders.OrdersController.preflight_order.fn(None, request)
+    assert ACCT in out["blocked"][0]["reason"]

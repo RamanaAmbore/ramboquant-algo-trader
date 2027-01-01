@@ -1971,7 +1971,8 @@ class OrdersController(Controller):
             "price":            price,
             "trigger_price":    trigger_price,
         }, paired_orders=paired_legs)
-        return result
+        from backend.api.routes.orders_leg_checks import signed_in  # #33
+        return signed_in(result, account, request)
 
     # `/orders/ticket/preview` (ticket_preview) removed (Bracket/
     # Template-GTT removal, T3.6, 2026-11) — it was stubbed to an empty

@@ -1928,10 +1928,11 @@ async def _ticket_place_live(
         await _ticket_record_preflight_block(data, account, sym, side, qty, _pf)
         note_rejection(account, sym, side, qty,
                        ', '.join(b.get('code', '?') for b in _pf['blocked']))
+        from backend.api.routes.orders_leg_checks import signed_in
         raise HTTPException(
             status_code=422,
-            detail={"blocked": _pf["blocked"],
-                    "diagnostics": _pf.get("diagnostics", {})},
+            detail=signed_in({"blocked": _pf["blocked"],
+                              "diagnostics": _pf.get("diagnostics", {})}, account, request),
         )
 
     order_type = (data.order_type or "LIMIT")

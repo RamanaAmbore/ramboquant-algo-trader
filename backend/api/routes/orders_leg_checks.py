@@ -17,6 +17,23 @@ logger = get_logger(__name__)
 _FILL_READ_S = 3.0
 
 
+def signed_in(value, account: str, request):
+    """Preflight blocker text is built with the account masked, so logs, audit
+    and MCP stay masked. Give the signed-in caller the real id back (#33)."""
+    from backend.api.auth_guard import should_mask_accounts
+    from backend.shared.helpers.utils import mask_account
+    if not account or should_mask_accounts(request):
+        return value
+    masked = mask_account(account)
+    if isinstance(value, str):
+        return value.replace(masked, account)
+    if isinstance(value, dict):
+        return {k: signed_in(v, account, request) for k, v in value.items()}
+    if isinstance(value, list):
+        return [signed_in(v, account, request) for v in value]
+    return value
+
+
 def lot_cap_breached(exchange: str, lots: int, is_close: bool) -> int | None:
     """The lot cap this F&O order exceeds, else None. One rule for ticket, basket
     and modify; `is_close` must be the server-verified value, never the claim."""

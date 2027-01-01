@@ -27,7 +27,7 @@ from litestar.exceptions import HTTPException
 from backend.api.routes.orders_basket_log import _bk_log_request
 from backend.api.routes.orders_close_guard import overclosing_legs, stale_leg_close, unbacked_closes
 from backend.api.routes.orders_leg_checks import (
-    clear_breaker, leg_refusal, lot_cap_breached, note_rejection, settled_legs)
+    clear_breaker, leg_refusal, lot_cap_breached, note_rejection, settled_legs, signed_in)
 from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange, exch_or_default
 from backend.brokers.priority import order_to_thread
@@ -806,7 +806,7 @@ async def basket_order_handler(
                     note_rejection(account, sym, side, qty, ", ".join(_bk_blocked_codes))
                     leg_results.append(BasketLegResult(
                         leg_index=i, order_id=None, status="error",
-                        error=_bk_all_reasons[:500],
+                        error=signed_in(_bk_all_reasons, account, request)[:500],
                     ))
                     continue
                 # ── end LIVE safety checks ────────────────────────────────
