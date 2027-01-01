@@ -80,7 +80,7 @@ def subprocess_stage_runner(name, ctx):
     script = STAGES_DIR / f"{name}.py"
     tmo = ctx["timeout_s"]
     env = dict(os.environ, HYGIENE_DATE=ctx["date"], HYGIENE_ROOT=str(ctx["root"]), HYGIENE_FORCE="1" if ctx["force"] else "0",
-               HYGIENE_PLAN=json.dumps(ctx["plan"]), HYGIENE_NO_PUSH="1")
+               HYGIENE_PLAN=json.dumps(ctx["plan"]), HYGIENE_NO_PUSH="1", HYGIENE_TIMEOUT_S=str(tmo))
     py = ctx.get("python") or sys.executable
     t0 = time.time()
     try:
