@@ -18,8 +18,10 @@ quotes starved orders polling and positions fetches. This module:
   * runs order-priority calls (`priority.py`) on their own small pool
     (`RAMBOQ_CONN_PRIORITY_WORKERS`, default 16), so a normal pool full of
     throttled screen quotes cannot hold them up;
-  * serves a read-only `GET /internal/perf` snapshot (config, busy/queued and
-    the last 200 events, accounts masked).
+  * counts every queue wait (pool and limiter) per priority level in
+    `wait_stats` (#197);
+  * serves a read-only `GET /internal/perf` snapshot (config, busy/queued, the
+    waits and the last 200 events, accounts masked).
 
 Logging goes through `get_logger("backend.brokers.service.perf")`: INFO, no
 `alert_event` extra, so it never reaches the alert/event dispatch path.
@@ -42,6 +44,7 @@ from litestar import Controller, get
 from litestar.params import Parameter
 
 from backend.brokers.priority import WIRE_HEADER, WIRE_VALUE, is_order_priority, order_priority
+from backend.shared.helpers import wait_stats
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import mask_account
 
@@ -118,6 +121,7 @@ async def run_call_as(priority: str | None, account: str, method: str, fn: Calla
 
 async def offload(fn: Callable, *args: Any, **kwargs: Any) -> Any:
     """`asyncio.to_thread`, but order-priority work goes to the priority pool."""
+    fn = wait_stats.timed("conn-book-pool", fn)
     if not is_order_priority():
         return await asyncio.to_thread(fn, *args, **kwargs)
     call = functools.partial(contextvars.copy_context().run, fn, *args, **kwargs)
@@ -182,6 +186,7 @@ async def run_call(account: str, method: str, fn: Callable, args: list, kwargs: 
             _queued -= counted
             _busy += counted
         started.append(time.monotonic())
+        wait_stats.record("conn-call-pool", started[0] - submitted)
         _tls.account = account
         try:
             return fn(*args, **kwargs)
@@ -221,6 +226,7 @@ def snapshot() -> dict[str, Any]:
                          "busy": _busy, "queued": _queued},
             "slow_call_ms": slow_threshold_ms(),
             "events": list(_events),
+            "waits": wait_stats.snapshot(),
         }
 
 

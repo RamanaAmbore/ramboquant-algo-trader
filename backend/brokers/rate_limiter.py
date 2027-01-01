@@ -12,6 +12,7 @@ from collections import deque
 from typing import Callable, Dict, Iterable, Optional, Tuple
 
 from backend.brokers.priority import is_order_priority
+from backend.shared.helpers import wait_stats
 
 # Optional observer(group, waited_seconds) called after a throttle sleep.
 # Read-only instrumentation hook (conn-service perf); never alters the rate.
@@ -133,13 +134,16 @@ class TokenBucketLimiter:
             bucket["tokens"] -= 1.0
             # 1.1x padding on the wait for the (fractional) deficit.
             sleep_time = max(0.0, -bucket["tokens"] / bucket["refill_rate"]) * 1.1
-            if not sleep_time and not (lanes and lanes.slots):
-                return
-            if lanes is not None:
+            queued = bool(sleep_time or (lanes and lanes.slots))
+            if queued and lanes is not None:
                 # Queue in the same lock hold as the reservation; the
                 # condition releases the lock while waiting.
                 sleep_time = self._wait_for_slot(lanes, now + sleep_time)
 
+        # Every call, waiting or not (an unlaned one is counted before it sleeps).
+        wait_stats.record(f"limiter:{group}", sleep_time)
+        if not queued:
+            return
         if lanes is None:
             # Sleep outside the lock to allow other threads access.
             time.sleep(sleep_time)

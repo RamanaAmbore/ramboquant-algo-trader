@@ -14,6 +14,21 @@ service runs them on its own pool. Screen polling stays normal.
   not take their slots. There is no third tier.
 - Test: `backend/tests/test_order_priority_wiring_2026_12_31.py`.
 
+**Wait measurement per priority level (#197 stage 2)**: `backend/shared/helpers/wait_stats.py` counts
+how long calls queue, per (resource, level). Measurement only. Levels are the two that exist at run time,
+`order` and `normal` (roughly levels 1-2 and 3-4 of the #197 design).
+- Resources: `limiter:<group>` (broker token buckets; Kite, Dhan and Groww groups of one name share a
+  counter), `conn-call-pool`, `conn-book-pool` (positions/holdings/margins reads), `quote-pool`,
+  `order-quote-pool`, `chase-pool`, `bg-pool`, `default-pool` (API process).
+- Fields: `n`, `waited` (over 10 ms), `avg_ms`, `max_ms`, histogram `le_10ms` .. `gt_3s`. Cumulative
+  since process start.
+- Read: `grep "PERF kind=WAITS"` in the API and conn logs (one line per counter, at most every 15 min);
+  `waits` in `GET /api/admin/perf/recent` (API process) and in
+  `curl --unix-socket /tmp/ramboq_conn.sock http://localhost/internal/perf` (conn process).
+- Not measured: database pool, write queues, SMTP and per-call fan-out pools, browser channels, and an
+  agent's wait behind earlier agents in one pass.
+- Test: `backend/tests/test_wait_stats_197.py`, `backend/tests/broker/test_wait_stats_conn_197.py`.
+
 **Market-data broker resolution** — SSOT: `get_market_data_broker()` in `registry.py`. 
 Caches via `contextvars.ContextVar` (`_MDB_CTX`) per-request. Selection order: operator pin > 
 `broker_accounts.priority` ASC > insertion. Telemetry: `[MARKET-DATA-BROKER]` / `[MARKET-DATA-FALLBACK]`. 
