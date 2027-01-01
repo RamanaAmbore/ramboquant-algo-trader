@@ -45,6 +45,25 @@ def _union(runs: list) -> dict:
     return out
 
 
+def owed(action_type: str, led) -> "tuple[bool, list | None]":
+    """(owed at all, contracts) for an action refused for somebody else's order.
+
+    Only the two close actions are narrowed to the refused contracts: a retry
+    of anything else re-runs whole (an expiry close has its own cycle and
+    in-flight checks). A placed parent with only its hedge refused owes nothing.
+    """
+    if action_type in ("close_position", "chase_close_positions"):
+        return True, led.held
+    if action_type in ("order", "place_order") and led.placed:
+        return False, None
+    return True, None
+
+
+def is_live_entry(entry: dict) -> bool:
+    """Sim, replay and run-now fires never read or write the live retry state."""
+    return not (entry.get("bypass_schedule") or entry.get("sim_mode") or entry.get("replay_mode"))
+
+
 def plan_for(agent, matches: list) -> "dict | None":
     """What a re-fire on these matches may run; None = the whole chain."""
     keys = _keys(agent, matches)
@@ -57,14 +76,16 @@ def plan_for(agent, matches: list) -> "dict | None":
 
 
 def is_refused_retry(agent, entry: dict) -> bool:
-    return plan_for(agent, entry.get("latched_matches")) is not None
+    return is_live_entry(entry) and plan_for(agent, entry.get("latched_matches")) is not None
 
 
 async def settle_refusal(agent, entry: dict, led, broadcast_fn) -> None:
     """After a fire's actions: give back what the refused part consumed, and
     record what it still owes (`led.rows` per fan-out row, else `led.retry`)."""
-    if entry.get("bypass_schedule") or entry.get("sim_mode") or entry.get("replay_mode"):
+    if not is_live_entry(entry):
         return
+    # Asked before anything changes: did this fire write its own breach event?
+    announced = not is_refused_retry(agent, entry)
     rows = list(led.rows)
     if not rows and led.retry:
         rows = [(m, led.retry) for m in
@@ -72,7 +93,7 @@ async def settle_refusal(agent, entry: dict, led, broadcast_fn) -> None:
     try:
         await _record_taken(agent, entry, _keys(agent, [m for m, _ in rows]))
         if rows:
-            await _give_back(agent, entry, rows, broadcast_fn)
+            await _give_back(agent, entry, rows, broadcast_fn, announced)
     except Exception as e:
         logger.error(f"Agent [{agent.slug}]: could not settle a refused fire: {e}")
 
@@ -101,14 +122,15 @@ async def _record_taken(agent, entry: dict, still_refused: set) -> None:
                          "latched_matches", taken)
 
 
-async def _give_back(agent, entry: dict, rows: list, broadcast_fn) -> None:
+async def _give_back(agent, entry: dict, rows: list, broadcast_fn, announced: bool) -> None:
     from backend.api.algo import agent_engine
     sig = signature(agent.actions)
     for match, run in rows:
         key = _latch_key(agent.slug, match)
         agent_engine._V2_LATCH.pop(key, None)
         plan = {"sig": sig, "run": run}
-        if PLANS.get(key) != plan:
+        # After a breach event, say it again: hydration drops the plan on it.
+        if announced or PLANS.get(key) != plan:
             PLANS[key] = plan
             await _log_latch(agent, "latch_released", "Action refused: latch released",
                              "released_matches", [match], plan)

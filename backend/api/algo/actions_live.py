@@ -1915,6 +1915,7 @@ async def cancel_all_orders_scoped(
     side: "str | None" = None,
     role: "str | None" = None,
     user: "str | None" = None,
+    confirm: bool = False,
 ) -> "tuple[int, int]":
     """
     Shared implementation of "cancel every open order across all accounts
@@ -2001,8 +2002,10 @@ async def cancel_all_orders_scoped(
         total_cancelled += cancelled
         total_errors    += errors
     from backend.api.routes.orders_partial_fill import settle_cancelled
-    note_cancelled(done[1])  # #224: rows may read OPEN until this settles
-    spawn_retained(settle_cancelled(*done))  # after every cancel, off the request
+    if confirm:  # #224: a later close in the chain needs the broker's answer
+        note_cancelled(await settle_cancelled(*done))
+    else:
+        spawn_retained(settle_cancelled(*done))  # after every cancel, off the request
     return total_cancelled, total_errors
 
 
@@ -2024,7 +2027,7 @@ async def _action_live_cancel_all_orders(agent, context: dict, params: dict):
 
     total_cancelled, total_errors = await cancel_all_orders_scoped(
         scope=scope, account=scope_account, symbol=symbol, side=side,
-        role=role, user=user,
+        role=role, user=user, confirm=True,
     )
 
     logger.info(f"[LIVE] cancel_all_orders complete: {total_cancelled} cancelled, "

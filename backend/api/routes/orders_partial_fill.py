@@ -383,14 +383,16 @@ def _alert_unreadable(row, truth) -> None:
                          "a part fill may not be booked")
 
 
-async def settle_cancelled(row_ids: list, order_ids: list) -> None:
+async def settle_cancelled(row_ids: list, order_ids: list) -> list:
     """After a manual cancel or a cancel-all. Neither writes the row itself, so
     reconcile the live rows from one fresh broker read, then book ended ones.
-    A running chase keeps its own row. Never raises: the cancel has happened."""
+    A running chase keeps its own row. Never raises: the cancel has happened.
+    Returns the broker ids the book shows cancelled with nothing filled."""
     row_ids = [i for i in row_ids if isinstance(i, int)]
     order_ids = [str(i) for i in order_ids if i]
+    unfilled: list = []
     if not (row_ids or order_ids):
-        return
+        return unfilled
     try:
         from sqlalchemy import or_, select
         from backend.api.algo.order_poll import reconcile_row_and_followup
@@ -406,12 +408,15 @@ async def settle_cancelled(row_ids: list, order_ids: list) -> None:
             book = await _fresh_book()
         for row in rows:
             truth = await get_broker_order_truth(row.broker_order_id, book)
+            if truth.algo_status == "CANCELLED" and not (truth.filled_quantity or row.filled_quantity):
+                unfilled.append(str(row.broker_order_id))
             if row.strategy_id:
                 _alert_unreadable(row, truth)
             await reconcile_row_and_followup(row, book, source="cancel", fire_alert=False)
     except Exception as e:
         logger.warning(f"[LEDGER] reconcile after cancel failed for {row_ids}: {e}")
     await settle_ended_orders(row_ids, *order_ids)
+    return unfilled
 
 
 async def settle_ended_orders(row_ids: "list[int]", *broker_order_ids: str) -> None:

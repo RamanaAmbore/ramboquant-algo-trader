@@ -58,7 +58,7 @@ from backend.api.algo.agent_engine_latch import (
 )
 from backend.api.algo.order_inflight import ledger
 from backend.api.algo.agent_engine_refusal import (
-    PLANS, PREAMBLE_PENDING, is_refused_retry, plan_for, settle_refusal, signature,
+    PLANS, PREAMBLE_PENDING, is_live_entry, is_refused_retry, plan_for, settle_refusal, signature,
 )
 from backend.api.algo.agent_engine_dispatch_helpers import (
     _ae_fanout_matches,
@@ -1889,7 +1889,8 @@ async def _cycle_run_preamble(
     # #224: a once-only entry refused for a held contract stays owed, and only
     # it runs again. A fresh activation starts over.
     sig = signature(preamble)
-    owed_sig, owed = PREAMBLE_PENDING.pop(agent.id, (sig, {}))
+    live = not (sim_mode or bypass_schedule)  # replay already returned
+    owed_sig, owed = PREAMBLE_PENDING.pop(agent.id, (sig, {})) if live else (sig, {})
     if can_fire_once or owed_sig != sig:
         owed = {}
     still: dict = {}
@@ -1913,7 +1914,7 @@ async def _cycle_run_preamble(
                     still[i] = led.retry.get("0")
             except Exception as e:
                 logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
-    if still:
+    if live and still:
         PREAMBLE_PENDING[agent.id] = (sig, still)
 
 
@@ -2839,7 +2840,8 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         action_ctx = dict(context)
         action_ctx["account"] = "TOTAL"
         action_ctx["sim_mode"] = sim_mode_p
-        action_ctx["_retry_plan"] = plan_for(agent, entry.get('latched_matches'))
+        action_ctx["_retry_plan"] = (
+            plan_for(agent, entry.get('latched_matches')) if is_live_entry(entry) else None)
         await execute(agent, agent.actions, action_ctx)
         return
 
@@ -2929,7 +2931,7 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         # silently resolve to the literal "TOTAL" string.
         action_ctx["_matched_row"] = None if is_aggregate else match_entry.get('row')
         action_ctx["_matched_row_scope"] = None if is_aggregate else match_entry.get('scope')
-        action_ctx["_retry_plan"] = plan_for(agent, [match_entry])
+        action_ctx["_retry_plan"] = plan_for(agent, [match_entry]) if is_live_entry(entry) else None
         with ledger(match=match_entry):
             await execute(agent, agent.actions, action_ctx)
 
