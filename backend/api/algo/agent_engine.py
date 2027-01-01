@@ -54,6 +54,7 @@ from backend.api.algo.agent_engine_latch import (
     _v2_leaf_should_fire,
     is_grammar_tree,
     _v2_build_evalresult,
+    _v2_real_matches,
     _v2_dedup_exact_matches,
 )
 from backend.api.algo.agent_engine_dispatch_helpers import (
@@ -533,6 +534,7 @@ from backend.api.algo.agent_engine_rich_alert import (  # noqa: F401
     _V2_REMINDER_METRIC_LABELS,
     _V2_EXPIRY_DAY_METRICS,
     _v2_reminder_only_line,
+    _v2_table_bodies,
     _v2_expiry_account_lines,
     _v2_expiry_exchange_section,
     _v2_expiry_context_shim,
@@ -613,9 +615,6 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
     labeled.
     """
     # Late import avoids the agent_engine → alert_utils cycle at import time.
-    from backend.shared.helpers.alert_utils import (
-        _tg_alert_body, _email_alert_body,
-    )
     from backend.shared.helpers.date_time_utils import timestamp_display
 
     df_positions = (context or {}).get("df_positions")
@@ -628,9 +627,9 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
             alert_state=alert_state,
             rate_window_min=cfg['rate_window_min'],
         )
-        for m in matches
+        for m in _v2_real_matches(matches)
     ]
-    if not rows:
+    if not matches:
         return False
 
     # Sort Holdings → Positions → Funds, per-account before TOTAL.
@@ -693,8 +692,7 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
             return RICH_ALERT_NOTHING_TO_REPORT
         tg_body, email_html = _reminder_rb
     else:
-        tg_body    = _tg_alert_body(rows)
-        email_html = _email_alert_body(rows)
+        tg_body, email_html = _v2_table_bodies(agent, rows)
     # `exit-tp-short-option-90` enrichment — appended, never replacing,
     # the generic kind/threshold table above (that table carries the
     # leg's real gain% value against the 90% threshold). Slug-gated,

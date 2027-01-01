@@ -155,6 +155,12 @@ def is_grammar_tree(cond) -> bool:
     return 'metric' in cond and 'scope' in cond
 
 
+def _v2_real_matches(matches: list) -> list[dict]:
+    """The matches that can be rendered. A `not` node emits a synthetic
+    `{'not': inner}` entry with no metric, value or row (#218)."""
+    return [m for m in matches if m.get('metric')]
+
+
 def _v2_build_evalresult(matches, agent_name: str, *, replay_mode: bool = False,
                          latched_matches: list | None = None) -> EvalResult:
     """
@@ -195,7 +201,8 @@ def _v2_build_evalresult(matches, agent_name: str, *, replay_mode: bool = False,
     """
     # Compact one-liner per match: "scope metric=value (threshold)"
     lines = []
-    for m in matches[:10]:  # cap — long lists get truncated
+    shown = _v2_real_matches(matches)
+    for m in shown[:10]:  # cap — long lists get truncated
         val = m.get('value')
         try:
             val_str = f"{val:,.2f}" if isinstance(val, (int, float)) else str(val)
@@ -205,8 +212,8 @@ def _v2_build_evalresult(matches, agent_name: str, *, replay_mode: bool = False,
             f"{m.get('scope','?')} {m.get('metric','?')}={val_str} "
             f"({m.get('op','?')} {m.get('threshold','?')})"
         )
-    if len(matches) > 10:
-        lines.append(f"... +{len(matches) - 10} more")
+    if len(shown) > 10:
+        lines.append(f"... +{len(shown) - 10} more")
     condition_text = " | ".join(lines) or agent_name
     detail: dict = {
         'matches': matches,

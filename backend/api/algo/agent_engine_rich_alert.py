@@ -7,6 +7,7 @@ re-exports every name.
 import asyncio
 import html
 
+from backend.api.algo.agent_engine_latch import _v2_real_matches
 from backend.api.algo.agent_evaluator import windowed_rate
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -284,7 +285,8 @@ def _v2_reminder_only_line(agent, matches: list[dict]) -> str | None:
     An `is_*` flag that matched while false (`== 0`, e.g. market-preclose-
     nonmcx) adds no note and no prefix: the labels describe a true flag (#218).
     """
-    metrics = {m.get('metric') for m in matches}
+    matches = _v2_real_matches(matches)
+    metrics = {m['metric'] for m in matches}
     if not metrics or not metrics.issubset(_V2_REMINDER_METRIC_LABELS):
         return None
     asserted = sorted({
@@ -633,6 +635,16 @@ async def _v2_expiry_morning_preview(context: dict | None, exchange: str) -> str
     if underlyings:
         body = f"Expiring today: {', '.join(underlyings)}\n\n{body}"
     return tentative + "\n\n" + body
+
+
+def _v2_table_bodies(agent, rows: list[dict]) -> tuple[str, str]:
+    """(telegram, email) bodies for the generic table. A fire with nothing
+    to tabulate (only a `not` match) still says which agent fired."""
+    if not rows:
+        line = f"{agent.name} — condition met"
+        return line, f"<p>{html.escape(line)}</p>"
+    from backend.shared.helpers.alert_utils import _tg_alert_body, _email_alert_body
+    return _tg_alert_body(rows), _email_alert_body(rows)
 
 
 def _v2_derive_kind(metric: str, op: str = '') -> str:
@@ -1129,6 +1141,7 @@ def _v2_expiry_risk_alert_enrichment(agent, matches: list, context: dict | None)
     distinct date, sorted soonest-first — never a single combined date
     misattributed to every leg.
     """
+    matches = _v2_real_matches(matches)
     if not matches:
         return None
 
