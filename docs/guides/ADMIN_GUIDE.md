@@ -1323,6 +1323,18 @@ All three routes:
 - Best-effort: never 5xx (broker retries on non-2xx)
 - Same fan-out as Kite: AlgoOrder row sync by `broker_order_id`, audit log entry tagged `order.fill|cancel|reject`, cache invalidation (orders / positions / holdings on terminal), WS broadcasts (order_update + position_filled on COMPLETE + book_changed on terminal)
 
+#### Check that Kite postbacks arrive
+
+Set the Postback URL in the Kite developer console of **every** app (one per account). Then place one order
+through RamboQuant (the app's own API key; an order placed on the Kite website is not a test of this) and on the server run:
+
+```bash
+grep orders/postback /var/log/nginx/ramboq-access.log
+```
+
+A `POST /api/orders/postback` with status 2xx, not from a browser, is the proof. No line means Kite is not delivering:
+re-check the URL registered for that app.
+
 Without postback configuration, the chase loop's 20-second poll catches the fill — operator-visible lag of up to 20s. With postback configured, fills land in roughly a second.
 
 ### Connection Audit Log
