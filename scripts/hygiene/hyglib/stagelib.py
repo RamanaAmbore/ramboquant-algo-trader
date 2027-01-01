@@ -643,7 +643,7 @@ def _verify_queue(s, n, specs, timeout):
     rep = s.hyg / "e2e" / f"{s.date}.verify{n}.json"
     rc, _ = run_playwright(s, s.wt(), rep, specs, timeout=timeout)
     ran, error = report_health(rep)
-    if not ran or error:  # pruning on a run that did not execute the specs would empty the queue
+    if rc == 124 or not ran or error:  # pruning on a run that did not execute the specs would empty the queue
         why = "timed out" if rc == 124 else error or "ran no tests"
         return f"verify run {n} unusable, queue kept: {why}"
     subprocess.run(["node", str(REPO / "frontend/e2e/nightly-summary.mjs"), "--verify", "--report", str(rep), "--dir",

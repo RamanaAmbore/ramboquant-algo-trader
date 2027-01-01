@@ -112,8 +112,9 @@ def test_the_verify_run_fits_inside_a_shorter_stage_timeout(repo, monkeypatch):
     assert 0 < seen["timeout"] <= 2400 - 120
 
 
-def test_a_verify_run_that_times_out_keeps_the_queue(repo, monkeypatch):
-    s, _ = fix_stage(repo, monkeypatch, lambda *a, **k: {}, rc=124, report=None)
+@pytest.mark.parametrize("report", [None, PASSED])  # PASSED: a partial report left by the killed run
+def test_a_verify_run_that_times_out_keeps_the_queue(repo, monkeypatch, report):
+    s, _ = fix_stage(repo, monkeypatch, lambda *a, **k: {}, rc=124, report=report)
     res = stagelib.stage_fix(s)
     assert res["counts"]["queue_left"] == 1 and "queue kept: timed out" in res["reason"]
 
