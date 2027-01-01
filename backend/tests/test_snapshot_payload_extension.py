@@ -175,7 +175,7 @@ def test_positions_row_builder_uses_extras():
         target_date=date(2026, 3, 16),
         raw=[_kite_position_row()],
         now_ist=now_ist,
-        settled=True,
+        settled=True, market_open=False,  # not the wall clock's session
     )
     assert len(rows) == 1
     payload = json.loads(rows[0]["payload_json"])
@@ -209,7 +209,7 @@ def test_holdings_row_builder_uses_extras():
         target_date=date(2026, 3, 16),
         raw=[holding],
         now_ist=now_ist,
-        settled=True,
+        settled=True, market_open=False,  # not the wall clock's session
     )
     assert len(rows) == 1
     payload = json.loads(rows[0]["payload_json"])

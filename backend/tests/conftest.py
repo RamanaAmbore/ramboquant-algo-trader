@@ -16,6 +16,10 @@ import pytest_asyncio
 from unittest.mock import MagicMock, AsyncMock, patch
 from litestar.testing import AsyncTestClient
 
+from backend.tests import network_guard
+
+network_guard.install()  # before any backend import
+
 from backend.shared.helpers.singleton_base import SingletonBase
 
 # Mark pytest as running so any code that checks can skip DB init
@@ -54,6 +58,55 @@ def pytest_collection_modifyitems(config, items):
     mods = list(by_mod)
     random.Random(seed).shuffle(mods)
     items[:] = [it for m in mods for it in by_mod[m]]
+
+
+@pytest.fixture(autouse=True)
+def _no_network_access():
+    """Fail a test that tried to leave the machine, even if it swallowed the refusal."""
+    network_guard.REFUSED.clear()
+    yield
+    if network_guard.REFUSED:
+        pytest.fail(f"test tried to connect off this machine: {network_guard.REFUSED[:3]}")
+
+
+# Hosts the code under test reaches for on its own (broker logins, instrument
+# and holiday feeds). They answer as unreachable before a socket is opened.
+_OFFLINE_HOSTS = ("zerodha.com", "kite.trade", "dhan.co", "groww.in", "nseindia.com")
+
+
+@pytest.fixture(autouse=True)
+def _external_hosts_offline(monkeypatch):
+    """A test that mocks `requests` or `urlopen` itself overrides this."""
+    import urllib.error
+    import urllib.request
+    import requests
+    real_request, real_urlopen = requests.Session.request, urllib.request.urlopen
+    fx = "backend.shared.helpers.fx_rates"
+
+    def request(self, method, url, *a, **k):
+        if any(h in str(url) for h in _OFFLINE_HOSTS):
+            raise requests.ConnectionError("offline in tests")
+        return real_request(self, method, url, *a, **k)
+
+    def urlopen(req, *a, **k):
+        url = getattr(req, "full_url", req)
+        if fx in sys.modules and url == sys.modules[fx]._FX_ENDPOINT:
+            raise urllib.error.URLError("offline in tests")
+        return real_urlopen(req, *a, **k)
+
+    monkeypatch.setattr(requests.Session, "request", request)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+
+
+def _no_conn_service():
+    raise OSError("conn service is offline in tests")
+
+
+@pytest.fixture(autouse=True)
+def _conn_service_offline(request, monkeypatch):
+    """The tick reader's tests forward to the conn service over its socket."""
+    if request.module.__name__.endswith("test_mmap_reader"):
+        monkeypatch.setattr("backend.brokers.client.sync._get_client", _no_conn_service)
 
 
 @pytest.fixture(autouse=True)

@@ -530,9 +530,9 @@ class TestRemoteBrokerIdCacheRefresh:
         """_refresh_remote_broker_id_cache handles import failure gracefully."""
         from backend.brokers.registry import _refresh_remote_broker_id_cache
 
-        # When conn_service is not available, should return early
-        # This is tested indirectly — if the function doesn't raise, it's good
-        _refresh_remote_broker_id_cache()
+        # Conn service unavailable: returns early without raising
+        with patch("backend.brokers.client.remote_broker.list_remote_accounts", return_value=[]):
+            _refresh_remote_broker_id_cache()
 
     @patch("backend.brokers.client.remote_broker.list_remote_accounts")
     def test_refresh_remote_broker_id_cache_empty_rows(self, mock_list_remote):

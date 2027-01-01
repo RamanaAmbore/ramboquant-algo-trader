@@ -535,10 +535,8 @@ class TestGrowwConnectionInit:
 
     def test_groww_connection_legacy_access_token_mode(self):
         """GrowwConnection accepts legacy access_token."""
-        conn = GrowwConnection(
-            "GR87DF",
-            access_token="test_access_token_12345",
-        )
+        with patch.object(GrowwConnection, "_build"):  # would call the broker
+            conn = GrowwConnection("GR87DF", access_token="test_access_token_12345")
 
         assert conn.account == "GR87DF"
         assert conn._access_token == "test_access_token_12345"

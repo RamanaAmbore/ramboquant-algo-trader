@@ -110,6 +110,8 @@ async def test_broker_input_error_terminates_immediately():
 
     # Mock the registry to return our stub broker and bypass market-hours check
     with patch("backend.api.algo.chase._get_broker_registry", return_value=mock_broker), \
+         patch("backend.api.algo.chase_quote_source.market_quote",
+               side_effect=lambda keys, broker: broker.quote(keys)), \
          patch("backend.shared.helpers.alert_utils.send_order_failure_alert", mock_alert), \
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
          patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True):
