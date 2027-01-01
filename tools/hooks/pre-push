@@ -7,6 +7,9 @@
 # Bypass only deliberately: RAMBOQ_SKIP_E2E_GATE=1 git push ...
 # Hygiene ratchets (file-size, SSOT, token counts) run first: RAMBOQ_SKIP_HYGIENE_GATE=1 to bypass.
 set -uo pipefail
+# Gates test each command's own exit status, and match text with here-strings: under pipefail a
+# `cmd | grep -q` condition reports the failing (or SIGPIPE-killed) writer, not the match, so the
+# block is silently skipped (#205).
 SKIP_E2E="${RAMBOQ_SKIP_E2E_GATE:-0}"
 ROOT="$(git rev-parse --show-toplevel)"; cd "$ROOT"
 need=0; rngs=""
@@ -14,7 +17,8 @@ while read -r _lref lsha _rref rsha; do
   [ "$lsha" = "0000000000000000000000000000000000000000" ] && continue
   if [ "$rsha" = "0000000000000000000000000000000000000000" ]; then rng="$lsha"; else rng="$rsha..$lsha"; fi
   rngs="$rngs $rng"
-  git diff --name-only $rng 2>/dev/null | grep -Eq '^frontend/(src|e2e)/' && need=1
+  names="$(git diff --name-only $rng 2>/dev/null)"
+  grep -Eq '^frontend/(src|e2e)/' <<<"$names" && need=1
 done
 
 # --- Hygiene ratchets (changed-files-only, fast; shrink-only allow-lists). Run BEFORE the e2e early-exit so a
@@ -23,23 +27,29 @@ if [ "${RAMBOQ_SKIP_HYGIENE_GATE:-0}" != "1" ] && [ -n "$rngs" ]; then
   changed="$(for r in $rngs; do git diff --name-only --diff-filter=AM $r 2>/dev/null; done | sort -u)"
   fail=0
   PY="$ROOT/venv/bin/python"; [ -x "$PY" ] || PY=python3
-  if echo "$changed" | grep -Eq '\.(py|svelte)$'; then
+  if grep -Eq '\.(py|svelte)$' <<<"$changed"; then
     "$PY" scripts/hygiene/ratchets.py check --ranges $rngs || fail=1
   fi
-  if echo "$changed" | grep -Eq '^backend/.*\.py$|^backend/tests/ssot_guards'; then
-    "$PY" -m pytest backend/tests/test_ssot_guards.py -q --tb=line -p no:cacheprovider 2>&1 | tail -4 | grep -Eq 'failed|error' && { echo "pre-push: SSOT backend ratchet FAILED (backend/tests/test_ssot_guards.py)"; fail=1; }
+  if grep -Eq '^backend/.*\.py$|^backend/tests/ssot_guards' <<<"$changed"; then
+    if ! out="$("$PY" -m pytest backend/tests/test_ssot_guards.py -q --tb=line -p no:cacheprovider 2>&1)"; then
+      tail -12 <<<"$out"
+      echo "pre-push: SSOT backend ratchet FAILED (backend/tests/test_ssot_guards.py)"; fail=1
+    fi
   fi
   # Complexity gate (radon D/E/F), changed backend files only: a plain `git push` used to skip it (only
   # /dprod, /refact and the weekly hygiene ran it). Same command the project documents; never bypass it.
-  if echo "$changed" | grep -Eq '^backend/.*\.py$'; then
+  if grep -Eq '^backend/.*\.py$' <<<"$changed"; then
     cc_files="$(echo "$changed" | grep -E '^backend/.*\.py$' | while read -r f; do [ -f "$f" ] && echo "$f"; done)"
     if [ -n "$cc_files" ]; then
       cc_out="$("$PY" -m radon cc $cc_files -s -n D 2>&1)"
       if [ -n "$cc_out" ]; then echo "$cc_out" | head -20; echo "pre-push: complexity gate FAILED (radon grade D/E/F in changed backend files)"; fail=1; fi
     fi
   fi
-  if echo "$changed" | grep -Eq '^frontend/src/'; then
-    ( cd frontend && npx vitest run src/lib/__tests__/uiTokenGuards.test.js src/lib/__tests__/data/derivationSsotGuards.test.js 2>&1 | tail -12 | grep -Eq 'failed' ) && { echo "pre-push: frontend token/SSOT ratchet FAILED (uiTokenGuards / derivationSsotGuards)"; fail=1; }
+  if grep -Eq '^frontend/src/' <<<"$changed"; then
+    if ! out="$(cd frontend && npx vitest run src/lib/__tests__/uiTokenGuards.test.js src/lib/__tests__/data/derivationSsotGuards.test.js 2>&1)"; then
+      tail -20 <<<"$out"
+      echo "pre-push: frontend token/SSOT ratchet FAILED (uiTokenGuards / derivationSsotGuards)"; fail=1
+    fi
   fi
   [ "$fail" = "1" ] && { echo "pre-push: BLOCKED by hygiene ratchets (allow-lists only shrink; see docs/guides/HYGIENE_PIPELINE.md)"; exit 1; }
 fi
