@@ -51,6 +51,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -468,6 +469,9 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
   await page.clock.setFixedTime(new Date('2026-12-30T05:30:00Z'));
   await injectAuth(page);
   await mockAll(page);
+  // The catch-all body has no nse_open, which reads as a closed exchange and
+  // rejects the tick (#187); serve a well-formed open status.
+  await mockMarketStatus(page);
   // average_price is required for the live-LTP branch of
   // _liveHoldingsTotal/_liveHoldingsTotalByAccount to engage at all —
   // without it, both fall back to the broker `pnl` field regardless of
