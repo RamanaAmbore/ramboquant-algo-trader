@@ -141,6 +141,18 @@ def _audit(slug: str, agent_id, row, account: str) -> None:
         logger.warning(f"takeover audit failed: {e}")
 
 
+def _name(row) -> str:
+    return f"profit-booking order #{row.id} ({row.broker_order_id or 'held, never sent'})"
+
+
+def _so_far(gone: list, attempting=None) -> str:
+    """What a failed takeover has already cancelled, for the alert."""
+    parts = [f"already cancelled: {', '.join(map(_name, gone))}"] if gone else []
+    if attempting is not None:
+        parts.append(f"{_name(attempting)} may also have been cancelled")
+    return f" ({'; '.join(parts)})" if parts else ""
+
+
 async def clear_profit_booking(agent, action: str, account: str, exchange: str, symbol: str,
                                product: "str | None", side: str, qty: int, read_at=None,
                                proceed=None) -> "tuple[int, str, set] | None":
@@ -150,6 +162,7 @@ async def clear_profit_booking(agent, action: str, account: str, exchange: str, 
     if action not in CLOSE_ACTIONS or await order_class(agent_id) not in PRIORITY_CLASSES:
         return None
     from backend.api.algo.order_inflight import holding_rows
+    gone, attempting, cleared = [], None, set()
     try:
         holders = await holding_rows(account, exchange, symbol, product, read_at=read_at)
         for row in holders:
@@ -165,18 +178,22 @@ async def clear_profit_booking(agent, action: str, account: str, exchange: str, 
         before = await _closable(holders[0], side)
         if not before:
             return 0, "the position is flat or could not be read", set()
-        filled, cleared = 0, set()
+        filled = 0
         for row in holders:
+            attempting = row
             filled += await _clear_one(row, slug)
+            attempting = None
+            gone.append(row)
             cleared.add(row.id)
             _audit(slug, agent_id, row, account)
         after = await _closable(holders[0], side)
     except Exception as e:
         logger.error(f"[TAKEOVER] {slug}: {symbol}: {e}")
-        return 0, f"takeover of the profit-booking order failed: {e}", set()
+        return 0, (f"takeover of the profit-booking order failed: {e}"
+                   f"{_so_far(gone, attempting)}"), set()
     if after is None:
-        return 0, "profit-booking order cancelled, but the position could not be re-read", cleared
+        return 0, f"the position could not be re-read{_so_far(gone)}", cleared
     remaining = min(qty - max(filled, before - after), after)
     if remaining <= 0:
-        return 0, "nothing left to close after the profit-booking order was cancelled", cleared
+        return 0, f"nothing left to close{_so_far(gone)}", cleared
     return remaining, "", cleared
