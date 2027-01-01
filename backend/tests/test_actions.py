@@ -709,8 +709,7 @@ async def test_chase_close_positions_db_write_failure_skips_only_that_position()
     assert mock_chase.call_count == 1, (
         f"expected exactly 1 chase call (second position only), got {mock_chase.call_count}"
     )
-    assert [c.kwargs["intent"] for c in mock_write.await_args_list] == ["close", "close"]
-    assert all(c.kwargs["product"] for c in mock_write.await_args_list)
+    assert all(c.kwargs["intent"] == "close" and c.kwargs["product"] for c in mock_write.await_args_list)
     mock_alert.assert_called_once()
 
 

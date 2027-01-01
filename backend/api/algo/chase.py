@@ -857,7 +857,6 @@ async def _chase_order_impl(
     # No-op when algo_order_id is None (see _ch_seed_pre_fill_net_qty).
     await _ch_seed_pre_fill_net_qty(algo_order_id, account, cfg.exchange, symbol)
     await _ch_mark_row_chased(algo_order_id)  # before any placement (#216)
-
     result = ChaseResult(
         account=account, symbol=symbol,
         transaction_type=transaction_type, quantity=quantity,
