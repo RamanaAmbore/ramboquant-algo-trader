@@ -32,5 +32,6 @@ def test_broker_hosts_answer_unreachable_without_a_connection_attempt():
     import requests
     before = len(network_guard.REFUSED)
     with pytest.raises(requests.ConnectionError):
-        requests.Session().post("https://kite.zerodha.com/api/login", data={})
+        requests.Session().post("https://kite.zerodha.com/api/login?x=1", data={})
     assert len(network_guard.REFUSED) == before
+    assert network_guard.BLOCKED.pop().endswith("-> https://kite.zerodha.com/api/login")

@@ -85,6 +85,7 @@ def _external_hosts_offline(monkeypatch):
 
     def request(self, method, url, *a, **k):
         if any(h in str(url) for h in _OFFLINE_HOSTS):
+            network_guard.record_blocked(str(url))
             raise requests.ConnectionError("offline in tests")
         return real_request(self, method, url, *a, **k)
 
@@ -92,6 +93,7 @@ def _external_hosts_offline(monkeypatch):
         url = getattr(req, "full_url", req)
         if any(h in str(url) for h in _OFFLINE_HOSTS) or (
                 fx in sys.modules and url == sys.modules[fx]._FX_ENDPOINT):
+            network_guard.record_blocked(str(url))
             raise urllib.error.URLError("offline in tests")
         return real_urlopen(req, *a, **k)
 
@@ -100,6 +102,13 @@ def _external_hosts_offline(monkeypatch):
     dhan = sys.modules.get("backend.brokers.adapters.dhan")
     if dhan is not None:  # binds the name at import
         monkeypatch.setattr(dhan, "urlopen", urlopen)
+
+
+def pytest_terminal_summary(terminalreporter):
+    if network_guard.BLOCKED:
+        terminalreporter.section("calls to offline hosts (blocked, not failed)")
+        for line in sorted(set(network_guard.BLOCKED)):
+            terminalreporter.write_line(line)
 
 
 def _no_conn_service():
@@ -708,14 +717,23 @@ def _reset_rejection_breaker():
         helpers._REJECTION_TRACKER.clear()
 
 
-# Their recovery tests give no database for the last row re-read (#212);
-# test_chase_recovery_outside_cancel_212.py covers that read.
-_NO_ROW_REREAD = ("test_f1_halt_blocks_release_and_chase_recovery",
-                  "test_p1_1_halt_deferred_chase_verify_close")
+# Recovery tests with no database row or broker book behind them: the last row
+# re-read and the unsaved-order lookup (#212) are answered "nothing there".
+# test_chase_recovery_outside_cancel_212.py covers both for real.
+_NO_RECOVERY_LOOKUPS = (
+    "test_chase_fill_accounting",
+    "test_expiry_d3_held_row_keeps_close_2026_12_26",
+    "test_f1_halt_blocks_release_and_chase_recovery",
+    "test_g1_halt_blocks_chase_released",
+    "test_g2_stuck_open_pre_resume_check",
+    "test_p1_1_halt_deferred_chase_verify_close",
+)
 
 
 @pytest.fixture(autouse=True)
-def _recovery_row_not_overtaken(request, monkeypatch):
-    if request.module.__name__.rsplit(".", 1)[-1] in _NO_ROW_REREAD:
-        from backend.api.algo import chase_recovery_guard
-        monkeypatch.setattr(chase_recovery_guard, "overtaken", AsyncMock(return_value=False))
+def _recovery_lookups_offline(request, monkeypatch):
+    if request.module.__name__.rsplit(".", 1)[-1] in _NO_RECOVERY_LOOKUPS:
+        from backend.api.algo import chase_recovery_guard as guard
+        monkeypatch.setattr(guard, "overtaken", AsyncMock(return_value=False))
+        monkeypatch.setattr(guard, "unsaved_order", AsyncMock(return_value=""))
+        monkeypatch.setattr(guard, "resume_unsaved", AsyncMock(return_value=False))

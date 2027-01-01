@@ -364,35 +364,18 @@ async def _stuck_open_retry_chase(
     fix — the existing one-shot-per-row dedup for a real attempt is a
     regression-covered no-op here.
 
-    G2 fix (audit-2, 2026-12): before ever reaching `_chase_released()`
-    (and therefore before `chase_order(..., intent="close")`), this now
-    calls `order_release._verify_stuck_open_resume()` — a fresh, fail-
-    closed re-check of the position this row claims to still need to
-    close. See that function's own docstring for the residual it closes
-    (G1's own HALT fix widened this deferred path's exposure window from
-    seconds to potentially hours) and its three non-"ok" outcomes:
-      - `"flat"`: the row has already been auto-resolved (CANCELLED) and
-        alerted inside `_verify_stuck_open_resume()` itself — this
-        wrapper does nothing further.
-      - `"fail"`: the position no longer supports the close for a reason
-        other than being flat (or the check itself failed/was stale).
-        Already alerted inside `_verify_stuck_open_resume()`. This row
-        is additionally added to `_STUCK_OPEN_ALERTED` here so the
-        sibling generic "still stuck after retry" CRITICAL alert in
-        `_recover_stuck_open_agent_close_rows()` does not ALSO fire a
-        second, redundant alert for the identical row on a later pass —
-        this retry slot genuinely ran and genuinely refused to resume,
-        which is a materially different (and more specific) finding than
-        "a retry ran and `chase_order()` itself never got the row to a
-        resolved state".
-      - `"skip"`: a benign race (someone/something else already acted on
-        the row). No alert, no state change here either.
-    Only `"ok"` proceeds to `_chase_released()`, exactly as before this
-    fix.
+    Before `_chase_released()` (which places a close): `resume_unsaved()`
+    takes over an order already placed for the row, then `order_release.
+    _verify_stuck_open_resume()` re-checks the position, fail-closed. Only
+    its `"ok"` proceeds; `"fail"` also marks the row alerted so the generic
+    "still stuck" alert does not repeat it; `"flat"` / `"skip"` do nothing.
     """
     from backend.api.algo.order_release import _chase_released, _verify_stuck_open_resume
     from backend.api.algo.expiry_close_resume import resume_kwargs  # D3: row's own tier
     try:
+        from backend.api.algo.chase_recovery_guard import resume_unsaved
+        if await resume_unsaved(row_id):  # an order may already be resting
+            return
         verdict = await _verify_stuck_open_resume(row_id, actor="auto-release")
     except Exception as e:
         logger.error(
@@ -699,8 +682,8 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
     try:
         status = await _run(_order_status, row.account, broker_order_id)
         order_state = str((status or {}).get("status", "") or "").upper()
-        if guard.ended_outside(row, broker_order_id, order_state):
-            return {"outside": order_state}
+        if order_state != "COMPLETE" and order_state in _CH_CONFIRMED_GONE_STATUSES:
+            return {**status, "over": order_state}
         if order_state and order_state not in _CH_CONFIRMED_GONE_STATUSES:
             try:
                 await _run(_cancel_order, row.account, broker_order_id,
@@ -789,22 +772,21 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     db_filled = int(getattr(row, "filled_quantity", 0) or 0)
     db_price  = float(getattr(row, "fill_price", 0) or 0)
     broker_order_id = getattr(row, "broker_order_id", None)
-    if not broker_order_id:
-        # No resting order recorded — nothing to reconcile or cancel;
-        # the DB's own filled_quantity/fill_price is the best available
-        # truth.
-        return db_filled, db_price
+    from backend.api.algo import chase_recovery_guard as guard
+    if not broker_order_id:  # never saved, or cleared after a timeout: look by tag
+        broker_order_id = await guard.adopt_unsaved(async_session, row, "")
+        if not broker_order_id:  # "" proven none (the DB is the truth), None unproven
+            return None if broker_order_id is None else (db_filled, db_price)
 
     from backend.api.algo.chase_poll import _ch_read_filled, cold_lot_blocks_recovery
     if await cold_lot_blocks_recovery(row, cfg, broker_order_id):  # before any cancel
         return None
-    from backend.api.algo import chase_recovery_guard as guard
-    broker_order_id = await guard.lost_replacement(async_session, row, broker_order_id)
-    if broker_order_id is None:
-        return None
-    status = await _recover_query_and_cancel_resting(row, cfg, broker_order_id)
-    if status and status.get("outside"):
-        return await guard.settle_outside_end(row, broker_order_id)
+    current = await guard.current_order(
+        async_session, row, broker_order_id,
+        lambda order_id: _recover_query_and_cancel_resting(row, cfg, order_id))
+    if not isinstance(current, tuple):
+        return current
+    broker_order_id, status = current
     _raw_order_qty = int((status or {}).get("quantity", 0) or 0)
     if guard.unusable(status, _raw_order_qty, row, broker_order_id):
         logger.warning(
@@ -930,7 +912,8 @@ async def _recover_one_live_chase_row(
         # P1-1 fix (iteration-3 audit, 2026-12): fresh, fail-closed
         # position re-check for a close-intent resume ONLY — see this
         # function's own docstring above.
-        if verify_close_before_resume and cfg.intent == "close":
+        if (verify_close_before_resume and cfg.intent == "close"
+                and already_filled < int(row.quantity or 0)):  # filled: nothing is placed
             from backend.api.algo.order_release import (
                 _verify_close_resume_after_fill_reconcile,
             )

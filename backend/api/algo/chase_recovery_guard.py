@@ -6,6 +6,8 @@ broker, rejected, expired) settles the row, and an unclear state places nothing.
 """
 from __future__ import annotations
 
+import time
+
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -67,45 +69,60 @@ def alert_unreadable(row, broker_order_id: str) -> None:
         f"check the broker's order book."))
 
 
-async def lost_replacement(session_factory, row, broker_order_id: str) -> "str | None":
-    """A restart between placing a replacement and saving its id leaves the row
-    on a superseded id. Before replacing that, look in the account's book for
-    another order with this row's tag and recover it instead. Returns the id to
-    recover, or None to place nothing."""
+def _could_be_live(order: dict) -> bool:
+    """Still working, or ended with something filled. An order that ended with
+    nothing filled left no position and cannot trade again."""
+    from backend.api.algo.chase import _CH_CONFIRMED_GONE_STATUSES
+    return (str(order.get("status") or "").upper() not in _CH_CONFIRMED_GONE_STATUSES
+            or bool(int(order.get("filled_quantity") or 0)))
+
+
+def _proves_absence(row, own_id: str, book: dict, broker) -> bool:
+    """The book would have shown an unsaved order by its tag. With an own order:
+    it shows the tag on it. Without one: a Kite book (Dhan and Groww carry no
+    tag) for a row of today's session (the book holds today's orders only)."""
+    if own_id:
+        return str(book[own_id].get("tag") or "") == f"rq-{row.id}"
+    from backend.api.helpers.kite_accounts import is_kite_broker_id
+    from backend.api.routes.orders_partial_fill import _created_today
+    return is_kite_broker_id(getattr(broker, "broker_id", None)) and _created_today(row)
+
+
+async def unsaved_order(row, own_id: "str | None") -> "str | None":
+    """A restart between placing an order and saving its id leaves it unknown to
+    the row. Fresh read of the account's book: the id of that order, "" when it
+    is proven there is none, None (alerted) when neither can be shown."""
     from backend.api.algo import chase
     from backend.api.routes.orders_partial_fill import _superseded_ids
-    known = set(_superseded_ids(row))
-    if str(broker_order_id) not in known:
-        return broker_order_id
+    own_id = str(own_id or "")
     try:
-        book = {str(o.get("order_id")): o for o in
-                await chase._run(chase._get_broker(row.account).orders) or []}
-        if str(broker_order_id) not in book:
+        broker = chase._get_broker(row.account)
+        book = {str(o.get("order_id")): o for o in await chase._run(broker.orders) or []}
+        if own_id and own_id not in book:
             raise LookupError("the row's own order is not in the book")
     except Exception as e:
         logger.warning("[CHASE-RECOVERY] order book unreadable for #%s: %s", row.id, e)
-        alert_unreadable(row, broker_order_id)
+        alert_unreadable(row, own_id or "(never saved)")
         return None
-    if str(book[str(broker_order_id)].get("tag") or "") != f"rq-{row.id}":
-        alert_once(row, "no-tags", (
-            f"Chase recovery: the broker's book does not show this row's tag on order "
-            f"{broker_order_id}, so an unsaved replacement cannot be ruled out; nothing "
-            f"was placed. Check the broker's order book."))
-        return None
-    others = [i for i, o in book.items()
-              if i not in known and str(o.get("tag") or "") == f"rq-{row.id}"]
-    if not others:
-        return broker_order_id
+    known = set(_superseded_ids(row)) | {own_id}
+    others = [i for i, o in book.items() if i not in known
+              and str(o.get("tag") or "") == f"rq-{row.id}" and _could_be_live(o)]
     if len(others) > 1:
         alert_once(row, "unsaved-orders", (
             f"Chase recovery: orders {', '.join(others)} carry this row's tag and were never "
             f"saved on it; nothing was placed. Check the broker's order book."))
         return None
-    await _save_order_id(session_factory, row, others[0])
-    return others[0]
+    if others:
+        return others[0]
+    if _proves_absence(row, own_id, book, broker):
+        return ""
+    alert_once(row, "no-proof", (
+        f"Chase recovery: the broker's book cannot show whether an order was already placed "
+        f"for this row, so nothing was placed. Check the broker's order book."))
+    return None
 
 
-async def _save_order_id(session_factory, row, broker_order_id: str) -> None:
+async def save_order_id(session_factory, row, broker_order_id: str) -> str:
     from sqlalchemy import update
     from backend.api.models import AlgoOrder
     async with session_factory() as s:
@@ -114,6 +131,59 @@ async def _save_order_id(session_factory, row, broker_order_id: str) -> None:
         await s.commit()
     row.broker_order_id = broker_order_id
     logger.warning("[CHASE-RECOVERY] #%s: recovered unsaved order %s", row.id, broker_order_id)
+    return broker_order_id
+
+
+async def adopt_unsaved(session_factory, row, own_id: str) -> "str | None":
+    """`unsaved_order`, saving a found id on the row."""
+    found = await unsaved_order(row, own_id)
+    return await save_order_id(session_factory, row, found) if found else found
+
+
+async def current_order(session_factory, row, own_id: str, query):
+    """The order recovery should work on: (id, status), or what recovery returns
+    at once (None: nothing may be placed, ENDED: the row is settled). `query`
+    reads an order's status and cancels it while it rests."""
+    status = await query(own_id)
+    if not (status and status.get("over")):
+        return own_id, status
+    # the own order is over, so a replacement may exist whose id was never saved
+    other = await adopt_unsaved(session_factory, row, own_id)
+    if other is None:
+        return None
+    if other:
+        own_id, status = other, await query(other)
+    if status and ended_outside(row, own_id, status.get("over", "")):
+        return await settle_outside_end(row, own_id)
+    return own_id, status
+
+
+async def resume_unsaved(row_id: int) -> bool:
+    """Before a released close is placed again: True when it must not be. An order
+    already placed is handed to the 30s deferred sweep (HALT, kill, status and
+    position checks are all there). Unproven absence is tried again next pass."""
+    from sqlalchemy import select, update
+    from backend.api.background_tasks import order_tasks as ot
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    async with async_session() as s:
+        row = (await s.execute(select(AlgoOrder).where(AlgoOrder.id == row_id))).scalar_one_or_none()
+    if row is None or row.status != "OPEN" or row.broker_order_id:
+        return False
+    found = await unsaved_order(row, "")
+    if found == "":
+        return False
+    if found is None:
+        ot._STUCK_OPEN_RETRIED.discard(row_id)
+        return True
+    async with async_session() as s:  # next_attempt_at: a restart recovers it too
+        await s.execute(update(AlgoOrder).where(AlgoOrder.id == row_id).values(
+            broker_order_id=found, intent="close",  # a released hold is always a close
+            next_attempt_at=time.time()))
+        await s.commit()
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(row_id)
+    logger.warning("[CHASE-RECOVERY] #%s: took over unsaved order %s", row_id, found)
+    return True
 
 
 async def overtaken(session_factory, row_id: int) -> bool:

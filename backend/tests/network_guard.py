@@ -5,10 +5,19 @@ which is logged in to the brokers. Refusals are recorded, because the code
 under test usually swallows the error; conftest fails the test afterwards.
 """
 import ipaddress
+import os
 import socket
 import traceback
 
 REFUSED: list[str] = []
+# Calls to offline hosts answered before a socket opened: "test -> url". They do
+# not fail the test; conftest lists them at the end of the run.
+BLOCKED: list[str] = []
+
+
+def record_blocked(url: str) -> None:
+    BLOCKED.append(f"{os.environ.get('PYTEST_CURRENT_TEST', '?').split(' ')[0]} -> "
+                   f"{url.split('?')[0]}")
 
 _connect, _connect_ex = socket.socket.connect, socket.socket.connect_ex
 
