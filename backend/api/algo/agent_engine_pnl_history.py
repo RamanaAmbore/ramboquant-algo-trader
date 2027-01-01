@@ -5,6 +5,7 @@ re-exports every name.
 """
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.session_anchor import session_date_of
 
 logger = get_logger("backend.api.algo.agent_engine")  # same logger object as the facade
 
@@ -61,8 +62,10 @@ def _update_pnl_history(alert_state: dict, now, sum_positions, sum_holdings,
 
     Trimming: each bucket caps at _PNL_HISTORY_CAP entries (oldest
     dropped). Session reset: when `alert_state['session_date']` no
-    longer matches `now.date()`, the whole pnl_history is wiped so
-    yesterday's tail doesn't leak into today's rate window.
+    longer matches the trading-session date of `now` (`session_date_of`:
+    the day rolls at SESSION_RESET, not at midnight, so an MCX session keeps
+    its history past 00:00), the whole pnl_history is wiped so the previous
+    session's tail doesn't leak into this one's rate window.
 
     Fix #6b — `market_state` (the `nse_open`/`mcx_open` flags from
     `_build_context`, computed by the caller BEFORE calling this
@@ -88,7 +91,7 @@ def _update_pnl_history(alert_state: dict, now, sum_positions, sum_holdings,
     wall-clock market hours, so "is a segment open" isn't a meaningful
     gate there; the simulator's own scenario clock decides what's live.
     """
-    today = now.date() if hasattr(now, 'date') else None
+    today = session_date_of(now) if hasattr(now, 'date') else None
     last_date = alert_state.get('session_date')
     if today and last_date != today:
         alert_state['pnl_history'] = {}
