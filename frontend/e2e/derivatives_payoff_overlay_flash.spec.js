@@ -59,6 +59,7 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 const PAGE_SRC = path.resolve(
   process.cwd(),
@@ -86,7 +87,6 @@ test.describe('Source guard — spinner removed entirely, no dead references', (
 
 const UNDERLYING    = 'NIFTY';
 const SYMBOL        = 'NIFTY26DEC25000CE';
-const FUTURE_EXPIRY = '2026-12-31';
 const DERIV_URL     = `/admin/derivatives?u=${UNDERLYING}`;
 const ACCOUNT       = 'ZG0790';
 

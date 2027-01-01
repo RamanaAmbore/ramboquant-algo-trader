@@ -37,10 +37,10 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 const UNDERLYING    = 'NIFTY';
 const SYMBOL        = 'NIFTY26DEC25000CE';
-const FUTURE_EXPIRY = '2026-12-31';
 const DERIV_URL     = `/admin/derivatives?u=${UNDERLYING}`;
 const ACCOUNT       = 'ZG0790';
 const PREV_CLOSE    = 24900;

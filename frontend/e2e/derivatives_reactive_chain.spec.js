@@ -65,8 +65,8 @@ async function loginAsAdmin(page) {
       optionRow({ symbol: CRUDE_SYM, qty: -2, avgCost: 200, ltp: 180, exchange: 'MCX' }),
     ],
     items: [
-      { s: NIFTY_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-      { s: CRUDE_SYM, e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: '2026-12-18', k: 5000 },
+      { s: NIFTY_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+      { s: CRUDE_SYM, e: 'MCX', t: 'CE', ls: 100, ts: 0.1, u: 'CRUDEOIL', x: FUTURE_EXPIRY, k: 5000 },
     ],
     strategy: { ...defaultStrategy(NIFTY_SYM), underlying: 'NIFTY' },
   });
@@ -95,6 +95,7 @@ function parseCompact(t) {
 }
 import * as fs from 'fs';
 import * as path from 'path';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 const DERIV_URL = '/admin/derivatives';
 const SRC = path.resolve(
@@ -1063,8 +1064,8 @@ test.describe('Suite 9: MCX open / symbol-switch reactive chain', () => {
         optionRow({ symbol: 'CRUDEOIL26DEC8500PE', exchange: 'MCX', qty: -1, avgCost: 120, ltp: 135 }),
       ],
       items: [
-        { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-        { s: 'CRUDEOIL26DEC8500PE', e: 'MCX', t: 'PE', ls: 100, ts: 0.05, u: 'CRUDEOIL', x: '2026-12-31', k: 8500 },
+        { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+        { s: 'CRUDEOIL26DEC8500PE', e: 'MCX', t: 'PE', ls: 100, ts: 0.05, u: 'CRUDEOIL', x: FUTURE_EXPIRY, k: 8500 },
       ],
     });
     await page.goto(`${DERIV_URL}?u=NIFTY`, { waitUntil: 'domcontentloaded' });
