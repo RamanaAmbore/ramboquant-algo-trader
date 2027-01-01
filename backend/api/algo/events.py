@@ -11,6 +11,7 @@ import json
 from dataclasses import dataclass
 from datetime import datetime, timezone
 
+from backend.api.algo.mode_tags import mode_prefix
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import is_enabled, resolved_deploy_branch
 
@@ -512,10 +513,8 @@ def _classify_recorded_channel(
         # surfaces of this same alert).
         if mode_tag:
             log_mode_tag = f"{mode_tag} "
-        elif replay_mode:
-            log_mode_tag = "[REPLAY] "
-        elif sim_mode:
-            log_mode_tag = "[SIM] "
+        elif replay_mode or sim_mode:
+            log_mode_tag = mode_prefix("replay" if replay_mode else "sim")
         else:
             log_mode_tag = ""
         rec_ch["log_line"] = (

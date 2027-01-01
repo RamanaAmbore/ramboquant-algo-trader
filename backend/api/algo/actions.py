@@ -25,6 +25,7 @@ from typing import Any, NamedTuple
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.exchanges import exch_or_default
 from backend.api.algo.expr_eval import eval_expr, ExprError
+from backend.api.algo.mode_tags import mode_prefix
 from backend.api.algo.grammar import get_action_params_schema, exposed_columns_for_scope
 logger = get_logger(__name__)
 
@@ -1189,8 +1190,7 @@ async def execute(agent, actions: list, context: dict):
         action_type = action.get("type", "")
         params = action.get("params", {})
         mode = _resolve_mode(action_type, agent, context)
-        tag  = {"sim": "[SIM] ", "replay": "[REPLAY] ", "halt": "[HALT] ",
-                "shadow": "[SHADOW] ", "paper": "[PAPER] ", "live": "", "noop": ""}.get(mode, "")
+        tag  = mode_prefix(mode)
 
         # ── Sprint 16 — matched-row ($row) binding ──────────────────
         # Resolved FIRST, before the exchange gate (which needs the real

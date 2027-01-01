@@ -798,10 +798,7 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
     return True
 
 
-_MODE_TAG_FOR = {
-    "sim": "[SIM]", "replay": "[REPLAY]", "halt": "[HALT]",
-    "shadow": "[SHADOW]", "paper": "[PAPER]", "live": "", "noop": "",
-}
+from backend.api.algo.mode_tags import MODE_TAG_FOR as _MODE_TAG_FOR  # noqa: E402
 """Shared bracket-display mapping for `_resolve_agent_mode_bare()`'s own
 bare-word vocabulary. Hoisted to module level (Sprint 18) so every call
 site that already has a bare resolved mode in hand (e.g. after calling
