@@ -59,7 +59,8 @@ class World:
         if not self.open(exchange, d):
             return []
         close = dtu.mcx_dst_rule_close_time(d) if gate == "MCX" else at(d, 15, 30).time()
-        return [SimpleNamespace(gate=gate, date=None, open_time=at(d, 9).time(), close_time=close)]
+        return [SimpleNamespace(gate=gate, date=None, session_name="regular", snapshot_time=None,
+                                open_time=at(d, 9).time(), close_time=close)]
 
     async def market_day(self, d, exchange):
         return OPEN if self.open(exchange, d) else CLOSED
