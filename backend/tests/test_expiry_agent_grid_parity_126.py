@@ -1,10 +1,13 @@
 """#126: the legs the auto-close agent stages are the legs the Expiry-close grid
 shows as "to close", with the same quantities. Two independent runs over fresh
-copies of one book: the agent path (`scan_positions` then `close_positions`,
-as `_action_live_expiry_auto_close` calls them) and the grid path (`build_plan`
-with its own scan, then `present`, as `GET /api/expiry/close-plan` does)."""
+copies of one book: the agent path (`scan_positions`, the exchange filter and
+`run_close_cycles` down to the held order, as `_action_live_expiry_auto_close`
+does, one exchange per agent) and the grid path (`build_plan` with its own
+scan, then `present`, as `GET /api/expiry/close-plan` does). Quantities here
+are below the freeze limit; above it a cycle stages the first slice only."""
 from contextlib import ExitStack
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
+from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
 import pytest
@@ -12,6 +15,7 @@ import pytest
 from backend.api.algo import chase as _chase  # noqa: F401  (import order)
 from backend.api.algo import expiry, expiry_close_plan as cp
 from backend.api.algo.expiry import ExpiryEngine, FuturePosition, OptionPosition
+from backend.api.algo.expiry_cycles import run_close_cycles
 from backend.api.helpers.leg_key import leg_key
 from backend.shared.helpers.date_time_utils import timestamp_indian
 
@@ -67,15 +71,23 @@ def _patches():
 async def _agent_list() -> dict[str, int]:
     """leg_key -> signed quantity the agent stages (long legs positive)."""
     staged = AsyncMock(return_value=1)
-    engine = ExpiryEngine(agent_id=7, agent_slug="expiry-close")
-    to_close = engine.scan_positions()
+    agent = SimpleNamespace(id=7, slug="expiry-close", name=None)
+    now = datetime.now(timezone.utc)
     with patch.object(expiry, "record_held_order", staged), \
             patch.object(expiry, "expiry_close_held", return_value=True), \
             patch.object(expiry, "_exp_leg_in_flight_this_session", AsyncMock(return_value=False)), \
             patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                   AsyncMock(return_value=False)), \
             patch.object(ExpiryEngine, "_flush_staged_hold_alerts", AsyncMock()):
-        await engine.close_positions(to_close)
+        for exchange in ("MCX", "NFO"):
+            engine = ExpiryEngine(agent_id=agent.id, agent_slug=agent.slug)
+            legs = [p for p in engine.scan_positions() if p.exchange == exchange]
+            ran = await run_close_cycles(
+                agent, engine, legs, SimpleNamespace(now=now),
+                fetch_rows=AsyncMock(return_value=[]),
+                minutes_resolvers={exchange: lambda shim, _: 65.0},
+                close_resolver=lambda e, d: now + timedelta(minutes=65))
+            assert ran == {exchange: 1}
     out = {}
     for call in staged.await_args_list:
         kw = call.kwargs
