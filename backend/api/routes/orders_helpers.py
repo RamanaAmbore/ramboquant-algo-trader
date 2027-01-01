@@ -986,10 +986,8 @@ async def apply_order_truth(
     cancel-and-replace and finalize a row mid-retry (the row still
     carries the OLD broker_order_id at that instant). A FILLED
     resolution is NEVER withheld — a genuine fill always applies,
-    matching every other writer's convention. Defaults to False so the
-    existing accessor tests and chase.py's own two callers (which
-    already have their own narrower in-loop timing control) are
-    unaffected.
+    matching every other writer's convention. Defaults to False: chase.py's
+    two callers have their own narrower in-loop timing control.
 
     No ws-resubscribe on FILLED: use `order_poll.reconcile_row_and_followup`.
     """
