@@ -136,6 +136,11 @@ _AUTO_RELEASE_CATEGORIES = {"agent_close", "expiry_close", "agent_order"}
 _AUTO_RELEASE_FAILED_ALERTED: set[int] = set()
 
 
+def _nothing_to_alert(result: dict) -> bool:
+    """Busy (#224: the gate alerted, the next sweep retries) or no longer HELD."""
+    return bool(result.get("busy")) or result.get("status") not in ("HELD", "", None)
+
+
 async def _agent_close_auto_release_sweep_once(now: "datetime | None" = None) -> int:
     """One iteration of the agent-close/expiry-close auto-release scan,
     extracted from `_task_agent_close_auto_release`'s infinite loop body
@@ -245,17 +250,12 @@ async def _agent_close_auto_release_sweep_once(now: "datetime | None" = None) ->
             # value both claimed success. `ok` is the one field every
             # release handler's own docstring promises to set honestly.
             if not result.get("ok"):
-                if result.get("busy"): continue  # noqa: E701  #224: gate alerted; next sweep retries
                 status_after = result.get("status")
-                if status_after not in ("HELD", "", None):
-                    # Benign race: the row is no longer HELD at all — an
-                    # operator (or a concurrent manual click) already acted
-                    # on it between this scan's deadline check and the
-                    # handler call. Not a failure; nothing to alert.
+                if _nothing_to_alert(result):
+                    # Busy, or a benign race (no longer HELD): no alert.
                     logger.info(
-                        "[AUTO-RELEASE] HELD order %s: no longer HELD by the "
-                        "time the handler ran (status=%s) — someone else "
-                        "already acted on it, not counted as a release",
+                        "[AUTO-RELEASE] HELD order %s: not released (status=%s): "
+                        "position busy, or someone else already acted on it",
                         row.id, status_after,
                     )
                     continue

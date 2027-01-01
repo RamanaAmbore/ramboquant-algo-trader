@@ -80,6 +80,7 @@ async def _expiry_sqlite_session_factory():
         detail            = Column(Text, nullable=True)
         hold_json         = Column(Text, nullable=True)
         intent            = Column(String(16), nullable=True)
+        filled_at         = Column(DateTime, nullable=True)
         created_at        = Column(DateTime, nullable=False,
                                    default=lambda: datetime.now(timezone.utc))
 
