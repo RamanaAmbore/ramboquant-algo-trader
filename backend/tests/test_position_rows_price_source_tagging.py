@@ -59,8 +59,6 @@ async def test_pending_open_row_tagged_through_the_real_pipeline():
          patch("backend.api.background._resolve_spot_prices", return_value={}), \
          patch("backend.api.background._perf_fetch_orders_rows", new=AsyncMock(return_value=[])), \
          patch("backend.api.background._perf_build_quote_rows", new=AsyncMock(return_value=[])), \
-         patch("backend.api.helpers.snapshot_gate.prewarm_pending_open_segments",
-               new=AsyncMock(return_value=None)), \
          patch("backend.api.helpers.snapshot_gate.is_segment_pending_open",
                side_effect=lambda exch, now: str(exch).upper() == "MCX"):
         await _perf_run_agent_engine(
@@ -111,8 +109,6 @@ async def test_flat_row_tagged_settled_through_the_real_pipeline():
          patch("backend.api.background._resolve_spot_prices", return_value={}), \
          patch("backend.api.background._perf_fetch_orders_rows", new=AsyncMock(return_value=[])), \
          patch("backend.api.background._perf_build_quote_rows", new=AsyncMock(return_value=[])), \
-         patch("backend.api.helpers.snapshot_gate.prewarm_pending_open_segments",
-               new=AsyncMock(return_value=None)), \
          patch("backend.api.helpers.snapshot_gate.is_segment_pending_open",
                return_value=False):
         await _perf_run_agent_engine(
@@ -151,8 +147,6 @@ async def test_open_segment_live_row_not_tagged_through_the_real_pipeline():
          patch("backend.api.background._resolve_spot_prices", return_value={}), \
          patch("backend.api.background._perf_fetch_orders_rows", new=AsyncMock(return_value=[])), \
          patch("backend.api.background._perf_build_quote_rows", new=AsyncMock(return_value=[])), \
-         patch("backend.api.helpers.snapshot_gate.prewarm_pending_open_segments",
-               new=AsyncMock(return_value=None)), \
          patch("backend.api.helpers.snapshot_gate.is_segment_pending_open",
                return_value=False):
         await _perf_run_agent_engine(

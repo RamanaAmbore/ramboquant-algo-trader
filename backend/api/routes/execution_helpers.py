@@ -153,11 +153,8 @@ async def _rs_start_sim(
     back to `SimDriver.start()`'s own defaults (no auto-recording) here.
     """
     from backend.api.algo.sim.driver import get_driver
-    from backend.api.routes.simulator import (
-        _market_hours_block_check, _sim_prewarm_special_sessions,
-    )
+    from backend.api.routes.simulator import _market_hours_block_check
 
-    await _sim_prewarm_special_sessions()
     _market_hours_block_check()
     clean = {k: v for k, v in params.items() if k not in _RS_RESERVED_KEYS}
     return await get_driver().start(**clean, force=force, user=user, role=role)

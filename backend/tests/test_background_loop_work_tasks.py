@@ -337,7 +337,6 @@ def _fetch_patches(*, hold=None, pos=None, marg=None, hold_exc=None):
         patch("backend.api.routes.positions._override_stale_close_from_snapshot", AsyncMock()),
         patch("backend.api.routes.positions._resolve_pending_open_exchanges", MagicMock(return_value=set())),
         patch("backend.api.routes.positions._pin_pending_open_rows", MagicMock()),
-        patch("backend.api.helpers.snapshot_gate.prewarm_pending_open_segments", AsyncMock()),
     ]
 
 

@@ -271,17 +271,6 @@ async def test_market_cycle_gate_reopens_on_a_saved_deadline(table, monkeypatch)
 
 
 @pytest.mark.asyncio
-async def test_extra_trading_day_drops_the_days_segment_status(table, monkeypatch):
-    from backend.api.background_tasks import market_status
-    key = "market.extra_trading_days"
-    table[key] = _row(key, "", "string")
-    await settings.reload_cache()
-    monkeypatch.setattr(market_status, "_MARKET_STATUS_CACHE_DATE", "today")
-    await _patch(key, "2026-11-08")
-    assert market_status._MARKET_STATUS_CACHE_DATE is None   # resolved again on next use
-
-
-@pytest.mark.asyncio
 @pytest.mark.parametrize("new_time,runs", [("18:00", 1), ("23:59", 0)])
 async def test_visitor_report_moved_earlier_runs_today_once_later_waits(
         table, monkeypatch, new_time, runs):

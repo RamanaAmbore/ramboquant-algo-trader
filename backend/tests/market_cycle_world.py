@@ -32,7 +32,6 @@ class World:
             patch(ba + "_fetch_mcx_evening_closed_dates", MagicMock(return_value=set())),
             patch(ba + "_upsert_mcx_evening_closed_sessions_coro", AsyncMock(return_value=0)),
             patch(ba + "_sync_mcx_dst_close_time_coro", AsyncMock(return_value=None)),
-            patch(ba + "warm_special_sessions_cache", AsyncMock()),
             patch("backend.api.helpers.mcx_full_holidays.refresh", AsyncMock()),
             patch("backend.api.helpers.mcx_schedule_assert.check_mcx_schedule_row", MagicMock()),
             patch("backend.api.helpers.special_session_reminder.check_special_session_coverage",

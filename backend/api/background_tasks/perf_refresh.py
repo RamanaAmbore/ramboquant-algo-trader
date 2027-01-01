@@ -84,23 +84,16 @@ async def _perf_probe_open_segments(
     call sites (market.py/quote.py/watchlist.py), `seg` here is a
     *gate*-shaped dict from `_get_segments()` (`seg['hours_start']` /
     `seg['hours_end']`), which already carries the gate's own, per-date
-    `exchange_schedule`-sourced window (today just the recurring
-    08:00-23:30 default, but a future DST-adjusted or Muhurat override
-    row is read from the SAME source) — overriding with the YAML's
+    `exchange_schedule`-sourced window (the recurring default, or the
+    day's special-session date row) — overriding with the YAML's
     static `sessions` list would silently discard that per-date accuracy.
     """
     from backend.shared.helpers.date_time_utils import is_market_open
     from backend.api.helpers.market_status_resolver import connectivity_verdict
     def _probe_open(seg):
         exch = seg['holiday_exchange']
-        if (hit := connectivity_verdict(seg.get('exchanges') or [exch], now,
-                                        (seg['hours_start'], seg['hours_end']))) is not None:  # #142
+        if (hit := connectivity_verdict(seg.get('exchanges') or [exch], now)) is not None:  # #142
             return hit
-        try:
-            from backend.brokers.broker_apis import fetch_special_sessions
-            special = fetch_special_sessions(exch)
-        except Exception:
-            special = []
         return is_market_open(
             now, holiday_cache.get(exch, set()),
             seg['hours_start'], seg['hours_end'],
@@ -108,7 +101,6 @@ async def _perf_probe_open_segments(
             evening_open_on_holidays=bool(
                 _yaml_segment_for_gate(exch).get("evening_open_on_holidays", False)
             ),
-            special_sessions=special,
         )
     open_results = await asyncio.gather(*(
         asyncio.to_thread(_probe_open, seg) for seg in segments
@@ -130,7 +122,6 @@ async def _perf_fetch_all_broker_data() -> tuple:
             from backend.api.routes.holdings import (
                 _override_stale_close_for_holdings, _pin_pending_open_holdings,
             )
-            from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
             await _override_stale_close_for_holdings(df_holdings)
             # Item 1 (2026-10-22) — this path feeds sum_holdings into the
             # loss-* agent engine AND the NavStrip P badge via
@@ -139,9 +130,6 @@ async def _perf_fetch_all_broker_data() -> tuple:
             # gets, or the live incident's phantom Day P&L move survives
             # here even after the route itself is fixed.
             if not df_holdings.empty and 'exchange' in df_holdings.columns:
-                await prewarm_pending_open_segments(
-                    {str(e).upper() for e in df_holdings['exchange'].dropna().unique()}
-                )
                 _pin_pending_open_holdings(df_holdings)
             sum_holdings = _rebuild_holdings_summary(df_holdings)
         except Exception as _oe:
@@ -923,14 +911,9 @@ async def _perf_run_agent_engine(
             # no price_source column at all — see tag_position_rows_
             # price_source's own docstring for exact scope/limitations).
             try:
-                from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
                 from backend.api.routes.positions import (
                     _resolve_pending_open_exchanges, tag_position_rows_price_source,
                 )
-                if 'exchange' in df_positions.columns:
-                    await prewarm_pending_open_segments(
-                        {str(e).upper() for e in df_positions['exchange'].dropna().unique()}
-                    )
                 _pending_exch_tag = _resolve_pending_open_exchanges(df_positions)
                 tag_position_rows_price_source(position_rows, df_positions, _pending_exch_tag)
             except Exception as pte:

@@ -34,7 +34,6 @@ _MODULES = {
         "_force_movers_build_rows", "_mcx_pick_nearest_fut",
         "_mcx_classify_inst", "_mcx_scan_instruments", "_build_mcx_universe",
         "_build_nse_universe", "_movers_parse_broker_quote",
-        "_movers_prewarm_special_sessions",
     ],
 }
 _PAIRS = [(m, n) for m, names in _MODULES.items() for n in names]

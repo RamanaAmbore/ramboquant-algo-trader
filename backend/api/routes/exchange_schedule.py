@@ -28,7 +28,7 @@ from litestar.exceptions import HTTPException
 from sqlalchemy import select
 
 from backend.api.database import async_session
-from backend.api.helpers import exchange_clock
+from backend.api.helpers import exchange_clock, schedule_store
 from backend.api.models import ExchangeSchedule
 from backend.api.rbac import cap_guard
 from backend.api.routes.exchange_schedule_guards import (
@@ -109,9 +109,8 @@ def _to_dto(row: ExchangeSchedule) -> ExchangeScheduleDTO:
 
 
 async def _invalidate_clock_cache() -> None:
-    """Reload exchange_clock now, so an edit reaches every consumer at once (#142)."""
-    exchange_clock._cache_loaded_at = 0.0  # type: ignore[attr-defined]
-    await exchange_clock.refresh()
+    """An edit reaches every in-process reader at once (#142)."""
+    await schedule_store.invalidate_caches()
 
 
 def _has_schedules(country: str | None) -> bool:
@@ -189,7 +188,7 @@ class ExchangeScheduleController(Controller):
         )
         async with async_session() as session:
             async with session.begin():
-                session.add(row)
+                await schedule_store.write_row(session, row)
             await session.refresh(row)
         await _invalidate_clock_cache()
         logger.info(
@@ -229,11 +228,15 @@ class ExchangeScheduleController(Controller):
                     ExchangeSchedule.date == now_ist.date(),
                     ExchangeSchedule.session_name == row.session_name))
                 if dup is None:
-                    session.add(ExchangeSchedule(**today_pin_fields(row, now_ist)))
+                    await schedule_store.write_row(
+                        session, ExchangeSchedule(**today_pin_fields(row, now_ist)))
                 logger.warning(
                     "exchange_schedule: id=%d gate=%s close/snapshot shortened below the "
                     "current time; today keeps the old times, new times apply from the "
                     "next session", schedule_id, row.gate)
+            # #98: an operator's dated row replaces the feed's closure of that day.
+            await schedule_store.supersede(session, data.gate.upper(), data.date,
+                                           data.session_name, new_source, keep_id=row.id)
             row.gate = data.gate.upper()
             row.exchanges = [e.upper() for e in data.exchanges]
             row.date = data.date

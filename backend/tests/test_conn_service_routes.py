@@ -31,6 +31,8 @@ import backend.brokers.service.routes
 import backend.brokers.service.calendar_gate
 
 
+from backend.tests.session_rows import as_dicts, migrated
+
 @pytest.fixture
 def conn_app():
     """Create conn_service Litestar app for testing.
@@ -1175,25 +1177,27 @@ _CG_SEGMENTS = {
 }
 
 
+@pytest.fixture(autouse=True)
+def _fresh_conn_schedule():
+    """conn_service caches the day's date rows: no test may see another's."""
+    from backend.brokers.service import schedule_gate
+    schedule_gate.reset()
+    yield
+    schedule_gate.reset()
+
+
 # --- _conn_calendar_verdict_detail / conn_calendar_verdict ----------------
 
 @pytest.mark.asyncio
 async def test_conn_calendar_verdict_open_on_weekday_no_holiday():
     """A normal weekday with no holiday resolves OPEN without ever
-    consulting special sessions (short-circuits)."""
+    a date row."""
     from backend.brokers.service.calendar_gate import conn_calendar_verdict, CAL_OPEN
 
     monday = date(2026, 10, 19)  # confirmed Monday
     with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=set()), \
          patch('backend.brokers.broker_apis._read_market_holidays_async',
-               new_callable=AsyncMock, return_value=set()), \
-         patch(
-             'backend.brokers.broker_apis._read_special_sessions_async',
-             new_callable=AsyncMock,
-             side_effect=AssertionError("must not be called — calendar already says open"),
-         ):
+               new_callable=AsyncMock, return_value=set()):
         verdict = await conn_calendar_verdict(monday)
     assert verdict == CAL_OPEN
 
@@ -1204,11 +1208,9 @@ async def test_conn_calendar_verdict_closed_on_weekend_no_special_session():
 
     saturday = date(2026, 10, 17)  # confirmed Saturday
     with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=set()), \
          patch('backend.brokers.broker_apis._read_market_holidays_async',
                new_callable=AsyncMock, return_value=set()), \
-         patch('backend.brokers.broker_apis._read_special_sessions_async',
+         patch('backend.brokers.service.schedule_gate._read_dated_rows',
                new_callable=AsyncMock, return_value=[]):
         verdict = await conn_calendar_verdict(saturday)
     assert verdict == CAL_CLOSED
@@ -1216,24 +1218,21 @@ async def test_conn_calendar_verdict_closed_on_weekend_no_special_session():
 
 @pytest.mark.asyncio
 async def test_conn_calendar_verdict_non_zero_width_special_session_opens():
-    """A late-announced, non-zero-width market_special_sessions row for
+    """A late-announced date row for
     today opens that segment even though the base calendar says
     closed — the mechanism the closed-day recheck loop relies on."""
     from backend.brokers.service.calendar_gate import conn_calendar_verdict, CAL_OPEN
 
     a_holiday = date(2026, 10, 20)  # confirmed Tuesday
 
-    async def _special(exch, today):
-        if exch == "NSE":
-            return [{"date": today, "start": dtime(18, 0), "end": dtime(19, 0)}]
-        return []
+    rows = as_dicts(migrated({"NSE": [
+        {"date": a_holiday, "start": dtime(18, 0), "end": dtime(19, 0)}]}))
 
     with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=set()), \
          patch('backend.brokers.broker_apis._read_market_holidays_async',
                new_callable=AsyncMock, return_value={a_holiday}), \
-         patch('backend.brokers.broker_apis._read_special_sessions_async', side_effect=_special):
+         patch('backend.brokers.service.schedule_gate._read_dated_rows',
+               new_callable=AsyncMock, return_value=rows):
         verdict = await conn_calendar_verdict(a_holiday)
     assert verdict == CAL_OPEN
 
@@ -1248,17 +1247,14 @@ async def test_conn_calendar_verdict_zero_width_special_session_blocks_evening_o
     a_holiday = date(2026, 10, 20)  # confirmed Tuesday — a weekday, so the
     # MCX evening-open default would otherwise fire if not blocked.
 
-    async def _special(exch, today):
-        if exch == "MCX":
-            return [{"date": today, "start": dtime(0, 0), "end": dtime(0, 0)}]
-        return []
+    rows = as_dicts(migrated({"MCX": [
+        {"date": a_holiday, "start": dtime(0, 0), "end": dtime(0, 0)}]}))
 
     with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=set()), \
          patch('backend.brokers.broker_apis._read_market_holidays_async',
                new_callable=AsyncMock, return_value={a_holiday}), \
-         patch('backend.brokers.broker_apis._read_special_sessions_async', side_effect=_special):
+         patch('backend.brokers.service.schedule_gate._read_dated_rows',
+               new_callable=AsyncMock, return_value=rows):
         verdict = await conn_calendar_verdict(a_holiday)
     assert verdict == CAL_CLOSED
 
@@ -1271,31 +1267,8 @@ async def test_conn_calendar_verdict_holiday_read_failure_is_unknown():
 
     saturday = date(2026, 10, 17)
     with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=set()), \
          patch('backend.brokers.broker_apis._read_market_holidays_async',
-               new_callable=AsyncMock, side_effect=Exception("DB down")), \
-         patch('backend.brokers.broker_apis._read_special_sessions_async',
-               new_callable=AsyncMock, return_value=[]):
-        verdict = await conn_calendar_verdict(saturday)
-    assert verdict == CAL_UNKNOWN
-
-
-@pytest.mark.asyncio
-async def test_conn_calendar_verdict_extra_trading_days_db_error_is_unknown():
-    """A DB error reading the `market.extra_trading_days` operator
-    setting resolves UNKNOWN (not an empty-set "no override"), even
-    when every segment itself cleanly resolves closed."""
-    from backend.brokers.service.calendar_gate import conn_calendar_verdict, CAL_UNKNOWN
-
-    saturday = date(2026, 10, 17)
-    with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=None), \
-         patch('backend.brokers.broker_apis._read_market_holidays_async',
-               new_callable=AsyncMock, return_value=set()), \
-         patch('backend.brokers.broker_apis._read_special_sessions_async',
-               new_callable=AsyncMock, return_value=[]):
+               new_callable=AsyncMock, side_effect=Exception("DB down")):
         verdict = await conn_calendar_verdict(saturday)
     assert verdict == CAL_UNKNOWN
 
@@ -1310,76 +1283,19 @@ async def test_conn_calendar_verdict_detail_is_always_json_serialisable():
 
     saturday = date(2026, 10, 17)
 
-    cases = [
-        # (extra_trading_days, holidays, special_sessions)
-        (set(), set(), []),
-        (None, set(), []),  # extra-trading-days DB error
-    ]
-    for extra, holidays, special in cases:
+    for holidays in (set(), {saturday}):
         with patch('backend.brokers.service.calendar_gate._segments_config', return_value=_CG_SEGMENTS), \
-             patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-                   new_callable=AsyncMock, return_value=extra), \
              patch('backend.brokers.broker_apis._read_market_holidays_async',
-                   new_callable=AsyncMock, return_value=holidays), \
-             patch('backend.brokers.broker_apis._read_special_sessions_async',
-                   new_callable=AsyncMock, return_value=special):
+                   new_callable=AsyncMock, return_value=holidays):
             verdict, detail = await _conn_calendar_verdict_detail(saturday)
         json.dumps(detail)  # must not raise
 
     # Exception path also produces a JSON-serialisable detail.
-    with patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, side_effect=RuntimeError("boom")):
+    with patch('backend.brokers.service.calendar_gate._segments_config',
+               side_effect=RuntimeError("boom")):
         verdict, detail = await _conn_calendar_verdict_detail(saturday)
     assert verdict == "unknown"
     json.dumps(detail)
-
-
-# --- _conn_extra_trading_days (direct, unmocked implementation) ---------
-
-@pytest.mark.asyncio
-async def test_conn_extra_trading_days_parses_csv_value():
-    from backend.brokers.service.calendar_gate import _conn_extra_trading_days
-
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = "2026-10-21, 2026-12-25"
-
-    mock_session = AsyncMock()
-    mock_session.execute = AsyncMock(return_value=mock_result)
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
-
-    with patch('backend.api.database.async_session', MagicMock(return_value=mock_session)):
-        result = await _conn_extra_trading_days()
-
-    assert result == {date(2026, 10, 21), date(2026, 12, 25)}
-
-
-@pytest.mark.asyncio
-async def test_conn_extra_trading_days_returns_empty_set_when_row_absent():
-    from backend.brokers.service.calendar_gate import _conn_extra_trading_days
-
-    mock_result = MagicMock()
-    mock_result.scalar_one_or_none.return_value = None
-
-    mock_session = AsyncMock()
-    mock_session.execute = AsyncMock(return_value=mock_result)
-    mock_session.__aenter__ = AsyncMock(return_value=mock_session)
-    mock_session.__aexit__ = AsyncMock(return_value=False)
-
-    with patch('backend.api.database.async_session', MagicMock(return_value=mock_session)):
-        result = await _conn_extra_trading_days()
-
-    assert result == set()
-
-
-@pytest.mark.asyncio
-async def test_conn_extra_trading_days_returns_none_on_db_error():
-    from backend.brokers.service.calendar_gate import _conn_extra_trading_days
-
-    with patch('backend.api.database.async_session', side_effect=Exception("DB down")):
-        result = await _conn_extra_trading_days()
-
-    assert result is None
 
 
 # --- _persist_verdict_row — single-row-per-day UPSERT --------------------
@@ -1515,8 +1431,7 @@ async def test_conn_should_attempt_connect_fresh_day_computes_and_writes_one_row
 async def test_conn_should_attempt_connect_same_day_two_calls_recompute_and_upsert_same_key():
     """This module's design (documented in `calendar_gate.py`) is
     "always recompute, always upsert" — NOT "read existing row and
-    skip recomputation" — because `market_special_sessions` carries no
-    cheap staleness signal and a same-day special session must still
+    skip recomputation" — because a same-day date row must still
     be picked up. Two calls on the same day each recompute the verdict
     fresh and each upsert the SAME date key (never a second row)."""
     from backend.brokers.service.calendar_gate import (
@@ -1708,8 +1623,6 @@ async def test_ticker_watchdog_phase1_db_error_verdict_still_attempts_connect():
                return_value=datetime(2026, 10, 17, 10, 0, 0)), \
          patch('backend.brokers.service.calendar_gate._segments_config',
                return_value=_CG_SEGMENTS), \
-         patch('backend.brokers.service.calendar_gate._conn_extra_trading_days',
-               new_callable=AsyncMock, return_value=set()), \
          patch('backend.brokers.broker_apis._read_market_holidays_async',
                new_callable=AsyncMock, side_effect=Exception("DB down")) as mock_holidays, \
          patch('backend.brokers.service.calendar_gate._persist_verdict_row',

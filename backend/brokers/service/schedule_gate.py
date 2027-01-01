@@ -1,14 +1,15 @@
 """`exchange_schedule` date rows for conn_service (#142, docs/features/market-status.md).
 
-Level 1 of the market-status rule (a date row beats special session, extra
-trading day, holiday and weekday hours). conn_service does not load the API's
+Level 1 of the market-status rule (a date row, the one way to declare a special
+session, beats holiday and weekday hours). conn_service does not load the API's
 schedule cache, so it reads today's rows itself; the rule here is held to
 ``market_status_resolver.override`` by a parity test.
 
 Freshness: today's rows are re-read after ``TTL_S``, so a same-day edit arrives
 without a restart. Fail-safe: a failed read keeps the last good rows of the same
 day (nothing changes); with none it answers "no override", which is the calendar
-path that applied before. Failures are never cached.
+path that applied before; ``read_failed`` lets the caller treat that as UNKNOWN.
+Failures are never cached.
 """
 from __future__ import annotations
 
@@ -29,11 +30,18 @@ _GATE_OF_GROUP = {"equity": "NON-MCX", "derivatives": "NON-MCX", "commodity": "M
                   "currency": "CURRENCY"}
 
 _snapshot: "tuple[date, list, float] | None" = None  # (day, rows, read at)
+_unread: "date | None" = None  # day whose rows were never read successfully
 
 
 def reset() -> None:
-    global _snapshot
-    _snapshot = None
+    global _snapshot, _unread
+    _snapshot = _unread = None
+
+
+def read_failed(day: date) -> bool:
+    """True when *day*'s rows could not be read and none are held: a declared
+    session may be missed, so a "closed" answer is not trustworthy."""
+    return _unread == day
 
 
 async def _read_dated_rows(day: date) -> "list[dict]":
@@ -48,7 +56,7 @@ async def _read_dated_rows(day: date) -> "list[dict]":
 
 
 async def dated_rows(day: date) -> "list[dict]":
-    global _snapshot
+    global _snapshot, _unread
     held = _snapshot if _snapshot is not None and _snapshot[0] == day else None
     if held is not None and _clock.monotonic() - held[2] < TTL_S:
         return held[1]
@@ -57,8 +65,9 @@ async def dated_rows(day: date) -> "list[dict]":
     except Exception as e:
         logger.warning("[CONN-TICKER-CALENDAR] exchange_schedule date rows unreadable (%s): %r",
                        "keeping last read" if held else "no override applied", e)
+        _unread = None if held else day
         return held[1] if held else []
-    _snapshot = (day, rows, _clock.monotonic())
+    _snapshot, _unread = (day, rows, _clock.monotonic()), None
     return rows
 
 

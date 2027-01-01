@@ -66,26 +66,24 @@ async def test_calendar_retry_refetches_only_pending_and_runs_the_rest_once():
         calls.append(exch)
         return exch not in fail, 1
 
-    warm, prime, mark, tokens = AsyncMock(), AsyncMock(), AsyncMock(), MagicMock()
+    prime, mark, tokens = AsyncMock(), AsyncMock(), MagicMock()
     now = [when(5, 30)]
     with patch.object(hc, "_refresh_once", once), \
          patch.object(hc, "timestamp_indian", lambda: now[0]), \
          patch.object(hc.exchange_clock, "load_today_open_time", AsyncMock()) as load, \
-         patch("backend.brokers.broker_apis.warm_special_sessions_cache", warm), \
          patch.object(hc, "_resolve_market_status_today", prime), \
          patch.object(hc, "_hr_mark_done", mark), \
          patch.object(hc, "_refresh_tokens", tokens), \
          patch.object(hc, "_RUN", {}):
         with pytest.raises(RuntimeError):
             await hc.calendar_refresh_pass(DAY)
-        warm.assert_not_awaited()
         prime.assert_not_awaited()
         tokens.assert_not_called()
         fail.clear()
         now[0] = when(6)
         await hc.calendar_refresh_pass(DAY)
     assert sorted(calls) == ["CDS", "MCX", "MCX", "NSE"]     # #145: currency feed too
-    for once_only in (load, warm, prime, mark):
+    for once_only in (load, prime, mark):
         once_only.assert_awaited_once()
     tokens.assert_called_once()
 
@@ -103,7 +101,6 @@ async def test_calendar_crash_after_one_exchange_never_marks_the_day_done(bad):
     mark = AsyncMock()
     with patch.object(hc, "_refresh_once", once), \
          patch.object(hc.exchange_clock, "load_today_open_time", AsyncMock()), \
-         patch("backend.brokers.broker_apis.warm_special_sessions_cache", AsyncMock()), \
          patch.object(hc, "_resolve_market_status_today", AsyncMock()), \
          patch.object(hc, "_hr_mark_done", mark), \
          patch.object(hc, "_refresh_tokens", MagicMock()), \

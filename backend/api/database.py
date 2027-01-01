@@ -460,7 +460,6 @@ from backend.api.database_migrations import (  # noqa: F401 — re-exported faca
     _migrate_algo_orders_chase_timing,
     _migrate_algo_orders_intent,
     _migrate_exchange_schedule_table,
-    _migrate_market_special_sessions_source,
     _migrate_kite_console_pnl_sync_columns,
     _migrate_kite_console_pnl_sync_broker,
     _migrate_drop_position_pairs_table,
@@ -485,7 +484,7 @@ async def _migrate_create_tables(conn) -> None:
         User, Agent, AgentEvent, AlgoOrderEvent, MarketReport, MarketOutlook,
         NewsHeadline, GrammarToken, Setting, DailyBook, Watchlist, WatchlistItem, VisitorLog,
         CodeMetricsSnapshot, MarketLifecycleEvent, MarketHoliday,
-        MarketSpecialSession, BrokerAccount, PerfSnapshot, AppMessage,
+        BrokerAccount, PerfSnapshot, AppMessage,
         ExchangeSchedule, TickerCalendarVerdict, BrokerPnlHistory, FoEntryBaseline, ModeSession,
     )
     from backend.api.models_trade_fills import TradeFill  # noqa: F401
@@ -627,7 +626,8 @@ async def migrate_schema(lock_timeout: "str | None" = None) -> None:
         await _migrate_agents_events_operator_edited(conn)
         await _migrate_agents_strip_notify_from_actions(conn)
         await _migrate_drop_position_pairs_table(conn)
-        await _migrate_market_special_sessions_source(conn)
+        from backend.api.helpers.schedule_store import migrate_old_stores
+        await migrate_old_stores(conn)  # #98: special sessions live in exchange_schedule
         await _migrate_kite_console_pnl_sync_columns(conn)
         await _migrate_kite_console_pnl_sync_broker(conn)
         await _migrate_agents_owner_user_id(conn)
@@ -726,21 +726,7 @@ async def init_db() -> None:
     from backend.api.routes.watchlist import seed_global_pinned
     await seed_global_pinned()
 
-    # Seed illustrative special-session rows (idempotent — skips if already
-    # present). Operator replaces/adds rows via DB when the exchange
-    # publishes its actual Muhurat schedule.
-    await seed_special_sessions()
 
-    # Pre-warm the in-process special-sessions cache (2026-10-20 fix) —
-    # we're on the main loop right here, so this is a direct `await`
-    # with no `run_on_main_loop` hop. Without this, the first sync
-    # caller of `fetch_special_sessions()` from an async context already
-    # running on the main loop (ticket placement, basket, template
-    # attach, chase) would hit the self-deadlock guard and the cache
-    # would start the day poisoned to "no special session." See
-    # `backend/brokers/broker_apis.py:fetch_special_sessions` docstring.
-    from backend.brokers.broker_apis import warm_special_sessions_cache
-    await warm_special_sessions_cache()
 
     # Warm the alert-recipient cache from the users table so the very
     # first alert after a restart already routes to the right addresses.
@@ -754,74 +740,6 @@ async def init_db() -> None:
     # resolved name (e.g. order-failure alerts).
     from backend.shared.helpers.alert_utils import warm_manual_agent_id_cache
     await warm_manual_agent_id_cache()
-
-
-async def seed_special_sessions() -> None:
-    """Insert illustrative special-session rows at boot (idempotent).
-
-    These are example rows that demonstrate the override mechanism.  The
-    operator should replace / extend them before the relevant dates arrive
-    (NSE/MCX publish Muhurat timings ~2 weeks in advance).
-
-    Primary key is ``(exchange, date, start_time)`` so the SELECT-before-
-    INSERT guard is exact and concurrent boots cannot duplicate rows.
-
-    2026-11-01 correction: the values below were originally seeded in
-    July 2026 as a placeholder guess (date=2026-11-01, 18:00-19:00),
-    months before NSE/MCX actually published their real 2026 Muhurat
-    circulars. Those real circulars (both issued 2026-10-19 —
-    NSE/CMTR/76941, NSE/FAOP/76940, and MCX/TRD/590/2026) say the real
-    session is on Sunday 2026-11-08, not 2026-11-01, and runs ~14:20-
-    15:40 (NSE: continuous trading opens 14:20, F&O normal market to
-    15:40, CM closing auction ends 15:15) / ~14:20-15:30 (MCX, per a
-    secondary source citing the same circular — not independently
-    verified against the primary MCX PDF). The wrong placeholder was
-    live in prod for ~4 months and fired a real (confusing but
-    code-correct) "market open" alert on the wrong Sunday before this
-    was caught and fixed. Confirmed via live restart test that this
-    function has NO live NSE/MCX fetch of any kind — it is pure
-    hardcoded Python, re-inserted byte-for-byte on every boot if the
-    row is missing. Correcting this value does NOT retroactively fix
-    an already-seeded wrong row in an existing database — that needs a
-    one-time manual DELETE (already done on prod 2026-11-01) before the
-    corrected row can seed in.
-    """
-    from datetime import date as _date, time as _time
-    from sqlalchemy import select
-    from backend.api.models import MarketSpecialSession
-
-    _SEED_ROWS: list[dict] = [
-        # NSE Diwali Muhurat 2026 — operator updates annually.
-        {
-            "exchange":   "NSE",
-            "date":       _date(2026, 11, 8),
-            "start_time": _time(14, 20),
-            "end_time":   _time(15, 40),
-            "reason":     "Diwali Muhurat 2026",
-        },
-        # MCX Diwali Muhurat 2026 — same date, slightly different close.
-        {
-            "exchange":   "MCX",
-            "date":       _date(2026, 11, 8),
-            "start_time": _time(14, 20),
-            "end_time":   _time(15, 30),
-            "reason":     "Diwali Muhurat 2026 (MCX)",
-        },
-    ]
-
-    async with async_session() as session:
-        for row in _SEED_ROWS:
-            exists_q = await session.execute(
-                select(MarketSpecialSession).where(
-                    MarketSpecialSession.exchange   == row["exchange"],
-                    MarketSpecialSession.date       == row["date"],
-                    MarketSpecialSession.start_time == row["start_time"],
-                )
-            )
-            if exists_q.first() is None:
-                session.add(MarketSpecialSession(**row))
-        await session.commit()
-    logger.info("seed_special_sessions: seed check complete")
 
 
 def _display_order_for_account(acct: str, broker_id: str, kite_n: int, groww_n: int) -> int:

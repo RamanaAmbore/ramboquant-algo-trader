@@ -185,47 +185,6 @@ class MarketLifecycle:
         fired: list[dict] = []
         exchanges = _enumerate_exchanges(today=now_ist.date())
 
-        # Pre-warm the special-sessions cache for every exchange THIS poll
-        # cycle will check, BEFORE the per-exchange _exchange_is_open() loop
-        # below (2026-10-20 fix). `poll()` runs on the main event loop
-        # (`_task_market_lifecycle` -> `asyncio.create_task` -> `await
-        # market_lifecycle.poll()` — confirmed via background.py), so a
-        # cold `_SPECIAL_SESSION_CACHE` hit from `_exchange_is_open()`'s
-        # sync `fetch_special_sessions()` call trips the exact same
-        # main-loop self-deadlock guard documented in
-        # `broker_apis.py:fetch_special_sessions`'s own docstring, and
-        # silently fails open to `[]`. A DB-confirmed "MCX evening fully
-        # closed" special-session row would then be invisible HERE,
-        # letting the blanket `evening_open_on_holidays` default read MCX
-        # as open and fire a spurious `mcx:open` -> `close_settled` ->
-        # `daily_book` snapshot-write cycle — this is the exact mechanism
-        # the 2026-10-20 prev_close-corruption incident was about, so
-        # closing this gap is the highest-priority of the related fixes.
-        # Calls `fetch_special_sessions_async(segment["exchange"])` DIRECTLY
-        # (option (b), not `agent_engine._prewarm_special_sessions_for_
-        # exchange` — deliberately, found during review) — that helper
-        # resolves its input through `_segment_for_exchange()` +
-        # `holiday_exchange`, which is correct for ticket/basket/chase
-        # (where the input is a trading-symbol exchange like NFO/BFO/CDS
-        # that must map DOWN to a holiday calendar). It is wrong here:
-        # `_exchange_is_open()` below calls
-        # `fetch_special_sessions(segment["exchange"])` with the RAW
-        # per-exchange key `_enumerate_exchanges()` assigned (`"CDS"` for
-        # the synthesized cds entry, which does NOT equal equity's own
-        # `holiday_exchange` of `"NSE"`) — going through the helper would
-        # warm the `"NSE"` cache key while `_exchange_is_open` later reads
-        # the `"CDS"` key, leaving CDS cold despite the prewarm. Calling
-        # `fetch_special_sessions_async` directly with the same raw
-        # `segment["exchange"]` value guarantees the warmed key always
-        # matches the key `_exchange_is_open` will look up. No
-        # `run_on_main_loop` hop in this function either way, so there is
-        # no deadlock risk from this async context. It already swallows
-        # and logs its own failures internally (never raises), so no
-        # wrapper is needed here.
-        from backend.brokers.broker_apis import fetch_special_sessions_async
-        for segment in exchanges.values():
-            await fetch_special_sessions_async(segment.get("calendar", segment["exchange"]))
-
         for exch_lower, segment in exchanges.items():
             # Resolve current open-state for this exchange via the
             # canonical is_market_open() helper. Holidays come from
@@ -689,11 +648,6 @@ def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:
         h_set = fetch_holidays(calendar)
     except Exception:
         h_set = set()
-    try:
-        from backend.brokers.broker_apis import fetch_special_sessions
-        special = fetch_special_sessions(calendar)
-    except Exception:
-        special = []
     sessions_config = [
         {"start": f"{w['start'].hour:02d}:{w['start'].minute:02d}",
          "end":   f"{w['end'].hour:02d}:{w['end'].minute:02d}"}
@@ -705,7 +659,7 @@ def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:
             "holiday_exchange": segment["exchange"],
             "sessions": sessions_config or [
                 {"start": _mt.hhmm(segment["hours_start"]), "end": _mt.hhmm(segment["hours_end"])}],
-        }, holidays=h_set, special=special)
+        })
     if hit is not None:
         return hit.open_at(now_ist.time())
     return is_market_open(
@@ -716,7 +670,6 @@ def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:
         exchange=segment["exchange"],
         sessions=sessions_config,
         evening_open_on_holidays=segment.get("evening_open_on_holidays", False),
-        special_sessions=special,
     )
 
 

@@ -68,8 +68,7 @@ def _patch_holiday_sources():
     """Isolate from the real holiday/special-session calendar — neither
     reference date is a real NSE/MCX holiday, but this keeps the test
     deterministic regardless of the live calendar's own state."""
-    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]):
+    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         yield
 
 
@@ -233,7 +232,6 @@ def test_pre_fix_static_yaml_would_have_rejected_this_order():
     pre_fix_result = is_market_open(
         now, set(), dtime(9, 0), dtime(23, 30), exchange="MCX",
         sessions=raw_sessions, evening_open_on_holidays=True,
-        special_sessions=[],
     )
     assert pre_fix_result is False, (
         "confirms the bug was real: the static YAML sessions list alone "

@@ -1504,7 +1504,7 @@ restart the API service.
 ### Force-Close a Specific Date
 
 Create a dated `exchange_schedule` row. It takes effect at once, survives restarts and outranks
-special sessions, extra trading days, holidays and weekday hours. One row per gate:
+holidays and weekday hours. One row per gate:
 
 ```
 POST /api/admin/exchange-schedule
@@ -1534,13 +1534,10 @@ POST /api/admin/exchange-schedule
  "reason": "Diwali Muhurat 2026"}
 ```
 
-A date row replaces the gate's usual hours, so an exchange it does not list is closed. A
-`market_special_sessions` row also opens a holiday, but it ranks below any date row for the same day:
-
-```sql
-INSERT INTO market_special_sessions (exchange, date, start_time, end_time, reason)
-VALUES ('NSE', '2026-11-01', '18:00', '19:00', 'Diwali Muhurat 2026');
-```
+A date row replaces the gate's usual hours, so an exchange it does not list is closed. This is
+the only way to declare a special session or an extra trading day (#98): order gates, the expiry
+close, snapshots, pollers, the ticker and the status page all read it. Add a row for each gate that
+trades (`NON-MCX`, `MCX`, `CURRENCY`). Your row replaces the holiday feed's closure of the same day.
 
 Verify via `GET /api/market/status` at 18:00 IST on the date — `nse_open` should be `true`
 (`MarketStatusResponse` has no session-name field).
@@ -1550,10 +1547,9 @@ Verify via `GET /api/market/status` at 18:00 IST on the date — `nse_open` shou
 MCX is configured with `evening_open_on_holidays: true` in `backend_config.yaml`, so MCX's evening
 session (17:00 onward) is the default on holiday dates. **Not every holiday keeps it.** Since
 2026-10-20 the platform reads the NSE holiday feed's per-segment `evening_session` field for MCX
-(`COM` segment). On dates marked "Closed" it auto-inserts a zero-width `market_special_sessions`
-row (`exchange='MCX'`, `source='nse_auto'`). That row closes MCX **all day** on that date.
-Weekend dates are excluded, and nothing removes the row automatically when NSE later reopens the
-date. Remove it by hand if that happens.
+(`COM` segment). On dates marked "Closed" it adds a closed MCX date row (`source = nse_auto`),
+which closes MCX **all day**. Weekend dates are excluded. A future row is removed again when NSE
+reopens the date.
 
 **No action is normally required.** Verify on an evening-open holiday at 18:00 IST:
 ```
@@ -1565,13 +1561,8 @@ The response is the `MarketStatusResponse` struct in
 [`backend/api/routes/market.py`](backend/api/routes/market.py#L28). It has no per-exchange query
 parameter; read `mcx_open` for the MCX segment. `is_holiday` is true on any NSE/MCX holiday date.
 
-To check an evening-closed holiday, query the auto-inserted rows:
-```sql
-SELECT date, start_time, end_time, source FROM market_special_sessions
-WHERE exchange = 'MCX' AND date >= CURRENT_DATE ORDER BY date;
-```
-Rows with `source = 'nse_auto'` came from the feed. Rows with `source` NULL or `manual` were
-entered by an operator, and the holiday refresh never overwrites them.
+Evening-closed holidays show on the Exchange Schedule page (`/admin/settings`) as closed MCX rows
+with source `nse_auto`.
 
 ### Simulator market-hours guard
 

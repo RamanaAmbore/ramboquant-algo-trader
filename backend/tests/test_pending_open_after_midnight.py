@@ -37,8 +37,7 @@ class TestPendingOpenNotAfterMidnight:
         # (an 08:xx case below uses 12-23 as an ordinary weekday morning).
         day = 24 if hour < 8 else 23
         now = datetime(2026, 12, day, hour, minute, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils._segment_is_open", return_value=False,
         ):
             assert is_segment_pending_open(exchange, now) is expected
@@ -50,8 +49,7 @@ class TestPendingOpenNotAfterMidnight:
         row = TestPositionsPendingOpenPin._row(TestPositionsPendingOpenPin)
         df = pd.DataFrame([row])
         now = datetime(2026, 12, 24, 0, 10, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ), patch("backend.shared.helpers.date_time_utils._segment_is_open", return_value=False):
             pending = _resolve_pending_open_exchanges(df)

@@ -29,7 +29,6 @@ async def _run_one_cycle(feed, prev, hour=9):
          patch.object(ba, "_mirror_to_holidays_store", lambda e, h: mirrored.__setitem__(e, set(h))), \
          patch.object(ba, "_fetch_mcx_evening_closed_dates", lambda: None), \
          patch.object(ba, "_sync_mcx_dst_close_time_coro", AsyncMock(return_value=None)), \
-         patch.object(ba, "warm_special_sessions_cache", AsyncMock()), \
          patch("backend.api.helpers.mcx_full_holidays.refresh", AsyncMock()), \
          patch("backend.api.helpers.special_session_reminder.check_special_session_coverage",
                AsyncMock()):

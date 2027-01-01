@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import as_dicts, migrated
 from backend.brokers.service import calendar_gate as cg
 from backend.brokers.service import schedule_gate as sg
 
@@ -42,11 +43,10 @@ def _world(*, holidays=(), special=None, extra=(), rows=DEFAULT_MCX, now=None):
     patches = [
         patch("backend.brokers.broker_apis._read_market_holidays_async",
               new=AsyncMock(return_value=set(holidays))),
-        patch("backend.brokers.broker_apis._read_special_sessions_async",
-              new=AsyncMock(side_effect=lambda ex, d: list((special or {}).get(ex, [])))),
+        patch.object(sg, "_read_dated_rows", new=AsyncMock(side_effect=lambda d: [
+            r for r in as_dicts(migrated(special, extra)) if r["date"] == d])),
         patch("backend.brokers.broker_apis._read_exchange_schedule_rows_async",
               new=AsyncMock(return_value=rows)),
-        patch.object(cg, "_conn_extra_trading_days", new=AsyncMock(return_value=set(extra))),
     ]
     if now is not None:
         patches.append(patch("backend.shared.helpers.date_time_utils.timestamp_indian",

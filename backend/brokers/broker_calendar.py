@@ -18,10 +18,6 @@ _NSE_SEGMENT_MAP: dict[str, str] = {
     "MCX": "COM",
 }
 
-# Daily-TTL cache for fetch_special_sessions.
-# Format: {exchange: (cached_date, list_of_session_dicts)}
-
-
 _NSE_HOLIDAY_JSON_MEMO: dict = {}
 _NSE_HOLIDAY_JSON_MEMO_TTL_SEC = 5.0
 

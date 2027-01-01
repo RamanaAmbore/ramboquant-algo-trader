@@ -472,7 +472,6 @@ async def _auth_nav_live_session_fallback(
             _override_stale_close_for_holdings, _pin_pending_open_holdings,
         )
         from backend.api.routes.positions import _patch_raw_positions
-        from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
         await _override_stale_close_for_holdings(df_h)
         df_p = await _patch_raw_positions(df_p)   # #187: same steps as the route
         # Item 1 (2026-10-22) — `_any_segment_open()` (this function's own
@@ -485,9 +484,6 @@ async def _auth_nav_live_session_fallback(
         # their own after this point, so pinning here before the summary
         # rebuild is safe and final.
         if not df_h.empty and 'exchange' in df_h.columns:
-            await prewarm_pending_open_segments(
-                {str(e).upper() for e in df_h['exchange'].dropna().unique()}
-            )
             _pin_pending_open_holdings(df_h)
         sum_h = _rebuild_holdings_summary(df_h)
         sum_p = _rebuild_positions_summary(df_p)

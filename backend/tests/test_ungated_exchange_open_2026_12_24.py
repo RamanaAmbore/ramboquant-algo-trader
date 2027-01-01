@@ -46,10 +46,10 @@ def _at(h, m=0):  # Wednesday 2026-12-23
 
 def _open(ex, h, m=0):
     p, t = _at(h, m)
-    with p, patch("backend.shared.helpers.utils.config", CFG), \
+    with p, \
+         patch("backend.shared.helpers.utils.config", CFG), \
          patch("backend.shared.helpers.date_time_utils.timestamp_indian", lambda: t), \
-         patch("backend.brokers.broker_apis.fetch_holidays", lambda _e: set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", lambda _e: []):
+         patch("backend.brokers.broker_apis.fetch_holidays", lambda _e: set()):
         return ec.is_exchange_open(ex)
 
 

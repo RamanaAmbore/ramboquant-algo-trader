@@ -108,8 +108,7 @@ def test_held_rows_are_pinned_from_0800(exchange, hour, minute, pinned):
     """The 08:00 price reset of positions / holdings: no task, the pre-open pin does it
     (before 08:00 the closed-hours snapshot serves the row)."""
     from backend.api.helpers.snapshot_gate import is_segment_pending_open
-    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]):
+    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         assert is_segment_pending_open(exchange, at(MON, hour, minute)) is pinned
 
 

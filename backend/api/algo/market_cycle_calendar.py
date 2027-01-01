@@ -17,14 +17,10 @@ SCHEDULE_TIMEOUT_S = 20
 
 
 async def refresh_schedule() -> None:
-    """Awaited once per reconcile pass (the clock caches for 60 s, today's special
-    sessions for the day)."""
+    """Awaited once per reconcile pass (the clock caches for 60 s)."""
     from backend.api.helpers import exchange_clock
-    from backend.brokers import broker_apis as ba
     try:
         await asyncio.wait_for(exchange_clock.refresh(), SCHEDULE_TIMEOUT_S)
-        for exchange in ("NSE", "MCX"):
-            await asyncio.wait_for(ba.fetch_special_sessions_async(exchange), SCHEDULE_TIMEOUT_S)
     except Exception as e:
         logger.warning("[MARKET-CYCLE] exchange schedule refresh failed: %s", e)
 
@@ -49,9 +45,8 @@ def _usual_hours(d: date, exchange: str) -> "tuple[time, time]":
 
 
 def hours(d: date, exchange: str, *, regular: bool = False) -> Hours:
-    """Date row, then special session, then the usual hours (the market-status
-    precedence). A closed day answers its usual hours, so a trigger always resolves.
-    Special sessions are readable for today only."""
+    """Date row, then the usual hours (the market-status precedence). A closed day
+    answers its usual hours, so a trigger always resolves."""
     from backend.api.helpers import exchange_clock as ec
     from backend.api.helpers import market_status_resolver as msr
     try:
@@ -63,31 +58,16 @@ def hours(d: date, exchange: str, *, regular: bool = False) -> Hours:
         hit = msr.override(d, exchange, usual.open)
         if hit is not None:
             return Hours(hit.open_time, hit.close_time, "schedule") if hit.windows else usual
-        spans = [(r["start"], r["end"]) for r in msr.specials_on(exchange, d)
-                 if r.get("start") and r.get("end") and r["start"] < r["end"]]
-        if not spans:
-            return usual
-        return Hours(min(s for s, _ in spans), max(e for _, e in spans), "special_session")
+        return usual
     except Exception as e:
         logger.warning("[MARKET-CYCLE] hours(%s, %s) unreadable: %s", d, exchange, e)
         return UNKNOWN_HOURS
-
-
-async def _special_session(exchange: str, day: date) -> "bool | None":
-    """None = no row for the day; else whether any row has a real window."""
-    from backend.brokers import broker_apis as ba
-    rows = await asyncio.wait_for(ba._read_special_sessions_async(exchange, day), SCHEDULE_TIMEOUT_S)
-    rows = [r for r in rows if r.get("date") == day]
-    if not rows:
-        return None
-    return any(r.get("start") and r.get("end") and r["start"] < r["end"] for r in rows)
 
 
 async def market_day(cycle_date: date, exchange: str) -> str:
     from backend.api.helpers import exchange_clock as ec
     from backend.api.helpers import exchange_clock_holidays as ech
     from backend.api.helpers import market_status_resolver as msr
-    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
     gate = _gate(exchange)
     holiday_exchange = ech.GATE_HOLIDAY_EXCHANGE.get(gate)
     if not ec._CACHE or (holiday_exchange and holiday_exchange not in ech._HOLIDAYS):
@@ -96,12 +76,6 @@ async def market_day(cycle_date: date, exchange: str) -> str:
         hit = msr.override(cycle_date, exchange, time.min)
         if hit is not None:
             return OPEN if hit.windows else CLOSED
-        # special rows are filed under the calendar exchange, as msr.specials_on reads them
-        special = await _special_session("MCX" if gate == "MCX" else "NSE", cycle_date)
-        if special is not None:
-            return OPEN if special else CLOSED
-        if cycle_date in _parse_extra_trading_days():
-            return OPEN
         if ech.is_feed_holiday(gate, cycle_date):
             return CLOSED
         if gate == "CURRENCY" and not any(r.gate == gate and r.date is None for r in ec._CACHE):

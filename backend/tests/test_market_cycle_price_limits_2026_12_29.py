@@ -115,11 +115,11 @@ async def test_a_calendar_round_cut_midway_resumes_with_the_pending_exchanges():
         return True, 1
 
     day = when(6).date()
-    with patch.object(hc, "_RUN", {}), patch.object(hc, "_refresh_once", refresh), \
+    with patch.object(hc, "_RUN", {}), \
+         patch.object(hc, "_refresh_once", refresh), \
          patch.object(hc, "_exchanges_to_refresh", lambda: ["NSE", "MCX"]), \
          patch.object(hc.exchange_clock, "load_today_open_time", AsyncMock()), \
          patch.object(hc, "_resolve_market_status_today", AsyncMock()), \
-         patch("backend.brokers.broker_apis.warm_special_sessions_cache", AsyncMock()), \
          patch.object(hc, "_refresh_tokens", MagicMock()), \
          patch.object(hc, "_hr_mark_done", AsyncMock()) as mark:
         with pytest.raises(asyncio.TimeoutError):

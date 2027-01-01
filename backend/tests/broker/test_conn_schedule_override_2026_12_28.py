@@ -8,6 +8,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import as_dicts, migrated
 from backend.brokers.service import calendar_gate as cg
 from backend.brokers.service import schedule_gate as sg
 
@@ -54,7 +55,8 @@ def world(monkeypatch):
     async def _dated(day):
         if w.down:
             raise RuntimeError("db down")
-        return [r for r in w.rows if r["date"] == day]
+        old = as_dicts(migrated(w.special, w.extra))
+        return [r for r in w.rows + old if r["date"] == day]
 
     async def _mcx(gate, day):
         dflt = dict(row("MCX", ["MCX"], None, time(8), time(23, 30)))
@@ -65,9 +67,6 @@ def world(monkeypatch):
     monkeypatch.setattr("backend.brokers.broker_apis._read_exchange_schedule_rows_async", _mcx)
     monkeypatch.setattr("backend.brokers.broker_apis._read_market_holidays_async",
                         AsyncMock(side_effect=lambda ex: set(w.holidays)))
-    monkeypatch.setattr("backend.brokers.broker_apis._read_special_sessions_async",
-                        AsyncMock(side_effect=lambda ex, d: list(w.special.get(ex, []))))
-    monkeypatch.setattr(cg, "_conn_extra_trading_days", AsyncMock(side_effect=lambda: set(w.extra)))
     monkeypatch.setattr("backend.shared.helpers.date_time_utils.timestamp_indian", lambda: w.now)
     return w
 

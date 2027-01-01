@@ -2072,52 +2072,6 @@ class TestEnrichPositionsM2mBranch:
         assert result["day_change_val"].iloc[0] == pytest.approx(75.0)
 
 
-class TestFetchSpecialSessions:
-    """Test fetch_special_sessions caching and DB path."""
-
-    def teardown_method(self):
-        broker_apis._SPECIAL_SESSION_CACHE.clear()
-
-    def test_cache_hit_returns_cached_sessions(self):
-        """fetch_special_sessions returns cached sessions without DB hit."""
-        import datetime
-        from backend.shared.helpers.date_time_utils import timestamp_indian
-        # 2026-10-20 fix: fetch_special_sessions keys its cache on the IST
-        # date (timestamp_indian().date()), not the system-local date —
-        # must seed the cache under the SAME key the function will look
-        # up, or this test is flaky depending on how far system-local
-        # time has drifted from IST at the moment it happens to run.
-        today = timestamp_indian().date()
-        session = {"date": today, "start": datetime.time(9, 0), "end": datetime.time(15, 30)}
-        broker_apis._SPECIAL_SESSION_CACHE["NSE"] = (today, [session])
-
-        with patch("backend.brokers.broker_apis._read_special_sessions_sync") as mock_db:
-            result = broker_apis.fetch_special_sessions("NSE")
-            mock_db.assert_not_called()
-        assert result == [session]
-
-    def test_cache_miss_reads_from_db(self):
-        """fetch_special_sessions reads DB on cache miss."""
-        import datetime
-        broker_apis._SPECIAL_SESSION_CACHE.pop("TESTEXCH2", None)
-        today = datetime.date.today()
-        session = {"date": today, "start": datetime.time(9, 0), "end": datetime.time(12, 0)}
-
-        with patch("backend.brokers.broker_apis._read_special_sessions_sync", return_value=[session]):
-            result = broker_apis.fetch_special_sessions("TESTEXCH2")
-        assert result == [session]
-        # Cache should now be populated
-        assert "TESTEXCH2" in broker_apis._SPECIAL_SESSION_CACHE
-
-    def test_db_exception_returns_empty_list(self):
-        """fetch_special_sessions returns [] when DB raises."""
-        broker_apis._SPECIAL_SESSION_CACHE.pop("TESTEXCH3", None)
-
-        with patch("backend.brokers.broker_apis._read_special_sessions_sync", side_effect=Exception("DB down")):
-            result = broker_apis.fetch_special_sessions("TESTEXCH3")
-        assert result == []
-
-
 class TestFetchHolidaysTier1:
     """Test fetch_holidays Tier 1 (holidays_store in-process LRU) cache path."""
 

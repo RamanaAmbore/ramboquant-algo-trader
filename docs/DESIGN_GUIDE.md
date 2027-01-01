@@ -886,7 +886,6 @@ All tables live in the branch-local DB except `broker_accounts`, which is shared
 | `broker_accounts` | Shared table (ramboq DB only) storing encrypted broker credentials for all branches. | id (PK), account (unique, e.g. ZG0790), broker_id (kite\|dhan\|groww), user_id (FK), api_key_enc, access_token_enc, source_ip, priority, poll_priority, circuit_breaker_enabled, display_order |
 | `broker_connection_events` | Shared table — audit log of connection lifecycle (auth_fail, fetch_fail, token_ok, circuit_open/close, ticker_error, etc.). Enables operator forensics on credential/network issues. | id (PK), account, event_type (VARCHAR 32), event_ts (TIMESTAMP TZ, indexed), detail (JSONB) |
 | `market_holidays` | Exchange holiday calendar (NSE/MCX/CDS). Seeded from broker API, cached. | id (PK), exchange, holiday_date (unique per exchange) |
-| `market_special_sessions` | Special trading sessions (e.g. Muhurat trading). Operator-editable overrides. Zero-width rows (start = end) mean closed all day. | id (PK), exchange, date, start_time, end_time, reason, source (NULL/`manual` = operator, `nse_auto` = MCX evening-closed holiday from the NSE feed; added 2026-10-20) |
 | `exchange_schedule` | Configurable segment opening hours and snapshot timing (equity + commodity exchanges). DB-backed single source of truth for `closed_hours_or_broker` gate logic via `exchange_clock.is_exchange_open(exchange)`. Default rows seeded at startup; operator can override via `/api/admin/exchange-schedule`. | id (PK), gate (NON-MCX\|MCX), date (NULL=default, non-NULL=override), session_name, is_open (boolean), exchanges (TEXT[] array), open_time, close_time, snapshot_time, snapshot_reset_time, weekdays (int[] for Mon=0…Sun=6), reason; UNIQUE (gate, date, session_name) |
 
 **Watchlists** — User-defined symbol groups:
@@ -1202,14 +1201,6 @@ erDiagram
         int id PK
         string exchange
         date holiday_date UK
-    }
-    market_special_sessions {
-        int id PK
-        string exchange
-        date date
-        time start_time
-        time end_time
-        string reason "Muhurat|override"
     }
     market_lifecycle_events {
         int id PK
@@ -3924,7 +3915,7 @@ Snapshot times default to close + 15 min (15:45, 23:45). A value in
 |-----------|-----------------|-----|
 | Session hours | 09:15–15:30 | 09:00–23:30 |
 | Holiday calendar | `market_holidays` WHERE `exchange='NSE'` | `market_holidays` WHERE `exchange='MCX'` |
-| Open on NSE holidays? | No | Yes (`evening_open_on_holidays: true`), except dates the NSE feed marks evening-Closed (zero-width `market_special_sessions` rows, `source='nse_auto'`, 2026-10-20) |
+| Open on NSE holidays? | No | Yes (`evening_open_on_holidays: true`), except dates the NSE feed marks evening-Closed (closed `exchange_schedule` MCX date rows, `source='nse_auto'`, 2026-10-20) |
 | KiteTicker subscription | Dropped at close + 1 min | Stopped at close + 1 min |
 | Close snapshot | 15:45 IST | 23:45 IST (00:10 when the close is 23:55) |
 
@@ -3971,9 +3962,8 @@ Request for holiday set (exchange, date)
                fallback when DB is empty at first startup
 ```
 
-Special-session override (highest precedence): if a `market_special_sessions` row exists for 
-(exchange, date, start_time), `is_market_open()` returns `True` during that window regardless of 
-holiday status or regular-session config.
+A special or changed session is an `exchange_schedule` date row, and that is the only way to declare one (#98).
+An open row gives the day's hours and beats a holiday or weekend; a closed row closes the day.
 
 Operator override: `PUT /admin/exchange-schedule` with `{date, gate, is_open: false}` 
 force-closes any date. Takes effect immediately; survives restarts.
@@ -3993,15 +3983,10 @@ force-closes any date. Takes effect immediately; survives restarts.
 **Example 2 — Diwali Muhurat Trading (e.g., 2026-11-01)**
 
 - Both NSE and MCX are in `market_holidays` (full holiday).
-- A `market_special_sessions` row adds `(exchange='NSE', date=2026-11-01, start_time=18:00, end_time=19:00, reason='Muhurat')`.
-- At 18:00: `is_market_open()` returns `True` (special-session override takes precedence); KiteTicker 
-  subscriptions resume.
-- At 19:00: `is_market_open()` returns `False`; displays freeze with `as_of=19:00` stamp.
-- Snapshot fires at the special session's `snapshot_time` (operator-set to 19:15 in 
-  `exchange_schedule`).
-- MCX is also governed by any MCX-specific `market_special_sessions` row; if none, MCX follows 
-  its holiday rule (`evening_open_on_holidays: true` → opens at 17:00 for the evening session as 
-  normal).
+- The operator adds date rows for the gates that trade (e.g. `NON-MCX`, 18:00 to 19:00, reason "Muhurat").
+- At 18:00 `is_market_open()` returns `True`; KiteTicker subscriptions resume.
+- At 19:00 it returns `False`; displays freeze with `as_of=19:00`.
+- Gates without a date row follow the holiday rule (MCX opens at 17:00 for the evening session).
 
 ---
 
@@ -4039,42 +4024,19 @@ this design section does not claim it explains that window.
   the canonical verdict for *display* routes: `/market/status`, the quote gate, and the watchlist
   movers gate. These hold YAML-shaped config.
 - Gate-shaped callers (`_get_segments()` dicts) call `is_market_open()` directly with the same
-  `exchange=`, `evening_open_on_holidays=`, and `special_sessions=` kwargs. They keep each gate's own
+  `exchange=` and `evening_open_on_holidays=` kwargs. They keep each gate's own
   `exchange_schedule` hours and do not substitute the YAML `sessions` list. This applies to the perf
   probe, the ticker watchdog, and the simulator guards.
 - Holiday branch: the evening-open rule requires a weekday (`today.weekday() < 5`).
 - **Order-path gate.** Order placement, template attach, chase, the agent close-all action, and
   `market_hours`-scheduled agents gated on `agent_engine._ae_segment_flags`. That function never
-  honoured `evening_open_on_holidays` or `special_sessions`, so it falsely rejected a genuinely open
-  MCX evening session on a holiday (live-reported 2026-10-20). It now threads both into
-  `is_market_open()` and no longer falls back to a live probe on holidays.
-- **Per-call-site status** (each line stands alone; there is no shared denominator):
-  - Ticket (`_ticket_gate_market_hours_and_align_price`), basket (per-leg LIVE gate), chase
-    (`_chase_order_impl`): **closed**. Each awaits `_prewarm_special_sessions_for_exchange()` before
-    the sync `_build_now_ctx()`.
-  - Template-attach offhours wing gate (`_check_offhours_wing_gate`, called only from the async
-    `_apply_template_to_order_impl`): **closed**. The caller awaits the same prewarm first.
-  - `market_lifecycle.poll()`: **closed**, and the highest-stakes site because it drives
-    `close_settled` and `daily_book` snapshot writes. It awaits
-    `fetch_special_sessions_async(segment["exchange"])` directly, not via the helper. The helper
-    resolves `holiday_exchange`, which for the synthesized `cds` segment (raw key `"CDS"`) warms the
-    wrong cache key.
-  - `apply_plan_live`: **never exposed**. It runs via `asyncio.to_thread` in `_route_apply_path()`,
-    so the main-loop self-deadlock guard never applies. Earlier docs listing it as exposed were
-    wrong.
-  - `_exchange_open_for_attach`: **deleted** (dead code, zero production callers). Earlier docs
-    listed it as a live ticket-gate call site, which was wrong.
-  - `run_cycle` and `actions.py`: **never exposed**. `run_cycle` builds its context in a worker
-    thread via `asyncio.to_thread(_build_context, ...)`.
-  - **Accepted residual, not fixed.** Sync main-loop callers (the `routes/agents.py` dry-run, the
-    watchlist movers gate, the quote segment check, the simulator guards) share the warm-cache
-    mitigation only. None is a real-money order-placement path. The list is not exhaustive.
+  honoured `evening_open_on_holidays`, so it falsely rejected a genuinely open MCX evening session
+  on a holiday (live-reported 2026-10-20). It now passes it to `is_market_open()` and no longer falls
+  back to a live probe on holidays. Date rows are read from the schedule cache, so no per-caller
+  prewarm is needed (#98).
 - **Other fixes in this pass.** `_EXCHANGE_TO_SEGMENT` had no `NCO` entry, so every NCO order was
   rejected as market-closed; added (`a7c3375f`). Both cache functions key on the IST date
   (`timestamp_indian().date()`), not the system-local date, because the server runs on UTC.
-  `fetch_special_sessions()` no longer caches a failed lookup as `[]`.
-- **Known limitation.** Same-day operator edits to `market_special_sessions` are not picked up until
-  a restart or the next 05:30 refresh.
 - Probe cost: `is_trading_day()` probes only when the calendar says closed, the clock is inside
   09:00–23:30, and an exchange is passed. About once a minute per exchange, cached. The newly
   exchange-passing sites are monitored. `probe=False` on `_segment_is_open` is the planned escape
@@ -4086,13 +4048,11 @@ this design section does not claim it explains that window.
 
 #### MCX evening-closed holidays (2026-10-20)
 
-- NSE holiday-master `COM` entries carry `evening_session`. Dates marked "Closed" get a zero-width
-  `market_special_sessions` row (`exchange='MCX'`, `source='nse_auto'`) that closes MCX all day.
-  Weekend dates are excluded, because `next_market_open_ist()` treats row existence as open on
-  weekends.
+- NSE holiday-master `COM` entries carry `evening_session`. Dates marked "Closed" get a closed MCX
+  date row (`source='nse_auto'`) that closes MCX all day. Weekend dates are excluded.
 - The fetch returns `None` on any failure, including a malformed feed. Only a successful fetch
   (even an empty one) is reconciled against.
-- The ON CONFLICT clause only updates `nse_auto` rows, so operator rows are never overwritten.
+- The feed never writes over an operator's row (`schedule_store.supersede`).
 - The upsert reconciles: it deletes an `nse_auto` row once NSE revises that date's evening back to
   Open. The scope is future-or-today dates only. It also refuses to reconcile when the fresh set is
   empty but auto-rows exist. **Known residual edge:** that guard tests the raw closed-set, not the
@@ -6380,8 +6340,8 @@ the nightly disconnect and morning reconnect belong there, not in the API proces
   `exchange_schedule` for the current IST date. A date-override row, such as a DST-shifted MCX
   close, moves the window. `exchange_schedule` is the table because `_ds_tick_mcx_stop()` already
   uses it for "when does MCX close today" through `exchange_clock._effective_gate_rows("MCX")`.
-  Reading the same table keeps conn_service agreeing with the API process. `market_special_sessions`
-  models whether a session exists, not its boundaries, so it was rejected. The read is
+  Reading the same table keeps conn_service agreeing with the API process. A special session is a date row of the same
+  table (#98). The read is
   `_read_exchange_schedule_rows_async()` ([broker_apis.py:3237](../backend/brokers/broker_apis.py#L3237)).
   It is a plain async DB read. It does not use `exchange_clock`'s in-process cache, which only the
   API process populates.

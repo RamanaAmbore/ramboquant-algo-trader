@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import migrated
 from backend.api.helpers import exchange_clock as ec
 from backend.api.helpers import exchange_clock_holidays as ech
 
@@ -61,24 +62,21 @@ async def test_no_override_answers(name, monkeypatch):
     day, want = EXPECTED[name]
     now = datetime(day.year, day.month, day.day, 11, 0, tzinfo=IST)
     holidays = {HOL}
-    specials = lambda e="NSE": [ZERO_ROW] if (e == "MCX" and day == ZERO) else []
+
+    rows = ROWS + (migrated({"MCX": [ZERO_ROW]}) if day == ZERO else [])
 
     async def _load():
-        ec._CACHE, ec._cache_loaded_at = list(ROWS), __import__("time").monotonic()
+        ec._CACHE, ec._cache_loaded_at = list(rows), __import__("time").monotonic()
 
-    monkeypatch.setattr(ec, "_CACHE", list(ROWS))
+    monkeypatch.setattr(ec, "_CACHE", list(rows))
     monkeypatch.setattr(ec, "_cache_loaded_at", __import__("time").monotonic())
     monkeypatch.setattr(ec, "_force_refresh", _load)
     monkeypatch.setattr(ec, "_TODAY_NSE_OPEN", None if day == HOL else time(8, 0))
     monkeypatch.setattr(ech, "_HOLIDAYS", {"NSE": frozenset(holidays), "MCX_FULL": frozenset()})
     monkeypatch.setattr(ba, "fetch_holidays", lambda e="NSE": set(holidays))
-    monkeypatch.setattr(ba, "fetch_special_sessions", specials)
-    monkeypatch.setattr(ba, "fetch_special_sessions_async", AsyncMock(side_effect=specials))
-    monkeypatch.setattr(ba, "_read_special_sessions_async", AsyncMock(side_effect=lambda e, d: specials(e)))
     monkeypatch.setattr(market_probe, "probe_market_active", lambda e: False)
     monkeypatch.setattr(dtu, "timestamp_indian", lambda: now)
     monkeypatch.setattr(holidays_store, "get_or_fetch_holidays", AsyncMock(return_value=set(holidays)))
-    monkeypatch.setattr(expiry_freeze, "_has_special_session", AsyncMock(return_value=False), raising=False)
     dtu.clear_close_time_cache()
     result = SimpleNamespace(first=lambda: None)
     session = SimpleNamespace(execute=AsyncMock(return_value=result))

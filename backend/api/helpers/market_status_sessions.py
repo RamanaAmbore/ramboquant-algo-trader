@@ -2,8 +2,8 @@
 
 The frontend gates (`frontend/src/lib/marketHours.js`) carried their own NSE /
 MCX / CDS open and close literals. This returns the window the backend itself
-resolves for today (YAML segment sessions, MCX DST-aware, a same-day special
-session such as Muhurat replacing the regular window), so the UI follows the
+resolves for today (YAML segment sessions, MCX DST-aware, a schedule date row
+such as a Muhurat session replacing the regular window), so the UI follows the
 backend instead of a second copy. The frontend keeps literals only as the
 cold-start fallback, in one place.
 """
@@ -35,13 +35,13 @@ def window_for(cfg: dict, today, special_rows: "list[dict] | None") -> dict:
     return {"open": _hhmm(o), "close": _hhmm(c), "special": False}
 
 
-def _with_schedule(cfg: dict, key: str, today, special: list) -> list:
-    """A schedule date row replaces the special rows (#142); zero-width = closed."""
+def _date_row_windows(cfg: dict, key: str, today) -> list:
+    """The day's schedule date row as windows (#142); zero-width = closed, [] = none."""
     from backend.api.helpers import market_status_resolver as msr
     exchange = {"nse": "NSE", "mcx": "MCX", "cds": "CDS", "nfo": "NFO"}[key]
     hit = msr.override(today, exchange, _regular_window(cfg or {}, today)[0])
     if hit is None:
-        return special
+        return []
     opens = _regular_window(cfg or {}, today)[0]
     return [{"start": s, "end": e} for s, e in hit.windows] or [{"start": opens, "end": opens}]
 
@@ -60,9 +60,7 @@ async def today_session_windows(now) -> dict:
         if not cfg:
             continue
         try:
-            from backend.brokers.broker_apis import fetch_special_sessions_async
-            special = await fetch_special_sessions_async(str(cfg.get("holiday_exchange", "NSE")).upper())
-            out[key] = window_for(cfg, today, _with_schedule(cfg, key, today, special))
+            out[key] = window_for(cfg, today, _date_row_windows(cfg, key, today))
         except Exception:
             continue
     return out

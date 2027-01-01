@@ -12,6 +12,8 @@ import pytest
 
 from backend.api.algo.agent_engine import _cycle_outside_fire_at
 
+from backend.tests.session_rows import migrated
+
 IST = ZoneInfo("Asia/Kolkata")
 NSE = SimpleNamespace(slug="market-open-nse", fire_at_time="09:15")
 MCX = SimpleNamespace(slug="market-open-mcx", fire_at_time="09:00")
@@ -27,8 +29,7 @@ def _skip(agent, day, h, m, *, special=None, holidays=None):
     def hol(exch="NSE"):
         return set((holidays or {}).get(exch, set()))
 
-    with patch("backend.brokers.broker_apis.fetch_special_sessions",
-               side_effect=lambda e="NSE": (special or {}).get(e, [])), \
+    with patch("backend.api.helpers.exchange_clock._CACHE", migrated(special)), \
          patch("backend.brokers.broker_apis.fetch_holidays", side_effect=hol), \
          patch("backend.api.algo.agent_fire_at._gate_row_open", return_value=True):
         return _cycle_outside_fire_at(agent, now, bypass_schedule=False)
@@ -84,8 +85,7 @@ def test_special_session_for_other_date_ignored():
 def test_gate_row_without_open_time_blocks_the_day():
     now = datetime(2026, 12, 24, 9, 16, tzinfo=IST)
     from backend.api.algo import agent_fire_at as af
-    with patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]), \
-         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
          patch.object(af, "_gate_row_open", return_value=False):
         assert af.open_plan(NSE, now)[0] is False
 
@@ -93,7 +93,7 @@ def test_gate_row_without_open_time_blocks_the_day():
 def test_calendar_failure_fails_open():
     now = datetime(2026, 12, 24, 9, 16, tzinfo=IST)
     from backend.api.algo import agent_fire_at as af
-    with patch("backend.brokers.broker_apis.fetch_special_sessions", side_effect=RuntimeError("x")):
+    with patch("backend.api.helpers.market_status_resolver.date_rows", side_effect=RuntimeError("x")):
         assert af.open_plan(NSE, now) == (True, "09:15")
 
 

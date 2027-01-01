@@ -5,7 +5,9 @@ See backend/api/background.py for the facade that re-exports every name."""
 import asyncio
 import time as _time
 from datetime import date, datetime, timedelta, time as dtime
-from backend.api.helpers.market_status_resolver import day_override, representative_exchange, session_close
+from backend.api.helpers.market_status_resolver import (
+    day_override, representative_exchange, schedule_unknown, session_close,
+)
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.exchange_clock import is_trading_day_today
 from backend.brokers.client import is_cutover_on
@@ -811,7 +813,7 @@ _CAL_UNKNOWN = "unknown"
 
 
 # Throttles the closed-day DB recheck (item 5) — each recheck is a real
-# `market_special_sessions` round-trip per configured segment; once
+# `exchange_schedule` date rows round-trip per configured segment; once
 # today has been confirmed closed, re-verify every 5 min rather than
 # every 30s tick for the rest of the 08:00-23:30 window.
 _TICKER_RECHECK_INTERVAL_S = 300.0
@@ -973,36 +975,18 @@ async def _ticker_calendar_verdict(today: date) -> str:
     would always read False and the ticker would never connect. This
     asks a different question: will EITHER segment trade AT ALL today.
 
-    Reads `market_segments` directly (the same YAML block
-    `_segment_is_open()`/`warm_special_sessions_cache()` use) rather than
-    `_get_segments()`'s gate-shaped dicts — `_get_segments()`'s
-    exchange_clock-warm branch sets `holiday_exchange` to the GATE name
-    ("NON-MCX"/"MCX"), not a real exchange code, which would silently
-    mis-key `fetch_holidays()`/`market_special_sessions` for the equity
-    segment.
+    Reads `market_segments` directly (the same YAML block `_segment_is_open()`
+    uses) rather than `_get_segments()`'s gate-shaped dicts, whose
+    `holiday_exchange` is the GATE name and would mis-key `fetch_holidays()`.
 
     Per segment:
-      1. Today in `market.extra_trading_days` (operator override, e.g.
-         Muhurat Diwali / SEBI special Saturday) → OPEN.
-      2. Calendar (weekday + `fetch_holidays(holiday_exchange)`) says a
-         trading day → OPEN. No probe — `is_trading_day()` is called
-         with no `exchange=`/`now=`, so this stays DB/config-only, never
-         a live broker call (this function can run every 30s for hours
-         on a closed day's recheck loop).
-      3. Calendar says closed — a FRESH (no per-IST-date cache; a
-         same-day operator addition must be seen without a restart)
-         `market_special_sessions` row for today on this exchange with a
-         non-zero-width window (`start != end`) means OPEN (a
-         late-announced/ad-hoc session).
-      4. A zero-width override row (the auto-inserted "MCX evening
-         closed" marker) means CLOSED for this segment and blocks the
-         evening-open default below — it must never be treated as an
-         open signal.
-      5. No special-session row at all, `evening_open_on_holidays` is
-         set for this segment (MCX's default), and today is a weekday
-         → OPEN — mirrors `is_market_open()`'s own precedence for this
-         exact case.
-      6. Otherwise this segment is CLOSED.
+      1. A schedule date row for today (special session, or a closure such as
+         the feed's "MCX evening closed") decides, read fresh each time.
+      2. Calendar (weekday + holiday list) says a trading day → OPEN. No probe —
+         `is_trading_day()` is called with no `exchange=`/`now=`, so this stays
+         DB/config-only (it can run every 30s on a closed day).
+      3. `evening_open_on_holidays` (MCX) on a weekday → OPEN.
+      4. Otherwise CLOSED, or UNKNOWN when the schedule could not be loaded.
 
     Returns `_CAL_OPEN` the moment any segment resolves OPEN (short-
     circuits — does not consult the remaining segments). Returns
@@ -1013,20 +997,16 @@ async def _ticker_calendar_verdict(today: date) -> str:
     `get_ticker_calendar_status()`'s reason text can tell the two apart.
     """
     try:
-        from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
-        from backend.brokers.broker_apis import fetch_holidays, _read_special_sessions_async
+        from backend.brokers.broker_apis import fetch_holidays
 
-        extra = _parse_extra_trading_days()
         await exchange_clock.refresh()  # #142: date rows rank above everything below
-        any_uncertain = False
+        any_uncertain = schedule_unknown()  # a declared session may be unread
         for seg_cfg in _calendar_segments():
             exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
             if (row_hit := day_override(today, representative_exchange(seg_cfg))) is not None:  # #142
                 if row_hit:
                     return _CAL_OPEN
                 continue
-            if today in extra:
-                return _CAL_OPEN
             try:
                 # Offloaded to a thread (matches `_watchdog_check_market_open`'s
                 # own `await asyncio.to_thread(fetch_holidays, exch)`) — Tier
@@ -1040,21 +1020,8 @@ async def _ticker_calendar_verdict(today: date) -> str:
                 logger.warning("[TICKER-CALENDAR] fetch_holidays(%s) failed: %s", exch, e)
                 any_uncertain = True
                 continue
-            if is_trading_day(today, holidays, extra_trading_days=extra):
+            if is_trading_day(today, holidays):
                 return _CAL_OPEN
-            try:
-                special = await _read_special_sessions_async(exch, today)
-            except Exception as e:
-                logger.warning("[TICKER-CALENDAR] special-sessions(%s) failed: %s", exch, e)
-                any_uncertain = True
-                continue
-            if any(s.get("start") != s.get("end") for s in (special or [])):
-                return _CAL_OPEN
-            if special:
-                # An explicit zero-width (closed) override row exists for
-                # today on this exchange — blocks the evening-open
-                # default below; do not fall through to it.
-                continue
             evening = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
             if evening and today.weekday() < 5:
                 return _CAL_OPEN
@@ -1154,7 +1121,7 @@ async def _ticker_calendar_refresh_idle_status(today: date) -> None:
         # idle mark is re-verified, but only after the shared recheck
         # interval elapses, mirroring `_ticker_calendar_decide_and_act`'s
         # own throttle so an overnight closed window doesn't hit
-        # `market_special_sessions` every 30s for hours.
+        # `exchange_schedule` date rows every 30s for hours.
         if not st.get("idle"):
             return
         if _time.time() - float(st.get("checked_at") or 0.0) < _TICKER_RECHECK_INTERVAL_S:

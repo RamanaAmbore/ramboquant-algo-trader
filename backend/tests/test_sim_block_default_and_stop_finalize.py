@@ -39,10 +39,6 @@ def _fake_holidays(exchange: str) -> set:
     return set()
 
 
-def _fake_special_sessions(exchange: str) -> list:
-    return []
-
-
 # ---------------------------------------------------------------------------
 # Fix 1 — simulator.block_during_market_hours default flipped True -> False
 # ---------------------------------------------------------------------------
@@ -99,7 +95,6 @@ def test_sim_start_not_blocked_by_default_during_real_market_hours():
                  "holiday_exchange": "MCX"},
              ]), \
              patch("backend.brokers.broker_apis.fetch_holidays", side_effect=_fake_holidays), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions), \
              patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=_MARKET_OPEN_NOW):
             # Precondition: the market really does read open at this fixture,
             # otherwise this test would pass for the wrong reason (segment
@@ -122,7 +117,6 @@ def test_sim_start_can_still_be_blocked_when_operator_opts_in():
               "holiday_exchange": "MCX"},
          ]), \
          patch("backend.brokers.broker_apis.fetch_holidays", side_effect=_fake_holidays), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions), \
          patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=_MARKET_OPEN_NOW):
         with pytest.raises(HTTPException) as exc_info:
             sim._market_hours_block_check()

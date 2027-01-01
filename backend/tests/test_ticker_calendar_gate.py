@@ -30,6 +30,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import migrated
 from backend.tests.market_cycle_helpers import ticker_engine, ticker_pass
 
 _IST = ZoneInfo("Asia/Kolkata")
@@ -59,21 +60,32 @@ def _clean_state():
 # _ticker_calendar_verdict
 # ---------------------------------------------------------------------------
 
+@pytest.fixture(autouse=True)
+def _loaded_schedule(monkeypatch):
+    """A loaded schedule with no date row for the test days (an unloaded one
+    answers UNKNOWN)."""
+    import time
+    from types import SimpleNamespace
+    from backend.api.helpers import exchange_clock as ec
+    default = SimpleNamespace(gate="NON-MCX", date=None, exchanges=["NSE"], is_open=True,
+                              source="system", reason=None, weekdays=[0, 1, 2, 3, 4],
+                              open_time=dtime(8, 0), close_time=dtime(15, 30),
+                              session_name="regular", snapshot_time=None,
+                              snapshot_reset_time=dtime(8, 0))
+    monkeypatch.setattr(ec, "_CACHE", [default])
+    monkeypatch.setattr(ec, "_cache_loaded_at", time.monotonic())
+
+
 async def test_verdict_open_on_plain_weekday_no_holiday():
-    """A normal weekday with no holiday resolves OPEN without ever
-    needing to consult special sessions (guards against the trap of
+    """A normal weekday with no holiday resolves OPEN with no date
+    row (guards against the trap of
     using an "is open right now" check, which would read False at the
     08:00 decision point before any session has opened)."""
     import backend.api.background as bg
 
     monday = date(2026, 10, 19)  # confirmed Monday
     with patch("backend.api.background.config", {"market_segments": _SEGMENTS}), \
-         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch(
-             "backend.brokers.broker_apis._read_special_sessions_async",
-             new_callable=AsyncMock,
-             side_effect=AssertionError("must not be called — calendar already says open"),
-         ):
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         verdict = await bg._ticker_calendar_verdict(monday)
     assert verdict == bg._CAL_OPEN
 
@@ -83,11 +95,7 @@ async def test_verdict_closed_on_weekend_with_no_special_session():
 
     saturday = date(2026, 10, 17)  # confirmed Saturday
     with patch("backend.api.background.config", {"market_segments": _SEGMENTS}), \
-         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch(
-             "backend.brokers.broker_apis._read_special_sessions_async",
-             new_callable=AsyncMock, return_value=[],
-         ):
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         verdict = await bg._ticker_calendar_verdict(saturday)
     assert verdict == bg._CAL_CLOSED
 
@@ -100,20 +108,16 @@ async def test_verdict_zero_width_special_session_stays_closed():
 
     a_holiday = date(2026, 10, 20)
 
-    async def _special(exch, today):
-        if exch == "MCX":
-            return [{"date": today, "start": dtime(0, 0), "end": dtime(0, 0)}]
-        return []
-
     with patch("backend.api.background.config", {"market_segments": _SEGMENTS}), \
          patch("backend.brokers.broker_apis.fetch_holidays", return_value={a_holiday}), \
-         patch("backend.brokers.broker_apis._read_special_sessions_async", side_effect=_special):
+         patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [
+             {"date": a_holiday, "start": dtime(0, 0), "end": dtime(0, 0)}]})):
         verdict = await bg._ticker_calendar_verdict(a_holiday)
     assert verdict == bg._CAL_CLOSED
 
 
 async def test_verdict_non_zero_width_special_session_opens():
-    """A late-announced, non-zero-width market_special_sessions row for
+    """A late-announced date row for
     today opens that segment, even though the base calendar says
     closed — this is the mechanism the closed-day recheck loop relies
     on to pick up a same-day special session."""
@@ -121,14 +125,10 @@ async def test_verdict_non_zero_width_special_session_opens():
 
     a_holiday = date(2026, 10, 20)
 
-    async def _special(exch, today):
-        if exch == "NSE":
-            return [{"date": today, "start": dtime(10, 0), "end": dtime(14, 0)}]
-        return []
-
     with patch("backend.api.background.config", {"market_segments": _SEGMENTS}), \
          patch("backend.brokers.broker_apis.fetch_holidays", return_value={a_holiday}), \
-         patch("backend.brokers.broker_apis._read_special_sessions_async", side_effect=_special):
+         patch("backend.api.helpers.exchange_clock._CACHE", migrated({"NSE": [
+             {"date": a_holiday, "start": dtime(10, 0), "end": dtime(14, 0)}]})):
         verdict = await bg._ticker_calendar_verdict(a_holiday)
     assert verdict == bg._CAL_OPEN
 
@@ -142,30 +142,22 @@ async def test_verdict_evening_open_on_holiday_weekday_opens():
     assert a_holiday.weekday() < 5
 
     with patch("backend.api.background.config", {"market_segments": _SEGMENTS}), \
-         patch("backend.brokers.broker_apis.fetch_holidays", return_value={a_holiday}), \
-         patch(
-             "backend.brokers.broker_apis._read_special_sessions_async",
-             new_callable=AsyncMock, return_value=[],
-         ):
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value={a_holiday}):
         verdict = await bg._ticker_calendar_verdict(a_holiday)
     assert verdict == bg._CAL_OPEN
 
 
-async def test_verdict_extra_trading_days_override_opens_weekend():
-    """An operator-managed `market.extra_trading_days` entry (Muhurat
-    Saturday) opens a weekend without even consulting fetch_holidays."""
+async def test_verdict_extra_day_rows_open_a_weekend():
+    """Date rows for a Saturday open it without consulting fetch_holidays."""
     import backend.api.background as bg
 
     muhurat_sat = date(2026, 10, 17)
 
     with patch("backend.api.background.config", {"market_segments": _SEGMENTS}), \
-         patch(
-             "backend.shared.helpers.date_time_utils._parse_extra_trading_days",
-             return_value={muhurat_sat},
-         ), \
+         patch("backend.api.helpers.exchange_clock._CACHE", migrated(extra={muhurat_sat})), \
          patch(
              "backend.brokers.broker_apis.fetch_holidays",
-             side_effect=AssertionError("must not be called — extra_trading_days short-circuits"),
+             side_effect=AssertionError("must not be called — the date row decides"),
          ):
         verdict = await bg._ticker_calendar_verdict(muhurat_sat)
     assert verdict == bg._CAL_OPEN
@@ -184,12 +176,12 @@ async def test_verdict_fail_safe_to_unknown_on_error():
 
 
 async def test_verdict_outer_exception_fails_safe_to_unknown():
-    """A failure even constructing the extra_trading_days set (outermost
-    try/except) still resolves UNKNOWN, never raises."""
+    """A failure outside the per-segment lookups (outermost try/except) still
+    resolves UNKNOWN, never raises."""
     import backend.api.background as bg
 
     with patch(
-        "backend.shared.helpers.date_time_utils._parse_extra_trading_days",
+        "backend.api.background_tasks.session_cycle._calendar_segments",
         side_effect=RuntimeError("boom"),
     ):
         verdict = await bg._ticker_calendar_verdict(date(2026, 10, 17))

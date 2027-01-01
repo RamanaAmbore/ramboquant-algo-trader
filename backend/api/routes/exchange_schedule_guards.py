@@ -34,7 +34,10 @@ def check_edit_vs_clock(old, data, now: datetime) -> None:
 def resolved_source(old, data) -> str:
     """Keep `source='system'` when an edit leaves `close_time` unchanged, so
     the MCX DST sync (which touches only system rows) keeps maintaining it
-    (GAP-55). Changing `close_time` hands the row to the operator."""
+    (GAP-55). Changing `close_time` hands the row to the operator, as does any
+    edit of a holiday-feed row, so the feed never removes the operator's hours."""
+    if getattr(old, "source", None) == "nse_auto":
+        return "operator"
     if getattr(old, "source", None) == "system" and data.close_time == old.close_time:
         return "system"
     return data.source

@@ -811,13 +811,7 @@ async def test_hydrate_from_audit_runs_once_per_process(
             calls["n"] += 1
             return await super().execute(*a, **k)
 
-    # D4 (2026-10-20): poll() now also pre-warms the special-sessions cache
-    # per exchange on EVERY call (a separate, unrelated DB dependency from
-    # hydration). Stub it out here so this test's call counter stays scoped
-    # to hydration specifically, matching its own docstring/intent.
-    with patch("backend.api.database.async_session", _CountingSession([])), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-               new=AsyncMock(return_value=[])):
+    with patch("backend.api.database.async_session", _CountingSession([])):
         ml_mod._test_state_fn = lambda exch, now: False
         await lifecycle.poll()
         await lifecycle.poll()
@@ -899,168 +893,6 @@ async def test_close_transition_resets_settled_fired_after_hydration(
 
 
 
-# ---------------------------------------------------------------------------
-# D4 (2026-10-20) — poll() must pre-warm the special-sessions cache before
-# the per-exchange _exchange_is_open() loop, closing the same cold-cache/
-# main-loop-self-deadlock gap documented in
-# broker_apis.py:fetch_special_sessions for the OTHER genuinely-async call
-# sites (ticket/basket/chase). poll() itself runs on the main event loop
-# (`_task_market_lifecycle` -> `asyncio.create_task` -> `await
-# market_lifecycle.poll()`), and is the mechanism that drives
-# close_settled/daily_book snapshot writes -- the exact surface the
-# 2026-10-20 prev_close-corruption incident was about.
-# ---------------------------------------------------------------------------
-
-@pytest.mark.asyncio
-async def test_poll_prewarms_special_sessions_before_exchange_probe(
-    lifecycle, freeze_audit,
-):
-    """Reproduces the gap directly: a DB-confirmed MCX-evening-closed
-    special-session row (zero-width, start==end) exists for today, MCX's
-    segment has `evening_open_on_holidays=True`, today is a declared MCX
-    holiday, and the wall clock is 18:00 IST (inside the 17:00-23:30
-    evening window). `poll()` is simulated as genuinely running on the
-    main event loop (same `write_queue._main_loop` monkeypatch pattern as
-    `test_market_hours_unification.py`'s
-    `test_cold_cache_on_main_loop_fails_open_without_poisoning` /
-    `test_prewarm_closes_the_gap_for_the_3_genuinely_async_call_sites`).
-
-    Without the prewarm, `_exchange_is_open()`'s sync
-    `fetch_special_sessions()` call trips the main-loop self-deadlock
-    guard and fails open to `[]` for a cold cache -- the DB-confirmed
-    override becomes invisible, so `is_market_open()` falls through to
-    the blanket `evening_open_on_holidays` rule and reads MCX as OPEN,
-    flipping a previously-closed `_open_state["mcx"]` to open and firing
-    a spurious `mcx:open` event. With the prewarm, the cache is warmed
-    (via a real `await` of `_read_special_sessions_async`, no
-    `run_on_main_loop` hop, no deadlock risk) before `_exchange_is_open()`
-    runs, so the sync call hits a warm cache and sees the real
-    zero-width "closed all day" override -- MCX correctly stays closed
-    and no transition fires.
-    """
-    import asyncio
-    from datetime import time as dtime_
-    from unittest.mock import AsyncMock, patch
-    from zoneinfo import ZoneInfo
-    import backend.api.algo.market_lifecycle as ml_mod
-    import backend.brokers.broker_apis as _ba
-    import backend.api.persistence.write_queue as _wq
-
-    IST = ZoneInfo("Asia/Kolkata")
-    now_ist = datetime(2026, 11, 5, 18, 0, tzinfo=IST)
-    today = now_ist.date()
-
-    def _fake_enumerate(today=None):
-        return {
-            "mcx": {
-                "name": "commodity", "exchange": "MCX",
-                "sessions": [
-                    {"start": dtime_(9, 0), "end": dtime_(17, 0)},
-                    {"start": dtime_(17, 0), "end": dtime_(23, 30)},
-                ],
-                "hours_start": dtime_(9, 0), "hours_end": dtime_(23, 30),
-                "evening_open_on_holidays": True,
-            },
-        }
-
-    closed_row = [{"date": today, "start": dtime_(0, 0), "end": dtime_(0, 0)}]
-
-    # Simulate MCX was closed earlier today (day session over, pre-evening)
-    # — a real prior-closed state, not poll()'s own (buggy-seedable) cold
-    # start, so the spurious transition this test guards against is
-    # unambiguous.
-    lifecycle._open_state["mcx"] = False
-    lifecycle._settled_fired["mcx"] = False
-    lifecycle._last_close_at["mcx"] = None
-
-    loop = asyncio.get_running_loop()
-    orig_main_loop = _wq._main_loop
-    _ba._SPECIAL_SESSION_CACHE.clear()
-    try:
-        _wq._main_loop = loop  # poll() genuinely runs on the main loop
-        with patch.object(ml_mod, "_enumerate_exchanges", _fake_enumerate), \
-             patch.object(ml_mod, "timestamp_indian", lambda: now_ist), \
-             patch("backend.brokers.broker_apis.fetch_holidays", lambda exch: {today}), \
-             patch.object(_ba, "_read_special_sessions_async", new=AsyncMock(return_value=closed_row)):
-            res = await ml_mod.market_lifecycle.poll()
-    finally:
-        _wq._main_loop = orig_main_loop
-        _ba._SPECIAL_SESSION_CACHE.clear()
-
-    assert res["events"] == [], (
-        f"expected no transition — the DB-confirmed evening-closed "
-        f"override must keep MCX closed despite evening_open_on_holidays, "
-        f"got {res['events']}"
-    )
-    assert lifecycle.get_state()["open"]["mcx"] is False, (
-        "MCX must stay closed; a cold special-sessions cache must not "
-        "silently fall back to the blanket evening-open default"
-    )
-
-
-@pytest.mark.asyncio
-async def test_poll_prewarm_key_matches_exchange_is_open_lookup_for_every_segment(
-    lifecycle, freeze_audit,
-):
-    """Regression found during review: poll()'s prewarm must warm the
-    special-sessions cache under the EXACT key `_exchange_is_open()`
-    will later look up -- `segment["exchange"]` directly -- not a
-    `holiday_exchange` resolution. The synthesized `cds` segment (from
-    `_enumerate_exchanges()`) carries `exchange="CDS"`, which does NOT
-    equal equity's own `holiday_exchange` of `"NSE"`. Prewarming via
-    `agent_engine._prewarm_special_sessions_for_exchange` (which
-    resolves `"CDS"` -> the `equity` segment -> `holiday_exchange`
-    `"NSE"`) would warm the `"NSE"` cache entry while `_exchange_is_open`
-    later calls `fetch_special_sessions("CDS")` — leaving CDS cold
-    despite the prewarm having run. Calling
-    `fetch_special_sessions_async(segment["exchange"])` directly avoids
-    this mismatch for every exchange, not just CDS."""
-    import asyncio
-    from datetime import time as dtime_
-    from unittest.mock import AsyncMock, patch
-    from zoneinfo import ZoneInfo
-    import backend.api.algo.market_lifecycle as ml_mod
-    import backend.brokers.broker_apis as _ba
-    import backend.api.persistence.write_queue as _wq
-
-    IST = ZoneInfo("Asia/Kolkata")
-    now_ist = datetime(2026, 11, 5, 10, 0, tzinfo=IST)
-
-    def _fake_enumerate(today=None):
-        return {
-            "nse": {"name": "equity", "exchange": "NSE",
-                    "sessions": [{"start": dtime_(9, 15), "end": dtime_(15, 30)}],
-                    "hours_start": dtime_(9, 15), "hours_end": dtime_(15, 30),
-                    "evening_open_on_holidays": False},
-            "cds": {"name": "currency", "exchange": "CDS",
-                    "sessions": [{"start": dtime_(9, 15), "end": dtime_(15, 30)}],
-                    "hours_start": dtime_(9, 15), "hours_end": dtime_(15, 30),
-                    "evening_open_on_holidays": False},
-        }
-
-    loop = asyncio.get_running_loop()
-    orig_main_loop = _wq._main_loop
-    _ba._SPECIAL_SESSION_CACHE.clear()
-    cached_keys: set = set()
-    try:
-        _wq._main_loop = loop
-        with patch.object(ml_mod, "_enumerate_exchanges", _fake_enumerate), \
-             patch.object(ml_mod, "timestamp_indian", lambda: now_ist), \
-             patch("backend.brokers.broker_apis.fetch_holidays", lambda exch: set()), \
-             patch.object(_ba, "_read_special_sessions_async", new=AsyncMock(return_value=[])):
-            await ml_mod.market_lifecycle.poll()
-        cached_keys = set(_ba._SPECIAL_SESSION_CACHE.keys())
-    finally:
-        _wq._main_loop = orig_main_loop
-        _ba._SPECIAL_SESSION_CACHE.clear()
-
-    assert "CDS" in cached_keys, (
-        f"poll() must warm the cache under segment['exchange'] directly "
-        f"for every segment, including the synthesized cds entry — got "
-        f"cached keys {cached_keys}"
-    )
-    assert "NSE" in cached_keys
-
 
 @pytest.mark.asyncio
 async def test_funds_offhours_task_removed():
@@ -1140,8 +972,7 @@ async def test_exchange_is_open_mcx_stays_open_past_old_static_close_in_winter()
     today = date(2026, 11, 26)
     mcx_segment = _enumerate_exchanges(today=today)["mcx"]
 
-    with _patch("backend.brokers.broker_apis.fetch_holidays", lambda exch: set()), \
-         _patch("backend.brokers.broker_apis.fetch_special_sessions", lambda exch: []):
+    with _patch("backend.brokers.broker_apis.fetch_holidays", lambda exch: set()):
         still_open = _exchange_is_open(
             mcx_segment, datetime(2026, 11, 26, 23, 40, tzinfo=IST),
         )

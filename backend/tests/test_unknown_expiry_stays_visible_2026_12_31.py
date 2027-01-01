@@ -22,10 +22,9 @@ def _row(s, e, t, x):
 
 @pytest.fixture(autouse=True)
 def _calendar():
-    """Weekends only, no holidays, no special sessions."""
+    """Weekends only, no holidays, no date rows."""
     with patch("backend.api.persistence.holidays_store.get_or_fetch_holidays",
-               new=AsyncMock(return_value=set())), \
-         patch.object(expiry_freeze, "_has_special_session", new=AsyncMock(return_value=False)):
+               new=AsyncMock(return_value=set())):
         yield
 
 

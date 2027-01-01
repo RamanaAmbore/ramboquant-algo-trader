@@ -83,42 +83,6 @@ def format_dual_tz(dt) -> str:
     return f"{ist.strftime('%a %d %b %H:%M IST')} | {est.strftime('%a %d %b %H:%M %Z')}"
 
 
-def _parse_extra_trading_days() -> set:
-    """Parse `market.extra_trading_days` setting (CSV of YYYY-MM-DD) into
-    a set of `date` objects. Operator-managed list of weekend dates that
-    ARE trading days — Muhurat Diwali, special SEBI expiry Saturdays,
-    etc. Kite's holiday endpoint doesn't carry these (it only lists
-    weekday closures), so they need an explicit override or the
-    weekday-hardcode below silently treats them as closed.
-
-    Resolves to empty set on import error (settings table missing during
-    bootstrap) or parse failure (operator typed a malformed date)."""
-    try:
-        from backend.shared.helpers.settings import get_string
-        raw = get_string("market.extra_trading_days", "") or ""
-    except Exception:
-        return set()
-    out = set()
-    for part in raw.split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            from datetime import date as _date
-            y, m, d = part.split("-")
-            out.add(_date(int(y), int(m), int(d)))
-        except Exception:
-            # Bad input — log and skip. Don't crash the gate.
-            try:
-                from backend.shared.helpers.ramboq_logger import get_logger
-                get_logger(__name__).warning(
-                    f"market.extra_trading_days has invalid date {part!r}"
-                )
-            except Exception:
-                pass
-    return out
-
-
 def _widest_market_window(d=None) -> tuple:  # (MCX open, MCX close): no exchange trades outside
     return (_mt.MCX_OPEN, mcx_close_time(d))
 
@@ -133,14 +97,13 @@ def _calendar_says_closed(d, holiday_set: set | None) -> bool:
 
 
 def is_trading_day(d, holiday_set: set | None = None,
-                   extra_trading_days: set | None = None,
                    exchange: str | None = None,
                    now=None) -> bool:
     """Authoritative "is this a trading day?" check. Resolution order
     is layered cheapest-first so the broker probe runs only when it's
     actually needed:
 
-      1. Date is in `extra_trading_days` (operator override) → OPEN.
+      1. An `exchange_schedule` date row gives the date a session → OPEN.
       2. Calendar says open (weekday + not in holiday list) → OPEN.
          Skip probe — calendar is authoritative for the common path.
       3. Calendar says closed (holiday or weekend), AND `exchange` is
@@ -161,9 +124,8 @@ def is_trading_day(d, holiday_set: set | None = None,
     Probe call rate (rough):
       Mon-Fri non-holiday:  0 probes/day
       Holiday or weekend:   ~1/min during 09:00 to the MCX close (cache TTL)"""
-    if extra_trading_days is None:
-        extra_trading_days = _parse_extra_trading_days()
-    if d in extra_trading_days:
+    from backend.api.helpers.market_status_resolver import scheduled_open
+    if scheduled_open(d, exchange):
         return True
     if not _calendar_says_closed(d, holiday_set):
         return True
@@ -180,17 +142,6 @@ def is_trading_day(d, holiday_set: set | None = None,
             except Exception:
                 pass
     return False
-
-
-def _check_special_sessions(special_sessions, today, t) -> "bool | None":
-    """Check special-session override for today. Returns True/False if an override
-    applies, or None when no override exists for today (caller falls through)."""
-    if not special_sessions:
-        return None
-    today_overrides = [s for s in special_sessions if s.get("date") == today]
-    if not today_overrides:
-        return None
-    return any(s["start"] <= t < s["end"] for s in today_overrides)
 
 
 def resolve_dst_aware_sessions(seg_cfg: dict, today) -> "list | None":
@@ -419,25 +370,21 @@ def is_market_open(now, holiday_set: set, market_start: dtime = _mt.NSE_OPEN,
                    exchange: str | None = None,
                    *,
                    sessions: list | None = None,
-                   evening_open_on_holidays: bool = False,
-                   special_sessions: list | None = None) -> bool:
+                   evening_open_on_holidays: bool = False) -> bool:
     """
     Returns True if the market is currently open.
 
+    Date rows of `exchange_schedule` (special or changed sessions) rank above
+    this calendar check; callers apply them first (`market_status_resolver`).
+
     Precedence (highest to lowest):
 
-    ① Special-session override — if ``special_sessions`` contains a row
-      for today's date, it completely supersedes all other rules.  The
-      exchange is open iff ``now.time()`` is in ``[start_time, end_time)``
-      (half-open interval).  Holiday, regular-session, and probe checks
-      are all skipped.  Pass None if the caller hasn't fetched overrides.
-
-    ② Holiday check — if today is in ``holiday_set``:
+    ① Holiday check — if today is in ``holiday_set``:
       • ``evening_open_on_holidays=True`` → open only if
         ``now.time() >= 17:00`` AND in a published session window.
       • Otherwise → closed.
 
-    ③ Regular sessions — open if ``now.time()`` is inside at least one
+    ② Regular sessions — open if ``now.time()`` is inside at least one
       configured session window.
 
     Calling conventions (both supported):
@@ -452,26 +399,13 @@ def is_market_open(now, holiday_set: set, market_start: dtime = _mt.NSE_OPEN,
       When ``sessions`` is provided it overrides ``market_start`` /
       ``market_end``. The segment is open if ``now`` falls in ANY window.
 
-    Special-session (keyword): ``is_market_open(now, holidays, ...,
-                                                special_sessions=[...])``
-      ``special_sessions`` is a list of dicts with keys ``date``
-      (datetime.date), ``start`` (datetime.time), and ``end``
-      (datetime.time).  Pass only rows for the relevant exchange.
-
     - now: timezone-aware datetime in IST
     - holiday_set: set of date objects from fetch_holidays(exchange)
     - exchange (optional): forwarded to ``is_trading_day`` so the probe
       layer can identify which exchange to poll.
-    - special_sessions (optional): list of override rows; pass None if
-      the caller doesn't fetch them (normal path remains unchanged).
     """
     t = now.time().replace(second=0, microsecond=0)
     today = now.date()
-
-    # ① SPECIAL-SESSION OVERRIDE — highest precedence.
-    special_result = _check_special_sessions(special_sessions, today, t)
-    if special_result is not None:
-        return special_result
 
     # Resolve session windows — sessions list wins when provided.
     windows = _parse_session_windows(sessions, market_start, market_end)
@@ -504,8 +438,7 @@ def is_market_open(now, holiday_set: set, market_start: dtime = _mt.NSE_OPEN,
 def _segment_is_open(seg_cfg: dict, now, exchange: "str | None" = None) -> bool:
     """Return True if the given segment config is open right now.
 
-    Fetches holidays and special sessions for the segment's exchange,
-    then delegates to is_market_open. Returns False on any error so the
+    A schedule date row answers first, else holidays and is_market_open. Returns False on any error so the
     caller's loop can continue to the next segment.
 
     `sessions` is resolved via `resolve_dst_aware_sessions()` (not read
@@ -523,19 +456,13 @@ def _segment_is_open(seg_cfg: dict, now, exchange: "str | None" = None) -> bool:
         holidays = fetch_holidays(exch)
     except Exception:
         holidays = set()
-    try:
-        from backend.brokers.broker_apis import fetch_special_sessions
-        special = fetch_special_sessions(exch)
-    except Exception:
-        special = []
     from backend.api.helpers import market_status_resolver as msr
     hit = msr.rule_override(now.date(), exchange or msr.representative_exchange(seg_cfg),
-                            seg_cfg or {}, holidays=holidays, special=special)  # #142
+                            seg_cfg or {})  # #142
     if hit is not None: return hit.open_at(now.time())  # noqa: E701
     return is_market_open(
         now, holidays, seg_start, seg_end, exchange=exch,
         sessions=sessions, evening_open_on_holidays=evening,
-        special_sessions=special,
     )
 
 

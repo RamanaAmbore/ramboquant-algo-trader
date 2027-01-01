@@ -17,10 +17,7 @@ async def closed_exchange_reason(exchange: str, symbol: str | None = None) -> st
     re-validation then runs against that fresh state. Fails open on an
     internal error (the pre-existing behaviour), never blocks on doubt."""
     try:
-        from backend.api.algo.agent_engine import (
-            _build_now_ctx, _prewarm_special_sessions_for_exchange, _symbol_exchange_open,
-        )
-        await _prewarm_special_sessions_for_exchange(exchange)
+        from backend.api.algo.agent_engine import _build_now_ctx, _symbol_exchange_open
         if _symbol_exchange_open(exchange, _build_now_ctx(), symbol):
             return None
         return f"{exchange} is closed; the order stays HELD until it opens"

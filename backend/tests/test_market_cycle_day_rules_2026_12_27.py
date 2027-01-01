@@ -108,8 +108,7 @@ async def test_news_still_failed_after_08_00_gives_up_once_without_a_digest(tmp_
 
 async def test_content_does_not_depend_on_the_calendar_refresh(tmp_path):
     async with World(tmp_path / "db") as w:
-        with patch("backend.brokers.broker_apis._fetch_holidays_from_nse", lambda e: set()), \
-             patch("backend.brokers.broker_apis.warm_special_sessions_cache", AsyncMock()):
+        with patch("backend.brokers.broker_apis._fetch_holidays_from_nse", lambda e: set()):
             await w.tick(when(5, 30), boot=True)
         got = await w.content()
         assert not got["calendar"] and w.status()["calendar_refresh"] != "done", w.rows

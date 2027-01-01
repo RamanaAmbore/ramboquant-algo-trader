@@ -2414,243 +2414,20 @@ from backend.brokers.broker_calendar import (  # noqa: F401  re-export
 
 
 async def _upsert_mcx_evening_closed_sessions_coro(dates: set) -> int:
-    """Auto-insert a zero-width (``start_time == end_time == 00:00:00``)
-    ``market_special_sessions`` row for ``exchange="MCX"`` for each date
-    in *dates* — EXCLUDING weekend dates (verified:
-    ``next_market_open_ist()``'s weekend branch treats mere ROW EXISTENCE
-    for a date as "open" regardless of that row's own start/end window,
-    so auto-inserting a closed row on e.g. a Sunday would incorrectly
-    flip that Sunday to a valid trading day in that unrelated function).
+    """Write the feed's "MCX evening closed" dates into `exchange_schedule` as
+    closed date rows (`schedule_store.sync_evening_closed`).
 
-    ``source="nse_auto"`` so this NEVER collides with/overwrites an
-    operator-entered row (e.g. a Diwali Muhurat session) for the same
-    (exchange, date, start_time) — the ON CONFLICT clause only updates
-    rows this same auto-job previously wrote.  Idempotent — re-running
-    with the same *dates* re-upserts the identical row.
-
-    Reconciliation (2026-10-20 fix): also DELETEs any previously
-    auto-inserted row whose date is no longer in *dates* — i.e. NSE has
-    since revised that date's evening session back to "Open". Without
-    this, a date that briefly appeared "evening closed" in the feed
-    stayed wrongly blocked forever. The delete is deliberately narrow:
-    - ``exchange='MCX' AND source='nse_auto' AND start_time=end_time``
-      (the exact auto-insert marker) — NEVER an operator/manual row, and
-      NEVER a non-zero-width special session (a real Muhurat window).
-    - ``date >= today`` (IST) — NEVER a historical row; the past can't
-      be re-opened and doesn't need reconciling.
-    - computed as a set-difference against the freshly-queried existing
-      rows, not a blind "delete where date not in (...)" over the whole
-      table, so an empty *dates* genuinely means "clear everything
-      forward-looking" rather than relying on SQL array-vs-empty-list
-      edge cases.
-
-    **Caller contract, load-bearing**: *dates* must come from a
-    SUCCESSFUL fetch (``_fetch_mcx_evening_closed_dates()`` returning
-    not-``None``). Passing an empty set because the fetch FAILED (as
-    opposed to a genuine "nothing is closed this year" result) would
-    make this function delete every real evening-closed row during a
-    transient NSE outage — letting real orders through on an evening
-    MCX is genuinely, deliberately closed. This function has no way to
-    tell the two apart itself; callers must gate on the fetch's own
-    ``None``/not-``None`` distinction before calling this at all.
-
-    Returns ``len(rows)`` — the count of (post weekend-exclusion) dates
-    ATTEMPTED via the INSERT, not necessarily the count actually applied:
-    the ON CONFLICT clause's ``WHERE ... source = 'nse_auto'`` guard
-    silently skips any row whose existing (exchange, date, start_time)
-    key already belongs to an operator/manual row, so this count can
-    overstate what was really written for a date an operator has already
-    claimed. Any DB failure — upsert, reconcile, or connection — is
-    logged (not silently swallowed, previously `except Exception: return 0`
-    logged nothing at all) and returns 0.
-    """
-    from datetime import datetime, time as dtime, timezone
-    from sqlalchemy import text as _text, bindparam
-    from backend.shared.helpers.date_time_utils import timestamp_indian
+    **Caller contract**: *dates* must come from a SUCCESSFUL fetch
+    (``_fetch_mcx_evening_closed_dates()`` not ``None``); an empty set from a
+    failed fetch would reopen closed evenings. Returns 0 on any DB failure."""
     try:
-        from backend.api.database import async_session
-    except Exception as e:
-        logger.warning(f"_upsert_mcx_evening_closed_sessions_coro: DB session import failed: {e}")
-        return 0
-    non_weekend = {d for d in dates if d.weekday() < 5}
-    now_utc = datetime.now(timezone.utc)
-    today = timestamp_indian().date()
-    zero = dtime(0, 0, 0)
-    rows = [
-        {"exchange": "MCX", "date": d, "start_time": zero, "end_time": zero,
-         "reason": "MCX evening session closed (NSE holiday feed)",
-         "source": "nse_auto", "created_at": now_utc}
-        for d in non_weekend
-    ]
-    _upsert_sql = _text("""
-        INSERT INTO market_special_sessions
-            (exchange, date, start_time, end_time, reason, source, created_at)
-        VALUES
-            (:exchange, :date, :start_time, :end_time, :reason, :source, :created_at)
-        ON CONFLICT (exchange, date, start_time) DO UPDATE SET
-            end_time   = EXCLUDED.end_time,
-            reason     = EXCLUDED.reason,
-            source     = EXCLUDED.source
-        WHERE market_special_sessions.source = 'nse_auto'
-    """)
-    _select_existing_sql = _text("""
-        SELECT date FROM market_special_sessions
-        WHERE exchange = 'MCX' AND source = 'nse_auto'
-          AND start_time = end_time AND date >= :today
-    """)
-    try:
-        async with async_session() as s:
-            if rows:
-                await s.execute(_upsert_sql, rows)
-            existing = await s.execute(_select_existing_sql, {"today": today})
-            existing_dates = {r[0] for r in existing.fetchall()}
-            if not non_weekend and existing_dates:
-                # Defense-in-depth (2026-10-20 fix, re-scoped same day): an
-                # ALL-EMPTY fresh closed-set with existing auto-rows present
-                # is suspicious, not a legitimate "NSE revised everything
-                # back to open" — a real year carries ~8-9 evening-closed
-                # dates. This is a second layer behind item 3's
-                # None-on-malformed-COM fix: a renamed field or an
-                # all-entries-failed-to-parse response could still produce
-                # an innocent-looking empty `set()` through some other path.
-                # Skip the reconciliation delete entirely rather than wipe
-                # every real row.
-                #
-                # Checked against `non_weekend` (the weekday-filtered set
-                # that actually feeds the DELETE's `stale` computation
-                # below), not the raw `dates` param — a fetch returning only
-                # weekend-falling closed dates used to leave `dates`
-                # non-empty but `non_weekend` empty, bypassing this guard
-                # and reconciling away every existing row anyway. Closed.
-                logger.warning(
-                    "[MCX-EVENING-CLOSED] refusing to reconcile — fresh "
-                    "weekday closed-set is empty but %d existing auto-row(s) "
-                    "found; treating as suspicious, not a legitimate full "
-                    "revert: %s",
-                    len(existing_dates), sorted(existing_dates),
-                )
-            else:
-                stale = existing_dates - non_weekend
-                if stale:
-                    _delete_sql = _text("""
-                        DELETE FROM market_special_sessions
-                        WHERE exchange = 'MCX' AND source = 'nse_auto'
-                          AND start_time = end_time AND date IN :stale_dates
-                    """).bindparams(bindparam("stale_dates", expanding=True))
-                    await s.execute(_delete_sql, {"stale_dates": list(stale)})
-                    logger.info(
-                        "[MCX-EVENING-CLOSED] reconciled %d stale auto-row(s) "
-                        "no longer in the NSE feed's closed set: %s",
-                        len(stale), sorted(stale),
-                    )
-            await s.commit()
-        return len(rows)
+        from backend.api.helpers.schedule_store import sync_evening_closed
+        return await sync_evening_closed(dates)
     except Exception as e:
         logger.warning(
             f"_upsert_mcx_evening_closed_sessions_coro: DB upsert/reconcile "
-            f"failed (non-fatal, existing rows untouched this cycle): {e}"
-        )
+            f"failed (non-fatal, existing rows untouched this cycle): {e}")
         return 0
-# Each dict has keys: date (datetime.date), start (datetime.time),
-# end (datetime.time).  Empty lists are cached to avoid retry-storm.
-_SPECIAL_SESSION_CACHE: dict[str, tuple] = {}
-from backend.brokers import special_session_ttl as _ss_ttl  # GAP-26
-
-
-def fetch_special_sessions(exchange: str = "NSE") -> list[dict]:
-    """Return today's special-session override rows for ``exchange``.
-
-    Queries the ``market_special_sessions`` DB table (populated by
-    ``seed_special_sessions`` at startup + by the operator directly).
-    Results are cached with a daily TTL — the same bust-on-date-rollover
-    pattern as ``_HOLIDAY_CACHE``.  A genuinely empty query result is
-    cached (same "cache even on the confirmed-empty case" rationale as
-    ``fetch_holidays``) — a missing table (fresh deploy) never causes a
-    retry-storm.
-
-    Returns a list of dicts, each with:
-      ``{"date": datetime.date, "start": datetime.time, "end": datetime.time,
-      "reason": str | None}``
-
-    The list only contains rows whose ``date`` field equals today (IST).
-    Callers pass this list as ``special_sessions=`` to ``is_market_open``.
-
-    Cache key is the IST calendar date (``timestamp_indian().date()``), NOT
-    ``date.today()`` (2026-10-20 fix). The prod/dev servers run on UTC system
-    time (confirmed via ``timedatectl``), and IST is UTC+5:30 — between IST
-    00:00 and 05:30, ``date.today()`` still reports the PRIOR UTC day while
-    the real IST day has already rolled over, mis-keying the cache and
-    sending the DB query the wrong date for that ~5.5h window every night.
-    Fail-open: on any DB error, or when called from one of the async
-    contexts described below, returns ``[]`` for THIS call WITHOUT
-    caching it (2026-10-20 fix, see below).
-
-    Cold cache on the main event loop (2026-10-20, narrowed 2026-10-20):
-    unlike ``fetch_holidays``, this function has no Tier-1 in-process cache
-    pre-warmed by an independent async pathway that's reliably warm by
-    the time a sync caller runs. ``_read_special_sessions_sync`` goes
-    through ``run_on_main_loop``, whose self-deadlock guard returns
-    ``None`` instead of running the query when the caller is a coroutine
-    ALREADY running on the main loop (true deadlock risk: a sync
-    function can't block-wait on a coroutine scheduled on the very loop
-    it's currently executing on — that loop can never get a turn to run
-    it). Previously, that guard-triggered ``None`` was coerced to ``[]``
-    and CACHED for the rest of the day, permanently poisoning every later
-    caller (including genuinely-sync ones that could have queried
-    successfully) with a false "no special session today" for the
-    remainder of the day. Fixed: a guard/error result is never cached —
-    only a real, successful (possibly empty) query result is.
-
-    This gap is now CLOSED (not just mitigated) for every real
-    order/template/chase/lifecycle call site, per-site status (not an
-    "N of M" count — that framing was wrong twice already as the fix set
-    grew):
-
-      - Ticket placement (``orders_place.py``), basket
-        (``orders_basket.py``), and chase (``chase.py``) are ``async def``
-        all the way up, so each awaits ``fetch_special_sessions_async``
-        (via ``agent_engine.py``'s ``_prewarm_special_sessions_for_exchange``)
-        BEFORE calling the sync ``_build_now_ctx()``.
-      - ``market_lifecycle.poll()`` (2026-10-20, item 1) awaits
-        ``fetch_special_sessions_async(segment["exchange"])`` directly
-        (NOT via ``_prewarm_special_sessions_for_exchange`` — that helper
-        resolves through ``holiday_exchange``, which disagrees with the
-        raw per-exchange key this function's own ``exch`` lookup uses for
-        the synthesized ``cds`` segment) for every exchange, before its
-        per-exchange ``_exchange_is_open()`` loop.
-
-      (The former ``template_attach.py`` offhours-wing-gate and
-      ``apply_plan_live`` call sites no longer exist — that module was
-      removed with the Bracket/Template/GTT removal, T3.1-T3.4, 2026-11.)
-    """
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-
-    exch = (exchange or "NSE").upper().strip()
-    today = timestamp_indian().date()
-
-    cached = _SPECIAL_SESSION_CACHE.get(exch)
-    if _ss_ttl.fresh(exch, cached, today):
-        return cached[1]
-
-    try:
-        rows = _read_special_sessions_sync(exch, today)
-    except Exception:
-        # Defense-in-depth — `_read_special_sessions_sync` is designed to
-        # never raise (its own guard/error paths return `None`), but an
-        # unexpected exception here must still fail open rather than
-        # propagate, matching this function's documented "fail-open on
-        # any DB error" contract.
-        rows = None
-    if rows is None:
-        # Guard fired (no main loop / already on it) or a DB error —
-        # fail open for this call only; deliberately do NOT cache, so a
-        # later call (post-warm, or from a genuinely sync context) gets
-        # a real chance to populate the cache instead of being poisoned
-        # by this call's inability to query. An expired entry still beats [].
-        return cached[1] if cached and cached[0] == today else []
-
-    _ss_ttl.put(_SPECIAL_SESSION_CACHE, exch, today, rows)
-    return rows
 
 
 async def _read_exchange_schedule_rows_async(gate: str, today) -> list[dict]:
@@ -2668,10 +2445,7 @@ async def _read_exchange_schedule_rows_async(gate: str, today) -> list[dict]:
     module docstring ("Date-specific rows override the default for that
     particular calendar day"). Reading the SAME table conn_service's
     quiet-window gate must agree with the main API process about when
-    MCX closes/opens; a different table (e.g. ``market_special_sessions``,
-    which models a DIFFERENT concept — whether a session exists at all,
-    not what time an existing session starts/ends) would risk the two
-    processes disagreeing about the boundary.
+    MCX closes/opens.
 
     Deliberately does NOT read ``exchange_clock.py``'s in-process
     ``_CACHE`` — that cache is populated only in the main API process's
@@ -2679,8 +2453,7 @@ async def _read_exchange_schedule_rows_async(gate: str, today) -> list[dict]:
     silently read stale or empty state, the same class of cross-process
     staleness problem ``calendar_gate.py``'s own module docstring already
     documents for ``run_on_main_loop``-dependent paths. Plain
-    ``async with async_session()`` instead, mirroring
-    ``_read_special_sessions_async``'s shape exactly.
+    ``async with async_session()`` instead.
 
     Caller applies the override-wins-over-default precedence (mirrors
     ``exchange_clock._effective_gate_rows()``'s own logic) and the
@@ -2710,151 +2483,6 @@ async def _read_exchange_schedule_rows_async(gate: str, today) -> list[dict]:
         ]
 
 
-async def _read_special_sessions_async(exchange: str, today) -> list[dict]:
-    """Async DB read for ``market_special_sessions`` rows matching
-    ``(exchange, today)``. Hoisted to module level (was an inline
-    closure inside ``_read_special_sessions_sync``) so
-    ``warm_special_sessions_cache()`` can ``await`` it directly — no
-    ``run_on_main_loop`` hop, so no self-deadlock guard involved."""
-    from sqlalchemy import select
-    from backend.api.database import async_session
-    from backend.api.models import MarketSpecialSession
-    async with async_session() as sess:
-        result = await sess.execute(
-            select(MarketSpecialSession).where(
-                MarketSpecialSession.exchange == exchange,
-                MarketSpecialSession.date == today,
-            )
-        )
-        rows = result.scalars().all()
-        return [
-            {"date": r.date, "start": r.start_time, "end": r.end_time, "reason": r.reason}
-            for r in rows
-        ]
-
-
-def _read_special_sessions_sync(exchange: str, today) -> "list[dict] | None":
-    """Blocking DB read for market_special_sessions rows matching today.
-
-    Intentionally sync so ``fetch_special_sessions`` can be called from
-    non-async code (same rationale as ``_read_market_holidays_sync``).
-
-    Returns ``None`` (NOT ``[]``) when ``run_on_main_loop``'s
-    self-deadlock guard fires, or on any DB error — a distinct
-    "could-not-determine" sentinel so ``fetch_special_sessions`` never
-    mistakes a guard/error non-query for a genuine empty result and
-    caches it for the rest of the day (2026-10-20 fix).
-    """
-    from backend.api.persistence.write_queue import run_on_main_loop
-    return run_on_main_loop(_read_special_sessions_async(exchange, today), default=None)
-
-
-async def warm_special_sessions_cache() -> None:
-    """Pre-warm ``_SPECIAL_SESSION_CACHE`` for every configured segment's
-    ``holiday_exchange`` (plus ``NSE``) via a direct ``await`` of
-    ``_read_special_sessions_async`` — no ``run_on_main_loop`` involved,
-    so no self-deadlock risk, since we ARE the async context.
-
-    Call sites: once at startup, right after ``seed_special_sessions()``
-    (``database.py``), and again after each successful daily 05:30
-    holiday refresh (``_task_holiday_refresh`` in ``background.py``) so
-    the cache re-warms on the new calendar day before the first sync
-    caller needs it. This is now a BACKSTOP, not the primary mitigation
-    — every real call site (ticket, basket, chase, template attach's
-    offhours wing gate, ``market_lifecycle.poll()``) prewarms its own
-    exchange synchronously from its own async context before it's
-    needed (see ``fetch_special_sessions``'s docstring for the full
-    per-site list). This function still matters for the genuinely-sync
-    read paths that never prewarm per-call at all.
-
-    Best-effort: any DB error for one exchange is caught and logged
-    (warning, not debug — 2026-10-20 fix, see the call site below) so a
-    single failure never blocks the others or the caller's own
-    startup/refresh flow, while still being visible at default log level.
-
-    Keys the warmed entry on the IST calendar date, matching
-    ``fetch_special_sessions``'s cache-key fix (2026-10-20) — using the
-    system-local/UTC date here would warm the cache under the WRONG key
-    during the 00:00-05:30 IST window, so a sync caller's lookup in that
-    window would still miss (cached[0] != today) despite having just run.
-    """
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-    from backend.shared.helpers.utils import config as _cfg
-
-    today = timestamp_indian().date()
-    segs = _cfg.get("market_segments", {}) or {}
-    exchanges = {
-        str((seg or {}).get("holiday_exchange", "NSE")).upper().strip()
-        for seg in segs.values()
-    }
-    exchanges.add("NSE")
-    for exch in exchanges:
-        if not exch:
-            continue
-        try:
-            rows = await _read_special_sessions_async(exch, today)
-        except Exception as e:
-            # warning (not debug, 2026-10-20 fix) — a persistent failure
-            # here silently turns off the evening-closed-holiday gate for
-            # every sync caller that relies on this warm, since a cold
-            # cache hit from the main loop fails open to []. Must be
-            # visible at default log level, not opt-in debug.
-            logger.warning(f"warm_special_sessions_cache: {exch} failed: {e}")
-            continue
-        _ss_ttl.put(_SPECIAL_SESSION_CACHE, exch, today, rows)
-
-
-async def fetch_special_sessions_async(exchange: str = "NSE") -> list[dict]:
-    """Async counterpart to ``fetch_special_sessions`` for callers that are
-    themselves coroutines already running on the main event loop (2026-10-20
-    fix, closes the cold-cache gap for them specifically).
-
-    Same cache (``_SPECIAL_SESSION_CACHE``), same IST-date key, same
-    "never cache a failure" discipline — but on a cache miss this awaits
-    ``_read_special_sessions_async`` DIRECTLY, with no ``run_on_main_loop``
-    hop at all, so there is no self-deadlock guard to trip: the caller
-    already IS the async context the DB read needs.
-
-    Callers:
-
-      - The genuinely-async call sites that reach ``_ae_segment_flags``
-        (ticket placement, basket, chase) await this via ``agent_engine.
-        py``'s ``_prewarm_special_sessions_for_exchange`` BEFORE calling
-        the existing sync ``_build_now_ctx()``, which then finds a warm
-        cache and never needs the guard-prone sync path at all for that
-        call.
-      - ``market_lifecycle.poll()`` (2026-10-20, item 1) also awaits
-        this directly, once per exchange in ``_enumerate_exchanges()``,
-        passing the raw ``segment["exchange"]`` value rather than going
-        through ``_prewarm_special_sessions_for_exchange``'s
-        ``holiday_exchange`` resolution — see that helper's own
-        docstring for why (the synthesized ``cds`` segment's raw key
-        disagrees with its ``holiday_exchange``).
-    """
-    from backend.shared.helpers.date_time_utils import timestamp_indian
-
-    exch = (exchange or "NSE").upper().strip()
-    today = timestamp_indian().date()
-
-    cached = _SPECIAL_SESSION_CACHE.get(exch)
-    if _ss_ttl.fresh(exch, cached, today):
-        return cached[1]
-
-    try:
-        rows = await _read_special_sessions_async(exch, today)
-    except Exception as e:
-        # warning (not debug, 2026-10-20 fix) — same rationale as
-        # warm_special_sessions_cache's failure log above: a persistent
-        # DB failure here silently turns off the evening-closed-holiday
-        # gate for ticket/basket/chase/template-attach, and must be
-        # visible at default log level.
-        logger.warning(f"fetch_special_sessions_async: {exch} failed: {e}")
-        return []
-
-    _ss_ttl.put(_SPECIAL_SESSION_CACHE, exch, today, rows)
-    return rows
-
-
 def fetch_holidays(exchange="NSE"):
     """
     Fetch trading holidays for `exchange`. Read priority (four tiers):
@@ -2878,7 +2506,7 @@ def fetch_holidays(exchange="NSE"):
 
     Cache key (Tiers 1+2) is the IST calendar date
     (``timestamp_indian().date()``), NOT ``date.today()`` (2026-10-20
-    fix — same bug class as the special-sessions cache fix). The
+    fix). The
     prod/dev servers run on UTC system time; IST is UTC+5:30 — between
     IST 00:00 and 05:30, ``date.today()`` still reports the PRIOR UTC
     day while the real IST day has already rolled over, mis-keying the
@@ -2944,7 +2572,7 @@ def fetch_holidays(exchange="NSE"):
 
 
 # Short-TTL memo for `_fetch_nse_holiday_master_json()` (2026-10-20 fix).
-# Not a daily-TTL cache like `_HOLIDAY_CACHE`/`_SPECIAL_SESSION_CACHE` —
+# Not a daily-TTL cache like `_HOLIDAY_CACHE` —
 # this is purely to collapse the 2 real HTTP round-trips that
 # `_fetch_holidays_from_nse("MCX")` and `_fetch_mcx_evening_closed_dates()`
 # each independently trigger within the SAME `_task_holiday_refresh` MCX

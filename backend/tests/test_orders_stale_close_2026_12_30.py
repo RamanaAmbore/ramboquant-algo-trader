@@ -108,7 +108,6 @@ async def _basket(nets, legs, eff_mode="live"):
          patch("backend.brokers.adapters.kite.instrument_listing_status", AsyncMock(return_value="listed")), \
          patch("backend.api.algo.actions.run_preflight", preflight), \
          patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True), \
-         patch("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange", AsyncMock()), \
          patch("backend.shared.helpers.settings.get_bool_fresh", AsyncMock(return_value=False)), \
          patch("backend.api.database.async_session", return_value=session):
         out = await ob.basket_order_handler(data, req)

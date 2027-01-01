@@ -11,7 +11,6 @@ from backend.shared.helpers import settings_live
 # The market content cache is left alone: its fetcher can call the AI provider.
 _DERIVED: "tuple[tuple[tuple[str, ...], tuple[str, ...]], ...]" = (
     (("expiry.", "algo.", "hold."), ("expiry_close_plan",)),
-    (("market.extra_trading_days",), ("market_status",)),
 )
 
 
@@ -22,12 +21,6 @@ def _drop_caches(keys: set) -> None:
                 cache.invalidate_prefix(name)
 
 
-def _drop_segment_status(keys: set) -> None:
-    """The day's open/closed answer the order and fill polls skip on."""
-    from backend.brokers import special_session_ttl
-    special_session_ttl.invalidate()
-
-
 def _tell_pages(keys: set) -> None:
     """Key names only, never values: some are account codes and demo sockets listen."""
     from backend.api.routes.ws import broadcast
@@ -35,5 +28,4 @@ def _tell_pages(keys: set) -> None:
 
 
 settings_live.subscribe(("",), _drop_caches)
-settings_live.subscribe(("market.extra_trading_days",), _drop_segment_status)
 settings_live.subscribe(("",), _tell_pages)

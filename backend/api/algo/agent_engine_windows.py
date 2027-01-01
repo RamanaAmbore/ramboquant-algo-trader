@@ -130,12 +130,8 @@ def _ae_pick_window(windows: list, t):
     containing ``t``; else the most recently-ended one (needed for
     post-close minutes-since-close bookkeeping); else the first.
 
-    Pure, no I/O. Shared by ``_ae_resolve_matched_window`` (regular
-    sessions, parsed from config via ``_parse_session_windows``) and
-    ``_ae_segment_flags``'s special-session branch (2026-10-20 fix,
-    raw dtime tuples straight from the already-fetched
-    ``fetch_special_sessions()`` row — no round-trip through
-    ``"HH:MM"`` strings needed)."""
+    Pure, no I/O. Shared by ``_ae_resolve_matched_window`` (YAML sessions)
+    and ``_ae_segment_flags``'s date-row branch."""
     for w_start, w_end in windows:
         if w_start <= t <= w_end:
             return w_start, w_end
@@ -159,36 +155,13 @@ def _ae_resolve_matched_window(sessions, legacy_start, legacy_end, t):
     return _ae_pick_window(windows, t)
 
 
-def _ae_special_sessions_today(special: "list | None", today) -> "list | None":
-    """Return the list of ``(start, end)`` dtime tuples from ``special``
-    (the already-fetched ``fetch_special_sessions()`` result) whose
-    ``date`` field equals ``today``, or ``None`` when no row applies
-    today.
-
-    A non-``None`` result (even one containing only zero-width rows)
-    signals ``_ae_segment_flags`` that a special-session override is in
-    effect today and must supersede the evening-holiday approximation
-    entirely — mirroring ``is_market_open()``'s own precedence
-    (special sessions > holiday > regular sessions). Pure, no I/O."""
-    if not special:
-        return None
-    rows_today = [s for s in special if s.get("date") == today]
-    if not rows_today:
-        return None
-    return [(s["start"], s["end"]) for s in rows_today]
-
-
 def _ae_had_session_today(now, is_holiday: bool, evening_open: bool) -> bool:
     """True when a real session ran (or is running) TODAY — calendar-only,
     no live probe. Deliberately does not consult the Kite bellwether
     probe (`is_trading_day`'s job): the probe only ever upgrades "is this
     instant open right now", it has no bearing on "did a session already
-    end earlier today." An operator-declared extra trading day (e.g. a
-    Muhurat Saturday) always counts, mirroring `is_trading_day`'s own
-    precedence (extra_trading_days checked first)."""
-    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
-    if now.date() in _parse_extra_trading_days():
-        return True
+    end earlier today." A declared session (date row) never reaches this: the
+    caller reads the row's own windows first."""
     if is_holiday:
         return bool(evening_open and now.weekday() < 5)
     return now.weekday() < 5
@@ -245,16 +218,13 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = 
     callers are unaffected (they never consulted the probe from this
     path either).
 
-    ``special_sessions`` IS wired in (2026-10-20, Step 2) via
-    `fetch_special_sessions()` — see that function's own docstring in
-    `broker_apis.py` for the residual cold-cache-on-main-loop gap this
-    still carries for the async call sites that reach this function from
-    a coroutine already running on the main event loop.
+    A schedule date row (special or changed session) supplies the windows and
+    ranks above that calendar answer.
 
     Returns a flat dict with the ``{prefix}_*`` keys ready to merge into
     the top-level context. Extracted from _build_context to reduce CC there."""
     from datetime import time as _dtime
-    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
+    from backend.brokers.broker_apis import fetch_holidays
     from backend.api.helpers.market_status_resolver import rule_override
     from backend.shared.helpers.date_time_utils import is_market_open, resolve_dst_aware_sessions
 
@@ -277,52 +247,23 @@ def _ae_segment_flags(seg_name: str, seg_cfg: dict, now, prefix: "str | None" = 
         holidays = fetch_holidays(holiday_exchange)
     except Exception:
         holidays = set()
-    try:
-        special = fetch_special_sessions(holiday_exchange)
-    except Exception:
-        special = []
-
     is_holiday = now.date() in holidays
     t = now.time().replace(second=0, microsecond=0)
 
     is_open = is_market_open(
         now, holidays, legacy_start, legacy_end, exchange=holiday_exchange,
         sessions=sessions, evening_open_on_holidays=evening_open,
-        special_sessions=special,
     )
 
-    # Special-session override precedence (2026-10-20 fix). When a DB
-    # row applies today, it supersedes the evening-holiday approximation
-    # below entirely — resolve win_start/win_end FROM THE OVERRIDE'S OWN
-    # dtime values directly (`is_open` itself is already correct via the
-    # untouched `is_market_open()` call above; only the matched-window /
-    # had-session-today bookkeeping needs to follow suit). Three
-    # confirmed-wrong cases this fixes:
-    #   1. A zero-width (start==end) override means no session ran today
-    #      at all — `had_session_today` must be False, not derived from
-    #      `evening_open_on_holidays`, else `{prefix}_closed` reports
-    #      True alongside `{prefix}_open=False` (neither should be true).
-    #   2. A real override window (e.g. an 18:15-19:15 Muhurat session)
-    #      must anchor `minutes_since_{prefix}_open` to ITS OWN start,
-    #      not the regular session's 09:15 start.
-    #   3. A real override window ending AFTER the regular session's own
-    #      close (e.g. 16:00-19:00 on an otherwise normal weekday) must
-    #      anchor `{prefix}_closed` to ITS OWN end, not the regular
-    #      15:30 close — else both `{prefix}_open` and `{prefix}_closed`
-    #      report True simultaneously while still inside the override
-    #      window.
-    special_today = _ae_special_sessions_today(special, now.date())
-    # #142: a schedule date row (or an extra day on a holiday) outranks both.
+    # A date row anchors everything on ITS windows (#142): minutes since open
+    # counts from its start, and a closed row means no session ran today.
     hit = rule_override(
         now.date(), "CDS" if prefix == "cds" else "MCX" if holiday_exchange == "MCX" else "NSE",
-        seg_cfg, holidays=holidays, special=special)
+        seg_cfg)
     if hit is not None:
         is_open = hit.open_at(t)
-        special_today = list(hit.windows) or [(_dtime.min, _dtime.min)]
-    if special_today is not None:
-        non_zero = [w for w in special_today if w[0] != w[1]]
-        had_session_today = bool(non_zero)
-        win_start, win_end = _ae_pick_window(non_zero or special_today, t)
+        had_session_today = bool(hit.windows)
+        win_start, win_end = _ae_pick_window(list(hit.windows) or [(_dtime.min, _dtime.min)], t)
         open_time  = now.replace(hour=win_start.hour, minute=win_start.minute, second=0, microsecond=0)
         close_time = now.replace(hour=win_end.hour,   minute=win_end.minute,   second=0, microsecond=0)
     else:

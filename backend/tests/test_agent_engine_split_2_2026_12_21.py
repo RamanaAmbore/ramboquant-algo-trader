@@ -9,7 +9,7 @@ import pytest
 from backend.api.algo import agent_engine
 
 MOVED = {
-    "agent_engine_windows": ["_EXCHANGE_TO_SEGMENT", "_segment_for_exchange", "_ae_cur_min_in_window", "_in_blackout_window", "_fire_at_window_active", "_v2_baseline_live", "_ae_pick_window", "_ae_resolve_matched_window", "_ae_special_sessions_today", "_ae_had_session_today", "_ae_minutes_until", "_ae_segment_flags"],
+    "agent_engine_windows": ["_EXCHANGE_TO_SEGMENT", "_segment_for_exchange", "_ae_cur_min_in_window", "_in_blackout_window", "_fire_at_window_active", "_v2_baseline_live", "_ae_pick_window", "_ae_resolve_matched_window", "_ae_had_session_today", "_ae_minutes_until", "_ae_segment_flags"],
     "agent_engine_latch": ["_ORDERED_OPS_WORSE_DIR", "_V2_REARM_BAND", "_latch_key", "_v2_recovered_past_band", "_v2_leaf_should_fire", "is_grammar_tree", "_v2_build_evalresult", "_v2_dedup_exact_matches"],
     "agent_engine_dispatch_helpers": ["_ae_fanout_matches", "_ae_is_aggregate_match", "_ae_row_identity", "_ae_actions_use_row_ref", "_TIER_RANK", "_ae_has_actions", "_ae_topic_winner", "_ae_suppressed_in_group", "_compute_topic_suppression", "_ae_detail_json_nan_safe"],
     "agent_engine_preamble": ["_PREAMBLE_EVERY_CYCLE_TYPES", "_cycle_agent_is_preamble_only", "_cycle_preamble_has_once_entries", "_cycle_preamble_entry_is_cooldown_gated", "_cycle_preamble_has_cooldown_gated_entries", "_PreambleAlertAgentView"],

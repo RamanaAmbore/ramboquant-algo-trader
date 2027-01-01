@@ -184,9 +184,10 @@ def _effective_gate_rows(gate: str) -> list["ExchangeSchedule"]:
 
 def get_today_gate_sessions(gate: str) -> list["ExchangeSchedule"]:
     """Return all rows for *gate* that are in effect today and have an open_time."""
-    day = _now_ist().date()
-    rows = [r for r in _effective_gate_rows(gate) if r.open_time is not None and getattr(r, "is_open", True) is not False]
-    return rows or _msr.level2_rows(gate, day, [r for r in _CACHE if r.gate == gate and getattr(r, "date", None) is None])
+    rows = _effective_gate_rows(gate)
+    if any(getattr(r, "date", None) and getattr(r, "is_open", True) is False for r in rows):
+        return []  # a closed date row wins over an open one, as in the resolver
+    return [r for r in rows if r.open_time is not None and getattr(r, "is_open", True) is not False]
 
 
 def get_nse_open_time() -> "time | None":
@@ -225,7 +226,6 @@ async def refresh() -> None:
     import time as _time
     global _CACHE, _cache_loaded_at
 
-    await _msr.warm_specials()  # #142: cached daily; the sync predicates read it
     async with _CACHE_LOCK:
         age = _time.monotonic() - _cache_loaded_at
         if age < _CACHE_TTL_S and _CACHE:
@@ -326,8 +326,6 @@ def is_any_segment_open(exchanges: list[str] | None = None) -> bool:
 
     upper_set = {e.upper() for e in exchanges} if exchanges else None
     hits = _msr.ec_hits(upper_set)  # #142
-    if True in hits.values():
-        return True
     gates = {r.gate for r in _CACHE}
     for gate in gates:
         for row in _effective_gate_rows(gate):

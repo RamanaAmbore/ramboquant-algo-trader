@@ -39,15 +39,15 @@ _CONTENT = _GENAI + _CLAUDE_GATE + _FEED
 
 # What each market cycle task reads (its `uses=`): a saved change of one of these gives
 # that task, and no other, the treatment of a server restart.
-USES_CALENDAR_REFRESH = ("market.extra_trading_days", "connections.retry_count")
+USES_CALENDAR_REFRESH = ("connections.retry_count",)
 USES_CONTENT_MARKET = _GENAI + _CLAUDE_GATE
 USES_CONTENT_NEWS = _FEED
 USES_CONTENT_OUTLOOK = _GENAI
 USES_CONTENT_DIGEST: "tuple[str, ...]" = ()         # publishes the non-AI digest and alerts
-USES_MARKET_STATUS = ("market.extra_trading_days", "execution.dev_active")
-USES_TICKER_CONNECT = ("market.extra_trading_days", "execution.dev_active")
+USES_MARKET_STATUS = ("execution.dev_active",)
+USES_TICKER_CONNECT = ("execution.dev_active",)
 USES_SPARKLINE_WARM = ("execution.dev_active",)
-USES_PRICE_SNAPSHOT = ("market.extra_trading_days", "market_lifecycle.settled_offset_min")
+USES_PRICE_SNAPSHOT = ("market_lifecycle.settled_offset_min",)
 USES_MONTHLY_STATEMENT = ("notifications.monthly_statement_email", "execution.dev_active")
 USES_APP_MESSAGES_PRUNE = ("execution.dev_active",)
 USES_HEDGE_REGRESSION = _k(
@@ -88,7 +88,7 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     # the engine never restarts (that would cancel running tasks and sends); it wakes and
     # restarts only the tasks whose `uses` holds a changed key
     "bg-market-cycle": (RETIME, _CYCLE),
-    "bg-market": (READ, ("market.extra_trading_days",)),
+    "bg-market": (READ, ()),
     "bg-news-keepwarm": (READ, ("notifications.market_feed_enabled",)),
     "bg-instruments": (READ, ()),
     "bg-chain-instruments": (READ, ()),
@@ -107,7 +107,7 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
         "kite_ticker", "unhealthy_threshold swap_cooldown_seconds all_down_watchdog_seconds")),
     "_health_heartbeat": (READ, ()),
     "_task_prewarm_tokens": (READ, ("connections.retry_count",)),
-    "_task_daily_ticker_cycle": (READ, ("market.extra_trading_days",)),
+    "_task_daily_ticker_cycle": (READ, ()),
     "conn-settings-reload": (READ, ()),
     "reload_forever": (READ, ()),                         # the watcher
     # -- other long-running loops ---------------------------------------------
@@ -152,6 +152,6 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     "log-handlers": (REBUILD, _k("logging", "file_log_level console_log_level error_log_level")),
     "log-store": (REBUILD, ("log.db_min_level",)),
     "market-probe": (REBUILD, ("market.bellwether_symbols",)),
-    "api-caches": (REBUILD, _EXPIRY + _CHASE + _CONTENT + ("market.extra_trading_days",)),
+    "api-caches": (REBUILD, _EXPIRY + _CHASE + _CONTENT),
     "no-reader": (UNUSED, ("algo.default_target_pct", "ui.ltp_flash_pct", "compliance.algo_id")),
 }

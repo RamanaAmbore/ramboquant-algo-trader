@@ -116,27 +116,22 @@ class TestAuthLiveSessionBaselineDiff:
         async def _fake_compute_firm_nav():
             return {"nav": 1_000_000.0}
 
-        with (
-            patch("backend.api.background._fetch_holdings_direct", return_value=(df_h, legacy_sum_h)),
-            patch("backend.api.background._fetch_positions_direct", return_value=(df_p, legacy_sum_p)),
-            patch("backend.api.background._intraday_equity", []),
-            patch("backend.api.helpers.snapshot_gate._any_segment_open", return_value=True),
-            patch(
+        with patch("backend.api.background._fetch_holdings_direct", return_value=(df_h, legacy_sum_h)), \
+             patch("backend.api.background._fetch_positions_direct", return_value=(df_p, legacy_sum_p)), \
+             patch("backend.api.background._intraday_equity", []), \
+             patch("backend.api.helpers.snapshot_gate._any_segment_open", return_value=True), \
+             patch(
                 "backend.api.routes.positions._override_stale_close_from_snapshot",
                 side_effect=_fake_override_positions,
-            ) as mock_override_p,
-            patch(
+            ) as mock_override_p, \
+             patch(
                 "backend.api.routes.holdings._override_stale_close_for_holdings",
                 side_effect=_fake_override_holdings,
-            ) as mock_override_h,
-            patch("backend.api.algo.nav.compute_firm_nav", side_effect=_fake_compute_firm_nav),
-            patch("backend.shared.helpers.date_time_utils.timestamp_indian",
-                  return_value=_mid_session),
-            patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),
-            patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]),
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  new=AsyncMock(return_value=[])),
-        ):
+            ) as mock_override_h, \
+             patch("backend.api.algo.nav.compute_firm_nav", side_effect=_fake_compute_firm_nav), \
+             patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+                  return_value=_mid_session), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
             firm_nav, firm_day_pnl, firm_cum_pnl, as_of_iso, _stale = asyncio.run(
                 auth_mod._compute_firm_nav()
             )

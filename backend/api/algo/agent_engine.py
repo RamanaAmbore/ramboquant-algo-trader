@@ -40,7 +40,6 @@ from backend.api.algo.agent_engine_windows import (
     _v2_baseline_live,
     _ae_pick_window,
     _ae_resolve_matched_window,
-    _ae_special_sessions_today,
     _ae_had_session_today,
     _ae_minutes_until,
     _ae_segment_flags,
@@ -451,64 +450,6 @@ def _build_now_ctx() -> dict:
 
 # Back-compat alias used by callers that imported the old name.
 _segments_now = _build_now_ctx
-
-
-async def _prewarm_special_sessions_for_exchange(exchange: str) -> None:
-    """Await the DB-backed special-sessions read for `exchange`'s holiday
-    calendar BEFORE calling the sync `_build_now_ctx()` (2026-10-20 fix,
-    closes the cold-cache gap for the call sites that use it — see
-    `fetch_special_sessions_async`'s docstring in broker_apis.py).
-
-    Callers (all `async def`, all able to `await` this): `orders_place.py`'s
-    ticket market-hours gate, `orders_basket.py`'s per-leg gate, and
-    `chase.py`'s chase-start gate. (The former `template_attach.py` caller
-    no longer exists — that module was removed with the Bracket/
-    Template/GTT removal, T3.1-T3.4, 2026-11.)
-
-    `market_lifecycle.poll()` (item 1, 2026-10-20) does NOT call this
-    helper, deliberately — it resolves `holiday_exchange` via
-    `_segment_for_exchange()`, which for the synthesized `cds` segment
-    entry resolves to `"NSE"`, not the raw `"CDS"` key
-    `_exchange_is_open()` later looks up via `fetch_special_sessions`.
-    `poll()` instead awaits `fetch_special_sessions_async(segment["exchange"])`
-    directly, per segment, guaranteeing the warmed key always matches the
-    key that will be read.
-
-    Best-effort: resolves the exchange's `holiday_exchange` (e.g. "NFO"→"NSE",
-    "MCX"/"NCO"→"MCX") the same way `_ae_segment_flags` does, then awaits
-    `fetch_special_sessions_async` for it. Any failure (unknown exchange, bad
-    config, DB error) is swallowed — this is purely a cache pre-warm; the
-    caller's subsequent `_build_now_ctx()` call still runs its existing,
-    already-correct fallback behaviour either way.
-    """
-    try:
-        from backend.api.helpers import exchange_clock
-        from backend.brokers.broker_apis import fetch_special_sessions_async
-        from backend.shared.helpers.utils import config as _cfg
-
-        await exchange_clock.refresh()  # #142: schedule edits reach the order gate
-        seg_name = _segment_for_exchange(exchange)
-        if not seg_name:
-            return
-        seg_cfg = (_cfg.get("market_segments", {}) or {}).get(seg_name, {}) or {}
-        holiday_exchange = seg_cfg.get("holiday_exchange", "NSE")
-        await fetch_special_sessions_async(holiday_exchange)
-    except Exception as e:
-        # warning (not debug, 2026-10-20 fix) — a persistent failure here
-        # silently turns off the evening-closed-holiday gate for the
-        # caller's subsequent sync _build_now_ctx() call; must be visible
-        # at default log level, not opt-in debug.
-        logger.warning(f"_prewarm_special_sessions_for_exchange({exchange}) failed: {e}")
-
-
-
-
-
-
-
-
-
-
 
 
 # ─── v2 rich-body Telegram + email ────────────────────────────────────────

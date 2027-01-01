@@ -65,12 +65,15 @@ def close_lead_minutes() -> float:
 
 def _special_session_rows(exchange: str, day) -> list:
     """Open `exchange_schedule` override rows of `exchange` for `day`: the ONE
-    special-session source of the expiry close (#98, #110 R12)."""
+    special-session source of the expiry close (#98, #110 R12). An MCX
+    today-pin is left out: that close follows the US DST rule, never the stored
+    default the pin copies. Off MCX the pin keeps today's close after an edit."""
     try:
-        from backend.api.helpers import exchange_clock
+        from backend.api.helpers import exchange_clock, market_status_resolver as msr
         gate = exchange_clock._exchange_to_gate(exchange)
         rows = exchange_clock._effective_gate_rows_for_date(gate, day) if gate else []
-        return [r for r in rows if r.date == day and r.is_open]
+        return [r for r in rows if r.date == day and r.is_open
+                and not (gate == "MCX" and msr._is_today_pin(r))]
     except Exception:
         return []
 
@@ -111,11 +114,12 @@ def resolved_open_time(exchange: str, day):
     """Session open of `exchange` on `day` (IST time of day) for checks that
     count from the open (readiness): a special session row wins, otherwise
     the widest regular market window's open."""
-    opens = [r.open_time for r in _special_session_rows(exchange, day) if r.open_time is not None]
-    if opens:
-        return min(opens)
+    from backend.api.helpers.market_status_resolver import _is_today_pin
+    opens = [r.open_time for r in _special_session_rows(exchange, day)
+             if r.open_time is not None and not _is_today_pin(r)]
     from backend.shared.helpers.date_time_utils import _widest_market_window
-    return _widest_market_window(day)[0]
+    usual = _widest_market_window(day)[0]
+    return max(min(opens), usual) if opens else usual
 
 
 def close_hm(exchange: str, day) -> tuple:

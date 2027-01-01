@@ -45,12 +45,12 @@ entries and broker sessions are never restarted.
 | bg-trade-fill-poll | restart required | `polling.trade_fill_poll_seconds` |
 | bg-agent-close-auto-release | restart required | `hold.agent_close_auto_release_poll_seconds` |
 | bg-performance | re-times in place | `performance.refresh_interval` |
-| bg-market-cycle | re-times in place; restarts single tasks | `market.{extra_trading_days, claude_primary_enabled, claude_wait_until_ist}`; `connections.retry_count`; `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active`; `visitors.report_time_ist` |
+| bg-market-cycle | re-times in place; restarts single tasks | `market.{claude_primary_enabled, claude_wait_until_ist}`; `connections.retry_count`; `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`; `notifications.{genai_enabled, market_feed_enabled}`; `execution.dev_active`; `visitors.report_time_ist` |
 | log-handlers | rebuilt in place | `logging.{file_log_level, console_log_level, error_log_level}` |
 | log-store | rebuilt in place | `log.db_min_level` |
 | market-probe | rebuilt in place | `market.bellwether_symbols` |
-| api-caches | rebuilt in place | `expiry.*`, `algo.*` chase and buffer keys, `hold.expiry_close_released`, `market.extra_trading_days` |
-| bg-market | new value is enough | `market.extra_trading_days` |
+| api-caches | rebuilt in place | `expiry.*`, `algo.*` chase and buffer keys, `hold.expiry_close_released` |
+| bg-market | new value is enough | none |
 | bg-news-keepwarm | new value is enough | `notifications.market_feed_enabled` |
 | bg-instruments | new value is enough | (no settings) |
 | bg-chain-instruments | new value is enough | (no settings) |
@@ -70,7 +70,7 @@ entries and broker sessions are never restarted.
 | _ticker_watchdog | new value is enough | `kite_ticker.{unhealthy_threshold, swap_cooldown_seconds, all_down_watchdog_seconds}` |
 | _health_heartbeat | new value is enough | (no settings) |
 | _task_prewarm_tokens | new value is enough | `connections.retry_count` |
-| _task_daily_ticker_cycle | new value is enough | `market.extra_trading_days` |
+| _task_daily_ticker_cycle | new value is enough | none |
 | conn-settings-reload | new value is enough | (no settings) |
 | run_forever (log store writer) | new value is enough | `log.retention_days` |
 | reload_forever, _flush_loop, periodic_flush_loop, _run_loop, _send_loop, _recv_loop, tick_loop | new value is enough | (no settings) |
@@ -92,7 +92,6 @@ entries and broker sessions are never restarted.
 | `log.db_min_level` | DB log handler level |
 | `market.bellwether_symbols` | market probe caches |
 | `expiry.*`, `algo.*`, `hold.*` | cached expiry close plans |
-| `market.extra_trading_days` | cached market status response and the day's segment open/closed answer |
 
 Cached market content and news are left alone: rebuilding them can call the AI provider.
 
@@ -124,12 +123,12 @@ quota block, as after a restart. The key is matched under the cycle's country
 
 | Task | catchup | `uses` |
 |---|---|---|
-| `calendar_refresh` | ALWAYS | `market.extra_trading_days`, `connections.retry_count` |
+| `calendar_refresh` | ALWAYS | `connections.retry_count` |
 | `content_market` | ALWAYS | `genai.{thinking_budget, fallback_model, backup_provider_enabled, backup_base_url, backup_model, backup_timeout_s}`, `notifications.genai_enabled`, `market.{claude_primary_enabled, claude_wait_until_ist}` |
 | `content_news` | ALWAYS | `notifications.market_feed_enabled` |
 | `content_outlook` | ALWAYS | the `genai.*` keys above, `notifications.genai_enabled` |
 | `content_digest` | ALWAYS | `()` (publishes the non-AI digest and alerts) |
-| `market_status_report` | NEVER_REPEAT | `market.extra_trading_days`, `execution.dev_active` |
+| `market_status_report` | NEVER_REPEAT | `execution.dev_active` |
 
 Delivery switches (`notifications.{telegram,email,agent_alerts}_enabled`) are read when an
 alert or report is delivered and are not in `uses`. Stage times and retry limits are not
@@ -180,6 +179,6 @@ Before a second country is added: today's readers of scoped keys live in IN's mo
 read the plain key, and none has a cycle in hand. They must call `country_value(key, code)`
 (`test_only_in_is_registered` fails until then).
 
-Country-scoped (39): `alerts.baseline_offset_min`, `alerts.suppress_delta_abs`, `algo.expiry_ntm_buffer_pct`, `compliance.algo_id`, `connections.price_account`, `connections.sparkline_account`, `expiry.auto_close_before_close_min`, `expiry.close_hold_minutes`, `expiry.close_intrinsic_min_slack_pct`, `expiry.close_intrinsic_slack_pct`, `expiry.close_marketable_attempts`, `expiry.close_max_through_pct`, `expiry.close_one_sided_max_pct`, `expiry.cycle1_chase_tier`, `expiry.cycle2_chase_tier`, `expiry.cycle2_hold_minutes`, `expiry.cycle2_place_before_close_min`, `expiry.deadman_after_cycle_start_min`, `expiry.devolve_backfill_after_close_min`, `expiry.freeze_qty_by_underlying`, `expiry.itm_buffer_pct`, `expiry.itm_buffer_pct_overrides`, `expiry.latest_release_before_close_min`, `expiry.post_close_report_after_min`, `expiry.post_close_report_window_min`, `expiry.preclose_alert_before_close_min`, `expiry.readiness_check_after_open_min`, `expiry.readiness_check_window_min`, `expiry.release_halt_check_before_close_min`, `expiry.urgent_alert_before_close_min`, `hold.expiry_close_released`, `market.bellwether_symbols`, `market.claude_primary_enabled`, `market.claude_wait_until_ist`, `market.extra_trading_days`, `market_lifecycle.settled_offset_min`, `orders.default_account`, `performance.close_summary_offset_min`, `performance.open_summary_offset_min`.
+Country-scoped (38): `alerts.baseline_offset_min`, `alerts.suppress_delta_abs`, `algo.expiry_ntm_buffer_pct`, `compliance.algo_id`, `connections.price_account`, `connections.sparkline_account`, `expiry.auto_close_before_close_min`, `expiry.close_hold_minutes`, `expiry.close_intrinsic_min_slack_pct`, `expiry.close_intrinsic_slack_pct`, `expiry.close_marketable_attempts`, `expiry.close_max_through_pct`, `expiry.close_one_sided_max_pct`, `expiry.cycle1_chase_tier`, `expiry.cycle2_chase_tier`, `expiry.cycle2_hold_minutes`, `expiry.cycle2_place_before_close_min`, `expiry.deadman_after_cycle_start_min`, `expiry.devolve_backfill_after_close_min`, `expiry.freeze_qty_by_underlying`, `expiry.itm_buffer_pct`, `expiry.itm_buffer_pct_overrides`, `expiry.latest_release_before_close_min`, `expiry.post_close_report_after_min`, `expiry.post_close_report_window_min`, `expiry.preclose_alert_before_close_min`, `expiry.readiness_check_after_open_min`, `expiry.readiness_check_window_min`, `expiry.release_halt_check_before_close_min`, `expiry.urgent_alert_before_close_min`, `hold.expiry_close_released`, `market.bellwether_symbols`, `market.claude_primary_enabled`, `market.claude_wait_until_ist`, `market_lifecycle.settled_offset_min`, `orders.default_account`, `performance.close_summary_offset_min`, `performance.open_summary_offset_min`.
 
 Global (98): `alerts.cooldown_minutes`, `alerts.fire_at_window_sec`, `alerts.max_underlyings_per_alert`, `alerts.rate_window_min`, `alerts.show_rate_in_static_alerts`, `alerts.show_underlying_breakdown`, `alerts.summary_show_underlying_breakdown`, `alerts.suppress_delta_pct`, `alerts.urgent_repeat_count`, `algo.aggression_step`, `algo.chase_interval_seconds`, `algo.chase_rejection_backoff_seconds`, `algo.default_target_pct`, `algo.max_attempts`, `audit.log_failed_mutations`, `auth.enforce_password_standard`, `connections.retry_count`, `debug.ohlcv_trace`, `execution.default_agent_trade_mode`, `execution.dev_active`, `genai.backup_base_url`, `genai.backup_model`, `genai.backup_provider_enabled`, `genai.backup_timeout_s`, `genai.fallback_model`, `genai.thinking_budget`, `hedge_proxies.regression_enabled`, `hedge_proxies.regression_max_age_days`, `hedge_proxies.regression_window_days`, `hold.agent_close_auto_release_poll_seconds`, `kite_ticker.all_down_watchdog_seconds`, `kite_ticker.swap_cooldown_seconds`, `kite_ticker.unhealthy_threshold`, `log.db_min_level`, `log.retention_days`, `logging.console_log_level`, `logging.error_log_level`, `logging.file_log_level`, `mcp.audit_retention_days`, `notifications.agent_alerts_enabled`, `notifications.email_enabled`, `notifications.genai_enabled`, `notifications.market_feed_enabled`, `notifications.market_summary_enabled`, `notifications.monthly_statement_email`, `notifications.telegram_enabled`, `notifications.visitor_report_enabled`, `orders.open_order_watchdog_seconds`, `orders.order_poll_seconds`, `orders.postback_require_token`, `perf.executor_queue_depth`, `perf.slow_call_ms`, `perf.slow_route_ms`, `perf.window_minutes`, `perf_snapshot.runtime_enabled`, `perf_snapshot.runtime_timeout_s`, `performance.refresh_interval`, `polling.book_closed_ms`, `polling.book_live_ms`, `polling.idle_timeout_min`, `polling.slow_ms`, `polling.trade_fill_poll_seconds`, `preflight.enforce_margin_dhan`, `preflight.enforce_margin_groww`, `preflight.margin_blocks_placement`, `pulse.tick_interval_ms`, `quote.cached_first_s`, `quote.stale_max_s`, `replay.auto_stop_minutes`, `replay.max_days`, `retention.admin_email_events_days`, `retention.algo_events_days`, `retention.algo_order_events_days`, `retention.audit_log_days`, `retention.auth_tokens_days`, `retention.impersonation_events_days`, `retention.list_funds_hard_cap`, `retention.perf_snapshots_days`, `retention.visitor_log_days`, `simulator.auto_stop_minutes`, `simulator.block_during_market_hours`, `simulator.chase_max_attempts`, `simulator.default_force_close_on_timeout`, `simulator.default_iterations`, `simulator.default_max_minutes`, `simulator.default_rate_ms`, `simulator.default_regimes`, `simulator.default_seed_mode`, `simulator.default_spread_pct`, `simulator.iteration_retention_days`, `simulator.notify_during_run`, `simulator.positions_every_n_ticks`, `templates.wing_max_spread_pct`, `ui.ltp_flash_pct`, `visitors.ignore_companies`, `visitors.ignore_ips`, `visitors.report_time_ist`, `visitors.retention_days`.

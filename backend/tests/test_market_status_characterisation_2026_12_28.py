@@ -5,10 +5,13 @@ with explicit segment configs; only calendar I/O and the broker probe are mocked
 """
 from __future__ import annotations
 
+import time as time_mod
 from datetime import date, datetime, time
 from zoneinfo import ZoneInfo
 
 import pytest
+
+from backend.tests.session_rows import as_dicts, migrated
 
 IST = ZoneInfo("Asia/Kolkata")
 
@@ -51,10 +54,12 @@ def _at(d, hhmm):
 
 @pytest.fixture(autouse=True)
 def _calendar(monkeypatch):
+    from backend.api.helpers import exchange_clock as ec
     from backend.brokers import broker_apis as ba
     from backend.shared.helpers import market_probe
     monkeypatch.setattr(ba, "fetch_holidays", lambda exch="NSE": {HOL})
-    monkeypatch.setattr(ba, "fetch_special_sessions", lambda exch="NSE": SPEC_ROWS)
+    monkeypatch.setattr(ec, "_CACHE", migrated({"NSE": SPEC_ROWS}))
+    monkeypatch.setattr(ec, "_cache_loaded_at", time_mod.monotonic())
     monkeypatch.setattr(market_probe, "probe_market_active", lambda exch: False)
 
 

@@ -1076,23 +1076,6 @@ async def _patch_raw_positions(raw: "pd.DataFrame") -> "pd.DataFrame":
     # "today" slot agrees with the /api/positions route.
     raw = apply_day_change_backstop(raw)
 
-    # Item 1 pending-open pin — see _pin_pending_open_rows's own docstring.
-    # Runs on the raw frame (not just the final PositionRow structs) so the
-    # account/symbol summary rollups built from this same `raw` a few lines
-    # later in _fetch() also reflect the pin — that NavStrip P-badge rollup
-    # was exactly what the live incident surfaced.
-    #
-    # Prewarm special-sessions BEFORE the sync _resolve_pending_open_
-    # exchanges() → is_segment_pending_open() → _segment_is_open() call
-    # chain — this coroutine already runs on the main loop (no
-    # asyncio.to_thread between _fetch() and here), so a cold cache would
-    # silently fail open to `[]` and miss a real Muhurat/MCX-evening
-    # special session on the first check of the day.
-    if not raw.empty and 'exchange' in raw.columns:
-        from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
-        await prewarm_pending_open_segments(
-            {str(e).upper() for e in raw['exchange'].dropna().unique()}
-        )
     pending_exchanges = _resolve_pending_open_exchanges(raw)
     _pin_pending_open_rows(raw, pending_exchanges)
     return raw
@@ -1256,19 +1239,6 @@ async def _fetch(force_refresh: bool = False) -> PositionsResponse:
     _subscribe_mcx_anchor_contracts_nowait(rows)
     # Per-exchange close-snapshot overlay (Jul 2026 unified animation model).
     rows = await _overlay_snapshot_for_closed_exchanges(rows, kind="positions")
-    # Item 1 (2026-10-22) — the overlay above tags every broad-window-open
-    # row as price_source="live"/is_animating=True; numeric fields were
-    # already pinned at the raw-DataFrame stage (_pin_pending_open_rows),
-    # so last_price/current_price already read prev_close by this point —
-    # this only corrects the two display-tag fields the overlay sets
-    # independently of that pin. Prewarm (same rationale as the
-    # _patch_raw_positions call site above — cheap no-op on an
-    # already-warm cache from that earlier call in this same request).
-    if rows:
-        from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
-        await prewarm_pending_open_segments(
-            {str(getattr(r, "exchange", "")).upper() for r in rows}
-        )
     rows = _apply_pending_open_tag(rows)
     # #187: built from the served rows, so TOTAL includes the overlay.
     summary = build_summary_from_rows(rows)
@@ -1695,10 +1665,6 @@ async def _build_paper_positions_response() -> PositionsResponse:
     # overwrites both columns for every row) so this pin has final
     # authority, same ordering invariant as `_patch_raw_positions`.
     if not raw.empty and 'exchange' in raw.columns:
-        from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
-        await prewarm_pending_open_segments(
-            {str(e).upper() for e in raw['exchange'].dropna().unique()}
-        )
         pending_exchanges = _resolve_pending_open_exchanges(raw)
         _pin_pending_open_rows(raw, pending_exchanges)
 

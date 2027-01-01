@@ -73,8 +73,6 @@ class _World:
             ("backend.api.algo.agent_engine._symbol_exchange_open",
              dict(return_value=env.market_open)),
             ("backend.api.algo.agent_engine._build_now_ctx", dict(return_value=MagicMock())),
-            ("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange",
-             dict(new=AsyncMock())),
             ("backend.shared.helpers.utils.is_prod_branch", dict(return_value=True)),
             ("backend.shared.helpers.settings.get_bool", dict(return_value=False)),
             ("backend.shared.helpers.settings.get_bool_fresh", dict(new=AsyncMock(return_value=False))),

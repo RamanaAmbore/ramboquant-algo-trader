@@ -78,15 +78,9 @@ async def _refresh_once(exch: str) -> tuple[bool, int]:
         logger.error(f"[HOLIDAY-REFRESH] exchange={exch} DB upsert failed: {e}")
         return False, 0
 
-    # MCX evening-closed-holiday granularity (2026-10-20 fix) — the
-    # blanket `evening_open_on_holidays: true` in backend_config.yaml
-    # assumes MCX always reopens 17:00+ on a calendar-closed day, which
-    # is wrong for ~8-9 of MCX's ~21 holidays/year. Auto-insert a
-    # zero-width `market_special_sessions` row (exchange="MCX") for
-    # each evening-closed date from the NSE feed's own per-segment
-    # `evening_session` field, letting `is_market_open`'s existing
-    # special-session precedence rule correctly read "closed all day"
-    # for those specific dates instead. MCX-only by design (the other segments have no evening session).
+    # MCX evening-closed holidays (2026-10-20): `evening_open_on_holidays` assumes
+    # MCX reopens 17:00+ on a calendar-closed day, wrong for ~8-9 holidays a year.
+    # Those dates become closed `exchange_schedule` date rows (#98). MCX-only.
     if exch == "MCX":
         from backend.api.helpers.mcx_full_holidays import refresh as _mcx_full; await _mcx_full()  # GAP-14
         try:
@@ -111,7 +105,7 @@ async def _refresh_once(exch: str) -> tuple[bool, int]:
             if evening_closed is not None:
                 written = await _upsert_mcx_evening_closed_sessions_coro(evening_closed)
                 logger.info(
-                    "[HOLIDAY-REFRESH] MCX evening-closed special sessions: "
+                    "[HOLIDAY-REFRESH] MCX evening-closed date rows: "
                     "%d dates from feed, %d written (weekend dates excluded)",
                     len(evening_closed), written,
                 )
@@ -250,11 +244,6 @@ async def calendar_refresh_pass(day: date) -> dict:
                            f"pending: {sorted(pending)}")
         logger.info(f"Background: holiday refresh complete — {outcomes}")
     _RUN.clear()
-    try:
-        from backend.brokers.broker_apis import warm_special_sessions_cache
-        await warm_special_sessions_cache()
-    except Exception as e:
-        logger.warning(f"Background: warm_special_sessions_cache failed: {e}")
     try:
         await _resolve_market_status_today(force=True)
     except Exception as e:

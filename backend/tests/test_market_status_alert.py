@@ -20,6 +20,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from backend.tests.session_rows import migrated
 IST = ZoneInfo("Asia/Kolkata")
 
 
@@ -37,8 +38,7 @@ class TestMarketStatusForSegment:
     async def test_open_weekday_reports_hours(self):
         from backend.api.algo.actions_live import _market_status_for_segment
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
-        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])):
+        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
             eq = await _market_status_for_segment("equity", now)
             co = await _market_status_for_segment("commodity", now)
         assert eq["open"] is True
@@ -50,8 +50,7 @@ class TestMarketStatusForSegment:
     async def test_weekend_reports_closed(self):
         from backend.api.algo.actions_live import _market_status_for_segment
         now = datetime(2026, 10, 24, 5, 35, tzinfo=IST)  # Saturday
-        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])):
+        with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
             eq = await _market_status_for_segment("equity", now)
         assert eq["open"] is False
         assert eq["reason"] == "Weekend"
@@ -62,7 +61,6 @@ class TestMarketStatusForSegment:
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         with patch("backend.brokers.broker_apis.fetch_holidays",
                    side_effect=_fake_holidays_factory({"NSE"})), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])), \
              patch("backend.api.algo.grammar_tokens.action_send_market_status._holiday_reason", AsyncMock(return_value="Diwali")):
             eq = await _market_status_for_segment("equity", now)
         assert eq["open"] is False
@@ -74,7 +72,6 @@ class TestMarketStatusForSegment:
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         with patch("backend.brokers.broker_apis.fetch_holidays",
                    side_effect=_fake_holidays_factory({"NSE"})), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])), \
              patch("backend.api.algo.grammar_tokens.action_send_market_status._holiday_reason", AsyncMock(return_value=None)):
             eq = await _market_status_for_segment("equity", now)
         assert eq["open"] is False
@@ -87,8 +84,7 @@ class TestMarketStatusForSegment:
         from backend.api.algo.actions_live import _market_status_for_segment
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         with patch("backend.brokers.broker_apis.fetch_holidays",
-                   side_effect=_fake_holidays_factory({"MCX"})), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])):
+                   side_effect=_fake_holidays_factory({"MCX"})):
             co = await _market_status_for_segment("commodity", now)
         assert co["open"] is True
         assert co["hours"] == "17:00–23:30 IST"
@@ -99,7 +95,7 @@ class TestMarketStatusForSegment:
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         special_row = {"date": _TODAY, "start": dtime(0, 0), "end": dtime(0, 0)}
         with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[special_row])):
+             patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [special_row]})):
             co = await _market_status_for_segment("commodity", now)
         assert co["open"] is False
         assert co["reason"] == "Special closure"
@@ -110,7 +106,7 @@ class TestMarketStatusForSegment:
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         special_row = {"date": _TODAY, "start": dtime(10, 0), "end": dtime(14, 0)}
         with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[special_row])):
+             patch("backend.api.helpers.exchange_clock._CACHE", migrated({"NSE": [special_row]})):
             eq = await _market_status_for_segment("equity", now)
         assert eq["open"] is True
         assert eq["hours"] == "10:00–14:00 IST"
@@ -196,7 +192,6 @@ class TestActionLiveSendMarketStatus:
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         with patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now), \
              patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])), \
              patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as mock_logger:
             await _action_live_send_market_status({}, {})
         mock_logger.info.assert_called_once()
@@ -215,7 +210,6 @@ class TestActionLiveSendMarketStatus:
         now = datetime(2026, 10, 24, 5, 35, tzinfo=IST)  # Saturday — both closed
         with patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now), \
              patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])), \
              patch("backend.api.algo.agent_engine.get_agent_id_by_slug", new=AsyncMock(return_value=99)), \
              patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as mock_logger:
             await _action_live_send_market_status({}, {})
@@ -236,7 +230,6 @@ class TestActionLiveSendMarketStatus:
         with patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now), \
              patch("backend.brokers.broker_apis.fetch_holidays",
                    side_effect=_fake_holidays_factory({"NSE"})), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])), \
              patch("backend.api.algo.grammar_tokens.action_send_market_status._holiday_reason", AsyncMock(return_value="Diwali")), \
              patch("backend.api.algo.agent_engine.get_agent_id_by_slug", new=AsyncMock(return_value=99)), \
              patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as mock_logger:
@@ -258,7 +251,6 @@ class TestActionLiveSendMarketStatus:
         now = datetime(2026, 10, 22, 5, 35, tzinfo=IST)
         with patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now), \
              patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-             patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])), \
              patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER") as mock_logger:
             await _action_live_send_market_status({}, {})
         mock_logger.info.assert_called_once()

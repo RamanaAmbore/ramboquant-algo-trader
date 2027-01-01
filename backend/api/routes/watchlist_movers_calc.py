@@ -51,26 +51,6 @@ def _combine_movers(
         combined[u] = entry
     return combined
 
-async def _movers_prewarm_special_sessions() -> None:
-    """Await the special-sessions prewarm for the `equity` and `commodity`
-    segments' own `holiday_exchange` values, directly — the exact pair
-    `_movers_probe_market_state()`'s sync `_segment_is_open()` calls will
-    read right after this returns. Any failure for one exchange is caught
-    and logged so it never blocks the other or the caller's probe."""
-    from backend.shared.helpers.utils import config as _cfg
-    from backend.brokers.broker_apis import fetch_special_sessions_async
-
-    segments = _cfg.get("market_segments", {}) or {}
-    eq = segments.get("equity", {}) or {}
-    co = segments.get("commodity", {}) or {}
-    for seg_cfg in (eq, co):
-        exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
-        try:
-            await fetch_special_sessions_async(exch)
-        except Exception as e:
-            logger.warning(f"movers: special-sessions prewarm failed for {exch}: {e}")
-
-
 def _force_movers_build_key_map(all_items: list) -> dict[str, str]:
     """Build the NSE-only ``{broker_key: underlying}`` map for the
     force-snapshot quote batch. Skips MCX underlyings (commodity roots

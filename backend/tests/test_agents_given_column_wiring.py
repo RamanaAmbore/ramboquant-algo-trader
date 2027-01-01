@@ -177,7 +177,6 @@ def test_init_db_real_call_does_not_raise_with_given_step_and_calls_order_migrat
     order_migration_mock = AsyncMock()
     with patch.object(dbmod, "engine", fake_engine), \
          patch.object(dbmod, "_ensure_shared_broker_schema", new=AsyncMock()), \
-         patch.object(dbmod, "seed_special_sessions", new=AsyncMock()), \
          patch("backend.api.algo.grammar.seed_grammar_tokens", new=AsyncMock()), \
          patch("backend.api.algo.grammar_registry.REGISTRY.reload", new=AsyncMock()), \
          patch("backend.api.algo.template_registry.seed_agent_templates", new=AsyncMock()), \

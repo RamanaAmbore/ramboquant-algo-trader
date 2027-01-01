@@ -402,7 +402,7 @@ async def _run_close_once(state: dict) -> None:
 # nav_daily row lands for the day even during a prolonged single-account
 # outage. RELATIVE to `target` (not a fixed clock time) deliberately:
 #   • MCX's close_time (hence `target` ≈ close+15min) can move via
-#     `market_special_sessions` / a snapshot_time override — a FIXED
+#     `exchange_schedule` date rows / a snapshot_time override — a FIXED
 #     23:55 cutoff could land AT OR BEFORE a retuned `target`, meaning
 #     the very first attempt would already be forced and the skip-and-
 #     retry protection would never run for that day at all.

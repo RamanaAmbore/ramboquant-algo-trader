@@ -919,8 +919,7 @@ class TestSimulatorRouteConflictMapping:
         mock_driver = MagicMock()
         mock_driver.start = AsyncMock(side_effect=conflict)
 
-        with patch("backend.api.routes.simulator._sim_prewarm_special_sessions", AsyncMock()), \
-             patch("backend.api.routes.simulator._market_hours_block_check"), \
+        with patch("backend.api.routes.simulator._market_hours_block_check"), \
              patch("backend.api.routes.simulator.get_driver", return_value=mock_driver):
             from litestar.exceptions import HTTPException
             with pytest.raises(HTTPException) as exc_info:
@@ -939,8 +938,7 @@ class TestSimulatorRouteConflictMapping:
         mock_driver = MagicMock()
         mock_driver.start = AsyncMock(return_value={"active": True})
 
-        with patch("backend.api.routes.simulator._sim_prewarm_special_sessions", AsyncMock()), \
-             patch("backend.api.routes.simulator._market_hours_block_check"), \
+        with patch("backend.api.routes.simulator._market_hours_block_check"), \
              patch("backend.api.routes.simulator.get_driver", return_value=mock_driver):
             await start_fn(
                 controller,

@@ -3,7 +3,7 @@
 See backend/api/background.py for the facade that re-exports every name."""
 
 import asyncio
-from backend.brokers import special_session_ttl as _ss_ttl  # GAP-26
+import time
 from datetime import date, datetime, time as dtime
 from backend.api.helpers import exchange_clock
 from backend.api.helpers.market_status_resolver import override_verdict, segment_verdict
@@ -99,20 +99,6 @@ def _default_seg_state() -> dict:
     }
 
 
-def _fetch_special_sessions_safe(exchange: str) -> list:
-    """Wrapper around ``fetch_special_sessions`` that never raises.
-
-    Used by background pollers (watchdog, etc.) that need the special-
-    session override list but must not crash on a DB outage.  Returns an
-    empty list on any error (fail-open — normal calendar logic applies).
-    """
-    try:
-        from backend.brokers.broker_apis import fetch_special_sessions
-        return fetch_special_sessions(exchange)
-    except Exception:
-        return []
-
-
 # ---------------------------------------------------------------------------
 # Daily market-status cache (2026-10-28 closed-hours broker-call reduction)
 # ---------------------------------------------------------------------------
@@ -122,23 +108,29 @@ def _fetch_special_sessions_safe(exchange: str) -> list:
 # broker call on every tick, all night, with no closed-hours gate at
 # all — each would otherwise need
 # to independently re-derive "is any segment open right now" via
-# `fetch_holidays` / `fetch_special_sessions`, duplicating the exact same
+# `fetch_holidays`, duplicating the exact same
 # calendar resolution multiple times per minute across multiple loops.
 #
 # This section resolves each configured segment's (is_trading_day,
 # open_time, close_time) ONCE per IST calendar day, by calling
 # `_get_segments()` plus the EXISTING, already-persistently-cached
-# `fetch_holidays()` / `fetch_special_sessions_async()` helpers exactly
+# `fetch_holidays()` helper exactly
 # once each per segment per day, then caches the result in-process keyed
 # by that IST date. It is NOT a re-implementation of calendar logic —
 # every value here is read straight out of those functions' own caches.
 #
 # The cheap hot-path checker (`is_segment_open_cached` /
 # `is_any_segment_open_cached`) below does a pure wall-clock compare
-# against this cache and performs ZERO holiday/special-session/DB work.
+# against this cache and performs ZERO holiday/DB work.
 _MARKET_STATUS_CACHE: dict[str, dict] = {}
 _MARKET_STATUS_CACHE_DATE: "date | None" = None
 _market_status_resolve_lock = asyncio.Lock()
+_STATUS_TTL_S = 300.0
+_MARKET_STATUS_AT = 0.0
+
+
+def _status_fresh() -> bool:
+    return _MARKET_STATUS_AT == 0.0 or time.monotonic() - _MARKET_STATUS_AT < _STATUS_TTL_S
 
 async def _msc_marker_date() -> "date | None":
     """DB-backed 'was today's market-status cache already resolved by
@@ -181,15 +173,14 @@ async def _resolve_segment_status_today(seg: dict, now: datetime) -> dict:
     ``{"is_trading_day": bool, "open_time": dtime|None, "close_time": dtime|None}``
     for *now*'s IST calendar date.
 
-    Mirrors `date_time_utils.is_market_open()`'s own precedence (special-
-    session override beats the holiday calendar, which beats the plain
-    weekday/session-window check) but collapses the result to a single
+    A schedule date row (already in the gate's own hours) makes the day a
+    trading day, else the holiday calendar and weekday decide. Collapses the result to a single
     effective open/close window per gate per day — the granularity the
     closed-hours-skip callers below actually need. This does NOT replace
     `_segment_is_open()` / `is_market_open()`, which stay the per-tick
     authoritative checkers for every other call site in the codebase.
     """
-    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions_async
+    from backend.brokers.broker_apis import fetch_holidays
 
     exch = str((seg or {}).get("holiday_exchange") or "NSE").upper().strip()
     today = now.date()
@@ -199,29 +190,6 @@ async def _resolve_segment_status_today(seg: dict, now: datetime) -> dict:
     except Exception as e:
         logger.warning(f"[MARKET-STATUS-CACHE] fetch_holidays({exch}) failed: {e}")
         holidays = set()
-
-    try:
-        specials = await fetch_special_sessions_async(exch)
-    except Exception as e:
-        logger.warning(
-            f"[MARKET-STATUS-CACHE] fetch_special_sessions_async({exch}) failed: {e}"
-        )
-        specials = []
-
-    today_special = next(
-        (s for s in (specials or []) if s.get("date") == today), None,
-    )
-    if today_special is not None:
-        start = today_special.get("start")
-        end = today_special.get("end")
-        if start is not None and end is not None and start < end:
-            # Real override window (e.g. a late-announced/ad-hoc session).
-            return {"is_trading_day": True, "open_time": start, "close_time": end}
-        # Zero-width (or malformed) override row — explicit "closed all
-        # day" (e.g. the MCX evening-closed-holiday rows — see CLAUDE.md
-        # "MCX evening-closed holidays"). Must NOT fall through to the
-        # plain calendar check below.
-        return {"is_trading_day": False, "open_time": None, "close_time": None}
 
     try:
         trading = is_trading_day(today, holiday_set=holidays, exchange=exch, now=now)
@@ -243,25 +211,25 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
     """Resolve + cache every configured segment's today-status, ONCE per
     IST calendar day. Safe to call from any of the closed-hours-skip
     loops on every iteration — a same-day cache hit returns immediately
-    with zero holiday/special-session/DB work.
+    with zero holiday/DB work.
 
     Concurrent first-callers on a fresh day serialize on
     `_market_status_resolve_lock` instead of each independently hitting
-    `fetch_holidays` / `fetch_special_sessions_async`.
+    `fetch_holidays`.
 
     Pass ``force=True`` to re-resolve regardless of the cached date (used
     by the 05:30 holiday-refresh pre-warm hook so a stale pre-restart
     cache from yesterday is never served into today).
 
-    Same-day special-session edits (GAP-26): the cache also expires after
-    ``special_session_ttl.TTL_S`` and ``special_session_ttl.invalidate()``
-    clears it. Only the closed-hours-skip loops read this; order placement
+    Same-day schedule edits (GAP-26): the cache also expires after
+    ``_STATUS_TTL_S`` and a schedule write clears it
+    (`schedule_store.invalidate_caches`). Only the closed-hours-skip loops read this; order placement
     still calls `_segment_is_open()` fresh.
     """
-    global _MARKET_STATUS_CACHE, _MARKET_STATUS_CACHE_DATE
+    global _MARKET_STATUS_CACHE, _MARKET_STATUS_CACHE_DATE, _MARKET_STATUS_AT
 
     today = timestamp_indian().date()
-    if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _ss_ttl.status_fresh():
+    if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _status_fresh():
         return _MARKET_STATUS_CACHE
 
     async with _market_status_resolve_lock:
@@ -269,7 +237,7 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
         # already resolved today while we were waiting on it.
         now = timestamp_indian()
         today = now.date()
-        if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _ss_ttl.status_fresh():
+        if not force and _MARKET_STATUS_CACHE_DATE == today and _MARKET_STATUS_CACHE and _status_fresh():
             return _MARKET_STATUS_CACHE
 
         await exchange_clock.refresh()  # #142
@@ -280,7 +248,7 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
 
         _MARKET_STATUS_CACHE = resolved
         _MARKET_STATUS_CACHE_DATE = today
-        _ss_ttl.status_stamp()
+        _MARKET_STATUS_AT = time.monotonic()
 
         try:
             if await _msc_marker_date() != today:
@@ -295,7 +263,7 @@ async def _resolve_market_status_today(force: bool = False) -> dict[str, dict]:
 def is_segment_open_cached(segment_or_exchange: str, now: "datetime | None" = None) -> bool:
     """Cheap, synchronous "is this segment open right now?" check backed
     by the once-per-day cache resolved by `_resolve_market_status_today()`
-    — performs NO live holiday/special-session/DB work on this hot path.
+    — performs NO live holiday/DB work on this hot path.
 
     Callers MUST `await _resolve_market_status_today()` at least once
     today before relying on this returning anything other than the

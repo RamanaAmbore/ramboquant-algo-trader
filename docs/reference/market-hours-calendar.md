@@ -3,11 +3,20 @@
 Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). Read when working on this area.
 
 ## Hard rules
-- Open or closed, first that applies wins: date row, special session / extra trading day, holiday, weekday hours
+- One way to declare a special or changed session (#98): an `exchange_schedule` date row, per gate
+  (NON-MCX, MCX, CURRENCY), from `/admin/settings` Exchange Schedule. Open with times = the session;
+  closed = closed all day. Writes go through
+  [`schedule_store.py`](../../backend/api/helpers/schedule_store.py) (admin route, NSE feed, migration);
+  there is no other store or setting.
+- Open or closed, first that applies wins: date row, holiday, weekday hours
   ([`market_status_resolver.py`](../../backend/api/helpers/market_status_resolver.py), [market-status.md](../features/market-status.md)).
   A new reader calls the resolver; it never builds its own calendar check.
+- An operator's date row beats the feed's closure of the same gate and date, and the feed never
+  writes over an operator's row; editing a feed row makes it the operator's. A system today-pin is not a session: order hours and the MCX expiry
+  close ignore it (NFO/equity expiry keeps the pinned close after a same-day default edit).
+  A closed feed row keeps the usual close time so the day-end ticker stop still runs.
 - Read the rule before any per-day cache, and never store an override answer in one.
-- Settlement cutoffs and previous-close queries do not follow overrides; keep level 2 out of `_effective_gate_rows*`.
+- Settlement cutoffs and previous-close queries use the default rows' reset time, not date rows.
 - Stored close prices ([price-snapshot.md](../features/price-snapshot.md)): a missed close is filled only before
   08:00 of that exchange's next open day, price only, except that a held book whose close write was missed is
   rewritten whole (quantity, P&L) before 08:00; never overwrite a stored price with a failed or zero fetch.
@@ -110,10 +119,7 @@ Invariant: every async caller awaits the special-sessions prewarm before the syn
   upsert runs only on a non-`None` result. `_upsert_mcx_evening_closed_sessions_coro()` skips its reconciliation
   DELETE when the weekday-filtered set (`non_weekend`) is empty but auto-rows exist. Holiday caches key on
   `timestamp_indian()`. Prewarm and cache failures log at WARNING and are never cached, so each poll retries.
-  `_ae_segment_flags()` honours special-session overrides (dormant: no live reader of those keys).
-  Both `fetch_special_sessions` caches store only successful queries, even an empty result.
-- **Known limitation:** same-day edits to `market_special_sessions` apply only after a restart or the 05:30 refresh.
-  `exchange_clock`'s DB-schedule open/closed signal (which drives EOD scheduling) is still unreconciled.
+- `exchange_clock`'s DB-schedule open/closed signal (which drives EOD scheduling) is still unreconciled.
 - **Dry-run:** `any_market_open=bool(base.get("nse_open")) or bool(base.get("mcx_open"))` in `_dry_run_context()`
   ([routes/agents.py](../../backend/api/routes/agents.py)). It previously read a `segments` key that `_build_context()` never emits.
 Full incident history: CLAUDE_HISTORY.md.
@@ -126,13 +132,11 @@ an exchange is passed ([`date_time_utils.py:140-186`](../../backend/shared/helpe
 Roughly once a minute per exchange, cached. If this becomes measurable, add a `probe=False`
 passthrough to `_segment_is_open()`. **Not implemented.**
 
-**MCX evening-closed holidays (2026-10-20)** — The NSE holiday-master `COM` entries marked "Closed" for
-`evening_session` become zero-width `market_special_sessions` rows (`exchange='MCX'`, `source='nse_auto'`), read as
-closed all day. `_fetch_mcx_evening_closed_dates()` ([broker_apis.py:3558](../../backend/brokers/broker_apis.py#L3558))
-returns `None` on any fetch or parse failure, distinct from an empty result. `_upsert_mcx_evening_closed_sessions_coro()`
-([broker_apis.py:3633](../../backend/brokers/broker_apis.py#L3633)) reconciles auto-rows only; operator rows (`source` NULL or
-`"manual"`) are never touched. Called from `_task_holiday_refresh()` only on a non-`None` result. Migration
-`_migrate_market_special_sessions_source()` ([database.py:842](../../backend/api/database.py#L842)); model comment in `backend/api/models.py` (`MarketSpecialSession`, near L2406). `_fetch_nse_holiday_master_json()` ([broker_apis.py:3490](../../backend/brokers/broker_apis.py#L3490)) memoizes a successful response for 5s; failures are never memoized.
+**MCX evening-closed holidays (2026-10-20, date rows since #98)** — The NSE holiday-master `COM` entries marked "Closed" for
+`evening_session` become closed MCX date rows (`source='nse_auto'`, `session_name='holiday_feed'`), closed all day.
+`_fetch_mcx_evening_closed_dates()` returns `None` on any fetch or parse failure, distinct from an empty result;
+`schedule_store.sync_evening_closed()` reconciles feed rows only. `_fetch_nse_holiday_master_json()` memoizes a
+successful response for 5s; failures are never memoized.
 Invariant: a failed or malformed NSE fetch never deletes existing closed-evening rows.
 Open: a COM-listed date is treated as a full MCX holiday, so a morning trade on such a date is closed too; unverified whether the feed ever lists a morning "Open" on such a date.
 Full incident history: CLAUDE_HISTORY.md.
@@ -284,7 +288,7 @@ Read these before touching this area; the sections below hold the full mechanism
 - **GAP-52, GAP-54, GAP-77.** The post-midnight MCX ticker stop reads the previous session's rows; the `is_any_segment_open` docstring now says a YAML edit needs an API and conn_service restart; the weekend 08:00 tick makes no broker call since GAP-02 (pinned by test).
 - Tests: `test_calendar_holiday_overlay`, `test_holiday_refresh_gap27_36`, `test_special_session_ttl`, `test_cds_lifecycle_hours`, `test_ungated_exchange_open`, `test_startup_snapshot_cold_schedule`, `test_calendar_misc` (all `_2026_12_24`).
 
-**Calendar follow-up (2026-12-24, operator picks).** Full-day MCX holidays (COM `morning_session` and `evening_session` both Closed) are kept under `market_holidays` key `MCX_FULL` ([mcx_full_holidays.py](../../backend/api/helpers/mcx_full_holidays.py)) and close the MCX gate all day; an NSE-only holiday leaves the MCX evening session untouched. This is separate from the legacy rule above (every evening-closed COM date is a zero-width special session, closed all day for `is_market_open`), which is unchanged. `seed_and_warm` also seeds a `CURRENCY` gate row (CDS, BCD; hours from `currency_hours`; NSE holiday overlay; snapshot owned by the `cds` lifecycle events) and adds NCO to the `source='system'` MCX default row ([exchange_schedule_gates.py](../../backend/api/helpers/exchange_schedule_gates.py)); an existing row is never overwritten. Weekend/holiday `nav_daily` rows carry a `[non-trading day: carry-forward ...]` note tag ([nav_note_tags.py](../../backend/api/algo/nav_note_tags.py)). Tests: `test_mcx_full_day_holiday`, `test_exchange_schedule_gates`, `test_nav_non_trading_tag` (`_2026_12_24`).
+**Calendar follow-up (2026-12-24, operator picks).** Full-day MCX holidays (COM `morning_session` and `evening_session` both Closed) are kept under `market_holidays` key `MCX_FULL` ([mcx_full_holidays.py](../../backend/api/helpers/mcx_full_holidays.py)) and close the MCX gate all day; an NSE-only holiday leaves the MCX evening session untouched. This is separate from the legacy rule above (every evening-closed COM date is a closed MCX date row). `seed_and_warm` also seeds a `CURRENCY` gate row (CDS, BCD; hours from `currency_hours`; NSE holiday overlay; snapshot owned by the `cds` lifecycle events) and adds NCO to the `source='system'` MCX default row ([exchange_schedule_gates.py](../../backend/api/helpers/exchange_schedule_gates.py)); an existing row is never overwritten. Weekend/holiday `nav_daily` rows carry a `[non-trading day: carry-forward ...]` note tag ([nav_note_tags.py](../../backend/api/algo/nav_note_tags.py)). Tests: `test_mcx_full_day_holiday`, `test_exchange_schedule_gates`, `test_nav_non_trading_tag` (`_2026_12_24`).
 
 ## Sprint 6b (#25, 2026-12-24)
 
@@ -296,7 +300,7 @@ Read these before touching this area; the sections below hold the full mechanism
 
 ## Known gap: ad-hoc same-day exchange closure (#109, 2026-12-26)
 
-The holiday refresh is one 05:30 job (retried every 30 min until 08:00). An exchange that closes unannounced after that (circuit halt for the day, outage) is only represented through manual `market_special_sessions` rows. There is no safe automatic signal today: an absent broker tick or an empty quote is also what a thin instrument or a broker outage looks like, and acting on it would flip open/closed for every consumer. Operator procedure: add a `market_special_sessions` row for the date (highest precedence). Candidate future signal (not built): N consecutive fresh ticks stale on index tokens of both brokers during an open window raises an operator alert (never changes the gate).
+The holiday refresh is one 05:30 job (retried every 30 min until 08:00). An exchange that closes unannounced after that (circuit halt for the day, outage) is only represented through a manual closed date row. There is no safe automatic signal today: an absent broker tick or an empty quote is also what a thin instrument or a broker outage looks like, and acting on it would flip open/closed for every consumer. Operator procedure: add a closed `exchange_schedule` date row. Candidate future signal (not built): N consecutive fresh ticks stale on index tokens of both brokers during an open window raises an operator alert (never changes the gate).
 
 ## Post-close checks (#109)
 

@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import migrated
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo import market_cycle_start as mcs
@@ -161,7 +162,7 @@ YEAR_HOLIDAYS = {date(2027, 1, 26), date(2027, 3, 22), date(2027, 8, 15), date(2
 OPEN_SATURDAY = date(2027, 2, 6)          # operator date row
 CLOSED_WEEKDAY = date(2027, 2, 9)         # operator date row
 SPECIAL_SUNDAY = date(2027, 11, 7)        # Muhurat-style special session
-EXTRA_DAY = date(2027, 7, 3)              # market.extra_trading_days, a Saturday
+EXTRA_DAY = date(2027, 7, 3)              # a migrated extra trading day, a Saturday
 
 
 async def year_verdicts(days):
@@ -171,12 +172,10 @@ async def year_verdicts(days):
 
 async def test_the_market_days_of_a_year(calendar_world, monkeypatch):
     from backend.api.helpers import exchange_clock_holidays as ech
-    from backend.shared.helpers import date_time_utils as dtu
     db, specials, holidays = calendar_world
     holidays |= YEAR_HOLIDAYS
     monkeypatch.setattr(ech, "_HOLIDAYS", {"NSE": frozenset(holidays), "MCX_FULL": frozenset()})
-    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {EXTRA_DAY})
-    db += [_row(OPEN_SATURDAY), _row(CLOSED_WEEKDAY, is_open=False)]
+    db += [_row(OPEN_SATURDAY), _row(CLOSED_WEEKDAY, is_open=False)] + migrated(extra={EXTRA_DAY})
     specials.append({"date": SPECIAL_SUNDAY, "start": dtime(18, 0), "end": dtime(19, 0),
                      "exchange": "NSE"})
     days = [date(2027, 1, 1) + timedelta(days=n) for n in range(365)]

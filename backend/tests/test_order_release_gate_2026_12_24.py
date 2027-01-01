@@ -15,22 +15,20 @@ _P = "backend.api.algo.agent_engine"
 
 
 async def test_closed_exchange_returns_a_reason():
-    with patch(f"{_P}._prewarm_special_sessions_for_exchange", new=AsyncMock()), \
-            patch(f"{_P}._build_now_ctx", return_value={}), \
-            patch(f"{_P}._symbol_exchange_open", return_value=False):
+    with patch(f"{_P}._build_now_ctx", return_value={}), \
+         patch(f"{_P}._symbol_exchange_open", return_value=False):
         r = await closed_exchange_reason("MCX")
     assert r and "MCX is closed" in r and "HELD" in r
 
 
 async def test_open_exchange_returns_none():
-    with patch(f"{_P}._prewarm_special_sessions_for_exchange", new=AsyncMock()), \
-            patch(f"{_P}._build_now_ctx", return_value={}), \
-            patch(f"{_P}._symbol_exchange_open", return_value=True):
+    with patch(f"{_P}._build_now_ctx", return_value={}), \
+         patch(f"{_P}._symbol_exchange_open", return_value=True):
         assert await closed_exchange_reason("NFO") is None
 
 
 async def test_internal_error_fails_open():
-    with patch(f"{_P}._prewarm_special_sessions_for_exchange", new=AsyncMock(side_effect=RuntimeError("x"))):
+    with patch(f"{_P}._build_now_ctx", side_effect=RuntimeError("x")):
         assert await closed_exchange_reason("NFO") is None
 
 

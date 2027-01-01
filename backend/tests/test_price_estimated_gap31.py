@@ -16,7 +16,6 @@ IST = ZoneInfo("Asia/Kolkata")
 def _cal():
     return (
         patch("backend.brokers.broker_apis.fetch_holidays", side_effect=lambda e: set()),
-        patch("backend.brokers.broker_apis.fetch_special_sessions", side_effect=lambda e: []),
     )
 
 
@@ -34,8 +33,8 @@ def _run_pos(row, hh, mm):
     from backend.api.routes.positions import _resolve_pending_open_exchanges, _pin_pending_open_rows
     df = pd.DataFrame([row])
     now = datetime(2026, 10, 19, hh, mm, tzinfo=IST)
-    p1, p2 = _cal()
-    with p1, p2, patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
+    p1, = _cal()
+    with p1, patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
         _pin_pending_open_rows(df, _resolve_pending_open_exchanges(df))
     return df
 
@@ -85,7 +84,6 @@ def test_holiday_stays_pinned():
     now = datetime(2026, 10, 19, 9, 10, tzinfo=IST)
     with patch("backend.brokers.broker_apis.fetch_holidays",
                side_effect=lambda e: {date(2026, 10, 19)} if e.upper() == "NSE" else set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", side_effect=lambda e: []), \
          patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
         _pin_pending_open_rows(df, _resolve_pending_open_exchanges(df))
     assert df.at[0, "last_price"] == pytest.approx(100.0)
@@ -99,8 +97,8 @@ def test_holdings_preopen_flagged_and_tag_keeps_live_price():
                             inv_val=900.0, cur_val=1050.0, pnl=150.0, day_change=5.0,
                             day_change_val=50.0, day_change_percentage=5.0)])
     now = datetime(2026, 10, 19, 9, 10, tzinfo=IST)
-    p1, p2 = _cal()
-    with p1, p2, patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
+    p1, = _cal()
+    with p1, patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
         _pin_pending_open_holdings(df)
         assert bool(df.at[0, "price_estimated"]) is True
         assert df.at[0, "day_change_val"] == pytest.approx(50.0)
@@ -121,8 +119,8 @@ def test_position_tag_keeps_live_price_for_estimate_and_pins_otherwise():
                                  quantity=1, average_price=1.0, pnl=0.0, last_price=105.0,
                                  prev_close=100.0, price_estimated=est)
     now = datetime(2026, 10, 19, 9, 10, tzinfo=IST)
-    p1, p2 = _cal()
-    with p1, p2, patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
+    p1, = _cal()
+    with p1, patch("backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now):
         e, n = _apply_pending_open_tag([mk(True), mk(False)])
     assert e.current_price == pytest.approx(105.0) and e.price_estimated is True
     assert n.current_price == pytest.approx(100.0) and n.price_estimated is False

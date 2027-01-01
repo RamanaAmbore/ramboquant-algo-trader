@@ -833,13 +833,7 @@ async def _chase_order_impl(
     # is blocked during the 09:00–09:15 MCX-only window. Lazy import avoids
     # the known circular dep with agent_engine.
     try:
-        from backend.api.algo.agent_engine import (  # circular: lazy OK
-            _symbol_exchange_open, _build_now_ctx, _prewarm_special_sessions_for_exchange,
-        )
-        # Pre-warm from this async context before the sync _build_now_ctx()
-        # call below (2026-10-20 fix) — closes the cold-cache gap for this
-        # call site specifically.
-        await _prewarm_special_sessions_for_exchange(cfg.exchange)
+        from backend.api.algo.agent_engine import _symbol_exchange_open, _build_now_ctx
         if not _symbol_exchange_open(cfg.exchange, _build_now_ctx(), symbol):
             logger.warning(
                 "[CHASE] %s closed — chase not started for %s on %s",

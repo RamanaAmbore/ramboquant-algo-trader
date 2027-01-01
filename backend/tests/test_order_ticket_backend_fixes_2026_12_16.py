@@ -165,8 +165,7 @@ def test_symbol_exchange_open_uses_cds_flag_only_for_currency():
 def test_build_context_cds_open_at_1600_while_equity_closed():
     from backend.api.algo import agent_engine as ae
     now = datetime(2026, 12, 16, 16, 0, tzinfo=IST)  # Wednesday
-    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]):
+    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         ctx = ae._build_context(now)
         late = ae._build_context(datetime(2026, 12, 16, 17, 30, tzinfo=IST))
         early = ae._build_context(datetime(2026, 12, 16, 9, 5, tzinfo=IST))
@@ -182,8 +181,7 @@ async def test_market_status_exposes_cds_open():
     from backend.api.routes import market as m
     now = datetime(2026, 12, 16, 16, 0, tzinfo=IST)
     with patch.object(m, "timestamp_indian", return_value=now), \
-         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]):
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         r = await m._compute_market_status()
     assert r.nse_open is False and r.cds_open is True
 
@@ -195,8 +193,6 @@ async def test_live_amo_ticket_outside_hours_returns_409():
     from backend.api.routes import orders_place as op
     data = SimpleNamespace(exchange="NFO", variety="amo", price=1.0, trigger_price=0.0)
     with patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=False), \
-         patch("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange"
-               , new=MagicMock(side_effect=lambda e: _noop())), \
          patch("backend.api.algo.agent_engine._build_now_ctx", return_value={}):
         with pytest.raises(HTTPException) as ei:
             await op._ticket_gate_market_hours_and_align_price(data, "NIFTY26DECFUT")

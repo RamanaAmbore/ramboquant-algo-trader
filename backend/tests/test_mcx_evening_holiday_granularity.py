@@ -15,19 +15,21 @@ Covers:
   - `_upsert_mcx_evening_closed_sessions_coro()` excludes weekend dates
     (verified: `next_market_open_ist()`'s weekend branch treats mere row
     EXISTENCE as "open" regardless of the row's own window).
-  - `source="nse_auto"` never overwrites an operator-entered row.
+  - The feed never writes over an operator-entered row.
   - `is_market_open`'s holiday branch now has a weekday guard (a holiday
     landing on a weekend must stay closed even with
     evening_open_on_holidays=True).
   - End-to-end: Diwali Laxmi Pujan (2026-11-08, confirmed Sunday) gets a
-    seeded zero-width row → `is_market_open` returns False for MCX at
+    closed date row → `is_market_open` returns False for MCX at
     18:00; the weekend-exclusion guard means that date is never
     auto-inserted in the first place.
 """
 from __future__ import annotations
 
 from backend.tests.bg_source import bg_source
+from backend.tests.session_rows import migrated
 from datetime import date, time as dtime, datetime
+from types import SimpleNamespace
 from unittest.mock import MagicMock, patch, AsyncMock
 from zoneinfo import ZoneInfo
 
@@ -223,23 +225,19 @@ class TestNseHolidayJsonMemo:
 # _upsert_mcx_evening_closed_sessions_coro — weekend exclusion + source guard
 # ---------------------------------------------------------------------------
 
+def _feed_row(day, source="nse_auto"):
+    return SimpleNamespace(id=day.toordinal(), gate="MCX", date=day, source=source, is_open=False,
+                           session_name="holiday_feed", reason="feed")
+
+
 class _FakeUpsertSession:
-    """Distinguishes the three distinct `execute()` calls
-    `_upsert_mcx_evening_closed_sessions_coro` now makes purely by the
-    SHAPE of their params, not by inspecting SQL text:
-      - INSERT (the original upsert): params is a `list` of row dicts.
-      - SELECT existing nse_auto rows: params is a `dict` with `today`
-        only — returns a result whose `.fetchall()` yields tuples built
-        from `existing_dates` (default empty, so pre-existing tests that
-        don't care about reconciliation see no stale rows and no DELETE,
-        matching their original assertions unchanged).
-      - DELETE stale rows: params is a `dict` with `stale_dates`.
-    """
-    def __init__(self, existing_dates: set | None = None):
-        self.executed_rows: list = []          # the INSERT's row list
-        self.deleted_dates: "list | None" = None
+    """An in-memory schedule answering the three reads of the feed writer."""
+
+    def __init__(self, rows=()):
+        self.rows = list(rows)
+        self.added: list = []
+        self.deleted: list = []
         self.committed = False
-        self._existing_dates = existing_dates or set()
 
     def __call__(self):
         return self
@@ -250,202 +248,105 @@ class _FakeUpsertSession:
     async def __aexit__(self, *a):
         return False
 
-    async def execute(self, stmt, params=None):
-        if isinstance(params, list):
-            self.executed_rows = params
-            return MagicMock()
-        if isinstance(params, dict) and "stale_dates" in params:
-            self.deleted_dates = list(params["stale_dates"])
-            return MagicMock()
-        if isinstance(params, dict) and "today" in params:
-            result = MagicMock()
-            result.fetchall.return_value = [(d,) for d in self._existing_dates]
-            return result
-        return MagicMock()
+    async def execute(self, stmt):
+        where = str(stmt.whereclause)
+        if "source" in where:
+            found = [r for r in self.rows if r.source == "nse_auto"]
+        elif "IS NULL" in where:
+            found = []
+        else:
+            params = stmt.compile().params.values()
+            found = [r for r in self.rows if r.date in params]
+        result = MagicMock()
+        result.scalars.return_value.all.return_value = found
+        result.scalars.return_value.first.return_value = found[0] if found else None
+        return result
+
+    def add(self, row):
+        self.added.append(row)
+
+    async def delete(self, row):
+        self.deleted.append(row.date)
+
+    async def flush(self):
+        pass
 
     async def commit(self):
         self.committed = True
 
 
-@pytest.mark.asyncio
+async def _sync(session, dates):
+    from backend.api.helpers import schedule_store
+    from backend.brokers import broker_apis
+    with patch("backend.api.database.async_session", session), \
+         patch.object(schedule_store, "invalidate_caches", new=AsyncMock()), \
+         patch("backend.shared.helpers.date_time_utils.timestamp_indian",
+               return_value=datetime(2026, 1, 2, 9, 0, tzinfo=IST)):
+        return await broker_apis._upsert_mcx_evening_closed_sessions_coro(dates)
+
+
 async def test_upsert_excludes_weekend_dates():
-    """2026-11-08 (confirmed Sunday) must NEVER be inserted — row existence
-    alone would incorrectly flip that Sunday to 'open' in
-    next_market_open_ist()'s own weekend-detection branch."""
-    from backend.brokers import broker_apis
-
-    assert date(2026, 11, 8).weekday() == 6  # confirm Sunday
-
-    fake_session = _FakeUpsertSession()
-    with patch("backend.api.database.async_session", fake_session):
-        written = await broker_apis._upsert_mcx_evening_closed_sessions_coro(
-            {date(2026, 11, 8), date(2026, 12, 25)}
-        )
-
-    assert written == 1  # only the non-weekend date (Dec 25, Friday)
-    written_dates = {r["date"] for r in fake_session.executed_rows}
-    assert date(2026, 11, 8) not in written_dates
-    assert date(2026, 12, 25) in written_dates
-    assert fake_session.committed is True
+    """2026-11-08 (confirmed Sunday) must NEVER be inserted."""
+    assert date(2026, 11, 8).weekday() == 6
+    db = _FakeUpsertSession()
+    assert await _sync(db, {date(2026, 11, 8), date(2026, 12, 25)}) == 1
+    assert [r.date for r in db.added] == [date(2026, 12, 25)]
+    assert db.committed is True
 
 
-@pytest.mark.asyncio
 async def test_upsert_all_weekend_is_noop():
-    from backend.brokers import broker_apis
-
-    fake_session = _FakeUpsertSession()
-    with patch("backend.api.database.async_session", fake_session):
-        written = await broker_apis._upsert_mcx_evening_closed_sessions_coro(
-            {date(2026, 11, 8)}  # Sunday only
-        )
-    assert written == 0
-    assert fake_session.executed_rows == []
+    db = _FakeUpsertSession()
+    assert await _sync(db, {date(2026, 11, 8)}) == 0
+    assert db.added == []
 
 
-@pytest.mark.asyncio
-async def test_upsert_writes_zero_width_rows_with_nse_auto_source():
-    from backend.brokers import broker_apis
-
-    fake_session = _FakeUpsertSession()
-    with patch("backend.api.database.async_session", fake_session):
-        await broker_apis._upsert_mcx_evening_closed_sessions_coro({date(2026, 1, 26)})
-
-    row = fake_session.executed_rows[0]
-    assert row["exchange"] == "MCX"
-    assert row["start_time"] == dtime(0, 0, 0)
-    assert row["end_time"] == dtime(0, 0, 0)
-    assert row["source"] == "nse_auto"
+async def test_upsert_writes_closed_mcx_date_rows_with_nse_auto_source():
+    db = _FakeUpsertSession()
+    await _sync(db, {date(2026, 1, 26)})
+    row = db.added[0]
+    assert (row.gate, row.is_open, row.open_time, row.source) == ("MCX", False, None, "nse_auto")
+    assert row.exchanges == ["MCX", "NCO"]
+    assert row.close_time == dtime(23, 55)  # usual winter close: day-end teardown unchanged
 
 
-@pytest.mark.asyncio
-async def test_upsert_conflict_clause_only_updates_nse_auto_rows():
-    """The ON CONFLICT ... WHERE clause must scope updates to rows this
-    same auto-job previously wrote (source='nse_auto'), never an
-    operator-entered row for the same (exchange, date, start_time)."""
-    from backend.brokers import broker_apis
-    import inspect
-
-    src = inspect.getsource(broker_apis._upsert_mcx_evening_closed_sessions_coro)
-    assert "WHERE market_special_sessions.source = 'nse_auto'" in src
-    # Must NOT also match NULL-source rows — those are pre-migration /
-    # operator rows and must be left untouched.
-    assert "source IS NULL" not in src
+async def test_upsert_never_writes_over_an_operator_row():
+    db = _FakeUpsertSession([_feed_row(date(2026, 1, 26), source="operator")])
+    await _sync(db, {date(2026, 1, 26)})
+    assert db.added == [] and db.deleted == []
 
 
-# ---------------------------------------------------------------------------
-# Reconciliation delete (2026-10-20 fix) — stale auto-rows removed when
-# NSE later revises a date's evening session back to Open.
-# ---------------------------------------------------------------------------
-
-@pytest.mark.asyncio
 async def test_upsert_reconciles_stale_row_no_longer_in_closed_set():
-    """A previously auto-inserted row for 2026-01-26 must be DELETED when
-    this cycle's feed no longer reports that date as evening-closed."""
-    from backend.brokers import broker_apis
-
-    fake_session = _FakeUpsertSession(existing_dates={date(2026, 1, 26)})
-    with patch("backend.api.database.async_session", fake_session):
-        await broker_apis._upsert_mcx_evening_closed_sessions_coro(
-            {date(2026, 12, 25)}  # 2026-01-26 is no longer in the closed set
-        )
-
-    assert fake_session.deleted_dates == [date(2026, 1, 26)]
-    assert fake_session.committed is True
+    db = _FakeUpsertSession([_feed_row(date(2026, 1, 26))])
+    await _sync(db, {date(2026, 12, 25)})
+    assert db.deleted == [date(2026, 1, 26)]
+    assert db.committed is True
 
 
-@pytest.mark.asyncio
 async def test_upsert_does_not_delete_a_date_still_in_the_closed_set():
-    """A date present in BOTH the existing rows and this cycle's closed
-    set must never be deleted — only genuinely-stale rows are touched."""
-    from backend.brokers import broker_apis
-
-    fake_session = _FakeUpsertSession(existing_dates={date(2026, 12, 25)})
-    with patch("backend.api.database.async_session", fake_session):
-        await broker_apis._upsert_mcx_evening_closed_sessions_coro(
-            {date(2026, 12, 25)}
-        )
-
-    assert fake_session.deleted_dates is None
+    db = _FakeUpsertSession([_feed_row(date(2026, 12, 25))])
+    await _sync(db, {date(2026, 12, 25)})
+    assert db.deleted == [] and db.added == []
 
 
-@pytest.mark.asyncio
-async def test_upsert_empty_closed_set_with_existing_rows_skips_delete_and_warns():
-    """2026-10-20 defense-in-depth fix: an all-empty fresh closed-set with
-    existing auto-rows present must NOT reconcile them away. A real year
-    carries ~8-9 evening-closed dates, so an empty result alongside
-    existing rows is suspicious (a renamed/malformed feed field or an
-    all-entries-failed-to-parse response), not a legitimate "NSE revised
-    everything back to open" — the delete is skipped and a warning is
-    logged instead. Supersedes the old
-    test_upsert_empty_closed_set_reconciles_away_all_existing_rows, which
-    asserted the dangerous pre-fix behaviour (reconciling away every row
-    on an empty set)."""
-    from backend.brokers import broker_apis
-
-    fake_session = _FakeUpsertSession(existing_dates={date(2026, 1, 26), date(2026, 12, 25)})
-    with patch("backend.api.database.async_session", fake_session), \
-         patch.object(broker_apis, "logger") as mock_logger:
-        written = await broker_apis._upsert_mcx_evening_closed_sessions_coro(set())
-
-    assert written == 0
-    assert fake_session.deleted_dates is None, (
-        "an empty fresh closed-set with existing rows present must skip "
-        "the reconciliation delete entirely"
-    )
-    assert mock_logger.warning.called, (
-        "skipping the delete must be logged at warning level"
-    )
+@pytest.mark.parametrize("dates", [set(), {date(2026, 11, 8)}], ids=["empty", "weekend-only"])
+async def test_upsert_suspicious_empty_set_skips_delete_and_warns(dates):
+    """An empty weekday set while feed rows exist is a bad reply, not "NSE
+    reopened everything": nothing is removed."""
+    from backend.api.helpers import schedule_store
+    db = _FakeUpsertSession([_feed_row(date(2026, 1, 26)), _feed_row(date(2026, 12, 25))])
+    with patch.object(schedule_store, "logger") as log:
+        assert await _sync(db, dates) == 0
+    assert db.deleted == []
+    assert log.warning.called
 
 
-@pytest.mark.asyncio
-async def test_upsert_weekend_only_closed_set_with_existing_rows_skips_delete_and_warns():
-    """2026-10-20 fix, re-scoped same day: the defense-in-depth guard above
-    originally checked the RAW `dates` param, not the weekday-filtered
-    `non_weekend` set. A fetch returning dates that ALL fall on a weekend
-    (2026-11-08 is a confirmed Sunday) left `dates` non-empty but
-    `non_weekend` empty, bypassing the guard entirely and reconciling away
-    every existing row via the normal stale-date path. Must now be caught
-    the same way a fully-empty `dates` is."""
-    from backend.brokers import broker_apis
-
-    assert date(2026, 11, 8).weekday() == 6  # confirm Sunday
-
-    fake_session = _FakeUpsertSession(existing_dates={date(2026, 1, 26), date(2026, 12, 25)})
-    with patch("backend.api.database.async_session", fake_session), \
-         patch.object(broker_apis, "logger") as mock_logger:
-        written = await broker_apis._upsert_mcx_evening_closed_sessions_coro(
-            {date(2026, 11, 8)}  # non-empty `dates`, but weekend-only
-        )
-
-    assert written == 0
-    assert fake_session.deleted_dates is None, (
-        "a weekend-only closed-set with existing rows present must skip "
-        "the reconciliation delete entirely, same as a fully-empty set"
-    )
-    assert mock_logger.warning.called, (
-        "skipping the delete must be logged at warning level"
-    )
-
-
-@pytest.mark.asyncio
 async def test_upsert_reconcile_never_touches_historical_dates():
-    """The reconciliation SELECT is scoped to `date >= today` — a
-    historical auto-row (from a past, already-elapsed holiday) must
-    never be queried or deleted, regardless of whether it's in the
-    current closed set."""
-    from backend.brokers import broker_apis
-    import inspect
-
-    src = inspect.getsource(broker_apis._upsert_mcx_evening_closed_sessions_coro)
-    assert "date >= :today" in src
+    db = _FakeUpsertSession([_feed_row(date(2025, 12, 25))])  # before "today"
+    await _sync(db, {date(2026, 12, 25)})
+    assert db.deleted == []
 
 
-@pytest.mark.asyncio
 async def test_upsert_logs_on_db_failure_instead_of_silently_swallowing():
-    """2026-10-20 fix: a DB failure during upsert/reconcile must be
-    logged, not silently swallowed by a bare `except Exception: return 0`
-    (the pre-fix behaviour — confirmed by this test failing against it,
-    since there was nothing to assert on)."""
     from backend.brokers import broker_apis
 
     class _BoomSession:
@@ -533,24 +434,17 @@ class TestWeekdayGuardRegression:
 # ---------------------------------------------------------------------------
 
 class TestDiwaliLaxmiPujanEndToEnd:
-    def test_seeded_zero_width_row_closes_mcx_at_1800(self):
-        """A seeded zero-width special-session row for 2026-11-08 makes
-        is_market_open return False for MCX at 18:00, overriding the
-        (otherwise-wrong) evening_open_on_holidays=True default."""
-        from backend.shared.helpers.date_time_utils import is_market_open
+    def test_seeded_closed_row_closes_mcx_at_1800(self):
+        """A closed MCX date row beats the evening_open_on_holidays default."""
+        from backend.shared.helpers.date_time_utils import _segment_is_open
 
         d = date(2026, 11, 8)
-        now = datetime(2026, 11, 8, 18, 0, tzinfo=IST)
-        special_sessions = [
-            {"date": d, "start": dtime(0, 0, 0), "end": dtime(0, 0, 0)},
-        ]
-        result = is_market_open(
-            now, {d},
-            sessions=[{"start": "09:00", "end": "23:30"}],
-            evening_open_on_holidays=True,
-            special_sessions=special_sessions,
-        )
-        assert result is False
+        rows = migrated({"MCX": [{"date": d, "start": dtime(0, 0), "end": dtime(0, 0)}]})
+        cfg = {"holiday_exchange": "MCX", "sessions": [{"start": "09:00", "end": "23:30"}],
+               "evening_open_on_holidays": True}
+        with patch("backend.api.helpers.exchange_clock._CACHE", rows), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value={d}):
+            assert _segment_is_open(cfg, datetime(2026, 11, 8, 18, 0, tzinfo=IST)) is False
 
     def test_weekend_exclusion_guard_no_row_inserted_for_2026_11_08(self):
         """Confirm the weekend-exclusion guard means no row is ever

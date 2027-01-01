@@ -16,14 +16,14 @@ three failure modes fixed here without touching any other agent:
   the fire time follows today's special session start;
 * the agent fired whenever ANY segment was open, so the NSE alert fired on an NSE
   holiday while MCX traded -> each agent checks its own exchange's trading day
-  (special session > weekend > holiday list > exchange gate row; fails open).
+  (schedule date row > weekend > holiday list > exchange gate row; fails open).
 """
 from __future__ import annotations
 
 from backend.shared.helpers import market_times as _mt
 
 OPEN_ALERT_CATCHUP_SEC = 900
-# slug -> (config market_segments key, special-session exchange)
+# slug -> (config market_segments key, exchange)
 OPEN_ALERTS = {"market-open-nse": ("equity", "NSE"), "market-open-mcx": ("commodity", "MCX")}
 
 
@@ -45,18 +45,12 @@ def _gate_row_open(exch: str, day) -> bool:
 
 
 def _scheduled(today, exch: str, seg: dict, fire_at: str) -> "tuple[bool, str] | None":
-    """Date row (#142), then special session (a zero-width one means closed)."""
+    """The day's schedule date row (#142): its open, or closed all day."""
     from backend.api.helpers import market_status_resolver as msr
-    from backend.brokers.broker_apis import fetch_special_sessions
     row = msr.override(today, exch, _mt.segment_hours(seg)[0])
-    if row is not None:
-        return bool(row.windows), _hhmm(row.open_time) if row.windows else fire_at
-    special = [s for s in (fetch_special_sessions(exch) or [])
-               if s.get("date") == today and s.get("start")]
-    if not special:
+    if row is None:
         return None
-    real = [s["start"] for s in special if s.get("end") != s["start"]]
-    return (True, _hhmm(min(real))) if real else (False, fire_at)
+    return bool(row.windows), _hhmm(row.open_time) if row.windows else fire_at
 
 
 def open_plan(agent, now) -> "tuple[bool, str]":
@@ -69,14 +63,11 @@ def open_plan(agent, now) -> "tuple[bool, str]":
     seg_key, exch = spec
     try:
         from backend.brokers.broker_apis import fetch_holidays
-        from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
         from backend.shared.helpers.utils import config
         today = now.date()
         seg = (config.get("market_segments", {}) or {}).get(seg_key, {}) or {}
         if (hit := _scheduled(today, exch, seg, fire_at)) is not None:
             return hit
-        if today in _parse_extra_trading_days():
-            return True, fire_at
         if today.weekday() >= 5:
             return False, fire_at
         if today in (fetch_holidays(seg.get("holiday_exchange") or exch) or set()):

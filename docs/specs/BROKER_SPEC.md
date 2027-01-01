@@ -2854,8 +2854,7 @@ and reconnects at the next session open. Neither time is hardcoded. Both come fr
 `backend/brokers/broker_apis.py`. Date-override rows (for example a DST-shifted MCX close) move the
 window. `exchange_schedule` is the table because the API's `mcx_ticker_stop` task already reads
 it for "when does MCX close today", so conn_service and the API process agree on the boundary.
-`market_special_sessions` models whether a session exists, not its boundaries, so it is not used
-here.
+A special session is a date row of the same table (#98).
 - **Fallback.** A DB failure, or no usable row, returns the default 08:00 / 23:30 bounds,
   byte-identical to the previous hardcoded values. Failures are not cached, so a transient outage cannot hold the
   wrong window for the day. A successful read is cached per IST date.
@@ -2894,13 +2893,12 @@ The holiday refresh reads the NSE holiday-master feed (`_fetch_nse_holiday_maste
 - **Bare-date holiday set** per exchange (`_fetch_holidays_from_nse`, `broker_apis.py:3313`).
   Unchanged. Every `COM` entry is a holiday for MCX regardless of its session flags.
 - **MCX evening-closed dates** (`_fetch_mcx_evening_closed_dates`, `broker_apis.py:3339`).
-  Reads `COM` `evening_session == "Closed"`. Each date becomes a zero-width
-  `market_special_sessions` row with `source='nse_auto'`, written by
-  `_upsert_mcx_evening_closed_sessions_coro` (`broker_apis.py:3387`). Weekend dates are excluded.
+  Reads `COM` `evening_session == "Closed"`. Each date becomes a closed MCX
+  `exchange_schedule` date row with `source='nse_auto'` (`schedule_store.sync_evening_closed`). Weekend dates are excluded.
 
 The feed's `morning_session` field is not modelled. Both functions request the same URL separately,
 so one MCX refresh makes two HTTP requests. Feed failures fail open: no evening-closed rows are
-written for that cycle. Known gap: rows are never removed when NSE later reopens a date. Full
+written for that cycle. Future feed rows are removed when NSE reopens a date. Full
 behaviour: CLAUDE.md "MCX evening-closed holidays".
 
 ### Token refresh during 05:30 task

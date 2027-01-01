@@ -31,7 +31,6 @@ async def test_not_started_without_a_row_only_returns_the_result_and_survives_a_
 async def test_chase_order_market_closed_early_return_finalises_the_row():
     with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
          patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=False), \
-         patch("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange", new_callable=AsyncMock), \
          patch("backend.api.algo.chase_terminal._emit_chase_terminal", new_callable=AsyncMock) as emit:
         r = await _c.chase_order("A1", "GOLDM", "BUY", 1, algo_order_id=9)
     assert r.status == _c.ChaseStatus.FAILED and "chase not started" in r.detail

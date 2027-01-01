@@ -1,10 +1,9 @@
 """Yearly Muhurat reminder (GAP-86, #25).
 
-`database.py` seeds the 2026 Diwali Muhurat rows as fixed values; nothing
-exists for later years and the exchange circular is not fetched. Rather than
-guess a date, this warns once a day (daily 05:30 refresh) from REMIND_FROM_MONTH
-through December when no NSE special-session row is dated in the current year,
-so the operator adds the row from the circular.
+The exchange circular is not fetched. Rather than guess a date, this warns once a
+day (daily 05:30 refresh) from REMIND_FROM_MONTH through December when the
+stock-market gate has no operator-added open date row in the current year, so the
+operator adds the row from the circular on /admin/settings.
 """
 from __future__ import annotations
 
@@ -28,20 +27,23 @@ async def check_special_session_coverage(today: "date | None" = None) -> bool:
     try:
         from sqlalchemy import select
         from backend.api.database import async_session
-        from backend.api.models import MarketSpecialSession
+        from backend.api.models import ExchangeSchedule
         from backend.shared.helpers.date_time_utils import timestamp_indian
         today = today or timestamp_indian().date()
         if today.month < REMIND_FROM_MONTH:
             return False
         async with async_session() as s:
-            rows = (await s.execute(select(MarketSpecialSession.date).where(
-                MarketSpecialSession.exchange == "NSE"))).scalars().all()
+            rows = (await s.execute(select(ExchangeSchedule.date).where(
+                ExchangeSchedule.gate == "NON-MCX", ExchangeSchedule.date.is_not(None),
+                ExchangeSchedule.is_open.is_(True),
+                ExchangeSchedule.source == "operator"))).scalars().all()
         if reminder_needed(today, list(rows)):
             from backend.api.helpers.calendar_alert import emit_calendar_alert
             emit_calendar_alert(
                 "special_session_missing", "Muhurat session not recorded",
-                f"no NSE special session (Diwali Muhurat) is recorded for {today.year}; add the row "
-                "from the exchange circular (the 2026 seed is a dated constant)", "Special sessions")
+                f"no stock-market special session (Diwali Muhurat) is recorded for {today.year}; add "
+                "the date row from the exchange circular on the Exchange Schedule page",
+                "Special sessions")
             return True
     except Exception as e:
         logger.debug("special-session coverage check skipped: %s", e)

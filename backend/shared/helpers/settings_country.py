@@ -14,7 +14,7 @@ DEFAULT_COUNTRY = "IN"
 # market hours, schedules, holidays, expiry / close, market cycle, currency, regulation,
 # broker accounts
 COUNTRY_SCOPED: "frozenset[str]" = frozenset(_EXPIRY + (
-    "market.extra_trading_days", "market.bellwether_symbols",
+    "market.bellwether_symbols",
     "market.claude_primary_enabled", "market.claude_wait_until_ist",
     "market_lifecycle.settled_offset_min",
     "performance.open_summary_offset_min", "performance.close_summary_offset_min",

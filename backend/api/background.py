@@ -78,10 +78,11 @@ from backend.api.background_tasks import perf_snapshot as _bt_perf_snapshot
 
 from backend.api.background_tasks._common import logger, _executor, _run, _run_content, _cancel_and_wait  # noqa: F401
 from backend.api.background_tasks.market_status import (  # noqa: F401
-    _get_segments, _yaml_segment_for_gate, _default_seg_state, _fetch_special_sessions_safe,
+    _get_segments, _yaml_segment_for_gate, _default_seg_state,
     _market_status_resolve_lock, _msc_marker_date, _msc_mark_done,
     _resolve_segment_status_today, _resolve_market_status_today, is_segment_open_cached,
     is_any_segment_open_cached,
+    _status_fresh,
 )
 from backend.api.background_tasks.broker_fetch import (  # noqa: F401
     _fetch_margins_direct, _bg_holdings_add_pct, _fetch_holdings_direct,
@@ -393,6 +394,7 @@ _SUBMODULES = (
 _STATE_OWNER = {
     '_MARKET_STATUS_CACHE': _bt_market_status,
     '_MARKET_STATUS_CACHE_DATE': _bt_market_status,
+    '_MARKET_STATUS_AT': _bt_market_status,
     '_PERF_KICK_EVENT': _bt_perf_refresh,
     '_TICKER_CALENDAR_STATE': _bt_session_cycle,
     '_intraday_equity': _bt_perf_refresh,

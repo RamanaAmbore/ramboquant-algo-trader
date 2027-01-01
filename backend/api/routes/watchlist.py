@@ -56,11 +56,16 @@ from backend.api.routes.watchlist_quotes import (  # noqa: E402,F401
     _apply_watchlist_eod_substitution, _watchlist_quote_ohlc,
     _resolve_watchlist_quote_prices, _build_watchlist_quote_row,
 )
-from backend.api.routes.watchlist_movers_calc import (  # noqa: E402,F401
-    _combine_movers, _force_movers_build_key_map, _force_movers_build_rows,
-    _mcx_pick_nearest_fut, _mcx_classify_inst, _mcx_scan_instruments,
-    _build_mcx_universe, _build_nse_universe, _movers_parse_broker_quote,
-    _movers_prewarm_special_sessions,
+from backend.api.routes.watchlist_movers_calc import (
+    _combine_movers,
+    _force_movers_build_key_map,
+    _force_movers_build_rows,
+    _mcx_pick_nearest_fut,
+    _mcx_classify_inst,
+    _mcx_scan_instruments,
+    _build_mcx_universe,
+    _build_nse_universe,
+    _movers_parse_broker_quote,
 )
 
 _SEED_LOCK = asyncio.Lock()
@@ -1255,20 +1260,6 @@ async def _get_movers_rows(is_demo: bool) -> "MoversResponse":
     if is_demo:
         return await _movers_offhours_response(ist_today)
 
-    # ── Market-state probe ────────────────────────────────────────
-    # Special-sessions prewarm (2026-10-20, item 2 of the 4-site residual
-    # sweep): `_get_movers_rows` is `async def` and calls the sync
-    # `_movers_probe_market_state()` inline (no `asyncio.to_thread`) —
-    # this coroutine IS the main loop at this point. That function calls
-    # `_segment_is_open()` for both `equity` and `commodity`, each of
-    # which calls the sync `fetch_special_sessions()` for its own
-    # `holiday_exchange`. Await the prewarm directly for each segment's
-    # OWN `holiday_exchange` value (mirrors `market_lifecycle.poll()`'s
-    # direct-await pattern, not `_prewarm_special_sessions_for_exchange`'s
-    # `_EXCHANGE_TO_SEGMENT` round trip) — guarantees the warmed key always
-    # matches the key `_segment_is_open()` will actually read, with no risk
-    # of the two mappings drifting apart.
-    await _movers_prewarm_special_sessions()
     nse_is_open, mcx_is_open = _movers_probe_market_state(ist_now)
 
     # Branch 2: BOTH closed → NSE snapshot fallback (unchanged).

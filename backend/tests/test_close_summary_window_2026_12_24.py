@@ -55,23 +55,20 @@ def test_raise_mid_send_is_not_retried_on_next_tick():
         return fn(*a)
 
     now = datetime(2026, 12, 18, 23, 59, 10, tzinfo=IST)
-    with (
-        patch("backend.shared.helpers.utils.is_enabled", return_value=True),
-        patch("backend.api.background._get_segments", return_value=[MCX_WINTER]),
-        patch("backend.api.background.timestamp_indian", return_value=now),
-        patch("backend.api.background.timestamp_display", return_value="x"),
-        patch("backend.api.background._run", side_effect=_mock_run),
-        patch("backend.api.background._fetch_holdings_direct", MagicMock(return_value=(df, df))),
-        patch("backend.api.background._fetch_positions_direct", return_value=(df, df)),
-        patch("backend.api.background._fetch_margins_direct", return_value=df),
-        patch("backend.api.routes.positions._override_stale_close_from_snapshot", new=AsyncMock()),
-        patch("backend.api.background._rebuild_positions_summary", return_value=df),
-        patch("backend.shared.helpers.alert_utils.send_summary", calls),
-        patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),
-        patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])),
-        patch("backend.shared.helpers.settings.get_string", return_value=""),
-        patch("backend.shared.helpers.settings.set_string", AsyncMock()),
-    ):
+    with patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+         patch("backend.api.background._get_segments", return_value=[MCX_WINTER]), \
+         patch("backend.api.background.timestamp_indian", return_value=now), \
+         patch("backend.api.background.timestamp_display", return_value="x"), \
+         patch("backend.api.background._run", side_effect=_mock_run), \
+         patch("backend.api.background._fetch_holdings_direct", MagicMock(return_value=(df, df))), \
+         patch("backend.api.background._fetch_positions_direct", return_value=(df, df)), \
+         patch("backend.api.background._fetch_margins_direct", return_value=df), \
+         patch("backend.api.routes.positions._override_stale_close_from_snapshot", new=AsyncMock()), \
+         patch("backend.api.background._rebuild_positions_summary", return_value=df), \
+         patch("backend.shared.helpers.alert_utils.send_summary", calls), \
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+         patch("backend.shared.helpers.settings.get_string", return_value=""), \
+         patch("backend.shared.helpers.settings.set_string", AsyncMock()):
         from backend.api.background import _run_close_once as run
         asyncio.run(run(state))
         asyncio.run(run(state))

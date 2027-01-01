@@ -38,8 +38,6 @@ def _patches():
     with ExitStack() as st:
         st.enter_context(patch(POS + "_override_stale_close_from_snapshot", _fake_override))
         st.enter_context(patch(POS + "_resolve_pending_open_exchanges", lambda raw: set()))
-        st.enter_context(patch(
-            "backend.api.helpers.snapshot_gate.prewarm_pending_open_segments", AsyncMock()))
         yield
 
 

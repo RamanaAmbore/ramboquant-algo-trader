@@ -116,11 +116,9 @@ class TestBackgroundToThread:
         m = self._get_module()
         src = inspect.getsource(m._watchdog_check_market_open)
         assert "asyncio.to_thread" in src, (
-            "_watchdog_check_market_open: _fetch_special_sessions_safe must "
-            "be pre-fetched via asyncio.to_thread to avoid blocking the event loop"
+            "_watchdog_check_market_open: the holiday fetch must run in "
+            "asyncio.to_thread to avoid blocking the event loop"
         )
-        # Confirm the blocking call itself is gone from a generator
-        assert "_fetch_special_sessions_safe" in src
 
     def test_task_closed_hours_refresh_uses_to_thread_for_segment_check(self):
         m = self._get_module()

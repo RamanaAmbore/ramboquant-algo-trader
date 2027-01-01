@@ -195,7 +195,6 @@ async def test_nse_names_stay_while_only_mcx_is_open(stored, monkeypatch, now, h
         "previous_close": 1600.0, "change_pct": -6.25, "peak_pct": -6.25}]))
     monkeypatch.setattr(dtu, "timestamp_indian", lambda: now)
     monkeypatch.setattr(wl, "_load_latest_movers_snapshot", AsyncMock(return_value=snap))
-    monkeypatch.setattr(wl, "_movers_prewarm_special_sessions", AsyncMock())
     monkeypatch.setattr(wl, "_movers_probe_market_state", lambda _n: (False, True))
     monkeypatch.setattr(wl, "_movers_rebuild_universes_if_needed", AsyncMock())
     monkeypatch.setattr(wl, "_movers_build_key_to_meta",

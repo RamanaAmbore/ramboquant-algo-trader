@@ -23,6 +23,8 @@ from unittest.mock import patch
 import pandas as pd
 import pytest
 
+from backend.tests.session_rows import migrated
+
 IST = ZoneInfo("Asia/Kolkata")
 
 
@@ -30,48 +32,37 @@ def _fake_holidays(exchange: str) -> set:
     return set()
 
 
-def _fake_special_sessions(exchange: str) -> list:
-    return []
-
-
 def _patch_calendar():
-    """Patch the holiday/special-session sources at their origin module so
+    """Patch the holiday sources at their origin module so
     every call site (snapshot_gate → date_time_utils._segment_is_open →
-    broker_apis.fetch_holidays/fetch_special_sessions) sees a clean,
+    broker_apis.fetch_holidays) sees a clean,
     deterministic calendar."""
-    return (
-        patch("backend.brokers.broker_apis.fetch_holidays", side_effect=_fake_holidays),
-        patch("backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions),
-    )
+    return patch("backend.brokers.broker_apis.fetch_holidays", side_effect=_fake_holidays)
 
 
 class TestIsSegmentPendingOpen:
     def test_mcx_pending_before_0900(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)  # Monday
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is True
 
     def test_mcx_open_at_exactly_0900(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 9, 0, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is False
 
     def test_mcx_still_pending_one_minute_before_open(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 8, 59, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is True
 
     def test_nse_open_at_exactly_0915(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 9, 15, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("NSE", now) is False
 
     def test_nfo_matches_equity_segment(self):
@@ -79,8 +70,7 @@ class TestIsSegmentPendingOpen:
         not fall through to fail-open."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("NFO", now) is True
 
     @pytest.mark.parametrize("exchange", ["BFO", "BCD"])
@@ -92,11 +82,10 @@ class TestIsSegmentPendingOpen:
         now match the equity segment exactly like NSE/NFO do."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open(exchange, now) is True
             now_open = datetime(2026, 10, 19, 9, 15, tzinfo=IST)
-        with _patch_calendar()[0], _patch_calendar()[1]:
+        with _patch_calendar():
             assert is_segment_pending_open(exchange, now_open) is False
 
     def test_nco_matches_commodity_segment_2026_12_14_fix(self):
@@ -105,11 +94,10 @@ class TestIsSegmentPendingOpen:
         NCO identically to MCX, but this pending-open pin did not."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("NCO", now) is True
         now_open = datetime(2026, 10, 19, 9, 0, tzinfo=IST)
-        with _patch_calendar()[0], _patch_calendar()[1]:
+        with _patch_calendar():
             assert is_segment_pending_open("NCO", now_open) is False
 
     def test_unknown_exchange_warns_once_never_error(self):
@@ -123,8 +111,7 @@ class TestIsSegmentPendingOpen:
 
         sg._clear_unmatched_segment_exchange_warnings()
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch.object(sg, "logger") as mock_logger:
+        with _patch_calendar(), patch.object(sg, "logger") as mock_logger:
             assert sg.is_segment_pending_open("ZZZ_NOT_REAL", now) is False
             assert mock_logger.warning.call_count == 1
             assert mock_logger.error.call_count == 0
@@ -137,8 +124,7 @@ class TestIsSegmentPendingOpen:
     def test_well_into_session_not_pending(self):
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 11, 0, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is False
             assert is_segment_pending_open("NSE", now) is False
 
@@ -146,22 +132,19 @@ class TestIsSegmentPendingOpen:
         """An exchange matching no configured segment is never pinned."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("ZZZ", now) is False
 
     def test_holiday_calendar_respected_not_bypassed(self):
         """A real holiday on the matched exchange must still read closed
         (via `_segment_is_open`) — the pending-open check must not bypass
-        holiday/special-session correctness."""
+        holiday correctness."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 10, 19, 11, 0, tzinfo=IST)  # well into session
         holiday_date = now.date()
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: {holiday_date} if exch.upper() == "MCX" else set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions,
         ):
             # MCX has evening_open_on_holidays=True but it's 11:00, not
             # past 17:00 — so a holiday keeps it "not open" -> pending.
@@ -187,8 +170,7 @@ class TestPositionsPendingOpenPin:
         )
         df = pd.DataFrame([self._row()])
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             pending = _resolve_pending_open_exchanges(df)
@@ -209,8 +191,7 @@ class TestPositionsPendingOpenPin:
         )
         df = pd.DataFrame([self._row()])
         now = datetime(2026, 10, 19, 11, 0, tzinfo=IST)  # well past 09:00
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             pending = _resolve_pending_open_exchanges(df)
@@ -228,8 +209,7 @@ class TestPositionsPendingOpenPin:
         )
         df = pd.DataFrame([self._row()])
         now = datetime(2026, 10, 19, 9, 0, tzinfo=IST)  # exactly MCX open
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             pending = _resolve_pending_open_exchanges(df)
@@ -245,8 +225,7 @@ class TestPositionsPendingOpenPin:
         )
         df = pd.DataFrame([self._row(prev_close=0.0)])
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             pending = _resolve_pending_open_exchanges(df)
@@ -256,7 +235,7 @@ class TestPositionsPendingOpenPin:
 
     def test_holiday_correctness_preserved_not_bypassed(self):
         """A real NSE holiday must still read closed via `_segment_is_open`
-        — the pin logic must not short-circuit holiday/special-session
+        — the pin logic must not short-circuit holiday
         correctness."""
         from backend.api.routes.positions import (
             _resolve_pending_open_exchanges, _pin_pending_open_rows,
@@ -267,8 +246,6 @@ class TestPositionsPendingOpenPin:
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: {holiday_date} if exch.upper() == "NSE" else set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions,
         ), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
@@ -293,8 +270,7 @@ class TestPositionsPendingOpenPin:
             price_source="live", current_price=420.0, is_animating=True,
         )
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             out = _apply_pending_open_tag([row])
@@ -313,8 +289,7 @@ class TestPositionsPendingOpenPin:
             price_source="live", current_price=439.0, is_animating=True,
         )
         now = datetime(2026, 10, 19, 11, 0, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             out = _apply_pending_open_tag([row])
@@ -338,8 +313,7 @@ class TestHoldingsPendingOpenPin:
         from backend.api.routes.holdings import _pin_pending_open_holdings
         df = pd.DataFrame([self._row()])
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             _pin_pending_open_holdings(df)
@@ -353,8 +327,7 @@ class TestHoldingsPendingOpenPin:
         from backend.api.routes.holdings import _pin_pending_open_holdings
         df = pd.DataFrame([self._row()])
         now = datetime(2026, 10, 19, 11, 0, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             _pin_pending_open_holdings(df)
@@ -372,8 +345,7 @@ class TestHoldingsPendingOpenPin:
             price_source="live", current_price=52.0, is_animating=True,
         )
         now = datetime(2026, 10, 19, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             out = _apply_pending_open_tag_holdings([row])
@@ -426,8 +398,7 @@ class TestPendingOpenPinIncidentReplication:
         df = pd.DataFrame([row])
 
         now = datetime(2026, 10, 22, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             pending = _resolve_pending_open_exchanges(df)
@@ -472,8 +443,7 @@ class TestIsSegmentPendingOpenAfterClose:
         # close time"). 23:56 is the operator's own reported screenshot
         # time, 1 minute after close.
         now = datetime(2026, 11, 27, 23, 56, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is False
 
     def test_mcx_not_pending_well_after_close_past_midnight_gap(self):
@@ -484,8 +454,7 @@ class TestIsSegmentPendingOpenAfterClose:
         now = datetime(2026, 11, 27, 23, 25, tzinfo=IST)  # just before the
         # system's own 23:31 broker-disconnect, still well after MCX's
         # real intraday session has been running since 09:00.
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is False
 
     def test_nse_not_pending_after_1530_close(self):
@@ -493,8 +462,7 @@ class TestIsSegmentPendingOpenAfterClose:
         not an MCX-only fix."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 11, 27, 15, 45, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("NSE", now) is False
             assert is_segment_pending_open("NFO", now) is False
 
@@ -503,8 +471,7 @@ class TestIsSegmentPendingOpenAfterClose:
         untouched by the lower-bound fix."""
         from backend.api.helpers.snapshot_gate import is_segment_pending_open
         now = datetime(2026, 11, 27, 8, 47, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             assert is_segment_pending_open("MCX", now) is True
 
     def test_mcx_pending_true_all_day_on_a_plain_holiday(self):
@@ -518,8 +485,6 @@ class TestIsSegmentPendingOpenAfterClose:
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: {holiday_date} if exch.upper() == "NSE" else set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions,
         ):
             assert is_segment_pending_open("NFO", now) is True
 
@@ -534,8 +499,6 @@ class TestIsSegmentPendingOpenAfterClose:
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: {holiday_date} if exch.upper() == "MCX" else set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions", side_effect=_fake_special_sessions,
         ):
             assert is_segment_pending_open("MCX", now) is False
 
@@ -578,8 +541,7 @@ class TestPostCloseExpiryPinRegression:
         )
         df = pd.DataFrame([self._closed_leg(), self._open_leg()])
         now = datetime(2026, 11, 27, 23, 56, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2, patch(
+        with _patch_calendar(), patch(
             "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now,
         ):
             pending = _resolve_pending_open_exchanges(df)
@@ -608,8 +570,7 @@ class TestPostCloseExpiryPinRegression:
 
         df = pd.DataFrame([self._closed_leg(), self._open_leg()])
         now = datetime(2026, 11, 27, 23, 56, tzinfo=IST)
-        p1, p2 = _patch_calendar()
-        with p1, p2:
+        with _patch_calendar():
             from backend.shared.helpers.utils import config as _cfg
             seg_cfg = next(
                 s for s in _cfg.get("market_segments", {}).values()
@@ -629,7 +590,7 @@ class TestPostCloseExpiryPinRegression:
 
 
 class TestZeroWidthSpecialSessionOpenTime:
-    """P3 fix (2026-11-28) — a zero-width `market_special_sessions` row
+    """P3 fix (2026-11-28), now via its migrated closed date row (#98) — a zero-width `market_special_sessions` row
     (`start == end == 00:00`, the convention
     `broker_apis._upsert_mcx_evening_closed_sessions_coro` uses for an
     MCX evening-closed holiday) used to make `_segment_today_open_time`
@@ -654,10 +615,7 @@ class TestZeroWidthSpecialSessionOpenTime:
             s for s in _cfg.get("market_segments", {}).values()
             if (s.get("holiday_exchange") or "").upper() == "MCX"
         )
-        with patch(
-            "backend.brokers.broker_apis.fetch_special_sessions",
-            side_effect=lambda exch: [self._zero_width_row(now.date())] if exch.upper() == "MCX" else [],
-        ):
+        with patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [self._zero_width_row(now.date())]})):
             assert _segment_today_open_time(seg_cfg, now) == _dtime.max
 
     def test_zero_width_mcx_holiday_pending_true_at_2000(self):
@@ -672,10 +630,7 @@ class TestZeroWidthSpecialSessionOpenTime:
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: {holiday_date} if exch.upper() == "MCX" else set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions",
-            side_effect=lambda exch: [self._zero_width_row(holiday_date)] if exch.upper() == "MCX" else [],
-        ):
+        ), patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [self._zero_width_row(holiday_date)]})):
             assert is_segment_pending_open("MCX", now) is True
 
     def test_zero_width_mcx_holiday_pending_true_at_0830(self):
@@ -688,10 +643,7 @@ class TestZeroWidthSpecialSessionOpenTime:
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: {holiday_date} if exch.upper() == "MCX" else set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions",
-            side_effect=lambda exch: [self._zero_width_row(holiday_date)] if exch.upper() == "MCX" else [],
-        ):
+        ), patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [self._zero_width_row(holiday_date)]})):
             assert is_segment_pending_open("MCX", now) is True
 
     def test_zero_width_row_on_non_holiday_weekday_still_pending(self):
@@ -708,10 +660,7 @@ class TestZeroWidthSpecialSessionOpenTime:
         with patch(
             "backend.brokers.broker_apis.fetch_holidays",
             side_effect=lambda exch: set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions",
-            side_effect=lambda exch: [self._zero_width_row(now.date())] if exch.upper() == "MCX" else [],
-        ):
+        ), patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [self._zero_width_row(now.date())]})):
             assert is_segment_pending_open("MCX", now) is True
 
     def test_mixed_zero_width_and_real_override_same_date(self):
@@ -728,13 +677,10 @@ class TestZeroWidthSpecialSessionOpenTime:
             {"date": d, "start": time(18, 0), "end": time(19, 15)},
         ]
 
-        def _special(exch):
-            return rows if exch.upper() == "MCX" else []
-
         with patch(
             "backend.brokers.broker_apis.fetch_holidays", side_effect=lambda exch: set(),
         ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions", side_effect=_special,
+            "backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": rows}),
         ):
             # Before the real window opens.
             assert is_segment_pending_open("MCX", datetime(2026, 11, 26, 17, 0, tzinfo=IST)) is True
@@ -753,9 +699,6 @@ class TestZeroWidthSpecialSessionOpenTime:
         row = {"date": d, "start": time(18, 0), "end": time(19, 15)}
         with patch(
             "backend.brokers.broker_apis.fetch_holidays", side_effect=lambda exch: set(),
-        ), patch(
-            "backend.brokers.broker_apis.fetch_special_sessions",
-            side_effect=lambda exch: [row] if exch.upper() == "MCX" else [],
-        ):
+        ), patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [row]})):
             assert is_segment_pending_open("MCX", datetime(2026, 11, 26, 17, 30, tzinfo=IST)) is True
             assert is_segment_pending_open("MCX", datetime(2026, 11, 26, 18, 30, tzinfo=IST)) is False

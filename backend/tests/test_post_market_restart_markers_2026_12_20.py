@@ -51,26 +51,23 @@ def _run_close(now, seg, state=None, marker="", positions=None, send=None, overr
         return fn(*a)
 
     set_str = AsyncMock()
-    with (
-        patch("backend.shared.helpers.utils.is_enabled", return_value=True),
-        patch("backend.api.background._get_segments", return_value=[seg]),
-        patch("backend.api.background.timestamp_indian", return_value=now),
-        patch("backend.api.background.timestamp_display", return_value="x"),
-        patch("backend.api.background._run", side_effect=_mock_run),
-        patch("backend.api.background._fetch_holdings_direct", fetch_h),
-        patch("backend.api.background._fetch_positions_direct",
-              return_value=(df if positions is None else positions, df)),
-        patch("backend.api.background._fetch_margins_direct", return_value=df),
-        patch("backend.api.routes.positions._override_stale_close_from_snapshot",
-              new=override or AsyncMock()),
-        patch("backend.api.background._rebuild_positions_summary", return_value=df),
-        patch("backend.shared.helpers.alert_utils.send_summary", send),
-        patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),
-        patch("backend.brokers.broker_apis.fetch_special_sessions_async", new=AsyncMock(return_value=[])),
-        patch("backend.shared.helpers.settings.get_string", return_value=marker),
-        patch("backend.shared.helpers.settings.set_string", set_str),
-        patch.object(pmm, "_IO_IN_TESTS", True),
-    ):
+    with patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+         patch("backend.api.background._get_segments", return_value=[seg]), \
+         patch("backend.api.background.timestamp_indian", return_value=now), \
+         patch("backend.api.background.timestamp_display", return_value="x"), \
+         patch("backend.api.background._run", side_effect=_mock_run), \
+         patch("backend.api.background._fetch_holdings_direct", fetch_h), \
+         patch("backend.api.background._fetch_positions_direct",
+              return_value=(df if positions is None else positions, df)), \
+         patch("backend.api.background._fetch_margins_direct", return_value=df), \
+         patch("backend.api.routes.positions._override_stale_close_from_snapshot",
+              new=override or AsyncMock()), \
+         patch("backend.api.background._rebuild_positions_summary", return_value=df), \
+         patch("backend.shared.helpers.alert_utils.send_summary", send), \
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+         patch("backend.shared.helpers.settings.get_string", return_value=marker), \
+         patch("backend.shared.helpers.settings.set_string", set_str), \
+         patch.object(pmm, "_IO_IN_TESTS", True):
         asyncio.run(_run_close_once(state))
     return send, fetch_h, set_str
 

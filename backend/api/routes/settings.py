@@ -23,7 +23,6 @@ from sqlalchemy import select
 
 from backend.api.auth_guard import should_mask_accounts
 from backend.api.rbac import cap_guard
-from backend.api.routes.settings_key_validators import check_setting_value
 from backend.api.database import async_session
 from backend.api.models import Setting
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -247,7 +246,7 @@ class SettingsController(Controller):
             )).scalar_one_or_none()
             if not row:
                 raise HTTPException(status_code=404, detail=f"Setting {key!r} not found")
-            value = check_setting_value(key, _validate(row.value_type, data.value, row.schema))
+            value = _validate(row.value_type, data.value, row.schema)
             target = await country_row(s, row, code)
             target.value = value
             await s.commit()

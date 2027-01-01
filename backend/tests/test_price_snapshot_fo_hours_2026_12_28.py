@@ -56,8 +56,6 @@ async def fo(world, monkeypatch):
     monkeypatch.setattr(ec, "_CACHE", DEFAULTS + OTHERS_SHUT)
     monkeypatch.setattr(ec, "_now_ist", lambda: world.now)
     monkeypatch.setattr(ech, "_HOLIDAYS", {"NSE": frozenset(), "MCX_FULL": frozenset()})
-    monkeypatch.setattr(ba, "_read_special_sessions_async", none)
-    monkeypatch.setattr(ba, "fetch_special_sessions", lambda *a: [])
     monkeypatch.setattr(ba, "fetch_holidays", lambda *a: set())
     monkeypatch.setattr(dtu, "timestamp_indian", lambda: world.now)
     monkeypatch.setattr(price_for, "clock", lambda: world.now)

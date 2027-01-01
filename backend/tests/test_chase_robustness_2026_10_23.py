@@ -282,8 +282,6 @@ async def test_place_order_timeout_aborts_without_a_second_placement_attempt(mon
 
     with patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True), \
          patch("backend.api.algo.agent_engine._build_now_ctx", return_value={}), \
-         patch("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange",
-               new=AsyncMock()), \
          patch.object(chase, "_run", side_effect=_fake_run), \
          patch.object(chase, "_ch_seed_pre_fill_net_qty", new=AsyncMock()), \
          patch.object(chase, "_ch_cancel_and_capture",
@@ -329,8 +327,6 @@ async def test_recoverable_errors_then_success_never_becomes_terminal(monkeypatc
     mock_alert = MagicMock()
     with patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True), \
          patch("backend.api.algo.agent_engine._build_now_ctx", return_value={}), \
-         patch("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange",
-               new=AsyncMock()), \
          patch.object(chase, "_run", side_effect=_fake_run), \
          patch.object(chase, "_ch_seed_pre_fill_net_qty", new=AsyncMock()), \
          patch.object(chase, "_ch_cancel_previous", new=AsyncMock()), \

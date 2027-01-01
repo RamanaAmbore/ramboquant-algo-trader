@@ -336,15 +336,14 @@ class TestAnySegmentOpenNow:
         seg = {"holiday_exchange": "NSE", "evening_open_on_holidays": False,
                "sessions": [{"start": "09:15", "end": "15:30"}],
                "hours_start": "09:15", "hours_end": "15:30"}
-        with patch("backend.brokers.broker_apis._read_market_holidays_async",
-                   new=AsyncMock(return_value={now.date()})), \
-                patch("backend.brokers.broker_apis._read_special_sessions_async",
-                      new=AsyncMock(return_value=[])):
+        from backend.brokers.service import schedule_gate
+        schedule_gate.reset()
+        with patch.object(schedule_gate, "_read_dated_rows", new=AsyncMock(return_value=[])), \
+                patch("backend.brokers.broker_apis._read_market_holidays_async",
+                      new=AsyncMock(return_value={now.date()})):
             assert self._run(cg._segment_open_now(seg, now)) is False
         with patch("backend.brokers.broker_apis._read_market_holidays_async",
-                   new=AsyncMock(return_value=set())), \
-                patch("backend.brokers.broker_apis._read_special_sessions_async",
-                      new=AsyncMock(return_value=[])):
+                   new=AsyncMock(return_value=set())):
             assert self._run(cg._segment_open_now(seg, now)) is True
 
     def test_mcx_close_comes_from_exchange_schedule(self):
@@ -357,10 +356,8 @@ class TestAnySegmentOpenNow:
                "hours_start": "09:00", "hours_end": "23:30"}
         with patch.object(cg, "resolve_mcx_gate_bounds",
                           new=AsyncMock(return_value=(dtime(8, 0), dtime(23, 55)))), \
-                patch("backend.brokers.broker_apis._read_market_holidays_async",
-                      new=AsyncMock(return_value=set())), \
-                patch("backend.brokers.broker_apis._read_special_sessions_async",
-                      new=AsyncMock(return_value=[])):
+             patch("backend.brokers.broker_apis._read_market_holidays_async",
+                      new=AsyncMock(return_value=set())):
             assert self._run(cg._segment_open_now(seg, now)) is True
 
 

@@ -3,6 +3,7 @@ import asyncio
 from datetime import date, datetime, time
 from unittest.mock import patch
 
+from backend.api.helpers import market_status_resolver as msr
 from backend.api.helpers import market_status_sessions as ms
 
 EQ = {"holiday_exchange": "NSE", "sessions": [{"start": "09:15", "end": "15:30"}]}
@@ -24,14 +25,16 @@ def test_mcx_close_is_dst_resolved():
 
 
 def test_today_session_windows_all_segments_and_failure_isolation():
-    async def fake(exch):
-        if exch == "MCX":
+    real = msr.override
+
+    def fake(day, exchange, trading_open):
+        if exchange == "MCX":
             raise RuntimeError("boom")
-        return []
+        return real(day, exchange, trading_open)
     cfg = {"market_segments": {"equity": EQ, "commodity": {"holiday_exchange": "MCX"}},
            "currency_hours": {"holiday_exchange": "NSE", "hours_start": "09:00", "hours_end": "17:00"}}
     with patch("backend.shared.helpers.utils.config", cfg), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions_async", fake):
+         patch.object(msr, "override", fake):
         out = asyncio.run(ms.today_session_windows(datetime(2026, 12, 24, 10, 0)))
     assert out["nse"]["open"] == "09:15" and out["cds"]["close"] == "17:00" and "mcx" not in out
 

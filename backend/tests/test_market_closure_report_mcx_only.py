@@ -48,6 +48,7 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+from backend.tests.session_rows import migrated
 IST = ZoneInfo("Asia/Kolkata")
 
 NON_MCX_SEG = {"name": "NON-MCX", "exchange": "NSE", "hours_end": dtime(15, 30)}
@@ -104,30 +105,24 @@ class TestRunCloseOnceMcxOnly:
         async def _mock_run(fn, *a):
             return fn(*a)
 
-        with (
-            patch("backend.shared.helpers.utils.is_enabled", return_value=True),
-            patch("backend.api.background._get_segments",
-                  return_value=[NON_MCX_SEG, MCX_SEG]),
-            patch("backend.api.background.timestamp_indian", return_value=now),
-            patch("backend.api.background.timestamp_display", return_value="23:50 IST"),
-            patch("backend.api.background._run", side_effect=_mock_run),
-            patch("backend.api.background._fetch_holdings_direct",
-                  return_value=(df_empty, df_empty)),
-            patch("backend.api.background._fetch_positions_direct",
-                  return_value=(df_empty, df_empty)),
-            patch("backend.api.background._fetch_margins_direct",
-                  return_value=df_empty),
-            patch("backend.api.routes.positions._override_stale_close_from_snapshot",
-                  new=AsyncMock()),
-            patch("backend.api.background._rebuild_positions_summary",
-                  return_value=df_empty),
-            patch("backend.shared.helpers.alert_utils.send_summary", mock_send),
-            # Hermetic trading-day gate: a genuine Friday with no holiday/
-            # special-session row → "is a trading day" → proceeds to send.
-            patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  new=AsyncMock(return_value=[])),
-        ):
+        with patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+             patch("backend.api.background._get_segments",
+                  return_value=[NON_MCX_SEG, MCX_SEG]), \
+             patch("backend.api.background.timestamp_indian", return_value=now), \
+             patch("backend.api.background.timestamp_display", return_value="23:50 IST"), \
+             patch("backend.api.background._run", side_effect=_mock_run), \
+             patch("backend.api.background._fetch_holdings_direct",
+                  return_value=(df_empty, df_empty)), \
+             patch("backend.api.background._fetch_positions_direct",
+                  return_value=(df_empty, df_empty)), \
+             patch("backend.api.background._fetch_margins_direct",
+                  return_value=df_empty), \
+             patch("backend.api.routes.positions._override_stale_close_from_snapshot",
+                  new=AsyncMock()), \
+             patch("backend.api.background._rebuild_positions_summary",
+                  return_value=df_empty), \
+             patch("backend.shared.helpers.alert_utils.send_summary", mock_send), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
             asyncio.run(_run_close_once(state))
 
         mock_send.assert_called_once()
@@ -150,28 +145,24 @@ class TestRunCloseOnceMcxOnly:
         async def _mock_run(fn, *a):
             return fn(*a)
 
-        with (
-            patch("backend.shared.helpers.utils.is_enabled", return_value=True),
-            patch("backend.api.background._get_segments",
-                  return_value=[NON_MCX_SEG, MCX_SEG]),
-            patch("backend.api.background.timestamp_indian", return_value=now),
-            patch("backend.api.background.timestamp_display", return_value="23:50 IST"),
-            patch("backend.api.background._run", side_effect=_mock_run),
-            patch("backend.api.background._fetch_holdings_direct",
-                  return_value=(df_empty, df_empty)),
-            patch("backend.api.background._fetch_positions_direct",
-                  return_value=(df_empty, df_empty)),
-            patch("backend.api.background._fetch_margins_direct",
-                  return_value=df_empty),
-            patch("backend.api.routes.positions._override_stale_close_from_snapshot",
-                  new=AsyncMock()),
-            patch("backend.api.background._rebuild_positions_summary",
-                  return_value=df_empty),
-            patch("backend.shared.helpers.alert_utils.send_summary", mock_send),
-            patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  new=AsyncMock(return_value=[])),
-        ):
+        with patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+             patch("backend.api.background._get_segments",
+                  return_value=[NON_MCX_SEG, MCX_SEG]), \
+             patch("backend.api.background.timestamp_indian", return_value=now), \
+             patch("backend.api.background.timestamp_display", return_value="23:50 IST"), \
+             patch("backend.api.background._run", side_effect=_mock_run), \
+             patch("backend.api.background._fetch_holdings_direct",
+                  return_value=(df_empty, df_empty)), \
+             patch("backend.api.background._fetch_positions_direct",
+                  return_value=(df_empty, df_empty)), \
+             patch("backend.api.background._fetch_margins_direct",
+                  return_value=df_empty), \
+             patch("backend.api.routes.positions._override_stale_close_from_snapshot",
+                  new=AsyncMock()), \
+             patch("backend.api.background._rebuild_positions_summary",
+                  return_value=df_empty), \
+             patch("backend.shared.helpers.alert_utils.send_summary", mock_send), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
             asyncio.run(_run_close_once(state))
             asyncio.run(_run_close_once(state))
 
@@ -198,10 +189,9 @@ class TestRunCloseOnceHolidayGate:
     # resolver runs end to end).
 
     def test_confirmed_mcx_full_holiday_sends_nothing(self):
-        """A weekday that is a CONFIRMED full MCX holiday — a zero-width
-        `market_special_sessions` override row for today (the shape
-        `_upsert_mcx_evening_closed_sessions_coro` auto-inserts for a
-        COM-listed date whose evening_session is also "Closed") — must
+        """A weekday that is a CONFIRMED full MCX holiday — a closed
+        MCX date row for today (what the holiday feed writes for a
+        COM-listed date whose evening_session is "Closed") — must
         not fetch or send.
 
         This is the regression test for the fix: against the pre-fix
@@ -228,8 +218,7 @@ class TestRunCloseOnceHolidayGate:
                   return_value=[NON_MCX_SEG, MCX_SEG]),
             patch("backend.api.background.timestamp_indian", return_value=now),
             patch("backend.brokers.broker_apis.fetch_holidays", return_value={today}),
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  new=AsyncMock(return_value=[zero_width_row])),
+            patch("backend.api.helpers.exchange_clock._CACHE", migrated({"MCX": [zero_width_row]})),
             patch("backend.api.background._fetch_holdings_direct") as mock_h,
             patch("backend.api.background._fetch_positions_direct") as mock_p,
             patch("backend.api.background._fetch_margins_direct") as mock_m,
@@ -267,31 +256,24 @@ class TestRunCloseOnceHolidayGate:
         async def _mock_run(fn, *a):
             return fn(*a)
 
-        with (
-            patch("backend.shared.helpers.utils.is_enabled", return_value=True),
-            patch("backend.api.background._get_segments",
-                  return_value=[NON_MCX_SEG, MCX_SEG]),
-            # Real holiday for MCX today, NO special-session override row
-            # — forces the resolver through its evening_open_on_holidays
-            # branch rather than the Special-closure or plain-weekday ones.
-            patch("backend.brokers.broker_apis.fetch_holidays", return_value={today}),
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  new=AsyncMock(return_value=[])),
-            patch("backend.api.background.timestamp_indian", return_value=now),
-            patch("backend.api.background.timestamp_display", return_value="23:50 IST"),
-            patch("backend.api.background._run", side_effect=_mock_run),
-            patch("backend.api.background._fetch_holdings_direct",
-                  return_value=(df_empty, df_empty)),
-            patch("backend.api.background._fetch_positions_direct",
-                  return_value=(df_empty, df_empty)),
-            patch("backend.api.background._fetch_margins_direct",
-                  return_value=df_empty),
-            patch("backend.api.routes.positions._override_stale_close_from_snapshot",
-                  new=AsyncMock()),
-            patch("backend.api.background._rebuild_positions_summary",
-                  return_value=df_empty),
-            patch("backend.shared.helpers.alert_utils.send_summary", mock_send),
-        ):
+        with patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+             patch("backend.api.background._get_segments",
+                  return_value=[NON_MCX_SEG, MCX_SEG]), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value={today}), \
+             patch("backend.api.background.timestamp_indian", return_value=now), \
+             patch("backend.api.background.timestamp_display", return_value="23:50 IST"), \
+             patch("backend.api.background._run", side_effect=_mock_run), \
+             patch("backend.api.background._fetch_holdings_direct",
+                  return_value=(df_empty, df_empty)), \
+             patch("backend.api.background._fetch_positions_direct",
+                  return_value=(df_empty, df_empty)), \
+             patch("backend.api.background._fetch_margins_direct",
+                  return_value=df_empty), \
+             patch("backend.api.routes.positions._override_stale_close_from_snapshot",
+                  new=AsyncMock()), \
+             patch("backend.api.background._rebuild_positions_summary",
+                  return_value=df_empty), \
+             patch("backend.shared.helpers.alert_utils.send_summary", mock_send):
             asyncio.run(_run_close_once(state))
 
         mock_send.assert_called_once()
@@ -358,19 +340,15 @@ class TestRunCloseOnceHolidayGate:
 
         mock_send = MagicMock()
 
-        with (
-            patch("backend.shared.helpers.utils.is_enabled", return_value=True),
-            patch("backend.api.background._get_segments",
-                  return_value=[NON_MCX_SEG, MCX_SEG]),
-            patch("backend.api.background.timestamp_indian", return_value=now),
-            patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()),
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  new=AsyncMock(return_value=[])),
-            patch("backend.api.background._fetch_holdings_direct") as mock_h,
-            patch("backend.api.background._fetch_positions_direct") as mock_p,
-            patch("backend.api.background._fetch_margins_direct") as mock_m,
-            patch("backend.shared.helpers.alert_utils.send_summary", mock_send),
-        ):
+        with patch("backend.shared.helpers.utils.is_enabled", return_value=True), \
+             patch("backend.api.background._get_segments",
+                  return_value=[NON_MCX_SEG, MCX_SEG]), \
+             patch("backend.api.background.timestamp_indian", return_value=now), \
+             patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+             patch("backend.api.background._fetch_holdings_direct") as mock_h, \
+             patch("backend.api.background._fetch_positions_direct") as mock_p, \
+             patch("backend.api.background._fetch_margins_direct") as mock_m, \
+             patch("backend.shared.helpers.alert_utils.send_summary", mock_send):
             asyncio.run(_run_close_once(state))
 
         mock_send.assert_not_called()

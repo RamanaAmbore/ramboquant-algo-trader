@@ -751,7 +751,6 @@ def basket_env(monkeypatch):
     monkeypatch.setattr("backend.api.algo.actions.run_preflight", _preflight)
     monkeypatch.setattr("backend.api.algo.agent_engine._symbol_exchange_open", lambda *a, **k: True)
     monkeypatch.setattr("backend.api.algo.agent_engine._build_now_ctx", lambda: None)
-    monkeypatch.setattr("backend.api.algo.agent_engine._prewarm_special_sessions_for_exchange", _noop)
     monkeypatch.setattr("backend.api.cache.invalidate", lambda *a, **k: None)
     monkeypatch.setattr("backend.api.database.async_session", lambda: _BasketSession([]))
     return SimpleNamespace(bk=bk, seeded=seeded, monkeypatch=monkeypatch)

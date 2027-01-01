@@ -404,11 +404,9 @@ SUMMER, WINTER = date(2026, 7, 1), date(2026, 12, 28)
 def schedule(monkeypatch):
     from backend.api.helpers import exchange_clock as ec
     from backend.brokers import broker_apis as ba
-    specials: list = []
     rows = list(DEFAULT_ROWS)
     monkeypatch.setattr(ec, "_CACHE", rows)
-    monkeypatch.setattr(ba, "fetch_special_sessions", lambda exchange="NSE": specials)
-    return SimpleNamespace(rows=rows, specials=specials)
+    return SimpleNamespace(rows=rows)
 
 
 def test_in_usual_hours_per_exchange(schedule):
@@ -418,15 +416,15 @@ def test_in_usual_hours_per_exchange(schedule):
     assert in_cal.hours(WINTER, "MCX") == Hours(dtime(9, 0), dtime(23, 55), "default")
 
 
-def test_in_hours_follow_date_rows_and_special_sessions(schedule):
+def test_in_hours_follow_date_rows(schedule):
     day = date(2026, 12, 26)                                   # a Saturday
-    schedule.specials.append({"date": day, "start": dtime(18, 0), "end": dtime(19, 0)})
-    assert in_cal.hours(day, "NSE") == Hours(dtime(18, 0), dtime(19, 0), "special_session")
+    schedule.rows.append(_row("NON-MCX", ["NSE"], day, dtime(18, 0), dtime(19, 0)))
+    assert in_cal.hours(day, "NSE") == Hours(dtime(18, 0), dtime(19, 0), "schedule")
     assert in_cal.hours(day, "NSE", regular=True).source == "default"
-    schedule.rows.append(_row("NON-MCX", ["NSE"], day, dtime(8, 0), dtime(13, 0)))
+    schedule.rows[-1] = _row("NON-MCX", ["NSE"], day, dtime(8, 0), dtime(13, 0))
     assert in_cal.hours(day, "NSE") == Hours(dtime(9, 15), dtime(13, 0), "schedule")
     schedule.rows[-1] = _row("NON-MCX", ["NSE"], day, source="system", reason="pinned: today")
-    assert in_cal.hours(day, "NSE").source == "special_session"
+    assert in_cal.hours(day, "NSE").source == "default"
 
 
 def test_in_hours_are_unknown_until_the_schedule_is_loaded(schedule):

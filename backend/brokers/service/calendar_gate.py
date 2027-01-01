@@ -5,7 +5,7 @@ summary. conn_service connects to Kite's WebSocket exactly once at process boot
 (`app._start_kite_ticker`) and never tears it down on its own; the 30s
 watchdog (`app._ticker_watchdog`) only ever repeats the same idempotent
 connect attempt while the ticker hasn't started yet. On a day nothing
-will trade (weekend / holiday with no special session), that repeated
+will trade (weekend / holiday with no date row), that repeated
 attempt is pure waste — open WS, CPU, exposure to Kite-side anomalies —
 but never unsafe, since `TickBufferWriter` has no consumer-awareness
 either way. This module answers one question for `app.py`: "is it worth
@@ -14,51 +14,15 @@ connection, and it never touches the failover/health machinery.
 
 DB-access convention, deliberately NOT `shared_async_session()`
 --------------------------------------------------------------
-The originating plan called for `shared_async_session()` (the engine
-`Connections().rebuild_from_db()` uses for `broker_accounts`), reasoning
-that conn_service's one existing calendar check — `is_any_segment_open()`
-via `run_on_main_loop()` — is silently broken here because
-`run_on_main_loop()` depends on a module-level loop handle only the main
-API process's startup ever captures.
-
-That diagnosis is correct, but `shared_async_session()` is the wrong
-fix for it: `market_holidays` / `market_special_sessions` (unlike
-`broker_accounts`) are ordinary branch-local tables — see
-`backend.api.database.init_db`'s own docstring and
-`_build_shared_url()`'s docstring ("Currently only `broker_accounts`
-uses this session... All other tables... stay on the branch-local DB").
-They are created on the branch-local `engine`, not `_shared_engine`.
-
-The actual constraint from the investigation is narrower than "use
-`shared_async_session()`" — it's "don't go through `run_on_main_loop()`
-or any sync wrapper that depends on it". `broker_apis._read_market_
-holidays_async()` and `broker_apis._read_special_sessions_async()`
-already satisfy that: they are plain `async with async_session() as s`
-coroutines with zero `run_on_main_loop` involvement (only their *_sync
-wrapper siblings use it). This module awaits them directly — the exact
-same query shape the API-side `_ticker_calendar_verdict()` consults,
-just without its broken sync detour. This is a deliberate deviation
-from the originating plan's literal instruction, not an oversight.
-
-A second, independently-discovered gap: `_parse_extra_trading_days()`
-(the operator's `market.extra_trading_days` override — Muhurat Saturdays
-etc.) reads `settings.py`'s in-process `_CACHE`, populated only by
-`seed_settings()` — which conn_service's `on_startup` list never calls.
-`market.extra_trading_days` also has no YAML fallback (it's a DB-only
-seeded setting, absent from `backend_config.yaml` entirely), so inside
-conn_service that helper would ALWAYS resolve to the empty set,
-regardless of what an operator has configured live. For most settings
-that's an existing, lower-stakes gap; for this one specifically it would
-mean a genuine Muhurat trading day reads CLOSED here while the API
-process's own verdict reads OPEN and expects ticks that never arrive —
-exactly the failure direction this feature must never introduce.
-`_conn_extra_trading_days()` below reads the `settings` row directly
-instead of trusting that cache.
+`market_holidays` and `exchange_schedule` are branch-local tables, read with
+plain `async with async_session()` coroutines: `run_on_main_loop()` and the
+sync `fetch_*` wrappers that depend on it are silently inert in this process.
 
 Market-status rule (#142)
 -------------------------
 Every answer here applies `exchange_schedule` date rows first (`schedule_gate`),
-then special session and extra trading day, holiday, weekday hours.
+then holiday, weekday hours. When today's date rows cannot be read at all, a
+"closed" answer is reported as UNKNOWN (connect, keep checking).
 
 Audit persistence — always recompute, always upsert
 -----------------------------------------------------
@@ -71,9 +35,9 @@ This is deliberately NOT a read-through cache: the connect-decision
 loop (`conn_calendar_verdict`/`_conn_calendar_verdict_detail`) ALWAYS
 recomputes fresh and NEVER reads this table back to short-circuit that
 computation. The reason is a genuine same-day correctness requirement,
-not caution for its own sake: `market_special_sessions` (the one input
+not caution for its own sake: `exchange_schedule` date rows (the one input
 that can legitimately change mid-day — an operator adding a late
-special session) carries no reliable "has this changed since I last
+special session) carry no reliable "has this changed since I last
 looked" signal — its reconciliation path DELETEs stale rows rather than
 updating them in place, so even `MAX(created_at)` can't detect a
 same-day change without re-querying the same table the fresh
@@ -135,7 +99,7 @@ CAL_UNKNOWN = "unknown"
 # `exchange_clock.py`'s module docstring seed table). Used ONLY when a
 # DB read fails or returns no usable row — never cached as if it were a
 # real resolution, so a transient failure can't poison the rest of the
-# day (same "never cache a failure" discipline as `_SPECIAL_SESSION_CACHE`
+# day (same "never cache a failure" discipline as `_HOLIDAY_CACHE`
 # elsewhere in this codebase).
 _MCX_GATE_DEFAULT_OPEN = _time(8, 0)
 
@@ -244,50 +208,12 @@ async def ticker_quiet_window_now() -> bool:
     return (after.date() == today and t >= after.time()) or t < open_t
 
 
-async def _conn_extra_trading_days() -> "set | None":
-    """Direct DB read of the `market.extra_trading_days` operator setting.
-
-    Returns `None` on any DB error (caller must treat this as UNCERTAIN,
-    never as "no override configured"). Returns an empty set when the
-    row is genuinely absent/blank — a real "nothing configured" answer,
-    not uncertainty.
-    """
-    from sqlalchemy import select
-    from backend.api.database import async_session
-    from backend.api.models import Setting
-
-    try:
-        async with async_session() as s:
-            raw = (await s.execute(
-                select(Setting.value).where(
-                    Setting.key == "market.extra_trading_days"
-                )
-            )).scalar_one_or_none()
-    except Exception as e:
-        logger.warning("[CONN-TICKER-CALENDAR] extra_trading_days read failed: %s", e)
-        return None
-
-    out: set = set()
-    for part in (raw or "").split(","):
-        part = part.strip()
-        if not part:
-            continue
-        try:
-            y, m, d = part.split("-")
-            out.add(date(int(y), int(m), int(d)))
-        except Exception:
-            continue
-    return out
-
-
-async def _segment_verdict(seg_cfg: dict, today: date, extra: set) -> str:
+async def _segment_verdict(seg_cfg: dict, today: date) -> str:
     """Tri-state verdict for ONE segment. See `conn_calendar_verdict`'s
     docstring for the full precedence chain — this implements it for a
     single `seg_cfg` dict so the caller's loop stays a flat dispatch."""
     from backend.shared.helpers.date_time_utils import is_trading_day
-    from backend.brokers.broker_apis import (
-        _read_market_holidays_async, _read_special_sessions_async,
-    )
+    from backend.brokers.broker_apis import _read_market_holidays_async
 
     exch = str((seg_cfg or {}).get("holiday_exchange", "NSE")).upper().strip()
 
@@ -301,26 +227,13 @@ async def _segment_verdict(seg_cfg: dict, today: date, extra: set) -> str:
         logger.warning("[CONN-TICKER-CALENDAR] market_holidays(%s) failed: %s", exch, e)
         return CAL_UNKNOWN
 
-    if is_trading_day(today, holidays, extra_trading_days=extra):
+    if is_trading_day(today, holidays):
         return CAL_OPEN
-
-    try:
-        special = await _read_special_sessions_async(exch, today)
-    except Exception as e:
-        logger.warning("[CONN-TICKER-CALENDAR] special_sessions(%s) failed: %s", exch, e)
-        return CAL_UNKNOWN
-
-    if any(s.get("start") != s.get("end") for s in (special or [])):
-        return CAL_OPEN
-    if special:
-        # Zero-width override row for today — blocks the evening-open
-        # default below; must never be treated as an open signal.
-        return CAL_CLOSED
 
     evening = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
     if evening and today.weekday() < 5:
         return CAL_OPEN
-    return CAL_CLOSED
+    return CAL_UNKNOWN if _sg.read_failed(today) else CAL_CLOSED
 
 
 async def _conn_calendar_verdict_detail(today: date) -> "tuple[str, dict]":
@@ -333,7 +246,7 @@ async def _conn_calendar_verdict_detail(today: date) -> "tuple[str, dict]":
 
     Mirrors `backend.api.background._ticker_calendar_verdict()`
     conceptually (same per-segment precedence: operator override →
-    calendar → same-day special session → evening-open-on-holiday
+    schedule date row → calendar → evening-open-on-holiday
     default → closed), reimplemented with direct, working async DB
     reads instead of that function's `asyncio.to_thread(fetch_holidays,
     ...)` (whose Tier-3 DB path is `run_on_main_loop`-dependent and
@@ -350,18 +263,10 @@ async def _conn_calendar_verdict_detail(today: date) -> "tuple[str, dict]":
     """
     detail: dict = {}
     try:
-        extra = await _conn_extra_trading_days()
-        any_uncertain = extra is None
-        extra = extra or set()
-        detail["extra_trading_days_read_failed"] = any_uncertain
-
-        if today in extra and not await _sg.all_closed(_segments_config(), today):
-            detail["resolved_via"] = "extra_trading_days"
-            return CAL_OPEN, detail
-
+        any_uncertain = False
         segment_detail: dict = {}
         for name, seg_cfg in _segments_config().items():
-            verdict = await _segment_verdict(seg_cfg, today, extra)
+            verdict = await _segment_verdict(seg_cfg, today)
             segment_detail[name] = verdict
             if verdict == CAL_OPEN:
                 detail["segments"] = segment_detail
@@ -384,18 +289,16 @@ async def _conn_calendar_verdict_detail(today: date) -> "tuple[str, dict]":
 
 async def _segment_open_now(seg_cfg: dict, now) -> bool:
     """One segment's open/closed answer, mirroring
-    ``date_time_utils._segment_is_open`` but with the two calendar inputs
-    (holidays, same-day special sessions) read through this module's
+    ``date_time_utils._segment_is_open`` but with the calendar inputs
+    (date rows, holidays) read through this module's
     direct async DB helpers instead of the sync ``fetch_*`` path (inert
     inside this process), and MCX's evening close taken from the
     ``exchange_schedule``-resolved bounds (``resolve_mcx_gate_bounds``).
     The decision itself is delegated to the shared pure ``is_market_open``,
-    so evening-open-on-holiday and special-session precedence can never
+    so evening-open-on-holiday precedence can never
     drift from the main API's gate."""
-    from backend.shared.helpers.date_time_utils import _parse_session_windows, is_market_open
-    from backend.brokers.broker_apis import (
-        _read_market_holidays_async, _read_special_sessions_async,
-    )
+    from backend.shared.helpers.date_time_utils import is_market_open
+    from backend.brokers.broker_apis import _read_market_holidays_async
 
     today = now.date()
     ruled = await _sg.segment_now(seg_cfg, now)
@@ -411,28 +314,22 @@ async def _segment_open_now(seg_cfg: dict, now) -> bool:
         _open, close_t = await resolve_mcx_gate_bounds(today)
         sessions[-1]["end"] = f"{close_t.hour:02d}:{close_t.minute:02d}"
     holidays = await _read_market_holidays_async(exch)
-    special = await _read_special_sessions_async(exch, today)
     _t_s, _t_e = _mt.segment_hours(seg_cfg)
-    if is_market_open(
+    is_open = is_market_open(
         now, holidays, _t_s, _t_e, exchange=exch,
         sessions=sessions,
         evening_open_on_holidays=bool((seg_cfg or {}).get("evening_open_on_holidays", False)),
-        special_sessions=special,
-    ):
-        return True
-    # Extra trading day (read here: the settings cache is empty in this process).
-    if special or today not in (await _conn_extra_trading_days() or ()):
-        return False
-    t = now.time().replace(second=0, microsecond=0)
-    return any(s <= t <= e for s, e in _parse_session_windows(sessions, _t_s, _t_e))
+    )
+    # Unread schedule: a declared session may be running, so do not suppress.
+    return is_open or _sg.read_failed(today)
 
 
 async def any_segment_open_now() -> bool:
     """Async, conn_service-safe equivalent of
     ``date_time_utils.is_any_segment_open(timestamp_indian())``.
 
-    The sync helper reads holidays/special sessions through
-    ``broker_apis.fetch_holidays`` / ``fetch_special_sessions``, whose
+    The sync helper reads holidays through
+    ``broker_apis.fetch_holidays``, whose
     Tier-3 DB path depends on the main API's ``run_on_main_loop`` and
     silently returns an empty set inside this process (so every holiday
     looked like a trading day). Per-segment errors fail OPEN (segment
@@ -480,8 +377,8 @@ async def _persist_verdict_row(today: date, verdict: str, detail: dict) -> None:
 
     `detail` must already be JSON-serialisable (strings/bools/ints
     only, built by `_conn_calendar_verdict_detail` — never raw
-    `market_special_sessions` rows, whose `start_time`/`end_time` are
-    `datetime.time` and are not JSON-serialisable).
+    schedule rows, whose `open_time`/`close_time` are `datetime.time` and are
+    not JSON-serialisable).
     """
     import json
     from datetime import datetime, timezone

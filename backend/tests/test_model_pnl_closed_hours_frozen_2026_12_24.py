@@ -59,9 +59,10 @@ def _pending(now, open_now):
         prev_close=130000.0, quantity=5, overnight_quantity=5, average_price=129000.0,
         realised=0.0, pnl=7500.0, day_change_val=2500.0, day_change=500.0,
         day_change_percentage=0.4, pnl_percentage=1.0)])
-    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), patch(
-        "backend.brokers.broker_apis.fetch_special_sessions", return_value=[]), patch(
-        "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now), patch(
+    with patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
+         patch(
+        "backend.shared.helpers.date_time_utils.timestamp_indian", return_value=now), \
+         patch(
         "backend.shared.helpers.date_time_utils._segment_is_open", return_value=open_now):
         pend = pos._resolve_pending_open_exchanges(df)
         pos._pin_pending_open_rows(df, pend)

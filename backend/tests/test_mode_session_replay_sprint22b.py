@@ -556,8 +556,6 @@ class TestReplaySessionEndpoint:
         fake_driver.start = AsyncMock(return_value={"active": True})
         with _patch_async_session(session_factory), \
              patch("backend.api.algo.sim.driver.get_driver", return_value=fake_driver), \
-             patch("backend.api.routes.simulator._sim_prewarm_special_sessions",
-                   new=AsyncMock()), \
              patch("backend.api.routes.simulator._market_hours_block_check",
                    return_value=None):
             result = await execmod.ExecutionController.replay_session.fn(
@@ -625,8 +623,6 @@ class TestReplaySessionEndpoint:
         with _patch_async_session(session_factory), \
              patch("backend.api.algo.sim.driver.get_driver", return_value=real_sim), \
              patch("backend.api.algo.sim.driver.assert_enabled", return_value=None), \
-             patch("backend.api.routes.simulator._sim_prewarm_special_sessions",
-                   new=AsyncMock()), \
              patch("backend.api.routes.simulator._market_hours_block_check",
                    return_value=None):
             with pytest.raises(Exception) as exc_info:
@@ -650,8 +646,6 @@ class TestReplaySessionEndpoint:
         )
         with _patch_async_session(session_factory), \
              patch("backend.api.algo.sim.driver.get_driver", return_value=fake_driver), \
-             patch("backend.api.routes.simulator._sim_prewarm_special_sessions",
-                   new=AsyncMock()), \
              patch("backend.api.routes.simulator._market_hours_block_check",
                    return_value=None):
             with pytest.raises(Exception) as exc_info:
@@ -673,8 +667,6 @@ class TestReplaySessionEndpoint:
         fake_driver.start = AsyncMock(side_effect=SimGuardError("Sim is already running."))
         with _patch_async_session(session_factory), \
              patch("backend.api.algo.sim.driver.get_driver", return_value=fake_driver), \
-             patch("backend.api.routes.simulator._sim_prewarm_special_sessions",
-                   new=AsyncMock()), \
              patch("backend.api.routes.simulator._market_hours_block_check",
                    return_value=None):
             with pytest.raises(Exception) as exc_info:

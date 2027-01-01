@@ -7,11 +7,7 @@ import time as _time
 from typing import Optional
 from backend.brokers.client import is_cutover_on
 from backend.shared.helpers.date_time_utils import timestamp_indian, is_market_open
-from backend.api.background_tasks.market_status import (
-    _fetch_special_sessions_safe,
-    _get_segments,
-    _yaml_segment_for_gate,
-)
+from backend.api.background_tasks.market_status import _get_segments, _yaml_segment_for_gate
 from backend.api.background_tasks.session_cycle import (
     _ticker_calendar_refresh_idle_status,
     ticker_connected_today,
@@ -71,26 +67,14 @@ async def _watchdog_check_market_open(
             holiday_cache[exch] = await asyncio.to_thread(fetch_holidays, exch)  # type: ignore[operator]
         except Exception:
             holiday_cache[exch] = set()
-    # Pre-fetch special sessions off the event loop before the generator runs.
-    special_sessions: dict[str, list] = {}
-    for seg in segments:
-        exch = seg['holiday_exchange']
-        if exch not in special_sessions:
-            try:
-                special_sessions[exch] = await asyncio.to_thread(
-                    _fetch_special_sessions_safe, exch
-                )
-            except Exception:
-                special_sessions[exch] = []
     # 2026-10-20 fix (Defect 2 unification) — thread evening_open_on_holidays=
     # from the real market_segments YAML block (via _yaml_segment_for_gate)
     # through to is_market_open. Previously missing entirely, so an MCX
-    # evening session on an equity holiday always read closed regardless
-    # of the pre-fetched special_sessions. No sessions kwarg: the gate's own
+    # evening session on an equity holiday always read closed. No sessions kwarg: the gate's own
     # per-date exchange_schedule window must not be replaced by the static YAML.
     from backend.api.helpers.market_status_resolver import connectivity_verdict
-    hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now,
-                                 (s['hours_start'], s['hours_end'])) for s in segments]
+    hits = [connectivity_verdict(s.get('exchanges') or [s['holiday_exchange']], now)
+            for s in segments]
     if True in hits:  # #142: schedule date rows first
         return True
     return any(
@@ -103,7 +87,6 @@ async def _watchdog_check_market_open(
             evening_open_on_holidays=bool(
                 _yaml_segment_for_gate(seg['holiday_exchange']).get("evening_open_on_holidays", False)
             ),
-            special_sessions=special_sessions.get(seg['holiday_exchange'], []),
         )
         for seg, hit in zip(segments, hits) if hit is None
     )

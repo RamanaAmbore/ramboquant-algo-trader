@@ -48,6 +48,10 @@ class _Session:
     async def get(self, *_a):
         return self.row
 
+    async def execute(self, *_a):  # the precedence read: no other row that day
+        result = SimpleNamespace(all=lambda: [])
+        return SimpleNamespace(scalars=lambda: result)
+
     @asynccontextmanager
     async def begin(self):
         yield

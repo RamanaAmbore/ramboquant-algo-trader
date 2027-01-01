@@ -135,76 +135,37 @@ def _segment_today_open_time(seg_cfg: dict, now):
     choice (same semantics the pre-existing holiday pytest coverage in
     `test_pending_open_pin.py` already pins for the equity segment).
 
-    Mirrors `date_time_utils.is_market_open()`'s own precedence order
-    (special-session override > holiday > regular sessions) so this can
-    never disagree with `_segment_is_open()` about WHEN today's session
-    starts — see `is_segment_pending_open()`'s own docstring for why that
-    agreement matters (2026-11-27 post-close pin incident).
-
-    P3 fix (2026-11-28): a ZERO-WIDTH override row (`start == end`, this
-    codebase's convention for "the EVENING EXTENSION is cancelled" — see
-    `broker_apis._upsert_mcx_evening_closed_sessions_coro`, which only
-    ever writes such a row for a date that is ALREADY an MCX holiday with
-    `morning_session: "Closed"` too) used to be treated the same as a
-    real override and returned its own literal `start` value (00:00) as
-    "today's open time" — making `is_segment_pending_open` read False for
-    the ENTIRE day on such a date. An interval with `start == end` can
-    never contain any `t` (`start <= t < end`, the exact half-open test
-    `is_market_open()._check_special_sessions` itself uses, is
-    unsatisfiable), so it carries no real open-time signal — mirroring
-    `is_market_open()`'s own precedence, ANY override row for today
-    (zero-width or not) makes that function return closed for the WHOLE
-    day, unconditionally, ignoring the holiday/regular-session branches
-    below entirely (see CLAUDE.md "MCX evening-closed holidays": "read as
-    closed all day by is_market_open()"). To stay consistent with that —
-    never falling through to the `evening_open_on_holidays` branch below,
-    which would apply a STATIC per-segment flag the per-date override
-    specifically exists to cancel — a zero-width-only override day
-    resolves the same way a plain "never opens today" holiday does:
-    `datetime.time.max`. A real (non-zero-width) override row for today
-    still wins exactly as before; only the all-zero-width case changes.
+    Same precedence as `_segment_is_open()` (schedule date row > holiday >
+    regular sessions) so the two never disagree about WHEN today's session
+    starts (2026-11-27 post-close pin incident). A closed date row, such as an
+    MCX evening-closed holiday, resolves to `time.max`.
     """
     from datetime import time as _dtime
     from backend.shared.helpers.date_time_utils import (
-        resolve_dst_aware_sessions, _parse_session_windows, _parse_extra_trading_days,
+        resolve_dst_aware_sessions, _parse_session_windows,
     )
-    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions
+    from backend.brokers.broker_apis import fetch_holidays
 
     today = now.date()
     exch = (seg_cfg or {}).get("holiday_exchange", "NSE")
     from backend.api.helpers.market_status_resolver import override_open_time
     if (row_open := override_open_time(seg_cfg, today)) is not None:  # #142: date row first
         return row_open
-    # ① Special-session override for today wins outright, same as
-    # is_market_open()'s own precedence — but a ZERO-WIDTH row carries no
-    # real open-time signal (see docstring above), so it resolves to
-    # "never opens today" rather than its own literal `start` (00:00).
-    try:
-        special = fetch_special_sessions(exch)
-    except Exception:
-        special = []
-    today_overrides = [s for s in (special or []) if s.get("date") == today]
-    if today_overrides:
-        real_overrides = [s for s in today_overrides if s["start"] < s["end"]]
-        if real_overrides:
-            return min(s["start"] for s in real_overrides)
-        return _dtime.max
-
-    # ② Holiday — never opens today unless the segment has an explicit
+    # Holiday: never opens today unless the segment has an explicit
     # evening-open-on-holidays rule (MCX evening session), which starts
     # at 17:00 on a weekday (is_market_open()'s own weekday guard).
     try:
         holidays = fetch_holidays(exch)
     except Exception:
         holidays = set()
-    if today in holidays and today not in _parse_extra_trading_days():  # #142
+    if today in holidays:
         evening = bool((seg_cfg or {}).get("evening_open_on_holidays", False))
         if evening and today.weekday() < 5:
             from backend.shared.helpers.market_times import MCX_EVENING_OPEN
             return MCX_EVENING_OPEN
         return _dtime.max
 
-    # ③ Regular session(s) — earliest configured window start, resolved
+    # Regular session(s): earliest configured window start, resolved
     # through the same DST-aware/hours_start fallback `_segment_is_open`
     # uses, so the two functions never read a different session list.
     from backend.shared.helpers import market_times as _mt
@@ -283,7 +244,7 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
     at yesterday's close instead of today's real exit/mark prices.
 
     Fixed: now also requires `now.time()` to be BEFORE today's own
-    resolved opening time (`_segment_today_open_time`, holiday/special-
+    resolved opening time (`_segment_today_open_time`, holiday/date-row
     session aware, same precedence `is_market_open()` itself uses) —
     returns False once that point has passed, regardless of whether the
     segment is currently mid-session, between sessions, or closed for the
@@ -299,7 +260,7 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
     rule (it is missing NCO, for example).
 
     Delegates the actual open/closed determination to
-    `date_time_utils._segment_is_open` (holiday + special-session aware,
+    `date_time_utils._segment_is_open` (holiday + date-row aware,
     not a hand-rolled hour check).
 
     Fail-open: returns False (don't pin — keep the live broker value) when
@@ -325,44 +286,6 @@ def is_segment_pending_open(exchange: str, now=None) -> bool:
     except Exception as exc:  # noqa: BLE001
         logger.warning(f"is_segment_pending_open({exchange!r}) failed: {exc}")
         return False
-
-
-async def prewarm_pending_open_segments(exchanges: "set[str] | None" = None) -> None:
-    """Await the special-sessions cache warm for every `market_segments`
-    entry (or only those whose exchange membership matches *exchanges*,
-    when given) before a SYNC `is_segment_pending_open()` call from a
-    coroutine already on the main loop (2026-10-22 fix — same bug class
-    as the 2026-10-20 "4-site residual sweep" documented in CLAUDE.md:
-    `fetch_special_sessions()` silently fails open to `[]` on a cold
-    cache hit from the main loop, so a real Muhurat session or an
-    MCX-evening-closed special session would be ignored on the first
-    pending-open check of the day).
-
-    Call sites: `positions.py:_patch_raw_positions`/`_fetch` and
-    `holdings.py:_fetch`/`get_holdings` — each is itself a coroutine
-    already running on the main loop (not inside `asyncio.to_thread`),
-    so the self-deadlock guard `run_on_main_loop()` would otherwise hit
-    never applies here; a plain `await` is safe and correct.
-
-    Mirrors `quote.py:_qt_prewarm_special_sessions`'s own exchange-
-    membership match rule rather than routing through
-    `agent_engine.py`'s separate `_EXCHANGE_TO_SEGMENT` table (which can
-    drift from a given route file's own match rule).
-    """
-    from backend.shared.helpers.utils import config as _cfg
-    from backend.brokers.broker_apis import fetch_special_sessions_async
-
-    segments = _cfg.get("market_segments", {}) or {}
-    upper_set = {e.upper() for e in exchanges} if exchanges else None
-    for seg_cfg in segments.values():
-        seg_exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
-        seg_exchanges = {e.upper() for e in (seg_cfg.get("exchanges") or [seg_exch])}
-        if upper_set is not None and not (upper_set & seg_exchanges) and seg_exch not in upper_set:
-            continue
-        try:
-            await fetch_special_sessions_async(seg_exch)
-        except Exception as e:  # noqa: BLE001
-            logger.warning(f"prewarm_pending_open_segments: failed for {seg_exch!r}: {e}")
 
 
 def is_exchange_closed_now(exchange: str) -> bool:

@@ -1435,10 +1435,7 @@ async def test_fetch_expired_row_excluded_from_pnl_rollups():
                side_effect=_fake_past_freeze), \
          patch("backend.shared.helpers.date_time_utils.timestamp_indian",
                return_value=_mid_session), \
-         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions", return_value=[]), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-               new=AsyncMock(return_value=[])):
+         patch("backend.brokers.broker_apis.fetch_holidays", return_value=set()):
         resp = await positions_module._fetch()
 
     symbol_syms = {s.tradingsymbol for s in resp.symbol_summary}

@@ -306,7 +306,7 @@ async def test_no_task_reads_a_setting_it_does_not_declare(tmp_path):
                     await t.gate(Ctx(DAY, when(7)))
             asyncio.current_task().set_name("test")
     # calendar_refresh and content_news have their reading parts replaced by World: below
-    assert {"content_market", "content_outlook", "market_status_report"} <= set(reads), reads
+    assert {"content_market", "content_outlook"} <= set(reads), reads
     for task, keys in reads.items():
         assert keys - declared()[task] - _DELIVERY == set(), task
 
@@ -360,9 +360,7 @@ async def test_the_calendar_and_news_reads_are_declared():
         return real(key)
 
     with patch.object(settings, "_lookup_raw", spy), \
-            patch("backend.brokers.broker_apis.fetch_holidays", lambda e: set()), \
-            patch("backend.brokers.broker_apis.fetch_special_sessions_async",
-                  AsyncMock(return_value=[])):
+         patch("backend.brokers.broker_apis.fetch_holidays", lambda e: set()):
         await market_status._resolve_segment_status_today(
             {"holiday_exchange": "NSE"}, timestamp_indian())
         connections._retry_count()

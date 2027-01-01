@@ -63,16 +63,10 @@ def _fake_fetch_holidays(exchange: str) -> set:
     return set()
 
 
-def _fake_fetch_special_sessions(exchange: str) -> list:
-    return []
-
-
 @pytest.fixture(autouse=True)
 def _patch_holiday_sources():
     with patch("backend.brokers.broker_apis.fetch_holidays",
-               side_effect=_fake_fetch_holidays), \
-         patch("backend.brokers.broker_apis.fetch_special_sessions",
-               side_effect=_fake_fetch_special_sessions):
+               side_effect=_fake_fetch_holidays):
         yield
 
 

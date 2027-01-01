@@ -79,7 +79,7 @@ def test_returns_default_on_error(main_loop):
     assert result["v"] == []
 
 
-def test_holiday_and_special_session_readers_use_the_bridge(monkeypatch):
+def test_holiday_reader_uses_the_bridge(monkeypatch):
     calls = []
 
     def fake(coro, default, timeout=5.0):
@@ -89,10 +89,5 @@ def test_holiday_and_special_session_readers_use_the_bridge(monkeypatch):
 
     from backend.brokers import broker_apis as ba
     monkeypatch.setattr(wq, "run_on_main_loop", fake)
-    # 2026-10-20 fix: _read_special_sessions_sync's guard default is now
-    # `None` (not `[]`) — a distinct "could-not-determine" sentinel so
-    # fetch_special_sessions never caches a guard/error non-query as if
-    # it were a confirmed-empty result (see broker_apis.py docstrings).
-    assert ba._read_special_sessions_sync("NSE", None) is None
     assert ba._read_market_holidays_sync("NSE") == set()
-    assert calls == [None, set()]
+    assert calls == [set()]

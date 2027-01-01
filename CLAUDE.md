@@ -303,7 +303,7 @@ only)** — This codebase may eventually extend to US markets (equity, options, 
 writing NEW code, prefer parameterized timezone/market-hours/holiday-calendar handling over
 hardcoded IST/NSE/MCX literals where it costs little to do so (e.g. pass a timezone/exchange-
 calendar identifier through rather than assuming IST, reuse this codebase's existing calendar-gate
-abstractions — `exchange_schedule`, `market_special_sessions`, `_segment_is_open()` — rather than a
+abstractions — `exchange_schedule`, `_segment_is_open()` — rather than a
 new IST-only check). This does NOT mean retrofitting existing IST-specific code, and does NOT mean
 building US-market support now — it's a preference to apply when touching new code, nothing more.
 
@@ -314,7 +314,7 @@ building US-market support now — it's a preference to apply when touching new 
 - Don't add branch filters to `hooks.json` — routing in `dispatch.sh`
 - Don't use `2>>&1` in systemd — use `2>&1` (>> causes bash syntax errors)
 - Always `chown www-data -R` after server ops: `/opt/ramboq*/.git /opt/ramboq*/.log`
-- Weekends hardcoded closed — use `market_special_sessions` table for exceptions
+- Weekends hardcoded closed — declare an exception as an `exchange_schedule` date row (the one way, #98)
 - Don't try to run main API without conn-service when `RAMBOQ_USE_CONN_SERVICE=1` — 
   service startup will fail with socket errors
 - Don't use `httpx` for outbound ntfy.sh calls from the prod server — server resolves

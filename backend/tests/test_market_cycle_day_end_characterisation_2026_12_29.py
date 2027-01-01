@@ -14,6 +14,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import migrated
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_types import CLOSED, OPEN
@@ -375,10 +376,10 @@ async def test_the_tasks_run_exactly_where_the_old_code_found_a_close(name):
         day = SAT
         rows += [_row("NON-MCX", (15, 30), SAT), _row("MCX", (23, 30), SAT)]
     unsubs, stops = [], []
+    rows += migrated({e: [s] for e, s in specials})
     with patch.object(ec, "_CACHE", rows), \
          patch.dict(ech._HOLIDAYS, {"NSE": holidays.get("NSE", set()),
                                     "MCX": holidays.get("MCX", set())}, clear=True), \
-         patch.object(msr, "specials_on", lambda x, d: [s for e, s in specials if e == x and s["date"] == d]), \
          patch.object(sc, "_snapshot_unsub_nonmcx", AsyncMock(side_effect=lambda: unsubs.append(1))), \
          patch.object(sc, "_snapshot_stop_ticker", lambda: stops.append(1)), \
          patch.object(cal, "refresh_schedule", AsyncMock()):

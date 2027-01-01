@@ -52,7 +52,7 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
     report fires at 05:35 IST, before every session's own start, so the
     latter would always read closed.
 
-    Mirrors `is_market_open()`'s own precedence (special session >
+    Mirrors the market-status precedence (schedule date row >
     holiday > weekday > session hours) but intentionally skips the live
     quote-probe layer `is_trading_day()` falls back to — this reads only
     the already-refreshed 05:30 holiday calendar, per the plan's "use the
@@ -66,7 +66,7 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
     change.
     """
     from backend.shared.helpers.utils import config as _cfg
-    from backend.brokers.broker_apis import fetch_holidays, fetch_special_sessions_async
+    from backend.brokers.broker_apis import fetch_holidays
 
     seg_cfg = (_cfg.get("market_segments", {}) or {}).get(seg_key, {}) or {}
     exch = (seg_cfg.get("holiday_exchange") or "NSE").upper()
@@ -83,33 +83,7 @@ async def _market_status_for_segment(seg_key: str, now) -> dict:
     if (row := await _date_row_status(today, exch, seg_cfg)) is not None:
         return row
 
-    # ① Special-session override — highest precedence, same as is_market_open.
-    # Awaited async — this coroutine runs from a main-loop background
-    # tick (`background.py:_ds_tick_market_status_report`), not inside
-    # asyncio.to_thread, so a sync `fetch_special_sessions()` call would
-    # fail open to `[]` on a cold cache hit (same bug class as the
-    # 2026-10-20 "4-site residual sweep").
-    try:
-        special = await fetch_special_sessions_async(exch)
-    except Exception:
-        special = []
-    for row in (special or []):
-        if row.get("date") == today:
-            start, end = row.get("start"), row.get("end")
-            row_reason = row.get("reason")
-            if start == end:
-                return {"open": False, "hours": None, "reason": row_reason or "Special closure"}
-            try:
-                hrs = f"{start.strftime('%H:%M')}–{end.strftime('%H:%M')} IST"
-            except Exception:
-                hrs = hours_str
-            return {"open": True, "hours": hrs, "reason": row_reason}
-
-    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
-    if today in _parse_extra_trading_days():
-        return {"open": True, "hours": hours_str, "reason": "Extra trading day"}
-
-    # ② Weekend.
+    # Weekend.
     if today.weekday() >= 5:
         return {"open": False, "hours": None, "reason": "Weekend"}
 

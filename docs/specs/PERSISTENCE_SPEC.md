@@ -278,7 +278,7 @@ date equals the trading SESSION (08:00 IST boundary, not the `date` column)
 the row was last captured in, and (2) the current instant hasn't yet crossed
 the next genuine trading day's 08:00 IST open after that expiry
 (`backend.api.algo.expiry_freeze.next_market_open_ist` — holiday/weekend/
-special-session aware, via `holidays_store` + `market_special_sessions`).
+special-session aware, via `holidays_store` + `exchange_schedule` date rows).
 A position CLOSED by normal trading while its contract still had time left
 is NOT exempted — it is swept immediately by the existing, unmodified logic.
 `positions.py:_positions_snapshot` additionally (a) unions in a frozen row

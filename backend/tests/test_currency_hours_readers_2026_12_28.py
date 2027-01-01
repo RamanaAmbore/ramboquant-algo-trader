@@ -20,6 +20,7 @@ from backend.api.routes import quote
 from backend.brokers import broker_apis as ba
 from backend.brokers.service import calendar_gate, schedule_gate
 from backend.shared.helpers import date_time_utils as dtu
+from backend.tests.session_rows import migrated
 
 DAY, SAT = date(2027, 1, 5), date(2027, 1, 9)
 
@@ -49,15 +50,11 @@ STOCKS_SHUT = _row("NON-MCX", ["NSE", "BSE", "NFO", "BFO"], None, None, DAY, Fal
 
 @pytest.fixture
 def world(monkeypatch):
-    state = SimpleNamespace(holidays=set(), special={})
+    state = SimpleNamespace(holidays=set())
     monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [MCX_SHUT])
     monkeypatch.setattr(ech, "_HOLIDAYS", {"NSE": set(), "MCX_FULL": set()})
     monkeypatch.setattr(ech, "is_feed_holiday", lambda gate, d: d in state.holidays)
     monkeypatch.setattr(ba, "fetch_holidays", lambda e="NSE": state.holidays)
-    monkeypatch.setattr(ba, "fetch_special_sessions", lambda e="NSE": state.special.get(e, []))
-
-    async def _special(exchange, day):
-        return state.special.get(exchange, [])
 
     async def _holidays(exchange):
         return state.holidays
@@ -65,14 +62,12 @@ def world(monkeypatch):
     async def _dated(day):
         return [vars(r) for r in ec._CACHE if r.date == day]
 
-    monkeypatch.setattr(ba, "_read_special_sessions_async", _special)
     monkeypatch.setattr(ba, "_read_market_holidays_async", _holidays)
     monkeypatch.setattr(schedule_gate, "_read_dated_rows", _dated)
     monkeypatch.setattr(calendar_gate, "resolve_mcx_gate_bounds",
                         lambda d: asyncio.sleep(0, (time(8), time(23, 55))))
     monkeypatch.setattr(dtu, "is_trading_day",
                         lambda d, h, **kw: d.weekday() < 5 and d not in h)
-    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: set())
     schedule_gate.reset()
     ms._MARKET_STATUS_CACHE.clear()
     monkeypatch.setattr(ms, "_MARKET_STATUS_CACHE_DATE", None)
@@ -187,9 +182,8 @@ def test_cds_close_trigger_resolves_while_the_schedule_is_not_loaded(world, monk
 
 
 def test_a_closed_date_row_wins_over_a_special_session(world, monkeypatch):
-    world.special = {"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}
     shut = _row("CURRENCY", ["CDS", "BCD"], None, None, SAT, False)
-    monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [shut])
+    monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [shut] + migrated({"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}))
     assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.CLOSED
     assert _times(SAT) == (time(9), time(17))
 
@@ -204,7 +198,6 @@ async def test_agent_dry_run_counts_currency_as_market_open(monkeypatch, flags, 
     monkeypatch.setattr(background, "_fetch_holdings_direct", empty)
     monkeypatch.setattr(background, "_fetch_positions_direct", empty)
     monkeypatch.setattr(ba, "fetch_margins", empty)
-    monkeypatch.setattr(ba, "warm_special_sessions_cache", lambda: asyncio.sleep(0))
     monkeypatch.setattr(agent_engine, "_build_context", lambda now: dict(flags))
     ctx = await agents_dry_run._dry_run_context(datetime(2027, 1, 5, 16, 0))
     assert bool(ctx["any_market_open"]) is expected
@@ -228,7 +221,7 @@ async def test_direct_ticker_unsubscribe_keeps_currency_and_nco(monkeypatch):
 
 
 def test_special_session_filed_under_nse_moves_currency_day_and_times(world, monkeypatch):
-    world.special = {"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}
+    monkeypatch.setattr(ec, "_CACHE", DEFAULTS + [MCX_SHUT] + migrated({"NSE": [{"date": SAT, "start": time(18), "end": time(19)}]}))
     assert asyncio.run(cal.market_day(SAT, "CDS")) == cal.OPEN
     assert _times(SAT) == (time(18), time(19))
 

@@ -36,7 +36,6 @@ async def _build(rows):
     with patch("backend.api.algo.paper.synthesize_paper_positions", new=_synth), \
          patch("backend.api.routes.positions._override_stale_ltp_from_ticker", return_value=None), \
          patch("backend.api.routes.positions._override_stale_close_from_snapshot", new=AsyncMock()), \
-         patch("backend.api.helpers.snapshot_gate.prewarm_pending_open_segments", new=AsyncMock()), \
          patch("backend.api.routes.positions._resolve_pending_open_exchanges", return_value=set()), \
          patch("backend.api.routes.positions._apply_pending_open_tag", side_effect=lambda r: r):
         from backend.api.routes.positions import _build_paper_positions_response

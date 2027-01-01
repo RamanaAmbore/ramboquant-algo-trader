@@ -245,24 +245,6 @@ def expiry_if_closed_on_own_expiry_day(symbol: str, captured_at: datetime) -> Op
     return None
 
 
-async def _has_special_session(exchange: str, d: date) -> bool:
-    """A real (non zero-width) special session on *d*. A failed lookup raises on a
-    weekend (the caller fails open, as before) and reads "none" on a holiday."""
-    from backend.api.database import async_session
-    from sqlalchemy import text as _sql_text
-    try:
-        async with async_session() as session:
-            row = await session.execute(_sql_text(
-                "SELECT 1 FROM market_special_sessions WHERE exchange = :exch "
-                "AND date = :d AND start_time < end_time LIMIT 1"
-            ), {"exch": exchange, "d": d})
-            return row.first() is not None
-    except Exception:
-        if d.weekday() >= 5:
-            raise
-        return False
-
-
 async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datetime:
     """Return the tz-aware 08:00 IST instant of the next trading day for
     *exchange* STRICTLY after *after_date*.
@@ -281,10 +263,9 @@ async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datet
     (`backend.api.persistence.holidays_store.get_or_fetch_holidays`) —
     the canonical per-exchange holiday set — rather than hand-rolling a
     parallel calendar. Weekend skip is trivial calendar arithmetic, not
-    duplicated business logic. Also consults `market_special_sessions`
-    (CLAUDE.md: "highest precedence, by date/time") so an operator-defined
-    special trading day (e.g. a Diwali Muhurat weekend session) is
-    correctly treated as a valid market-open day rather than skipped.
+    duplicated business logic. An `exchange_schedule` date row is consulted
+    first, so a declared special session (e.g. a Diwali Muhurat weekend) is a
+    market-open day.
 
     Bounded to a 10-day forward scan as a defensive guard against a
     corrupted/empty holiday cache looping forever; on ANY lookup failure
@@ -295,7 +276,6 @@ async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datet
     """
     from backend.api.persistence.holidays_store import get_or_fetch_holidays
     from backend.api.helpers import exchange_clock, market_status_resolver as msr
-    from backend.shared.helpers.date_time_utils import _parse_extra_trading_days
     await exchange_clock.refresh()
     d = after_date + timedelta(days=1)
     for _ in range(10):
@@ -305,16 +285,13 @@ async def next_market_open_ist(after_date: date, exchange: str = "MCX") -> datet
                     break
                 d += timedelta(days=1)
                 continue
-            if d in _parse_extra_trading_days():
-                break
-            closed = d.weekday() >= 5 or d in await get_or_fetch_holidays(exchange, year=d.year)
-            if closed and not await _has_special_session(exchange, d):
+            if d.weekday() >= 5 or d in await get_or_fetch_holidays(exchange, year=d.year):
                 d += timedelta(days=1)
                 continue
             break
         except Exception as exc:
             logger.warning(
-                "next_market_open_ist: holiday/special-session lookup failed "
+                "next_market_open_ist: holiday lookup failed "
                 "for %s (exchange=%s) — failing open: %s", d, exchange, exc,
             )
             break

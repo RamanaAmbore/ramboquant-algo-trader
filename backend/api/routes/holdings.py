@@ -826,21 +826,6 @@ async def _fetch() -> HoldingsResponse:
     # (ltp - prev_close) × qty — the canonical holdings day P&L formula.
     await _override_stale_close_for_holdings(raw)
 
-    # Item 1 (2026-10-22) pending-open pin — see
-    # `_pin_pending_open_holdings`'s own docstring. Runs on this same raw
-    # frame, before `_compute_summary_df`, so the account-level summary
-    # rollup reflects the pin too, not just the per-row display.
-    #
-    # Prewarm special-sessions before the sync is_segment_pending_open()
-    # chain — this coroutine is already on the main loop, so a cold cache
-    # would silently fail open to `[]` on a real Muhurat/MCX-evening
-    # special-session day (same bug class as the 2026-10-20 "4-site
-    # residual sweep").
-    if not raw.empty and 'exchange' in raw.columns:
-        from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
-        await prewarm_pending_open_segments(
-            {str(e).upper() for e in raw['exchange'].dropna().unique()}
-        )
     _pin_pending_open_holdings(raw)
 
     df = pl.from_pandas(raw)
@@ -1039,18 +1024,6 @@ class HoldingsController(Controller):
                 # on the broker path so NSE-closed / MCX-open windows serve
                 # mixed live+snap.
                 _new_rows = await _overlay_snapshot_for_closed_exchanges(list(_resp.rows))
-                # Item 1 (2026-10-22) — the overlay above tags every
-                # broad-window-open row "live"/is_animating=True. Numeric
-                # fields were already pinned at the raw-DataFrame stage
-                # (_pin_pending_open_holdings); this only corrects the two
-                # display-tag fields the overlay sets independently.
-                # Prewarm (cheap no-op on an already-warm cache from the
-                # _fetch() call site above, within this same request).
-                if _new_rows:
-                    from backend.api.helpers.snapshot_gate import prewarm_pending_open_segments
-                    await prewarm_pending_open_segments(
-                        {str(getattr(r, "exchange", "")).upper() for r in _new_rows}
-                    )
                 _new_rows = _apply_pending_open_tag_holdings(_new_rows)
                 import msgspec as _msc
                 return _msc.structs.replace(   # #187: TOTAL includes the overlay

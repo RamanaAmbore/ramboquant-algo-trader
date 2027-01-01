@@ -9,6 +9,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from backend.tests.session_rows import migrated
 from backend.api.algo import market_cycle as mc
 from backend.api.algo import market_cycle_calendar as cal
 from backend.api.algo.market_cycle_log import fmt_task
@@ -351,28 +352,25 @@ async def test_market_day_rule_is_tri_state(verdict, status, reason):
     assert (row(eng, "a").status, row(eng, "a").wait_reason) == (status, reason)
 
 
-async def test_market_day_reads_schedule_holidays_and_special_sessions():
+async def test_market_day_reads_schedule_holidays_and_date_rows():
     from backend.api.helpers import exchange_clock as ec
     from backend.api.helpers import exchange_clock_holidays as ech
     with patch.object(ec, "_CACHE", []):
         assert await cal.market_day(DAY, "NSE") == cal.UNKNOWN
     with patch.object(ec, "_CACHE", [1]), patch.object(ech, "_HOLIDAYS", {}):
         assert await cal.market_day(DAY, "NSE") == cal.UNKNOWN
-    special = AsyncMock(return_value=[])
-    with patch.object(ec, "_CACHE", [1]), \
+    cache = [1]
+    with patch.object(ec, "_CACHE", cache), \
          patch.object(ech, "_HOLIDAYS", {"NSE": frozenset()}), \
-         patch("backend.brokers.broker_apis._read_special_sessions_async", special), \
          patch.object(ec, "_effective_gate_rows_for_date", return_value=[]) as rows:
         assert await cal.market_day(DAY, "NSE") == cal.CLOSED
         rows.assert_called_with("NON-MCX", DAY)
-        special.return_value = [{"date": DAY, "start": dtime(18), "end": dtime(19)}]
+        cache[1:] = migrated({"NSE": [{"date": DAY, "start": dtime(18), "end": dtime(19)}]})
         assert await cal.market_day(DAY, "NSE") == cal.OPEN
-        special.return_value = [{"date": DAY, "start": dtime(18), "end": dtime(18)}]
-        assert await cal.market_day(DAY, "NSE") == cal.CLOSED
+        cache[1:] = migrated({"NSE": [{"date": DAY, "start": dtime(0), "end": dtime(0)}]})
         rows.return_value = [SimpleNamespace(open_time=dtime(9, 15))]
-        # #142: a zero-width special row (level 2) closes a default-open day (level 4)
-        assert await cal.market_day(DAY, "NSE") == cal.CLOSED
-        special.return_value = []
+        assert await cal.market_day(DAY, "NSE") == cal.CLOSED  # a closed row beats the usual hours
+        del cache[1:]
         assert await cal.market_day(DAY, "NSE") == cal.OPEN
 
 
@@ -533,8 +531,7 @@ async def test_nse_holiday_with_an_mcx_evening_session():
     holiday, evening = _sched(None, None), _sched(dtime(8), dtime(23, 30))
     with patch.object(ec, "_CACHE", [1]), \
          patch.object(ech, "_HOLIDAYS", {"NSE": frozenset({DAY}), "MCX_FULL": frozenset()}), \
-         patch.object(ec, "_effective_gate_rows_for_date", _rows(NON_MCX=[holiday], MCX=[evening])), \
-         patch("backend.brokers.broker_apis._read_special_sessions_async", AsyncMock(return_value=[])):
+         patch.object(ec, "_effective_gate_rows_for_date", _rows(NON_MCX=[holiday], MCX=[evening])):
         await tick(eng, when(6))
     assert row(eng, "n").status == "skipped" and nse.calls == 0
     assert row(eng, "m").status == "done" and mcx.calls == 1

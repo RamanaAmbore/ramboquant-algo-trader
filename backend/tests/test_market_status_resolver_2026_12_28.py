@@ -12,6 +12,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from backend.tests.session_rows import migrated
 from backend.api.helpers import exchange_clock as ec
 from backend.api.helpers import exchange_clock_holidays as ech
 from backend.api.helpers import market_status_resolver as msr
@@ -36,23 +37,29 @@ DEFAULTS = [_row(None, source="system"),
 
 @pytest.fixture
 def world(monkeypatch):
-    """(db_rows, specials, holidays): the only I/O behind every consumer."""
+    """(db_rows, specials, holidays): the only I/O behind every consumer. A
+    "special" appended to `specials` lands in the schedule as its migrated rows."""
     from backend.brokers import broker_apis as ba
     from backend.shared.helpers import market_probe
-    db, specials, holidays = list(DEFAULTS), [], {HOL}
+    db, holidays = list(DEFAULTS), {HOL}
 
     async def _load():
         ec._CACHE = list(db)
         ec._cache_loaded_at = __import__("time").monotonic()
+
+    class _Specials:
+        def append(self, session):
+            db.extend(migrated({"NSE": [session]}))
+            ec._CACHE = list(db)
+            ec._cache_loaded_at = __import__("time").monotonic()
+
+    specials = _Specials()
 
     monkeypatch.setattr(ec, "_CACHE", [])
     monkeypatch.setattr(ec, "_cache_loaded_at", 0.0)
     monkeypatch.setattr(ec, "_force_refresh", _load)
     monkeypatch.setattr(ech, "_HOLIDAYS", {"NSE": frozenset(holidays), "MCX_FULL": frozenset()})
     monkeypatch.setattr(ba, "fetch_holidays", lambda e="NSE": set(holidays))
-    monkeypatch.setattr(ba, "fetch_special_sessions", lambda e="NSE": list(specials))
-    monkeypatch.setattr(ba, "fetch_special_sessions_async", AsyncMock(side_effect=lambda e="NSE": list(specials)))
-    monkeypatch.setattr(ba, "_read_special_sessions_async", AsyncMock(side_effect=lambda e, d: list(specials)))
     monkeypatch.setattr(market_probe, "probe_market_active", lambda e: True)
     return db, specials, holidays
 
@@ -65,13 +72,13 @@ async def _answers(now, exchange="NSE") -> dict:
     """Every consumer's answer for *exchange* at *now*."""
     from backend.api.algo import market_cycle_calendar as cal
     from backend.api.algo.agent_engine import (
-        _build_context, _prewarm_special_sessions_for_exchange, _symbol_exchange_open)
+        _build_context, _symbol_exchange_open)
     from backend.api.algo.market_lifecycle import _enumerate_exchanges, _exchange_is_open
     from backend.api.background_tasks import market_status as ms
     from backend.shared.helpers.date_time_utils import _segment_is_open
     from backend.shared.helpers.utils import config
 
-    await _prewarm_special_sessions_for_exchange(exchange)  # refreshes on TTL expiry
+    await ec.refresh()  # refreshes on TTL expiry
     entry = _enumerate_exchanges(today=now.date())["nse"]
     return {
         "order_gate": _symbol_exchange_open(exchange, _build_context(now)),
@@ -126,19 +133,17 @@ async def test_date_row_closes_the_exchanges_it_does_not_list(world):
     assert _symbol_exchange_open("MCX", ctx) is ctx["mcx_open"]  # other gate untouched
 
 
-async def test_closed_override_beats_special_session_and_extra_day(world, monkeypatch):
-    from backend.shared.helpers import date_time_utils as dtu
+async def test_closed_override_beats_special_session_and_extra_day(world):
     db, specials, _ = world
     specials.append({"date": WD, "start": time(9, 15), "end": time(15, 30)})
-    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {WD})
+    db.extend(migrated(extra={WD}))
     _edit(db, _row(WD, is_open=False, open_=None, close=None))
     got = await _answers(_at(WD, 11))
     assert not any(got[k] for k in ("order_gate", "status", "lifecycle", "market_day"))
 
 
-async def test_extra_trading_day_opens_a_holiday(world, monkeypatch):
-    from backend.shared.helpers import date_time_utils as dtu
-    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {HOL})
+async def test_extra_trading_day_opens_a_holiday(world):
+    world[0].extend(migrated(extra={HOL}))
     got = await _answers(_at(HOL, 11))
     assert got["order_gate"] and got["status"] and got["lifecycle"] and got["market_day"]
 
@@ -168,14 +173,12 @@ async def test_sessions_follow_the_override(world):
 
 def test_resolve_reports_source_and_hours(world):
     cfg = {"holiday_exchange": "NSE", "sessions": [{"start": "09:15", "end": "15:30"}]}
-    kw = dict(holidays={HOL}, special=[])
+    kw = dict(holidays={HOL})
     got = msr.resolve(WD, "NSE", cfg, **kw)
     assert (got.state, got.open_time, got.close_time, got.source) == (
         "open", time(9, 15), time(15, 30), "default")
     assert msr.resolve(HOL, "NSE", cfg, **kw).source == "holiday"
     assert msr.resolve(HOL, "NSE", cfg, **kw).state == "closed"
-    special = [{"date": HOL, "start": time(18), "end": time(19)}]
-    assert msr.resolve(HOL, "NSE", cfg, holidays={HOL}, special=special).source == "special_session"
     ec._CACHE = [_row(HOL)]
     assert msr.resolve(HOL, "NSE", cfg, **kw).source == "schedule"
 
@@ -233,11 +236,11 @@ def test_resolve_agrees_with_the_consumers_over_the_characterisation_matrix(worl
     monkeypatch.setattr(market_probe, "probe_market_active", lambda e: False)
     from backend.brokers import broker_apis as ba
     monkeypatch.setattr(ba, "fetch_holidays", lambda e="NSE": {ch.HOL})
-    monkeypatch.setattr(ba, "fetch_special_sessions", lambda e="NSE": ch.SPEC_ROWS)
+    monkeypatch.setattr(ec, "_CACHE", migrated({"NSE": ch.SPEC_ROWS}))
     codes = {"eq": "NSE", "mcx": "MCX", "cds": "CDS"}
     for seg, d, hhmm, _want in ch.MATRIX:
         now = ch._at(d, hhmm)
-        got = msr.resolve(d, codes[seg], ch.CFG[seg], holidays={ch.HOL}, special=ch.SPEC_ROWS)
+        got = msr.resolve(d, codes[seg], ch.CFG[seg], holidays={ch.HOL})
         assert got.open_at(now.time()) is dtu._segment_is_open(ch.CFG[seg], now), (seg, d, hhmm)
 
 
@@ -265,9 +268,8 @@ async def test_snapshot_clock_follows_closed_open_and_removed_rows(world, exchan
 
 
 @pytest.mark.parametrize("kind", ["special", "extra"])
-async def test_snapshot_clock_follows_level_two_on_a_holiday(world, monkeypatch, kind):
-    from backend.shared.helpers import date_time_utils as dtu
-    _db, specials, _h = world
+async def test_snapshot_clock_follows_level_two_on_a_holiday(world, kind):
+    db, specials, _h = world
     await ec.refresh()
     now = _at(HOL, 11)
     with _clock(now):
@@ -276,7 +278,8 @@ async def test_snapshot_clock_follows_level_two_on_a_holiday(world, monkeypatch,
         if kind == "special":
             specials.append({"date": HOL, "start": time(10, 30), "end": time(11, 30)})
         else:
-            monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {HOL})
+            db.extend(migrated(extra={HOL}))
+            ec._CACHE = list(db)
         assert ec.is_exchange_open("NSE") and ec.is_any_segment_open(["NSE"])
         rows = ec.get_today_gate_sessions("NON-MCX")
         assert rows[0].open_time == (time(10, 30) if kind == "special" else time(8, 0))
@@ -309,7 +312,8 @@ async def test_close_time_follows_same_day_edit_past_its_cache(world, exchange, 
     ec._cache_loaded_at = 0.0
     await ec.refresh()
     assert close_time_for_exchange(exchange, WD) == before
-    world[1].append({"date": WD, "start": time(18), "end": time(19, 15)})
+    key = "MCX" if gate == "MCX" else "NSE"
+    ec._CACHE = ec._CACHE + migrated({key: [{"date": WD, "start": time(18), "end": time(19, 15)}]})
     assert close_time_for_exchange(exchange, WD) == (19, 15)
 
 
@@ -361,7 +365,9 @@ async def test_ticker_calendar_and_draft_sweep_follow_edits(world, monkeypatch, 
     before = await sc._ticker_calendar_verdict(day)
     assert before == (sc._CAL_OPEN if edit == "closed" else sc._CAL_CLOSED)
     if edit == "extra":
-        monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {day})
+        world[0].extend(migrated(extra={day}))
+        ec._cache_loaded_at = 0.0
+        await ec.refresh()
     else:
         _edit(world[0], _row(day, is_open=edit == "open"))
         _edit(world[0], _row(day, gate="MCX", exchanges=["MCX"], is_open=edit == "open"))
@@ -377,7 +383,7 @@ async def test_teardown_waits_for_a_later_close_or_evening_special(world):
         rows = ec._effective_gate_rows("NON-MCX")
         assert msr.session_close(rows, "NSE", WD) == time(15, 45)  # #140: F&O close
         world[1].append({"date": WD, "start": time(18), "end": time(19, 15)})
-        assert msr.session_close(rows, "NSE", WD) == time(19, 15)
+        assert msr.session_close(ec._effective_gate_rows("NON-MCX"), "NSE", WD) == time(19, 15)
         assert sc._ticker_window_end(WD) == time(23, 55)
 
 
@@ -422,11 +428,12 @@ async def test_next_market_open_follows_date_rows_and_extra_days(world, monkeypa
     from backend.api.persistence import holidays_store
     from backend.shared.helpers import date_time_utils as dtu
     monkeypatch.setattr(holidays_store, "get_or_fetch_holidays", AsyncMock(return_value=set()))
-    monkeypatch.setattr(ef, "_has_special_session", AsyncMock(return_value=False))
     assert (await ef.next_market_open_ist(date(2027, 1, 1), "NSE")).date() == date(2027, 1, 4)
     _edit(world[0], _row(date(2027, 1, 4), is_open=False))
     assert (await ef.next_market_open_ist(date(2027, 1, 1), "NSE")).date() == date(2027, 1, 5)
-    monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {date(2027, 1, 2)})
+    world[0].extend(migrated(extra={date(2027, 1, 2)}))
+    ec._cache_loaded_at = 0.0
+    await ec.refresh()
     got = await ef.next_market_open_ist(date(2027, 1, 1), "NSE")
     assert (got.date(), got.time()) == (date(2027, 1, 2), time(8, 0))
 
@@ -440,9 +447,8 @@ async def test_currency_row_for_another_day_leaves_cds_alone(world, day_offset):
         assert ec.is_exchange_open("CDS") and ec.is_any_segment_open(["CDS"])
 
 
-@pytest.mark.parametrize("kind,end", [("special", time(12, 0)), ("extra", time(15, 45))])
-async def test_teardown_on_a_weekend_that_level_two_opens(world, monkeypatch, kind, end):
-    from backend.shared.helpers import date_time_utils as dtu
+@pytest.mark.parametrize("kind,end", [("special", time(12, 0)), ("extra", time(15, 30))])
+async def test_teardown_on_a_weekend_that_level_two_opens(world, kind, end):
     sat = date(2027, 1, 2)
     await ec.refresh()
     with _clock(_at(sat, 11)):
@@ -450,7 +456,8 @@ async def test_teardown_on_a_weekend_that_level_two_opens(world, monkeypatch, ki
         if kind == "special":
             world[1].append({"date": sat, "start": time(10), "end": time(12)})
         else:
-            monkeypatch.setattr(dtu, "_parse_extra_trading_days", lambda: {sat})
+            world[0].extend(migrated(extra={sat}))
+            ec._CACHE = list(world[0])
         assert msr.session_close(ec._effective_gate_rows("NON-MCX"), "NSE", sat) == end
 
 
