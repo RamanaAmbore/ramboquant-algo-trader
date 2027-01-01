@@ -26,8 +26,10 @@ def no_id_row_must_wait(r) -> bool:
     if any(m in detail for m in _DEFERRED_MARKERS):
         return True
     ts = getattr(r, "created_at", None)
-    if REPLACEMENT_UNCONFIRMED in detail:   # #227: placed just now, on an older row
-        ts = getattr(r, "ended_at", None) or ts   # stamped by that write
+    # CANCEL_FAILED (place timeout) and an unconfirmed replacement (#227): the
+    # order may have gone out just now, on an older row.
+    if getattr(r, "status", None) == "CANCEL_FAILED" or REPLACEMENT_UNCONFIRMED in detail:
+        ts = getattr(r, "ended_at", None) or ts
     if ts is None:
         return False
     if ts.tzinfo is None:
@@ -73,6 +75,17 @@ def _book_proves_absence(r, resp) -> bool:
 
 
 async def find_order_id_by_tag(r) -> "tuple[bool, str | None]":
+    """`_match_by_tag`, with "proven absent" only from a freshly read book: a
+    cached one may predate the placement."""
+    from backend.api.cache import invalidate
+    answer = await _match_by_tag(r)
+    if answer != (True, None):
+        return answer
+    invalidate("orders")
+    return await _match_by_tag(r)
+
+
+async def _match_by_tag(r) -> "tuple[bool, str | None]":
     """(answer_known, broker_order_id). Match is the ticket tag `rq-<row id>`
     plus symbol and side, so a neighbouring row id never matches.
     (True, None) = proven absent; (False, None) = unknown."""

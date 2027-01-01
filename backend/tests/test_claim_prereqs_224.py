@@ -357,3 +357,43 @@ async def test_replaced_id_and_marker_are_written_together_and_a_failure_raises(
     with patch("backend.api.database.async_session", side_effect=RuntimeError("down")):
         with pytest.raises(RuntimeError):
             await order_replace._mark_replacing(1, "B1")
+
+
+async def test_place_timeout_on_an_old_row_gets_the_full_grace(db, alerts):
+    """The real chase path: the place call times out on a row created long ago.
+    The no-id grace runs from that moment, so an older book cannot reject it."""
+    from backend.api.algo import chase
+    from backend.api.routes import orders_no_id_guard as guard
+    await _row(db, broker_order_id="", next_attempt_at=time.time(),
+               created_at=datetime.now(timezone.utc) - timedelta(hours=1))
+    with patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+         patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True), \
+         patch.object(chase, "_ch_seed_pre_fill_net_qty", AsyncMock()), \
+         patch.object(chase, "_get_depth", MagicMock(return_value={
+             "buy": [{"price": 10.0}], "sell": [{"price": 10.1}]})), \
+         patch.object(chase, "_place_order", MagicMock(side_effect=TimeoutError("lost"))):
+        await chase.chase_order(ACCT, SYM, "BUY", 50, cfg=chase.ChaseConfig(exchange="NFO"),
+                                algo_order_id=1)
+    after = await _get(db)
+    assert (after.status, after.broker_order_id) == ("CANCEL_FAILED", None)
+    assert guard.no_id_row_must_wait(after)
+    with patch.object(guard, "find_order_id_by_tag", AsyncMock(return_value=(True, None))) as find:
+        await rec.reconcile_once()
+    find.assert_not_awaited()
+    assert (await _get(db)).status == "CANCEL_FAILED"
+
+
+async def test_absence_is_proven_only_on_a_freshly_read_book(db):
+    from backend.api import cache
+    from backend.api.routes import orders_no_id_guard as guard
+    row = SimpleNamespace(id=1, symbol=SYM, transaction_type="BUY", basket_tag=None,
+                          account=ACCT, detail="", created_at=datetime.now(timezone.utc),
+                          superseded_broker_order_ids_json=None)
+    landed = SimpleNamespace(order_id="NEW1", tag="rq-1", tradingsymbol=SYM,
+                             transaction_type="BUY")
+    books = [SimpleNamespace(rows=[]), SimpleNamespace(rows=[landed])]
+    with patch.object(guard, "_fetch_book", AsyncMock(side_effect=books)), \
+         patch.object(guard, "_book_proves_absence", return_value=True), \
+         patch.object(cache, "invalidate", MagicMock()) as drop:
+        assert await guard.find_order_id_by_tag(row) == (True, "NEW1")
+    drop.assert_called_once_with("orders")

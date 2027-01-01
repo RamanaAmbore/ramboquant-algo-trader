@@ -82,6 +82,7 @@ PROCESSES: "dict[str, tuple[str, tuple[str, ...]]]" = {
     # -- API background tasks (task names of background.on_startup) -----------
     "bg-open-order-watchdog": (RESTART, ("orders.open_order_watchdog_seconds", "polling.slow_ms")),
     "bg-order-poll": (RESTART, ("orders.order_poll_seconds", "performance.refresh_interval")),
+    "bg-cancel-failed": (READ, ()),
     "bg-trade-fill-poll": (RESTART, ("polling.trade_fill_poll_seconds",)),
     "bg-agent-close-auto-release": (RESTART, ("hold.agent_close_auto_release_poll_seconds",)),
     "bg-performance": (RETIME, ("performance.refresh_interval",)),
