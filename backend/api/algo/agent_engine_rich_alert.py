@@ -280,12 +280,21 @@ def _v2_reminder_only_line(agent, matches: list[dict]) -> str | None:
     `metrics` below can still legitimately hold more than one entry for an
     older condition shape — the current built-in agents are single flat
     leaves and always produce exactly one.
+
+    An `is_*` flag that matched while false (`== 0`, e.g. market-preclose-
+    nonmcx) adds no note and no prefix: the labels describe a true flag (#218).
     """
     metrics = {m.get('metric') for m in matches}
     if not metrics or not metrics.issubset(_V2_REMINDER_METRIC_LABELS):
         return None
-    notes = [_V2_REMINDER_METRIC_LABELS[m] for m in sorted(metrics)]
-    is_expiry = any(m in _V2_EXPIRY_DAY_METRICS for m in metrics)
+    asserted = sorted({
+        m['metric'] for m in matches
+        if not (m['metric'].startswith('is_') and m.get('value') == 0)
+    })
+    if not asserted:
+        return agent.name
+    notes = [_V2_REMINDER_METRIC_LABELS[m] for m in asserted]
+    is_expiry = any(m in _V2_EXPIRY_DAY_METRICS for m in asserted)
     prefix = "Expiry pre-close" if is_expiry else agent.name
     return f"{prefix} — {' — '.join(notes)}"
 
