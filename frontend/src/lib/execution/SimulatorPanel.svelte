@@ -3,6 +3,7 @@
   // Self-contained: polls /api/simulator/*, renders controls, status,
   // chart grid, and an embedded LogPanel. Accepts no required props.
 
+  import { POLL_INTRADAY_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { page } from '$app/state';
   import { clientTimestamp, visibleInterval, branchLabel, logTime, dualTsHtml } from '$lib/stores';
@@ -698,7 +699,7 @@
     // nothing — which is rare. Live updates while the sim ticks is
     // the actual common case, so optimize for that.
     refreshTeardown = visibleInterval(
-      () => { loadHot(); loadSimLog(); loadSystemLog(); }, 3000,
+      () => { loadHot(); loadSimLog(); loadSystemLog(); }, POLL_INTRADAY_MS,
     );
   });
   onDestroy(() => { refreshTeardown?.(); });

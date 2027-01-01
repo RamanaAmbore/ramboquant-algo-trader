@@ -33,6 +33,7 @@
  * reopen must not re-flood with a second toast for the same episode.
  */
 
+import { POLL_LIVE_MS } from './cadence.js';
 import { visibleInterval } from '../stores.js';
 import { isNseOpen, isMcxOpen } from '../marketHours.js';
 import { lastLiveTickAt } from './quoteStream.js';
@@ -179,5 +180,5 @@ export function startTickStalenessWatch() {
     _visHandlerInstalled = true;
     window.addEventListener('visibilitychange', _onVisibilityChange, true);
   }
-  _checkTeardown = visibleInterval(_check, 5_000);
+  _checkTeardown = visibleInterval(_check, POLL_LIVE_MS);
 }

@@ -1,4 +1,5 @@
 <script>
+  import { POLL_MEDIUM_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { createGrid, ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import InfoHint from '$lib/InfoHint.svelte';
@@ -1152,7 +1153,7 @@
     // when the operator returns after a long background window.
     _heroTeardown = visibleInterval(
       () => Promise.allSettled([loadHero(), _fetchEquity()]),
-      30000, 'throttle:30000',
+      POLL_SLOW_MS, 'throttle:30000',
     );
     // loadMarketMovers retired — the Top Winners / Top Losers cards
     // moved to /pulse (where MarketPulse owns its own movers fetch).
@@ -1849,7 +1850,7 @@
       filter={{ kinds: _agentLogKinds }}
       excludeSim={true}
       maxRows={30}
-      pollMs={15000}
+      pollMs={POLL_MEDIUM_MS}
       emptyMessage="No agent fires yet today." />
   </div>
 </section>

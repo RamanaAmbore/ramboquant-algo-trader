@@ -1,4 +1,5 @@
 <script>
+  import { POLL_HEADLINES_MS, POLL_LIVE_MS } from '$lib/data/cadence.js';
   import { onDestroy, onMount, untrack } from 'svelte';
   import { todayIST, ymdIST, parseBrokerTs } from '$lib/dateFormat.js';
   import { parseLogLineTime, parseLogLineDate, logTime, formatDualTz, executionMode, visibleInterval, withGuard } from '$lib/stores';
@@ -90,7 +91,7 @@
     // 5000 default and always passes `{pollMs}` explicitly (2026-10-02
     // fix — ActivityLogSurface.svelte's own default was previously 3000,
     // shadowing this value end-to-end; both now agree).
-    pollMs      = 5000,
+    pollMs      = POLL_LIVE_MS,
     cmdHistory  = [],
     onTabChange = () => {},
     mode        = /** @type {string | null} */ (null),
@@ -2167,7 +2168,7 @@
     <NewsList
       limit={50}
       showRefreshTime={true}
-      pollMs={2 * 60 * 1000}
+      pollMs={POLL_HEADLINES_MS}
       emptyMessage="No headlines."
       columns={2}
       showSource={false}

@@ -20,7 +20,7 @@
   import Select from '$lib/Select.svelte';
   import ConfirmModal from '$lib/ConfirmModal.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
-  import { visibleInterval } from '$lib/stores';
+  import { visibleInterval, POLL_LIVE_MS } from '$lib/stores';
   import { fmtTsIST } from '$lib/dateFormat.js';
   import {
     fetchSimRecordings, deleteSimRecording,
@@ -78,7 +78,7 @@
       _tick += 1;
       _loadStatus();
       if (!replayStatus?.active && (_tick % 3 === 0)) _loadRecordings();
-    }, 5000);
+    }, POLL_LIVE_MS);
   });
 
   onDestroy(() => {

@@ -1,4 +1,5 @@
 <script>
+  import { POLL_SIM_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { logTime, lifespanChip, visibleInterval } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
@@ -916,8 +917,8 @@
     loadGlobalDefaultTradeMode();
     connectWS();
     pollSimStatus();
-    refreshTeardown   = visibleInterval(loadAll, 30000);
-    simStatusTeardown = visibleInterval(pollSimStatus, 4000);
+    refreshTeardown   = visibleInterval(loadAll, POLL_SLOW_MS);
+    simStatusTeardown = visibleInterval(pollSimStatus, POLL_SIM_MS);
     // The Brackets kind-card's template-catalog warm-up was removed
     // 2026-11 (Track 3, T3.4, Bracket/Template/GTT removal).
   });

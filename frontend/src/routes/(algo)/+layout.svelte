@@ -5,7 +5,7 @@
   import { page } from '$app/state';
   import { onMount, onDestroy, setContext } from 'svelte';
   import { get } from 'svelte/store';
-  import { authStore, visibleInterval, executionMode, connStatus, startConnStatusPoller, startMarketStatusPoller, brokerHealthStore, startBrokerHealthPoller, activityModal, openActivityModal, closeActivityModal, setHibernationIdleMinutes, openOrderTicketModal, chartModal, openChartModal, chaseActiveCount, chaseDrawerOpen, kickChasePoll } from '$lib/stores'; import { sealCache } from '$lib/data/persistentCache.js';
+  import { authStore, visibleInterval, executionMode, connStatus, startConnStatusPoller, startMarketStatusPoller, brokerHealthStore, startBrokerHealthPoller, activityModal, openActivityModal, closeActivityModal, setHibernationIdleMinutes, openOrderTicketModal, chartModal, openChartModal, chaseActiveCount, chaseDrawerOpen, kickChasePoll, POLL_SLOW_MS } from '$lib/stores'; import { sealCache } from '$lib/data/persistentCache.js';
   import ActivityLogModal from '$lib/ActivityLogModal.svelte';
   import ChartModal from '$lib/ChartModal.svelte';
   import SessionOwnershipBanner from '$lib/execution/SessionOwnershipBanner.svelte';
@@ -1211,11 +1211,11 @@
       () => !!(paperStatus?.open_order_count > 0), 5000, 30000);
     replayTeardown = _adaptiveInterval(pollReplay,
       () => !!replayStatus?.active, 5000, 30000);
-    loadMode();   modeTeardown   = visibleInterval(loadMode,  30000);
+    loadMode();   modeTeardown   = visibleInterval(loadMode,  POLL_SLOW_MS);
     // Persistence-mode poller (admin-only; non-admins see nothing).
     // Same 30s cadence as execution mode.
     loadPersistMode();
-    persistTeardown = visibleInterval(loadPersistMode, 30000);
+    persistTeardown = visibleInterval(loadPersistMode, POLL_SLOW_MS);
     // pollChase — adaptive. 5 s when an order is open (operator wants
     // live chase progress), 60 s otherwise. Without this it ran at 10 s
     // on every algo page including Tokens / Settings / Brokers / Users

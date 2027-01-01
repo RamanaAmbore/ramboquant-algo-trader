@@ -3,6 +3,7 @@
   // Self-contained: polls /api/replay/*, renders controls, results,
   // chart grid, and an embedded LogPanel. Accepts no required props.
 
+  import { POLL_LIVE_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { branchLabel, visibleInterval } from '$lib/stores';
@@ -148,7 +149,7 @@
   onMount(() => {
     load();
     loadFormOptions();
-    refreshTeardown = visibleInterval(load, 5000);
+    refreshTeardown = visibleInterval(load, POLL_LIVE_MS);
   });
   onDestroy(() => refreshTeardown?.());
 

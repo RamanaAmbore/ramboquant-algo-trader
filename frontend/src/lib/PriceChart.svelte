@@ -5,6 +5,7 @@
   // chart panel is small enough that hand-rolled SVG is simpler and ships
   // zero JS bytes beyond what's already on the page.
 
+  import { POLL_INTRADAY_MS } from '$lib/data/cadence.js';
   import { onDestroy, onMount, untrack } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { fetchChartPriceHistory } from '$lib/api';
@@ -24,7 +25,7 @@
     /** @type {'sim'|'paper'|'live'} */ mode,
     /** @type {string} */ symbol,
     /** @type {number} */ height = 180,
-    /** @type {number} */ pollMs = 3000,
+    /** @type {number} */ pollMs = POLL_INTRADAY_MS,
     /** @type {boolean} */ autoPoll = true,
     // Optional pre-fetched data — when the parent does a batched
     // /charts/batch poll and distributes results, it passes the

@@ -1,4 +1,5 @@
 <script>
+  import { POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js'; import { attachColumnWidths, liftMaxWidth } from '$lib/data/columnWidths.js';
@@ -1771,7 +1772,7 @@
     // mount / WS / bookChanged, so with WS down the grids drifted from the
     // strips. Same visibility-aware cadence as the fill-watch backstop;
     // skipped while a load is in flight.
-    _reloadTeardown = visibleInterval(() => { if (!loading) loadAll(); }, Math.max(30000, getFillWatchIntervalMs()));
+    _reloadTeardown = visibleInterval(() => { if (!loading) loadAll(); }, Math.max(POLL_SLOW_MS, getFillWatchIntervalMs()));
   });
 
   // book_changed bus — also covers cancel / reject paths where

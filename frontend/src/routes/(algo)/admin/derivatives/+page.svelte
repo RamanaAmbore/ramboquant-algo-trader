@@ -5,7 +5,7 @@
   // `/api/simulator/status`. Payoff diagram, Greeks, risk metrics, POP,
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
-  import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
+  import { STRATEGY_REFRESH_MS, POLL_LIVE_MS, POLL_MINUTE_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { todayCurveOffset, liveDteDays } from '$lib/data/dteSlider.js';
   import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { onMount, onDestroy, untrack } from 'svelte';
@@ -5053,14 +5053,14 @@
     // critical data — throttle to 30 s on hidden so the operator
     // returns to current P&L without waiting for a cold-start cycle.
     teardown    = marketAwareInterval(loadStrategy, _STRAT_REFRESH_MS);
-    planTeardown = marketAwareInterval(loadClosePlan, 30000, 60_000);
+    planTeardown = marketAwareInterval(loadClosePlan, POLL_SLOW_MS, POLL_MINUTE_MS);
     // Fix 7: timed positions poll removed — book poller (5 s) keeps
     // positionsStore fresh. Event-driven loadPositions({ fresh: true })
     // calls (fills, order updates, manual refresh) still fire as before.
     // Underlying quotes at 5s — same cadence as loadStrategy — so liveSpot
     // stays within 5s even when the underlying is not in the SSE ticker.
-    quotesTeardown = visibleInterval(loadUnderlyingQuotes, 5000, 'throttle:30000');
-    simTeardown    = marketAwareInterval(loadSimStatus, 30000, 30_000);
+    quotesTeardown = visibleInterval(loadUnderlyingQuotes, POLL_LIVE_MS, 'throttle:30000');
+    simTeardown    = marketAwareInterval(loadSimStatus, POLL_SLOW_MS, POLL_SLOW_MS);
 
     // Real-time fill notifications — Kite postback fires a
     // `position_filled` ws event the moment an order completes.
@@ -5343,7 +5343,7 @@
   /** @type {(() => void) | null} */
   let _staleCheckTeardown = null;
   onMount(() => {
-    _staleCheckTeardown = visibleInterval(() => { _staleCheckNow = Date.now(); }, 5_000);
+    _staleCheckTeardown = visibleInterval(() => { _staleCheckNow = Date.now(); }, POLL_LIVE_MS);
   });
   onDestroy(() => { _staleCheckTeardown?.(); });
 

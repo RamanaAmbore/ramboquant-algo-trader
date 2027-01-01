@@ -9,6 +9,8 @@
  * immediately when navigating back.
  */
 
+import { POLL_CALENDAR_MS, POLL_MINUTE_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
+export * from '$lib/data/cadence.js'; // poll periods, beside the schedulers that take them
 import { writable, derived, readable, get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { isMarketOpen, isNseOpen, isMcxOpen, fetchMarketStatus, createMarketOpenPoll } from '$lib/marketHours';
@@ -651,10 +653,10 @@ const _fmtClientTsCache = new Map();
 // no timer overhead at all (the caches are minute-keyed and stale
 // entries are harmless — they just grow unbounded without the purge).
 if (typeof document !== 'undefined') {
-  visibleInterval(() => { _fmtDualTzCache.clear(); _fmtClientTsCache.clear(); }, 60_000);
+  visibleInterval(() => { _fmtDualTzCache.clear(); _fmtClientTsCache.clear(); }, POLL_MINUTE_MS);
 } else if (typeof setInterval !== 'undefined') {
   // SSR / non-browser: plain setInterval (no document.addEventListener).
-  setInterval(() => { _fmtDualTzCache.clear(); _fmtClientTsCache.clear(); }, 60_000);
+  setInterval(() => { _fmtDualTzCache.clear(); _fmtClientTsCache.clear(); }, POLL_MINUTE_MS);
 }
 
 function _dualTzCore(/** @type {Date} */ now) {
@@ -813,7 +815,7 @@ if (browser) {
 // return ensures the header clock refreshes the moment the operator
 // switches back — no stale timestamp for up to 60 s after return.
 if (browser) {
-  visibleInterval(() => nowStamp.set(clientTimestamp()), 60_000);
+  visibleInterval(() => nowStamp.set(clientTimestamp()), POLL_MINUTE_MS);
 }
 
 /** Short DD-MMM HH:MM:SS IST | DD-MMM HH:MM:SS EST/EDT for log entries.
@@ -1360,7 +1362,7 @@ export function startConnStatusPoller() {
   // health must stay monitored even in the background, but a 15 s
   // cadence when the operator isn't looking is wasteful. On tab
   // return the immediate refire restores the live chip without lag.
-  _connPollerTeardown = visibleInterval(poll, 30000, 'throttle:60000');
+  _connPollerTeardown = visibleInterval(poll, POLL_SLOW_MS, 'throttle:60000');
   // Re-fire on every authStore transition so the chip updates in
   // lock-step with the user / role pill on login, impersonation,
   // and impersonation-end — instead of waiting for the next 15 s
@@ -1398,7 +1400,7 @@ export function startMarketStatusPoller() {
   // reduction) but inherit the immediate-refire-on-return contract so
   // the RefreshButton "closed" popup is accurate as soon as the
   // operator switches back to the tab.
-  _mktStatusTeardown = visibleInterval(fetchMarketStatus, 5 * 60 * 1000, 'throttle:300000');
+  _mktStatusTeardown = visibleInterval(fetchMarketStatus, POLL_CALENDAR_MS, 'throttle:300000');
 }
 
 function stopMarketStatusPoller() {
@@ -1553,7 +1555,7 @@ export function startBrokerHealthPoller() {
   _pollBrokerHealth();
   // 30 s cadence; throttle to 60 s on hidden so we keep monitoring
   // auth breaks in the background without burning unnecessary quota.
-  _bhPollerTeardown = visibleInterval(_pollBrokerHealth, 30_000, 'throttle:60000');
+  _bhPollerTeardown = visibleInterval(_pollBrokerHealth, POLL_SLOW_MS, 'throttle:60000');
 }
 
 /** Force an immediate broker-health refresh, bypassing the 30 s poll

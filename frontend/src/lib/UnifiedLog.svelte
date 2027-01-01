@@ -22,7 +22,7 @@
 
   import { onMount, onDestroy } from 'svelte';
   import { fetchUnifiedLog } from '$lib/api';
-  import { logTimeIst, formatDualTz, visibleInterval, withGuard } from '$lib/stores';
+  import { logTimeIst, formatDualTz, visibleInterval, withGuard, POLL_INTRADAY_MS } from '$lib/stores';
 
   /** @type {{
    *   filter?:       { kinds?: string[], accounts?: string[], since?: string, simMode?: boolean | null },
@@ -37,7 +37,7 @@
    * }} */
   let {
     filter       = /** @type {{ kinds?: string[], accounts?: string[], since?: string, simMode?: boolean | null }} */ ({}),
-    pollMs       = 3000,
+    pollMs       = POLL_INTRADAY_MS,
     maxRows      = 50,
     emptyMessage = 'No recent events.',
     heightClass  = 'max-h-48',

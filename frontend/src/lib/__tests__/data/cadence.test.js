@@ -4,7 +4,7 @@ import { readFileSync } from 'node:fs';
 // @ts-ignore
 import { fileURLToPath } from 'node:url';
 import { describe, it, expect } from 'vitest';
-import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
+import { STRATEGY_REFRESH_MS, FILL_WATCH_DEFAULT_MS, POLL_LIVE_MS, POLL_MEDIUM_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
 // @ts-ignore
 import pulseSrc from '$lib/MarketPulse.svelte?raw';
 // @ts-ignore
@@ -27,11 +27,19 @@ describe('screen intervals match the backend', () => {
     expect(settings).toMatch(/"pulse\.tick_interval_ms",\s+"int", STRATEGY_ANALYTICS_TTL_S \* 1000,/);
   });
   it('the book poller default matches it', () => {
-    expect(num(storesSrc, /let _bookForegroundMs = ([\d_]+);/)).toBe(STRATEGY_REFRESH_MS);
+    expect(storesSrc).toContain('let _bookForegroundMs = STRATEGY_REFRESH_MS;');
   });
   it('the fill-watch backstop default matches the polling.slow_ms seed', () => {
     const seed = num(settings, /"polling\.slow_ms", "int", (\d+)/);
-    expect(num(storesSrc, /let _fillWatchIntervalMs = ([\d_]+);/)).toBe(seed);
+    expect(FILL_WATCH_DEFAULT_MS).toBe(seed);
+    expect(storesSrc).toContain('let _fillWatchIntervalMs = FILL_WATCH_DEFAULT_MS;');
+  });
+  it('the book routes cache for the periods the slower polls use', () => {
+    for (const k of ['POSITIONS_TTL_S', 'HOLDINGS_TTL_S', 'FUNDS_TTL_S']) {
+      expect(POLL_SLOW_MS).toBe(num(cadence, new RegExp(`^${k} = (\\d+)`, 'm')) * 1000);
+    }
+    expect(POLL_MEDIUM_MS).toBe(num(cadence, /^ORDERS_TTL_S = (\d+)/m) * 1000);
+    expect(POLL_LIVE_MS).toBe(STRATEGY_REFRESH_MS);
   });
   it('Pulse and the derivatives page read the shared constant, not a literal', () => {
     expect(pulseSrc).toContain('let _tickMs = STRATEGY_REFRESH_MS;');

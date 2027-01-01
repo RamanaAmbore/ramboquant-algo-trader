@@ -1,4 +1,5 @@
 <script>
+  import { POLL_INTRADAY_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { goto } from '$app/navigation';
@@ -437,7 +438,7 @@
        other. ChaseCard's own title ("Chases in flight") replaces this
        page's plain "Chases" label. -->
   <div class="card-body oc-chase-body">
-    <ChaseCard pollMs={3000} headless={!_showChases} onKilled={() => loadOrders()} bind:activeCount={_activeChases}
+    <ChaseCard pollMs={POLL_INTRADAY_MS} headless={!_showChases} onKilled={() => loadOrders()} bind:activeCount={_activeChases}
       bind:chaseOrderIds={_chaseOrderIds}
       draftOrders={_draftOrdersList}
       onDraftRemove={(id) => payoffDrafts.remove(id)}

@@ -104,7 +104,7 @@
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
   import { summaryRows, sumRows, holdingRowValue } from '$lib/data/bookRows.js';
-  import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
+  import { STRATEGY_REFRESH_MS, POLL_MINUTE_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { settledBySymbol, applySettledLtp, openTicksOnly } from '$lib/data/settledLtp.js';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
@@ -1044,7 +1044,7 @@
   // Visibility throttle for the main tick interval — Option B hybrid.
   // Positions / holdings / funds are critical; 30 s hidden cadence keeps
   // data alive so the operator returns to current numbers on tab return.
-  const _HIDDEN_TICK_MS = 30_000;
+  const _HIDDEN_TICK_MS = POLL_SLOW_MS;
   // Read pulse.tick_interval_ms from /admin/settings. Hoisted to component
   // scope so _runTick (which fires the periodic re-read) can call it.
   async function _readTickSetting() {
@@ -1568,7 +1568,7 @@
     _stopClosedSparkPoll = visibleInterval(() => {
       if (isMarketOpen()) return; // open-hours: runTick handles it
       loadSparklines();
-    }, 60 * 1000);
+    }, POLL_MINUTE_MS);
 
     // Real-time order-fill push — Kite postback fires a WS event
     // `position_filled` the moment an order fills. Subscribe so

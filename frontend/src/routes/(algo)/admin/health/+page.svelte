@@ -4,6 +4,7 @@
   // One-glance "is everything healthy" view for pre-market-open checks.
   // Compact card grid — 2 columns desktop / 1 mobile. Polls every 15 s.
 
+  import { POLL_MEDIUM_MS } from '$lib/data/cadence.js';
   import { onDestroy } from 'svelte';
   import { branchLabel, visibleInterval } from '$lib/stores';
   import CardHeader from '$lib/CardHeader.svelte';
@@ -51,7 +52,7 @@
       load();
       // Throttle to 60 s on hidden — system health is critical for
       // operator awareness; a slow heartbeat beats going dark entirely.
-      teardown = visibleInterval(load, 15000, 'throttle:60000');
+      teardown = visibleInterval(load, POLL_MEDIUM_MS, 'throttle:60000');
     }
   });
   onDestroy(() => teardown?.());

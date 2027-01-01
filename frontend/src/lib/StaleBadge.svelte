@@ -12,6 +12,7 @@
    * never wraps or moves. It never covers a button: `_shift` moves its right
    * edge to the left edge of the Refresh button that precedes `.pha-wrap`.
    */
+  import { POLL_MEDIUM_MS } from '$lib/data/cadence.js';
   import { onMount } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { visibleInterval } from '$lib/stores';
@@ -27,7 +28,7 @@
   let _tick = $state(0);
   onMount(() => {
     startTickStalenessWatch();
-    return visibleInterval(() => { _tick += 1; }, 15_000);
+    return visibleInterval(() => { _tick += 1; }, POLL_MEDIUM_MS);
   });
 
   const view = $derived.by(() => {

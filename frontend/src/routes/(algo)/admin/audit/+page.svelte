@@ -14,7 +14,7 @@
 <script>
   import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
-  import { marketAwareInterval, authStore } from '$lib/stores';
+  import { marketAwareInterval, authStore, POLL_SLOW_MS } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import { fetchAuditLog } from '$lib/api';
   import { userRole, hasCap, userCaps, userCapsReady } from '$lib/rbac';
@@ -188,7 +188,7 @@
     if (_canView && !_loadedOnce) {
       _loadedOnce = true;
       load();
-      _teardown = marketAwareInterval(load, 30000);
+      _teardown = marketAwareInterval(load, POLL_SLOW_MS);
     }
   });
 

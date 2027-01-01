@@ -4,7 +4,7 @@
   import { fetchMarket, fetchNews, fetchOutlook } from '$lib/api';
   import { resolveOutlookState } from '$lib/data/marketOutlookState';
   import { resolveMarketUpdateState } from '$lib/data/marketUpdateState';
-  import { dataCache, visibleInterval } from '$lib/stores';
+  import { dataCache, visibleInterval, POLL_NEWS_MS, POLL_REPORT_MS } from '$lib/stores';
 
   let content     = $state('');
   let lastRefresh = $state('');
@@ -150,17 +150,17 @@
     // Market summary refreshes every 30 min — content updates once daily.
     // visibleInterval: pauses when tab hidden, fires load() immediately on
     // tab return (handles the "backgrounded for minutes" case cleanly).
-    summaryTimer = visibleInterval(load, 30 * 60 * 1000);
+    summaryTimer = visibleInterval(load, POLL_REPORT_MS);
     // News refreshes independently — server caps the upstream feed at
     // ~10 min so polling faster wastes calls. First load is immediate;
     // subsequent reloads on a 10-min cadence keep the section live.
     loadNews();
-    newsTimer = visibleInterval(loadNews, 10 * 60 * 1000);
+    newsTimer = visibleInterval(loadNews, POLL_NEWS_MS);
     // Market outlook — same once-daily content-refresh cadence as the
     // summary tab (both come from the same background content-refresh
     // cycle), so it polls on the identical 30-min schedule.
     loadOutlook();
-    outlookTimer = visibleInterval(loadOutlook, 30 * 60 * 1000);
+    outlookTimer = visibleInterval(loadOutlook, POLL_REPORT_MS);
   });
 
   onDestroy(() => {

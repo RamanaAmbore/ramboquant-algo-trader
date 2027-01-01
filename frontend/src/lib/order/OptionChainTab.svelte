@@ -8,6 +8,7 @@
   // admin/options, so the parent shell can loop over legs and submit
   // via placeTicketOrder() without a new backend route.
 
+  import { POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
@@ -663,7 +664,7 @@
     untrack(() => {
       if (_chainSpotRefreshPoll) { _chainSpotRefreshPoll(); _chainSpotRefreshPoll = null; }
       if (!chainUnderlying || !chainExpiry) return;
-      _chainSpotRefreshPoll = visibleInterval(_refreshChainSpot, 30_000);
+      _chainSpotRefreshPoll = visibleInterval(_refreshChainSpot, POLL_SLOW_MS);
     });
   });
   onDestroy(() => { if (_chainSpotRefreshPoll) { _chainSpotRefreshPoll(); _chainSpotRefreshPoll = null; } });

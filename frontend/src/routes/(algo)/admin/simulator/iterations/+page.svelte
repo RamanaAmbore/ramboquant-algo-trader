@@ -5,6 +5,7 @@
   // by parent_run_id so multi-iteration runs read as one bundle. Click
   // a row to open the detail page.
 
+  import { POLL_MEDIUM_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import { goto } from '$app/navigation';
   import { authStore, logTimeIst, logTimeEdt, logTime, dualTsHtml, visibleInterval } from '$lib/stores';
@@ -29,7 +30,7 @@
     await load();
     // Minimum iteration is 30 s; 15 s keeps the table half-a-step
     // ahead of the run without hammering the endpoint.
-    teardown = visibleInterval(load, 15000);
+    teardown = visibleInterval(load, POLL_MEDIUM_MS);
   });
   onDestroy(() => teardown?.());
 

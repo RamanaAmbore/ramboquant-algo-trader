@@ -8,6 +8,7 @@
   own comment.
 -->
 <script>
+  import { POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import { fetchHeldOrders, releaseHeldOrder, cancelHeldOrder } from '$lib/api';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -180,7 +181,7 @@
   const _unsubHeld = heldChanged.subscribe(() => { if (typeof window !== 'undefined') load(); });
 
   onMount(() => {
-    stopInterval = visibleInterval(load, 30_000);
+    stopInterval = visibleInterval(load, POLL_SLOW_MS);
     _clockTimer = setInterval(() => { _nowMs = Date.now(); }, 1000);
   });
   onDestroy(() => {

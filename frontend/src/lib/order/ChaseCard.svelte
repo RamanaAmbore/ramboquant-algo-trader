@@ -37,6 +37,7 @@
    *                   is empty (including on a failed fetch, since `_err`
    *                   does not populate `_chases`).
    */
+  import { POLL_INTRADAY_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, untrack, getContext } from 'svelte';
   import { fetchActiveChases, fetchAlgoOrdersRecent, killChase, reconcileAlgoOrders } from '$lib/api';
   import { priceFmt } from '$lib/format';
@@ -50,7 +51,7 @@
   import { reducePoll, buildGhosts, mergeGhosts, pruneGhosts, GHOST_DISPLAY_MS } from './chaseDisplayGrace.js';
 
   let {
-    pollMs   = 3000,
+    pollMs   = POLL_INTRADAY_MS,
     compact  = false,
     onKilled = null,
     // Bindable outward count — lets the parent gate its container's

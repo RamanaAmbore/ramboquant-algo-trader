@@ -15,6 +15,7 @@
   affordances hidden for read-only roles.
 -->
 <script>
+  import { POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
   import { page } from '$app/state';
@@ -85,7 +86,7 @@
   let _teardown = null;
   onMount(() => {
     load();
-    _teardown = marketAwareInterval(load, 30000);
+    _teardown = marketAwareInterval(load, POLL_SLOW_MS);
   });
   onDestroy(() => { _teardown?.(); });
 

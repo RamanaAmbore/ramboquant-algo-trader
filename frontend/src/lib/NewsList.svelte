@@ -1,4 +1,5 @@
 <script>
+  import { POLL_HEADLINES_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import { visibleInterval } from '$lib/stores';
   import { fetchNews } from '$lib/api';
@@ -23,7 +24,7 @@
      *  LogPanel News tab) refresh every couple of minutes instead of
      *  staring at the same headlines for 10 min. Backend cache (60 s)
      *  caps actual RSS fan-out so polling cheaper-than-cache is safe. */
-    pollMs          = 2 * 60 * 1000,
+    pollMs          = POLL_HEADLINES_MS,
     emptyMessage    = '',
     /** When the caller bumps this number, the list re-fetches. Lets the
      *  page-header Refresh button drive a manual reload without waiting

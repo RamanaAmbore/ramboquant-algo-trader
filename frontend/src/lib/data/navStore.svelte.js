@@ -11,6 +11,7 @@
  * `dayPnl` / `dayPct` are the firm Day P&L and Day P&L over firm NAV (percent).
  */
 
+import { POLL_MINUTE_MS } from './cadence.js';
 import { authStore, visibleInterval } from '$lib/stores';
 import { fetchFirmNavPublic, fetchMyNav, fetchNavByAccount, fetchNavHistory } from '$lib/api';
 import { positionsStore } from '$lib/data/marketDataStores.svelte.js';
@@ -18,7 +19,7 @@ import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
 import { createNavResource, emptyNavSlice, fetchInvestorPortal } from '$lib/data/navResource.js';
 import { firmDayPnlOf, navDayPct } from '$lib/data/nav.js';
 
-const POLL_MS = 60_000;
+const POLL_MS = POLL_MINUTE_MS;
 
 const _firm = $state(emptyNavSlice());
 const _mine = $state(emptyNavSlice());

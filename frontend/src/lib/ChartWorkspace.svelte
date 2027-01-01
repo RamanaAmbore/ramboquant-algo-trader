@@ -41,6 +41,7 @@
   //   showHeader?      — false when the parent renders its own page-header
   //   onSymbolChange?  — callback when the operator picks a new symbol
 
+  import { POLL_INTRADAY_MS, POLL_LIVE_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
   import { DEFAULT_COMMODITY_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { symbolRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol.js';
@@ -951,7 +952,7 @@
 
   function _startTickPoll() {
     _stopTickPoll();
-    _tickTimer = visibleInterval(withGuard(_loadIntraday), 3000);
+    _tickTimer = visibleInterval(withGuard(_loadIntraday), POLL_INTRADAY_MS);
   }
   function _stopTickPoll() {
     if (_tickTimer) { _tickTimer(); _tickTimer = null; }
@@ -1679,7 +1680,7 @@
     await _loadHistorical();
     if (!_isDemo && !_sharedStatus) {
       await _pollStatus();
-      _statusTimer = visibleInterval(withGuard(_pollStatus), 5000);
+      _statusTimer = visibleInterval(withGuard(_pollStatus), POLL_LIVE_MS);
     }
     // Defer Greeks fetch until after the chart first-paints.
     // Greeks are supplemental (shown in the strip below the chart);

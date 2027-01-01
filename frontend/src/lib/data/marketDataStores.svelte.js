@@ -24,6 +24,7 @@
  * via load(args) — see dataStore.svelte.js for the dedup-by-args contract.
  */
 
+import { FILL_WATCH_DEFAULT_MS, POLL_SLOW_MS, STRATEGY_REFRESH_MS } from './cadence.js';
 import { createDataStore, TTL } from './dataStore.svelte.js';
 import { DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import {
@@ -992,12 +993,12 @@ export const bookPollerTick = { get value() { return _bookPollerTick; } };
 /** Throttle (hidden / hibernation) cadence in ms. Critical book data —
  *  keep a slow heartbeat alive across a long backgrounded window so the
  *  operator returns to current numbers without a cold-start cycle. */
-const _BOOK_HIDDEN_MS = 30_000;
+const _BOOK_HIDDEN_MS = POLL_SLOW_MS;
 
 /** Default foreground cadence (overridden by `pulse.tick_interval_ms`
  *  setting on the layout's onMount). 5 s matches the prior MarketPulse
  *  cadence so cross-page hotness preserves the previous "live feel". */
-let _bookForegroundMs = 5_000;
+let _bookForegroundMs = STRATEGY_REFRESH_MS;
 let _bookLiveMs   = 5_000;
 let _bookClosedMs = 30 * 60 * 1_000;
 
@@ -1198,7 +1199,7 @@ export function stopBookPollers() {
 // change its `visibleInterval(pollOrderFillWatch, 5000)` call to read
 // `getFillWatchIntervalMs()` instead of the hardcoded literal. Flagged
 // explicitly in this change's report rather than silently left half-done.
-let _fillWatchIntervalMs = 60_000;
+let _fillWatchIntervalMs = FILL_WATCH_DEFAULT_MS;
 
 /** Current fill-watch backstop cadence in ms. Default 60_000 (SLOW) —
  *  see module header comment above for the companion layout.svelte wiring

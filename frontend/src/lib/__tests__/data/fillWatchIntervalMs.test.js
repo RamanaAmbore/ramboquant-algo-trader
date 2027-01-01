@@ -39,6 +39,7 @@
  */
 
 import { describe, it, expect } from 'vitest';
+import { FILL_WATCH_DEFAULT_MS } from '$lib/data/cadence.js';
 import src from '$lib/data/marketDataStores.svelte.js?raw';
 
 /** Pure mirror of the shipped getter/setter pair's guard logic. */
@@ -84,7 +85,8 @@ describe('getFillWatchIntervalMs / setFillWatchIntervalMs — pure logic mirror'
 
 describe('marketDataStores.svelte.js source — fill-watch cadence wiring', () => {
   it('defaults _fillWatchIntervalMs to 60_000, not the old 5_000 FAST literal', () => {
-    expect(/let _fillWatchIntervalMs\s*=\s*60_000;/.test(src)).toBe(true);
+    expect(/let _fillWatchIntervalMs\s*=\s*FILL_WATCH_DEFAULT_MS;/.test(src)).toBe(true);
+    expect(FILL_WATCH_DEFAULT_MS).toBe(60_000);
   });
 
   it('exports getFillWatchIntervalMs returning the module-level value', () => {

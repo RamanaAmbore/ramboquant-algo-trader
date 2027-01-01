@@ -15,6 +15,7 @@
   // No GenAI is invoked from this page. The MCP page is a thin shell over the
   // MCP pipeline — Claude Code (subscription) is the only LLM in the loop.
 
+  import { POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import { fmtTsIST } from '$lib/dateFormat.js';
   import { authStore, branchLabel, visibleInterval } from '$lib/stores';
@@ -194,7 +195,7 @@
       _loadedOnce = true;
       loadThreads();
       loadDrafts();
-      teardown = visibleInterval(() => { loadThreads(); loadDrafts(); }, 30000);
+      teardown = visibleInterval(() => { loadThreads(); loadDrafts(); }, POLL_SLOW_MS);
     }
   });
 

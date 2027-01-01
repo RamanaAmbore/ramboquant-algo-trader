@@ -18,6 +18,7 @@
   owns the data fetch and passes it in via props.
 -->
 <script>
+  import { POLL_MINUTE_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { moneyFmt as _fmtInr } from '$lib/data/moneyFmt';
@@ -154,7 +155,7 @@
     // make the curve itself "live" — see the EOD label in the markup
     // below. The overlay CHIP (chipLatest prop, top-left) is a
     // DIFFERENT, genuinely live figure — navStore.firm, polled every 60s.
-    _stop = marketAwareInterval(load, 60_000, 60_000);
+    _stop = marketAwareInterval(load, POLL_MINUTE_MS, POLL_MINUTE_MS);
   });
   onDestroy(() => {
     _stop();

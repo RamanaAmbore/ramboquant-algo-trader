@@ -14,6 +14,7 @@
    * stays clickable while activity is open. Esc and × button close.
    */
 
+  import { POLL_INTRADAY_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy } from 'svelte';
   import ActivityLogSurface from '$lib/ActivityLogSurface.svelte';
   import ChaseCard from '$lib/order/ChaseCard.svelte';
@@ -76,7 +77,7 @@
       <!-- ChaseCard — surfaces OPEN algo_orders across paper/live/shadow.
            idle-hide CSS in ChaseCard suppresses it when empty, so this
            is non-disruptive when there are no active chases. -->
-      <ChaseCard pollMs={3000} compact={true} />
+      <ChaseCard pollMs={POLL_INTRADAY_MS} compact={true} />
       <!-- ActivityLogSurface with label="Activity" so LogPanel renders
            its own tab-row header (amber gradient bg, BellIcon, filters,
            close button). The alm-header div is replaced by LogPanel's

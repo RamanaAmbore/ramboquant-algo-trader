@@ -33,6 +33,7 @@
    *                    GTT, regardless of origin" concept). Only THIS
    *                    card's chip/card-grid presentation of it is gone.
    */
+  import { POLL_LIVE_MS } from '$lib/data/cadence.js';
   import { onMount, onDestroy, untrack, getContext } from 'svelte';
   import InfoHint from '$lib/InfoHint.svelte';
   import { visibleInterval, formatDualTz } from '$lib/stores';
@@ -71,7 +72,7 @@
     accountFilter = $bindable(/** @type {string[]} */ ([])),
     showAccountFilter = false,
     title         = 'Order Book',
-    pollMs        = 5000,
+    pollMs        = POLL_LIVE_MS,
     statusFilter  = /** @type {'chase'|'open'|'complete'|'rejected_cancelled'} */ ('open'),
     onSymbolClick = /** @type {((ord: any) => void) | null} */ (null),
     isFullscreen  = $bindable(false),

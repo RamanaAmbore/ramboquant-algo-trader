@@ -1,4 +1,5 @@
 <script>
+  import { POLL_INTRADAY_MS } from '$lib/data/cadence.js';
   import TrendIcon from '$lib/icons/TrendIcon.svelte';
   import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   // SymbolPanel — unified symbol-keyed modal. Replaces three older
@@ -2855,7 +2856,7 @@
          hideBottomPanel). -->
     {#if !hideBottomPanel}
       <div class="oes-chase-slot">
-        <ChaseCard pollMs={3000} />
+        <ChaseCard pollMs={POLL_INTRADAY_MS} />
       </div>
     {/if}
 
@@ -3808,7 +3809,7 @@
   .fs-sheet .oes-body-fit ~ .oes-bottom-panel { flex: 1 1 13rem; }
   /* The book here is small: its list has no floor, so the last order is reachable. */
   .fs-sheet .oes-bottom-panel { --fs-fill-min: 0px; }
-  /* Landscape phones (#155): the book under the bar left the form and chain no
+  /* Landscape phones, issue 155: the book under the bar left the form and chain no
      height, so the bar covered their buttons. The popup scrolls instead, and
      the ticket footer stays at the foot of the form area. */
   @media (max-height: 500px) {

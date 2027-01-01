@@ -23,7 +23,7 @@
   import EmptyState from '$lib/EmptyState.svelte';
   import LoadingSkeleton from '$lib/LoadingSkeleton.svelte';
   import EquityCurve from '$lib/EquityCurve.svelte';
-  import { visibleInterval } from '$lib/stores';
+  import { visibleInterval, POLL_MEDIUM_MS } from '$lib/stores';
   import { fmtTsIST } from '$lib/dateFormat.js';
   import { fetchModeSessions, replayModeSession } from '$lib/api';
   import { toast } from '$lib/data/toastStore.svelte.js';
@@ -63,7 +63,7 @@
     // 15s cadence, paused in a hidden/background tab — the list only
     // changes on a Start/Stop elsewhere, so there's no need for the
     // sub-5s cadence RecordingsPanel uses while actively replaying.
-    _pollStop = visibleInterval(() => { _load(); }, 15000);
+    _pollStop = visibleInterval(() => { _load(); }, POLL_MEDIUM_MS);
   });
 
   onDestroy(() => {

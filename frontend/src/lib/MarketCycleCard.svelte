@@ -2,6 +2,7 @@
   // Admin card on /admin/health (issue 137): the market cycle's stages and tasks, and one
   // "reconcile now" action. Reset of a finished task is deliberately not offered here:
   // the server accepts it for send and never-repeat tasks too.
+  import { POLL_SLOW_MS } from '$lib/data/cadence.js';
   import { onDestroy } from 'svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import { fetchMarketCycle, reconcileMarketCycle } from '$lib/api';
@@ -12,7 +13,7 @@
   import { CSV_COLUMNS, csvRows, fmtTime, matchesTask, stageLabel, statusLabel, taskLabel,
     taskNote } from '$lib/data/marketCycle';
 
-  const POLL_MS = 30000;
+  const POLL_MS = POLL_SLOW_MS;
   const AFTER_RECONCILE_MS = 3000;
   const REFUSED = {
     busy: 'A reconcile pass is already running.',

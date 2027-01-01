@@ -30,6 +30,7 @@
  * stream isn't actually running, regardless of why it stopped.
  */
 
+import { POLL_LIVE_MS } from './cadence.js';
 import { writable, get } from 'svelte/store';
 import { browser } from '$app/environment';
 import { mergeSymbolUpdate, mergeSymbolBatch } from './symbolStore.svelte.js';
@@ -292,7 +293,7 @@ export function startMarketGatedQuoteStream() {
         restartQuoteStream();
         _lastHbAt = Date.now(); // reset so we don't re-trigger on next tick
       }
-    }, 5_000);
+    }, POLL_LIVE_MS);
   }
   // Watcher — subscribes to the SHARED `marketOpenStore` (stores.js): one
   // 30s visibility-aware poll (+ an immediate recompute whenever a

@@ -14,7 +14,7 @@
   import { onMount, onDestroy } from 'svelte';
   import Switch from '$lib/Switch.svelte';
   import { moneyCompact as _fmtInr } from '$lib/data/moneyFmt';
-  import { marketAwareInterval } from '$lib/stores';
+  import { marketAwareInterval, POLL_SLOW_MS } from '$lib/stores';
   import AlgoTimestamp from '$lib/AlgoTimestamp.svelte';
   import {
     fetchStrategies, createStrategy, updateStrategy, deleteStrategy,
@@ -139,7 +139,7 @@
   let _teardown = null;
   onMount(() => {
     load();
-    _teardown = marketAwareInterval(load, 30000);
+    _teardown = marketAwareInterval(load, POLL_SLOW_MS);
   });
   onDestroy(() => { _teardown?.(); });
 

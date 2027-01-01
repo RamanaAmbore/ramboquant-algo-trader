@@ -36,6 +36,7 @@
       onTabChange={(id) => { logTab = id; }} />
 -->
 <script>
+  import { POLL_LIVE_MS } from '$lib/data/cadence.js';
   import LogPanel from '$lib/LogPanel.svelte';
 
   let {
@@ -55,7 +56,7 @@
      *  live cadence end-to-end (2026-10-02 fix — unshadows LogPanel's
      *  own 5000 default, which was previously inert for every real
      *  mount). */
-    pollMs              = 5000,
+    pollMs              = POLL_LIVE_MS,
     /** Tail height passthrough — LogPanel respects the same class. */
     heightClass         = 'flex-1 min-h-0',
     /** Selected account codes — bindable so parent + ActivityAccountSelect share state. */

@@ -57,8 +57,8 @@ import logPanelSrc from '../../LogPanel.svelte?raw';
 import activityLogSurfaceSrc from '../../ActivityLogSurface.svelte?raw';
 
 describe('OrderBook.svelte — pollMs default', () => {
-  it('defaults pollMs to 5000, not the old 3000 literal', () => {
-    expect(/pollMs\s*=\s*5000,/.test(orderBookSrc)).toBe(true);
+  it('defaults pollMs to the 5000 ms live cadence, not the old 3000 literal', () => {
+    expect(/pollMs\s*=\s*POLL_LIVE_MS,/.test(orderBookSrc)).toBe(true);
     expect(/pollMs\s*=\s*3000,/.test(orderBookSrc)).toBe(false);
   });
 
@@ -80,8 +80,8 @@ describe('OrderBook.svelte — pollMs default', () => {
 });
 
 describe('LogPanel.svelte — pollMs default', () => {
-  it('defaults pollMs to 5000, not the old 3000 literal', () => {
-    expect(/pollMs\s*=\s*5000,/.test(logPanelSrc)).toBe(true);
+  it('defaults pollMs to the 5000 ms live cadence, not the old 3000 literal', () => {
+    expect(/pollMs\s*=\s*POLL_LIVE_MS,/.test(logPanelSrc)).toBe(true);
     expect(/pollMs\s*=\s*3000,/.test(logPanelSrc)).toBe(false);
   });
 
@@ -96,8 +96,8 @@ describe('LogPanel.svelte — pollMs default', () => {
 });
 
 describe('ActivityLogSurface.svelte — pollMs default (unshadow fix)', () => {
-  it('defaults pollMs to 5000, not the old 3000 literal that shadowed LogPanel', () => {
-    expect(/pollMs\s*=\s*5000,/.test(activityLogSurfaceSrc)).toBe(true);
+  it('defaults pollMs to the 5000 ms live cadence, not the old 3000 literal that shadowed LogPanel', () => {
+    expect(/pollMs\s*=\s*POLL_LIVE_MS,/.test(activityLogSurfaceSrc)).toBe(true);
     expect(/pollMs\s*=\s*3000,/.test(activityLogSurfaceSrc)).toBe(false);
   });
 

@@ -1,4 +1,5 @@
 <script>
+  import { POLL_MEDIUM_MS, POLL_SLOW_MS } from '$lib/data/cadence.js';
   import InfoHint from '$lib/InfoHint.svelte';
   import { daysAgoIST } from '$lib/dateFormat.js';
   // Broker accounts admin page (/admin/brokers).
@@ -589,8 +590,8 @@
       loadConnEvents();
       // Throttle to 60 s on hidden — broker LOADED/PENDING status is
       // critical for operator awareness; keep a slow heartbeat alive.
-      refreshTeardown = visibleInterval(load, 15000, 'throttle:60000');
-      _connRefreshTeardown = visibleInterval(loadConnEvents, 30000);
+      refreshTeardown = visibleInterval(load, POLL_MEDIUM_MS, 'throttle:60000');
+      _connRefreshTeardown = visibleInterval(loadConnEvents, POLL_SLOW_MS);
     }
   });
   onDestroy(() => { refreshTeardown?.(); _connRefreshTeardown?.(); });
