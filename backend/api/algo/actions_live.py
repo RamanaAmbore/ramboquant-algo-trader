@@ -1386,8 +1386,10 @@ async def _action_live_close_position(agent, context: dict, params: dict):
 
     # Persist the intent row before touching the broker.
     async with position_lock(account, symbol):
-        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty, read_at=read_at):
+        granted = await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty, read_at=read_at)
+        if not granted:
             return
+        qty = qty if granted is True else granted
         _oid = await _write_live_order(agent, "close_position", {
             "account": account, "symbol": symbol, "exchange": exchange,
             "side": side, "qty": qty, "price": price,
@@ -2162,8 +2164,10 @@ async def _chase_build_tasks(
 
         # Persist intent row before broker call.
         async with position_lock(acct, symbol):
-            if not await claim_or_refuse(agent, "chase_close_positions", acct, exchange, symbol, product, side, qty, read_at=read_at):
+            granted = await claim_or_refuse(agent, "chase_close_positions", acct, exchange, symbol, product, side, qty, read_at=read_at)
+            if not granted:
                 continue
+            qty = qty if granted is True else granted
             _oid = await _write_live_order(agent, "chase_close_positions", {
                 "account": acct, "symbol": symbol, "exchange": exchange,
                 "side": side, "qty": qty, "price": price,
@@ -2782,9 +2786,16 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
 
     # One gate with expiry and the direct paths (#224): a HELD or working
     # order on this contract means nothing is staged. Held through the insert.
+    async def _wanted() -> bool:   # an operator-cancelled close is not staged again
+        return not await _al_agent_close_recently_cancelled_this_session(
+            getattr(agent, "id", None), account, symbol, exchange, side, product=product)
+
     async with position_lock(account, symbol):
-        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty, read_at=read_at):
+        granted = await claim_or_refuse(agent, "close_position", account, exchange, symbol, product,
+                                        side, qty, read_at=read_at, proceed=_wanted)
+        if not granted:
             return
+        qty = qty if granted is True else granted
         await _al_stage_agent_close_hold(agent, params, account, symbol, exchange, side, qty, product)
 
 

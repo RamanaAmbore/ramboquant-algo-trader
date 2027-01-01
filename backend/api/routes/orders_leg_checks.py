@@ -170,6 +170,18 @@ def row_total_after(row, new_qty: int, resting: int | None) -> int | None:
     return max(0, filled - done) + int(new_qty)
 
 
+def to_contracts(exchange: str, symbol: str, account: str, raw) -> int | None:
+    """A broker order quantity in contracts; None while the MCX lot is unknown."""
+    from backend.api.algo import chase
+    raw = int(raw or 0)
+    if raw > 0 and is_commodity_exchange(exchange):
+        if chase._lot_size_sync(exchange, symbol) <= 0:
+            return None
+        return chase._ch_reverse_translate_mcx_filled(
+            chase.ChaseConfig(exchange=exchange), symbol, account, raw)
+    return raw
+
+
 async def resting_fill(row, order_id: str) -> int | None:
     """The broker's fill on this one order in contracts, or None when unread.
     Read only for a row that has fills or was replaced."""
@@ -183,13 +195,7 @@ async def resting_fill(row, order_id: str) -> int | None:
             order_to_thread(chase._order_status, row.account, str(order_id)), _FILL_READ_S)
         if not snap.get("status"):
             return None
-        raw = int(snap["filled_quantity"])
-        if raw > 0 and is_commodity_exchange(row.exchange):
-            if chase._lot_size_sync(row.exchange, row.symbol) <= 0:
-                return None
-            return chase._ch_reverse_translate_mcx_filled(
-                chase.ChaseConfig(exchange=row.exchange), row.symbol, row.account, raw)
-        return raw
+        return to_contracts(row.exchange, row.symbol, row.account, int(snap["filled_quantity"]))
     except Exception as e:
         logger.warning(f"fill read for order {order_id} failed: {e}")
         return None

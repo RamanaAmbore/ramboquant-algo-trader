@@ -143,13 +143,15 @@ async def test_agent_rescanning_its_own_order_is_quiet(db, quiet):
     quiet.audit.assert_not_called()
 
 
-@pytest.mark.parametrize("slug,urgent", [("loss-positions", True), ("expiry-close-cycles", True),
-                                         ("exit-tp", False)])
-async def test_expiry_and_loss_alerts_are_urgent(slug, urgent):
+@pytest.mark.parametrize("slug,cls,urgent", [
+    ("any-name", "loss_stop", True), ("any-name", "expiry_close", True), ("expiry-close", None, True),
+    ("loss-lookalike", None, False), ("exit-tp", "profit_booking", False)])
+async def test_expiry_and_loss_alerts_are_urgent(slug, cls, urgent):
     sender = MagicMock()
     log = MagicMock()
     with patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER", log), \
-         patch("backend.shared.helpers.alert_utils.send_order_failure_alert", sender):
+         patch("backend.shared.helpers.alert_utils.send_order_failure_alert", sender), \
+         patch("backend.api.algo.order_takeover.order_class", AsyncMock(return_value=cls)):
         await order_inflight._alert_refused(slug, 1, "close_position", ACCT, "NFO",
                                             SYM, "BUY", 50, "held by order #1")
     assert log.warning.called is urgent and sender.called is (not urgent)

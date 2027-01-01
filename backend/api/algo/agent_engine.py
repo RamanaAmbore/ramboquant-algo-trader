@@ -1067,8 +1067,9 @@ def _ae_build_agent_row(agent_def: dict) -> 'Agent':
         fire_at_time=agent_def.get("fire_at_time"),
         is_system=True,
     )
-    if "trade_mode" in agent_def:
-        kwargs["trade_mode"] = agent_def["trade_mode"]
+    for key in ("trade_mode", "order_class", "run_priority"):
+        if key in agent_def:
+            kwargs[key] = agent_def[key]
     # `require_release` / `release_timeout_minutes` (Sprint 4 fix, same
     # bug class as the `trade_mode` fix above): this builder never read
     # either Sprint 3 column from `agent_def` at all, even though

@@ -505,6 +505,7 @@ _LOSS_AGENT_NTFY: dict[str, str] = {
 for _a in _LOSS_AGENTS:
     for _k, _v in _LOSS_AGENT_DEFAULTS.items():
         _a.setdefault(_k, _v)
+    _a.update(order_class="loss_stop", run_priority=2)   # #224: ahead of profit booking
     _slug = _a.get("slug", "")
     if _slug in _LOSS_AGENT_NTFY and not any(
         e.get("channel") == "ntfy" for e in _a.get("events", [])
@@ -883,6 +884,7 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
     },
     {
         "slug": "expiry-day-mcx-itm-auto-close",
+        "order_class": "expiry_close", "run_priority": 1,
         "name": "MCX expiry unnetted auto-close",
         "long_name": "when:is_mcx_expiry_preclose_close_window==1   schedule:always/cooldown:15   alert:critical/tg+email+ntfy(high)+log   do:expiry-auto-close",
         "description": (
@@ -952,6 +954,7 @@ _EXPIRY_DAY_AWARENESS_AGENTS = [
     },
     {
         "slug": "expiry-day-nse-itm-auto-close",
+        "order_class": "expiry_close", "run_priority": 1,
         "name": "NSE expiry ITM auto-close",
         "long_name": "when:is_nse_expiry_preclose_close_window==1   schedule:always/cooldown:15   alert:critical/tg+email+ntfy(high)+log   do:expiry-auto-close",
         "description": (
@@ -1218,7 +1221,7 @@ _EXIT_TP_SHORT_OPTION_ACTIONS = [{
 }]
 
 _EXIT_TP_SHORT_OPTION_AGENT = {
-    "slug": "exit-tp-short-option",
+    "slug": "exit-tp-short-option", "order_class": "profit_booking", "run_priority": 8,
     "name": "Auto-close short option at 75% profit",
     "long_name": (
         "when:positions.any_symbol.short_option_gain_from_entry_pct>=75   "

@@ -174,6 +174,15 @@ async def _migrate_agents_run_priority(conn) -> None:
     ))
 
 
+async def _migrate_agents_order_class(conn) -> None:
+    """Additive migration: `agents.order_class` (#224), nullable; the built-in
+    seed fills it."""
+    from sqlalchemy import text
+    await conn.execute(text("SET LOCAL lock_timeout = '5s'"))
+    await conn.execute(text(
+        "ALTER TABLE agents ADD COLUMN IF NOT EXISTS order_class VARCHAR(16)"))
+
+
 async def _migrate_agents_require_release(conn) -> None:
     """Additive migration — `agents.require_release` + `agents.
     release_timeout_minutes` (Sprint 3, auto-close-short-option plan —

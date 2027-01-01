@@ -718,6 +718,9 @@ class Agent(Base):
     # Run order within one evaluation pass: 1 first, 9 last, default 5.
     # Ordering only; unrelated to `priority` (severity word) and `tier`.
     # Never part of the seed spec or seed hash.
+    # #224: loss_stop | expiry_close | profit_booking. Decides who may clear
+    # whose order; set by the built-in seed or an admin, never through the API.
+    order_class: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
     run_priority: Mapped[int]    = mapped_column(
         SmallInteger,
         CheckConstraint("run_priority BETWEEN 1 AND 9", name="ck_agents_run_priority"),

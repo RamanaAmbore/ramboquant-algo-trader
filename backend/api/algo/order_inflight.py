@@ -53,10 +53,47 @@ def _still_holding(rows: list, ended: list, exclude_id: "int | None", cancelled)
     return rows
 
 
-async def position_busy(
+async def holding_rows(
     account: str, exchange: str, symbol: str, product: "str | None",
     *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
     cancelled: "set | frozenset" = frozenset(),
+) -> list:
+    """Every row that holds the contract (`position_busy`'s rule), oldest
+    first. Raises when the rows cannot be read."""
+    from sqlalchemy import and_, func, or_, select
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    import backend.api.algo.chase  # noqa: F401  first: chase_state alone is a circular import
+    from backend.api.algo.chase_state import chases_ended_since
+    ended = chases_ended_since(read_at) if read_at else []
+    holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
+    if read_at:  # postback / poll fills stamp filled_at; a chase end is in memory
+        holds = or_(holds, and_(AlgoOrder.status == "FILLED", AlgoOrder.filled_at >= read_at),
+                    and_(AlgoOrder.id.in_(ended), or_(
+                        AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
+    # account / symbol keep their index; both spellings are matched.
+    filters = [
+        AlgoOrder.account.in_({account, account.upper()}),
+        AlgoOrder.symbol.in_({symbol, symbol.upper()}),
+        func.upper(AlgoOrder.exchange) == exchange.upper(),
+        AlgoOrder.mode == "live",
+        holds,
+    ]
+    if product is not None:
+        filters.append(func.upper(AlgoOrder.product) == product.upper())
+    if exclude_id is not None:
+        filters.append(AlgoOrder.id != exclude_id)
+    async with async_session() as s:
+        rows = (await s.execute(
+            select(AlgoOrder).where(*filters).order_by(AlgoOrder.id)
+        )).scalars().all()
+    return _still_holding(rows, ended, exclude_id, cancelled) if rows else []
+
+
+async def position_busy(
+    account: str, exchange: str, symbol: str, product: "str | None",
+    *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
+    cancelled: "set | frozenset" = frozenset(), ignore: "set | frozenset" = frozenset(),
 ) -> "Holder | None":
     """#224: the one "is this contract already being worked" check. The key is
     the exact contract per account and product, with no side. None = free.
@@ -77,40 +114,16 @@ async def position_busy(
     `cancelled` are broker order ids the broker has just confirmed cancelled
     for this chain: the row may still read OPEN.
 
+    `ignore` are rows this chain has just cleared (#224 takeover).
+
     A lookup failure returns an unknown `Holder`: nothing is placed.
     """
-    from sqlalchemy import and_, func, or_, select
-    from backend.api.database import async_session
-    from backend.api.models import AlgoOrder
-    import backend.api.algo.chase  # noqa: F401  first: chase_state alone is a circular import
-    from backend.api.algo.chase_state import chases_ended_since
     try:
-        ended = chases_ended_since(read_at) if read_at else []
-        holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
-        if read_at:  # postback / poll fills stamp filled_at; a chase end is in memory
-            holds = or_(holds, and_(AlgoOrder.status == "FILLED", AlgoOrder.filled_at >= read_at),
-                        and_(AlgoOrder.id.in_(ended), or_(
-                            AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
-        # account / symbol keep their index; both spellings are matched.
-        filters = [
-            AlgoOrder.account.in_({account, account.upper()}),
-            AlgoOrder.symbol.in_({symbol, symbol.upper()}),
-            func.upper(AlgoOrder.exchange) == exchange.upper(),
-            AlgoOrder.mode == "live",
-            holds,
-        ]
-        if product is not None:
-            filters.append(func.upper(AlgoOrder.product) == product.upper())
-        if exclude_id is not None:
-            filters.append(AlgoOrder.id != exclude_id)
-        async with async_session() as s:
-            rows = (await s.execute(
-                select(AlgoOrder).where(*filters).order_by(AlgoOrder.id)
-            )).scalars().all()
-        if not rows:
-            return None
-        rows = _still_holding(rows, ended, exclude_id, cancelled)
+        rows = await holding_rows(account, exchange, symbol, product, exclude_id=exclude_id,
+                                  read_at=read_at, cancelled=cancelled)
         for r in sorted(rows, key=lambda r: r.status == "CANCEL_FAILED"):
+            if r.id in ignore:
+                continue
             if r.status != "CANCEL_FAILED" or await _exp_verify_cancel_failed_leg(r):
                 return Holder(r.id, r.agent_id, r.status, str(r.source or ""))
         return None
@@ -217,45 +230,97 @@ async def withdraw(agent, action: str, symbol: str, reason: str) -> None:
 _EPISODES: set = set()
 
 
-async def claim_or_refuse(
-    agent, action: str, account: str, exchange: str, symbol: str,
-    product: "str | None", side: str, qty: int,
-    *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
-) -> bool:
-    """True = the contract is free, go ahead. False = place nothing: the skip
-    is logged, and when somebody else holds it, audited and alerted once."""
-    led = _LEDGER.get()
+async def _take_over(holder, agent, action: str, key: tuple, side: str, qty: int,
+                     read_at, proceed, done) -> tuple:
+    """(remaining holder, quantity granted, why nothing) after a loss stop or
+    expiry close has tried to clear a profit-booking order."""
+    from backend.api.algo import order_takeover
+    account, exchange, symbol, product = key
+    taken = await order_takeover.clear_profit_booking(
+        agent, action, account, exchange, symbol, product, side, qty, read_at, proceed)
+    if taken is None:
+        return holder, True, ""
+    remaining, why, cleared = taken
+    if not remaining:
+        return holder, True, why
+    # Fills up to now are in the fresh position read, so no `read_at` here.
     holder = await position_busy(account, exchange, symbol, product,
-                                 exclude_id=exclude_id, read_at=read_at,
-                                 cancelled=led.root.cancelled if led else frozenset())
-    key = (account, exchange, symbol, product)
-    if holder is None:
-        _EPISODES.difference_update({e for e in _EPISODES if e[1] == key})
-        if led:
-            led.note("placed")
-        return True
+                                 cancelled=done, ignore=cleared)
+    return holder, remaining, why
+
+
+async def _cleared_for_a_stop(agent, account, exchange, symbol, product) -> bool:
+    """True when a profit-booking agent's contract was cleared this session."""
+    from backend.api.algo import order_takeover
+    cls = await order_takeover.order_class(getattr(agent, "id", None))
+    return (cls == order_takeover.PROFIT_BOOKING
+            and await order_takeover.cleared_this_session(account, exchange, symbol, product))
+
+
+async def _report_refusal(agent, action: str, key: tuple, holder: Holder, side: str, qty: int,
+                          why: str, *, quiet_own: bool, log: bool, led) -> None:
+    """Skip log, ledger, and one audit and alert per episode."""
+    account, exchange, symbol, product = key
     agent_id = getattr(agent, "id", None)
     # An agent re-scanning its own pending order is the normal quiet skip.
-    own = exclude_id is None and agent_id is not None and holder.agent_id == agent_id
+    own = quiet_own and agent_id is not None and holder.agent_id == agent_id
     if led:
         led.note("refused")
         if not own:
             led.note("foreign")
     slug = getattr(agent, "slug", None) or "unknown"
     reason = f"{side} {qty} {symbol} ({exchange}, {product}) is held by {holder.describe()}"
+    if why:
+        reason = f"{reason}; {why}"
     logger.info(f"[POSITION] {slug}: {action} skipped: {reason}")
     if led and not own:
         from backend.shared.helpers.utils import mask_account
         led.hold(f"{action} refused on {mask_account(account)}: {reason}")
-    if exclude_id is None:
+    if log:
         await _log_skip(agent, action, symbol, reason)
     if own:
-        return False
-    episode = (agent_id, key, holder.order_id)
+        return
+    episode = (agent_id, key, holder.order_id, why)
     if episode not in _EPISODES:
         _EPISODES.add(episode)
         _audit_skip(slug, agent_id, action, account, reason)
         await _alert_refused(slug, agent_id, action, account, exchange, symbol, side, qty, reason)
+
+
+async def claim_or_refuse(
+    agent, action: str, account: str, exchange: str, symbol: str,
+    product: "str | None", side: str, qty: int,
+    *, exclude_id: "int | None" = None, read_at: "datetime | None" = None, proceed=None,
+) -> "bool | int":
+    """True = the contract is free, go ahead. False = place nothing: the skip
+    is logged, and when somebody else holds it, audited and alerted once.
+
+    An int = a loss stop or expiry close cleared a profit-booking order
+    (`order_takeover`): place that quantity. `proceed` is awaited before
+    anything is cancelled, for a caller that may still decide not to place."""
+    led = _LEDGER.get()
+    done = led.root.cancelled if led else frozenset()
+    holder = await position_busy(account, exchange, symbol, product,
+                                 exclude_id=exclude_id, read_at=read_at, cancelled=done)
+    key = (account, exchange, symbol, product)
+    granted, why = True, ""
+    if holder is not None:
+        holder, granted, why = await _take_over(
+            holder, agent, action, key, side, qty, read_at, proceed, done)
+    elif await _cleared_for_a_stop(agent, account, exchange, symbol, product):
+        if led:
+            led.note("refused")
+        if exclude_id is None:
+            await _log_skip(agent, action, symbol,
+                            "cleared for a loss stop or expiry close this session")
+        return False
+    if holder is None:
+        _EPISODES.difference_update({e for e in _EPISODES if e[1] == key})
+        if led:
+            led.note("placed")
+        return granted
+    await _report_refusal(agent, action, key, holder, side, qty, why,
+                          quiet_own=exclude_id is None, log=exclude_id is None, led=led)
     return False
 
 
@@ -307,7 +372,9 @@ async def _alert_refused(slug, agent_id, action, account, exchange, symbol,
         from backend.shared.helpers.alert_utils import (
             _DISPATCH_LOGGER, send_order_failure_alert)
         from backend.shared.helpers.utils import mask_account
-        if "expiry" in slug or slug.startswith("loss-") or action == "expiry_close":
+        from backend.api.algo import order_takeover
+        if (action == "expiry_close" or slug == "expiry-close"   # release_refusal's name
+                or await order_takeover.order_class(agent_id) in order_takeover.PRIORITY_CLASSES):
             body = f"Nothing placed. Account {mask_account(account)}: {reason}"
             _DISPATCH_LOGGER.warning(
                 f"[POSITION-BUSY] {body}",

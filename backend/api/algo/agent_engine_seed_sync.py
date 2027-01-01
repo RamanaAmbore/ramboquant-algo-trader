@@ -574,6 +574,11 @@ def _ae_sync_existing_builtin(existing, agent_def: dict) -> None:
     silently reverting an operator's enable/disable choice made from
     /agents (both directions — activating a default-off agent, or
     deactivating a default-on one)."""
+    # #224: fill the class once; an admin's own value is kept, as is a changed order.
+    if agent_def.get("order_class") and not getattr(existing, "order_class", None):
+        existing.order_class = agent_def["order_class"]
+        if getattr(existing, "run_priority", None) in (None, 5):
+            existing.run_priority = agent_def["run_priority"]
     code_long = agent_def.get("long_name")
     if code_long and existing.long_name != code_long:
         existing.long_name = code_long

@@ -421,6 +421,7 @@ from backend.api.database_migrations_agents import (  # noqa: F401 — re-export
     _migrate_agents_seed_spec_hash,
     _migrate_agents_priority,
     _migrate_agents_run_priority,
+    _migrate_agents_order_class,
     _migrate_agents_require_release,
     _migrate_agents_events_operator_edited,
     _migrate_agents_strip_notify_from_actions,
@@ -622,6 +623,7 @@ async def migrate_schema(lock_timeout: "str | None" = None) -> None:
         await _migrate_agents_seed_spec_hash(conn)
         await _migrate_agents_priority(conn)
         await _migrate_agents_run_priority(conn)
+        await _migrate_agents_order_class(conn)
         await _migrate_agents_require_release(conn)
         await _migrate_agents_events_operator_edited(conn)
         await _migrate_agents_strip_notify_from_actions(conn)

@@ -237,7 +237,7 @@ def test_suppression_survivor_and_merge_order_ignore_run_priority(load_order):
 
 @pytest.mark.asyncio
 async def test_builtin_resync_keeps_user_value(db):
-    agent_def = agent_engine.BUILTIN_AGENTS[0]
+    agent_def = next(a for a in agent_engine.BUILTIN_AGENTS if "order_class" not in a)
     row = agent_engine._ae_build_agent_row(agent_def)
     async with db() as s:
         s.add(row)

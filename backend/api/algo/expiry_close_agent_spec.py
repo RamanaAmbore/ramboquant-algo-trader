@@ -26,6 +26,7 @@ CYCLE_CALLS = [
 
 EXPIRY_CLOSE_CYCLES_AGENT = {
     "slug": SINGLE_AGENT_SLUG,
+    "order_class": "expiry_close", "run_priority": 1,
     "name": "Expiry close cycles",
     "long_name": ("when:is_expiry_close_active==1   schedule:always/cooldown:0   "
                   "alert:critical/own cycle alerts   do:expiry-close-cycle(1)+expiry-close-cycle(2)"),

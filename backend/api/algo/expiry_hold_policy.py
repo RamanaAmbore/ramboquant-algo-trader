@@ -31,3 +31,17 @@ def expiry_hold_release_policy() -> dict:
     if not (0 <= minutes <= MAX_HOLD_MINUTES):
         minutes = DEFAULT_HOLD_MINUTES
     return {**EXPIRY_HOLD_RELEASE_POLICY, "after_min": minutes}
+
+
+async def expiry_may_place(agent_id, pos, txn: str, release_policy, terms) -> bool:
+    """False when `close_positions` would not stage or place this leg, so a
+    profit-booking order must not be cancelled for it (#224 takeover)."""
+    from backend.api.algo.order_hold_gate import expiry_close_held
+    if not expiry_close_held():
+        return True
+    if agent_id is None or terms() is None:
+        return False
+    from backend.api.algo.actions_live import _al_agent_close_recently_cancelled_this_session
+    return not await _al_agent_close_recently_cancelled_this_session(
+        agent_id, pos.account, pos.tradingsymbol, pos.exchange, txn, operator_only=True,
+        product=pos.product, since=(release_policy or {}).get("cycle_start"))

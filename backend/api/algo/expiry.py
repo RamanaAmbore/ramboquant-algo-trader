@@ -22,6 +22,7 @@ own cooldown/schedule, not a loop inside this engine).
 
 import asyncio
 from dataclasses import dataclass, field
+from functools import partial
 from types import SimpleNamespace
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Callable, Optional
@@ -41,6 +42,7 @@ from backend.api.algo.order_hold import (
     HoldCategory, _resolve_hold_auto_release_at, EXPIRY_REJECTION_HOLD_RELEASE_POLICY,
 )
 from backend.api.algo.order_hold_gate import expiry_close_held, record_held_order
+from backend.api.algo.expiry_hold_policy import expiry_may_place
 from backend.shared.helpers import market_times as _mt
 
 logger = get_logger(__name__)
@@ -1444,11 +1446,15 @@ class ExpiryEngine:
                 txn = "SELL" if effective > 0 else "BUY"
                 qty = abs(effective)
                 async with position_lock(pos.account, pos.tradingsymbol):
-                    if not await claim_or_refuse(
-                            SimpleNamespace(id=self._agent_id, slug=self._agent_slug), "expiry_close",
-                            pos.account, pos.exchange, pos.tradingsymbol, pos.product, txn, qty,
-                        read_at=getattr(self, "_read_at", None)):
+                    granted = await claim_or_refuse(
+                        SimpleNamespace(id=self._agent_id, slug=self._agent_slug), "expiry_close",
+                        pos.account, pos.exchange, pos.tradingsymbol, pos.product, txn, qty,
+                        read_at=getattr(self, "_read_at", None),
+                        proceed=partial(expiry_may_place, self._agent_id, pos, txn, release_policy, partial(
+                            self._staged_hold_terms, pos, release_policy, equity_close_utc, mcx_close_utc)))
+                    if not granted:
                         continue
+                    qty = qty if granted is True else granted
                     if expiry_close_held():
                         if self._agent_id is None:
                             logger.error(
