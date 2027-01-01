@@ -4,7 +4,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts" / "hygiene"))
@@ -112,7 +111,6 @@ def test_a_newly_added_check_is_not_a_regression_against_nights_without_it():
     assert core.regressions_vs_median(trend, "2027-01-05") == ["ssot: 2 vs 7-night median 1"]
 
 
-@pytest.mark.skipif(not (shutil.which("node") and (ROOT / "frontend/node_modules/svelte").exists()), reason="no svelte")
 def test_real_svelte_parser_end_to_end(tmp_path):
     card = "<script>let n = 1;</script>\n<div class='P-card'><h2><span>{n}</span></h2>\n{#if n}<ul>{#each [n] as x}<li><b>{x}</b><i></i></li>{/each}</ul>{/if}</div>\n"
     (tmp_path / "frontend/src/lib").mkdir(parents=True)
@@ -123,5 +121,8 @@ def test_real_svelte_parser_end_to_end(tmp_path):
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
     ctx = scan.Ctx(tmp_path)
     got = similar.check_similar_frontend(ctx)
+    if not (shutil.which("node") and (ROOT / "frontend/node_modules/svelte").exists()):
+        assert got == [] and "no usable output" in ctx.tool_errors[0]  # reported, never silent
+        return
     assert [(f["rule"], f["line"]) for f in got] == [("similar-subtree", 2)] * 3
     assert ctx.tool_errors == ["svelte parse failed: frontend/src/lib/Bad.svelte"]
