@@ -31,16 +31,16 @@ const read = (/** @type {string} */ rel) => SRC[rel];
 
 describe('pSlotLabels SSOT', () => {
   it('pill labels are short, popup labels carry the Day prefix', () => {
-    expect(PILL_LABELS.market).toBe('Market P&L');
-    expect(PILL_LABELS.model).toBe('Model P&L');
-    expect(POPUP_LABELS.market).toBe('Day Market P&L');
+    expect(PILL_LABELS.market).toBe('Day P&L');
+    expect(PILL_LABELS.model).toBe('Day Mdl P&L');
+    expect(POPUP_LABELS.market).toBe('Day P&L');
     expect(POPUP_LABELS.model).toBe('Day Model P&L');
   });
   it('group hint and caption list slots in P:1..P:4 order', () => {
     expect(P_GROUP_HINT_TEXT.indexOf(P1_HINT_TEXT)).toBe(0);
     expect(P_GROUP_HINT_TEXT.indexOf(P2_HINT_TEXT)).toBeGreaterThan(0);
     const c = P_CAPTION_BASE;
-    expect(c.indexOf('Day Market P&L')).toBeLessThan(c.indexOf('Day Model P&L'));
+    expect(c.indexOf('Day P&L')).toBeLessThan(c.indexOf('Day Model P&L'));
     expect(c.indexOf('Day Model P&L')).toBeLessThan(c.indexOf('Expiry P&L'));
   });
   it('PositionStrip and NavBreakdown read the module, not local literals', () => {
@@ -50,7 +50,7 @@ describe('pSlotLabels SSOT', () => {
     const nb = read('src/lib/NavBreakdown.svelte');
     expect(nb).toMatch(/POPUP_LABELS\.market/);
     expect(nb).toMatch(/P_CAPTION_BASE/);
-    expect(nb).not.toMatch(/headerName: 'Day Market P&L'/);
+    expect(nb).not.toMatch(/headerName: 'Day P&L'/);
   });
 });
 

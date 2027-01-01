@@ -9,6 +9,7 @@ import {
   mkLeftColDefs, mkRightColDefs,
 } from '$lib/data/pulseColumns';
 import { PCT_LABELS } from '$lib/data/pctLabels.js';
+import { LABELS } from './columnLabels.js';
 
 /**
  * @param {Record<string, any>} d  formatters/renderers/getters supplied by MarketPulse.svelte
@@ -101,21 +102,10 @@ export function buildPulseColumnSets(d) {
       const cols = rightColDefs.filter(c =>
         !['pos_state', 'exp_pnl', 'extrinsic', 'capt_pct', 'model_price', 'model_day_pnl'].includes(c.colId)
       ).map(c => {
-        // day_pnl's base definition (pulseColumns.js:mkRightColDefs) is
-        // headered "Market P&L" for the Positions grid — holdings' own
-        // day_pnl is a genuinely different formula ((ltp − prev_close) ×
-        // held qty, not positions' realised+unrealised baseline-diff; see
-        // pulseUnified.js), so this grid alone gets its own cloned column
-        // with the original generic "Day P&L" header restored. Cloned, not
-        // mutated in place — positionsColDefs below shares the SAME
-        // `rightColDefs` object references, so mutating would relabel the
-        // Positions grid too.
-        // Tooltip restored BYTE-IDENTICAL to the pre-2026-12-rename string
-        // (headerName reverted above; this is the matching tooltip text —
-        // not new copy, so no new claim is made about holdings-specific
-        // snapshot-gap semantics beyond what already shipped).
+        // Same name and tooltip as Positions. Cloned, not mutated:
+        // positionsColDefs shares the same column objects.
         if (c.field === 'day_pnl') return {
-          ...c, headerName: 'Day P&L',
+          ...c, headerName: LABELS.dayPnl,
           headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.',
         };
         // A holdings row's figure is the symbol's price change, so it takes
@@ -139,7 +129,7 @@ export function buildPulseColumnSets(d) {
       const cols = rightColDefs.filter(c =>
         !['pnl_per_share', 'inv_val', 'cur_val'].includes(c.colId)
       );
-      // Market P&L / Model P&L / P&L right after Lots on the Positions
+      // Day P&L / Day Mdl P&L / P&L right after Lots on the Positions
       // grid specifically (2026-12-09, operator: "Positions, I want to
       // see the columns after lots column. for holdings after quantity
       // column.") — mirrors the symmetric Lots-relocation reorder

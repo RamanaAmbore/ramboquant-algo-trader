@@ -38,7 +38,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockGroupCBookEnv } from './fixtures/groupC_strictEnv.js';
 
-const DAY_MARKET = 'Day Market P&L';
+const DAY_MARKET = 'Day P&L';
 const DAY_MODEL = 'Day Model P&L';
 
 /** @param {import('@playwright/test').Page} page */
@@ -79,7 +79,7 @@ test.describe('NavStrip P pill — no per-slot label triggers; group popup and N
 
     expect(text).toContain(`${DAY_MARKET}:`);
     expect(text).toContain(`${DAY_MODEL}:`);
-    expect(text).toContain('Lifetime P&L:');
+    expect(text).toMatch(/^P&L:/m);
     expect(text).toContain('Expiry P&L:');
     // Market must precede Model, matching NavStrip's own left-to-right order.
     expect(text.indexOf(DAY_MARKET)).toBeLessThan(text.indexOf(DAY_MODEL));
@@ -117,7 +117,7 @@ test.describe('NavStrip P pill — no per-slot label triggers; group popup and N
     const idxModel = headers.indexOf(DAY_MODEL);
     expect(idxMarket, `grid must have a "${DAY_MARKET}" header`).toBeGreaterThan(-1);
     expect(idxModel, `grid must have a "${DAY_MODEL}" header`).toBeGreaterThan(-1);
-    expect(idxMarket, 'Day Market P&L must sit left of Day Model P&L').toBeLessThan(idxModel);
+    expect(idxMarket, 'Day P&L must sit left of Day Model P&L').toBeLessThan(idxModel);
 
     // 4. Caption names the same two metrics, in the same order as the grid.
     await panel.locator('.card-header .info-btn').click();
@@ -126,7 +126,7 @@ test.describe('NavStrip P pill — no per-slot label triggers; group popup and N
     const capModel = caption.indexOf(DAY_MODEL);
     expect(capMarket, `caption must name "${DAY_MARKET}"`).toBeGreaterThan(-1);
     expect(capModel, `caption must name "${DAY_MODEL}"`).toBeGreaterThan(-1);
-    expect(capMarket, 'caption must list Day Market P&L before Day Model P&L').toBeLessThan(capModel);
+    expect(capMarket, 'caption must list Day P&L before Day Model P&L').toBeLessThan(capModel);
 
     // 5. Caption's Model clause matches the group popup's definition
     //    substance (same frozen-vol, since-this-morning reprice basis).

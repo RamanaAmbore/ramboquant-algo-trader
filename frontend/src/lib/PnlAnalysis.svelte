@@ -718,7 +718,7 @@
         <div class="tbl-wrap">
           <table data-colw="analysis.segment" class="pnl-tbl">
             <thead>
-              <tr><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
+              <tr><th>Segment</th><th class="num">P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
             <tbody>
               {#each data.by_segment as row}
@@ -742,7 +742,7 @@
         <div class="tbl-wrap">
           <table data-colw="analysis.account" class="pnl-tbl">
             <thead>
-              <tr><th>Account</th><th>Segment</th><th>Kind</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
+              <tr><th>Account</th><th>Segment</th><th>Kind</th><th class="num">P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
             <tbody>
               {#each data.by_account as row}
@@ -766,7 +766,7 @@
         <div class="tbl-wrap">
           <table data-colw="analysis.symbol" class="pnl-tbl">
             <thead>
-              <tr><th>Symbol <InfoHint popup text="Top by |total P&amp;L|, max 50." /></th><th>Segment</th><th class="num">Total P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
+              <tr><th>Symbol <InfoHint popup text="Top by |P&amp;L|, max 50." /></th><th>Segment</th><th class="num">P&L</th><th class="num">Day P&L</th><th class="num">Rows</th></tr>
             </thead>
             <tbody>
               {#each visibleSymbols as row}
@@ -789,7 +789,7 @@
         <div class="tbl-wrap">
           <table data-colw="analysis.date" class="pnl-tbl">
             <thead>
-              <tr><th>Date</th><th class="num">Total P&L</th><th class="num">Day P&L</th></tr>
+              <tr><th>Date</th><th class="num">P&L</th><th class="num">Day P&L</th></tr>
             </thead>
             <tbody>
               {#each visibleDaily as row}
@@ -880,7 +880,7 @@
         <div class="tbl-wrap" style="margin-top:0.5rem">
           <table data-colw="analysis.detail" class="pnl-tbl">
             <thead>
-              <tr><th>Symbol</th><th>Segment</th><th class="num">Qty</th><th class="num">Total P&L</th></tr>
+              <tr><th>Symbol</th><th>Segment</th><th class="num">Qty</th><th class="num">P&L</th></tr>
             </thead>
             <tbody>
               {#each csvResult.sample as r}

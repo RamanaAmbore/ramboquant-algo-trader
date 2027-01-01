@@ -185,8 +185,8 @@ const dayPnlValue   = (page) => page.locator('.nav-panel-firm .nav-sub');
 // Anchored at the START of the text — "Unrealized:" contains "Realized:"
 // as a literal substring, so an unanchored hasText match (even
 // case-sensitive) would wrongly match both spans.
-const realizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Realized:/ });
-const unrealizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Unrealized:/ });
+const realizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Realised:/ });
+const unrealizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Unrealised:/ });
 const breakdownPanel = (page) => page.locator('.ncb-panel');
 
 test('Day P&L value is clickable and opens a breakdown popup whose total matches the card figure', async ({ page }) => {

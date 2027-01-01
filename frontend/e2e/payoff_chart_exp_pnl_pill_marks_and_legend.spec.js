@@ -900,7 +900,7 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     const overlay = await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 1500 });
 
     // 2026-12-20: the Mark/Day/Exp stat rows moved into the two pills' click
-    // popups. "Mark P&L" is now labelled "Market P&L" (matching the pill) and
+    // popups. "Mark P&L"
     // is no longer an overlay row; the popups carry the labelled figures.
     await expect(overlay.locator('.ps-k', { hasText: 'Mark P&L' })).toHaveCount(0);
     const bareLabel = overlay.locator('.ps-k').filter({ hasText: /^P&L$/ });
@@ -908,18 +908,18 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
 
     await page.locator('[data-testid="payoff-exp-pill-hit"]').click();
     const expPop = page.locator('[role="tooltip"]').filter({ has: page.locator('[data-testid="pp-exp"]') });
-    await expect(expPop.locator('[data-testid="pp-market"] .pp-k')).toHaveText('Market P&L', { timeout: 10_000 });
+    await expect(expPop.locator('[data-testid="pp-market"] .pp-k')).toHaveText('Mark P&L', { timeout: 10_000 });
     await expect(expPop.locator('[data-testid="pp-model"] .pp-k')).toHaveText('Model P&L');
     await expect(expPop.locator('[data-testid="pp-exp"] .pp-k')).toHaveText('Exp P&L');
     await page.keyboard.press('Escape');
 
     await page.locator('[data-testid="payoff-day-pill-hit"]').click();
     const dayPop = page.locator('[role="tooltip"]').filter({ has: page.locator('[data-testid="pp-day-market"]') });
-    await expect(dayPop.locator('[data-testid="pp-day-market"] .pp-k')).toHaveText('Market Day P&L', { timeout: 10_000 });
+    await expect(dayPop.locator('[data-testid="pp-day-market"] .pp-k')).toHaveText('Day P&L', { timeout: 10_000 });
     await page.keyboard.press('Escape');
   });
 
-  test('legend shows three dart-style markers: Today P&L (amber), Market P&L (violet, gated on dayPnl), Exp P&L (sky)', async ({ page }) => {
+  test('legend shows three dart-style markers: Today P&L (amber), Day P&L (violet, gated on dayPnl), Exp P&L (sky)', async ({ page }) => {
     await gotoNiftyStrategy(page, { expPnl: 500, todayPnl: 1500 });
 
     const legend = page.locator('.payoff-legend').first();
@@ -933,16 +933,16 @@ test.describe('Payoff chart — Exp P&L bottom pill, label renames, legend marke
     await expect(exp).toBeVisible();
     await expect(exp.locator('.legend-dart.legend-dart-expiry')).toBeVisible();
 
-    // Market P&L requires `dayPnl != null` on the component — the
+    // Day P&L requires `dayPnl != null` on the component — the
     // derivatives page threads this from the baseline-diff Day P&L sum,
     // which may legitimately be absent/zero in this mocked scenario. If
     // present, it must carry the violet dart marker.
-    const market = legend.locator('.legend-item', { hasText: 'Market P&L' });
+    const market = legend.locator('.legend-item', { hasText: 'Day P&L' });
     const marketCount = await market.count();
     if (marketCount > 0) {
       await expect(market.locator('.legend-dart.legend-dart-actual')).toBeVisible();
     } else {
-      test.info().annotations.push({ type: 'skip-reason', description: 'dayPnl was null/absent in this mocked scenario — Market P&L legend entry correctly omitted' });
+      test.info().annotations.push({ type: 'skip-reason', description: 'dayPnl was null/absent in this mocked scenario — Day P&L legend entry correctly omitted' });
     }
 
     // Old line-swatch classes must be gone from the legend entirely.

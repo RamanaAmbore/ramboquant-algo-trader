@@ -872,8 +872,8 @@
          resolvable value (e.g. the book holds no F&O underlying). --><span class={'ps-agg-v ps-model ' + (_modelDayPnl > 0 ? 'ps-pos' : _modelDayPnl < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('Pt')}
       style="cursor:pointer" role="button" tabindex="0"
       title={_modelDayPnlGap
-        ? 'Model P&L — F&O only. * = at least one open leg has no model value yet; its actual Day P&L is included instead. Closed legs count at their realised P&L.'
-        : 'Model P&L — model-derived, F&O only. Closed legs count at their realised P&L.'}
+        ? 'Day Model P&L — F&O only. * = at least one open leg has no model value yet; its actual Day P&L is included instead. Closed legs count at their realised P&L.'
+        : 'Day Model P&L — model-derived, F&O only. Closed legs count at their realised P&L.'}
       data-model-gap={_modelDayPnlGap ? '1' : '0'}
       onclick={(e) => _openBreakdown(e, 'P')}
       onkeydown={(e) => (e.key === 'Enter' || e.key === ' ') && _openBreakdown(e, 'P')}
@@ -901,7 +901,7 @@
   <span class="ps-agg">
     <span class="ps-agg-k ps-k-m"><InfoHint popup panel label="M" accentColor="#a78bfa"
       title="M — Margin"
-      text="<b>Available:</b> Cash deployable for new orders = Total − used margin. Updated after every fill.<br><br><b>Total:</b> Full collateral across all accounts = Available + margin blocked for open positions.<br><br><b>Cash:</b> Live deployable cash (buying power) — this tells you your limits for buying options right now." /></span>
+      text="<b>Available:</b> Cash deployable for new orders = Total − used margin. Updated after every fill.<br><br><b>Total:</b> Full collateral across all accounts = Available + margin blocked for open positions.<br><br><b>Live Cash:</b> Deployable cash (buying power) — this tells you your limits for buying options right now." /></span>
     <span class={'ps-agg-v ' + (marginAvail > 0 ? 'ps-margin' : marginAvail < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('M')}
       style="cursor:pointer" role="button" tabindex="0"
       onclick={(e) => _openBreakdown(e, 'M')}
@@ -924,7 +924,7 @@
   <span class="ps-agg">
     <span class="ps-agg-k ps-k-h"><InfoHint popup panel label="H" accentColor="#22d3ee"
       title="H — Holdings"
-      text="<b>Today MTM:</b> Live LTP − prev close × qty for long-term holdings. Intraday only.<br><br><b>Value:</b> Broker-reported current market value across all accounts.<br><br><b>Lifetime P&L:</b> Cumulative since purchase = (current − avg cost) × qty." /></span>
+      text="<b>Day P&L:</b> Live LTP − prev close × qty for long-term holdings. Intraday only.<br><br><b>Value:</b> Broker-reported current market value across all accounts.<br><br><b>P&L:</b> Cumulative since purchase = (current − avg cost) × qty." /></span>
     <span class={'ps-agg-v ' + (dispHoldingsToday > 0 ? 'ps-pos' : dispHoldingsToday < 0 ? 'ps-neg' : 'ps-flat') + ' ' + flash.classOf('HDd')}
       style="cursor:pointer" role="button" tabindex="0"
       onclick={(e) => _openBreakdown(e, 'H')}

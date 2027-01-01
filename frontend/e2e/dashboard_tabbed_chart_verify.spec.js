@@ -84,13 +84,13 @@ test('dashboard tabbed chart + header cleanup', async ({ page }) => {
 });
 
 // 2026-12-01 operator report: the equity curve's rightmost point must agree
-// with the live "P&L TODAY" stat. Hovering the right edge shows a ΔH+ΔP
+// with the live "Day P&L" stat. Hovering the right edge shows a ΔH+ΔP
 // tooltip value matching the stat, on desktop and mobile viewports.
 for (const vp of [
   { name: 'desktop', width: 1440, height: 1000 },
   { name: 'mobile',  width: 390,  height: 844 },
 ]) {
-  test(`dashboard intraday chart right-edge matches live P&L TODAY stat — ${vp.name}`, async ({ page }) => {
+  test(`dashboard intraday chart right-edge matches live Day P&L stat — ${vp.name}`, async ({ page }) => {
     await loginAsAdmin(page);
     await mockDashboard(page);
     await page.setViewportSize({ width: vp.width, height: vp.height });
@@ -102,13 +102,13 @@ for (const vp of [
     await expect(eqSvg).toBeVisible({ timeout: 20_000 });
 
     const statVal = chartCard
-      .locator('.eq-stat', { has: page.locator('.eq-stat-k', { hasText: 'P&L TODAY' }) })
+      .locator('.eq-stat', { has: page.locator('.eq-stat-k', { hasText: 'Day P&L' }) })
       .locator('.eq-stat-v')
       .first();
     await expect(statVal).not.toHaveText('—');
     const statText = (await statVal.innerText()).trim();
     const statNum = Number(statText.replace(/[₹,+]/g, ''));
-    expect(Number.isFinite(statNum), `P&L TODAY stat parses as a number: "${statText}"`).toBe(true);
+    expect(Number.isFinite(statNum), `Day P&L stat parses as a number: "${statText}"`).toBe(true);
 
     const box = await eqSvg.boundingBox();
     expect(box, 'eq-svg has a bounding box').toBeTruthy();
@@ -125,6 +125,6 @@ for (const vp of [
     expect(Number.isFinite(tooltipNum), `tooltip value parses as a number: "${tooltipText}"`).toBe(true);
 
     // Both are ₹-rounded integers off the same live figure.
-    expect(Math.abs(tooltipNum - statNum), 'chart right-edge matches P&L TODAY stat').toBeLessThanOrEqual(5);
+    expect(Math.abs(tooltipNum - statNum), 'chart right-edge matches Day P&L stat').toBeLessThanOrEqual(5);
   });
 }

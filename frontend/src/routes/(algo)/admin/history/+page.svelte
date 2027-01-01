@@ -562,7 +562,7 @@
     { id: 'orders', label: 'Orders', badge: tab === 'orders' ? total : undefined },
     { id: 'trades', label: 'Trades', badge: tab === 'trades' ? total : undefined },
     { id: 'funds',  label: 'Funds',  badge: tab === 'funds'  ? total : undefined },
-    { id: 'pnl',    label: 'Realized P&L', badge: tab === 'pnl' ? pnlRows.length : undefined },
+    { id: 'pnl',    label: 'Realised P&L', badge: tab === 'pnl' ? pnlRows.length : undefined },
     { id: 'tradebook', label: 'Tradebook', badge: tab === 'tradebook' ? total : undefined },
     { id: 'ledger',    label: 'Ledger',    badge: tab === 'ledger'    ? total : undefined },
   ]}
@@ -709,7 +709,7 @@
           <th>Symbol</th>
           <th>Exchange</th>
           <th class="th-num">Qty</th>
-          <th class="th-num">Avg cost</th>
+          <th class="th-num">Avg</th>
           <th class="th-num">Notional</th>
         </tr>
       </thead>
@@ -767,7 +767,7 @@
           <th>Date</th>
           <th>Account</th>
           <th>Segment</th>
-          <th class="th-num">Cash avail</th>
+          <th class="th-num">Live Cash</th>
           <th class="th-num" title="Day-over-day Δ on cash_available within this (account, segment) series">Δ vs prior</th>
           <th class="th-num">Opening bal</th>
           <th class="th-num">Debits today</th>
@@ -801,11 +801,11 @@
        the endpoint returns the full filtered set in one shot. -->
   <div class="hist-summary">
     <span class="hist-pill hist-pill-info {pnlTotal > 0 ? 'cell-pos' : pnlTotal < 0 ? 'cell-neg' : ''}">
-      Total realized: {_fmtInr(pnlTotal)}
+      Total realised: {_fmtInr(pnlTotal)}
     </span>
   </div>
   {#if !loading && pnlRows.length === 0}
-    <EmptyState title="No realized P&L rows match" hint="Try widening the expiry range or clearing filters." icon="search" />
+    <EmptyState title="No realised P&L rows match" hint="Try widening the expiry range or clearing filters." icon="search" />
   {/if}
   <div class="hist-table-wrap algo-grid-chrome" style:display={!loading && pnlRows.length === 0 ? 'none' : undefined}>
     <table data-colw="history.realized" class="algo-table hist-table">
@@ -816,7 +816,7 @@
           <th>Type</th>
           <th>Symbol root</th>
           <th>Expiry</th>
-          <th class="th-num">Realized P&L</th>
+          <th class="th-num">Realised P&L</th>
         </tr>
       </thead>
       <tbody>

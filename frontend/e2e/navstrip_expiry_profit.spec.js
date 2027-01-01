@@ -331,7 +331,7 @@ test.describe('Slot 1 — NavStrip P slot 1 matches the Pulse Positions TOTAL Da
     await mockGroupCBookEnv(page);
   });
 
-  test('slot 1 rendered value matches the Positions grid TOTAL Market P&L within rounding', async ({ page }) => {
+  test('slot 1 rendered value matches the Positions grid TOTAL Day P&L within rounding', async ({ page }) => {
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
     const strip = page.locator('.ps-strip').first();
     await expect(strip).toBeVisible({ timeout: TIMEOUT });

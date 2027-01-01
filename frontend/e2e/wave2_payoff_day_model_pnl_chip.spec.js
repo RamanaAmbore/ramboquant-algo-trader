@@ -183,7 +183,7 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     const pop = page.locator('[role="tooltip"]').filter({ has: page.locator('[data-testid="pp-day-market"]') });
     await expect(pop).toBeVisible({ timeout: 15_000 });
     const keys = (await pop.locator('.pp-k').allTextContents()).map((t) => t.trim());
-    expect(keys, 'Day popup must list Market Day P&L then Day Model P&L').toEqual(['Market Day P&L', 'Day Model P&L']);
+    expect(keys, 'Day popup must list Day P&L then Day Model P&L').toEqual(['Day P&L', 'Day Model P&L']);
     await page.keyboard.press('Escape');
 
     const { market: dayText, model: dayModelText } = await dayFigures(page);
@@ -208,38 +208,38 @@ test.describe('Payoff chart overlay — "Day Model P&L" row (2026-12 Wave 2 Fix 
     expect(src).toMatch(/_psHintOpen\.adj = !_psHintOpen\.adj\)\}>Model P&amp;L/);
     expect(src).toContain('panel title="Model P&amp;L"');
     expect(src).not.toContain('>Adj P&amp;L');
-    expect(src).toContain("NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L");
+    expect(src).toContain("NavStrip's Day Mdl P&amp;L pill additionally substitutes actual Day P&amp;L");
     expect(src).not.toContain("NavStrip's Day Model P&amp;L pill");
     // Mark P&L offset: shown pre-adjustment (today_value - realizedPnl); Adj row only when realizedPnl !== 0
     expect(src).toMatch(/\(curveAtSpot\?\.today_value \?\? 0\) - realizedPnl/);
     expect(src).toMatch(/\{#if realizedPnl !== 0\}/);
     // 2026-12-20: the Exp pill popup lists the same figures (single-sourced).
     expect(src).toContain("popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value)");
-    expect(src).toContain("popRow('Market P&L', fmtPillPart(_expMarketV)");
+    expect(src).toContain("popRow('Mark P&L', fmtPillPart(_expMarketV)");
   });
 });
 
-test.describe('PerformancePage.svelte — "Day P&L" -> "Market P&L" header rename (2026-12 Wave 2 Fix 10(b))', () => {
+test.describe('PerformancePage.svelte — positions day headers read "Day P&L" (issue 206)', () => {
   const PERF_PATH = path.resolve(DIR, '../src/lib/PerformancePage.svelte');
 
-  test('positionsCols (Breakdown grid) header is "Market P&L", not "Day P&L"', () => {
+  test('positionsCols (Breakdown grid) header is "Day P&L", not "Market P&L"', () => {
     const src = readFileSync(PERF_PATH, 'utf8');
     const start = src.indexOf("colId: 'day_change_val'");
     expect(start, 'positions day_change_val column not found').toBeGreaterThan(-1);
     const end = src.indexOf('},', start);
     const block = src.slice(start, end);
-    expect(block).toMatch(/headerName:\s*'Market P&L'/);
+    expect(block).toMatch(/headerName:\s*LABELS\.dayPnl/);
   });
 
-  test('positionsSummaryCols header is "Market P&L", not "Day P&L"', () => {
+  test('positionsSummaryCols header is "Day P&L", not "Market P&L"', () => {
     const src = readFileSync(PERF_PATH, 'utf8');
     const summaryStart = src.indexOf('const positionsSummaryCols');
     const summaryEnd = src.indexOf('], \'account\');', summaryStart);
     const block = src.slice(summaryStart, summaryEnd);
-    expect(block).toMatch(/field:\s*'day_change_val',\s*headerName:\s*'Market P&L'/);
+    expect(block).toMatch(/field:\s*'day_change_val',\s*headerName:\s*LABELS\.dayPnl/);
   });
 
-  test('holdingsCols / holdingsSummaryCols keep "Day P&L" — the deliberate holdings exception is untouched', () => {
+  test('holdingsCols / holdingsSummaryCols keep "Day P&L"', () => {
     const src = readFileSync(PERF_PATH, 'utf8');
     const holdSummaryStart = src.indexOf('const holdingsSummaryCols');
     const holdSummaryEnd = src.indexOf('], \'account\');', holdSummaryStart);

@@ -329,8 +329,8 @@
           <div class="metric-val">{_fmtInr(metrics.daily_vol)}</div>
         </div>
         <div class="metric">
-          <div class="metric-lbl"><span class="metric-lbl-txt">Cumulative</span>
-            <InfoHint popup text="Cumulative P&amp;L (realised + unrealised) as of the most recent snapshot." panel title="Cumulative" />
+          <div class="metric-lbl"><span class="metric-lbl-txt">P&amp;L</span>
+            <InfoHint popup text="Cumulative P&amp;L (realised + unrealised) as of the most recent snapshot." panel title="P&amp;L" />
           </div>
           <div class="metric-val {(metrics.cumulative_pnl ?? 0) > 0 ? 'pnl-pos' : (metrics.cumulative_pnl ?? 0) < 0 ? 'pnl-neg' : ''}">
             {_fmtInr(metrics.cumulative_pnl)}
@@ -434,7 +434,7 @@
 
       <!-- Legend strip. -->
       <div class="strat-curve-legend">
-        <span class="leg leg-total">━ Total P&amp;L</span>
+        <span class="leg leg-total">━ P&amp;L</span>
         <span class="leg leg-realised">┄ Realised</span>
       </div>
     {/if}

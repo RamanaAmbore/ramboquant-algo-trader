@@ -20,7 +20,7 @@
  *     `0 4px` padding), documented in app.css right above `.algo-table`.
  *
  *  2. PnlAnalysis.svelte (`.pnl-tbl`) and SimulatorPanel.svelte
- *     (`.sim-summary-grid`) — numeric column HEADERS (Total P&L / Day
+ *     (`.sim-summary-grid`) — numeric column HEADERS (P&L / Day
  *     P&L / Rows / Qty in PnlAnalysis; Value / P&L / Day P&L in
  *     SimulatorPanel) had no `.num`/`.sim-num` class, so they inherited
  *     the table's default `text-align: left` while their DATA cells
@@ -122,24 +122,24 @@ test.describe('Static source checks — admin/perf/+page.svelte hotspot table', 
 test.describe('Static source checks — PnlAnalysis.svelte (.pnl-tbl)', () => {
   const content = readFile('src/lib/PnlAnalysis.svelte');
 
-  test('Segment tab: Total P&L / Day P&L / Rows headers carry .num', () => {
-    expect(content).toMatch(/<tr><th>Segment<\/th><th class="num">Total P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
+  test('Segment tab: P&L / Day P&L / Rows headers carry .num', () => {
+    expect(content).toMatch(/<tr><th>Segment<\/th><th class="num">P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
   });
 
-  test('Account tab: Total P&L / Day P&L / Rows headers carry .num; Account/Segment/Kind stay plain (left)', () => {
-    expect(content).toMatch(/<tr><th>Account<\/th><th>Segment<\/th><th>Kind<\/th><th class="num">Total P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
+  test('Account tab: P&L / Day P&L / Rows headers carry .num; Account/Segment/Kind stay plain (left)', () => {
+    expect(content).toMatch(/<tr><th>Account<\/th><th>Segment<\/th><th>Kind<\/th><th class="num">P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
   });
 
-  test('Symbol tab: Total P&L / Day P&L / Rows headers carry .num', () => {
-    expect(content).toMatch(/<tr><th>Symbol <InfoHint [^>]*\/><\/th><th>Segment<\/th><th class="num">Total P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
+  test('Symbol tab: P&L / Day P&L / Rows headers carry .num', () => {
+    expect(content).toMatch(/<tr><th>Symbol <InfoHint [^>]*\/><\/th><th>Segment<\/th><th class="num">P&L<\/th><th class="num">Day P&L<\/th><th class="num">Rows<\/th><\/tr>/);
   });
 
-  test('Daily tab: Total P&L / Day P&L headers carry .num', () => {
-    expect(content).toMatch(/<tr><th>Date<\/th><th class="num">Total P&L<\/th><th class="num">Day P&L<\/th><\/tr>/);
+  test('Daily tab: P&L / Day P&L headers carry .num', () => {
+    expect(content).toMatch(/<tr><th>Date<\/th><th class="num">P&L<\/th><th class="num">Day P&L<\/th><\/tr>/);
   });
 
-  test('CSV sample table: Qty / Total P&L headers carry .num', () => {
-    expect(content).toMatch(/<tr><th>Symbol<\/th><th>Segment<\/th><th class="num">Qty<\/th><th class="num">Total P&L<\/th><\/tr>/);
+  test('CSV sample table: Qty / P&L headers carry .num', () => {
+    expect(content).toMatch(/<tr><th>Symbol<\/th><th>Segment<\/th><th class="num">Qty<\/th><th class="num">P&L<\/th><\/tr>/);
   });
 
   test('.pnl-tbl .num already right-aligns at higher specificity than the plain th rule — no new CSS rule needed', () => {

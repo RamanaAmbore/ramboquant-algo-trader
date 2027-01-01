@@ -36,6 +36,7 @@
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
   import { navTotalRow, isBaselineGap } from '$lib/data/nav';
+  import { LABELS } from '$lib/data/columnLabels.js';
   import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { perfRowKey, positionsTotalsRow, holdingsTotalsRow, navRowHasData } from '$lib/data/positionsTotals.js';
   import StaleBanner from '$lib/StaleBanner.svelte';
@@ -885,16 +886,11 @@
   // Positions summary — Account leads (operator: "in summary keep the
   // account number as the first column").
   // Pinned via pinColumnsThrough() — see holdingsSummaryCols' own comment above for why.
-  // Header "Day P&L" -> "Market P&L" (2026-12 Wave 2 Fix 10(b)) — matches
-  // the already-renamed MarketPulse Positions-summary grid and NavStrip
-  // P:1 ("Market" -> "Model" P&L -> P&L -> Expiry P&L order). Holdings
-  // keeps "Day P&L" by design (its own different formula) — see
-  // CLAUDE.md's 2026-12-08 NavStrip relabel entry.
   const positionsSummaryCols = pinColumnsThrough([
     // Width 65/minWidth 56 (2026-11-29 cross-grid width-consistency fix) —
     // matches every other Account column on this page. Was 76.
     { field: 'account',               headerName: 'Account', width: 65,  minWidth: 56, cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
-    { field: 'day_change_val',        headerName: 'Market P&L', width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'day_change_val',        headerName: LABELS.dayPnl, width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,   width: 78,  valueFormatter: pctFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
     { field: 'pnl',                   headerName: 'P&L',     width: 110, valueFormatter: aggFmtGrid, cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr },
   ], 'account');
@@ -999,11 +995,11 @@
     positionsSymbolCol,
     { field: 'last_price',           headerName: 'LTP',       width: 68, valueFormatter: estFmt(numFmt), tooltipValueGetter: estTipOf(), type: 'numericColumn', headerClass: numericHdr, cellClass: avgVsLtpCls },
     // Row Day % (2026-12-15, PLAN 11c) derives from the SAME per-row pair
-    // as the Market P&L cell — dayChangePct(baseDayPnl, prev market value)
+    // as the Day P&L cell — dayChangePct(baseDayPnl, prev market value)
     // — so the two columns can never disagree; the raw broker
     // `day_change_percentage` used a different basis. TOTAL keeps its own
     // precomputed value. A baseline-gap row shows null ('—'), matching its
-    // Market P&L cell.
+    // Day P&L cell.
     { colId: 'day_change_percentage', headerName: PCT_LABELS.dayPnl,     width: 64, valueFormatter: estFmt((p) => (p.value == null ? '—' : pctFmtGrid(p))), tooltipValueGetter: estTipOf(), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => {
         const d = p.data;
@@ -1032,14 +1028,12 @@
     // individual rows sum to the pinned TOTAL directly above/below them.
     // The pinned TOTAL row already carries its own precomputed day_change_val
     // (sum of per-row baseline diffs, not a lone-row diff) — pass it through.
-    // Header "Day P&L" -> "Market P&L" (2026-12 Wave 2 Fix 10(b)) — see
-    // positionsSummaryCols' matching comment above.
     // baseline_stale rows (2026-12-15, PLAN 11d): the real prior-day base
     // is unknown, so the row shows '—' with a tooltip instead of presenting
     // lifetime P&L as a day figure (Pulse does the same). The pinned TOTAL
     // is UNCHANGED — it still sums the store's lifetime-P&L substitute for
     // those rows — and its tooltip footnotes how many rows that covers.
-    { colId: 'day_change_val',       headerName: 'Market P&L',   width: 88, valueFormatter: (p) => (p.value == null ? '—' : aggFmtGrid(p)), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
+    { colId: 'day_change_val',       headerName: LABELS.dayPnl,   width: 88, valueFormatter: (p) => (p.value == null ? '—' : aggFmtGrid(p)), cellClass: pnlCls, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => {
         const d = p.data;
         if (d?._isTotal || d?.tradingsymbol === 'TOTAL') return d.day_change_val;
@@ -1097,12 +1091,12 @@
     // Width 65/minWidth 56 (2026-11-29 cross-grid width-consistency fix) —
     // matches every other Account column on this page. Was 76.
     { field: 'account',      headerName: 'Account',      width: 65, minWidth: 56, cellClass: acctFill, headerClass: acctFill, cellRenderer: acctCellRenderer, cellStyle: acctCellStyle },
-    { field: 'avail_margin', headerName: 'Net',          flex: 1, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'avail_margin', headerName: LABELS.availMargin, flex: 1, minWidth: 90, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr },
     { headerName: 'Util %', flex: 1, valueFormatter: pctFmtGrid, type: 'numericColumn', headerClass: numericHdr,
       valueGetter: (p) => fundsRowUtilPct(p.data) },
     { field: 'used_margin',  headerName: 'Used Margin',  flex: 1, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'cash',             headerName: 'Cash',            flex: 1, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
-    { field: 'available_funds',  headerName: 'Avl.Margin', flex: 1, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr,
+    { field: 'cash',             headerName: LABELS.openingBal, flex: 1, minWidth: 90, valueFormatter: aggFmtGrid, type: 'numericColumn', headerClass: numericHdr },
+    { field: 'available_funds',  headerName: LABELS.availMargin, flex: 1, minWidth: 90, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr,
       headerTooltip: 'Available Margin — free margin available for new trades (broker "net")' },
     { field: 'available_cash',   headerName: 'Avl.Cash',   flex: 1, valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr,
       headerTooltip: 'Available Cash — start-of-day cash minus long-option premiums locked in open positions' },
@@ -1180,9 +1174,9 @@
     // Kite real-cash NAV fix — it no longer feeds NAV for a "v5" row
     // (substituting it for real cash was the Defect-A bug that fix
     // corrects). Kept visible as a firm-wide-realized-P&L reference.
-    { field: 'cumulative_realized_pnl', headerName: 'Realized P&L', flex: 1, minWidth: 68,
+    { field: 'cumulative_realized_pnl', headerName: 'Realised P&L', flex: 1, minWidth: 68,
       valueFormatter: aggFmtGrid, cellClass: RA, type: 'numericColumn', headerClass: numericHdr,
-      headerTooltip: 'Firm-wide historical realized P&L for this account (broker_pnl_history). Informational only — does not feed NAV for either formula.' },
+      headerTooltip: 'Firm-wide historical realised P&L for this account (broker_pnl_history). Informational only — does not feed NAV for either formula.' },
     // Formula (2026-11-30, tooltip corrected 2026-12-04) — tells the
     // operator which of the two per-account NAV formulas produced that
     // row's number. Since the 2026-12-03 Kite real-cash NAV fix, both

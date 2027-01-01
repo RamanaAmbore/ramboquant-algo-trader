@@ -33,6 +33,7 @@
   import { has } from '$lib/rbac';
   import { positionsStore, holdingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { liveRowPnl } from '$lib/data/bookRows.js';
+  import { LABELS } from '$lib/data/columnLabels.js';
   import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { cachedDelete } from '$lib/data/persistentCache.js';
   import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols.js';
@@ -5523,7 +5524,7 @@
       <div class="leg-headrow">
         <span data-col="symbol">Symbol</span>
         <span data-col="qty">Qty</span>
-        <span data-col="avg">Avg cost</span>
+        <span data-col="avg">Avg</span>
         <span data-col="ltp">LTP</span>
         <span data-col="source">Source</span>
         <!-- Blank spacer keeps this header's 6-column grid aligned with
@@ -6499,14 +6500,14 @@
         rows,
         [
           { header: 'Underlying',   key: 'underlying' },
-          { header: 'Spot',         key: 'spot',        format: (v) => v == null ? '' : String(v) },
+          { header: LABELS.ltp,      key: 'spot',        format: (v) => v == null ? '' : String(v) },
           { header: PCT_LABELS.priceChange, key: 'day_pct',     format: (v) => v === '' ? '' : Number(v).toFixed(2) },
-          { header: 'Close',        key: 'prev_close',  format: (v) => v == null ? '' : String(v) },
+          { header: LABELS.prevClose, key: 'prev_close',  format: (v) => v == null ? '' : String(v) },
           { header: 'Day P&L',      key: 'day_pnl',     format: (v) => String(v) },
           { header: 'P&L',          key: 'pnl',         format: (v) => String(v) },
           { header: 'Exp P&L',      key: 'exp_pnl',     format: (v) => String(v) },
           { header: 'Legs',         key: 'legs',        format: (v) => String(v) },
-          { header: 'F&O Qty',      key: 'qty_fno',     format: (v) => v == null ? '' : String(v) },
+          { header: 'F&O qty',      key: 'qty_fno',     format: (v) => v == null ? '' : String(v) },
         ],
         'snapshot.csv'
       );
@@ -6536,7 +6537,7 @@
           <span class="num" data-col="chg" title="Underlying price change against previous close, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">{PCT_LABELS.priceChange}</span>
           <span class="num" data-col="pclose" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
           <span class="num" data-col="daypnl" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
-          <span class="num" data-col="pnl" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
+          <span class="num" data-col="pnl" title="P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
           <span class="num" data-col="exppnl" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
           <span class="num" data-col="extrinsic" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
           <span class="num" data-col="legs">Legs</span>

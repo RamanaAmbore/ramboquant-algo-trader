@@ -23,7 +23,7 @@
  * No `net`/`pos_m2m` rename survives in `_buildNavRows()` — the field
  * names on the wire ARE the field names on the grid now.
  *
- * `cumulative_realized_pnl` ("Realized P&L" column) is now PURELY
+ * `cumulative_realized_pnl` ("Realised P&L" column) is now PURELY
  * INFORMATIONAL for every row — it no longer feeds `nav` for a "v5"
  * row (substituting a stale Console-synced figure for real cash was
  * the actual Defect-A bug the Dec-3 fix corrects).
@@ -296,7 +296,7 @@ test.describe('PerformancePage NAV grid — column correctness (2026-11-30 audit
     await expect(v4Row).toHaveText('v4'); // valueFormatter shortens "v4_fallback" -> "v4"
   });
 
-  test('Realized P&L column reads cumulative_realized_pnl, not blank, not dropped', async ({ page }) => {
+  test('Realised P&L column reads cumulative_realized_pnl, not blank, not dropped', async ({ page }) => {
     await navigateAndWaitForNavGrid(page);
     const grid = navGridContainer(page);
 
@@ -363,7 +363,7 @@ test.describe('PerformancePage Funds grid — field/header correctness (2026-11-
     await installMocks(page);
   });
 
-  test('REGRESSION PIN: every Funds column reads its own correct FundsRow field — Net=avail_margin, Used Margin=used_margin, Cash=cash, Avl.Margin=available_funds, Avl.Cash=available_cash, Collateral=collateral', async ({ page }) => {
+  test('REGRESSION PIN: every Funds column reads its own correct FundsRow field — Avl.Margin=avail_margin, Used Margin=used_margin, Opening Bal=cash, Avl.Margin=available_funds, Avl.Cash=available_cash, Collateral=collateral', async ({ page }) => {
     await navigateAndWaitForNavGrid(page);
     // Funds tab is not the default — switch to it.
     await page.getByRole('tab', { name: 'Funds' }).click();
@@ -397,7 +397,7 @@ test.describe('PerformancePage NAV grid — mobile viewport (375px)', () => {
     await installMocks(page);
   });
 
-  test('NAV grid with the new Formula + Realized P&L columns scrolls horizontally instead of clipping content', async ({ page }) => {
+  test('NAV grid with the new Formula + Realised P&L columns scrolls horizontally instead of clipping content', async ({ page }) => {
     await navigateAndWaitForNavGrid(page);
     const grid = navGridContainer(page);
 

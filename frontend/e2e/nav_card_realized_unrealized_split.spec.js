@@ -165,11 +165,11 @@ test('FIRM NAV shows Realized + Unrealized, each from its own source, summing to
 
   const rowText = await cum.textContent();
 
-  expect(rowText).toContain('Realized:');
+  expect(rowText).toContain('Realised:');
   expect(rowText).toContain('2.75L'); // aggCompact(275430.5)
-  expect(rowText).toContain('Unrealized:');
+  expect(rowText).toContain('Unrealised:');
   // Realized must appear BEFORE Unrealized in the row's own text order.
-  expect(rowText.indexOf('Realized:')).toBeLessThan(rowText.indexOf('Unrealized:'));
+  expect(rowText.indexOf('Realised:')).toBeLessThan(rowText.indexOf('Unrealised:'));
   // EXPECTED_UNREALIZED_TOTAL = 10800 — assert via the real aggCompact
   // import rather than a hand-typed string, so this can't silently
   // drift from the formatter's own rounding rule (it rounds to the
@@ -279,9 +279,9 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   // figure already combines positions + holdings Day P&L (confirmed
   // correct, deliberate behavior, not something this rename changes).
   expect(rowTextWide).toContain('Day P&L:');
-  expect(rowTextWide).toContain('Realized:');
+  expect(rowTextWide).toContain('Realised:');
   expect(rowTextWide).toContain('37.27L');
-  expect(rowTextWide).toContain('Unrealized:');
+  expect(rowTextWide).toContain('Unrealised:');
 
   // ── Narrow viewport (360px, mobile) — same content must fall back
   //    to the original stacked layout; the row must never truncate or
@@ -318,6 +318,6 @@ test('falls back to the single "Portfolio Gain" line (not "Cumulative") when gra
   const text = await cum.first().textContent();
   expect(text).toContain('Portfolio Gain:');
   expect(text).not.toContain('Cumulative:');
-  expect(text).not.toContain('Realized:');
-  expect(text).not.toContain('Unrealized:');
+  expect(text).not.toContain('Realised:');
+  expect(text).not.toContain('Unrealised:');
 });

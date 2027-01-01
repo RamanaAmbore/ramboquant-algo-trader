@@ -48,6 +48,7 @@
   import { exportRowsToCsv } from '$lib/utils/csvExport.js';
   import { connStatus } from '$lib/stores';
   import { POPUP_LABELS, P_CAPTION_BASE } from '$lib/data/pSlotLabels.js';
+  import { LABELS } from '$lib/data/columnLabels.js';
   import { modelDayPnlContribution, modelDayPnlHasGap, resolveExpiryPnlForAccount } from '$lib/data/nav.js';
   import { portfolioAggregates } from '$lib/data/portfolioStore.svelte.js';
   import { longOptionPremium } from '$lib/data/derivativesMath.js';
@@ -514,7 +515,7 @@
         const txt = agAggFmt(p);
         return (txt !== '—' && p.data?.modelGap) ? `${txt}*` : txt;
       },
-      headerTooltip: 'Model P&L — F&O only. Closed legs count at their realised P&L. A trailing * marks an account with an open leg that has no model value yet (its actual Day P&L is included instead).' },
+      headerTooltip: 'Day Model P&L — F&O only. Closed legs count at their realised P&L. A trailing * marks an account with an open leg that has no model value yet (its actual Day P&L is included instead).' },
     { field: 'lifetime', headerName: 'P&L',         minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
@@ -556,7 +557,7 @@
     // (~344px popup) with the least horizontal scroll possible; the grid
     // still scrolls on the narrowest phones, same as other dense ag-Grid
     // tables in this app.
-    { field: 'liveCash',    headerName: 'Cash',        minWidth: 56, flex: 0.9,
+    { field: 'liveCash',    headerName: LABELS.liveCash,  minWidth: 76, flex: 0.9,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: agDirCellText, valueFormatter: agAggFmt },
   ];
@@ -578,7 +579,7 @@
   const _hCols = [
     { field: 'account',   headerName: 'Account',     width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill ag-col-acct', cellStyle: _acctCellStyle },
-    { field: 'todayMtm',  headerName: 'Today MTM',   minWidth: 64, flex: 1,
+    { field: 'todayMtm',  headerName: LABELS.dayPnl,  minWidth: 64, flex: 1,
       type: 'numericColumn', headerClass: NUMERIC_HDR,
       cellClass: _pnlLossRed, valueFormatter: agAggFmt },
     // 'value' (broker-reported current market value) is PositionStrip's H
@@ -700,12 +701,12 @@
       const base = P_CAPTION_BASE;
       const notes = [];
       if (_pTotal.expiryIsFallback) notes.push('* = projection unresolved for that account; raw lifetime P&L shown instead');
-      if (_pTotal.modelDayPnlGap) notes.push('Model P&L * = an open leg has no model value yet; its actual Day P&L is included');
+      if (_pTotal.modelDayPnlGap) notes.push('Day Model P&L * = an open leg has no model value yet; its actual Day P&L is included');
       return notes.length ? `${base} — ${notes.join('; ')}` : base;
     }
-    if (activeSlot === 'M') return 'Available = Total − used margin | Total = used + available | Cash = live deployable cash (buying power)';
-    if (activeSlot === 'C') return 'Cash Avail (CA) = live deployable cash | Total = CA + long option premiums';
-    if (activeSlot === 'H') return 'Today MTM | Current Value | P&L';
+    if (activeSlot === 'M') return 'Available = Total − used margin | Total = used + available | Live Cash = deployable cash (buying power)';
+    if (activeSlot === 'C') return 'Live Cash = deployable cash | Total Cash = Live Cash + long option premiums';
+    if (activeSlot === 'H') return 'Day P&L | Current Value | P&L';
     return '';
   });
 
@@ -746,7 +747,7 @@
         // `Math.round(v * 100)` would have rendered a genuine 42% row as
         // "4200%" in the CSV once the grid-side scale was fixed.
         { header: 'Util %',       key: 'utilPct',     format: (v) => v == null ? '' : `${Math.round(v)}%` },
-        { header: 'Available Cash', key: 'liveCash',  format: (v) => v == null ? '' : String(v) },
+        { header: LABELS.liveCash, key: 'liveCash',  format: (v) => v == null ? '' : String(v) },
       ], 'nav-m-breakdown.csv');
     } else if (activeSlot === 'C') {
       const rows = [
@@ -766,7 +767,7 @@
       ];
       exportRowsToCsv(rows, [
         { header: 'Account',      key: 'account' },
-        { header: 'Today MTM',    key: 'todayMtm',    format: (v) => v == null ? '' : String(v) },
+        { header: LABELS.dayPnl,  key: 'todayMtm',    format: (v) => v == null ? '' : String(v) },
         { header: 'Value',        key: 'value',        format: (v) => v == null ? '' : String(v) },
         { header: 'P&L',          key: 'lifetimePnl', format: (v) => v == null ? '' : String(v) },
       ], 'nav-h-breakdown.csv');
