@@ -50,15 +50,26 @@ def exchanges_for(param: str | None) -> tuple[str, ...]:
 
 
 def order_statuses(rows) -> dict[tuple, tuple[str, int | None]]:
-    """(account, symbol) -> (status of the newest close order row, its id)."""
+    """(account, symbol[, product]) -> (status of the newest close order row, its id)."""
     from backend.api.algo.expiry_operator_cancel import is_operator_cancelled_hold
     newest: dict[tuple, object] = {}
     for r in rows or []:
-        key = (r.account, r.symbol)
+        product = str(getattr(r, "product", None) or "").upper()
+        key = (r.account, r.symbol) + ((product,) if product else ())
         if key not in newest or (r.id or 0) > (newest[key].id or 0):
             newest[key] = r
     return {k: (OPERATOR_CANCELLED if is_operator_cancelled_hold(r) else (r.status or "").upper(), r.id)
             for k, r in newest.items()}
+
+
+def status_of(statuses, account, symbol, product) -> tuple:
+    """This product's newest status, else that of a row carrying no product. A
+    position with no product takes the newest row of any product."""
+    name = str(product or "").strip().upper()
+    if not name:
+        found = [v for k, v in statuses.items() if k[:2] == (account, symbol)]
+        return max(found, key=lambda v: v[1] or 0, default=(None, None))
+    return statuses.get((account, symbol, name)) or statuses.get((account, symbol), (None, None))
 
 
 def unread_note(bad) -> str:
@@ -101,7 +112,7 @@ def _option_leg(p, exchange: str, statuses: dict, lot: int | None) -> dict:
     paired = group_of(p) is not None
     residual = int((p.residual_qty or p.quantity) if p.needs_close else 0)
     text, code = _reason(p, paired, residual)
-    status, order_id = statuses.get((p.account, p.tradingsymbol), (None, None))
+    status, order_id = status_of(statuses, p.account, p.tradingsymbol, p.product)
     from backend.shared.helpers.utils import mask_account
     return {"id": key, "leg_key": key, "account": mask_account(p.account), REAL_ACCOUNT: p.account,
             "symbol": p.tradingsymbol, "product": p.product, "option_type": p.instrument_type,

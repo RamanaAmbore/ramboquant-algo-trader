@@ -17,7 +17,8 @@ from __future__ import annotations
 from datetime import datetime, timedelta, timezone
 
 from backend.api.algo.expiry_cycle_offsets import offset_minutes
-from backend.api.algo.expiry_cycles import _leg_key, cycle_window_utc, legs_staged_in_cycle
+from backend.api.algo.expiry_cycles import (
+    _leg_key, cycle_window_utc, has_leg, legs_staged_in_cycle, row_key)
 from backend.api.algo.expiry_escalation import send_expiry_action_alert
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -47,9 +48,9 @@ async def _scan_legs(exchange: str, expiry_day=None, engine=None) -> list:
 
 def unhandled_legs(legs, rows, cycle: int, close_utc: datetime) -> list:
     staged = legs_staged_in_cycle(rows, cycle, close_utc)
-    working = {(r.account, r.symbol, r.transaction_type) for r in rows
+    working = {row_key(r) for r in rows
                if (r.status or "").upper() in ("HELD", "OPEN")}
-    return [p for p in legs if _leg_key(p) not in staged and _leg_key(p) not in working]
+    return [p for p in legs if not has_leg(staged | working, _leg_key(p))]
 
 
 async def expiry_deadman_check_once(now_utc: datetime | None = None, *, is_prod=None,
