@@ -141,8 +141,11 @@ test.describe('stale-code: OhlcvTooltip.svelte', () => {
   });
 
   // Fix #13 — local-time date parsing
-  test('Fix #13: date parsing uses T00:00:00 suffix for 10-char strings', () => {
-    expect(src).toContain("'T00:00:00'");
+  // Since #193 a 10-char daily date is never parsed into an instant at all (it
+  // replaced the local-midnight suffix), so no viewer zone can shift its day.
+  test('Fix #13: a 10-char date string is used as a calendar date, never parsed as an instant', () => {
+    expect(src).toContain('const ms = isDateOnly ? NaN : tsMs(ts);');
+    expect(src).toContain('const ymd = isDateOnly ? ts :');
   });
 
   test('Fix #13: does not use bare new Date(ts) for all strings', () => {
