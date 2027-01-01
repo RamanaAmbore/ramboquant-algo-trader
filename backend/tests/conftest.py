@@ -90,12 +90,16 @@ def _external_hosts_offline(monkeypatch):
 
     def urlopen(req, *a, **k):
         url = getattr(req, "full_url", req)
-        if fx in sys.modules and url == sys.modules[fx]._FX_ENDPOINT:
+        if any(h in str(url) for h in _OFFLINE_HOSTS) or (
+                fx in sys.modules and url == sys.modules[fx]._FX_ENDPOINT):
             raise urllib.error.URLError("offline in tests")
         return real_urlopen(req, *a, **k)
 
     monkeypatch.setattr(requests.Session, "request", request)
     monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    dhan = sys.modules.get("backend.brokers.adapters.dhan")
+    if dhan is not None:  # binds the name at import
+        monkeypatch.setattr(dhan, "urlopen", urlopen)
 
 
 def _no_conn_service():
