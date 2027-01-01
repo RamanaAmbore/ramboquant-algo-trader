@@ -3450,7 +3450,9 @@
       return true;
     });
     const _expiredConstant = sumExpiredFrozenLegsPnl(legs);
-    if (!legs.length) return []; // nothing ticked: no curve, not a flat zero one
+    // Legs listed but none ticked: no curve, not a flat zero one (#180). A root
+    // with no legs at all keeps the flat grid, so the spot and stat box render.
+    if (!legs.length && candidatePositions.length) return [];
     // Spot: the selected underlying's `underlyingQuote` (strategy is null here).
     // Gap A: capture selectedUnderlying BEFORE untrack() so a symbol switch
     //        re-derives.

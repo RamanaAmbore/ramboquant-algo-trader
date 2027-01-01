@@ -38,6 +38,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow } from './fixtures/derivMock.js';
 
@@ -292,8 +293,8 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
         optionRow({ symbol: 'BANKNIFTY26DEC48000PE', qty: -1, avgCost: 200, ltp: 180 }),
       ],
       items: [
-        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-        { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: '2026-12-31', k: 48000 },
+        { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+        { s: 'BANKNIFTY26DEC48000PE', e: 'NFO', t: 'PE', ls: 15, ts: 0.05, u: 'BANKNIFTY', x: FUTURE_EXPIRY, k: 48000 },
       ],
     });
     await page.route('**/api/quote/batch', async (route) => {
@@ -458,8 +459,8 @@ test.describe('/admin/derivatives — Underlying LTP staleness + desync', () => 
     await mockQuotes(page);
     // Listed (but unheld) GOLDM future so the root is a valid picker choice; the mocked book holds only NIFTY.
     await mockDerivativesApi(page, { items: [
-      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-      { s: 'GOLDM27JANFUT', e: 'MCX', t: 'FUT', ls: 10, ts: 1, u: 'GOLDM', x: '2027-01-05' },
+      { s: 'NIFTY26DEC25000CE', e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
+      { s: 'GOLDM27JANFUT', e: 'MCX', t: 'FUT', ls: 10, ts: 1, u: 'GOLDM', x: FUTURE_EXPIRY },
     ] });
     await page.goto(DERIV_URL + '?u=GOLDM', { waitUntil: 'domcontentloaded' });
     const ltpValue = page.locator('.payoff-stats .ps-row', { has: page.locator('.ps-k', { hasText: 'LTP' }) })
