@@ -464,11 +464,16 @@ async def test_a_released_hold_with_a_proven_empty_book_resumes(db, alerts):
 # ── third review round ───────────────────────────────────────────────────────
 
 @pytest.mark.parametrize("accounts,expected", [
-    ([{"account": "TEST001", "broker_id": "zerodha_kite"}], ""),
+    ([{"account": "TEST001", "broker_id": "zerodha_kite", "conn_cls": "KiteConnection"}], ""),
+    # conn_service fills in the Kite default for an untyped account
+    ([{"account": "TEST001", "broker_id": "zerodha_kite", "conn_cls": "DhanConnection"}], None),
+    ([{"account": "TEST001", "broker_id": "zerodha_kite", "conn_cls": "GrowwConnection"}], None),
+    ([{"account": "TEST001", "broker_id": "zerodha_kite"}], None),
     ([{"account": "TEST001", "broker_id": ""}], None),      # type missing: defaults to Kite
     ([{"account": "OTHER", "broker_id": "zerodha_kite"}], None),
     ([{"account": "TEST001", "broker_id": "dhan"}], None),
-], ids=["kite", "type missing", "not loaded", "dhan"])
+], ids=["kite", "dhan default-typed", "groww default-typed", "no class",
+        "type missing", "not loaded", "dhan"])
 async def test_absence_needs_a_known_account_type_in_conn_service_mode(alerts, accounts, expected):
     from backend.api.algo import chase_recovery_guard as guard
     from backend.brokers import registry
@@ -505,9 +510,10 @@ async def test_an_order_recovery_cancelled_needs_no_lookup(db, alerts):
 
 @pytest.mark.parametrize("row_kw,handed", [
     (dict(detail="x · released by auto"), True),
+    (dict(detail="x · released by op at t (resuming chase)"), True),  # may be an opening order
     (dict(next_attempt_at=1.0), True),
     (dict(), False),                                          # a plain ticket order
-], ids=["released hold", "chased", "not chased"])
+], ids=["released hold", "released rejection hold", "chased", "not chased"])
 async def test_the_active_chases_route_hands_an_adopted_order_to_recovery(db, row_kw, handed):
     from backend.api.routes import orders, orders_no_id_guard as g
     ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
@@ -519,7 +525,7 @@ async def test_the_active_chases_route_hands_an_adopted_order_to_recovery(db, ro
     assert row.broker_order_id == "B2"
     assert (ot._HALT_DEFERRED_LIVE_CHASE_ROWS == {1}) is handed
     assert bool(row.next_attempt_at) is handed
-    assert (row.intent == "close") is ("detail" in row_kw)
+    assert (row.intent == "close") is (row_kw.get("detail") == "x · released by auto")
 
 
 async def test_restart_recovery_of_an_expiry_close_keeps_its_tier_and_hold_fields(db, alerts):

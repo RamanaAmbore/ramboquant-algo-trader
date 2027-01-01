@@ -79,13 +79,18 @@ def _could_be_live(order: dict) -> bool:
 
 
 def _known_broker_id(account: str) -> "str | None":
-    """Type of a loaded account as it was stated, never the Kite default that
-    `get_broker` fills in when the type is unknown."""
+    """Type of a loaded account, never a filled-in Kite default. conn_service
+    and `get_broker` both say Kite for an untyped account, so in conn-service
+    mode the type counts only with the connection class that goes with it."""
     from backend.brokers.client import is_cutover_on
     if is_cutover_on():
         from backend.brokers.client.remote_broker import list_remote_accounts
-        return next((r.get("broker_id") for r in list_remote_accounts()
-                     if r.get("account") == account), None)
+        from backend.api.helpers.kite_accounts import is_kite_broker_id
+        row = next((r for r in list_remote_accounts() if r.get("account") == account), {})
+        bid = row.get("broker_id")
+        if is_kite_broker_id(bid) and row.get("conn_cls") != "KiteConnection":
+            return None
+        return bid
     from backend.brokers.connections import Connections
     conns = Connections()
     return getattr(conns, "_broker_id_map", {}).get(account) if account in conns.conn else None
@@ -211,13 +216,14 @@ async def resume_unsaved(row_id: int) -> bool:
 def hand_to_recovery(row, broker_order_id: str) -> None:
     """Record an order found by tag on its row (caller holds the row and
     commits). A chased row, or a released hold, is also left to the 30s deferred
-    sweep, which works the order; a released hold is always a close."""
+    sweep, which works the order; a released close hold is always a close."""
     from backend.api.background_tasks import order_tasks as ot
     row.broker_order_id = broker_order_id
     released = "released by" in (getattr(row, "detail", None) or "")
     if row.status != "OPEN" or not (released or getattr(row, "next_attempt_at", None)):
         return
-    if released:
+    # a released repeated-rejection hold "(resuming chase)" may be an opening order
+    if released and "(resuming chase)" not in row.detail:
         row.intent = "close"
     row.next_attempt_at = time.time()  # a restart recovers it too
     ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
