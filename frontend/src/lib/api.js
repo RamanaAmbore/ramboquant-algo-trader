@@ -1016,7 +1016,7 @@ export const deleteAgent      = (slug) => _del(`/agents/${slug}`, { auth: true }
 // submits via `placeTicketOrder` → /api/orders/ticket. The backend endpoint
 // still exists for any external scripts that may be hitting it directly,
 // but no frontend code path calls it.
-// A modify is cancel plus new order (#227) and can wait on a running chase, so
+// A modify is cancel plus new order (issue 227) and can wait on a running chase, so
 // it gets a long timeout; a timeout must reject, never read as "modified".
 export const modifyOrder = (orderId, payload) => withOrderPriority(() => _put(`/orders/${orderId}`, payload,
   { auth: true, throwOnTimeout: true, timeoutMs: 120_000 }));
