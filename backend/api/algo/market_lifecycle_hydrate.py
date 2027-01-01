@@ -1,8 +1,28 @@
-"""Pure restart-hydration replay for market_lifecycle (moved verbatim; the
-facade market_lifecycle.py re-exports the name)."""
+"""Restart-hydration helpers for market_lifecycle (the facade
+market_lifecycle.py re-exports the names)."""
 from __future__ import annotations
 
 from datetime import datetime
+
+from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.session_anchor import session_date_of
+
+logger = get_logger("backend.api.algo.market_lifecycle")
+
+
+def drop_ended_session_replay(lifecycle, exch: str, now: datetime) -> bool:
+    """True when *exch*'s pending close is a restart replay whose session has
+    already ended: running it now would write the old close (and its settle)
+    into the new session (#164)."""
+    if exch not in lifecycle._replay_close:
+        return False
+    opened = lifecycle._replay_opened_at.get(exch)
+    if opened is None or session_date_of(opened) == session_date_of(now):
+        return False
+    lifecycle._replay_close.discard(exch)
+    logger.warning(f"market_lifecycle: not replaying {exch}:close "
+                   "— that session has ended")
+    return True
 
 
 def _hydrate_lifecycle_from_rows(

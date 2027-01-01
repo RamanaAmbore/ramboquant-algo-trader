@@ -98,6 +98,7 @@ class MarketLifecycle:
         # `is_replay_close()` to pass market_open=False. Cleared on the
         # episode's close_settled or the next open.
         self._replay_close: set[str] = set()
+        self._replay_opened_at: dict[str, datetime] = {}  # #164
 
         # event -> list[handler]. Event keys: `<exchange>:open`,
         # `<exchange>:close`, `<exchange>:close_settled`.
@@ -270,6 +271,8 @@ class MarketLifecycle:
             # ── Close transition ─────────────────────────────────────
             elif (not is_open_now) and prev_open:
                 self._open_state[exch_lower] = False
+                if drop_ended_session_replay(self, exch_lower, now_ist):
+                    continue
                 self._last_close_at[exch_lower] = now_ist
                 # Start a fresh settle cycle for THIS close (2026-10-20
                 # fix). Without this, a restart-hydration-seeded
@@ -486,15 +489,14 @@ class MarketLifecycle:
             # the NEXT session's real open has already happened by the time
             # this poll runs, `is_open_now` is already True too, so this
             # seeds a correct no-op rather than a stale/duplicate fire —
-            # recovering that narrower gap is left to the existing 08:00
-            # IST catch-up job (`fix_daily_book_prev_close`), unchanged by
-            # this fix, matching SessionGuard's own established pattern of
-            # deferring very-late recovery to that job rather than widening
-            # a live-transition detector to cover it. This fix does NOT
+            # no close is replayed for that narrower gap. A restart past the
+            # session reset drops the replay too (#164,
+            # `drop_ended_session_replay`). This fix does NOT
             # touch `_settled_fired`'s reset semantics at all (still reset
             # ONLY by a genuine open/close transition — 2026-10-20's fix is
             # unaffected), so it cannot reopen the close_settled double-fire
             # incident.
+            self._replay_opened_at = {e.lower(): ts for e, t, ts in rows if t == "open"}
             for exch in open_pending:
                 self._open_state[exch] = True
                 self._replay_close.add(exch.lower())
@@ -525,6 +527,7 @@ class MarketLifecycle:
         self._last_close_at.clear()
         self._settled_fired.clear()
         self._replay_close.clear()
+        self._replay_opened_at.clear()
         self._callbacks.clear()
         self._hydrated = False
 
@@ -665,7 +668,7 @@ def _enumerate_exchanges(today=None) -> dict[str, dict]:
     return out
 
 
-from backend.api.algo.market_lifecycle_hydrate import _hydrate_lifecycle_from_rows  # noqa: E402,F401
+from backend.api.algo.market_lifecycle_hydrate import _hydrate_lifecycle_from_rows, drop_ended_session_replay  # noqa: E402,F401
 
 
 def _exchange_is_open(segment: dict, now_ist: datetime) -> bool:

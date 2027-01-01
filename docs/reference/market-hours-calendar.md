@@ -18,7 +18,8 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
 
 **Schedules and late exchanges (#145)**
 - `close_settled` writes the same trading session as its `close`: a close replayed just before the
-  session reset settles at once, and a settle whose session has ended is dropped (#164).
+  session reset settles at once, and a settle whose session has ended is dropped (#164). A restart
+  after the reset does not replay a close of the ended session at all.
 - The 08:00 previous-close marker and the draft sweep run on NSE open days only, on purpose: on an
   NSE holiday with an MCX evening session neither runs.
 - The 15:45 strategy snapshot leaves a strategy for a later poll while one of its open lots is on an
