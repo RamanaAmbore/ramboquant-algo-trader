@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from . import core, orchestrator, stagelib
+from . import core, orchestrator, stagelib, standing
 
 CFG = core.REPO / "scripts" / "hygiene" / "hygiene.yaml"
 
@@ -54,7 +54,9 @@ def main(argv=None):
         return 0
     if a.cmd == "update-baseline":
         f = core.read_json(hyg / core.ist_date() / "findings.json", {})
-        core.write_json(hyg / "baseline.json", core.baseline_from(f["findings"])); return 0
+        base = core.baseline_from(f["findings"])
+        base["seeded"] = list(standing.SEEDS)
+        core.write_json(hyg / "baseline.json", base); return 0
     if a.cmd == "precheck":  # every tick: dead-man check + due + courtesy; exit 0 = go, 10 = nothing to do
         import time as _t
         dm = core.deadman(cfg, hyg, _t.time(), orchestrator._installed_epoch(hyg))

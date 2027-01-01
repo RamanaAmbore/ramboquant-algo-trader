@@ -51,6 +51,16 @@ if [ "${RAMBOQ_SKIP_HYGIENE_GATE:-0}" != "1" ] && [ -n "$rngs" ]; then
       echo "pre-push: frontend token/SSOT ratchet FAILED (uiTokenGuards / derivationSsotGuards)"; fail=1
     fi
   fi
+  # Standing checks (stale code, reuse, derivation outside stores, SSOT): only what this push ADDS.
+  # Stdlib + git (node for frontend rules); same command by hand: python3 scripts/hygiene/standing_check.py
+  if grep -Eq '^(backend|frontend/src|scripts)/.*\.(py|js|mjs|svelte)$' <<<"$changed"; then
+    for r in $rngs; do
+      case "$r" in *..*) sargs="--base ${r%%..*} --head ${r##*..}" ;; *) sargs="--head $r" ;; esac
+      out="$("$PY" scripts/hygiene/standing_check.py $sargs 2>&1)"; rc=$?
+      if [ "$rc" = "1" ]; then tail -25 <<<"$out"; echo "pre-push: standing checks FAILED (new findings above)"; fail=1
+      elif [ "$rc" != "0" ]; then echo "pre-push: standing checks skipped: $(tail -1 <<<"$out")"; fi
+    done
+  fi
   [ "$fail" = "1" ] && { echo "pre-push: BLOCKED by hygiene ratchets (allow-lists only shrink; see docs/guides/HYGIENE_PIPELINE.md)"; exit 1; }
 fi
 

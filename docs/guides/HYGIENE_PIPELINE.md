@@ -5,6 +5,10 @@ safe cleanups, verifies, runs the full Playwright suite, fixes the failing-spec 
 report. **Everything it changes lands on branch `hygiene/<IST-date>`; it never pushes and never touches `dev`, `main` or prod.**
 You merge it yourself with `scripts/hygiene/merge.sh <date>`.
 
+**Admin only.** The pipeline runs on the admin's machine. Owning or running it (including `/e2efix` and
+`/hygiene-weekly`) is not a contributor step, and nothing a contributor must do depends on it. Contributors run the
+per-change gates, including the [standing checks](#standing-checks), on their own machine.
+
 This pipeline owns the FULL frontend cycle (all specs, desktop + mobile, 0 failed / 0 skipped target); deploy gates run only the scoped set. Test scope is defined once in CLAUDE.md "Scoped test policy" (effective Sprint 1 of #25).
 
 ## Schedule and due semantics
@@ -62,12 +66,42 @@ as the new baseline: `python -m hyglib.cli update-baseline` (from `scripts/hygie
 ## Scan checks (all read-only, baseline-aware)
 
 dup_code (jscpd), shared_drift (local `*-btn/-pill/-badge`, hand-rolled modal/notice/tabs/toggle, repeated inline SVG, raw
-`title=`), css_literals / token_candidates / tokens_unused / tokens_duplicate / cream_gaps / breakpoints (off-640) /
+`title=`), the four [standing checks](#standing-checks), css_literals / token_candidates / tokens_unused / tokens_duplicate / cream_gaps / breakpoints (off-640) /
 stylelint, ssot (bare CE/PE, `date.today()`, exchange tuples, `detail=str(e)`, local helper copies), stale_python (vulture +
 ruff F401/F841, whitelist `scripts/hygiene/vulture_whitelist.py`), stale_frontend (knip) + stale specs, docs_hygiene (missing
 paths/links, command files, memory index, PDF freshness), size (file-size ratchet, radon D/E/F), deps (pip-audit, npm audit,
 honours `tools/tlm/depscan_accept.yaml`), secrets (+ account_ids), git_hygiene, test_health, settings (defaults mismatch,
 seeded/read gaps), backend_quality, svelte_check / frontend_quality. Weekly: outdated majors.
+
+## Standing checks
+
+Stale code, duplicated code that should be reused, values derived outside the stores, single-source-of-truth breaks.
+Anyone runs them on a change, with no nightly run, no `.claude` state and no `tools/hygiene` install:
+
+```
+python3 scripts/hygiene/standing_check.py [--base REF] [--head REF]
+```
+
+It needs Python 3 and git (node for the frontend rules), takes about 10 seconds, and prints only what the change adds:
+both trees are scanned and compared. Default base is the merge-base with `origin/dev` (else `origin/main`), default head
+the working tree, untracked files included. Exit 1 = new findings, 0 = clean, 2 = no base. `tools/hooks/pre-push` runs
+it on the pushed range and blocks on exit 1 (`RAMBOQ_SKIP_HYGIENE_GATE=1` bypasses all ratchets). The hook is active
+only in a clone that has installed it. These are pattern checks: a clean run does not prove the four rules are met.
+
+| topic | scan checks before | added (in the command and the scan) | push ratchet |
+|---|---|---|---|
+| stale code | stale_python (vulture 90, ruff F401/F841), stale_frontend (knip), stale_specs, tokens_unused | `stale_symbols`: functions, classes, methods and modules that nothing names, or only tests name | none before; command |
+| reuse | dup_code (jscpd), shared_drift | `dup_functions`: identical function bodies; dup_code now reads `.svelte` and files over 1000 lines (scan only) | none before; command |
+| derived outside stores | ssot/ce-pe-regex, local-helper-copy, derived-reads-singleton | `derivation`: inline P&L, market value, change %, book fetch outside a store, plus every hit of the push guard's rules | `derivationSsotGuards` |
+| single source of truth | ssot, settings, tokens_duplicate | `ssot_extra`: constant defined in several files, previous-close and exchange-set reads, `COALESCE(previous_close, ltp)` | `test_ssot_guards` |
+
+The rules have one definition each: `hyglib/ssot_rules.py` (backend) and `ssot_rules.mjs` (frontend), imported by both
+the push ratchets and these checks. Line-based rules compare counts per file and rule, so editing a line that already carries old debt is not new.
+`referenced-only-by-tests` is printed as advisory (never blocks); `constant-name-with-different-values` is scan-only. Not in the
+command because they need `tools/hygiene` installs: jscpd, knip, vulture, ruff.
+
+The report has a "Standing checks" table (new / total per topic). A check added to an existing baseline is recorded
+once (`seeded` in `baseline.json`), so its backlog is not reported as new; the other checks are unaffected.
 
 ## Push-time ratchets (`tools/hooks/pre-push`)
 

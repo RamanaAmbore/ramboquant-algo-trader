@@ -42,8 +42,10 @@ import cwSrc from '../../ChartWorkspace.svelte?raw';
 // @ts-ignore
 import derivSrc from '../../../routes/(algo)/admin/derivatives/+page.svelte?raw';
 import { isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+import {
+  SSOT_RULES, QUOTE_RULES, QUOTE_OWNERS, HELPER_OWNERS, ALL_RULES, ssotCounts, stripComments,
+} from '../../../../../scripts/hygiene/ssot_rules.mjs';
 
-const stripComments = (/** @type {string} */ s) => s.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(^|[^:])\/\/.*$/gm, '$1');
 
 describe('no bare CE/PE/FUT suffix regex classifies a symbol', () => {
   for (const [name, src] of [['pageLoad.js', plSrc], ['SymbolPanel', spSrc], ['ChartWorkspace', cwSrc], ['derivatives page', derivSrc], ['MarketPulse', mpSrc]]) {
@@ -106,39 +108,6 @@ const ALL_SRC = import.meta.glob(
   ['../../../**/*.svelte', '../../../**/*.js', '!../../../**/__tests__/**', '!../../../lib/generated/**'],
   { query: '?raw', import: 'default', eager: true },
 );
-
-export const SSOT_RULES = {
-  // symbol-kind classification belongs to decomposeSymbol.js (isOptionSymbol / isFutureSymbol)
-  bareCePe: /\/\(CE\|PE\)\$\/|\/CE\$\/|\/PE\$\/|endsWith\(['"](?:CE|PE)['"]\)/g,
-  // book totals come from bookRows sumRows/totalsBy (#187), not a local reduce
-  localBookReduce: /\.reduce\(\s*\([^)]*\)\s*=>[^;\n]*\??\.(?:_?day_pnl|_?live_pnl|pnl|day_change_val)\b/g,
-  // money/date helpers have one home each
-  localHelperCopy: /\b(?:function|const)\s+(?:_fmtInr|todayIST|isRealAcct|fmtMoney)\b/g,
-};
-
-// #186/#187: quote and close fields are read by the owner modules only; every
-// other file takes underlyingQuote() / the store-derived value.
-export const QUOTE_RULES = {
-  rawCloseRead: /\??\.(?:prev_close|previous_close|spot_prev_close)\b|\bohlc\??\.close\b/g,
-  rawChangeRead: /\??\.(?:change_pct|change_percent|day_change_pct|day_change_percentage|day_pct)\b/g,
-  storeCloseRead: /\b(?:liveSnap|getSnapshot)\([^()]*(?:\([^()]*\))?[^()]*\)\??\.close\b|\b_?snap\??\.close\b/g,
-};
-export const QUOTE_OWNERS = [
-  'data/underlyingSpotStore.svelte.js', 'data/resolveUnderlying.js', 'data/underlyingQuoteUtils.js',
-  'data/symbolStore.svelte.js', 'data/symbolStoreArbitration.js', 'data/marketDataStores.svelte.js',
-];
-// The files that DEFINE isRealAcct / todayIST are not copies of them.
-export const HELPER_OWNERS = ['account.js', 'dateFormat.js'];
-const ALL_RULES = { ...SSOT_RULES, ...QUOTE_RULES };
-
-/** @param {string} src @returns {Record<string, number>} */
-export function ssotCounts(src) {
-  const code = stripComments(src);
-  /** @type {Record<string, number>} */
-  const out = {};
-  for (const [k, re] of Object.entries(ALL_RULES)) out[k] = (code.match(re) ?? []).length;
-  return out;
-}
 
 const ssotCurrent = /** @type {Record<string, Record<string, number>>} */ ({});
 for (const [p, src] of Object.entries(ALL_SRC)) {

@@ -17,7 +17,7 @@ import tempfile
 import time
 from pathlib import Path
 
-from . import core, scan
+from . import core, scan, standing
 
 REPO = core.REPO
 HYG = REPO / ".claude" / ".hygiene"
@@ -164,13 +164,15 @@ def stage_scan(s):
     wt = s.wt() if not s.dry else s.root
     only = os.environ.get("HYGIENE_SCAN_ONLY")
     ws = s.state.get("weekly_scan") or (core.weekly_due(s.cfg, None, s.root)[0] if not s.dry else False)
+    clean = set()
     findings, errors, tool_errors, timings = scan.run_scan(wt, s.cfg, only.split(",") if only else None, weekly=bool(ws),
-                                                           log=lambda m: print(m, file=sys.stderr))
+                                                           log=lambda m: print(m, file=sys.stderr), clean=clean)
     base_path = s.hyg / "baseline.json"
     baseline = core.read_json(base_path)
     first = baseline is None
     if first and not s.dry:
         baseline = core.baseline_from(findings)
+    if baseline is not None and not s.dry and (standing.seed_baseline(baseline, findings, clean) or first):
         core.write_json(base_path, baseline)
     new, totals = core.diff_baseline(findings, baseline or {"fingerprints": {}})
     p1_new = sum(f["n"] for f in new if f["severity"] == "P1") if not first else 0
@@ -766,6 +768,7 @@ def stage_publish(s):
         newc[f["check"]] = newc.get(f["check"], 0) + f["n"]
     for c, t in sorted((fj.get("totals") or {}).items()):
         lines.append(f"| {c} | {newc.get(c, 0)} | {t} |")
+    lines += standing.standing_section(fj.get("findings", []), fj.get("new", []))
     if fj.get("first_run"):
         lines.append("\n_First run: baseline recorded; later reports show NEW vs this baseline._")
     for f in sorted(fj.get("new", []), key=lambda f: f["severity"])[:60]:

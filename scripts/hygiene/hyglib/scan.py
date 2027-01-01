@@ -10,7 +10,7 @@ import sys
 from collections import Counter, defaultdict
 from pathlib import Path
 
-from . import core
+from . import core, standing
 
 
 
@@ -79,19 +79,25 @@ def is_generated(p):
 # ============================================================ duplicated code
 def check_dup_code(ctx):
     out = []
-    tmp = ctx.root / ".claude" / ".hygiene" / "_jscpd"
     ign = "**/__tests__/**,**/tests/**,**/generated/**,**/*.test.js,**/*.spec.js,**/node_modules/**,**/__pycache__/**"
-    for scope, fmt in (("frontend/src", "javascript,typescript,markup"), ("backend", "python")):
+    # `svelte` covers a component's script, markup and style; jscpd's default size limits (1000 lines / 100kb)
+    # skip the largest files, so they are lifted. One report dir per scope: a failed run must not re-read another's.
+    for scope, fmt, sub in (("frontend/src", "javascript,typescript,svelte,css", "fe"), ("backend", "python", "be")):
         if not (ctx.root / scope).is_dir():
             continue
-        rc, _, err = ctx.run([str(NODEBIN / "jscpd"), scope, "--silent", "--reporters", "json", "--output", str(tmp),
-                              "--min-tokens", str(ctx.cfg["budgets"]["jscpd_min_tokens"]), "--ignore", ign,
-                              "--format", fmt, "--gitignore"], timeout=900)
-        rep = core.read_json(tmp / "jscpd-report.json", {})
+        tmp = ctx.root / ".claude" / ".hygiene" / "_jscpd" / sub
+        (tmp / "jscpd-report.json").unlink(missing_ok=True)
+        ctx.run([str(NODEBIN / "jscpd"), scope, "--silent", "--reporters", "json", "--output", str(tmp),
+                 "--min-tokens", str(ctx.cfg["budgets"]["jscpd_min_tokens"]), "--max-lines", "100000",
+                 "--max-size", "5mb", "--ignore", ign, "--format", fmt, "--gitignore"], timeout=900)
+        rep = core.read_json(tmp / "jscpd-report.json", None)
+        if rep is None:
+            ctx.tool_errors.append(f"jscpd: no report for {scope}")
+            continue
         for d in rep.get("duplicates", []):
             a, b = d["firstFile"]["name"], d["secondFile"]["name"]
             frag = d.get("fragment", "")
-            out.append(F("dup_code", a, "duplicate-block", f"{b} :: {frag[:120]}", n=1, line=d["firstFile"].get("start")))
+            out.append(F("dup_code", a, "duplicate-block-full", f"{b} :: {frag[:120]}", n=1, line=d["firstFile"].get("start")))
     return out
 
 
@@ -603,11 +609,13 @@ CHECKS = {
     "stale_frontend": check_stale_frontend, "docs": check_docs_refs, "size": check_size, "deps": check_deps,
     "secrets": check_secrets, "git": check_git, "test_health": check_test_health, "settings": check_settings,
     "backend_quality": check_backend_quality, "frontend_quality": check_frontend_quality,
+    **standing.CHECKS,
 }
 WEEKLY_CHECKS = {"deps_outdated": check_deps_outdated}
 
 
-def run_scan(root, cfg=None, only=None, weekly=False, log=print):
+def run_scan(root, cfg=None, only=None, weekly=False, log=print, clean=None):
+    """`clean` (a set), when given, receives the names of checks that ran with no exception or tool error."""
     ctx = Ctx(root, cfg)
     findings, errors, timings = [], {}, {}
     import time
@@ -618,12 +626,15 @@ def run_scan(root, cfg=None, only=None, weekly=False, log=print):
         if only and name not in only:
             continue
         t = time.time()
+        tool_before = len(ctx.tool_errors)
         try:
             r = fn(ctx)
         except Exception as e:  # a broken check degrades, never kills the scan
             r = []
             errors[name] = f"{type(e).__name__}: {e}"
         timings[name] = round(time.time() - t, 1)
+        if clean is not None and name not in errors and len(ctx.tool_errors) == tool_before:
+            clean.add(name)
         findings += r
         log(f"  scan/{name}: {sum(f['n'] for f in r)} findings in {timings[name]}s")
     return findings, errors, ctx.tool_errors, timings

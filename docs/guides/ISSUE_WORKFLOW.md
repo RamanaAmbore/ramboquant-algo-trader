@@ -12,11 +12,13 @@ One lifecycle for the admin (repo owner) and for contributors. Every issue is on
 ## Steps
 1. **Filed**: on the board as Todo, no assignee, with a layer label.
 2. **Taken**: the person starting work assigns themselves and moves the card to In Progress. Pick only unassigned issues; never take one assigned to someone else.
-3. **PR opened** (contributor): body says `Fixes #N` with the cause, the change, the tests run and anything not run. Add a test for the change. The issue gets `review:pending` and a comment linking the PR; the card stays In Progress.
+3. **PR opened** (contributor): body says `Fixes #N` with the cause, the change, the tests run and anything not run. Add a test for the change, and run `python3 scripts/hygiene/standing_check.py` (no new findings). The issue gets `review:pending` and a comment linking the PR; the card stays In Progress.
 4. **Review** (admin): the admin validates the claim on the current code with a failing test, ports the fix, and ships it in a deploy. A fix that does not reproduce or is wrong gets a comment and `review:changes-requested` (or a resolution label) and ships nothing.
 5. **Deployed**: the issue gets a comment with the commit and the dev or prod state. After the prod check the admin thanks the contributor on the PR and closes it without merging, sets `resolution:fixed`, moves the card to Done and closes the issue.
 
 Only the admin closes issues, after review and deployment. A contributor does not close an issue or move a card to Done.
+
+The nightly hygiene pipeline ([HYGIENE_PIPELINE.md](HYGIENE_PIPELINE.md)) runs only on the admin's machine; no contributor step depends on it. Full suite, coverage and full browser runs are the admin's job after merge.
 
 ## Traceability record (every issue keeps it)
 An issue's history alone must answer what happened, why, who, and where it is live.
