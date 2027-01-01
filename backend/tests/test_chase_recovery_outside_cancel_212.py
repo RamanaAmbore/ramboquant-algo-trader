@@ -324,13 +324,6 @@ async def test_a_row_with_no_id_takes_over_the_order_it_placed(db, alerts, own):
     assert (await _row(db)).broker_order_id == "B2"
 
 
-async def test_a_row_with_no_id_and_no_order_in_a_tagged_book_is_placed(db, alerts):
-    await _add(db, _deferred(broker_order_id=None))
-    with _broker(db, lambda: GONE, tag="rq-9") as (launched, cancels):
-        assert await _sweep_twice() == 1
-    assert cancels == [] and len(launched) == 1
-
-
 @pytest.mark.parametrize("kw", [
     dict(broker_id="dhan"), dict(broker_id="groww"), dict(book=RuntimeError("down")),
 ], ids=["dhan", "groww", "book unreadable"])
@@ -605,7 +598,7 @@ async def test_a_chased_row_is_marked_before_its_first_placement(db, alerts):
 
 
 async def test_boot_recovery_checks_a_never_placed_close_against_the_position(db, alerts):
-    await _add(db, _deferred(broker_order_id=None, intent="close",
+    await _add(db, _deferred(broker_order_id=None, intent="close", agent_id=5,
                              created_at=datetime.now(timezone.utc) - timedelta(minutes=3)))
     check = AsyncMock(return_value="fail")
     with _broker(db, lambda: GONE) as (launched, _), \
@@ -631,13 +624,15 @@ def _young(**kw):
 async def test_a_row_seconds_old_at_boot_is_recovered_by_the_sweep(
         db, alerts, kw, launches, cancels_expected, alerted, order_id):
     ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
-    await _add(db, _young())
+    await _add(db, _young(intent="close", agent_id=5))
 
     async def cancelled():
         for o in kw.get("book", []):
             o["status"] = "CANCELLED"
 
-    with _broker(db, lambda: GONE, cancelled, **kw) as (launched, cancels):
+    with _broker(db, lambda: GONE, cancelled, **kw) as (launched, cancels), \
+         patch("backend.api.algo.order_release._verify_close_resume_after_fill_reconcile",
+               AsyncMock(return_value="ok")):
         await ot.recover_live_chases()
         await _chases()
         assert launched == []                       # never resumed at boot
@@ -690,3 +685,88 @@ async def test_an_abandoned_ticket_chase_is_never_resumed_after_a_restart(db, al
                                    algo_order_id=1)
     assert kill_intent.has_kill_intent(await _row(db))
     await asyncio.gather(*list(oh._LIVE_CHASE_TASKS), return_exceptions=True)
+
+
+# ── a ticket that never reached the broker ───────────────────────────────────
+
+_RESENT = [dict(_other("B9", tag="rq-9"), status="OPEN")]   # the operator's resubmission
+
+
+def _never_sent(**kw):
+    return _deferred(broker_order_id=None, **kw)
+
+
+@pytest.mark.parametrize("kw", [
+    dict(), dict(intent="close"), dict(agent_id=5), dict(basket_tag="rb-bk-aaaaaaaaaaaa"),
+], ids=["opening ticket", "close ticket", "agent opening", "basket leg"])
+async def test_a_row_that_never_had_an_order_is_settled_not_placed(db, alerts, kw):
+    await _add(db, _never_sent(**kw))
+    with _broker(db, lambda: GONE, book=_RESENT) as (launched, cancels):
+        assert await _sweep_twice() == 0
+    assert launched == [] and cancels == []
+    row = await _row(db)
+    assert row.status == "REJECTED" and "never reached the broker" in row.detail
+    alerts.assert_called_once()
+    assert "place it again if still wanted" in alerts.call_args.kwargs["error"]
+
+
+@pytest.mark.parametrize("kw", [
+    dict(agent_id=5), dict(detail="Pending: expiry close (held by default) · chase tier LOW"),
+], ids=["agent close", "expiry close"])
+async def test_an_agent_or_expiry_close_that_never_had_an_order_resumes(db, alerts, kw):
+    await _add(db, _never_sent(intent="close", **kw))
+    check = AsyncMock(return_value="ok")
+    with _broker(db, lambda: GONE, tag="rq-9") as (launched, _), \
+         patch("backend.api.algo.order_release._verify_close_resume_after_fill_reconcile", check):
+        assert await _sweep_twice() == 1
+    check.assert_awaited_once()
+    assert len(launched) == 1
+
+
+# ── kill intent ──────────────────────────────────────────────────────────────
+
+async def test_a_killed_row_is_not_resumed_by_the_stuck_open_check(db, alerts):
+    from backend.api.algo import order_release as rel
+    await _add(db, _released(detail="x · released by auto · [KILL-INTENT]"))
+    still_valid = AsyncMock(return_value=(True, "", 100))
+    with patch("backend.api.database.async_session", db), \
+         patch.object(rel, "_verify_close_still_valid_with_net", still_valid):
+        assert await rel._verify_stuck_open_resume(1, actor="auto-release") == "skip"
+
+
+def _killed(**kw):
+    return _deferred(detail="x · [KILL-INTENT]", **{"broker_order_id": None, **kw})
+
+
+@pytest.mark.parametrize("age_s", [5, 600], ids=["young row", "older row"])
+async def test_recovery_cancels_the_late_order_of_a_killed_row(db, alerts, age_s):
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    await _add(db, _killed(created_at=datetime.now(timezone.utc) - timedelta(seconds=age_s)))
+    with _broker(db, lambda: GONE, book=[_other("B2")]) as (launched, cancels):
+        await ot.recover_live_chases()
+        await ot._recover_halt_deferred_live_chases_once()
+    assert cancels == ["B2"] and launched == []
+    assert (await _row(db)).broker_order_id == "B2"
+    alerts.assert_called_once()
+
+
+@pytest.mark.parametrize("kw", [
+    dict(broker_id="dhan", tag="rq-9"), dict(book=RuntimeError("down")),
+    dict(book=[_other("B2", side="SELL")]), dict(book=[_other("B2", "COMPLETE", filled=100)]),
+], ids=["dhan", "book unreadable", "other leg", "filled"])
+async def test_recovery_alerts_when_it_cannot_cancel_for_a_killed_row(db, alerts, kw):
+    await _add(db, _killed())
+    with _broker(db, lambda: GONE, **kw) as (launched, cancels):
+        await ot.recover_live_chases()                # a young row goes to the sweep
+        await ot._recover_halt_deferred_live_chases_once()
+    assert cancels == [] and launched == []
+    alerts.assert_called_once()
+
+
+async def test_a_killed_row_with_nothing_resting_stays_quiet(db, alerts):
+    await _add(db, _killed())
+    with _broker(db, lambda: GONE, tag="rq-9") as (launched, cancels):
+        await ot.recover_live_chases()                # a young row goes to the sweep
+        await ot._recover_halt_deferred_live_chases_once()
+    assert cancels == [] and launched == []
+    alerts.assert_not_called()

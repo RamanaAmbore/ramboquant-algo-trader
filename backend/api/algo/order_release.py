@@ -438,13 +438,13 @@ async def _verify_stuck_open_resume(row_id: int, actor: str) -> str:
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
     from sqlalchemy import select
-    from backend.api.algo.chase import is_chase_active
+    from backend.api.algo.kill_intent import must_not_resume
 
     async with async_session() as s:
         row = (await s.execute(select(AlgoOrder).where(AlgoOrder.id == row_id)
                                .with_for_update())).scalar_one_or_none()
         if row is None or row.status != "OPEN" or bool(row.broker_order_id) \
-                or is_chase_active(row_id):
+                or must_not_resume(row):
             logger.info(
                 "[RELEASE] stuck-OPEN order %s: no longer eligible for the "
                 "deferred-retry pre-resume check (status=%s) — someone "

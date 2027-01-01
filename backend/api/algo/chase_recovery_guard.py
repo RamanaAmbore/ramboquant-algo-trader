@@ -169,6 +169,92 @@ async def adopt_unsaved(session_factory, row, own_id: str) -> "str | None":
     return await save_order_id(session_factory, row, found) if found else found
 
 
+def never_sent(row) -> bool:
+    """Proven to have no order at the broker, and not one recovery may place: a
+    row that never had an order (no id, no superseded ids, no fill), unless it is
+    an agent or expiry close, which resumes behind the position check."""
+    from backend.api.algo.expiry_close_resume import is_expiry_close_row
+    from backend.api.routes.orders_partial_fill import _superseded_ids
+    if _superseded_ids(row) or int(getattr(row, "filled_quantity", 0) or 0):
+        return False
+    own_close = (getattr(row, "intent", None) == "close"
+                 and (getattr(row, "agent_id", None) is not None or is_expiry_close_row(row)))
+    return not own_close
+
+
+async def settle_never_sent(session_factory, row) -> str:
+    """REJECTED under the row lock, unless it gained an id or ended meanwhile."""
+    from sqlalchemy import select
+    from backend.api.models import AlgoOrder
+    from backend.api.routes.orders_row_notify import notify_row_closed
+    async with session_factory() as s:
+        fresh = (await s.execute(
+            select(AlgoOrder).where(AlgoOrder.id == row.id).with_for_update())).scalar_one_or_none()
+        if fresh is None or fresh.status != "OPEN" or fresh.broker_order_id:
+            return ENDED
+        fresh.status = "REJECTED"
+        fresh.detail = (fresh.detail or "")[:200] + " · never reached the broker"
+        await s.commit()
+        notify_row_closed(fresh)
+    alert_once(row, "never-sent", (
+        "Chase recovery: this order never reached the broker and was not placed; "
+        "place it again if still wanted."))
+    return ENDED
+
+
+async def adopt_for_recovery(session_factory, row, db_fill: tuple):
+    """Recovery of a row with no saved id: the order's id, else what recovery
+    returns at once (`db_fill` when it may place, None: unproven, ENDED)."""
+    found = await adopt_unsaved(session_factory, row, "")
+    if found:
+        return found
+    if found is None:
+        return None
+    return await settle_never_sent(session_factory, row) if never_sent(row) else db_fill
+
+
+async def stop_late_order(session_factory, row) -> None:
+    """A killed row (operator kill, abandoned ticket) can still have an order at
+    the broker: placed late, or its id never saved. Cancel it, else alert."""
+    from backend.api.algo import chase
+    from backend.api.algo.kill_intent import has_kill_intent
+    if not has_kill_intent(row) or chase.is_chase_active(row.id):
+        return
+    own = str(getattr(row, "broker_order_id", None) or "")
+    try:
+        broker = chase._get_broker(row.account)
+        found = [o for o in await chase._run(broker.orders) or [] if _could_be_live(o) and (
+            str(o.get("order_id")) == own or str(o.get("tag") or "") == f"rq-{row.id}")]
+        if not found:
+            if not own and not await _proves_absence(row, "", {}):
+                alert_unreadable(row, "(never saved)")
+            return
+        for order in found:
+            await _cancel_late_order(session_factory, row, order, own)
+    except Exception as e:
+        logger.warning("[CHASE-RECOVERY] killed row #%s not checked: %s", row.id, e)
+        alert_unreadable(row, own or "(never saved)")
+
+
+async def _cancel_late_order(session_factory, row, order: dict, own: str) -> None:
+    from backend.api.algo import chase
+    order_id = str(order.get("order_id"))
+    over = str(order.get("status") or "").upper() in chase._CH_CONFIRMED_GONE_STATUSES
+    outcome = "has a fill; check the position" if over else "was left alone: other symbol or side"
+    if not over and (order_id == own or _is_this_leg(order, row)):
+        if not own:
+            own = await save_order_id(session_factory, row, order_id)  # the order poll settles it
+        try:
+            await chase._run(chase._cancel_order, row.account, order_id,
+                             order.get("variety") or "regular", row.exchange)
+            outcome = "was still resting; a cancel was sent"
+        except Exception as e:
+            logger.warning("[CHASE-RECOVERY] cancel of %s failed: %s", order_id, e)
+            outcome = "is still resting and could not be cancelled"
+    alert_once(row, f"late-{order_id}", (
+        f"Chase recovery: this order was stopped, but broker order {order_id} {outcome}."))
+
+
 async def current_order(session_factory, row, own_id: str, query):
     """The order recovery should work on: (id, status), or what recovery returns
     at once (None: nothing may be placed, ENDED: the row is settled). `query`
@@ -264,7 +350,7 @@ def left_to_a_sweep(row, cutoff, deferred: set) -> bool:
 async def overtaken(session_factory, row_id: int) -> bool:
     """Fresh read just before the relaunch: ended or cancelled meanwhile."""
     from sqlalchemy import select
-    from backend.api.algo.actions_live_chase_stop import operator_stopped
+    from backend.api.algo.kill_intent import operator_stopped
     from backend.api.models import AlgoOrder
     async with session_factory() as s:
         row = (await s.execute(select(AlgoOrder).where(AlgoOrder.id == row_id))).scalar_one_or_none()

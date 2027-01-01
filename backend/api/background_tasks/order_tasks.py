@@ -774,9 +774,9 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     broker_order_id = getattr(row, "broker_order_id", None)
     from backend.api.algo import chase_recovery_guard as guard
     if not broker_order_id:  # never saved, or cleared after a timeout: look by tag
-        broker_order_id = await guard.adopt_unsaved(async_session, row, "")
-        if not broker_order_id:  # "" proven none (the DB is the truth), None unproven
-            return None if broker_order_id is None else (db_filled, db_price)
+        broker_order_id = await guard.adopt_for_recovery(async_session, row, (db_filled, db_price))
+        if not isinstance(broker_order_id, str) or broker_order_id == guard.ENDED:
+            return broker_order_id
 
     from backend.api.algo.chase_poll import _ch_read_filled, cold_lot_blocks_recovery
     if await cold_lot_blocks_recovery(row, cfg, broker_order_id):  # before any cancel
@@ -1021,12 +1021,13 @@ async def recover_live_chases() -> None:
     halt = is_prod_branch() and await get_bool_fresh("execution.halt_live_trading", False)
 
     from backend.api.algo.kill_intent import has_kill_intent
-    from backend.api.algo.chase_recovery_guard import left_to_a_sweep
+    from backend.api.algo.chase_recovery_guard import left_to_a_sweep, stop_late_order
     for row in rows:
         if left_to_a_sweep(row, cutoff, _HALT_DEFERRED_LIVE_CHASE_ROWS):
             continue
         if has_kill_intent(row):
             logger.warning("[CHASE-RECOVERY] #%s carries a persisted kill intent — not resumed", row.id)
+            await stop_late_order(async_session, row)
             continue
         if halt:
             _HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
@@ -1103,7 +1104,7 @@ async def _recover_halt_deferred_live_chases_once() -> int:
 
     from sqlalchemy import select as _sel
     from backend.api.models import AlgoOrder
-    from backend.api.algo.actions_live_chase_stop import must_not_resume
+    from backend.api.algo.kill_intent import must_not_resume
 
     resumed = 0
     for row_id in list(_HALT_DEFERRED_LIVE_CHASE_ROWS):
@@ -1119,6 +1120,8 @@ async def _recover_halt_deferred_live_chases_once() -> int:
                 continue
             if must_not_resume(row):
                 # Being chased already, or cancelled — never race or re-place it.
+                from backend.api.algo.chase_recovery_guard import stop_late_order
+                await stop_late_order(async_session, row)
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
                 continue
             result = await _recover_one_live_chase_row(

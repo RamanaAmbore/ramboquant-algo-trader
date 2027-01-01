@@ -16,6 +16,18 @@ def has_kill_intent(row) -> bool:
     return KILL_INTENT_MARKER in (getattr(row, "detail", None) or "")
 
 
+def operator_stopped(row) -> bool:
+    """A kill mark or persisted kill intent is on this row or its order."""
+    from backend.api.algo.chase import is_killed, is_order_killed
+    return is_order_killed(row.id) or is_killed(row.broker_order_id) or has_kill_intent(row)
+
+
+def must_not_resume(row) -> bool:
+    """Nothing may resume this row: already being chased, or cancelled."""
+    from backend.api.algo.chase import is_chase_active
+    return is_chase_active(row.id) or operator_stopped(row)
+
+
 async def persist_kill_intent(row_id: int) -> bool:
     """Idempotent, best-effort; True once the marker is on the row."""
     try:

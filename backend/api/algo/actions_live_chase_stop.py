@@ -32,19 +32,6 @@ def _deferred(row_id) -> bool:
     return row_id in _HALT_DEFERRED_LIVE_CHASE_ROWS
 
 
-def must_not_resume(row) -> bool:
-    """The deferred sweep leaves this row alone: already being chased, or cancelled."""
-    from backend.api.algo.chase import is_chase_active
-    return is_chase_active(row.id) or operator_stopped(row)
-
-
-def operator_stopped(row) -> bool:
-    """A kill mark or persisted kill intent is on this row or its order."""
-    from backend.api.algo.chase import is_killed, is_order_killed
-    from backend.api.algo.kill_intent import has_kill_intent
-    return is_order_killed(row.id) or is_killed(row.broker_order_id) or has_kill_intent(row)
-
-
 async def stop_chase_for_order(order_id: str) -> "list[int]":
     """Row ids whose kill must survive a restart: a running chase, or an id
     the chase has already replaced."""

@@ -54,6 +54,7 @@ async def test_close_position_market_closed_result_alerts_once_and_raises():
                new=AsyncMock(return_value=42)), \
          patch("backend.brokers.get_broker", return_value=broker), \
          patch("backend.brokers.client.is_cutover_on", return_value=False), \
+         patch("backend.shared.helpers.decorators._kite_or_none", return_value=None), \
          patch("backend.shared.helpers.alert_utils.send_order_failure_alert", mock_alert):
         with pytest.raises(RuntimeError):
             await _action_live_close_position(agent, context, params)

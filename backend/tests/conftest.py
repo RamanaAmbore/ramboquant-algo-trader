@@ -737,3 +737,5 @@ def _recovery_lookups_offline(request, monkeypatch):
         monkeypatch.setattr(guard, "overtaken", AsyncMock(return_value=False))
         monkeypatch.setattr(guard, "unsaved_order", AsyncMock(return_value=""))
         monkeypatch.setattr(guard, "resume_unsaved", AsyncMock(return_value=False))
+        # their rows carry no id only to skip the broker read
+        monkeypatch.setattr(guard, "never_sent", lambda row: False)
