@@ -34,7 +34,6 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import time
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, Optional
 
 from backend.api.algo.spread_check import _top_of_book
@@ -42,11 +41,14 @@ from backend.api.helpers import latency_log
 from backend.brokers.priority import order_priority
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.settings import get_float
+from backend.shared.helpers.wait_stats import TimedExecutor
 
 logger = get_logger(__name__)
 
-QUOTE_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ramboq-quote")
-ORDER_EXECUTOR = ThreadPoolExecutor(max_workers=8, thread_name_prefix="ramboq-order-quote")
+QUOTE_EXECUTOR = TimedExecutor(max_workers=8, thread_name_prefix="ramboq-quote",
+                               resource="quote-pool")
+ORDER_EXECUTOR = TimedExecutor(max_workers=8, thread_name_prefix="ramboq-order-quote",
+                               resource="order-quote-pool", level="order")
 
 DEFAULT_CACHED_FIRST_S: float = 3.0   # setting quote.cached_first_s
 DEFAULT_STALE_MAX_S: float = 10.0     # setting quote.stale_max_s
@@ -320,5 +322,6 @@ def configure_default_executor(max_workers: int = 16) -> None:
     """Enlarge the running loop's default executor (default: min(32, cpus+4)
     = 6 threads on the 2-core prod box).  Call once from the startup hook."""
     asyncio.get_running_loop().set_default_executor(
-        ThreadPoolExecutor(max_workers=max_workers, thread_name_prefix="ramboq-default")
+        TimedExecutor(max_workers=max_workers, thread_name_prefix="ramboq-default",
+                      resource="default-pool")
     )

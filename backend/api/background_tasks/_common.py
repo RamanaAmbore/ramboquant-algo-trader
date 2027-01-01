@@ -6,6 +6,7 @@ import asyncio
 import contextvars
 from concurrent.futures import ThreadPoolExecutor
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.wait_stats import TimedExecutor
 
 
 # Fixed logger name: the alert pipeline keys off "backend.api.background", so every
@@ -14,7 +15,7 @@ logger = get_logger("backend.api.background")
 
 
 # Thread pool for blocking broker calls (keeps async loop responsive)
-_executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="ramboq-bg")
+_executor = TimedExecutor(max_workers=4, thread_name_prefix="ramboq-bg", resource="bg-pool")
 
 
 # ---------------------------------------------------------------------------
