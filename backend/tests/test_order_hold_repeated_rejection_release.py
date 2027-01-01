@@ -11,6 +11,11 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 def _mock_session(row):
     _result = MagicMock()
     _result.scalar_one_or_none.return_value = row

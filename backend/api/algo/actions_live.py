@@ -13,6 +13,7 @@ actions_preflight.py at module top (no cycle).
 
 import asyncio
 
+from backend.api.algo.order_inflight import claim_or_refuse, position_lock
 from backend.shared.helpers.tasks import spawn_retained
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.order_pool import run_order, run_safety
@@ -165,12 +166,6 @@ async def _place_order_write_intent(agent_shim, pf: dict,
 
     Returns the AlgoOrder row id so callers can pass algo_order_id to chase_order.
 
-    `product` is applied via `_place_order_set_product_template` AFTER
-    `_write_live_order` returns — that shared constructor (used by
-    close_position/chase_close_positions too) is never touched. The
-    helper swallows its own exceptions, so a failure there can never
-    turn a real `intent_id` into None here.
-
     `template_id`/`template_slug`/`overrides` params removed (Bracket/
     Template-GTT removal, T3.6, 2026-11) — they fed
     `_place_order_set_product_template`'s now-removed write to
@@ -191,10 +186,9 @@ async def _place_order_write_intent(agent_shim, pf: dict,
             agent_shim, action_type,
             {"account": account, "symbol": symbol, "exchange": exchange,
              "side": side, "qty": qty, "price": price},
-            status="OPEN",
+            status="OPEN", product=product,  # on the insert: the position check keys by it (#224)
         )
         if intent_id:
-            await _place_order_set_product_template(intent_id, product)
             from backend.api.algo.order_events import write_event as _write_ev_ok
             import asyncio as _aio
             _aio.create_task(_write_ev_ok(
@@ -311,43 +305,6 @@ def _al_place_resolve_params(
 # `actions._build_template_overrides`, also removed in the same commit.
 
 
-async def _place_order_set_product_template(row_id: int, product: str) -> None:
-    """Set `product` on a freshly-written place_order AlgoOrder row.
-
-    Sprint 1a (docs/proposals/ORDER_LIFECYCLE_DATA_MODEL.md §2.2): the
-    shared `_write_live_order` constructor (actions.py) is also used by
-    `close_position` and `chase_close_positions` — neither of which sets
-    this field today — so this is deliberately NOT added there. Instead
-    it's a narrow, place_order-only follow-up UPDATE scoped to the
-    single row just created, run immediately after `_write_live_order`
-    returns.
-
-    `template_id`/`template_slug`/`overrides` params removed (Bracket/
-    Template-GTT removal, T3.6, 2026-11) — they used to be silently
-    ignored (per T3.1) and fed no write even then; the columns they
-    would have written (`AlgoOrder.template_id`/`template_overrides_json`)
-    are now dropped entirely. Swallows all exceptions (logs + returns)
-    so a failure here can never take down the caller's `intent_id`.
-    """
-    if not product:
-        return
-    from backend.api.database import async_session
-    from backend.api.models import AlgoOrder
-    from sqlalchemy import update as sa_update
-
-    try:
-        async with async_session() as s:
-            await s.execute(
-                sa_update(AlgoOrder).where(AlgoOrder.id == row_id)
-                .values(product=str(product))
-            )
-            await s.commit()
-    except Exception as e:
-        logger.warning(
-            f"[LIVE] place_order product update failed for row {row_id}: {e}"
-        )
-
-
 # ── Hedge leg (Part A, 2026-11) ─────────────────────────────────────────────
 #
 # DSL equivalent of the Chain tab's own Hedge checkbox
@@ -370,8 +327,6 @@ from backend.api.algo.actions_live_hedge_helpers import (  # noqa: E402,F401
     _al_chase_outcome_is_failure,
     _al_detect_hedge_pairing_issue,
 )
-
-
 
 
 async def _al_hedge_close_guard(
@@ -432,7 +387,6 @@ async def _al_hedge_close_guard(
 #  ceiling. Read as a module global at call time (never passed as a
 #  default argument), so a test can patch it down directly.
 from backend.shared.helpers.cadence import HEDGE_GUARD_TIMEOUT_S as _AL_HEDGE_GUARD_TIMEOUT_S  # noqa: E402
-
 
 
 async def _al_hedge_precheck_and_guard(
@@ -535,7 +489,6 @@ async def _al_hedge_precheck_and_guard(
             f"{mask_account(account)} {exchange}/{symbol}: {e} — proceeding unhedged"
         )
         return None
-
 
 
 async def _al_hedge_resolve_leg(
@@ -711,10 +664,14 @@ async def _al_prepare_hedge_leg(
         await _al_hedge_prepare_failure_alert(agent_shim, account, exchange, hedge_ctx, f"preflight blocked: {reasons}")
         return None
 
-    oid = await _place_order_write_intent(
-        agent_shim, pf, account, symbol, exchange, side, qty, price,
-        product=product, action_type="place_order_hedge",
-    )
+    async with position_lock(account, symbol):
+        if not await claim_or_refuse(agent_shim, "place_order_hedge", account, exchange, symbol, product, side, qty):
+            await _al_hedge_prepare_failure_alert(agent_shim, account, exchange, hedge_ctx, "position already has an order")
+            return None
+        oid = await _place_order_write_intent(
+            agent_shim, pf, account, symbol, exchange, side, qty, price,
+            product=product, action_type="place_order_hedge",
+        )
     if oid is None:
         logger.warning(
             f"[LIVE] place_order hedge leg AlgoOrder write failed for "
@@ -812,8 +769,6 @@ async def _al_resolve_and_prepare_hedge(
         return None, None
 
 
-
-
 async def _al_handle_hedge_chase_outcome(
     agent_shim, account: str, hedge_ctx: dict, outcome,
 ) -> None:
@@ -851,7 +806,6 @@ async def _al_handle_hedge_chase_outcome(
         )
     except Exception:
         pass
-
 
 
 async def _al_alert_hedge_pairing_issue(
@@ -1025,10 +979,13 @@ async def _action_place_order(agent, context: dict, params: dict):
         return  # abort without placing
 
     # Emit preflight_ok event (fire-and-forget); capture row id for chase.
-    _oid = await _place_order_write_intent(
-        _shim, pf, account, symbol, exchange, side, qty, price,
-        product=product,
-    )
+    async with position_lock(account, symbol):
+        if not await claim_or_refuse(_shim, "place_order", account, exchange, symbol, product, side, qty):
+            return
+        _oid = await _place_order_write_intent(
+            _shim, pf, account, symbol, exchange, side, qty, price,
+            product=product,
+        )
     if _oid is None:
         # AlgoOrder pre-persist failed (DB exception) — fail closed.
         # Never call chase_order() without a tracking row behind it.
@@ -1449,10 +1406,13 @@ async def _action_live_close_position(agent, context: dict, params: dict):
         return  # abort — do not reach chase_order
 
     # Persist the intent row before touching the broker.
-    _oid = await _write_live_order(agent, "close_position", {
-        "account": account, "symbol": symbol, "exchange": exchange,
-        "side": side, "qty": qty, "price": price,
-    }, status="OPEN", intent="close", product=product)  # restart recovery resumes only a close (#216)
+    async with position_lock(account, symbol):
+        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty):
+            return
+        _oid = await _write_live_order(agent, "close_position", {
+            "account": account, "symbol": symbol, "exchange": exchange,
+            "side": side, "qty": qty, "price": price,
+        }, status="OPEN", intent="close", product=product)  # restart recovery resumes only a close (#216)
     if _oid is None:
         # AlgoOrder pre-persist failed (DB exception) — fail closed.
         # Never call chase_order() without a tracking row behind it.
@@ -1923,7 +1883,6 @@ from backend.api.algo.actions_live_scope import (  # noqa: E402,F401
 )
 
 
-
 async def _al_resolve_scope_accounts(
     scope: "str | None", account: "str | None",
     role: "str | None", user: "str | None",
@@ -2088,8 +2047,6 @@ async def _action_live_cancel_all_orders(agent, context: dict, params: dict):
                 f"symbol={symbol}, side={side}, role={role}, user={user})")
 
 
-
-
 async def _chase_resolve_positions(context: dict, params: dict) -> list[dict]:
     """Read df_positions from context, apply scope filter, drop zero-qty rows.
 
@@ -2217,10 +2174,13 @@ async def _chase_build_tasks(
             continue  # skip this position; other positions in the loop proceed
 
         # Persist intent row before broker call.
-        _oid = await _write_live_order(agent, "chase_close_positions", {
-            "account": acct, "symbol": symbol, "exchange": exchange,
-            "side": side, "qty": qty, "price": price,
-        }, status="OPEN", intent="close", product=product)
+        async with position_lock(acct, symbol):
+            if not await claim_or_refuse(agent, "chase_close_positions", acct, exchange, symbol, product, side, qty):
+                continue
+            _oid = await _write_live_order(agent, "chase_close_positions", {
+                "account": acct, "symbol": symbol, "exchange": exchange,
+                "side": side, "qty": qty, "price": price,
+            }, status="OPEN", intent="close", product=product)
         if _oid is None:
             # AlgoOrder pre-persist failed (DB exception) — fail closed.
             # Never call chase_order() without a tracking row behind it.
@@ -2242,7 +2202,6 @@ async def _chase_build_tasks(
         logger.info(f"[LIVE] chase_close_positions: queued {side} {qty} {symbol} [{acct}]")
 
     return chase_tasks, task_rows, refused_rows
-
 
 
 async def _al_diagnose_chase_result(acct: str, diag_order: dict) -> str:
@@ -2372,7 +2331,6 @@ async def _action_live_chase_close_positions(agent, context: dict, params: dict)
             f"— AlgoOrder write failed; {len(chase_tasks)} other position(s) "
             f"still proceeded"
         )
-
 
 
 async def _action_live_expiry_auto_close(agent, context: dict, params: dict):
@@ -2560,7 +2518,7 @@ from backend.api.algo.expiry_hold_policy import (  # noqa: E402,F401
 # must stay there (mode=='live' only) and never be hoisted earlier.
 
 async def _al_find_held_agent_close(
-    account: str, symbol: str, exchange: str, side: str,
+    account: str, symbol: str, exchange: str, side: str, product: str,
 ) -> "int | None":
     """Existing non-terminal `AGENT_CLOSE` HELD row for this exact
     identity, if any. Queried BEFORE staging a new hold so a re-firing
@@ -2581,7 +2539,7 @@ async def _al_find_held_agent_close(
                     AlgoOrder.account == account,
                     AlgoOrder.symbol == symbol,
                     AlgoOrder.exchange == exchange,
-                    AlgoOrder.transaction_type == side,
+                    AlgoOrder.transaction_type == side, AlgoOrder.product == product,
                     AlgoOrder.status == "HELD",
                 )
             )).scalars().first()
@@ -2649,7 +2607,6 @@ async def _al_agent_close_recently_cancelled_this_session(
     except Exception as e:
         logger.warning(f"[AGENT-CLOSE-HOLD] cancel-suppression lookup failed: {e}")
         return False
-
 
 
 async def _al_send_agent_close_hold_alert(
@@ -2801,7 +2758,6 @@ async def _al_send_batch_agent_close_hold_alert(
         )
 
 
-
 async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -> None:
     """The `require_release` hold check itself (piece 4 of Sprint 3).
 
@@ -2834,27 +2790,23 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
         )
         return
     side, qty, product = resolved
+
+    # One gate with expiry and the direct paths (#224): a HELD or working
+    # order on this contract means nothing is staged. Held through the insert.
+    async with position_lock(account, symbol):
+        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty):
+            return
+        await _al_stage_agent_close_hold(agent, params, account, symbol, exchange, side, qty, product)
+
+
+async def _al_stage_agent_close_hold(
+    agent, params: dict, account: str, symbol: str, exchange: str,
+    side: str, qty: int, product: str,
+) -> None:
+    """Stage the HELD row for a verified, free contract."""
     agent_id = getattr(agent, "id", None)
-
-    # 2026-11-24 fix (audit finding #3): generalized from expiry.py's
-    # own in-flight guard — without this, a released AGENT_CLOSE or
-    # EXPIRY_CLOSE hold that is `OPEN` and still chasing was invisible
-    # to this function's dedup below (which only sees `status=='HELD'`
-    # rows), so a second HELD row could stage and auto-release while
-    # the first chase was still live, flipping the leg. Identity-only
-    # (no HoldCategory filter), so it also blocks against a hold the
-    # OTHER category is already working for this exact leg.
-    from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
-    if await _exp_leg_in_flight_this_session(account, symbol, exchange, side):
-        logger.info(
-            f"[AGENT-CLOSE-HOLD] agent {getattr(agent, 'slug', '?')}: "
-            f"{side} {symbol} ({exchange}) already has an unresolved order "
-            f"this session (HELD/OPEN/CANCEL_FAILED) — skipping re-stage"
-        )
-        return
-
     if await _al_agent_close_recently_cancelled_this_session(
-        agent_id, account, symbol, exchange, side,
+        agent_id, account, symbol, exchange, side, product=product,
     ):
         logger.info(
             f"[AGENT-CLOSE-HOLD] agent {getattr(agent, 'slug', '?')}: "
@@ -2863,7 +2815,7 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
         )
         return
 
-    existing_id = await _al_find_held_agent_close(account, symbol, exchange, side)
+    existing_id = await _al_find_held_agent_close(account, symbol, exchange, side, product)
     if existing_id is not None:
         logger.info(
             f"[AGENT-CLOSE-HOLD] agent {getattr(agent, 'slug', '?')}: "

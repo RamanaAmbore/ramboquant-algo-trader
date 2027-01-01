@@ -22,6 +22,11 @@ import pytest
 from backend.api.algo.order_release import _verify_close_still_valid
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 # ── Unit tests for the helper itself ────────────────────────────────────
 
 def _frame(symbol: str, exchange: str, quantity: int) -> "pd.DataFrame":

@@ -34,6 +34,11 @@ import pytest
 from backend.api.algo.expiry import ExpiryEngine, OptionPosition
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 def _pos(account, symbol, exchange="MCX", instrument_type="CE", underlying="GOLD",
          strike=1000.0, qty=1, residual=None):
     return OptionPosition(
@@ -64,11 +69,11 @@ def _patches(held_ids=None):
         _next_id[0] += 1
         return _next_id[0]
 
-    async def _not_in_flight(account, symbol, exchange, side, product=None):
-        return False
+    async def _not_in_flight(*a, **k):
+        return None
 
     return (
-        patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight),
+        patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight),
         patch("backend.api.algo.expiry.expiry_close_held", return_value=True),
         patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
               new=AsyncMock(return_value=False)),
@@ -300,10 +305,10 @@ class TestClosePositionsBatchesOneAlertPerCall:
                 return 401
             raise RuntimeError("simulated DB failure on second leg")
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
@@ -333,7 +338,7 @@ class TestSingleLegPathUnchanged:
 
     def test_al_maybe_stage_agent_close_hold_still_uses_single_leg_sender(self):
         import inspect
-        from backend.api.algo.actions_live import _al_maybe_stage_agent_close_hold
-        src = inspect.getsource(_al_maybe_stage_agent_close_hold)
+        from backend.api.algo.actions_live import _al_stage_agent_close_hold
+        src = inspect.getsource(_al_stage_agent_close_hold)
         assert "_al_send_agent_close_hold_alert(" in src
         assert "_al_send_batch_agent_close_hold_alert" not in src

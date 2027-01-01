@@ -65,6 +65,11 @@ from backend.api.algo.agent_engine import (
 from datetime import date
 
 @pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
+@pytest.fixture(autouse=True)
 def _listed_contract():
     """#223: on a live tick the metric needs the contract's real expiry."""
     with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
@@ -400,8 +405,8 @@ class TestHoldStagedExactlyOnceZeroBrokerCalls:
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
              patch("backend.api.algo.actions_live._al_find_held_agent_close",
@@ -447,8 +452,8 @@ class TestHoldStagedExactlyOnceZeroBrokerCalls:
              patch("backend.shared.helpers.settings.get_bool", return_value=False), \
              patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    mock_suppression_check), \
              patch("backend.api.algo.order_hold_gate.record_held_order", mock_record_held), \
@@ -461,7 +466,7 @@ class TestHoldStagedExactlyOnceZeroBrokerCalls:
         # with THIS leg's own identity, not merely that nothing downstream
         # happened to run (a vacuous pass if the chain dead-ended earlier).
         mock_suppression_check.assert_awaited_once_with(
-            9001, "ZG0790", "NIFTY26NOV24000CE", "NFO", "BUY",
+            9001, "ZG0790", "NIFTY26NOV24000CE", "NFO", "BUY", product="NRML",
         )
         mock_record_held.assert_not_called(), "suppressed re-stage must not hold"
         mock_alert.assert_not_called(), "suppressed re-stage must not re-alert"

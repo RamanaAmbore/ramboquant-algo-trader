@@ -35,7 +35,7 @@ async def _held(options, futures):
          patch.object(expiry, "timestamp_indian", lambda: NOW), \
          patch.object(expiry, "expiry_close_held", lambda: True), \
          patch.object(expiry, "record_held_order", staged), \
-         patch.object(expiry, "_exp_leg_in_flight_this_session", AsyncMock(return_value=False)), \
+         patch("backend.api.algo.order_inflight.position_busy", AsyncMock(return_value=None)), \
          patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                AsyncMock(return_value=False)), \
          patch.object(ExpiryEngine, "_flush_staged_hold_alerts", AsyncMock()):

@@ -24,6 +24,11 @@ from backend.tests.test_actions import _make_broker_stub, _make_conns_stub
 
 
 @pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
+@pytest.fixture(autouse=True)
 def _no_kite_login(monkeypatch):
     """The per-account broker walk must not try a real Kite login (#216)."""
     monkeypatch.setattr("backend.brokers.connections.KiteConnection.get_kite_conn",

@@ -13,6 +13,12 @@ import pytest
 _SRC = Path("backend/api/algo/expiry.py").read_text()
 
 
+async def _exp_leg_in_flight_this_session(account, symbol, exchange, side, product=None):
+    """#224: these tests drive `position_busy` (side-free, keyed by product)."""
+    from backend.api.algo.order_inflight import position_busy
+    return await position_busy(account, exchange, symbol, product) is not None
+
+
 def test_exp_opt_pair_valid_exists():
     from backend.api.algo.expiry import _exp_opt_pair_valid
     assert _exp_opt_pair_valid is not None
@@ -411,10 +417,10 @@ async def test_close_positions_records_held_order_with_expiry_close_category():
 
     mock_record = AsyncMock(return_value=123)
 
-    async def _not_in_flight(account, symbol, exchange, side, product=None):
-        return False
+    async def _not_in_flight(*a, **k):
+        return None
 
-    with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+    with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
          patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
          patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                new=AsyncMock(return_value=False)), \
@@ -807,8 +813,8 @@ async def test_expiry_auto_close_holds_not_chases_real_path_at_60min_window():
     agent.slug = "expiry-day-itm-auto-close"
     agent.id = 42
 
-    async def _not_in_flight(account, symbol, exchange, side, product=None):
-        return False
+    async def _not_in_flight(*a, **k):
+        return None
 
     with patch("backend.api.algo.expiry.timestamp_indian", return_value=frozen_now), \
          patch("backend.api.algo.expiry.ExpiryEngine._fetch_option_positions",
@@ -817,7 +823,7 @@ async def test_expiry_auto_close_holds_not_chases_real_path_at_60min_window():
                return_value=[]), \
          patch("backend.api.algo.expiry.ExpiryEngine._fetch_underlying_ltps",
                return_value={"CRUDEOIL": 6200.0}), \
-         patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+         patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
          patch("backend.api.algo.expiry.expiry_close_held", return_value=True) as held_gate, \
          patch("backend.api.algo.expiry.record_held_order",
                new=AsyncMock(return_value=101)) as held_mock, \
@@ -879,8 +885,8 @@ async def test_expiry_auto_close_chases_when_operator_releases_the_hold():
         transaction_type="SELL", quantity=1, status=ChaseStatus.FILLED,
     )
 
-    async def _not_in_flight(account, symbol, exchange, side, product=None):
-        return False
+    async def _not_in_flight(*a, **k):
+        return None
 
     with patch("backend.api.algo.expiry.timestamp_indian", return_value=frozen_now), \
          patch("backend.api.algo.expiry.ExpiryEngine._fetch_option_positions",
@@ -889,7 +895,7 @@ async def test_expiry_auto_close_chases_when_operator_releases_the_hold():
                return_value=[]), \
          patch("backend.api.algo.expiry.ExpiryEngine._fetch_underlying_ltps",
                return_value={"CRUDEOIL": 6200.0}), \
-         patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+         patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
          patch("backend.api.algo.expiry.expiry_close_held", return_value=False), \
          patch("backend.api.algo.expiry.record_held_order",
                new=AsyncMock()) as held_mock, \
@@ -1018,7 +1024,6 @@ def _mock_db_session_with_rows(rows):
 
 class TestExpLegInFlightThisSession:
     def test_no_rows_returns_false(self, monkeypatch):
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
         mock_session = _mock_db_session_with_rows([])
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
@@ -1031,9 +1036,8 @@ class TestExpLegInFlightThisSession:
     def test_held_row_from_today_returns_true(self, monkeypatch):
         from types import SimpleNamespace
         from datetime import datetime, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
-        row = SimpleNamespace(status="HELD", created_at=datetime.now(timezone.utc))
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="HELD", created_at=datetime.now(timezone.utc))
         mock_session = _mock_db_session_with_rows([row])
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1048,9 +1052,8 @@ class TestExpLegInFlightThisSession:
         own dedup guard (status=='HELD' only) could never see."""
         from types import SimpleNamespace
         from datetime import datetime, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
-        row = SimpleNamespace(status="OPEN", created_at=datetime.now(timezone.utc))
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="OPEN", created_at=datetime.now(timezone.utc))
         mock_session = _mock_db_session_with_rows([row])
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1062,9 +1065,8 @@ class TestExpLegInFlightThisSession:
     def test_cancel_failed_row_from_today_returns_true(self, monkeypatch):
         from types import SimpleNamespace
         from datetime import datetime, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
-        row = SimpleNamespace(status="CANCEL_FAILED", created_at=datetime.now(timezone.utc))
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="CANCEL_FAILED", created_at=datetime.now(timezone.utc))
         mock_session = _mock_db_session_with_rows([row])
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1079,10 +1081,9 @@ class TestExpLegInFlightThisSession:
         genuinely new close this session."""
         from types import SimpleNamespace
         from datetime import datetime, timedelta, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
         stale = datetime.now(timezone.utc) - timedelta(days=5)
-        row = SimpleNamespace(status="OPEN", created_at=stale)
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="OPEN", created_at=stale)
         mock_session = _mock_db_session_with_rows([row])
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1136,9 +1137,8 @@ class TestExpLegInFlightThisSession:
         omits it keeps behaving exactly as before this fix."""
         from types import SimpleNamespace
         from datetime import datetime, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
-        row = SimpleNamespace(status="HELD", created_at=datetime.now(timezone.utc))
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="HELD", created_at=datetime.now(timezone.utc))
         mock_session = self._mock_db_session_filtering_by_product({"MIS": [row]})
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1153,9 +1153,8 @@ class TestExpLegInFlightThisSession:
         positions."""
         from types import SimpleNamespace
         from datetime import datetime, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
-        row = SimpleNamespace(status="HELD", created_at=datetime.now(timezone.utc))
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="HELD", created_at=datetime.now(timezone.utc))
         mock_session = self._mock_db_session_filtering_by_product({"NRML": [row]})
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1167,9 +1166,8 @@ class TestExpLegInFlightThisSession:
     def test_product_aware_still_blocks_the_matching_products_leg(self, monkeypatch):
         from types import SimpleNamespace
         from datetime import datetime, timezone
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
-        row = SimpleNamespace(status="HELD", created_at=datetime.now(timezone.utc))
+        row = SimpleNamespace(id=1, agent_id=None, source="", status="HELD", created_at=datetime.now(timezone.utc))
         mock_session = self._mock_db_session_filtering_by_product({"NRML": [row]})
         monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
 
@@ -1183,7 +1181,6 @@ class TestExpLegInFlightThisSession:
         check in actions_live.py (which fails open/False, since it only
         gates a re-ALERT) — this one guards a second REAL order, so a
         lookup failure must skip (True), not risk a duplicate."""
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
         def _boom():
             raise RuntimeError("db unreachable")
@@ -1219,14 +1216,15 @@ class TestClosePositionsSkipsInFlightLegs:
             ltp=80.0, residual_qty=1,
         )
 
-        async def _fake_in_flight(account, symbol, exchange, side, product=None):
-            return symbol == "CRUDEOIL26NOV5500CE"
+        async def _fake_in_flight(account, exchange, symbol, product, **k):
+            from backend.api.algo.order_inflight import Holder
+            return Holder(7, 99, "OPEN") if symbol == "CRUDEOIL26NOV5500CE" else None
 
         # 2026-11-23 fix (Part C): a real agent_id is required so
         # close_positions() doesn't refuse to stage the fresh leg's
         # HELD row (a hold with no agent_id can never be auto-released).
         engine = ExpiryEngine(agent_id=42)
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session",
+        with patch("backend.api.algo.order_inflight.position_busy",
                    new=_fake_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
@@ -1262,11 +1260,12 @@ class TestClosePositionsSkipsInFlightLegs:
             ltp=120.0, residual_qty=1,
         )
 
-        async def _always_in_flight(account, symbol, exchange, side, product=None):
-            return True
+        async def _always_in_flight(*a, **k):
+            from backend.api.algo.order_inflight import Holder
+            return Holder(7, 99, "OPEN")
 
         engine = ExpiryEngine()
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session",
+        with patch("backend.api.algo.order_inflight.position_busy",
                    new=_always_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=False), \
              patch("backend.api.algo.expiry.record_held_order",

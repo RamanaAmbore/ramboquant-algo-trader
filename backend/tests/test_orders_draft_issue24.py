@@ -27,6 +27,12 @@ from backend.tests.test_orders_drafts import sqlite_session_factory  # noqa: F40
 pytestmark = pytest.mark.asyncio
 
 
+async def _exp_leg_in_flight_this_session(account, symbol, exchange, side, product=None):
+    """#224: these tests drive `position_busy` (side-free, keyed by product)."""
+    from backend.api.algo.order_inflight import position_busy
+    return await position_busy(account, exchange, symbol, product) is not None
+
+
 def _boom(*_a, **_k):
     raise AssertionError("a draft must never touch the broker layer")
 
@@ -85,7 +91,6 @@ async def _seed_leg(factory, mode, status="OPEN"):
 
 
 async def test_draft_never_counts_as_in_flight_order(sqlite_session_factory):  # noqa: F811
-    from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
     await _seed_leg(sqlite_session_factory, "draft")
     with patch("backend.api.database.async_session", sqlite_session_factory):
         in_flight = await _exp_leg_in_flight_this_session(
@@ -94,7 +99,6 @@ async def test_draft_never_counts_as_in_flight_order(sqlite_session_factory):  #
 
 
 async def test_live_open_row_still_counts_as_in_flight(sqlite_session_factory):  # noqa: F811
-    from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
     await _seed_leg(sqlite_session_factory, "live")
     with patch("backend.api.database.async_session", sqlite_session_factory):
         in_flight = await _exp_leg_in_flight_this_session(

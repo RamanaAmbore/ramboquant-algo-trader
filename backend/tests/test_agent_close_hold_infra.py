@@ -391,8 +391,8 @@ class TestHoldCheckStagesHoldWithZeroBrokerCalls:
 
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
              patch("backend.api.algo.actions_live._al_find_held_agent_close",
@@ -427,8 +427,8 @@ class TestHoldCheckStagesHoldWithZeroBrokerCalls:
 
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
              patch("backend.api.algo.actions_live._al_find_held_agent_close",
@@ -473,8 +473,8 @@ class TestHoldCheckStagesHoldWithZeroBrokerCalls:
         mock_alert = AsyncMock()
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
              patch("backend.api.algo.actions_live._al_find_held_agent_close",
@@ -591,8 +591,8 @@ class TestCancelSuppressionWithinSameSession:
         mock_alert = AsyncMock()
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=True)), \
              patch("backend.api.algo.order_hold_gate.record_held_order", mock_record_held), \
@@ -624,11 +624,12 @@ class TestAgentCloseSharedInFlightGuard:
         agent = _make_agent(id=42)
         mock_record_held = AsyncMock()
         mock_alert = AsyncMock()
-        in_flight_check = AsyncMock(return_value=True)
+        from backend.api.algo.order_inflight import Holder
+        in_flight_check = AsyncMock(return_value=Holder(7, 42, "OPEN"))
         cancel_check = AsyncMock(return_value=False)
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
+             patch("backend.api.algo.order_inflight.position_busy",
                    new=in_flight_check), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=cancel_check), \
@@ -637,8 +638,8 @@ class TestAgentCloseSharedInFlightGuard:
             await _al_maybe_stage_agent_close_hold(agent, dict(_CLOSE_PARAMS), {})
 
         in_flight_check.assert_awaited_once_with(
-            _CLOSE_PARAMS["account"], _CLOSE_PARAMS["symbol"],
-            _CLOSE_PARAMS["exchange"], "BUY",
+            _CLOSE_PARAMS["account"], _CLOSE_PARAMS["exchange"],
+            _CLOSE_PARAMS["symbol"], "NRML", exclude_id=None,
         )
         cancel_check.assert_not_awaited()
         mock_record_held.assert_not_called()
@@ -653,8 +654,8 @@ class TestAgentCloseSharedInFlightGuard:
         mock_alert = AsyncMock()
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
-             patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-                   new=AsyncMock(return_value=False)), \
+             patch("backend.api.algo.order_inflight.position_busy",
+                   new=AsyncMock(return_value=None)), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
              patch("backend.api.algo.actions_live._al_find_held_agent_close",

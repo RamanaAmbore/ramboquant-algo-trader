@@ -26,6 +26,11 @@ import pytest
 from backend.api.algo.order_release import _chase_level_from_price_policy
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 # ── Unit tests for the read-side mapping helper ─────────────────────────
 
 @pytest.mark.parametrize("tag,expected", [

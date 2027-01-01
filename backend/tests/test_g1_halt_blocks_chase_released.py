@@ -58,6 +58,11 @@ import pytest
 # 1. order_release._chase_released() — halt gate
 # ═══════════════════════════════════════════════════════════════════════
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 class TestChaseReleasedHalt:
     @pytest.mark.asyncio
     async def test_halt_on_refuses_before_chase_order_and_returns_sentinel(self):

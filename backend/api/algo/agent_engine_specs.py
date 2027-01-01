@@ -797,7 +797,7 @@ BUILTIN_AGENTS.extend(_EXPIRY_RISK_AGENTS)
 # already-HELD leg (the per-leg dedup guard inside `record_held_order()`,
 # order_hold_gate.py, returns the existing HELD row's id instead of
 # duplicating it) AND for a leg the operator already released and is
-# still chasing (`_exp_leg_in_flight_this_session()`, expiry.py, skips
+# still chasing (`position_busy()`, expiry.py, skips
 # any leg with an unresolved order — HELD, OPEN, or CANCEL_FAILED —
 # already open this session). So a re-fire only ever stages a genuinely
 # NEW unnetted-ITM leg. Each preclose-alert agent gets the same 30-min

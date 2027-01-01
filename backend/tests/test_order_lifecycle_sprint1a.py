@@ -322,75 +322,20 @@ def test_al_place_resolve_params_falls_back_when_agent_has_no_id():
 
 
 @pytest.mark.asyncio
-async def test_place_order_set_product_template_applies_product_only():
-    """_place_order_set_product_template issues an UPDATE carrying
-    product for the given row id.
+async def test_place_order_intent_carries_product_on_the_insert():
+    """#224: the position check keys by product, so the row has it from the
+    insert (no follow-up UPDATE that could leave an MIS order keyed NRML)."""
+    from backend.api.algo.actions_live import _place_order_write_intent
 
-    `template_id`/`template_slug`/`overrides` params removed from the
-    signature entirely (Bracket/Template-GTT removal, T3.6, 2026-11) —
-    they used to be accepted but silently ignored (T3.1), and the
-    columns they would have written are now dropped."""
-    from backend.api.algo.actions_live import _place_order_set_product_template
+    write = AsyncMock(return_value=123)
+    with patch("backend.api.algo.actions._write_live_order", new=write), \
+         patch("backend.api.algo.order_events.write_event", new=AsyncMock()):
+        oid = await _place_order_write_intent(
+            MagicMock(), {"diagnostics": {}}, "ZG0790", "NIFTY25OCTFUT", "NFO",
+            "SELL", 50, 100.0, product="MIS")
 
-    captured: dict = {}
-
-    class _FakeSession:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        async def execute(self, stmt):
-            captured["stmt"] = stmt
-
-        async def commit(self):
-            captured["committed"] = True
-
-    with patch("backend.api.database.async_session", side_effect=lambda: _FakeSession()):
-        await _place_order_set_product_template(123, "MIS")
-
-    assert captured.get("committed") is True
-    # The compiled UPDATE carries only the product value — template_id
-    # is no longer written.
-    compiled_params = captured["stmt"].compile().params
-    assert compiled_params.get("product") == "MIS"
-    assert "template_id" not in compiled_params
-
-
-@pytest.mark.asyncio
-async def test_place_order_set_product_template_noop_when_product_absent():
-    """No product → no DB call at all (fast no-op)."""
-    from backend.api.algo.actions_live import _place_order_set_product_template
-
-    with patch("backend.api.database.async_session") as mock_session:
-        await _place_order_set_product_template(123, "")
-
-    mock_session.assert_not_called()
-
-
-@pytest.mark.asyncio
-async def test_place_order_set_product_template_swallows_db_failure():
-    """A DB failure in the follow-up UPDATE must never raise — the caller's
-    intent_id (already a real row id by this point) must never be
-    clobbered by this helper's own failure."""
-    from backend.api.algo.actions_live import _place_order_set_product_template
-
-    class _RaisingSession:
-        async def __aenter__(self):
-            return self
-
-        async def __aexit__(self, *exc):
-            return False
-
-        async def execute(self, stmt):
-            raise RuntimeError("DB down")
-
-        async def commit(self):
-            pass
-
-    with patch("backend.api.database.async_session", side_effect=lambda: _RaisingSession()):
-        await _place_order_set_product_template(123, "MIS")  # must not raise
+    assert oid == 123
+    assert write.await_args.kwargs["product"] == "MIS"
 
 
 def test_dispatch_live_action_passes_real_agent_to_place_order():

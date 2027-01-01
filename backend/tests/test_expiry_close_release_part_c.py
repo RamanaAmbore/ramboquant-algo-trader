@@ -50,6 +50,12 @@ import pytest
 import pytest_asyncio
 
 
+async def _exp_leg_in_flight_this_session(account, symbol, exchange, side, product=None):
+    """#224: these tests drive `position_busy` (side-free, keyed by product)."""
+    from backend.api.algo.order_inflight import position_busy
+    return await position_busy(account, exchange, symbol, product) is not None
+
+
 @pytest.fixture(autouse=True)
 def _reset_alert_dedup_sets():
     """Both the auto-release failure dedup (`background.py`) and the
@@ -921,10 +927,10 @@ class TestClosePositionsReleasePolicyWiring:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.expiry.record_held_order", new=AsyncMock()) as held_mock, \
              patch("backend.api.algo.expiry.chase_order", new=AsyncMock()) as chase_mock:
@@ -944,10 +950,10 @@ class TestClosePositionsReleasePolicyWiring:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
@@ -976,10 +982,10 @@ class TestClosePositionsReleasePolicyWiring:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
@@ -1002,10 +1008,10 @@ class TestClosePositionsReleasePolicyWiring:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
@@ -1033,11 +1039,11 @@ class TestExpiryCloseCancelSuppression:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
         cancel_check = AsyncMock(return_value=True)
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=cancel_check), \
@@ -1068,13 +1074,13 @@ class TestExpiryCloseCancelSuppression:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
         async def _boom(*a, **kw):
             raise RuntimeError("db unreachable")
 
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=_boom), \
@@ -1112,11 +1118,11 @@ class TestExpiryCloseHoldStagingAlert:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
         alert_mock = AsyncMock()
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
@@ -1149,11 +1155,11 @@ class TestExpiryCloseHoldStagingAlert:
             expiry=date.today(), quantity=1, product="NRML", residual_qty=1,
         )
 
-        async def _not_in_flight(account, symbol, exchange, side, product=None):
-            return False
+        async def _not_in_flight(*a, **k):
+            return None
 
         alert_mock = AsyncMock()
-        with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_not_in_flight), \
+        with patch("backend.api.algo.order_inflight.position_busy", new=_not_in_flight), \
              patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
              patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                    new=AsyncMock(return_value=False)), \
@@ -1332,7 +1338,6 @@ class TestExpLegInFlightCancelFailedPaths:
         """A plain HELD row must keep blocking unconditionally — the
         CANCEL_FAILED re-verification path must never be reached for
         it (no broker-truth lookup at all)."""
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
         row = _make_row(status="HELD")
         row.created_at = datetime.now(timezone.utc)
@@ -1359,7 +1364,6 @@ class TestExpLegInFlightCancelFailedPaths:
 
     @pytest.mark.asyncio
     async def test_all_cancel_failed_and_confirmed_gone_unblocks(self):
-        from backend.api.algo.expiry import _exp_leg_in_flight_this_session
 
         row = _make_row(status="CANCEL_FAILED")
         row.created_at = datetime.now(timezone.utc)

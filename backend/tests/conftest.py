@@ -752,3 +752,13 @@ def _recovery_lookups_offline(request, monkeypatch):
         monkeypatch.setattr(guard, "resume_unsaved", AsyncMock(return_value=False))
         # their rows carry no id only to skip the broker read
         monkeypatch.setattr(guard, "never_sent", lambda row: False)
+
+
+@pytest.fixture
+def position_free():
+    """#224: the position gate reports every contract free. For tests of other
+    behaviour that run a close / place / release path with no order table."""
+    from unittest.mock import AsyncMock, patch
+    with patch("backend.api.algo.order_inflight.position_busy",
+               new=AsyncMock(return_value=None)):
+        yield

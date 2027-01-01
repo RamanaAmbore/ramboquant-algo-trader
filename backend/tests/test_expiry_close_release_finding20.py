@@ -37,6 +37,12 @@ from backend.api.algo.expiry import ExpiryEngine, OptionPosition, FuturePosition
 # Gap 1 — 3+-leg MCX netting, theta-priority competition, partial residual
 # ═══════════════════════════════════════════════════════════════════════
 
+async def _exp_leg_in_flight_this_session(account, symbol, exchange, side, product=None):
+    """#224: these tests drive `position_busy` (side-free, keyed by product)."""
+    from backend.api.algo.order_inflight import position_busy
+    return await position_busy(account, exchange, symbol, product) is not None
+
+
 class TestThreePlusLegThetaPriorityPartialResidual:
     """CRUDEOIL, one account, three legs, no futures. Hand-worked walk
     (confirmed against the real `_net_commodity_group` greedy algorithm):
@@ -290,7 +296,6 @@ class TestInFlightGuardRealSqlitePredicate:
             ))
             await s.commit()
 
-        from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
 
         with patch("backend.api.database.async_session", factory):
             blocked = await _exp_leg_in_flight_this_session(
@@ -315,7 +320,6 @@ class TestInFlightGuardRealSqlitePredicate:
             ))
             await s.commit()
 
-        from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
 
         with patch("backend.api.database.async_session", factory):
             blocked = await _exp_leg_in_flight_this_session(
@@ -338,7 +342,6 @@ class TestInFlightGuardRealSqlitePredicate:
             ))
             await s.commit()
 
-        from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
 
         with patch("backend.api.database.async_session", factory):
             blocked = await _exp_leg_in_flight_this_session(
@@ -363,7 +366,6 @@ class TestInFlightGuardRealSqlitePredicate:
             ))
             await s.commit()
 
-        from backend.api.algo.order_inflight import _exp_leg_in_flight_this_session
 
         with patch("backend.api.database.async_session", factory):
             blocked = await _exp_leg_in_flight_this_session(

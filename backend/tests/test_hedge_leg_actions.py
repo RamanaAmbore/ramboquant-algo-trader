@@ -90,6 +90,11 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 def _make_conns_stub(account: str) -> MagicMock:
     c = MagicMock()
     c.conn = {account: object()}
@@ -142,7 +147,6 @@ def _place_order_patches(broker, conns, mock_chase, *, write_live_order_return=4
         patch("backend.api.algo.chase.chase_order", new=mock_chase),
         patch("backend.api.algo.actions._write_live_order",
               new=AsyncMock(return_value=write_live_order_return)),
-        patch("backend.api.algo.actions_live._place_order_set_product_template", new=AsyncMock()),
         patch("backend.brokers.get_broker", return_value=broker),
         patch("backend.brokers.client.is_cutover_on", return_value=False),
         patch("backend.api.algo.actions_live._al_hedge_close_guard",
@@ -1421,7 +1425,6 @@ class TestHedgeCloseGuardRaceCondition:
                  patch("backend.brokers.adapters.kite.get_lot_size", new=AsyncMock(return_value=50)), \
                  patch("backend.api.algo.chase.chase_order", new=mock_chase), \
                  patch("backend.api.algo.actions._write_live_order", new=AsyncMock(return_value=42)), \
-                 patch("backend.api.algo.actions_live._place_order_set_product_template", new=AsyncMock()), \
                  patch("backend.brokers.get_broker", return_value=broker), \
                  patch("backend.brokers.client.is_cutover_on", return_value=False), \
                  patch("backend.brokers.broker_apis.fetch_positions", side_effect=fake_fetch_positions), \
@@ -1463,7 +1466,6 @@ class TestHedgeCloseGuardRaceCondition:
                  patch("backend.brokers.adapters.kite.get_lot_size", new=AsyncMock(return_value=50)), \
                  patch("backend.api.algo.chase.chase_order", new=mock_chase), \
                  patch("backend.api.algo.actions._write_live_order", new=AsyncMock(return_value=42)), \
-                 patch("backend.api.algo.actions_live._place_order_set_product_template", new=AsyncMock()), \
                  patch("backend.brokers.get_broker", return_value=broker), \
                  patch("backend.brokers.client.is_cutover_on", return_value=False), \
                  patch("backend.brokers.broker_apis.fetch_positions", side_effect=fake_fetch_positions), \
@@ -1505,7 +1507,6 @@ class TestHedgeCloseGuardRaceCondition:
                  patch("backend.brokers.adapters.kite.get_lot_size", new=AsyncMock(return_value=50)), \
                  patch("backend.api.algo.chase.chase_order", new=mock_chase), \
                  patch("backend.api.algo.actions._write_live_order", new=AsyncMock(return_value=42)), \
-                 patch("backend.api.algo.actions_live._place_order_set_product_template", new=AsyncMock()), \
                  patch("backend.brokers.get_broker", return_value=broker), \
                  patch("backend.brokers.client.is_cutover_on", return_value=False), \
                  patch("backend.brokers.broker_apis.fetch_positions", return_value=[flat_df]), \

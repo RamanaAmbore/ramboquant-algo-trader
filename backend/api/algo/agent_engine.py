@@ -56,6 +56,10 @@ from backend.api.algo.agent_engine_latch import (
     _v2_real_matches,
     _v2_dedup_exact_matches,
 )
+from backend.api.algo.order_inflight import ledger
+from backend.api.algo.agent_engine_refusal import (
+    REFUSED_KEYS, is_refused_retry, release_preamble_claim, settle_refusal,
+)
 from backend.api.algo.agent_engine_dispatch_helpers import (
     _ae_fanout_matches,
     _ae_is_aggregate_match,
@@ -150,8 +154,6 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
         _V2_LATCH.clear()
 
 
-
-
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
     """Clear per-key latches for rows that were OBSERVED to have
     recovered past the hysteresis re-arm band this tick (fix #9). A key
@@ -193,6 +195,8 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
         if obs.get('fired'):
             continue
         key = _latch_key(agent_slug, obs)
+        if store is _V2_LATCH and key in REFUSED_KEYS and _v2_recovered_past_band(obs):
+            REFUSED_KEYS.discard(key)
         if key in store and _v2_recovered_past_band(obs):
             store.pop(key, None)
             logger.info(
@@ -273,6 +277,8 @@ def _hydrate_latch_from_rows(rows, today) -> None:
             continue
         if detail.get('replay_mode'):
             continue
+        for m in detail.get('released_matches') or []:  # #224: refused, not consumed
+            _V2_LATCH.pop(_latch_key(slug, m), None)
         latched = detail.get('latched_matches')
         if latched is None:
             latched = detail.get('matches') or []
@@ -317,7 +323,7 @@ async def _v2_hydrate_latch() -> None:
             result = await session.execute(
                 select(Agent.slug, AgentEvent.detail, AgentEvent.timestamp)
                 .join(AgentEvent, AgentEvent.agent_id == Agent.id)
-                .where(AgentEvent.event_type.in_(('triggered', 'triggered_suppressed')))
+                .where(AgentEvent.event_type.in_(('triggered', 'triggered_suppressed', 'latch_released')))
                 # sim/replay fires must never hydrate the LIVE latch — a
                 # sim run that happened to fire the same (agent, metric,
                 # scope, account) key would otherwise poison the real
@@ -372,11 +378,6 @@ from backend.api.algo.agent_engine_pnl_history import (  # noqa: F401
 # ---------------------------------------------------------------------------
 # v2 condition-tree helpers
 # ---------------------------------------------------------------------------
-
-
-
-
-
 
 
 def _symbol_exchange_open(exchange: str, ctx: dict, symbol: "str | None" = None) -> bool:
@@ -961,8 +962,6 @@ async def _agent_execution_mode_tag(agent, *, sim_mode: bool = False,
     return _MODE_TAG_FOR.get(resolved, "")
 
 
-
-
 def _v2_cfg():
     """
     Read the gate/suppression parameters. Reads from the DB-backed
@@ -1297,18 +1296,6 @@ async def migrate_order_action_type_rename() -> None:
         )
 
 
-
-
-
-
-
-
-
-
-
-
-
-
 def _build_context(now, sim_overrides: dict | None = None) -> dict:
     """
     Build the base context dict consumed by the schedule/market-open check
@@ -1370,9 +1357,6 @@ def _build_context(now, sim_overrides: dict | None = None) -> dict:
 # Pure-boolean helpers extracted from run_cycle to reduce its cyclomatic
 # complexity. Each returns True when the agent SHOULD be skipped on the
 # current tick. No mutation of agent state; no DB calls.
-
-
-
 
 
 def _cycle_outside_fire_at(agent, now, *, bypass_schedule: bool) -> bool:
@@ -1526,14 +1510,6 @@ from backend.api.algo.agent_engine_given import (  # noqa: F401  re-export
 )
 
 
-
-
-
-
-
-
-
-
 def _preamble_utcnow() -> "datetime":
     """Patchable wall-clock read, isolated so tests can simulate elapsed
     cooldown windows (t0 -> t0+5m -> t0+31m) without a real sleep."""
@@ -1606,8 +1582,6 @@ async def _cycle_preamble_alert_cooldown_ready(
     if claimed:
         agent.preamble_alert_last_fired_at = now_
     return claimed
-
-
 
 
 async def _cycle_claim_preamble_activation(
@@ -1907,19 +1881,22 @@ async def _cycle_run_preamble(
             )
             alert_log_ready = False
 
-    for entry in preamble:
-        if not isinstance(entry, dict):
-            continue
-        etype = entry.get("type")
-        try:
-            await _cycle_dispatch_preamble_entry(
-                agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
-                context=context, broadcast_fn=broadcast_fn,
-                can_fire_once=can_fire_once, alert_log_ready=alert_log_ready,
-                replay_mode=replay_mode,
-            )
-        except Exception as e:
-            logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
+    with ledger() as led:
+        for entry in preamble:
+            if not isinstance(entry, dict):
+                continue
+            etype = entry.get("type")
+            try:
+                await _cycle_dispatch_preamble_entry(
+                    agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
+                    context=context, broadcast_fn=broadcast_fn,
+                    can_fire_once=can_fire_once, alert_log_ready=alert_log_ready,
+                    replay_mode=replay_mode,
+                )
+            except Exception as e:
+                logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
+    if can_fire_once and led.foreign and not led.placed:
+        await release_preamble_claim(agent)
 
 
 def _cycle_evaluate_agent(agent, context: dict, cfg: dict, now, alert_state: dict,
@@ -1985,8 +1962,6 @@ def _cycle_evaluate_agent(agent, context: dict, cfg: dict, now, alert_state: dic
     except Exception as e:
         logger.error(f"Agent [{agent.slug}] v2 evaluate failed: {e}")
         return [], []
-
-
 
 
 def _cycle_maybe_buffer_fire(
@@ -2103,14 +2078,6 @@ def _cycle_maybe_buffer_fire(
         'debounce_min':    debounce_min,
     })
     return True
-
-
-
-
-
-
-
-
 
 
 def _ae_cycle_pre_gates_pass(agent, now, *, any_market_open: bool,
@@ -2592,14 +2559,6 @@ async def _ae_dispatch_suppressed_entry(entry: dict, suppressed_ids: dict,
         })
 
 
-
-
-
-
-
-
-
-
 async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
                                       broadcast_fn) -> None:
     """Commit all side-effects for a surviving (non-suppressed) fire.
@@ -2641,11 +2600,13 @@ async def _ae_dispatch_survivor_entry(entry: dict, now, context: dict,
     from backend.api.algo.actions import _HALT_MEMO_KEY
     context[_HALT_MEMO_KEY] = {}
     try:
-        await _ae_dispatch_survivor_entry_body(
-            entry, now, context, broadcast_fn, agent=agent,
-            matches_=matches_, result=result, sim_mode_p=sim_mode_p,
-            replay_mode_p=replay_mode_p,
-        )
+        with ledger() as led:
+            await _ae_dispatch_survivor_entry_body(
+                entry, now, context, broadcast_fn, agent=agent,
+                matches_=matches_, result=result, sim_mode_p=sim_mode_p,
+                replay_mode_p=replay_mode_p,
+            )
+        await settle_refusal(agent, entry, led, broadcast_fn)
     finally:
         context.pop(_HALT_MEMO_KEY, None)
 
@@ -2723,7 +2684,9 @@ async def _ae_dispatch_survivor_entry_body(
         getattr(agent, "has_explicit_alert", False) is True
         and bool(agent.events)
     )
-    if use_explicit_alert:
+    if is_refused_retry(agent, entry):  # #224: this breach was already announced
+        rich_result = RICH_ALERT_NOTHING_TO_REPORT
+    elif use_explicit_alert:
         rich_result = False
     else:
         rich_result = await _v2_send_rich_alert(
@@ -2947,7 +2910,8 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         # silently resolve to the literal "TOTAL" string.
         action_ctx["_matched_row"] = None if is_aggregate else match_entry.get('row')
         action_ctx["_matched_row_scope"] = None if is_aggregate else match_entry.get('scope')
-        await execute(agent, agent.actions, action_ctx)
+        with ledger(match=match_entry):
+            await execute(agent, agent.actions, action_ctx)
 
 
 async def _cycle_dispatch_survivors(
@@ -2990,16 +2954,6 @@ async def _cycle_dispatch_survivors(
         await _ae_dispatch_survivor_entry(entry, now, context, broadcast_fn)
 
 
-
-
-
-
-
-
-
-
-
-
 # ---------------------------------------------------------------------------
 # Agent-id lookup cache + chase terminal event writer
 # ---------------------------------------------------------------------------
@@ -3032,8 +2986,6 @@ async def get_agent_id_by_slug(slug: str) -> int | None:
 async def _get_manual_agent_id() -> int | None:
     """Back-compat shim — delegates to get_agent_id_by_slug('manual')."""
     return await get_agent_id_by_slug("manual")
-
-
 
 
 async def record_manual_event(

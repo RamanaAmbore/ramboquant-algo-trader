@@ -22,6 +22,7 @@ own cooldown/schedule, not a loop inside this engine).
 
 import asyncio
 from dataclasses import dataclass, field
+from types import SimpleNamespace
 from datetime import date, datetime, time as dtime, timedelta, timezone
 from typing import Callable, Optional
 
@@ -420,17 +421,18 @@ def _exp_net_one_pair(
     return remaining_opt[id(A)]
 
 
-# `_EXP_IN_FLIGHT_STATUSES`, `_exp_leg_in_flight_this_session`,
+# `_EXP_IN_FLIGHT_STATUSES`, the position gate,
 # `_exp_verify_cancel_failed_leg`, `_exp_alert_cancel_failed_stale` moved
 # to `order_inflight.py` (2026-11-24, audit finding #3) so
 # `actions_live.py`'s `_al_maybe_stage_agent_close_hold` can call the
 # SAME in-flight guard this engine uses, instead of growing its own
 # byte-identical copy. Imported here, under their original names, so
-# every existing `patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", ...)`
+# every existing `patch("backend.api.algo.expiry.claim_or_refuse", ...)`
 # call site keeps working unchanged.
 from backend.api.algo.order_inflight import (  # noqa: E402
     _EXP_IN_FLIGHT_STATUSES,
-    _exp_leg_in_flight_this_session,
+    claim_or_refuse,
+    position_lock,
     _exp_verify_cancel_failed_leg,
     _exp_alert_cancel_failed_stale,
     _CANCEL_FAILED_ALERTED,
@@ -1242,7 +1244,7 @@ class ExpiryEngine:
         stages a HELD row via `record_held_order` instead, which already
         creates its own AlgoOrder row and so was never affected by this
         bug). It used to call `chase_order()` directly with no
-        `algo_order_id` at all: `_exp_leg_in_flight_this_session()` (the
+        `algo_order_id` at all: `position_busy()` (the
         double-close guard in `close_positions()`'s own loop, just above
         this call) queries `AlgoOrder` rows to decide whether a leg is
         already being worked — with no row, a re-fire ~30 minutes later
@@ -1287,7 +1289,6 @@ class ExpiryEngine:
         `intent`) but non-fatal, the same tolerance
         `_place_order_set_product_template` already accepts.
         """
-        from types import SimpleNamespace
         from backend.api.algo.actions import _write_live_order
         from backend.api.algo.actions_live import _on_algo_order_write_failure
         from backend.api.routes.orders_helpers import _live_chase_config
@@ -1444,105 +1445,101 @@ class ExpiryEngine:
                 # Determine transaction type: close long → SELL, close short → BUY
                 txn = "SELL" if effective > 0 else "BUY"
                 qty = abs(effective)
-                if await _exp_leg_in_flight_this_session(pos.account, pos.tradingsymbol,
-                                                          pos.exchange, txn,
-                                                          product=pos.product):
-                    logger.info(
-                        f"Expiry: {pos.tradingsymbol} ({pos.account}) already has an "
-                        f"unresolved order this session (HELD/OPEN/CANCEL_FAILED) — "
-                        f"skipping re-stage/re-chase"
-                    )
-                    continue
-                if expiry_close_held():
-                    if self._agent_id is None:
-                        logger.error(
-                            f"Expiry: refusing to stage HELD close for {pos.tradingsymbol} "
-                            f"({pos.account}) — this ExpiryEngine has no agent_id, and a "
-                            f"HELD row with no agent_id can never be auto-released. "
-                            f"Skipping this leg; it needs manual attention."
+                async with position_lock(pos.account, pos.tradingsymbol):
+                    if not await claim_or_refuse(
+                            SimpleNamespace(id=self._agent_id, slug=self._agent_slug), "expiry_close",
+                            pos.account, pos.exchange, pos.tradingsymbol, pos.product, txn, qty):
+                        continue
+                    if expiry_close_held():
+                        if self._agent_id is None:
+                            logger.error(
+                                f"Expiry: refusing to stage HELD close for {pos.tradingsymbol} "
+                                f"({pos.account}) — this ExpiryEngine has no agent_id, and a "
+                                f"HELD row with no agent_id can never be auto-released. "
+                                f"Skipping this leg; it needs manual attention."
+                            )
+                            continue
+                        # 2026-11-24 fix (audit #1): an operator-cancelled EXPIRY_CLOSE hold
+                        # must not be re-staged on the next fire; same generic check as
+                        # AGENT_CLOSE (agent_id + identity + CANCELLED with no broker id).
+                        from backend.api.algo.actions_live import (
+                            _al_agent_close_recently_cancelled_this_session,
                         )
-                        continue
-                    # 2026-11-24 fix (audit #1): an operator-cancelled EXPIRY_CLOSE hold
-                    # must not be re-staged on the next fire; same generic check as
-                    # AGENT_CLOSE (agent_id + identity + CANCELLED with no broker id).
-                    from backend.api.algo.actions_live import (
-                        _al_agent_close_recently_cancelled_this_session,
-                    )
-                    if await _al_agent_close_recently_cancelled_this_session(
-                        self._agent_id, pos.account, pos.tradingsymbol, pos.exchange, txn,
-                        operator_only=True, product=pos.product,  # #112, #110 G14
-                        since=(release_policy or {}).get("cycle_start"),
-                    ):
-                        logger.info(
-                            f"Expiry: {pos.tradingsymbol} ({pos.account}) {txn} was "
-                            f"explicitly cancelled earlier this session — suppressing "
-                            f"re-stage"
+                        if await _al_agent_close_recently_cancelled_this_session(
+                            self._agent_id, pos.account, pos.tradingsymbol, pos.exchange, txn,
+                            operator_only=True, product=pos.product,  # #112, #110 G14
+                            since=(release_policy or {}).get("cycle_start"),
+                        ):
+                            logger.info(
+                                f"Expiry: {pos.tradingsymbol} ({pos.account}) {txn} was "
+                                f"explicitly cancelled earlier this session — suppressing "
+                                f"re-stage"
+                            )
+                            continue
+                        terms = self._staged_hold_terms(pos, release_policy, equity_close_utc,
+                                                        mcx_close_utc)
+                        if terms is None:
+                            continue
+                        auto_release_at, price_policy = terms
+                        held_row_id = await record_held_order(
+                            HoldCategory.EXPIRY_CLOSE,
+                            account=pos.account, symbol=pos.tradingsymbol,
+                            exchange=pos.exchange, side=txn, qty=qty,
+                            product=pos.product, reason="expiry close (held by default)",
+                            agent_id=self._agent_id,
+                            price_policy=price_policy, intent="close",
+                            auto_release_at=auto_release_at,
                         )
+                        # 2026-11-28 fix: accumulate instead of alerting
+                        # immediately — see the comment above `staged_holds`'
+                        # own declaration for why. One batched alert fires
+                        # after the loop (in the `finally` below), covering
+                        # every leg genuinely staged this pass.
+                        if held_row_id is not None:
+                            staged_holds.append({
+                                "held_order_id": held_row_id,
+                                "account": pos.account,
+                                "symbol": pos.tradingsymbol,
+                                "exchange": pos.exchange,
+                                "side": txn,
+                                "qty": qty,
+                                "reason": "expiry close (held by default)",
+                            })
                         continue
-                    terms = self._staged_hold_terms(pos, release_policy, equity_close_utc,
-                                                    mcx_close_utc)
-                    if terms is None:
+
+                    built = await self._prepare_direct_chase(pos, txn, qty)
+                    if built is None:
+                        # AlgoOrder pre-persist failed (DB exception) — fail
+                        # closed. Never call chase_order() without a tracking
+                        # row behind it (see `_prepare_direct_chase`'s own
+                        # docstring). Other legs in this same pass proceed.
                         continue
-                    auto_release_at, price_policy = terms
-                    held_row_id = await record_held_order(
-                        HoldCategory.EXPIRY_CLOSE,
+                    cfg, oid = built
+
+                    async def _chase_one(p=pos, t=txn, q=qty, c=cfg, algo_order_id=oid):
+                        result = await chase_order(
+                            account=p.account,
+                            symbol=p.tradingsymbol,
+                            transaction_type=t,
+                            quantity=q,
+                            cfg=c,
+                            on_event=self.on_event,
+                            agent_id=self._agent_id,
+                            algo_order_id=algo_order_id,
+                        )
+                        if result.status == ChaseStatus.FILLED:
+                            self.state.closed.append(result)
+                            self.state.total_slippage += result.slippage
+                        else:
+                            self.state.failed.append(result)
+                        return result
+
+                    self.state.pending_chases[pos.tradingsymbol] = ChaseResult(
                         account=pos.account, symbol=pos.tradingsymbol,
-                        exchange=pos.exchange, side=txn, qty=qty,
-                        product=pos.product, reason="expiry close (held by default)",
-                        agent_id=self._agent_id,
-                        price_policy=price_policy, intent="close",
-                        auto_release_at=auto_release_at,
+                        transaction_type=txn, quantity=qty,
+                        status=ChaseStatus.PENDING,
                     )
-                    # 2026-11-28 fix: accumulate instead of alerting
-                    # immediately — see the comment above `staged_holds`'
-                    # own declaration for why. One batched alert fires
-                    # after the loop (in the `finally` below), covering
-                    # every leg genuinely staged this pass.
-                    if held_row_id is not None:
-                        staged_holds.append({
-                            "held_order_id": held_row_id,
-                            "account": pos.account,
-                            "symbol": pos.tradingsymbol,
-                            "exchange": pos.exchange,
-                            "side": txn,
-                            "qty": qty,
-                            "reason": "expiry close (held by default)",
-                        })
-                    continue
-
-                built = await self._prepare_direct_chase(pos, txn, qty)
-                if built is None:
-                    # AlgoOrder pre-persist failed (DB exception) — fail
-                    # closed. Never call chase_order() without a tracking
-                    # row behind it (see `_prepare_direct_chase`'s own
-                    # docstring). Other legs in this same pass proceed.
-                    continue
-                cfg, oid = built
-
-                async def _chase_one(p=pos, t=txn, q=qty, c=cfg, algo_order_id=oid):
-                    result = await chase_order(
-                        account=p.account,
-                        symbol=p.tradingsymbol,
-                        transaction_type=t,
-                        quantity=q,
-                        cfg=c,
-                        on_event=self.on_event,
-                        agent_id=self._agent_id,
-                        algo_order_id=algo_order_id,
-                    )
-                    if result.status == ChaseStatus.FILLED:
-                        self.state.closed.append(result)
-                        self.state.total_slippage += result.slippage
-                    else:
-                        self.state.failed.append(result)
-                    return result
-
-                self.state.pending_chases[pos.tradingsymbol] = ChaseResult(
-                    account=pos.account, symbol=pos.tradingsymbol,
-                    transaction_type=txn, quantity=qty,
-                    status=ChaseStatus.PENDING,
-                )
-                tasks.append(_chase_one())
+                    tasks.append(_chase_one())
         finally:
             # Runs even when the loop above raised partway through — a
             # leg already staged HELD (its `record_held_order()` call

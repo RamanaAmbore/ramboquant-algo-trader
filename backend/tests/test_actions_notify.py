@@ -34,6 +34,11 @@ import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 def _make_agent(slug: str = "test-agent", id_: int = 1):
     agent = MagicMock()
     agent.slug = slug
@@ -285,7 +290,6 @@ async def test_action_place_order_captures_real_chase_outcome(status_name, detai
          patch("backend.brokers.adapters.kite.get_lot_size", new=AsyncMock(return_value=50)), \
          patch("backend.api.algo.chase.chase_order", new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order", new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template", new=AsyncMock()), \
          patch("backend.brokers.get_broker", return_value=broker), \
          patch("backend.brokers.client.is_cutover_on", return_value=False):
         await _action_place_order(agent, context, params)

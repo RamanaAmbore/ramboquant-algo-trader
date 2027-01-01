@@ -100,7 +100,7 @@ def test_close_positions_asks_for_the_operator_only_check():
     from backend.api.algo.expiry import ExpiryEngine
     src = inspect.getsource(ExpiryEngine.close_positions)
     assert "operator_only=True" in src
-    assert src.index("_exp_leg_in_flight_this_session(") < src.index("operator_only=True")
+    assert src.index("claim_or_refuse(") < src.index("operator_only=True")
 
 
 def test_generic_agent_close_path_keeps_the_older_check():

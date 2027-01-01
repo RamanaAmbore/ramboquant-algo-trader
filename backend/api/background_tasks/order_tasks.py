@@ -424,7 +424,7 @@ async def _recover_stuck_open_agent_close_rows() -> int:
     gap, nothing ever resolves the row — `order-poll` skips it (no
     `broker_order_id` to query), `recover_live_chases` needs
     `next_attempt_at` (never set, since no chase ever actually ran),
-    and `_exp_leg_in_flight_this_session`/the AGENT_CLOSE sibling then
+    and `position_busy`/the AGENT_CLOSE sibling then
     treat `OPEN` as unconditionally in-flight forever.
 
     FIXED (G2, audit-2, 2026-12) — this retry used to go straight to

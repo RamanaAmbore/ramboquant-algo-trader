@@ -439,11 +439,11 @@ class TestGenericPlaceOrderActionTemplateParamsRemoved:
         result = _al_place_resolve_params(agent, {}, {"account": "ZG0790"})
         assert len(result) == 8
 
-    def test_place_order_set_product_template_signature(self):
+    def test_place_order_write_intent_has_no_template_params(self):
         import inspect as _inspect
-        from backend.api.algo.actions_live import _place_order_set_product_template
-        sig = _inspect.signature(_place_order_set_product_template)
-        assert list(sig.parameters) == ["row_id", "product"]
+        from backend.api.algo.actions_live import _place_order_write_intent
+        params = _inspect.signature(_place_order_write_intent).parameters
+        assert not {"template_id", "template_slug", "overrides"} & set(params)
 
     def test_al_place_build_overrides_removed(self):
         import backend.api.algo.actions_live as al

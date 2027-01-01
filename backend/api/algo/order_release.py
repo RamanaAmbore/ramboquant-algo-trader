@@ -49,6 +49,7 @@ from typing import Callable
 
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.order_pool import run_order
+from backend.api.algo.order_inflight import release_refusal
 from backend.api.algo.order_hold import HoldCategory, parse_hold_record, release_price
 from backend.api.algo.order_release_gate import closed_exchange_reason
 
@@ -696,6 +697,9 @@ async def release_held_order(order_id: int, actor: str) -> dict:
         # auto-release deadline; AGENT_CLOSE has its own timeout semantics.
         is_expiry_close_release = rec.get("category") == HoldCategory.EXPIRY_CLOSE.value
 
+        if why := await release_refusal(row, rec.get("category")):  # #224
+            return {"ok": False, "reason": why, "status": "HELD"}
+
         try:
             broker = get_broker(row.account)
             pos_result = await _release_verify_position(s, row, order_id, actor)
@@ -949,6 +953,8 @@ async def release_repeated_rejection_hold(order_id: int, actor: str) -> dict:
         rec = parse_hold_record(row.hold_json) or {}
         if rec.get("category") != "agent_order":
             return {"ok": False, "reason": "not a repeated-rejection hold", "status": row.status}
+        if why := await release_refusal(row, "agent_order"):  # #224
+            return {"ok": False, "reason": why, "status": "HELD"}
 
         if row.intent == "close":
             remaining = int(row.quantity) - int(row.filled_quantity or 0)
@@ -1054,14 +1060,6 @@ async def _resume_chase_after_hold(
         # active around its own body (refcounted, so the two marks stack
         # correctly and this one's release here is independent of that).
         _ch_mark_chase_inactive(row_id)
-
-
-# `release_template_exit` removed (Bracket/Template-GTT removal, T3.1,
-# 2026-11) — it called `_fire_template_attach_on_fill`, deleted along
-# with `backend/api/algo/template_attach.py`. Confirmed zero live rows
-# carry `hold_json.category == "template_exit"` on prod or dev (direct
-# DB check), so this release path had no production row to handle at
-# removal time.
 
 
 # ── Release dispatch registry ───────────────────────────────────────────

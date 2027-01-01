@@ -94,7 +94,7 @@ async def record_held_order(category: HoldCategory, *, account: str, symbol: str
     returned ITS id instead of creating a genuinely separate hold — the
     second product's close was silently absorbed into the first's row
     and never itself staged, even once the companion
-    `_exp_leg_in_flight_this_session()` in-flight guard (above this
+    `position_busy()` in-flight guard (above this
     call, in `close_positions()`'s loop) was ALSO made product-aware.
     """
     from sqlalchemy import select

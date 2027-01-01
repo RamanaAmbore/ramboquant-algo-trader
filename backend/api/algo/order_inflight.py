@@ -1,18 +1,18 @@
-"""Shared "is this leg already being worked this session" guard.
+"""The shared "is this contract already being worked" gate (#224).
 
-Extracted from `expiry.py` (2026-11-24, audit finding #3) so both
-`expiry.py`'s `close_positions()` AND `actions_live.py`'s
-`_al_maybe_stage_agent_close_hold` (the exit-tp-short-option staging
-path) can call the SAME check, instead of `actions_live.py` growing its
-own byte-identical copy — exactly the duplication-drift pattern audit
-finding #18 flags for the sibling context shims. Neither call site needs
-a new import cycle: this module imports nothing from `expiry.py` or
-`actions_live.py`.
+`position_busy()` is the one check used before an agent close, held close,
+chase-close, place-order, expiry staging and a held-order release.
+`claim_or_refuse()` adds the skip log, audit and alert.
 
 Database-backed (not pure) — deliberately NOT part of `order_hold.py`,
 whose own docstring commits to "no database, no broker calls".
 """
+import asyncio
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
 from datetime import datetime, timezone
+from types import SimpleNamespace
 
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -21,129 +21,237 @@ logger = get_logger(__name__)
 _EXP_IN_FLIGHT_STATUSES = ("HELD", "OPEN", "CANCEL_FAILED")
 
 
-async def _exp_leg_in_flight_this_session(
-    account: str, symbol: str, exchange: str, side: str,
-    product: "str | None" = None,
-) -> bool:
-    """True when this exact (account, symbol, exchange, side[, product])
-    already has an unresolved `AlgoOrder` from the CURRENT trading
-    session (see `expiry_freeze.session_date_of`) — status `HELD`
-    (staged, awaiting operator release), `OPEN` (released and actively
-    chasing, or a live chase placed directly when hold is off), or
-    `CANCEL_FAILED` (a cancel attempt that may still leave the broker
-    order resting).
+@dataclass(frozen=True)
+class Holder:
+    """Who holds a contract. `order_id` is None when the rows could not be
+    read (unknown is treated as busy)."""
+    order_id: "int | None"
+    agent_id: "int | None" = None
+    status: str = "UNKNOWN"
+    source: str = ""
 
-    `product` (2026-11-29 fix, audit finding R5) — optional; `None`
-    (the default) means "match on identity alone, regardless of
-    product", the exact pre-existing behaviour every caller/test that
-    doesn't pass it keeps unchanged. A symbol legitimately held under
-    TWO products at once (e.g. NRML and MIS) produces two independent
-    `OptionPosition` rows in `expiry.py:scan_positions()`'s own book —
-    without a product dimension here, the first product's leg being
-    staged/chasing made this check return True for the SECOND product's
-    leg too (same account/symbol/exchange/side), silently skipping it
-    at the `continue` in `close_positions()`'s loop. Passing `product`
-    narrows the match so both product legs are tracked and staged/
-    closed independently, matching `record_held_order()`'s own,
-    identically-motivated `product` dedup fix.
+    def describe(self) -> str:
+        if self.order_id is None:
+            return "the order rows could not be read"
+        return f"order #{self.order_id} ({self.status}, {self.source or 'manual'})"
 
-    2026-11-22 fix (see `expiry.py:close_positions()`'s own docstring
-    for the full incident this closes): `record_held_order()`'s own
-    dedup guard only matches `status == 'HELD'`, so it alone cannot see
-    a row the operator already released and is still chasing. This
-    check runs BEFORE that guard, for BOTH the held-staging branch and
-    the live-chase branch, so a re-scan (an agent's own periodic
-    re-fire) can never stage or place a second order for a leg that
-    already has one outstanding this session — regardless of which
-    branch created the first one.
 
-    2026-11-24 fix (audit finding #3): generalized beyond EXPIRY_CLOSE
-    — `_al_maybe_stage_agent_close_hold` (AGENT_CLOSE, e.g.
-    exit-tp-short-option) now calls this SAME check too. Before this,
-    a released row that was `OPEN` and still chasing was invisible to
-    AGENT_CLOSE's own dedup (which only sees `status=='HELD'` rows), so
-    a second HELD row could stage and auto-release while the first
-    chase was live — `position_matches` still passes (net still short/
-    long), so the result was a second order that flips the leg. This
-    check is identity-only, with no `HoldCategory` filter, so it also
-    correctly blocks an AGENT_CLOSE re-stage attempt for a leg an
-    EXPIRY_CLOSE hold is already working, and vice versa — the same
-    real-world hazard `record_held_order`'s own dedup is deliberately
-    identity-only for (see that function's own docstring).
+async def position_busy(
+    account: str, exchange: str, symbol: str, product: "str | None",
+    *, exclude_id: "int | None" = None,
+) -> "Holder | None":
+    """#224: the one "is this contract already being worked" check. The key is
+    the exact contract per account and product, with no side. None = free.
 
-    Deliberately existence-based across EVERY row from today's session
-    for this identity, not just the most recent one — an account could
-    in principle have more than one row for the same leg this session
-    (e.g. a CANCEL_FAILED row followed by a fresh attempt), and any one
-    of them being unresolved is reason enough to skip.
+    Holds: a live-mode row that is HELD, OPEN or CANCEL_FAILED, from the
+    current session (`expiry_freeze.session_date_of`) or with a chase running
+    now. Paper, shadow, sim and draft rows place nothing at the broker.
+    A CANCEL_FAILED row is verified against the broker and stops holding once
+    it is confirmed ended. `product=None` matches every product.
 
-    On any lookup failure, fails TOWARD SKIPPING (returns True) — the
-    opposite failure direction from the sibling cancel-suppression
-    check in `actions_live.py`, and deliberately so: that check guards
-    an alert-only re-stage (failing open just means "the operator sees
-    the reminder again", harmless), while this one guards whether a
-    SECOND REAL ORDER gets placed or staged (failing open there risks
-    exactly the double-close incident this function exists to prevent).
-    A transient DB error here costs one skipped re-scan tick, which the
-    next tick (or the operator's own manual review) recovers from.
+    `exclude_id` is the row being released: it never holds against itself,
+    and of the other HELD rows only an older one (lower id) does, so two held
+    rows on one contract cannot block each other for ever.
 
-    2026-11-23 fix (Part C): a `CANCEL_FAILED` row alone no longer
-    blocks forever. `HELD` and `OPEN` rows are unconditionally
-    blocking, as before (they are, respectively, still awaiting
-    operator action, or actively being worked by a chase — neither
-    needs re-verification). When EVERY unresolved row from today's
-    session is `CANCEL_FAILED`, each is checked against real broker
-    truth via `_exp_verify_cancel_failed_leg` rather than assumed to
-    be forever resting: confirmed genuinely gone (cancelled/rejected/
-    expired, or filled and reconciled) → no longer blocking; confirmed
-    still resting at the broker, or truth unavailable → stays
-    blocking, and an alert fires either way (never a silent guess).
+    A lookup failure returns an unknown `Holder`: nothing is placed.
     """
     from sqlalchemy import select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    from backend.api.algo.chase import is_chase_active
     from backend.api.algo.expiry_freeze import session_date_of
     try:
-        _filters = [
+        filters = [
             AlgoOrder.account == account,
             AlgoOrder.symbol == symbol,
             AlgoOrder.exchange == exchange,
-            AlgoOrder.transaction_type == side,
             AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES),
-            # A draft (mode='draft', status='OPEN') places nothing at the
-            # broker and is never worked by a chase, so it is never an
-            # in-flight order that should suppress an expiry/agent close.
-            AlgoOrder.mode != "draft",
+            AlgoOrder.mode == "live",
         ]
         if product is not None:
-            _filters.append(AlgoOrder.product == product)
+            filters.append(AlgoOrder.product == product)
+        if exclude_id is not None:
+            filters.append(AlgoOrder.id != exclude_id)
         async with async_session() as s:
             rows = (await s.execute(
-                select(AlgoOrder).where(*_filters)
+                select(AlgoOrder).where(*filters).order_by(AlgoOrder.id)
             )).scalars().all()
         if not rows:
-            return False
-        now = datetime.now(timezone.utc)
-        today_session = session_date_of(now)
-        todays_rows = [r for r in rows if session_date_of(r.created_at) == today_session]
-        if not todays_rows:
-            return False
-        unconditionally_blocking = [r for r in todays_rows if r.status != "CANCEL_FAILED"]
-        if unconditionally_blocking:
-            return True
-        # Every one of today's rows is CANCEL_FAILED — verify each
-        # against real broker truth rather than assuming it's still
-        # resting forever (see `_exp_verify_cancel_failed_leg`).
-        for r in todays_rows:
-            if await _exp_verify_cancel_failed_leg(r):
-                return True
-        return False
+            return None
+        today = session_date_of(datetime.now(timezone.utc))
+        rows = [r for r in rows
+                if session_date_of(r.created_at) == today or is_chase_active(r.id)]
+        if exclude_id is not None:
+            rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
+        for r in sorted(rows, key=lambda r: r.status == "CANCEL_FAILED"):
+            if r.status != "CANCEL_FAILED" or await _exp_verify_cancel_failed_leg(r):
+                return Holder(r.id, r.agent_id, r.status, str(r.source or ""))
+        return None
     except Exception as e:
         logger.warning(
-            f"In-flight check failed for {symbol} ({account}), "
-            f"skipping this leg rather than risking a duplicate order: {e}"
+            f"Position check failed for {symbol}, treating it as busy "
+            f"rather than risking a duplicate order: {e}"
         )
+        return Holder(None)
+
+
+_LOCKS: "dict[tuple[str, str], asyncio.Lock]" = {}
+
+
+def position_lock(account: str, symbol: str) -> asyncio.Lock:
+    """Held across "check, then write the order row", so two tasks of this
+    process cannot both find the contract free."""
+    return _LOCKS.setdefault((account, symbol), asyncio.Lock())
+
+
+# ── Outcome ledger ──────────────────────────────────────────────────────────
+@dataclass
+class Ledger:
+    """What the gate decided inside one fire / row / action."""
+    parent: "Ledger | None" = None
+    placed: int = 0
+    refused: int = 0
+    foreign: int = 0     # refused because of somebody else's order
+    blocked_matches: list = field(default_factory=list)
+
+    def note(self, what: str) -> None:
+        node = self
+        while node is not None:
+            setattr(node, what, getattr(node, what) + 1)
+            node = node.parent
+
+    @property
+    def blocked(self) -> bool:
+        return bool(self.refused) and not self.placed
+
+
+_LEDGER: "ContextVar[Ledger | None]" = ContextVar("position_ledger", default=None)
+
+
+def current_ledger() -> "Ledger | None":
+    return _LEDGER.get()
+
+
+@contextmanager
+def ledger(parent: "Ledger | None" = None, match: "dict | None" = None):
+    """Collect gate outcomes. `match` (a fan-out row) is recorded on the parent
+    when everything for that row was refused for another order."""
+    led = Ledger(parent=parent or _LEDGER.get())
+    token = _LEDGER.set(led)
+    try:
+        yield led
+    finally:
+        _LEDGER.reset(token)
+        if match is not None and led.foreign and not led.placed and led.parent:
+            led.parent.blocked_matches.append(match)
+
+
+# One alert per (acting agent, contract, holder) until the contract is free.
+_EPISODES: set = set()
+
+
+async def claim_or_refuse(
+    agent, action: str, account: str, exchange: str, symbol: str,
+    product: "str | None", side: str, qty: int,
+    *, exclude_id: "int | None" = None,
+) -> bool:
+    """True = the contract is free, go ahead. False = place nothing: the skip
+    is logged, and when somebody else holds it, audited and alerted once."""
+    holder = await position_busy(account, exchange, symbol, product, exclude_id=exclude_id)
+    led = _LEDGER.get()
+    key = (account, exchange, symbol, product)
+    if holder is None:
+        _EPISODES.difference_update({e for e in _EPISODES if e[1] == key})
+        if led:
+            led.note("placed")
         return True
+    agent_id = getattr(agent, "id", None)
+    # An agent re-scanning its own pending order is the normal quiet skip.
+    own = exclude_id is None and agent_id is not None and holder.agent_id == agent_id
+    if led:
+        led.note("refused")
+        if not own:
+            led.note("foreign")
+    slug = getattr(agent, "slug", None) or "unknown"
+    reason = f"{side} {qty} {symbol} ({exchange}, {product}) is held by {holder.describe()}"
+    logger.info(f"[POSITION] {slug}: {action} skipped: {reason}")
+    if exclude_id is None:
+        await _log_skip(agent, action, symbol, reason)
+    if own:
+        return False
+    episode = (agent_id, key, holder.order_id)
+    if episode not in _EPISODES:
+        _EPISODES.add(episode)
+        _audit_skip(slug, agent_id, action, account, reason)
+        await _alert_refused(slug, agent_id, action, account, exchange, symbol, side, qty, reason)
+    return False
+
+
+async def release_refusal(row, category: "str | None") -> "str | None":
+    """Why this held row cannot be released now, else None."""
+    source = str(getattr(row, "source", "") or "")
+    slug = source.removeprefix("agent:") if source.startswith("agent:") else (category or "release")
+    if category == "expiry_close":
+        slug = "expiry-close"
+    agent = SimpleNamespace(id=getattr(row, "agent_id", None), slug=slug)
+    free = await claim_or_refuse(
+        agent, "release", row.account, row.exchange, row.symbol, row.product,
+        row.transaction_type, int(row.quantity), exclude_id=row.id)
+    return None if free else "another order is working on this position"
+
+
+async def _log_skip(agent, action: str, symbol: str, reason: str) -> None:
+    try:
+        from backend.api.algo.events import log_event
+        await log_event(
+            agent, "action_skipped", f"Action {action} skipped: {reason}",
+            {"action_type": action, "symbol": symbol, "skip_reason": reason,
+             "agent_kind": getattr(agent, "kind", None)},
+            sim_mode=False, mode="live",
+        )
+    except Exception as e:
+        logger.warning(f"action_skipped log_event failed: {e}")
+
+
+def _audit_skip(slug: str, agent_id, action: str, account: str, reason: str) -> None:
+    try:
+        from backend.api.audit import write_audit_event
+        from backend.shared.helpers.utils import mask_account
+        write_audit_event(
+            category="agent.action", action=f"AGENT_{action.upper()}_SKIPPED",
+            actor_username=f"agent:{slug}", actor_role="system",
+            target_type="agent", target_id=str(agent_id) if agent_id else None,
+            summary=f"{action} skipped acct={mask_account(account)}: {reason}"[:1000],
+            status_code=409,
+        )
+    except Exception as e:
+        logger.warning(f"refusal audit failed: {e}")
+
+
+async def _alert_refused(slug, agent_id, action, account, exchange, symbol,
+                         side, qty, reason) -> None:
+    """Expiry closes and loss stops are urgent; others are an order alert."""
+    try:
+        from backend.shared.helpers.alert_utils import (
+            _DISPATCH_LOGGER, send_order_failure_alert)
+        from backend.shared.helpers.utils import mask_account
+        if "expiry" in slug or slug.startswith("loss-") or action == "expiry_close":
+            body = f"Nothing placed. Account {mask_account(account)}: {reason}"
+            _DISPATCH_LOGGER.warning(
+                f"[POSITION-BUSY] {body}",
+                extra={"tags": ["agent", "alert"], "alert_event": "agent_close_hold",
+                       "title": f"{action} refused: {slug}", "body": body,
+                       "action_required": True, "agent_id": agent_id, "agent_name": slug},
+            )
+            return
+        await asyncio.to_thread(
+            send_order_failure_alert,
+            account=account, symbol=symbol, exchange=exchange, side=side, qty=qty,
+            mode="live", source=f"agent:{slug}", error=f"{action} skipped: {reason}",
+            agent_id=agent_id, bypass_gates=True,
+        )
+    except Exception as e:
+        logger.warning(f"refusal alert failed: {e}")
 
 
 async def _exp_verify_cancel_failed_leg(row) -> bool:

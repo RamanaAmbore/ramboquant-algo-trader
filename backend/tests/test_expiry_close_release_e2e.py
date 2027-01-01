@@ -302,8 +302,8 @@ async def _e2e_stage_held_row(factory, frozen_now, lone_itm_call, agent_like, re
                return_value=[]), \
          patch("backend.api.algo.expiry.ExpiryEngine._fetch_underlying_ltps",
                return_value={"CRUDEOIL": 6200.0}), \
-         patch("backend.api.algo.expiry._exp_leg_in_flight_this_session",
-               new=AsyncMock(return_value=False)), \
+         patch("backend.api.algo.order_inflight.position_busy",
+               new=AsyncMock(return_value=None)), \
          patch("backend.api.algo.expiry.expiry_close_held", return_value=True):
         await _action_live_expiry_auto_close(agent_like, real_context, {})
 

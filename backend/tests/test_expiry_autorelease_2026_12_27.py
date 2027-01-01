@@ -26,8 +26,8 @@ async def _stage(policy):
     from backend.api.algo.expiry import ExpiryEngine
 
     async def _free(*a, **k):
-        return False
-    with patch("backend.api.algo.expiry._exp_leg_in_flight_this_session", new=_free), \
+        return None
+    with patch("backend.api.algo.order_inflight.position_busy", new=_free), \
          patch("backend.api.algo.expiry.expiry_close_held", return_value=True), \
          patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                new=AsyncMock(return_value=False)), \

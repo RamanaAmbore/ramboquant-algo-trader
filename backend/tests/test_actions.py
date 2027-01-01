@@ -18,6 +18,11 @@ import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 # ---------------------------------------------------------------------------
 # _fetch_ltp — unit tests
 # ---------------------------------------------------------------------------
@@ -153,9 +158,7 @@ async def test_action_place_order_ltp_fetched_via_helper():
                new=AsyncMock(return_value=50)), \
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
-               new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()) as mock_set_pt, \
+               new=AsyncMock(return_value=42)) as mock_write, \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 
@@ -163,12 +166,8 @@ async def test_action_place_order_ltp_fetched_via_helper():
 
     # chase_order called — LTP fetch succeeded and preflight didn't block.
     mock_chase.assert_called_once()
-    # product follow-up write was attempted for the intent row.
-    # (Bracket/Template-GTT removal, T3.6, 2026-11:
-    # _place_order_set_product_template's signature is now (row_id,
-    # product) only — the template_id/template_slug/overrides kwargs it
-    # used to accept and silently ignore are gone.)
-    mock_set_pt.assert_called_once_with(42, "NRML")
+    # product is on the intent row's own insert (#224).
+    assert mock_write.await_args.kwargs["product"] == "NRML"
 
 
 # ---------------------------------------------------------------------------
@@ -217,8 +216,6 @@ async def test_action_place_order_chase_aggressiveness_high_threads_through():
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
                new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()), \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 
@@ -293,8 +290,6 @@ async def test_action_place_order_no_aggressiveness_key_matches_prior_bare_chase
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
                new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()), \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 
@@ -351,8 +346,6 @@ async def test_action_place_order_chase_level_high_threads_through():
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
                new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()), \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 
@@ -399,8 +392,6 @@ async def test_action_place_order_chase_level_wins_over_legacy_chase_aggressiven
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
                new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()), \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 
@@ -457,8 +448,6 @@ async def test_action_place_order_qty_key_fallback_when_quantity_absent():
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
                new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()), \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 
@@ -497,8 +486,6 @@ async def test_action_place_order_quantity_key_wins_over_qty():
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
                new=AsyncMock(return_value=42)), \
-         patch("backend.api.algo.actions_live._place_order_set_product_template",
-               new=AsyncMock()), \
          patch("backend.brokers.get_broker",              return_value=broker), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
 

@@ -27,6 +27,11 @@ _ROW_PARAMS = {"account": {"$row": "account_id"}, "symbol": {"$row": "symbol"},
                "exchange": {"$row": "exchange"}}
 
 
+@pytest.fixture(autouse=True)
+def _position_free(position_free):
+    """No order table here: the #224 position gate reports free."""
+
+
 def _spec():
     return next(a for a in agent_engine.BUILTIN_AGENTS if a["slug"] == _SLUG)
 
@@ -170,8 +175,8 @@ async def test_staging_passes_the_deadline_only_with_auto_release_on(auto):
                       AsyncMock(return_value=False)), \
          patch.object(actions_live, "_al_find_held_agent_close", AsyncMock(return_value=None)), \
          patch.object(actions_live, "_al_send_agent_close_hold_alert", alert), \
-         patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-               AsyncMock(return_value=False)), \
+         patch("backend.api.algo.order_inflight.position_busy",
+               AsyncMock(return_value=None)), \
          patch("backend.api.algo.order_hold_gate.record_held_order", rec):
         await actions_live._al_maybe_stage_agent_close_hold(
             _agent(), {"account": "A1", "symbol": _SYM, "exchange": "NFO",
@@ -227,8 +232,8 @@ async def test_three_legs_of_one_account_are_all_staged_in_one_cycle():
                       AsyncMock(return_value=False)), \
          patch.object(actions_live, "_al_find_held_agent_close", AsyncMock(return_value=None)), \
          patch.object(actions_live, "_al_send_agent_close_hold_alert", AsyncMock()), \
-         patch("backend.api.algo.order_inflight._exp_leg_in_flight_this_session",
-               AsyncMock(return_value=False)), \
+         patch("backend.api.algo.order_inflight.position_busy",
+               AsyncMock(return_value=None)), \
          patch("backend.api.algo.order_hold_gate.record_held_order", rec), \
          patch.object(agent_engine, "_v2_send_rich_alert", AsyncMock(return_value=False)), \
          patch.object(agent_engine, "dispatch", AsyncMock()), \

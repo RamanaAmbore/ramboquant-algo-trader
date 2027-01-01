@@ -75,7 +75,7 @@ async def _agent_list() -> dict[str, int]:
     now = datetime.now(timezone.utc)
     with patch.object(expiry, "record_held_order", staged), \
             patch.object(expiry, "expiry_close_held", return_value=True), \
-            patch.object(expiry, "_exp_leg_in_flight_this_session", AsyncMock(return_value=False)), \
+            patch("backend.api.algo.order_inflight.position_busy", AsyncMock(return_value=None)), \
             patch("backend.api.algo.actions_live._al_agent_close_recently_cancelled_this_session",
                   AsyncMock(return_value=False)), \
             patch.object(ExpiryEngine, "_flush_staged_hold_alerts", AsyncMock()):

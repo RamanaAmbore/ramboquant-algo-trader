@@ -152,7 +152,7 @@ async def _ch_hold_on_repeated_rejection(
     persisting one just for this "would make `recover_live_chases()`
     start resuming expiry-close chases on restart — a materially bigger
     change ... and not requested." That was true at the time, but was
-    also the exact bug D2 fixes: without a row, `_exp_leg_in_flight_
+    also the exact bug D2 fixes: without a row, `position_busy
     this_session()` (expiry.py's own double-close guard) could never see
     an in-progress direct-chase, letting a re-fire ~30 minutes later
     place a second close. `expiry.py:_prepare_direct_chase()` now

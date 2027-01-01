@@ -17,6 +17,7 @@ Module layout (split from the original 2580-line file):
 """
 
 import asyncio
+from backend.api.algo.order_inflight import Ledger, current_ledger, ledger
 from backend.api.priority_levels import at_action_level  # agent actions: level 1 (#197)
 from backend.shared.helpers.tasks import spawn_retained
 import importlib
@@ -1183,6 +1184,7 @@ async def execute(agent, actions: list, context: dict):
     _prod_branch = is_prod_branch()
     if _prod_branch:
         context["halt_live_trading"] = await resolve_halt_once(context)
+    refusals = Ledger(parent=current_ledger())  # #224: this chain's position refusals
     for action_index, action in enumerate(actions):
         if action_index > 0 and _prod_branch:
             context["halt_live_trading"] = await resolve_halt_once({})
@@ -1232,33 +1234,22 @@ async def execute(agent, actions: list, context: dict):
             )
             continue
 
+        if refusals.refused and action_type in ("order", "place_order"):
+            await _al_log_action_skipped(
+                agent, action_type, params, "an earlier action in this chain was refused",
+                tag, sim_mode, level="warning", mode=mode)
+            continue
+
         try:
             params = resolve_action_params(action_type, params, context)
-            ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
-            if not ok:
+            with ledger(refusals) as led:
+                ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
+            if not ok or led.blocked:  # refused: already logged as skipped
                 continue
             await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)
         except Exception as e:
             await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e, mode=mode)
             continue
-
-
-# `_build_template_overrides` removed (Bracket/Template-GTT removal,
-# T3.6, 2026-11) — its only caller, `actions_live._al_place_build_
-# overrides`, was removed in the same commit; both built the override
-# dict for `AlgoOrder.template_overrides_json`, a dropped column.
-#
-# `_al_apply_template`/`_maybe_attach_template_from_action` removed
-# (Bracket/Template-GTT removal, T3.1, 2026-11) — both called
-# `apply_template_to_order`, which was deleted along with
-# `backend/api/algo/template_attach.py`. Confirmed zero active/inactive
-# agents reference `template_id`/`template_slug` in their actions or
-# preamble (prod + dev DB check) before removing this. The generic
-# `template_id`/`template_slug`/override params on `place_order`/`order`
-# actions were removed from the grammar schema in T3.2, and the dead
-# `params.get(...)` reads that fed them were finally removed from
-# `actions_live.py` in T3.6 (2026-11) — see `_build_template_overrides`'s
-# own removal note above.
 
 
 async def _write_live_order(agent, action_type: str, resolved: dict,
