@@ -310,15 +310,19 @@ Each consumer keeps its own window; they are not copies of one value. Do not mer
 
 | Window | Value | Where | What it decides |
 |---|---|---|---|
+| Quote served from cache first | 3 s (setting `quote.cached_first_s`; 0 for strict reads) | `api/helpers/quote_gateway.py` | How old a cached quote may be and be served without a new broker call |
 | Quote fallback | 10 s (setting `quote.stale_max_s`) | `api/helpers/quote_gateway.py` | How old a good quote may be and still be served after a failed or slow fetch |
 | Quote label on the ticket | 10 s (`QUOTE_STALE_AFTER_MS`) | `frontend/src/lib/order/quoteGuard.js` | When the depth panel says the quote is old. A literal: the screen does not read the setting |
 | Ticker status | 60 s | `brokers/kite_ticker.py`, `brokers/mmap_ticker.py` `status()` | Which subscribed symbols are listed as stale in health views |
 | Late fill | 60 s (`DELAYED_AFTER_S`) | `api/algo/trade_fill_context.py` | Fill row marked `delayed` |
 | Screen tick feed | 75 s (`TICK_STALE_MS`, `STALE_THRESHOLD_MS`) | `frontend/src/lib/data/tickStaleness.svelte.js`, `symbolStoreArbitration.js` | "TICKS STALE" badge, and when a stored live price may be replaced. The two are pinned equal by `symbolStoreMergeWiring.test.js` |
 | Fill context cache | 120 s | `api/algo/trade_fill_context.py` | Cached tick or positions frame too old to record against a fill |
-| Entry baseline guard | 180 s | `api/algo/entry_baseline.py` | Data too old to write an entry baseline |
+| Entry baseline guard | 180 s | `api/algo/entry_baseline.py` | Age of a fill beyond which the underlying spot is no longer fetched for it |
 | Market probe | 15 min | `shared/helpers/market_probe.py` | Last trade older than this means the exchange is not trading |
 | P&L sync | 3 days | `api/background_tasks/pnl_sync.py` | Broker history sync reported as overdue |
 | Stored LTP field | 7 days (`LTP_FIELD_STALE_MS`) | `frontend/src/lib/data/symbolStoreArbitration.js` | Bound on how long an unrefreshed last price survives in the screen store |
+| FX rate table | fresh 24 h, usable 7 days | `shared/helpers/fx_rates.py` | After 24 h a new table is fetched; an older one is served flagged stale up to 7 days |
+| Saved funds file | 4 days (`MAX_AGE_DAYS`) | `api/helpers/funds_persist.py` | Older file is not loaded at start |
+| Macro figures in the market digest | 180 days | `shared/helpers/market_digest.py` | Older figure is left out |
 
 Backend paths are under `backend/`.
