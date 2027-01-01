@@ -45,6 +45,9 @@ const CHART_URL = `/charts?symbol=${encodeURIComponent('NIFTY 50')}&mode=live`;
  * @param {import('@playwright/test').Locator} svg
  */
 async function sweepHover(page, svg) {
+  // On a short (landscape) viewport the plot starts below the fold and the
+  // mouse cannot reach it until it is scrolled into view (#155).
+  await svg.evaluate((el) => el.scrollIntoView({ block: 'center' }));
   const box = await svg.boundingBox();
   if (!box) return null;
   for (const frac of [0.5, 0.35, 0.65, 0.25, 0.75]) {

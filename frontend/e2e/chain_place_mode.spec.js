@@ -94,4 +94,24 @@ test.describe('Chain Place-mode toggle', () => {
       expect(box.y + box.height).toBeLessThanOrEqual(viewport.height + 4);
     }
   });
+
+  // #155: the landscape project is outside the release gate, so the short-screen
+  // layout is checked here at that size on every project.
+  test('short landscape screen: form footer on screen, side buttons not covered by the bar', async ({ page }) => {
+    await page.setViewportSize({ width: 800, height: 360 });
+    await loginAsAdmin(page);
+    await mockDerivativesApi(page);
+    await mockChainEnv(page);
+    await page.goto('/admin/derivatives');
+    await page.waitForLoadState('domcontentloaded');
+    await openChain(page);
+    await modal0(page).getByRole('tab', { name: 'Ticket', exact: true }).click();
+
+    const footer = page.locator('.oes-modal .ot-footer').first();
+    await expect(footer).toBeVisible({ timeout: 5000 });
+    const box = await footer.boundingBox();
+    expect(box.y + box.height).toBeLessThanOrEqual(364);
+
+    await modal0(page).locator('.ot-side-btn').first().click({ trial: true, timeout: 10_000 });
+  });
 });

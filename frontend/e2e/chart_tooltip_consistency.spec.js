@@ -191,6 +191,8 @@ test.describe('runtime tooltip computed styles', () => {
   async function hoverTooltipStyles(page, svgSel) {
     const svg = page.locator(svgSel).first();
     await svg.waitFor({ state: 'visible', timeout: 20000 });
+    // Landscape: the plot starts below the fold (#155).
+    await svg.evaluate((el) => el.scrollIntoView({ block: 'center' }));
     const box = await svg.boundingBox();
     expect(box, `${svgSel} must have a bounding box`).not.toBeNull();
     const tooltip = page.locator('.chart-tooltip').first();

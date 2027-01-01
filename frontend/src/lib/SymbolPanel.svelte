@@ -3808,6 +3808,18 @@
   .fs-sheet .oes-body-fit ~ .oes-bottom-panel { flex: 1 1 13rem; }
   /* The book here is small: its list has no floor, so the last order is reachable. */
   .fs-sheet .oes-bottom-panel { --fs-fill-min: 0px; }
+  /* Landscape phones (#155): the book under the bar left the form and chain no
+     height, so the bar covered their buttons. The popup scrolls instead, and
+     the ticket footer stays at the foot of the form area. */
+  @media (max-height: 500px) {
+    .oes-modal:not(.oes-modal-inline) > .oes-body.oes-body { flex: 1 0 6rem; }
+    .oes-modal:not(.oes-modal-inline) > .oes-bottom-panel.oes-bottom-panel { flex: 0 0 11rem; }
+    .oes-modal:not(.oes-modal-inline) .oes-ticket-body :global(.ot-footer) {
+      position: sticky;
+      bottom: 0;
+      background: var(--algo-bg-elev2);
+    }
+  }
   /* Bottom body fills the bottom-panel's fixed slot; LogPanel inside
      manages its own internal scroll for the active tab. */
   .oes-bottom-body {
