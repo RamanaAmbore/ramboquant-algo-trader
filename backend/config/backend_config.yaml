@@ -212,14 +212,14 @@ kite_ticker:
 # growth. The `as_of` date drives a "stale > 90 days" warning the
 # tool surfaces back to the LLM so it knows not to over-weight it.
 macros:
-  repo_rate_pct:        6.50    # RBI repo rate
-  repo_rate_as_of:      "2025-12-06"
-  cpi_yoy_pct:          5.20    # CPI inflation, y-o-y
-  cpi_as_of:            "2025-11-30"
-  iip_yoy_pct:          3.80    # Industrial production, y-o-y
-  iip_as_of:            "2025-11-30"
-  gdp_growth_pct:       6.40    # Latest quarterly GDP growth
-  gdp_as_of:            "2025-09-30"
+  repo_rate_pct:        6.00    # RBI repo rate
+  repo_rate_as_of:      "2026-12-04"
+  cpi_yoy_pct:          6.17    # CPI inflation, y-o-y
+  cpi_as_of:            "2026-11-30"
+  iip_yoy_pct:          2.80    # Industrial production, y-o-y
+  iip_as_of:            "2026-11-30"
+  gdp_growth_pct:       7.90    # Latest quarterly GDP growth
+  gdp_as_of:            "2026-09-30"
   # USD/INR is not kept here: it comes from the live FX table (fx_rates.py).
 
 # Broker connection issue thresholds — queried daily by CONNCHECK TLM tool.
