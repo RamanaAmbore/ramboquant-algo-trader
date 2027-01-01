@@ -29,10 +29,10 @@ def test_limiter_counts_immediate_and_delayed_calls_per_level(priority_groups):
         lim.throttle("quote")
     lim.throttle("unknown")
     rows = _rows()
-    assert set(rows) == {("limiter:quote", "normal"), ("limiter:quote", "order")}
-    assert rows["limiter:quote", "normal"]["waited"] == 0
-    assert rows["limiter:quote", "order"]["waited"] == 1
-    assert rows["limiter:quote", "order"]["max_ms"] >= 50
+    assert set(rows) == {("limiter:quote", "L3"), ("limiter:quote", "L2")}
+    assert rows["limiter:quote", "L3"]["waited"] == 0
+    assert rows["limiter:quote", "L2"]["waited"] == 1
+    assert rows["limiter:quote", "L2"]["max_ms"] >= 50
 
 
 def test_conn_pools_count_every_call_and_expose_it():
@@ -45,6 +45,6 @@ def test_conn_pools_count_every_call_and_expose_it():
     asyncio.run(go())
     assert {k: r["n"] for k, r in _rows().items()} == {
         (res, lvl): 1 for res in ("conn-call-pool", "conn-book-pool")
-        for lvl in ("normal", "order")}
+        for lvl in ("L3", "L2")}
     assert perf.snapshot()["waits"] == wait_stats.snapshot()
     assert not perf._events  # fast calls add no events

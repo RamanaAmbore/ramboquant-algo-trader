@@ -85,7 +85,7 @@ _SENTINEL_NO_CAPTURE = object()
 
 
 _executor = TimedExecutor(max_workers=8, thread_name_prefix="chase",
-                          resource="chase-pool", level="order")
+                          resource="chase-pool", level="L1")
 
 # Maximum consecutive broker errors before a chase loop is aborted and an
 # alert is fired.  Distinct from `max_attempts` (the unfilled cap): this

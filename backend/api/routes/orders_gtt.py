@@ -44,7 +44,7 @@ from backend.api.auth_guard import auth_or_demo_guard, admin_guard, should_mask_
 from backend.api.cache import get_or_fetch, invalidate
 from backend.api.schemas import GttCancelResponse, GttListResponse, GttRow
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.brokers.priority import as_order
+from backend.brokers.priority import as_safety
 from backend.shared.helpers.recovery import dedup_log_error
 from backend.shared.helpers.utils import mask_account
 
@@ -228,7 +228,7 @@ async def _cancel_gtt(account: str, gtt_id: str, exchange: Optional[str]) -> str
 
     broker_id = getattr(broker, "broker_id", "")
     try:
-        result = as_order(broker.cancel_gtt)(gtt_id, exchange=exchange)
+        result = as_safety(broker.cancel_gtt)(gtt_id, exchange=exchange)
     except NotImplementedError as e:
         raise HTTPException(
             status_code=501,

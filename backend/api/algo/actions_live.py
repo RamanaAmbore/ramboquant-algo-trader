@@ -14,7 +14,7 @@ actions_preflight.py at module top (no cycle).
 import asyncio
 
 from backend.shared.helpers.ramboq_logger import get_logger
-from backend.brokers.priority import as_order
+from backend.brokers.priority import as_order, as_safety
 from backend.api.algo.actions_preflight import run_preflight, diagnose_live_failure
 from backend.shared.exchanges import exch_or_default
 
@@ -1794,7 +1794,7 @@ async def _action_live_cancel_order(agent, context: dict, params: dict):
 
     try:
         await loop.run_in_executor(
-            None, as_order(lambda: broker.cancel_order(order_id, variety=variety))
+            None, as_safety(lambda: broker.cancel_order(order_id, variety=variety))
         )
     except Exception:
         await persist_stopped(stopped)  # a restart must not resume the chase
@@ -1871,7 +1871,7 @@ async def _al_cancel_broker_orders(
     errors    = 0
     stopped = await stop_account_chases(acct, symbol, side)
     try:
-        orders = await loop.run_in_executor(None, as_order(broker.orders))
+        orders = await loop.run_in_executor(None, as_safety(broker.orders))
         open_orders = [
             o for o in (orders or [])
             if str(o.get("status", "")).upper()
@@ -1901,7 +1901,7 @@ async def _al_cancel_broker_orders(
             try:
                 await loop.run_in_executor(
                     None,
-                    as_order(lambda _oid=oid, _v=variety:
+                    as_safety(lambda _oid=oid, _v=variety:
                              broker.cancel_order(_oid, variety=_v)),
                 )
                 cancelled += 1

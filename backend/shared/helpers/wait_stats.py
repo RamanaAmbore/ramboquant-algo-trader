@@ -1,9 +1,8 @@
 """How long work waits for a shared resource, per priority level (#197 stage 2).
 
 Measurement only: nothing here orders, delays or rejects work. One counter per
-(resource, level), in memory, per process, reset on restart. The levels are the
-two that exist at run time: "order" (`backend/brokers/priority.py`) and
-"normal".
+(resource, level), in memory, per process, reset on restart. The levels are
+"L1".."L4" (`backend/brokers/priority.py`).
 
 Read it:
   * log: `grep "PERF kind=WAITS"` (one line per counter, at most every 15 min,
@@ -21,7 +20,7 @@ from bisect import bisect_left
 from concurrent.futures import Future, ThreadPoolExecutor
 from typing import Any, Callable
 
-from backend.brokers.priority import is_order_priority
+from backend.brokers.priority import bind_priority, current_level as _priority_level
 from backend.shared.helpers.ramboq_logger import get_logger
 
 # Under `backend.api.perf`, which log_store skips: never reaches log_events or alerts.
@@ -38,7 +37,7 @@ _last_summary = time.monotonic()
 
 
 def current_level() -> str:
-    return "order" if is_order_priority() else "normal"
+    return f"L{_priority_level()}"
 
 
 def record(resource: str, wait_s: float, level: str | None = None) -> None:
@@ -104,8 +103,9 @@ def timed(resource: str, fn: Callable, level: str | None = None) -> Callable:
 
 
 class TimedExecutor(ThreadPoolExecutor):
-    """ThreadPoolExecutor that records each task's queue wait. `level` fixes
-    the level for a single-purpose pool; else the submitter's is used."""
+    """ThreadPoolExecutor that records each task's queue wait and runs it at the
+    submitter's priority level. `level` fixes the counter's level for a
+    single-purpose pool; else the submitter's is used."""
 
     def __init__(self, *args: Any, resource: str, level: str | None = None,
                  **kwargs: Any) -> None:
@@ -114,4 +114,4 @@ class TimedExecutor(ThreadPoolExecutor):
         self._level = level
 
     def submit(self, fn: Callable, /, *args: Any, **kwargs: Any) -> Future:
-        return super().submit(timed(self._resource, fn, self._level), *args, **kwargs)
+        return super().submit(timed(self._resource, bind_priority(fn), self._level), *args, **kwargs)

@@ -15,9 +15,11 @@ quotes starved orders polling and positions fetches. This module:
     worker is busy and work is still queued;
   * logs `CONN-PERF kind=THROTTLE-WAIT` when a call sleeps >250 ms inside the
     Kite/Dhan token-bucket limiter (rate itself untouched);
-  * runs order-priority calls (`priority.py`) on their own small pool
-    (`RAMBOQ_CONN_PRIORITY_WORKERS`, default 16), so a normal pool full of
-    throttled screen quotes cannot hold them up;
+  * runs order-priority calls (`priority.py`) on their own small pools, so a
+    normal pool full of throttled screen quotes cannot hold them up: level 2 on
+    `RAMBOQ_CONN_PRIORITY_WORKERS` (16), level 1 (cancel, chase) on
+    `RAMBOQ_CONN_SAFETY_WORKERS` (16), so throttled level 2 quotes cannot hold
+    up a cancel either;
   * counts every queue wait (pool and limiter) per priority level in
     `wait_stats` (#197);
   * serves a read-only `GET /internal/perf` snapshot (config, busy/queued, the
@@ -43,7 +45,10 @@ from typing import Annotated, Any, Callable
 from litestar import Controller, get
 from litestar.params import Parameter
 
-from backend.brokers.priority import WIRE_HEADER, WIRE_VALUE, is_order_priority, order_priority
+from backend.brokers.priority import (
+    SAFETY, WIRE_HEADER, WIRE_LEVEL_HEADER, WIRE_VALUE, at_level, current_level,
+    is_order_priority, level_from_wire,
+)
 from backend.shared.helpers import wait_stats
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.utils import mask_account
@@ -60,6 +65,7 @@ _EVENTS_MAX = 200
 _lock = threading.Lock()
 _executor: ThreadPoolExecutor | None = None
 _priority_executor: ThreadPoolExecutor | None = None
+_safety_executor: ThreadPoolExecutor | None = None
 _workers = 0
 _busy = 0
 _queued = 0
@@ -102,30 +108,55 @@ def get_priority_executor() -> ThreadPoolExecutor:
         return _priority_executor
 
 
-# Optional request header set by the book clients for order-priority reads.
+def get_safety_executor() -> ThreadPoolExecutor:
+    global _safety_executor
+    with _lock:
+        if _safety_executor is None:
+            _safety_executor = ThreadPoolExecutor(
+                max_workers=max(1, int(_env_float("RAMBOQ_CONN_SAFETY_WORKERS",
+                                                  _DEFAULT_PRIORITY_WORKERS))),
+                thread_name_prefix="conn-safety")
+        return _safety_executor
+
+
+def _order_pool() -> ThreadPoolExecutor:
+    return get_safety_executor() if current_level() == SAFETY else get_priority_executor()
+
+
+# Optional request headers set by the book clients. An older API process sends
+# only the first, with "order"; one that sends neither gets the default level.
 PriorityHeader = Annotated[str | None, Parameter(header=WIRE_HEADER)]
+LevelHeader = Annotated[str | None, Parameter(header=WIRE_LEVEL_HEADER)]
 
 
-async def offload_as(priority: str | None, fn: Callable, *args: Any, **kwargs: Any) -> Any:
-    """`offload` at the priority a request asked for on the wire."""
-    with order_priority(priority == WIRE_VALUE):
-        return await offload(fn, *args, **kwargs)
+async def _as_requested(priority: str | None, level: str | int | None, coro_fn: Callable) -> Any:
+    wanted = level_from_wire(priority, level)
+    if wanted is None:
+        return await coro_fn()
+    with at_level(wanted):
+        return await coro_fn()
+
+
+async def offload_as(priority: str | None, fn: Callable, *args: Any,
+                     wire_level: str | int | None = None, **kwargs: Any) -> Any:
+    """`offload` at the level a request asked for on the wire."""
+    return await _as_requested(priority, wire_level, lambda: offload(fn, *args, **kwargs))
 
 
 async def run_call_as(priority: str | None, account: str, method: str, fn: Callable,
-                      args: list, kwargs: dict) -> Any:
-    """`run_call` at the priority a request asked for on the wire."""
-    with order_priority(priority == WIRE_VALUE):
-        return await run_call(account, method, fn, args, kwargs)
+                      args: list, kwargs: dict, wire_level: str | int | None = None) -> Any:
+    """`run_call` at the level a request asked for on the wire."""
+    return await _as_requested(
+        priority, wire_level, lambda: run_call(account, method, fn, args, kwargs))
 
 
 async def offload(fn: Callable, *args: Any, **kwargs: Any) -> Any:
-    """`asyncio.to_thread`, but order-priority work goes to the priority pool."""
+    """`asyncio.to_thread`, but order-priority work goes to its level's pool."""
     fn = wait_stats.timed("conn-book-pool", fn)
     if not is_order_priority():
         return await asyncio.to_thread(fn, *args, **kwargs)
     call = functools.partial(contextvars.copy_context().run, fn, *args, **kwargs)
-    return await asyncio.get_running_loop().run_in_executor(get_priority_executor(), call)
+    return await asyncio.get_running_loop().run_in_executor(_order_pool(), call)
 
 
 def _record(kind: str, level_msg: str, **fields: Any) -> None:
@@ -174,7 +205,7 @@ async def run_call(account: str, method: str, fn: Callable, args: list, kwargs: 
     """Drop-in for `asyncio.to_thread(fn, *args, **kwargs)` with timings."""
     global _busy, _queued
     high = is_order_priority()
-    ex = get_priority_executor() if high else get_executor()
+    ex = _order_pool() if high else get_executor()
     # busy/queued describe the normal pool only.
     counted = 0 if high else 1
     submitted = time.monotonic()

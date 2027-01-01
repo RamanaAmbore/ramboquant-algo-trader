@@ -30,8 +30,8 @@ def test_zero_waits_are_counted_and_levels_are_separate():
     wait_stats.record("x", 0.0)
     with order_priority():
         wait_stats.record("x", 0.5)
-    assert (_row("x", "normal")["n"], _row("x", "normal")["waited"]) == (1, 0)
-    order = _row("x", "order")
+    assert (_row("x", "L3")["n"], _row("x", "L3")["waited"]) == (1, 0)
+    order = _row("x", "L2")
     assert (order["n"], order["waited"], order["max_ms"], order["le_1s"]) == (1, 1, 500.0, 1)
 
 
@@ -41,7 +41,7 @@ def test_executor_records_queue_wait_not_run_time():
     second = pool.submit(lambda a, b=0: a + b, 1, b=2)
     assert (first.result(), second.result()) == (None, 3)
     pool.shutdown()
-    row = _row("p", "normal")
+    row = _row("p", "L3")
     assert row["n"] == 2 and row["waited"] == 1 and 150 < row["max_ms"] < 1000
     assert row["le_10ms"] == 1  # the 200 ms run itself is not a wait
 
@@ -60,7 +60,7 @@ def test_executor_keeps_context_exceptions_and_submitter_level():
             await asyncio.to_thread(int, "no")
 
     asyncio.run(go())
-    assert _row("d", "normal")["n"] == 2 and _row("d", "order")["n"] == 1
+    assert _row("d", "L3")["n"] == 2 and _row("d", "L2")["n"] == 1
 
 
 def test_a_broken_recorder_does_not_break_the_call(monkeypatch):
@@ -76,8 +76,8 @@ def test_api_pools_report_under_their_own_name():
                  chase._executor, _common._executor):
         pool.submit(threading.get_ident).result()
     assert {(r["resource"], r["level"]) for r in wait_stats.snapshot()} >= {
-        ("quote-pool", "normal"), ("order-quote-pool", "order"),
-        ("chase-pool", "order"), ("bg-pool", "normal")}
+        ("quote-pool", "L3"), ("order-quote-pool", "L2"),
+        ("chase-pool", "L1"), ("bg-pool", "L3")}
 
 
 def test_admin_perf_payload_carries_waits():
@@ -92,4 +92,4 @@ def test_summary_is_logged_when_due(monkeypatch):
     assert lines == []
     monkeypatch.setattr(wait_stats, "SUMMARY_EVERY_S", 0.0)
     wait_stats.record("x", 0.0)
-    assert len(lines) == 1 and lines[0].startswith("PERF kind=WAITS resource=x level=normal n=2")
+    assert len(lines) == 1 and lines[0].startswith("PERF kind=WAITS resource=x level=L3 n=2")
