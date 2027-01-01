@@ -9,7 +9,7 @@ from backend.api.routes.positions_helpers import build_summary_from_rows
 from backend.api.routes.positions_helpers import build_symbol_summary_from_rows
 from backend.api.schemas import PositionRow
 from backend.api.schemas import PositionsResponse
-from backend.shared.helpers.date_time_utils import timestamp_display
+from backend.shared.helpers.date_time_utils import timestamp_display, timestamp_indian
 import pandas as pd
 
 
@@ -161,10 +161,36 @@ async def _build_sim_positions_response() -> PositionsResponse:
 _CLOSED_SPOT_MAX_AGE_S = 86400.0
 
 
+async def _stored_spots(keys: set[str]) -> dict[str, float]:
+    """The stored closing price (`price_snapshot`, #141) of each key's newest completed
+    session of its own exchange; an older session is never used (#130)."""
+    from backend.api.algo import price_session
+    from backend.api.persistence import price_snapshot_store as store
+    out: dict[str, float] = {}
+    now = timestamp_indian()
+    sessions: dict = {}
+    for key in keys:
+        exch, _, sym = key.partition(":")
+        try:
+            market = price_session.market_of(exch.upper())
+            if market is None:
+                continue
+            if market not in sessions:
+                sessions[market] = await price_session.last_session(market, now)
+            price = (await store.price_of(exch, sym, sessions[market])
+                     if sessions[market] else None)
+        except Exception as e:  # noqa: BLE001 - the spot stays a marked gap
+            logger.warning(f"positions: stored spot unreadable for {key}: {e}")
+            continue
+        if price and price > 0:
+            out[key] = price
+    return out
+
+
 def _frozen_spots(underlying_keys: set[str]) -> dict[str, float]:
     """Underlying spots for the CLOSED-hours path with NO broker REST call:
-    the ticker's last tick (frozen at the close) then the last-known-good
-    LTP cache. A key neither source knows is simply absent (the option's
+    the ticker's last tick (frozen at the close), then the last-known-good
+    LTP cache, then the stored closing price (survives a restart). A key no source knows is simply absent (the option's
     `underlying_ltp` stays None -> its model value is a marked gap) — never
     a fresh quote() on a closed poll (closed-window gating invariant,
     2026-12-16 NavStrip audit R3)."""
@@ -193,6 +219,10 @@ def _frozen_spots(underlying_keys: set[str]) -> dict[str, float]:
                 px = None
         if px is not None and float(px) > 0:
             out[key] = float(px)
+    missing = set(underlying_keys) - set(out)
+    if missing:
+        from backend.api.persistence.write_queue import run_on_main_loop
+        out.update(run_on_main_loop(_stored_spots(missing), default={}))
     return out
 
 

@@ -70,9 +70,9 @@ async def _underlying(exchange: str, symbol: str) -> "tuple[str, str] | None":
         is_mcx_underlying, parse_tradingsymbol, underlying_ltp_key)
     from backend.api.algo.symbol_resolver import resolve_virtual_roots
     parsed = parse_tradingsymbol(symbol)
-    if not parsed or not parsed.get("underlying"):
+    if not parsed or not parsed.get("root"):
         return None
-    root = str(parsed["underlying"]).upper()
+    root = str(parsed["root"]).upper()
     if ps.market_of(exchange) in ("NSE", "NFO"):
         if is_mcx_underlying(root):
             return None
@@ -80,6 +80,16 @@ async def _underlying(exchange: str, symbol: str) -> "tuple[str, str] | None":
         return head.upper(), tail.upper()
     [(contract, exch)] = await resolve_virtual_roots([(root, exchange)])
     return (exch, contract) if contract != root else None
+
+
+def _option_spot(symbol: str) -> "tuple[str, str] | None":
+    """The key the positions view reads as a held option's spot (#130): for MCX the
+    matching-month future, which can differ from the root's front contract."""
+    from backend.api.algo.derivatives import option_underlying_quote_key, parse_tradingsymbol
+    if (parse_tradingsymbol(symbol) or {}).get("kind") != "opt":
+        return None
+    head, sep, tail = (option_underlying_quote_key(symbol) or "").partition(":")
+    return (head.upper(), tail.upper()) if sep else None
 
 
 async def movers_row_of(session: date):
@@ -117,9 +127,12 @@ async def session_symbols(market: str, session: date) -> "set[tuple[str, str]]":
     held = await _held(session)
     found = held | await _watched()
     for exchange, symbol in held:
-        root = await _underlying(exchange, symbol)
-        if root:
-            found.add(root)
+        try:                    # one unresolvable root never fails the whole capture
+            spots = (await _underlying(exchange, symbol), _option_spot(symbol))
+        except Exception as e:  # noqa: BLE001
+            logger.warning("[PRICE-SNAPSHOT] no spot key for %s:%s: %s", exchange, symbol, e)
+            continue
+        found.update(spot for spot in spots if spot)
     return {(e, s) for e, s in found if ps.market_of(e) == market}
 
 

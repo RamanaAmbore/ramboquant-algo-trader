@@ -174,7 +174,7 @@ async def test_no_whole_book_write_after_a_later_session(world, monkeypatch):
 async def test_the_set_holds_held_watched_and_roots(world, monkeypatch):
     from backend.api.algo import derivatives
     monkeypatch.setattr(derivatives, "parse_tradingsymbol",
-                        lambda s: {"underlying": "NIFTY"} if s.startswith("NIFTY2") else None)
+                        lambda s: {"root": "NIFTY"} if s.startswith("NIFTY2") else None)
     await world.watch(("NSE", "WATCHED"))
     await world.book("NIFTY26DECFUT", exchange="NFO", ltp=1)
     assert await pc.session_symbols("NSE", FRI) == {("NSE", "WATCHED"), ("NSE", "NIFTY 50")}
