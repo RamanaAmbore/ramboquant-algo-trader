@@ -1023,11 +1023,11 @@ async def recover_live_chases() -> None:
     from backend.api.algo.kill_intent import has_kill_intent
     from backend.api.algo.chase_recovery_guard import left_to_a_sweep, stop_late_order
     for row in rows:
-        if left_to_a_sweep(row, cutoff, _HALT_DEFERRED_LIVE_CHASE_ROWS):
-            continue
-        if has_kill_intent(row):
+        if has_kill_intent(row):  # first: a cancel is safe under HALT and for a young row
             logger.warning("[CHASE-RECOVERY] #%s carries a persisted kill intent — not resumed", row.id)
             await stop_late_order(async_session, row)
+            continue
+        if left_to_a_sweep(row, cutoff, _HALT_DEFERRED_LIVE_CHASE_ROWS):
             continue
         if halt:
             _HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)

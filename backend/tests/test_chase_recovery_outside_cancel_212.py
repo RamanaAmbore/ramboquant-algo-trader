@@ -598,7 +598,7 @@ async def test_a_chased_row_is_marked_before_its_first_placement(db, alerts):
 
 
 async def test_boot_recovery_checks_a_never_placed_close_against_the_position(db, alerts):
-    await _add(db, _deferred(broker_order_id=None, intent="close", agent_id=5,
+    await _add(db, _deferred(broker_order_id=None, intent="close", agent_id=5, source="agent:x",
                              created_at=datetime.now(timezone.utc) - timedelta(minutes=3)))
     check = AsyncMock(return_value="fail")
     with _broker(db, lambda: GONE) as (launched, _), \
@@ -624,7 +624,7 @@ def _young(**kw):
 async def test_a_row_seconds_old_at_boot_is_recovered_by_the_sweep(
         db, alerts, kw, launches, cancels_expected, alerted, order_id):
     ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
-    await _add(db, _young(intent="close", agent_id=5))
+    await _add(db, _young(intent="close", agent_id=5, source="agent:x"))
 
     async def cancelled():
         for o in kw.get("book", []):
@@ -697,8 +697,10 @@ def _never_sent(**kw):
 
 
 @pytest.mark.parametrize("kw", [
-    dict(), dict(intent="close"), dict(agent_id=5), dict(basket_tag="rb-bk-aaaaaaaaaaaa"),
-], ids=["opening ticket", "close ticket", "agent opening", "basket leg"])
+    dict(), dict(intent="close", agent_id=1, source="ticket"), dict(agent_id=5, source="agent:x"),
+    dict(intent="close", source="basket", basket_tag="rb-bk-aaaaaaaaaaaa"),
+    dict(intent="close", agent_id=1, source="agent:x", detail="[LIVE-TICKET] manual BUY"),
+], ids=["opening ticket", "close ticket", "agent opening", "basket leg", "forged source"])
 async def test_a_row_that_never_had_an_order_is_settled_not_placed(db, alerts, kw):
     await _add(db, _never_sent(**kw))
     with _broker(db, lambda: GONE, book=_RESENT) as (launched, cancels):
@@ -711,7 +713,8 @@ async def test_a_row_that_never_had_an_order_is_settled_not_placed(db, alerts, k
 
 
 @pytest.mark.parametrize("kw", [
-    dict(agent_id=5), dict(detail="Pending: expiry close (held by default) · chase tier LOW"),
+    dict(agent_id=5, source="agent:x"),
+    dict(detail="Pending: expiry close (held by default) · chase tier LOW"),
 ], ids=["agent close", "expiry close"])
 async def test_an_agent_or_expiry_close_that_never_had_an_order_resumes(db, alerts, kw):
     await _add(db, _never_sent(intent="close", **kw))
@@ -769,4 +772,58 @@ async def test_a_killed_row_with_nothing_resting_stays_quiet(db, alerts):
         await ot.recover_live_chases()                # a young row goes to the sweep
         await ot._recover_halt_deferred_live_chases_once()
     assert cancels == [] and launched == []
+    alerts.assert_not_called()
+
+
+# ── rows as the real writers make them ───────────────────────────────────────
+
+async def _agent_close_row(db):
+    from backend.api.algo.actions import _write_live_order
+    agent = SimpleNamespace(id=1, slug="expiry-close", name=None)
+    with patch("backend.api.database.async_session", db), \
+         patch("backend.api.algo.order_events.write_event", AsyncMock()):
+        return await _write_live_order(agent, "close_position", {
+            "account": "TEST001", "symbol": "SYM", "exchange": "NFO", "side": "BUY",
+            "qty": 100}, status="OPEN", intent="close")
+
+
+async def _ticket_close_row(db):
+    from backend.api.routes.orders_place import _ticket_persist_live_algo_order
+    data = SimpleNamespace(price=None, exchange="NFO", strategy_id=None, product="NRML",
+                           intent="close", source=None, mcp_request_id=None, target_pct=None)
+    with patch("backend.api.database.async_session", db), \
+         patch("backend.api.algo.agent_engine.get_agent_id_by_slug", AsyncMock(return_value=1)):
+        return await _ticket_persist_live_algo_order(
+            data, SimpleNamespace(scope={}), "TEST001", "SYM", "BUY", 100)
+
+
+@pytest.mark.parametrize("writer,resumes", [
+    (_agent_close_row, True), (_ticket_close_row, False),
+], ids=["agent close", "ticket close with the manual agent id"])
+async def test_only_an_agent_written_close_resumes(db, alerts, writer, resumes):
+    from backend.api.algo import chase_recovery_guard as guard
+    assert await writer(db) == 1
+    row = await _row(db)
+    assert (row.agent_id, row.intent) == (1, "close")
+    assert guard.never_sent(row) is not resumes
+
+
+async def test_a_young_killed_row_is_cancelled_even_while_halted(db, alerts):
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    await _add(db, _killed(created_at=datetime.now(timezone.utc) - timedelta(seconds=5)))
+    with _broker(db, lambda: GONE, book=[_other("B2")]) as (launched, cancels), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+         patch("backend.shared.helpers.settings.get_bool_fresh", AsyncMock(return_value=True)):
+        await ot.recover_live_chases()
+        await ot._recover_halt_deferred_live_chases_once()
+    assert cancels == ["B2"] and launched == []
+    alerts.assert_called_once()
+
+
+async def test_a_replaced_order_of_a_killed_row_raises_no_alert(db, alerts):
+    await _add(db, _killed(broker_order_id="B1", superseded_broker_order_ids_json='["B0"]'))
+    with _broker(db, lambda: GONE, book=[_other("B0", "CANCELLED", filled=5)]) as (_, cancels):
+        await ot.recover_live_chases()
+        await ot._recover_halt_deferred_live_chases_once()
+    assert cancels == []
     alerts.assert_not_called()

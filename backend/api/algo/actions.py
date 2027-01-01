@@ -1265,7 +1265,7 @@ async def execute(agent, actions: list, context: dict):
 async def _write_live_order(agent, action_type: str, resolved: dict,
                             broker_order_id: str | None = None,
                             status: str = "OPEN",
-                            detail_suffix: str = "", product: str | None = None) -> int | None:
+                            detail_suffix: str = "", product: str | None = None, intent: str | None = None) -> int | None:
     """
     Persist one AlgoOrder(mode='live') row.  Returns the row id.
 
@@ -1298,7 +1298,7 @@ async def _write_live_order(agent, action_type: str, resolved: dict,
                 transaction_type=side, quantity=qty,
                 initial_price=(float(price) if price is not None else None),
                 status=status, engine="live", mode="live",
-                agent_id=getattr(agent, "id", None), **({"product": product} if product else {}),
+                agent_id=getattr(agent, "id", None), **({"product": product} if product else {}), **({"intent": intent} if intent else {}),
                 # P1 fix (2026-10): persist the same "agent:{slug}" origin
                 # string already used transiently for alert labels
                 # (actions_live.py's send_order_failure_alert(source=...)

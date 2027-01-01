@@ -692,6 +692,7 @@ async def test_chase_close_positions_db_write_failure_skips_only_that_position()
 
     mock_chase = AsyncMock()
     mock_alert = MagicMock()
+    mock_write = AsyncMock(side_effect=[None, 42])
 
     with patch("backend.brokers.connections.Connections", return_value=conns), \
          patch("backend.brokers.registry.get_broker",     return_value=broker), \
@@ -699,7 +700,7 @@ async def test_chase_close_positions_db_write_failure_skips_only_that_position()
                new=AsyncMock(return_value=100)), \
          patch("backend.api.algo.chase.chase_order",      new=mock_chase), \
          patch("backend.api.algo.actions._write_live_order",
-               new=AsyncMock(side_effect=[None, 42])), \
+               new=mock_write), \
          patch("backend.shared.helpers.alert_utils.send_order_failure_alert",
                new=mock_alert), \
          patch("backend.brokers.client.is_cutover_on",    return_value=False):
@@ -710,6 +711,8 @@ async def test_chase_close_positions_db_write_failure_skips_only_that_position()
     assert mock_chase.call_count == 1, (
         f"expected exactly 1 chase call (second position only), got {mock_chase.call_count}"
     )
+    # recovery resumes only a row that says it is a close (#216)
+    assert [c.kwargs["intent"] for c in mock_write.await_args_list] == ["close", "close"]
     mock_alert.assert_called_once()
 
 

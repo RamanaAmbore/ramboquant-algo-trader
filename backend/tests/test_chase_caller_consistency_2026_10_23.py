@@ -50,6 +50,7 @@ async def test_close_position_market_closed_result_alerts_once_and_raises():
     )
     mock_chase = AsyncMock(return_value=market_closed_result)
     mock_alert = MagicMock()
+    mock_write = AsyncMock(return_value=42)
 
     with patch("backend.brokers.connections.Connections", return_value=conns), \
          patch("backend.brokers.registry.get_broker", return_value=broker), \
@@ -57,8 +58,7 @@ async def test_close_position_market_closed_result_alerts_once_and_raises():
          patch("backend.api.routes.orders_place._fetch_net_position_qty",
                new=AsyncMock(return_value=50.0)), \
          patch("backend.api.algo.chase.chase_order", mock_chase), \
-         patch("backend.api.algo.actions._write_live_order",
-               new=AsyncMock(return_value=42)), \
+         patch("backend.api.algo.actions._write_live_order", new=mock_write), \
          patch("backend.brokers.get_broker", return_value=broker), \
          patch("backend.brokers.client.is_cutover_on", return_value=False), \
          patch("backend.shared.helpers.alert_utils.send_order_failure_alert", mock_alert):
@@ -69,6 +69,7 @@ async def test_close_position_market_closed_result_alerts_once_and_raises():
         "the market-closed early return inside chase_order() fires NO "
         "internal alert at all — the caller must fill that one gap"
     )
+    assert mock_write.await_args.kwargs["intent"] == "close"
 
 
 @pytest.mark.asyncio

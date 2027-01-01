@@ -177,8 +177,12 @@ def never_sent(row) -> bool:
     from backend.api.routes.orders_partial_fill import _superseded_ids
     if _superseded_ids(row) or int(getattr(row, "filled_quantity", 0) or 0):
         return False
+    # ticket and basket rows carry the manual agent's id, so the writer's own
+    # `source` is what marks an agent close (a ticket's source is client-supplied)
+    agent_row = (str(getattr(row, "source", None) or "").startswith("agent:")
+                 and not str(getattr(row, "detail", None) or "").startswith("[LIVE-TICKET]"))
     own_close = (getattr(row, "intent", None) == "close"
-                 and (getattr(row, "agent_id", None) is not None or is_expiry_close_row(row)))
+                 and (agent_row or is_expiry_close_row(row)))
     return not own_close
 
 
@@ -220,11 +224,16 @@ async def stop_late_order(session_factory, row) -> None:
     from backend.api.algo.kill_intent import has_kill_intent
     if not has_kill_intent(row) or chase.is_chase_active(row.id):
         return
+    from backend.api.routes.orders_partial_fill import _superseded_ids
     own = str(getattr(row, "broker_order_id", None) or "")
     try:
+        # an order the chase replaced matters only while it still works
+        replaced = set(_superseded_ids(row))
         broker = chase._get_broker(row.account)
         found = [o for o in await chase._run(broker.orders) or [] if _could_be_live(o) and (
-            str(o.get("order_id")) == own or str(o.get("tag") or "") == f"rq-{row.id}")]
+            str(o.get("order_id")) == own or str(o.get("tag") or "") == f"rq-{row.id}")
+            and not (str(o.get("order_id")) in replaced
+                     and str(o.get("status") or "").upper() in chase._CH_CONFIRMED_GONE_STATUSES)]
         if not found:
             if not own and not await _proves_absence(row, "", {}):
                 alert_unreadable(row, "(never saved)")
