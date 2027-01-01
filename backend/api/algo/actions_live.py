@@ -1452,7 +1452,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
     _oid = await _write_live_order(agent, "close_position", {
         "account": account, "symbol": symbol, "exchange": exchange,
         "side": side, "qty": qty, "price": price,
-    }, status="OPEN", intent="close")  # restart recovery resumes only a close (#216)
+    }, status="OPEN", intent="close", product=product)  # restart recovery resumes only a close (#216)
     if _oid is None:
         # AlgoOrder pre-persist failed (DB exception) — fail closed.
         # Never call chase_order() without a tracking row behind it.
@@ -2220,7 +2220,7 @@ async def _chase_build_tasks(
         _oid = await _write_live_order(agent, "chase_close_positions", {
             "account": acct, "symbol": symbol, "exchange": exchange,
             "side": side, "qty": qty, "price": price,
-        }, status="OPEN", intent="close")
+        }, status="OPEN", intent="close", product=product)
         if _oid is None:
             # AlgoOrder pre-persist failed (DB exception) — fail closed.
             # Never call chase_order() without a tracking row behind it.

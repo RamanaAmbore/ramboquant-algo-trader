@@ -70,6 +70,7 @@ async def test_close_position_market_closed_result_alerts_once_and_raises():
         "internal alert at all — the caller must fill that one gap"
     )
     assert mock_write.await_args.kwargs["intent"] == "close"
+    assert mock_write.await_args.kwargs["product"]  # recovery reads it from the row
 
 
 @pytest.mark.asyncio

@@ -703,7 +703,8 @@ def _never_sent(**kw):
 ], ids=["opening ticket", "close ticket", "agent opening", "basket leg", "forged source"])
 async def test_a_row_that_never_had_an_order_is_settled_not_placed(db, alerts, kw):
     await _add(db, _never_sent(**kw))
-    with _broker(db, lambda: GONE, book=_RESENT) as (launched, cancels):
+    with _broker(db, lambda: GONE, book=_RESENT) as (launched, cancels), \
+         patch("backend.api.routes.orders_row_notify._adopt_broker_id", new=AsyncMock()):
         assert await _sweep_twice() == 0
     assert launched == [] and cancels == []
     row = await _row(db)
