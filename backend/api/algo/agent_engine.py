@@ -693,14 +693,14 @@ async def _v2_send_rich_alert(agent, matches, now, sim_mode: bool = False,
         tg_body, email_html = _reminder_rb
     else:
         tg_body, email_html = _v2_table_bodies(agent, rows)
-    # `exit-tp-short-option-90` enrichment — appended, never replacing,
+    # `exit-tp-short-option` enrichment — appended, never replacing,
     # the generic kind/threshold table above (that table carries the
-    # leg's real gain% value against the 90% threshold). Slug-gated,
+    # leg's real gain% value against the threshold). Slug-gated,
     # mirroring the `expiry-day-preclose-alert` precedent at this same
     # call site. See `_v2_exit_tp_short_option_enrichment`'s own
     # docstring for why the deadline phrasing is conditional.
     _enrich_slug = getattr(agent, 'slug', None)
-    if _enrich_slug == 'exit-tp-short-option-90':
+    if _enrich_slug == 'exit-tp-short-option':
         enrichment = _v2_exit_tp_short_option_enrichment(agent, matches, context)
     elif _enrich_slug in ('expiry-nfo-risk-alert', 'expiry-mcx-risk-alert'):
         # 2026-11-26 (operator: "too many alerts on the previous day of
@@ -1050,8 +1050,8 @@ from backend.api.algo.agent_engine_specs import (  # noqa: F401  re-export
     _EXPIRY_RISK_AGENT_DEFAULTS,
     _EXPIRY_RISK_AGENTS,
     _EXPIRY_DAY_AWARENESS_AGENTS,
-    _EXIT_TP_SHORT_OPTION_90_ACTIONS,
-    _EXIT_TP_SHORT_OPTION_90_AGENT,
+    _EXIT_TP_SHORT_OPTION_ACTIONS,
+    _EXIT_TP_SHORT_OPTION_AGENT,
     _INFO_AGENT_DEFAULTS,
     _INFO_AGENTS,
     _MARKET_STATUS_AGENTS,
@@ -1064,6 +1064,7 @@ from backend.api.algo.agent_engine_seed_sync import (  # noqa: F401  re-export
     _ae_guard_seed_status,
     _ae_sync_builtin_status,
     _ae_sync_require_release_fail_safe,
+    _ae_rename_profit_exit_agent,
     _ae_sync_trade_mode_fail_safe,
     _ae_sync_events_additive,
     _ae_has_pnl_leaf,
@@ -1225,6 +1226,7 @@ async def seed_agents():
     builtin_slugs = {a["slug"] for a in BUILTIN_AGENTS}
 
     async with async_session() as session:
+        await _ae_rename_profit_exit_agent(session, BUILTIN_AGENTS)  # #223
         for agent_def in BUILTIN_AGENTS:
             result = await session.execute(
                 select(Agent).where(Agent.slug == agent_def["slug"])

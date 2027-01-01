@@ -364,9 +364,7 @@ async def _dispatch_live_action(agent, action_type: str, params: dict, context: 
     """Route a live-mode action to its broker handler via `_LIVE_ACTION_HANDLERS`.
 
     Handler names are resolved fresh off their module on every call (see
-    `_resolve_handler`), preserving the original lazy-import-per-call
-    semantics. Exceptions bubble to the caller (execute's outer
-    try/except).
+    `_resolve_handler`). Exceptions bubble to execute()'s outer try/except.
 
     Sprint 3 (auto-close-short-option plan) `require_release` hold check
     — generic infra, reusable by any future agent, not only the one
@@ -382,7 +380,8 @@ async def _dispatch_live_action(agent, action_type: str, params: dict, context: 
     a MagicMock test double auto-vivifies a truthy, non-`True` attribute
     on bare access, which this guard must not treat as an opt-in.
     """
-    if action_type == "close_position" and getattr(agent, "require_release", False) is True:
+    from backend.api.algo.profit_hold import opted_in  # #223: hold params also hold
+    if action_type == "close_position" and (getattr(agent, "require_release", False) is True or opted_in(params)):
         from backend.api.algo.actions_live import _al_maybe_stage_agent_close_hold
         await _al_maybe_stage_agent_close_hold(agent, params, context)
         return

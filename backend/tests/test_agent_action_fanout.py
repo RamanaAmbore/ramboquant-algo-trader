@@ -743,7 +743,7 @@ class TestFanoutHelperUnits:
         not just the 4 shapes spot-checked above.
 
         ONE deliberate, documented exception as of the auto-close-
-        short-option plan's final sprint: `exit-tp-short-option-90`
+        short-option plan's final sprint: `exit-tp-short-option`
         genuinely needs $row — its `positions.any_symbol` fan-out
         condition matches a different leg per fire, and its
         `close_position` action must bind THAT leg's own account/
@@ -751,7 +751,7 @@ class TestFanoutHelperUnits:
         BUILTIN_AGENTS entry (agent_engine.py) for the full design.
         The exclusion is scoped by slug, not blanket — a SECOND
         unexpected $row-using builtin would still fail this test."""
-        _KNOWN_ROW_REF_SLUGS = {"exit-tp-short-option-90"}
+        _KNOWN_ROW_REF_SLUGS = {"exit-tp-short-option"}
         for spec in BUILTIN_AGENTS:
             if spec.get("slug") in _KNOWN_ROW_REF_SLUGS:
                 assert _ae_actions_use_row_ref(spec.get("actions") or []) is True, (

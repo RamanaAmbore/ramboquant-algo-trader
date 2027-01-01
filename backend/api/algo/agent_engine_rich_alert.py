@@ -1012,9 +1012,9 @@ def _v2_rich_alert_custom_message(agent, eval_result, context: dict | None):
 
 
 def _v2_exit_tp_short_option_sibling_lines(matches: list, context: dict | None) -> list[str]:
-    """Sibling-leg lines for `exit-tp-short-option-90`'s own enrichment —
+    """Sibling-leg lines for `exit-tp-short-option`'s own enrichment —
     "naked leg context" for an operator reviewing a staged close, since
-    this condition fires PER LEG and a 90%-profit short leg could be one
+    this condition fires PER LEG and a profitable short leg could be one
     side of a spread.
 
     Groups `context["position_rows"]` by `row.get('underlying')` — the
@@ -1070,31 +1070,23 @@ def _v2_exit_tp_short_option_sibling_lines(matches: list, context: dict | None) 
 
 
 def _v2_exit_tp_short_option_enrichment(agent, matches: list, context: dict | None) -> str | None:
-    """Enrichment block appended to `exit-tp-short-option-90`'s own rich
-    alert (medium-tier, fires alongside the generic kind/threshold
-    table — never replacing it, since that table carries the leg's real
-    value against the 90% threshold). States the auto-release deadline
-    and how to cancel, conditionally — this alert cannot know whether
-    the hold-staging path (`_al_maybe_stage_agent_close_hold`, Sprint 3
-    infra, left unmodified) actually staged anything this cycle: staging
-    can be suppressed by an earlier operator cancel this session, by an
-    already-HELD row, or refused by position verification. A concrete
-    "auto-releases at HH:MM" claim would be a lie in those cases, so the
-    phrasing is conditional throughout.
-
-    Gated by slug in the caller — narrow by design, mirrors the existing
-    `expiry-day-preclose-alert` precedent at this same call site.
+    """Enrichment block appended to `exit-tp-short-option`'s rich alert
+    (alongside the kind/threshold table, never replacing it). States the time
+    to act and the auto release switch. The phrasing is conditional because
+    staging can be skipped (already held, cancelled this session, position
+    not verified). Gated by slug in the caller.
     """
-    timeout_min = getattr(agent, "release_timeout_minutes", None)
-    deadline_phrase = (
-        f"auto-releases {timeout_min} min after staging unless cancelled"
-        if isinstance(timeout_min, int) and timeout_min > 0
-        else "stays held until released by hand"
-    )
+    from backend.api.algo.profit_hold import close_params, hold_window_text
+    params = close_params(agent)
+    window = hold_window_text(agent, params)
+    if not window:
+        minutes = getattr(agent, "release_timeout_minutes", None)
+        window = (f"It is released {minutes} min after staging unless cancelled."
+                  if isinstance(minutes, int) and minutes > 0
+                  else "It stays held until released by hand.")
     parts = [
-        f"If staged for review, this close {deadline_phrase} — cancel "
-        f"from Held Orders to keep the position open. (Skipped if "
-        f"already held or cancelled this session.)"
+        f"If staged for review: {window} Cancel from Held Orders to keep the "
+        f"position open. (Not staged if already held or cancelled this session.)"
     ]
     sibling_lines = _v2_exit_tp_short_option_sibling_lines(matches, context)
     if sibling_lines:

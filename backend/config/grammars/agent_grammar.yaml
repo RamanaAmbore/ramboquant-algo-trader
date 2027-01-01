@@ -1637,6 +1637,14 @@ system_tokens:
       required: false
       default: NRML
       description: Margin product to close against. Defaults to NRML; must match the position's own product for the broker to net it off correctly.
+    autorelease:
+      type: boolean
+      required: false
+      description: true releases the close by itself after hold_min minutes; false leaves it HELD until the operator releases or cancels it. When set, the close is always staged HELD.
+    hold_min:
+      type: number
+      required: false
+      description: Minutes the operator has to act before an auto release. Default 15.
 - grammar_kind: action
   token_kind: action_type
   token: monitor_order

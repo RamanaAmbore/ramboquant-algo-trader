@@ -517,6 +517,40 @@ def _ae_sync_loss_positions_underlying_divergence_identity(existing, agent_def: 
             pass
 
 
+# #223: the 90% short option agent becomes the 75% one. The old values are what
+# prod and dev hold; a row edited by the operator is only renamed.
+_PROFIT_EXIT_OLD_SLUG = "exit-tp-short-option-90"
+_PROFIT_EXIT_SLUG = "exit-tp-short-option"
+_PROFIT_EXIT_OLD_COND = {"op": ">=", "scope": "positions.any_symbol",
+                         "metric": "short_option_gain_from_entry_pct", "value": 90}
+_PROFIT_EXIT_OLD_ACTIONS = [{"type": "close_position", "params": {
+    "account": {"$row": "account_id"}, "symbol": {"$row": "symbol"},
+    "exchange": {"$row": "exchange"}}}]
+
+
+async def _ae_rename_profit_exit_agent(session, agent_defs: list) -> None:
+    """One time, keyed on the old slug, before the per-slug seed lookup. The row
+    is renamed in place so its orders and events stay linked by id."""
+    from sqlalchemy import select
+    from backend.api.models import Agent
+    row = (await session.execute(
+        select(Agent).where(Agent.slug == _PROFIT_EXIT_OLD_SLUG))).scalar_one_or_none()
+    if row is None or (await session.execute(
+            select(Agent).where(Agent.slug == _PROFIT_EXIT_SLUG))).scalar_one_or_none():
+        return
+    new = next(d for d in agent_defs if d["slug"] == _PROFIT_EXIT_SLUG)
+    row.slug = _PROFIT_EXIT_SLUG
+    if row.conditions == _PROFIT_EXIT_OLD_COND and row.actions == _PROFIT_EXIT_OLD_ACTIONS:
+        row.conditions, row.actions = new["conditions"], new["actions"]
+        row.name, row.description = new["name"], new["description"]
+        if row.status == "inactive":
+            row.status = "active"
+        if row.release_timeout_minutes == 5:
+            row.release_timeout_minutes = None
+    await session.flush()
+    logger.warning("Agent engine: %s renamed to %s", _PROFIT_EXIT_OLD_SLUG, _PROFIT_EXIT_SLUG)
+
+
 def _ae_sync_existing_builtin(existing, agent_def: dict) -> None:
     """Force-sync mutable fields on an existing system Agent row.
 

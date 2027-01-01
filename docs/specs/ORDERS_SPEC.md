@@ -1700,9 +1700,9 @@ Automated orders that require operator review before placement or release.
 > admin toggle is deleted (T3.6). Confirmed zero live rows carried
 > `hold_json.category == "template_exit"` on prod or dev before removal. A new
 > category, `agent_close`, was added 2026-11 (unrelated to the Bracket/Template/GTT
-> removal — it is the `exit-tp-short-option-90` agent's generic `require_release`
+> removal — it is the `exit-tp-short-option` agent's generic `require_release`
 > hold, Sprint 3 of the auto-close-short-option plan; see CLAUDE.md's "Auto-close a
-> short option at 90% of premium captured" entry). The categories, tables, and
+> short option at 90% of premium captured" entry, now 75%, #223). The categories, tables, and
 > frontend behaviour below are corrected to the current three: `expiry_close`,
 > `agent_order`, `agent_close`.
 
@@ -1716,7 +1716,7 @@ for repeated-rejection hold triggering logic.
 |---|---|---|---|
 | `expiry_close` | Position expires at settlement; scheduled close attempt | `HELD` | Place expiry close order |
 | `agent_order` | Chase paused after 2 consecutive price-shaped rejections | `HELD` | Resume chase |
-| `agent_close` | A `require_release=True` agent's `close_position` action is intercepted before it ever reaches the broker (2026-11, `exit-tp-short-option-90`) | `HELD` | Re-verify live position, re-quote, place a new close order (generic `release_held_order` — deliberately unregistered as a dedicated handler) |
+| `agent_close` | A `require_release=True` agent's `close_position` action is intercepted before it ever reaches the broker (2026-11, `exit-tp-short-option`) | `HELD` | Re-verify live position, re-quote, place a new close order (generic `release_held_order` — deliberately unregistered as a dedicated handler) |
 
 All three categories now set `status = "HELD"` at hold-time — a single
 `status == "HELD"` check covers every remaining category (this simplified in
@@ -1728,10 +1728,10 @@ leaving its parent order at `status = "FILLED"` with the hold recorded only in
 see Hold Gate Configuration below), and no code path currently checks a
 `hold.agent_close_released` global switch (`record_held_order(HoldCategory.AGENT_CLOSE,
 ...)` stages the hold unconditionally, with no `held_for()`/`effective_hold()` check at
-staging time) — it is always held by default, released per-order, or auto-released after
-`release_timeout_minutes` (5 for the one agent that currently sets it,
-`exit-tp-short-option-90`) via `_task_agent_close_auto_release`
-(`backend/api/background.py`) unless the operator cancels it first from Held Orders.
+staging time). It is always held by default. Auto release is the `autorelease` param of the agent's
+`close_position` action (off for `exit-tp-short-option`, window `hold_min` = 15 minutes); without the param the agent's
+`release_timeout_minutes` applies. At auto release the profit target is re-checked; at every release the broker order book
+must be readable and hold no working order on the symbol (#223, `profit_hold.py`).
 
 ### List Endpoint
 

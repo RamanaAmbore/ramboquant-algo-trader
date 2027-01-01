@@ -60,14 +60,20 @@ Full incident history: CLAUDE_HISTORY.md.
 
 Full incident history: CLAUDE_HISTORY.md.
 
-**Auto-close a short option at 90% of premium captured (2026-11-08)** — `exit-tp-short-option-90` fires `close_position`
-once `short_option_gain_from_entry_pct >= 90`. Because the agent has `require_release=True`, `_dispatch_live_action`
-(`actions.py`) stages a HELD `AlgoOrder` (`HoldCategory.AGENT_CLOSE`) with an action-required alert instead of placing the order.
-The hold auto-releases after `release_timeout_minutes` (5) unless cancelled first; release re-verifies the live position.
-- **Status: DEACTIVATED on prod and dev pending review of its first live firing (2026-11-27).** The seed still ships
-  `"status": "active"` ([agent_engine.py:3802](../../backend/api/algo/agent_engine.py#L3802)), but `seed_agents()` force-syncs `status`
-  only for "Ships INACTIVE" descriptions ([agent_engine.py:4421-4426](../../backend/api/algo/agent_engine.py#L4421)), so a restart does
-  not re-arm it. Re-enable only after reviewing the first real fire, including its staged hold and rich-alert enrichment.
+**Close a short option at 75% of premium captured (#223, was the 90% agent)** — `exit-tp-short-option` (one agent; the
+old slug `exit-tp-short-option-90` is renamed in place, same row id, by `_ae_rename_profit_exit_agent`) stages a HELD
+`AlgoOrder` (`HoldCategory.AGENT_CLOSE`) per matching short option leg when `short_option_gain_from_entry_pct >= 75`.
+- **Switch:** `close_position(autorelease=..., hold_min=15)`. Off by default: held until released or cancelled, cleared at
+  session end by the held sweep. On: released after `hold_min`. Without the params a `require_release` agent keeps
+  `release_timeout_minutes`. Rules: `backend/api/algo/profit_hold.py`. A change of the switch does not move rows already HELD.
+- **Legs expiring today** never match (the expiry close agent owns them). A hold already staged for such a leg is not
+  auto released. The expiry agent does not take over a held or released order of another agent.
+- **Auto release** re-checks the target on fresh positions and quote; below it, or unreadable, the row stays HELD and is
+  checked again on each sweep.
+- **Every release** (operator or auto) of an `agent_close` row stays HELD while any order works on the symbol, or the
+  broker order book cannot be read. Expiry closes never read the book here.
+- **Seed:** the migration sets the new values only on a stock row (conditions and actions as shipped); an edited row is
+  only renamed. Tests: `backend/tests/test_profit_hold_223.py`, `test_exit_tp_short_option_90_sprint4.py`.
 - **Mechanics.**
   - Fan-out scope `positions.any_symbol`; `_latch_key` keys on `tradingsymbol` too. The condition is one leaf
     (`short_option_gain_from_entry_pct`, `e7563522`), avoiding the `all[]` cross-join gap.
@@ -88,15 +94,15 @@ The hold auto-releases after `release_timeout_minutes` (5) unless cancelled firs
   - `$row` binding is a documented exception in `test_agent_action_fanout.py` (scoped by slug).
   - Tests: `test_sprint1_autoclose_foundation.py`, `test_agent_action_fanout.py`.
 - Invariant: a `close_position` fired by a `require_release=True` agent never reaches the broker
-  without first being staged as a HELD row for operator review; the hold auto-releases on its own
-  schedule, re-verifying the live position, unless explicitly cancelled first. Across all 4 sprints,
+  without first being staged as a HELD row for operator review; it releases by itself only when
+  its switch or `release_timeout_minutes` says so, re-verifying the live position. Across all 4 sprints,
   zero changes touched `template_attach.py` or any Bracket/GTT code path (confirmed via
   `git diff --name-only <pre-plan-base>..HEAD`).
 
 Full incident history: CLAUDE_HISTORY.md.
 
 **Part C — `expiry-day-itm-auto-close` release, netting and CANCEL_FAILED re-verification (2026-11-23)** —
-Follow-up to the 90% entry above: this agent also covers `EXPIRY_CLOSE`, not only `AGENT_CLOSE`.
+Follow-up to the profit-target entry above: this agent also covers `EXPIRY_CLOSE`, not only `AGENT_CLOSE`.
 - **Fixed P0: the action never closed anything.** `_al_expiry_context_shim` ([actions_live.py]) and
   `_v2_expiry_context_shim` ([agent_engine.py]) omitted `.now`, so `_scope_positions_expiring_today()` silently
   failed every row. Both now read `context["now"]`.
@@ -344,7 +350,7 @@ Read these before touching this area; the sections below hold the full mechanism
 - *MCX virtual-root alias no longer flips between calendar-spre*: any virtual root resolves to exactly one active contract token at any given time, for both options-anchored and pure-futures-only roots.
 - *Expiry-devolvement daily_book backfill*: a backfilled row carries the account's own EOD stamp. A symbol counts as captured only when the readers would deliver it.
 - *Expiry condition gates must resolve the REAL instrument expi*: a condition-gate resolver deciding "is this symbol expiring today" must resolve the SAME real per-contract expiry `ExpiryEngine.scan_positions()` itself filters on — never …
-- *Auto-close a short option at 90% of premium captured*: a `close_position` fired by a `require_release=True` agent never reaches the broker without first being staged as a HELD row for operator review; the hold auto-releases on its own schedule, …
+- *Auto-close a short option at a profit target* (#223): a `close_position` fired by a `require_release=True` agent never reaches the broker without first being staged as a HELD row for operator review; auto release is off by default, and no other agent takes the order over.
 - *The risk-alert netting prices theta to the real expiry (#110 G15)*: `expiry._opt_from_row` takes the instrument's expiry and uses the symbol parser's guess only on a cold cache. A guess already in the past made theta 0 and lost the `|theta|` tie-break of the netting order. Test: `backend/tests/test_expiry_g15_netting_real_expiry_110.py`.
 - *Close-cycle legs are keyed by product (2026-12-31, #110 G14)*: staged, restage, dead-man, stale-row and close-plan status reads use `leg_identity` (account, symbol, side, product). A row or position with no product counts for every product, so an unsure leg is never staged twice.
 - *Part C*: an `EXPIRY_CLOSE` hold always gets a real, resolved `auto_release_at` or is refused at stage time — never silently persisted with no deadline. A release's position check accepts a …

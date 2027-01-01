@@ -78,6 +78,7 @@ Full incident history: CLAUDE_HISTORY.md.
 
 Read these before touching this area; the sections below hold the full mechanism and tests.
 
+- *`close_position` hold params (#223)*: `autorelease` or `hold_min` on the action always stages a HELD close, never a direct order. `autorelease` true releases after `hold_min` (default 15); false never releases by itself; absent keeps `release_timeout_minutes`. See [mcx-expiry.md](mcx-expiry.md) for the release checks.
 - *Unified agent DSL*: there is one vocabulary. Position decides whether a call is gated by a condition (preamble vs `DO`). Call type decides how often a saved agent's preamble call runs.
 - *Saved cycle-agent preamble*: a side-effecting preamble call never fires on a poll cycle. Only a real activation re-arms it. Notification-shaped preamble entries are rate-limited by the agent's own cooldown. `help` and …
 - *`has_explicit_alert`*: a saved agent's breach-alert channel changes only through an explicit `alert(...)` in its `DO`. Re-saving a row through Console must never flip `has_explicit_alert` by accident.

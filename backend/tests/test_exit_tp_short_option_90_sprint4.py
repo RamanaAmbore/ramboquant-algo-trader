@@ -1,5 +1,5 @@
 """Sprint 4 (final sprint) of the auto-close-short-option plan — seeds
-the one real agent, `exit-tp-short-option-90`.
+the one real agent, `exit-tp-short-option`.
 
 Builds on, and does NOT modify the behaviour of:
   Sprint 1 (`5583e869`) — `positions.any_symbol` fan-out scope,
@@ -18,7 +18,7 @@ This sprint's OWN code changes (tested here, not re-tested elsewhere):
     dropped both before this sprint.
   - `_ae_sync_existing_builtin` gained a one-directional (False->True
     only) fail-safe resync for `require_release`.
-  - The seeded agent itself, `exit-tp-short-option-90`.
+  - The seeded agent itself, `exit-tp-short-option`.
   - `_v2_exit_tp_short_option_enrichment`/`_v2_exit_tp_short_option_
     sibling_lines` — the rich-alert enrichment appended for this slug
     only.
@@ -63,7 +63,7 @@ from backend.api.algo.agent_engine import (
     _cycle_dispatch_survivors,
 )
 
-_SLUG = "exit-tp-short-option-90"
+_SLUG = "exit-tp-short-option"
 
 # Captured BEFORE any test patches `asyncio.sleep` — used for a genuine
 # yield-to-the-loop inside a patch scope that has replaced `asyncio.sleep`
@@ -108,8 +108,8 @@ class TestBuiltAgentRowSpec:
         assert row.require_release is True, (
             f"expected require_release=True, got {row.require_release!r}"
         )
-        assert row.release_timeout_minutes == 5, (
-            f"expected 5, got {row.release_timeout_minutes!r}"
+        assert row.release_timeout_minutes is None, (
+            f"#223: auto release is off by default, got {row.release_timeout_minutes!r}"
         )
         assert row.cooldown_minutes == 0, (
             f"expected cooldown_minutes=0 (agent-level cooldown would "
@@ -120,7 +120,7 @@ class TestBuiltAgentRowSpec:
         assert row.tier == "medium"
         assert row.conditions == {
             "op": ">=", "scope": "positions.any_symbol",
-            "metric": "short_option_gain_from_entry_pct", "value": 90,
+            "metric": "short_option_gain_from_entry_pct", "value": 75,
         }, f"condition must be a SINGLE flat leaf, got {row.conditions!r}"
         assert row.actions == [{
             "type": "close_position",
@@ -128,6 +128,7 @@ class TestBuiltAgentRowSpec:
                 "account":  {"$row": "account_id"},
                 "symbol":   {"$row": "symbol"},
                 "exchange": {"$row": "exchange"},
+                "autorelease": False, "hold_min": 15,
             },
         }]
 
@@ -306,7 +307,7 @@ class TestTradeModeLiveReachesLiveDispatch:
         args = mock_dispatch.call_args.args
         assert args[1] == "close_position"
         assert args[2] == {
-            "account": "ZG0790", "symbol": "NIFTY26NOV24000CE", "exchange": "NFO",
+            "account": "ZG0790", "symbol": "NIFTY26NOV24000CE", "exchange": "NFO", "autorelease": False, "hold_min": 15,
         }, f"expected the matched row's own identity resolved via $row, got {args[2]!r}"
 
     @pytest.mark.asyncio
@@ -835,6 +836,7 @@ class TestAutoReleaseReVerifiesLivePositionFirst:
                 "last_price": 8.05, "lower_circuit_limit": 1.0, "upper_circuit_limit": 50.0,
             }
         }
+        mock_broker.orders.return_value = []  # #223: empty, readable order book
         mock_chase_order = AsyncMock()
 
         call_count = {"n": 0}

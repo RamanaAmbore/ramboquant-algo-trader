@@ -701,6 +701,9 @@ async def release_held_order(order_id: int, actor: str) -> dict:
             pos_result = await _release_verify_position(s, row, order_id, actor)
             if pos_result is not None:
                 return pos_result
+            from backend.api.algo.profit_hold import release_block  # #223: resting order
+            if why := await release_block(row, rec):
+                return {"ok": False, "reason": why, "status": "HELD"}
 
             ok, price, why = await _release_verify_price(broker, row)
             if not ok:

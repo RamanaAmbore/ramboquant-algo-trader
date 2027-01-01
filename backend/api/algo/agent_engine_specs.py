@@ -1206,34 +1206,37 @@ BUILTIN_AGENTS.append(EXPIRY_CLOSE_CYCLES_AGENT)  # replaces the four agents abo
 # derives the full offsetting close from the real live position, the
 # same verified-close machinery `_action_live_close_position` itself
 # uses.
-_EXIT_TP_SHORT_OPTION_90_ACTIONS = [{
+_EXIT_TP_SHORT_OPTION_ACTIONS = [{
     "type": "close_position",
     "params": {
         "account":  {"$row": "account_id"},
         "symbol":   {"$row": "symbol"},
         "exchange": {"$row": "exchange"},
+        # #223: the operator may switch auto release on.
+        "autorelease": False,
+        "hold_min": 15,
     },
 }]
 
-_EXIT_TP_SHORT_OPTION_90_AGENT = {
-    "slug": "exit-tp-short-option-90",
-    "name": "Auto-close short option at 90% profit",
+_EXIT_TP_SHORT_OPTION_AGENT = {
+    "slug": "exit-tp-short-option",
+    "name": "Auto-close short option at 75% profit",
     "long_name": (
-        "when:positions.any_symbol.short_option_gain_from_entry_pct>=90   "
+        "when:positions.any_symbol.short_option_gain_from_entry_pct>=75   "
         "schedule:market_hours/cooldown:0   alert:medium/tg+email+ntfy+log   "
-        "do:close_position(require_release, 5-min auto-release)"
+        "do:close_position(autorelease=false, hold_min=15)"
     ),
     "description": (
-        "Per-leg: when a SHORT option position has captured 90% of its "
-        "premium (short_option_gain_from_entry_pct >= 90 — direction- and "
-        "instrument-type-aware, so this never matches a long leg or a "
-        "non-option row), stages a close for operator review instead of "
-        "placing it live. The close is a HELD AlgoOrder "
-        "(HoldCategory.AGENT_CLOSE) that auto-releases 5 minutes after "
-        "staging unless cancelled from Held Orders first — see "
-        "release_timeout_minutes. Side/quantity/product are derived and "
-        "verified against the real live position at release time, never "
-        "the stale values captured at staging."
+        "Per-leg: when a SHORT option position has captured 75% of its "
+        "premium (short_option_gain_from_entry_pct >= 75; long legs, "
+        "non-options and legs expiring today never match), stages a HELD "
+        "close for the operator instead of placing it. You have 15 minutes "
+        "to act. Auto release is OFF: the close stays held until released "
+        "or cancelled, and is cleared at session end. Set autorelease=true "
+        "on the close_position action to release it after hold_min minutes; "
+        "the profit target and the broker order book are checked again "
+        "first. Side, quantity and product are verified against the live "
+        "position at release time."
     ),
     # `kind` is omitted — the Agent model's own column default ("cycle")
     # applies, same convention as every other BUILTIN_AGENTS entry in
@@ -1246,14 +1249,13 @@ _EXIT_TP_SHORT_OPTION_90_AGENT = {
     "status": "active",
     "trade_mode": "live",
     "require_release": True,
-    "release_timeout_minutes": 5,
     "conditions": {
         "op": ">=",
         "scope": "positions.any_symbol",
         "metric": "short_option_gain_from_entry_pct",
-        "value": 90,
+        "value": 75,
     },
-    "actions": _EXIT_TP_SHORT_OPTION_90_ACTIONS,
+    "actions": _EXIT_TP_SHORT_OPTION_ACTIONS,
     "events": [
         {"channel": "telegram", "enabled": True},
         {"channel": "email",    "enabled": True},
@@ -1261,7 +1263,7 @@ _EXIT_TP_SHORT_OPTION_90_AGENT = {
         {"channel": "ntfy",     "enabled": True, "priority": "default"},
     ],
 }
-BUILTIN_AGENTS.append(_EXIT_TP_SHORT_OPTION_90_AGENT)
+BUILTIN_AGENTS.append(_EXIT_TP_SHORT_OPTION_AGENT)
 
 
 # ── Market open/close info agents ────────────────────────────────────

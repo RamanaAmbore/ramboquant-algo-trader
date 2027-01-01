@@ -1526,7 +1526,7 @@ from backend.api.algo.actions_live_helpers import (  # noqa: E402,F401
     _al_parse_failure_row,
     _al_expiry_context_shim,
     _al_agent_close_hold_message,
-    _al_resolve_release_timeout_minutes,
+    _al_resolve_release_timeout_minutes,  # noqa: F401  re-export
 )
 
 
@@ -2873,7 +2873,8 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
         return
 
     from datetime import datetime, timedelta, timezone
-    timeout_minutes = _al_resolve_release_timeout_minutes(agent)
+    from backend.api.algo.profit_hold import hold_window_text, release_minutes
+    timeout_minutes = release_minutes(agent, params)
     held_at_for_deadline = datetime.now(timezone.utc)
     auto_release_at = (
         held_at_for_deadline + timedelta(minutes=timeout_minutes)
@@ -2898,5 +2899,6 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
         return
 
     await _al_send_agent_close_hold_alert(
-        agent, row_id, account, symbol, exchange, side, qty, reason,
+        agent, row_id, account, symbol, exchange, side, qty,
+        f"{reason}. {hold_window_text(agent, params)}".rstrip(". "),
     )

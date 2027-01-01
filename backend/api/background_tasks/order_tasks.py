@@ -229,6 +229,9 @@ async def _agent_close_auto_release_sweep_once(now: "datetime | None" = None) ->
                     "kill switch blocks auto-release", row.id, agent_id,
                 )
                 continue
+            from backend.api.algo.profit_hold import auto_release_refused  # #223
+            if await auto_release_refused(row, category, agent):
+                continue
 
             handler = get_release_handler(category)
             result = await handler(row.id, actor="auto-release")
