@@ -13,6 +13,7 @@ actions_preflight.py at module top (no cycle).
 
 import asyncio
 
+from backend.shared.helpers.tasks import spawn_retained
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.brokers.priority import as_order
 from backend.api.algo.actions_preflight import run_preflight, diagnose_live_failure
@@ -1926,7 +1927,6 @@ async def _al_cancel_broker_orders(
     return cancelled, errors
 
 
-
 # Moved verbatim to actions_live_scope (re-exported; same objects).
 from backend.api.algo.actions_live_scope import (  # noqa: E402,F401
     _al_accounts_for_trader_role,
@@ -2069,7 +2069,7 @@ async def cancel_all_orders_scoped(
         total_cancelled += cancelled
         total_errors    += errors
     from backend.api.routes.orders_partial_fill import settle_cancelled
-    await settle_cancelled(*done)  # only after every account's orders are cancelled
+    spawn_retained(settle_cancelled(*done))  # after every cancel, off the request
     return total_cancelled, total_errors
 
 

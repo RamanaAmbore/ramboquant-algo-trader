@@ -139,15 +139,35 @@ def _target_qty(row) -> int:
     return 0
 
 
+def _created_today(row) -> bool:
+    """The row belongs to the session today's order book covers."""
+    from backend.api.algo.expiry_freeze import session_date_of
+    created = getattr(row, "created_at", None)
+    return bool(created) and session_date_of(created) == session_date_of(datetime.now(timezone.utc))
+
+
+def _report_unchecked(row, book) -> None:
+    """A filled chased row with a chain order missing from the book or still
+    live: what traded cannot be compared with the row. Past days are not in
+    today's book, so they are left quiet."""
+    if book is None or row.status != "FILLED" or not _created_today(row):
+        return
+    _, missing = _chain_entries(row, book)
+    # The current order may just lag its own fill, so only replaced ids count as live.
+    live = any(book[i].get("status") not in BROKER_TERMINAL_STATUSES
+               for i in _superseded_ids(row) if i in book and i != str(row.broker_order_id))
+    if missing or live:
+        _alert_once(row, "it is marked FILLED but a replaced order is missing from the broker's "
+                         "book or still live, so what traded cannot be checked")
+
+
 def _chain_proven(row, book) -> bool:
     """Positive proof that the chain is every order this row placed. An id can
     be lost (a restart, a failed write), so the chain alone proves nothing: the
     row is from today's book, its current order is COMPLETE with a fill, every
     chain order carries the row's tag, and no other order with that tag traded
     or can still trade."""
-    from backend.api.algo.expiry_freeze import session_date_of
-    created = getattr(row, "created_at", None)
-    if not created or session_date_of(created) != session_date_of(datetime.now(timezone.utc)):
+    if not _created_today(row):
         return False
     current = book.get(str(row.broker_order_id or "")) or {}
     if current.get("status") != "COMPLETE" or not current.get("filled_quantity"):
@@ -251,6 +271,7 @@ async def book_row_fill(session, row, record_fn=None, memo: "dict | None" = None
         async with session.begin_nested():
             await session.refresh(row, with_for_update=True)
             trim_to_traded(row, chain_book)
+            _report_unchecked(row, chain_book)
             booked = int(getattr(row, "ledger_booked_qty", 0) or 0)
             value = float(getattr(row, "ledger_booked_value", 0) or 0)
             target = _target_qty(row)

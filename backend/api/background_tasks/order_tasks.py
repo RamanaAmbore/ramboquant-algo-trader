@@ -1121,7 +1121,7 @@ async def _recover_halt_deferred_live_chases_once() -> int:
 
     from sqlalchemy import select as _sel
     from backend.api.models import AlgoOrder
-    from backend.api.algo.chase import is_chase_active
+    from backend.api.algo.actions_live_chase_stop import must_not_resume
 
     resumed = 0
     for row_id in list(_HALT_DEFERRED_LIVE_CHASE_ROWS):
@@ -1135,8 +1135,8 @@ async def _recover_halt_deferred_live_chases_once() -> int:
                 # cancelled, manually reconciled) — no longer eligible.
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
                 continue
-            if is_chase_active(row_id):
-                # Already being managed some other way — never race it.
+            if must_not_resume(row):
+                # Being chased already, or cancelled — never race or re-place it.
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
                 continue
             result = await _recover_one_live_chase_row(

@@ -358,12 +358,15 @@ async def _ch_read_filled(
 async def cold_lot_blocks_recovery(row, cfg, broker_order_id: str) -> bool:
     """True (and alerted once) when restart recovery could not count a fill on
     this order. Asked before its cancel, which would otherwise leave the order
-    gone with nothing replacing it."""
+    gone with nothing replacing it. The row joins the 30s deferred-recovery
+    sweep, which tries again."""
     if await _ch_read_filled(cfg, row.symbol, row.account, 1) is not None:
         return False
+    from backend.api.background_tasks.order_tasks import _HALT_DEFERRED_LIVE_CHASE_ROWS
     from backend.api.routes.orders_partial_fill import _alert_once
+    _HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
     _alert_once(row, f"chase recovery: MCX lot size not loaded, so order {broker_order_id} was "
-                     f"left resting and its chase not restarted; check the broker's order book")
+                     f"left resting; the restart is retried, check the broker's order book")
     return True
 
 

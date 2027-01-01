@@ -238,12 +238,17 @@ async def test_cancel_all_cancels_every_account_before_settling_any(db):
         return b
 
     book = {k: _entry(30, "CANCELLED") for k in ("C1", "C2")}
+    pending = []
     with patch("backend.brokers.registry.all_brokers",
                return_value=[_broker("TEST001", "C1"), _broker("TEST002", "C2")]), \
          patch.object(pf, "_fresh_book",
                       AsyncMock(side_effect=lambda: calls.append("read") or book)), \
+         patch.object(actions_live, "spawn_retained", pending.append), \
          patch(BOOK, AsyncMock(return_value=book)):
         assert await actions_live.cancel_all_orders_scoped() == (2, 0)
+        assert calls == ["C1", "C2"]          # returned before any book read
+        for job in pending:
+            await job
     assert calls == ["C1", "C2", "read"]
     assert [lot.qty for lot in await _lots(db)] == [30, 30]
 
@@ -483,3 +488,107 @@ async def test_cold_mcx_recovery_leaves_the_resting_order_alone_and_alerts_once(
                 row, chase.ChaseConfig(exchange="MCX")) is None
     cancel.assert_not_called()
     cold_mcx.alert.assert_called_once()
+
+
+# ── second review round ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("book", [
+    dict(B2=_entry(100)),                                          # B1 not in the book
+    dict(B1=_entry(0, "OPEN"), B2=_entry(100)),                    # B1 still live
+    {},
+])
+async def test_a_chain_that_cannot_be_checked_alerts_once(db, alerts, book):
+    await _add(db, _modified())
+    with _book(**book):
+        await _postback_for("B2", price=13.0)
+        await _sweep()
+    assert (await _row(db)).quantity == 200
+    alerts.assert_called_once()
+    assert "cannot be checked" in alerts.call_args.kwargs["error"]
+
+
+async def test_a_past_day_chain_missing_from_todays_book_stays_quiet(db, alerts):
+    await _add(db, _modified(created_at=datetime(2020, 1, 1, tzinfo=timezone.utc)))
+    with _book():
+        await _postback_for("B2", price=13.0)
+    alerts.assert_not_called()
+
+
+async def test_a_cold_lot_row_skipped_at_boot_is_retried_by_the_deferred_sweep(db, cold_mcx):
+    from backend.api.background_tasks import order_tasks as ot
+    pf._ALERTED.clear()
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    await _add(db, _order(exchange="MCX", symbol="CRUDEOIL27JANFUT", engine="live",
+                          next_attempt_at=1.0,
+                          created_at=datetime(2020, 1, 1, tzinfo=timezone.utc)))
+    recover = AsyncMock(return_value="launched")
+    with patch.object(ot, "async_session", db), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=False):
+        await ot.recover_live_chases()
+        assert ot._HALT_DEFERRED_LIVE_CHASE_ROWS == {1}
+        with patch.object(ot, "_recover_one_live_chase_row", recover):
+            assert await ot._recover_halt_deferred_live_chases_once() == 1
+    assert ot._HALT_DEFERRED_LIVE_CHASE_ROWS == set()
+
+
+async def test_a_lagging_current_order_raises_no_alert(db, alerts):
+    await _add(db, _modified())
+    with _book(B1=_entry(100, "CANCELLED"), B2=_entry(0, "OPEN")):
+        await _postback_for("B2", price=13.0)
+    alerts.assert_not_called()
+
+
+def _cancel_all_marks(ot, chase):
+    chase.mark_killed("B1")
+
+
+def _persisted(ot, chase):
+    pass
+
+
+@pytest.mark.parametrize("detail,mark", [
+    ("", _cancel_all_marks),
+    ("", lambda ot, chase: chase.mark_order_killed(1)),
+    ("x · [KILL-INTENT]", _persisted),
+])
+async def test_the_deferred_sweep_never_resumes_a_cancelled_order(db, detail, mark):
+    from backend.api.algo import chase
+    from backend.api.background_tasks import order_tasks as ot
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(1)
+    await _add(db, _order(engine="live", detail=detail))
+    chase._KILLED_ORDER_IDS.clear()
+    chase._KILLED_ALGO_ORDER_IDS.clear()
+    mark(ot, chase)
+    recover = AsyncMock(return_value="launched")
+    try:
+        with patch.object(ot, "async_session", db), \
+             patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
+             patch.object(ot, "_recover_one_live_chase_row", recover):
+            assert await ot._recover_halt_deferred_live_chases_once() == 0
+    finally:
+        chase._KILLED_ORDER_IDS.clear()
+        chase._KILLED_ALGO_ORDER_IDS.clear()
+    recover.assert_not_called()
+    assert ot._HALT_DEFERRED_LIVE_CHASE_ROWS == set()
+
+
+@pytest.mark.parametrize("cancel", ["account", "order", "manual"])
+async def test_cancelling_a_deferred_row_marks_it_for_good(cancel):
+    from types import SimpleNamespace as NS
+    from backend.api.algo import actions_live_chase_stop as stop, chase
+    from backend.api.background_tasks import order_tasks as ot
+    row = NS(id=901, symbol="X", transaction_type="BUY", broker_order_id="B1")
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(901)
+    try:
+        with patch.object(stop, "_rows", AsyncMock(return_value=[row])):
+            if cancel == "account":
+                assert await stop.stop_account_chases("AC1") == [901]
+            elif cancel == "order":
+                assert await stop.stop_chase_for_order("B1") == [901]
+            else:
+                assert stop.stop_running_chase(901) is True
+        assert chase.is_order_killed(901)
+    finally:
+        ot._HALT_DEFERRED_LIVE_CHASE_ROWS.discard(901)
+        chase._KILLED_ALGO_ORDER_IDS.pop(901, None)

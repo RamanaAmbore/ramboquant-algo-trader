@@ -26,6 +26,20 @@ async def _rows(*where) -> list:
         return []
 
 
+def _deferred(row_id) -> bool:
+    """Waiting for the 30s recovery sweep: no running chase, but one is still due."""
+    from backend.api.background_tasks.order_tasks import _HALT_DEFERRED_LIVE_CHASE_ROWS
+    return row_id in _HALT_DEFERRED_LIVE_CHASE_ROWS
+
+
+def must_not_resume(row) -> bool:
+    """The deferred sweep leaves this row alone: already being chased, or cancelled."""
+    from backend.api.algo.chase import is_chase_active, is_killed, is_order_killed
+    from backend.api.algo.kill_intent import has_kill_intent
+    return (is_chase_active(row.id) or is_order_killed(row.id)
+            or is_killed(row.broker_order_id) or has_kill_intent(row))
+
+
 async def stop_chase_for_order(order_id: str) -> "list[int]":
     """Row ids whose kill must survive a restart: a running chase, or an id
     the chase has already replaced."""
@@ -37,7 +51,7 @@ async def stop_chase_for_order(order_id: str) -> "list[int]":
         (AlgoOrder.broker_order_id == order_id)
         | AlgoOrder.superseded_broker_order_ids_json.contains(f'"{order_id}"')
     ):
-        if is_chase_active(row.id) or getattr(row, "broker_order_id", order_id) != order_id:
+        if is_chase_active(row.id) or _deferred(row.id) or getattr(row, "broker_order_id", order_id) != order_id:
             stopped.append(row.id)
         mark_order_killed(row.id)
     return stopped
@@ -90,9 +104,10 @@ async def resolve_replaced_cancel(order_id: str, account: str) -> "tuple[str | N
 
 def stop_running_chase(algo_id) -> bool:
     """Kill a row's chase before its order is cancelled, so a swap in flight
-    cannot place again when that cancel fails. No running chase: nothing to do."""
+    cannot place again when that cancel fails. No chase running or deferred:
+    nothing to do."""
     from backend.api.algo.chase import is_chase_active, mark_order_killed
-    if isinstance(algo_id, int) and is_chase_active(algo_id):
+    if isinstance(algo_id, int) and (is_chase_active(algo_id) or _deferred(algo_id)):
         mark_order_killed(algo_id)
         return True
     return False
@@ -111,7 +126,7 @@ async def stop_account_chases(account: str, symbol: "str | None" = None,
             continue
         if side and str(row.transaction_type or "").upper() != side.upper():
             continue
-        if is_chase_active(row.id):
+        if is_chase_active(row.id) or _deferred(row.id):
             mark_order_killed(row.id)
             stopped.append(row.id)
     return stopped
