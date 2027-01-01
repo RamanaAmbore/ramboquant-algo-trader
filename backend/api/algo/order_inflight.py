@@ -190,6 +190,13 @@ def ledger(parent: "Ledger | None" = None):
         _LEDGER.reset(token)
 
 
+def note_ran() -> None:
+    """An action did something this fire must not repeat, such as a REJECTED row."""
+    led = _LEDGER.get()
+    if led:
+        led.note("ran")
+
+
 def note_cancelled(order_ids: list) -> None:
     """Broker order ids a cancel in this chain has had confirmed."""
     led = _LEDGER.get()

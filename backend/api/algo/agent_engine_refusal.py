@@ -40,15 +40,18 @@ def _nothing_ran(led) -> bool:
 async def claim_retry(agent, entry: dict) -> None:
     """A retry writes no `triggered` event, so the claim is recorded before it
     acts: a crash mid-retry must not look like a fire still owed."""
-    await _log_latch(agent, "latch_taken", "Retrying a refused action",
-                     "latched_matches", entry.get("latched_matches"))
+    try:
+        await _log_latch(agent, "latch_taken", "Retrying a refused action",
+                         "latched_matches", entry.get("latched_matches"))
+    except Exception as e:
+        logger.error(f"Agent [{agent.slug}]: could not record the retry: {e}")
 
 
 async def settle_refusal(agent, entry: dict, led, broadcast_fn) -> None:
     if not _is_live(entry):
         return
     keys = _keys(agent, entry.get("latched_matches"))
-    retry = bool(keys) and keys <= REFUSED_KEYS
+    retry = bool(keys & REFUSED_KEYS)  # a new match must not consume an owed one
     try:
         if _nothing_ran(led) and (led.foreign or retry):
             await _give_back(agent, entry, broadcast_fn)
@@ -64,12 +67,20 @@ async def settle_preamble(agent, led, claimed: bool) -> None:
     if not claimed:
         return
     key = ("preamble", agent.id)
-    if _nothing_ran(led) and (led.foreign or key in REFUSED_KEYS):
-        REFUSED_KEYS.add(key)
-        await release_preamble_claim(agent)
-    else:
-        REFUSED_KEYS.discard(key)
-        _alert_not_retried(agent, led)
+    try:  # never raises: `run_cycle` has no guard around the preamble
+        if _nothing_ran(led) and (led.foreign or key in REFUSED_KEYS):
+            REFUSED_KEYS.add(key)
+            await release_preamble_claim(agent)
+        else:
+            REFUSED_KEYS.discard(key)
+            _alert_not_retried(agent, led)
+    except Exception as e:
+        logger.error(f"Agent [{agent.slug}]: could not settle a refused preamble: {e}")
+
+
+def forget_latches() -> None:
+    """New session: latch markers go, preamble claims are still owed."""
+    REFUSED_KEYS.difference_update({k for k in REFUSED_KEYS if k[0] != "preamble"})
 
 
 def _alert_not_retried(agent, led) -> None:
@@ -88,13 +99,14 @@ def _alert_not_retried(agent, led) -> None:
 
 async def _log_latch(agent, event_type: str, text: str, field: str, matches: list) -> None:
     """Read back by latch hydration, so a restart lands on the same latch."""
-    from backend.api.algo.events import log_event
+    from backend.api.algo.events import agent_event_queue, log_event
     await log_event(agent, event_type, text, {field: [
         {"metric": m.get("metric"), "scope": m.get("scope"),
          "account": m.get("account"), "underlying": m.get("underlying"),
          "value": m.get("value"),
          "row": {"tradingsymbol": (m.get("row") or {}).get("tradingsymbol")}}
         for m in matches or []]}, sim_mode=False, mode="live")
+    await agent_event_queue.flush()  # queued otherwise: a crash would lose it
 
 
 async def _give_back(agent, entry: dict, broadcast_fn) -> None:

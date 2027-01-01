@@ -53,6 +53,7 @@ class Engine:
         self.chase, self.alert = _chase_ok(), AsyncMock(return_value=True)
         self.cancel = cancel or AsyncMock(return_value=(1, 0))
         self.log, self.urgent, self.claimed = AsyncMock(), MagicMock(), False
+        self.flush = AsyncMock()
         self.session = AsyncMock()
         self.session.__aenter__.return_value = self.session
         self.patches = _broker_side(self.chase)
@@ -84,6 +85,7 @@ class Engine:
             patch.object(agent_engine, "_resolve_agent_mode_bare",
                          AsyncMock(return_value="live")),
             patch("backend.api.algo.events.log_event", self.log),
+            patch("backend.api.algo.events.agent_event_queue.flush", self.flush, create=True),
         ]
 
     def __enter__(self):
@@ -167,12 +169,14 @@ async def test_p3_the_retry_is_on_record_before_it_acts(db, quiet):
         await _end(db, holder)
         order = MagicMock()
         order.attach_mock(e.log, "log")
+        order.attach_mock(e.flush, "flush")
         order.attach_mock(e.chase, "chase")
         await e.fire()
         assert e.chased == [SYM, NEW]
-        calls = [c[0] if c[0] == "chase" else c.args[1] for c in order.mock_calls
-                 if c[0] in ("log", "chase")]
-        assert calls.index("latch_taken") < calls.index("chase")
+        calls = [c.args[1] if c[0] == "log" else c[0] for c in order.mock_calls
+                 if c[0] in ("log", "flush", "chase")]
+        taken = calls.index("latch_taken")
+        assert calls[taken + 1] == "flush" and taken < calls.index("chase")
         # a restart lands on the latch the retry took
         now = datetime.now(timezone.utc)
         agent_engine._V2_LATCH.pop(e.key, None)
@@ -356,3 +360,86 @@ async def test_cancel_earlier_in_the_chain(db, quiet, error, status, filled, clo
          Engine([cancel, _close()], cancel=False) as e:
         await asyncio.wait_for(e.fire(), 5)
         assert e.chase.await_count == closes
+
+
+# ── edges ──────────────────────────────────────────────────────────────────
+
+def _frame(*symbols):
+    import pandas as pd
+    return pd.DataFrame([dict(account=ACCT, tradingsymbol=s, exchange="NFO", quantity=-50,
+                              product="NRML", last_price=10.0) for s in symbols])
+
+
+async def test_sweep_with_a_failed_and_a_held_position_is_consumed(db, quiet):
+    from backend.api.algo import actions_live as al
+    holder = await _row(db, symbol=OTHER)
+    preflight = AsyncMock(side_effect=lambda a, o: (
+        {"ok": False, "blocked": [{"code": "X", "reason": "no"}]}
+        if o["tradingsymbol"] == SYM else {"ok": True}))
+    with Engine([{"type": "chase_close_positions", "params": {}}],
+                context={"df_positions": _frame(SYM, OTHER)}) as e, \
+         patch.object(al, "run_preflight", preflight):
+        await e.fire()
+        assert [r.status for r in await _rows(db)].count("REJECTED") == 1
+        await _assert_consumed(e, holder.id)
+
+
+async def test_a_failing_claim_release_never_escapes_the_preamble(db, quiet):
+    await _row(db)
+    with Engine([]) as e, \
+         patch.object(agent_engine_refusal, "release_preamble_claim",
+                      AsyncMock(side_effect=RuntimeError("db down"))):
+        e.agent.preamble = [_close()]
+        await e.preamble()
+
+
+async def test_release_preamble_claim_writes_the_database():
+    session = AsyncMock()
+    session.__aenter__.return_value = session
+    agent = SimpleNamespace(id=7, preamble_fired_at=datetime.now(timezone.utc))
+    with patch.object(agent_engine_refusal, "async_session", return_value=session):
+        await agent_engine_refusal.release_preamble_claim(agent)
+    stmt = session.execute.await_args.args[0].compile()
+    assert stmt.params["preamble_fired_at"] is None and stmt.params["id_1"] == 7
+    session.commit.assert_awaited_once()
+    assert agent.preamble_fired_at is None
+
+
+async def test_a_new_match_joining_a_skipped_retry_does_not_consume_it(db, quiet):
+    from backend.api.algo import actions as am
+    holder = await _row(db)
+    with Engine([_close()]) as e:
+        await e.fire()
+        await _end(db, holder)
+        both = [e.match, {**e.match, "account": "TEST002"}]
+        with patch.object(am, "_exchange_gate_passes", return_value=(False, "closed")):
+            await e.fire(matches=both)
+        assert not e.latched and e.events[-1] == "latch_released"
+        assert e.alert.await_count == 2  # the new breach is announced
+        await e.fire()
+        assert e.chased == [SYM]
+
+
+async def test_preamble_marker_survives_the_session_reset(db, quiet):
+    from backend.api.algo import actions as am
+    holder = await _row(db)
+    with Engine([]) as e:
+        e.agent.preamble = [_close()]
+        await e.preamble()
+        saved = agent_engine._V2_LAST_RESET_DATE
+        agent_engine._V2_LAST_RESET_DATE = None
+        agent_engine._maybe_reset_v2_state(datetime.now().date(), live=True)
+        agent_engine._V2_LAST_RESET_DATE = saved
+        await _end(db, holder)
+        with patch.object(am, "_exchange_gate_passes", return_value=(False, "closed")):
+            await e.preamble()
+        await e.preamble()
+        assert e.chased == [SYM]
+
+
+async def test_preamble_order_never_runs_after_our_own_pending_close(db, quiet):
+    await _row(db, agent_id=2)
+    with Engine([]) as e:
+        e.agent.preamble = [_close(), _PLACE]
+        await e.preamble()
+        assert e.chased == []

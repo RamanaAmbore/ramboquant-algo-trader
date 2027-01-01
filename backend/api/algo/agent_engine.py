@@ -59,7 +59,7 @@ from backend.api.algo.agent_engine_latch import (
 )
 from backend.api.algo.order_inflight import Ledger, ledger
 from backend.api.algo.agent_engine_refusal import (
-    REFUSED_KEYS, claim_retry, is_refused_retry, settle_preamble, settle_refusal,
+    REFUSED_KEYS, claim_retry, forget_latches, is_refused_retry, settle_preamble, settle_refusal,
 )
 from backend.api.algo.agent_engine_dispatch_helpers import (
     _ae_fanout_matches,
@@ -153,7 +153,7 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
     if _V2_LAST_RESET_DATE != today:
         _V2_LAST_RESET_DATE = today
         _V2_LATCH.clear()
-        REFUSED_KEYS.clear()  # #224: a new session's first breach is announced
+        forget_latches()  # #224: a new session's first breach is announced
 
 
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
@@ -1893,7 +1893,7 @@ async def _cycle_run_preamble(
             continue
         etype = entry.get("type")
         once = etype != "alert" and etype not in _PREAMBLE_EVERY_CYCLE_TYPES
-        if once and led.foreign and etype in ("order", "place_order"):
+        if once and led.refused and etype in ("order", "place_order"):
             continue  # it follows the refused one
         try:
             with ledger(led) if once else contextlib.nullcontext():

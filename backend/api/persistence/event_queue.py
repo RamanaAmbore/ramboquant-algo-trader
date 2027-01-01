@@ -192,6 +192,10 @@ class EventQueue:
                 f"(depth={len(self._queue)}); is the database reachable?"
             )
 
+    async def flush(self) -> None:
+        """Write one batch now, for a row that must be on record before acting."""
+        await self._flush()
+
     # ── Lifespan API ─────────────────────────────────────────────────────────
 
     async def start(self) -> None:

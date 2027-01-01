@@ -13,7 +13,9 @@ actions_preflight.py at module top (no cycle).
 
 import asyncio
 
-from backend.api.algo.order_inflight import claim_or_refuse, note_cancelled, position_lock, read_mark, withdraw
+from backend.api.algo.order_inflight import (
+    claim_or_refuse, note_cancelled, note_ran, position_lock, read_mark, withdraw,
+)
 from backend.shared.helpers.tasks import spawn_retained
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.order_pool import run_order, run_safety
@@ -2052,6 +2054,7 @@ async def _al_chase_handle_blocked(
 ) -> None:
     """Write REJECTED AlgoOrder and fire alert for a preflight-blocked chase position."""
     from backend.api.algo.actions import _write_live_order
+    note_ran()  # #224: a held position elsewhere must not make this repeat
 
     reasons = "; ".join(b["reason"] for b in pf["blocked"])
     codes   = ", ".join(b["code"] for b in pf["blocked"])
@@ -2172,6 +2175,7 @@ async def _chase_build_tasks(
                 agent, "chase_close_positions", acct, symbol, exchange, side, qty, price,
             )
             refused_rows.append(p)
+            note_ran()
             continue  # skip this position; other positions in the loop proceed
 
         cfg = build_chase_config("med", exchange=exchange, product=product, intent="close")
