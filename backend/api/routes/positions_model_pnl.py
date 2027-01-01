@@ -137,6 +137,7 @@ def _model_classify_rows(rows: list) -> tuple[list[int], dict, set]:
             continue
         anchor_exch, anchor_sym = u_key.split(":", 1)
         anchor_exch = anchor_exch.upper()
+        p = {**p, "symbol": r.tradingsymbol, "exchange": r.exchange}  # #84: its close
         opt_candidates[i] = (p, anchor_exch, anchor_sym)
         anchor_pairs_needed.add((anchor_exch, anchor_sym))
     return fut_idx, opt_candidates, anchor_pairs_needed
@@ -503,6 +504,32 @@ async def _model_fetch_unheld_anchor_baseline(pairs: set, cutoff, prior_trading_
     return out
 
 
+def _model_reprice_clock(p: dict, is_mcx: bool, now):
+    """`now` capped at the close of the leg's own contract on *now*'s session (#84).
+
+    The leg's market price stops at that close, so the model is re-priced at the
+    same moment: an NSE leg served in an MCX evening, or beside a 23:45 MCX
+    snapshot row, must not carry hours of extra time decay. *p* carries the row's
+    `symbol` and `exchange` (`_model_classify_rows`); an expiring contract stops
+    at its own close (`fo_contract.contract_close_hm`)."""
+    from datetime import datetime as _dt, time as _time
+    from backend.api.algo.expiry_freeze import session_date_of
+    from backend.api.algo.grammar import _real_expiry_date_for_symbol
+    from backend.api.helpers.fo_contract import contract_close_hm
+    from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE, close_time_for_exchange
+
+    symbol = str(p.get("symbol") or "")
+    exchange = str(p.get("exchange") or ("MCX" if is_mcx else "NFO")).upper()
+    local = now.astimezone(INDIAN_TIMEZONE)
+    day = session_date_of(local)
+    expiry = (_real_expiry_date_for_symbol(symbol) if symbol else None) or p.get("expiry")
+    hm = (contract_close_hm(exchange, day, symbol) if expiry == day
+          else close_time_for_exchange(exchange, day))
+    if hm is None:
+        return now
+    return min(local, _dt.combine(day, _time(*hm), tzinfo=INDIAN_TIMEZONE))
+
+
 def _model_price_option_leg(p: dict, S_base: float, ltp_base: float, qty: int,
                            is_mcx: bool, baseline_ts, S_now: float, now) -> "tuple[float | None, float | None]":
     """One option leg's model price + model Day P&L — calibrate σ at
@@ -548,6 +575,7 @@ def _model_price_option_leg(p: dict, S_base: float, ltp_base: float, qty: int,
     b = _capture_opt_leg_baseline(p, S_base, ltp_base, qty, is_mcx, baseline_ts)
     if b is None:
         return None, None
+    now = _model_reprice_clock(p, is_mcx, now)
     delta = _theo_reprice_opt_leg(b, S_now, now)
     if delta is None:
         return None, None

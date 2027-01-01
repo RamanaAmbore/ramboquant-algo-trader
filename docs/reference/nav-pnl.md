@@ -15,11 +15,14 @@ Commits `29dc48f78` and `445d9c4c6`. On the closed-hours snapshot path, `as_of` 
 `captured_at` among the rows served ([positions.py:799](../../backend/api/routes/positions.py#L799)),
 not the first row's. Per-row Model P&L is repriced at that `as_of` (`anchor_ts`): both the baseline
 anchor and T_now are frozen at the snapshot time, so nothing decays on the wall clock after the
-close, across midnight or the 08:00 reset. The live path (no `anchor_ts`) still reprices at
-wall-clock now. Market P&L (`day_change_val`) is continuous across the same instants, apart from
+close, across midnight or the 08:00 reset. The live path (no `anchor_ts`) reprices at
+wall-clock now, capped per leg at its contract's close (#84 below). Market P&L (`day_change_val`) is continuous across the same instants, apart from
 the intended pre-open pin from 08:00.
 - Invariant: a closed-hours Model P&L is a function of the displayed snapshot only, never of the
   wall clock.
+- Invariant (#84): each option leg is re-priced no later than its own contract's close of that
+  session (an expiring index contract: the cash close) (`_model_reprice_clock`), on the closed and the live path, so an NSE leg is not decayed to
+  the MCX evening or to a 23:45 MCX row. Test: `test_model_pnl_clock_basis_84.py`.
 - Tests: `test_positions_snapshot_as_of_2026_12_24.py`,
   `test_model_pnl_closed_hours_frozen_2026_12_24.py`.
 
