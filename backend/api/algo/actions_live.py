@@ -13,7 +13,7 @@ actions_preflight.py at module top (no cycle).
 
 import asyncio
 
-from backend.api.algo.order_inflight import claim_or_refuse, position_lock
+from backend.api.algo.order_inflight import claim_or_refuse, position_lock, read_mark, withdraw
 from backend.shared.helpers.tasks import spawn_retained
 from backend.shared.helpers.ramboq_logger import get_logger
 from backend.shared.helpers.order_pool import run_order, run_safety
@@ -284,7 +284,7 @@ def _al_place_resolve_params(
         str(params.get("transaction_type") or params.get("side") or "SELL"),
         int(params.get("quantity") or params.get("qty") or 0),
         params.get("price"),
-        str(params.get("product") or "NRML"),
+        str(params.get("product") or "NRML").upper(),
     )
 
 
@@ -1366,6 +1366,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
         _al_close_resolve_params(params)
     )
 
+    read_at = read_mark()
     resolved = await _al_close_resolve_position(
         account, symbol, exchange, side_param, qty_param, product_param,
     )
@@ -1407,7 +1408,7 @@ async def _action_live_close_position(agent, context: dict, params: dict):
 
     # Persist the intent row before touching the broker.
     async with position_lock(account, symbol):
-        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty):
+        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty, read_at=read_at):
             return
         _oid = await _write_live_order(agent, "close_position", {
             "account": account, "symbol": symbol, "exchange": exchange,
@@ -2096,7 +2097,7 @@ async def _al_chase_handle_blocked(
 
 
 async def _chase_build_tasks(
-    agent, rows: list[dict]
+    agent, rows: list[dict], read_at=None
 ) -> "tuple[list, list[dict], list[dict]]":
     """Run preflight for each position row; build chase task list.
 
@@ -2175,7 +2176,7 @@ async def _chase_build_tasks(
 
         # Persist intent row before broker call.
         async with position_lock(acct, symbol):
-            if not await claim_or_refuse(agent, "chase_close_positions", acct, exchange, symbol, product, side, qty):
+            if not await claim_or_refuse(agent, "chase_close_positions", acct, exchange, symbol, product, side, qty, read_at=read_at):
                 continue
             _oid = await _write_live_order(agent, "chase_close_positions", {
                 "account": acct, "symbol": symbol, "exchange": exchange,
@@ -2305,7 +2306,7 @@ async def _action_live_chase_close_positions(agent, context: dict, params: dict)
                        f"(agent={agent.slug}, scope={scope})")
         return
 
-    chase_tasks, task_rows, refused_rows = await _chase_build_tasks(agent, rows)
+    chase_tasks, task_rows, refused_rows = await _chase_build_tasks(agent, rows, read_mark(context.get("now")))
     if not chase_tasks:
         if refused_rows:
             # Every position was refused (AlgoOrder pre-persist failed) —
@@ -2779,6 +2780,7 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
     account, symbol, exchange, qty_param, side_param, product_param = (
         _al_close_resolve_params(params)
     )
+    read_at = read_mark()
     resolved = await _al_close_resolve_position(
         account, symbol, exchange, side_param, qty_param, product_param,
     )
@@ -2794,7 +2796,7 @@ async def _al_maybe_stage_agent_close_hold(agent, params: dict, context: dict) -
     # One gate with expiry and the direct paths (#224): a HELD or working
     # order on this contract means nothing is staged. Held through the insert.
     async with position_lock(account, symbol):
-        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty):
+        if not await claim_or_refuse(agent, "close_position", account, exchange, symbol, product, side, qty, read_at=read_at):
             return
         await _al_stage_agent_close_hold(agent, params, account, symbol, exchange, side, qty, product)
 
@@ -2813,6 +2815,7 @@ async def _al_stage_agent_close_hold(
             f"{side} {symbol} ({exchange}) was explicitly cancelled earlier "
             f"this session — suppressing re-stage"
         )
+        await withdraw(agent, "close_position", symbol, "cancelled by the operator this session")
         return
 
     existing_id = await _al_find_held_agent_close(account, symbol, exchange, side, product)

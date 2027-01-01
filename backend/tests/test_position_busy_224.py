@@ -299,8 +299,8 @@ def _fire():
     return agent, entry, agent_engine._latch_key(agent.slug, match)
 
 
-async def _settle(agent, entry, foreign, placed):
-    led = order_inflight.Ledger(foreign=foreign, placed=placed, refused=foreign)
+async def _settle(agent, entry, foreign, placed, opened=0):
+    led = order_inflight.Ledger(foreign=foreign, placed=placed, refused=foreign, opened=opened)
     session = AsyncMock()
     session.__aenter__.return_value = session
     with patch.object(agent_engine_refusal, "async_session", return_value=session), \
@@ -324,12 +324,104 @@ async def test_refused_fire_releases_latch_cooldown_and_one_shot():
     assert not agent_engine_refusal.is_refused_retry(agent, entry)
 
 
-async def test_fire_that_placed_something_stays_consumed():
+async def test_fire_that_opened_a_position_stays_consumed():
     agent, entry, key = _fire()
+    agent_engine_refusal.REFUSED_KEYS.clear()
     agent_engine._V2_LATCH[key] = {"ts": datetime.now(timezone.utc), "val": -5}
-    session, _ = await _settle(agent, entry, foreign=1, placed=1)
+    session, _ = await _settle(agent, entry, foreign=1, placed=1, opened=1)
     assert key in agent_engine._V2_LATCH
     session.execute.assert_not_awaited()
+
+
+async def test_partly_refused_close_still_gives_the_fire_back():
+    agent, entry, key = _fire()
+    agent_engine_refusal.REFUSED_KEYS.clear()
+    agent_engine._V2_LATCH[key] = {"ts": datetime.now(timezone.utc), "val": -5}
+    session, _ = await _settle(agent, entry, foreign=1, placed=1)
+    assert key not in agent_engine._V2_LATCH
+    values = session.execute.await_args.args[0].compile().params
+    assert values["status"] == "active"
+
+
+async def test_successful_retry_survives_a_restart():
+    from backend.shared.helpers.session_anchor import session_date_of
+    agent, entry, key = _fire()
+    agent_engine_refusal.REFUSED_KEYS.clear()
+    _, released = await _settle(agent, entry, foreign=1, placed=0)
+    _, taken = await _settle(agent, entry, foreign=0, placed=1)
+    assert taken.await_args.args[1] == "latch_taken"
+    now = datetime.now(timezone.utc)
+    agent_engine._V2_LATCH.pop(key, None)
+    agent_engine._hydrate_latch_from_rows(
+        [(agent.slug, c.await_args.args[3], now) for c in (released, taken)],
+        today=session_date_of(now))
+    assert key in agent_engine._V2_LATCH
+    agent_engine._V2_LATCH.pop(key, None)
+
+
+async def test_session_reset_forgets_refused_keys():
+    agent_engine_refusal.REFUSED_KEYS.add(("a", "m", "s", "k"))
+    saved, latch = agent_engine._V2_LAST_RESET_DATE, dict(agent_engine._V2_LATCH)
+    try:
+        agent_engine._V2_LAST_RESET_DATE = None
+        agent_engine._maybe_reset_v2_state(datetime.now().date(), live=True)
+        assert not agent_engine_refusal.REFUSED_KEYS
+    finally:
+        agent_engine._V2_LAST_RESET_DATE = saved
+        agent_engine._V2_LATCH.update(latch)
+
+
+async def test_fill_after_the_book_was_read_still_holds(db):
+    from backend.api.algo import chase_state
+    read_at = datetime.now(timezone.utc) - timedelta(seconds=1)
+    row = await _row(db, status="FILLED", filled_quantity=50)
+    assert await _busy(read_at=read_at) is None
+    chase_state._ch_mark_chase_active(row.id)
+    chase_state._ch_mark_chase_inactive(row.id)
+    try:
+        assert (await _busy(read_at=read_at)).order_id == row.id
+        assert await _busy(read_at=datetime.now(timezone.utc) + timedelta(seconds=1)) is None
+        assert await _busy() is None
+    finally:
+        chase_state._ENDED.clear()
+
+
+async def test_second_agent_does_not_repeat_a_close_that_just_filled(db, quiet):
+    from backend.api.algo import chase_state
+    from backend.api.algo.chase import ChaseStatus
+
+    async def fill(**kw):
+        chase_state._ch_mark_chase_active(kw["algo_order_id"])
+        async with db() as s:
+            row = await s.get(AlgoOrder, kw["algo_order_id"])
+            row.status, row.filled_quantity = "FILLED", 50
+            await s.commit()
+        chase_state._ch_mark_chase_inactive(kw["algo_order_id"])
+        return SimpleNamespace(status=ChaseStatus.FILLED, detail="")
+
+    chase = AsyncMock(side_effect=fill)
+    close = [{"type": "close_position", "params": _CLOSE}]
+    try:
+        await _run(_agent(1), close, chase)
+        await _run(_agent(2, "loss-b"), close, chase)
+        assert chase.await_count == 1 and len(await _rows(db)) == 1
+    finally:
+        chase_state._ENDED.clear()
+
+
+async def test_case_of_product_and_exchange_does_not_matter(db):
+    await _row(db, product="MIS")
+    assert await position_busy(ACCT.lower(), "nfo", SYM.lower(), "mis") is not None
+
+
+async def test_operator_cancel_suppression_is_not_a_success(db, quiet):
+    from backend.api.algo import actions_live as al
+    agent = _agent(2)
+    agent.require_release = True
+    with patch.object(al, "_al_agent_close_recently_cancelled_this_session",
+                      AsyncMock(return_value=True)):
+        ok, _ = await _run(agent, [{"type": "close_position", "params": _CLOSE}], _chase_ok())
+    assert ok.await_count == 0
 
 
 async def test_hydration_does_not_relatch_a_refused_fire():

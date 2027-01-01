@@ -90,11 +90,6 @@ import pytest
 from unittest.mock import AsyncMock, MagicMock, patch
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 def _make_conns_stub(account: str) -> MagicMock:
     c = MagicMock()
     c.conn = {account: object()}

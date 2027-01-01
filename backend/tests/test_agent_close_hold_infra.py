@@ -22,7 +22,7 @@ from __future__ import annotations
 import asyncio
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
-from unittest.mock import AsyncMock, MagicMock, patch
+from unittest.mock import AsyncMock, MagicMock, patch, ANY
 
 import pytest
 
@@ -624,8 +624,7 @@ class TestAgentCloseSharedInFlightGuard:
         agent = _make_agent(id=42)
         mock_record_held = AsyncMock()
         mock_alert = AsyncMock()
-        from backend.api.algo.order_inflight import Holder
-        in_flight_check = AsyncMock(return_value=Holder(7, 42, "OPEN"))
+        in_flight_check = AsyncMock(return_value=MagicMock(agent_id=42, order_id=7))
         cancel_check = AsyncMock(return_value=False)
         with patch("backend.api.algo.actions_live._al_close_resolve_position",
                    new=AsyncMock(return_value=("BUY", 50, "NRML"))), \
@@ -639,7 +638,7 @@ class TestAgentCloseSharedInFlightGuard:
 
         in_flight_check.assert_awaited_once_with(
             _CLOSE_PARAMS["account"], _CLOSE_PARAMS["exchange"],
-            _CLOSE_PARAMS["symbol"], "NRML", exclude_id=None,
+            _CLOSE_PARAMS["symbol"], "NRML", exclude_id=None, read_at=ANY,
         )
         cancel_check.assert_not_awaited()
         mock_record_held.assert_not_called()

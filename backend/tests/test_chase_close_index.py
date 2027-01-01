@@ -26,11 +26,6 @@ from unittest.mock import MagicMock, AsyncMock, patch, call
 import pandas as pd
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 # ---------------------------------------------------------------------------
 # Shared helpers (mirrors test_agent_close_guards.py conventions)
 # ---------------------------------------------------------------------------

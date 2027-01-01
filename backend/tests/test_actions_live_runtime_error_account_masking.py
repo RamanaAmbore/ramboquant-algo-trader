@@ -17,11 +17,6 @@ from backend.shared.helpers.utils import mask_account
 RAW_ACCOUNT = "ZJ6294"
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 @pytest.mark.asyncio
 async def test_place_order_pre_persist_failure_masks_account():
     import backend.api.algo.actions_live as actions_live

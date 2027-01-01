@@ -762,3 +762,32 @@ def position_free():
     with patch("backend.api.algo.order_inflight.position_busy",
                new=AsyncMock(return_value=None)):
         yield
+
+
+_NO_ORDER_TABLE = {
+    "test_action_handlers_schema_fixes",
+    "test_actions",
+    "test_actions_live_runtime_error_account_masking",
+    "test_actions_notify",
+    "test_agent_close_guards",
+    "test_chase_caller_consistency_2026_10_23",
+    "test_chase_close_index",
+    "test_exit_tp_short_option_90_sprint4",
+    "test_expiry_close_batch_hold_alert_2026_11_28",
+    "test_f1_halt_blocks_release_and_chase_recovery",
+    "test_g1_halt_blocks_chase_released",
+    "test_hedge_leg_actions",
+    "test_live_close_broker_resolve",
+    "test_order_hold_repeated_rejection_release",
+    "test_order_release",
+    "test_order_release_chase_level_persistence",
+    "test_order_release_close_intent_reverify",
+    "test_profit_hold_223",
+    "test_sprint1_autoclose_foundation",
+}
+
+
+@pytest.fixture(autouse=True)
+def _position_free_without_order_table(request):
+    if request.module.__name__.rsplit(".", 1)[-1] in _NO_ORDER_TABLE:
+        request.getfixturevalue("position_free")

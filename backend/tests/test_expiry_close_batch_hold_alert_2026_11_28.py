@@ -34,11 +34,6 @@ import pytest
 from backend.api.algo.expiry import ExpiryEngine, OptionPosition
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 def _pos(account, symbol, exchange="MCX", instrument_type="CE", underlying="GOLD",
          strike=1000.0, qty=1, residual=None):
     return OptionPosition(

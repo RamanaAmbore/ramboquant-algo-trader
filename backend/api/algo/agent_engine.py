@@ -152,6 +152,7 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
     if _V2_LAST_RESET_DATE != today:
         _V2_LAST_RESET_DATE = today
         _V2_LATCH.clear()
+        REFUSED_KEYS.clear()  # #224: a new session's first breach is announced
 
 
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
@@ -323,14 +324,14 @@ async def _v2_hydrate_latch() -> None:
             result = await session.execute(
                 select(Agent.slug, AgentEvent.detail, AgentEvent.timestamp)
                 .join(AgentEvent, AgentEvent.agent_id == Agent.id)
-                .where(AgentEvent.event_type.in_(('triggered', 'triggered_suppressed', 'latch_released')))
+                .where(AgentEvent.event_type.in_(('triggered', 'triggered_suppressed', 'latch_released', 'latch_taken')))
                 # sim/replay fires must never hydrate the LIVE latch — a
                 # sim run that happened to fire the same (agent, metric,
                 # scope, account) key would otherwise poison the real
                 # latch on the next live restart.
                 .where(AgentEvent.sim_mode.is_(False))
                 .where(AgentEvent.timestamp >= session_anchor(_now_ist))
-                .order_by(AgentEvent.timestamp.asc())
+                .order_by(AgentEvent.timestamp.asc(), AgentEvent.id.asc())
             )
             rows = result.all()
         _hydrate_latch_from_rows(rows, today=today)

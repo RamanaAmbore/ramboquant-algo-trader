@@ -433,6 +433,7 @@ from backend.api.algo.order_inflight import (  # noqa: E402
     _EXP_IN_FLIGHT_STATUSES,
     claim_or_refuse,
     position_lock,
+    read_mark,
     _exp_verify_cancel_failed_leg,
     _exp_alert_cancel_failed_stale,
     _CANCEL_FAILED_ALERTED,
@@ -1112,6 +1113,7 @@ class ExpiryEngine:
             etc.). Residual (non-zero) qty after netting is what
             needs closing.
         """
+        self._read_at = read_mark()  # #224
         today = self._scan_day = expiry_day or timestamp_indian().date()  # #157
         self.state.status = "scanning"
         self._emit("scan_start", {"date": str(today)})
@@ -1448,7 +1450,8 @@ class ExpiryEngine:
                 async with position_lock(pos.account, pos.tradingsymbol):
                     if not await claim_or_refuse(
                             SimpleNamespace(id=self._agent_id, slug=self._agent_slug), "expiry_close",
-                            pos.account, pos.exchange, pos.tradingsymbol, pos.product, txn, qty):
+                            pos.account, pos.exchange, pos.tradingsymbol, pos.product, txn, qty,
+                        read_at=getattr(self, "_read_at", None)):
                         continue
                     if expiry_close_held():
                         if self._agent_id is None:

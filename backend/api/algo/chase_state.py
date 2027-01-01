@@ -6,6 +6,7 @@ resolved through the chase module (`_c`) at call time so tests that patch
 `backend.api.algo.chase.<name>` keep working. Re-exported from chase.py.
 """
 
+from datetime import datetime, timedelta, timezone
 import backend.api.algo.chase as _c
 
 
@@ -102,6 +103,23 @@ def _ch_mark_chase_inactive(algo_order_id: int | None) -> None:
         _c._ACTIVE_CHASE_REFCOUNT[key] -= 1
         if _c._ACTIVE_CHASE_REFCOUNT[key] <= 0:
             _c._ACTIVE_CHASE_REFCOUNT.pop(key, None)
+            _note_ended(key)
+
+
+# When each chase last ended in this process (#224): a position book read
+# before that may not show the fill.
+_ENDED: "dict[int, datetime]" = {}
+
+
+def _note_ended(key: int) -> None:
+    now = datetime.now(timezone.utc)
+    for old in [k for k, at in _ENDED.items() if now - at > timedelta(hours=1)]:
+        _ENDED.pop(old, None)
+    _ENDED[key] = now
+
+
+def chases_ended_since(moment: datetime) -> list:
+    return [k for k, at in list(_ENDED.items()) if at >= moment]
 
 
 def is_chase_active(algo_order_id: "int | None") -> bool:

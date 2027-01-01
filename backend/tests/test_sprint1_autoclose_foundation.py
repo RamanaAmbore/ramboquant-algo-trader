@@ -90,11 +90,6 @@ from backend.api.algo.agent_engine import (
 #  Shared helpers (mirrors test_agent_action_fanout.py's conventions)
 # ═══════════════════════════════════════════════════════════════════════════
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 class _Agent:
     def __init__(self, id=1, slug="test-agent", name=None, tier="medium",
                  topic="general", actions=None, cooldown_minutes=0,

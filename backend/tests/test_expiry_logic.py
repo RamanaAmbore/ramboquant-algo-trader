@@ -1110,8 +1110,8 @@ class TestExpLegInFlightThisSession:
                     for sub in clause.clauses:
                         _walk(sub)
                     return
-                try:
-                    if clause.left.key == "product":
+                try:  # the column may be wrapped in upper()
+                    if getattr(clause.left, "key", None) == "product" or "product)" in str(clause.left):
                         product_filter = clause.right.value
                 except AttributeError:
                     pass

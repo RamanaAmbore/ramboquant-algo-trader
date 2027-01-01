@@ -27,11 +27,6 @@ _ROW_PARAMS = {"account": {"$row": "account_id"}, "symbol": {"$row": "symbol"},
                "exchange": {"$row": "exchange"}}
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 def _spec():
     return next(a for a in agent_engine.BUILTIN_AGENTS if a["slug"] == _SLUG)
 

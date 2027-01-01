@@ -11,7 +11,7 @@ import asyncio
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -38,7 +38,7 @@ class Holder:
 
 async def position_busy(
     account: str, exchange: str, symbol: str, product: "str | None",
-    *, exclude_id: "int | None" = None,
+    *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
 ) -> "Holder | None":
     """#224: the one "is this contract already being worked" check. The key is
     the exact contract per account and product, with no side. None = free.
@@ -53,23 +53,33 @@ async def position_busy(
     and of the other HELD rows only an older one (lower id) does, so two held
     rows on one contract cannot block each other for ever.
 
+    `read_at` is when the caller's position book was read. A row that filled
+    and whose chase ended after that also holds: the book may not show it.
+
     A lookup failure returns an unknown `Holder`: nothing is placed.
     """
-    from sqlalchemy import select
+    from sqlalchemy import and_, func, or_, select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
     from backend.api.algo.chase import is_chase_active
+    from backend.api.algo.chase_state import chases_ended_since
     from backend.api.algo.expiry_freeze import session_date_of
     try:
+        ended = chases_ended_since(read_at) if read_at else []
+        holds = AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES)
+        if ended:
+            holds = or_(holds, and_(AlgoOrder.id.in_(ended), or_(
+                AlgoOrder.status == "FILLED", AlgoOrder.filled_quantity > 0)))
+        # account / symbol keep their index; both spellings are matched.
         filters = [
-            AlgoOrder.account == account,
-            AlgoOrder.symbol == symbol,
-            AlgoOrder.exchange == exchange,
-            AlgoOrder.status.in_(_EXP_IN_FLIGHT_STATUSES),
+            AlgoOrder.account.in_({account, account.upper()}),
+            AlgoOrder.symbol.in_({symbol, symbol.upper()}),
+            func.upper(AlgoOrder.exchange) == exchange.upper(),
             AlgoOrder.mode == "live",
+            holds,
         ]
         if product is not None:
-            filters.append(AlgoOrder.product == product)
+            filters.append(func.upper(AlgoOrder.product) == product.upper())
         if exclude_id is not None:
             filters.append(AlgoOrder.id != exclude_id)
         async with async_session() as s:
@@ -80,7 +90,8 @@ async def position_busy(
             return None
         today = session_date_of(datetime.now(timezone.utc))
         rows = [r for r in rows
-                if session_date_of(r.created_at) == today or is_chase_active(r.id)]
+                if r.id in ended or session_date_of(r.created_at) == today
+                or is_chase_active(r.id)]
         if exclude_id is not None:
             rows = [r for r in rows if r.status != "HELD" or r.id < exclude_id]
         for r in sorted(rows, key=lambda r: r.status == "CANCEL_FAILED"):
@@ -93,6 +104,14 @@ async def position_busy(
             f"rather than risking a duplicate order: {e}"
         )
         return Holder(None)
+
+
+def read_mark(at: "datetime | None" = None) -> datetime:
+    """The `read_at` for a book read at `at` (now when not given or naive):
+    the broker position cache can be this much older than the read."""
+    if at is None or at.tzinfo is None:
+        at = datetime.now(timezone.utc)
+    return at - timedelta(seconds=30)
 
 
 _LOCKS: "dict[tuple[str, str], asyncio.Lock]" = {}
@@ -112,12 +131,13 @@ class Ledger:
     placed: int = 0
     refused: int = 0
     foreign: int = 0     # refused because of somebody else's order
+    opened: int = 0      # place_order legs let through: a re-fire would repeat them
     blocked_matches: list = field(default_factory=list)
 
-    def note(self, what: str) -> None:
+    def note(self, what: str, by: int = 1) -> None:
         node = self
         while node is not None:
-            setattr(node, what, getattr(node, what) + 1)
+            setattr(node, what, getattr(node, what) + by)
             node = node.parent
 
     @property
@@ -146,6 +166,15 @@ def ledger(parent: "Ledger | None" = None, match: "dict | None" = None):
             led.parent.blocked_matches.append(match)
 
 
+async def withdraw(agent, action: str, symbol: str, reason: str) -> None:
+    """The gate let it through but nothing was staged: a skip, not a success."""
+    led = _LEDGER.get()
+    if led:
+        led.note("placed", -1)
+        led.note("refused")
+    await _log_skip(agent, action, symbol, reason)
+
+
 # One alert per (acting agent, contract, holder) until the contract is free.
 _EPISODES: set = set()
 
@@ -153,17 +182,20 @@ _EPISODES: set = set()
 async def claim_or_refuse(
     agent, action: str, account: str, exchange: str, symbol: str,
     product: "str | None", side: str, qty: int,
-    *, exclude_id: "int | None" = None,
+    *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
 ) -> bool:
     """True = the contract is free, go ahead. False = place nothing: the skip
     is logged, and when somebody else holds it, audited and alerted once."""
-    holder = await position_busy(account, exchange, symbol, product, exclude_id=exclude_id)
+    holder = await position_busy(account, exchange, symbol, product,
+                                 exclude_id=exclude_id, read_at=read_at)
     led = _LEDGER.get()
     key = (account, exchange, symbol, product)
     if holder is None:
         _EPISODES.difference_update({e for e in _EPISODES if e[1] == key})
         if led:
             led.note("placed")
+            if action.startswith("place_order"):
+                led.note("opened")
         return True
     agent_id = getattr(agent, "id", None)
     # An agent re-scanning its own pending order is the normal quiet skip.

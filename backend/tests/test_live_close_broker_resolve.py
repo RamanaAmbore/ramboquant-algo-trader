@@ -21,11 +21,6 @@ import backend.api.algo.actions as _mod
 import backend.api.algo.actions_live as _mod_live
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------

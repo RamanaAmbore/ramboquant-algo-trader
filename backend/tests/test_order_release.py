@@ -14,11 +14,6 @@ from backend.api.algo.order_release import (
 )
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 def test_sell_close_needs_matching_long_position():
     assert position_matches("SELL", 200, 200) == (True, "ok")
 

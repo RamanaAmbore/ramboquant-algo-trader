@@ -18,11 +18,6 @@ import pytest
 from unittest.mock import MagicMock, AsyncMock, patch
 
 
-@pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
 # ---------------------------------------------------------------------------
 # _fetch_ltp — unit tests
 # ---------------------------------------------------------------------------

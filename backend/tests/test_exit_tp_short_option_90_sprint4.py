@@ -65,11 +65,6 @@ from backend.api.algo.agent_engine import (
 from datetime import date
 
 @pytest.fixture(autouse=True)
-def _position_free(position_free):
-    """No order table here: the #224 position gate reports free."""
-
-
-@pytest.fixture(autouse=True)
 def _listed_contract():
     """#223: on a live tick the metric needs the contract's real expiry."""
     with patch("backend.api.algo.grammar._real_expiry_date_for_symbol",
