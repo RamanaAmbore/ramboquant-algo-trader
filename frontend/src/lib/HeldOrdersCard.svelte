@@ -72,18 +72,14 @@
       // malformed, or a genuinely unrecognized value — e.g. a future
       // category this card hasn't been taught yet) used to silently fall
       // through to 'Expiry close', which actively mislabels it as a real,
-      // known kind. Falls through to the neutral 'Pending' below instead
+      // known kind. Falls through to the neutral 'Held' below instead
       // — the same genuinely-unknown label the parse-failure catch branch
       // already uses, so a category this card doesn't recognize is never
       // misreported as one it does.
     } catch { /* fall through to the neutral default below */ }
-    // Item 3 (2026-11-02, PLAN.md) — "Held" → "Pending": a malformed/
-    // unparseable hold record, or any unrecognized category, is still a
-    // release-pending row, not a genuine failure — same "Pending"
-    // vocabulary as every other template-exit-hold surface. Distinct from
-    // the unrelated covered-call feature's own "Held" usage, which this
-    // does not touch.
-    return 'Pending';
+    // A malformed/unparseable hold record, or any unrecognized category,
+    // is still a held row, not a genuine failure.
+    return 'Held';
   }
 
   // One CSS class per kind, ranked by how urgent leaving it held is.

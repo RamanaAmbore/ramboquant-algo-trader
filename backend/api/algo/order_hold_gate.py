@@ -163,7 +163,7 @@ async def record_held_order(category: HoldCategory, *, account: str, symbol: str
                         from backend.api.algo.order_events import write_event
                         await write_event(
                             existing.id, "held",
-                            f"Pending: {category.value} close for the same leg "
+                            f"Held: {category.value} close for the same leg "
                             f"tightened the auto-release deadline to "
                             f"{auto_release_at.isoformat()}",
                             {"absorbed_category": category.value},
@@ -183,7 +183,7 @@ async def record_held_order(category: HoldCategory, *, account: str, symbol: str
             row_id = row.id
         logger.info(f"[HOLD] {category.value} held: {side} {qty} {symbol} acct={account} id={row_id}")
         from backend.api.algo.order_events import write_event
-        await write_event(row_id, "held", f"Pending: {side} {qty} {symbol} ({reason})", {"reason": reason})
+        await write_event(row_id, "held", f"Held: {side} {qty} {symbol} ({reason})", {"reason": reason})
         return row_id
     except Exception as e:
         logger.error(f"[HOLD] could not record held order ({category.value}) for {symbol}: {e}")

@@ -27,13 +27,11 @@ test.describe('hold UI (H6)', () => {
     );
   });
 
-  test('order card shows a Pending badge from hold_json', () => {
-    // 2026-11-02 (PLAN.md item 3) — "HELD" renamed to "Pending" on the
-    // chip; "held" already means something else (covered-call leg label
-    // elsewhere in the app). The CSS class `held-badge`/`held` stays
-    // unchanged (internal selector, not operator-visible).
+  test('order card shows a Held badge from hold_json', () => {
+    // #226: operator-facing hold text reads "Held". The CSS class
+    // `held-badge`/`held` is an internal selector.
     expect(card).toMatch(/const holdInfo = \$derived\(parseHold\(order\.hold_json\)\)/);
-    expect(card).toMatch(/\{#if holdInfo\}[\s\S]*Pending<\/span>/);
+    expect(card).toMatch(/\{#if holdInfo\}[\s\S]*title=\{`Held: [\s\S]*>Held<\/span>/);
   });
 
   test('order card no longer warns about a held template exit (removed 2026-11 T3.4 — Bracket removed)', () => {

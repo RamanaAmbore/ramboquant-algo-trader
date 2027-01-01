@@ -12,7 +12,7 @@
   <div class="held-rows" role="group" aria-label="Held orders">
     {#each held as o (heldRowId(o))}
       <div class="held-rows-row">
-        <span>{o.transaction_type} {o.quantity} {o.tradingsymbol || o.symbol} ({o.account}) · Pending</span>
+        <span>{o.transaction_type} {o.quantity} {o.tradingsymbol || o.symbol} ({o.account}) · Held</span>
         <HeldRowActions order={o} {onDone} />
       </div>
     {/each}

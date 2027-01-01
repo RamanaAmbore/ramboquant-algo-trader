@@ -60,10 +60,8 @@ const _GHOST_STATUS_INFO = {
   REJECTED:  { label: 'Rejected',  cls: 'rejected' },
   CANCELLED: { label: 'Cancelled', cls: 'cancelled' },
   UNFILLED:  { label: 'Unfilled',  cls: 'rejected' },
-  // "Pending" per docs/reference/orders-chase.md's hold-label invariant — operator-facing hold
-  // text always reads "Pending", never "Held" (see OrderCard.svelte's own
-  // HELD badge and order_hold_gate.py's `record_held_order` prefix).
-  HELD:      { label: 'Pending',   cls: 'pending' },
+  // Operator-facing hold text reads "Held" (docs/reference/orders-chase.md).
+  HELD:      { label: 'Held',      cls: 'pending' },
 };
 
 /**
@@ -164,7 +162,7 @@ export function buildGhosts(disappeared, algoRows, nowMs, durationMs = GHOST_DIS
 export function pruneGhosts(ghosts, liveIds, nowMs) {
   if (!Array.isArray(ghosts) || ghosts.length === 0) return [];
   const live = liveIds instanceof Set ? liveIds : new Set(liveIds || []);
-  // A Pending (held) row carries Release / Cancel, so it does not time out.
+  // A held row carries Release / Cancel, so it does not time out.
   return ghosts.filter((g) => !live.has(g.id) && (g.cls === 'pending' || g.expiresAt > nowMs));
 }
 

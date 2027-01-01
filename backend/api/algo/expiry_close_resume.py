@@ -24,7 +24,7 @@ _TIER_RE = re.compile(r"chase tier (LOW|MED|HIGH)\b")
 
 def staging_detail(reason: str, price_policy: str | None) -> str:
     """`detail` text of a HELD row; an expiry close also records its tier."""
-    detail = f"Pending: {reason}"
+    detail = f"Held: {reason}"
     tier = (price_policy or "").upper().removeprefix("CHASE_")
     if reason == EXPIRY_HOLD_REASON and tier in ("LOW", "MED", "HIGH"):
         detail += f" · chase tier {tier}"

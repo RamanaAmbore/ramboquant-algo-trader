@@ -2,7 +2,7 @@
 // HeldOrdersCard.svelte used to fall through to the 'Expiry close' label
 // for ANY category that wasn't 'agent_order' or 'agent_close' — including
 // a genuinely unrecognized/missing one, actively mislabeling it as a
-// real, known kind. Fixed to fall through to a neutral 'Pending' label
+// real, known kind. Fixed to fall through to a neutral 'Held' label
 // (held-kind-pending CSS class) instead. This is the dedicated
 // live-browser fixture-rendering spec the finding's own text asked for —
 // the sibling held_orders_card_styling.spec.js covers the same mechanism
@@ -65,7 +65,7 @@ test.describe('HeldOrdersCard — kind label fixtures (audit finding #19)', () =
     await expect(kind).toHaveClass(/held-kind-rejection/);
   });
 
-  test('a genuinely unrecognized category renders the neutral "Pending" label, never "Expiry close"', async ({ page }) => {
+  test('a genuinely unrecognized category renders the neutral "Held" label, never "Expiry close"', async ({ page }) => {
     await mountWithRows(page, [{
       id: 'held-unk', side: 'BUY', qty: 4, symbol: 'RBQ-UNK', account: 'T4',
       hold: JSON.stringify({ category: 'some_future_category_this_card_does_not_know' }),
@@ -73,12 +73,12 @@ test.describe('HeldOrdersCard — kind label fixtures (audit finding #19)', () =
     const row = page.locator('.held-row', { hasText: 'RBQ-UNK' });
     await expect(row).toBeVisible({ timeout: 20_000 });
     const kind = row.locator('.held-kind');
-    await expect(kind).toHaveText('Pending');
+    await expect(kind).toHaveText('Held');
     await expect(kind).not.toHaveText('Expiry close');
     await expect(kind).toHaveClass(/held-kind-pending/);
   });
 
-  test('a malformed/unparseable hold field renders the neutral "Pending" label, never "Expiry close"', async ({ page }) => {
+  test('a malformed/unparseable hold field renders the neutral "Held" label, never "Expiry close"', async ({ page }) => {
     await mountWithRows(page, [{
       id: 'held-bad', side: 'SELL', qty: 5, symbol: 'RBQ-BAD', account: 'T5',
       hold: 'not valid json {{{',
@@ -86,19 +86,19 @@ test.describe('HeldOrdersCard — kind label fixtures (audit finding #19)', () =
     const row = page.locator('.held-row', { hasText: 'RBQ-BAD' });
     await expect(row).toBeVisible({ timeout: 20_000 });
     const kind = row.locator('.held-kind');
-    await expect(kind).toHaveText('Pending');
+    await expect(kind).toHaveText('Held');
     await expect(kind).not.toHaveText('Expiry close');
     await expect(kind).toHaveClass(/held-kind-pending/);
   });
 
-  test('a missing hold field renders the neutral "Pending" label, never "Expiry close"', async ({ page }) => {
+  test('a missing hold field renders the neutral "Held" label, never "Expiry close"', async ({ page }) => {
     await mountWithRows(page, [{
       id: 'held-nohold', side: 'BUY', qty: 6, symbol: 'RBQ-NOHOLD', account: 'T6',
     }]);
     const row = page.locator('.held-row', { hasText: 'RBQ-NOHOLD' });
     await expect(row).toBeVisible({ timeout: 20_000 });
     const kind = row.locator('.held-kind');
-    await expect(kind).toHaveText('Pending');
+    await expect(kind).toHaveText('Held');
     await expect(kind).not.toHaveText('Expiry close');
     await expect(kind).toHaveClass(/held-kind-pending/);
   });
@@ -117,6 +117,6 @@ test.describe('HeldOrdersCard — kind label fixtures (audit finding #19)', () =
     await expect(page.locator('.held-row', { hasText: 'RBQ-M2' }).locator('.held-kind'))
       .toHaveText('Profit-target close');
     await expect(page.locator('.held-row', { hasText: 'RBQ-M3' }).locator('.held-kind'))
-      .toHaveText('Pending');
+      .toHaveText('Held');
   });
 });

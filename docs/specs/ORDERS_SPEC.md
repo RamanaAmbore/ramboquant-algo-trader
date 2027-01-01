@@ -1847,9 +1847,8 @@ category set:
 - ~~`template_exit` → "Template exit"~~ — REMOVED, T3.4, 2026-11.
   `HoldCategory.TEMPLATE_EXIT` no longer exists server-side (removed T3.1), so this
   branch can never match a real `hold_json` payload going forward.
-- (other / missing / unparseable `hold_json`) → "Pending" on parse failure (renamed
-  from "Held", PLAN.md item 3, 2026-11-02 — same "Pending" vocabulary used across
-  every other hold surface), else "Expiry close" for a recognized but unlabeled
+- (other / missing / unparseable `hold_json`) → "Held" on parse failure or an
+  unrecognized category (#226), else "Expiry close" for a recognized but unlabeled
   category
 
 **Frontend never inspects returned status**: The cancel call returns

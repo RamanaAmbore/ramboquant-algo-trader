@@ -16,6 +16,7 @@
  * same way OPEN/TRIGGER_PENDING already are.
  *
  * Label updated 2026-11-02 (PLAN.md item 3): "Held/Attn" -> "Pending/Attn"
+ * and to "Held" 2027-01 (#226).
  * — "held" already means something else (a covered-call leg label
  * elsewhere in the app). The CANCEL_FAILED half ("Attn") is unaffected —
  * a failed cancel is a genuine attention-needed state, not a
@@ -51,7 +52,7 @@ async function authOnce(page) {
 const _NOW_ISO = '2026-09-30T04:30:00.000Z';
 
 // A resting, un-held, un-failed OPEN broker row — present purely so the
-// "Open" chip has a non-zero count too, proving Pending/Attn's default
+// "Open" chip has a non-zero count too, proving Held's default
 // priority genuinely outranks it rather than winning only because it's
 // the sole non-zero chip.
 const _BROKER_ROWS = [
@@ -111,7 +112,7 @@ async function mockEndpoints(page) {
 test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => {
   test.setTimeout(60_000);
 
-  test('Pending/Attn chip shows combined count and is the default-highlighted chip over Open', async ({ page }) => {
+  test('Held chip shows combined count and is the default-highlighted chip over Open', async ({ page }) => {
     await authOnce(page);
     await mockMarketStatus(page);
     await page.clock.setFixedTime(new Date(_NOW_ISO));
@@ -122,12 +123,12 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
     await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
-    const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Pending\/Attn$/ }) });
+    const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Held$/ }) });
     await expect(heldChip).toHaveCount(1);
     await expect(heldChip.locator('.ob-sc-n')).toHaveText('2');
     await expect(heldChip).toHaveAttribute('data-status', 'held');
 
-    // Default (nothing clicked) highlights Pending/Attn, not Open — even
+    // Default (nothing clicked) highlights Held, not Open — even
     // though Open also has a non-zero count — because `held` sits first
     // in CHIP_ORDER.
     await expect(heldChip).toHaveClass(/is-active/);
@@ -151,7 +152,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
     await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
-    const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Pending\/Attn$/ }) });
+    const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Held$/ }) });
     await heldChip.click();
 
     // RBQ-HELDROW's created_at (2026-09-29, prior session) would be
@@ -171,7 +172,7 @@ test.describe('OrderBook — Held/Attention chip (HELD + CANCEL_FAILED)', () => 
     await page.waitForSelector('.ob-status-bar', { timeout: 15_000 });
     await expect(page.locator('.ob-status-bar .ob-sc')).toHaveCount(5);
 
-    const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Pending\/Attn$/ }) });
+    const heldChip = page.locator('.ob-status-bar .ob-sc', { has: page.locator('.ob-sc-l', { hasText: /^Held$/ }) });
     await heldChip.click();
 
     const card = page.locator('.oc-book-grid .order-card', { hasText: 'RBQ-CANCELFAILROW' });

@@ -40,7 +40,7 @@ test.describe('.scroll-x utility — representative regression coverage', () => 
   });
 
   test('(b) OrderBook .ob-status-bar: still a real horizontal scroller with hidden scrollbar', async ({ page }) => {
-    await page.setViewportSize({ width: 300, height: 800 });
+    await page.setViewportSize({ width: 240, height: 800 });
     await page.goto('/orders', { waitUntil: 'domcontentloaded' });
 
     const bar = page.locator('.ob-status-bar').first();
@@ -57,7 +57,7 @@ test.describe('.scroll-x utility — representative regression coverage', () => 
     });
     expect(style.overflowX).toBe('auto');
     expect(style.scrollbarWidth).toBe('none');
-    // 6 status chips at a 360px viewport — the row must genuinely overflow
+    // 5 status chips at a 240px viewport — the row must genuinely overflow
     // its own box so the scroll mechanics are exercised, not merely present.
     expect(style.scrollWidth).toBeGreaterThan(style.clientWidth);
   });

@@ -60,7 +60,7 @@
     // previously fell through to the `inactive` catch-all (grey,
     // indistinguishable from a long-dead row) despite being an order that
     // actively needs operator action (release or cancel). Distinct
-    // violet treatment, matching OrderBook.svelte's new "Held/Attn" chip.
+    // violet treatment, matching OrderBook.svelte's new "Held" chip.
     if (c === 'HELD')                                   return 'held';
     // Audit fix (H-1, H-2) — CANCEL_FAILED is a distinct state from
     // CANCELLED: the operator clicked Kill but the broker.cancel call
@@ -260,14 +260,9 @@
           : order.status}>{_statusLabel(order.status)}</span>
     {/if}
     {#if holdInfo}
-      <!-- Item 3 (2026-11-02, PLAN.md) — "Pending" replaces "HELD" for
-           the template-exit-hold mechanism (order_hold_gate.py). CSS
-           class `held-badge`/`held` kept as-is — internal selector,
-           not operator-visible text. Distinct from the unrelated
-           covered-call feature's own "Held" usage elsewhere in the
-           app, which this does NOT touch. -->
+      <!-- Hold badge from hold_json (order_hold_gate.py). -->
       <span class="algo-status-pill held-badge ml-1"
-        title={`Pending: ${holdInfo.reason || holdInfo.category}`}>Pending</span>
+        title={`Held: ${holdInfo.reason || holdInfo.category}`}>Held</span>
     {/if}
   </div>
   <!-- Two one-line chip rows (same .log-chip family as the LogPanel order

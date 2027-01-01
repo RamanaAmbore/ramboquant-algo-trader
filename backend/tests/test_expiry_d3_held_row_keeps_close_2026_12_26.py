@@ -27,11 +27,11 @@ def _loader(row):
 
 def test_staging_detail_records_the_tier_for_an_expiry_close_only():
     assert ecr.staging_detail(ecr.EXPIRY_HOLD_REASON, "CHASE_HIGH") == \
-        "Pending: expiry close (held by default) · chase tier HIGH"
+        "Held: expiry close (held by default) · chase tier HIGH"
     assert ecr.staging_detail(ecr.EXPIRY_HOLD_REASON, "CHASE_MED").endswith("chase tier MED")
-    assert ecr.staging_detail("agent close", "CHASE_HIGH") == "Pending: agent close"
+    assert ecr.staging_detail("agent close", "CHASE_HIGH") == "Held: agent close"
     assert ecr.staging_detail(ecr.EXPIRY_HOLD_REASON, "LIMIT") == \
-        "Pending: expiry close (held by default)"
+        "Held: expiry close (held by default)"
 
 
 def test_tier_and_category_are_read_back_after_the_release_rewrote_detail():

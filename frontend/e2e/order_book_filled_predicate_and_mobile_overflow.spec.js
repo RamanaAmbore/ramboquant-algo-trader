@@ -126,10 +126,10 @@ test.describe('OrderBook — FILLED predicate + mobile status-bar overflow', () 
   });
 
   for (const vw of [320, 375]) {
-    // 5 chips (Pending/Attn, Chase, Open, Filled, Rejected/Cancelled). The
+    // 5 chips (Held, Chase, Open, Filled, Rejected/Cancelled). The
     // standalone GTT chip was removed by the operator (2026-11, see the
     // OrderBook.svelte header), so the 6-chip expectation was stale.
-    // order_book_held_attention_chip.spec.js covers the Pending/Attn chip.
+    // order_book_held_attention_chip.spec.js covers the Held chip.
     //
     // 2026-10-23 fix rewrites this test's own assertions: the row is now a
     // horizontally-scrolling flex strip, not a fixed 6-column grid, so

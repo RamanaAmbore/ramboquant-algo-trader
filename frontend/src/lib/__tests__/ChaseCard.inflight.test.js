@@ -348,9 +348,9 @@ describe('chaseDisplayGrace.buildGhosts / pruneGhosts — terminal-outcome row',
     expect(ghosts[0].expiresAt).toBe(1_000_000 + GHOST_DISPLAY_MS);
   });
 
-  it('HELD maps to the "Pending" label, per the CLAUDE.md operator-facing hold-text invariant', () => {
+  it('HELD maps to the "Held" label, per the operator-facing hold-text invariant', () => {
     const ghosts = buildGhosts([_row(9)], [_algoRow(9, 'HELD')], 0);
-    expect(ghosts[0].label).toBe('Pending');
+    expect(ghosts[0].label).toBe('Held');
   });
 
   it.each([

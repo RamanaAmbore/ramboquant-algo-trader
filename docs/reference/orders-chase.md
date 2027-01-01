@@ -245,7 +245,7 @@ Invariant: a claimed `intent="close"` must be verified ONCE and propagated, neve
 
 **REMOVED — Template 5 TP order type (2026-11-02).** A template's exit order type was corrected in its mirrored table only after the live path proved to read the other copy. Generic lesson: when a config value is mirrored in two tables and the live path reads only one, an edit to the other copy silently has no effect, so check both — full history: CLAUDE_HISTORY.md.
 
-**Operator-facing hold text reads "Pending", across every hold category, not just the now-removed template-exit one (2026-11-02).** The "Held"→"Pending" rename (`order_hold_gate.py:151,161,170`, `OrderCard.svelte:214-221`, `HeldOrdersCard.svelte:76-87`, `OrderBook.svelte:535`) applies to EXPIRY_CLOSE and AGENT_CLOSE holds today; TEMPLATE_EXIT was the original trigger but is gone with Bracket/Template/GTT. Invariant: operator-facing hold text reads "Pending". The DB kind stays `held`. Known gap, not fixed: `HeldOrdersCard`'s own header and `aria-label` still say "Held orders". Full history: CLAUDE_HISTORY.md.
+**Operator-facing hold text reads "Held", across every hold category (#226).** Chip, card badge, ghost and list labels, and the `Held: ...` detail and event text, never say "Pending". The DB kind stays `held`. Rows held before #226 keep a `Pending: ...` detail in the database; nothing parses that prefix. Older history: CLAUDE_HISTORY.md.
 
 **REMOVED — Template-exit hold toast (2026-11-02).** A held exit showed a "Pending" toast instead of a failed-attach toast. Generic lesson: a held-pending-release state must never be reported as a failed attempt — full history: CLAUDE_HISTORY.md.
 

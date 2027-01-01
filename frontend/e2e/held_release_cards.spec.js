@@ -10,7 +10,7 @@ import { mockMarketStatus } from './fixtures/marketStatus.js';
 const mkRow = (i) => ({
   id: i, account: 'ZZ0001', symbol: `GOLDM26DEC12${i}000PE`, exchange: 'MCX', transaction_type: 'BUY',
   quantity: 30, initial_price: null, status: 'HELD', engine: 'live', mode: 'live', broker_order_id: '',
-  hold_json: '{"category":"expiry_close","reason":"expiry close"}', detail: 'Pending: expiry close',
+  hold_json: '{"category":"expiry_close","reason":"expiry close"}', detail: 'Held: expiry close',
   created_at: new Date().toISOString(),
 });
 
@@ -46,7 +46,7 @@ async function open(page, { refuse, heldDown, repeat, path = '/orders', chases }
       })) });
     }
     if (chases && url.includes('/orders/chases/active')) {
-      // Working on the first poll, then gone: the card shows it as a Pending ghost.
+      // Working on the first poll, then gone: the card shows it as a Held ghost.
       return json(chasePolls++ ? [] : [{ ...rows[0], status: 'OPEN' }]);
     }
     if (url.includes('/orders/algo/recent')) return json(rows);
@@ -80,7 +80,7 @@ test.describe('held orders are releasable', () => {
     await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
     await expect.poll(() => posts).toEqual(['release 2']);
     await expect(page.locator('.held-row')).toHaveCount(4);
-    await expect(card(page, 2)).toHaveCount(0); // left the Pending/Attn list
+    await expect(card(page, 2)).toHaveCount(0); // left the Held list
     await expect(page.locator('.otd-drawer')).toHaveCount(0); // the button did not open the card window
   });
 
@@ -165,6 +165,7 @@ test.describe('held orders are releasable', () => {
     await page.getByRole('tab', { name: 'Orders', exact: true }).click();
     const held = page.getByRole('group', { name: 'Held orders' });
     await expect(held.getByRole('button', { name: 'Release' })).toHaveCount(5);
+    await expect(held.locator('.held-rows-row').first()).toContainText('· Held');
     await held.getByRole('button', { name: 'Release' }).first().click();
     await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
     await expect.poll(() => posts.length).toBe(1);
@@ -174,7 +175,7 @@ test.describe('held orders are releasable', () => {
   test('a chase that ended held keeps a Release button on its pill', async ({ page }) => {
     const posts = await open(page, { chases: true });
     const ghost = page.locator('.cc-ghost-row');
-    await expect(ghost).toContainText('Pending', { timeout: 20_000 });
+    await expect(ghost).toContainText('Held', { timeout: 20_000 });
     await ghost.getByRole('button', { name: 'Release' }).click();
     await confirmDialog(page).getByRole('button', { name: 'Release' }).click();
     await expect.poll(() => posts).toEqual(['release 1']);

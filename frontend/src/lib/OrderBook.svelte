@@ -589,11 +589,8 @@
 <!-- Order card grid -->
   <div class="ob-status-bar scroll-x">
     {#each [
-      // "Held" → "Pending" for the template-exit-hold mechanism
-      // (order_hold_gate.py); "Attn" (the CANCEL_FAILED half of this
-      // combined chip) is unaffected — a failed cancel is a genuine
-      // attention-needed state, not a release-pending one.
-      { id: 'held',               label: 'Pending/Attn',       status: 'held',    count: _statusCounts.held },
+      // One chip for HELD and CANCEL_FAILED (a failed cancel needs attention too).
+      { id: 'held',               label: 'Held',               status: 'held',    count: _statusCounts.held },
       { id: 'chase',              label: 'Chase',              status: 'chase',   count: _statusCounts.chase },
       { id: 'open',               label: 'Open',               status: 'running', count: _statusCounts.open },
       { id: 'complete',           label: 'Filled',             status: 'active',  count: _statusCounts.complete },

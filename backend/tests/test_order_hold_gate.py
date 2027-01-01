@@ -145,21 +145,19 @@ def test_record_held_order_creates_row_with_requested_category_agent_order(monke
     assert rec["price_policy"] == "n/a"
 
 
-def test_record_held_order_detail_uses_pending_not_held(monkeypatch):
-    """2026-11 'Pending' rename — the template-exit-hold mechanism's own
-    vocabulary ('HELD' collides with the unrelated covered-call feature's
-    'Held' label). `record_held_order`'s AlgoOrder.detail must read
-    'Pending: {reason}', never the old 'HELD: {reason}'."""
+def test_record_held_order_detail_reads_held(monkeypatch):
+    """#226: `record_held_order`'s AlgoOrder.detail reads 'Held: {reason}',
+    with no 'Pending' wording."""
     mock_session = _mock_session_for_insert()
     monkeypatch.setattr("backend.api.database.async_session", lambda: mock_session)
-    with patch("backend.api.algo.order_events.write_event", new_callable=AsyncMock):
+    with patch("backend.api.algo.order_events.write_event", new_callable=AsyncMock) as mock_write:
         asyncio.run(gate.record_held_order(
             HoldCategory.EXPIRY_CLOSE, account="ZG0790", symbol="CRUDEOIL26OCT8600CE",
             exchange="MCX", side="SELL", qty=200, product="NRML", reason="expiry close"))
 
     created = mock_session.add.call_args.args[0]
-    assert created.detail == "Pending: expiry close"
-    assert "HELD" not in created.detail
+    assert created.detail == "Held: expiry close"
+    assert mock_write.call_args.args[2] == "Held: SELL 200 CRUDEOIL26OCT8600CE (expiry close)"
 
 
 # test_hold_template_exit_write_event_message_uses_pending_not_held
@@ -241,6 +239,7 @@ def test_record_held_order_tightens_a_looser_existing_deadline(monkeypatch):
         ))
 
     assert row_id == 777
+    assert mock_write.call_args.args[2].startswith("Held: agent_close close for the same leg")
     mock_session.add.assert_not_called()
     rec = parse_hold_record(existing_row.hold_json)
     assert rec["auto_release_at"] == tighter_deadline.isoformat()

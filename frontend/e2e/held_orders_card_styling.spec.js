@@ -16,9 +16,9 @@
 //
 // 2026-11-24 (audit finding #19): the fallback for ANY OTHER category —
 // missing, malformed, or genuinely unrecognized — also used to silently
-// mislabel as "Expiry close". Changed to a neutral "Pending" /
+// mislabel as "Expiry close". Changed to a neutral "Held" /
 // .held-kind-pending fallback. Four kinds now: Expiry close, Repeated
-// rejection, Profit-target close, Pending. See the dedicated live-browser
+// rejection, Profit-target close, Held. See the dedicated live-browser
 // fixture spec, held_orders_card_kind_labels.spec.js, for the behavioral
 // coverage this file's source-grep tests don't provide.
 
@@ -43,13 +43,13 @@ test.describe('held orders card — per-category coloring + token usage', () => 
     expect(cardSrc).toMatch(/return 'Profit-target close'/);
   });
 
-  test('an unrecognized category falls through to the neutral Pending label, not Expiry close (finding #19)', () => {
+  test('an unrecognized category falls through to the neutral Held label, not Expiry close (finding #19)', () => {
     expect(cardSrc).toMatch(/h\.category === 'expiry_close'/);
     expect(cardSrc).toMatch(/return 'held-kind-pending'/);
     const kindOfFn = cardSrc.slice(
       cardSrc.indexOf('function kindOf('), cardSrc.indexOf('function kindClassOf(')
     );
-    expect(kindOfFn).toMatch(/return 'Pending';/);
+    expect(kindOfFn).toMatch(/return 'Held';/);
   });
 
   test('the three hold-kind classes resolve to three different color tokens', () => {

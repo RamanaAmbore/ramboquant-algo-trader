@@ -28,7 +28,7 @@ const held = { id: 71, account: 'ZG0000001', exchange: 'NSE', symbol: 'RELIANCE'
 /** status -> [filter chip label, has Modify/Cancel buttons] */
 const STATUSES = {
   OPEN: 'Open', 'TRIGGER PENDING': 'Open', COMPLETE: 'Filled', REJECTED: 'Rejected/Cancelled',
-  CANCELLED: 'Rejected/Cancelled', HELD: 'Pending/Attn', CANCEL_FAILED: 'Pending/Attn',
+  CANCELLED: 'Rejected/Cancelled', HELD: 'Held', CANCEL_FAILED: 'Held',
 };
 
 async function open(page, statuses) {
@@ -206,7 +206,7 @@ async function measureShapes(page) {
   await expect(page.locator('.ob-status-bar')).toBeVisible({ timeout: 30_000 });
   await page.addStyleTag({ content: '.oc-book-grid { align-items: start !important; }' });
   const all = [];
-  for (const label of ['Pending/Attn', 'Open', 'Filled', 'Rejected/Cancelled']) {
+  for (const label of ['Held', 'Open', 'Filled', 'Rejected/Cancelled']) {
     await chip(page, label).click();
     await expect(cards(page).first()).toBeVisible();
     all.push(...await cards(page).evaluateAll((els) => els.map((el) => {
