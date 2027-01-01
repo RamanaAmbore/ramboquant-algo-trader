@@ -1708,10 +1708,12 @@ async def _action_live_modify_order(agent, context: dict, params: dict):
 
     contracts = kwargs.get("quantity")  # the row is in contracts, not wire lots
     try:
-        if "quantity" in kwargs:
+        if "quantity" in kwargs or "price" in kwargs:
             from backend.api.routes.orders_leg_checks import modify_refusal
-            if why := await modify_refusal(order_id, int(kwargs["quantity"]), kwargs.get("price")):
+            new_qty = int(kwargs["quantity"]) if "quantity" in kwargs else None
+            if why := await modify_refusal(order_id, new_qty, kwargs.get("price")):
                 raise ValueError(why)
+        if "quantity" in kwargs:
             exch_for_qty = kwargs.get("exchange") or row_exchange
             kwargs["quantity"] = await _al_modify_resolve_qty(
                 broker, int(kwargs["quantity"]), exch_for_qty, row_symbol,

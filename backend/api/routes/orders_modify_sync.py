@@ -19,15 +19,22 @@ async def sync_row_after_modify(order_id: str, quantity=None, price=None) -> boo
         from sqlalchemy import select
         from backend.api.database import async_session
         from backend.api.models import AlgoOrder
+        from backend.api.routes.orders_leg_checks import resting_fill, row_total_after
+        query = select(AlgoOrder).where(AlgoOrder.broker_order_id == str(order_id))
+        resting = None
+        if quantity is not None:  # broker read before the row lock, never under it
+            async with async_session() as s:
+                seen = (await s.execute(query)).scalars().first()
+            if seen is not None:
+                resting = await resting_fill(seen, order_id)
         async with async_session() as s:
-            row = (await s.execute(
-                select(AlgoOrder).where(AlgoOrder.broker_order_id == str(order_id))
-                .with_for_update()
-            )).scalars().first()
+            row = (await s.execute(query.with_for_update())).scalars().first()
             if row is None or row.status not in _LIVE:
                 return False
-            if quantity is not None and int(quantity) > int(row.filled_quantity or 0):
-                row.quantity = int(quantity)
+            if quantity is not None:
+                total = row_total_after(row, int(quantity), resting)
+                if total is not None:
+                    row.quantity = total
             if price is not None:
                 row.current_limit = float(price)
             from backend.api.algo.chase import is_chase_active

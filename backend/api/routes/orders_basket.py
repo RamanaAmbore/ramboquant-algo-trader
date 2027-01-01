@@ -27,7 +27,7 @@ from litestar.exceptions import HTTPException
 from backend.api.routes.orders_basket_log import _bk_log_request
 from backend.api.routes.orders_close_guard import overclosing_legs, stale_leg_close, unbacked_closes
 from backend.api.routes.orders_leg_checks import (
-    clear_breaker, leg_refusal, lot_cap_breached, note_rejection)
+    clear_breaker, leg_refusal, lot_cap_breached, note_rejection, settled_legs)
 from backend.api.routes.orders_confirm import confirm_basket
 from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange, exch_or_default
 from backend.brokers.priority import order_to_thread
@@ -533,7 +533,9 @@ async def basket_order_handler(
             from backend.api.algo import fill_baseline
             await fill_baseline.note_before_order(account, *[x.tradingsymbol.upper().strip() for x in grp.legs])
 
-        for i, leg in enumerate(grp.legs):
+        held: list = []  # this leg's strategy-cap reservation
+        for i, leg in settled_legs(grp.legs, leg_results, held, cap_used):
+            _leg_close = False  # set only by a verified F&O close
             sym = leg.tradingsymbol.upper().strip()
             side = leg.transaction_type.upper()
             input_qty = int(leg.quantity or 0)   # LOTS for F&O, shares for equity
@@ -629,7 +631,6 @@ async def basket_order_handler(
                     continue
                 # A claimed close that fails verification gets the full caps (/ticket).
                 _leg_claimed_close = (getattr(leg, "intent", None) or "").lower() == "close"
-                _leg_close = False
                 if _leg_claimed_close:
                     # 2026-11 real-money audit fix: thread the leg's own
                     # claimed product (MIS/NRML/CNC) so a close claim
@@ -688,7 +689,8 @@ async def basket_order_handler(
             else:
                 qty = input_qty   # equity: raw shares
 
-            _refused = await leg_refusal(leg, eff_mode, account, exch, sym, side, qty, cap_used)
+            _refused = await leg_refusal(leg, eff_mode, account, exch, sym, side, qty, cap_used,
+                                         is_close=_leg_close, held=held)
             if _refused:
                 leg_results.append(BasketLegResult(
                     leg_index=i, order_id=None, status="error", error=_refused))
@@ -957,6 +959,8 @@ async def basket_order_handler(
                 except Exception as _e:
                     # 500 chars so long broker margin messages reach the UI in full.
                     await _orn.reject_refused_row(_pre_aid, _e)  # #168
+                    if not _orn._is_definitive_refusal(_e):
+                        held.clear()  # the order may be live: keep its reservation
                     note_rejection(account, sym, side, qty, _e)
                     _full_err = str(_e)
                     # M10: surface margin shortfall as WARNING (not ERROR) so

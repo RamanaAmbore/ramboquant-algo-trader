@@ -66,12 +66,14 @@ async def resolve_replaced_cancel(order_id: str, account: str) -> "tuple[str | N
     return target, row.exchange or "", row.id
 
 
-def stop_running_chase(algo_id) -> None:
+def stop_running_chase(algo_id) -> bool:
     """Kill a row's chase before its order is cancelled, so a swap in flight
     cannot place again when that cancel fails. No running chase: nothing to do."""
     from backend.api.algo.chase import is_chase_active, mark_order_killed
     if isinstance(algo_id, int) and is_chase_active(algo_id):
         mark_order_killed(algo_id)
+        return True
+    return False
 
 
 async def stop_account_chases(account: str, symbol: "str | None" = None,

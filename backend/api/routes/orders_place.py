@@ -164,7 +164,7 @@ async def _enforce_capacity_guard(
     quantity: int,
     price_hint: Optional[float],
     running: Optional[dict] = None,
-) -> None:
+) -> Optional[float]:
     """Pre-trade capacity guard for the strategy attached to this order.
 
     Raises 403 when (current_open_notional + new_notional) would
@@ -228,6 +228,7 @@ async def _enforce_capacity_guard(
         )
     if running is not None:
         running[strategy_id] = projected
+        return new_notional
 
 
 # GTT trigger validation (`_gtt_direction_errors`/`_gtt_spec_errors`/

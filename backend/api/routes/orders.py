@@ -911,10 +911,12 @@ async def _mo_refuse_halt_on_qty_increase(order_id: str, new_quantity: int) -> N
     if (_row.mode or "").lower() != "live":
         return
     try:
-        _old_qty = int(_row.quantity or 0)
+        from backend.api.routes.orders_leg_checks import open_sizes, resting_fill
+        _done = await resting_fill(_row, order_id)
+        _, _now, _after = open_sizes(_row, int(new_quantity), _done)  # unfilled, not total
     except (TypeError, ValueError):
-        _old_qty = 0
-    if int(new_quantity) <= _old_qty:
+        _now, _after = 0, int(new_quantity)
+    if _after <= _now:
         return
     from backend.shared.helpers.settings import get_bool_fresh
     if await get_bool_fresh("execution.halt_live_trading", False):
@@ -2164,10 +2166,12 @@ class OrdersController(Controller):
         # quantity-decrease or a price/trigger/order_type-only modify
         # (data.quantity is None) is risk-reducing and stays allowed —
         # see `_mo_refuse_halt_on_qty_increase`'s own docstring.
-        if data.quantity is not None:
-            await _mo_refuse_halt_on_qty_increase(order_id, int(data.quantity))
+        new_qty = None if data.quantity is None else int(data.quantity)
+        if new_qty is not None:
+            await _mo_refuse_halt_on_qty_increase(order_id, new_qty)
+        if new_qty is not None or data.price is not None:  # a price rise is capped too
             from backend.api.routes.orders_leg_checks import modify_refusal
-            if why := await modify_refusal(order_id, int(data.quantity), data.price):
+            if why := await modify_refusal(order_id, new_qty, data.price):
                 raise HTTPException(status_code=400, detail=why)
         broker = _broker_for(data.account)
         masked = mask_account(data.account)
@@ -2395,10 +2399,10 @@ class OrdersController(Controller):
         masked = mask_account(account)
         from backend.api.algo.actions_live_chase_stop import resolve_replaced_cancel, stop_running_chase
         target = order_id
+        _algo_id, chased = None, False
         try:
             # Exchange from the AlgoOrder row (Groww segment resolver).
             _exchange = ""
-            _algo_id = None
             _row = None
             try:
                 from sqlalchemy import select as _sel
@@ -2415,7 +2419,8 @@ class OrdersController(Controller):
                 pass
             if _row is None:  # the chase may have replaced this id (#192)
                 target, _exchange, _algo_id = await resolve_replaced_cancel(order_id, account)
-            stop_running_chase(_algo_id)  # before the broker call: it may be replacing this id
+                chased = _algo_id is not None
+            chased = stop_running_chase(_algo_id) or chased  # before the broker call
             if target and _exchange:
                 await order_to_thread(broker.cancel_order, target, variety=variety, exchange=_exchange)
             elif target:
@@ -2436,6 +2441,10 @@ class OrdersController(Controller):
         except Exception as e:
             logger.error(f"Cancel order failed [{masked}] {order_id}: {e}")
             raise HTTPException(status_code=400, detail=str(e))
+        finally:
+            if chased:  # also when the cancel failed: a restart must not resume the chase
+                from backend.api.algo.kill_intent import persist_kill_intent
+                await persist_kill_intent(_algo_id)
 
     @post("/cancel-all")
     async def cancel_all_orders(

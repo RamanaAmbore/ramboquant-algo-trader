@@ -242,7 +242,7 @@ async def _refusal(row, new_qty, net=0.0, lot=75):
     from backend.api.routes.orders_leg_checks import modify_refusal
     with _db(row), \
          patch("backend.brokers.adapters.kite.get_lot_size", AsyncMock(return_value=lot)), \
-         patch.object(op, "_fetch_net_position_qty", AsyncMock(return_value=net)):
+         patch("backend.api.routes.orders_leg_checks._read_net", AsyncMock(return_value=net)):
         return await modify_refusal("OID1", new_qty)
 
 
@@ -266,11 +266,11 @@ async def test_modify_size_cap(row, new_qty, net, refused):
 
 
 @pytest.mark.asyncio
-async def test_modify_increase_checks_the_strategy_cap_on_the_added_quantity():
+async def test_modify_increase_checks_the_strategy_cap_on_the_unfilled_quantity():
     cap = AsyncMock(side_effect=HTTPException(status_code=403, detail="Capacity cap breach"))
     with patch.object(op, "_enforce_capacity_guard", cap):
         assert "Capacity cap" in await _refusal(_row(strategy_id=7), 150)
-    assert cap.await_args.kwargs["quantity"] == 75
+    assert cap.await_args.kwargs["quantity"] == 150
 
 
 @pytest.mark.asyncio
