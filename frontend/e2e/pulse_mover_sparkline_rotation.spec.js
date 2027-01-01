@@ -74,7 +74,9 @@ test.describe('mover sparkline rotation — static source guards', () => {
       .not.toContain('5 * 60 * 1000');
     // New cadence must be present.
     expect(src, '_stopClosedSparkPoll must use 60-s interval')
-      .toContain('60 * 1000');
+      .toMatch(/_stopClosedSparkPoll = visibleInterval\(\(\) => \{[\s\S]{0,200}?\}, POLL_MINUTE_MS\)/);
+    const cadence = readFileSync(join(process.cwd(), 'src/lib/data/cadence.js'), 'utf8');
+    expect(cadence).toContain('export const POLL_MINUTE_MS = 60_000;');
   });
 
   test('mover signature uses filter-before-map (no filter(Boolean) dead code)', () => {
