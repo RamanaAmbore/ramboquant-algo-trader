@@ -162,6 +162,9 @@ test('FIRM NAV shows Realized + Unrealized, each from its own source, summing to
   const cum = navCum(page);
   await expect(cum).toHaveCount(1);
   await expect(cum).toBeVisible({ timeout: 15_000 });
+  // The single-line fallback `.nav-cum` renders first and is then replaced by
+  // the split row: wait for the split row before reading it.
+  await expect(cum).toContainText('Unrealised:', { timeout: 15_000 });
 
   const rowText = await cum.textContent();
 
@@ -194,6 +197,7 @@ test('positionUnrealizedOnly fallback rule is actually exercised, not bypassed â
 
   await gotoPerformance(page);
   await expect(navCum(page)).toBeVisible({ timeout: 15_000 });
+  await expect(navCum(page)).toContainText('Unrealised:', { timeout: 15_000 });
   const unrealizedText = await navCum(page).textContent();
 
   // Direct, SSOT re-derivation via the real shared helper (not a second
@@ -261,6 +265,7 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   await gotoPerformance(page);
   const cumWide = navCum(page);
   await expect(cumWide).toBeVisible({ timeout: 15_000 });
+  await expect(cumWide).toContainText('37.27L', { timeout: 15_000 });
   const subWide = page.locator('.nav-panel-firm .nav-sub');
   // The card re-renders as data lands, so a box can be null or mid-layout for a
   // moment: retry the measurement as a whole.
@@ -294,6 +299,7 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   await page.reload({ waitUntil: 'domcontentloaded' });
   const cumNarrow = navCum(page);
   await expect(cumNarrow).toBeVisible({ timeout: 15_000 });
+  await expect(cumNarrow).toContainText('37.27L', { timeout: 15_000 });
   const subNarrow = page.locator('.nav-panel-firm .nav-sub');
   await expect(async () => {
     const [subBoxNarrow, cumBoxNarrow] = await Promise.all([
