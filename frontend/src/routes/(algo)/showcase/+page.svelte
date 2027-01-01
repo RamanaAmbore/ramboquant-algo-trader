@@ -101,7 +101,7 @@
       bullets: [
         'One shared symbol store arbitrates each price, day change and previous close, so the same number reads the same on Market Pulse, Dashboard, Derivatives and the order ticket',
         'Day P&L is measured against the prior session settlement price; sold holdings move to positions so nothing is counted twice',
-        'Market P&L and Model P&L (a frozen-vol Greeks reprice) sit side by side; Expiry P&L is computed on the Derivatives TOTAL basis',
+        'Day P&L and Day Mdl P&L (a frozen-vol Greeks reprice) sit side by side; Expiry P&L is computed on the Derivatives TOTAL basis',
         'Outside market hours the broker is not called: every surface shows the last in-session snapshot with its own captured-at stamp, never blanks',
         'Currency selector (₹, $, £, €, AED) converts money columns only, and a country selector filters accounts and exchanges; both are display choices',
       ],
@@ -218,7 +218,7 @@
       bullets: [
         `${mcp.total} MCP tools: ${mcp.read} read, ${mcp.persist} persist (agent drafts always land inactive and in paper mode) and ${mcp.gated} gated writes`,
         'Every gated write (orders and agent state changes) needs an explicit per-call confirm token minted by the operator; nothing executes from a suggestion alone',
-        'History tools read the audited orders, trades, funds, realized P&L, tradebook and ledger tables',
+        'History tools read the audited orders, trades, funds, realised P&L, tradebook and ledger tables',
         'Draft agents compile through the same grammar as the form and the Console, so there is no second code path to drift',
       ],
       link: { href: '/admin/mcp', label: 'Open MCP' },
@@ -243,7 +243,7 @@
       tag: 'Records',
       short: 'History',
       color: 'var(--algo-amber)',
-      body: 'The History page browses audited orders, trades, funds, realized P&L, tradebook and ledger across accounts. Scheduled jobs back-fill realized P&L, tradebook and ledger from the Kite Console and Dhan so lifetime and expiry figures rest on broker records.',
+      body: 'The History page browses audited orders, trades, funds, realised P&L, tradebook and ledger across accounts. Scheduled jobs back-fill realised P&L, tradebook and ledger from the Kite Console and Dhan so lifetime and expiry figures rest on broker records.',
       bullets: [
         'Read-only routes: nothing on this page writes',
         'Console back-fill retries same-day on failure and reports a clear reason, and never changes the trading login state',

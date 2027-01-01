@@ -162,14 +162,17 @@ test('FIRM NAV shows Realized + Unrealized, each from its own source, summing to
   const cum = navCum(page);
   await expect(cum).toHaveCount(1);
   await expect(cum).toBeVisible({ timeout: 15_000 });
+  // The single-line fallback `.nav-cum` renders first and is then replaced by
+  // the split row: wait for the split row before reading it.
+  await expect(cum).toContainText('Unrealised:', { timeout: 15_000 });
 
   const rowText = await cum.textContent();
 
-  expect(rowText).toContain('Realized:');
+  expect(rowText).toContain('Realised:');
   expect(rowText).toContain('2.75L'); // aggCompact(275430.5)
-  expect(rowText).toContain('Unrealized:');
+  expect(rowText).toContain('Unrealised:');
   // Realized must appear BEFORE Unrealized in the row's own text order.
-  expect(rowText.indexOf('Realized:')).toBeLessThan(rowText.indexOf('Unrealized:'));
+  expect(rowText.indexOf('Realised:')).toBeLessThan(rowText.indexOf('Unrealised:'));
   // EXPECTED_UNREALIZED_TOTAL = 10800 — assert via the real aggCompact
   // import rather than a hand-typed string, so this can't silently
   // drift from the formatter's own rounding rule (it rounds to the
@@ -194,6 +197,7 @@ test('positionUnrealizedOnly fallback rule is actually exercised, not bypassed �
 
   await gotoPerformance(page);
   await expect(navCum(page)).toBeVisible({ timeout: 15_000 });
+  await expect(navCum(page)).toContainText('Unrealised:', { timeout: 15_000 });
   const unrealizedText = await navCum(page).textContent();
 
   // Direct, SSOT re-derivation via the real shared helper (not a second
@@ -261,27 +265,32 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   await gotoPerformance(page);
   const cumWide = navCum(page);
   await expect(cumWide).toBeVisible({ timeout: 15_000 });
+  await expect(cumWide).toContainText('37.27L', { timeout: 15_000 });
   const subWide = page.locator('.nav-panel-firm .nav-sub');
-  const [subBoxWide, cumBoxWide] = await Promise.all([
-    subWide.boundingBox(), cumWide.boundingBox(),
-  ]);
-  expect(subBoxWide).not.toBeNull();
-  expect(cumBoxWide).not.toBeNull();
-  // Same row — the two boxes' vertical ranges overlap (`align-items:
-  // baseline` offsets each box's own top by its line's ascent, so a
-  // tight top-y equality check is the wrong metric; overlap is not).
-  const _onSameRow = subBoxWide.y < cumBoxWide.y + cumBoxWide.height
-    && cumBoxWide.y < subBoxWide.y + subBoxWide.height;
-  expect(_onSameRow).toBe(true);
+  // The card re-renders as data lands, so a box can be null or mid-layout for a
+  // moment: retry the measurement as a whole.
+  await expect(async () => {
+    const [subBoxWide, cumBoxWide] = await Promise.all([
+      subWide.boundingBox(), cumWide.boundingBox(),
+    ]);
+    expect(subBoxWide).not.toBeNull();
+    expect(cumBoxWide).not.toBeNull();
+    // Same row — the two boxes' vertical ranges overlap (`align-items:
+    // baseline` offsets each box's own top by its line's ascent, so a
+    // tight top-y equality check is the wrong metric; overlap is not).
+    const _onSameRow = subBoxWide.y < cumBoxWide.y + cumBoxWide.height
+      && cumBoxWide.y < subBoxWide.y + subBoxWide.height;
+    expect(_onSameRow).toBe(true);
+  }).toPass({ timeout: 15_000 });
   const rowTextWide = (await subWide.textContent()) + (await cumWide.textContent());
   // 2026-12-01 (operator follow-up) — the bare trailing "today" word was
   // reworded to a leading "Day P&L:" label, making explicit that this
   // figure already combines positions + holdings Day P&L (confirmed
   // correct, deliberate behavior, not something this rename changes).
   expect(rowTextWide).toContain('Day P&L:');
-  expect(rowTextWide).toContain('Realized:');
+  expect(rowTextWide).toContain('Realised:');
   expect(rowTextWide).toContain('37.27L');
-  expect(rowTextWide).toContain('Unrealized:');
+  expect(rowTextWide).toContain('Unrealised:');
 
   // ── Narrow viewport (360px, mobile) — same content must fall back
   //    to the original stacked layout; the row must never truncate or
@@ -290,14 +299,17 @@ test('sub-line + Realized/Unrealized share one row when the panel is wide, stack
   await page.reload({ waitUntil: 'domcontentloaded' });
   const cumNarrow = navCum(page);
   await expect(cumNarrow).toBeVisible({ timeout: 15_000 });
+  await expect(cumNarrow).toContainText('37.27L', { timeout: 15_000 });
   const subNarrow = page.locator('.nav-panel-firm .nav-sub');
-  const [subBoxNarrow, cumBoxNarrow] = await Promise.all([
-    subNarrow.boundingBox(), cumNarrow.boundingBox(),
-  ]);
-  expect(subBoxNarrow).not.toBeNull();
-  expect(cumBoxNarrow).not.toBeNull();
-  // Cumulative line sits strictly BELOW the sub-line — stacked, not combined.
-  expect(cumBoxNarrow.y).toBeGreaterThan(subBoxNarrow.y + subBoxNarrow.height - 2);
+  await expect(async () => {
+    const [subBoxNarrow, cumBoxNarrow] = await Promise.all([
+      subNarrow.boundingBox(), cumNarrow.boundingBox(),
+    ]);
+    expect(subBoxNarrow).not.toBeNull();
+    expect(cumBoxNarrow).not.toBeNull();
+    // Cumulative line sits strictly BELOW the sub-line — stacked, not combined.
+    expect(cumBoxNarrow.y).toBeGreaterThan(subBoxNarrow.y + subBoxNarrow.height - 2);
+  }).toPass({ timeout: 15_000 });
 });
 
 test('falls back to the single "Portfolio Gain" line (not "Cumulative") when grand_net_total is genuinely absent', async ({ page }) => {
@@ -318,6 +330,6 @@ test('falls back to the single "Portfolio Gain" line (not "Cumulative") when gra
   const text = await cum.first().textContent();
   expect(text).toContain('Portfolio Gain:');
   expect(text).not.toContain('Cumulative:');
-  expect(text).not.toContain('Realized:');
-  expect(text).not.toContain('Unrealized:');
+  expect(text).not.toContain('Realised:');
+  expect(text).not.toContain('Unrealised:');
 });

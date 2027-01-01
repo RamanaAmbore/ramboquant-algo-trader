@@ -78,8 +78,8 @@ async function requirePsStrip(page) {
   return strip;
 }
 
-test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
-  test('group P InfoHint popup text says Day Model P&L / Day Market P&L, never Adjusted Market Change', async ({ page }) => {
+test.describe('NavStrip P pill — Day P&L / Day Mdl P&L labels', () => {
+  test('group P InfoHint popup text says Day Model P&L / Day P&L, never Adjusted Market Change', async ({ page }) => {
     test.setTimeout(60000);
     await mockPulseEnv(page);
     await loginAsAdmin(page);
@@ -96,13 +96,13 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
 
     const popoutText = await infoPopout.innerText();
     expect(popoutText).toContain('Day Model P&L:');
-    expect(popoutText).toContain('Day Market P&L:');
+    expect(popoutText).toContain('Day P&L:');
     expect(popoutText).not.toContain('Adjusted Market Change');
 
     await chip.click(); // close, so it doesn't bleed into the next test
   });
 
-  test('P pill slot 2 (.ps-model) title attribute says Model P&L', async ({ page }) => {
+  test('P pill slot 2 (.ps-model) title attribute says Day Model P&L', async ({ page }) => {
     test.setTimeout(60000);
     await mockPulseEnv(page);
     await loginAsAdmin(page);
@@ -117,8 +117,8 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
     const modelSlot = page.locator('.ps-strip .ps-agg').first().locator('.ps-model');
     await expect(modelSlot).toBeVisible({ timeout: 10000 });
 
-    await expect(modelSlot).toHaveAttribute('title', /^Model P&L/);
-    await expect(modelSlot).not.toHaveAttribute('title', /Day Model P&L/);
+    await expect(modelSlot).toHaveAttribute('title', /^Day Model P&L/);
+    await expect(modelSlot).not.toHaveAttribute('title', /^Model P&L/);
     await expect(modelSlot).not.toHaveAttribute('title', /Adjusted Market Change/);
   });
 
@@ -132,7 +132,7 @@ test.describe('NavStrip P pill — Market P&L / Model P&L labels', () => {
 
     // Any value span in the P pill opens the same shared breakdown popup
     // (all four slots call the identical _openBreakdown(e, 'P')) — use
-    // slot 1 (Market P&L, always real data, never a stub).
+    // slot 1 (Day P&L, always real data, never a stub).
     const pValue = page.locator('.ps-strip .ps-agg').first().locator('.ps-agg-v').first();
     await expect(pValue).toBeVisible({ timeout: 10000 });
 

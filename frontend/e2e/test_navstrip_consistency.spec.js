@@ -26,6 +26,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { pinMarketHours } from './fixtures/marketClock.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
@@ -135,6 +136,7 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
 
   test('P slot 2 (lifetime P&L) matches Positions grid TOTAL P&L', async ({ page }) => {
     await injectSession(page, _session);
+    await pinMarketHours(page);
     await mockPulseEnv(page, { marketOpen: true });
     await page.goto('/pulse');
 
@@ -173,6 +175,7 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
 
   test('P slot 1 (Day P&L) matches Positions grid TOTAL day_pnl', async ({ page }) => {
     await injectSession(page, _session);
+    await pinMarketHours(page);
     await mockPulseEnv(page, { marketOpen: true });
     await page.goto('/pulse');
 
@@ -205,6 +208,7 @@ test.describe('NavStrip consistency with MarketPulse TOTAL rows', () => {
 
   test('H pill slot 2 (holdings value) and slot 3 (lifetime P&L) consistent with Holdings TOTAL', async ({ page }) => {
     await injectSession(page, _session);
+    await pinMarketHours(page);
     await mockPulseEnv(page, { marketOpen: true });
     await page.route('**/api/holdings**', (route) => route.fulfill({
       status: 200, contentType: 'application/json',

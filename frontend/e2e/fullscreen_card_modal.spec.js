@@ -52,9 +52,15 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     // Dimensions: SSOT (DOM truth-of-record), Perf (<500ms), UX (modal appears)
     const fsBtn = await openPulse(page);
 
-    const t0 = Date.now();
-    await fsBtn.click();
-    expect(Date.now() - t0).toBeLessThan(500);
+    // Timed inside the page: click-to-modal, without Playwright's actionability waits.
+    const elapsed = await fsBtn.evaluate((btn) => new Promise((resolve) => {
+      const t0 = performance.now();
+      const tick = () => (document.querySelector('.fs-card-on')
+        ? resolve(performance.now() - t0) : requestAnimationFrame(tick));
+      btn.click();
+      tick();
+    }));
+    expect(elapsed).toBeLessThan(500);
 
     await expect(page.locator('.fs-card-on').first()).toBeVisible({ timeout: 8_000 });
     await expect(page.locator('.fs-backdrop').first()).toBeVisible({ timeout: 5_000 });
@@ -123,6 +129,11 @@ test.describe('Fullscreen card modal — new modal chrome + X sync', () => {
     // handler lives on the sibling .fs-backdrop-catch plate (DefaultSizeButton.svelte).
     const catcher = page.locator('.fs-backdrop-catch').first();
     await expect(catcher, 'the backdrop click plate must render').toBeVisible({ timeout: 5_000 });
+    // The card scales in (fs-pop-in). Mid-animation the edge points still hit the
+    // plate, but the grown card covers them by the time the click lands, so let it
+    // settle before hit-testing.
+    await page.locator('.fs-card-on').first().evaluate(
+      (el) => Promise.all(el.getAnimations().map((a) => a.finished)));
     // A real pointer click on the plate, away from the card and the navbar. The
     // plate is a continuously animating fixed layer, so an element click would
     // wait on its stability forever. Pick the first edge point that hits the plate.

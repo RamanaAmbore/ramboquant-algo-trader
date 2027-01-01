@@ -15,6 +15,8 @@
 // on every ag-Grid redraw — not the stale binding captured at mount.
 
 import { PILL_LABELS } from '$lib/data/pSlotLabels.js';
+import { LABELS } from './columnLabels.js';
+import { DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import { PCT_LABELS, PRICE_CHANGE_HINT } from '$lib/data/pctLabels.js';
 import { aggCompact, ltpDayClass, pctFmtGrid as _pctFmtGrid } from '$lib/format.js';
 import { dayChangePct } from '$lib/data/nav.js';
@@ -769,7 +771,7 @@ export function mkRightColDefs({
       // Day P&L for this row — render "—" rather than that substitute,
       // which would misleadingly read as today's real move.
       valueFormatter: (p) => p.data?.baseline_stale === true ? '—' : aggFmtGrid(p),
-      headerTooltip: 'Market P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.' },
+      headerTooltip: 'Day P&L shows "—" when daily_book has a snapshot gap for this position (broker confirms it carried over, but no baseline was found) — never a stale lifetime total.' },
     // Model P&L (2026-12) — new column, immediately after the renamed
     // Market P&L column. Reads the RAW per-row `model_day_pnl` field
     // directly (never `modelDayPnlContribution()`'s F&O actual-P&L
@@ -790,7 +792,7 @@ export function mkRightColDefs({
     // from the Holdings grid in MarketPulse.svelte (F&O-only concept,
     // same as model_price).
     { field: 'model_day_pnl', headerName: PILL_LABELS.model, colId: 'model_day_pnl',
-      width: 68, minWidth: 58, maxWidth: 88,
+      width: 90, minWidth: 90, maxWidth: 100,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: (p) => pnlCellClass(p, 'model_day_pnl'),
       valueFormatter: (p) => (p.data?._isTotal) ? '' : (p.value == null ? '—' : aggFmtGrid(p)),
@@ -862,7 +864,7 @@ export function mkRightColDefs({
         const heldAbs = Math.abs(Number(p.data.qty_hold) || 0);
         if (heldAbs === 0) return null;
         if (!getLiveLtpSnap) return p.data.cur_val;
-        if (!segmentOpenForExchange(p.data.exchange || 'NSE')) return p.data._cur_val_fallback ?? p.data.cur_val;
+        if (!segmentOpenForExchange(p.data.exchange || DEFAULT_CASH_EXCHANGE)) return p.data._cur_val_fallback ?? p.data.cur_val;
         const quoteSym = String(p.data.quote_symbol || '').toUpperCase();
         const sym = String(p.data.tradingsymbol || '').toUpperCase();
         const ltp = getLiveLtpSnap()[quoteSym || sym];
@@ -1246,7 +1248,7 @@ export function mkFundsCols({ RA, numericHdr, dirCellClass, aggFmtGrid }) {
     // 2026-11-29 cross-grid width consistency pass) — see mkAcctColTrailing's comment above.
     { field: 'account',        headerName: 'Account',   width: 90, minWidth: 70, maxWidth: 110,
       cellClass: 'ag-col-fill' },
-    { field: 'cash_total',     headerName: 'Cash',      width: 78,
+    { field: 'cash_total',     headerName: LABELS.totalCash, width: 78,
       type: 'numericColumn', headerClass: numericHdr,
       cellClass: dirCellClass, valueFormatter: aggFmtGrid,
       headerTooltip: 'Live cash + cash debited on currently-held long options (= cash you would have if every long option were closed at its entry premium)',

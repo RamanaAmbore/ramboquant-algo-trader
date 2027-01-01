@@ -55,9 +55,9 @@ def test_chain_snapshot_never_calls_days_to_expiry_without_close_time():
         "close_time= — that silently defaults to the NFO 15:30 close even "
         "for an MCX underlying"
     )
-    assert "mcx_non_agri_close_time" in src, (
+    assert "mcx_analytics_close_hm(" in src, (
         "chain_snapshot must resolve its MCX close_time via "
-        "mcx_non_agri_close_time(), matching /analytics and "
+        "mcx_analytics_close_hm(), matching /analytics and "
         "/strategy-analytics"
     )
     assert "days_to_expiry(expiry_d, close_time=_close_time)" in src

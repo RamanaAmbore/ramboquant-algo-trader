@@ -103,7 +103,7 @@ test.describe('NavBreakdown P&L sign colour (A6)', () => {
     console.log('[navbreakdown_daypnl_ssot] A6 red-for-negative Day/Lifetime P&L verified');
   });
 
-  test('H-slot Today MTM / Lifetime columns also use the red-for-negative variant; Value untouched', () => {
+  test('H-slot Day P&L / Lifetime columns also use the red-for-negative variant; Value untouched', () => {
     let source = '';
     source = readFileSync(NAV_BREAKDOWN_PATH, 'utf-8');
 
@@ -187,10 +187,14 @@ test.describe('NavBreakdown P-slot — Model P&L grid column (2026-12-03)', () =
     // CSV, grid and caption cannot drift. Resolve each to its literal.
     const labels = readFileSync(NAV_BREAKDOWN_PATH.replace('NavBreakdown.svelte', 'data/pSlotLabels.js'), 'utf-8');
     const pop = labels.slice(labels.indexOf('export const POPUP_LABELS'));
-    const lit = (k) => pop.match(new RegExp(k + ":\\s*'([^']+)'"))[1];
+    const lit = (k) => {
+      const m = pop.match(new RegExp(k + ":\\s*(?:'([^']+)'|LABELS\\.(\\w+))"));
+      return m[1] ?? readFileSync(NAV_BREAKDOWN_PATH.replace('NavBreakdown.svelte', 'data/columnLabels.js'), 'utf-8')
+        .match(new RegExp(m[2] + ":\\s*'([^']+)'"))[1];
+    };
     const headerOrder = [...csvBlock.matchAll(/header:\s*(?:'([^']+)'|POPUP_LABELS\.(\w+))/g)]
       .map((m) => m[1] ?? lit(m[2]));
-    expect(headerOrder).toEqual(['Account', 'Day Market P&L', 'Day Model P&L', 'P&L', 'Expiry P&L']);
+    expect(headerOrder).toEqual(['Account', 'Day P&L', 'Day Model P&L', 'P&L', 'Expiry P&L']);
   });
 
   // 2026-12-03: `_pByAcct` reads each row's contribution through the

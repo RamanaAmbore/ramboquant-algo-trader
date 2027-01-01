@@ -1,32 +1,37 @@
 /**
- * rbac.test.js — frontend/backend RBAC role-list drift guard.
+ * rbac.test.js — frontend/backend RBAC drift guard.
  *
- * Sprint 31 (2026-12-06): `frontend/src/lib/rbac.js`'s FALLBACK_CAPS matrix
- * is explicitly a cosmetic UI-gating mirror of the real, authoritative
- * `backend/api/rbac.py::CAPS` — the backend enforces every capability
- * server-side, so a drifted frontend entry only shows a control that then
- * 401s/403s when clicked (or, worse, hides one a role actually has). This
- * file hardcodes the backend's CURRENT real role lists for `run_simulator`
- * and `run_replay` (read directly from backend/api/rbac.py as of this
- * sprint) as the expected value, so a future backend change to either list
- * that isn't mirrored here fails loudly instead of drifting silently —
- * same "keep two files in sync" spirit as
- * agentsEventAgentsRoundTrip.test.js's fixture-vs-backend guard.
+ * `frontend/src/lib/rbac.js`'s FALLBACK_CAPS is a cosmetic UI-gating mirror of
+ * `backend/api/rbac.py::CAPS` (the backend enforces every capability
+ * server-side). The expected roles are read from rbac.py itself (#41 CFG-34),
+ * so there is no third hand-kept copy here.
  *
  * Exercises the real exported `hasCap()` (with caps=null, forcing the
- * FALLBACK_CAPS path) rather than reaching into an unexported internal,
- * so this test breaks the same way a real boot-window UI decision would.
+ * FALLBACK_CAPS path) and `capsForRole()`.
  */
 import { describe, it, expect } from 'vitest';
-import { hasCap } from '$lib/rbac.js';
+// @ts-ignore -- node:fs types are not installed for svelte-check; vitest resolves it at runtime.
+import { readFileSync } from 'node:fs';
+// @ts-ignore -- node:url types are not installed for svelte-check; vitest resolves it at runtime.
+import { fileURLToPath } from 'node:url';
+import { hasCap, capsForRole } from '$lib/rbac.js';
 
-// Backend source of truth, as of 2026-12-06:
-//   backend/api/rbac.py — CAPS["run_simulator"] / CAPS["run_replay"]
-//     "run_simulator": frozenset({"designated", "trader", "risk", "admin"}),
-//     "run_replay":    frozenset({"designated", "trader", "risk"}),
+const RBAC_PY = fileURLToPath(new URL('../../../../backend/api/rbac.py', import.meta.url));
+
+/** {cap: [roles]} parsed out of the CAPS literal, comments stripped. */
+function backendCaps() {
+  const src = readFileSync(RBAC_PY, 'utf8').replace(/#.*$/gm, '');
+  const start = src.indexOf('CAPS: dict[str, frozenset[str]] = {');
+  const block = src.slice(start, src.indexOf('\n}', start));
+  const rows = [...block.matchAll(/"(\w+)":\s*frozenset\(\{([^}]*)\}\)/g)];
+  return Object.fromEntries(rows.map(([, cap, roles]) =>
+    [cap, [...roles.matchAll(/"(\w+)"/g)].map((m) => m[1])]));
+}
+
+const BACKEND = backendCaps();
 const BACKEND_ROLE_LISTS = {
-  run_simulator: ['designated', 'trader', 'risk', 'admin'],
-  run_replay: ['designated', 'trader', 'risk'],
+  run_simulator: BACKEND.run_simulator,
+  run_replay: BACKEND.run_replay,
 };
 
 // Every role FALLBACK_CAPS could plausibly be asked about (ASSIGNABLE_ROLES
@@ -52,5 +57,17 @@ describe('rbac.js FALLBACK_CAPS mirrors backend/api/rbac.py::CAPS', () => {
     // admin: granted on run_simulator only
     expect(hasCap('run_simulator', null, 'admin')).toBe(true);
     expect(hasCap('run_replay', null, 'admin')).toBe(false);
+  });
+});
+
+describe('the whole fallback matrix equals rbac.py::CAPS', () => {
+  it('parses the backend matrix', () => {
+    expect(Object.keys(BACKEND).length).toBeGreaterThanOrEqual(40);
+    expect(BACKEND.place_order).toEqual(['designated', 'trader']);
+  });
+
+  it.each(ALL_ROLES)('%s holds the same capabilities on both sides', (role) => {
+    const backend = Object.keys(BACKEND).filter((c) => BACKEND[c].includes(role)).sort();
+    expect(capsForRole(role).sort()).toEqual(backend);
   });
 });

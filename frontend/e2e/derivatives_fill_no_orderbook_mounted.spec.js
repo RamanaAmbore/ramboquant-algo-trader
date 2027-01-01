@@ -67,12 +67,12 @@
 
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 test.setTimeout(60_000);
 
 const UNDERLYING    = 'TESTFO';
 const SYMBOL        = 'TESTFO26DEC100CE';
-const FUTURE_EXPIRY = '2026-12-31';
 const DERIV_URL     = `/admin/derivatives?u=${UNDERLYING}`;
 const ACCOUNT       = 'ZG0790';
 

@@ -64,15 +64,15 @@ def test_mcx_non_agri_close_time_imported_and_used():
     # a plain function — the raw function lives on its `.fn` attribute.
     analytics_handler = _options_mod.OptionsController.__dict__["analytics"]
     analytics_src = inspect.getsource(analytics_handler.fn)
-    assert "mcx_non_agri_close_time" in analytics_src, (
-        "/analytics must resolve its MCX close_time via mcx_non_agri_close_time()"
+    assert "mcx_analytics_close_hm(" in analytics_src, (
+        "/analytics must resolve its MCX close_time via mcx_analytics_close_hm()"
     )
     impl_src = inspect.getsource(
         _options_mod.OptionsController.__dict__["_strategy_analytics_impl"]
     )
-    assert "mcx_non_agri_close_time" in impl_src, (
+    assert "mcx_analytics_close_hm(" in impl_src, (
         "/strategy-analytics must resolve its MCX close_time via "
-        "mcx_non_agri_close_time()"
+        "mcx_analytics_close_hm()"
     )
 
 

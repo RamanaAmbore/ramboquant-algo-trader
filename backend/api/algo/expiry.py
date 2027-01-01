@@ -1297,7 +1297,7 @@ class ExpiryEngine:
         oid = await _write_live_order(agent_shim, "expiry_close", {
             "account": pos.account, "symbol": pos.tradingsymbol,
             "exchange": pos.exchange, "side": txn, "qty": qty, "price": price,
-        })
+        }, product=str(pos.product or "NRML"))  # on the insert: staged checks key by it (#110)
         if oid is None:
             await _on_algo_order_write_failure(
                 agent_shim, "expiry_close", pos.account, pos.tradingsymbol,
@@ -1470,7 +1470,7 @@ class ExpiryEngine:
                     )
                     if await _al_agent_close_recently_cancelled_this_session(
                         self._agent_id, pos.account, pos.tradingsymbol, pos.exchange, txn,
-                        operator_only=True,  # #112: only inside the same close cycle
+                        operator_only=True, product=pos.product,  # #112, #110 G14
                         since=(release_policy or {}).get("cycle_start"),
                     ):
                         logger.info(

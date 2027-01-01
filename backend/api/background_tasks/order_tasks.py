@@ -691,14 +691,17 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
     mirroring chase.py's `_ch_build_cancel_unconfirmed_abort`."""
     from backend.api.algo.chase import (
         _order_status, _cancel_order, _run, _CH_CONFIRMED_GONE_STATUSES,
-        _CH_CANCEL_CONFIRM_READS, _CH_CANCEL_CONFIRM_WAIT_S,
+        _CH_CANCEL_CONFIRM_READS, _CH_CANCEL_CONFIRM_WAIT_S, _ch_append_superseded_id,
     )
+
+    from backend.api.algo import chase_recovery_guard as guard
 
     try:
         status = await _run(_order_status, row.account, broker_order_id)
         order_state = str((status or {}).get("status", "") or "").upper()
+        if guard.ended_outside(row, broker_order_id, order_state):
+            return {"outside": order_state}
         if order_state and order_state not in _CH_CONFIRMED_GONE_STATUSES:
-            _cancel_raised = False
             try:
                 await _run(_cancel_order, row.account, broker_order_id,
                            cfg.variety, cfg.exchange)
@@ -706,8 +709,8 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
                     "[CHASE-RECOVERY] cancelled orphaned resting order %s "
                     "for #%s before restart", broker_order_id, row.id,
                 )
+                guard.cancel_sent(broker_order_id)  # ours, even if it lands late (#212)
             except Exception as _ce:
-                _cancel_raised = True
                 logger.warning(
                     "[CHASE-RECOVERY] cancel failed for orphaned resting "
                     "order %s (#%s): %s", broker_order_id, row.id, _ce,
@@ -733,34 +736,19 @@ async def _recover_query_and_cancel_resting(row, cfg, broker_order_id: str) -> "
                     broker_order_id, row.id, order_state or "unknown",
                     row.account, row.symbol,
                 )
-                try:
-                    from backend.shared.helpers.alert_utils import send_order_failure_alert
-                    send_order_failure_alert(
-                        account=row.account, symbol=row.symbol,
-                        exchange=cfg.exchange,
-                        side=getattr(row, "transaction_type", ""),
-                        qty=getattr(row, "quantity", 0), mode="live",
-                        source="chase-recovery",
-                        agent_id=getattr(row, "agent_id", None),
-                        error=(
-                            f"Chase recovery: order {broker_order_id} could "
-                            f"not be confirmed cancelled after a service "
-                            f"restart — it may still be resting live. "
-                            f"Restart skipped this cycle to avoid a "
-                            f"duplicate order; manually verify the "
-                            f"broker's order book."
-                        ),
-                        bypass_gates=True,
-                    )
-                except Exception:
-                    pass
+                guard.alert_once(row, "unconfirmed-cancel", (
+                    f"Chase recovery: order {broker_order_id} could not be confirmed cancelled "
+                    f"after a service restart — it may still be resting live. Restart skipped "
+                    f"to avoid a duplicate order; manually verify the broker's order book."))
                 return None
+            await _ch_append_superseded_id(row.id, broker_order_id)  # confirmed gone
         return status
     except Exception as e:
         logger.warning(
             "[CHASE-RECOVERY] order_status/cancel failed for #%s (%s) — "
             "skipping restart this cycle: %s", row.id, broker_order_id, e,
         )
+        guard.alert_unreadable(row, broker_order_id)
         return None
 
 
@@ -807,9 +795,15 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
         # truth.
         return db_filled, db_price
 
+    from backend.api.algo.chase_poll import _ch_read_filled, cold_lot_blocks_recovery
+    if await cold_lot_blocks_recovery(row, cfg, broker_order_id):  # before any cancel
+        return None
     status = await _recover_query_and_cancel_resting(row, cfg, broker_order_id)
+    from backend.api.algo import chase_recovery_guard as guard
+    if status and status.get("outside"):
+        return await guard.settle_outside_end(row, broker_order_id)
     _raw_order_qty = int((status or {}).get("quantity", 0) or 0)
-    if not status or _raw_order_qty <= 0:
+    if guard.unusable(status, _raw_order_qty, row, broker_order_id):
         logger.warning(
             "[CHASE-RECOVERY] empty/unverifiable order_status for #%s (%s) — "
             "skipping restart this cycle", row.id, broker_order_id,
@@ -818,20 +812,16 @@ async def _recover_chase_already_filled(row, cfg) -> "tuple[int, float] | None":
     _raw_filled = int((status or {}).get("filled_quantity", 0) or 0)
     _live_price = float((status or {}).get("average_price", 0) or 0)
 
-    from backend.api.algo.chase import _ch_reverse_translate_mcx_filled
-
     # Both sides of the subtraction below must be in the SAME unit
     # (contracts). `status["quantity"]` and `status["filled_quantity"]`
     # come back from the broker in the SAME broker-native unit (lots,
     # for MCX/NCO on a lots-convention broker) — reverse-translating
     # only `filled_quantity` and leaving `quantity` raw would mix lots
     # and contracts in `live_unfilled_remainder` below. Convert both.
-    live_order_qty = _ch_reverse_translate_mcx_filled(
-        cfg, row.symbol, row.account, _raw_order_qty,
-    )
-    live_filled = _ch_reverse_translate_mcx_filled(
-        cfg, row.symbol, row.account, _raw_filled,
-    )
+    live_order_qty = await _ch_read_filled(cfg, row.symbol, row.account, _raw_order_qty)
+    live_filled = await _ch_read_filled(cfg, row.symbol, row.account, _raw_filled)
+    if live_order_qty is None or live_filled is None:  # cold MCX: still in lots (#212)
+        return None
     live_unfilled_remainder = max(0, live_order_qty - live_filled)
     total_qty = int(row.quantity or 0)
     derived_already_filled = total_qty - live_unfilled_remainder
@@ -900,24 +890,18 @@ async def _recover_one_live_chase_row(
     on — dangerous because `intent="close"` bypasses both the G2
     fat-finger/lot-cap guard and the 50-lot adapter ceiling).
 
-    Deliberately placed AFTER `_recover_chase_already_filled()` rather
-    than before it: that call has already cancelled any still-resting
-    broker order and derived the TRUE already-filled quantity, so
-    `remaining = row.quantity - already_filled` here is accurate;
-    checking before it would risk a false "fail" verdict off the DB's
-    own `filled_quantity` column, which can lag the resting order's
-    real fill state during a HALT/restart window. Only applies when the
-    row's own resolved `cfg.intent == "close"` — an open-intent resume
-    has no equivalent "is this still a valid close" question (same
-    convention `release_repeated_rejection_hold()` already uses for
-    this same intent gate); a stale-price re-entry for an open-intent
-    row is a separate, lower-severity, deliberately NOT-yet-addressed
-    residual risk (see the P1-1 fix notes in CLAUDE.md / the audit
-    report for this iteration).
+    The check runs AFTER `_recover_chase_already_filled()`, which has
+    cancelled any resting order and derived the true filled quantity (the
+    row's own column can lag it). Only `cfg.intent == "close"` rows are
+    checked; a stale-price open-intent resume is a known residual risk.
     """
-    from backend.api.algo.chase import chase_order, ChaseConfig, _chase_default_cfg
+    from backend.api.algo.chase import (
+        chase_order, ChaseConfig, _chase_default_cfg, _ch_append_superseded_id)
     from backend.api.routes.orders_helpers import _LIVE_CHASE_TASKS
+    from backend.api.algo.chase_state import hold_chase_active, release_chase_hold
 
+    hold_chase_active(row.id)  # postbacks must not end the row under our own cancel (#212)
+    launched = False
     try:
         cfg: ChaseConfig = _chase_default_cfg()
         _intent = getattr(row, "intent", None)
@@ -936,6 +920,8 @@ async def _recover_one_live_chase_row(
                 "live broker state could not be verified", row.id,
             )
             return "skipped_unverifiable"
+        if _recovered == "ended":
+            return "refused"
         already_filled, already_filled_price = _recovered
 
         # P1-1 fix (iteration-3 audit, 2026-12): fresh, fail-closed
@@ -959,6 +945,11 @@ async def _recover_one_live_chase_row(
                 )
                 return "refused"
 
+        if already_filled < int(row.quantity or 0):  # a new order follows: keep this id (#212)
+            await _ch_append_superseded_id(row.id, getattr(row, "broker_order_id", None))
+        from backend.api.algo.chase_recovery_guard import overtaken
+        if await overtaken(async_session, row.id):
+            return "refused"
         with safety_priority():  # the resumed chase keeps level 1 (#197)
             task = asyncio.create_task(
                 chase_order(
@@ -976,6 +967,8 @@ async def _recover_one_live_chase_row(
             )
         _LIVE_CHASE_TASKS.add(task)
         task.add_done_callback(_LIVE_CHASE_TASKS.discard)
+        task.add_done_callback(lambda _t, _i=row.id: release_chase_hold(_i))
+        launched = True
         logger.info(
             "[CHASE-RECOVERY] restarting chase for order #%s %s "
             "(already_filled=%s/%s)",
@@ -988,6 +981,9 @@ async def _recover_one_live_chase_row(
             row.id, e,
         )
         return "skipped_unverifiable"
+    finally:
+        if not launched:
+            release_chase_hold(row.id)
 
 
 async def recover_live_chases() -> None:
@@ -1121,7 +1117,7 @@ async def _recover_halt_deferred_live_chases_once() -> int:
 
     from sqlalchemy import select as _sel
     from backend.api.models import AlgoOrder
-    from backend.api.algo.chase import is_chase_active
+    from backend.api.algo.actions_live_chase_stop import must_not_resume
 
     resumed = 0
     for row_id in list(_HALT_DEFERRED_LIVE_CHASE_ROWS):
@@ -1135,8 +1131,8 @@ async def _recover_halt_deferred_live_chases_once() -> int:
                 # cancelled, manually reconciled) — no longer eligible.
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
                 continue
-            if is_chase_active(row_id):
-                # Already being managed some other way — never race it.
+            if must_not_resume(row):
+                # Being chased already, or cancelled — never race or re-place it.
                 _HALT_DEFERRED_LIVE_CHASE_ROWS.discard(row_id)
                 continue
             result = await _recover_one_live_chase_row(

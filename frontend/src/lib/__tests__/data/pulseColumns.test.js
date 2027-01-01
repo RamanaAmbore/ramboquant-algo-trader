@@ -569,16 +569,16 @@ describe('mergePositionRows — model_price pass-through (2026-12-03)', () => {
 // day_pnl clone" describe block further below.
 // ---------------------------------------------------------------------------
 
-describe('day_pnl → "Market P&L" rename (2026-12) — mkRightColDefs / mkPosSummaryCols / mkHoldSummaryCols', () => {
-  it('mkRightColDefs day_pnl column is renamed to "Market P&L"', () => {
+describe('day_pnl header "Day P&L" — mkRightColDefs / mkPosSummaryCols / mkHoldSummaryCols', () => {
+  it('mkRightColDefs day_pnl column is headed "Day P&L"', () => {
     const cols = mkRightColDefs(makeOpts());
     const col = cols.find(c => c.field === 'day_pnl');
     expect(col).toBeDefined();
-    expect(col.headerName).toBe('Market P&L');
-    expect(col.headerTooltip).toMatch(/^Market P&L shows/);
+    expect(col.headerName).toBe('Day P&L');
+    expect(col.headerTooltip).toMatch(/^Day P&L shows/);
   });
 
-  it('mkPosSummaryCols day_pnl column is also renamed to "Market P&L" (positions-only, same metric)', () => {
+  it('mkPosSummaryCols day_pnl column is headed "Day P&L" too', () => {
     const cols = mkPosSummaryCols({
       numericHdr: 'ag-right-aligned-header',
       pnlCellClass: _makePnlCellClass(),
@@ -588,10 +588,10 @@ describe('day_pnl → "Market P&L" rename (2026-12) — mkRightColDefs / mkPosSu
     });
     const col = cols.find(c => c.field === 'day_pnl');
     expect(col).toBeDefined();
-    expect(col.headerName).toBe('Market P&L');
+    expect(col.headerName).toBe('Day P&L');
   });
 
-  it('mkHoldSummaryCols day_pnl column is left UNRENAMED — still "Day P&L" (different metric)', () => {
+  it('mkHoldSummaryCols day_pnl column is headed "Day P&L"', () => {
     const cols = mkHoldSummaryCols({
       RA: _RA,
       numericHdr: 'ag-right-aligned-header',
@@ -644,7 +644,7 @@ describe('day_pnl → "Market P&L" rename (2026-12) — mkRightColDefs / mkPosSu
 // ---------------------------------------------------------------------------
 
 describe('mkRightColDefs — model_day_pnl column (2026-12)', () => {
-  it('model_day_pnl column appears immediately after the renamed day_pnl (Market P&L) column', () => {
+  it('model_day_pnl column appears immediately after the day_pnl (Day P&L) column', () => {
     const cols = mkRightColDefs(makeOpts());
     const dayPnlIdx = cols.findIndex(c => c.field === 'day_pnl');
     const modelDayPnlIdx = cols.findIndex(c => c.colId === 'model_day_pnl');
@@ -653,10 +653,10 @@ describe('mkRightColDefs — model_day_pnl column (2026-12)', () => {
     expect(modelDayPnlIdx).toBe(dayPnlIdx + 1);
   });
 
-  it('headerName is "Model P&L" with a tooltip naming the reprice', () => {
+  it('headerName is "Day Mdl P&L" with a tooltip naming the reprice', () => {
     const cols = mkRightColDefs(makeOpts());
     const col = cols.find(c => c.colId === 'model_day_pnl');
-    expect(col.headerName).toBe('Model P&L');
+    expect(col.headerName).toBe('Day Mdl P&L');
     expect(col.headerTooltip).toMatch(/Black-Scholes|Black-76/);
   });
 
@@ -1893,7 +1893,7 @@ describe('MarketPulse.svelte holdingsColDefs day_pnl clone — independent from 
     });
   }
 
-  it('the cloned holdings day_pnl column reads "Day P&L", not the Positions-side "Market P&L"', () => {
+  it('the cloned holdings day_pnl column reads "Day P&L" with its own tooltip', () => {
     const rightColDefs = mkRightColDefs(makeOpts());
     const holdingsCols = cloneDayPnlForHoldings(rightColDefs);
     const holdCol = holdingsCols.find(c => c.field === 'day_pnl');
@@ -1901,11 +1901,11 @@ describe('MarketPulse.svelte holdingsColDefs day_pnl clone — independent from 
     expect(holdCol.headerTooltip).toMatch(/^Day P&L shows/);
   });
 
-  it('the original Positions-side day_pnl object is untouched — still "Market P&L" — after the holdings clone is built', () => {
+  it('the original Positions-side day_pnl object is untouched — still "Day P&L" — after the holdings clone is built', () => {
     const rightColDefs = mkRightColDefs(makeOpts());
     const originalCol = rightColDefs.find(c => c.field === 'day_pnl');
     cloneDayPnlForHoldings(rightColDefs); // build the clone, discard it
-    expect(originalCol.headerName).toBe('Market P&L');
+    expect(originalCol.headerName).toBe('Day P&L');
   });
 
   it('the holdings clone is a genuinely different object reference from the Positions-side original', () => {
@@ -1917,12 +1917,12 @@ describe('MarketPulse.svelte holdingsColDefs day_pnl clone — independent from 
     // Mutating the clone must never leak back into the original — the
     // strongest proof there is no shared reference underneath the spread.
     holdCol.headerName = '__mutated__';
-    expect(originalCol.headerName).toBe('Market P&L');
+    expect(originalCol.headerName).toBe('Day P&L');
   });
 
   it('MarketPulse.svelte source contains the exact day_pnl clone snippet this mirror is based on', () => {
     const src = readFileSync(new URL('../../data/pulseColumnSets.js', import.meta.url), 'utf8');
-    expect(src).toContain(`if (c.field === 'day_pnl') return {\n          ...c, headerName: 'Day P&L',`);
+    expect(src).toContain(`if (c.field === 'day_pnl') return {\n          ...c, headerName: LABELS.dayPnl,`);
   });
 });
 

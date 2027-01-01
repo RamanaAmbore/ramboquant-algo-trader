@@ -1,7 +1,8 @@
 <script>
-  /** Per-account funds pill (Avail margin / Cash / Used). Presentational. */
+  /** Per-account funds pill (Avail margin / Live Cash / Used). Presentational. */
   import { aggFmt } from '$lib/format';
   import { portfolioStore } from '$lib/data/portfolioStore.svelte.js';
+  import { LABELS } from '$lib/data/columnLabels.js';
   import { fundsFor } from '$lib/data/fundsAggregate.js';
 
   // The prop only says WHICH account; every figure is the store's funds element (issue 187).
@@ -25,7 +26,7 @@
   <span class="ot-funds-k">Avail margin</span>
   <span class="ot-funds-v">{_money(_f?.avail_margin)}</span>
   <span class="ot-funds-sep">·</span>
-  <span class="ot-funds-k">Cash</span>
+  <span class="ot-funds-k">{LABELS.liveCash}</span>
   <span class="ot-funds-v">{_money(_f?.cash)}</span>
   {#if (_f?.used_margin ?? 0) > 0}
     <span class="ot-funds-sep">·</span>
@@ -36,7 +37,7 @@
 
 <style>
   /* Funds pill — appears under the Account input. Compact 12px-ish
-     row of `Avail margin ₹X · Cash ₹Y · Used ₹Z`. Sky-blue tint to
+     row of `Avail margin ₹X · Live Cash ₹Y · Used ₹Z`. Sky-blue tint to
      read as info, flips red when margin goes negative (margin debt
      — the operator's about to get a Kite rejection). */
   .ot-funds {

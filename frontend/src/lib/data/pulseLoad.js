@@ -15,8 +15,10 @@
 //   6. planAccountSeeding      — compute two-stage account seeding state (pure)
 
 import { resolveUnderlying, MCX_ALL_ROOTS } from './resolveUnderlying.js';
+import { DEFAULT_FO_EXCHANGE, DEFAULT_CASH_EXCHANGE } from './exchangeDefaults.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
 import { listExchangesForSymbol } from './instruments.js';
+import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
 
 // ── 1. parseDerivSymbol ──────────────────────────────────────────────────────
 
@@ -39,17 +41,14 @@ const _MONTH_MAP = {
  * @returns {{ underlying: string, expiry: string, kind: string } | null}
  */
 export function parseDerivSymbol(sym) {
-  const s = String(sym || '').toUpperCase();
-  // Monthly opt:  PREFIX + YYMMM + STRIKE + CE|PE
-  let m = s.match(/^([A-Z&]+?)(\d{2})([A-Z]{3})\d+(CE|PE)$/);
-  if (m) return { underlying: m[1], expiry: `20${m[2]}-${_MONTH_MAP[m[3]] || '01'}-01`, kind: m[4] };
-  // Weekly opt: PREFIX + YY + MM + DD + STRIKE + CE|PE
-  m = s.match(/^([A-Z&]+?)(\d{2})(\d{1,2})(\d{1,2})\d+(CE|PE)$/);
-  if (m) return { underlying: m[1], expiry: `20${m[2]}-${String(m[3]).padStart(2,'0')}-${String(m[4]).padStart(2,'0')}`, kind: m[5] };
-  // Monthly fut:  PREFIX + YYMMM + FUT
-  m = s.match(/^([A-Z&]+?)(\d{2})([A-Z]{3})FUT$/);
-  if (m) return { underlying: m[1], expiry: `20${m[2]}-${_MONTH_MAP[m[3]] || '01'}-01`, kind: 'FUT' };
-  return null;
+  const d = decomposeSymbol(sym);
+  if (d.kind !== 'opt' && d.kind !== 'fut') return null;
+  const month = d.month || '';
+  // Monthly symbols carry no day (1st of the month); weeklies carry the date.
+  const expiry = /^\d{2}[A-Z]{3}$/.test(month)
+    ? `20${month.slice(0, 2)}-${_MONTH_MAP[month.slice(2)] || '01'}-01`
+    : (guessExpiryYmdFromSymbol(sym) ?? '');
+  return { underlying: d.root, expiry, kind: d.optType ?? 'FUT' };
 }
 
 // ── 2. resolveUnderlyingForOption ────────────────────────────────────────────
@@ -189,7 +188,7 @@ export function collectUnderlyings({ pRows, hRows, activeLists, findNearestFut, 
 
   for (const r of (pRows || [])) {
     const sym = String(r.symbol || r.tradingsymbol || '').toUpperCase();
-    const exch = r.exchange || 'NFO';
+    const exch = r.exchange || DEFAULT_FO_EXCHANGE;
     if (sym) {
       addUnderlying(sym, 'positions', r);
       contractKeys.add(`${exch}:${sym}`);
@@ -197,7 +196,7 @@ export function collectUnderlyings({ pRows, hRows, activeLists, findNearestFut, 
   }
   for (const r of (hRows || [])) {
     const sym = String(r.symbol || r.tradingsymbol || '').toUpperCase();
-    const exch = r.exchange || 'NSE';
+    const exch = r.exchange || DEFAULT_CASH_EXCHANGE;
     if (sym) {
       addUnderlying(sym, 'holdings', r);
       contractKeys.add(`${exch}:${sym}`);
@@ -251,7 +250,7 @@ export function assembleQuoteKeys({ contractKeys, underlyingInfos, activeLists, 
   for (const list of (activeLists || [])) {
     for (const it of (list?.items || [])) {
       const wSym  = String(it.tradingsymbol || '').toUpperCase();
-      const wExch = String(it.exchange || 'NSE').toUpperCase();
+      const wExch = String(it.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase();
       if (wSym && wExch) allKeys.add(`${wExch}:${wSym}`);
     }
   }
@@ -262,7 +261,7 @@ export function assembleQuoteKeys({ contractKeys, underlyingInfos, activeLists, 
   // last_price/previous_close/change_pct.
   for (const m of (movers || [])) {
     const mSym  = String(m?.tradingsymbol || '').toUpperCase();
-    const mExch = String(m?.exchange || 'NSE').toUpperCase();
+    const mExch = String(m?.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase();
     if (mSym && mExch) allKeys.add(`${mExch}:${mSym}`);
   }
 

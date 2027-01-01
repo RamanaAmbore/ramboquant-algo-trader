@@ -55,7 +55,6 @@ from backend.api.algo.derivatives import (
     lookup_future_for_option,
     lookup_mcx_front_month_future,
     lookup_mcx_future_for_expiry,
-    mcx_non_agri_close_time,
     multileg_extremes,
     multileg_greeks,
     multileg_payoff_curve,
@@ -68,11 +67,12 @@ from backend.api.algo.derivatives import (
     risk_metrics,
     risk_reward_ratio,
     underlying_ltp_key,
+    mcx_non_agri_close_time,  # noqa: F401 (re-export, imported by tests)
 )
 from backend.api.auth_guard import admin_guard, auth_or_demo_guard
 from backend.api.helpers.snapshot_gate import _any_segment_open, closed_hours_or_broker
 from backend.shared.helpers.date_time_utils import INDIAN_TIMEZONE, timestamp_indian
-from backend.api.helpers.fo_contract import analytics_close_hm
+from backend.api.helpers.fo_contract import analytics_close_hm, mcx_analytics_close_hm
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger(__name__)
@@ -1880,10 +1880,9 @@ class OptionsController(Controller):
             option_symbol=sym)
         _is_mcx = is_mcx_underlying(parsed["root"])
         # MCX revises its non-agri close twice a year tracking US DST —
-        # 23:30 IST in-DST, 23:55 IST otherwise. See mcx_non_agri_close_time()
+        # 23:30 IST in-DST, 23:55 IST otherwise. See mcx_analytics_close_hm()
         # docstring + CLAUDE.md "MCX DST-aware non-agri close time".
-        _ct = mcx_non_agri_close_time(parsed["expiry"])
-        _close_time = ((_ct.hour, _ct.minute) if _is_mcx
+        _close_time = (mcx_analytics_close_hm(parsed["root"], parsed["expiry"]) if _is_mcx
                        else analytics_close_hm(parsed["root"], parsed["expiry"]))
         T_yrs = days_to_expiry(parsed["expiry"], close_time=_close_time) / 365.0
         # Pass avg_cost AND estimated-BS inputs as last-resort fallbacks
@@ -2174,7 +2173,7 @@ class OptionsController(Controller):
         spot, src, prev = await _chain_snapshot_resolve_spot(und, expiry_d)
 
         # Close time for DTE/Greeks — MCX non-agri commodities close at
-        # 23:30/23:55 IST (DST-dependent; see mcx_non_agri_close_time())
+        # 23:30/23:55 IST (DST-dependent; see mcx_analytics_close_hm())
         # rather than NFO/equity's 15:30. Bug fixed 2026-11-21: this
         # endpoint used to never pass close_time= at all, so it silently
         # defaulted to 15:30 even for an MCX underlying — wrong by 8+
@@ -2182,8 +2181,7 @@ class OptionsController(Controller):
         # See CLAUDE.md "MCX DST-aware non-agri close time".
         _is_mcx = is_mcx_underlying(und)
         if _is_mcx and expiry_d:
-            _ct = mcx_non_agri_close_time(expiry_d)
-            _close_time = (_ct.hour, _ct.minute)
+            _close_time = mcx_analytics_close_hm(und, expiry_d)
         else:
             _close_time = analytics_close_hm(und, expiry_d) if expiry_d else (15, 30)
 
@@ -2415,12 +2413,11 @@ class OptionsController(Controller):
         # MCX revises its non-agri close twice a year tracking US DST —
         # resolve against the nearest (min) leg expiry in the basket, the
         # same anchor `eval_T` itself uses below. See
-        # mcx_non_agri_close_time() docstring + CLAUDE.md "MCX DST-aware
+        # mcx_analytics_close_hm() docstring + CLAUDE.md "MCX DST-aware
         # non-agri close time".
         if _is_commodity:
             _nearest_expiry = date.fromisoformat(min(expiries))
-            _ct = mcx_non_agri_close_time(_nearest_expiry)
-            _close_time = (_ct.hour, _ct.minute)
+            _close_time = mcx_analytics_close_hm(underlying, _nearest_expiry)
         else:
             _close_time = analytics_close_hm(underlying, date.fromisoformat(min(expiries)))
         eval_T, T_yrs_shared = _strategy_option_T_range(data, parsed_by_sym, _close_time)

@@ -14,6 +14,7 @@
   import { untrack } from 'svelte';
   import CardHeader from '$lib/CardHeader.svelte';
   import { priceFmt } from '$lib/format';
+  import { tsMs, fmtClockIST } from '$lib/dateFormat.js';
   import { createChartRefreshPulse } from '$lib/data/chartRefreshPulse.svelte.js';
   import ChartCrosshair from '$lib/ChartCrosshair.svelte';
   import { chartSize } from '$lib/actions/chartSize.js';
@@ -99,7 +100,7 @@
         : indexXDomain(_ptSamples);
     }
     if (!ticks.length) return null;
-    const ts = ticks.map((t) => Date.parse(t.ts)).filter(Number.isFinite);
+    const ts = ticks.map((t) => tsMs(t.ts)).filter(Number.isFinite);
     if (!ts.length) return null;
     const lo = Math.min(...ts), hi = Math.max(...ts);
     if (hi === lo) return { lo: lo - 500, hi: hi + 500 };
@@ -137,7 +138,7 @@
     if (!ticks.length || !xDomain) return '';
     let d = '';
     for (let i = 0; i < ticks.length; i++) {
-      const t = Date.parse(ticks[i].ts);
+      const t = tsMs(ticks[i].ts);
       if (!Number.isFinite(t)) continue;
       const x = xOf(t);
       const y = yOf(Number(ticks[i].pnl) || 0);
@@ -165,7 +166,7 @@
     if (!ticks.length || !xDomain) return '';
     let d = '';
     for (let i = 0; i < ticks.length; i++) {
-      const t = Date.parse(ticks[i].ts);
+      const t = tsMs(ticks[i].ts);
       if (!Number.isFinite(t)) continue;
       const x = xOf(t);
       const y = yOf(Number(ticks[i].pnl) || 0);
@@ -173,7 +174,7 @@
                     : ` L${x.toFixed(2)},${y.toFixed(2)}`);
     }
     // Close back to zero.
-    const lastT = Date.parse(ticks[ticks.length - 1].ts);
+    const lastT = tsMs(ticks[ticks.length - 1].ts);
     if (Number.isFinite(lastT)) d += ` L${xOf(lastT).toFixed(2)},${yOf(0).toFixed(2)} Z`;
     return d;
   });
@@ -197,11 +198,7 @@
     const out = [];
     for (let i = 0; i < 4; i++) {
       const t = xDomain.lo + ((xDomain.hi - xDomain.lo) * i) / 3;
-      const d = new Date(t);
-      const hh = String(d.getHours()).padStart(2, '0');
-      const mm = String(d.getMinutes()).padStart(2, '0');
-      const ss = String(d.getSeconds()).padStart(2, '0');
-      out.push({ x: xOf(t), label: `${hh}:${mm}:${ss}` });
+      out.push({ x: xOf(t), label: fmtClockIST(t) });
     }
     return out;
   });
@@ -227,10 +224,10 @@
     const tMs = xDomain.lo + ((xRel - PAD_L) / innerW) * (xDomain.hi - xDomain.lo);
     let best = ticks[0], bestD = Infinity;
     for (const t of ticks) {
-      const d = Math.abs(Date.parse(t.ts) - tMs);
+      const d = Math.abs(tsMs(t.ts) - tMs);
       if (d < bestD) { bestD = d; best = t; }
     }
-    const tx = Date.parse(best.ts);
+    const tx = tsMs(best.ts);
     hover = { x: xOf(tx), y: yOf(Number(best.pnl) || 0),
               ts: best.ts, pnl: Number(best.pnl) || 0 };
   }
@@ -242,7 +239,7 @@
   const _hoverLabel = $derived.by(() => {
     if (!hover) return '';
     if (points != null) return `Tick ${hover.idx}`;
-    return (hover.ts || '').slice(11, 19);
+    return fmtClockIST(hover.ts);
   });
 
   // ── Final P&L value for the header chip ──────────────────────────
@@ -346,7 +343,7 @@
            scrubbed timestamp so the operator can read the equity
            value at that historical moment. -->
       {#if scrubbedTs && !hover}
-        {@const _stMs = Date.parse(scrubbedTs)}
+        {@const _stMs = tsMs(scrubbedTs)}
         {#if Number.isFinite(_stMs) && xDomain}
           <line x1={xOf(_stMs)} x2={xOf(_stMs)} y1={PAD_T} y2={H - PAD_B}
                 stroke="var(--algo-amber-70)" stroke-width="1.25"

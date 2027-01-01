@@ -198,12 +198,12 @@ def schedule_problems() -> list[str]:
 
 
 def legs_staged_in_cycle(rows, cycle: int, close_utc: datetime) -> set[tuple]:
-    """(account, symbol, side) of every leg that already has a row staged in
+    """`leg_identity` of every leg that already has a row staged in
     this cycle, whatever became of it (filled, unfilled, cancelled). A hold
     withdrawn because the position changed does not count: the leg is staged
     again if it needs a close again."""
     from backend.api.algo.expiry_stale_hold import WITHDRAWN_MARK
-    return {(r.account, r.symbol, r.transaction_type) for r in rows
+    return {row_key(r) for r in rows
             if cycle_of_instant(r.created_at, close_utc) == cycle
             and WITHDRAWN_MARK not in (getattr(r, "detail", None) or "")}
 
@@ -225,7 +225,24 @@ def _leg_key(pos) -> tuple:
         side = "SELL" if pos.residual_qty > 0 else "BUY"
     except TypeError:  # no usable residual: never matches a staged row, so it is staged
         side = None
-    return (pos.account, pos.tradingsymbol, side)
+    return leg_identity(pos.account, pos.tradingsymbol, side, getattr(pos, "product", None))
+
+
+def leg_identity(account, symbol, side, product) -> tuple:
+    """(account, symbol, side, product); no product part when none is known."""
+    name = str(product or "").strip().upper()
+    return (account, symbol, side) + ((name,) if name else ())
+
+
+def row_key(row) -> tuple:
+    return leg_identity(row.account, row.symbol, row.transaction_type,
+                        getattr(row, "product", None))
+
+
+def has_leg(keys, key: tuple) -> bool:
+    """`key` is in `keys`. A row or a position with no product counts for every
+    product: when unsure, the leg is taken as handled, never staged twice."""
+    return any(k[:3] == key[:3] and (k == key or 3 in (len(k), len(key))) for k in keys)
 
 
 _STAGE_LOCK = None  # one staging pass at a time: the 1-minute trigger and the agent action

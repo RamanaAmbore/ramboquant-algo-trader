@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   extractSpecifiers, resolveSpec, buildGraph, routeOf, routeEntriesReaching, extractPaths,
-  analyzeSpecs, selectByGraph, selectByText, unionSel,
+  analyzeSpecs, selectByGraph, selectByText, unionSel, pathHitsRoute,
 } from '../../../e2e/gate-select.mjs';
 
 const tree = {
@@ -194,5 +194,46 @@ describe('shared files never fan out (#35, Scoped test policy rule 2)', () => {
     const info = analyzeSpecs(specTexts, fixtureTexts, g.fileSet);
     const out = selectByGraph({ changed: ['src/lib/order_stores.js'], graph: g, specTexts, specInfo: info, allSpecs: [...specTexts.keys()] });
     expect(out.sel.has('e2e/pulse.spec.js')).toBe(true);
+  });
+});
+
+describe('text selector: route files match by route, not by the shared basename (#163)', () => {
+  const st = new Map(Object.entries({
+    'e2e/pulse.spec.js': `await page.goto('/pulse');`,
+    'e2e/orders_const.spec.js': "const URL = `${BASE}/orders?x=1`;\nawait page.goto(URL);",
+    'e2e/helper.spec.js': `async function setup(page, url) {\n  await page.goto(url);\n}\nawait setup(page, '/pulse');`,
+    'e2e/links_only.spec.js': `await page.goto('/about'); await expect(link).toHaveAttribute('href', '/pulse'); const NAV = ['/orders'];`,
+    'e2e/sweep.spec.js': `await page.goto('/pulse'); await page.goto('/about'); await page.goto('/orders');`,
+    'e2e/pulse_and_back.spec.js': `await page.goto('/pulse'); await page.goto('/about');`,
+    'e2e/fx.spec.js': `import { openTicket } from './fixtures/t.js'; await openTicket(page);`,
+    'e2e/fx_mock_only.spec.js': `import { mockIt } from './fixtures/t.js'; await mockIt(page);`,
+    'e2e/home.spec.js': `await page.goto('/');`,
+    'e2e/orders_src.spec.js': `readFileSync('src/routes/(algo)/orders/+page.svelte');`,
+    'e2e/joined.spec.js': `readFileSync(path.join(root, 'src/routes/(algo)/pulse', '+page.svelte'));`,
+    'e2e/segments.spec.js': `readFileSync(join(__dirname, 'routes', '(algo)', 'pulse', '+page.svelte'));`,
+    'e2e/other_src.spec.js': `readFileSync(join('routes', 'pulse', 'other', '+page.svelte'));`,
+  }));
+  const fx = new Map([['e2e/fixtures/t.js', `export async function openTicket(page) {\n  await page.goto('/orders');\n}\nexport async function mockIt(page) {\n}\n`]]);
+  const pick = (f) => [...selectByText({ changed: [f], specTexts: st, fixtureTexts: fx, graph }).keys()].sort();
+
+  it('a page edit selects specs dedicated to or naming that route, not links or multi-page sweeps', () => {
+    expect(pick('src/routes/(algo)/pulse/+page.svelte')).toEqual(
+      ['e2e/helper.spec.js', 'e2e/joined.spec.js', 'e2e/pulse.spec.js', 'e2e/pulse_and_back.spec.js', 'e2e/segments.spec.js']);
+  });
+  it('a strict page keeps every visiting spec, including constants and fixture helpers', () => {
+    expect(pick('src/routes/(algo)/orders/+page.svelte')).toEqual(
+      ['e2e/fx.spec.js', 'e2e/orders_const.spec.js', 'e2e/orders_src.spec.js', 'e2e/sweep.spec.js']);
+  });
+  it('a literal / is the home page only', () => {
+    expect(pick('src/routes/(public)/+page.svelte')).toEqual(['e2e/home.spec.js']);
+    expect(pathHitsRoute({ path: '/', partial: false }, routeOf('src/routes/(algo)/pulse/+page.svelte'))).toBe(false);
+    expect(pathHitsRoute({ path: '/', partial: true }, routeOf('src/routes/(algo)/pulse/+page.svelte'))).toBe(true);
+  });
+  it('a layout edit selects only specs naming it (no route expansion)', () => {
+    expect(pick('src/routes/(algo)/+layout.svelte')).toEqual([]);
+  });
+  it('route hits keep kind text, so strict mode still sees them', () => {
+    const sel = selectByText({ changed: ['src/routes/(algo)/orders/+page.svelte'], specTexts: st, fixtureTexts: fx, graph });
+    expect(sel.get('e2e/orders_const.spec.js')[0].kind).toBe('text');
   });
 });

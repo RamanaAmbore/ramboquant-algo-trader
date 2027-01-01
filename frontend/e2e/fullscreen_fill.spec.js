@@ -50,8 +50,8 @@ async function derivatives(page) {
   await mockDerivativesApi(page, {
     rows: [optionRow({ symbol: sym, qty: -50 }), optionRow({ symbol: 'NIFTY26DEC24000PE', qty: -50 })],
     items: [
-      { s: sym, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
-      { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 24000 },
+      { s: sym, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2030-12-31', k: 25000 },
+      { s: 'NIFTY26DEC24000PE', e: 'NFO', t: 'PE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2030-12-31', k: 24000 },
     ],
     strategy: defaultStrategy(sym),
   });

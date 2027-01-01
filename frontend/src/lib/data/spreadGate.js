@@ -37,6 +37,9 @@
  * owns what "passed" actually does.
  */
 
+import { decomposeSymbol } from './decomposeSymbol.js';
+import { DEFAULT_FO_EXCHANGE } from './exchangeDefaults.js';
+
 /** Default re-check interval while the gate is open (ms). */
 export const SPREAD_GATE_POLL_MS = 4000;
 /** Per-attempt network timeout (ms) — mirrors the Chain tab's own
@@ -49,10 +52,6 @@ export const SPREAD_GATE_MAX_ERRORS = 3;
  *  polling on its own — operator must Retry / Place anyway / Cancel.
  *  Never auto-submits past this point. */
 export const SPREAD_GATE_MAX_WAIT_MS = 120_000;
-
-/** Matches the backend's `_OPT_SYM_RE` shape closely enough for the
- *  frontend's own strike-offset math (root + expiry token + strike + CE/PE). */
-const _OPT_SYM_RE = /^([A-Z]+?)(\d{2}[A-Z]{3}|\d{4,5})(\d+(?:\.\d+)?)(CE|PE)$/;
 
 let _spreadAckAt = 0;
 let _lastMax = { pct: null, at: 0 };
@@ -123,10 +122,8 @@ export function resolveWingTradingsymbol(parentSymbol, offset) {
   const off = Number(offset);
   if (!Number.isFinite(off)) return null;
   const sym = String(parentSymbol || '').toUpperCase();
-  const m = sym.match(_OPT_SYM_RE);
-  if (!m) return null;
-  const [, root, expTok, strikeStr, opt] = m;
-  const strike = parseFloat(strikeStr);
+  const { kind, root, month: expTok, strike, optType: opt } = decomposeSymbol(sym);
+  if (kind !== 'opt') return null;
   if (!Number.isFinite(strike)) return null;
   const wingStrike = opt === 'CE' ? strike + off : strike - off;
   if (wingStrike <= 0) return null;
@@ -510,7 +507,7 @@ export function buildSpreadGatePlan(basket, account, positionRows, maxSpreadPct)
   for (const leg of basket || []) {
     if (leg?.optType !== 'CE' && leg?.optType !== 'PE') continue; // futures legs out of scope
     if (isCloseIntentLeg(leg, leg?.account || account, positionRows)) continue;
-    items.push({ tradingsymbol: leg.sym, exchange: leg.exchange || 'NFO', maxSpreadPct, label: leg.sym });
+    items.push({ tradingsymbol: leg.sym, exchange: leg.exchange || DEFAULT_FO_EXCHANGE, maxSpreadPct, label: leg.sym });
   }
   return items;
 }

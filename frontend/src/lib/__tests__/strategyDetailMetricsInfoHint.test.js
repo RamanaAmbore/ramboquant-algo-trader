@@ -26,7 +26,7 @@ const METRICS = [
   { label: 'Win rate',   needle: 'Fraction of days with positive' },
   { label: 'Daily avg',  needle: 'Mean P&amp;L change per day' },
   { label: 'Daily vol',  needle: 'Standard deviation of daily P&amp;L change' },
-  { label: 'Cumulative', needle: 'Cumulative P&amp;L (realised + unrealised)' },
+  { label: 'P&amp;L', needle: 'Cumulative P&amp;L (realised + unrealised)' },
 ];
 
 describe('/strategies/[id] — Risk-adjusted metrics labels wire InfoHint', () => {

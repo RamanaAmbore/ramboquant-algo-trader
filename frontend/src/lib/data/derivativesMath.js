@@ -125,6 +125,9 @@ export function legDisplayQty(c) {
  * @returns {number | null}
  */
 export function legCost(c, lg) {
+  // A draft's entry is only its own: analytics are keyed by symbol and may
+  // carry a held position's cost (#180).
+  if (c.source === 'draft') return c.avg_cost ?? null;
   return c.avg_cost != null ? c.avg_cost : (lg ? lg.avg_cost : null);
 }
 
@@ -463,6 +466,18 @@ export { isFOSymbol };
 export { isOptionSymbol };
 
 /**
+ * Cash paid for one held long option: average_price × quantity (broker
+ * quantities are contracts). 0 for anything else, including closed legs (#87).
+ * @param {any} p positions row
+ * @returns {number}
+ */
+export function longOptionPremium(p) {
+  const qty = Number(p?.quantity) || 0;
+  if (!(qty > 0) || !isOptionSymbol(String(p?.tradingsymbol || '').toUpperCase())) return 0;
+  return (Number(p?.average_price) || 0) * qty;
+}
+
+/**
  * Legs-grid per-row lifetime P&L cell (2026-09 fix, revised). Row-own
  * fields ONLY — NEVER
  * positionsDerivedStore, whose `.byKey[symbol].pnl` sums across every
@@ -499,11 +514,15 @@ export function legPnlDisplay(c, ltp, cost, displayQty, ltpFromFallback = false)
  * expression in +page.svelte, so a test can assert Σ(cell) === TOTAL for
  * the same row set rather than each being tested against itself.
  *
- * @param {Array<{ pnl?: number|string|null }>} rows
+ * A draft row carries no broker `pnl` (#180), so it adds what its own cell
+ * shows, supplied by `draftValue`; a draft with no value adds nothing.
+ *
+ * @param {Array<{ pnl?: number|string|null, source?: string }>} rows
+ * @param {(c: any) => number|null|undefined} [draftValue]
  * @returns {number}
  */
-export function legPnlTotal(rows) {
-  return rows.reduce((s, c) => s + Number(c?.pnl ?? 0), 0);
+export function legPnlTotal(rows, draftValue) {
+  return rows.reduce((s, c) => s + Number((c?.source === 'draft' && draftValue ? draftValue(c) : c?.pnl) ?? 0), 0);
 }
 
 /**

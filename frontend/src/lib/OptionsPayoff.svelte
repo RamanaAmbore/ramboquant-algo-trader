@@ -451,7 +451,7 @@
   // they sit BELOW the x-axis baseline now (see bePins above).
   // PAD_B bumped 36 → 50 to make room for BE labels under the σ-tick
   // price labels (σ row at +12/+25, BE row at +28 from baseline).
-  const PAD_L = 52, PAD_R = 12, PAD_T = 14, PAD_B = 50;
+  const PAD_L = 52, PAD_R = 12, PAD_T = 28, PAD_B = 50; // PAD_T holds the spot pill (issue 165)
   const innerW = $derived(W - PAD_L - PAD_R);
   const innerH = $derived(H - PAD_T - PAD_B);
 
@@ -1179,8 +1179,8 @@
   const _labelAdj = $derived(asOfDays != null ? 0 : realizedPnl);
   const _expMarketV = $derived(curveAtSpot?.today_value != null ? curveAtSpot.today_value - _labelAdj : null);
   const _DAY_MARKET_TEXT = "Today's mark-to-market change on enabled basket positions (baseline-diff Day P&amp;L, live-tick-adjusted). Compare to the PositionStrip's P∆ chip — they match exactly when the basket covers every open position.";
-  const _DAY_MODEL_TEXT = "Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Market Pulse Positions \"Model P&amp;L\" column; NavStrip's Model P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this never does).";
-  const _EXP_MODEL_TEXT = "Market P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot.";
+  const _DAY_MODEL_TEXT = "Frozen-vol model Day P&amp;L move since this morning's baseline, summed over enabled legs that have a real model value (same per-row value as the Market Pulse Positions \"Day Mdl P&amp;L\" column; NavStrip's Day Mdl P&amp;L pill additionally substitutes actual Day P&amp;L for legs with no model value, this never does).";
+  const _EXP_MODEL_TEXT = "Mark P&amp;L adjusted to match the dashboard exactly — includes realised P&amp;L from today's closed positions plus the theoretical-vs-LTP gap on open legs. Same figure as the chart's own TODAY curve at this spot.";
   const _EXP_EXP_TEXT = "Strategy P&amp;L at expiry for the current spot — the same backend-computed curve value the expiry marker (dart) is plotted at, plus any locked-in realised P&amp;L from closed/expired legs (ADJ).";
   const _expMarketText = $derived(_labelAdj !== 0
     ? "Position lifetime P&amp;L at the current spot (open + closed legs combined), before adjustment. Model P&amp;L shows the adjusted figure that matches the dashboard exactly and the chart's own curve."
@@ -1381,13 +1381,13 @@
       </div>
     {/snippet}
     {#snippet dayPopupBody()}
-      {@render popRow('Market Day P&L', dayPnl != null ? fmtSignedMoney(dayPnl) : '—', _DAY_MARKET_TEXT, 'pp-day-market')}
+      {@render popRow('Day P&L', dayPnl != null ? fmtSignedMoney(dayPnl) : '—', _DAY_MARKET_TEXT, 'pp-day-market')}
       {#if modelDayPnl != null && isFinite(modelDayPnl)}
         {@render popRow('Day Model P&L', fmtSignedMoney(modelDayPnl), _DAY_MODEL_TEXT, 'pp-day-model')}
       {/if}
     {/snippet}
     {#snippet expPopupBody()}
-      {@render popRow('Market P&L', fmtPillPart(_expMarketV), _expMarketText, 'pp-market')}
+      {@render popRow('Mark P&L', fmtPillPart(_expMarketV), _expMarketText, 'pp-market')}
       {@render popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value), _EXP_MODEL_TEXT, 'pp-model')}
       {@render popRow('Exp P&L', fmtPillPart(curveAtSpot?.expiry_value), _EXP_EXP_TEXT, 'pp-exp')}
     {/snippet}
@@ -1851,7 +1851,7 @@
               onclick={(e) => { e.stopPropagation(); _psHintOpen.expPill = !_psHintOpen.expPill; }}
               onkeydown={(e) => _psHintKeydown(e, () => _psHintOpen.expPill = !_psHintOpen.expPill)}></button>
       <InfoHint popup hideButton id="ps-hint-exp-pill" anchor={_psHintAnchor.expPill} bind:open={_psHintOpen.expPill}
-        panel title="Market / Model / Exp P&amp;L">
+        panel title="Mark / Model / Exp P&amp;L">
         {@render expPopupBody()}
       </InfoHint>
     {/if}

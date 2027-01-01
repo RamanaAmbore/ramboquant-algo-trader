@@ -102,6 +102,9 @@ test.describe('A draft leg affects the payoff chart (#129)', () => {
     await draftBox(page).uncheck();
     // Nothing left to price: the chart drops its curves (and so both values).
     await expect.poll(() => atSpot(page), { timeout: 20_000 }).toBeNull();
+    // Still gone once the underlying spot quote has landed (it drew a zero line).
+    await page.waitForTimeout(3_000);
+    expect(await atSpot(page)).toBeNull();
     await draftBox(page).check();
     await expectAtSpot(page, DRAFT_PNL, DRAFT_PNL);
   });
@@ -113,5 +116,30 @@ test.describe('A draft leg affects the payoff chart (#129)', () => {
     await expectAtSpot(page, REAL_PNL, REAL_PNL);
     await draftBox(page).check();
     await expectAtSpot(page, REAL_PNL + DRAFT_PNL, REAL_PNL + DRAFT_PNL);
+  });
+});
+
+// The Legs TOTAL row adds the ticked draft rows (#180); Day P&L stays broker-only.
+const totalCells = (page) => page.locator('.cand-row-total:visible .cand-pnl');
+const totalDay = async (page) => (await totalCells(page).nth(0).innerText()).trim();
+const expectTotal = (page, value) => expect
+  .poll(async () => Math.round(money(await totalCells(page).nth(1).innerText()) / 100) * 100, { timeout: 20_000 })
+  .toBe(value);
+
+test.describe('Draft legs count in the Legs TOTAL row (#180)', () => {
+  test('draft alone: TOTAL P&L equals the draft row, and drops out when unticked', async ({ page }) => {
+    await open(page);
+    await expectTotal(page, DRAFT_PNL);
+    await draftBox(page).uncheck();
+    await expectTotal(page, 0);
+  });
+
+  test('draft plus a real position: TOTAL adds both; Day P&L ignores the draft', async ({ page }) => {
+    await open(page, { real: true });
+    await expectTotal(page, REAL_PNL + DRAFT_PNL);
+    const day = await totalDay(page);
+    await draftBox(page).uncheck();
+    await expectTotal(page, REAL_PNL);
+    expect(await totalDay(page)).toBe(day);
   });
 });

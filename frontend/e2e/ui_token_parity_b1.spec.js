@@ -148,6 +148,8 @@ test('cyan literals in CardControls-family components were NOT swapped for the p
   const keep = [
     ['DefaultSizeButton.svelte', '#67e8f9'], ['GridDownloadButton.svelte', '#67e8f9'], ['GridSearchButton.svelte', '#67e8f9'],
     ['NavTab.svelte', '#67e8f9'], ['NavBreakdown.svelte', '#67e8f9'],
+    ['FullscreenButton.svelte', '#67e8f9'], ['MultiPriceChart.svelte', '#67e8f9'], ['PageHeaderActions.svelte', '#67e8f9'],
+    ['ShortcutCheatsheet.svelte', '#67e8f9'],
   ];
   for (const f of keep.map((k) => k[0])) {
     const src = readFileSync(new URL(`../src/lib/${f}`, import.meta.url), 'utf8');

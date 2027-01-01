@@ -117,6 +117,7 @@ from backend.api.routes.orders_postback import (  # noqa: E402
 
 import time as _time  # used by _postback_broadcast_fanout for ts fields
 from backend.api.routes.orders_close_guard import first_fill_report
+from backend.api.routes.orders_partial_fill import snapshot_entry
 
 
 def _refuse_broker_mutation_on_dev(what: str) -> None:
@@ -199,7 +200,7 @@ def _chase_snapshot_paper_open_ids() -> Optional[set]:
 
 async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
     """Snapshot the cached live broker order book keyed by order_id.
-    Values are `{"status": <UPPER>, "average_price": <float>}`. On
+    Values are `orders_partial_fill.snapshot_entry` dicts. On
     cache miss returns an empty dict — callers treat that as "broker
     snapshot unavailable, keep row as OPEN".
     """
@@ -213,10 +214,7 @@ async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
         for _o in (_ord_resp.rows or []):
             _bid = str(getattr(_o, "order_id", "") or "")
             if _bid:
-                out[_bid] = {
-                    "status": str(getattr(_o, "status", "") or "").upper(),
-                    "average_price": float(getattr(_o, "average_price", 0) or 0),
-                }
+                out[_bid] = snapshot_entry(_o)
     except asyncio.TimeoutError:
         logger.warning("chases/active broker snapshot timed out after 10s")
     except Exception as _oe:
@@ -1137,6 +1135,8 @@ async def _rco_kill_finish_resolved(s, row, resolved) -> "dict | None":
         row.status = resolved
         row.detail = (row.detail or "")[:200] + f" · resolved via broker truth: {resolved}"
         await s.commit()
+        from backend.api.routes.orders_partial_fill import settle_ended_orders
+        await settle_ended_orders([row.id])  # #212: a part fill before the cancel
     ok = resolved != "FILLED"
     invalidate("orders")
     await _write_event(
@@ -1614,6 +1614,8 @@ class OrdersController(Controller):
             _final_status = row.status
 
         invalidate("orders")
+        from backend.api.routes.orders_partial_fill import settle_ended_orders
+        await settle_ended_orders([_row_id])  # #211: book a part fill
         await _write_event(
             _row_id, "killed",
             f"Chase killed by operator{' (' + err_msg + ')' if err_msg else ''}",
@@ -2400,7 +2402,7 @@ class OrdersController(Controller):
         masked = mask_account(account)
         from backend.api.algo.actions_live_chase_stop import resolve_replaced_cancel, stop_running_chase
         target = order_id
-        _algo_id, chased = None, False
+        _algo_id, chased, cancelled = None, False, False
         try:
             # Exchange from the AlgoOrder row (Groww segment resolver).
             _exchange = ""
@@ -2434,6 +2436,7 @@ class OrdersController(Controller):
                 mark_order_killed(_algo_id)   # survives a chase replace (#56)
             except Exception:
                 pass
+            cancelled = True
             invalidate("orders")
             logger.info(f"Order cancelled: {order_id} [{masked}]")
             return CancelOrderResponse(order_id=order_id)
@@ -2446,6 +2449,9 @@ class OrdersController(Controller):
             if chased:  # also when the cancel failed: a restart must not resume the chase
                 from backend.api.algo.kill_intent import persist_kill_intent
                 await persist_kill_intent(_algo_id)
+            if cancelled:  # after the marker, off the request: the client gives up at 15s (#212)
+                from backend.api.routes.orders_partial_fill import settle_cancelled
+                spawn_retained(settle_cancelled([_algo_id], [order_id, target]))
 
     @post("/cancel-all")
     async def cancel_all_orders(

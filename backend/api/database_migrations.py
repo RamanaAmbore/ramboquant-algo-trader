@@ -136,9 +136,26 @@ async def _migrate_rename_kite_console_pnl_sync_to_broker_pnl_history(conn) -> N
             )
 
 
+# #211 — one-time marking of orders that predate the booked counter, so no
+# already-booked fill is booked again. Only NULL rows, so re-running is a no-op.
+# Lots missed before the counter existed are not rebuilt.
+LEDGER_BOOKED_BACKFILL_SQL = (
+    "UPDATE algo_orders SET "
+    "ledger_booked_qty = CASE WHEN status = 'FILLED' THEN quantity "
+    "WHEN status IN ('CANCELLED','UNFILLED','REJECTED') THEN filled_quantity ELSE 0 END, "
+    "ledger_booked_value = COALESCE(fill_price, 0) * CASE WHEN status = 'FILLED' THEN quantity "
+    "WHEN status IN ('CANCELLED','UNFILLED','REJECTED') THEN filled_quantity ELSE 0 END "
+    "WHERE ledger_booked_qty IS NULL"
+)
+
+
 async def _migrate_algo_orders_base(conn) -> None:
     """Idempotent column + index additions for algo_orders (base slice)."""
     from sqlalchemy import text
+    # #211 — bound every lock wait for the rest of the startup transaction (the
+    # ALTERs take an exclusive lock on algo_orders). A timeout rolls it all back
+    # and fails startup, so no half-migrated schema is served.
+    await conn.execute(text("SET LOCAL lock_timeout = '15s'"))
     await conn.execute(text(
         "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS mode VARCHAR(8) "
         "NOT NULL DEFAULT 'live'"
@@ -497,6 +514,11 @@ async def _migrate_slice_m(conn) -> None:
         "VARCHAR(8) NOT NULL DEFAULT 'NRML'",
         "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS filled_quantity "
         "INTEGER NOT NULL DEFAULT 0",
+        # #211 — no server default: NULL marks rows that predate the column.
+        "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS ledger_booked_qty INTEGER",
+        "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS ledger_booked_value DOUBLE PRECISION",
+        "ALTER TABLE algo_orders ADD COLUMN IF NOT EXISTS ledger_booked_close BOOLEAN",
+        LEDGER_BOOKED_BACKFILL_SQL,
         "CREATE INDEX IF NOT EXISTS ix_algo_orders_mode_status "
         "ON algo_orders (mode, status)",
         "CREATE INDEX IF NOT EXISTS ix_daily_book_kind_acct_sym_captured "

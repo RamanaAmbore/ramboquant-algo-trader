@@ -25,7 +25,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 
-const METRIC_LABELS = ['Sharpe', 'Sortino', 'Max DD', 'Max DD %', 'Win rate', 'Daily avg', 'Daily vol', 'Cumulative'];
+const METRIC_LABELS = ['Sharpe', 'Sortino', 'Max DD', 'Max DD %', 'Win rate', 'Daily avg', 'Daily vol', 'P&L'];
 const STRATEGY_ID = 7;
 
 test.describe('/strategies/[id] — Risk-adjusted metrics labels get InfoHint chips', () => {

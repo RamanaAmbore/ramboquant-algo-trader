@@ -96,11 +96,11 @@ def stale_rows(rows, legs, cycle: int, close_utc: datetime) -> list:
     """Rows of the legs about to be staged in `cycle` that would block it:
     HELD rows staged in an earlier cycle, and CANCEL_FAILED rows without a
     broker order id."""
-    from backend.api.algo.expiry_cycles import _leg_key, cycle_of_instant
+    from backend.api.algo.expiry_cycles import _leg_key, cycle_of_instant, has_leg, row_key
     keys = {_leg_key(p) for p in legs}
     out = []
     for r in rows:
-        if (r.account, r.symbol, r.transaction_type) not in keys:
+        if not has_leg(keys, row_key(r)):
             continue
         status = (r.status or "").upper()
         earlier = (cycle_of_instant(r.created_at, close_utc) or 0) < cycle

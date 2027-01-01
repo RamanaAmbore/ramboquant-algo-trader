@@ -884,6 +884,7 @@ class OrderTruth:
     average_price: "float | None" = None
     raw_broker_status: "str | None" = None
     filled_quantity: int = 0
+    book: "dict | None" = None  # every order read, for chained fills
 
 
 async def _broker_order_snapshot() -> dict[str, dict]:
@@ -900,6 +901,7 @@ async def _broker_order_snapshot() -> dict[str, dict]:
     try:
         from backend.api.cache import get_or_fetch
         from backend.brokers.adapters.kite import ensure_lot_index
+        from backend.api.routes.orders_partial_fill import snapshot_entry
         await ensure_lot_index()
         _ord_resp = await asyncio.wait_for(
             get_or_fetch("orders", _fetch_orders, ttl_seconds=_ORDERS_TTL),
@@ -908,11 +910,7 @@ async def _broker_order_snapshot() -> dict[str, dict]:
         for _o in (_ord_resp.rows or []):
             _bid = str(getattr(_o, "order_id", "") or "")
             if _bid:
-                out[_bid] = {
-                    "status": str(getattr(_o, "status", "") or "").upper(),
-                    "average_price": float(getattr(_o, "average_price", 0) or 0),
-                    "filled_quantity": int(getattr(_o, "filled_quantity", 0) or 0),
-                }
+                out[_bid] = snapshot_entry(_o)
     except Exception as _e:
         logger.debug(f"_broker_order_snapshot failed (treated as unavailable): {_e}")
     return out
@@ -936,18 +934,18 @@ async def get_broker_order_truth(
     if broker_status_by_id is None:
         broker_status_by_id = await _broker_order_snapshot()
     bo = broker_status_by_id.get(str(broker_order_id))
-    if not bo or not bo.get("status"):
+    raw = str((bo or {}).get("status") or "").upper()
+    # A fill still in lots is unavailable, unless COMPLETE gives it as the row quantity.
+    if not raw or (bo.get("unverified_fill") and bo.get("filled_quantity") and raw != "COMPLETE"):
         return OrderTruth(available=False)
-    raw = str(bo["status"]).upper()
-    if raw not in _ORDER_TRUTH_LIVE_TERMINAL:
-        return OrderTruth(available=True, algo_status=None, raw_broker_status=raw)
     avg = bo.get("average_price")
-    return OrderTruth(
+    return OrderTruth(  # the fill count is read even while the order still shows open
         available=True,
-        algo_status=_ORDER_TRUTH_KITE_TO_ALGO[raw],
+        algo_status=_ORDER_TRUTH_KITE_TO_ALGO[raw] if raw in _ORDER_TRUTH_LIVE_TERMINAL else None,
         average_price=float(avg) if avg else None,
         raw_broker_status=raw,
         filled_quantity=int(bo.get("filled_quantity") or 0),
+        book=broker_status_by_id,
     )
 
 
@@ -1006,6 +1004,9 @@ async def apply_order_truth(
         )).scalar_one_or_none()
         if row is None:
             return False
+        from backend.api.routes.orders_partial_fill import book_if_already_ended, book_partial_fill, price_reconciled_fill, trim_to_traded
+        if row.status == truth.algo_status or row.status in ALGO_ORDER_FINAL_STATUSES:
+            await book_if_already_ended(_s, row, truth)  # #211
         if row.status == truth.algo_status:
             return False
         if row.status in ALGO_ORDER_FINAL_STATUSES:
@@ -1026,8 +1027,8 @@ async def apply_order_truth(
                 return False
         row.status = truth.algo_status
         if truth.algo_status == "FILLED":
-            if truth.average_price:
-                row.fill_price = float(truth.average_price)
+            trim_to_traded(row, truth.book)
+            await price_reconciled_fill(_s, row, truth)
             row.filled_quantity = int(row.quantity or 0)
             from datetime import datetime as _dt, timezone as _tz
             row.filled_at = _dt.now(_tz.utc)
@@ -1038,8 +1039,7 @@ async def apply_order_truth(
             await _s.commit()
             from backend.api.routes.orders_fill_hook import on_row_filled
             on_row_filled([row])
-        elif truth.filled_quantity:
-            from backend.api.routes.orders_partial_fill import book_partial_fill
+        else:
             await book_partial_fill(_s, row, truth)
     return True
 

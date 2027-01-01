@@ -2,6 +2,14 @@
 
 Extracted verbatim from ``dhan.py`` (no behaviour change). Pure functions only: no
 module-level caches, no logging, no broker calls. ``dhan.py`` re-exports every name.
+
+Postback (order-status webhook) URL, set in the Dhan developer dashboard:
+  https://ramboq.com/api/orders/dhan_postback?token=<secret>
+`<secret>` is `dhan_postback_token` in secrets.yaml (never commit the value).
+Dhan does not sign postbacks: with no token configured the endpoint accepts
+any caller; setting `orders.postback_require_token` refuses that. Setup steps:
+docs/guides/ADMIN_GUIDE.md, "Dhan and Groww postback tokens". Without a
+delivered postback the order poll picks up fills (up to about 20 s later).
 """
 from __future__ import annotations
 

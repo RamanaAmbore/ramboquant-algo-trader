@@ -1323,6 +1323,32 @@ All three routes:
 - Best-effort: never 5xx (broker retries on non-2xx)
 - Same fan-out as Kite: AlgoOrder row sync by `broker_order_id`, audit log entry tagged `order.fill|cancel|reject`, cache invalidation (orders / positions / holdings on terminal), WS broadcasts (order_update + position_filled on COMPLETE + book_changed on terminal)
 
+#### Check that Kite postbacks arrive
+
+Set the Postback URL in the Kite developer console of **every** app (one per account). Then place one order
+through RamboQuant (the app's own API key; an order placed on the Kite website is not a test of this) and on the server run:
+
+```bash
+grep orders/postback /var/log/nginx/ramboq-access.log
+```
+
+A `POST /api/orders/postback` with status 2xx, not from a browser, is the proof. No line means Kite is not delivering:
+re-check the URL registered for that app.
+
+#### Dhan and Groww postback tokens
+
+These two brokers do not sign their postbacks, so a shared token in the URL authenticates them. While no token is
+configured for a broker, its endpoint accepts any caller. Do this in order, outside market hours, on prod and dev:
+
+1. On the broker's dashboard set the URL to `https://ramboq.com/api/orders/dhan_postback?token=<secret>`
+   (Groww: `groww_postback?token=<secret>`), with a long random value per broker.
+2. Add `dhan_postback_token` / `groww_postback_token` with the same values to `backend/config/secrets.yaml` and
+   restart the API. A configured token is enforced at once: a request without it is refused.
+3. Confirm a delivery (`grep dhan_postback /var/log/nginx/ramboq-access.log`). The access log records the query
+   string, so restrict who can read it.
+4. Turn on setting `orders.postback_require_token` in `/admin/settings`. A broker with no configured token is then
+   refused too.
+
 Without postback configuration, the chase loop's 20-second poll catches the fill — operator-visible lag of up to 20s. With postback configured, fills land in roughly a second.
 
 ### Connection Audit Log

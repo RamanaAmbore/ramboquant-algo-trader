@@ -1,47 +1,8 @@
-import { decomposeSymbol, guessExpiryYmdFromSymbol } from './decomposeSymbol.js';
+import { decomposeSymbol, guessExpiryYmdFromSymbol, optionStrikeFromSymbol } from './decomposeSymbol.js';
 import { closedContractsFor, closedEntryAvg } from './closedQty.js';
 import { baseDayPnlForPosition, currentTotalProfit } from './nav.js';
 import { getInstrument as _getInstrumentDefault, hasFNO as _hasFNODefault } from './instruments.js';
 import { tradingSessionDateIST, isPastExpiryFreezeWindow, lastWeekdayIsoBefore } from '../dateFormat.js';
-
-// Structural tail regexes mirroring decomposeSymbol's own _OPT_MONTHLY /
-// _OPT_WEEKLY shapes (YY+MON+strike+CE/PE, or YY+month-code+DD+strike+
-// CE/PE) but deliberately NOT anchored to a pure-letters root (unlike
-// decomposeSymbol's strict regexes) — only anchored at the CE/PE suffix —
-// so they still recognise real Kite symbols whose root contains digits or
-// punctuation (e.g. a monthly on M&M / BAJAJ-AUTO) that decomposeSymbol's
-// strict root pattern rejects.
-//
-// Monthly is UNAMBIGUOUS regardless of root shape: the 3-letter month code
-// always separates the year from the strike, so the strike capture group
-// here is safe to use directly even when decomposeSymbol itself failed.
-const _OPT_MONTHLY_TAIL = /\d{2}[A-Z]{3}(\d+(?:\.\d+)?)(CE|PE)$/i;
-// Weekly has NO letter separator (year+month-code+day+strike are all
-// digits run together) — genuinely ambiguous on a digit-bearing root
-// (see _isValidParsedDay below), so this is used only to DETECT the shape,
-// never to extract a strike from it directly.
-const _OPT_WEEKLY_TAIL  = /\d{2}[1-9OND]\d{2}(\d+(?:\.\d+)?)(CE|PE)$/i;
-
-/**
- * decomposeSymbol's weekly regex has no way to know where a digit-bearing
- * root (e.g. NIFTYNXT50) ends, so on such roots it still "succeeds"
- * structurally but silently mis-splits the digit run — e.g.
- * NIFTYNXT5025624400CE parses as root="NIFTYNXT", yy="50", monCode="2",
- * dd="56" (an impossible day-of-month), strike="24400", instead of the
- * true root="NIFTYNXT50", yy="25", monCode="6", dd="24", strike="400".
- * A day outside 1-31 is a reliable tripwire for this misparse — reject
- * the primary decomposeSymbol result so the caller falls through to the
- * ambiguity check below instead of trusting the garbage split.
- * @param {{ kind: string, month: string|null }} d
- * @returns {boolean}
- */
-function _isValidParsedDay(d) {
-  if (d?.kind !== 'opt') return true;
-  const isMonthly = /^\d{2}[A-Z]{3}$/.test(d?.month || '');
-  if (isMonthly) return true; // monthly form has no day component
-  const dd = Number(String(d?.month || '').slice(-2));
-  return Number.isFinite(dd) && dd >= 1 && dd <= 31;
-}
 
 /**
  * Shared expiry-day P&L helper — single source of truth used by the
@@ -94,43 +55,9 @@ export function expiryPnl(c, spot, legAnalyticsBySymbol = {}) {
     let K = lg?.strike ?? null;
     let opt = lg?.opt_type ?? null;
     if (K == null || !opt) {
-      // Primary: decomposeSymbol — the shared weekly/monthly Kite
-      // tradingsymbol parser (correctly handles NIFTY2592324000CE-style
-      // weekly symbols, unlike the old inline regex which greedily
-      // captured the whole numeric run as the strike). _isValidParsedDay
-      // rejects weekly results with an impossible day-of-month, which
-      // signals a digit-bearing-root misparse (see NIFTYNXT50 above).
-      const d = decomposeSymbol(sym);
-      if (d.kind === 'opt' && d.strike != null && d.optType && _isValidParsedDay(d)) {
-        K = d.strike; opt = d.optType;
-      } else {
-        // decomposeSymbol couldn't parse this symbol against its strict
-        // pure-letters-root regexes (or produced a semantically-invalid
-        // weekly day). Three remaining cases, tried in order:
-        const monthlyTail = _OPT_MONTHLY_TAIL.exec(sym);
-        const weeklyTail  = _OPT_WEEKLY_TAIL.exec(sym);
-        if (monthlyTail) {
-          // 1. Monthly-shaped tail (YY+3-letter-month+strike+CE/PE) — the
-          //    3-letter month unambiguously separates year from strike
-          //    regardless of what precedes it, so the root can contain
-          //    digits/punctuation (M&M, BAJAJ-AUTO) and this is still
-          //    safe to use directly.
-          K = Number(monthlyTail[1]); opt = monthlyTail[2].toUpperCase();
-        } else if (weeklyTail) {
-          // 2. Weekly-shaped tail with no letter separator between the
-          //    year/day-code and the strike — genuinely ambiguous on a
-          //    digit-bearing root (can't tell where root digits end and
-          //    year/day/strike digits begin). Do not guess: K/opt stay
-          //    null and the function returns null below rather than risk
-          //    merging the day-code and strike into one garbage number.
-        } else {
-          // 3. No Kite year/month encoding at all — a short synthetic /
-          //    simplified symbol (unit-test fixtures, ad-hoc draft rows).
-          //    Safe to use the original unconstrained bare-suffix regex.
-          const m = /(\d+(?:\.\d+)?)(CE|PE)$/i.exec(sym);
-          if (m) { K = Number(m[1]); opt = m[2].toUpperCase(); }
-        }
-      }
+      // The shared symbol grammar, including its digit-root guards.
+      const p = optionStrikeFromSymbol(sym);
+      if (p) { K = p.strike; opt = p.optType; }
     }
     if (K == null || !opt) return null;
     const intrinsic = opt === 'CE' ? Math.max(0, S - K) : Math.max(0, K - S);

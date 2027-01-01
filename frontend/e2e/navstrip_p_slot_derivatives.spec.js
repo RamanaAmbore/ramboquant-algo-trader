@@ -70,6 +70,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { pinMarketHours } from './fixtures/marketClock.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockPulseEnv, PULSE_BOOK } from './fixtures/pulseEnv.js';
 import { mockDerivativesApi } from './fixtures/derivMock.js';
@@ -201,6 +202,7 @@ test.describe('NavStrip P slot 1 — derivatives page regression', () => {
 
   test.beforeEach(async ({ page }) => {
     await loginAsAdmin(page);
+    await pinMarketHours(page);
     await mockPulseEnv(page, { rows: PULSE_BOOK });
     await mockDerivativesApi(page, { rows: PULSE_BOOK });
   });

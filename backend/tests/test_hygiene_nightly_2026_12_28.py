@@ -45,7 +45,7 @@ def stage(name, repo, monkeypatch, report):
     (s.hyg / "e2e").mkdir(parents=True, exist_ok=True)
     (s.hyg / "e2e/queue.json").write_text(json.dumps(QUEUED))
 
-    def play(s_, wt, path, specs=()):
+    def play(s_, wt, path, specs=(), **kw):
         path.write_text(json.dumps(report))
         return 1, s.dir / "vite.log"
 

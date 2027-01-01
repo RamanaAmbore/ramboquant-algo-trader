@@ -53,6 +53,7 @@
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
+  import { LABELS } from '$lib/data/columnLabels.js';
   import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { NUMERIC_HDR, agNumFmt, agAggFmt, agPctFmt, agDirCell, mkBaseGridOpts, syncGridRowHeightVar } from '$lib/data/algoGridUtils.js';
 
@@ -1198,12 +1199,12 @@
   // Each createGrid call spreads mkBaseGridOpts() with grid-specific overrides
   // (columnDefs, domLayout, overlay templates, etc.).
 
-  /** User tabs show Day P&L over previous value ("Day %"); market tabs show
-   *  the symbol's price change ("Chg %"). */
+  /** Positions shows Day P&L over previous value ("Day %"); holdings and the
+   *  market tabs show the symbol's price change ("Chg %"). */
   function _setPctHeader(grid, /** @type {string} */ tab) {
     const def = grid.getColumnDef('pct');
     if (!def) return;
-    def.headerName = tab === 'holdings' || tab === 'positions' ? PCT_LABELS.dayPnl : PCT_LABELS.priceChange;
+    def.headerName = tab === 'positions' ? PCT_LABELS.dayPnl : PCT_LABELS.priceChange;
     grid.refreshHeader();
   }
 
@@ -1528,7 +1529,7 @@
            uses. -->
       <div class="eq-stats" aria-hidden="true">
         <div class="eq-stat">
-          <span class="eq-stat-k">P&amp;L TODAY</span>
+          <span class="eq-stat-k">{LABELS.dayPnl}</span>
           <span class="eq-stat-v {_pnlClass}">
             {#if _todayPnl == null}—{:else}{_todayPnl >= 0 ? '+' : ''}₹{priceFmt(_todayPnl)}{/if}
           </span>

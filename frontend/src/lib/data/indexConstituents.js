@@ -16,6 +16,8 @@
 // holdings.tradingsymbol). Sets, not arrays, so membership checks
 // are O(1).
 
+import { INDEX_LTP_KEY } from './resolveUnderlying.js';
+
 // NIFTY MIDCAP 100 — representative current constituents.
 // Quarterly rebalance: keep this list synced with NSE publications.
 export const NIFTY_MIDCAP_100 = new Set([
@@ -107,25 +109,13 @@ export function classifyByIndex(tradingsymbol) {
 }
 
 // Map an equity symbol to the Kite quote key. Indices use the
-// `NSE:NIFTY 50` style; plain stocks just get the `NSE:` prefix.
-// Mirrors backend.api.algo.derivatives.underlying_ltp_key, kept
-// frontend-local so the dashboard doesn't need a round-trip per
-// symbol.
-const INDEX_QUOTE_KEYS = {
-  'NIFTY 50':            'NSE:NIFTY 50',
-  'NIFTY BANK':          'NSE:NIFTY BANK',
-  'NIFTY FIN SERVICE':   'NSE:NIFTY FIN SERVICE',
-  'NIFTY MIDCAP 100':    'NSE:NIFTY MIDCAP 100',
-  'NIFTY NEXT 50':       'NSE:NIFTY NEXT 50',
-  'NIFTY IT':            'NSE:NIFTY IT',
-  'SENSEX':              'BSE:SENSEX',
-  'BANKEX':              'BSE:BANKEX',
-  'INDIA VIX':           'NSE:INDIA VIX',
-};
+// `NSE:NIFTY 50` style; plain stocks just get the `NSE:` prefix. Only the
+// BSE indices (from the shared INDEX_LTP_KEY map) differ.
+const _BSE_INDEX_NAMES = new Set(
+  Object.values(INDEX_LTP_KEY).filter(v => v.exchange === 'BSE').map(v => v.tradingsymbol),
+);
 export function quoteKeyFor(symbol) {
-  const k = INDEX_QUOTE_KEYS[symbol];
-  if (k) return k;
-  return `NSE:${symbol}`;
+  return `${_BSE_INDEX_NAMES.has(symbol) ? 'BSE' : 'NSE'}:${symbol}`;
 }
 
 // Indices subset of FO_UNDERLYINGS — used by the Pulse Winners /
@@ -147,9 +137,8 @@ export const FO_LARGECAP_STOCKS = new Set(
 // All NIFTY / BSE indices with spaces are already absent from this set
 // because of the space filter above; only BSE single-token index names
 // need the explicit exclusion here.
-const _BSE_SINGLE_TOKEN_INDICES = new Set(['SENSEX', 'BANKEX']);
 export const FO_STOCK_UNDERLYINGS = new Set(
-  [...FO_LARGECAP_STOCKS].filter(s => !_BSE_SINGLE_TOKEN_INDICES.has(s))
+  [...FO_LARGECAP_STOCKS].filter(s => !_BSE_INDEX_NAMES.has(s))
 );
 
 // Pre-built quote-key arrays for the four universes — saves a map

@@ -285,17 +285,17 @@
     };
     if (_bdKind === 'realized') return {
       title: 'REALIZED BREAKDOWN',
-      caption: 'Realized = Historical net P&L (Historical Performance, since inception) + today’s already-closed positions (not yet synced to Historical Performance)',
-      columns: _bdColumns('Historical', 'Today', 'Realized'),
-      csvColumns: _bdCsvColumns('Historical', 'Today', 'Realized'),
+      caption: 'Realised = Historical net P&L (Historical Performance, since inception) + today’s already-closed positions (not yet synced to Historical Performance)',
+      columns: _bdColumns('Historical', 'Today', 'Realised'),
+      csvColumns: _bdCsvColumns('Historical', 'Today', 'Realised'),
       csvFilename: 'nav-card-realized-breakdown.csv',
       data: _realizedBreakdown,
     };
     if (_bdKind === 'unrealized') return {
       title: 'UNREALIZED BREAKDOWN',
-      caption: 'Unrealized = Σ positions.unrealised (open legs only) + Holdings MTM (live LTP × qty − avg cost)',
-      columns: _bdColumns('Positions', 'Holdings', 'Unrealized'),
-      csvColumns: _bdCsvColumns('Positions', 'Holdings', 'Unrealized'),
+      caption: 'Unrealised = Σ positions.unrealised (open legs only) + Holdings MTM (live LTP × qty − avg cost)',
+      columns: _bdColumns('Positions', 'Holdings', 'Unrealised'),
+      csvColumns: _bdCsvColumns('Positions', 'Holdings', 'Unrealised'),
       csvFilename: 'nav-card-unrealized-breakdown.csv',
       data: _unrealizedBreakdown,
     };
@@ -454,10 +454,10 @@
                       role="button" tabindex="0"
                       onclick={() => _openBreakdown('realized')}
                       onkeydown={(e) => _bdKeyHandler(e, 'realized')}
-                >Realized: {signLabel(realizedSinceInception)}₹{aggCompact(Math.abs(realizedSinceInception))}</span>
+                >Realised: {signLabel(realizedSinceInception)}₹{aggCompact(Math.abs(realizedSinceInception))}</span>
               {:else}
                 <span class="{pnlClass(realizedSinceInception)}"
-                >Realized: {signLabel(realizedSinceInception)}₹{aggCompact(Math.abs(realizedSinceInception))}</span>
+                >Realised: {signLabel(realizedSinceInception)}₹{aggCompact(Math.abs(realizedSinceInception))}</span>
               {/if}
               <span class="nav-cum-sep">&nbsp;&middot;&nbsp;</span>
               {#if isLoggedIn}
@@ -465,10 +465,10 @@
                       role="button" tabindex="0"
                       onclick={() => _openBreakdown('unrealized')}
                       onkeydown={(e) => _bdKeyHandler(e, 'unrealized')}
-                >Unrealized: {signLabel(unrealizedTotal)}₹{aggCompact(Math.abs(unrealizedTotal))}</span>
+                >Unrealised: {signLabel(unrealizedTotal)}₹{aggCompact(Math.abs(unrealizedTotal))}</span>
               {:else}
                 <span class="{pnlClass(unrealizedTotal)}"
-                >Unrealized: {signLabel(unrealizedTotal)}₹{aggCompact(Math.abs(unrealizedTotal))}</span>
+                >Unrealised: {signLabel(unrealizedTotal)}₹{aggCompact(Math.abs(unrealizedTotal))}</span>
               {/if}
             </div>
           {:else if firmCumPnl !== 0}

@@ -15,6 +15,7 @@
 //   7. formatSubmitLabel   — R7: pre-submit button label (pending action)
 
 import { resolveRequestQty } from './lotQty.js';
+import { DEFAULT_FO_EXCHANGE } from '../data/exchangeDefaults.js';
 
 /**
  * Determine order intent ('close' | 'open') based on the operator's
@@ -308,7 +309,7 @@ export function buildPlacePayload(ctx) {
     mode:             ctx.mode,
     side:             ctx.side,
     tradingsymbol:    ctx.resolvedSymbol || ctx.symbol,
-    exchange:         ctx.exchange || ctx.resolvedExchange || 'NFO',
+    exchange:         ctx.exchange || ctx.resolvedExchange || DEFAULT_FO_EXCHANGE,
     quantity:         requestQty,
     lot_size_hint:    ctx.lotSize > 0 ? Number(ctx.lotSize) : null,
     // The lot size this client used to derive `quantity` — lets the server

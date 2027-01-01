@@ -32,6 +32,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { pinMarketHours } from './fixtures/marketClock.js';
 import { loginAsAdmin } from './fixtures/auth.js';
 
 
@@ -125,6 +126,7 @@ test.describe('Pulse: Losers grid row count regression', () => {
     // Wire mock BEFORE navigation so the initial fetch hits it.
     await mockMovers(page);
 
+    await pinMarketHours(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     // Wait for the Losers section to mount.
@@ -168,6 +170,7 @@ test.describe('Pulse: Losers grid row count regression', () => {
 
     await mockMovers(page);
 
+    await pinMarketHours(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     await expect(page.locator('.mp-bucket-losers').first())
@@ -220,6 +223,7 @@ test.describe('Pulse: Losers grid row count regression', () => {
       });
     });
 
+    await pinMarketHours(page);
     await page.goto('/pulse', { waitUntil: 'domcontentloaded' });
 
     await expect(

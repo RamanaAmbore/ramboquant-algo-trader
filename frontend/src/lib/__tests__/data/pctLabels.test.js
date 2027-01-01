@@ -1,5 +1,6 @@
 import { describe, it, expect } from 'vitest';
 import { PCT_LABELS } from '$lib/data/pctLabels.js';
+import { buildPulseColumnSets } from '$lib/data/pulseColumnSets.js';
 import { mkLeftColDefs, mkPosSummaryCols, mkHoldSummaryCols } from '$lib/data/pulseColumns.js';
 
 // @ts-ignore -- vite transforms only a literal import.meta.glob call
@@ -29,6 +30,17 @@ describe('PCT_LABELS', () => {
     for (const make of [mkPosSummaryCols, mkHoldSummaryCols]) {
       expect(col(make(o), 'day_change_percentage')).toBe(PCT_LABELS.dayPnl);
     }
+  });
+
+  it('heads a holdings symbol row as a price change and a positions row as day P&L', () => {
+    const fmt = () => '';
+    const { holdingsColDefs, positionsColDefs } = buildPulseColumnSets({
+      numericHdr: '', RA: '', pnlCellClass: fmt, dirCellClass: fmt, aggFmtGrid: fmt, pctFmtGrid: fmt,
+      numFmt: fmt, aggCompact: fmt, qtyFmt: fmt, symRenderer: fmt, symRendererRight: fmt, sparkRenderer: fmt,
+    });
+    const head = (cols) => cols.find((c) => c.colId === 'day_pnl_pct').headerName;
+    expect(head(holdingsColDefs)).toBe(PCT_LABELS.priceChange);
+    expect(head(positionsColDefs)).toBe(PCT_LABELS.dayPnl);
   });
 
   it('no file types either label itself', () => {

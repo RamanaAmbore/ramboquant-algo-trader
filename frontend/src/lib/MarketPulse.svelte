@@ -15,11 +15,13 @@
 
   import './marketPulse.css';
   import { createPulseTicketActions } from '$lib/data/pulseTicketActions.js';
+  import { DEFAULT_CASH_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { buildPulseColumnSets } from '$lib/data/pulseColumnSets.js';
   import { createBucketGrid, createSummaryGrid } from '$lib/data/pulseGridBuild.js';
   import { onMount, onDestroy, tick, untrack } from 'svelte';
   import { resolveRowExchange } from '$lib/data/rowExchange.js';
   import { kindExchangeFallback } from '$lib/data/countryMath.js';
+  import { INDEX_LTP_KEY } from '$lib/data/resolveUnderlying.js';
   import { isOptionSymbol, isFutureSymbol, optionSide } from '$lib/data/decomposeSymbol.js';
   import { ModuleRegistry, AllCommunityModule } from 'ag-grid-community';
   import {
@@ -102,6 +104,8 @@
   import { accountDisplayOrder, sortAccountsBy } from '$lib/data/accountSort.js';
   import { dayChangePct } from '$lib/data/nav';
   import { summaryRows, sumRows, holdingRowValue } from '$lib/data/bookRows.js';
+  import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
+  import { settledBySymbol, applySettledLtp, openTicksOnly } from '$lib/data/settledLtp.js';
   import { portfolioAggregates, portfolioStore } from '$lib/data/portfolioStore.svelte.js';
   import { getProvisionalPositions, applyFill, clearFill, clearAll as clearAllProvisional } from '$lib/data/provisionalPositions.svelte.js';
   import { lotsForRow, fmtLots } from '$lib/data/lotsForRow';
@@ -400,12 +404,9 @@
     const targetId = await _resolveTargetListId();
     if (targetId == null) return;
     // Resolve the actual NSE/BSE tradingsymbol for the index/stock.
-    const KEY = {
-      NIFTY: 'NIFTY 50', BANKNIFTY: 'NIFTY BANK', FINNIFTY: 'NIFTY FIN SERVICE',
-      MIDCPNIFTY: 'NIFTY MID SELECT', SENSEX: 'SENSEX', BANKEX: 'BANKEX',
-    };
-    const sym  = KEY[optionPickerUnderlying.name] ?? optionPickerUnderlying.name;
-    const exch = (sym === 'SENSEX' || sym === 'BANKEX') ? 'BSE' : 'NSE';
+    const idx  = INDEX_LTP_KEY[optionPickerUnderlying.name];
+    const sym  = idx?.tradingsymbol ?? optionPickerUnderlying.name;
+    const exch = idx?.exchange ?? DEFAULT_CASH_EXCHANGE;
     try {
       await addToWatchlistDeduped(targetId, sym, exch);
       symInput = '';
@@ -565,7 +566,7 @@
   $effect(() => {
     const sig = movers
       .filter(m => m?.tradingsymbol)
-      .map(m => `${String(m?.exchange || 'NSE').toUpperCase()}:${String(m.tradingsymbol).toUpperCase()}`)
+      .map(m => `${String(m?.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase()}:${String(m.tradingsymbol).toUpperCase()}`)
       .sort()
       .join(',');
     if (sig === _moverSparkSig) return;
@@ -834,6 +835,9 @@
   // Alpha is 0.22 (app.css .tf-up/.tf-down — bumped from 0.13 2026-10-19,
   // consolidation with derivatives' Snapshot/Legs-anchor alpha).
   const _mpFlash = createTickFlash({ threshold: 0, durationMs: 300 });
+  // The tick map the cells read: a closed-exchange book symbol is left out (issue 187).
+  const _settled  = $derived(settledBySymbol([...(positionsNonLiveMode ? [] : positions), ...holdings]));
+  const _openSnap = $derived(openTicksOnly(_liveLtpSnap, _settled));
   /** Build a `{sym: ltp}` map snapshot from symbolStore for fast cell reads.
    * Full scan — used ONLY for the initial mount seed and for a reset-
    * generation catch-up (softReset/hardReset), NOT on every flush.
@@ -1007,7 +1011,7 @@
   let _stopClosedSparkPoll;
   /** @type {ReturnType<typeof setTimeout> | null} */
   let _deferredSparkTimer = null;
-  let _tickMs = 5000;
+  let _tickMs = STRATEGY_REFRESH_MS;
   let _tickCount = 0;
   // Multipliers (relative to the base tick):
   //   quotes    — every tick when SSE is down; every 6 ticks when SSE is live
@@ -1079,7 +1083,7 @@
         .filter(m => m?.tradingsymbol)
         .map(m => ({
           tradingsymbol: String(m.tradingsymbol).toUpperCase(),
-          exchange: String(m.exchange || 'NSE').toUpperCase(),
+          exchange: String(m.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase(),
         }));
       await loadMovers();
       moversChanged = true;
@@ -1371,7 +1375,7 @@
     for (const row of unifiedRows) {
       if (!row.tradingsymbol) continue;
       const sym  = String(row.tradingsymbol).toUpperCase();
-      const exch = String(row.exchange || 'NSE').toUpperCase();
+      const exch = String(row.exchange || DEFAULT_CASH_EXCHANGE).toUpperCase();
       const key  = `${exch}:${sym}`;
       if (!seen.has(key)) {
         seen.add(key);
@@ -2867,6 +2871,7 @@
     mergeUnderlyingAnchors(byKey, uq, pos, hold, includePos, includeHold, anchCtx);
     mergeMoverRows(byKey, moverRows, includeMovers, includePos, includeHold, includeWatch, movCtx);
     tagWatchedIndices(byKey);
+    applySettledLtp(Object.values(byKey), settledBySymbol([...(nonLiveMode ? [] : pos), ...hold])); // issue 187
     finalizeRows(byKey, finCtx);
     return sortUnifiedRows(Object.values(byKey), groupOrder, detachedSymbolsList());
   }
@@ -3144,7 +3149,7 @@
       getMpFlash:       () => _mpFlash,
       getLtpFlashUp:    () => _ltpFlashUp,
       getLtpFlashDown:  () => _ltpFlashDown,
-      getLiveLtpSnap:   () => _liveLtpSnap,
+      getLiveLtpSnap:   () => _openSnap,
       getExpPnlForRow:  _expPnlForRow,
       getEffPosKey:     () => _effPosKey,
       getBookDayTotal:  _bookDayTotal,

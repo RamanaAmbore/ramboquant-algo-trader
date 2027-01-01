@@ -9,6 +9,7 @@
   import InfoHint from '$lib/InfoHint.svelte';
   import { fetchChartPriceHistory } from '$lib/api';
   import { priceFmt } from '$lib/format';
+  import { tsMs, fmtClockIST } from '$lib/dateFormat.js';
   import CardHeader from '$lib/CardHeader.svelte';
   import { visibleInterval, withGuard } from '$lib/stores';
   import LegLabel from '$lib/LegLabel.svelte';
@@ -194,8 +195,8 @@
   // Time domain — `zoom` wins when set; otherwise span the full tick
   // history. Wheel zoom around the cursor narrows / widens this range
   // without re-fetching anything.
-  const dataTMin = $derived(ticks.length ? +new Date(ticks[0].ts) : 0);
-  const dataTMax = $derived(ticks.length ? +new Date(ticks[ticks.length - 1].ts) : 1);
+  const dataTMin = $derived(ticks.length ? tsMs(ticks[0].ts) : 0);
+  const dataTMax = $derived(ticks.length ? tsMs(ticks[ticks.length - 1].ts) : 1);
   const tMin  = $derived(zoom ? zoom.xMin : dataTMin);
   const tMax  = $derived(zoom ? zoom.xMax : dataTMax);
   const tSpan = $derived(Math.max(1, tMax - tMin));
@@ -208,7 +209,7 @@
   // pre-zoom min/max. Pads ±5% so the line doesn't kiss the frame.
   const visibleTicks = $derived(
     ticks.filter(t => {
-      const ts = +new Date(t.ts);
+      const ts = tsMs(t.ts);
       return ts >= tMin && ts <= tMax;
     })
   );
@@ -224,7 +225,7 @@
   const ySpan = $derived(Math.max(0.001, yMax - yMin));
 
   function xOf(/** @type {string} */ ts) {
-    return PAD_L + ((+new Date(ts) - tMin) / tSpan) * innerW;
+    return PAD_L + ((tsMs(ts) - tMin) / tSpan) * innerW;
   }
   function yOf(/** @type {number} */ price) {
     return PAD_T + (1 - (price - yMin) / ySpan) * innerH;
@@ -263,7 +264,7 @@
     const bot = PAD_T + 0.90 * innerH;
     // Filter to visible time range when zoomed — same 30× reduction as ltpPath.
     const src = visibleTicks.length
-      ? underlyingTicks.filter(t => { const ms = +new Date(t.ts); return ms >= tMin && ms <= tMax; })
+      ? underlyingTicks.filter(t => { const ms = tsMs(t.ts); return ms >= tMin && ms <= tMax; })
       : underlyingTicks;
     return (src.length ? src : underlyingTicks).map((t, i) => {
       const norm = (t.ltp - lo) / span;
@@ -378,7 +379,7 @@
     const xVal = tMin + ((xPx - PAD_L) / innerW) * (tMax - tMin);
     let best = ticks[0], bestD = Infinity;
     for (const t of ticks) {
-      const d = Math.abs(+new Date(t.ts) - xVal);
+      const d = Math.abs(tsMs(t.ts) - xVal);
       if (d < bestD) { bestD = d; best = t; }
     }
     hover = {
@@ -399,12 +400,8 @@
     // narrow tooltip box. Suffix marks the zone explicitly so the user
     // doesn't have to guess (chart tooltips are trading-critical: a
     // 14:32:48 reading means nothing without a zone tag).
-    try {
-      return new Date(ts).toLocaleTimeString('en-GB', {
-        hour: '2-digit', minute: '2-digit', second: '2-digit',
-        hour12: false, timeZone: 'Asia/Kolkata',
-      }) + ' IST';
-    } catch { return ts; }
+    const clock = fmtClockIST(ts);
+    return clock ? `${clock} IST` : ts;
   }
 
   // Y-axis labels — 5 evenly spaced (was 3, but the chart was sparse;
@@ -426,11 +423,7 @@
     const n = 4;
     return Array.from({ length: n }, (_, i) => {
       const t = tMin + (tSpan * i) / (n - 1);
-      const date = new Date(t);
-      const hh = String(date.getHours()).padStart(2, '0');
-      const mm = String(date.getMinutes()).padStart(2, '0');
-      const ss = String(date.getSeconds()).padStart(2, '0');
-      return { t, x: PAD_L + ((t - tMin) / tSpan) * innerW, label: `${hh}:${mm}:${ss}` };
+      return { t, x: PAD_L + ((t - tMin) / tSpan) * innerW, label: fmtClockIST(t) };
     });
   });
   // A narrow plot shows fewer time labels: the two ends first.
@@ -606,7 +599,7 @@
            hovering on an event marker so the hover tooltip stays
            clean. -->
       {#if scrubbedTs && !hover}
-        {@const _stMs = +new Date(scrubbedTs)}
+        {@const _stMs = tsMs(scrubbedTs)}
         {#if Number.isFinite(_stMs) && _stMs >= tMin && _stMs <= tMax}
           <line x1={xOf(scrubbedTs)} x2={xOf(scrubbedTs)}
                 y1={PAD_T} y2={H - PAD_B}

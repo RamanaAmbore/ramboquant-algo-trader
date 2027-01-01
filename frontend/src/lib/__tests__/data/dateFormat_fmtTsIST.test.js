@@ -137,3 +137,16 @@ describe('fmtTsIST — old (pre-fix) vs new, at the discriminating instant', () 
     expect(newOut).not.toBe(oldOut);
   });
 });
+
+describe('chart clock helpers are IST whatever the host zone (#193)', () => {
+  it('formats an offset instant as IST and reads a naive string as server UTC', async () => {
+    const { tsMs, fmtClockIST } = await import('$lib/dateFormat.js');
+    expect(fmtClockIST('2026-12-18T04:30:15+00:00')).toBe('10:00:15');
+    expect(fmtClockIST('2026-12-18T20:00:00Z', { seconds: false })).toBe('01:30');
+    expect(fmtClockIST('2026-12-18 10:05:09')).toBe('15:35:09');
+    expect(fmtClockIST(Date.UTC(2026, 11, 17, 18, 30))).toBe('00:00:00');
+    expect(tsMs('2026-12-18T10:00:00')).toBe(Date.parse('2026-12-18T10:00:00Z'));
+    expect(fmtClockIST('nope')).toBe('');
+    expect(fmtClockIST(null)).toBe('');
+  });
+});

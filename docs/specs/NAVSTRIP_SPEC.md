@@ -104,12 +104,12 @@ Formula: four slots displaying position profit from four perspectives.
 
 | Slot | Value | Scope | Formula |
 |---|---|---|---|
-| 1 | Market P&L (actual) | All positions (NSE/BSE/NFO/MCX/CDS) | `positionsDerivedStore.total.day_pnl` (5s cadence) |
-| 2 | Model P&L | All positions (F&O legs repriced; equity at actual Day P&L) | `portfolioAggregates.modelDayPnl` (see below) |
+| 1 | Day P&L (actual) | All positions (NSE/BSE/NFO/MCX/CDS) | `positionsDerivedStore.total.day_pnl` (5s cadence) |
+| 2 | Day Mdl P&L | All positions (F&O legs repriced; equity at actual Day P&L) | `portfolioAggregates.modelDayPnl` (see below) |
 | 3 | Lifetime P&L | All positions (NSE/BSE/NFO/MCX/CDS) | `Σ p.pnl` + live-tick delta |
 | 4 | F&O expiry profit | Derivatives only (NFO/MCX/CDS/BFO) | `positionsDerivedStore.total.exp_pnl` (5s cadence) |
 
-**Slot 2 — Model P&L (added 2026-12; renamed 2026-12-02 from "Adjusted Market
+**Slot 2 — Day Mdl P&L (added 2026-12; renamed 2026-12-02 from "Adjusted Market
 Change"; relabelled 2026-12-03 from "Theoretical Day P&L"; "Day" dropped 2026-12-08 from
 "Day Model P&L" — same metric, clearer label).** A
 portfolio-wide *model-derived* Day P&L move: every F&O leg is repriced with the frozen-vol
@@ -119,7 +119,7 @@ mark does not show. It is rendered
 in italic with a dashed underline (`.ps-model`) so it reads as a model estimate, and it is
 sign-coloured (`ps-pos` / `ps-neg` / `ps-flat`) like the other P slots.
 - **Also referenced from the breakdown popup (2026-12-02; per-account column 2026-12-03).**
-  Clicking any P-pill value opens `NavBreakdown.svelte`'s P panel. Model P&L is its own grid
+  Clicking any P-pill value opens `NavBreakdown.svelte`'s P panel. Day Model P&L is its own grid
   column, summed per account from the per-row values, plus a total.
 
 - **Backend source.** Per-row `PositionRow.model_day_pnl` (`backend/api/schemas.py`), stamped
@@ -131,7 +131,7 @@ sign-coloured (`ps-pos` / `ps-neg` / `ps-flat`) like the other P slots.
 - **Frontend path.** The frontend sums each row's `modelDayPnlContribution()` via `sumModelDayPnl()`
   (both `frontend/src/lib/data/nav.js`), exposed as `portfolioAggregates.modelDayPnl` in
   `portfolioStore.svelte.js`. There is no separate cache or getter.
-- **Per-row basis (`model_day_pnl_basis`, 2026-12-16 Model P&L lifecycle).** The backend labels
+- **Per-row basis (`model_day_pnl_basis`, 2026-12-16 Day Mdl P&L lifecycle).** The backend labels
   what each `model_day_pnl` is made of (`backend/api/schemas.py`, `PositionRow`):
   `"model"` (an open option re-priced by the frozen-vol model: actual Day P&L plus a correction on
   the still-open quantity), `"linear"` (a future: model equals actual), `"realised"` (a flat,
@@ -151,12 +151,12 @@ sign-coloured (`ps-pos` / `ps-neg` / `ps-flat`) like the other P slots.
   now contributes its actual Day P&L (2026-12-18 amendment: P-slots count all positions).
 - **Strict reader.** `modelDayPnlStrict(r)` returns the row's own `model_day_pnl` or `null`, with
   no fallback. Surfaces that must keep model distinct from actual Day P&L (the payoff overlay,
-  Pulse Model P&L column) use it, so they never show Model P&L equal to Day P&L by accident.
+  Pulse Day Mdl P&L column) use it, so they never show Day Mdl P&L equal to Day P&L by accident.
 - **Null, never 0.** A row that makes no contribution at all (no symbol, a flat F&O row with no
   model value, or a `baseline_stale` row) is excluded. The aggregate returns `null` only when zero
   rows made a contribution (for example an empty book). A flat `0` would falsely read as a
   confirmed flat model book.
-- **NavBreakdown parity.** The P-pill breakdown popup's per-account/TOTAL "Model P&L" figures
+- **NavBreakdown parity.** The P-pill breakdown popup's per-account/TOTAL "Day Model P&L" figures
   read each row through the identical `modelDayPnlContribution()` helper (not the raw
   `model_day_pnl` field), so the popup can never silently diverge from the pill's own
   `sumModelDayPnl()` total.
@@ -358,7 +358,7 @@ Formula: three slots displaying holding value and profit from three perspectives
 | 2 | Current value | Three-tier fallback (commit adc5e1f0): (1) `symbolStore ltp × qty` (SSE tick, most accurate), (2) `h.last_price × qty` (broker's last seen price, avoids invented value when last_price=0), (3) `h.cur_val` (broker computed value) |
 | 3 | Lifetime P&L | `Σ holdings.pnl + live-tick delta` |
 
-#### H:1 Holdings Today MTM — Live Recomputation
+#### H:1 Holdings Day P&L — Live Recomputation
 
 When a holding's live LTP is available (either from SSE tick via `symbolStore` or from 
 `h.last_price` fallback), slot 1 recomputes the day MTM using the formula:
@@ -450,7 +450,7 @@ Every value must match a canonical source to stay in sync with other surfaces.
 | Slot | SSOT Surface | Implementation |
 |---|---|---|
 | P:1 | `positionsDerivedStore.total.day_pnl` (module-level singleton) | 5s book-poll cadence + immediate on postback fill. Store exports `{ total, byKey }` unifying day P&L and exp P&L computation. Consumed by PositionStrip P pill, MarketPulse grid cells, dashboard hero. |
-| P:2 | `portfolioAggregates.modelDayPnl` (Model P&L) | Per-row `PositionRow.model_day_pnl` stamped by `_enrich_model_day_pnl()` (`routes/positions.py`) on every request from `daily_book`; summed via `modelDayPnlContribution()`/`sumModelDayPnl()` (`nav.js`). 2026-12-16: every resolvable F&O row carries its own value (open option = actual Day P&L + model-vs-market correction on the open qty; future = actual; closed leg = realised); only an OPEN leg with no value stands in at its actual Day P&L and is marked with a trailing `*` (`portfolioAggregates.modelDayPnlGap`). See docs/reference/nav-pnl.md. `null` when no row makes a contribution, never 0. |
+| P:2 | `portfolioAggregates.modelDayPnl` (Day Mdl P&L) | Per-row `PositionRow.model_day_pnl` stamped by `_enrich_model_day_pnl()` (`routes/positions.py`) on every request from `daily_book`; summed via `modelDayPnlContribution()`/`sumModelDayPnl()` (`nav.js`). 2026-12-16: every resolvable F&O row carries its own value (open option = actual Day P&L + model-vs-market correction on the open qty; future = actual; closed leg = realised); only an OPEN leg with no value stands in at its actual Day P&L and is marked with a trailing `*` (`portfolioAggregates.modelDayPnlGap`). See docs/reference/nav-pnl.md. `null` when no row makes a contribution, never 0. |
 | P:3 | MarketPulse Positions grid TOTAL row, P&L column | `Σ p.pnl` summed + live delta |
 | P:4 | `positionsDerivedStore.total.exp_pnl` (module-level singleton) | 5s book-poll cadence + immediate on postback fill. Same store as P:1 day_pnl but expiry-focused. Closed legs use `realised || pnl`, open legs use `expiryPnl(spot) + realised`. Spot sourced from `underlyingSpotStore`. |
 | M:1, M:2 | `/api/funds` response margin fields | `funds[].avail_margin`, `funds[].used_margin` |
@@ -833,26 +833,22 @@ The icon is low-opacity (0.5) at rest, full-opacity on hover OR while pinned ope
 - Touch devices: tapping pins directly, with no preview phase first (there's no hover concept on touch).
 - The popup panel describes what each slot in the group measures and how the value is computed.
 
-**P:1/P:2 wording split (2026-12-08 operator decision).** The compact NavStrip pill text
-stays short — "Market P&L" / "Model P&L", no "Day" prefix. Every POPUP surface that names
-these two metrics — the group "P" InfoHint panel (`_P1_HINT_TEXT`/`_P2_HINT_TEXT`,
-PositionStrip.svelte) and the value-click NavBreakdown breakdown panel (grid headers, caption,
-CSV export) — uses the explicit "Day Market P&L" / "Day Model P&L" wording instead. The pill is
-the only short-label surface.
+**P:1/P:2 wording (issue 206).** P:1 is "Day P&L" everywhere. P:2 is "Day Mdl P&L" on the pill and
+Pulse column, and "Day Model P&L" (same name, unabbreviated) on the group "P" InfoHint panel and the
+NavBreakdown grid, caption and CSV.
 
-Slot hint content by position (title/content below is the POPUP wording — the compact pill
-text itself drops "Day" per the split above):
+Slot hint content by position (popup wording):
 
 | Slot | Popup title | Content |
 |---|---|---|
-| P:1 Market P&L | "Day Market P&L" | Realised + unrealised − prior settlement snapshot, all accounts (`_P1_HINT_TEXT`, PositionStrip.svelte). |
-| P:2 Model P&L | "Day Model P&L" | Model-derived counterpart to Day Market P&L: frozen-vol Black-Scholes/Black-76 reprice delta for F&O legs; equity rows count at actual Day P&L (2026-12-18, all positions). Blind to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
-| P:3 Lifetime P&L | "Lifetime P&L" | Broker `pnl` of the rows held now (realised + unrealised on the lots open since carry; for Kite, a prior session's realised is NOT included — the 2026-12-16 audit found `pnl` restarts at the FIFO cost of the carried lots each morning). |
+| P:1 Day P&L | "Day P&L" | Realised + unrealised − prior settlement snapshot, all accounts (`_P1_HINT_TEXT`, PositionStrip.svelte). |
+| P:2 Day Mdl P&L | "Day Model P&L" | Model-derived counterpart to Day P&L: frozen-vol Black-Scholes/Black-76 reprice delta for F&O legs; equity rows count at actual Day P&L (2026-12-18, all positions). Blind to vega moves (`_P2_HINT_TEXT`, PositionStrip.svelte). |
+| P:3 P&L | "P&L" | Broker `pnl` of the rows held now (realised + unrealised on the lots open since carry; for Kite, a prior session's realised is NOT included — the 2026-12-16 audit found `pnl` restarts at the FIFO cost of the carried lots each morning). |
 | P:4 Expiry P&L | "Expiry P&L" | Projected P&L at expiry using lognormal model. Shows what the F&O portfolio returns if held to expiry at current spot. |
 | M:1 Available Margin | "Available Margin" | Cash deployable right now for new orders. = Total margin − used margin. Updated after every order fill. |
 | M:2 Total Margin | "Total Margin" | Full collateral picture across all accounts. = Available + margin blocked for open positions. |
-| M:3 Cash | "Cash" | Live deployable cash (buying power) across all accounts. |
-| H:1 Holdings Today MTM | "Holdings Today MTM" | Live LTP − prev close × qty for all long-term holdings. Intraday MTM only; excludes overnight positions. |
+| M:3 Live Cash | "Live Cash" | Live deployable cash (buying power) across all accounts. |
+| H:1 Day P&L | "Day P&L" | Live LTP − prev close × qty for all long-term holdings. Intraday MTM only; excludes overnight positions. |
 | H:2 Holdings Value | "Holdings Value" | Current market value of all holdings (ltp × qty from live feed; same cache as MarketPulse). Falls back to broker cur_val when LTP unavailable. |
 | H:3 Holdings Lifetime P&L | "Holdings Lifetime P&L" | Cumulative P&L since purchase. (current price − avg cost) × qty, all holdings. |
 
@@ -888,7 +884,7 @@ figure reads louder:
 ### Non-directional values
 
 - **Expiry profit** (P:4): amber action palette (`ps-exp`, `var(--c-action)`), neutral/time-bound signal
-- **Model P&L** (P:2): sign-coloured like P:1, but italic + dashed underline (`.ps-model`)
+- **Day Mdl P&L** (P:2): sign-coloured like P:1, but italic + dashed underline (`.ps-model`)
   so it reads as a model estimate, not an actual move
 - When a normally-positive slot (M:1, M:2, M:3) goes negative: flips to `ps-neg` (red)
 
@@ -910,7 +906,7 @@ horizontally on narrow screens.
 
 ### No positions or holdings
 
-- P pill shows `0.0 / —  / 0.0 / 0.0` (slot 2 Model P&L is `—` only when no row makes a
+- P pill shows `0.0 / —  / 0.0 / 0.0` (slot 2 Day Mdl P&L is `—` only when no row makes a
   contribution at all, i.e. an empty book. An equity-only book shows its actual Day P&L as Model
   P&L. An open F&O leg with no resolved `model_day_pnl` contributes its actual Day P&L with the `*`
   gap marker; see §1 slot 2)
@@ -1020,7 +1016,7 @@ after close (snapshot path). See [DESIGN_GUIDE.md §21.5.5](DESIGN_GUIDE.md) for
 
 - **Slot alignment**: P pill renders slot 1 / slot 2 / slot 3 / slot 4 with correct delimiters; M pill renders three slots (Available / Total / Cash) and no standalone C pill exists
 - **SSOT synchronization**: P:1 matches MarketPulse Positions TOTAL row Day P&L; P:3 matches Positions TOTAL P&L
-- **Model P&L (P:2)**: `.ps-model` class present; shows `—` (null) only when no row makes a contribution (empty book; equity rows count at actual Day P&L since 2026-12-18), never `0`; an OPEN F&O row with no resolved `model_day_pnl` contributes its actual Day P&L and sets the `*` gap marker (`modelDayPnlHasGap`), flat rows carry `basis="realised"` (2026-12-16); `tests/test_model_day_pnl_lifecycle_2026_12_16.py` and `tests/test_pnl_lifecycle_matrix_2026_12_16.py` (backend); same value across NavStrip and any other reader of `portfolioAggregates.modelDayPnl`; the P-pill breakdown popup (`NavBreakdown.svelte`) sums the same per-row `modelDayPnlContribution()` values per account
+- **Day Mdl P&L (P:2)**: `.ps-model` class present; shows `—` (null) only when no row makes a contribution (empty book; equity rows count at actual Day P&L since 2026-12-18), never `0`; an OPEN F&O row with no resolved `model_day_pnl` contributes its actual Day P&L and sets the `*` gap marker (`modelDayPnlHasGap`), flat rows carry `basis="realised"` (2026-12-16); `tests/test_model_day_pnl_lifecycle_2026_12_16.py` and `tests/test_pnl_lifecycle_matrix_2026_12_16.py` (backend); same value across NavStrip and any other reader of `portfolioAggregates.modelDayPnl`; the P-pill breakdown popup (`NavBreakdown.svelte`) sums the same per-row `modelDayPnlContribution()` values per account
 - **Holdings slots**: H:1, H:2, H:3 match Holdings grid TOTAL row values
 - **H:1 live recomputation**: When holding LTP available (SSE tick or `h.last_price` fallback), computes `(ltp − close) × qty`; uses `previous_close` as price reference; post-settlement guard skips formula when `|ltp − close| ≤ 0.005` and falls back to snapshot `day_change_val`
 - **H:1 fallback path**: When no live LTP available (cold-cache, unwatched equity), displays snapshot `day_change_val` directly

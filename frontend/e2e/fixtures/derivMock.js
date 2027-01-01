@@ -1,3 +1,4 @@
+import { FUTURE_EXPIRY } from './futureExpiry.js';
 /**
  * Deterministic API mocks for /admin/derivatives specs that previously
  * depended on live dev data (positions present, market open, instruments
@@ -55,7 +56,7 @@ export function defaultStrategy(sym = DEFAULT_SYM, spot = 25000) {
 export async function mockDerivativesApi(page, opts = {}) {
   const rows = opts.rows ?? [optionRow()];
   const items = opts.items ?? [
-    { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 },
+    { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 },
   ];
   const strategy = opts.strategy ?? defaultStrategy();
   // The page reads the REAL /api/simulator/status; a sim run started on the

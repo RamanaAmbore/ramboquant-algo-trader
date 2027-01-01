@@ -26,6 +26,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 // Relative URLs: run against the configured baseURL (local vite server) so the
 // working-tree code is what is checked; all data comes from route mocks below.
@@ -160,7 +161,7 @@ async function mockPayoffApis(page) {
   }));
   await page.route('**/api/holdings**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify(empty) }));
   await page.route('**/api/watchlist**', (route) => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ watchlists: [], symbols: [] }) }));
-  const items = [{ s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: spot }];
+  const items = [{ s: SYM, e: 'NFO', t: 'CE', ls: 50, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: spot }];
   await page.route('**/api/instruments**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
     body: JSON.stringify({ cycle_date: '2026-12-15', count: items.length, items }),

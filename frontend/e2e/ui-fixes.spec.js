@@ -162,7 +162,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
   // 4. NavBreakdown slot-specific table columns
   // ─────────────────────────────────────────────────────────────────
 
-  test('4a. NavBreakdown P slot shows "Day P&L" and "Lifetime P&L" columns', async ({ page }) => {
+  test('4a. NavBreakdown P slot shows "Day P&L" and "P&L" columns', async ({ page }) => {
     await page.goto('/pulse');
 
     const strip = page.locator('.ps-strip');
@@ -180,7 +180,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
 
     const headerText = await popup.textContent();
     expect(headerText, 'P slot popup must have rendered some content').toBeTruthy();
-    expect(headerText, 'P slot popup should show P&L columns').toMatch(/Day Market P&L[\s\S]*Expiry P&L/);
+    expect(headerText, 'P slot popup should show P&L columns').toMatch(/Day P&L[\s\S]*Expiry P&L/);
 
     // Verify generic "NAV" does NOT appear for P slot
     const navHeader = popup.locator('th, [class*="header"]', { hasText: /^NAV$/ });
@@ -229,7 +229,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     console.log('[PASS] 4b: M slot popup shows margin columns');
   });
 
-  test('4c. NavBreakdown M slot also shows an Available Cash column (2026-12: folded from the removed C pill)', async ({ page }) => {
+  test('4c. NavBreakdown M slot also shows a Live Cash column (2026-12: folded from the removed C pill)', async ({ page }) => {
     await page.goto('/pulse');
 
     // Same 2026-12-02 audit fix as test 4b above.
@@ -261,7 +261,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
     const headerText = await popup.textContent();
     expect(headerText, 'M slot popup must have rendered some content').toBeTruthy();
     expect(headerText).toMatch(/Margin/i, 'M slot popup should still show margin columns');
-    expect(headerText).toMatch(/Cash/i, 'M slot popup should also show the folded-in Available Cash column');
+    expect(headerText).toMatch(/Live Cash/i, 'M slot popup should also show the folded-in Live Cash column');
     console.log('[PASS] 4c: M slot popup shows margin + cash columns');
   });
 
@@ -283,7 +283,7 @@ test.describe('UI fixes — mobile page-header height, no click zone, conn tab b
 
     const headerText = await popup.textContent();
     expect(headerText, 'H slot popup must have rendered some content').toBeTruthy();
-    expect(headerText).toMatch(/Today MTM|Value|Lifetime|Holdings|Holdings Value|Cost/i, 'H slot popup should show holdings columns');
+    expect(headerText).toMatch(/Day P&L|Value|Lifetime|Holdings|Holdings Value|Cost/i, 'H slot popup should show holdings columns');
   });
 
   // ─────────────────────────────────────────────────────────────────

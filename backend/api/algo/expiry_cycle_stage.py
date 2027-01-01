@@ -54,7 +54,7 @@ async def stage_exchange(agent, engine, exchange: str, legs, mins: float, cycle:
     when nothing may be staged at this instant."""
     from backend.api.algo.expiry_cycle_rules import restage_keys, zero_hold_fits
     from backend.api.algo.expiry_cycles import (
-        _leg_key, cycle_release_policy, resolve_cycle_close_utc)
+        _leg_key, cycle_release_policy, has_leg, resolve_cycle_close_utc)
     close_utc = resolve_cycle_close_utc(exchange, now_utc, mins, close_resolver)
     if cycle > 1:  # before any staging, and also when nothing can be staged
         from backend.api.algo.expiry_stale_hold import supersede_earlier_cycle_holds
@@ -66,8 +66,8 @@ async def stage_exchange(agent, engine, exchange: str, legs, mins: float, cycle:
     retry = restage_keys(rows, cycle, close_utc, now_utc) if zero_hold_fits(cycle, mins) else set()
     from backend.api.algo.expiry_freeze_slice import cap_to_freeze  # R11: first slice only
     legs = cap_to_freeze(engine, legs)
-    fresh = [p for p in legs if _leg_key(p) not in done]
-    again = [p for p in legs if _leg_key(p) in done and _leg_key(p) in retry]
+    fresh = [p for p in legs if not has_leg(done, _leg_key(p))]
+    again = [p for p in legs if has_leg(done, _leg_key(p)) and has_leg(retry, _leg_key(p))]
     logger.info(f"[EXPIRY-CYCLE] {exchange}: cycle {cycle} at {mins:.0f} min to close, "
                 f"{len(fresh)} leg(s) to stage, {len(again)} to stage again (no fill), "
                 f"{len(legs) - len(fresh) - len(again)} already staged this cycle "

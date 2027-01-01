@@ -36,6 +36,7 @@ import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 const PAGE_SRC_PATH = path.resolve(
   process.cwd(),
@@ -174,7 +175,7 @@ test('SSOT: grid-template-columns carries exactly 26 tracks (23 base + 3 wide-on
 const UNDERLYING = 'NIFTY';
 const CE_SYMBOL   = 'NIFTY26DEC25000CE';
 const PE_SYMBOL   = 'NIFTY26DEC24000PE';
-const EXPIRY      = '2026-12-31';
+const EXPIRY      = FUTURE_EXPIRY;
 const ACCOUNT     = 'ZG0790';
 const DERIV_URL    = `/admin/derivatives?u=${UNDERLYING}`;
 

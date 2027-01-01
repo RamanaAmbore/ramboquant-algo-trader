@@ -98,16 +98,16 @@ def _may_restage(row, cycle: int, non_fills: int, fills: int) -> bool:
 
 def restage_keys(rows, cycle: int, close_utc: datetime,
                  now_utc: datetime | None = None) -> set[tuple]:
-    """(account, symbol, side) of legs already staged in `cycle` that are
+    """`leg_identity` of legs already staged in `cycle` that are
     staged again if the fresh scan still lists them."""
-    from backend.api.algo.expiry_cycles import cycle_of_instant
+    from backend.api.algo.expiry_cycles import cycle_of_instant, row_key
     newest: dict[tuple, object] = {}
     fills: dict[tuple, int] = {}
     non_fills: dict[tuple, int] = {}
     for r in rows:
         if cycle_of_instant(r.created_at, close_utc) != cycle:
             continue
-        key = (r.account, r.symbol, r.transaction_type)
+        key = row_key(r)
         bucket = fills if (r.status or "").upper() == "FILLED" else non_fills
         bucket[key] = bucket.get(key, 0) + 1
         if key not in newest or r.id > newest[key].id:

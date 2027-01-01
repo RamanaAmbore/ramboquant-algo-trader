@@ -694,7 +694,8 @@ Commits `9a983ca5` (Chg% denominator) and `8d6be90e` (anchor consolidation).
   tradingsymbol. The bespoke fill-only-if-null `_applyUnderlyingQuoteFields` is deleted.
 - **"Chg %" and "Day %"**: the left grid `change_pct` column ("Chg %") is the raw symbol
   day change with no quantity weighting, live-quote-sourced by design (see §14 Column Definitions).
-  The right-grid `day_pnl_pct` column ("Day %") is Day P&L ÷ prev market value. They differ.
+  The positions-grid `day_pnl_pct` column ("Day %") is Day P&L ÷ prev market value and can differ.
+  On the holdings grid that same figure is the symbol's price change, so it is headed "Chg %" (#206).
   As of 2026-12-08 the left-grid `change_pct` primary source is the symbolStore-derived
   `day_change_pct` (`pulseUnified.js` lines 233 and 270); the batch quote `change_pct` is the fallback.
   The "live-quote-sourced" wording above describes that fallback.
@@ -772,14 +773,14 @@ with account-scoped filters and a pinned TOTAL row at bottom.
 - Live: broker + SSE delta during market hours; `daily_book` snapshot when closed
 - Account filter: MultiSelect on `positionsAccounts` (empty = all); persisted to sessionStorage
 - TOTAL row: pinned bottom, shows sum of filtered positions + live F&O-only expiry value
-- Columns: St · Symbol (account tint) · 5d · LTP · Day % · Lots · Model · Qty · O/N Qty · Avg · Close · Market P&L · Model P&L · P&L · P&L % · Exp P&L · Extrinsic · Capt % · Open · Vol · OI · Account (exact order in §13; 2026-12-08 rename + new column)
+- Columns: St · Symbol (account tint) · 5d · LTP · Day % · Lots · Model · Qty · O/N Qty · Avg · Close · Day P&L · Day Mdl P&L · P&L · P&L % · Exp P&L · Extrinsic · Capt % · Open · Vol · OI · Account (exact order in §13; 2026-12-08 rename + new column)
 
 **Holdings grid** (`gridHoldings`):
 - Rows: `_majorGroup === 'holdings'` + `_includesHoldAcct(account)` filter
 - Source: broker holdings + daily_book snapshot; LTP never intraday-split
 - Account filter: separate MultiSelect on `holdingsAccounts`; persisted independently
 - TOTAL row: sum of filtered holdings (cost basis + current value)
-- Columns: Symbol (account tint) · 5d · LTP · Day % · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · P&L/sh · Lots (immediately before Invested) · Invested · Value · Open · Vol · OI · Account (exact order in §13) — Model and Capt % are F&O-only and are excluded (2026-12-03)
+- Columns: Symbol (account tint) · 5d · LTP · Chg % · Qty · O/N Qty · Avg · Close · Day P&L · P&L · P&L % · P&L/sh · Lots (immediately before Invested) · Invested · Value · Open · Vol · OI · Account (exact order in §13) — Model and Capt % are F&O-only and are excluded (2026-12-03)
 - **Note**: St (pos_state) column is filtered out of holdings grid; only visible in positions grid
 
 **Right-grid column order** (via `mkRightColDefs()`):
@@ -800,8 +801,8 @@ Positions grid (`mkRightColDefs()` minus `pnl_per_share`, `inv_val`, `cur_val` �
 - O/N Qty (62px) — overnight qty carried from the prior session; positions only
 - Avg (68px) — weighted average entry (directional tint: long green, short red, flat gray)
 - Close (muted) — previous close
-- **Market P&L** (58px) — today's realised + unrealised move vs prior settlement. Renamed from "Day P&L" 2026-12-08 (the Holdings grid keeps its own generic "Day P&L" header, since its formula is different); tick-flash on poll cycles (300ms); pinned TOTAL row reads from `positionsDayPnlStore.total` (commit 27a8e442), regular rows read from `positionsDerivedStore.byKey[sym].day_pnl` (5s cadence)
-- **Model P&L** (68px, new 2026-12-08, immediately after Market P&L) — raw per-row `PositionRow.model_day_pnl`; null renders "—". Deliberately NOT the NavStrip P:2 open-leg stand-in (`modelDayPnlContribution()`), so a cell never shows a substituted number under the Model name. 2026-12-16: a closed leg shows its realised day P&L, a future its actual, and the cell tooltip names the basis (`model_day_pnl_basis`); a merged multi-product row with an unresolved open leg shows `—`. Options and futures only; excluded from the Holdings grid.
+- **Day P&L** (58px) — today's realised + unrealised move vs prior settlement. Same name on the Holdings grid (issue 206); tick-flash on poll cycles (300ms); pinned TOTAL row reads from `positionsDayPnlStore.total` (commit 27a8e442), regular rows read from `positionsDerivedStore.byKey[sym].day_pnl` (5s cadence)
+- **Day Mdl P&L** (90px, new 2026-12-08, immediately after Day P&L) — raw per-row `PositionRow.model_day_pnl`; null renders "—". Deliberately NOT the NavStrip P:2 open-leg stand-in (`modelDayPnlContribution()`), so a cell never shows a substituted number under that name. 2026-12-16: a closed leg shows its realised day P&L, a future its actual, and the cell tooltip names the basis (`model_day_pnl_basis`); a merged multi-product row with an unresolved open leg shows `—`. Options and futures only; excluded from the Holdings grid.
 - P&L (58px) — lifetime profit/loss; directional + tick-flash
 - P&L % (64px) — P&L as % of cost basis
 - **Exp P&L** (78px, F&O only, new) — expected P&L at expiry for open option legs; reads from `positionsDerivedStore.byKey[sym].exp_pnl` (5s cadence); blank for holdings/equity rows
@@ -2017,7 +2018,7 @@ lot count separately.
 - Tests: `frontend/src/lib/__tests__/data/lotsForRow.test.js` (`pulseDisplayQty`),
   `pulseColumns.test.js`, `derivativesMath.test.js` (`legIsClosed`, `legDisplayQty`).
 
-**Model P&L column and lifecycle (2026-12-16).** The Model P&L cell reads the row's own raw
+**Day Mdl P&L column and lifecycle (2026-12-16).** The Day Mdl P&L cell reads the row's own raw
 `model_day_pnl` with no fallback (`frontend/src/lib/data/pulseColumns.js`), the same value
 `modelDayPnlStrict()` returns in `frontend/src/lib/data/nav.js`. A flat closed leg shows its realised
 day P&L (backend `model_day_pnl_basis = "realised"`), and an expired option shows its settlement

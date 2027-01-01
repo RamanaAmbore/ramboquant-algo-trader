@@ -3,6 +3,7 @@
 // Pure helpers plus the basket-leg preview controller; unit-tested.
 
 import { aggFmt, aggCompact } from '$lib/format';
+import { DEFAULT_FO_EXCHANGE } from '../data/exchangeDefaults.js';
 import { createLatestGuard } from './latestGuard.js';
 import { orderInFlight, ordersIdle } from './orderPriority.js';
 import { marginChipMode } from './orderTicketSubmit.js';
@@ -235,7 +236,7 @@ export function buildBasketRequest(a) {
     const { leg, account, price, facts } = rows[0];
     const f = a.fieldsOf(leg);
     req.single = {
-      account, tradingsymbol: leg.sym, exchange: leg.exchange || 'NFO',
+      account, tradingsymbol: leg.sym, exchange: leg.exchange || DEFAULT_FO_EXCHANGE,
       quantity: facts.contracts, side: leg.side, order_type: 'LIMIT', product: f.product,
       variety: 'regular', validity: 'DAY', price, trigger_price: 0, intent: f.intent || 'open',
       ...(facts.lotSize > 1 ? { expect_lot_size: facts.lotSize } : {}),
@@ -247,7 +248,7 @@ export function buildBasketRequest(a) {
   for (const { leg, account, price, facts } of rows) {
     if (!byAcct.has(account)) byAcct.set(account, []);
     byAcct.get(account)?.push({
-      tradingsymbol: leg.sym, exchange: leg.exchange || 'NFO', transaction_type: leg.side,
+      tradingsymbol: leg.sym, exchange: leg.exchange || DEFAULT_FO_EXCHANGE, transaction_type: leg.side,
       // LOTS for F&O, raw shares for equity (same as submit).
       quantity: facts.lotSize > 1 ? facts.lots : facts.contracts,
       product: a.fieldsOf(leg).product, order_type: 'LIMIT', price,

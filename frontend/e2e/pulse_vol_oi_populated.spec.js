@@ -210,6 +210,9 @@ test.describe('Closed-hours LKG warm — signature not poisoned on broker failur
 
     await expect.poll(() => calls).toBeGreaterThanOrEqual(1);
     // A re-issued batch (next poll or a manual refresh) must carry the warm values.
+    // api.js batchQuote reuses a same-key response for 1s, so a refresh right
+    // after mount sends nothing. Let that window pass (in-page clock), then click.
+    await page.evaluate(() => new Promise((r) => setTimeout(r, 1_500)));
     await page.getByRole('button', { name: /refresh/i }).first().click();
     await expect.poll(() => calls).toBeGreaterThanOrEqual(2);
     await expect.poll(async () => {

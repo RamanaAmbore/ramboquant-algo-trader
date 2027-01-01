@@ -296,6 +296,36 @@ export function formatDateIST(d, opts = {}) {
   return new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', ...opts }).format(new Date(d));
 }
 
+const _IST_CLOCK_FMT = new Intl.DateTimeFormat('en-GB', {
+  timeZone: 'Asia/Kolkata', hour: '2-digit', minute: '2-digit', second: '2-digit', hourCycle: 'h23',
+});
+
+/**
+ * Epoch-ms of a chart timestamp, NaN when unparseable. A naive string is UTC:
+ * the only naive chart feed is the sim/replay tick, stamped by the server's
+ * clock, which runs on UTC. Never the viewer's zone (issue 193).
+ * @param {string|number|Date|null|undefined} ts
+ * @returns {number}
+ */
+export function tsMs(ts) {
+  if (typeof ts === 'number') return ts;
+  const d = parseBrokerTs(ts, { naiveAs: 'utc' });
+  return d ? d.getTime() : Date.parse(String(ts));
+}
+
+/**
+ * IST wall clock of a chart timestamp, 'HH:MM:SS' (or 'HH:MM'); '' when unparseable.
+ * @param {string|number|Date|null|undefined} ts
+ * @param {{ seconds?: boolean }} [opts]
+ * @returns {string}
+ */
+export function fmtClockIST(ts, { seconds = true } = {}) {
+  const ms = tsMs(ts);
+  if (!Number.isFinite(ms)) return '';
+  const s = _IST_CLOCK_FMT.format(ms);
+  return seconds ? s : s.slice(0, 5);
+}
+
 // ─── fmtTsIST — IST-pinned timestamp formatter (2026-11-29 audit fix) ──────
 //
 // Four call sites (admin/statements, RecordingsPanel, ReplayScrubber,

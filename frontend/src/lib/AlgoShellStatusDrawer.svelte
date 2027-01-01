@@ -64,7 +64,7 @@
     bottom: 0;
     z-index: calc(var(--z-drawer) + 1);
     width: min(400px, 100vw);
-    background: #0d1829;
+    background: var(--algo-bg-elev2);
     border-left: 1px solid var(--algo-amber-border-soft);
     display: flex;
     flex-direction: column;

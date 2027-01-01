@@ -47,7 +47,7 @@
  */
 
 import { displaySymbol } from './displaySymbol.js';
-import { formatSymbol } from './decomposeSymbol.js';
+import { formatSymbol, futureRoot } from './decomposeSymbol.js';
 import { usesVirtualRoot } from './exchangeSegment.js';
 import { isMcxFutureStillCurrent, todayIST } from '../dateFormat.js';
 
@@ -150,21 +150,6 @@ function _todayIso() {
   return todayIST();
 }
 
-// Kite FUT pattern: ROOT + YY + MON + FUT   e.g. CRUDEOIL26JUNFUT
-const _FUT_RE = /^([A-Z]+)\d{2}[A-Z]{3}FUT$/i;
-
-/**
- * Extract the raw root from a Kite futures tradingsymbol.
- * Returns null for non-futures symbols.
- *
- * @param {string} contract
- * @returns {string|null}
- */
-function _futRoot(contract) {
-  const m = _FUT_RE.exec((contract || '').toUpperCase());
-  return m ? m[1] : null;
-}
-
 /**
  * Lookup the contract map for a given exchange.
  *
@@ -199,7 +184,7 @@ export function rootOf(contract, exchange) {
   const exch = (exchange || '').toUpperCase();
   if (!usesVirtualRoot(exch)) return contract;
 
-  const root = _futRoot(contract);
+  const root = futureRoot(contract);
   if (!root) return contract;  // options / equities pass through
 
   const slots = _mapFor(exch)[root];

@@ -447,7 +447,7 @@
   <span class="num">{c.prev_close != null ? priceFmt(c.prev_close) : '—'}</span>
   <span class="num cell-muted">{c.model_price != null ? priceFmt(Number(c.model_price)) : '—'}</span>
   <span class="num tf-cell cand-pnl {_dayPnl == null ? 'cell-flat' : _dayPnl > 0 ? 'cell-pos' : _dayPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-        title={_legExp ? 'Day P&L promoted to Exp P&L on expiry day — settlement realized today.' : "Day P&L = today's intraday move × qty"}>
+        title={_legExp ? 'Day P&L promoted to Exp P&L on expiry day — settlement realised today.' : "Day P&L = today's intraday move × qty"}>
     {_dayPnl == null ? '—' : aggCompact(Number(_dayPnl))}
   </span>
   <span class="num tf-cell cand-pnl {pnl == null ? '' : pnl > 0 ? 'cell-pos' : pnl < 0 ? 'cell-neg' : 'cell-flat'}">

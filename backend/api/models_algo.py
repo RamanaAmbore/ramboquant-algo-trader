@@ -39,6 +39,12 @@ class AlgoOrder(Base):
     filled_quantity: Mapped[int] = mapped_column(
         Integer, nullable=False, default=0, server_default="0",
     )
+    # #211 — how much of the fill has reached the strategy lot ledger, and its
+    # cost. Written only by `orders_partial_fill.book_row_fill`. NULL only on
+    # rows older than the column, until the startup backfill.
+    ledger_booked_qty: Mapped[Optional[int]] = mapped_column(Integer, nullable=True, default=0)
+    ledger_booked_value: Mapped[Optional[float]] = mapped_column(Float, nullable=True, default=0.0)
+    ledger_booked_close: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)  # close or open
     initial_price: Mapped[float] = mapped_column(Numeric(16, 4), nullable=True)
     # Audit fix (M-6) — the chase loop's cancel-and-replace updates
     # the broker's limit price every iteration, but pre-fix the only

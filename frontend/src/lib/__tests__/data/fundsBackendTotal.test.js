@@ -40,6 +40,17 @@ describe('backend funds TOTAL', () => {
     expect(sumLiveCashTotal([...ROWS, TOTAL])).toBe(350);
   });
 
+  it('live cash reads TOTAL when no row needs the cash fallback', () => {
+    const all = [{ ...ROWS[0], live_cash: 90 }, ROWS[1]];
+    expect(sumLiveCashTotal([...all, TOTAL], TOTAL)).toBe(800);
+    expect(buildFunds(all, TOTAL).total.cash).toBe(800);
+    // one row falls back to cash, or lacks live_cash: TOTAL would understate
+    expect(sumLiveCashTotal(ROWS, TOTAL)).toBe(350);
+    expect(sumLiveCashTotal([{ account: 'A', cash: 5 }, ROWS[1]], TOTAL)).toBe(255);
+    expect(sumLiveCashTotal(all, { account: 'TOTAL', live_cash: null })).toBe(340);
+    expect(sumLiveCashTotal(all)).toBe(340);
+  });
+
   it('TOTAL applies only when the scope covers every funds row', () => {
     expect(totalForScope(TOTAL, ROWS, ['ZG1111', 'ZG2222', 'DH3333'])).toBe(TOTAL);
     expect(totalForScope(TOTAL, ROWS, ['ZG1111'])).toBeNull();

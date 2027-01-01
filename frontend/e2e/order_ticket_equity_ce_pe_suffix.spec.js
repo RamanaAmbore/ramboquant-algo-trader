@@ -22,6 +22,7 @@ async function openTicketFor(page, term) {
   const items = [
     { s: 'RELIANCE', e: 'NSE', t: 'EQ', ls: 1, ts: 0.05, u: 'RELIANCE', x: '', k: 0 },
     { s: 'NIFTY26OCT24000CE', e: 'NFO', t: 'CE', ls: 75, ts: 0.05, u: 'NIFTY', x: exp, k: 24000 },
+    { s: 'M&M26OCT3000CE', e: 'NFO', t: 'CE', ls: 200, ts: 0.05, u: 'M&M', x: exp, k: 3000 },
   ];
   await page.route('**/api/instruments**', (route) => route.fulfill({
     status: 200, contentType: 'application/json',
@@ -47,6 +48,12 @@ test.describe('OrderTicket — equity whose ticker ends in CE/PE', () => {
 
   test('a real option (digit-anchored CE) still opens in lots mode', async ({ page }) => {
     await openTicketFor(page, 'NIFTY26OCT24000CE');
+    await expect(page.locator('input[aria-label="Lots"]').first()).toBeVisible({ timeout: 10_000 });
+    await expect(page.locator('input[aria-label="Qty"]')).toHaveCount(0);
+  });
+
+  test("an '&' root option opens in lots mode (#81)", async ({ page }) => {
+    await openTicketFor(page, 'M&M26OCT3000CE');
     await expect(page.locator('input[aria-label="Lots"]').first()).toBeVisible({ timeout: 10_000 });
     await expect(page.locator('input[aria-label="Qty"]')).toHaveCount(0);
   });

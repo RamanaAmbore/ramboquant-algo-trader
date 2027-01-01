@@ -56,11 +56,32 @@ def is_order_killed(algo_order_id: "int | None") -> bool:
         return int(algo_order_id) in _c._KILLED_ALGO_ORDER_IDS
 
 
+# Rows recovery marked active before its chase task starts (#212).
+_HELD: set[int] = set()
+
+
+def hold_chase_active(algo_order_id: int) -> None:
+    """Mark a row active while recovery cancels and relaunches it; the chase it
+    launches takes this reference over, so postbacks never see a gap."""
+    _ch_mark_chase_active(algo_order_id)
+    _HELD.add(int(algo_order_id))
+
+
+def release_chase_hold(algo_order_id: int) -> None:
+    """Drop a hold no chase took over. No-op otherwise."""
+    if int(algo_order_id) in _HELD:
+        _HELD.discard(int(algo_order_id))
+        _ch_mark_chase_inactive(algo_order_id)
+
+
 def _ch_mark_chase_active(algo_order_id: int | None) -> None:
     """Increment the active-chase refcount for `algo_order_id`. No-op
     for None (untracked/legacy callers — `is_chase_active(None)` always
     reports False anyway)."""
     if algo_order_id is None:
+        return
+    if int(algo_order_id) in _HELD:
+        _HELD.discard(int(algo_order_id))
         return
     with _c._ACTIVE_CHASE_LOCK:
         _c._ACTIVE_CHASE_REFCOUNT[int(algo_order_id)] = (

@@ -29,6 +29,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { mockDrafts, futSymbol, monthAbbr, yearSuffix, draftInstrumentItems } from './fixtures/draftsMock.js';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 import { blockLiveTicks, mockDerivativesApi, optionRow, DEFAULT_SYM } from './fixtures/derivMock.js';
 
 const DERIV = '/admin/derivatives?u=NIFTY';
@@ -84,7 +85,7 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     test.setTimeout(120_000);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
-    await mockDerivativesApi(page, { rows: [optionRow()], items: [...draftInstrumentItems(NIFTY_ROWS), { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 }] });
+    await mockDerivativesApi(page, { rows: [optionRow()], items: [...draftInstrumentItems(NIFTY_ROWS), { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 }] });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 
@@ -144,7 +145,7 @@ test.describe('Payoff chart — Holdings/Draft relocated into the canvas top-rig
     test.setTimeout(120_000);
     await loginAsAdmin(page);
     await blockLiveTicks(page);
-    await mockDerivativesApi(page, { rows: [optionRow()], items: [...draftInstrumentItems(NIFTY_ROWS), { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: '2026-12-31', k: 25000 }] });
+    await mockDerivativesApi(page, { rows: [optionRow()], items: [...draftInstrumentItems(NIFTY_ROWS), { s: DEFAULT_SYM, e: 'NFO', t: 'CE', ls: 25, ts: 0.05, u: 'NIFTY', x: FUTURE_EXPIRY, k: 25000 }] });
     await mockDrafts(page, NIFTY_ROWS);
     await page.goto(DERIV, { waitUntil: 'domcontentloaded', timeout: 30_000 });
 

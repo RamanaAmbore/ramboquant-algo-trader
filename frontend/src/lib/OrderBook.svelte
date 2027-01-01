@@ -37,7 +37,7 @@
   import InfoHint from '$lib/InfoHint.svelte';
   import { visibleInterval, formatDualTz } from '$lib/stores';
   import { fetchAlgoOrdersRecent, cancelOrder, reconcileSingleOrder, fetchOrderEventsById } from '$lib/api';
-  import { ordersStore } from '$lib/data/marketDataStores.svelte.js';
+  import { ordersStore } from '$lib/data/marketDataStores.svelte.js'; import { isOpenStatus, isFilledStatus, isAttentionStatus, isReconcilableStatus } from '$lib/data/orderLimits.js';
   import { priceFmt } from '$lib/format';
   import { acctColor } from '$lib/account';
   import OrderCard from '$lib/order/OrderCard.svelte'; import OrderBookNotice from '$lib/order/OrderBookNotice.svelte'; import { algoFeedCapped } from '$lib/data/ordersNotice.js';
@@ -230,12 +230,12 @@
   // ── Filter predicates (mirrors LogPanel exactly) ───────────────────────
   /** @type {Record<string, (st: string) => boolean>} */
   const _STATUS_PREDICATES = {
-    open:      st => st === 'OPEN' || st === 'TRIGGER PENDING' || st === 'TRIGGER_PENDING',
+    open:      isOpenStatus,
     // 'COMPLETE' = broker (Kite) vocabulary, 'FILLED' = AlgoOrder vocabulary
     // (ALGO_ORDER_FINAL_STATUSES in backend/api/models.py) — algo-only fills
     // (paper/sim/replay/shadow, or an algo-tracked live order before the
     // broker's own COMPLETE status lands) never carry 'COMPLETE'.
-    complete:  st => st === 'COMPLETE' || st === 'FILLED',
+    complete:  isFilledStatus,
     // Rejected + Cancelled merged into one chip (2026-09-30, operator
     // instruction) — single combined predicate, single chip. UNFILLED
     // joined here too (audit fix, 2026-10): it's a terminal give-up with
@@ -254,7 +254,7 @@
     // excludes both from "truly final" for the identical reason: a late
     // event can still change the outcome, so a possibly-still-live,
     // unprotected order must never be hidden from the main order book.
-    held: st => st === 'HELD' || st === 'CANCEL_FAILED',
+    held: isAttentionStatus,
   };
 
   /**
@@ -331,7 +331,7 @@
    */
   function _isOpenBroker(/** @type {any} */ o) {
     const st = (o?.status || '').toUpperCase();
-    return (st === 'OPEN' || st === 'TRIGGER PENDING' || st === 'TRIGGER_PENDING') && o?._rowOrigin === 'broker';
+    return isOpenStatus(st) && o?._rowOrigin === 'broker';
   }
 
   // ── Dev cannot mutate a live broker order (Sprint 2) ──────────────────
@@ -363,8 +363,7 @@
   function _isInFlight(/** @type {any} */ o) {
     if (isDraftOrderRow(o)) return false;
     const st = (o?.status || '').toUpperCase();
-    return st === 'OPEN' || st === 'TRIGGER PENDING'
-        || st === 'CANCEL_FAILED' || st === 'PARTIAL';
+    return isReconcilableStatus(st);
   }
 
   async function _cancelRow(/** @type {any} */ o) {

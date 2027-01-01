@@ -440,10 +440,12 @@ for (const vp of VIEWPORTS) {
       await pollPositionsOnce(page);
 
       await page.waitForFunction(() => /** @type {any} */ (window).__fl.last_price === true, null, { timeout: 10_000 });
-      // Wait well beyond the 300ms flash duration, then the LTP cell must have decayed.
-      await page.waitForTimeout(1400);
-      const cls = await page.locator('[data-testid="positions-breakdown-grid"] .ag-cell[col-id="last_price"]').first().getAttribute('class', { timeout: 2000 }).catch(() => '');
-      expect(cls ?? '').not.toMatch(/\b(tf|ltp-flash|ltp-tc-flash)-(up|down)\b/);
+      // The flash lasts ~300ms; poll until the class clears (a fixed sleep misses it
+      // when the page is under load) and fail only if it never decays.
+      await expect(async () => {
+        const cls = await page.locator('[data-testid="positions-breakdown-grid"] .ag-cell[col-id="last_price"]').first().getAttribute('class', { timeout: 2000 }).catch(() => '');
+        expect(cls ?? '').not.toMatch(/\b(tf|ltp-flash|ltp-tc-flash)-(up|down)\b/);
+      }).toPass({ timeout: 5_000 });
     });
   });
 }

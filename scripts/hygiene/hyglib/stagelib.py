@@ -296,11 +296,21 @@ def swap_tokens_in(text, vals):
     return re.sub(r"(<style[^>]*>)([\s\S]*?)(</style>)", style_sub, text)
 
 
+def _drop_overridden(vals, src):
+    """Drop literals whose token is re-declared outside app.css (theme override): var() would change colour there."""
+    redeclared = set()
+    for p in src.rglob("*"):
+        if p.suffix in (".svelte", ".css") and p != src / "app.css":
+            redeclared.update(re.findall(r"(--[\w-]+)\s*:", p.read_text()))
+    return {lit: toks for lit, toks in vals.items() if not redeclared.intersection(toks)}
+
+
 def cleanup_tokens(s, wt):
     css = (wt / "frontend/src/app.css").read_text()
     vals = {}
     for m in re.finditer(r"^\s*(--[\w-]+)\s*:\s*(#[0-9a-fA-F]{3,8})\s*;", css, re.M):
         vals.setdefault(m[2].lower(), []).append(m[1])
+    vals = _drop_overridden(vals, wt / "frontend/src")
     n = 0
     for p in (wt / "frontend/src").rglob("*.svelte"):
         rel = str(p.relative_to(wt))
@@ -422,9 +432,20 @@ def report_health(report):
     return ran, core.mask_text(" ".join(ANSI_RE.sub("", msg).split()))[:200]
 
 
-def run_playwright(s, wt, report, specs=()):
+def _run_group(s, cmd, cwd, env, timeout):
+    """Run a command in its own process group so a timeout takes its children with it. 124 = timed out."""
+    p = s.spawn(cmd, cwd, env, os.devnull)
+    try:
+        return p.wait(timeout=timeout)
+    except subprocess.TimeoutExpired:
+        return 124
+    finally:
+        s.kill(p)
+
+
+def run_playwright(s, wt, report, specs=(), timeout=None):
     """Fresh vite on a free port with a DEAD API proxy so an unmocked /api call fails loudly instead of reaching
-    the live dev backend/brokers. Returns (rc, vite_log_path)."""
+    the live dev backend/brokers. `timeout` (seconds) kills the whole run (rc 124). Returns (rc, vite_log_path)."""
     stub_auth(wt)
     report.unlink(missing_ok=True)  # a resumed attempt must not read the previous report
     port = free_port()
@@ -442,9 +463,9 @@ def run_playwright(s, wt, report, specs=()):
         report.parent.mkdir(parents=True, exist_ok=True)
         e = dict(os.environ, PLAYWRIGHT_BASE_URL=f"http://localhost:{port}", PLAYWRIGHT_JSON_OUTPUT_NAME=str(report),
                  E2E_API_TARGET=DEAD_PROXY, CI="")
-        rc = subprocess.run(["npx", "playwright", "test", *specs, "--project=chromium-desktop", "--project=mobile-portrait",
-                             f"--workers={workers}", "--reporter=json", f"--output={TMP}/pw_out_hyg_{port}"], cwd=wt / "frontend", env=e,
-                            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, stdin=subprocess.DEVNULL).returncode
+        cmd = ["npx", "playwright", "test", *specs, "--project=chromium-desktop", "--project=mobile-portrait",
+               f"--workers={workers}", "--reporter=json", f"--output={TMP}/pw_out_hyg_{port}"]
+        rc = _run_group(s, cmd, wt / "frontend", e, timeout)
     finally:
         s.kill(vite)
     return rc, vlog
@@ -520,15 +541,31 @@ def sandbox_env(s, wt, extra=None):
     return env
 
 
+def _communicate(s, p, timeout):
+    """stdout of a session. On timeout the whole process group dies, so nothing keeps editing the worktree."""
+    try:
+        return p.communicate(timeout=timeout)[0]
+    except subprocess.TimeoutExpired:
+        s.kill(p)
+        try:
+            p.communicate(timeout=10)
+        except Exception:
+            pass
+        raise
+
+
 def claude_session(s, wt, prompt, timeout_min=None, branch=None, extra=None):
     cl = s.cfg["claude"]
     tmo = (timeout_min or cl["session_timeout_min"]) * 60
     t0 = time.time()
     try:
-        p = subprocess.run(["claude", "-p", prompt, "--permission-mode", "bypassPermissions", "--add-dir", str(wt),
-                            "--max-turns", str(cl["max_turns"]), "--output-format", "json"], cwd=wt, env=sandbox_env(s, wt, dict(extra or {}, **({"HYGIENE_BRANCH": branch} if branch else {}))),
-                           capture_output=True, text=True, timeout=tmo, stdin=subprocess.DEVNULL)
-        j = json.loads(p.stdout or "{}")
+        p = subprocess.Popen(["claude", "-p", prompt, "--permission-mode", "bypassPermissions", "--add-dir", str(wt),
+                              "--max-turns", str(cl["max_turns"]), "--output-format", "json"], cwd=wt, env=sandbox_env(s, wt, dict(extra or {}, **({"HYGIENE_BRANCH": branch} if branch else {}))),
+                             stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, stdin=subprocess.DEVNULL, start_new_session=True)
+        s.dir.mkdir(parents=True, exist_ok=True)
+        with open(s.dir / "children.pids", "a") as f:
+            f.write(f"{p.pid}\n")
+        j = json.loads(_communicate(s, p, tmo) or "{}")
         sess = {"prompt": prompt[:40], "seconds": round(time.time() - t0), "cost_usd": j.get("total_cost_usd"), "turns": j.get("num_turns"),
                 "is_error": bool(j.get("is_error") or p.returncode)}
     except subprocess.TimeoutExpired:
@@ -567,13 +604,71 @@ def guard_branch(s, wt, base):
     return reverted
 
 
+def _stage_budget_s(s, name):
+    """Seconds this stage really has: the configured timeout, or less when the night's wall cap is near."""
+    cfg = s.cfg["stages"][name]["timeout_min"] * 60
+    return min(cfg, int(os.environ.get("HYGIENE_TIMEOUT_S") or cfg))
+
+
+def park_wip(s, wt, label):
+    """Checkpoint what a session left uncommitted (a patch plus any new files in the run dir) and restore the
+    worktree to HEAD: the re-verify must judge committed work only, and the worktree is deleted afterwards.
+    Returns the checkpoint path, or None when the tree was clean."""
+    git = ["git", "-C", str(wt)]
+    out = lambda *a: subprocess.run(git + list(a), capture_output=True, check=True).stdout
+    names = lambda *a: [n for n in out(*a, "-z").decode().split("\0") if n]
+    out("reset", "-q")  # unstage only (this is the pipeline's own worktree); also ends an unmerged state
+    changed = names("diff", "--name-only", "--no-renames", "HEAD")
+    new = [n for n in names("ls-files", "--others", "--exclude-standard")
+           if not (wt / n).is_symlink() and not {"node_modules", ".auth", "secrets.yaml"} & set(Path(n).parts)]
+    if not changed and not new:
+        return None
+    dest = s.dir / f"fix-wip-{label}"
+    dest.mkdir(parents=True, exist_ok=True)
+    if changed:
+        (dest / "tracked.patch").write_bytes(out("diff", "--binary", "HEAD"))
+        out("checkout", "-q", "HEAD", "--", *changed)
+    for n in new:
+        (dest / n).parent.mkdir(parents=True, exist_ok=True)
+        shutil.move(str(wt / n), str(dest / n))
+    return dest
+
+
+def _session_problem(sess, n):
+    if sess.get("timeout"):
+        return f"claude session {n} hit its {sess.get('seconds', 0) // 60} min timeout"
+    if sess.get("error") or sess.get("is_error"):
+        return f"claude session {n} ended in an error ({sess.get('error') or 'is_error'})"
+    return ""
+
+
+def _fix_prompt(minutes):
+    end = _dt.datetime.now() + _dt.timedelta(minutes=minutes)
+    return (f"/e2efix This session is killed at {end:%H:%M} local time ({minutes} minutes from now). Commit each fix as "
+            f"soon as it passes; uncommitted work is set aside, not used. Start no new spec in the last 15 minutes.")
+
+
+def _verify_queue(s, n, specs, timeout):
+    """Re-run the queued specs and prune the queue from a real run. Returns why the run was unusable, or ""."""
+    rep = s.hyg / "e2e" / f"{s.date}.verify{n}.json"
+    rc, _ = run_playwright(s, s.wt(), rep, specs, timeout=timeout)
+    ran, error = report_health(rep)
+    if rc == 124 or not ran or error:  # pruning on a run that did not execute the specs would empty the queue
+        why = "timed out" if rc == 124 else error or "ran no tests"
+        return f"verify run {n} unusable, queue kept: {why}"
+    subprocess.run(["node", str(REPO / "frontend/e2e/nightly-summary.mjs"), "--verify", "--report", str(rep), "--dir",
+                    str(s.hyg / "e2e"), "--date", s.date], capture_output=True)
+    return ""
+
+
 def stage_fix(s):
     if s.dry:
         return s.result("ok", dry_run=True, plan="claude -p /e2efix in hygiene worktree (sandboxed: hooksPath rejects push, ssh/scp/rsync shims, HYGIENE_NO_PUSH=1, --max-turns, wall cap); assertion-count guard; re-verify queue; max 3 rounds")
     wt = s.wt()
     start = time.time()
-    rounds, reverted, broken = 0, [], ""
-    cap = s.cfg["stages"]["fix"]["timeout_min"] * 60 - 300
+    rounds, reverted, broken, problems = 0, [], "", []
+    budget = _stage_budget_s(s, "fix")
+    cap = budget - 300
     while rounds < 3:
         # A session may not eat the stage's own timeout: keep VERIFY_ALLOWANCE_MIN for the queue re-run.
         minutes = min(s.cfg["claude"]["session_timeout_min"], int((cap - (time.time() - start)) // 60) - VERIFY_ALLOWANCE_MIN)
@@ -585,18 +680,14 @@ def stage_fix(s):
         rounds += 1
         base = subprocess.run(["git", "-C", str(wt), "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip()
         # DEAD_PROXY: the session's own vite would otherwise default to the live dev API.
-        claude_session(s, wt, "/e2efix", timeout_min=minutes, extra={"E2E_API_TARGET": DEAD_PROXY})
+        sess = claude_session(s, wt, _fix_prompt(minutes), timeout_min=minutes, extra={"E2E_API_TARGET": DEAD_PROXY})
+        parked = park_wip(s, wt, rounds)
+        problems += [w for w in (_session_problem(sess or {}, rounds),
+                                 f"uncommitted work of session {rounds} saved in {parked}" if parked else "") if w]
         reverted += guard_branch(s, wt, base)
-        specs = [x["spec"] for x in q]
-        rep = s.hyg / "e2e" / f"{s.date}.verify{rounds}.json"
-        run_playwright(s, wt, rep, specs)
-        ran, error = report_health(rep)
-        broken = "" if ran and not error else f"verify run {rounds} unusable, queue kept: {error or 'ran no tests'}"
-        if not broken:  # pruning on a run that did not execute the specs would empty the queue
-            subprocess.run(["node", str(REPO / "frontend/e2e/nightly-summary.mjs"), "--verify", "--report", str(rep), "--dir",
-                            str(s.hyg / "e2e"), "--date", s.date], capture_output=True)
+        broken = _verify_queue(s, rounds, [x["spec"] for x in q], max(60, int(budget - 120 - (time.time() - start))))
     left = len(core.read_json(s.hyg / "e2e" / "queue.json", []) or [])
-    why = [w for w in (f"assertion guard reverted: {reverted}" if reverted else "", broken,
+    why = [w for w in (*problems, f"assertion guard reverted: {reverted}" if reverted else "", broken,
                        f"{left} spec(s) still queued" if left else "") if w]
     return s.result("degraded" if why else "ok", {"rounds": rounds, "queue_left": left, "guard_reverts": len(reverted)},
                     reason="; ".join(why) or None)

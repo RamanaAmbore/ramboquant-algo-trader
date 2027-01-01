@@ -83,7 +83,7 @@ async function openFundsGrid(page) {
 
   // Wait for the abbreviated header cell to become visible in the grid.
   const avlMarginHeader = page
-    .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Margin' })
+    .locator('.ag-theme-quartz .ag-header-cell[col-id="available_funds"]', { hasText: 'Avl.Margin' })
     .first();
   await expect(avlMarginHeader).toBeVisible({ timeout: TIMEOUT });
   return avlMarginHeader;
@@ -98,7 +98,7 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
     await openFundsGrid(page);
 
     const avlMarginHeader = page
-      .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Margin' })
+      .locator('.ag-theme-quartz .ag-header-cell[col-id="available_funds"]', { hasText: 'Avl.Margin' })
       .first();
     const avlCashHeader = page
       .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Cash' })
@@ -137,7 +137,7 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
     await openFundsGrid(page);
 
     const avlMarginHeader = page
-      .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Margin' })
+      .locator('.ag-theme-quartz .ag-header-cell[col-id="available_funds"]', { hasText: 'Avl.Margin' })
       .first();
     const avlCashHeader = page
       .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Cash' })
@@ -162,7 +162,7 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
     await openFundsGrid(page);
 
     const avlMarginHeader = page
-      .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Margin' })
+      .locator('.ag-theme-quartz .ag-header-cell[col-id="available_funds"]', { hasText: 'Avl.Margin' })
       .first();
     const avlCashHeader = page
       .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Cash' })
@@ -217,7 +217,7 @@ test.describe('Funds grid — Available Funds + Available Cash columns', () => {
 
     // Wait for abbreviated header to confirm grid rendered
     const avlMarginHeader = page
-      .locator('.ag-theme-quartz .ag-header-cell', { hasText: 'Avl.Margin' })
+      .locator('.ag-theme-quartz .ag-header-cell[col-id="available_funds"]', { hasText: 'Avl.Margin' })
       .first();
     await expect(avlMarginHeader).toBeVisible({ timeout: TIMEOUT });
 

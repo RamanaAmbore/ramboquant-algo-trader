@@ -7,6 +7,7 @@
 -->
 <script>
   import { priceFmt } from '$lib/format';
+  import { fmtClockIST } from '$lib/dateFormat.js';
 
   let {
     /** @type {object} Tick object — must have ltp/ts; bid and ask are optional. */
@@ -27,12 +28,8 @@
    */
   function _fmtTickTs(ts) {
     if (!ts) return '';
-    const d = new Date(ts);
-    if (!Number.isFinite(d.getTime())) return ts.slice(11, 19) || ts;
-    const hh = String(d.getHours()).padStart(2, '0');
-    const mm = String(d.getMinutes()).padStart(2, '0');
-    const ss = String(d.getSeconds()).padStart(2, '0');
-    return `${hh}:${mm}:${ss} IST`;
+    const clock = fmtClockIST(ts);
+    return clock ? `${clock} IST` : ts.slice(11, 19) || ts;
   }
 </script>
 

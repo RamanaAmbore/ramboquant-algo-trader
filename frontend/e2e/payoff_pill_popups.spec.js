@@ -154,7 +154,7 @@ test.describe('Payoff pills — click popups + overlay de-duplication (2026-12-2
     await hit.click();
     const pop = popupOf(page, 'pp-exp');
     await expect(pop).toBeVisible({ timeout: 10_000 });
-    await expect(pop.locator('[data-testid="pp-market"] .pp-k')).toHaveText('Market P&L');
+    await expect(pop.locator('[data-testid="pp-market"] .pp-k')).toHaveText('Mark P&L');
     await expect(pop.locator('[data-testid="pp-model"] .pp-k')).toHaveText('Model P&L');
     await expect(pop.locator('[data-testid="pp-exp"] .pp-k')).toHaveText('Exp P&L');
     await expect(pop.locator('[data-testid="pp-market"] .pp-v')).toHaveText(segs[0]);
@@ -169,7 +169,7 @@ test.describe('Payoff pills — click popups + overlay de-duplication (2026-12-2
     await expect(pop).toHaveCount(0);
   });
 
-  test('Day pill opens a popup with Market Day P&L and Day Model P&L equal to the pill segments', async ({ page }) => {
+  test('Day pill opens a popup with Day P&L and Day Model P&L equal to the pill segments', async ({ page }) => {
     await gotoNiftyStrategy(page, { expPnl: EXP_PNL, todayPnl: TODAY_PNL, modelDayPnl: MODEL_DAY });
     const pillText = page.locator('.payoff-day-pnl-pill-text').first();
     await expect(pillText).toBeVisible({ timeout: 15_000 });
@@ -179,7 +179,7 @@ test.describe('Payoff pills — click popups + overlay de-duplication (2026-12-2
     await page.locator('[data-testid="payoff-day-pill-hit"]').click();
     const pop = popupOf(page, 'pp-day-market');
     await expect(pop).toBeVisible({ timeout: 10_000 });
-    await expect(pop.locator('[data-testid="pp-day-market"] .pp-k')).toHaveText('Market Day P&L');
+    await expect(pop.locator('[data-testid="pp-day-market"] .pp-k')).toHaveText('Day P&L');
     await expect(pop.locator('[data-testid="pp-day-model"] .pp-k')).toHaveText('Day Model P&L');
     await expect(pop.locator('[data-testid="pp-day-market"] .pp-v')).toHaveText(segs[0]);
     await expect(pop.locator('[data-testid="pp-day-model"] .pp-v')).toHaveText(segs[1]);

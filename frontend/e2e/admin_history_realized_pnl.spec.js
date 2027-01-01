@@ -1,5 +1,5 @@
 /**
- * admin_history_realized_pnl.spec.js — /admin/history "Realized P&L"
+ * admin_history_realized_pnl.spec.js — /admin/history "Realised P&L"
  * tab (new 4th tab, alongside Orders/Trades/Funds).
  *
  * Backend contract (built against in a parallel pass, treated as fixed
@@ -66,12 +66,12 @@ async function mockHistoryEndpoints(page, { pnlRows = FIXTURE_PNL_ROWS } = {}) {
 }
 
 async function openPnlTab(page) {
-  const tab = page.locator('[role="tab"]').filter({ hasText: 'Realized P&L' });
+  const tab = page.locator('[role="tab"]').filter({ hasText: 'Realised P&L' });
   await expect(tab).toBeVisible({ timeout: 10_000 });
   await tab.click();
 }
 
-test.describe('/admin/history — Realized P&L tab', () => {
+test.describe('/admin/history — Realised P&L tab', () => {
 
   test.beforeEach(async ({ page }) => {
     await page.goto(`${BASE}/signin`, { waitUntil: 'domcontentloaded' });
@@ -79,7 +79,7 @@ test.describe('/admin/history — Realized P&L tab', () => {
   });
 
   // ── 1. Renders fixture rows + SSOT total pill ───────────────────────────
-  test('renders mocked rows and the Total realized pill matches the fixture sum', async ({ page }) => {
+  test('renders mocked rows and the Total realised pill matches the fixture sum', async ({ page }) => {
     await mockHistoryEndpoints(page);
     await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' });
     await openPnlTab(page);
@@ -97,7 +97,7 @@ test.describe('/admin/history — Realized P&L tab', () => {
     await expect(relianceRow.locator('td').nth(4)).toHaveText('—');
 
     // Total realized pill — hand-computed sum of the fixture (SSOT).
-    const pill = page.locator('.hist-summary .hist-pill').filter({ hasText: 'Total realized' });
+    const pill = page.locator('.hist-summary .hist-pill').filter({ hasText: 'Total realised' });
     await expect(pill).toBeVisible();
     const pillText = await pill.textContent();
     expect(pillText).toMatch(/₹36K/); // 35,730.25 via the shared currency-aware moneyCompact (K/L/C)
@@ -155,7 +155,7 @@ test.describe('/admin/history — Realized P&L tab', () => {
     await page.goto(PAGE_URL, { waitUntil: 'domcontentloaded' });
     await openPnlTab(page);
 
-    await expect(page.getByText('No realized P&L rows match')).toBeVisible({ timeout: 8000 });
+    await expect(page.getByText('No realised P&L rows match')).toBeVisible({ timeout: 8000 });
     await expect(page.locator('.hist-table tbody tr')).toHaveCount(0);
   });
 
@@ -212,7 +212,7 @@ test.describe('/admin/history — Realized P&L tab', () => {
     await expect(tabs.filter({ hasText: 'Orders' })).toBeVisible();
     await expect(tabs.filter({ hasText: 'Trades' })).toBeVisible();
     await expect(tabs.filter({ hasText: 'Funds' })).toBeVisible();
-    await expect(tabs.filter({ hasText: 'Realized P&L' })).toBeVisible();
+    await expect(tabs.filter({ hasText: 'Realised P&L' })).toBeVisible();
     await expect(tabs.filter({ hasText: 'Tradebook' })).toBeVisible();
     await expect(tabs.filter({ hasText: 'Ledger' })).toBeVisible();
 
@@ -248,12 +248,12 @@ test.describe('/admin/history — Realized P&L tab', () => {
     }
   });
 
-  // ── 8. Reuse: canonical shared components imported; Realized P&L stays a plain table ──
+  // ── 8. Reuse: canonical shared components imported; Realised P&L stays a plain table ──
   // The blanket "no ag-theme-" ban was scoped to this tab only
   // (2026-11-28): the page's Tradebook/Ledger tabs now legitimately use
   // ag-Grid (mkBaseGridOpts — the Historical Performance container's
   // own picker/grid convention, "Option B") — see
-  // admin_history_tradebook_ledger.spec.js. The Realized P&L tab's own
+  // admin_history_tradebook_ledger.spec.js. The Realised P&L tab's own
   // plain-table rendering, asserted behaviourally via test #1 above,
   // is unaffected by that addition; `class="cand-grid` (the derivatives
   // page's unrelated hand-rolled subgrid) still must never appear here.

@@ -51,6 +51,7 @@
  */
 
 import { test, expect } from '@playwright/test';
+import { mockMarketStatus } from './fixtures/marketStatus.js';
 
 const BASE = process.env.PLAYWRIGHT_BASE_URL || 'http://localhost:5174';
 
@@ -185,8 +186,8 @@ const dayPnlValue   = (page) => page.locator('.nav-panel-firm .nav-sub');
 // Anchored at the START of the text — "Unrealized:" contains "Realized:"
 // as a literal substring, so an unanchored hasText match (even
 // case-sensitive) would wrongly match both spans.
-const realizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Realized:/ });
-const unrealizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Unrealized:/ });
+const realizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Realised:/ });
+const unrealizedValue = (page) => page.locator('.nav-panel-firm .nav-cum .nav-clickable', { hasText: /^Unrealised:/ });
 const breakdownPanel = (page) => page.locator('.ncb-panel');
 
 test('Day P&L value is clickable and opens a breakdown popup whose total matches the card figure', async ({ page }) => {
@@ -468,6 +469,9 @@ test('Unrealized popup never shows a spurious "Unattributed" row after a live LT
   await page.clock.setFixedTime(new Date('2026-12-30T05:30:00Z'));
   await injectAuth(page);
   await mockAll(page);
+  // The catch-all body has no nse_open, which reads as a closed exchange and
+  // rejects the tick (#187); serve a well-formed open status.
+  await mockMarketStatus(page);
   // average_price is required for the live-LTP branch of
   // _liveHoldingsTotal/_liveHoldingsTotalByAccount to engage at all —
   // without it, both fall back to the broker `pnl` field regardless of

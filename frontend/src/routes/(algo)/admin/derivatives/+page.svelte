@@ -5,7 +5,9 @@
   // `/api/simulator/status`. Payoff diagram, Greeks, risk metrics, POP,
   // EV. Strategy analytics auto-refreshes whenever the leg set changes.
 
+  import { STRATEGY_REFRESH_MS } from '$lib/data/cadence.js';
   import { todayCurveOffset, liveDteDays } from '$lib/data/dteSlider.js';
+  import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { onMount, onDestroy, untrack } from 'svelte';
   import { moneyCompact } from '$lib/data/moneyFmt'; import { backoffDelayMs } from '$lib/data/requestResilience.js';
   import { downloadBlob } from '$lib/data/derivativesPageHelpers.js';
@@ -31,6 +33,7 @@
   import { has } from '$lib/rbac';
   import { positionsStore, holdingsStore } from '$lib/data/marketDataStores.svelte.js';
   import { liveRowPnl } from '$lib/data/bookRows.js';
+  import { LABELS } from '$lib/data/columnLabels.js';
   import { PCT_LABELS } from '$lib/data/pctLabels.js';
   import { cachedDelete } from '$lib/data/persistentCache.js';
   import { loadWatchlistSymbols } from '$lib/data/watchlistSymbols.js';
@@ -3447,7 +3450,9 @@
       return true;
     });
     const _expiredConstant = sumExpiredFrozenLegsPnl(legs);
-
+    // Legs listed but none ticked: no curve, not a flat zero one (issue 180). A
+    // root with no legs at all keeps the flat grid: spot and stat box render.
+    if (!legs.length && candidatePositions.length) return [];
     // Spot: the selected underlying's `underlyingQuote` (strategy is null here).
     // Gap A: capture selectedUnderlying BEFORE untrack() so a symbol switch
     //        re-derives.
@@ -3786,7 +3791,7 @@
     // in line with that established, correct convention.
     openTicket({
       symbol:   resolvedSym,
-      exchange: rowExch || inst?.e || 'NFO',
+      exchange: rowExch || inst?.e || DEFAULT_FO_EXCHANGE,
       side:     effectiveSignedQty < 0 ? 'BUY' : 'SELL',   // opposite of held
       action:   'close',
       qty,
@@ -3854,7 +3859,7 @@
     const _draftRootFut = _draftRoot ? findNearestFuture(_draftRoot) : null;
     openTicket({
       symbol:    sym,
-      exchange:  inst?.e || _draftRootFut?.e || 'NFO',
+      exchange:  inst?.e || _draftRootFut?.e || DEFAULT_FO_EXCHANGE,
       side,
       action:    'open',
       qty,
@@ -4147,7 +4152,7 @@
     /** @type {string|undefined} */ exchange,
   ) {
     if (defaultWatchlistId == null) throw new Error('No default watchlist');
-    await addWatchlistItem(defaultWatchlistId, String(sym), exchange || 'NFO');
+    await addWatchlistItem(defaultWatchlistId, String(sym), exchange || DEFAULT_FO_EXCHANGE);
   }
 
   /** Account list to feed the OrderTicket — prefers the unmasked
@@ -4413,7 +4418,7 @@
   // double-count of price movement. A fetch is forced once REFRESH_MS has
   // elapsed since the last one, independent of legsKey.
   let _stratLastFetchAt = 0;
-  const _STRAT_REFRESH_MS = 5000; // matches book-poll cadence
+  const _STRAT_REFRESH_MS = STRATEGY_REFRESH_MS; // matches book-poll cadence
 
   // What-if days-to-expiry slider (OptionsPayoff.svelte's
   // `.payoff-dte-shell` control) — controlled-prop value this page
@@ -5047,7 +5052,7 @@
     // pollers — pause on hidden. Positions + underlying-quotes are
     // critical data — throttle to 30 s on hidden so the operator
     // returns to current P&L without waiting for a cold-start cycle.
-    teardown    = marketAwareInterval(loadStrategy, 5000);
+    teardown    = marketAwareInterval(loadStrategy, _STRAT_REFRESH_MS);
     planTeardown = marketAwareInterval(loadClosePlan, 30000, 60_000);
     // Fix 7: timed positions poll removed — book poller (5 s) keeps
     // positionsStore fresh. Event-driven loadPositions({ fresh: true })
@@ -5521,7 +5526,7 @@
       <div class="leg-headrow">
         <span data-col="symbol">Symbol</span>
         <span data-col="qty">Qty</span>
-        <span data-col="avg">Avg cost</span>
+        <span data-col="avg">Avg</span>
         <span data-col="ltp">LTP</span>
         <span data-col="source">Source</span>
         <!-- Blank spacer keeps this header's 6-column grid aligned with
@@ -6389,7 +6394,7 @@
                  search box moved P&L TOTAL while Day/Exp TOTAL stayed
                  fixed, and P&L TOTAL no longer equalled the sum of the
                  rows actually visible in the grid either. -->
-            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)).map(_withLivePnl))}
+            {@const _totalPnl = legPnlTotal(_legsTotalsBase.filter(c => _isLegEnabled(c)).map(_withLivePnl), CAND_COLUMN_SPECS.pnl.accessor)}
             {@const _closeCostTotal = sumCloseCost(_legsTotalsBase.filter(c => _isLegEnabled(c)), (c) => legCloseCost(c, _candSortLtp(c)))}
             {@const _tg = _mergedGreeks ?? strategy?.aggregate_greeks ?? { delta: 0, gamma: 0, theta: 0, vega: 0, rho: 0 }}
             <div class="cand-row cand-row-total">
@@ -6414,7 +6419,7 @@
                 {aggCompact(_legsDayPnlTotal)}
               </span>
               <span class="num tf-cell cand-pnl {_totalPnl > 0 ? 'cell-pos' : _totalPnl < 0 ? 'cell-neg' : 'cell-flat'}"
-                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
+                    title={legsTab === 'legs' ? "Σ P&L across every enabled leg (unaffected by the search box) = strip's P chip for these accounts, plus any checked draft legs" : 'Σ P&L across the checked open positions in this view (unaffected by the search box)'}>
                 {aggCompact(_totalPnl)}
               </span>
               <span class="num"></span><!-- P&L % — not a meaningful sum across differing cost bases -->
@@ -6497,14 +6502,14 @@
         rows,
         [
           { header: 'Underlying',   key: 'underlying' },
-          { header: 'Spot',         key: 'spot',        format: (v) => v == null ? '' : String(v) },
+          { header: LABELS.ltp,      key: 'spot',        format: (v) => v == null ? '' : String(v) },
           { header: PCT_LABELS.priceChange, key: 'day_pct',     format: (v) => v === '' ? '' : Number(v).toFixed(2) },
-          { header: 'Close',        key: 'prev_close',  format: (v) => v == null ? '' : String(v) },
+          { header: LABELS.prevClose, key: 'prev_close',  format: (v) => v == null ? '' : String(v) },
           { header: 'Day P&L',      key: 'day_pnl',     format: (v) => String(v) },
           { header: 'P&L',          key: 'pnl',         format: (v) => String(v) },
           { header: 'Exp P&L',      key: 'exp_pnl',     format: (v) => String(v) },
           { header: 'Legs',         key: 'legs',        format: (v) => String(v) },
-          { header: 'F&O Qty',      key: 'qty_fno',     format: (v) => v == null ? '' : String(v) },
+          { header: 'F&O qty',      key: 'qty_fno',     format: (v) => v == null ? '' : String(v) },
         ],
         'snapshot.csv'
       );
@@ -6534,7 +6539,7 @@
           <span class="num" data-col="chg" title="Underlying price change against previous close, signed (+/-). Computed from broker `change_percent`, else (LTP - prev_close) / prev_close.">{PCT_LABELS.priceChange}</span>
           <span class="num" data-col="pclose" title="Underlying previous-session close — daily_book.ltp settlement basis when the underlying itself is held (position/holding), else broker ohlc.close.">P.Close</span>
           <span class="num" data-col="daypnl" title="Today's Day P&L for the underlying — matches the payoff overlay value for this symbol.">Day P&amp;L</span>
-          <span class="num" data-col="pnl" title="Total P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
+          <span class="num" data-col="pnl" title="P&L from F&O legs only. Sum of the rows shown below — matches NavStrip P slot 3 (lifetime P&L) only when no account/strategy/search filter is active.">P&amp;L</span>
           <span class="num" data-col="exppnl" title="F&O-only expiry P&L for this group. Sum of the rows shown below — matches NavStrip P slot 4 (Expiry P&L) only when no account/strategy/search filter is active.">Exp P&amp;L</span>
           <span class="num" data-col="extrinsic" title="Extrinsic value in P&L terms — Exp P&L minus (ltp−avg)×qty. Positive when premium captured exceeds current mark-to-market.">Extrinsic</span>
           <span class="num" data-col="legs">Legs</span>
@@ -6688,7 +6693,7 @@
         key:      `${sideTag}|${cellKey}|${Date.now()}`,
         side:     sideTag,
         sym,
-        exchange: payload.exchange || 'NFO',
+        exchange: payload.exchange || DEFAULT_FO_EXCHANGE,
         lots,
         lotSize:  lotSizeFrom(getInstrument(sym), { lot_size: payload.lotSize }), // 0 = unknown: blocked
         product:  payload.product || 'NRML',

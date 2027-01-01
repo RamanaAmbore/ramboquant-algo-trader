@@ -239,12 +239,12 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
     }
   });
 
-  // ── 6. UX: Positions grid — "Market P&L" header renders immediately
+  // ── 6. UX: Positions grid — "Day P&L" header renders immediately
   //    after "Lots" (2026-12-09 reorder, operator: "Positions, I want to
   //    see the columns after lots column" — supersedes the 2026-12-03
   //    "Model immediately after Lots" placement; Model now follows the
   //    P&L cluster instead) ────────────────────────────────────────────
-  test('6. UX: Positions grid header order has Market P&L immediately after Lots', async ({ page }) => {
+  test('6. UX: Positions grid header order has Day P&L immediately after Lots', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
 
@@ -259,7 +259,7 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
       const texts = Array.from(grid.querySelectorAll('.ag-header-cell'))
         .map(h => (h.querySelector('.ag-header-cell-text')?.textContent ?? '').trim())
         .filter(Boolean);
-      return { texts, lotsIdx: texts.indexOf('Lots'), marketPnlIdx: texts.indexOf('Market P&L') };
+      return { texts, lotsIdx: texts.indexOf('Lots'), marketPnlIdx: texts.indexOf('Day P&L') };
     });
 
     if (!result) {
@@ -268,15 +268,15 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
     }
     console.log(`Positions grid headers: [${result.texts.join(', ')}]`);
     if (result.lotsIdx === -1 || result.marketPnlIdx === -1) {
-      console.warn('WARN: Lots or Market P&L header missing — grid may be empty.');
+      console.warn('WARN: Lots or Day P&L header missing — grid may be empty.');
       return;
     }
-    expect(result.marketPnlIdx, 'Market P&L header must immediately follow Lots').toBe(result.lotsIdx + 1);
+    expect(result.marketPnlIdx, 'Day P&L header must immediately follow Lots').toBe(result.lotsIdx + 1);
   });
 
-  // ── 7. Metric rename isolation: Positions "Market P&L" + "Model P&L",
-  //    Holdings keeps its own "Day P&L" and has no Model P&L column ─────────
-  test('7. Rename isolation: Positions shows Market P&L + Model P&L; Holdings keeps Day P&L', async ({ page }) => {
+  // ── 7. Column names: Positions "Day P&L" + "Day Mdl P&L",
+  //    Holdings has "Day P&L" and no Day Mdl P&L column ─────────
+  test('7. Rename isolation: Positions shows Day P&L + Day Mdl P&L; Holdings shows Day P&L', async ({ page }) => {
     test.setTimeout(90_000);
     const vp = page.viewportSize();
 
@@ -299,17 +299,17 @@ test.describe('@desktop-only /pulse — column order: Chg % before Close', () =>
     expect(positions, 'Positions grid must render').not.toBeNull();
     expect(holdings, 'Holdings grid must render').not.toBeNull();
 
-    // 1. Positions day_pnl column is headed "Market P&L" (not the old "Day P&L").
-    expect(positions, 'Positions must show "Market P&L"').toContain('Market P&L');
-    expect(positions, 'Positions must not show the old "Day P&L" header').not.toContain('Day P&L');
+    // 1. Positions day_pnl column is headed "Day P&L" (not the old "Market P&L").
+    expect(positions, 'Positions must show "Day P&L"').toContain('Day P&L');
+    expect(positions, 'Positions must not show the old "Market P&L" header').not.toContain('Market P&L');
 
-    // 2. Holdings day_pnl column keeps its own "Day P&L" header, not "Market P&L".
+    // 2. Holdings day_pnl column has the same name.
     expect(holdings, 'Holdings must keep "Day P&L"').toContain('Day P&L');
     expect(holdings, 'Holdings must NOT be relabelled "Market P&L"').not.toContain('Market P&L');
 
-    // 3. "Model P&L" exists on Positions only.
-    expect(positions, 'Positions must show "Model P&L"').toContain('Model P&L');
-    expect(holdings, 'Holdings must NOT show "Model P&L"').not.toContain('Model P&L');
+    // 3. "Day Mdl P&L" exists on Positions only.
+    expect(positions, 'Positions must show "Day Mdl P&L"').toContain('Day Mdl P&L');
+    expect(holdings, 'Holdings must NOT show "Day Mdl P&L"').not.toContain('Day Mdl P&L');
   });
 
 });

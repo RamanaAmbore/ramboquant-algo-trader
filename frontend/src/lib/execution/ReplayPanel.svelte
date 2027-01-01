@@ -4,6 +4,7 @@
   // chart grid, and an embedded LogPanel. Accepts no required props.
 
   import { onMount, onDestroy } from 'svelte';
+  import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { branchLabel, visibleInterval } from '$lib/stores';
   import {
     fetchReplayStatus, startReplay, stopReplay,
@@ -132,7 +133,7 @@
       const items = inst.items || [];
       const futs = items.filter((x) => x.t === 'FUT')
         .slice(0, 200) // cap so the picker doesn't load thousands
-        .map((x) => ({ value: x.s, label: `${x.s} (${x.e || 'NFO'})` }));
+        .map((x) => ({ value: x.s, label: `${x.s} (${x.e || DEFAULT_FO_EXCHANGE})` }));
       symbolOptions = futs;
     } catch (_) { /* ignore — operator can still type ticker into the picker */ }
     // Agents MultiSelect.

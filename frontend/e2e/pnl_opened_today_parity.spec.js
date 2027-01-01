@@ -5,11 +5,11 @@
  *
  *  1. A position opened TODAY (no overnight qty, no baseline): P&L (lifetime)
  *     and Day (Market) P&L are IDENTICAL — NavStrip slot 1 vs slot 3 and the
- *     Pulse Positions row's Market P&L vs P&L cells, even when a live quote
+ *     Pulse Positions row's Day P&L vs P&L cells, even when a live quote
  *     moves the LTP away from the polled price (Pulse used to recompute the
  *     lifetime figure from the live tick while Day P&L stayed poll-only).
  *  2. Carried positions across partial close / full close / close+reopen /
- *     flip: NavStrip Market P&L == the FIFO hand value (baseline-diff).
+ *     flip: NavStrip Day P&L == the FIFO hand value (baseline-diff).
  *
  * Run:
  *   PLAYWRIGHT_SKIP_WEBSERVER=1 PLAYWRIGHT_BASE_URL=http://localhost:5191 \
@@ -109,7 +109,7 @@ async function open(page, rows, path, liveBump = 0) {
 test.describe('opened today: lifetime P&L == Day P&L', () => {
   test.setTimeout(60_000);
 
-  test('NavStrip: Market P&L (slot 1) and lifetime P&L (slot 3) show the identical value', async ({ page }) => {
+  test('NavStrip: Day P&L (slot 1) and lifetime P&L (slot 3) show the identical value', async ({ page }) => {
     await open(page, [NEW_LEG], '/dashboard');
     const day = (await slot(page, 0).textContent())?.trim();
     const life = (await slot(page, 2).textContent())?.trim();
@@ -118,7 +118,7 @@ test.describe('opened today: lifetime P&L == Day P&L', () => {
     expect(life).toBe(day);
   });
 
-  test('Pulse Positions row: Market P&L cell == P&L cell, also after a live quote moves the LTP', async ({ page }) => {
+  test('Pulse Positions row: Day P&L cell == P&L cell, also after a live quote moves the LTP', async ({ page }) => {
     await open(page, [NEW_LEG], '/pulse', 40);
     const grid = page.locator('.mp-bucket-positions .bucket-grid').first();
     await expect(grid).toBeVisible({ timeout: TIMEOUT });
@@ -146,7 +146,7 @@ test.describe('opened today: lifetime P&L == Day P&L', () => {
   });
 });
 
-test.describe('carried lifecycles: NavStrip Market P&L == FIFO hand value', () => {
+test.describe('carried lifecycles: NavStrip Day P&L == FIFO hand value', () => {
   test.setTimeout(60_000);
   const CASES = [
     ['partial close', [CARRIED[0]], 12_000],

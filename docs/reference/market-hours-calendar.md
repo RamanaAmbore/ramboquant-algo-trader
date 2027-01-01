@@ -15,6 +15,7 @@ Moved verbatim from CLAUDE.md on 2026-12-15 (see CLAUDE.md "Reference index"). R
   `helpers/price_for.py`. F&O (NFO/BFO) is its own family, closing with `derivatives_hours`; the late held-book
   write never runs while any family, F&O included, is open.
 - Equity F&O closes later than cash (#140, [market-status.md](../features/market-status.md) "Equity F&O hours"): a contract's close comes from `fo_contract.contract_close_hm()`, never from the exchange close alone; the expiry close cycle anchors on the cash close.
+- Analytics price an MCX contract to `fo_contract.mcx_analytics_close_hm()`: agri roots at 17:00 (`market_times.MCX_AGRI_CLOSE`, not confirmed against a live contract), every other root at the DST-aware evening close (#209).
 
 **Schedules and late exchanges (#145)**
 - `close_settled` writes the same trading session as its `close`: a close replayed just before the

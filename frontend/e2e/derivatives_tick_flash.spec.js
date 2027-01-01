@@ -137,6 +137,8 @@ for (const vp of VIEWPORTS) {
 
       await page.goto('/admin/derivatives?u=NIFTY', { waitUntil: 'domcontentloaded', timeout: 30000 });
       await page.locator('.opt-byund-card').waitFor({ state: 'attached', timeout: 25000 });
+      // The tests below count() the TOTAL row at once: wait for it to mount first.
+      await page.locator('.byund-row-total span.tf-cell').first().waitFor({ state: 'attached', timeout: 25000 });
     });
 
     test(`Snapshot TOTAL row tf-cell marker present and animation fires when class applied [${vp.name}]`, async ({ page }) => {

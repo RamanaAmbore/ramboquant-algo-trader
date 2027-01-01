@@ -120,6 +120,7 @@ def _pb_should_withhold_status(_r, new_status: "str | None") -> bool:
 
 
 from backend.api.routes.orders_orphan_account import resolve_orphan_account  # noqa: E402
+from backend.api.routes.orders_partial_fill import price_filled_row, stale_price  # noqa: E402
 
 
 async def _create_postback_orphan_row(
@@ -218,10 +219,7 @@ def _sync_apply_row_status(
         return False
     _r.status = new_status
     if new_status == "FILLED":
-        try:
-            _r.fill_price = float(price) if price else _r.fill_price
-        except (TypeError, ValueError):
-            pass
+        price_filled_row(_r, price)
         # Bug fix (2026-09-30): same gap as the Kite postback path
         # (_pb_apply_status_to_row) — this branch only fires when the
         # broker's own status maps to a fill token (Dhan "TRADED", etc,
@@ -350,6 +348,8 @@ async def _sync_algo_order_rows(
         # ledger entries for Dhan/Groww fills — only the Kite postback path
         # (_pb_event_kite) called _pb_write_ledger_fills. Live fills routed
         # through Dhan/Groww silently never reached the strategy lot ledger.
+        from backend.api.routes.orders_fill_price import estimate_priceless_fills
+        await estimate_priceless_fills(_s, [_r for _r in _filled_rows if stale_price(_r)])
         await _pb_write_ledger_fills(_s, _filled_rows, source=f"{broker_id}_postback")
         await _s.commit()
 
@@ -574,13 +574,10 @@ def _pb_apply_status_to_row(_r, *, new_status: str | None, price) -> bool:
         # gate (_pb_wants_template_attach,
         # _maybe_fire_template_attach_for_reconcile) since
         # `filled < quantity` was always true.
+        price_filled_row(_r, price)  # reads the earlier partial count
         _r.filled_quantity = int(_r.quantity or 0)
     if new_status != "FILLED" or not price:
         return False
-    try:
-        _r.fill_price = float(price)
-    except (TypeError, ValueError):
-        pass
     if _r.created_at:
         from datetime import datetime, timezone
         _r.filled_at = datetime.now(timezone.utc)
@@ -605,13 +602,8 @@ async def _pb_ledger_fill_row(_s, _r, record_fn) -> None:
     """Record a single FIFO ledger fill for one filled row; skip if guard fails."""
     if not (_r.strategy_id and _r.fill_price and _r.quantity > 0):
         return
-    try:
-        await record_fn(_s, **_pb_ledger_fill_args(_r))
-    except Exception as _le:
-        logger.warning(
-            f"postback lot_ledger write failed for "
-            f"order_id={_r.id} strategy={_r.strategy_id}: {_le}"
-        )
+    from backend.api.routes.orders_partial_fill import book_row_fill
+    await book_row_fill(_s, _r, record_fn)
 
 
 def _pb_entry_baseline_spec(_r, source: str) -> dict:
@@ -810,7 +802,7 @@ async def _pb_event_kite(
             from backend.api.routes.orders_fill_price import estimate_priceless_fills
             _filled_rows += await estimate_priceless_fills(_s, [
                 _r for _r in _rows if _new_status == "FILLED" and _was[id(_r)] != "FILLED"
-                and _r.status == "FILLED" and not _r.fill_price])
+                and _r.status == "FILLED" and (not _r.fill_price or stale_price(_r))])
 
             await _pb_write_ledger_fills(_s, _filled_rows, source="kite_postback")
             await _s.commit()

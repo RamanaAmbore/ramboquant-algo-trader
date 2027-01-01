@@ -280,7 +280,7 @@ test.describe('/admin/history — Tradebook & Ledger tabs', () => {
 
     const tabs = page.locator('[role="tab"]');
     await expect(tabs).toHaveCount(6, { timeout: 8000 });
-    for (const label of ['Orders', 'Trades', 'Funds', 'Realized P&L', 'Tradebook', 'Ledger']) {
+    for (const label of ['Orders', 'Trades', 'Funds', 'Realised P&L', 'Tradebook', 'Ledger']) {
       await expect(tabs.filter({ hasText: label })).toBeVisible();
     }
 

@@ -74,7 +74,7 @@ test.describe('/showcase — current-state About page', () => {
     expect(text).not.toMatch(/~80k|DH3747|ZJ6294|69\.62\.78\.136|100k\+\/yr/);
     expect(text).not.toMatch(/flip navbar to PAPER/);
     // New capabilities are represented.
-    for (const k of ['HALT', 'Chart workspace', 'Market Update', 'Model P&L', 'ntfy']) {
+    for (const k of ['HALT', 'Chart workspace', 'Market Update', 'Day Mdl P&L', 'ntfy']) {
       expect(text).toContain(k);
     }
     expect(errors).toEqual([]);

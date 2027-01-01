@@ -171,16 +171,93 @@ export function analyzeSpecs(specTexts, fixtureTexts, srcFileSet) {
 export function pathHitsRoute(p, route) {
   const norm = p.path.length > 1 ? p.path.replace(/\/$/, '') : p.path;
   if (route.pattern.test(norm)) return true;
+  // A literal '/' is the home page only; as a prefix it would match every route (#163).
+  if (p.path === '/' && !p.partial) return false;
   if (p.partial || p.path.endsWith('/')) return route.template.startsWith(p.path);
   return false;
 }
 
 // ---------------------------------------------------------------- selection
 
-/** Text selector (the previous behaviour): spec mentions the changed file's basename. */
-export function selectByText({ changed, specTexts }) {
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+const PATH_LIT = /['"`](?:\$\{[^}]*\})?\/[A-Za-z0-9_\-/[\]]*/;
+
+/**
+ * URL paths a text really navigates to: literals inside goto(...) or inside a call of a local helper that
+ * does a goto, including through a constant holding the path. A route that only appears in a link
+ * assertion, a nav list or mock data is not a visit.
+ */
+export function visitedPaths(text) {
+  const consts = new Map();
+  for (const m of text.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([^;\n]*)/g)) if (PATH_LIT.test(m[2])) consts.set(m[1], m[2]);
+  const helpers = new Set(['goto']);
+  for (const m of text.matchAll(/(?:function\s+([\w$]+)\s*\(|(?:const|let)\s+([\w$]+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|[\w$]+)\s*=>)/g)) {
+    const body = text.slice(m.index, m.index + 1500).split(/\n\}/)[0];
+    if (/\.goto\(/.test(body)) helpers.add(m[1] || m[2]);
+  }
+  const out = [];
+  for (const h of helpers) {
+    for (const m of text.matchAll(new RegExp(`(?<![\\w$])${escapeRe(h)}\\(([^;\\n]*)`, 'g'))) {
+      let arg = m[1];
+      for (const [n, v] of consts) if (new RegExp(`(?<![\\w$])${escapeRe(n)}(?![\\w$])`).test(m[1])) arg += ' ' + v;
+      out.push(...extractPaths(arg.replace(/(['"`])/g, ' goto($1'), { gotoOnly: true }));
+    }
+  }
+  return out;
+}
+
+/** Paths a spec visits: its own, plus those of imported fixture functions that it calls. */
+function specVisits(text, fixtureTexts) {
+  const out = visitedPaths(text);
+  for (const m of text.matchAll(/import\s*\{([^}]*)\}\s*from\s*['"]\.\/fixtures\/([\w.-]+)['"]/g)) {
+    const fx = fixtureTexts.get(`e2e/fixtures/${m[2]}`);
+    if (!fx || m[2] === 'auth.js') continue;
+    for (const name of m[1].split(',').map((n) => n.trim()).filter(Boolean)) {
+      const at = fx.search(new RegExp(`function\\s+${escapeRe(name)}\\s*\\(`));
+      if (at >= 0) out.push(...visitedPaths(fx.slice(at).split(/\n\}/)[0]));
+    }
+  }
+  return out;
+}
+
+/** Does a spec name this route file? `dir/+page.svelte`, or dir and file as adjacent path.join segments. */
+function namesRouteFile(text, f) {
+  const dir = escapeRe(path.posix.basename(path.posix.dirname(f)));
+  return new RegExp(`(?:^|[/'"\`])${dir}(?:/|['"\`]\\s*,\\s*['"\`])${escapeRe(baseOf(f))}`, 'm').test(text);
+}
+
+/**
+ * Route files (+page, +layout ...) share their basename with every other route (#163), so they match by path.
+ * A spec is selected when it names that route's file. For a page it is also selected when it visits the
+ * route and either visits no other page or carries the page's name in its file name; multi-page sweeps are
+ * left to the nightly run unless nothing else reaches the page. Strict pages (order/P&L/positions/...) keep every visiting spec.
+ */
+function selectRouteFile(sel, f, { specTexts, fixtureTexts, graph }) {
+  const route = routeOf(f);
+  const pages = graph && route.kind === 'page' ? knownRoutes(graph).filter((r) => r.kind === 'page') : [];
+  const slug = path.posix.basename(route.dir).replace(/[^a-z0-9]/gi, '').toLowerCase();
+  const sweeps = []; let hits = 0;
+  for (const [s, t] of specTexts) {
+    if (namesRouteFile(t, f)) { add(sel, s, `text: names ${needleOf(f)}`, f, 'text'); hits++; continue; }
+    if (!pages.length) continue;
+    const visits = specVisits(t, fixtureTexts);
+    if (!visits.some((p) => pathHitsRoute(p, route))) continue;
+    const others = pages.filter((r) => r.file !== f && r.template !== '/signin' && visits.some((p) => !p.partial && pathHitsRoute(p, r)));
+    const ownName = slug && path.posix.basename(s).replace(/[^a-z0-9]/gi, '').toLowerCase().includes(slug);
+    if (!others.length || ownName || STRICT_PATH_RE.test(f)) { add(sel, s, `text: visits ${route.template}`, f, 'text'); hits++; }
+    else sweeps.push(s);
+  }
+  // A page only sweeps reach must not end up with no spec at all.
+  if (!hits) for (const s of sweeps) add(sel, s, `text: visits ${route.template}`, f, 'text');
+}
+
+/** Text selector: a spec mentions the changed file's basename; route files match by route (see above). */
+export function selectByText({ changed, specTexts, fixtureTexts = new Map(), graph = null }) {
   const sel = new Map();
-  for (const f of changed) for (const [s, t] of specTexts) if (t.includes(baseOf(f))) add(sel, s, `text: mentions ${baseOf(f)}`, f, 'text');
+  for (const f of changed) {
+    if (routeOf(f)) selectRouteFile(sel, f, { specTexts, fixtureTexts, graph });
+    else for (const [s, t] of specTexts) if (t.includes(baseOf(f))) add(sel, s, `text: mentions ${baseOf(f)}`, f, 'text');
+  }
   return sel;
 }
 

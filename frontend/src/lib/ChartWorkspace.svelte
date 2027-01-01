@@ -42,7 +42,8 @@
   //   onSymbolChange?  — callback when the operator picks a new symbol
 
   import { onMount, onDestroy, getContext, untrack } from 'svelte';
-  import { symbolRoot, isOptionSymbol, isFutureSymbol } from '$lib/data/decomposeSymbol.js';
+  import { DEFAULT_COMMODITY_EXCHANGE } from '$lib/data/exchangeDefaults.js';
+  import { symbolRoot, isOptionSymbol, isFutureSymbol, isFOSymbol } from '$lib/data/decomposeSymbol.js';
   import { segmentForExchange } from '$lib/data/exchangeSegment.js';
   import { readChartPref, writeChartPref } from '$lib/data/chartPrefs';
   import { chartSize } from '$lib/actions/chartSize.js';
@@ -65,8 +66,8 @@
   import {
     loadInstruments, findNearestFuture, instrumentsCacheVersion,
   } from '$lib/data/instruments';
-  import { calendarDaysToExpiry } from '$lib/dateFormat.js';
-  import { resolveUnderlying, MCX_ALL_ROOTS, CDS_CURRENCIES, INDEX_LTP_KEY } from '$lib/data/resolveUnderlying';
+  import { calendarDaysToExpiry, tsMs, fmtClockIST, ymdIST } from '$lib/dateFormat.js';
+  import { resolveUnderlying, MCX_ALL_ROOTS, CDS_CURRENCIES, INDEX_LTP_KEY, KITE_INDEX_QUOTE_KEY_TO_ROOT } from '$lib/data/resolveUnderlying';
   import { SYM_TYPE_OPTS } from '$lib/data/symbolTypes';
   import { displaySymbol } from '$lib/data/displaySymbol.js';
   import { visibleInterval, withGuard } from '$lib/stores';
@@ -293,12 +294,12 @@
     const daysLeft  = calendarDaysToExpiry(expiryIso) ?? 0;
     const rolling   = daysLeft <= 3;
     // Format expiry as "19 Jun" for the chip label.
-    const expDate   = new Date(expiryMs);
+    const [, expM, expD] = expiryIso.split('-').map(Number);
     const MONTHS    = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const expLabel  = `${expDate.getDate()} ${MONTHS[expDate.getMonth()]}`;
+    const expLabel  = `${expD} ${MONTHS[expM - 1]}`;
     return {
       contract:   String(fut.s),
-      exchange:   String(fut.e || 'MCX'),
+      exchange:   String(fut.e || DEFAULT_COMMODITY_EXCHANGE),
       expiryIso,
       expLabel,
       daysLeft,
@@ -570,16 +571,6 @@
   // matches one of those keys gets routed to the underlying root's
   // nearest future on NFO instead. The chart still LABELS the chart
   // with the original symbol so the operator sees what they clicked.
-  /** @type {Record<string, string>} */
-  const _KITE_INDEX_TO_ROOT = {
-    'NIFTY 50':           'NIFTY',
-    'NIFTY BANK':         'BANKNIFTY',
-    'NIFTY FIN SERVICE':  'FINNIFTY',
-    'NIFTY MID SELECT':   'MIDCPNIFTY',
-    'NIFTY NEXT 50':      'NIFTYNXT50',
-    'SENSEX':             'SENSEX',
-    'BANKEX':             'BANKEX',
-  };
   async function _resolveFetchSymbol(/** @type {string} */ sym) {
     // Resolve any non-tradeable anchor (Kite index quote-key, MCX
     // commodity root, CDS currency root) to a symbol Kite's
@@ -611,7 +602,7 @@
     const isNext   = upper.endsWith('_NEXT');
     const stripped = isNext ? upper.slice(0, -5) : upper;
 
-    const indexRoot = _KITE_INDEX_TO_ROOT[upper];        // 'NIFTY 50' → 'NIFTY'
+    const indexRoot = KITE_INDEX_QUOTE_KEY_TO_ROOT[upper];        // 'NIFTY 50' → 'NIFTY'
     const isMcx     = MCX_ALL_ROOTS.has(stripped);     // 'CRUDEOIL', 'GOLD', …
     const isCds     = CDS_CURRENCIES.has(stripped);       // 'USDINR'
 
@@ -641,7 +632,7 @@
       // Derivative suffixes need a digit before CE/PE (NIFTY26DEC23000CE),
       // otherwise an equity whose name ends in C+E (RELIANCE) is excluded.
       const _isPlainEquity = /^[A-Z][A-Z0-9&-]*$/.test(upper) &&
-        !/(?:FUT|\d(?:CE|PE))$/.test(upper);
+        !isFOSymbol(upper);
       if (_isPlainEquity) return { sym: upper, exch: 'NSE' };
       return { sym, exch: '' };
     }
@@ -1403,26 +1394,11 @@
     const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
     return Array.from({ length: 5 }, (_, i) => {
       const t = _xMin + (_xSpan * i) / 4;
-      const d = new Date(t);
+      const [, mm, dd] = ymdIST(t).split('-');
       let label;
-      if (isIntraday) {
-        try {
-          label = d.toLocaleTimeString('en-GB', {
-            hour: '2-digit', minute: '2-digit',
-            hour12: false, timeZone: 'Asia/Kolkata',
-          });
-        } catch (_) {
-          const hh = String(d.getHours()).padStart(2, '0');
-          const mi = String(d.getMinutes()).padStart(2, '0');
-          label = `${hh}:${mi}`;
-        }
-      } else if (useMon) {
-        label = MON[d.getMonth()];
-      } else {
-        const mm = String(d.getMonth() + 1).padStart(2, '0');
-        const dd = String(d.getDate()).padStart(2, '0');
-        label = `${dd}/${mm}`;
-      }
+      if (isIntraday) label = fmtClockIST(t, { seconds: false });
+      else if (useMon) label = MON[Number(mm) - 1];
+      else label = `${dd}/${mm}`;
       return { x: _xOf(t), label };
     });
   });
@@ -1477,14 +1453,14 @@
     const rect = svg.getBoundingClientRect();
     const W2 = _itW, P2L = 44, P2R = 8;
     const xRel = ((e.clientX - rect.left) / rect.width) * W2;
-    const xs   = _ticks.map(t => +new Date(t.ts));
+    const xs   = _ticks.map(t => tsMs(t.ts));
     const tMin = Math.min(...xs);
     const tMax = Math.max(...xs);
     const span = Math.max(1, tMax - tMin);
     const tMs  = tMin + ((xRel - P2L) / (W2 - P2L - P2R)) * span;
     let best = _ticks[0], bestD = Infinity;
     for (const t of _ticks) {
-      const d = Math.abs(+new Date(t.ts) - tMs);
+      const d = Math.abs(tsMs(t.ts) - tMs);
       if (d < bestD) { bestD = d; best = t; }
     }
     const sectionEl = svg.closest('.cw-intraday-section');
@@ -2350,7 +2326,7 @@
         {@const W2 = _itW}
         {@const H2 = _itH}
         {@const P2L = 44} {@const P2R = 8} {@const P2T = 8} {@const P2B = 20}
-        {@const _t2xs  = _ticks.map(t => +new Date(t.ts))}
+        {@const _t2xs  = _ticks.map(t => tsMs(t.ts))}
         {@const _t2min = Math.min(..._t2xs)}
         {@const _t2max = Math.max(..._t2xs)}
         {@const _t2span = Math.max(1, _t2max - _t2min)}
@@ -2361,7 +2337,7 @@
         {@const _t2ymin = _t2pmin - _t2pad}
         {@const _t2ymax = _t2pmax + _t2pad}
         {@const _t2yspan = Math.max(0.001, _t2ymax - _t2ymin)}
-        {@const _t2xOf  = (/** @type {string} */ ts) => P2L + ((+new Date(ts) - _t2min) / _t2span) * (W2 - P2L - P2R)}
+        {@const _t2xOf  = (/** @type {string} */ ts) => P2L + ((tsMs(ts) - _t2min) / _t2span) * (W2 - P2L - P2R)}
         {@const _t2yOf  = (/** @type {number} */ v) => P2T + (1 - (v - _t2ymin) / _t2yspan) * (H2 - P2T - P2B)}
         {@const _t2path = _ticks.map((t, i) => `${i===0?'M':'L'}${_t2xOf(t.ts).toFixed(1)},${_t2yOf(t.ltp).toFixed(1)}`).join(' ')}
         {@const _t2YTicks = Array.from({length: 4}, (_, i) => {

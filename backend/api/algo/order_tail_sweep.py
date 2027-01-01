@@ -15,6 +15,7 @@ from backend.shared.exchanges import exch_or_default
 logger = get_logger("backend.api.algo.order_poll")
 
 _RECHECK_S = 3600
+_MAX_REPLACED_READS = 5
 _LAST_CHECK: dict = {}
 _ALERTED: set = set()
 
@@ -54,9 +55,51 @@ def _alert_once(row, why: str) -> None:
         logger.warning(f"[ORDER-TAIL] alert failed for #{row.id}: {e}")
 
 
+def _unverified_fill(r, raw_filled: int) -> bool:
+    """True when the broker's fill count cannot be turned into contracts (cold
+    MCX lot size), so it must not be read as a quantity (#211)."""
+    from backend.api.algo.chase import _ch_mcx_lots_broker
+    from backend.api.routes.orders_helpers import _mcx_qty_unverified
+    from backend.api.routes.orders_partial_fill import fill_in_lots
+    broker_id = "kite" if _ch_mcx_lots_broker(r.account) else ""
+    unloaded = _mcx_qty_unverified(exch_or_default(r.exchange), r.symbol, broker_id, raw_filled)
+    return fill_in_lots(r.symbol, unloaded, raw_filled)
+
+
+def _snap_entry(r, st: dict) -> dict:
+    from backend.api.algo.chase import ChaseConfig, _ch_reverse_translate_mcx_filled
+    raw = int(st.get("filled_quantity", 0) or 0)
+    return {
+        "status": str(st.get("status", "") or "").upper(),
+        "average_price": float(st.get("average_price", 0) or 0),
+        "filled_quantity": _ch_reverse_translate_mcx_filled(
+            ChaseConfig(exchange=exch_or_default(r.exchange)), r.symbol, r.account, raw),
+        "unverified_fill": _unverified_fill(r, raw),
+    }
+
+
+async def _replaced_entries(r) -> dict:
+    """The newest orders a chase replaced on this row, so their fills are counted.
+    These rows are from past sessions, whose history is often gone, so reading
+    stops at the first failure. Unread ones are then reported as missing."""
+    from backend.api.algo.chase import _order_status, _run
+    from backend.api.routes.orders_partial_fill import _superseded_ids
+    out = {}
+    for old_id in _superseded_ids(r)[::-1][:_MAX_REPLACED_READS]:
+        try:
+            st = await _run(_order_status, r.account, old_id) or {}
+            if not st.get("status"):
+                break
+            out[old_id] = _snap_entry(r, st)
+        except Exception as e:
+            logger.warning(f"[ORDER-TAIL] replaced order of #{r.id} not read: {e}")
+            break
+    return out
+
+
 async def tail_sweep_once(limit: int = 50) -> int:
     """Returns the number of rows corrected. Never raises."""
-    from backend.api.algo.chase import ChaseConfig, _ch_reverse_translate_mcx_filled, _order_status, _run
+    from backend.api.algo.chase import _order_status, _run
     from backend.api.algo.order_poll import reconcile_row_and_followup
     try:
         rows = await _past_session_rows(limit)
@@ -77,13 +120,8 @@ async def tail_sweep_once(limit: int = 50) -> int:
         if not status:
             _alert_once(r, f"broker returned no status; still {r.status}")
             continue
-        snap = {str(r.broker_order_id): {
-            "status": status,
-            "average_price": float(st.get("average_price", 0) or 0),
-            "filled_quantity": _ch_reverse_translate_mcx_filled(
-                ChaseConfig(exchange=exch_or_default(r.exchange)), r.symbol, r.account,
-                int(st.get("filled_quantity", 0) or 0)),
-        }}
+        snap = await _replaced_entries(r)
+        snap[str(r.broker_order_id)] = _snap_entry(r, st)
         if await reconcile_row_and_followup(r, snap, source="tail-sweep") is not None:
             fixed += 1
         else:

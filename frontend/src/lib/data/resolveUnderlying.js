@@ -1,4 +1,6 @@
 import { resolveVirtual } from './rootOf.js';
+import { DEFAULT_COMMODITY_EXCHANGE } from './exchangeDefaults.js';
+import { futureMonthKey } from './decomposeSymbol.js';
 import { STALE_READ_MAX_MS } from './persistentCache.js';
 import { anchorQuoteKey } from './anchorQuoteKey.js';
 import { sessionBoundaryMs, closeSourcePriority } from './symbolStoreArbitration.js';
@@ -157,12 +159,6 @@ export function resolveUnderlyingTradingsymbol(root, findNearestFut) {
   return resolveUnderlying(root, findNearestFut)?.tradingsymbol ?? String(root || '').toUpperCase();
 }
 
-/** Sortable month of a futures tradingsymbol ("GOLD27FEBFUT" -> 2701). */
-function _futMonthKey(/** @type {string} */ sym) {
-  const m = /(\d{2})(JAN|FEB|MAR|APR|MAY|JUN|JUL|AUG|SEP|OCT|NOV|DEC)FUT$/.exec(sym);
-  return m ? Number(m[1]) * 100 + 'JANFEBMARAPRMAYJUNJULAUGSEPOCTNOVDEC'.indexOf(m[2]) / 3 : Infinity;
-}
-
 /**
  * The anchor contract of a HELD underlying, by the backend's payoff rule
  * (`_strategy_pick_spot_anchor`): the contract month with the most held legs,
@@ -182,7 +178,7 @@ export function pickHeldAnchorContract(root, rows, decomposeSym) {
   const open = /** @type {Map<string, Month>} */ (new Map());
   const closed = /** @type {Map<string, Month>} */ (new Map());
   const nearer = (/** @type {string} */ a, /** @type {string} */ b) =>
-    (_futMonthKey(a) - _futMonthKey(b)) || a.localeCompare(b);
+    (futureMonthKey(a) - futureMonthKey(b)) || a.localeCompare(b);
   for (const row of rows) {
     const sym = String(row?.tradingsymbol || row?.symbol || '').toUpperCase();
     const anchor = String(row?.underlying_anchor_contract || '').toUpperCase();
@@ -607,18 +603,18 @@ export const INDEX_LTP_KEY = {
 // for the existing importers.
 export { MCX_COMMODITIES, MCX_ALL_ROOTS, MCX_AGRI_COMMODITIES, CDS_CURRENCIES };
 
+/** Index spot tradingsymbol -> F&O root (reverse of INDEX_LTP_KEY). */
+export const INDEX_NAME_TO_ROOT = Object.fromEntries(
+  Object.entries(INDEX_LTP_KEY).map(([root, v]) => [v.tradingsymbol, root]),
+);
+
 // Kite spot-index quote-keys → tradeable F&O underlying root. The chart
 // + order modals use the same translation so e.g. "NIFTY 50" → "NIFTY"
 // → NIFTY*FUT instead of trying to place an index spot order / fetch a
-// chart by the non-tradeable spot key.
+// chart by the non-tradeable spot key. NIFTY NEXT 50 has no LTP-key row.
 export const KITE_INDEX_QUOTE_KEY_TO_ROOT = {
-  'NIFTY 50':           'NIFTY',
-  'NIFTY BANK':         'BANKNIFTY',
-  'NIFTY FIN SERVICE':  'FINNIFTY',
-  'NIFTY MID SELECT':   'MIDCPNIFTY',
+  ...INDEX_NAME_TO_ROOT,
   'NIFTY NEXT 50':      'NIFTYNXT50',
-  'SENSEX':             'SENSEX',
-  'BANKEX':             'BANKEX',
 };
 
 /**
@@ -700,7 +696,7 @@ export function buildUnderlyingSpotPairs({ roots, anchors = [], findNearestFutur
     if (!anchor || out.some((p) => p.quoteKey.endsWith(`:${anchor}`))) continue;
     out.push({
       root: `${anchor}__ANCHOR`,
-      quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), a?.fallbackExchange || 'MCX'),
+      quoteKey: anchorQuoteKey(anchor, listExchangesForSymbol(anchor), a?.fallbackExchange || DEFAULT_COMMODITY_EXCHANGE),
     });
   }
   return out;

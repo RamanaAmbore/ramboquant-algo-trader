@@ -5,6 +5,14 @@ margins, orders, quote, instrument, candle and market-status row translators int
 the Kite-shape the rest of the codebase consumes. Pure functions only (no SDK
 calls, no module state); ``groww.py`` re-exports every name so existing imports
 and ``patch("backend.brokers.adapters.groww.X")`` call sites keep resolving.
+
+Postback (order-status webhook) URL, set in the Groww developer dashboard:
+  https://ramboq.com/api/orders/groww_postback?token=<secret>
+`<secret>` is `groww_postback_token` in secrets.yaml (never commit the value).
+Groww does not sign postbacks: with no token configured the endpoint accepts
+any caller; setting `orders.postback_require_token` refuses that. Setup steps:
+docs/guides/ADMIN_GUIDE.md, "Dhan and Groww postback tokens". Without a
+delivered postback the order poll picks up fills (up to about 20 s later).
 """
 from __future__ import annotations
 

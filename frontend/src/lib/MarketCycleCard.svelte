@@ -89,7 +89,7 @@
       <button type="button" class="mc-btn" data-testid="mc-reconcile" disabled={asking}
               title="Run one ordinary pass now. Finished tasks are never run again."
               onclick={reconcileNow}>{asking ? 'Asking...' : 'Reconcile now'}</button>
-      {#if data}<span class="mc-muted">{data.cycle} · as of {fmtTime(data.now, data.days[0]?.cycle_date, data.cycle)}</span>{/if}
+      {#if data}<span class="mc-muted">{data.cycle} · as of {fmtTime(data.now, data.days?.[0]?.cycle_date, data.cycle)}</span>{/if}
     </div>
 
     {#if error}

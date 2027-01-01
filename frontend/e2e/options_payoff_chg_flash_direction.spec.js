@@ -50,6 +50,7 @@ import { loginAsAdmin } from './fixtures/auth.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { readOptionsPayoffSource } from './fixtures/optionsPayoffSource.js';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 const PAYOFF_SRC = path.resolve(process.cwd(), 'src/lib/OptionsPayoff.svelte');
 
@@ -81,7 +82,6 @@ test.describe('Source guard — CHG% chip flash direction comes from the real ti
 
 const UNDERLYING    = 'NIFTY';
 const SYMBOL        = 'NIFTY26DEC25000CE';
-const FUTURE_EXPIRY = '2026-12-31';
 const DERIV_URL     = `/admin/derivatives?u=${UNDERLYING}`;
 const ACCOUNT       = 'ZG0790';
 const PREV_CLOSE    = 24900;

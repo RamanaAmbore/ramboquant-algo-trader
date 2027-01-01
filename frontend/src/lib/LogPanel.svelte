@@ -32,7 +32,7 @@
   import { isSymbolInWatchlist } from '$lib/data/watchlistContextActions.js';
   import { isSharedContextAction, dispatchSharedContextAction } from '$lib/data/symbolContextDispatch.js';
   import { cachedRead, cachedWrite, TTL } from '$lib/data/persistentCache.js';
-  import { isTerminalStatus } from '$lib/data/orderLimits.js';
+  import { isTerminalStatus, isOpenStatus, isFilledStatus, isReconcilableStatus } from '$lib/data/orderLimits.js';
 
   // mode (sim/paper/live/shadow/replay): when set, auto-flips logTab to
   // the mapped tab AND auto-applies the matching order filter — sim →
@@ -1224,7 +1224,7 @@
    */
   function _isOpenBroker(/** @type {any} */ o) {
     const st = (o?.status || '').toUpperCase();
-    return (st === 'OPEN' || st === 'TRIGGER PENDING') && o?._rowOrigin === 'broker';
+    return isOpenStatus(st) && o?._rowOrigin === 'broker';
   }
 
   /** Returns true when the order is in-flight and reconciling is meaningful.
@@ -1235,8 +1235,7 @@
   function _isInFlight(/** @type {any} */ o) {
     if (isDraftOrderRow(o)) return false;
     const st = (o?.status || '').toUpperCase();
-    return st === 'OPEN' || st === 'TRIGGER PENDING'
-        || st === 'CANCEL_FAILED' || st === 'PARTIAL';
+    return isReconcilableStatus(st);
   }
 
   async function _cancelRow(/** @type {any} */ o) {
@@ -1555,12 +1554,12 @@
 
   /** @type {Record<string, (st: string) => boolean>} */
   const _STATUS_PREDICATES = {
-    open:      st => st === 'OPEN' || st === 'TRIGGER PENDING',
+    open:      isOpenStatus,
     // 'COMPLETE' = broker (Kite) vocabulary, 'FILLED' = AlgoOrder vocabulary
     // (ALGO_ORDER_FINAL_STATUSES in backend/api/models.py) — algo-only fills
     // (paper/sim/replay/shadow, or an algo-tracked live order before the
     // broker's own COMPLETE status lands) never carry 'COMPLETE'.
-    complete:  st => st === 'COMPLETE' || st === 'FILLED',
+    complete:  isFilledStatus,
     rejected:  st => st === 'REJECTED',
     cancelled: st => st === 'CANCELLED',
   };

@@ -20,6 +20,8 @@
 // reading `payoffDrafts.value` fresh each time — never inside
 // `fetchPositions()`/`positionsStore`'s own fetch or cache logic.
 
+import { DEFAULT_FO_EXCHANGE } from './exchangeDefaults.js';
+
 /**
  * @param {{
  *   id: number, symbol: string, qty: number, avg_cost?: number|null,
@@ -49,7 +51,7 @@ export function draftEntryToPositionRow(entry, liveSnapFn) {
   const snap = typeof liveSnapFn === 'function' ? liveSnapFn(sym) : null;
   return {
     tradingsymbol: sym,
-    exchange:      entry.exchange || 'NFO',
+    exchange:      entry.exchange || DEFAULT_FO_EXCHANGE,
     account:       entry.account || '',
     underlying:    entry.underlying || null,
     opt_type:      entry.option_type ?? null,

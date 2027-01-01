@@ -33,7 +33,9 @@ describe('buildPulseColumnSets', () => {
     const pid = r.positionsColDefs.map((c) => c.colId);
     for (const gone of ['pnl_per_share', 'inv_val', 'cur_val']) expect(pid).not.toContain(gone);
     // base definitions are not mutated by the holdings relabel
-    expect(r.rightColDefs.find((c) => c.field === 'day_pnl').headerName).not.toBe('Day P&L');
+    const base = r.rightColDefs.find((c) => c.field === 'day_pnl');
+    expect(base).not.toBe(hd);
+    expect(base.headerName).toBe('Day P&L');
   });
 
   it('day_pnl valueGetter uses the row day_pnl and the filtered store total for the pinned positions row', () => {

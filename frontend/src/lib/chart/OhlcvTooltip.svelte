@@ -7,6 +7,7 @@
 -->
 <script>
   import { priceFmt } from '$lib/format';
+  import { tsMs, ymdIST, fmtClockIST } from '$lib/dateFormat.js';
 
   let {
     /** @type {object} OHLCV bar — must have open/high/low/close/ts; volume optional. */
@@ -28,32 +29,16 @@
    */
   function _fmtBarTs(ts) {
     if (!ts) return '';
-    // Daily bars carry a date-only string (YYYY-MM-DD, 10 chars).
-    // new Date("YYYY-MM-DD") parses as UTC midnight — for IST (+5:30)
-    // users this renders as the previous calendar day. Force local-time
-    // parsing by appending T00:00:00 (no timezone → local midnight).
+    // A daily bar is a calendar date (YYYY-MM-DD): no zone applies. An
+    // intraday bar carries an instant, shown as its IST date and time (issue 193).
     const isDateOnly = typeof ts === 'string' && ts.length === 10;
-    const d = isDateOnly ? new Date(ts + 'T00:00:00') : new Date(ts);
-    if (!Number.isFinite(d.getTime())) return ts.slice(0, 10);
+    const ms = isDateOnly ? NaN : tsMs(ts);
+    const ymd = isDateOnly ? ts : Number.isFinite(ms) ? ymdIST(ms) : '';
+    const [y, m, day] = ymd.split('-').map(Number);
+    if (!day) return ts.slice(0, 10);
     const MON = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
-    const datePart = `${d.getDate()} ${MON[d.getMonth()]} ${d.getFullYear()}`;
-    // 2026-10-31 — intraday bars (1D range, 5-minute interval) carry a
-    // full ISO timestamp, not a bare date. Dropping the time entirely
-    // made every bar on a 1D chart show the same tooltip date with no
-    // way to tell them apart. Shown explicitly in IST (not the browser's
-    // local timezone) — trading happens in IST, same convention as
-    // PriceChart's fmtTime.
-    if (isDateOnly) return datePart;
-    let timePart;
-    try {
-      timePart = d.toLocaleTimeString('en-GB', {
-        hour: '2-digit', minute: '2-digit',
-        hour12: false, timeZone: 'Asia/Kolkata',
-      });
-    } catch (_) {
-      timePart = `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
-    }
-    return `${datePart} ${timePart}`;
+    const datePart = `${day} ${MON[m - 1]} ${y}`;
+    return isDateOnly ? datePart : `${datePart} ${fmtClockIST(ms, { seconds: false })}`;
   }
 </script>
 

@@ -9,6 +9,7 @@
   // via placeTicketOrder() without a new backend route.
 
   import { onMount, onDestroy, untrack } from 'svelte';
+  import { DEFAULT_FO_EXCHANGE } from '$lib/data/exchangeDefaults.js';
   import { isRealAcct as _isRealAcct } from '$lib/data/accountSort.js';
   import { symbolRoot } from '$lib/data/decomposeSymbol.js';
   import { visibleInterval } from '$lib/stores';
@@ -860,7 +861,7 @@
     const _cellS = _cell?.sym ? String(_cell.sym) : '';
     const _row = _cellS ? getInstrument(_cellS.toUpperCase()) : null;
     const inst = _cellS
-      ? { ...(_row || {}), s: _cellS, e: _row?.e || _cell.exchange || 'NFO', ls: _row?.ls ?? _cell.ls ?? 0 }
+      ? { ...(_row || {}), s: _cellS, e: _row?.e || _cell.exchange || DEFAULT_FO_EXCHANGE, ls: _row?.ls ?? _cell.ls ?? 0 }
       : findOption(chainUnderlying.toUpperCase(), optType, strike, chainExpiry);
     if (!inst) { basketError = 'Symbol not in instruments cache.'; return; }
     const sideTag = /** @type {'BUY'|'SELL'} */ (side === 'long' ? 'BUY' : 'SELL');
@@ -882,7 +883,7 @@
       : sideTag === 'BUY' ? (q?.ask ?? q?.bid ?? 0) : (q?.bid ?? q?.ask ?? 0);
     const newLeg = {
       key:      `${sideTag}|${_quickKeyOpt(String(inst.s))}|${Date.now()}`,
-      side:     sideTag, sym: String(inst.s), exchange: inst.e || 'NFO',
+      side:     sideTag, sym: String(inst.s), exchange: inst.e || DEFAULT_FO_EXCHANGE,
       account:  _account,
       lots: 1, lotSize: lotSizeFrom(inst), product: 'NRML',
       limit: Number(limit) || 0, chaseAgg: 'low',
@@ -974,7 +975,7 @@
 
     _pushToBasket({
       key:      `${hedgeSide}|${_quickKeyOpt(String(inst.s))}|hedge|${Date.now()}`,
-      side:     hedgeSide, sym: String(inst.s), exchange: inst.e || 'NFO',
+      side:     hedgeSide, sym: String(inst.s), exchange: inst.e || DEFAULT_FO_EXCHANGE,
       account:  parentLeg.account,
       lots: parentLeg.lots, lotSize: lotSizeFrom(inst), product: parentLeg.product || 'NRML',
       limit: Number(result.price) || 0, chaseAgg: parentLeg.chaseAgg || 'low',
@@ -1114,7 +1115,7 @@
     }
     _pushToBasket({
       key:      `${sideTag}|${_quickKeyFut(sym)}|${Date.now()}`,
-      side:     sideTag, sym: String(sym), exchange: inst?.e || 'NFO',
+      side:     sideTag, sym: String(sym), exchange: inst?.e || DEFAULT_FO_EXCHANGE,
       account:  _account,
       lots: 1, lotSize: lotSizeFrom(inst, { lot_size: lotSize }), product: 'NRML',
       limit: 0, chaseAgg: 'low',

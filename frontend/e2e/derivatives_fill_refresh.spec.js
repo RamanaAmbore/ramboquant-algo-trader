@@ -80,6 +80,7 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin } from './fixtures/auth.js';
 import { readFileSync } from 'fs';
+import { FUTURE_EXPIRY } from './fixtures/futureExpiry.js';
 
 const REPO = new URL('../../', import.meta.url).pathname.replace(/\/$/, '');
 
@@ -87,7 +88,6 @@ test.setTimeout(60_000);
 
 const UNDERLYING   = 'TESTFO';
 const SYMBOL       = 'TESTFO26DEC100CE'; // Kite-shaped monthly option — ends CE, matches isFOSymbol
-const FUTURE_EXPIRY = '2026-12-31';
 const DERIV_URL    = `/admin/derivatives?u=${UNDERLYING}`;
 
 /** Builds the /api/positions response body from the current fixture qty. */

@@ -40,7 +40,8 @@
   {@const spotLabel = aggFmt(spot)}
   {@const spotChipW = spotLabel.length * 8 + 14}
   {@const spotChipH = 18}
-  {@const spotChipY = PAD_T + 3}
+  {@const spotChipY = PAD_T - 23}
+  <!-- In the top margin, above the plot, so it never covers the curve's peak (issue 165). -->
   <!-- Navy mask underneath — sized to also host the ring's navy
        gap below, not just a thin 1px halo. Masks any σ label or
        curve segment behind it too. -->
@@ -368,15 +369,14 @@
      Placed as the LAST children of this foreground svg — AFTER
      the Exp P&L and Day P&L pills above, so the label paints on
      top of both of them. The SPOT pill does NOT need to move:
-     it sits at `spotChipY = PAD_T + 3` (y≈17 at this
-     component's real 320px height), spanning only its own
-     18px-tall chip. Even after the Y-position follow-up below
+     it sits at `spotChipY = PAD_T - 23`, in the top margin
+     above the plot, spanning only its own 18px-tall chip. Even after the Y-position follow-up below
      moved this label's own anchor up to clear the pills (worst
      case, an 11-character price label reaching up to roughly
      y≈130 at that same height — see the `bePins` derivation's
      own comment for the exact numbers), that worst-case top
      edge still sits well below the spot pill's own bottom edge
-     (≈35) — the two still can never intersect, so the spot
+     (≈23) — the two still can never intersect, so the spot
      pill keeps its existing, unaffected on-top relationship
      with this label.
      Correction to an earlier version of this comment: `.payoff-

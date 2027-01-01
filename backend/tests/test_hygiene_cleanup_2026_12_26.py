@@ -88,3 +88,11 @@ def test_a_red_pytest_gate_names_its_failing_tests():
     ok, d = stagelib.run_gates(S(), Path("/tmp"), scope="py")
     assert not ok and d["pytest"]["failed"] == 2
     assert d["pytest"]["failed_tests"] == ["backend/tests/test_a.py::test_x", "backend/tests/test_b.py"]
+
+
+def test_token_swap_skips_theme_overridden_tokens(tmp_path):
+    from scripts.hygiene.hyglib.stagelib import _drop_overridden
+    (tmp_path / "app.css").write_text(":root { --a: #111111; --b: #222222; }")
+    (tmp_path / "+layout.svelte").write_text("<style>.pub-viewport { --a: #d4b85c; }</style>")
+    vals = {"#111111": ["--a"], "#222222": ["--b"]}
+    assert _drop_overridden(vals, tmp_path) == {"#222222": ["--b"]}

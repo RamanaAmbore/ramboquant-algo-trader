@@ -1,5 +1,6 @@
 import { test, expect } from '@playwright/test';
 import { loginAsAdmin, visitAnonymous } from './fixtures/auth.js';
+import { mockPulseEnv } from './fixtures/pulseEnv.js';
 
 /**
  * Guard spec: MarketPulse "Add to watchlist" button ("+")
@@ -15,7 +16,9 @@ import { loginAsAdmin, visitAnonymous } from './fixtures/auth.js';
  */
 
 test.describe('MarketPulse add-to-watchlist button guard', () => {
-  test.use({ baseURL: 'https://dev.ramboq.com' });
+  test.beforeEach(async ({ page }) => {
+    await mockPulseEnv(page);
+  });
 
   test('button is visible and shows "+" text when logged in', async ({ page }) => {
     await loginAsAdmin(page);
