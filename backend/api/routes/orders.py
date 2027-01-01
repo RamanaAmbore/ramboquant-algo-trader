@@ -282,10 +282,9 @@ async def _rco_reconcile_no_id_row(r) -> bool:
     if not available:
         return False
     if found:
-        def _adopt(row):
-            row.broker_order_id = found
+        from backend.api.algo.chase_recovery_guard import hand_to_recovery
         await _single_row_locked_update(
-            r.id, {"OPEN", "CANCEL_FAILED"}, _adopt,
+            r.id, {"OPEN", "CANCEL_FAILED"}, lambda row: hand_to_recovery(row, found),
             guard=lambda row: not (row.broker_order_id or "").strip())
         return False
     return await _single_row_locked_update(

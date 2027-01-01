@@ -52,6 +52,23 @@ def apply_expiry_close_fields(cfg, exchange: str) -> None:
         logger.warning(f"[EXPIRY-RESUME] rejection-hold fields not restored on {exchange}: {e}")
 
 
+def recovery_config(row, cfg):
+    """ChaseConfig for a restart / HALT recovery of `row`, from the default
+    `cfg`. An expiry close keeps its tier and rejection-hold fields."""
+    expiry = is_expiry_close_row(row)
+    if expiry:
+        from backend.api.routes.orders_helpers import _live_chase_config
+        cfg = _live_chase_config(row_tier(row) or "high", intent="close")
+    intent = getattr(row, "intent", None)
+    if intent is not None:
+        cfg.intent = intent
+    cfg.exchange = getattr(row, "exchange", None) or cfg.exchange
+    cfg.product = getattr(row, "product", None) or cfg.product
+    if expiry:
+        apply_expiry_close_fields(cfg, cfg.exchange)
+    return cfg
+
+
 async def _load_row(row_id):
     from sqlalchemy import select
     from backend.api.database import async_session

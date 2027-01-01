@@ -43,6 +43,7 @@ def _clean():
 def _broker(db, status, on_cancel=None, book=None, tag="rq-1", broker_id="zerodha_kite"):
     """`status` is a callable giving the current broker answer for the order;
     `book` the account's other orders, or an error to raise."""
+    from backend.api.algo import chase_recovery_guard as guard
     launched, cancels = [], []
 
     def orders():
@@ -74,8 +75,8 @@ def _broker(db, status, on_cancel=None, book=None, tag="rq-1", broker_id="zerodh
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=False), \
          patch("backend.api.routes.orders_helpers._broker_order_snapshot", snapshot), \
          patch.object(chase, "_run", run), \
-         patch.object(chase, "_get_broker",
-                      lambda account: SimpleNamespace(orders=orders, broker_id=broker_id)), \
+         patch.object(chase, "_get_broker", lambda account: SimpleNamespace(orders=orders)), \
+         patch.object(guard, "_known_broker_id", lambda account: broker_id), \
          patch.object(chase, "_CH_CANCEL_CONFIRM_WAIT_S", 0), \
          patch.object(chase, "chase_order", loop_stub):
         yield launched, cancels
@@ -214,9 +215,10 @@ async def test_a_cold_lot_row_is_left_alone_until_the_lot_loads(db, alerts):
     assert cancels == ["B1"] and len(launched) == 1
 
 
-def _other(order_id, state="OPEN", tag="rq-1", quantity=100, filled=0):
-    return {"order_id": order_id, "status": state, "tag": tag,
-            "quantity": quantity, "filled_quantity": filled}
+def _other(order_id, state="OPEN", tag="rq-1", quantity=100, filled=0,
+           side="BUY", symbol="SYM"):
+    return {"order_id": order_id, "status": state, "tag": tag, "tradingsymbol": symbol,
+            "transaction_type": side, "quantity": quantity, "filled_quantity": filled}
 
 
 def _superseded():
@@ -378,7 +380,7 @@ async def _stuck_pass(db, **kw):
 @pytest.mark.parametrize("intent", ["close", None], ids=["close", "blank intent"])
 async def test_a_released_hold_takes_over_the_order_already_placed(db, alerts, intent):
     await _add(db, _released(intent=intent))
-    other = _other("B2")
+    other = _other("B2", side="SELL")
 
     async def cancelled():
         other["status"] = "CANCELLED"
@@ -400,7 +402,7 @@ async def test_a_released_hold_takes_over_the_order_already_placed(db, alerts, i
 
 async def test_a_taken_over_close_waits_while_trading_is_halted(db, alerts):
     await _add(db, _released())
-    other = _other("B2")
+    other = _other("B2", side="SELL")
     await _stuck_pass(db, book=[other])
     with _broker(db, lambda: GONE, book=[other]) as (launched, cancels), \
          patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
@@ -413,7 +415,7 @@ async def test_a_taken_over_close_waits_while_trading_is_halted(db, alerts):
 async def test_a_released_close_that_already_filled_is_finished_not_refused(db, alerts):
     from backend.api.algo import order_release as rel
     await _add(db, _released())
-    other = _other("B2", "COMPLETE", filled=100)
+    other = _other("B2", "COMPLETE", filled=100, side="SELL")
     await _stuck_pass(db, book=[other])
     flat = AsyncMock(return_value=(False, "position already flat", 0))
     with _broker(db, lambda: GONE, book=[other]) as (launched, cancels), \
@@ -443,7 +445,7 @@ async def test_one_failed_book_read_does_not_strand_a_released_close(db, alerts)
 
 @pytest.mark.parametrize("kw", [
     dict(broker_id="dhan"), dict(book=RuntimeError("down")),
-    dict(book=[_other("B2"), _other("B3")]),
+    dict(book=[_other("B2", side="SELL"), _other("B3", side="SELL")]),
 ], ids=["dhan", "book unreadable", "two orders"])
 async def test_a_released_hold_places_nothing_without_proof(db, alerts, kw):
     await _add(db, _released())
@@ -457,3 +459,78 @@ async def test_a_released_hold_with_a_proven_empty_book_resumes(db, alerts):
     await _add(db, _released())
     released, _, _ = await _stuck_pass(db, tag="rq-9")
     released.assert_awaited_once()
+
+
+# ── third review round ───────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("accounts,expected", [
+    ([{"account": "TEST001", "broker_id": "zerodha_kite"}], ""),
+    ([{"account": "TEST001", "broker_id": ""}], None),      # type missing: defaults to Kite
+    ([{"account": "OTHER", "broker_id": "zerodha_kite"}], None),
+    ([{"account": "TEST001", "broker_id": "dhan"}], None),
+], ids=["kite", "type missing", "not loaded", "dhan"])
+async def test_absence_needs_a_known_account_type_in_conn_service_mode(alerts, accounts, expected):
+    from backend.api.algo import chase_recovery_guard as guard
+    from backend.brokers import registry
+    from backend.brokers.client.remote_broker import RemoteBroker
+    from backend.brokers.connections import Connections
+    row = _deferred(broker_order_id=None)
+    with patch("backend.brokers.client.is_cutover_on", return_value=True), \
+         patch("backend.brokers.client.remote_broker.list_remote_accounts",
+               return_value=accounts), \
+         patch.object(Connections(), "conn", {}), \
+         patch.object(Connections(), "_broker_id_map", {}, create=True), \
+         patch.dict(registry._REMOTE_BROKER_ID_CACHE, {}, clear=True), \
+         patch.object(RemoteBroker, "orders", lambda self: []):
+        assert await guard.unsaved_order(row, "") == expected
+
+
+@pytest.mark.parametrize("kw", [dict(side="SELL"), dict(symbol="OTHER")], ids=["side", "symbol"])
+async def test_a_tagged_order_for_another_leg_is_not_taken_over(db, alerts, kw):
+    await _add(db, _superseded())
+    with _broker(db, lambda: GONE, book=[_other("B2", **kw)]) as (launched, cancels):
+        assert await _sweep_twice() == 1
+    assert cancels == [] and len(launched) == 1
+
+
+async def test_an_order_recovery_cancelled_needs_no_lookup(db, alerts):
+    from backend.api.algo import chase_recovery_guard as guard
+    await _add(db, _deferred())
+    guard.cancel_sent("B1")
+    with _broker(db, lambda: GONE, broker_id="dhan", tag="") as (launched, _):
+        assert await _sweep_twice() == 1
+    assert len(launched) == 1
+    alerts.assert_not_called()
+
+
+@pytest.mark.parametrize("row_kw,handed", [
+    (dict(detail="x · released by auto"), True),
+    (dict(next_attempt_at=1.0), True),
+    (dict(), False),                                          # a plain ticket order
+], ids=["released hold", "chased", "not chased"])
+async def test_the_active_chases_route_hands_an_adopted_order_to_recovery(db, row_kw, handed):
+    from backend.api.routes import orders, orders_no_id_guard as g
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    await _add(db, _order(engine="live", broker_order_id=None,
+                          created_at=datetime(2020, 1, 1, tzinfo=timezone.utc), **row_kw))
+    with patch.object(g, "find_order_id_by_tag", AsyncMock(return_value=(True, "B2"))):
+        assert await orders._rco_reconcile_no_id_row(await _row(db)) is False
+    row = await _row(db)
+    assert row.broker_order_id == "B2"
+    assert (ot._HALT_DEFERRED_LIVE_CHASE_ROWS == {1}) is handed
+    assert bool(row.next_attempt_at) is handed
+    assert (row.intent == "close") is ("detail" in row_kw)
+
+
+async def test_restart_recovery_of_an_expiry_close_keeps_its_tier_and_hold_fields(db, alerts):
+    from backend.api.routes.orders_helpers import _live_chase_config
+    await _add(db, _deferred(superseded_broker_order_ids_json='["B1"]',
+                             detail="Pending: expiry close (held by default) · chase tier LOW"))
+    with _broker(db, lambda: GONE) as (launched, _), \
+         patch("backend.api.algo.order_release._verify_close_resume_after_fill_reconcile",
+               AsyncMock(return_value="ok")):
+        assert await _sweep_twice() == 1
+    cfg = launched[0]["cfg"]
+    low = _live_chase_config("low")
+    assert (cfg.interval_seconds, cfg.max_attempts) == (low.interval_seconds, low.max_attempts)
+    assert cfg.intent == "close" and cfg.rejection_hold_policy

@@ -6,6 +6,7 @@ broker, rejected, expired) settles the row, and an unclear state places nothing.
 """
 from __future__ import annotations
 
+import asyncio
 import time
 
 from backend.shared.helpers.ramboq_logger import get_logger
@@ -77,7 +78,20 @@ def _could_be_live(order: dict) -> bool:
             or bool(int(order.get("filled_quantity") or 0)))
 
 
-def _proves_absence(row, own_id: str, book: dict, broker) -> bool:
+def _known_broker_id(account: str) -> "str | None":
+    """Type of a loaded account as it was stated, never the Kite default that
+    `get_broker` fills in when the type is unknown."""
+    from backend.brokers.client import is_cutover_on
+    if is_cutover_on():
+        from backend.brokers.client.remote_broker import list_remote_accounts
+        return next((r.get("broker_id") for r in list_remote_accounts()
+                     if r.get("account") == account), None)
+    from backend.brokers.connections import Connections
+    conns = Connections()
+    return getattr(conns, "_broker_id_map", {}).get(account) if account in conns.conn else None
+
+
+async def _proves_absence(row, own_id: str, book: dict) -> bool:
     """The book would have shown an unsaved order by its tag. With an own order:
     it shows the tag on it. Without one: a Kite book (Dhan and Groww carry no
     tag) for a row of today's session (the book holds today's orders only)."""
@@ -85,7 +99,16 @@ def _proves_absence(row, own_id: str, book: dict, broker) -> bool:
         return str(book[own_id].get("tag") or "") == f"rq-{row.id}"
     from backend.api.helpers.kite_accounts import is_kite_broker_id
     from backend.api.routes.orders_partial_fill import _created_today
-    return is_kite_broker_id(getattr(broker, "broker_id", None)) and _created_today(row)
+    if not _created_today(row):
+        return False
+    return is_kite_broker_id(await asyncio.to_thread(_known_broker_id, row.account))
+
+
+def _is_this_leg(order: dict, row) -> bool:
+    return (str(order.get("tag") or "") == f"rq-{row.id}"
+            and str(order.get("tradingsymbol") or "") == str(row.symbol)
+            and str(order.get("transaction_type") or "").upper()
+            == str(row.transaction_type).upper())
 
 
 async def unsaved_order(row, own_id: "str | None") -> "str | None":
@@ -106,7 +129,7 @@ async def unsaved_order(row, own_id: "str | None") -> "str | None":
         return None
     known = set(_superseded_ids(row)) | {own_id}
     others = [i for i, o in book.items() if i not in known
-              and str(o.get("tag") or "") == f"rq-{row.id}" and _could_be_live(o)]
+              and _is_this_leg(o, row) and _could_be_live(o)]
     if len(others) > 1:
         alert_once(row, "unsaved-orders", (
             f"Chase recovery: orders {', '.join(others)} carry this row's tag and were never "
@@ -114,7 +137,7 @@ async def unsaved_order(row, own_id: "str | None") -> "str | None":
         return None
     if others:
         return others[0]
-    if _proves_absence(row, own_id, book, broker):
+    if await _proves_absence(row, own_id, book):
         return ""
     alert_once(row, "no-proof", (
         f"Chase recovery: the broker's book cannot show whether an order was already placed "
@@ -145,7 +168,8 @@ async def current_order(session_factory, row, own_id: str, query):
     at once (None: nothing may be placed, ENDED: the row is settled). `query`
     reads an order's status and cancels it while it rests."""
     status = await query(own_id)
-    if not (status and status.get("over")):
+    # an id recovery itself cancelled has no replacement yet: nothing to look up
+    if not (status and status.get("over")) or str(own_id) in _CANCEL_SENT:
         return own_id, status
     # the own order is over, so a replacement may exist whose id was never saved
     other = await adopt_unsaved(session_factory, row, own_id)
@@ -162,7 +186,7 @@ async def resume_unsaved(row_id: int) -> bool:
     """Before a released close is placed again: True when it must not be. An order
     already placed is handed to the 30s deferred sweep (HALT, kill, status and
     position checks are all there). Unproven absence is tried again next pass."""
-    from sqlalchemy import select, update
+    from sqlalchemy import select
     from backend.api.background_tasks import order_tasks as ot
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
@@ -176,14 +200,28 @@ async def resume_unsaved(row_id: int) -> bool:
     if found is None:
         ot._STUCK_OPEN_RETRIED.discard(row_id)
         return True
-    async with async_session() as s:  # next_attempt_at: a restart recovers it too
-        await s.execute(update(AlgoOrder).where(AlgoOrder.id == row_id).values(
-            broker_order_id=found, intent="close",  # a released hold is always a close
-            next_attempt_at=time.time()))
+    async with async_session() as s:
+        row = (await s.execute(
+            select(AlgoOrder).where(AlgoOrder.id == row_id).with_for_update())).scalar_one()
+        hand_to_recovery(row, found)
         await s.commit()
-    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(row_id)
-    logger.warning("[CHASE-RECOVERY] #%s: took over unsaved order %s", row_id, found)
     return True
+
+
+def hand_to_recovery(row, broker_order_id: str) -> None:
+    """Record an order found by tag on its row (caller holds the row and
+    commits). A chased row, or a released hold, is also left to the 30s deferred
+    sweep, which works the order; a released hold is always a close."""
+    from backend.api.background_tasks import order_tasks as ot
+    row.broker_order_id = broker_order_id
+    released = "released by" in (getattr(row, "detail", None) or "")
+    if row.status != "OPEN" or not (released or getattr(row, "next_attempt_at", None)):
+        return
+    if released:
+        row.intent = "close"
+    row.next_attempt_at = time.time()  # a restart recovers it too
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
+    logger.warning("[CHASE-RECOVERY] #%s: took over unsaved order %s", row.id, broker_order_id)
 
 
 async def overtaken(session_factory, row_id: int) -> bool:

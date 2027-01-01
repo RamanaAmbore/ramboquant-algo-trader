@@ -843,8 +843,8 @@ async def _recover_one_live_chase_row(
     """Resume a single interrupted live chase for *row* — the per-row
     body shared by `recover_live_chases()` (the boot-time sweep) and
     `_recover_halt_deferred_live_chases_once()` (the HALT-deferred retry
-    sweep). Builds a `ChaseConfig` from `_chase_default_cfg()`, threads
-    the row's own `intent`/`exchange`/`product`, reconciles the true
+    sweep). Builds the config from `_chase_default_cfg()` through
+    `recovery_config()`, reconciles the true
     already-filled quantity (cancelling any orphaned resting order in
     the process), and calls `chase_order(..., cfg=cfg, ...)` as a
     tracked background task.
@@ -881,19 +881,15 @@ async def _recover_one_live_chase_row(
     checked; a stale-price open-intent resume is a known residual risk.
     """
     from backend.api.algo.chase import (
-        chase_order, ChaseConfig, _chase_default_cfg, _ch_append_superseded_id)
+        chase_order, _chase_default_cfg, _ch_append_superseded_id)
+    from backend.api.algo.expiry_close_resume import recovery_config
     from backend.api.routes.orders_helpers import _LIVE_CHASE_TASKS
     from backend.api.algo.chase_state import hold_chase_active, release_chase_hold
 
     hold_chase_active(row.id)  # postbacks must not end the row under our own cancel (#212)
     launched = False
     try:
-        cfg: ChaseConfig = _chase_default_cfg()
-        _intent = getattr(row, "intent", None)
-        if _intent is not None:
-            cfg.intent = _intent
-        cfg.exchange = getattr(row, "exchange", None) or cfg.exchange
-        cfg.product  = getattr(row, "product",  None) or cfg.product
+        cfg = recovery_config(row, _chase_default_cfg())
 
         # C4 — reconcile the true fill state (+ cancel any orphaned
         # resting order) BEFORE restarting the chase, so the first
