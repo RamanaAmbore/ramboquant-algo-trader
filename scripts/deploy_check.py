@@ -96,6 +96,21 @@ def check_hooks_path(r):
     return [f"core.hooksPath is '{val}' (leaked sandbox path?). Repair: git config --local --unset core.hooksPath"]
 
 
+def check_hook_copy(r, repo=None):
+    """Warn when the installed pre-push hook is missing or older than tools/hooks (#205)."""
+    repo = repo or REPO
+    rc, out = git(r, "rev-parse", "--git-common-dir")
+    source = repo / "tools" / "hooks" / "pre-push"
+    if rc != 0 or not out.strip() or not source.is_file():
+        return []
+    installed = repo / out.strip() / "hooks" / "pre-push"
+    if installed.is_file() and installed.read_bytes() == source.read_bytes():
+        return []
+    state = "differs from" if installed.is_file() else "is missing; source:"
+    return [f"installed pre-push hook {state} tools/hooks/pre-push. Repair: "
+            "cp tools/hooks/pre-push .git/hooks/pre-push && chmod +x .git/hooks/pre-push"]
+
+
 def check_hygiene_lock(r, hyg=None):
     pidf = (hyg or HYG) / "lock" / "pid"
     if not pidf.is_file():
@@ -253,6 +268,7 @@ def preflight(env, r, out=print, held=()):
     if note:
         info.append(note)
     info.append(pr_count(r))
+    warns += check_hook_copy(r)
     warns += check_unit_drift(r, env)
     for i in info:
         out("INFO " + i)
