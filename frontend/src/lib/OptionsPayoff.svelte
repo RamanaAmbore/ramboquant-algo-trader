@@ -1349,11 +1349,6 @@
       No payoff data.
     </div>
   {:else}
-    {#if isZoomed}
-      <button type="button" class="payoff-reset"
-              aria-label="Reset zoom"
-              onclick={resetZoom}>reset zoom</button>
-    {/if}
     <!-- RefreshButton is now rendered by the parent page in the card
          header (canonical icon placement) — never on the chart canvas.
          The legacy `onRefresh` prop remains so existing callsites stay
@@ -1413,6 +1408,11 @@
          use:chartSize={(w, h) => { W = w; _measuredH = h; }}>
     <!-- Top-right Holdings/Draft toggle stack (iteration 3 relocation; see toggleStack snippet). -->
     {@render toggleStack()}
+    {#if isZoomed}
+      <button type="button" class="payoff-reset"
+              aria-label="Reset zoom"
+              onclick={resetZoom}>reset zoom</button>
+    {/if}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <!-- Payoff SVG: wheel-zoom + drag-pan + click-pin are pointer-native.
