@@ -7,6 +7,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 from sqlalchemy import select, text
+from sqlalchemy.engine import make_url
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from backend.api.algo import chase
@@ -26,9 +27,19 @@ def _parents(tables):
     return found
 
 
+def _refuse_a_real_database(url: str) -> None:
+    """The fixture drops the schema, so a Postgres URL must be a throwaway."""
+    u = make_url(url)
+    if u.drivername.startswith("sqlite"):
+        return
+    if u.host not in ("127.0.0.1", "localhost") or not (u.database or "").startswith("lots211"):
+        raise RuntimeError("LOT_TEST_DB_URL must be a local throwaway database named lots211*")
+
+
 @pytest.fixture
 async def db(tmp_path):
     url = os.environ.get("LOT_TEST_DB_URL") or f"sqlite+aiosqlite:///{tmp_path}/lots.db"
+    _refuse_a_real_database(url)
     engine = create_async_engine(url)
     tables = [m.__table__ for m in (Strategy, AlgoOrder, StrategyLot)]
     async with engine.begin() as conn:
@@ -538,3 +549,64 @@ async def test_rows_that_cannot_book_do_not_starve_the_sweep_and_are_alerted(db,
         await pf.sweep_unbooked_fills(limit=2)
     assert [lot.open_order_id for lot in await _lots(db)] == [3]
     assert alerts.call_count == 2                            # once per stuck row
+
+
+@pytest.mark.parametrize("url", [
+    "postgresql+asyncpg://u@db.example.com/lots211",
+    "postgresql+asyncpg://u@127.0.0.1:5432/ramboq_dev",
+    "postgresql+asyncpg://u@localhost/ramboq",
+])
+def test_the_schema_dropping_fixture_refuses_a_real_database(url):
+    with pytest.raises(RuntimeError):
+        _refuse_a_real_database(url)
+
+
+# ── the chase panel's own broker snapshot ────────────────────────────────────
+
+async def _panel_reconcile(db, **fills):
+    """`/chases/active`: cached broker orders, through its snapshot, into the row."""
+    from backend.api.routes import orders
+    rows = [SimpleNamespace(order_id=oid, status="CANCELLED", average_price=px,
+                            filled_quantity=f, tradingsymbol="SYM", qty_unverified=False)
+            for oid, (f, px) in fills.items()]
+    with patch.object(orders, "ensure_lot_index", AsyncMock()), \
+         patch.object(orders, "get_or_fetch", AsyncMock(return_value=SimpleNamespace(rows=rows))):
+        snapshot = await orders._chase_snapshot_broker_status_by_id()
+    await orders._rco_reconcile_live_row(await _row(db), snapshot)
+
+
+@pytest.mark.asyncio
+async def test_chase_panel_reconcile_books_the_broker_fill(db):
+    await _add(db, _order())
+    await _panel_reconcile(db, B1=(30, 10))
+    assert (await _row(db)).status == "CANCELLED"
+    assert [lot.qty for lot in await _lots(db)] == [30]
+
+
+@pytest.mark.asyncio
+async def test_chase_panel_reconcile_counts_a_replaced_order(db):
+    await _add(db, _chased(filled_quantity=0, fill_price=None))
+    await _panel_reconcile(db, B1=(30, 10), B2=(20, 13))
+    assert await _open_qty(db) == 50
+
+
+# ── MCX contracts whose lot really is 1 ──────────────────────────────────────
+
+@pytest.mark.parametrize("symbol,filled_in_lots", [
+    ("GOLDPETAL27JANFUT", False), ("SILVERMIC27FEBFUT", False), ("SILVER10027JANFUT", False),
+    ("GOLDM27JANFUT", True), ("ALUMINIUM27JANFUT", True),
+])
+def test_only_a_contract_with_a_larger_lot_needs_it_loaded(symbol, filled_in_lots):
+    from backend.api.routes.orders_partial_fill import snapshot_entry
+    entry = snapshot_entry(SimpleNamespace(status="CANCELLED", average_price=10, filled_quantity=3,
+                                           tradingsymbol=symbol, qty_unverified=True))
+    assert entry["unverified_fill"] is filled_in_lots
+
+
+def test_tail_sweep_reads_a_lot_one_contract_without_the_index():
+    from backend.api.algo import order_tail_sweep as tail
+    from backend.brokers.adapters.kite import _LOT_INDEX
+    row = SimpleNamespace(exchange="MCX", symbol="GOLDPETAL27JANFUT", account="TEST001")
+    with patch.dict(_LOT_INDEX, {}, clear=True), \
+         patch.object(chase, "_ch_mcx_lots_broker", return_value=True):
+        assert tail._unverified_fill(row, 3) is False

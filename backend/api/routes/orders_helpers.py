@@ -901,6 +901,7 @@ async def _broker_order_snapshot() -> dict[str, dict]:
     try:
         from backend.api.cache import get_or_fetch
         from backend.brokers.adapters.kite import ensure_lot_index
+        from backend.api.routes.orders_partial_fill import snapshot_entry
         await ensure_lot_index()
         _ord_resp = await asyncio.wait_for(
             get_or_fetch("orders", _fetch_orders, ttl_seconds=_ORDERS_TTL),
@@ -909,12 +910,7 @@ async def _broker_order_snapshot() -> dict[str, dict]:
         for _o in (_ord_resp.rows or []):
             _bid = str(getattr(_o, "order_id", "") or "")
             if _bid:
-                out[_bid] = {
-                    "status": str(getattr(_o, "status", "") or "").upper(),
-                    "average_price": float(getattr(_o, "average_price", 0) or 0),
-                    "filled_quantity": int(getattr(_o, "filled_quantity", 0) or 0),
-                    "unverified_fill": getattr(_o, "qty_unverified", False) is True,  # in lots
-                }
+                out[_bid] = snapshot_entry(_o)
     except Exception as _e:
         logger.debug(f"_broker_order_snapshot failed (treated as unavailable): {_e}")
     return out

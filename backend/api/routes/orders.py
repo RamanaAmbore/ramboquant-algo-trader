@@ -117,6 +117,7 @@ from backend.api.routes.orders_postback import (  # noqa: E402
 
 import time as _time  # used by _postback_broadcast_fanout for ts fields
 from backend.api.routes.orders_close_guard import first_fill_report
+from backend.api.routes.orders_partial_fill import snapshot_entry
 
 
 def _refuse_broker_mutation_on_dev(what: str) -> None:
@@ -199,7 +200,7 @@ def _chase_snapshot_paper_open_ids() -> Optional[set]:
 
 async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
     """Snapshot the cached live broker order book keyed by order_id.
-    Values are `{"status": <UPPER>, "average_price": <float>}`. On
+    Values are `orders_partial_fill.snapshot_entry` dicts. On
     cache miss returns an empty dict — callers treat that as "broker
     snapshot unavailable, keep row as OPEN".
     """
@@ -213,10 +214,7 @@ async def _chase_snapshot_broker_status_by_id() -> dict[str, dict]:
         for _o in (_ord_resp.rows or []):
             _bid = str(getattr(_o, "order_id", "") or "")
             if _bid:
-                out[_bid] = {
-                    "status": str(getattr(_o, "status", "") or "").upper(),
-                    "average_price": float(getattr(_o, "average_price", 0) or 0),
-                }
+                out[_bid] = snapshot_entry(_o)
     except asyncio.TimeoutError:
         logger.warning("chases/active broker snapshot timed out after 10s")
     except Exception as _oe:

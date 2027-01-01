@@ -5,6 +5,7 @@ Never imports from orders_helpers at module level.
 lot ledger. Every writer goes through `book_row_fill`, which books only the
 difference, under a row lock and in the same transaction as the lot."""
 import json
+import re
 
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -36,6 +37,29 @@ def _alert_once(row, why: str) -> None:
         )
     except Exception as e:
         logger.warning(f"[LEDGER] alert failed for order #{row.id}: {e}")
+
+
+def fill_in_lots(symbol: str, lot_size_unloaded: bool, filled: int) -> bool:
+    """True when a broker fill count is still in lots and so cannot be read as a
+    quantity. MCX contracts whose lot really is 1 never enter the lot index, and
+    for them lots are contracts."""
+    if not (lot_size_unloaded and filled):
+        return False
+    from backend.api.routes.instruments import _MCX_LOT_OVERRIDES
+    return not any(size == 1 and re.match(rf"{name}\d\d", symbol or "")
+                   for name, size in _MCX_LOT_OVERRIDES.items())
+
+
+def snapshot_entry(order) -> dict:
+    """One broker order as the truth accessor reads it."""
+    filled = int(getattr(order, "filled_quantity", 0) or 0)
+    return {
+        "status": str(getattr(order, "status", "") or "").upper(),
+        "average_price": float(getattr(order, "average_price", 0) or 0),
+        "filled_quantity": filled,
+        "unverified_fill": fill_in_lots(getattr(order, "tradingsymbol", ""),
+                                        getattr(order, "qty_unverified", False) is True, filled),
+    }
 
 
 def _superseded_ids(row) -> list[str]:

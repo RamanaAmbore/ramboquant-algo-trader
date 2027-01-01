@@ -59,8 +59,10 @@ def _unverified_fill(r, raw_filled: int) -> bool:
     MCX lot size), so it must not be read as a quantity (#211)."""
     from backend.api.algo.chase import _ch_mcx_lots_broker
     from backend.api.routes.orders_helpers import _mcx_qty_unverified
+    from backend.api.routes.orders_partial_fill import fill_in_lots
     broker_id = "kite" if _ch_mcx_lots_broker(r.account) else ""
-    return _mcx_qty_unverified(exch_or_default(r.exchange), r.symbol, broker_id, raw_filled)
+    unloaded = _mcx_qty_unverified(exch_or_default(r.exchange), r.symbol, broker_id, raw_filled)
+    return fill_in_lots(r.symbol, unloaded, raw_filled)
 
 
 async def tail_sweep_once(limit: int = 50) -> int:
