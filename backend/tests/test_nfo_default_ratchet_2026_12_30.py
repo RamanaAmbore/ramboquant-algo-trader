@@ -14,8 +14,8 @@ def _inline_defaults(source: str) -> list:
             if a.string == "or" and b.string in ('"NFO"', "'NFO'")]
 
 
-# Files at their size ceiling, where the import would grow them. Counts only go down.
-LEFT = {"algo/actions.py": 1, "algo/actions_paper.py": 3, "algo/sim/driver.py": 1}
+# No file is allowed an inline default any more.
+LEFT: dict = {}
 
 
 def test_no_inline_nfo_default_under_api():

@@ -23,9 +23,9 @@ import sys
 from typing import Any, NamedTuple
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 from backend.api.algo.expr_eval import eval_expr, ExprError
 from backend.api.algo.grammar import get_action_params_schema, exposed_columns_for_scope
-
 logger = get_logger(__name__)
 
 
@@ -1283,7 +1283,7 @@ async def _write_live_order(agent, action_type: str, resolved: dict,
     side     = str(resolved.get("side", "SELL"))
     qty      = int(resolved.get("qty") or 0)
     price    = resolved.get("price")
-    exchange = str(resolved.get("exchange") or "NFO")
+    exchange = exch_or_default(resolved.get("exchange"))
 
     price_str = f"@₹{price:,.2f}" if price is not None else "@MARKET"
     detail = (f"{agent.slug} → {action_type}: {side} {qty} "

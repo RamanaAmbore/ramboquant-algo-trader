@@ -6,12 +6,12 @@ Extracted from actions.py. Imports `_basket_margin_validate` and
 """
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 from backend.api.algo.expiry_close_cycle_action import paper_call_due as _cycle_due  # #127
 from backend.api.algo.actions_preflight import (
     _basket_margin_validate,
     _live_positions_in_scope,
 )
-
 logger = get_logger(__name__)
 
 
@@ -149,7 +149,7 @@ async def _write_paper_order(agent, action_type: str, resolved: dict, context: d
     side     = str(resolved["side"])
     qty      = int(resolved["qty"] or 0)
     price    = resolved.get("price")
-    exchange = resolved.get("exchange") or "NFO"
+    exchange = exch_or_default(resolved.get("exchange"))
 
     ok, reason = await _ap_dry_run_margin(account, symbol, side, qty, price, exchange)
 
@@ -229,7 +229,7 @@ async def _paper_chase_close(
             "side":     side,
             "qty":      abs(qty_held),
             "price":    price,
-            "exchange": str(p.get("exchange") or "NFO"),
+            "exchange": exch_or_default(p.get("exchange")),
         }, context)
 
 
@@ -314,7 +314,7 @@ async def _paper_place_or_close(
         "side":     side,
         "qty":      qty,
         "price":    price,
-        "exchange": str(params.get("exchange") or "NFO"),
+        "exchange": exch_or_default(params.get("exchange")),
     }, context)
 
 

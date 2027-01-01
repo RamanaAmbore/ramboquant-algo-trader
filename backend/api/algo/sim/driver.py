@@ -42,8 +42,8 @@ import pandas as pd
 import yaml
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.exchanges import exch_or_default
 from backend.shared.helpers.utils import resolved_deploy_branch
-
 logger = get_logger(__name__)
 
 from backend.api.algo.sim.sim_rows import (  # noqa: F401 - re-exported facade names
@@ -1478,7 +1478,7 @@ class SimDriver(SimMovesMixin, SimLiveSeedMixin):
         return {
             "account":          acct,
             "symbol":           sym,
-            "exchange":         row.get("exchange") or "NFO",
+            "exchange":         exch_or_default(row.get("exchange")),
             "transaction_type": side,
             "quantity":         abs(qty),
             "initial_price":    fill,
