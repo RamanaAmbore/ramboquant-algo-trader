@@ -32,7 +32,9 @@ async def _lookup(row, rows, broker_id="zerodha_kite", stale=(), open_=True, bro
     resp = SimpleNamespace(rows=rows, stale_accounts=list(stale))
     loaded = broker or (lambda: [SimpleNamespace(account="ZZ0000", broker_id=broker_id)])
     with patch.object(g, "_fetch_book", AsyncMock(return_value=resp)), \
-         patch("backend.brokers.registry.all_brokers", side_effect=loaded), \
+         patch("backend.api.algo.chase_recovery_guard._known_broker_id",
+               side_effect=lambda a: next(
+                   (b.broker_id for b in loaded() if b.account == a), None)), \
          patch("backend.api.background.is_any_segment_open_cached", return_value=open_):
         return await g.find_order_id_by_tag(row)
 

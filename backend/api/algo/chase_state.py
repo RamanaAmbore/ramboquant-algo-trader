@@ -263,6 +263,25 @@ async def _ch_clear_row_broker_id(algo_order_id: "int | None") -> None:
         _c.logger.warning(f"chase: clear stale broker id on row #{algo_order_id} failed: {_e}")
 
 
+async def _ch_mark_row_chased(algo_order_id: int | None) -> None:
+    """Set `next_attempt_at` before the first placement, so restart recovery
+    finds a row whose order id was never saved. Best-effort: a failed write
+    never stops the order."""
+    if not algo_order_id:
+        return
+    try:
+        from sqlalchemy import update
+        from backend.api.models import AlgoOrder
+        async with _c._async_session() as s:
+            await s.execute(update(AlgoOrder).where(
+                AlgoOrder.id == algo_order_id, AlgoOrder.status == "OPEN",
+                AlgoOrder.next_attempt_at.is_(None),
+            ).values(next_attempt_at=_c._time.time()))
+            await s.commit()
+    except Exception as e:
+        _c.logger.warning(f"[CHASE] #{algo_order_id} not marked as chased: {e}")
+
+
 def _ch_cfg_with_tag(cfg, algo_order_id: "int | None"):
     """Copy of `cfg` whose orders carry the row's tag `rq-<id>` (#56 G2), so an
     order whose id never came back can be found in the broker book."""

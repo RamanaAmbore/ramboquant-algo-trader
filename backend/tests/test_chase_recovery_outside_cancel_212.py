@@ -4,7 +4,7 @@ while it cancels and relaunches (#212). Only broker calls and the chase loop
 itself are stubbed."""
 import asyncio
 from contextlib import contextmanager
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, patch
 
@@ -355,8 +355,8 @@ async def test_a_past_day_row_with_no_id_places_nothing(db, alerts):
 
 def _released(**kw):
     return _order(engine="live", broker_order_id="", filled_quantity=0,
-                  transaction_type="SELL", detail="x · released by auto",
-                  **{"intent": "close", **kw})
+                  transaction_type="SELL",
+                  **{"intent": "close", "detail": "x · released by auto", **kw})
 
 
 async def _stuck_pass(db, **kw):
@@ -491,11 +491,13 @@ async def test_absence_needs_a_known_account_type_in_conn_service_mode(alerts, a
 
 
 @pytest.mark.parametrize("kw", [dict(side="SELL"), dict(symbol="OTHER")], ids=["side", "symbol"])
-async def test_a_tagged_order_for_another_leg_is_not_taken_over(db, alerts, kw):
+async def test_a_tagged_order_for_another_leg_places_nothing_and_alerts(db, alerts, kw):
     await _add(db, _superseded())
     with _broker(db, lambda: GONE, book=[_other("B2", **kw)]) as (launched, cancels):
-        assert await _sweep_twice() == 1
-    assert cancels == [] and len(launched) == 1
+        assert await _sweep_twice() == 0
+    assert launched == [] and cancels == []
+    alerts.assert_called_once()
+    assert (await _row(db)).broker_order_id == "B1"
 
 
 async def test_an_order_recovery_cancelled_needs_no_lookup(db, alerts):
@@ -540,3 +542,151 @@ async def test_restart_recovery_of_an_expiry_close_keeps_its_tier_and_hold_field
     low = _live_chase_config("low")
     assert (cfg.interval_seconds, cfg.max_attempts) == (low.interval_seconds, low.max_attempts)
     assert cfg.intent == "close" and cfg.rejection_hold_policy
+
+
+# ── fourth review round ──────────────────────────────────────────────────────
+
+@pytest.mark.parametrize("conn_cls,expected", [
+    ("KiteConnection", (True, None)), ("DhanConnection", (False, None)),
+], ids=["kite", "default-typed dhan"])
+async def test_a_default_typed_account_never_proves_a_row_rejected(conn_cls, expected):
+    from backend.api.routes import orders_no_id_guard as g
+    from backend.brokers import registry
+    from backend.brokers.connections import Connections
+    accounts = [{"account": "TEST001", "broker_id": "zerodha_kite", "conn_cls": conn_cls}]
+    row = _deferred(broker_order_id=None)
+    with patch("backend.brokers.client.is_cutover_on", return_value=True), \
+         patch("backend.brokers.client.remote_broker.list_remote_accounts",
+               return_value=accounts), \
+         patch.object(Connections(), "conn", {}), \
+         patch.object(Connections(), "_broker_id_map", {}, create=True), \
+         patch.dict(registry._REMOTE_BROKER_ID_CACHE, {}, clear=True), \
+         patch("backend.api.background.is_any_segment_open_cached", return_value=True), \
+         patch.object(g, "_fetch_book",
+                      AsyncMock(return_value=SimpleNamespace(rows=[], stale_accounts=[]))):
+        assert await g.find_order_id_by_tag(row) == expected
+
+
+@pytest.mark.parametrize("intent,resumed", [(None, False), ("open", False), ("close", True)])
+async def test_a_released_rejection_hold_is_never_forced_to_a_close(db, alerts, intent, resumed):
+    await _add(db, _released(intent=intent,
+                             detail="x · released by op at t (resuming chase)"))
+    released, launched, _ = await _stuck_pass(db, tag="rq-9")
+    assert released.await_count == (1 if resumed else 0) and launched == []
+    assert alerts.call_count == (0 if resumed else 1)
+    assert (await _row(db)).intent == intent
+
+
+async def test_a_chased_row_is_marked_before_its_first_placement(db, alerts):
+    """A crash between the first placement and saving its id: a restart finds the row."""
+    await _add(db, _order(engine="live", broker_order_id=None, filled_quantity=0,
+                          created_at=datetime.now(timezone.utc)))
+    marked = []
+
+    async def run(fn, *args):
+        if fn is chase._get_depth:
+            return {"buy": [{"price": 100.0, "quantity": 100}],
+                    "sell": [{"price": 100.05, "quantity": 100}]}
+        if fn is chase._place_order:
+            marked.append((await _row(db)).next_attempt_at)
+            raise asyncio.CancelledError            # the process dies here
+        return None
+
+    with patch.object(chase_state._c, "_async_session", db), \
+         patch("backend.shared.helpers.utils.is_prod_branch", return_value=True), \
+         patch("backend.api.algo.agent_engine._symbol_exchange_open", return_value=True), \
+         patch("backend.api.algo.agent_engine._build_now_ctx", return_value={}), \
+         patch.object(chase, "_ch_seed_pre_fill_net_qty", AsyncMock()), \
+         patch.object(chase, "_get_broker", lambda account: SimpleNamespace()), \
+         patch.object(chase, "_run", run), pytest.raises(asyncio.CancelledError):
+        await chase.chase_order("TEST001", "SYM", "BUY", 100, algo_order_id=1,
+                                cfg=chase.ChaseConfig(exchange="NFO", interval_seconds=0))
+    assert marked and marked[0]
+
+
+async def test_boot_recovery_checks_a_never_placed_close_against_the_position(db, alerts):
+    await _add(db, _deferred(broker_order_id=None, intent="close",
+                             created_at=datetime.now(timezone.utc) - timedelta(minutes=3)))
+    check = AsyncMock(return_value="fail")
+    with _broker(db, lambda: GONE) as (launched, _), \
+         patch("backend.api.algo.order_release._verify_close_resume_after_fill_reconcile", check):
+        await ot.recover_live_chases()
+        await _chases()
+    check.assert_awaited_once()
+    assert launched == []
+
+
+# ── a restart seconds after the crash ────────────────────────────────────────
+
+def _young(**kw):
+    return _deferred(broker_order_id=None,
+                     created_at=datetime.now(timezone.utc) - timedelta(seconds=5), **kw)
+
+
+@pytest.mark.parametrize("kw,launches,cancels_expected,alerted,order_id", [
+    (dict(book=[_other("B2")]), 1, ["B2"], 0, "B2"),
+    (dict(tag="rq-9"), 1, [], 0, None),
+    (dict(broker_id="dhan", tag="rq-9"), 0, [], 1, None),
+], ids=["tagged order found", "proven absent", "dhan"])
+async def test_a_row_seconds_old_at_boot_is_recovered_by_the_sweep(
+        db, alerts, kw, launches, cancels_expected, alerted, order_id):
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    await _add(db, _young())
+
+    async def cancelled():
+        for o in kw.get("book", []):
+            o["status"] = "CANCELLED"
+
+    with _broker(db, lambda: GONE, cancelled, **kw) as (launched, cancels):
+        await ot.recover_live_chases()
+        await _chases()
+        assert launched == []                       # never resumed at boot
+        await ot._recover_halt_deferred_live_chases_once()
+        await _chases()
+    assert len(launched) == launches and cancels == cancels_expected
+    assert alerts.call_count == alerted
+    assert (await _row(db)).broker_order_id == order_id
+
+
+async def test_a_released_close_has_one_owner_at_boot(db, alerts):
+    await _add(db, _released(next_attempt_at=1.0,
+                             created_at=datetime.now(timezone.utc) - timedelta(minutes=3)))
+    ot._HALT_DEFERRED_LIVE_CHASE_ROWS.clear()
+    with _broker(db, lambda: GONE, tag="rq-9") as (launched, _):
+        await ot.recover_live_chases()
+        await _chases()
+    assert launched == [] and ot._HALT_DEFERRED_LIVE_CHASE_ROWS == set()
+    released, _, _ = await _stuck_pass(db, tag="rq-9")
+    released.assert_awaited_once()
+
+
+@pytest.mark.parametrize("kw", [dict(side="SELL"), dict(symbol="OTHER")], ids=["side", "symbol"])
+async def test_a_tagged_order_for_another_leg_never_rejects_the_row(kw):
+    from backend.api.routes import orders_no_id_guard as g
+    book = SimpleNamespace(rows=[SimpleNamespace(
+        order_id="B2", tag="rq-1", tradingsymbol=kw.get("symbol", "SYM"),
+        transaction_type=kw.get("side", "BUY"))], stale_accounts=[])
+    with patch.object(g, "_fetch_book", AsyncMock(return_value=book)), \
+         patch.object(g, "_book_proves_absence", return_value=True):
+        assert await g.find_order_id_by_tag(_deferred(broker_order_id=None)) == (False, None)
+
+
+@pytest.mark.parametrize("error", [None, "read timed out"], ids=["confirm timeout", "error"])
+async def test_an_abandoned_ticket_chase_is_never_resumed_after_a_restart(db, alerts, error):
+    from backend.api.algo import kill_intent
+    from backend.api.routes import orders_helpers as oh
+    await _add(db, _deferred(broker_order_id=None))
+
+    async def stalled(**kw):
+        if error:
+            kw["on_event"]("error", {"error": error})
+        await asyncio.sleep(0.2)
+
+    with patch.object(chase, "chase_order", stalled), \
+         patch.object(oh, "_LIVE_CHASE_CONFIRM_TIMEOUT_S", 0.05), \
+         patch("backend.api.database.async_session", db), \
+         pytest.raises(RuntimeError):
+        await oh._start_live_chase("TEST001", "SYM", "NFO", "BUY", 100, "low",
+                                   algo_order_id=1)
+    assert kill_intent.has_kill_intent(await _row(db))
+    await asyncio.gather(*list(oh._LIVE_CHASE_TASKS), return_exceptions=True)

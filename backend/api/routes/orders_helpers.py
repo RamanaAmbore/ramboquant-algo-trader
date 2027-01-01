@@ -464,6 +464,7 @@ async def _start_live_chase(account: str, symbol: str, exchange: str,
                     account, quantity, _err,
                 )
 
+    from backend.api.algo.kill_intent import persist_kill_intent
     _chase_task = asyncio.create_task(chase_order(
         account=account, symbol=symbol,
         transaction_type=transaction_type, quantity=quantity,
@@ -504,16 +505,18 @@ async def _start_live_chase(account: str, symbol: str, exchange: str,
             await asyncio.wait({_chase_task}, timeout=10)
         elif not _chase_task.done():
             _chase_task.cancel()
+        if _abandoned.get("evt") != "chase_failed" and algo_order_id:
+            await persist_kill_intent(algo_order_id)  # a restart must not resume it (#216)
         raise
     except asyncio.TimeoutError:
-        # No event at all within the confirm window — chase_order's
-        # FIRST place_order call may still be in flight on the executor
-        # thread. Do NOT hard-cancel (chase_order has no CancelledError
-        # handling; the broker call would land untracked). Mark
-        # abandoned so a late order_placed gets killed via on_event
-        # above, and surface a descriptive error instead of a blank
-        # TimeoutError.
+        # No event within the confirm window: the first place_order may still
+        # be in flight. Do NOT hard-cancel (chase_order has no CancelledError
+        # handling, so the order would land untracked). Mark abandoned so a
+        # late order_placed is killed by on_event above (and, across a
+        # restart, by the persisted kill intent), and raise a descriptive error.
         _abandoned["v"] = True
+        if algo_order_id:
+            await persist_kill_intent(algo_order_id)
         raise ChaseConfirmTimeout(
             f"chase confirm timed out after {_LIVE_CHASE_CONFIRM_TIMEOUT_S}s "
             f"waiting for the first order_placed event — chase task left "

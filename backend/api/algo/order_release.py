@@ -518,8 +518,8 @@ async def _verify_close_resume_after_fill_reconcile(
     %'`, `broker_order_id==""`) guarantees no broker order was ever
     placed for that row. A HALT-deferred row is selected on
     `next_attempt_at IS NOT NULL`, and `chase.py`'s own `_ch_apply_
-    broker_sync_fields()` always writes `next_attempt_at` together with
-    `broker_order_id` on every cancel-and-replace — so this row almost
+    broker_sync_fields()` writes `next_attempt_at` with `broker_order_id`
+    on every placement (a chased row is also marked before its first) — so
     always HAS a (now-reconciled/cancelled) resting broker order, and
     `_verify_stuck_open_resume()` would silently "skip" — never actually
     re-verify — nearly every one of them.

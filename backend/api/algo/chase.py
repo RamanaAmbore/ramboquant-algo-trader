@@ -856,6 +856,7 @@ async def _chase_order_impl(
     # genuine pre-fill state instead of re-reading a post-fill snapshot.
     # No-op when algo_order_id is None (see _ch_seed_pre_fill_net_qty).
     await _ch_seed_pre_fill_net_qty(algo_order_id, account, cfg.exchange, symbol)
+    await _ch_mark_row_chased(algo_order_id)  # before any placement (#216)
 
     result = ChaseResult(
         account=account, symbol=symbol,
@@ -1123,7 +1124,7 @@ from backend.api.algo.chase_state import (  # noqa: E402,F401
     _ch_mark_ambiguous_abort,
     _ch_pop_ambiguous_abort,
     _ch_backstop_reconcile_one,
-    _ch_append_superseded_id, _ch_clear_row_broker_id, _ch_cfg_with_tag,
+    _ch_append_superseded_id, _ch_clear_row_broker_id, _ch_cfg_with_tag, _ch_mark_row_chased,
     _CH_FILL_BOOK, _ch_vwap_note, _ch_vwap_pop,
 )
 from backend.api.algo.chase_broker import (  # noqa: E402,F401

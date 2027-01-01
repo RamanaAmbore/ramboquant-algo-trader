@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import asyncio
 import time
+from datetime import timezone
 
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -110,8 +111,7 @@ async def _proves_absence(row, own_id: str, book: dict) -> bool:
 
 
 def _is_this_leg(order: dict, row) -> bool:
-    return (str(order.get("tag") or "") == f"rq-{row.id}"
-            and str(order.get("tradingsymbol") or "") == str(row.symbol)
+    return (str(order.get("tradingsymbol") or "") == str(row.symbol)
             and str(order.get("transaction_type") or "").upper()
             == str(row.transaction_type).upper())
 
@@ -134,11 +134,12 @@ async def unsaved_order(row, own_id: "str | None") -> "str | None":
         return None
     known = set(_superseded_ids(row)) | {own_id}
     others = [i for i, o in book.items() if i not in known
-              and _is_this_leg(o, row) and _could_be_live(o)]
-    if len(others) > 1:
+              and str(o.get("tag") or "") == f"rq-{row.id}" and _could_be_live(o)]
+    if len(others) > 1 or not all(_is_this_leg(book[i], row) for i in others):
         alert_once(row, "unsaved-orders", (
-            f"Chase recovery: orders {', '.join(others)} carry this row's tag and were never "
-            f"saved on it; nothing was placed. Check the broker's order book."))
+            f"Chase recovery: unsaved order(s) {', '.join(others)} carry this row's tag but "
+            f"cannot be taken over as its one order; nothing was placed. Check the broker's "
+            f"order book."))
         return None
     if others:
         return others[0]
@@ -201,7 +202,7 @@ async def resume_unsaved(row_id: int) -> bool:
         return False
     found = await unsaved_order(row, "")
     if found == "":
-        return False
+        return _refuse_opening_resume(row)
     if found is None:
         ot._STUCK_OPEN_RETRIED.discard(row_id)
         return True
@@ -210,6 +211,19 @@ async def resume_unsaved(row_id: int) -> bool:
             select(AlgoOrder).where(AlgoOrder.id == row_id).with_for_update())).scalar_one()
         hand_to_recovery(row, found)
         await s.commit()
+    return True
+
+
+def _refuse_opening_resume(row) -> bool:
+    """A released repeated-rejection hold "(resuming chase)" that is not a close:
+    the stuck-OPEN retry only places closes, so it places nothing and alerts."""
+    if "(resuming chase)" not in (row.detail or "") or row.intent == "close":
+        return False
+    from backend.api.background_tasks import order_tasks as ot
+    ot._STUCK_OPEN_ALERTED.add(row.id)
+    alert_once(row, "opening-resume", (
+        "Chase recovery: this released order was not resumed and may be an opening order, "
+        "so nothing was placed. Cancel it first, then place it again if still wanted."))
     return True
 
 
@@ -228,6 +242,23 @@ def hand_to_recovery(row, broker_order_id: str) -> None:
     row.next_attempt_at = time.time()  # a restart recovers it too
     ot._HALT_DEFERRED_LIVE_CHASE_ROWS.add(row.id)
     logger.warning("[CHASE-RECOVERY] #%s: took over unsaved order %s", row.id, broker_order_id)
+
+
+def left_to_a_sweep(row, cutoff, deferred: set) -> bool:
+    """Boot recovery leaves this row to a 30s sweep. A released close with no id
+    belongs to the stuck-OPEN retry alone. A row created just before the restart
+    joins `deferred`, which rechecks it (running, killed, HALT, position) first."""
+    if getattr(row, "broker_order_id", None) == "" and "released by" in (getattr(row, "detail", None) or ""):
+        return True
+    created = getattr(row, "created_at", None)
+    if created is None:
+        return False
+    if created.tzinfo is None:
+        created = created.replace(tzinfo=timezone.utc)
+    if created < cutoff:
+        return False
+    deferred.add(row.id)
+    return True
 
 
 async def overtaken(session_factory, row_id: int) -> bool:

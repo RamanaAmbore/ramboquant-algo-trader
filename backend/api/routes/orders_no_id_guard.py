@@ -50,14 +50,13 @@ def _book_proves_absence(r, resp) -> bool:
     (not the closed-hours or carried-over snapshot), for a row created today
     (the broker book holds one day only)."""
     from backend.api.background import is_any_segment_open_cached
-    from backend.brokers.registry import all_brokers
+    from backend.api.algo.chase_recovery_guard import _known_broker_id
     from backend.shared.helpers.utils import mask_account
     try:
         if not is_any_segment_open_cached():
             return False
-        # not `get_broker`: in conn-service mode it answers "Kite" for any account
-        loaded = {b.account: b.broker_id for b in all_brokers()}
-        if loaded.get(r.account) not in _TAG_ECHO_BROKERS:
+        # not `get_broker`: it answers "Kite" for an untyped account
+        if _known_broker_id(r.account) not in _TAG_ECHO_BROKERS:
             return False
         if mask_account(r.account) in (getattr(resp, "stale_accounts", None) or []):
             return False
@@ -83,17 +82,20 @@ async def find_order_id_by_tag(r) -> "tuple[bool, str | None]":
     # Basket legs placed before #169 carry the basket id, which sibling legs
     # share: such a match cannot be attributed, so it only blocks the reject.
     basket_tag = getattr(r, "basket_tag", None)
-    shared_tag_seen = False
+    unsure = False  # a shared basket tag, or our tag on another leg
     for o in (getattr(resp, "rows", None) or []):
-        if not (str(getattr(o, "tradingsymbol", "")) == str(r.symbol)
-                and str(getattr(o, "transaction_type", "")).upper()
-                == str(r.transaction_type).upper()
-                and getattr(o, "order_id", "")):
+        if not getattr(o, "order_id", ""):
             continue
+        this_leg = (str(getattr(o, "tradingsymbol", "")) == str(r.symbol)
+                    and str(getattr(o, "transaction_type", "")).upper()
+                    == str(r.transaction_type).upper())
         if getattr(o, "tag", None) == tag:
-            return True, str(o.order_id)
-        if basket_tag and getattr(o, "tag", None) == basket_tag:
-            shared_tag_seen = True
-    if shared_tag_seen or not _book_proves_absence(r, resp):
+            if this_leg:
+                return True, str(o.order_id)
+            unsure = True
+        elif this_leg and basket_tag and getattr(o, "tag", None) == basket_tag:
+            unsure = True
+    # in a thread: the account type may be a blocking conn-service call
+    if unsure or not await asyncio.to_thread(_book_proves_absence, r, resp):
         return False, None
     return True, None

@@ -246,6 +246,10 @@ async def test_attempts_updates_live_during_chase_not_just_at_terminal():
         # commit, not just _sync_algo_order_id's). Out of scope for this
         # test's own assertion — stubbed out, covered by its own test.
         patch("backend.api.algo.chase._ch_append_superseded_id", new_callable=AsyncMock),
+        # the chased-row mark is one more commit (#216)
+        patch("backend.api.algo.chase._ch_mark_row_chased", new_callable=AsyncMock),
+        # no account loaded, so the instruments fetch never logs in to Kite
+        patch("backend.brokers.registry._loaded_accounts", return_value=[]),
         patch("asyncio.sleep", new_callable=AsyncMock),
     ):
         cfg = ChaseConfig(interval_seconds=0, max_attempts=5, exchange="NFO")
