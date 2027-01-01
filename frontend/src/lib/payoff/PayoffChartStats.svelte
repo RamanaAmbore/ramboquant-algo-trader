@@ -19,6 +19,7 @@
    *   dayPnl: number|null|undefined, modelDayPnl: number|null|undefined,
    *   _spotOutOfView: boolean, _spotInDataRange: boolean, curveAtSpot: any,
    *   realizedPnl: number, dte: number|null|undefined, ivProxy: number|null|undefined,
+   *   strip?: boolean,
    *   decision: any, breakevens: any, fmtMoney: (v: number) => string, fmtSpot: (v: number) => string,
    * }}
    */
@@ -27,10 +28,11 @@
     legCount, spot, spotState, spotPct, prevClose, spotAnchor,
     dayPnl, modelDayPnl, _spotOutOfView, _spotInDataRange, curveAtSpot,
     realizedPnl, dte, ivProxy, decision, breakevens, fmtMoney, fmtSpot,
+    strip = false,
   } = $props();
 </script>
 
-<div class="payoff-stats" data-leg-count={legCount ?? 0} title={legCount != null ? `${legCount} leg${legCount === 1 ? "" : "s"} in the basket` : undefined}>
+<div class="payoff-stats" class:ps-strip={strip} data-leg-count={legCount ?? 0} title={legCount != null ? `${legCount} leg${legCount === 1 ? "" : "s"} in the basket` : undefined}>
   {#if spot != null}
     <div class="ps-row">
       <span class="ps-k" bind:this={_psHintAnchor.ltp} role="button" tabindex="0"
@@ -390,4 +392,19 @@
     color: var(--algo-slate);
     animation: rbq-spin 0.9s linear infinite;
   }
+  /* Narrow chart (issue 214): the box would cover half the plot, so the same
+     rows sit in the flow above it, each label on top of its value. */
+  .payoff-stats.ps-strip {
+    position: static;
+    grid-template-columns: repeat(4, auto);
+    justify-content: space-between;
+    gap: 0.35rem 0.6rem;
+    margin-bottom: 0.4rem;
+  }
+  .ps-strip :global(.ps-row) {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+  }
+  .ps-strip :global(.ps-k) { align-self: flex-start; }
 </style>

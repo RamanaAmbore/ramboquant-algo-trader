@@ -452,6 +452,7 @@
   // PAD_B bumped 36 → 50 to make room for BE labels under the σ-tick
   // price labels (σ row at +12/+25, BE row at +28 from baseline).
   const PAD_L = 52, PAD_R = 12, PAD_T = 28, PAD_B = 50; // PAD_T holds the spot pill (issue 165)
+  const STATS_STRIP_MAX_W = 500; // chart (not screen) width up to which the stats sit above the plot (issue 214)
   const innerW = $derived(W - PAD_L - PAD_R);
   const innerH = $derived(H - PAD_T - PAD_B);
 
@@ -549,6 +550,8 @@
   const sMax  = $derived(zoom ? zoom.xMax : _autoXDomain.xMax);
   const sSpan = $derived(Math.max(0.001, sMax - sMin));
   const isZoomed = $derived(zoom !== null);
+  let _stackH = $state(0);
+  let _resetEl = $state(/** @type {HTMLElement|null} */ (null));
   // Unique per-instance clip id (two OptionsPayoff instances can be
   // mounted at once — derivatives page + SimulatorPanel) so the plot-area
   // clipPath below doesn't collide across instances.
@@ -673,7 +676,12 @@
     // Suppress if outside the visible plot area (e.g. very deep debit strategy
     // where the cost line is off the bottom of the chart).
     if (y < PAD_T || y > H - PAD_B) return null;
-    return { y, level, label: netCost > 0 ? `Cost ₹${aggFmt(netCost)}` : `Credit ₹${aggFmt(-netCost)}` };
+    // Issue 215: Credit reads below its line, Cost above it, both held between
+    // the bottom pills and the top-right buttons (the toggle column starts 8px
+    // down the plot; reset zoom, when shown, sits under it).
+    const floor = _resetEl ? _resetEl.offsetTop + _resetEl.offsetHeight + 10 : Math.max(PAD_T, _stackH + 18);
+    const textY = Math.max(floor, Math.min(level > 0 ? y + 13 : y - 3, H - PAD_B - 28));
+    return { y, textY, level, label: netCost > 0 ? `Cost ₹${aggFmt(netCost)}` : `Credit ₹${aggFmt(-netCost)}` };
   });
 
   // Y position of the REAL (actual-money, broker-reported) current Day
@@ -1268,7 +1276,7 @@
 
 {#snippet toggleStack()}
   {#if (onToggleHoldings && includeHoldings !== null) || (onToggleDraft && includeDraft !== null)}
-    <div class="payoff-toggle-stack">
+    <div class="payoff-toggle-stack" bind:clientHeight={_stackH}>
       {#if onToggleHoldings && includeHoldings !== null}
         <!-- Holdings toggle — compact press-button (slice AX). Default
              OFF. Active state: cyan filled chip. Inactive: bare dim
@@ -1347,11 +1355,6 @@
       No payoff data.
     </div>
   {:else}
-    {#if isZoomed}
-      <button type="button" class="payoff-reset"
-              aria-label="Reset zoom"
-              onclick={resetZoom}>reset zoom</button>
-    {/if}
     <!-- RefreshButton is now rendered by the parent page in the card
          header (canonical icon placement) — never on the chart canvas.
          The legacy `onRefresh` prop remains so existing callsites stay
@@ -1391,7 +1394,7 @@
       {@render popRow('Model P&L', fmtPillPart(curveAtSpot?.today_value), _EXP_MODEL_TEXT, 'pp-model')}
       {@render popRow('Exp P&L', fmtPillPart(curveAtSpot?.expiry_value), _EXP_EXP_TEXT, 'pp-exp')}
     {/snippet}
-    <PayoffChartStats bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
+    <PayoffChartStats strip={W <= STATS_STRIP_MAX_W} bind:_psHintOpen bind:_psHintAnchor {_psHintKeydown} {_spotFlash}
       {legCount} {spot} {spotState} {spotPct} {prevClose} {spotAnchor}
       {dayPnl} {modelDayPnl} {_spotOutOfView} {_spotInDataRange} {curveAtSpot}
       realizedPnl={_labelAdj} {dte} {ivProxy} {decision} {breakevens} {fmtMoney} {fmtSpot} />
@@ -1411,6 +1414,11 @@
          use:chartSize={(w, h) => { W = w; _measuredH = h; }}>
     <!-- Top-right Holdings/Draft toggle stack (iteration 3 relocation; see toggleStack snippet). -->
     {@render toggleStack()}
+    {#if isZoomed}
+      <button type="button" class="payoff-reset" bind:this={_resetEl}
+              aria-label="Reset zoom"
+              onclick={resetZoom}>reset zoom</button>
+    {/if}
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <!-- Payoff SVG: wheel-zoom + drag-pan + click-pin are pointer-native.
@@ -1445,7 +1453,7 @@
       <!-- Profit / loss shading (under the curves so the lines pop) -->
       <path d={fillProfit} fill="var(--algo-green-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
       <path d={fillLoss}   fill="var(--algo-red-bg)" stroke="none" class="data-path" clip-path="url(#{_clipId})"/>
-      {#if decision}<PayoffDecisionLayer {decision} {spot} iv={ivProxy} {dte} {sMin} {sMax} {xOf} {yOf} left={PAD_L} right={W - PAD_R} top={PAD_T} bottom={H - PAD_B} avoidYs={_netCostY ? [_netCostY.y] : []} clipId={_clipId} />{/if}
+      {#if decision}<PayoffDecisionLayer {decision} {spot} iv={ivProxy} {dte} {sMin} {sMax} {xOf} {yOf} left={PAD_L} right={W - PAD_R} top={PAD_T} bottom={H - PAD_B} avoidYs={_netCostY ? [_netCostY.y, _netCostY.textY] : []} clipId={_clipId} />{/if}
 
       <!-- Y-axis grid lines only — left-edge tick marks and faint
            numeric labels are gone; the spot-vertical chip column is
@@ -1548,7 +1556,7 @@
               stroke="var(--algo-amber)" stroke-width="0.75"
               stroke-dasharray="4 3" stroke-opacity="0.55"
               pointer-events="none"/>
-        <text x={W - PAD_R - 2} y={_netCostY.y - 3}
+        <text x={W - PAD_R - 2} y={_netCostY.textY}
               text-anchor="end"
               fill="var(--algo-amber)" fill-opacity="0.70"
               font-size="9" font-weight="600"
