@@ -69,22 +69,58 @@ _overflowed_queues: set[asyncio.Queue] = set()
 RESYNC_FRAME = json.dumps({"event": "performance_updated", "resync": True})
 
 
+# Order events are kept ahead of routine frames (#197): other frames are
+# refused past SOFT_LIMIT queued, order events only at the queue's own size.
+ORDER_EVENTS = frozenset({
+    "order_update", "position_filled", "fill_event", "book_changed",
+    "positions_refreshed",
+})
+SOFT_LIMIT = 10
+HARD_LIMIT = 1000
+
+
+def _is_order_event(message: str) -> bool:
+    try:
+        return json.loads(message).get("event") in ORDER_EVENTS
+    except (ValueError, AttributeError):
+        return False
+
+
+def _evict_routine_frame(q: asyncio.Queue) -> bool:
+    """Drop the oldest non-order frame from a full queue; order is kept."""
+    frames = [q.get_nowait() for _ in range(q.qsize())]
+    victim = next((i for i, m in enumerate(frames) if not _is_order_event(m)), None)
+    for i, m in enumerate(frames):
+        if i != victim:
+            q.put_nowait(m)
+    return victim is not None
+
+
+def _mark_overflowed(q: asyncio.Queue) -> None:
+    if q not in _overflowed_queues:
+        _overflowed_queues.add(q)
+        logger.warning("WS client queue full: events dropped; resync marker queued for it")
+
+
 def broadcast(message: str) -> None:
     """Fan out a message to every connected WebSocket client (non-blocking)."""
+    order = _is_order_event(message)
     for q in list(_connection_queues):
-        try:
-            q.put_nowait(message)
-        except asyncio.QueueFull:
-            if q not in _overflowed_queues:   # never block the producer
-                _overflowed_queues.add(q)
-                logger.warning("WS client queue full: events dropped; resync marker queued for it")
+        if not order and q.qsize() >= SOFT_LIMIT:
+            _mark_overflowed(q)          # never block the producer
+            continue
+        if q.full():
+            _mark_overflowed(q)
+            if not (order and _evict_routine_frame(q)):
+                continue
+        q.put_nowait(message)
 
 
 @ws_handler("/ws/performance")
 async def performance_ws_handler(socket: WebSocket) -> None:
     await socket.accept()
 
-    queue: asyncio.Queue = asyncio.Queue(maxsize=10)
+    queue: asyncio.Queue = asyncio.Queue(maxsize=HARD_LIMIT)
     _connection_queues.add(queue)
     logger.info(
         f"WS client connected: {socket.client}  total={len(_connection_queues)}"
