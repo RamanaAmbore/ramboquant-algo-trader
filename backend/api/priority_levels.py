@@ -65,6 +65,16 @@ HANDLER_LEVELS: dict[str, int] = {
     "HeldOrdersController.release": ORDER,
     "McpController.place_order": ORDER,
     "McpController.modify_order": ORDER,
+    "ExecutionController.set_mode": SAFETY,     # the halt switch
+    # listed so that no order-side write is left to the default
+    **{name: SCREEN for name in (
+        "ExecutionController.replay_session", "McpController.activate_agent",
+        "McpController.deactivate_agent", "McpController.draft_token",
+        "McpController.mint_confirm_token", "McpController.update_agent",
+        "OrdersController.create_draft", "OrdersController.delete_draft",
+        "OrdersController.update_draft", "OrdersController.reconcile_algo_orders",
+        "OrdersController.reconcile_single_order",
+    )},
     "FundsController.get_order_margin": ORDER,
 }
 
@@ -129,11 +139,19 @@ def route_level(route_handler: Any) -> int:
         name, ROUTE_LEVELS.get(name.split(".")[0], DEFAULT_ROUTE_LEVEL))
 
 
+def _is_prod() -> bool:
+    """Dev shares prod's conn service and limiter, and only trades on paper, so
+    its tasks and agents never go ahead of screens."""
+    from backend.shared.helpers.utils import is_prod_branch
+    return is_prod_branch()
+
+
 def task_level(name: str) -> int:
     for family in ("bg-market-cycle", "bg-chase-recovery"):
         if name.startswith(family):
             name = family
-    return TASK_LEVELS.get(name, DEFAULT_TASK_LEVEL)
+    level = TASK_LEVELS.get(name, DEFAULT_TASK_LEVEL)
+    return level if _is_prod() else max(level, SCREEN)
 
 
 def activity_level(key: str) -> int:
@@ -146,11 +164,12 @@ def declare_request_level(route_handler: Any) -> None:
 
 
 def at_action_level(run: Callable) -> Callable:
-    """Agent actions run at level 1; a simulator or replay run never goes
-    ahead of live work."""
+    """Agent actions run at level 1; simulator, replay and dev (paper) runs
+    never go ahead of live work."""
     @functools.wraps(run)
     async def _execute(agent, actions: list, context: dict):
-        simulated = context.get("sim_mode") or context.get("replay_mode")
+        simulated = (context.get("sim_mode") or context.get("replay_mode")
+                     or not _is_prod())
         with raise_level(SCREEN if simulated else SAFETY):
             return await run(agent, actions, context)
     return _execute

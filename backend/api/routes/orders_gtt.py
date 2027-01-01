@@ -31,7 +31,7 @@ g.get("gtt_id")` id-resolution idiom mirrors the one already established in
 
 from __future__ import annotations
 
-from concurrent.futures import ThreadPoolExecutor
+from backend.shared.helpers.wait_stats import TimedExecutor  # carries the caller's level
 from typing import Optional
 
 import msgspec
@@ -168,7 +168,7 @@ def _fetch_gtts() -> list[GttRow]:
             return []
 
     results: list[list[GttRow]] = []
-    pool = ThreadPoolExecutor(max_workers=min(len(brokers), 4))
+    pool = TimedExecutor(max_workers=min(len(brokers), 4), resource="account-fan-out")
     futs = [(pool.submit(_one_account, b), b.account) for b in brokers]
     for fut, account in futs:
         try:

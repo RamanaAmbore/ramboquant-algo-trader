@@ -1,5 +1,6 @@
 """#197 stage 3: every entry point declares a priority level, and the declared
 level is the one the code runs at."""
+import ast
 import asyncio
 import re
 from pathlib import Path
@@ -28,6 +29,49 @@ def test_every_route_owner_is_declared():
     assert "" not in names
     missing = sorted({n.split(".")[0] for n in names} - set(pl.ROUTE_LEVELS))
     assert not missing, f"declare these in priority_levels.ROUTE_LEVELS: {missing}"
+
+
+def test_every_order_side_write_handler_is_listed():
+    owners = ("OrdersController", "HeldOrdersController", "GttController",
+              "McpController", "ExecutionController")
+    writes = {pl.handler_name(h) for h in _handlers()
+              if pl.handler_name(h).split(".")[0] in owners
+              and set(getattr(h, "http_methods", ())) - {"GET", "HEAD", "OPTIONS"}}
+    assert "OrdersController.cancel_order" in writes
+    missing = sorted(writes - set(pl.HANDLER_LEVELS))
+    assert not missing, f"declare these in priority_levels.HANDLER_LEVELS: {missing}"
+    assert pl.HANDLER_LEVELS["ExecutionController.set_mode"] == 1
+
+
+def test_no_unnamed_task_in_the_background_modules():
+    # these run inside a declared task and keep its level
+    inherits = {"_stuck_open_retry_chase"}
+    files = [BACKEND / "api/background.py", *(BACKEND / "api/background_tasks").glob("*.py")]
+    unnamed = []
+    for f in files:
+        for node in ast.walk(ast.parse(f.read_text())):
+            if not (isinstance(node, ast.Call) and getattr(
+                    node.func, "attr", getattr(node.func, "id", "")) in ("create_task", "spawn_retained")):
+                continue
+            inner = node.args[0] if node.args else None
+            target = getattr(getattr(inner, "func", None), "id",
+                             getattr(getattr(inner, "func", None), "attr", ""))
+            if not any(k.arg == "name" for k in node.keywords) and target not in inherits:
+                unnamed.append(f"{f.name}:{node.lineno} {target}")
+    assert not unnamed, f"name the task and declare it in TASK_LEVELS: {unnamed}"
+
+
+def test_dev_tasks_and_agent_actions_never_go_ahead_of_screens(monkeypatch):
+    monkeypatch.setattr(pl, "_is_prod", lambda: False)
+    assert pl.task_level("bg-expiry-watch") == 3 and pl.task_level("bg-news-keepwarm") == 4
+    seen = []
+
+    @pl.at_action_level
+    async def run(agent, acts, ctx):
+        seen.append(current_level())
+
+    asyncio.run(run(None, [], {}))
+    assert seen == [3]
 
 
 def test_no_stale_handler_override():
@@ -66,7 +110,8 @@ def test_every_market_cycle_activity_is_declared():
     assert not sorted(set(pl.ACTIVITY_LEVELS) - keys)
 
 
-def test_undeclared_defaults():
+def test_undeclared_defaults(monkeypatch):
+    monkeypatch.setattr(pl, "_is_prod", lambda: True)
     assert pl.task_level("bg-something-new") == 4
     assert pl.activity_level("new_activity") == 4
     assert pl.route_level(None) == 3
@@ -94,7 +139,8 @@ def test_request_runs_at_its_route_level_and_does_not_keep_it():
         assert client.get("/o/list").json() == 3
 
 
-def test_supervised_task_runs_at_its_declared_level():
+def test_supervised_task_runs_at_its_declared_level(monkeypatch):
+    monkeypatch.setattr(pl, "_is_prod", lambda: True)
     seen = {}
 
     async def go():
@@ -114,7 +160,8 @@ def test_supervised_task_runs_at_its_declared_level():
     ({}, None, 1), ({}, 3, 1),
     ({"sim_mode": True}, None, 3), ({"replay_mode": True}, 4, 3),
 ])
-def test_agent_actions_run_at_level_one_unless_simulated(context, outer, expected):
+def test_agent_actions_run_at_level_one_unless_simulated(monkeypatch, context, outer, expected):
+    monkeypatch.setattr(pl, "_is_prod", lambda: True)
     seen = []
 
     @pl.at_action_level
@@ -134,7 +181,8 @@ def test_agent_actions_run_at_level_one_unless_simulated(context, outer, expecte
     assert actions.execute.__wrapped__.__name__ == "execute"
 
 
-def test_recovered_chase_is_created_at_level_one():
+def test_recovered_chase_is_created_at_level_one(monkeypatch):
+    monkeypatch.setattr(pl, "_is_prod", lambda: True)
     src = (BACKEND / "api/background_tasks/order_tasks.py").read_text()
     assert re.search(r"with safety_priority\(\):[^\n]*\n\s+task = asyncio\.create_task\(\n\s+chase_order\(", src)
     assert pl.task_level("bg-chase-recovery-7") == 1
