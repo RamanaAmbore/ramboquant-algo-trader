@@ -6,7 +6,7 @@ Covers five quality dimensions:
   Correctness — hot/warm/cold intervals, non-Dhan pass-through, fresh bypass,
                 auto-downgrade trigger + cooloff, restore-priority endpoint
   Performance — gate decision is O(1) dict lookup; no blocking I/O on hot path
-  Reuse       — same _dhan_next_poll dict shared by all three _fetch_*_local fns
+  Reuse       — _dhan_next_poll shared by holdings/positions; margins has its own (#200)
   UX          — auto_downgrade_enabled=False never downgrades;
                 6th open within 5-min cooloff does not re-fire
 

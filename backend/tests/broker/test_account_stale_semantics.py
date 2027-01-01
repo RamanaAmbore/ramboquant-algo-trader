@@ -40,7 +40,7 @@ def _reset(account: str = ACCOUNT) -> None:
         broker_apis._LKG_FRAME_BY_ACCT.pop((kind, account), None)
         broker_apis._DB_LKG_CACHE.pop((kind, account), None)
     broker_apis._FETCH_HEALTH.pop(account, None)
-    broker_apis._dhan_next_poll.pop(account, None)
+    broker_apis.dhan_next_poll_clear([account])
 
 
 @pytest.fixture(autouse=True)
@@ -109,7 +109,7 @@ class TestFetchMarginsLocalAccountStale:
         """Dhan interval-gate throttle substitution must NOT carry
         account_stale=True — it's a cadence skip, not a failure."""
         self._seed_margins_lkg()
-        broker_apis._dhan_next_poll[ACCOUNT] = broker_apis._time.time() + 3600.0
+        broker_apis._dhan_margins_next_poll[ACCOUNT] = broker_apis._time.time() + 3600.0
 
         dhan_broker = _make_dhan_broker()
         undecorated = _fetch_margins_local.__wrapped__

@@ -54,6 +54,9 @@ Coverage:
 
 import time as _time
 from unittest.mock import patch, MagicMock, call
+
+import pytest
+
 import backend.brokers.broker_apis as broker_apis
 
 
@@ -236,10 +239,9 @@ def test_fetch_margins_cache_hit_does_not_reset_ttl_clock():
 
 
 # ---------------------------------------------------------------------------
-# Test 6: The REAL shared-interval-gate mechanism — not mocked at the
-# _fetch_margins_cached boundary. Reproduces the actual live-observed
-# starvation: _dhan_next_poll is one slot PER ACCOUNT, shared by holdings,
-# positions, AND margins (see test_broker_priority.py's "Reuse" note).
+# Test 6: The REAL interval-gate mechanism — not mocked at the
+# _fetch_margins_cached boundary. #200: margins has its own per-account clock,
+# so holdings/positions claiming theirs no longer starves the funds row.
 # ---------------------------------------------------------------------------
 
 def _make_dhan_broker() -> MagicMock:
@@ -250,85 +252,66 @@ def _make_dhan_broker() -> MagicMock:
     return m
 
 
-class TestSharedIntervalGateMargins:
-    """Reproduces the real starvation mechanism (not the TTL wrapper mock)."""
+class TestMarginsIntervalGate:
+    """The real gate (not the TTL wrapper mock)."""
 
     ACCOUNT = "TEST-DHAN-GATE-SHARE"
 
+    _MARGINS = {"enabled": True, "net": 0.0,
+                "available": {"cash": 0.0, "live_balance": 0.0},
+                "utilised": {"debits": 0.0}}
+
     def setup_method(self):
-        broker_apis._dhan_next_poll.pop(self.ACCOUNT, None)
+        broker_apis.dhan_next_poll_clear([self.ACCOUNT])
         broker_apis._FETCH_HEALTH.pop(self.ACCOUNT, None)
         broker_apis._LKG_FRAME_BY_ACCT.pop(("margins", self.ACCOUNT), None)
         broker_apis._LKG_FRAME_BY_ACCT.pop(("holdings", self.ACCOUNT), None)
 
     def teardown_method(self):
-        broker_apis._dhan_next_poll.pop(self.ACCOUNT, None)
+        broker_apis.dhan_next_poll_clear([self.ACCOUNT])
         broker_apis._FETCH_HEALTH.pop(self.ACCOUNT, None)
         broker_apis._LKG_FRAME_BY_ACCT.pop(("margins", self.ACCOUNT), None)
         broker_apis._LKG_FRAME_BY_ACCT.pop(("holdings", self.ACCOUNT), None)
 
-    def test_holdings_wins_slot_then_margins_starves_with_no_lkg(self):
-        """_fetch_holdings_local claims this account's ONE shared poll slot.
-        The immediately-following _fetch_margins_local call for the SAME
-        account sees 'not yet due' and — since margins has no LKG for this
-        account yet — returns an EMPTY, interval_skipped frame. This is the
-        exact live-observed failure mode (account: null, rows: [] forever)
-        when nothing ever forces margins to retry."""
-        # Call the undecorated function directly with account=/broker=/kite=
-        # kwargs — same pattern as test_positions_r1_substitution.py. This
-        # bypasses @for_all_accounts' single-account Case 1 branch, which
-        # would otherwise look the account up in the real Connections().conn
-        # registry (KeyError for a fake test account).
-        _fetch_holdings = broker_apis._fetch_holdings_local.__wrapped__
-        _fetch_margins = broker_apis._fetch_margins_local.__wrapped__
-
+    def _broker(self):
         dhan_broker = _make_dhan_broker()
         dhan_broker.holdings.return_value = [
             {"tradingsymbol": "TESTSTOCK", "quantity": 1, "average_price": 100.0}
         ]
+        dhan_broker.margins.return_value = dict(self._MARGINS)
+        return dhan_broker
 
-        holdings_df = _fetch_holdings(account=self.ACCOUNT, broker=dhan_broker, kite=None)
-        assert not holdings_df.empty, "holdings call should have won the slot and succeeded"
+    def _call(self, kind, dhan_broker):
+        # Undecorated function with account=/broker= kwargs: the decorator's
+        # single-account branch would look the fake account up in Connections().
+        fn = getattr(broker_apis, f"_fetch_{kind}_local").__wrapped__
+        return fn(account=self.ACCOUNT, broker=dhan_broker, kite=None)
 
-        margins_df = _fetch_margins(account=self.ACCOUNT, broker=dhan_broker, kite=None)
-        assert margins_df.empty, (
-            "margins must be starved (empty) — the shared interval slot was "
-            "just claimed by holdings and margins has no LKG of its own yet"
-        )
-        assert margins_df.attrs.get("interval_skipped") is True
+    def test_margins_is_read_right_after_holdings(self):
+        """#200: the first margins read after a restart is not skipped."""
+        dhan_broker = self._broker()
+        assert not self._call("holdings", dhan_broker).empty
+        margins_df = self._call("margins", dhan_broker)
+        assert not margins_df.empty
+        assert margins_df["account"].iloc[0] == self.ACCOUNT
+        assert dhan_broker.margins.call_count == 1
 
-    def test_margins_self_heals_once_it_gets_a_turn(self):
-        """Once the interval elapses and margins is actually invoked again
-        (exactly what the fetch_margins() TTL fix guarantees happens every
-        30s instead of never), the real broker call runs and succeeds —
-        proving the fix's mechanism, not just the wrapper's call count."""
-        _fetch_holdings = broker_apis._fetch_holdings_local.__wrapped__
-        _fetch_margins = broker_apis._fetch_margins_local.__wrapped__
+    def test_margins_keeps_its_own_interval(self):
+        dhan_broker = self._broker()
+        self._call("margins", dhan_broker)
+        again = self._call("margins", dhan_broker)
+        assert again.attrs.get("interval_skipped") is True
+        assert dhan_broker.margins.call_count == 1
+        # a margins read does not claim the holdings/positions slot
+        assert self.ACCOUNT not in broker_apis._dhan_next_poll
+        broker_apis._dhan_margins_next_poll[self.ACCOUNT] = _time.time() - 1.0
+        self._call("margins", dhan_broker)
+        assert dhan_broker.margins.call_count == 2
 
-        dhan_broker = _make_dhan_broker()
-        dhan_broker.holdings.return_value = [
-            {"tradingsymbol": "TESTSTOCK", "quantity": 1, "average_price": 100.0}
-        ]
-        dhan_broker.margins.return_value = {
-            "enabled": True, "net": 0.0,
-            "available": {"cash": 0.0, "live_balance": 0.0},
-            "utilised": {"debits": 0.0},
-        }
-
-        # Holdings wins the slot first (mirrors the live scenario).
-        _fetch_holdings(account=self.ACCOUNT, broker=dhan_broker, kite=None)
-        starved = _fetch_margins(account=self.ACCOUNT, broker=dhan_broker, kite=None)
-        assert starved.empty, "sanity: margins starved on the first attempt"
-
-        # Simulate the interval elapsing (what happens ~30s later in
-        # production, and what fetch_margins()'s new TTL forces a caller
-        # to retry for instead of never calling _fetch_margins_local again).
-        broker_apis._dhan_next_poll[self.ACCOUNT] = _time.time() - 1.0
-
-        healed = _fetch_margins(account=self.ACCOUNT, broker=dhan_broker, kite=None)
-        assert not healed.empty, (
-            "margins must succeed once it actually gets a turn at the "
-            "shared interval slot — this is the recovery path the TTL "
-            "fix relies on to self-heal a Dhan account stuck starved"
-        )
-        assert healed["account"].iloc[0] == self.ACCOUNT
+    @pytest.mark.parametrize("accounts", [None, ["TEST-DHAN-GATE-SHARE"]])
+    def test_manual_refresh_clears_the_margins_clock(self, accounts):
+        dhan_broker = self._broker()
+        self._call("margins", dhan_broker)
+        broker_apis.dhan_next_poll_clear(accounts)
+        self._call("margins", dhan_broker)
+        assert dhan_broker.margins.call_count == 2

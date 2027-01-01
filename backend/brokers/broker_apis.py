@@ -244,6 +244,10 @@ _PRIORITY_INTERVALS_SEC: dict[str, float] = {
     "cold": 600.0,
 }
 _dhan_next_poll: dict[str, float] = {}  # account → next allowed poll epoch
+# Margins has its own clock (#200): on a shared slot holdings/positions claimed
+# it first every time, so an account with no margins LKG never got a funds row.
+# Deliberately not persisted: after a restart the first margins read must run.
+_dhan_margins_next_poll: dict[str, float] = {}
 # Guards dict structure mutations (add/remove keys) and disk writes.
 # Scalar float value reads are GIL-atomic and intentionally lock-free —
 # see _is_dhan_interval_due() which reads without acquiring this lock.
@@ -335,14 +339,20 @@ def dhan_next_poll_clear(accounts: list[str] | None = None) -> None:
     dict, so a full clear only affects Dhan accounts).
     """
     with _dhan_next_poll_lock:
-        if accounts is None:
-            _dhan_next_poll.clear()
-        else:
-            for acct in accounts:
-                _dhan_next_poll.pop(acct, None)
+        for clock in (_dhan_next_poll, _dhan_margins_next_poll):
+            if accounts is None:
+                clock.clear()
+            else:
+                for acct in accounts:
+                    clock.pop(acct, None)
 
 
-def _is_dhan_interval_due(account: str, broker) -> bool:
+def _poll_clock(kind: str) -> dict[str, float]:
+    """The interval-gate clock for one fetch kind (holdings/positions share one)."""
+    return _dhan_margins_next_poll if kind == "margins" else _dhan_next_poll
+
+
+def _is_dhan_interval_due(account: str, broker, kind: str = "book") -> bool:
     """Return True when this Dhan account should be polled right now.
 
     Also returns True for non-Dhan brokers (gate is Dhan-only).
@@ -363,11 +373,11 @@ def _is_dhan_interval_due(account: str, broker) -> bool:
     if "dhan" not in broker_name:
         return True  # Kite / Groww → always poll
     now = _time.time()
-    next_due = _dhan_next_poll.get(account, 0.0)
+    next_due = _poll_clock(kind).get(account, 0.0)
     return now >= next_due
 
 
-def _update_dhan_next_poll(account: str, broker) -> None:
+def _update_dhan_next_poll(account: str, broker, kind: str = "book") -> None:
     """Record the next allowed poll time for this Dhan account.
 
     No-op for non-Dhan brokers. Called after every background fetch
@@ -386,7 +396,9 @@ def _update_dhan_next_poll(account: str, broker) -> None:
     priority = _get_dhan_poll_priority(account)
     interval = _PRIORITY_INTERVALS_SEC.get(priority, 30.0)
     with _dhan_next_poll_lock:
-        _dhan_next_poll[account] = _time.time() + interval
+        _poll_clock(kind)[account] = _time.time() + interval
+        if kind == "margins":
+            return
         snapshot = dict(_dhan_next_poll)   # copy under lock
     # Write outside the lock — disk I/O doesn't need the dict guard.
     try:
@@ -774,7 +786,7 @@ def _maybe_auto_downgrade(account: str) -> None:
             # Reset next_poll to 0 so the next background cycle re-schedules
             # the cold interval via _update_dhan_next_poll.
             with _dhan_next_poll_lock:
-                _dhan_next_poll[account] = 0.0
+                _dhan_next_poll[account] = _dhan_margins_next_poll[account] = 0.0
 
             logger.warning(
                 f"[DHAN-AUTO-DOWNGRADE] account={account} "
@@ -1519,7 +1531,7 @@ def _breaker_guard_frame(kind: str, account):
 
 
 def _interval_gate_frame(kind: str, account, broker, empty_fallback: pd.DataFrame):
-    """Dhan-only poll-interval gate shared by the holdings/positions fetchers.
+    """Dhan-only poll-interval gate shared by the holdings/positions/margins fetchers.
 
     Returns a result frame when this account's poll is skipped (either
     the stale LKG, tagged `interval_skipped`, or `empty_fallback` when no
@@ -1527,7 +1539,7 @@ def _interval_gate_frame(kind: str, account, broker, empty_fallback: pd.DataFram
     live fetch. Kite/Groww pass straight through (`_is_dhan_interval_due`
     is always True for non-Dhan brokers).
     """
-    if not (account and not _is_dhan_interval_due(account, broker)):
+    if not (account and not _is_dhan_interval_due(account, broker, kind)):
         return None
     lkg = _stale_substitute_frame(kind, account, mark_stale=False)
     if not lkg.empty:
@@ -1535,14 +1547,14 @@ def _interval_gate_frame(kind: str, account, broker, empty_fallback: pd.DataFram
         lkg.attrs.pop("circuit_open", None)  # interval-skip, not a breaker event
         logger.debug(
             f"[INTERVAL] account={account} {kind} poll skipped — serving stale LKG "
-            f"(next_due={_ts_label(_dhan_next_poll.get(account, 0))})"
+            f"(next_due={_ts_label(_poll_clock(kind).get(account, 0))})"
         )
         return lkg
     # No LKG yet — return empty (first-poll-after-restart behaviour preserved)
     empty_fallback.attrs["interval_skipped"] = True
     logger.debug(
         f"[INTERVAL] account={account} {kind} poll skipped "
-        f"(next_due={_ts_label(_dhan_next_poll.get(account, 0))})"
+        f"(next_due={_ts_label(_poll_clock(kind).get(account, 0))})"
     )
     return empty_fallback
 
@@ -2306,35 +2318,16 @@ def _fetch_margins_local(connections=Connections, account=None, kite=None, broke
     """Multi-broker margins fetch. broker.margins(segment) returns the
     same Kite-shape dict every adapter normalises to."""
     df_margins = pd.DataFrame()
-    # Circuit-breaker guard.
-    if account and _is_circuit_open(account):
-        logger.warning(
-            f"[BREAKER] account={account} short-circuit margins "
-            f"(open until {_ts_label(_FETCH_HEALTH.get(account, {}).get('circuit_open_until', 0) or 0)})"
-        )
-        # Stale-substitute path (Jul 2026) — see holdings variant for
-        # rationale. DH6847 funds row persists across breaker-open cycles.
-        return _stale_substitute_frame("margins", account)
-    # Interval gate (Dhan-only) — same pattern as holdings.
-    if account and not _is_dhan_interval_due(account, broker):
-        lkg = _stale_substitute_frame("margins", account, mark_stale=False)
-        if not lkg.empty:
-            lkg.attrs["interval_skipped"] = True
-            lkg.attrs.pop("circuit_open", None)  # interval-skip, not a breaker event
-            logger.debug(
-                f"[INTERVAL] account={account} margins poll skipped — serving stale LKG "
-                f"(next_due={_ts_label(_dhan_next_poll.get(account, 0))})"
-            )
-            return lkg
-        # No LKG yet — return empty (first-poll-after-restart behaviour preserved)
-        df_margins.attrs["interval_skipped"] = True
-        logger.debug(
-            f"[INTERVAL] account={account} margins poll skipped "
-            f"(next_due={_ts_label(_dhan_next_poll.get(account, 0))})"
-        )
-        return df_margins
+    # Circuit-breaker guard + Dhan interval gate, as holdings/positions; the
+    # gate uses the margins clock (#200).
+    _guard = _breaker_guard_frame("margins", account)
+    if _guard is not None:
+        return _guard
+    _gated = _interval_gate_frame("margins", account, broker, df_margins)
+    if _gated is not None:
+        return _gated
     if account:
-        _update_dhan_next_poll(account, broker)
+        _update_dhan_next_poll(account, broker, "margins")
     try:
         if broker is not None:
             margins_data = broker.margins(segment="equity")

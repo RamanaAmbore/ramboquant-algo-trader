@@ -168,6 +168,7 @@ _GUARDED_MODULE_STATE = [
     ("backend.brokers.broker_apis", "_FETCH_HEALTH"),
     ("backend.brokers.broker_apis", "_breaker_open_history"),
     ("backend.brokers.broker_apis", "_dhan_next_poll"),
+    ("backend.brokers.broker_apis", "_dhan_margins_next_poll"),
     ("backend.brokers.broker_apis", "_dhan_poll_priority_cache"),
     ("backend.brokers.broker_apis", "_breaker_optin_cache"),
     ("backend.brokers.broker_apis", "_downgrade_cooloff_until"),
