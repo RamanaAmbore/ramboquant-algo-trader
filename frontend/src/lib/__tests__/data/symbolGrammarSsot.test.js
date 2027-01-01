@@ -24,6 +24,8 @@ import spSrc from '../../SymbolPanel.svelte?raw';
 import cwSrc from '../../ChartWorkspace.svelte?raw';
 // @ts-ignore
 import otSrc from '../../order/OrderTicket.svelte?raw';
+// @ts-ignore
+import ppSrc from '../../PerformancePage.svelte?raw';
 
 afterAll(() => seedRootMap({}, {}));
 
@@ -74,6 +76,14 @@ describe('parsers keep their shapes on the shared grammar', () => {
     expect(expiryPnl({ symbol: 'M&M25APR3000CE', qty: 2, avg_cost: 10, kind: 'opt' }, 3100)).toBe(180);
   });
 
+  it('ticket lot-reset test keeps its loose shape', () => {
+    for (const s of ['NIFTY26JAN22000CE', 'NIFTY2542422000PE', 'M&M26JUNFUT', 'RELIANCE', 'PRINCEPIPE']) {
+      expect(grammar.looksLikeContract(s), s).toBe(true);
+    }
+    expect(grammar.looksLikeContract('INFY')).toBe(false);
+    expect(grammar.looksLikeContract('M&M')).toBe(false);
+  });
+
   it('futures helpers', () => {
     expect(grammar.futureRoot('M&M26JUNFUT')).toBe('M&M');
     expect(grammar.futureRoot('M&M26JUN3000CE')).toBeNull();
@@ -85,8 +95,9 @@ describe('parsers keep their shapes on the shared grammar', () => {
 describe('no private copy of the grammar remains in the converted files', () => {
   it('data modules and components', () => {
     const regexCopy = /\[A-Z&?\]\+\??\)\(?\\d\{2\}|_OPT_(?:SYM_RE|MONTHLY_TAIL|WEEKLY_TAIL)|\\d\(\?:CE\|PE(?:\|FUT)?\)\)?\$\/|\(CE\|PE\)\$\/i/;
-    for (const [name, src] of Object.entries({ rootOfSrc, spreadSrc, loadSrc, unifiedSrc, pnlSrc, resolveSrc, spSrc, cwSrc, otSrc })) {
+    for (const [name, src] of Object.entries({ rootOfSrc, spreadSrc, loadSrc, unifiedSrc, pnlSrc, resolveSrc, spSrc, cwSrc, otSrc, ppSrc })) {
       expect(src, name).not.toMatch(regexCopy);
+      expect(src, name).not.toMatch(/\/CE\$\|PE\$\|FUT\$\/|\(\?:CE\|PE\|FUT\)\$\//);
     }
   });
 });

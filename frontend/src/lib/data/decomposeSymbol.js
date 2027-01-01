@@ -405,3 +405,11 @@ export function optionStrikeFromSymbol(sym) {
   }
   return m ? { strike: Number(m[1]), optType: /** @type {'CE'|'PE'} */ (m[2].toUpperCase()) } : null;
 }
+
+/**
+ * Loose "could this be a contract?" test for the ticket's lot-size reset: any
+ * CE/PE/FUT ending or a YY+MON run. Deliberately looser than isFOSymbol (an
+ * equity ending in CE passes and then takes its lot size from the cache).
+ * @param {string} up uppercased tradingsymbol
+ */
+export function looksLikeContract(up) { return /CE$|PE$|FUT$/.test(up) || /\d{2}[A-Z]{3}/.test(up); }

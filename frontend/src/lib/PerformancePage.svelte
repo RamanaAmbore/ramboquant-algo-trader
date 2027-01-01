@@ -31,7 +31,7 @@
   import SymbolPanel from '$lib/SymbolPanel.svelte';
   import SymbolContextMenu from '$lib/SymbolContextMenu.svelte';
   import CardHeader from '$lib/CardHeader.svelte';
-  import { formatSymbol, decomposeSymbol } from '$lib/data/decomposeSymbol';
+  import { formatSymbol, decomposeSymbol, isFOSymbol } from '$lib/data/decomposeSymbol';
   import { instrumentsCacheVersion } from '$lib/data/instruments';
   import { rootOfLabel } from '$lib/data/rootOf.js';
   import { navTotalRow, isBaselineGap } from '$lib/data/nav';
@@ -944,7 +944,7 @@
       // Virtual-root tooltip: show raw contract when label is abbreviated.
       if (_dispTxtPos !== sym) span.setAttribute('title', sym);
       // Options deep-link (admin dashboard only)
-      if (enableOptionsLink && /(?:CE|PE|FUT)$/.test(sym)) {
+      if (enableOptionsLink && isFOSymbol(sym)) {
         const href = `/admin/derivatives?symbol=${encodeURIComponent(sym)}&account=${encodeURIComponent(acct)}`;
         const a = document.createElement('a');
         a.href = href;
