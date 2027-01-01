@@ -3,16 +3,10 @@ Tests for fetch_margins() TTL guard in broker_apis.py
 
 Root cause (2026-09 dev-badge investigation, live-verified on prod):
 
-_dhan_next_poll (the interval gate in _is_dhan_interval_due /
-_update_dhan_next_poll) is keyed by ACCOUNT ONLY and is shared across
-ALL THREE of _fetch_holdings_local / _fetch_positions_local /
-_fetch_margins_local (see test_broker_priority.py's own "Reuse" note:
-"same _dhan_next_poll dict shared by all three _fetch_*_local fns").
-Whichever of the three wins the race for a given Dhan account's poll
-slot in a given interval window "claims" it; the other two see
-"not yet due" and fall back to _stale_substitute_frame (the LKG) — or,
-if NO LKG has ever been recorded for that (kind, account) yet, an EMPTY
-frame with interval_skipped=True.
+The Dhan interval gate was one slot per ACCOUNT shared by holdings, positions
+and margins: holdings/positions kept claiming it, so margins never established
+a last-known-good frame and the account had no funds row (#200). Margins now
+has its own clock (`_dhan_margins_next_poll`).
 
 fetch_holdings()/fetch_positions() already force a periodic re-check
 every 30s (_HOLDINGS_SSOT_TTL / _POSITIONS_SSOT_TTL). fetch_margins()
@@ -30,15 +24,9 @@ happened to be 0.0 on both Dhan accounts at the time (a real value, not
 missing data), which is what the interval-gated aggregate path should
 also have shown once it got a turn.
 
-Fix mirrors the existing _POSITIONS_SSOT_TTL / _HOLDINGS_SSOT_TTL
-pattern exactly (same 30 s window, same force_refresh plumbing) so
-margins competes for the shared interval slot on the same cadence as
-its siblings instead of never re-attempting at all. This does not
-guarantee margins wins every window (the gate is still shared — see
-TestSharedIntervalGateMargins below for the real mechanism), but it
-converts "permanently stuck empty forever" into "self-heals once
-margins wins any window," matching the existing accepted behaviour for
-holdings/positions polling each other under the same shared gate.
+The TTL fix mirrors the existing _POSITIONS_SSOT_TTL / _HOLDINGS_SSOT_TTL
+pattern (same 30 s window, same force_refresh plumbing) so margins is retried
+on the same cadence as its siblings.
 
 Coverage:
   1. Two calls within 30 s → _fetch_margins_cached called with force_refresh=False (cache hit)
@@ -46,10 +34,9 @@ Coverage:
   3. force_refresh=True → always propagates force_refresh=True downstream
   4. _margins_ssot_refresh_at is updated only after a non-None fetch
   5. Single-account positional/kwarg args bypass the TTL path entirely
-  6. TestSharedIntervalGateMargins — real _fetch_holdings_local /
-     _fetch_margins_local interaction proving the shared-gate starvation
-     mechanism and that a later re-attempt (what the TTL fix guarantees)
-     self-heals it.
+  6. TestMarginsIntervalGate: the real _fetch_holdings_local /
+     _fetch_margins_local interaction (own margins clock, its interval,
+     manual refresh, recovery after a skip).
 """
 
 import time as _time
@@ -307,6 +294,19 @@ class TestMarginsIntervalGate:
         broker_apis._dhan_margins_next_poll[self.ACCOUNT] = _time.time() - 1.0
         self._call("margins", dhan_broker)
         assert dhan_broker.margins.call_count == 2
+
+    def test_margins_self_heals_once_it_gets_a_turn(self):
+        """A skipped account with no cached frame is read once the margins
+        interval has elapsed."""
+        dhan_broker = self._broker()
+        broker_apis._dhan_margins_next_poll[self.ACCOUNT] = _time.time() + 30.0
+        starved = self._call("margins", dhan_broker)
+        assert starved.empty and starved.attrs.get("interval_skipped") is True
+
+        broker_apis._dhan_margins_next_poll[self.ACCOUNT] = _time.time() - 1.0
+        healed = self._call("margins", dhan_broker)
+        assert not healed.empty
+        assert healed["account"].iloc[0] == self.ACCOUNT
 
     @pytest.mark.parametrize("accounts", [None, ["TEST-DHAN-GATE-SHARE"]])
     def test_manual_refresh_clears_the_margins_clock(self, accounts):
