@@ -42,6 +42,7 @@ import pandas as pd
 import yaml
 
 from backend.shared.helpers.ramboq_logger import get_logger
+from backend.shared.helpers.session_anchor import session_date_of
 from backend.shared.exchanges import exch_or_default
 from backend.shared.helpers.utils import resolved_deploy_branch
 logger = get_logger(__name__)
@@ -720,10 +721,9 @@ class SimDriver(SimMovesMixin, SimLiveSeedMixin):
         # a stale baseline across the boundary between two runs of
         # different scenarios.
         self._sim_alert_state['pnl_history'] = {}
-        # Anchor session_date so the engine's `_update_pnl_history`
-        # rollover wipe doesn't trip on the first tick of the new run.
+        # Seed session_date so the first tick does not trip the rollover wipe.
         if hasattr(self.started_at, 'date'):
-            self._sim_alert_state['session_date'] = self.started_at.date()
+            self._sim_alert_state['session_date'] = session_date_of(self.started_at.astimezone())
 
     def _sd_seed_from_live_if_needed(self, seed_mode: str) -> None:
         """Populate positions/margins/holdings/watchlist rows from live broker snapshot."""
