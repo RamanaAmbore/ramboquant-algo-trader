@@ -2603,7 +2603,7 @@ async def _al_find_held_agent_close(
 
 async def _al_agent_close_recently_cancelled_this_session(
     agent_id: "int | None", account: str, symbol: str, exchange: str, side: str,
-    *, operator_only: bool = False, since=None,
+    *, operator_only: bool = False, since=None, product: "str | None" = None,
 ) -> bool:
     """True when the most recent `AGENT_CLOSE` hold for this exact
     identity was explicitly cancelled by the operator earlier in the
@@ -2645,7 +2645,7 @@ async def _al_agent_close_recently_cancelled_this_session(
                     AlgoOrder.transaction_type == side,
                     AlgoOrder.agent_id == agent_id,
                     AlgoOrder.status == "CANCELLED",
-                    AlgoOrder.broker_order_id == "",
+                    AlgoOrder.broker_order_id == "", *([AlgoOrder.product == product] if product else []),
                 ).order_by(AlgoOrder.created_at.desc()).limit(1)
             )).scalars().first()
         if row is None:
