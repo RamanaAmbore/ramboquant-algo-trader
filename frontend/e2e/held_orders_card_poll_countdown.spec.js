@@ -72,7 +72,11 @@ test.describe('HeldOrdersCard — poll + auto-release countdown (audit finding #
       new URL('../src/lib/HeldOrdersCard.svelte', import.meta.url).pathname, 'utf8'
     );
     expect(src).toMatch(/import \{ visibleInterval \} from '\$lib\/stores'/);
-    expect(src).toMatch(/stopInterval = visibleInterval\(load, 30_000\)/);
+    expect(src).toMatch(/stopInterval = visibleInterval\(load, POLL_SLOW_MS\)/);
+    const cadence = readFileSync(
+      new URL('../src/lib/data/cadence.js', import.meta.url).pathname, 'utf8'
+    );
+    expect(cadence).toMatch(/export const POLL_SLOW_MS = 30_000;/);
     expect(src).toMatch(/if \(stopInterval\) stopInterval\(\);/);
   });
 
