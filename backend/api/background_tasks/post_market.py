@@ -636,6 +636,19 @@ async def _strategy_snapshot_existing_ids(s, strategy_ids: list[int], day: date)
     return {r[0] for r in rows.all()}
 
 
+async def _strategy_snapshot_mid_session(s, strategy_id: int) -> bool:
+    """True while one of the strategy's open lots is on an exchange that still
+    trades (#145): MCX and currency run past 15:45 and a stored row is never
+    rewritten."""
+    from sqlalchemy import select as _select
+    from backend.api.helpers.segment_cfg import snapshot_mid_session
+    from backend.api.models import StrategyLot
+    rows = (await s.execute(_select(StrategyLot.exchange).where(
+        StrategyLot.strategy_id == strategy_id,
+        StrategyLot.remaining_qty > 0).distinct())).all()
+    return any(snapshot_mid_session(str(exch or "NSE"), True) for (exch,) in rows)
+
+
 async def _run_strategy_snapshot_once(state: dict) -> None:
     """Write per-strategy snapshots at 15:45 IST if not already done today.
 
@@ -684,6 +697,9 @@ async def _run_strategy_snapshot_once(state: dict) -> None:
                     pnl = await compute_strategy_pnl(s, strat.id)
                     notional = _notional_by_id.get(strat.id, 0.0)
                     if pnl["open_lots_count"] > 0:
+                        if await _strategy_snapshot_mid_session(s, strat.id):
+                            state.pop("strategy_done", None)  # retry after its close
+                            continue
                         mtm = await compute_unrealised_marked_to_ltp(s, strat.id)
                         unrealised = (
                             mtm if mtm is not None

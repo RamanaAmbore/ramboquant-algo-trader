@@ -126,7 +126,8 @@ async def test_settled_gates_reads_real_rows_by_exchange(db_session):
     async def _sess():
         yield db_session
     with patch.object(g, "async_session", _sess):
-        assert await g.settled_gates(SD) == {"NON-MCX"}
+        # #145: "CDS" is reported too when no currency row is waiting for its close.
+        assert await g.settled_gates(SD) == {"NON-MCX", "CDS"}
         assert await g.settled_gates(date(2026, 8, 13)) == set()
 
 

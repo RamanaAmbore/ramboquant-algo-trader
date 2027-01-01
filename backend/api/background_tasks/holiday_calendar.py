@@ -28,7 +28,11 @@ def _exchanges_to_refresh() -> list[str]:
         exch = (seg or {}).get("holiday_exchange", "NSE").upper().strip()
         if exch and exch not in seen:
             seen.append(exch)
-    return seen or ["NSE"]
+    seen = seen or ["NSE"]
+    # #145: the currency lifecycle reads holidays under "CDS", a feed of its own.
+    if _cfg.get("currency_hours", None) and "CDS" not in seen:
+        seen.append("CDS")
+    return seen
 
 
 async def _refresh_once(exch: str) -> tuple[bool, int]:

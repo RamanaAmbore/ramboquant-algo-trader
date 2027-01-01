@@ -84,7 +84,7 @@ async def test_calendar_retry_refetches_only_pending_and_runs_the_rest_once():
         fail.clear()
         now[0] = when(6)
         await hc.calendar_refresh_pass(DAY)
-    assert sorted(calls) == ["MCX", "MCX", "NSE"]
+    assert sorted(calls) == ["CDS", "MCX", "MCX", "NSE"]     # #145: currency feed too
     for once_only in (load, warm, prime, mark):
         once_only.assert_awaited_once()
     tokens.assert_called_once()
