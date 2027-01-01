@@ -7,7 +7,7 @@ Re-exported from backend.api.models (same Base.metadata).
 from datetime import date, datetime, time, timezone
 from typing import Optional
 
-from sqlalchemy import Boolean, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, String, Text, Time, UniqueConstraint, text
+from sqlalchemy import Boolean, CheckConstraint, Date, DateTime, Float, ForeignKey, Index, Integer, JSON, Numeric, SmallInteger, String, Text, Time, UniqueConstraint, text
 from sqlalchemy import func
 from sqlalchemy.dialects.postgresql import ARRAY as PG_ARRAY, JSONB
 from sqlalchemy.orm import Mapped, mapped_column
@@ -709,6 +709,14 @@ class Agent(Base):
     # ntfy priority). Nullable, no default — `None` resolves through the
     # routing module's own generic-tier fallback ladder, never crashes.
     priority: Mapped[Optional[str]] = mapped_column(String(16), nullable=True)
+    # Run order within one evaluation pass: 1 first, 9 last, default 5.
+    # Ordering only; unrelated to `priority` (severity word) and `tier`.
+    # Never part of the seed spec or seed hash.
+    run_priority: Mapped[int]    = mapped_column(
+        SmallInteger,
+        CheckConstraint("run_priority BETWEEN 1 AND 9", name="ck_agents_run_priority"),
+        nullable=False, default=5, server_default=text("5"),
+    )
     lifespan_type: Mapped[str]   = mapped_column(
         String(16), nullable=False, default="persistent"
     )

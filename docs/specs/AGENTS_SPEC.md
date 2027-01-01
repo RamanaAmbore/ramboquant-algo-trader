@@ -854,6 +854,24 @@ never re-parsed, so no migration of any existing row is needed. Re-saving an
 existing agent through the Edit flow re-decompiles its live JSON into the new
 syntax automatically.
 
+### Meta tags and run priority
+
+Trailing `#name=`, `#desc=`, `#tag=`, `#group=` and `#priority=` label an agent statement.
+`#priority=N` (a single digit 1-9, optional) sets the API field `run_priority`: 1 runs first,
+9 last, 5 is the default. It orders agents against each other within one evaluation pass; it is
+not the existing severity `priority` field and never blocks an agent. Any other value, a second
+value or a duplicate tag is a compile error, and so is the tag on a token or a bare order.
+
+```
+WHEN pnl@positions.total < -50000 DO close_position(...) #name=stop-loss #priority=1
+```
+
+- Decompile writes `#priority=N` only when it is not 5.
+- A Console save always sends `run_priority` (5 when the tag is absent), so removing the tag
+  resets it. An API update without the field keeps the stored value.
+- On `/automation` the row shows `P<n>` when it is not 5, and the expanded row has a 1-9 number
+  field that saves only `run_priority` (tokens have none).
+
 ### Parameterized metric and scope call syntax
 
 Metrics and scopes may use function-call syntax with an arbitrary window (in minutes):

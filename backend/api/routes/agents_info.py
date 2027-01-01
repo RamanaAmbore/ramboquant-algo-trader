@@ -130,4 +130,5 @@ def _agent_to_info(a: Agent) -> AgentInfo:
         resolved_channels=_event_agent_resolved_channels(a),
         is_builtin_event=_is_builtin_seeded_event_agent(a),
         owner_user_id=getattr(a, "owner_user_id", None),
+        run_priority=getattr(a, "run_priority", None) or 5,
     )

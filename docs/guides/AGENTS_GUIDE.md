@@ -60,6 +60,25 @@ applies.
 7. **suppression** — re-fire needs cooldown plus a `|ΔP&L|` threshold
 8. **exchange-open** — actions blocked while the target exchange is closed (sim and replay exempt)
 
+### Run priority (order of agents)
+
+Optional, set in the agent language with `#priority=N` (stored as `run_priority`):
+1 runs first, 9 runs last, omitted means 5. Equal values run in creation order.
+
+```
+when pnl@positions.total < -50000 do close_position(...) #name=stop-loss #priority=1
+```
+
+- It only orders agents within one evaluation pass. Cycle agents and event agents
+  are separate passes, and a slow awaited action delays the agents after it.
+- Background-task actions only start in this order; they may finish in any order.
+- Preamble calls run during evaluation, before any agent's `do` actions.
+- It never blocks an agent, never changes which agent survives topic suppression,
+  and never puts an agent ahead of cancel, kill or halt.
+- Not the same as the severity `priority` field, `tier` or `ntfy(priority=...)`.
+- An API update that omits `run_priority` keeps the stored value. Restart seeding
+  never overwrites it.
+
 ### Lifespan
 
 | `lifespan_type` | Behaviour |
