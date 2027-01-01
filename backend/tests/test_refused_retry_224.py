@@ -1,9 +1,11 @@
-"""#224: a retry after a refusal runs only what was refused.
+"""#224: one rule for a refusal. Nothing else ran: give the fire back and retry
+the whole chain. Something ran: the fire is consumed and the operator is told.
 
-Every case goes through the engine's own `_ae_dispatch_survivor_entry`. No broker.
+Every case goes through the engine's own dispatch or preamble runner. No broker.
 """
 from __future__ import annotations
 
+import asyncio
 import json
 from datetime import datetime, timezone
 from types import SimpleNamespace
@@ -21,6 +23,7 @@ from backend.tests.test_position_busy_224 import (  # noqa: F401  (fixtures)
 pytestmark = pytest.mark.asyncio
 
 OTHER = "NIFTY27JAN24000PE"
+NEW = "NIFTY27JAN25000CE"
 
 
 def _close(symbol=SYM):
@@ -28,6 +31,8 @@ def _close(symbol=SYM):
             "params": {"account": ACCT, "symbol": symbol, "exchange": "NFO"}}
 
 
+_PLACE = {"type": "place_order", "params": {
+    "account": ACCT, "symbol": NEW, "exchange": "NFO", "quantity": 50, "side": "SELL"}}
 _CANCEL = {"type": "cancel_all_orders",
            "params": {"scope": "account", "account": ACCT, "symbol": "BANKNIFTY27JANFUT"}}
 
@@ -35,36 +40,45 @@ _CANCEL = {"type": "cancel_all_orders",
 class Engine:
     """One agent fired again and again through the real dispatch."""
 
-    def __init__(self, actions, *, resolve=None, preflight=None, cancel=None, context=None):
+    def __init__(self, actions, *, resolve=None, cancel=None, context=None):
         from backend.api.algo import actions as am, actions_live as al
         self.agent = SimpleNamespace(
             id=2, slug="loss-b", name="loss-b", kind="cycle", status="active",
             last_triggered_at=None, trigger_count=0, condition_first_true_at=None,
-            actions=actions, events=[], trade_mode="live")
+            preamble_fired_at=None, actions=actions, events=[], trade_mode="live")
         self.match = {"metric": "pnl", "scope": "positions.total", "account": ACCT,
                       "value": -5, "row": {}}
         self.key = agent_engine._latch_key(self.agent.slug, self.match)
         self.context = context or {}
         self.chase, self.alert = _chase_ok(), AsyncMock(return_value=True)
         self.cancel = cancel or AsyncMock(return_value=(1, 0))
-        self.log = AsyncMock()
-        session = AsyncMock()
-        session.__aenter__.return_value = session
+        self.log, self.urgent, self.claimed = AsyncMock(), MagicMock(), False
+        self.session = AsyncMock()
+        self.session.__aenter__.return_value = self.session
         self.patches = _broker_side(self.chase)
         if resolve:
             self.patches.append(patch.object(al, "_al_close_resolve_position", resolve))
-        if preflight:
-            self.patches.append(patch.object(al, "run_preflight", preflight))
         if cancel is not False:
             self.patches.append(patch.object(al, "cancel_all_orders_scoped", self.cancel))
+
+        async def claim(agent, **_kw):
+            fresh, self.claimed = not self.claimed, True
+            return fresh
+
+        async def release(agent):
+            self.claimed = False
+
         self.patches += [
             patch.object(am, "_resolve_mode", return_value="live"),
             patch.object(am, "_exchange_gate_passes", return_value=(True, "")),
             patch.object(am, "_log_action_success", AsyncMock()),
             patch("backend.shared.helpers.utils.is_prod_branch", return_value=False),
             patch("backend.shared.helpers.alert_utils.send_order_failure_alert", MagicMock()),
-            patch.object(agent_engine, "async_session", return_value=session),
-            patch.object(agent_engine_refusal, "async_session", return_value=session),
+            patch("backend.shared.helpers.alert_utils._DISPATCH_LOGGER", self.urgent),
+            patch.object(agent_engine, "async_session", return_value=self.session),
+            patch.object(agent_engine_refusal, "async_session", return_value=self.session),
+            patch.object(agent_engine_refusal, "release_preamble_claim", release),
+            patch.object(agent_engine, "_cycle_claim_preamble_activation", claim),
             patch.object(agent_engine, "_v2_send_rich_alert", self.alert),
             patch.object(agent_engine, "dispatch", AsyncMock()),
             patch.object(agent_engine, "_resolve_agent_mode_bare",
@@ -73,7 +87,7 @@ class Engine:
         ]
 
     def __enter__(self):
-        agent_engine_refusal.PLANS.clear()
+        agent_engine_refusal.REFUSED_KEYS.clear()
         for p in self.patches:
             p.start()
         return self
@@ -82,130 +96,228 @@ class Engine:
         for p in reversed(self.patches):
             p.stop()
         agent_engine._V2_LATCH.pop(self.key, None)
-        agent_engine_refusal.PLANS.clear()
+        agent_engine_refusal.REFUSED_KEYS.clear()
 
-    async def fire(self, times=1):
+    async def fire(self, times=1, matches=None):
         for _ in range(times):
-            agent_engine._V2_LATCH[self.key] = {"ts": datetime.now(timezone.utc), "val": -5}
-            entry = {"agent": self.agent, "matches": [self.match],
-                     "latched_matches": [self.match], "fire_matches": [self.match],
-                     "result": MagicMock(), "sim_mode": False,
+            ms = matches or [self.match]
+            for m in ms:
+                agent_engine._V2_LATCH[agent_engine._latch_key(self.agent.slug, m)] = {
+                    "ts": datetime.now(timezone.utc), "val": -5}
+            entry = {"agent": self.agent, "matches": ms, "latched_matches": ms,
+                     "fire_matches": ms, "result": MagicMock(), "sim_mode": False,
                      "new_status": "cooldown", "bypass_schedule": False}
             await agent_engine._ae_dispatch_survivor_entry(
                 entry, datetime.now(timezone.utc), dict(self.context), None)
 
+    async def preamble(self):
+        await agent_engine._cycle_run_preamble(
+            self.agent, dict(self.context), datetime.now(timezone.utc),
+            sim_mode=False, alert_state={})
 
-async def _free(db, row):
+    # what happened
+    @property
+    def chased(self):
+        return [c.kwargs["symbol"] for c in self.chase.await_args_list]
+
+    @property
+    def not_retried(self):
+        return [c for c in self.urgent.warning.call_args_list
+                if "not retried, act manually" in c.args[0]]
+
+    @property
+    def latched(self):
+        return self.key in agent_engine._V2_LATCH
+
+    @property
+    def events(self):
+        return [c.args[1] for c in self.log.await_args_list if "latch" in c.args[1]]
+
+
+async def _end(db, row_or_symbol, status="CANCELLED"):
     async with db() as s:
-        (await s.get(AlgoOrder, row.id)).status = "CANCELLED"
+        for r in (await s.execute(AlgoOrder.__table__.select())).all():
+            if r.id == getattr(row_or_symbol, "id", None) or r.symbol == row_or_symbol:
+                o = await s.get(AlgoOrder, r.id)
+                o.status, o.filled_at = status, datetime.now(timezone.utc)
         await s.commit()
 
 
-def _chased(engine):
-    return [c.kwargs["symbol"] for c in engine.chase.await_args_list]
+# ── nothing else ran: the whole chain retries cleanly ──────────────────────
+
+async def test_single_action_gives_the_fire_back_then_acts_once(db, quiet):
+    holder = await _row(db)
+    with Engine([_close()]) as e:
+        await e.fire()
+        assert not e.latched and e.chased == [] and not e.not_retried
+        restored = e.session.execute.await_args.args[0].compile().params
+        assert restored["status"] == "active" and restored["last_triggered_at"] is None
+        await e.fire(2)
+        assert e.alert.await_count == 1  # the breach is announced once
+        await _end(db, holder)
+        await e.fire()
+        assert e.chased == [SYM] and e.latched
 
 
-async def test_retry_never_repeats_a_cancel(db, quiet):
+async def test_p3_the_retry_is_on_record_before_it_acts(db, quiet):
+    holder = await _row(db)
+    with Engine([_close(), _PLACE]) as e:
+        await e.fire()
+        assert e.chased == [] and not e.latched and not e.not_retried
+        await _end(db, holder)
+        order = MagicMock()
+        order.attach_mock(e.log, "log")
+        order.attach_mock(e.chase, "chase")
+        await e.fire()
+        assert e.chased == [SYM, NEW]
+        calls = [c[0] if c[0] == "chase" else c.args[1] for c in order.mock_calls
+                 if c[0] in ("log", "chase")]
+        assert calls.index("latch_taken") < calls.index("chase")
+        # a restart lands on the latch the retry took
+        now = datetime.now(timezone.utc)
+        agent_engine._V2_LATCH.pop(e.key, None)
+        agent_engine._hydrate_latch_from_rows(
+            [(e.agent.slug, json.loads(json.dumps(c.args[3])), now)
+             for c in e.log.await_args_list if "latch" in c.args[1]],
+            today=session_date_of(now))
+        assert e.latched and not agent_engine_refusal.REFUSED_KEYS
+
+
+async def test_restart_while_refused_still_retries_without_a_second_alert(db, quiet):
+    holder = await _row(db)
+    with Engine([_close()]) as e:
+        await e.fire()
+        detail = json.loads(json.dumps(e.log.await_args_list[-1].args[3]))
+        agent_engine_refusal.REFUSED_KEYS.clear()
+        now = datetime.now(timezone.utc)
+        agent_engine._hydrate_latch_from_rows(
+            [(e.agent.slug, detail, now)], today=session_date_of(now))
+        assert not e.latched and e.key in agent_engine_refusal.REFUSED_KEYS
+        await _end(db, holder)
+        await e.fire()
+        assert e.chased == [SYM] and e.alert.await_count == 1
+
+
+@pytest.mark.parametrize("skip", ["gate", "halt"])
+async def test_p4_a_skipped_retry_does_not_lose_the_fire(db, quiet, skip):
+    from backend.api.algo import actions as am
+    holder = await _row(db)
+    with Engine([_close()]) as e:
+        await e.fire()
+        await _end(db, holder)
+        blocked = (patch.object(am, "_exchange_gate_passes", return_value=(False, "closed"))
+                   if skip == "gate" else patch.object(am, "_resolve_mode", return_value="halt"))
+        with blocked, patch.object(am, "_al_dispatch_halt_action", AsyncMock()):
+            await e.fire()
+        assert e.chased == [] and not e.latched and e.events[-1] == "latch_released"
+        await e.fire()
+        assert e.chased == [SYM] and e.latched and e.alert.await_count == 1
+
+
+async def test_p5a_preamble_survives_a_closed_market_retry(db, quiet):
+    from backend.api.algo import actions as am
+    holder = await _row(db)
+    with Engine([]) as e:
+        e.agent.preamble = [_close()]
+        await e.preamble()
+        assert not e.claimed
+        await _end(db, holder)
+        with patch.object(am, "_exchange_gate_passes", return_value=(False, "closed")):
+            await e.preamble()
+        assert not e.claimed and e.chased == []
+        await e.preamble()
+        await e.preamble()
+        assert e.chased == [SYM] and e.claimed
+
+
+async def test_p5b_preamble_claim_is_given_back_in_the_database(db, quiet):
+    holder = await _row(db)
+    with Engine([]) as e:
+        e.agent.preamble = [_close()]
+        await e.preamble()
+        assert not e.claimed
+        agent_engine_refusal.REFUSED_KEYS.clear()  # restart: nothing in memory
+        await _end(db, holder)
+        await e.preamble()
+        assert e.chased == [SYM]
+
+
+async def test_preamble_order_after_a_refused_close_waits_with_it(db, quiet):
+    holder = await _row(db)
+    with Engine([]) as e:
+        e.agent.preamble = [_close(), _PLACE]
+        await e.preamble()
+        assert e.chased == [] and not e.claimed and not e.not_retried
+        await _end(db, holder)
+        await e.preamble()
+        assert e.chased == [SYM, NEW]
+
+
+# ── something ran: consumed, and the operator is told ──────────────────────
+
+async def _assert_consumed(e, holder_id):
+    assert e.latched and "latch_released" not in e.events
+    e.session.execute.assert_awaited_once()  # the fire's own status write only
+    [alert] = e.not_retried
+    assert f"order #{holder_id}" in alert.args[0] and ACCT not in alert.args[0]
+    assert alert.kwargs["extra"]["action_required"]
+
+
+async def test_p1_order_then_refused_close_is_consumed(db, quiet):
+    holder = await _row(db)
+    with Engine([_PLACE, _close()]) as e:
+        await e.fire()
+        assert e.chased == [NEW]
+        await _assert_consumed(e, holder.id)
+        assert "close_position" in e.not_retried[0].args[0]
+
+
+async def test_p2_a_second_account_does_not_find_the_fire_given_back(db, quiet):
+    await _row(db)
+    with Engine([_PLACE, _close()]) as e:
+        await e.fire()
+        assert not agent_engine_refusal.REFUSED_KEYS
+        assert not agent_engine_refusal.is_refused_retry(
+            e.agent, {"latched_matches": [e.match]})
+
+
+async def test_p6_a_fire_never_refused_is_untouched(db, quiet):
+    with Engine([_close()]) as e:
+        await e.fire()
+        assert e.chased == [SYM] and e.latched and e.events == [] and not e.not_retried
+
+
+async def test_d1_a_cancel_ran_so_nothing_is_repeated(db, quiet):
     holder = await _row(db)
     with Engine([_CANCEL, _close()]) as e:
-        await e.fire(3)
-        assert e.cancel.await_count == 1 and e.chase.await_count == 0
-        await _free(db, holder)
         await e.fire()
-        assert e.cancel.await_count == 1 and _chased(e) == [SYM]
+        assert e.cancel.await_count == 1
+        await _assert_consumed(e, holder.id)
 
 
-async def test_retry_never_repeats_a_failed_close(db, quiet):
+async def test_d2_one_close_failed_one_held_is_consumed(db, quiet):
     holder = await _row(db, symbol=OTHER)
     resolve = AsyncMock(side_effect=lambda a, symbol, *r:
                         None if symbol == SYM else ("BUY", 50, "NRML"))
     with Engine([_close(), _close(OTHER)], resolve=resolve) as e:
-        await e.fire(3)
-        assert [r.status for r in await _rows(db)].count("REJECTED") == 1
-        await _free(db, holder)
         await e.fire()
-        assert _chased(e) == [OTHER]
         assert [r.status for r in await _rows(db)].count("REJECTED") == 1
+        await _assert_consumed(e, holder.id)
 
 
-async def test_retry_never_repeats_a_completed_close(db, quiet):
-    holder = await _row(db, symbol=OTHER)
-    with Engine([_close(), _close(OTHER)]) as e:
-        await e.fire(3)
-        assert _chased(e) == [SYM]
-        async with db() as s:  # our own close ended long ago
-            for r in (await s.execute(AlgoOrder.__table__.select())).all():
-                if r.symbol == SYM:
-                    (await s.get(AlgoOrder, r.id)).status = "CANCELLED"
-            await s.commit()
-        await _free(db, holder)
-        await e.fire()
-        assert _chased(e) == [SYM, OTHER]
-
-
-def _position(symbol):
-    return dict(account=ACCT, tradingsymbol=symbol, exchange="NFO", quantity=-50,
-                product="NRML", last_price=10.0)
-
-
-async def test_sweep_retry_skips_the_position_that_already_failed(db, quiet):
+async def test_partial_sweep_is_consumed(db, quiet):
     import pandas as pd
     holder = await _row(db, symbol=OTHER)
-    preflight = AsyncMock(side_effect=lambda a, o: (
-        {"ok": False, "blocked": [{"code": "X", "reason": "no"}]}
-        if o["tradingsymbol"] == SYM else {"ok": True}))
-    context = {"df_positions": pd.DataFrame([_position(SYM), _position(OTHER)])}
+    frame = pd.DataFrame([dict(account=ACCT, tradingsymbol=s, exchange="NFO", quantity=-50,
+                               product="NRML", last_price=10.0) for s in (SYM, OTHER)])
     with Engine([{"type": "chase_close_positions", "params": {}}],
-                preflight=preflight, context=context) as e:
-        await e.fire(3)
-        assert [r.status for r in await _rows(db)].count("REJECTED") == 1
-        await _free(db, holder)
+                context={"df_positions": frame}) as e:
         await e.fire()
-        assert _chased(e) == [OTHER]
-        assert [r.status for r in await _rows(db)].count("REJECTED") == 1
+        assert e.chased == [SYM]
+        await _assert_consumed(e, holder.id)
 
 
-async def test_the_leg_skipped_after_a_refusal_runs_once_with_it(db, quiet):
-    holder = await _row(db)
-    place = {"type": "place_order", "params": {
-        "account": ACCT, "symbol": "NIFTY27JAN25000CE", "exchange": "NFO",
-        "quantity": 50, "side": "SELL"}}
-    with Engine([_CANCEL, _close(), place]) as e:
-        await e.fire(2)
-        assert e.chase.await_count == 0
-        await _free(db, holder)
-        await e.fire()
-        assert _chased(e) == [SYM, "NIFTY27JAN25000CE"] and e.cancel.await_count == 1
-
-
-async def test_holder_closed_the_position_meanwhile(db, quiet):
-    from backend.api.routes import orders_place
-    holder = await _row(db)
-    resolve = AsyncMock(return_value=("BUY", 50, "NRML"))
-    with Engine([_close()], resolve=resolve) as e:
-        await e.fire()
-        await _free(db, holder)
-        resolve.return_value = None
-        with patch.object(orders_place, "_fetch_net_position_qty", AsyncMock(return_value=0.0)):
-            await e.fire()
-        assert [r.status for r in await _rows(db)] == ["CANCELLED"]
-        assert not agent_engine_refusal.PLANS
-
-
-async def test_restart_keeps_what_was_refused(db, quiet):
-    holder = await _row(db)
-    with Engine([_CANCEL, _close()]) as e:
-        await e.fire()
-        released = [c for c in e.log.await_args_list if c.args[1] == "latch_released"]
-        detail = json.loads(json.dumps(released[-1].args[3]))
-        agent_engine_refusal.PLANS.clear()  # restart
-        now = datetime.now(timezone.utc)
-        agent_engine._hydrate_latch_from_rows(
-            [(e.agent.slug, detail, now)], today=session_date_of(now))
-        await _free(db, holder)
-        await e.fire()
-        assert e.cancel.await_count == 1 and _chased(e) == [SYM]
-
+# ── a cancel earlier in the chain ──────────────────────────────────────────
 
 def _broker(cancel_error=None):
     broker = MagicMock(account=ACCT)
@@ -221,197 +333,26 @@ def _broker(cancel_error=None):
     (None, "FILLED", 50, 0),       # accepted, but it had filled
     (None, "CANCELLED", 25, 0),    # part filled
     (None, None, 0, 0),            # still resting
+    (None, "HANGS", 0, 0),         # the book does not answer in time
 ])
-async def test_cancel_earlier_in_the_chain_frees_the_close(db, quiet, error, status, filled, closes):
+async def test_cancel_earlier_in_the_chain(db, quiet, error, status, filled, closes):
+    from backend.api.algo import actions_live
     from backend.api.routes import orders_helpers, orders_partial_fill
     truth = orders_helpers.OrderTruth(available=True, algo_status=status, filled_quantity=filled)
+
+    async def book():
+        if status == "HANGS":
+            await asyncio.sleep(30)
+        return {}
+
     await _row(db, broker_order_id="B1")
-    cancel = {"type": "cancel_all_orders",
-              "params": {"scope": "account", "account": ACCT}}
+    cancel = {"type": "cancel_all_orders", "params": {"scope": "account", "account": ACCT}}
     with patch("backend.brokers.registry.all_brokers", return_value=[_broker(error)]), \
-         patch.object(orders_partial_fill, "_fresh_book", AsyncMock(return_value={})), \
+         patch.object(actions_live, "_CANCEL_CONFIRM_TIMEOUT_S", 0.05), \
+         patch.object(orders_partial_fill, "_fresh_book", book), \
          patch.object(orders_helpers, "get_broker_order_truth", AsyncMock(return_value=truth)), \
          patch("backend.api.algo.order_poll.reconcile_row_and_followup", AsyncMock()), \
          patch.object(orders_partial_fill, "settle_ended_orders", AsyncMock()), \
          Engine([cancel, _close()], cancel=False) as e:
-        await e.fire()
+        await asyncio.wait_for(e.fire(), 5)
         assert e.chase.await_count == closes
-
-
-async def test_preamble_retries_only_the_refused_entry(db, quiet):
-    holder = await _row(db)
-    with Engine([]) as e:
-        e.agent.preamble = [_CANCEL, _close()]
-        claim = AsyncMock(side_effect=[True, False, False])
-
-        async def run():
-            await agent_engine._cycle_run_preamble(
-                e.agent, {}, datetime.now(timezone.utc), sim_mode=False, alert_state={})
-
-        with patch.object(agent_engine, "_cycle_claim_preamble_activation", claim):
-            await run()
-            await run()
-            await _free(db, holder)
-            await run()
-        assert e.cancel.await_count == 1 and _chased(e) == [SYM]
-
-
-async def test_fan_out_retries_only_the_refused_row(db, quiet):
-    from backend.api.algo import actions as am
-    holder = await _row(db, symbol=OTHER)
-
-    def bind(params, context):
-        return {**params, "symbol": context["_matched_row"]["tradingsymbol"]}, None
-
-    rows = [{"metric": "pnl", "scope": "positions.any", "account": ACCT, "value": -5,
-             "row": {"tradingsymbol": s}} for s in (SYM, OTHER)]
-    with Engine([_CANCEL, _close()]) as e, \
-         patch.object(am, "resolve_row_ref_params", bind), \
-         patch.object(agent_engine, "_ae_actions_use_row_ref", return_value=True):
-
-        async def fire(matches):
-            entry = {"agent": e.agent, "matches": matches, "latched_matches": matches,
-                     "fire_matches": matches, "result": MagicMock(), "sim_mode": False,
-                     "new_status": "cooldown", "bypass_schedule": False}
-            await agent_engine._ae_dispatch_survivor_entry(
-                entry, datetime.now(timezone.utc), {}, None)
-
-        await fire(rows)
-        cancels = e.cancel.await_count
-        await _free(db, holder)
-        await fire(rows[1:])
-        assert _chased(e)[-1] == OTHER and e.cancel.await_count == cancels
-        assert not agent_engine_refusal.PLANS
-
-
-_HEDGED = {"type": "place_order", "params": {
-    "account": ACCT, "symbol": "NIFTY27JAN25000CE", "exchange": "NFO",
-    "quantity": 50, "side": "SELL", "hedge_pct": 100}}
-
-
-async def test_a_refused_parent_later_gets_its_hedge_too(db, quiet):
-    from backend.api.algo import actions_live as al
-    holder = await _row(db, symbol="NIFTY27JAN25000CE")
-    asked = []
-
-    async def hedge(*args, **kwargs):
-        from backend.api.algo.order_inflight import wanted
-        asked.append(wanted(ACCT, OTHER, "NRML"))  # the hedge is another contract
-        return None, None
-
-    with patch.object(al, "_al_hedge_precheck_and_guard", AsyncMock(return_value={"x": 1})), \
-         patch.object(al, "_al_resolve_and_prepare_hedge", hedge), \
-         Engine([_HEDGED]) as e:
-        await e.fire()
-        assert agent_engine_refusal.PLANS[e.key]["run"] == {"0": None}
-        await _free(db, holder)
-        await e.fire()
-        assert _chased(e) == ["NIFTY27JAN25000CE"] and asked == [True]
-
-
-def test_what_a_refusal_owes():
-    from backend.api.algo.order_inflight import Ledger
-    held = [[ACCT, SYM, "NRML"]]
-    owed = agent_engine_refusal.owed
-    assert owed("close_position", Ledger(held=held)) == (True, held)
-    assert owed("chase_close_positions", Ledger(held=held, placed=1)) == (True, held)
-    assert owed("expiry_auto_close", Ledger(held=held, placed=1)) == (True, None)
-    assert owed("place_order", Ledger(held=held)) == (True, None)
-    assert owed("place_order", Ledger(held=held, placed=1))[0] is False
-
-
-async def test_an_expiry_retry_is_not_narrowed(db, quiet):
-    """A leg that turned ITM since the refusal must be staged by the retry."""
-    from backend.api.algo.order_inflight import claim_or_refuse
-    await _row(db)
-    legs, staged = [SYM], []
-
-    async def expiry(agent, context, params):
-        for symbol in legs:
-            if await claim_or_refuse(agent, "expiry_close", ACCT, "NFO", symbol,
-                                     "NRML", "BUY", 50):
-                staged.append(symbol)
-
-    with Engine([{"type": "expiry_auto_close", "params": {}}]) as e, \
-         patch("backend.api.algo.actions_live._action_live_expiry_auto_close", expiry):
-        await e.fire()
-        legs.append(OTHER)
-        await e.fire()
-        assert staged == [OTHER]
-
-
-@pytest.mark.parametrize("why", ["own", "cancelled_by_operator"])
-async def test_the_open_leg_never_runs_without_its_close(db, quiet, why):
-    from backend.api.algo import actions_live as al
-    # the first close is somebody else's, the second is not
-    await _row(db, symbol=OTHER)
-    mine = await _row(db, agent_id=2, status="HELD")
-    place = {"type": "place_order", "params": {
-        "account": ACCT, "symbol": "NIFTY27JAN25000CE", "exchange": "NFO",
-        "quantity": 50, "side": "SELL"}}
-    chain = [_close(OTHER), _close(), place]
-    if why == "cancelled_by_operator":
-        await _free(db, mine)
-    with patch.object(al, "_al_agent_close_recently_cancelled_this_session",
-                      AsyncMock(return_value=True)), Engine(chain) as e:
-        e.agent.require_release = why != "own"
-        await e.fire(3)
-        assert "NIFTY27JAN25000CE" not in _chased(e)
-        assert "2" not in agent_engine_refusal.PLANS[e.key]["run"]
-
-
-async def test_preamble_sweep_retry_skips_the_failed_position(db, quiet):
-    import pandas as pd
-    holder = await _row(db, symbol=OTHER)
-    preflight = AsyncMock(side_effect=lambda a, o: (
-        {"ok": False, "blocked": [{"code": "X", "reason": "no"}]}
-        if o["tradingsymbol"] == SYM else {"ok": True}))
-    context = {"df_positions": pd.DataFrame([_position(SYM), _position(OTHER)])}
-    claim = AsyncMock(side_effect=[True, False, False])
-    with Engine([], preflight=preflight) as e, \
-         patch.object(agent_engine, "_cycle_claim_preamble_activation", claim):
-        e.agent.preamble = [{"type": "chase_close_positions", "params": {}}]
-
-        async def run(**kw):
-            await agent_engine._cycle_run_preamble(
-                e.agent, dict(context), datetime.now(timezone.utc),
-                alert_state={}, **{"sim_mode": False, **kw})
-
-        await run()
-        await run()
-        await _free(db, holder)
-        await run()
-        assert [r.status for r in await _rows(db)].count("REJECTED") == 1
-        assert _chased(e) == [OTHER]
-
-
-async def test_a_sim_run_leaves_live_retry_state_alone(db, quiet):
-    with Engine([_close()]) as e, \
-         patch.object(agent_engine, "_cycle_claim_preamble_activation",
-                      AsyncMock(return_value=False)):
-        plans = {e.key: {"sig": "s", "run": {"0": None}}}
-        agent_engine_refusal.PLANS.update(plans)
-        agent_engine_refusal.PREAMBLE_PENDING[2] = ("sig", {0: None})
-        e.agent.preamble = [_close()]
-        await agent_engine._cycle_run_preamble(
-            e.agent, {}, datetime.now(timezone.utc), sim_mode=True, alert_state={})
-        assert agent_engine_refusal.PREAMBLE_PENDING.pop(2) == ("sig", {0: None})
-        assert not agent_engine_refusal.is_live_entry({"sim_mode": True})
-        assert agent_engine_refusal.PLANS == plans
-
-
-async def test_a_later_full_fire_records_its_refusal_again(db, quiet):
-    """A new breach writes `triggered`, which hydration reads as "not owed"."""
-    await _row(db)
-    with Engine([_close()]) as e:
-        await e.fire()
-        extra = {**e.match, "account": "TEST002"}
-        entry = {"agent": e.agent, "matches": [e.match, extra],
-                 "latched_matches": [e.match, extra], "fire_matches": [e.match, extra],
-                 "result": MagicMock(), "sim_mode": False,
-                 "new_status": "cooldown", "bypass_schedule": False}
-        e.log.reset_mock()
-        await agent_engine._ae_dispatch_survivor_entry(
-            entry, datetime.now(timezone.utc), {}, None)
-        released = [c for c in e.log.await_args_list if c.args[1] == "latch_released"]
-        assert len(released) == 2

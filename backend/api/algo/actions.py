@@ -17,7 +17,6 @@ Module layout (split from the original 2580-line file):
 """
 
 import asyncio
-from backend.api.algo.agent_engine_refusal import owe
 from backend.api.algo.order_inflight import Ledger, current_ledger, ledger
 from backend.api.priority_levels import at_action_level  # agent actions: level 1 (#197)
 from backend.shared.helpers.tasks import spawn_retained
@@ -1185,11 +1184,8 @@ async def execute(agent, actions: list, context: dict):
     _prod_branch = is_prod_branch()
     if _prod_branch:
         context["halt_live_trading"] = await resolve_halt_once(context)
-    refusals = Ledger(parent=current_ledger(), only=getattr(current_ledger(), "only", None))  # #224
-    plan = context.get("_retry_plan")  # #224: a retry runs only what was refused
+    refusals = Ledger(parent=current_ledger())  # #224: this chain's position refusals
     for action_index, action in enumerate(actions):
-        if plan is not None and str(action_index) not in plan:
-            continue
         if action_index > 0 and _prod_branch:
             context["halt_live_trading"] = await resolve_halt_once({})
         action_type = action.get("type", "")
@@ -1239,8 +1235,6 @@ async def execute(agent, actions: list, context: dict):
             continue
 
         if refusals.refused and action_type in ("order", "place_order"):
-            if refusals.refused == refusals.foreign:  # never alone after its own close
-                owe(refusals, str(action_index), action_type)
             await _al_log_action_skipped(
                 agent, action_type, params, "an earlier action in this chain was refused",
                 tag, sim_mode, level="warning", mode=mode)
@@ -1248,15 +1242,14 @@ async def execute(agent, actions: list, context: dict):
 
         try:
             params = resolve_action_params(action_type, params, context)
-            with ledger(refusals, only=(plan or {}).get(str(action_index))) as led:
-                try:
-                    ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
-                finally:
-                    owe(refusals, str(action_index), action_type, led)
+            with ledger(refusals) as led:
+                ok = await _al_dispatch_by_mode(agent, mode, action_type, params, context)
             if not ok or led.blocked:  # refused: already logged as skipped
                 continue
+            refusals.note("ran")  # #224: something this fire must not repeat
             await _log_action_success(agent, action_type, params, tag, sim_mode, mode=mode)
         except Exception as e:
+            refusals.note("ran")
             await _al_action_failed_audit(agent, action_type, params, tag, sim_mode, e, mode=mode)
             continue
 

@@ -9,6 +9,7 @@ The engine handles cooldown, state transitions, and WebSocket broadcasts.
 """
 
 import asyncio
+import contextlib
 import html
 import re
 from datetime import datetime, timedelta, timezone
@@ -56,9 +57,9 @@ from backend.api.algo.agent_engine_latch import (
     _v2_real_matches,
     _v2_dedup_exact_matches,
 )
-from backend.api.algo.order_inflight import ledger
+from backend.api.algo.order_inflight import Ledger, ledger
 from backend.api.algo.agent_engine_refusal import (
-    PLANS, is_live_entry, is_refused_retry, plan_for, run_preamble, settle_refusal,
+    REFUSED_KEYS, claim_retry, is_refused_retry, settle_preamble, settle_refusal,
 )
 from backend.api.algo.agent_engine_dispatch_helpers import (
     _ae_fanout_matches,
@@ -152,7 +153,7 @@ def _maybe_reset_v2_state(today, *, live: bool = True):
     if _V2_LAST_RESET_DATE != today:
         _V2_LAST_RESET_DATE = today
         _V2_LATCH.clear()
-        PLANS.clear()  # #224: a new session's first breach is announced
+        REFUSED_KEYS.clear()  # #224: a new session's first breach is announced
 
 
 def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) -> None:
@@ -196,8 +197,8 @@ def _v2_apply_recovery(agent, observations: list, *, store: dict | None = None) 
         if obs.get('fired'):
             continue
         key = _latch_key(agent_slug, obs)
-        if store is _V2_LATCH and key in PLANS and _v2_recovered_past_band(obs):
-            PLANS.pop(key, None)
+        if store is _V2_LATCH and key in REFUSED_KEYS and _v2_recovered_past_band(obs):
+            REFUSED_KEYS.discard(key)
         if key in store and _v2_recovered_past_band(obs):
             store.pop(key, None)
             logger.info(
@@ -280,10 +281,9 @@ def _hydrate_latch_from_rows(rows, today) -> None:
             continue
         for m in detail.get('released_matches') or []:  # #224: refused, not consumed
             _V2_LATCH.pop(_latch_key(slug, m), None)
-            if detail.get('retry'):
-                PLANS[_latch_key(slug, m)] = detail['retry']
+            REFUSED_KEYS.add(_latch_key(slug, m))
         for m in detail.get('latched_matches') or []:
-            PLANS.pop(_latch_key(slug, m), None)
+            REFUSED_KEYS.discard(_latch_key(slug, m))
         latched = detail.get('latched_matches')
         if latched is None:
             latched = detail.get('matches') or []
@@ -1886,15 +1886,27 @@ async def _cycle_run_preamble(
             )
             alert_log_ready = False
 
-    async def dispatch_entry(entry: dict, once: bool) -> None:
-        await _cycle_dispatch_preamble_entry(
-            agent, entry, entry.get("type"), action_ctx=action_ctx, sim_mode=sim_mode,
-            context=context, broadcast_fn=broadcast_fn, can_fire_once=once,
-            alert_log_ready=alert_log_ready, replay_mode=replay_mode,
-        )
-
-    await run_preamble(agent, preamble, dispatch_entry, can_fire_once=can_fire_once,
-                       live=not (sim_mode or bypass_schedule))  # replay already returned
+    # #224: only the once-only entries count towards "did this claim do anything".
+    led = Ledger()
+    for entry in preamble:
+        if not isinstance(entry, dict):
+            continue
+        etype = entry.get("type")
+        once = etype != "alert" and etype not in _PREAMBLE_EVERY_CYCLE_TYPES
+        if once and led.foreign and etype in ("order", "place_order"):
+            continue  # it follows the refused one
+        try:
+            with ledger(led) if once else contextlib.nullcontext():
+                await _cycle_dispatch_preamble_entry(
+                    agent, entry, etype, action_ctx=action_ctx, sim_mode=sim_mode,
+                    context=context, broadcast_fn=broadcast_fn,
+                    can_fire_once=can_fire_once, alert_log_ready=alert_log_ready,
+                    replay_mode=replay_mode,
+                )
+        except Exception as e:
+            logger.error(f"Agent [{agent.slug}]: preamble entry {etype!r} failed — {e}")
+    if not (sim_mode or bypass_schedule):  # replay already returned
+        await settle_preamble(agent, led, can_fire_once)
 
 
 def _cycle_evaluate_agent(agent, context: dict, cfg: dict, now, alert_state: dict,
@@ -2683,6 +2695,7 @@ async def _ae_dispatch_survivor_entry_body(
         and bool(agent.events)
     )
     if is_refused_retry(agent, entry):  # #224: this breach was already announced
+        await claim_retry(agent, entry)
         rich_result = RICH_ALERT_NOTHING_TO_REPORT
     elif use_explicit_alert:
         rich_result = False
@@ -2819,8 +2832,6 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         action_ctx = dict(context)
         action_ctx["account"] = "TOTAL"
         action_ctx["sim_mode"] = sim_mode_p
-        action_ctx["_retry_plan"] = (
-            plan_for(agent, entry.get('latched_matches')) if is_live_entry(entry) else None)
         await execute(agent, agent.actions, action_ctx)
         return
 
@@ -2910,9 +2921,7 @@ async def _ae_dispatch_actions(entry: dict, agent, context: dict, sim_mode_p: bo
         # silently resolve to the literal "TOTAL" string.
         action_ctx["_matched_row"] = None if is_aggregate else match_entry.get('row')
         action_ctx["_matched_row_scope"] = None if is_aggregate else match_entry.get('scope')
-        action_ctx["_retry_plan"] = plan_for(agent, [match_entry]) if is_live_entry(entry) else None
-        with ledger(match=match_entry):
-            await execute(agent, agent.actions, action_ctx)
+        await execute(agent, agent.actions, action_ctx)
 
 
 async def _cycle_dispatch_survivors(

@@ -82,6 +82,7 @@ async def position_busy(
     from sqlalchemy import and_, func, or_, select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
+    import backend.api.algo.chase  # noqa: F401  first: chase_state alone is a circular import
     from backend.api.algo.chase_state import chases_ended_since
     try:
         ended = chases_ended_since(read_at) if read_at else []
@@ -141,21 +142,25 @@ def position_lock(account: str, symbol: str) -> asyncio.Lock:
 # ── Outcome ledger ──────────────────────────────────────────────────────────
 @dataclass
 class Ledger:
-    """What the gate decided inside one fire / row / action."""
+    """What the gate decided inside one fire / chain / action."""
     parent: "Ledger | None" = None
     placed: int = 0
     refused: int = 0
     foreign: int = 0     # refused because of somebody else's order
-    held: list = field(default_factory=list)      # contracts refused that way
-    only: "list | None" = None                    # a retry: the contracts still owed
-    retry: dict = field(default_factory=dict)     # action index -> contracts (None = all)
-    rows: list = field(default_factory=list)      # fan-out: (match, retry)
+    ran: int = 0         # actions that did something (set by `execute()`)
+    holds: list = field(default_factory=list)   # what was refused, and the holder
     cancelled: set = field(default_factory=set)   # kept on the root
 
     def note(self, what: str, by: int = 1) -> None:
         node = self
         while node is not None:
             setattr(node, what, getattr(node, what) + by)
+            node = node.parent
+
+    def hold(self, text: str) -> None:
+        node = self
+        while node is not None:
+            node.holds.append(text)
             node = node.parent
 
     @property
@@ -175,35 +180,14 @@ def current_ledger() -> "Ledger | None":
 
 
 @contextmanager
-def ledger(parent: "Ledger | None" = None, match: "dict | None" = None,
-           only: "list | None" = None):
-    """Collect gate outcomes. `match` (a fan-out row) is recorded on the parent
-    with whatever that row still owes; `only` limits a retry to those contracts."""
-    parent = parent or _LEDGER.get()
-    led = Ledger(parent=parent, only=only if only is not None else getattr(parent, "only", None))
+def ledger(parent: "Ledger | None" = None):
+    """Collect gate outcomes; counts propagate to the enclosing ledger."""
+    led = Ledger(parent=parent or _LEDGER.get())
     token = _LEDGER.set(led)
     try:
         yield led
     finally:
         _LEDGER.reset(token)
-        if match is not None and led.retry and parent:
-            parent.rows.append((match, led.retry))
-
-
-def _contract(account: str, symbol: str, product: "str | None") -> list:
-    """A list, not a tuple: a retry plan round-trips through JSON."""
-    return [account.upper(), symbol.upper(), str(product or "").upper()]
-
-
-def wanted(account: str, symbol: str, product: "str | None") -> bool:
-    """False only on a retry, for a contract that was not refused."""
-    led = _LEDGER.get()
-    return led is None or led.only is None or _contract(account, symbol, product) in led.only
-
-
-def is_retry() -> bool:
-    led = _LEDGER.get()
-    return led is not None and led.only is not None
 
 
 def note_cancelled(order_ids: list) -> None:
@@ -232,10 +216,7 @@ async def claim_or_refuse(
     *, exclude_id: "int | None" = None, read_at: "datetime | None" = None,
 ) -> bool:
     """True = the contract is free, go ahead. False = place nothing: the skip
-    is logged, and when somebody else holds it, audited and alerted once.
-    On a retry, a contract that is not owed is passed over quietly."""
-    if not wanted(account, symbol, product):
-        return False
+    is logged, and when somebody else holds it, audited and alerted once."""
     led = _LEDGER.get()
     holder = await position_busy(account, exchange, symbol, product,
                                  exclude_id=exclude_id, read_at=read_at,
@@ -253,10 +234,12 @@ async def claim_or_refuse(
         led.note("refused")
         if not own:
             led.note("foreign")
-            led.held.append(_contract(account, symbol, product))
     slug = getattr(agent, "slug", None) or "unknown"
     reason = f"{side} {qty} {symbol} ({exchange}, {product}) is held by {holder.describe()}"
     logger.info(f"[POSITION] {slug}: {action} skipped: {reason}")
+    if led and not own:
+        from backend.shared.helpers.utils import mask_account
+        led.hold(f"{action} refused on {mask_account(account)}: {reason}")
     if exclude_id is None:
         await _log_skip(agent, action, symbol, reason)
     if own:
