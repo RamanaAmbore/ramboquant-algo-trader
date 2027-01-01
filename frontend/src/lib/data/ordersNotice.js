@@ -1,5 +1,6 @@
 import { writable } from 'svelte/store';
 import { isCurrentTradingSession, parseBrokerTs } from '$lib/dateFormat.js';
+import { isUnsettledStatus } from '$lib/data/orderLimits.js';
 
 /** Masked accounts whose broker order fetch failed on the last poll; their rows
  *  are the last snapshot, not live (#56 G17). */
@@ -14,14 +15,12 @@ export const algoFeedCapped = writable(0);
 /** @param {any[]} rows @returns {number} */
 export const algoFeedCapOf = (rows) => ((rows || []).length >= ALGO_FEED_LIMIT ? ALGO_FEED_LIMIT : 0);
 
-const OPEN_LIKE = new Set(['OPEN', 'TRIGGER PENDING', 'TRIGGER_PENDING', 'CANCEL_FAILED']);
-
 /** Rows still showing a working state from a PRIOR trading session. A day order
  *  cannot still be working then; the row is unconfirmed, not live (#56 G8). */
 export function countPastSessionOpen(rows) {
   let n = 0;
   for (const o of rows || []) {
-    if (!OPEN_LIKE.has(String(o?.status || '').toUpperCase())) continue;
+    if (!isUnsettledStatus(o?.status)) continue;
     const raw = o?.order_timestamp || o?.created_at;
     if (!raw) continue;
     const d = parseBrokerTs(String(raw).trim(), o?.order_timestamp ? undefined : { naiveAs: 'utc' });

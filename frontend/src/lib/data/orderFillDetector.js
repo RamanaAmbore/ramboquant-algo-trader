@@ -43,12 +43,7 @@
  */
 
 import { bookChanged } from './bookChanged.js';
-
-const _FILLED_STATUSES = new Set(['COMPLETE', 'FILLED']);
-
-function _isFilled(status) {
-  return _FILLED_STATUSES.has(String(status || '').toUpperCase());
-}
+import { isFilledStatus } from './orderLimits.js';
 
 /** @type {Map<string, string>} */
 const _lastStatus = new Map();
@@ -93,7 +88,7 @@ export function noteOrderPollFills(rows) {
     const prev = _lastStatus.get(key);
     _lastStatus.set(key, status);
     if (firstCall) continue; // seeding pass — never fires
-    if (_isFilled(status) && !(prev !== undefined && _isFilled(prev))) {
+    if (isFilledStatus(status) && !(prev !== undefined && isFilledStatus(prev))) {
       fired = true;
     }
   }

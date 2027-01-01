@@ -36,6 +36,7 @@ import {
 import { isCurrentTradingSession, parseBrokerTs } from '$lib/dateFormat.js';
 import { ordersStaleAccounts, algoFeedCapped, algoFeedCapOf, ALGO_FEED_LIMIT } from '$lib/data/ordersNotice.js';
 import { noteOrderPollFills } from './orderFillDetector.js';
+import { isOpenStatus, isAttentionStatus, isFilledStatus } from './orderLimits.js';
 import {
   FO_QUOTE_KEYS, MIDCAP_QUOTE_KEYS, SMLCAP_QUOTE_KEYS,
   INDICES_QUOTE_KEYS, LARGECAP_QUOTE_KEYS, symbolFromQuoteKey,
@@ -454,25 +455,6 @@ export const fundsStore = createDataStore({
 // `ChaseCard.svelte` are deliberately OUT of scope for this store —
 // lower-traffic surfaces.
 
-/** Mirrors OrderBook.svelte's own `_STATUS_PREDICATES` table (open/held/
- *  complete only — the three needed by the merge/session-filter below).
- *  Duplicated, not imported, because OrderBook.svelte's own copy also
- *  drives unrelated DISPLAY-filter chips (chase/rejected_cancelled) that
- *  have nothing to do with the fetch-level merge here. Same existing
- *  duplication precedent as LogPanel.svelte's independent copy of the
- *  identical table — see
- *  frontend/src/lib/__tests__/orderStatusPredicates.test.js. Keep these
- *  three in sync with OrderBook.svelte's `.open`/`.held`/`.complete`. */
-function _ordersIsOpenStatus(/** @type {string} */ st) {
-  return st === 'OPEN' || st === 'TRIGGER PENDING' || st === 'TRIGGER_PENDING';
-}
-function _ordersIsHeldStatus(/** @type {string} */ st) {
-  return st === 'HELD' || st === 'CANCEL_FAILED';
-}
-function _ordersIsCompleteStatus(/** @type {string} */ st) {
-  return st === 'COMPLETE' || st === 'FILLED';
-}
-
 /** Row timestamp → epoch-ms. The regex path handles a non-ISO
  *  "YYYY-MM-DD HH:MM:SS" broker timestamp (assumed IST) that Safari's
  *  Date.parse can't handle directly; `created_at` is assumed UTC unless
@@ -498,8 +480,8 @@ function _ordersRowTsMs(/** @type {any} */ o) {
  *  visible until reconciled." */
 function _ordersIsCurrentSessionRow(/** @type {any} */ o) {
   const st = (o?.status || '').toUpperCase();
-  if (_ordersIsOpenStatus(st)) return true;
-  if (_ordersIsHeldStatus(st)) return true;
+  if (isOpenStatus(st)) return true;
+  if (isAttentionStatus(st)) return true;
   const ms = _ordersRowTsMs(o);
   if (!Number.isFinite(ms)) return true; // can't judge — keep, don't hide data we can't classify
   return isCurrentTradingSession(ms);
@@ -626,7 +608,7 @@ async function _fetchOrdersMerged() {
   const brokerRowsVisible = brokerRows.filter(o => {
     const oid = String(o?.order_id || '');
     if (!isOrderSuperseded(oid)) return true;
-    return _ordersIsCompleteStatus((o?.status || '').toUpperCase());
+    return isFilledStatus((o?.status || '').toUpperCase());
   });
 
   const merged = [
