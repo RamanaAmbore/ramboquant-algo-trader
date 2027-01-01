@@ -32,6 +32,9 @@ from datetime import date, datetime, timedelta
 from backend.shared.helpers.date_time_utils import timestamp_indian
 from typing import Any, TypedDict
 
+from backend.api.persistence.ohlcv_gaps import (  # noqa: F401  (re-exported)
+    _EMPTY_TAILS, _MARKET_GAP_DAYS, _compute_missing_ranges, _note_tail_answer,
+    _stale_tail_session)
 from backend.api.persistence.store_base import PersistentStoreBase
 from backend.shared.helpers.ramboq_logger import get_logger
 
@@ -97,64 +100,6 @@ def _is_complete_range(bars: list[OHLCVBar], from_d: date, to_d: date) -> bool:
             return False
         prev = cur
     return True
-
-
-# ── Missing-range computation ─────────────────────────────────────────────────
-
-_MARKET_GAP_DAYS = 6   # gaps ≤ this many calendar days are legitimate (weekends + holidays)
-
-
-def _compute_missing_ranges(
-    existing_bars: list[OHLCVBar],
-    from_d: date,
-    to_d: date,
-) -> list[tuple[date, date]]:
-    """Return the date ranges that are NOT covered by `existing_bars` within
-    the interval [from_d, to_d].
-
-    Rules:
-    - Gaps ≤ _MARKET_GAP_DAYS (6) calendar days between consecutive existing
-      bars are treated as legitimate market closures and do NOT split the
-      covered range into two separate holes.
-    - The function returns the minimum set of (start, end) pairs that the
-      caller must fetch from the broker to produce a complete [from_d, to_d]
-      series when merged with existing_bars.
-
-    Four structural cases (returned slices):
-      a. existing entirely inside [from_d, to_d] → [(from_d, existing_min-1),
-                                                      (existing_max+1, to_d)]
-      b. existing overlaps tail of requested → [(from_d, existing_min-1)]
-      c. existing overlaps head of requested → [(existing_max+1, to_d)]
-      d. existing disjoint / empty            → [(from_d, to_d)]
-
-    Gaps ≤ _MARKET_GAP_DAYS between the boundary of existing_bars and the
-    requested boundary are absorbed (treated as holidays), so a request for
-    Mon 2026-01-05 where the existing bars end on Fri 2025-12-26 (gap=10 days)
-    would still produce a fetch, but a gap of 4 days (e.g. Easter + Easter
-    Monday) would not.
-    """
-    if not existing_bars:
-        return [(from_d, to_d)]
-
-    existing_dates = sorted({b["date"] for b in existing_bars})
-    db_min = date.fromisoformat(existing_dates[0])
-    db_max = date.fromisoformat(existing_dates[-1])
-
-    missing: list[tuple[date, date]] = []
-
-    # Head gap: from_d .. db_min-1 (if more than _MARKET_GAP_DAYS away)
-    if (db_min - from_d).days > _MARKET_GAP_DAYS:
-        head_to = db_min - timedelta(days=1)
-        if head_to >= from_d:
-            missing.append((from_d, head_to))
-
-    # Tail gap: db_max+1 .. to_d (if more than _MARKET_GAP_DAYS away)
-    if (to_d - db_max).days > _MARKET_GAP_DAYS:
-        tail_from = db_max + timedelta(days=1)
-        if tail_from <= to_d:
-            missing.append((tail_from, to_d))
-
-    return missing
 
 
 # ── OHLCVStore subclass ───────────────────────────────────────────────────────
@@ -603,7 +548,8 @@ async def get_or_fetch_daily(
     if db_bars and _is_complete_range(db_bars, from_d, to_d):
         return _serve_tier2_complete(full_key, db_bars)
 
-    missing = _compute_missing_ranges(db_bars, from_d, to_d)
+    tail = None if db_only else await _stale_tail_session(sym, exch, db_bars, to_d, today)
+    missing = _compute_missing_ranges(db_bars, from_d, to_d, tail)
 
     if not missing:
         return _serve_tier2_complete(full_key, db_bars)
@@ -617,6 +563,8 @@ async def get_or_fetch_daily(
         sym, exch, db_bars, missing, today,
     )
     _maybe_trace(sym, exch, from_d, to_d, db_bars, missing, merged, broker_bar_count)
+    if tail:
+        _note_tail_answer(sym, exch, tail, merged)
 
     if not merged:
         return []
