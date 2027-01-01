@@ -48,3 +48,20 @@ async def test_dispatch_rows_dispatches_the_urgent_batch_first():
             patch.object(event_agents, "_run_unrouted_catch_all"):
         await event_agents.dispatch_rows([dict(INFO), dict(CRIT)])
     assert seen == [["b"], ["a"]]
+
+
+async def test_a_loss_breach_record_of_a_critical_agent_is_sent_first():
+    """The shape `events._emit_breach_record` logs: INFO level, agent tier."""
+    breach = {"level": "INFO", "message": "loss", "extra": {
+        "tags": ["agent"], "alert_event": "breach", "agent_slug": "loss-x",
+        "tier": "critical", "channels": []}}
+    seen = []
+
+    async def dispatch(records, agents):
+        seen.append([r["message"] for r in records])
+
+    with patch.object(event_agents, "load_agents", AsyncMock(return_value=["agent"])), \
+            patch.object(event_agents, "dispatch", dispatch), \
+            patch.object(event_agents, "_run_unrouted_catch_all"):
+        await event_agents.dispatch_rows([dict(INFO), breach])
+    assert seen == [["loss"], ["a"]]

@@ -19,18 +19,22 @@ async def send_off_loop(send: Callable, /, *args: Any, **kwargs: Any) -> Any:
     return await asyncio.get_running_loop().run_in_executor(POOL, call)
 
 
-def _urgent(row: dict) -> bool:
+def _urgent(row: dict, priority_of: Callable | None) -> bool:
     return (str(row.get("level") or "").upper() in ("ERROR", "CRITICAL")
-            or bool((row.get("extra") or {}).get("action_required")))
+            or bool((row.get("extra") or {}).get("action_required"))
+            # loss and breach records are INFO: their agent's tier says it
+            or (priority_of is not None and priority_of(row) in ("urgent", "high")))
 
 
-def urgent_first(rows: list[dict]) -> list[list[dict]]:
+def urgent_first(rows: list[dict], priority_of: Callable | None = None) -> list[list[dict]]:
     """The batch as (urgent, rest), empty parts left out, order kept in each."""
-    parts = [[r for r in rows if _urgent(r)], [r for r in rows if not _urgent(r)]]
+    flags = [_urgent(r, priority_of) for r in rows]
+    parts = [[r for r, u in zip(rows, flags) if u], [r for r, u in zip(rows, flags) if not u]]
     return [p for p in parts if p]
 
 
-async def dispatch_urgent_first(dispatch: Callable, rows: list[dict], agents: list) -> None:
+async def dispatch_urgent_first(dispatch: Callable, rows: list[dict], agents: list,
+                                priority_of: Callable | None = None) -> None:
     """`dispatch` the urgent records of a batch before the rest."""
-    for batch in urgent_first(rows):
+    for batch in urgent_first(rows, priority_of):
         await dispatch(batch, agents)

@@ -1391,7 +1391,7 @@ async def dispatch_rows(rows: list[dict]) -> None:
     try:
         agents = await load_agents()
         if agents and rows:
-            await dispatch_urgent_first(dispatch, rows, agents)  # level 1 events first (#197)
+            await dispatch_urgent_first(dispatch, rows, agents, _rec_tracked_ntfy_priority)  # (#197)
         _run_unrouted_catch_all(rows, agents)
     except Exception as e:
         sys.stderr.write(f"event_agents: dispatch failed: {e}\n")
