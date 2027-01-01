@@ -118,19 +118,76 @@ async def test_reconciler_frees_only_a_confirmed_end(db, alerts):
     alerts.assert_not_called()
 
 
-async def test_outage_holds_with_one_alert_and_backs_off(db, alerts):
-    await _row(db, status="CANCEL_FAILED")
+async def test_outage_holds_backs_off_and_alerts_on_the_second_miss(db, alerts):
+    row = await _row(db, status="CANCEL_FAILED")
     snapshot = AsyncMock(return_value={})
     with patch.object(orders_helpers, "_broker_order_snapshot", snapshot):
         await rec.reconcile_once()
         await rec.reconcile_once()                  # still waiting: no broker read
         assert snapshot.await_count == 1
-        first = rec._BACKOFF[ACCT][0]
-        rec._BACKOFF[ACCT] = (first, 0)
-        await rec.reconcile_once()
-    assert rec._BACKOFF[ACCT][0] == 2 * first
+        alerts.assert_not_called()
+        first = rec._BACKOFF[row.id][0]
+        for _ in range(2):
+            rec._BACKOFF[row.id] = (rec._BACKOFF[row.id][0], 0)
+            await rec.reconcile_once()
+    assert rec._BACKOFF[row.id][0] == 4 * first
     assert (await _get(db)).status == "CANCEL_FAILED"
     alerts.assert_called_once()
+
+
+async def test_a_stuck_row_does_not_delay_another_on_the_same_account(db, alerts):
+    await _row(db, status="CANCEL_FAILED", broker_order_id="GONE")
+    with patch.object(orders_helpers, "_broker_order_snapshot",
+                      AsyncMock(return_value=_book(B1="CANCELLED"))):
+        await rec.reconcile_once()
+        await _row(db, status="CANCEL_FAILED")
+        await rec.reconcile_once()
+    assert (await _get(db, 2)).status == "CANCELLED"
+
+
+async def test_a_fill_found_by_the_reconciler_raises_the_correction_alert(db, alerts):
+    await _row(db, status="CANCEL_FAILED")
+    from backend.api.algo import order_poll
+    with patch.object(orders_helpers, "_broker_order_snapshot",
+                      AsyncMock(return_value=_book(B1="COMPLETE"))), \
+         patch.object(order_poll, "_opo_postprocess", AsyncMock()) as follow:
+        await rec.reconcile_once()
+    assert (await _get(db)).status == "FILLED"
+    assert follow.await_args.kwargs["source"] == "cancel-failed"
+    assert follow.await_args.kwargs["fire_alert"] is True
+
+
+async def test_a_row_a_chase_takes_after_the_read_is_not_ended(db, alerts):
+    from backend.api.algo.chase_state import hold_chase_active, release_chase_hold
+    row = await _row(db, status="CANCEL_FAILED")
+
+    async def snapshot():
+        hold_chase_active(row.id)
+        return _book(B1="CANCELLED")
+
+    try:
+        with patch.object(orders_helpers, "_broker_order_snapshot", snapshot):
+            await rec.reconcile_once()
+    finally:
+        release_chase_hold(row.id)
+    assert (await _get(db)).status == "CANCEL_FAILED"
+
+
+async def test_a_fresh_unconfirmed_replacement_on_an_old_row_is_not_rejected(db, alerts):
+    """A cached book from before the placement must not read as proof of absence."""
+    from backend.api.routes import orders_no_id_guard as guard
+    await _row(db, status="CANCEL_FAILED", broker_order_id="",
+               created_at=datetime.now(timezone.utc) - timedelta(hours=1))
+    async with db() as s:
+        row = await s.get(AlgoOrder, 1)
+        await s.commit()
+    await order_replace._write_row(1, status="CANCEL_FAILED", note=order_replace.REPLACEMENT_UNCONFIRMED,
+                                   ended_at=datetime.now(timezone.utc))
+    assert guard.no_id_row_must_wait(await _get(db))
+    with patch.object(guard, "find_order_id_by_tag", AsyncMock(return_value=(True, None))) as find:
+        await rec.reconcile_once()
+    find.assert_not_awaited()
+    assert (await _get(db, row.id)).status == "CANCEL_FAILED"
 
 
 async def test_reconciler_makes_no_broker_read_without_such_rows(db):
@@ -291,3 +348,12 @@ async def test_chase_poll_reads_cancelled_amo_as_cancelled(status, signal):
         out = await chase_poll._chase_poll_status(
             ACCT, "B1", chase.ChaseConfig(), SYM, "BUY", 50, result, 1, 50, None, lambda *a: None)
     assert out[0] == signal
+
+
+async def test_replaced_id_and_marker_are_written_together_and_a_failure_raises(db):
+    await _row(db)
+    await order_replace._mark_replacing(1, "B1")
+    assert order_replace.replacement_unwritten(await _get(db))
+    with patch("backend.api.database.async_session", side_effect=RuntimeError("down")):
+        with pytest.raises(RuntimeError):
+            await order_replace._mark_replacing(1, "B1")

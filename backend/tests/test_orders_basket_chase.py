@@ -192,6 +192,7 @@ class TestBasketChaseEligibleLeg:
 
         mock_start_chase.assert_awaited_once()
         mock_broker.place_order.assert_not_called()
+        assert sess_inst.add.call_args.args[0].next_attempt_at   # resumed after a crash (#224)
 
         # algo_order_id must be the pre-persisted row's id (fixture: 42).
         _, kwargs = mock_start_chase.call_args

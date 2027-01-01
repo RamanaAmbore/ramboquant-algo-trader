@@ -434,7 +434,8 @@ async def _alert_refused(slug, agent_id, action, account, exchange, symbol,
         logger.warning(f"refusal alert failed: {e}")
 
 
-async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None) -> bool:
+async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None,
+                                        *, alert_unknown: bool = True) -> bool:
     """Re-verify ONE `CANCEL_FAILED` `AlgoOrder` row against real broker
     truth. Returns True when the row must STILL be treated as
     in-flight (blocking); False when it is confirmed resolved and safe
@@ -454,8 +455,9 @@ async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None) -> 
       - truth unavailable (lookup failed, or no usable broker id) →
         stays blocking, and always alerts (never silently guessed).
     """
-    from backend.api.routes.orders_helpers import get_broker_order_truth, apply_order_truth
+    from backend.api.routes.orders_helpers import get_broker_order_truth
     from backend.api.algo.chase import is_chase_active
+    from backend.api.algo.order_poll import reconcile_row_and_followup
 
     try:
         truth = await (get_broker_order_truth(row.broker_order_id) if snapshot is None
@@ -465,7 +467,8 @@ async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None) -> 
             f"CANCEL_FAILED order {row.id} ({row.symbol}, {row.account}) — "
             f"broker truth lookup failed: {e}. Staying blocked; needs manual review."
         )
-        _exp_alert_cancel_failed_stale(row, f"broker truth lookup failed: {e}")
+        if alert_unknown:
+            _exp_alert_cancel_failed_stale(row, f"broker truth lookup failed: {e}")
         return True
 
     if not truth.available:
@@ -473,7 +476,8 @@ async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None) -> 
             f"CANCEL_FAILED order {row.id} ({row.symbol}, {row.account}) — "
             f"broker truth unavailable. Staying blocked; needs manual review."
         )
-        _exp_alert_cancel_failed_stale(row, "broker truth unavailable")
+        if alert_unknown:
+            _exp_alert_cancel_failed_stale(row, "broker truth unavailable")
         return True
 
     if truth.algo_status is None:
@@ -488,13 +492,13 @@ async def _exp_verify_cancel_failed_leg(row, snapshot: "dict | None" = None) -> 
                 row, "confirmed still resting at the broker with no active chase")
         return True
 
-    # Genuinely terminal — reconcile the row so it no longer sits at
-    # CANCEL_FAILED forever, then it's safe (no longer in-flight).
+    # Genuinely terminal: settle it with the shared follow-up (correction alert,
+    # ws-resubscribe). It refuses a row a chase now owns or a stale order id.
     try:
-        await apply_order_truth(row.id, truth)
+        return await reconcile_row_and_followup(row, snapshot, source="cancel-failed") is None
     except Exception as e:
         logger.warning(f"Reconcile of CANCEL_FAILED order {row.id} failed: {e}")
-    return False
+        return True
 
 
 # In-process dedup for the alert below — keyed by AlgoOrder.id, same

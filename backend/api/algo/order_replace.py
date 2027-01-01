@@ -6,7 +6,9 @@ confirms the old one is gone, for what is still unfilled, on the same
 `AlgoOrder` row and tag. Anything unknown places nothing.
 """
 import asyncio
+import json
 from contextlib import nullcontext
+from datetime import datetime, timezone
 from types import SimpleNamespace
 
 from backend.api.algo import order_stop
@@ -204,9 +206,21 @@ async def _write_outcome(row, **values) -> bool:
     return False
 
 
-async def _append_superseded(row_id: int, order_id: str) -> None:
-    from backend.api.algo.chase import _ch_append_superseded_id
-    await _ch_append_superseded_id(row_id, order_id)
+async def _mark_replacing(row_id: int, old_id: str) -> None:
+    """The replaced id and the marker, in one write that raises: without both,
+    a lost outcome write would let the old order's answer end the row (#228)."""
+    from sqlalchemy import select
+    from backend.api.database import async_session
+    from backend.api.models import AlgoOrder
+    async with async_session() as s:
+        row = (await s.execute(select(AlgoOrder).where(AlgoOrder.id == row_id)
+                               .with_for_update())).scalar_one()
+        ids = json.loads(row.superseded_broker_order_ids_json or "[]")
+        if str(old_id) not in ids:
+            row.superseded_broker_order_ids_json = json.dumps([*ids, str(old_id)])
+        detail = (row.detail or "").replace(f"{PENDING_MARKER} ", "")   # a chase may rewrite it
+        row.detail = f"{PENDING_MARKER} {detail}"
+        await s.commit()
 
 
 async def _set_pending(row_id: int, on: bool) -> None:
@@ -240,6 +254,7 @@ def _interrupted(row) -> str:
             and row.status not in ALGO_ORDER_FINAL_STATUSES):
         row.status, row.broker_order_id, row.next_attempt_at = "CANCEL_FAILED", "", None
         row.detail = f"{row.detail[:200]} · {REPLACEMENT_UNCONFIRMED}"
+        row.ended_at = datetime.now(timezone.utc)
         return (f"{head}: the old order was cancelled and a replacement may or may not be "
                 f"working. Check the order book.")
     return (f"{head}: the old order may or may not have been cancelled and no replacement "
@@ -405,8 +420,7 @@ async def _place_remainder(broker, account, old_id, row, new, pending, filled, i
         wire = await _al_modify_resolve_qty(broker, pending, new.exchange, new.symbol)
         variety = _new_variety(old_variety, new)
         if row is not None:
-            await _append_superseded(row.id, old_id)
-            await _set_pending(row.id, True)   # the chase may have rewritten detail
+            await _mark_replacing(row.id, old_id)
         await note_before_order(account, new.symbol)
     except Exception as e:
         raise await nothing_working(e) from e
@@ -423,7 +437,8 @@ async def _place_remainder(broker, account, old_id, row, new, pending, filled, i
         if row is not None:   # no id to verify, so the row keeps holding the contract
             await _write_outcome(row, status="CANCEL_FAILED", broker_order_id="",
                                  quantity=filled + pending, filled_quantity=filled,
-                                 next_attempt_at=None, note=REPLACEMENT_UNCONFIRMED)
+                                 next_attempt_at=None, note=REPLACEMENT_UNCONFIRMED,
+                                 ended_at=datetime.now(timezone.utc))   # starts the no-id grace
         _alert(account, new, pending, agent, why)
         raise Refused(why) from e
     if row is not None and not await _write_outcome(

@@ -278,7 +278,9 @@ async def _ch_reject_unstarted(algo_order_id: "int | None") -> None:
                 func.coalesce(AlgoOrder.broker_order_id, "") == "",
                 func.coalesce(AlgoOrder.filled_quantity, 0) == 0,
                 func.coalesce(AlgoOrder.detail, "").not_like("%released by%"),
-            ).values(status="REJECTED", next_attempt_at=None))
+            ).values(status="REJECTED", next_attempt_at=None, detail=func.substr(
+                func.coalesce(AlgoOrder.detail, ""), 1, 200)
+                + " · not placed: another chase held this contract"))
             await s.commit()
     except Exception as e:
         _c.logger.warning(f"[CHASE] refused row #{algo_order_id} not ended: {e}")

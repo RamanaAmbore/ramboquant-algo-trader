@@ -597,7 +597,7 @@ async def test_tag_recovery_skips_the_replaced_order_and_waits_for_the_new_one()
     row = SimpleNamespace(
         id=7, symbol=SYM, transaction_type="BUY", basket_tag=None, account=ACCT,
         detail=guard.REPLACEMENT_UNCONFIRMED, created_at=now - timedelta(hours=1),
-        updated_at=now, superseded_broker_order_ids_json='["TP1"]')
+        ended_at=now, superseded_broker_order_ids_json='["TP1"]')
     assert guard.no_id_row_must_wait(row)
 
     def entry(oid):

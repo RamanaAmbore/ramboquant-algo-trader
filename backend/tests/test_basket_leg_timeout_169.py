@@ -57,6 +57,7 @@ async def test_timed_out_non_chase_leg_is_tagged_with_its_row_id_and_stays_open(
     assert mock_broker.place_order.call_args.kwargs["tag"] == "rq-99"
     row = sess.add.call_args.args[0]
     assert row.status == "OPEN" and not row.broker_order_id
+    assert row.next_attempt_at is None   # not chased, so recovery must not chase it (#224)
     assert sess.add.call_count == 1 and sess.commit.await_count == 1  # no REJECTED write
 
 

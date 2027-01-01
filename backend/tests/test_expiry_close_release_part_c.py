@@ -1247,7 +1247,7 @@ class TestExpVerifyCancelFailedLeg:
             still_blocking = await _exp_verify_cancel_failed_leg(row)
 
         assert still_blocking is False
-        apply_mock.assert_awaited_once_with(row.id, truth)
+        apply_mock.assert_awaited_once_with(row.id, truth, withhold_if_active=True)
 
     @pytest.mark.asyncio
     async def test_confirmed_still_resting_without_chase_stays_blocked_and_logs(self):

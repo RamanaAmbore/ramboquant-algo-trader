@@ -27,7 +27,7 @@ def no_id_row_must_wait(r) -> bool:
         return True
     ts = getattr(r, "created_at", None)
     if REPLACEMENT_UNCONFIRMED in detail:   # #227: placed just now, on an older row
-        ts = getattr(r, "updated_at", None) or ts
+        ts = getattr(r, "ended_at", None) or ts   # stamped by that write
     if ts is None:
         return False
     if ts.tzinfo is None:
