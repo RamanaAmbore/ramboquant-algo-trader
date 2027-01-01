@@ -21,7 +21,7 @@ from typing import Callable
 
 from sqlalchemy import select as _sql_select
 
-from backend.shared.exchanges import is_commodity_exchange
+from backend.shared.exchanges import FO_EXCHANGES, is_commodity_exchange
 from backend.api.cache import _store as _cache_store
 from backend.api.database import async_session as _async_session
 from backend.api.models import AlgoOrder as _AlgoOrder
@@ -366,7 +366,7 @@ def _ensure_instrument_index(resp) -> None:
     new_index: dict[tuple[str, str], tuple[int, float]] = {}
     for inst in resp.items:
         new_index[(inst.e, inst.s)] = (
-            int(inst.ls) if inst.ls > 0 else 1,
+            int(inst.ls) if inst.ls > 0 else (0 if inst.e in FO_EXCHANGES else 1),  # #72
             float(inst.ts) if inst.ts > 0 else 0.05,
         )
     _INSTRUMENT_INDEX = new_index

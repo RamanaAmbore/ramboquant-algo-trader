@@ -45,6 +45,9 @@ _PC_REPLACE = ("(daily_book.prev_close_source = 'broker' "
                "AND EXCLUDED.prev_close_source = 'settlement' "
                "AND EXCLUDED.prev_close IS NOT NULL AND EXCLUDED.prev_close > 0)")
 
+# #72: lot_size 0 means unknown; it never replaces a known stored lot size.
+_KEEP_LOT = "(COALESCE(EXCLUDED.lot_size, 0) = 0 AND daily_book.lot_size > 0)"
+
 PREV_CLOSE_SOURCES = ("settlement", "broker")
 
 
@@ -73,8 +76,14 @@ _UPSERT_SQL = text(f"""
         segment        = EXCLUDED.segment,
         exchange       = EXCLUDED.exchange,
         qty            = EXCLUDED.qty,
-        lots           = EXCLUDED.lots,
-        lot_size       = EXCLUDED.lot_size,
+        lots           = CASE
+                           WHEN {_KEEP_LOT} THEN
+                             CASE WHEN EXCLUDED.qty = 0 THEN daily_book.lots
+                                  ELSE EXCLUDED.qty / daily_book.lot_size END
+                           ELSE EXCLUDED.lots
+                         END,
+        lot_size       = CASE WHEN {_KEEP_LOT} THEN daily_book.lot_size
+                              ELSE EXCLUDED.lot_size END,
         avg_cost       = EXCLUDED.avg_cost,
         ltp            = CASE
                            WHEN {_PROTECT} OR {_KEEP_REAL} THEN daily_book.ltp

@@ -95,18 +95,17 @@ def _calc_limit_price(depth: dict, transaction_type: str, attempt: int,
 def _instrument_specs(exchange: str, symbol: str) -> tuple[int, float]:
     """Return (lot_size, tick_size) for a contract in O(1).
 
-    On cache miss:
-      - MCX/NCO: returns (0, 0.05). lot_size=0 is the "unknown" sentinel;
-        callers (especially to_kite_qty via normalise_qty) must check for
+    lot_size 0 means unknown (#72). On cache miss:
+      - MCX/NCO: returns (0, 0.05).
+        Callers (especially to_kite_qty via normalise_qty) must check for
         0 and refuse to place the order rather than dividing by 1 and
         sending raw_qty as LOTS — the root cause of the CRUDEOIL 100×
         oversize incident (lot_size cached as 1 → 100 ÷ 1 = 100 LOTS).
-      - All other exchanges: returns (1, 0.05) — the NSE default; no
-        translation is applied in to_kite_qty for non-MCX symbols, so
-        lot_size=1 is a safe no-op there.
+      - Other F&O: (0, 0.05). No qty translation applies there, so the
+        order still goes out in contracts.
+      - Equity: (1, 0.05).
     """
-    _mcx = _c.is_commodity_exchange(exchange)
-    _miss = (0 if _mcx else 1, 0.05)
+    _miss = (0 if exchange in _c.FO_EXCHANGES else 1, 0.05)
     try:
         entry = _c._cache_store.get("instruments")
         if entry is None:
@@ -203,7 +202,8 @@ def _place_order(account: str, symbol: str, transaction_type: str,
     # Sending qty with lot_size=0 to normalise_qty causes a ZeroDivisionError
     # or silently passes raw contract qty as lots → multi-lakh order bloat.
     # Raise here so the chase loop's exception handler catches it and aborts.
-    if lot_size == 0:
+    # Only MCX/NCO converts by lot: elsewhere an unknown lot does not stop an order.
+    if lot_size == 0 and _c.is_commodity_exchange(cfg.exchange):
         raise ValueError(
             f"[CHASE-GUARD] lot_size=0 for {cfg.exchange}/{symbol} — "
             "instruments cache miss; cannot normalise qty. "

@@ -183,8 +183,8 @@ class TestAnnotateLotSizeNFO:
         assert row['lots'] == 2
         assert row['lot_size'] == 75
 
-    def test_nfo_missing_from_lot_index_defaults_to_1(self, annotate_lot_size):
-        """NFO symbol not in _LOT_INDEX defaults lot_size=1."""
+    def test_nfo_missing_from_lot_index_is_unknown(self, annotate_lot_size):
+        """NFO symbol not in _LOT_INDEX: lot size unknown (0), never 1 (#72)."""
         df = pd.DataFrame([{
             'tradingsymbol': 'UNKNOWN_NFO_FUT',
             'exchange': 'NFO',
@@ -199,8 +199,8 @@ class TestAnnotateLotSizeNFO:
 
         row = df.iloc[0]
         assert row['quantity'] == 100
-        assert row['lots'] == 100
-        assert row['lot_size'] == 1
+        assert row['lots'] == 0
+        assert row['lot_size'] == 0
 
     def test_nfo_zero_quantity(self, annotate_lot_size):
         """NFO with zero quantity."""

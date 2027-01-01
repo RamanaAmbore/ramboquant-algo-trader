@@ -380,11 +380,10 @@ def _restore_closed_position_lots(raw: "pd.DataFrame") -> None:
         multiplier = pd.to_numeric(row.get('multiplier'), errors='coerce')
         multiplier = float(multiplier) if pd.notna(multiplier) else 1.0
         lot_size_val = pd.to_numeric(row.get('lot_size'), errors='coerce')
-        lot_size_val = int(lot_size_val) if pd.notna(lot_size_val) else 1
-        return (
-            int(entry_qty_raw) if multiplier > 1
-            else int(entry_qty_raw) // max(lot_size_val, 1)
-        )
+        lot_size_val = int(lot_size_val) if pd.notna(lot_size_val) else 0
+        if multiplier > 1:
+            return int(entry_qty_raw)
+        return int(entry_qty_raw) // lot_size_val if lot_size_val > 0 else None  # #72
 
     if 'lots' not in raw.columns:
         raw['lots'] = None

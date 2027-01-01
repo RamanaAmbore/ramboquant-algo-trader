@@ -9,6 +9,7 @@ import polars as pl
 import time as _time
 
 from backend.api.algo.pnl_math import decomposed_intraday_pnl, naive_day_pnl
+from backend.shared.exchanges import FO_EXCHANGES
 from backend.brokers.connections import Connections
 from backend.shared.helpers.auth_error import is_auth_error_str
 from backend.shared.helpers.decorators import for_all_accounts
@@ -1843,9 +1844,9 @@ def _annotate_lot_size(df: "pd.DataFrame") -> None:
 
     NFO / CDS / BFO (multiplier == 1 from Kite, but real lot_size in _LOT_INDEX):
       Kite ships `quantity` in CONTRACTS already.  Lot count derived from
-      `_LOT_INDEX` (O(1) sync lookup, warm after instruments cache).  Falls
-      back to `lot_size=1` when cache is cold — safe for NFO because the
-      qty is already correct; only `lots` is inaccurate until warm.
+      `_LOT_INDEX` (O(1) sync lookup, warm after instruments cache).  When
+      the cache is cold the lot size is unknown: `lot_size = lots = 0`,
+      never 1 (#72). `quantity` is already correct.
 
     Equity / everything else (multiplier == 1, not in _LOT_INDEX):
       `lots = quantity`, `lot_size = 1`, no quantity change.
@@ -1906,10 +1907,10 @@ def _annotate_lot_size(df: "pd.DataFrame") -> None:
         key = (exch_arr[i], sym_arr[i])
         ls = _LOT_INDEX.get(key)
         if ls is None:
-            ls = _kite_lot_index.get(key, 1)
+            ls = _kite_lot_index.get(key, 0)
         if ls < 1:
-            ls = 1
-        lots_arr[i] = qty_arr[i] // ls
+            ls = 0 if key[0] in FO_EXCHANGES else 1  # #72: 0 = unknown
+        lots_arr[i] = qty_arr[i] // ls if ls else 0
         lot_size_arr[i] = ls
 
     df['lots']     = lots_arr
