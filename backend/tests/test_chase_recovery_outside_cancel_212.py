@@ -40,7 +40,7 @@ def _clean():
 
 
 @contextmanager
-def _broker(db, status, on_cancel=None, book=None):
+def _broker(db, status, on_cancel=None, book=None, tag="rq-1"):
     """`status` is a callable giving the current broker answer for the order;
     `book` the account's other orders, or an error to raise."""
     launched, cancels = [], []
@@ -48,7 +48,7 @@ def _broker(db, status, on_cancel=None, book=None):
     def orders():
         if isinstance(book, Exception):
             raise book
-        return [{"order_id": "B1", "tag": "rq-1", **status()}, *(book or [])]
+        return [{"order_id": "B1", "tag": tag, **status()}, *(book or [])]
 
     async def run(fn, *args):
         if fn is chase._cancel_order:
@@ -245,13 +245,14 @@ async def test_an_unsaved_replacement_that_filled_places_nothing_more(db, alerts
     assert cancels == [] and [c["already_filled"] for c in launched] == [100]
 
 
-@pytest.mark.parametrize("book", [
-    RuntimeError("book down"),
-    [_other("B2"), _other("B3")],
-], ids=["book unreadable", "two unknown orders"])
-async def test_no_certain_book_places_nothing_and_alerts_once(db, alerts, book):
+@pytest.mark.parametrize("book,tag", [
+    (RuntimeError("book down"), "rq-1"),
+    ([_other("B2"), _other("B3")], "rq-1"),
+    ([], ""),                                       # Dhan / Groww books carry no tag
+], ids=["book unreadable", "two unknown orders", "no tags"])
+async def test_no_certain_book_places_nothing_and_alerts_once(db, alerts, book, tag):
     await _add(db, _superseded())
-    with _broker(db, lambda: GONE, book=book) as (launched, cancels):
+    with _broker(db, lambda: GONE, book=book, tag=tag) as (launched, cancels):
         assert await _sweep_twice() == 0
     assert launched == [] and cancels == []
     assert ot._HALT_DEFERRED_LIVE_CHASE_ROWS == {1}

@@ -86,6 +86,12 @@ async def lost_replacement(session_factory, row, broker_order_id: str) -> "str |
         logger.warning("[CHASE-RECOVERY] order book unreadable for #%s: %s", row.id, e)
         alert_unreadable(row, broker_order_id)
         return None
+    if str(book[str(broker_order_id)].get("tag") or "") != f"rq-{row.id}":
+        alert_once(row, "no-tags", (
+            f"Chase recovery: the broker's book does not show this row's tag on order "
+            f"{broker_order_id}, so an unsaved replacement cannot be ruled out; nothing "
+            f"was placed. Check the broker's order book."))
+        return None
     others = [i for i, o in book.items()
               if i not in known and str(o.get("tag") or "") == f"rq-{row.id}"]
     if not others:
