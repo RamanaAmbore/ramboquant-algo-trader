@@ -31,7 +31,7 @@ def _make_order_event_queue() -> _EventQueue:
         batch_size=500,
         flush_interval_s=1.0,
         max_queue=10_000,
-        on_full="drop",
+        on_full="keep",  # an order event is never dropped (#197)
     )
 
 

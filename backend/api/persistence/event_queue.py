@@ -27,8 +27,9 @@ Health
 on_full policy
 --------------
   "drop" (default) — silently drop + increment counter. Suits high-cadence
-      writers where a brief DB stall is tolerable. Agent events and order
-      events use this.
+      writers where a brief DB stall is tolerable. Agent events use this.
+  "keep" — never drop: the row is queued past max_queue (memory grows while
+      the database is down), with a rate-limited WARNING. Order events use this.
   "sync" — fall back to a direct session.add() insert for the ONE overflowing
       row, with a WARNING log. Suits compliance / forensic writers (MCP audit)
       where every row must land.
@@ -70,6 +71,7 @@ class EventQueue:
         "drop" — increment counter, log WARNING, discard item.
         "sync" — immediately insert the item in its own session (blocks
                   the caller's coroutine for one DB round-trip).
+        "keep" — queue it anyway; a row is never dropped for lack of room.
     """
 
     def __init__(
@@ -80,7 +82,7 @@ class EventQueue:
         batch_size: int = 500,
         flush_interval_s: float = 1.0,
         max_queue: int = 10_000,
-        on_full: Literal["drop", "sync"] = "drop",
+        on_full: Literal["drop", "sync", "keep"] = "drop",
         session_factory=None,
     ) -> None:
         self.table_model    = table_model
@@ -93,6 +95,8 @@ class EventQueue:
 
         self._queue: deque[dict] = deque()
         self._task:  asyncio.Task | None = None
+        self._stopping: asyncio.Event | None = None
+        self._overflowed: int = 0
 
         # Health counters (written only by _flush / enqueue, read by get_health)
         self._dropped:        int   = 0
@@ -108,6 +112,9 @@ class EventQueue:
         warning (on_full="drop") or performs a sync insert (on_full="sync").
         """
         if len(self._queue) >= self.max_queue:
+            if self.on_full == "keep":
+                self._keep(kwargs)
+                return
             self._dropped += 1
             logger.warning(
                 f"event_queue[{self.name}]: queue full "
@@ -131,6 +138,9 @@ class EventQueue:
         and cannot ``await``.  Prefer ``enqueue()`` everywhere else.
         """
         if len(self._queue) >= self.max_queue:
+            if self.on_full == "keep":
+                self._keep(kwargs)
+                return
             self._dropped += 1
             logger.warning(
                 f"event_queue[{self.name}]: queue full "
@@ -139,11 +149,22 @@ class EventQueue:
             return
         self._queue.append(kwargs)
 
+    def _keep(self, kwargs: dict) -> None:
+        """Queue a row past max_queue; warn on the first and every 1000th."""
+        self._queue.append(kwargs)
+        self._overflowed += 1
+        if self._overflowed % 1000 == 1:
+            logger.warning(
+                f"event_queue[{self.name}]: over max={self.max_queue}, rows kept "
+                f"(depth={len(self._queue)}); is the database reachable?"
+            )
+
     # ── Lifespan API ─────────────────────────────────────────────────────────
 
     async def start(self) -> None:
         """Start the background flush task. Safe to call multiple times."""
         if self._task is None or self._task.done():
+            self._stopping = asyncio.Event()
             self._task = asyncio.create_task(
                 self._flush_loop(), name=f"event-queue-{self.name}"
             )
@@ -151,11 +172,13 @@ class EventQueue:
 
     async def stop(self) -> None:
         """Flush ALL remaining items (multiple batches if needed), then cancel task."""
+        # Signal rather than cancel: a cancel during a flush would lose the
+        # batch already popped. Only a flush stuck past 10 s is cancelled.
         if self._task is not None and not self._task.done():
-            self._task.cancel()
+            self._stopping.set()
             try:
-                await self._task
-            except asyncio.CancelledError:
+                await asyncio.wait_for(self._task, 10.0)
+            except (asyncio.CancelledError, asyncio.TimeoutError):
                 pass
         # Drain all remaining items — bounded to 3 consecutive failures to avoid
         # hanging on DB down, but does not penalise successful partial flushes.
@@ -188,10 +211,12 @@ class EventQueue:
     # ── Internal ─────────────────────────────────────────────────────────────
 
     async def _flush_loop(self) -> None:
-        while True:
+        while not self._stopping.is_set():
             try:
-                await asyncio.sleep(self.flush_interval)
-                await self._flush()
+                try:
+                    await asyncio.wait_for(self._stopping.wait(), self.flush_interval)
+                except asyncio.TimeoutError:
+                    await self._flush()
             except asyncio.CancelledError:
                 return
             except Exception as exc:
@@ -226,6 +251,9 @@ class EventQueue:
                 f"({len(batch)} rows): {exc} — falling back to per-row insert"
             )
             await self._flush_rows_individually(batch)
+        except asyncio.CancelledError:
+            self._queue.extendleft(reversed(batch))
+            raise
         except Exception as exc:
             logger.warning(
                 f"event_queue[{self.name}]: bulk flush failed "
