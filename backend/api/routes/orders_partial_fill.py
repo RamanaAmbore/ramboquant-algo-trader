@@ -4,12 +4,93 @@ Never imports from orders_helpers at module level.
 `AlgoOrder.ledger_booked_qty` / `ledger_booked_value` record what has reached the
 lot ledger. Every writer goes through `book_row_fill`, which books only the
 difference, under a row lock and in the same transaction as the lot."""
+import json
+
 from backend.shared.helpers.ramboq_logger import get_logger
 
 logger = get_logger("backend.api.routes.orders")
 
 # HELD and CANCEL_FAILED are not here: the order may still fill.
 ENDED_UNFILLED = ("CANCELLED", "UNFILLED", "REJECTED")
+
+_ALERTED: set[int] = set()
+_SWEEP_AFTER = 0                       # id the next sweep starts after
+_SWEEP_MISSES: dict[int, int] = {}
+_SWEEP_ALERT_AFTER = 3
+
+
+def _alert_once(row, why: str) -> None:
+    if row.id in _ALERTED:
+        return
+    _ALERTED.add(row.id)
+    logger.warning(f"[LEDGER] order #{row.id}: {why}")
+    try:
+        from backend.shared.helpers.alert_utils import send_order_failure_alert
+        send_order_failure_alert(
+            account=str(row.account or ""), symbol=str(row.symbol or ""),
+            exchange=str(getattr(row, "exchange", "") or ""),
+            side=str(row.transaction_type or ""), qty=int(row.quantity or 0),
+            mode="live", source="lot-ledger",
+            error=f"Order #{row.id}: {why}. Check the strategy lot ledger.",
+            bypass_gates=True,
+        )
+    except Exception as e:
+        logger.warning(f"[LEDGER] alert failed for order #{row.id}: {e}")
+
+
+def _superseded_ids(row) -> list[str]:
+    """Broker order ids a chase replaced on this row."""
+    raw = getattr(row, "superseded_broker_order_ids_json", None)
+    if not isinstance(raw, str) or not raw:
+        return []
+    try:
+        return [str(i) for i in json.loads(raw) or []]
+    except (TypeError, ValueError):
+        return []
+
+
+def chased_price(row, order_price: float, prior_qty) -> float:
+    """Average over the whole order, given the current broker order's average and
+    `row.fill_price` covering the first `prior_qty`. Unchased rows: the broker's."""
+    prior_price = float(getattr(row, "fill_price", 0) or 0)
+    if not (_superseded_ids(row) and prior_price and prior_qty):
+        return order_price
+    total, prior = int(row.quantity or 0), int(prior_qty)
+    if prior >= total:
+        return prior_price
+    return (prior * prior_price + (total - prior) * order_price) / total
+
+
+def stale_price(row) -> bool:
+    """A fill completed without a price; `fill_price` covers only the earlier part."""
+    return isinstance(getattr(row, "_stale_prior", None), int)
+
+
+def price_filled_row(row, price) -> None:
+    """Set the price of a row just turned FILLED by a postback. Call before
+    `filled_quantity` is overwritten with the full quantity."""
+    recorded = int(getattr(row, "filled_quantity", 0) or 0)
+    try:
+        value = float(price) if price else 0.0
+    except (TypeError, ValueError):
+        value = 0.0
+    if value > 0:
+        row.fill_price = chased_price(row, value, recorded)
+    elif 0 < recorded < int(getattr(row, "quantity", 0) or 0) and getattr(row, "fill_price", None):
+        row._stale_prior = recorded
+
+
+async def price_reconciled_fill(session, row, truth) -> None:
+    """Price a row the broker read turned FILLED: every order of the chain when
+    all are readable, else the current order weighted with the earlier fills."""
+    total, chain_price, _ = _chain_fills(row, truth)
+    if chain_price and total == int(row.quantity or 0):
+        row.fill_price = chain_price
+        return
+    price_filled_row(row, truth.average_price)
+    if stale_price(row):
+        from backend.api.routes.orders_fill_price import estimate_missing_fill_price
+        await estimate_missing_fill_price(session, row)
 
 
 def _target_qty(row) -> int:
@@ -20,13 +101,6 @@ def _target_qty(row) -> int:
     if status in ENDED_UNFILLED:
         return int(getattr(row, "filled_quantity", 0) or 0)
     return 0
-
-
-async def _order_opened_a_lot(session, order_id: int) -> bool:
-    from sqlalchemy import select
-    from backend.api.models import StrategyLot
-    return (await session.execute(select(StrategyLot.id).where(
-        StrategyLot.open_order_id == order_id).limit(1))).first() is not None
 
 
 async def book_row_fill(session, row, record_fn=None) -> int:
@@ -56,10 +130,16 @@ async def book_row_fill(session, row, record_fn=None) -> int:
             price = (target * avg - value) / delta
             price = round(price, 4) if price > 0 else avg
             args = {**_pb_ledger_fill_args(row), "qty": delta, "fill_price": price}
-            if booked > 0:
-                # A closing order must not open a lot with its later fills.
-                args["is_close_intent"] = not await _order_opened_a_lot(session, row_id)
-            await record_fn(session, **args)
+            # The order's own intent, else what its first booking did, so a
+            # later fill never flips. Neither known: the ledger detects it.
+            known = getattr(row, "ledger_booked_close", None)
+            if str(getattr(row, "intent", "") or "").lower() == "close":
+                args["is_close_intent"] = True
+            elif isinstance(known, bool):
+                args["is_close_intent"] = known
+            result = await record_fn(session, **args)
+            if isinstance(result, dict) and result.get("action") in ("open", "close"):
+                row.ledger_booked_close = result["action"] == "close"
             row.ledger_booked_qty = target
             row.ledger_booked_value = value + delta * price
         return delta
@@ -68,39 +148,70 @@ async def book_row_fill(session, row, record_fn=None) -> int:
         return 0
 
 
-def _chase_wide_filled(row, truth) -> int:
-    """Filled quantity of the whole order. The broker reports only its current
-    order; a chased row's replacement was sized at what was left, so the total
-    is row quantity minus what that order still had unfilled."""
-    own = int(truth.filled_quantity or 0)
-    recorded = int(getattr(row, "filled_quantity", 0) or 0)
-    qty = int(row.quantity or 0)
-    order_qty = int(getattr(truth, "order_quantity", 0) or 0)
-    if getattr(row, "superseded_broker_order_ids_json", None) and 0 < order_qty <= qty:
-        own = max(own, qty - (order_qty - own))
-    total = max(recorded, own)
-    return min(total, qty) if qty else total
+def _chain_entries(row, book) -> "tuple[list[dict], int]":
+    """(usable broker entries for the row's order ids, ids without one). Only a
+    row with replaced ids has a chain."""
+    replaced = _superseded_ids(row)
+    if not replaced or book is None:
+        return [], 0
+    ids = set(replaced) | {str(row.broker_order_id or "")} - {""}
+    seen = [book[i] for i in ids if i in book and not book[i].get("unverified_fill")]
+    return seen, len(ids) - len(seen)
+
+
+def _entries_price(entries: list, filled: int) -> "float | None":
+    """Average price of `filled`, only when every filled entry has one."""
+    if not filled or not all(e.get("average_price") for e in entries if e.get("filled_quantity")):
+        return None
+    return sum(int(e.get("filled_quantity") or 0) * float(e.get("average_price") or 0)
+               for e in entries) / filled
+
+
+def _chain_fills(row, truth) -> "tuple[int, float | None, str]":
+    """(filled quantity, average price or None, why it may be short).
+
+    Never derived from order sizes: a modify or a re-sized replacement makes
+    that wrong. It is the largest of the recorded count, the broker's count for
+    the order read, and the sum of the broker's counts over every order id of
+    the row. Each is a lower bound."""
+    quantity = int(row.quantity or 0)
+    entries, missing = _chain_entries(row, getattr(truth, "book", None))
+    summed = sum(int(e.get("filled_quantity") or 0) for e in entries)
+    why = ""
+    if quantity and summed > quantity:
+        summed, why = 0, "the broker's fills add up to more than the order"
+    total = max(int(getattr(row, "filled_quantity", 0) or 0),
+                int(truth.filled_quantity or 0), summed)
+    total = min(total, quantity) if quantity else total
+    if not why and missing and total < quantity:
+        why = "a replaced order is missing from the broker's book"
+    return total, _entries_price(entries, summed) if summed == total else None, why
 
 
 async def book_partial_fill(_s, row, truth) -> None:
     """#56 G6: a part-filled order that ended CANCELLED/UNFILLED/REJECTED still
     moved the position. Record the broker's filled quantity (never lowering a
     recorded one) and book whatever the ledger does not hold yet."""
+    # Re-read under the lock: the caller's copy may predate a broker await.
+    await _s.refresh(row, with_for_update=True)
+    if str(row.status) not in ENDED_UNFILLED:
+        return
     recorded = int(getattr(row, "filled_quantity", 0) or 0)
-    total = _chase_wide_filled(row, truth)
+    total, chain_price, why = _chain_fills(row, truth)
+    if why:
+        _alert_once(row, f"filled quantity may be under-counted: {why}")
     if total <= 0:
         return
     avg = float(truth.average_price or 0)
     if total > recorded:
-        if avg:
-            prior = float(row.fill_price or 0)
-            chased = bool(getattr(row, "superseded_broker_order_ids_json", None))
-            if chased and prior and recorded:
-                avg = (recorded * prior + (total - recorded) * avg) / total
-            row.fill_price = avg
+        prior = float(row.fill_price or 0)
+        if avg and prior and recorded and _superseded_ids(row):
+            avg = (recorded * prior + (total - recorded) * avg) / total
+        if chain_price or avg:
+            row.fill_price = chain_price or avg
         row.filled_quantity = total
-    elif avg and not row.fill_price:
-        row.fill_price = avg
+    elif (chain_price or avg) and not row.fill_price:
+        row.fill_price = chain_price or avg
     await _s.commit()
     await book_row_fill(_s, row)
     await _s.commit()
@@ -130,16 +241,21 @@ async def settle_ended_orders(row_ids: "list[int]", broker_order_id: "str | None
         if broker_order_id:  # `== None` would match every row without an id
             wanted.append(AlgoOrder.broker_order_id == broker_order_id)
         async with async_session() as s:
-            rows = (await s.execute(select(AlgoOrder).where(
+            ids = (await s.execute(select(AlgoOrder.id).where(
                 or_(*wanted), AlgoOrder.mode == "live",
                 AlgoOrder.strategy_id.is_not(None),
                 AlgoOrder.status.in_(ENDED_UNFILLED),
             ))).scalars().all()
-            if not rows:
-                return
-            invalidate("orders")
-            snapshot = await _broker_order_snapshot()
-            for row in rows:
+        if not ids:
+            return
+        invalidate("orders")
+        snapshot = await _broker_order_snapshot()      # before any row is held
+        for row_id in ids:
+            async with async_session() as s:
+                row = (await s.execute(select(AlgoOrder).where(
+                    AlgoOrder.id == row_id).with_for_update())).scalar_one_or_none()
+                if row is None or row.status not in ENDED_UNFILLED:
+                    continue
                 truth = await get_broker_order_truth(row.broker_order_id, snapshot)
                 await book_partial_fill(s, row, truth)
     except Exception as e:
@@ -158,21 +274,34 @@ async def sweep_unbooked_fills(limit: int = 50) -> int:
 
 
 async def _sweep_rows(limit: int) -> int:
+    """One page in id order, continuing where the last one stopped, so rows
+    that cannot book never keep later rows waiting."""
+    global _SWEEP_AFTER
     from sqlalchemy import and_, or_, select
     from backend.api.database import async_session
     from backend.api.models import AlgoOrder
     booked = AlgoOrder.ledger_booked_qty
     async with async_session() as s:
-        rows = (await s.execute(select(AlgoOrder).where(
+        ids = (await s.execute(select(AlgoOrder.id).where(
             AlgoOrder.mode == "live", AlgoOrder.strategy_id.is_not(None),
-            AlgoOrder.fill_price > 0,
+            AlgoOrder.id > _SWEEP_AFTER,
             or_(and_(AlgoOrder.status == "FILLED", booked < AlgoOrder.quantity),
                 and_(AlgoOrder.status.in_(ENDED_UNFILLED),
                      booked < AlgoOrder.filled_quantity)),
-        ).limit(limit))).scalars().all()
-        done = 0
-        for row in rows:
+        ).order_by(AlgoOrder.id).limit(limit))).scalars().all()
+    _SWEEP_AFTER = ids[-1] if len(ids) == limit else 0
+    done = 0
+    for row_id in ids:
+        async with async_session() as s:
+            row = await s.get(AlgoOrder, row_id)
             if await book_row_fill(s, row):
                 done += 1
+                _SWEEP_MISSES.pop(row_id, None)
+            else:
+                _SWEEP_MISSES[row_id] = _SWEEP_MISSES.get(row_id, 0) + 1
+                if _SWEEP_MISSES[row_id] >= _SWEEP_ALERT_AFTER:
+                    await s.refresh(row)
+                    _alert_once(row, "its fill cannot be booked (no price, or the "
+                                     "ledger write keeps failing)")
             await s.commit()
     return done

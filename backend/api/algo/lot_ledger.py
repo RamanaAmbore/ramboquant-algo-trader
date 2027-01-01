@@ -139,8 +139,8 @@ async def close_lot_fifo(
             StrategyLot.symbol  == symbol.strip().upper(),
             StrategyLot.side    == target_side,
             StrategyLot.remaining_qty > 0,
-        )).order_by(asc(StrategyLot.opened_at))
-    )).scalars().all()
+        )).order_by(asc(StrategyLot.opened_at), asc(StrategyLot.id))  # closes take turns:
+        .with_for_update().execution_options(populate_existing=True))).scalars().all()
 
     if not open_lots:
         logger.debug(

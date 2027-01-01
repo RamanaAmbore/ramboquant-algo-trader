@@ -27,7 +27,10 @@ async def _trade_fills_vwap(session, broker_order_id: str) -> "float | None":
 
 async def estimate_missing_fill_price(session, row) -> bool:
     """Set fill_price/filled_at on `row` from broker truth or trade_fills.
-    True when a positive price was found; False leaves the row untouched."""
+    True when a positive price was found; False leaves the row untouched.
+    A row holding only an earlier partial's price (#211) keeps it when nothing
+    better is found, and is marked estimated either way."""
+    from backend.api.routes.orders_partial_fill import chased_price, stale_price
     px = None
     try:
         from backend.api.routes.orders_helpers import get_broker_order_truth
@@ -41,9 +44,10 @@ async def estimate_missing_fill_price(session, row) -> bool:
             px = await _trade_fills_vwap(session, row.broker_order_id)
         except Exception as e:
             logger.debug(f"estimate_missing_fill_price trade_fills read failed: {e}")
-    if not px or px <= 0:
+    if px and px > 0:
+        row.fill_price = chased_price(row, float(px), row._stale_prior) if stale_price(row) else float(px)
+    elif not stale_price(row):
         return False
-    row.fill_price = float(px)
     row.filled_at = datetime.now(timezone.utc)
     row.detail = f"{row.detail or ''} {EST_FILL_MARKER}".strip()[:500]
     return True
